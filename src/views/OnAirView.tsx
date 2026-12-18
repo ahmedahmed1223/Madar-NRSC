@@ -793,10 +793,10 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
       ) : (
         <>
           {/* Live panel */}
-          <section className="theme-fixed bg-[#081317] text-white rounded-2xl p-5 sm:p-6 space-y-5 border border-slate-800/90 shadow-md" aria-live="polite">
+          <section className="theme-fixed bg-air-deep text-white rounded-2xl p-5 sm:p-6 space-y-5 border border-slate-800/90 shadow-md" aria-live="polite">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold ${live ? 'bg-red-600 text-white' : state?.status === 'ENDED' ? 'bg-slate-700 text-slate-100' : 'bg-[#102026] border border-slate-700 text-slate-200'}`}>
+                <span className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold ${live ? 'bg-red-600 text-white' : state?.status === 'ENDED' ? 'bg-slate-700 text-slate-100' : 'bg-air-card border border-slate-700 text-slate-200'}`}>
                   {live ? <Radio className="w-3.5 h-3.5 animate-pulse" aria-hidden="true" /> : <span className="h-1.5 w-1.5 rounded-full bg-slate-400" aria-hidden="true" />}
                   {live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'لم يبدأ'}
                 </span>
@@ -805,18 +805,18 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                 </span>
               </div>
               <div aria-live="off" className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-bold text-slate-200 tabular-nums">
-                <span title={stationZone ? `بتوقيت المحطة (${stationZone})` : 'بتوقيت هذا الجهاز'} className="rounded-xl border border-slate-700/80 bg-[#0F2026] px-3 py-1.5 inline-flex items-center gap-2">
+                <span title={stationZone ? `بتوقيت المحطة (${stationZone})` : 'بتوقيت هذا الجهاز'} className="rounded-xl border border-slate-700/80 bg-air-raised px-3 py-1.5 inline-flex items-center gap-2">
                   <span className="text-slate-300 font-medium">الساعة</span>
                   <span dir="ltr" className="font-mono text-white text-sm sm:text-base">{wall.clock}</span>
                 </span>
                 {timing ? (
                   <>
-                    <span className="rounded-xl border border-slate-700/80 bg-[#0F2026] px-3 py-1.5 inline-flex items-center gap-2">
+                    <span className="rounded-xl border border-slate-700/80 bg-air-raised px-3 py-1.5 inline-flex items-center gap-2">
                       <span className="text-slate-300 font-medium">على الهواء</span>
                       <span dir="ltr" className="font-mono text-white text-sm sm:text-base">{formatClock(timing.onAirSeconds)}</span>
                     </span>
                     {showLength > 0 && (
-                      <span className="rounded-xl border border-slate-700/80 bg-[#0F2026] px-3 py-1.5 inline-flex items-center gap-2">
+                      <span className="rounded-xl border border-slate-700/80 bg-air-raised px-3 py-1.5 inline-flex items-center gap-2">
                         <span className="text-slate-300 font-medium">المتبقي للبرنامج</span>
                         <span dir="ltr" className="font-mono text-white text-sm sm:text-base">{formatClock(Math.max(0, showLength - timing.onAirSeconds))}</span>
                       </span>
@@ -824,7 +824,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                   </>
                 ) : (
                   untilStart !== null && untilStart > 0 && untilStart < 24 * 3600 && (
-                    <span className="rounded-xl border border-cyan-500/35 bg-[#0D2832] px-3 py-1.5 inline-flex items-center gap-2 text-cyan-200">
+                    <span className="rounded-xl border border-cyan-500/35 bg-air-accent px-3 py-1.5 inline-flex items-center gap-2 text-cyan-200">
                       <span className="font-medium">حتى الهواء</span>
                       <span dir="ltr" className="font-mono text-cyan-300 text-sm sm:text-base">{formatClock(untilStart)}</span>
                     </span>
@@ -855,7 +855,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                     زمن الإلقاء المقدّر <span dir="ltr" className="font-mono">{formatClock(estimatedRead)}</span> · {readingPace.wpm} كلمة/دقيقة
                   </p>}
                 </div>
-                <div className="rounded-2xl border border-slate-700/80 bg-[#0C1C22] px-5 py-4 text-center">
+                <div className="rounded-2xl border border-slate-700/80 bg-air-panel-2 px-5 py-4 text-center">
                   <span className="text-xs font-bold text-slate-300 block mb-1">المتبقي للفقرة</span>
                   <span className={`font-mono text-4xl sm:text-5xl font-bold tabular-nums ${remainingCls}`} dir="ltr">
                     {formatClock(timing.remaining)}

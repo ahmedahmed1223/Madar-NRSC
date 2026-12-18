@@ -41,7 +41,7 @@ it('renders native date, time and link inputs, a longer textarea and an Arabic-f
     fieldTypes: ['date', 'time', 'url', 'long', 'number'],
   }, ['2026-12-02', '17:40', 'https://example.org', 'تفاصيل القصة', '١٢٫٥']));
   for (const type of ['date', 'time', 'url']) expect(html).toContain(`type="${type}"`);
-  expect(html).toMatch(/<textarea[^>]*rows="4"[^>]*>تفاصيل القصة/);
+  expect(html).toMatch(/<textarea[^>]*rows="5"[^>]*>تفاصيل القصة/);
   expect(html).toMatch(/<input[^>]*inputmode="decimal"[^>]*value="١٢٫٥"/i);
   expect(html).not.toContain('aria-invalid="true"');
 });

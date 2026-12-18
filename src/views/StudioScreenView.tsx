@@ -297,8 +297,8 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
 
       {devicePanel}
       {profile.warning && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">تعذّر حفظ إعداد العرض على الجهاز؛ قد يبقى التغيير لهذه النافذة فقط.</p>}
-      <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-[#060E11] text-white rounded-2xl border border-slate-800/90 min-h-[70vh] p-5 sm:p-8 flex flex-col gap-6 overflow-auto shadow-md">
-        <div className="rounded-2xl border border-slate-800/90 bg-[#0C181C] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-air-void text-white rounded-2xl border border-slate-800/90 min-h-[70vh] p-5 sm:p-8 flex flex-col gap-6 overflow-auto shadow-md">
+        <div className="rounded-2xl border border-slate-800/90 bg-air-panel px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <AirSourceStatus connected={connected} tone="dark" />
             <PresenterInstructionSound user={currentUser} />
@@ -328,7 +328,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
         {/* Top line: what is on, whether it is on air, and the station's wall clock. */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            <span className={`shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xl xl:text-3xl font-bold ${live ? 'bg-red-600 text-white' : 'bg-[#102026] border border-slate-700 text-slate-100'}`}>
+            <span className={`shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xl xl:text-3xl font-bold ${live ? 'bg-red-600 text-white' : 'bg-air-card border border-slate-700 text-slate-100'}`}>
               {live && <span className="inline-block h-2.5 w-2.5 rounded-full bg-white animate-pulse" aria-hidden="true" />}
               {live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'خارج الهواء'}
             </span>
@@ -339,7 +339,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
 
         <div className="flex-1 grid grid-cols-1 xl:grid-cols-3 gap-6 items-stretch">
           {/* The current segment and its time left */}
-          <section aria-label="الفقرة الحالية" className="xl:col-span-2 flex min-w-0 flex-col items-center justify-center text-center gap-4 rounded-3xl border border-slate-800 bg-[#0C181C] p-6 sm:p-10">
+          <section aria-label="الفقرة الحالية" className="xl:col-span-2 flex min-w-0 flex-col items-center justify-center text-center gap-4 rounded-3xl border border-slate-800 bg-air-panel p-6 sm:p-10">
             <h1 dir="auto" className="no-strap w-full wrap-anywhere text-3xl sm:text-6xl xl:text-7xl font-bold leading-tight">{seg?.title || (state?.status === 'ENDED' ? 'انتهى البث' : 'بانتظار بدء البث')}</h1>
             <StudioSegmentTimer episode={episode} state={state} zone={stationZone} />
             {live && state?.segmentStartedAt && <p className="text-sm text-slate-300">بداية الفقرة بتوقيت المحطة <time dateTime={state.segmentStartedAt} dir="auto">
@@ -366,7 +366,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
           {...(profile.id ? { fontSize: profile.preferences.fontSize ?? DEFAULT_AIR_TEXT_SIZE,
             onFontSizeChange: fontSize => profile.update({ fontSize }) } : {})} />}
         {questions.length > 0 && (
-          <div className="rounded-2xl border border-slate-800/90 bg-[#0C181C] px-5 py-4 space-y-2" aria-label="أسئلة الفقرة">
+          <div className="rounded-2xl border border-slate-800/90 bg-air-panel px-5 py-4 space-y-2" aria-label="أسئلة الفقرة">
             {questions.map((q: any) => (
               <p key={q.id} className="text-xl sm:text-2xl xl:text-3xl text-slate-100 leading-relaxed">
                 <span className={`text-base xl:text-xl font-bold ml-2 ${q.kind === 'BACKUP' ? 'text-slate-300' : 'text-amber-300'}`}>{questionKindName(q.kind)}</span>
@@ -376,7 +376,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
           </div>
         )}
         {nextSegment && (
-          <div className="rounded-2xl border border-slate-800/90 bg-[#0C181C] px-5 py-4 text-2xl xl:text-4xl text-slate-200 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <div className="rounded-2xl border border-slate-800/90 bg-air-panel px-5 py-4 text-2xl xl:text-4xl text-slate-200 flex flex-wrap items-baseline gap-x-4 gap-y-1">
             <span className="font-bold">{timing ? 'الفقرة التالية:' : 'الفقرة الأولى:'}</span>
             <strong className="min-w-0 break-words text-white font-bold">{nextSegment.title}</strong>
             <span className="font-mono tabular-nums text-slate-300" dir="ltr">{formatClock(nextSegment.durationSeconds || 0)}</span>

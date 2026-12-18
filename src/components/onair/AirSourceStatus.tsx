@@ -13,7 +13,7 @@ export function AirSourceStatus({ connected, control, local, tone = 'light' }: {
 
   const isDark = tone === 'dark';
   const baseChip = isDark
-    ? 'inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[#102026] px-3 py-1.5 text-xs'
+    ? 'inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-air-card px-3 py-1.5 text-xs'
     : 'inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50 px-3 py-1.5 text-xs';
   const connChip = isDark
     ? baseChip

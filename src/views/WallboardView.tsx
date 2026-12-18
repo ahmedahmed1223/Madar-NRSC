@@ -127,8 +127,8 @@ export function WallboardView() {
   }
 
   return (
-    <main dir="rtl" className="theme-fixed min-h-dvh bg-[#071115] px-[max(1rem,3vw)] py-[max(1rem,3vh)] text-slate-100 flex flex-col gap-5">
-      <header className="rounded-2xl border border-slate-800/90 bg-[#0C181C] px-4 py-4 sm:px-6 flex flex-wrap items-center justify-between gap-4">
+    <main dir="rtl" className="theme-fixed min-h-dvh bg-air-base px-[max(1rem,3vw)] py-[max(1rem,3vh)] text-slate-100 flex flex-col gap-5">
+      <header className="rounded-2xl border border-slate-800/90 bg-air-panel px-4 py-4 sm:px-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-cyan-400 animate-pulse" aria-hidden="true" />
@@ -167,24 +167,24 @@ export function WallboardView() {
       )}
 
       <div className="grid flex-1 gap-5 lg:grid-cols-[1.2fr_1fr]">
-        <section className="rounded-2xl border border-slate-800/90 bg-[#0C181C] p-5 sm:p-6 flex flex-col min-w-0">
+        <section className="rounded-2xl border border-slate-800/90 bg-air-panel p-5 sm:p-6 flex flex-col min-w-0">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-cyan-400" aria-hidden="true" />
               <h2 className="text-lg font-bold text-slate-100 md:text-2xl">البث القادم</h2>
             </div>
-            <span dir="ltr" className="inline-flex h-7 min-w-7 items-center justify-center rounded-full border border-slate-700/80 bg-[#102026] px-2.5 font-mono text-xs font-bold tabular-nums text-sky-300">
+            <span dir="ltr" className="inline-flex h-7 min-w-7 items-center justify-center rounded-full border border-slate-700/80 bg-air-card px-2.5 font-mono text-xs font-bold tabular-nums text-sky-300">
               {next.length}
             </span>
           </div>
           {!next.length ? (
-            <div className="mt-4 flex-1 grid place-items-center rounded-xl border border-slate-800/80 bg-[#102026]/80 p-6 text-center text-slate-300">
+            <div className="mt-4 flex-1 grid place-items-center rounded-xl border border-slate-800/80 bg-air-card/80 p-6 text-center text-slate-300">
               لا بث مجدول في دفتر البث.
             </div>
           ) : (
             <ol className="mt-4 space-y-3">
               {next.map(({ show, remaining }) => (
-                <li key={show.id} className="rounded-xl border border-slate-800/80 bg-[#102026] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                <li key={show.id} className="rounded-xl border border-slate-800/80 bg-air-card px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
                   <strong className="min-w-0 flex-1 [overflow-wrap:anywhere] text-base font-bold text-white md:text-xl">{show.title}</strong>
                   <bdi dir="ltr" className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-sky-300" aria-live="off">{mmss(remaining)}</bdi>
                 </li>
@@ -193,19 +193,19 @@ export function WallboardView() {
           )}
         </section>
 
-        <section className="rounded-2xl border border-slate-800/90 border-t-2 border-t-red-500/80 bg-[#0C181C] p-5 sm:p-6 flex flex-col min-w-0">
+        <section className="rounded-2xl border border-slate-800/90 border-t-2 border-t-red-500/80 bg-air-panel p-5 sm:p-6 flex flex-col min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-red-500" aria-hidden="true" />
             <h2 className="text-lg font-bold text-rose-300 md:text-2xl">العاجل · {activeBreaking.length}</h2>
           </div>
           {!breaking.length ? (
-            <div className="mt-4 flex-1 grid place-items-center rounded-xl border border-slate-800/80 bg-[#102026]/80 p-6 text-center text-slate-300">
+            <div className="mt-4 flex-1 grid place-items-center rounded-xl border border-slate-800/80 bg-air-card/80 p-6 text-center text-slate-300">
               لا عواجل نشطة.
             </div>
           ) : (
             <ul className="mt-4 space-y-3">
               {breaking.map(item => (
-                <li key={item.id} className="rounded-xl border border-red-900/60 bg-[#102026] ring-1 ring-red-500/40 px-4 py-3 [overflow-wrap:anywhere] text-base font-semibold text-white md:text-lg">
+                <li key={item.id} className="rounded-xl border border-red-900/60 bg-air-card ring-1 ring-red-500/40 px-4 py-3 [overflow-wrap:anywhere] text-base font-semibold text-white md:text-lg">
                   {item.title}
                 </li>
               ))}
@@ -213,19 +213,19 @@ export function WallboardView() {
           )}
         </section>
 
-        <section className="rounded-2xl border border-slate-800/90 bg-[#0C181C] p-5 sm:p-6 flex flex-col min-w-0">
+        <section className="rounded-2xl border border-slate-800/90 bg-air-panel p-5 sm:p-6 flex flex-col min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
             <h2 className="text-lg font-bold text-slate-100 md:text-2xl">المراسلون على الهواء</h2>
           </div>
           {!liveReports.length ? (
-            <div className="mt-4 flex-1 grid place-items-center rounded-xl border border-slate-800/80 bg-[#102026]/80 p-6 text-center text-slate-300">
+            <div className="mt-4 flex-1 grid place-items-center rounded-xl border border-slate-800/80 bg-air-card/80 p-6 text-center text-slate-300">
               لا مداخلات ميدانية مسجّلة الآن.
             </div>
           ) : (
             <ul className="mt-4 space-y-3">
               {liveReports.map(report => (
-                <li key={report.id} className="rounded-xl border border-emerald-900/50 bg-[#102026] px-4 py-3 text-base md:text-lg [overflow-wrap:anywhere]">
+                <li key={report.id} className="rounded-xl border border-emerald-900/50 bg-air-card px-4 py-3 text-base md:text-lg [overflow-wrap:anywhere]">
                   <strong className="text-emerald-300">{report.name}</strong>
                   <span className="text-slate-300"> · {report.title}</span>
                 </li>
@@ -234,19 +234,19 @@ export function WallboardView() {
           )}
         </section>
 
-        <section className="rounded-2xl border border-slate-800/90 bg-[#0C181C] p-5 sm:p-6 flex flex-col min-w-0">
+        <section className="rounded-2xl border border-slate-800/90 bg-air-panel p-5 sm:p-6 flex flex-col min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
             <h2 className="text-lg font-bold text-slate-100 md:text-2xl">المواعيد المتأخرة</h2>
           </div>
           <dl className="mt-4 grid flex-1 grid-cols-2 gap-3 sm:gap-4">
-            <div className="rounded-xl border border-slate-800/80 bg-[#102026] p-3 sm:p-5 flex flex-col items-center justify-center text-center gap-2 min-w-0">
+            <div className="rounded-xl border border-slate-800/80 bg-air-card p-3 sm:p-5 flex flex-col items-center justify-center text-center gap-2 min-w-0">
               <dt className="text-sm sm:text-base font-semibold text-slate-300">المهام</dt>
               <dd dir="ltr" className={`font-mono text-3xl sm:text-4xl md:text-5xl font-black tabular-nums ${lateTasks.length > 0 ? 'text-amber-300' : 'text-emerald-300'}`}>
                 {lateTasks.length}
               </dd>
             </div>
-            <div className="rounded-xl border border-slate-800/80 bg-[#102026] p-3 sm:p-5 flex flex-col items-center justify-center text-center gap-2 min-w-0">
+            <div className="rounded-xl border border-slate-800/80 bg-air-card p-3 sm:p-5 flex flex-col items-center justify-center text-center gap-2 min-w-0">
               <dt className="text-sm sm:text-base font-semibold text-slate-300">التكليفات</dt>
               <dd dir="ltr" className={`font-mono text-3xl sm:text-4xl md:text-5xl font-black tabular-nums ${lateCards.length > 0 ? 'text-amber-300' : 'text-emerald-300'}`}>
                 {lateCards.length}

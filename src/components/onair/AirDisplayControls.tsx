@@ -14,7 +14,7 @@ export function AirDisplayControls({ mode, onChange }: { mode: AirDisplayMode; o
   }
 
   return (
-    <fieldset className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-700/80 bg-[#0F2026] p-1 text-xs">
+    <fieldset className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-700/80 bg-air-raised p-1 text-xs">
       <legend className="sr-only">وضع عرض الهواء</legend>
       {options.map((item) => {
         const active = mode === item.id;
