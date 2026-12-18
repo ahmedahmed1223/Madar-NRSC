@@ -427,7 +427,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
             {filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(item => (
               <li key={item.id}>
                 <button type="button" aria-pressed={item.id === selected?.id} onClick={() => select(item)}
-                  className={`grid min-h-14 w-full min-w-0 gap-1 px-3.5 py-2.5 text-start transition-colors ${item.id === selected?.id ? (isClassic ? 'bg-blue-50 text-blue-900' : 'bg-blue-50/75 text-blue-950 border-s-4 border-s-blue-600') : 'text-slate-900 hover:bg-slate-50/80'}`}>
+                  className={`grid min-h-14 w-full min-w-0 gap-1 px-3.5 py-2.5 text-start transition-colors ${item.id === selected?.id ? (isClassic ? 'bg-blue-50 text-blue-900' : 'bg-blue-50/75 text-blue-950') : 'text-slate-900 hover:bg-slate-50/80'}`}>
                   <span className="break-words text-sm font-semibold">{item.title || 'بدون عنوان'}</span>
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
                     <Badge size="sm">{item.statusLabel}</Badge>

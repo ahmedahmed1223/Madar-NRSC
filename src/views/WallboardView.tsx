@@ -198,7 +198,7 @@ export function WallboardView() {
           ) : (
             <ul className="mt-4 space-y-3">
               {breaking.map(item => (
-                <li key={item.id} className="rounded-xl border border-red-900/60 border-s-4 border-s-red-500 bg-[#102026] px-4 py-3 [overflow-wrap:anywhere] text-base font-semibold text-white md:text-lg">
+                <li key={item.id} className="rounded-xl border border-red-900/60 bg-[#102026] ring-1 ring-red-500/40 px-4 py-3 [overflow-wrap:anywhere] text-base font-semibold text-white md:text-lg">
                   {item.title}
                 </li>
               ))}

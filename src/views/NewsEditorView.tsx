@@ -1305,12 +1305,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           </span>
           <span className="flex flex-wrap gap-2">
             {can('news.breaking_push') && canEditContent && !isBreaking && (
-              <button type="button" onClick={() => setIsBreaking(true)} className="min-h-9 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold">
+              <button type="button" onClick={() => setIsBreaking(true)} className="min-h-11 sm:min-h-9 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold">
                 تفعيل العاجل لشريط مدار
               </button>
             )}
             {(can('news.breaking_push') || can('news.approve')) && (
-              <button type="button" disabled={reviewBusy} onClick={() => void runReview(() => closeBreakingRequest(newsItem.id), 'أُغلق طلب العاجل')} className="min-h-9 px-3 rounded-lg border border-red-300 text-red-800 font-semibold hover:bg-red-100 disabled:opacity-50">
+              <button type="button" disabled={reviewBusy} onClick={() => void runReview(() => closeBreakingRequest(newsItem.id), 'أُغلق طلب العاجل')} className="min-h-11 sm:min-h-9 px-3 rounded-lg border border-red-300 text-red-800 font-semibold hover:bg-red-100 disabled:opacity-50">
                 إغلاق الطلب
               </button>
             )}
@@ -1722,7 +1722,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                       setSelectedQuote('');
                     }}
                     title={selectedQuote ? `«${selectedQuote.slice(0, 60)}»` : 'حدّد بالفأرة جملة من النص أولاً'}
-                    className="min-h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-blue-300 bg-blue-50 text-blue-800 text-xs font-bold disabled:opacity-50"
+                    className="min-h-11 sm:min-h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-blue-300 bg-blue-50 text-blue-800 text-xs font-bold disabled:opacity-50"
                   >
                     <MessageSquarePlus className="w-4 h-4" />
                     ملاحظة على المقطع المحدد
@@ -1854,7 +1854,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setInternalNotes('')}
-                  className="inline-flex items-center min-h-6 px-1.5 rounded-md text-2xs text-rose-700 hover:text-rose-800 hover:bg-rose-50"
+                  className="inline-flex items-center min-h-11 sm:min-h-6 px-1.5 rounded-md text-2xs text-rose-700 hover:text-rose-800 hover:bg-rose-50"
                 >
                   مسح
                 </button>

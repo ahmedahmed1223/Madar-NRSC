@@ -114,7 +114,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               <span className="relative inline-flex items-center justify-center">
                 <Icon className="w-5 h-5 shrink-0" aria-hidden={true} />
                 {count > 0 && (
-                  <span className="absolute -top-1.5 -start-2.5 min-w-4 h-4 px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold leading-4 text-center tabular-nums">
+                  <span className="absolute -top-1.5 -start-2.5 min-w-4 h-4 px-1 rounded-full bg-blue-600 text-white text-3xs font-bold leading-4 text-center tabular-nums">
                     {count > 99 ? '99+' : count}
                   </span>
                 )}

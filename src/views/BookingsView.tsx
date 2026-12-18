@@ -252,7 +252,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                   {slots.map(slot => (
                     <span key={slot.start} title={slot.clock + ' ' + slot.offset} className="py-1 text-center border-s border-slate-100 font-mono">
                       {slot.clock.endsWith(':00') ? slot.clock.slice(0, 2) : slot.clock}
-                      {repeated.has(slot.clock) && <small dir="ltr" className="block text-[9px]">{slot.offset.slice(3)}</small>}
+                      {repeated.has(slot.clock) && <small dir="ltr" className="block text-2xs">{slot.offset.slice(3)}</small>}
                     </span>
                   ))}
                 </div>
