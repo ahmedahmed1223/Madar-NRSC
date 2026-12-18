@@ -33,7 +33,7 @@ export function StoryGraphicEditor({ graphic: g, index: i, kinds, canEdit, onCha
           </button>
         )}
       </div>
-      <div className="w-full min-w-0 sm:w-48">
+      <div className="w-full min-w-0 sm:max-w-xs">
         <SearchableSelect
           label={`نوع الشارة ${i + 1}`} aria-label={`نوع الشارة ${i + 1}`}
           disabled={!canEdit}
@@ -53,7 +53,7 @@ export function StoryGraphicEditor({ graphic: g, index: i, kinds, canEdit, onCha
         )}
       </div>
       {fields.length ? (
-        <div className="grid min-w-0 flex-1 basis-56 grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3">
+        <div className="grid w-full min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
           {fields.map((field, index) => {
             const type = g.fieldTypes?.[index] ?? 'text';
             const value = g.lines[index] || '';
@@ -64,7 +64,7 @@ export function StoryGraphicEditor({ graphic: g, index: i, kinds, canEdit, onCha
               'aria-describedby': error ? errorId : undefined,
               onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
                 onChange({ ...g, lines: fields.map((_, j) => j === index ? event.target.value : g.lines[j] || '') }),
-              className: 'mt-1 block min-h-11 w-full min-w-0 resize-y rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-normal text-slate-800 aria-invalid:border-amber-700',
+              className: 'mt-1 block min-h-11 w-full min-w-0 resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-base leading-7 font-normal text-slate-800 aria-invalid:border-amber-700',
             };
             // Native pickers discard incompatible text transferred from an older template.
             const incompatible = (type === 'date' || type === 'time') && !!error;
@@ -73,7 +73,7 @@ export function StoryGraphicEditor({ graphic: g, index: i, kinds, canEdit, onCha
                 <label className="block text-xs font-semibold text-slate-700 [overflow-wrap:anywhere]">
                   {field}
                   {type === 'text' || type === 'long' || /[\r\n]/.test(value) ? (
-                    <textarea {...control} dir="auto" rows={type === 'long' ? 4 : 2} />
+                    <textarea {...control} dir="auto" rows={type === 'long' ? 5 : 3} />
                   ) : (
                     <input {...control} value={type === 'date' || type === 'time' ? value.trim() : value}
                       dir="ltr" type={type === 'number' || incompatible ? 'text' : type}
@@ -81,6 +81,7 @@ export function StoryGraphicEditor({ graphic: g, index: i, kinds, canEdit, onCha
                       placeholder={type === 'number' ? '١٢٫٥' : type === 'url' ? 'https://…' : undefined} />
                   )}
                 </label>
+                {(type === 'text' || type === 'long') && value.trim() && <p className="mt-1 text-2xs text-slate-600" aria-live="off"><bdi dir="ltr">{[...value.trim()].length}</bdi> حرفًا</p>}
                 {error && <p id={errorId} className="mt-1 text-xs font-semibold text-amber-800">{error}</p>}
               </div>
             );
@@ -89,12 +90,12 @@ export function StoryGraphicEditor({ graphic: g, index: i, kinds, canEdit, onCha
       ) : <textarea
         data-graphic-text dir="auto"
         aria-label={`نص الشارة ${i + 1}`}
-        rows={2}
+        rows={3}
         readOnly={!canEdit}
         value={g.lines.join('\n')}
         onChange={(e) => onChange({ ...g, lines: e.target.value.split('\n') })}
         placeholder="سطر لكل سطر في الشارة"
-        className="flex-1 min-h-24 min-w-0 basis-40 px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm"
+        className="w-full min-h-28 min-w-0 resize-y px-3 py-2 border border-slate-300 rounded-lg text-base leading-7"
       />}
     </div>
   );

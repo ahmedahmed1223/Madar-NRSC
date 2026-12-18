@@ -8,6 +8,7 @@ import {
   Copy,
   Settings2,
   Sparkles,
+  Wand2,
 } from 'lucide-react';
 import type { NewsItem, NewsPriority } from '../../types';
 import { countLabel } from '../../shared/arabicPlural';
@@ -15,6 +16,17 @@ import { NewsTemplatePicker } from './NewsTemplatePicker';
 import { ExportMenu, docContext } from '../common/ExportMenu';
 import { newsStoryDoc } from '../../services/documents/builders';
 import type { RequestDraft } from '../requests/RequestFormPage';
+
+export type AiToolMode = 'TV_REWRITE' | 'PROMPTER_POLISH' | 'PROOFREAD' | 'HEADLINES' | 'ANCHOR_LEAD';
+
+const AI_TOOLS: { label: string; hint: string; mode: AiToolMode; full?: boolean }[] = [
+  { label: 'تدقيق لغوي', hint: 'تصويب الأخطاء دون تغيير المعنى', mode: 'PROOFREAD' },
+  { label: 'تشكيل كامل', hint: 'حركات لكل الكلمات للقراءة على الهواء', mode: 'PROMPTER_POLISH', full: true },
+  { label: 'تشكيل للتلقين', hint: 'تشكيل انتقائي وتقسيم الجمل الطويلة', mode: 'PROMPTER_POLISH' },
+  { label: 'صياغة تلفزيونية', hint: 'مقدمة المذيع ونص التقرير', mode: 'TV_REWRITE' },
+  { label: 'عناوين بديلة', hint: 'ثلاثة عناوين بأساليب مختلفة', mode: 'HEADLINES' },
+  { label: 'مقدمة المذيع', hint: 'مقدمتان قبل التقرير', mode: 'ANCHOR_LEAD' },
+];
 
 export interface NewsBroadcastToolsBarProps {
   textStats: { label: string; words: number; chars: number };
@@ -25,6 +37,8 @@ export interface NewsBroadcastToolsBarProps {
   canUseEditorialAi: boolean;
   assistantOpen?: boolean;
   onOpenAiCopilot: () => void;
+  /** Opens the assistant directly on one tool; `fullDiacritics` preselects complete vowelisation. */
+  onOpenAiTool?: (mode: AiToolMode, fullDiacritics?: boolean) => void;
   onOpenCgModal: () => void;
   newsItem?: NewsItem | null;
   canCreateRequest: boolean;
@@ -48,6 +62,7 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
   canUseEditorialAi,
   assistantOpen,
   onOpenAiCopilot,
+  onOpenAiTool,
   onOpenCgModal,
   newsItem,
   canCreateRequest,
@@ -102,6 +117,30 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
           title="المساعد التحريري الذكي للصياغة والتدقيق والاقتراحات">
           <Bot className="size-4" aria-hidden="true" />المساعد الذكي
         </button>
+      )}
+      {canUseEditorialAi && onOpenAiTool && (
+        <details className="relative min-w-0" data-ai-tools>
+          <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
+            <Wand2 className="size-4 text-blue-700" aria-hidden="true" /> أدوات الذكاء الاصطناعي
+          </summary>
+          <ul className="absolute start-0 z-20 mt-1 w-72 max-w-[calc(100vw-2rem)] space-y-0.5 rounded-lg border border-slate-200 bg-white p-1 shadow-lg" aria-label="أدوات الذكاء الاصطناعي">
+            {AI_TOOLS.map(tool => <li key={tool.label}>
+              <button type="button" disabled={!canEditContent || saving}
+                onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); onOpenAiTool(tool.mode, tool.full); }}
+                className="block min-h-11 w-full rounded-md px-3 py-1.5 text-start hover:bg-blue-50 focus-visible:ring-2 disabled:opacity-40">
+                <span className="block text-sm font-semibold text-slate-900">{tool.label}</span>
+                <span className="block text-2xs text-slate-600">{tool.hint}</span>
+              </button>
+            </li>)}
+            <li className="border-t border-slate-100 pt-0.5">
+              <button type="button" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); onOpenCgModal(); }}
+                className="block min-h-11 w-full rounded-md px-3 py-1.5 text-start hover:bg-blue-50 focus-visible:ring-2">
+                <span className="block text-sm font-semibold text-slate-900">اقتراح الشارات</span>
+                <span className="block text-2xs text-slate-600">أسماء وصفات وعناوين شاشة من نص الخبر</span>
+              </button>
+            </li>
+          </ul>
+        </details>
       )}
       <details className="min-w-0">
         <summary className="min-h-11 flex items-center gap-2 cursor-pointer text-sm font-semibold text-slate-700 rounded-lg px-2 hover:bg-slate-100">

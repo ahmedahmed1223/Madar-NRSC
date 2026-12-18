@@ -91,6 +91,8 @@ interface Props {
   workspace?: CopilotWorkspace;
   initialMode?: Mode;
   initialInstruction?: string;
+  /** Opens prompter polish with complete vowelisation preselected. */
+  initialFullDiacritics?: boolean;
   onApplyChanges?: (data: EditorPatch) => void;
   getEditorRevision?: () => string | null;
   readinessDraftId?: string;
@@ -208,7 +210,7 @@ function SavedDraftReadiness({ id, savedAt }: { id: string; savedAt?: string }) 
 function OpenCopilot({
   scriptToolRef, onAddStrap, onUseIdea,
   onClose, currentTitle, currentShortTitle = '', headlineTarget, currentSummary = '', currentContent = '', planningOnly,
-  initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', initialInstruction = '', onApplyChanges, onUseQuestion, onReviewQuestions, getEditorRevision,
+  initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', initialInstruction = '', initialFullDiacritics = false, onApplyChanges, onUseQuestion, onReviewQuestions, getEditorRevision,
   readinessDraftId, readinessSavedAt, workspace, broadcastSettings, sidePanel, scriptOnly, sources, initialParagraph,
 }: Omit<Props, 'isOpen'>) {
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -218,6 +220,7 @@ function OpenCopilot({
   const [reload, setReload] = useState(0);
   const [chosenProvider, setProvider] = useState<Provider | ''>('');
   const [tone, setTone] = useState('NEUTRAL_FORMAL');
+  const [fullDiacritics, setFullDiacritics] = useState(initialFullDiacritics);
   const [briefTitle, setBriefTitle] = useState(currentTitle);
   const [brief, setBrief] = useState('');
   const [instructions, setInstructions] = useState<Partial<Record<Mode, string>>>({ [initialMode]: initialInstruction });
@@ -228,7 +231,8 @@ function OpenCopilot({
     setMode(initialMode);
     setInstructions({ [initialMode]: initialInstruction });
     setSelectedParagraph(initialParagraph);
-  }, [initialMode, initialInstruction, initialParagraph]);
+    setFullDiacritics(initialFullDiacritics);
+  }, [initialMode, initialInstruction, initialParagraph, initialFullDiacritics]);
   const [paragraphGoal, setParagraphGoal] = useState('');
   const paragraphs = useMemo(() => editorialParagraphs(currentContent), [currentContent]);
   const paragraph = mode === 'PROOFREAD' && selectedParagraph
@@ -359,7 +363,7 @@ function OpenCopilot({
     snapshot.current = { title: currentTitle, shortTitle: currentShortTitle, summary: currentSummary, content: reviewedContent };
     const payload = buildCopilotRequest({ mode, provider, localOnly, ...(planning
       ? { title: briefTitle, content: brief }
-      : { title: currentTitle, summary: currentSummary, content: reviewedContent, instruction: guidance, tone }) });
+      : { title: currentTitle, summary: currentSummary, content: reviewedContent, instruction: guidance, tone, ...(fullDiacritics ? { diacritics: 'full' as const } : {}) }) });
     if (!payload) {
       if (!isPlanning(mode)) {
 
@@ -591,6 +595,16 @@ function OpenCopilot({
             onChange={event => { setInstruction(event.target.value); clearResult(); }} placeholder="مثلاً اختصر الجمل الطويلة" />
         </label>
       </div>}
+      {mode === 'PROMPTER_POLISH' && !localProofreading && <fieldset className="space-y-1 text-sm">
+        <legend className="font-semibold">مستوى التشكيل</legend>
+        <div className="flex flex-wrap gap-x-4">
+          <label className="inline-flex min-h-11 items-center gap-2"><input type="radio" name="copilot-diacritics" className="size-4 accent-blue-700" checked={!fullDiacritics} disabled={busy}
+            onChange={() => { setFullDiacritics(false); clearResult(); }} /> انتقائي للكلمات الملتبسة والأعلام</label>
+          <label className="inline-flex min-h-11 items-center gap-2"><input type="radio" name="copilot-diacritics" className="size-4 accent-blue-700" checked={fullDiacritics} disabled={busy || !canSendExternally}
+            onChange={() => { setFullDiacritics(true); clearResult(); }} /> تشكيل كامل لكل الكلمات</label>
+        </div>
+        {fullDiacritics && <p className="text-xs text-slate-700">يضيف الحركات فقط دون تغيير الكلمات. راجع المقارنة قبل التطبيق.</p>}
+      </fieldset>}
       {tooLong && <p role="alert" className="text-sm text-rose-800">اختصر التوجيه مع هدف الفقرة إلى {copilotInstructionLimit} حرفًا قبل التوليد.</p>}
       {truncatedEdit && <p role="alert" className="text-sm text-amber-800">يتجاوز النص حدّ المعالجة البالغ ١٢٬٠٠٠ حرف. قسّم النص قبل التوليد لتفادي فقدان نهايته.</p>}
       {!canSendExternally && !localOnly && !planning && instruction && <p role="status" className="text-xs text-slate-700">التوليد المحلي لا يستخدم التوجيه المخصّص.</p>}
