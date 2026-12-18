@@ -55,3 +55,50 @@ it('offers migration when only the type changed and keeps incompatible transferr
   expect(html.match(/aria-invalid="true"/g)).toHaveLength(2);
   expect(html.match(/aria-describedby=/g)).toHaveLength(2);
 });
+
+it('renders a live lower-third preview when lines contain text and shows a soft warning for overly long broadcast lines without aria-invalid', () => {
+  const longName = 'د. عبد الله بن خالد المنصور الشمري — محلل الشؤون الدولية والاستراتيجية';
+  const html = render(graphicForKind(template, [longName, 'باحث أول']));
+  expect(html).toContain('aria-label="معاينة الشارة 2"');
+  expect(html).toContain(longName);
+  expect(html).toContain('سطر طويل على الشاشة');
+  expect(html).not.toContain('aria-invalid="true"');
+});
+
+it('renders reorder and duplicate controls only when canEdit is true and handlers are provided', () => {
+  const editableHtml = renderToStaticMarkup(createElement(StoryGraphicEditor, {
+    graphic: graphicForKind(template, ['أحمد', 'مراسل']),
+    index: 0,
+    kinds: [template],
+    canEdit: true,
+    canMoveUp: false,
+    canMoveDown: true,
+    canDuplicate: true,
+    onChange() {},
+    onRemove() {},
+    onMoveUp() {},
+    onMoveDown() {},
+    onDuplicate() {},
+  }));
+  expect(editableHtml).toContain('aria-label="نقل الشارة 1 للأعلى"');
+  expect(editableHtml).toContain('aria-label="نقل الشارة 1 للأسفل"');
+  expect(editableHtml).toContain('aria-label="تكرار الشارة 1"');
+
+  const readOnlyHtml = renderToStaticMarkup(createElement(StoryGraphicEditor, {
+    graphic: graphicForKind(template, ['أحمد', 'مراسل']),
+    index: 0,
+    kinds: [template],
+    canEdit: false,
+    canMoveUp: false,
+    canMoveDown: true,
+    canDuplicate: true,
+    onChange() {},
+    onRemove() {},
+    onMoveUp() {},
+    onMoveDown() {},
+    onDuplicate() {},
+  }));
+  expect(readOnlyHtml).not.toContain('<button');
+  expect(readOnlyHtml).toContain('aria-label="معاينة الشارة 1"');
+});
+

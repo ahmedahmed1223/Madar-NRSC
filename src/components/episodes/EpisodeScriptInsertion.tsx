@@ -8,7 +8,7 @@ import { isLockActive, lockIdFor } from '../../shared/collections';
 import { plainText } from '../../shared/bulletins';
 import { AiNewsCoPilotModal } from '../editor/AiNewsCoPilotModal';
 import { FieldTool } from '../editor/FieldTool';
-import { ProofreadButton } from '../editor/WritingAids';
+import { ProofreadButton, StripDiacriticsButton } from '../editor/WritingAids';
 import type { Episode, User } from '../../types';
 import { beginParagraphReview, DraftParagraphReview, reviewedText, type ParagraphReview } from '../editor/DraftParagraphReview';
 
@@ -54,6 +54,7 @@ export function EpisodeScriptTools(context: ScriptContext) {
   const canPolish = RbacService.canOpenScreen(context.user, 'programmes-preparation');
   return <>
     <ProofreadButton value={script} fieldLabel="مقدمة الحلقة" onFix={onChange} />
+    <StripDiacriticsButton value={script} fieldLabel="مقدمة الحلقة" disabled={!context.editable} onStrip={onChange} />
     {canPolish && <FieldTool icon={Mic} label="تهيئة مقدمة الحلقة للتلقين" disabled={!script.trim() || !context.editable}
       onClick={() => setOpen(true)} />}
     {open && canPolish && <AiNewsCoPilotModal isOpen workspace="programmes" scriptOnly initialMode="PROMPTER_POLISH"

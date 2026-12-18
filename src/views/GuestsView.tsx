@@ -5,6 +5,7 @@ import { confirmDialog } from '../services/dialogs';
 import { matchesQuery } from '../shared/search';
 import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
+import { SkeletonRows } from '../components/common/SkeletonRows';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { Avatar } from '../components/common/Avatar';
 import { RbacService } from '../services/rbacService';
@@ -529,15 +530,27 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
           </article>
         ); })}
         {filteredGuests.length === 0 && (
-          <ListEmptyState
-            message={searchState === 'loading' ? 'جارٍ البحث في دليل الضيوف…' : searchState === 'error' ? 'لا نتائج ضمن الضيوف المحمّلين.' : languageFilter || requiredAt ? 'لا ضيوف يطابقون شروط التوفّر واللغة.' : searchQuery.trim() || selectedSpecialty !== 'ALL' ? 'لا ضيوف يطابقون البحث أو التخصص.' : 'لا ضيوف في الدليل بعد.'}
-            action={languageFilter || requiredAt || searchQuery || selectedSpecialty !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
-              setSearchQuery('');
-              setSelectedSpecialty('ALL');
-              setLanguageFilter(''); setRequiredAt('');
-              document.getElementById('guests-search-input')?.focus();
-            } } : undefined}
-          />
+          searchState === 'loading' ? (
+            <SkeletonRows label="جارٍ البحث في دليل الضيوف…" rows={3} variant="cards" className="col-span-full" />
+          ) : searchState === 'error' ? (
+            <ListEmptyState
+              message="تعذّر إتمام البحث في دليل الضيوف الكامل؛ جرّب إعادة المحاولة."
+              action={{ label: 'إعادة المحاولة', run: () => {
+                setSearchAttempt(value => value + 1);
+                document.getElementById('guests-search-input')?.focus();
+              } }}
+            />
+          ) : (
+            <ListEmptyState
+              message={languageFilter || requiredAt ? 'لا ضيوف يطابقون شروط التوفّر واللغة.' : searchQuery.trim() || selectedSpecialty !== 'ALL' ? 'لا ضيوف يطابقون البحث أو التخصص.' : 'لا ضيوف في الدليل بعد.'}
+              action={languageFilter || requiredAt || searchQuery || selectedSpecialty !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
+                setSearchQuery('');
+                setSelectedSpecialty('ALL');
+                setLanguageFilter(''); setRequiredAt('');
+                document.getElementById('guests-search-input')?.focus();
+              } } : undefined}
+            />
+          )
         )}
       </div>
       <ShowMore

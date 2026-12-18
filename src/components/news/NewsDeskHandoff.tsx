@@ -1,4 +1,4 @@
-import { Hand, UserRoundPlus } from 'lucide-react';
+import { ArrowLeft, Hand, UserRoundPlus } from 'lucide-react';
 import { useState } from 'react';
 import { acknowledgeDesk, assignDeskEditor, deskCandidates, fieldDeskMessage } from '../../services/newsReview';
 import { canAssignDesk, canReceiveDesk, deskOpen, fieldIntake } from '../../shared/newsWorkflow';
@@ -41,7 +41,12 @@ export function NewsDeskHandoff({ item, actorId, can, busy, pending, dirty, run 
       {pending ? <span className="text-amber-800"> · بانتظار تأكيد الخادم</span> : <>
         {receipt ? <span> · أكّد الاستلام {receipt.userName} في {new Date(receipt.at).toLocaleString(appLocale(), zoneOptions())}</span>
           : item.breakingRequest && <span> · {fieldDeskMessage(item.id)}</span>}
-        {next && <span className="block text-slate-600">{next}</span>}
+        {next && (
+          <span className="mt-1.5 flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-900">
+            <ArrowLeft className="size-3.5 shrink-0" aria-hidden />
+            <span>{next}</span>
+          </span>
+        )}
       </>}
     </div>
     {mayReceive && <button type="button" className={button} disabled={blocked}

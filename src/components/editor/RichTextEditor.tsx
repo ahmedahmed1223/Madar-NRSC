@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Bold, Italic, Heading2, Heading3, List, ListOrdered, Quote, Link as LinkIcon, Image as ImageIcon, Video, Edit3, Code, Clock } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { TextSizeControls, useFullscreenField, useTextSize } from '../common/TextSizeControls';
-import { ProofreadButton, type ProofSuggestion } from './WritingAids';
+import { ProofreadButton, StripDiacriticsButton, type ProofSuggestion } from './WritingAids';
 import { countWords, spokenReadTime } from '../../shared/readTime';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 
@@ -30,6 +30,7 @@ interface RichTextEditorProps {
     selectedText: string;
     mode: 'TV_REWRITE' | 'PROMPTER_POLISH' | 'PROOFREAD' | 'BROADCAST_FORMAT';
     instruction?: string;
+    fullDiacritics?: boolean;
   }) => void;
 }
 
@@ -349,7 +350,10 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
             Wraps onto another line on narrow phones instead of being clipped by the frame. */}
         <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           {!readOnly ? (
-            <ProofreadButton value={value} html onFix={(next) => onChange(next)} />
+            <>
+              <ProofreadButton value={value} html onFix={(next) => onChange(next)} />
+              <StripDiacriticsButton value={value} html onStrip={(next) => onChange(next)} />
+            </>
           ) : (
             onProofSuggestion && <ProofreadButton value={value} html onSuggest={onProofSuggestion} />
           )}
@@ -404,6 +408,14 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
             className="min-h-11 rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
           >
             تشكيل للتلقين
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onAiSelectionAction({ selectedText, mode: 'PROMPTER_POLISH', fullDiacritics: true })}
+            className="min-h-11 rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+          >
+            تشكيل كامل
           </button>
           <button
             type="button"

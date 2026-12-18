@@ -1,10 +1,10 @@
 .aiw-dock .aiw-start { width: min(100%, 32rem); text-align: start; }
 .aiw-start h2 { font-weight: 650; margin: 0 0 .4rem; }
-.aiw-start p { font-size: .9rem; margin: 0; }
+.aiw-start p { font-size: 0.9375rem; margin: 0; }
 .aiw-start-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-block-start: 1rem; }
 .aiw-dock .aiw-start-actions button, .aiw-dock .aiw-turn-context button {
-  display: inline-flex; align-items: center; gap: .5rem; border-radius: .5rem;
-  font-size: .85rem; min-height: 44px; padding-inline: .75rem; color: var(--color-slate-800);
+  display: inline-flex; align-items: center; gap: .5rem; border-radius: 8px;
+  font-size: 0.8125rem; min-height: 44px; padding-inline: .75rem; color: var(--color-slate-800);
   border: 1px solid var(--color-slate-300);
 }
 .aiw-start-actions button:first-child, .aiw-start-actions button:hover, .aiw-turn-context button:hover {
@@ -12,7 +12,7 @@
 }
 .aiw-turn-context {
   display: flex; align-items: center; justify-content: space-between; flex: none; gap: .5rem;
-  font-size: .78rem; color: var(--color-slate-700); padding-inline: .85rem;
+  font-size: 0.75rem; color: var(--color-slate-700); padding-inline: .85rem;
   background: var(--color-slate-50); border-bottom: 1px solid var(--color-slate-200);
 }
 .aiw-dock .aiw-turn-context button { min-height: 36px; max-width: 46%; padding-inline: .25rem; border: none; font-size: inherit; }
@@ -23,7 +23,7 @@
 @media (pointer: coarse) { .aiw-dock .aiw-turn-context button { min-height: 44px; } }
 @media (max-height: 540px) { .aiw-dock .aiw-conversation { overflow-y: auto; } }
 
-.aiw-claim-review { font-size: .825rem; margin-block-start: .4rem; }
+.aiw-claim-review { font-size: 0.8125rem; margin-block-start: .4rem; }
 .aiw-claim-review summary { padding-block: .6rem; cursor: pointer; font-weight: 600; }
 .aiw-claim-review dl { display: grid; grid-template-columns: max-content minmax(0,1fr); column-gap: .75rem; }
 .aiw-claim-review dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
@@ -33,7 +33,7 @@
   color: var(--color-slate-700);
   border: 1px solid var(--color-slate-300);
   padding-inline: .6rem;
-  border-radius: 99px;
+  border-radius: 18px;
   min-height: 34px;
   margin-block: 4px;
 }
@@ -45,8 +45,8 @@
 .aiw-turn-context { flex-wrap: wrap; gap: .25rem .5rem; padding-block: .2rem; }
 .aiw-mode-list { display: flex; flex-wrap: wrap; gap: .3rem; }
 .aiw-dock .aiw-mode-list .aiw-mode-toggle { max-width: none; white-space: nowrap; margin: 0; }
-.aiw-next-step { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: .8rem; color: var(--color-slate-600); }
-.aiw-next-step button { display: inline-flex; align-items: center; gap: .35rem; min-height: 40px; padding-inline: .55rem; border-radius: .6rem; }
+.aiw-next-step { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: 0.75rem; color: var(--color-slate-600); }
+.aiw-next-step button { display: inline-flex; align-items: center; gap: .35rem; min-height: 40px; padding-inline: .55rem; border-radius: 8px; }
 .aiw-next-step button:first-child { font-weight: 650; color: var(--color-blue-800); background: var(--color-blue-50); }
 .aiw-next-step button:last-child { margin-inline-start: auto; }
 @container aiw-dock (max-width: 560px) {
@@ -57,7 +57,7 @@
 .aiw-dock .aiw-prompts { display: flex; flex-wrap: wrap; gap: .375rem; }
 .aiw-dock .aiw-prompts button {
   padding: .25rem .75rem; border: 1px solid var(--color-slate-200); color: var(--color-slate-700);
-  background: var(--color-slate-50); font-size: .81rem; min-height: 36px; border-radius: 2rem;
+  background: var(--color-slate-50); font-size: 0.8125rem; min-height: 36px; border-radius: 18px;
 }
 .aiw-dock .aiw-prompts button:hover { border-color: var(--color-blue-300); color: var(--color-blue-900); }
 .aiw-dock .aiw-conversation-title > div > span, .aiw-dock .aiw-heading div > span { display:none; }
@@ -68,8 +68,8 @@
   min-height: 3.75rem;
   max-height: min(28dvh, 16rem);
   padding: .75rem .875rem;
-  border-radius: .875rem;
-  font-size: 1rem;
+  border-radius: 14px;
+  font-size: 0.9375rem;
   line-height: 1.65;
   overflow-y: auto;
   resize: vertical;
@@ -78,7 +78,7 @@
   .aiw-dock .aiw-composer textarea { field-sizing: content; height: auto; }
 }
 .aiw-dock .aiw-composer textarea:focus-visible {
-  outline: 2px solid var(--color-blue-600, #2563eb);
+  outline: 2px solid var(--color-blue-600);
   outline-offset: 2px;
 }
 @media (max-height: 540px) {
@@ -86,10 +86,10 @@
 }
 .aiw-dock .aiw-composer-options:empty, .aiw-dock .aiw-composer-tools:empty { display: none; }
 .aiw-dock .aiw-composer .aiw-generation-options {
-  border-radius: .625rem; background: var(--color-slate-50); border: 1px solid var(--color-slate-200);
+  border-radius: 8px; background: var(--color-slate-50); border: 1px solid var(--color-slate-200);
   padding: .6rem; overflow-wrap: anywhere;
 }
-.aiw-dock .aiw-history-top button { font-size: .825rem; color: var(--color-blue-800); }
+.aiw-dock .aiw-history-top button { font-size: 0.8125rem; color: var(--color-blue-800); }
 .aiw-dock .aiw-composer-footer .aiw-begin { min-width: max-content; }
 .aiw-dock .aiw-composer-footer {
   gap: .5rem;
@@ -98,7 +98,7 @@
 }
 .aiw-dock .aiw-composer-footer > button {
   min-block-size: 44px;
-  border-radius: .85rem;
+  border-radius: 14px;
   gap: .45rem;
 }
 .aiw-dock .aiw-draft-actions {
@@ -111,7 +111,7 @@
   inline-size: 44px;
   block-size: 44px;
   padding: 0;
-  border-radius: .75rem;
+  border-radius: 12px;
   color: var(--color-slate-700);
 }
 .aiw-dock .aiw-draft-actions .aiw-clear-draft:hover {
@@ -144,7 +144,7 @@
   .aiw-dock .aiw-areas button { font-size: .75rem; padding-inline: 1px; white-space: normal; min-width: 0; line-height: 1.3; }
   .aiw-turn-context button bdi { display: none; }
   .aiw-dock .aiw-turn-context button { min-width: 44px; min-height: 44px; }
-  .aiw-dock .aiw-start-actions button { flex: 1 1 7.5rem; padding-inline: .25rem; font-size: .79rem; }
+  .aiw-dock .aiw-start-actions button { flex: 1 1 7.5rem; padding-inline: .25rem; font-size: 0.75rem; }
   .aiw-dock .aiw-prompts button { padding-inline: .5rem; min-height: 44px; font-size: .75rem; }
   .aiw-start p { display: none; }
   .aiw-dock .aiw-start-actions { margin-top: .25rem; }
@@ -157,14 +157,14 @@
 .aiw-dock .aiw-conversation-title > div { display: flex; align-items: center; gap: .75rem; }
 .aiw-dock .aiw-conversation-title h1 { margin: 0; }
 .aiw-dock .aiw-conversation-title small { min-width: 0; text-overflow: ellipsis; overflow:hidden; white-space:nowrap; }
-.aiw-dock .aiw-context-link { flex: none; color:var(--color-blue-800); font-size: .78rem; min-height: 36px; }
+.aiw-dock .aiw-context-link { flex: none; color:var(--color-blue-800); font-size: 0.75rem; min-height: 36px; }
 .aiw-dock .aiw-start { text-align: center; }
-.aiw-dock .aiw-start h2 { font-size: clamp(1.15rem, 2.4vw, 1.55rem); }
+.aiw-dock .aiw-start h2 { font-size: clamp(1.125rem, 2.4vw, 1.25rem); }
 .aiw-dock .aiw-start .aiw-start-actions { justify-content: center; }
 .aiw-dock .aiw-start .aiw-start-actions button { flex: none; padding-inline:.75rem; }
 .aiw-dock .aiw-composer > div.aiw-prompts { justify-content: start; }
 @container aiw-dock (max-width:700px) {
-  .aiw-dock .aiw-history-top h2 { font-size: .82rem; font-weight: 500; }
+  .aiw-dock .aiw-history-top h2 { font-size: 0.8125rem; font-weight: 500; }
   .aiw-dock .aiw-history { padding-block: 2px; }
   .aiw-dock .aiw-prompts button { flex: 1 1 5rem; }
   .aiw-dock .aiw-context-link { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -186,8 +186,8 @@
 .aiw-chips { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; padding: 0; list-style: none; min-inline-size: 0; flex: 1 1 12rem; }
 .aiw-chip {
   display: inline-flex; align-items: center; gap: .2rem; min-block-size: 1.75rem; padding-inline: .6rem;
-  border: 1px solid var(--color-slate-300); border-radius: 2rem; background: var(--color-white);
-  color: var(--color-slate-800); font-size: .78rem; line-height: 1.3;
+  border: 1px solid var(--color-slate-300); border-radius: 18px; background: var(--color-white);
+  color: var(--color-slate-800); font-size: 0.75rem; line-height: 1.3;
 }
 .aiw-chip-cloud { border-color: var(--color-blue-300); background: var(--color-blue-50); color: var(--color-blue-900); font-weight: 700; }
 .aiw-chip-local { border-color: var(--color-emerald-300); background: var(--color-emerald-50); color: var(--color-emerald-900); font-weight: 700; }
@@ -203,13 +203,13 @@
 .aiw-add-context { position: relative; }
 .aiw-add-context > summary {
   display: inline-flex; align-items: center; min-block-size: 1.75rem; padding-inline: .6rem; cursor: pointer; list-style: none;
-  border: 1px dashed var(--color-blue-400, #60a5fa); border-radius: 2rem; color: var(--color-blue-800); font-size: .78rem; font-weight: 600;
+  border: 1px dashed var(--color-blue-400); border-radius: 18px; color: var(--color-blue-800); font-size: 0.75rem; font-weight: 600;
 }
 .aiw-add-context > summary::-webkit-details-marker { display: none; }
 .aiw-add-context > summary:focus-visible { outline: 2px solid var(--color-blue-600); outline-offset: 2px; }
 .aiw-add-context ul {
   position: absolute; inset-inline-start: 0; inset-block-end: calc(100% + .25rem); z-index: 5; margin: 0; padding: .25rem; list-style: none;
-  min-inline-size: 12rem; background: var(--color-white); border: 1px solid var(--color-slate-300); border-radius: .75rem; box-shadow: 0 6px 18px rgb(15 23 42 / .15);
+  min-inline-size: 12rem; background: var(--color-white); border: 1px solid var(--color-slate-300); border-radius: 12px; box-shadow: 0 6px 18px rgb(15 23 42 / .15);
 }
-.aiw-dock .aiw-add-context ul button { max-width: none; inline-size: 100%; text-align: start; padding: .4rem .6rem; border-radius: .5rem; min-height: 40px; }
+.aiw-dock .aiw-add-context ul button { max-width: none; inline-size: 100%; text-align: start; padding: .4rem .6rem; border-radius: 8px; min-height: 40px; }
 .aiw-dock .aiw-add-context ul button:hover { background: var(--color-blue-50); }

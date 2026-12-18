@@ -1757,7 +1757,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               errorDescriptionId={contentError?.field === 'content' ? 'news-content-error' : undefined}
               readTimeLead={summary}
               onProofSuggestion={ro && canPostReview ? (sg) => setReviewSeed({ quote: sg.excerpt, note: sg.note, key: Date.now() }) : undefined}
-              onAiSelectionAction={canEditContent && canUseEditorialAi && !reviewMode ? ({ selectedText, mode, instruction }) => {
+              onAiSelectionAction={canEditContent && canUseEditorialAi && !reviewMode ? ({ selectedText, mode, instruction, fullDiacritics }) => {
                 const editor = editableWritingBody();
                 const sel = window.getSelection();
                 const para = editor && sel ? selectedEditorialParagraph(editor, sel, content) : undefined;
@@ -1769,6 +1769,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                   paragraph: mappedMode === 'PROOFREAD' ? para : undefined,
                   initialMode: mappedMode,
                   initialInstruction: combinedInstruction,
+                  ...(fullDiacritics ? { fullDiacritics: true } : {}),
                 });
               } : undefined}
               minHeight={reviewMode ? '240px' : '400px'}

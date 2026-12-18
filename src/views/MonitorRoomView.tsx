@@ -3,6 +3,7 @@ import { ExternalLink, FilePlus2, Grid2X2, Maximize2, Pause, Play, Rss, Settings
 import { MonitorPlayer } from '../components/monitorRoom/MonitorPlayer';
 import { MonitorRoomSettings } from '../components/monitorRoom/MonitorRoomSettings';
 import { action, control, primary, stage, surface } from '../components/monitorRoom/styles';
+import { SkeletonRows } from '../components/common/SkeletonRows';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { apiFetch } from '../services/http';
 import { countLabel } from '../shared/arabicPlural';
@@ -309,7 +310,7 @@ export function MonitorRoomView(props: Props) {
     </header>
     {error ? <div role="alert" className={surfaceCls + ' space-y-2 p-4'}><p>{error}</p>
       <button type="button" className={actionCls} onClick={() => { setError(''); setStations(undefined); setVersion(value => value + 1); }}>إعادة المحاولة</button></div>
-      : !stations ? <p role="status" className={surfaceCls + ' p-4'}>جارٍ تحميل غرفة المراقبة…</p>
+      : !stations ? <SkeletonRows label="جارٍ تحميل غرفة المراقبة…" rows={3} className={surfaceCls + ' p-4'} />
       : !station ? <p className={surfaceCls + ' p-4'}>لا توجد محطات متاحة ضمن نطاقك.</p>
       : settings && station.canEdit ? <div className={surfaceCls + ' p-3.5 sm:p-5'}><MonitorRoomSettings key={station.id} station={station}
         sources={sources} onSources={onSources} onCancel={() => setSettings(false)} onSave={config => {

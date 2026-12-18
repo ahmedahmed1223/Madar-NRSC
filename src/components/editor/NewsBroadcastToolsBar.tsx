@@ -76,6 +76,34 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
   copiedPrompter,
   onCopyPrompterText,
 }) => {
+  const aiToolsRef = React.useRef<HTMLDetailsElement>(null);
+  const [aiToolsOpen, setAiToolsOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!aiToolsOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const el = aiToolsRef.current;
+      if (el?.open && event.target instanceof Node && !el.contains(event.target)) {
+        el.open = false;
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const el = aiToolsRef.current;
+      if (event.key === 'Escape' && el?.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        el.open = false;
+        el.querySelector<HTMLElement>('summary')?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [aiToolsOpen]);
+
   return (
     <div className="text-slate-800 flex flex-wrap items-center justify-between gap-1 sm:gap-3 border-b border-slate-200 pb-1 sm:pb-3">
       <div className="flex flex-wrap items-center gap-2 sm:gap-6 text-xs">
@@ -119,7 +147,7 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
         </button>
       )}
       {canUseEditorialAi && onOpenAiTool && (
-        <details className="relative min-w-0" data-ai-tools>
+        <details ref={aiToolsRef} onToggle={(event) => setAiToolsOpen(event.currentTarget.open)} className="relative min-w-0" data-ai-tools>
           <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
             <Wand2 className="size-4 text-blue-700" aria-hidden="true" /> أدوات الذكاء الاصطناعي
           </summary>

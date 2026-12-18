@@ -26,8 +26,9 @@ import { dataStore } from '../../services/dataStore';
 import { ReviewThreads } from '../editor/ReviewThreads';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
-import { AlertTriangle, Captions, CheckCircle2, Film, Lock, Mic, Plus, RefreshCw, Send, SpellCheck, Undo2, WandSparkles, X } from 'lucide-react';
+import { AlertTriangle, Captions, CheckCircle2, Film, Lock, Mic, Plus, RefreshCw, Send, Sparkles, SpellCheck, Undo2, WandSparkles, X } from 'lucide-react';
 import { FieldTool } from '../editor/FieldTool';
+import { StripDiacriticsButton } from '../editor/WritingAids';
 import type { CopilotTemplateMode } from '../../shared/aiWorkspaceMemory';
 import type { User } from '../../types';
 import { apiService } from '../../services/api';
@@ -64,7 +65,7 @@ import {
   approvalProgress,
 } from '../../shared/bulletins';
 
-type StoryTool = Extract<CopilotTemplateMode, 'PROOFREAD' | 'TV_REWRITE' | 'HEADLINES'>;
+type StoryTool = Extract<CopilotTemplateMode, 'PROOFREAD' | 'TV_REWRITE' | 'HEADLINES' | 'PROMPTER_POLISH'>;
 
 interface Props {
   bulletin: Bulletin;
@@ -130,7 +131,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [slug, setSlug] = useState('');
   const [suggestedTitle, setSuggestedTitle] = useState<{ before: string; after: string }>();
   const [scriptUndo, setScriptUndo] = useState<{ before: string; after: string }>();
-  const scriptTool = useRef<(mode: CopilotTemplateMode) => boolean>(null);
+  const scriptTool = useRef<(mode: CopilotTemplateMode, fullDiacritics?: boolean) => boolean>(null);
   const [type, setType] = useState<StoryType>('READER');
   const [storyKindId, setStoryKindId] = useState<string>();
   const [editorialFlagId, setEditorialFlagId] = useState<string>();
@@ -179,6 +180,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [returnNote, setReturnNote] = useState('');
   const [newsStamp, setNewsStamp] = useState<string | undefined>();
   const [assistantTool, setAssistantTool] = useState<StoryTool>();
+  const [assistantFullDiacritics, setAssistantFullDiacritics] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -242,6 +244,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
   useEffect(() => {
     setAssistantTool(focusIssue === 'ASSISTANT' ? 'PROOFREAD' : undefined);
+    setAssistantFullDiacritics(false);
     if (!story) { cancelClipDetection(); setInitialized(''); setHistoryOpen(false); return; }
     const source = story.id ? dataStore.confirmedRow('bulletinStories', story.id) : null;
     loadSavedStory(source?.d ?? story, source);
@@ -445,6 +448,27 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   };
 
   const replaceGraphic = (i: number, next: StoryGraphic) => setGraphics(graphics.map((g, j) => j === i ? next : g));
+  const moveGraphic = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0 || from >= graphics.length || to >= graphics.length) return;
+    const next = [...graphics];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    setGraphics(next);
+  };
+  const duplicateGraphic = (index: number) => {
+    const source = graphics[index];
+    if (!source) return;
+    if (graphics.length >= 20) { setError('يمكن إضافة ٢٠ شارة لكل قصة. احذف شارة قبل إضافة أخرى.'); return; }
+    const clone: StoryGraphic = {
+      ...source,
+      lines: [...source.lines],
+      ...(source.fields ? { fields: [...source.fields] } : {}),
+      ...(source.fieldTypes ? { fieldTypes: [...source.fieldTypes] } : {}),
+    };
+    const next = [...graphics];
+    next.splice(index + 1, 0, clone);
+    setGraphics(next);
+  };
   const addGraphic = (graphic: StoryGraphic, focusField?: number) => {
     if (graphics.length >= 20) { setError('يمكن إضافة ٢٠ شارة لكل قصة. احذف شارة قبل إضافة أخرى.'); return; }
     setGraphics([...graphics, graphic]);
@@ -482,9 +506,15 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const canAssist = isOpen && meta.read && canEdit && RbacService.canUseModule(currentUser, 'editorialAi') &&
     editorialDefaults(editorialSettings, currentUser.stationId).editorAssistantEnabled;
   const showAssistant = !!assistantTool && canAssist;
-  const openTool = (mode: StoryTool) => {
-    if (!showAssistant) setAssistantTool(mode);
-    else if (!scriptTool.current?.(mode)) setError('انتظر انتهاء الطلب الحالي قبل تغيير الأداة.');
+  const openTool = (mode: StoryTool, fullDiacritics = false) => {
+    if (!showAssistant) {
+      setAssistantFullDiacritics(fullDiacritics);
+      setAssistantTool(mode);
+    } else if (!scriptTool.current?.(mode, fullDiacritics)) {
+      setError('انتظر انتهاء الطلب الحالي قبل تغيير الأداة.');
+    } else {
+      setAssistantFullDiacritics(fullDiacritics);
+    }
   };
   const titleField = (kind: typeof graphicKinds[number]) =>
     kind.fieldTypes?.findIndex(type => type === 'text' || type === 'long') ?? 0;
@@ -506,6 +536,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       const target = apiService.getBulletinStories(bulletin.id).find(row => row.id === next.id && !row.killed && !row.floated);
       if (!target) { setError('تغيّر ترتيب النشرة ولم تعد القصة متاحة.'); return; }
       setAssistantTool(undefined);
+      setAssistantFullDiacritics(false);
       rundown.onSelect(target);
       requestAnimationFrame(() => {
         const form = editorForm.current;
@@ -688,10 +719,14 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
               id="story-script"
               name="نص المذيع"
               sizeKey="anchor-script"
-              fieldTools={canAssist && <>
-                <FieldTool label="تدقيق لغوي" icon={SpellCheck} onClick={() => openTool('PROOFREAD')} />
-                <FieldTool label="مساعد نص المذيع" tooltip="صياغة نص المذيع" icon={Mic} onClick={() => openTool('TV_REWRITE')} />
-              </>}
+              fieldTools={(canAssist || canEdit) ? <>
+                {canAssist && <>
+                  <FieldTool label="تدقيق لغوي" icon={SpellCheck} onClick={() => openTool('PROOFREAD')} />
+                  <FieldTool label="مساعد نص المذيع" tooltip="صياغة نص المذيع" icon={Mic} onClick={() => openTool('TV_REWRITE')} />
+                  <FieldTool label="تشكيل كامل" tooltip="تشكيل كامل لنص المذيع للقراءة على الهواء" icon={Sparkles} onClick={() => openTool('PROMPTER_POLISH', true)} />
+                </>}
+                {canEdit && <StripDiacriticsButton value={script} fieldLabel="نص المذيع" onStrip={(next) => { setScriptUndo({ before: script, after: next }); setScript(next); }} />}
+              </> : undefined}
               footer={canEdit && scriptUndo && script === scriptUndo.after && <button type="button"
                 className="text-xs font-bold underline text-blue-800" onClick={() => {
                   setScript(scriptUndo.before); setScriptUndo(undefined);
@@ -796,7 +831,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
             </legend>
             {graphics.map((graphic, index) => (
               <StoryGraphicEditor key={index} graphic={graphic} index={index} kinds={graphicKinds} canEdit={canEdit}
+                canMoveUp={index > 0}
+                canMoveDown={index < graphics.length - 1}
+                canDuplicate={graphics.length < 20}
                 onChange={next => replaceGraphic(index, next)}
+                onMoveUp={() => moveGraphic(index, index - 1)}
+                onMoveDown={() => moveGraphic(index, index + 1)}
+                onDuplicate={() => duplicateGraphic(index)}
                 onRemove={() => setGraphics(graphics.filter((_, j) => j !== index))} />
             ))}
             <div className="flex flex-wrap gap-3">
@@ -894,7 +935,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       )}
       </div>
       {showAssistant && <AiNewsCoPilotModal key={storyId} isOpen sidePanel scriptOnly workspace="newsroom"
-        currentTitle={slug} initialMode={assistantTool}
+        currentTitle={slug} initialMode={assistantTool} initialFullDiacritics={assistantFullDiacritics}
         scriptToolRef={scriptTool}
         onAddStrap={strapKind ? text => {
           if (!assistantRevision()) return;
@@ -906,7 +947,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         } : undefined}
         currentContent={script.split('\n').map(line => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join('')}
         getEditorRevision={assistantRevision}
-        onClose={() => setAssistantTool(undefined)}
+        onClose={() => { setAssistantTool(undefined); setAssistantFullDiacritics(false); }}
         onApplyChanges={patch => {
           if (!assistantRevision()) { setError('تغيّرت نسخة القصة أو صلاحية التحرير. راجع القصة قبل المحاولة من جديد.'); return; }
           if (patch.title?.trim()) applySuggestedTitle(patch.title);

@@ -5,7 +5,7 @@ import { dataStore } from '../../services/dataStore';
 import { navigateTo } from '../../services/uiEvents';
 import { notify } from '../../services/notify';
 import { addNewsToRundown, anchorCopyFromNews, canTargetRundown, PULLABLE_NEWS, rundownTargets, type RundownTarget } from '../../services/newsRundown';
-import { matchesQuery } from '../../shared/search';
+import { SearchableSelect } from '../common/SearchableSelect';
 import type { NewsItem, User } from '../../types';
 
 interface Props { news: NewsItem; user: User; dirty?: boolean; onNavigate?: () => void }
@@ -34,14 +34,14 @@ function DestinationPicker({ news, user, dirty, onNavigate, panel, allowed, canc
   useLiveData(['episodes', 'bulletins', 'programs', 'onAir', 'bulletinStories']);
   const [target, selectTarget] = useState(allowed[0]);
   const [id, select] = useState('');
-  const [query, search] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
   const pending = useRef(false);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  const options = rundownTargets(user, target).filter(t => matchesQuery(query, t.label));
+  const options = rundownTargets(user, target);
   const selected = options.find(t => t.id === id);
+  const selectLabel = target === 'episodes' ? 'حلقة البرنامج' : 'النشرة المستهدفة';
   const run = async (more: boolean) => {
     if (pending.current) return;
     pending.current = true;
@@ -65,15 +65,23 @@ function DestinationPicker({ news, user, dirty, onNavigate, panel, allowed, canc
   return <section id={panel} aria-label="اختيار وجهة الخبر" className="w-full min-w-0 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800">
     <div className="flex flex-wrap gap-2">{allowed.map(kind => <button key={kind} type="button" disabled={busy} aria-pressed={target === kind}
       className={button + ' aria-pressed:border-blue-600 aria-pressed:bg-blue-50'}
-      onClick={() => { selectTarget(kind); select(''); search(''); setError(''); }}>{labels[kind]}</button>)}</div>
+      onClick={() => { selectTarget(kind); select(''); setError(''); }}>{labels[kind]}</button>)}</div>
     <p className="text-xs">تُضاف نسخة مستقلة من الملخص أو أول فقرة للمراجعة ويبقى الخبر الأصلي محفوظًا. إذا كان الخبر مرتبطًا بهذه الوجهة، تُفتح نسخته الحالية.</p>
-    <input aria-label="بحث في الوجهات" type="search" disabled={busy} value={query} placeholder="بحث بالاسم أو التاريخ…"
-      onChange={e => { search(e.target.value); select(''); }} className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3" />
-    <select aria-label={target === 'episodes' ? 'حلقة البرنامج' : 'النشرة المستهدفة'} value={selected?.id || ''} disabled={busy}
-      className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2" onChange={e => { select(e.target.value); setError(''); }}>
-      <option value="">{!options.length ? 'لا توجد وجهة متاحة ضمن النتائج' : target === 'episodes' ? 'اختر حلقة البرنامج' : 'اختر نشرة قيد الإعداد'}</option>
-      {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
-    </select>
+    <SearchableSelect
+      key={target}
+      label={selectLabel}
+      aria-label={selectLabel}
+      searchLabel="بحث في الوجهات"
+      searchPlaceholder="بحث بالاسم أو التاريخ…"
+      value={selected?.id || ''}
+      disabled={busy}
+      className="w-full rounded-lg border border-slate-300 bg-white px-2"
+      onChange={next => { select(next); setError(''); }}
+      options={[
+        { value: '', label: !options.length ? 'لا توجد وجهة متاحة ضمن النتائج' : target === 'episodes' ? 'اختر حلقة البرنامج' : 'اختر نشرة قيد الإعداد', fixed: true },
+        ...options.map(o => ({ value: o.id, label: o.label })),
+      ]}
+    />
     {dataStore.collectionHasMore(target) && <button className={button} type="button" disabled={busy} onClick={() => void run(true)}>تحميل المزيد</button>}
     {selected && <p className="break-words text-xs font-semibold">{selected.label}</p>}
     {(dirty || error) && <p role="alert" className="text-rose-700">{dirty ? 'احفظ تعديلات الخبر أولًا.' : error}</p>}

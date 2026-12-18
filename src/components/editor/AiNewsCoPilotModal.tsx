@@ -76,7 +76,7 @@ interface Props {
   isOpen: boolean;
   sidePanel?: boolean;
   scriptOnly?: boolean;
-  scriptToolRef?: React.Ref<(mode: CopilotTemplateMode) => boolean>;
+  scriptToolRef?: React.Ref<(mode: CopilotTemplateMode, fullDiacritics?: boolean) => boolean>;
   onAddStrap?: (text: string) => void;
   onUseIdea?: (text: string) => void;
   sources?: React.ReactNode;
@@ -339,11 +339,12 @@ function OpenCopilot({
     setChosenRewrite([]);
   };
 
-  useImperativeHandle(scriptToolRef, () => next => {
+  useImperativeHandle(scriptToolRef, () => (next, nextFull) => {
     if (request.current || busy || !scriptOnly || workspace !== 'newsroom') return false;
-    if (mode !== next) {
+    if (mode !== next || fullDiacritics !== Boolean(nextFull)) {
       clearResult();
       setMode(next);
+      setFullDiacritics(Boolean(nextFull));
     }
     return true;
   });

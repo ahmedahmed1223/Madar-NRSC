@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnnouncementBody } from "../components/announcements/AnnouncementBody";
 import { AnnouncementComposer } from "../components/announcements/AnnouncementComposer";
 import { Modal } from "../components/common/Modal";
+import { SkeletonRows } from "../components/common/SkeletonRows";
 import { announcementsApi } from "../services/announcements";
 import { confirmDialog } from "../services/dialogs";
 import { apiService } from "../services/api";
@@ -296,11 +297,7 @@ export function AnnouncementsView({
 						</button>
 					</div>
 				</div>
-				{loading && (
-					<p role="status" className="py-5 text-center text-sm text-slate-600">
-						جارٍ تحميل التعاميم…
-					</p>
-				)}
+				{loading && <SkeletonRows label="جارٍ تحميل التعاميم…" rows={3} variant="cards" />}
 				{!loading && !error && visibleRows.length === 0 && (
 					<p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600">
 						{query ? "لا توجد نتائج تطابق البحث." : "لا توجد تعاميم محفوظة."}

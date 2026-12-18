@@ -15,6 +15,7 @@ import { CalendarClock, ChevronLeft, ChevronRight, FileSpreadsheet, Plus, Search
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { ProductionNameField } from '../components/common/ProductionNameField';
+import { SkeletonRows } from '../components/common/SkeletonRows';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
@@ -460,7 +461,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
             </select>
             {days > 1 && <span>حتى <bdi>{dates.at(-1)}</bdi></span>}
           </label>
-          {dayLoading && <p role="status" className="text-sm text-slate-700">جارٍ تحميل نشرات الفترة…</p>}
+          {dayLoading && <SkeletonRows label="جارٍ تحميل نشرات الفترة…" rows={3} className="rounded-2xl border border-slate-200 bg-white p-4" />}
           {dayFailed && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3">
             <p role="status" className="text-sm text-amber-900">تعذّر تحديث نشرات التاريخ المحدد. تظهر البيانات المتاحة على الجهاز.</p>
             <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-white"
