@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveData } from '../hooks/useLiveData';
 import { useAirConnection } from '../hooks/useAirConnection';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
@@ -30,6 +30,11 @@ export function WallboardView() {
     cards: apiService.getCards(),
     zone: stationTimeZone(apiService.getSettings().defaultTimezone),
   }), [revision]);
+  // Remember when the server link was last healthy, so a frozen screen says so instead of looking live.
+  const lastLive = useRef(Date.now());
+  if (connected) lastLive.current = now;
+  const stale = !connected;
+  const updatedLabel = new Date(lastLive.current).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'short' });
   const live = data.sessions.filter(session => session.status === 'LIVE');
   const liveIds = new Set(live.map(session => session.episodeId));
   const liveShows = live.map(session => {
@@ -60,6 +65,7 @@ export function WallboardView() {
         </header>
         <div className="mt-4">
           <AirSourceStatus connected={connected} />
+          {stale && <p role="status" className="mt-2 text-sm font-semibold text-amber-300">آخر تحديث مؤكد للبيانات: <bdi dir="ltr">{updatedLabel}</bdi> — قد تكون المعروضات متأخرة</p>}
         </div>
         {liveShows.length > 0 && (
           <section aria-label="على الهواء الآن" className="mt-5 rounded-2xl border border-red-500/60 bg-red-950/40 p-4 sm:p-5">
@@ -87,7 +93,7 @@ export function WallboardView() {
         <div className="mt-6 grid gap-6 lg:grid-cols-[1.2fr_1fr]">
           <section className="min-w-0 border-slate-800 lg:border-e lg:pe-6">
             <h2 className="text-lg font-semibold text-slate-300 md:text-2xl">البث القادم</h2>
-            {!next.length ? <p className="mt-4 text-slate-400">لا بث مجدول في دفتر البث.</p> : (
+            {!next.length ? <p className="mt-4 text-slate-300">لا بث مجدول في دفتر البث.</p> : (
               <ol className="mt-3 divide-y divide-slate-800">{next.map(({ show, remaining }) => (
                 <li key={show.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
                   <strong className="min-w-0 [overflow-wrap:anywhere] text-lg md:text-2xl">{show.title}</strong>
@@ -98,13 +104,13 @@ export function WallboardView() {
           </section>
           <section className="min-w-0">
             <h2 className="text-lg font-semibold text-rose-300 md:text-2xl">العاجل · {activeBreaking.length}</h2>
-            {!breaking.length ? <p className="mt-4 text-slate-400">لا عواجل نشطة.</p> : <ul className="mt-3 space-y-3">
+            {!breaking.length ? <p className="mt-4 text-slate-300">لا عواجل نشطة.</p> : <ul className="mt-3 space-y-3">
               {breaking.map(item => <li key={item.id} className="border-s-2 border-rose-400 ps-3 [overflow-wrap:anywhere] text-lg">{item.title}</li>)}
             </ul>}
           </section>
           <section className="border-t border-slate-800 pt-4">
             <h2 className="text-lg font-semibold text-slate-300 md:text-2xl">المراسلون على الهواء</h2>
-            {!liveReports.length ? <p className="mt-3 text-slate-400">لا مداخلات ميدانية مسجّلة الآن.</p> : <ul className="mt-3 space-y-2">
+            {!liveReports.length ? <p className="mt-3 text-slate-300">لا مداخلات ميدانية مسجّلة الآن.</p> : <ul className="mt-3 space-y-2">
               {liveReports.map(report => <li key={report.id} className="text-lg"><strong className="text-emerald-300">{report.name}</strong> · {report.title}</li>)}
             </ul>}
           </section>
@@ -129,6 +135,7 @@ export function WallboardView() {
             <h1 className="no-strap text-xl font-bold text-white sm:text-2xl md:text-3xl [overflow-wrap:anywhere]">شاشة غرفة الأخبار</h1>
           </div>
           <AirSourceStatus connected={connected} tone="dark" />
+          {stale && <p role="status" className="text-sm font-semibold text-amber-300">آخر تحديث مؤكد للبيانات: <bdi dir="ltr">{updatedLabel}</bdi> — قد تكون المعروضات متأخرة</p>}
         </div>
         <time dir="ltr" aria-live="off" className="font-mono text-2xl font-bold tracking-tight tabular-nums text-white sm:text-4xl md:text-5xl">
           {new Date(now).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'medium' })}

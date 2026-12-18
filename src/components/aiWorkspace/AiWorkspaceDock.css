@@ -617,6 +617,13 @@
 	outline: 2px solid var(--color-blue-600, #2563eb);
 	outline-offset: 3px;
 }
+/* Reserve room under the page so the floating launcher never hides the last row's actions. */
+body:has(.aiw-launcher:not(.aiw-launcher-positioned)) #app-main {
+	padding-bottom: 5.5rem;
+}
+html:has(.aiw-launcher:not(.aiw-launcher-positioned)) {
+	scroll-padding-bottom: 5.5rem;
+}
 /* The preparation conversation already offers assistant controls in its header. */
 body:has([data-preparation-tool="assistant"][aria-pressed="true"]) .aiw-launcher:not(.aiw-launcher-positioned) {
 	display: none;

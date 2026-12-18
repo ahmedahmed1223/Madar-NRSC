@@ -66,3 +66,27 @@ export async function disablePush(): Promise<void> {
   await apiService.removePushSubscription(sub.endpoint);
   await sub.unsubscribe();
 }
+
+/** Platform hints for the usual reasons a push is accepted but never shown (OS settings, iOS home-screen rule). */
+export function deviceDeliveryTips(ua: string, standalone: boolean): string[] {
+  const tips: string[] = [];
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && /Mobile/i.test(ua));
+  const android = /Android/i.test(ua);
+  const firefox = /Firefox\//i.test(ua);
+  const safari = /Safari\//i.test(ua) && !/Chrome|Chromium|CriOS|FxiOS|Edg\//i.test(ua);
+  if (ios) {
+    tips.push(standalone
+      ? 'آيفون/آيباد: تأكد من السماح لتطبيق مدار في الإعدادات ← الإشعارات، وأن وضع التركيز لا يحجبه.'
+      : 'آيفون/آيباد: لا تصل التنبيهات من المتصفح. افتح مدار في Safari ثم «مشاركة ← إضافة إلى الشاشة الرئيسية»، وشغّله من الأيقونة ثم فعّل التنبيهات (iOS 16.4 أو أحدث).');
+  } else if (android) {
+    tips.push('أندرويد: اسمح بإشعارات المتصفح من إعدادات النظام ← التطبيقات، وأوقف «تحسين البطارية» له حتى لا تتأخر التنبيهات.');
+  } else if (safari) {
+    tips.push('Safari على ماك: اسمح لـ Safari في إعدادات النظام ← الإشعارات، ثم اسمح لموقع مدار في Safari ← الإعدادات ← مواقع الويب ← الإشعارات.');
+  } else if (firefox) {
+    tips.push('Firefox: اسمح لـ Firefox بالإشعارات في إعدادات نظام التشغيل، وتأكد أن الموقع غير محظور في إعدادات الخصوصية ← الأذونات ← الإشعارات.');
+  } else {
+    tips.push('اسمح للمتصفح بالإشعارات في إعدادات نظام التشغيل، وتأكد أن وضع «عدم الإزعاج» غير مفعّل.');
+  }
+  tips.push('إذا قُبلت التجربة ولم تظهر، استخدم «تجديد التسجيل» ثم أعد التجربة؛ وإن استمر الأمر أبلغ مدير النظام ليراجع سجل الخادم.');
+  return tips;
+}

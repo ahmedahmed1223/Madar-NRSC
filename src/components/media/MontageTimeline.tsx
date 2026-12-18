@@ -100,7 +100,7 @@ export function MontageTimeline({
               </button>
             );
           })}
-          <span className="pointer-events-none absolute inset-y-0 w-0.5 bg-blue-900" style={{ left: `min(calc(100% - 2px), ${progress}%)` }} aria-hidden="true" />
+          <span className="pointer-events-none absolute inset-y-0 w-0.5 bg-blue-900" style={{ insetInlineStart: `min(calc(100% - 2px), ${progress}%)` }} aria-hidden="true" />
         </div>
       </div>
     </div>}

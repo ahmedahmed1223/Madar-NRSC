@@ -596,7 +596,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
 
       {initialTab !== 'BREAKING' && <section aria-label="متابعة الديسك" className="min-w-0 border-b border-slate-200 pb-1">
-        <div className="flex items-center gap-1 overflow-x-auto py-1" role="group" aria-label="فرز المسؤوليات">
+        <div className="flex flex-wrap items-center gap-1 py-1 sm:flex-nowrap sm:overflow-x-auto" role="group" aria-label="فرز المسؤوليات">
           {Array.from(desk.filters, ([key, ids]) => <button key={key} type="button" aria-pressed={deskFilter === key}
             onClick={() => {
               setActiveTab(key === 'quality' || key === 'decision' ? 'UNDER_REVIEW' : 'ALL');
@@ -618,7 +618,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 setDeskEditor(deskEditor === row.userId ? '' : row.userId);
               }}>{row.name} · {row.count}</button></li>)}</ul>
           {scheduledDeadlines.slice(0, deadlineLimit).map(row => <button type="button" key={row.newsId}
-            className="block min-h-11 text-start text-blue-700 underline" onClick={event => showPreview(sourceList.find(n => n.id === row.newsId)!, event.currentTarget)}>
+            className="block min-h-11 max-w-full text-start text-blue-700 underline [overflow-wrap:anywhere]" onClick={event => showPreview(sourceList.find(n => n.id === row.newsId)!, event.currentTarget)}>
             {row.destination!.title} · {sourceList.find(n => n.id === row.newsId)?.title} · {reviewDeadlineLabel(row, reviewNow)}
           </button>)}
           {deadlineLimit < scheduledDeadlines.length && <button type="button" className="min-h-11 font-semibold" onClick={() => setDeadlineLimit(n => n + 10)}>

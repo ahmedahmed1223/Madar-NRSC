@@ -6,6 +6,11 @@ import { writeNotification } from './notifications';
 import { notifyBulletinSourceCorrections } from './bulletinSourceCorrectionNotices';
 import type { CreateCorrectionInput, NewsCorrection } from '../shared/newsCorrections';
 import type { CorrectionDestination, DestinationReview } from '../shared/newsCorrections';
+import { BULLETIN_STATUSES } from '../shared/bulletins';
+import { EPISODE_STATUS_LABELS } from '../shared/labels';
+
+const bulletinStatusName = (status: string) => BULLETIN_STATUSES.find(s => s.id === status)?.name || status;
+const episodeStatusName = (status: string) => EPISODE_STATUS_LABELS[status] || status;
 
 export function correctionDestinations(db: NewsroomDatabase, auth: AuthContext, id: string) {
   const destinations: CorrectionDestination[] = [];
@@ -14,14 +19,14 @@ export function correctionDestinations(db: NewsroomDatabase, auth: AuthContext, 
     const parent = db.getRow('bulletins', row.d.bulletinId);
     if (!parent || parent.d.deletedAt || !canRead(auth, 'bulletins', parent.d) ||
         !canRead(auth, 'bulletinStories', row.d, (c, key) => db.getRow(c, key)?.d)) continue;
-    destinations.push({ key: 'story-' + row.id, label: [parent.d.title, row.d.slug, parent.d.status].join(' · '),
+    destinations.push({ key: 'story-' + row.id, label: [parent.d.title, row.d.slug, bulletinStatusName(parent.d.status)].filter(Boolean).join(' · '),
       owner: parent.d.editorName || row.d.writerName || 'غير محدد', version: parent.v + '/' + row.v });
   }
   for (const row of db.listCollection('episodes')) {
     if (row.d.deletedAt || !canRead(auth, 'episodes', row.d)) continue;
     for (const segment of row.d.rundown || []) {
       if (!segment.id || segment.newsId !== id) continue;
-      destinations.push({ key: 'episode-' + row.id + '/' + segment.id, label: [row.d.title, segment.title, row.d.status].join(' · '),
+      destinations.push({ key: 'episode-' + row.id + '/' + segment.id, label: [row.d.title, segment.title, episodeStatusName(row.d.status)].filter(Boolean).join(' · '),
         owner: row.d.producerName || row.d.presenterName || 'غير محدد', version: String(row.v) });
     }
   }
