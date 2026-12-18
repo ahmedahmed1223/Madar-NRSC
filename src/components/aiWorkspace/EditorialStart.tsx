@@ -39,6 +39,7 @@ export function TurnContext(props: {
   starting?: boolean; historyAvailable?: boolean; webAvailable?: boolean;
   personal: boolean; shared: boolean; project: boolean; agent?: string; domain?: Domain;
   activeRecordAttached?: boolean; useTools?: boolean; transcriptCount?: number;
+  addable?: { label: string; add: () => void }[];
   onRemoveHistory?: () => void; onRemoveActiveRecord?: () => void; onRemoveTools?: () => void;
   evidence: readonly StudioEvidenceHit[];
 }) {
@@ -76,6 +77,14 @@ export function TurnContext(props: {
           aria-label={'استبعاد ' + chip.text + ' من الإرسال'} onClick={chip.remove}><X size={12} aria-hidden/></button>}
       </li>)}
     </ul>
+    {!!props.addable?.length && <details className="aiw-add-context">
+      <summary aria-label="إضافة سياق إلى الطلب">+ إضافة سياق</summary>
+      <ul>{props.addable.map(item => <li key={item.label}>
+        <button type="button" disabled={props.sending} onClick={event => {
+          item.add();
+          event.currentTarget.closest('details')?.removeAttribute('open');
+        }}>{item.label}</button></li>)}</ul>
+    </details>}
     {props.onFollow && <button type="button" aria-label="متابعة سياق المحادثة" aria-pressed={props.following}
       title={props.following ? 'إيقاف متابعة السياق' : 'إرفاق آخر الرسائل مع أسئلة المتابعة. يُستثنى السجل من بحث الويب.'}
       disabled={props.sending} onClick={props.onFollow}>

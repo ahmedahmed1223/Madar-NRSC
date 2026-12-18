@@ -199,3 +199,17 @@
 .aiw-chip-remove:hover:enabled { background: var(--color-slate-200); }
 .aiw-chip-remove:focus-visible { outline: 2px solid var(--color-blue-600); outline-offset: 1px; }
 @media (pointer: coarse) { .aiw-chip-remove { inline-size: 2rem; block-size: 2rem; } }
+
+.aiw-add-context { position: relative; }
+.aiw-add-context > summary {
+  display: inline-flex; align-items: center; min-block-size: 1.75rem; padding-inline: .6rem; cursor: pointer; list-style: none;
+  border: 1px dashed var(--color-blue-400, #60a5fa); border-radius: 2rem; color: var(--color-blue-800); font-size: .78rem; font-weight: 600;
+}
+.aiw-add-context > summary::-webkit-details-marker { display: none; }
+.aiw-add-context > summary:focus-visible { outline: 2px solid var(--color-blue-600); outline-offset: 2px; }
+.aiw-add-context ul {
+  position: absolute; inset-inline-start: 0; inset-block-end: calc(100% + .25rem); z-index: 5; margin: 0; padding: .25rem; list-style: none;
+  min-inline-size: 12rem; background: var(--color-white); border: 1px solid var(--color-slate-300); border-radius: .75rem; box-shadow: 0 6px 18px rgb(15 23 42 / .15);
+}
+.aiw-dock .aiw-add-context ul button { max-width: none; inline-size: 100%; text-align: start; padding: .4rem .6rem; border-radius: .5rem; min-height: 40px; }
+.aiw-dock .aiw-add-context ul button:hover { background: var(--color-blue-50); }
