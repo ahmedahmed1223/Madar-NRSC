@@ -1,4 +1,5 @@
 import { BOOKING_CONFLICT_MESSAGE } from '../shared/planning';
+import { cardAccountScopeKey } from './accountStationScope';
 import { PULLABLE_NEWS } from '../shared/newsRundown';
 import { coverageRecordAccess } from './coverageAccess';
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
@@ -64,6 +65,7 @@ import { checkProductionStationWrite, isProductionStationBindingRehearsal, persi
 import { notifyUser, suggestTaskResume, cardPeopleContext, settleCardNotifications, resolveCardActions, resolveStoryActions, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
 
 const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions', 'rosterPlans']);
+const ACCOUNT_STATION_READ_BOUND = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'requests']);
 const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'requests', 'comments', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
 export const MAX_ENTITY_BYTES = 512 * 1024;
 
@@ -201,6 +203,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
           return { ok: false, code: 'FORBIDDEN', message: 'استخدم سلة المحذوفات لاستعادة المهمة' } as SyncOpResult;
         }
+        if (current && auth.user.stationScopeIds != null && ACCOUNT_STATION_READ_BOUND.has(collection) &&
+            !context.visible(auth, current, true)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'هذا السجل خارج نطاق إشرافك' } as SyncOpResult;
+        }
         if (current && PRODUCTION_READ_BOUND.has(collection) && !context.visible(auth, current, restore)) {
           return { ok: false, code: 'FORBIDDEN', message: 'هذه المادة الإنتاجية غير متاحة لك' } as SyncOpResult;
         }
@@ -253,6 +259,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             if (before.deletedAt) return { ok: true, row: context.readableRow(auth, current) } as SyncOpResult;
             const after = { ...before, deletedAt: new Date().toISOString() };
             const row = context.db.writeRow(collection, id, after, current.p, auth.user.id);
+            if (collection === 'tasks') context.db.setMeta('account_station_binding_rev', String(context.db.currentRev()));
             if (collection === 'tasks') updateWorkReminders(context.db, collection, id, null);
             context.auditLifecycle(collection, before, after, auth, ip);
             return { ok: true, row: context.readableRow(auth, row) } as SyncOpResult;
@@ -261,6 +268,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           // `tasks` always takes the `taskTrash` soft-delete branch above and purges in retention.ts.
           const workUploadIds = collection === 'productionCards' ? workUploadIdsFromEntity(before) : [];
           const row = context.db.deleteRow(collection, id, auth.user.id)!;
+          if (['users', 'productionCards', 'requests'].includes(collection)) {
+            context.db.setMeta('account_station_binding_rev', String(context.db.currentRev()));
+          }
           if (collection === 'bulletinStories' && before) resolveStoryActions(context.db, before);
           if (collection === 'productionCards') settleCardNotifications(context.db, id);
           if (collection === 'users') {
@@ -846,6 +856,15 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         const bookingRebound = before && collection === 'bookings' && before.resourceId !== after.resourceId
           && context.lookup('resources', before.resourceId)?.stationId !== context.lookup('resources', after.resourceId)?.stationId;
         if (stationRebound || bookingRebound) context.db.setMeta('station_binding_rev', String(context.db.currentRev()));
+        // Readers with an explicit account fence must discard records that became invisible
+        // after a rebind. Ordinary accounts retain their existing bootstrap/change stamp.
+        if (before && (
+          collection === 'users' && before.stationId !== after.stationId ||
+          collection === 'tasks' && (before.stationId !== after.stationId || taskAssigneeId(before) !== taskAssigneeId(after)) ||
+          collection === 'requests' && (before.stationId !== after.stationId || before.requesterId !== after.requesterId) ||
+          collection === 'productionCards' && cardAccountScopeKey(before) !== cardAccountScopeKey(row.d) ||
+          ACCOUNT_STATION_READ_BOUND.has(collection) && before.deletedAt !== after.deletedAt
+        )) context.db.setMeta('account_station_binding_rev', String(context.db.currentRev()));
         if (collection === 'news' || collection === 'requests' || collection === 'productionCards') {
           publishMessageWorkAttachments(context.db, collection, id, before, row.d, auth);
         }

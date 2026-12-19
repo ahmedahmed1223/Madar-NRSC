@@ -989,6 +989,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
         canEditStation={!userToEdit || (userToEdit.id === currentUser.id ? canEditOwnStation(can) : canManageRoles)}
         canSetPassword={canCreate}
         canReadModulePolicy={can('system.settings')}
+        canSetStationScope={canManageRoles && can('system.settings') && ['ADMIN', 'SUPER_ADMIN'].includes(currentUser.role) && userToEdit?.id !== currentUser.id}
       />
 
       <RoleEditModal

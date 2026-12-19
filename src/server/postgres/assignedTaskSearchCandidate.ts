@@ -70,6 +70,7 @@ const TIME_BUDGET_MS = 1200;
 const unavailable={kind:'unavailable'} as const;
 const unsupported={kind:'unsupported'} as const;
 export function topologySupportsAssignedSearch(settings:SystemSettings|null,user:User):boolean {
+  if (user.stationScopeIds != null) return false; // The native slice does not model the account fence.
   const stations=settings?.stations;
   if (!Array.isArray(stations)||stations.length===0||stations.length>MAX_STATIONS) return false;
   if (stations.length===1) {

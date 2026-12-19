@@ -1,3 +1,4 @@
+import { taskInAccountScope } from "./accountStationScope";
 import { assignedWorkOnly, taskAssigneeId } from "../shared/assignedWork";
 import type { EntityRow } from "../shared/collections";
 import { stationTimeZone } from "../shared/dates";
@@ -63,7 +64,8 @@ export function operationalReport(
 		),
 	);
 	for (const row of db.listCollection("tasks")) {
-		if (!row.d || row.d.deletedAt || !visible(row)) continue;
+		if (!row.d || row.d.deletedAt || !visible(row) ||
+			!taskInAccountScope(auth.user, row.d, (collection, id) => db.getRow(collection, id)?.d)) continue;
 		const task = row.d;
 		rows.push({
 			id: `task:${row.id}`,

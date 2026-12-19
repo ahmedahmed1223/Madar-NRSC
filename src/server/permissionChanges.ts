@@ -157,7 +157,7 @@ export function accountStationError(
   settings?: AccountStationSettings,
 ): string | null {
   if (actor.id === target.id || actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN') return null;
-  if (!actor.stationId && !actor.managedStationIds?.length && !actor.managedGroupIds?.length) return null;
+  if (actor.stationScopeIds == null && !actor.stationId && !actor.managedStationIds?.length && !actor.managedGroupIds?.length) return null;
   return target.stationId && stationScope(stationsOf(settings), actor, stationGroupsOf(settings)).has(target.stationId)
     ? null : 'هذا الحساب خارج نطاق محطاتك.';
 }

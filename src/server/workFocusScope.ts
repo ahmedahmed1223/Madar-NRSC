@@ -1,5 +1,5 @@
 import { departmentsOf, departmentsLedBy, departmentStationIds, findDepartmentId } from '../shared/departments';
-import { stationChildrenIds, stationGroupsOf, stationsOf } from '../shared/stations';
+import { hasStationScopeRestriction, stationChildrenIds, stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { stationTimeZone } from '../shared/dates';
 import { stationWall } from '../shared/stationTime';
@@ -16,8 +16,10 @@ export function focusScope(auth: AuthContext, settings: SystemSettings) {
   const active = departments.filter(department => !department.archived);
   const deptStations = new Map(active.map(dept => [dept.id, departmentStationIds(dept, departments)]));
   const groups = stationGroupsOf(settings);
-  const unrestricted = user.role === 'ADMIN' || user.role === 'SUPER_ADMIN' ||
-    user.role === 'GENERAL_MANAGER' && !user.stationId && !user.managedStationIds?.length && !user.managedGroupIds?.length;
+  const restricted = hasStationScopeRestriction(user);
+  const ceiling = restricted ? stationScope(stations, user, groups) : undefined;
+  const unrestricted = !restricted && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN' ||
+    user.role === 'GENERAL_MANAGER' && !user.stationId && !user.managedStationIds?.length && !user.managedGroupIds?.length);
   const managedStations = new Set<string>();
   if (['MAIN_STATION_MANAGER', 'STATION_MANAGER', 'GENERAL_MANAGER'].includes(user.role)) {
     const managedGroups = groups.filter(group => user.managedGroupIds?.includes(group.id));
@@ -28,10 +30,11 @@ export function focusScope(auth: AuthContext, settings: SystemSettings) {
       }
     }
   }
+  if (ceiling) for (const id of [...managedStations]) if (!ceiling.has(id)) managedStations.delete(id);
   const led = new Set(departmentsLedBy(user.id, active).map(department => department.id));
   const ownDept = findDepartmentId(user, departments);
   const servesStation = (dept: string, station: string) => deptStations.has(dept) && (deptStations.get(dept)?.includes(station) ?? true);
-  const headAt = (dept: string, station: string) => led.has(dept) && (deptStations.get(dept)?.includes(station) ?? station === user.stationId);
+  const headAt = (dept: string, station: string) => (!ceiling || ceiling.has(station)) && led.has(dept) && (deptStations.get(dept)?.includes(station) ?? station === user.stationId);
   const canManage = !assignedWorkOnly(auth.can) && (unrestricted || managedStations.size > 0 || led.size > 0);
 
   function manages(scope: Scope) {
@@ -48,8 +51,8 @@ export function focusScope(auth: AuthContext, settings: SystemSettings) {
       return !!bound?.length && bound.every(station => managedStations.has(station) || headAt(dept, station));
     });
   }
-  const visibleStation = (station: string) => unrestricted || station === user.stationId || managedStations.has(station) ||
-    [...led].some(dept => headAt(dept, station));
+  const visibleStation = (station: string) => (!ceiling || ceiling.has(station)) && (unrestricted ||
+    station === user.stationId || managedStations.has(station) || [...led].some(dept => headAt(dept, station)));
   function visible(scope: Scope) {
     if (unrestricted || manages(scope)) return true;
     if (!scope.departmentIds.length) return !scope.stationIds.length || scope.stationIds.some(visibleStation);
@@ -57,7 +60,7 @@ export function focusScope(auth: AuthContext, settings: SystemSettings) {
       if (!scope.stationIds.length && !deptStations.get(dept) && (dept === ownDept || led.has(dept))) return true;
       const selected = scope.stationIds.length ? scope.stationIds : stationIds;
       return selected.some(station => servesStation(dept, station) &&
-        (managedStations.has(station) || headAt(dept, station) || dept === ownDept && station === user.stationId));
+        (!ceiling || ceiling.has(station)) && (managedStations.has(station) || headAt(dept, station) || dept === ownDept && station === user.stationId));
     });
   }
   const valid = (scope: Scope) => scope.stationIds.every(id => stationIds.includes(id) &&
