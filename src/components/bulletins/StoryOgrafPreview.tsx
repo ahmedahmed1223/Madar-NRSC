@@ -22,6 +22,10 @@ export function StoryOgrafPreview({ mediaUrl, cue }: { mediaUrl: string; cue: St
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
   const [metadataReady, setMetadataReady] = useState(false);
+  const [duration, setDuration] = useState(0);
+  const [position, setPosition] = useState(0);
+  const [paused, setPaused] = useState(true);
+  const clock = (seconds: number) => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds) % 60).padStart(2, '0');
   const { templateId, title, subtitle, inMs, outMs } = cue;
 
   useEffect(() => {
@@ -99,11 +103,37 @@ export function StoryOgrafPreview({ mediaUrl, cue }: { mediaUrl: string; cue: St
 
   return <div className="space-y-2" aria-label="معاينة OGraf خارج الهواء">
     <div ref={surface} className="theme-fixed relative aspect-video overflow-hidden rounded-xl bg-slate-950">
-      <video ref={video} src={mediaUrl} controls controlsList="nofullscreen noremoteplayback" disablePictureInPicture
-        playsInline preload="metadata" aria-label="فيديو معاينة OGraf" onLoadedMetadata={() => setMetadataReady(true)}
+      <video ref={video} src={mediaUrl} disablePictureInPicture disableRemotePlayback
+        playsInline preload="metadata" aria-label="فيديو معاينة OGraf"
+        onLoadedMetadata={event => {
+          const length = event.currentTarget.duration;
+          setMetadataReady(Number.isFinite(length) && length > 0);
+          setDuration(Number.isFinite(length) ? length : 0);
+        }}
+        onTimeUpdate={event => setPosition(event.currentTarget.currentTime)}
+        onPlay={() => setPaused(false)} onPause={() => setPaused(true)} onEnded={() => setPaused(true)}
         onError={() => setError('تعذر فتح ملف الفيديو من المكتبة. تحقّق من صلاحية الوصول والترميز.')}
         className="absolute inset-0 size-full object-contain" />
       <div ref={stage} dir="ltr" className="pointer-events-none absolute start-0 top-0 h-[1080px] w-[1920px] origin-top-left" />
+    </div>
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
+      <button type="button" disabled={!metadataReady || !!error} className="min-h-11 rounded-lg border border-slate-300 px-3 text-xs font-bold text-blue-700 disabled:opacity-50"
+        onClick={() => {
+          const media = video.current;
+          if (!media) return;
+          if (media.paused || media.ended) void media.play().catch(() => setError('تعذّر تشغيل فيديو المعاينة.'));
+          else media.pause();
+        }}>{paused ? 'تشغيل المعاينة' : 'إيقاف المعاينة مؤقتًا'}</button>
+      <input aria-label="موضع معاينة القصة" aria-valuetext={clock(position)} dir="ltr" aria-disabled={!metadataReady || !!error}
+        type="range" min={0} max={duration || 1} step={0.05} value={position}
+        disabled={!metadataReady || !!error} className="min-h-11 w-full min-w-0 accent-blue-600"
+        onChange={event => {
+          const media = video.current;
+          if (!media) return;
+          media.currentTime = event.currentTarget.valueAsNumber;
+          setPosition(media.currentTime);
+        }} />
+      <span dir="ltr" className="whitespace-nowrap text-xs tabular-nums text-slate-600">{clock(position)} / {clock(duration)}</span>
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
       <span className="text-slate-600">معاينة فقط · خارج الهواء</span>

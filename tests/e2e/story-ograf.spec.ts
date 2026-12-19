@@ -39,6 +39,8 @@ test('a rundown story previews and restores an OGraf cue, then exports only afte
     await ograf.getByRole('button', { name: 'معاينة فوق الفيديو' }).click();
     const video = ograf.locator('video');
     await expect(video).toBeVisible();
+    await expect(video).not.toHaveAttribute('controls', '');
+    await expect(ograf.getByRole('slider', { name: 'موضع معاينة القصة' })).toBeEnabled();
     await ograf.getByRole('button', { name: 'اذهب إلى بداية الشارة' }).click();
     await expect(ograf.getByText('تابعوا التغطية', { exact: true })).toBeVisible();
     await expect(ograf.getByText('تنويه', { exact: true }).last()).toBeVisible();
