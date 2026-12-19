@@ -187,6 +187,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [mobileWorkspaceTabsOpen, setMobileWorkspaceTabsOpen] = useState(false);
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
   const [workspaceOpenRequest, requestAssistant] = useState<string>();
+  const [tourOfferSlot, setTourOfferSlot] = useState<HTMLDivElement | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [tickerSettings, setTickerSettings] = useState(false);
   // Shared across all workstations and enforced by the server.
@@ -1413,6 +1414,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           <main id="app-main" tabIndex={-1} data-layout={workspaceLayoutFor(activeNav, Boolean(activeBulletinId))}
             style={workspaceStyle}
             className="workspace-content flex-1 w-full mx-auto pb-12">
+            {screenAllowed && activeNav === 'dashboard' && <div ref={setTourOfferSlot} className="mb-4 empty:hidden" />}
             <ViewErrorBoundary key={`${activeNav}:${activeBulletinId || ''}:${selectedEpisodeId || ''}`} onHome={() => setActiveNav('dashboard')}>
             <Suspense
               fallback={<div role="status" className="workspace-loading text-sm font-semibold text-slate-600">جارٍ تحميل {screenTitle(activeNav).split(' · ')[0]}…</div>}
@@ -1962,7 +1964,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         </div>
       </div>
 
-      <TourHost currentUser={currentUser} />
+      <TourHost currentUser={currentUser} offerSlot={tourOfferSlot} />
       {workspaceScope && draftDatabase && assistantAvailable && (
         <div hidden={isMobileSidebarOpen} inert={isMobileSidebarOpen || undefined} className={isMobileSidebarOpen ? 'hidden' : 'contents'}>
         <Suspense fallback={null}>

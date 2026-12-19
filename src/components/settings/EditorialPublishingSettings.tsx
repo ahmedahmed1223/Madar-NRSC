@@ -14,6 +14,16 @@ import { dataStore } from '../../services/dataStore';
 const field = 'block w-full min-h-11 mt-1 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-900';
 const read = () => apiService.getSettings().editorialPublishing ?? emptyEditorialPublishing();
 
+// PostgreSQL JSON objects may arrive in a different key order from the form.
+// Keep list order significant (rules and tags), but compare object contents.
+function settingsSnapshot(value: unknown) {
+  return JSON.stringify(value, (_key, item: unknown) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  });
+}
+
+
 export function EditorialPublishingSettings() {
   const [baseline, setBaseline] = useState(read);
   const [stylebook, setStylebook] = useState(baseline.stylebook);
@@ -25,8 +35,9 @@ export function EditorialPublishingSettings() {
   const preferredTags = [...new Set(tags.split(/[\s,،]+/).filter(Boolean).map(tag => tag.startsWith('#') ? tag : `#${tag}`))];
   const undo = draftTitleUndo ?? { enabled: false, windowMinutes: NEWS_DRAFT_TITLE_UNDO_DEFAULT_MINUTES };
   const next = { preferredTags, stylebook, ...(draftTitleUndo ? { draftTitleUndo } : {}) };
-  const dirty = JSON.stringify(next) !== JSON.stringify(baseline) || tags !== baseline.preferredTags.join(' ');
-  const undoChanged = JSON.stringify(draftTitleUndo) !== JSON.stringify(baseline.draftTitleUndo);
+  const undoChanged = settingsSnapshot(draftTitleUndo) !== settingsSnapshot(baseline.draftTitleUndo);
+  const dirty = undoChanged || settingsSnapshot(stylebook) !== settingsSnapshot(baseline.stylebook) ||
+    tags !== baseline.preferredTags.join(' ');
   const settingsLabel = undoChanged ? 'حفظ إعدادات التحرير' : 'حفظ دليل الأسلوب والوسوم';
   useSettingsFormGuard(dirty, saving);
   const discard = () => {
@@ -61,14 +72,14 @@ export function EditorialPublishingSettings() {
   const describeRule = (value: StylebookRules[keyof StylebookRules]) => typeof value === 'string' ? examples[value] :
     value.map(pair => (pair.term || 'عبارة فارغة') + ' ← ' + (pair.replacement || 'حذف')).join('، ');
   for (const key of Object.keys(labels) as (keyof StylebookRules)[]) {
-    if (JSON.stringify(baseline.stylebook[key]) === JSON.stringify(stylebook[key])) continue;
+    if (settingsSnapshot(baseline.stylebook[key]) === settingsSnapshot(stylebook[key])) continue;
     changes.push({ key, label: labels[key], before: describeRule(baseline.stylebook[key]), after: describeRule(stylebook[key]),
       revert: () => update(key, baseline.stylebook[key]) });
   }
 
   const save = async () => {
     if (saving || !dirty) return;
-    if (JSON.stringify(read()) !== JSON.stringify(baseline)) {
+    if (settingsSnapshot(read()) !== settingsSnapshot(baseline)) {
       setError('تغيّر دليل الأسلوب لدى زميل آخر. أعد فتح الإعدادات لمراجعة النسخة الحالية.');
       return;
     }
