@@ -49,7 +49,7 @@ import { templateChangeError } from '../shared/workflowTemplates';
 import { screensError } from '../shared/screens';
 import { permissionTargetRestriction } from '../shared/permissionsWorkspace';
 import { canReadMessage, chatReadsError, conversationChangeError, parseChannel, sendError, splitMessageFocus } from '../shared/chat';
-import { stationsOf, stationGroupsOf, stationScope } from '../shared/stations';
+import { hasStationScopeRestriction, stationsOf, stationGroupsOf, stationScope, stationScopeRestrictionError } from '../shared/stations';
 import { mediaFolderInScope } from '../shared/mediaFolders';
 import { mediaFolderChangeError, mediaPlacementError } from './mediaFolders';
 import { canAssignDesk, canEditNewsContent, canReceiveDesk, contentDenial, embargoDenial, isUnderEmbargo, reviewBookkeepingDenial, transitionDenial } from '../shared/newsWorkflow';
@@ -67,6 +67,8 @@ import { workReminderError, workReminderInstant } from '../shared/workReminders'
 import { canEditOwnStation, ownStationChangeError } from '../shared/ownStationChange';
 import { accountStationError, permissionChangeError, permissionListError, restrictionRemovalError } from './permissionChanges';
 import { mayManageWorkflowTrack, workflowScopeError, WORKFLOW_TRACKS } from '../shared/workflowTracks';
+
+import { cardInAccountScope, stationInAccountScope, taskInAccountScope } from './accountStationScope';
 
 export type WriteKind = 'create' | 'update' | 'delete';
 
@@ -96,7 +98,7 @@ const require =
 const isSoftDelete = (before: any, after: any) => !!after?.deletedAt && !before?.deletedAt;
 const isRestore = (before: any, after: any) => !!before?.deletedAt && !!after && !after.deletedAt;
 
-const PRIVILEGED_USER_FIELDS = ['role', 'customRoleId', 'customPermissions', 'isActive', 'departmentId', 'department', 'stationId', 'managedStationIds', 'managedGroupIds'] as const;
+const PRIVILEGED_USER_FIELDS = ['role', 'customRoleId', 'customPermissions', 'isActive', 'departmentId', 'department', 'stationId', 'managedStationIds', 'managedGroupIds', 'stationScopeIds'] as const;
 
 /** Codes of the built-in roles: a user's `role` is always one of them; custom roles go through `customRoleId`. */
 const systemRoleCodes = (roles: any[]) => new Set<string>([...DEFAULT_ROLE_DEFINITIONS.map((r) => r.roleCode), ...roles.filter((r) => r?.isSystemRole).map((r) => r.roleCode)]);
@@ -115,6 +117,9 @@ function userRoleError(before: any, after: any, list: PolicyInput['list']): stri
 function changed(before: any, after: any, field: string) {
   return JSON.stringify(before?.[field] ?? null) !== JSON.stringify(after?.[field] ?? null);
 }
+
+const privilegedStationFieldsChanged = (before: any, after: any) =>
+  ['role', 'customRoleId', 'stationId', 'managedStationIds', 'managedGroupIds', 'stationScopeIds'].some(field => changed(before, after, field));
 
 function changesFieldsBesidesRestore(before: any, after: any) {
   return Object.keys({ ...before, ...after }).some(field => field !== 'deletedAt' && field !== 'updatedAt' && changed(before, after, field));
@@ -241,7 +246,7 @@ const STATION_OUT_OF_SCOPE = 'المحطة خارج نطاق المحطات ال
 
 export function stationBindingVisible(auth: AuthContext, stationId: unknown, settings?: SystemSettings): boolean {
   return stationId == null || stationId === '' || typeof stationId === 'string' &&
-    (auth.can('system.settings') || stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings)).has(stationId));
+    ((!hasStationScopeRestriction(auth.user) && auth.can('system.settings')) || stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings)).has(stationId));
 }
 
 function stationBindingError(auth: AuthContext, beforeId: unknown, afterId: unknown, settings?: SystemSettings): string | null {
@@ -304,6 +309,14 @@ const usersPolicy: Policy = (input) => {
     if (!target) continue;
     const scopeError = accountStationError(auth.user, target, settings);
     if (scopeError) return scopeError;
+  }
+
+  if (after && changed(before, after, 'stationScopeIds') &&
+      (targetId === self || !['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role) ||
+        !auth.can('system.settings') || !auth.can('users.manage_roles_permissions'))) return DENIED;
+  if (after?.stationScopeIds != null && (!before || privilegedStationFieldsChanged(before, after))) {
+    const invalid = stationScopeRestrictionError(after, stationsOf(settings), stationGroupsOf(settings));
+    if (invalid) return invalid;
   }
 
   const workflowRolesChanged = after && changed(before, after, 'workflowRoles');
@@ -582,7 +595,9 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
   const rules = settings?.taskWorkflow;
   const departments = departmentsOf(settings);
   const inTeam = departmentTaskAccess(auth, settings);
-  const stationError = stationBindingError(auth, before?.stationId, after?.stationId, settings);
+  const lookup = list ? (collection: CollectionName, id: string) => collection === 'settings' ? settings : list(collection).find(row => row.id === id) : undefined;
+  const accountError = !taskInAccountScope(auth.user, before, lookup) || !taskInAccountScope(auth.user, after, lookup);
+  const stationError = accountError ? STATION_OUT_OF_SCOPE : stationBindingError(auth, before?.stationId, after?.stationId, settings);
   // An existing assignment can still be performed after a roster/station change, but it
   // does not confer management, delegation or deletion in the other station.
   const continuesOwnAssignment = kind === 'update' && before && after &&
@@ -1223,6 +1238,12 @@ export const POLICIES: Record<CollectionName, Policy> = {
     const canManage = !track && !restricted && (auth.can('requests.manage') || departmentHead((before || after)?.departmentId, departments) === auth.user.id);
     const scopedStations = assignmentScope(auth.user, settings).stations;
     const destinationStation = requestDestinationStation(before || after, list?.('users').find(user => user.id === (before?.requesterId || after.requesterId)));
+    if (!track && hasStationScopeRestriction(auth.user)) {
+      const scopedRequest = (record: any, isNew: boolean) => !record || (record.requesterId === auth.user.id && !isNew) ||
+        stationInAccountScope(auth.user, requestDestinationStation(record, list?.('users').find(user => user.id === record.requesterId)), settings);
+      if (!scopedRequest(before, false) ||
+          !scopedRequest(after, !before || changed(before, after, 'stationId'))) return STATION_OUT_OF_SCOPE;
+    }
     const handlesRequest = !!before && (restricted ? (before.addressedToId === auth.user.id || before.assigneeId === auth.user.id) : mayHandleDepartmentRequest(before, auth.user, canManage, scopedStations, destinationStation, departments));
     if (kind === 'delete' || isSoftDelete(before, after)) {
       if (!track && destinationStation && !scopedStations.has(destinationStation) && before?.requesterId !== auth.user.id) return 'محطة الطلب خارج نطاق حسابك';
@@ -1238,14 +1259,14 @@ export const POLICIES: Record<CollectionName, Policy> = {
         const recipient = list?.('users').find(user => user.id === after.addressedToId);
         if (!recipient || recipient.isActive === false || recipient.deletedAt || departmentIdOf(recipient, departments) !== after.departmentId) return 'الزميل المختار ليس من القسم المنفذ للطلب';
         if (after.stationId && recipient.stationId && recipient.stationId !== after.stationId) return 'الزميل المختار ليس في محطة الطلب';
-        if (recipient.stationId && !scopedStations.has(recipient.stationId)) return 'مستلم الطلب خارج نطاق محطاتك';
+        if (recipient.stationId ? !scopedStations.has(recipient.stationId) : hasStationScopeRestriction(auth.user)) return 'مستلم الطلب خارج نطاق محطاتك';
       }
     }
     if (kind === 'create' && !auth.can('requests.create')) return 'صلاحياتك لا تسمح بإرسال طلبات للأقسام';
     if (track && (!before || after.addressedToId !== before.addressedToId)) {
       const user = list?.('users').find(item => item.id === after.addressedToId);
       if (!supportRecipient(user, track, !before) || user.id === after.requesterId) return 'اختر مستلماً مخوّلاً في المسار المطلوب';
-      if (user.stationId && !assignmentScope(auth.user, list?.('settings')[0]).stations.has(user.stationId)) return 'مستلم طلب المساندة خارج نطاق محطاتك';
+      if (user.stationId ? !scopedStations.has(user.stationId) : hasStationScopeRestriction(auth.user)) return 'مستلم طلب المساندة خارج نطاق محطاتك';
       if (!before) {
         const card = list?.('productionCards').find(item => item.id === after.supportCardId);
         if (!card || card.deletedAt || card.status !== 'OPEN' || cardWorkflowTrack(card) === track ||
@@ -1415,8 +1436,10 @@ export const POLICIES: Record<CollectionName, Policy> = {
     }
     const settings = list?.('settings')[0];
     const departments = departmentsOf(settings);
-    const actor = { id: auth.user.id, stationId: auth.user.stationId, managedStationIds: auth.user.managedStationIds, managedGroupIds: auth.user.managedGroupIds, role: auth.user.role, departmentId: findDepartmentId(auth.user, departments), ...access };
+    const actor = { id: auth.user.id, stationId: auth.user.stationId, managedStationIds: auth.user.managedStationIds, managedGroupIds: auth.user.managedGroupIds, stationScopeIds: auth.user.stationScopeIds, role: auth.user.role, departmentId: findDepartmentId(auth.user, departments), ...access };
     const users = list?.('users') || [];
+    const lookup = list ? (collection: CollectionName, id: string) => collection === 'settings' ? settings : list(collection).find(row => row.id === id) : undefined;
+    if (!cardInAccountScope(auth.user, before, lookup) || !cardInAccountScope(auth.user, after, lookup, true)) return STATION_OUT_OF_SCOPE;
     const ctx = cardContextOf(settings, users);
     if (kind === 'delete' || isSoftDelete(before, after) || before?.deletedAt) {
       if (!canManage) return 'حذف التكليفات واستعادتها لمسؤولي التكليف';
@@ -1570,6 +1593,8 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
   const delegated = (kind: string, id: unknown) => typeof id === 'string' && !!auth.productionAssignments?.().has(`${kind}:${id}`);
   const showVisible = (id: unknown) => parentVisible('episodes', id) || parentVisible('bulletins', id);
   switch (collection) {
+    case 'users':
+      return !data || data.id === auth.user.id || stationInAccountScope(auth.user, data.stationId, lookup?.('settings', 'singleton') ?? auth.accountScopeSettings);
     case 'editLocks':
       return isEditLockTarget(data?.collection) && parentVisible(data.collection, data.entityId);
     case 'requests':
@@ -1579,6 +1604,8 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
         }
         const settings = lookup?.('settings', 'singleton');
         const departments = departmentsOf(settings);
+        const destination = requestDestinationStation(data, lookup?.('users', data?.requesterId));
+        if (data && data.requesterId !== auth.user.id && !stationInAccountScope(auth.user, destination, settings)) return false;
         return mayReadDepartmentRequest(data, auth.user, auth.can('requests.manage') || departmentHead(data?.departmentId, departments) === auth.user.id, assignmentScope(auth.user, settings).stations, requestDestinationStation(data, lookup?.('users', data?.requesterId)), departments);
       }
       return any(auth, 'requests.view', 'requests.create', 'requests.manage') && (data?.requesterId === auth.user.id || handlesSupport(data, auth.user));
@@ -1644,6 +1671,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       return canRead(auth, collection, work, lookup);
     }
     case 'tasks': {
+      if (data && !taskAssignedTo(data, auth.user.id) && !taskInAccountScope(auth.user, data, lookup)) return false;
       const team = auth.departmentTaskMembers?.();
       const assigneeId = taskAssigneeId(data);
       if (team) {
@@ -1700,7 +1728,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     case 'workflowTemplates': {
       const legacy = { view: auth.can('cards.view'), manage: auth.can('cards.manage'), work: auth.can('cards.work') };
       if (!data) return WORKFLOW_TRACKS.some(track => workflowAccess(auth.user, track, legacy).view);
-      if (collection === 'productionCards') return cardWorkflowAccess(auth.user, data, legacy).view;
+      if (collection === 'productionCards') return cardInAccountScope(auth.user, data, lookup) && cardWorkflowAccess(auth.user, data, legacy).view;
       const scope = templateScope(data);
       if (mayManageTemplate(auth.user, data, auth.can)) return true;
       if (!publishedWorkflow(data)) return false;

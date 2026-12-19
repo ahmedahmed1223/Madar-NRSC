@@ -52,6 +52,8 @@ export interface User {
   managedStationIds?: string[];
   /** General manager: station groups (regions) this person follows. */
   managedGroupIds?: string[];
+  /** Null/absent inherits the usual station reach; otherwise this is a restrictive per-account ceiling. */
+  stationScopeIds?: string[] | null;
   staffId?: string;
   bio?: string;
   lastLogin?: string;

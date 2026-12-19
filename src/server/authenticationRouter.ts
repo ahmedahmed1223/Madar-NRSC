@@ -275,7 +275,7 @@ export function authenticationRouter(options: {
     const profile: Record<string, unknown> = {
       id, fullName, email, role: input.role || 'JOURNALIST', avatarUrl: '/avatar.svg', createdAt: new Date().toISOString(), isActive: true,
     };
-    for (const key of ['fullNameEn', 'phone', 'customRoleId', 'workflowRoles', 'workflowDelegations', 'jobTitle', 'departmentId', 'department', 'stationId', 'managedStationIds', 'managedGroupIds', 'staffId', 'bio', 'customPermissions', 'isActive']) {
+    for (const key of ['fullNameEn', 'phone', 'customRoleId', 'workflowRoles', 'workflowDelegations', 'jobTitle', 'departmentId', 'department', 'stationId', 'managedStationIds', 'managedGroupIds', 'stationScopeIds', 'staffId', 'bio', 'customPermissions', 'isActive']) {
       if (Object.hasOwn(input, key)) profile[key] = input[key];
     }
     const result = await sync.createAccount(req.auth!, id, profile, { email, hash, proof }, req.ip);

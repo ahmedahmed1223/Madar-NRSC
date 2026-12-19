@@ -18,3 +18,26 @@ test('the browser can fill a login email before the form finishes rendering acco
   await page.locator('button[type=submit]').click();
   await enterWorkspace(page);
 });
+
+test('browser-filled password survives late demo account data and submits to the real login route', async ({ page }) => {
+  let releaseDemoAccounts!: () => void;
+  const pendingDemoAccounts = new Promise<void>(resolve => { releaseDemoAccounts = resolve; });
+  await page.route('**/api/v1/auth/demo-accounts', async route => {
+    await pendingDemoAccounts;
+    await route.continue();
+  });
+  try {
+    await page.goto('/');
+    await page.locator('#login-email').fill('editor@akhbar.tv');
+    const password = page.locator('#login-password');
+    // Browser/password managers can fill the input before emitting an input/change event.
+    await password.evaluate((element: HTMLInputElement, value) => { element.value = value; }, DEMO_PASSWORD);
+    releaseDemoAccounts();
+    await expect(page.getByRole('list', { name: 'حسابات التجربة' })).toBeVisible();
+    await expect(password).toHaveValue(DEMO_PASSWORD);
+    await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
+    await enterWorkspace(page);
+  } finally {
+    releaseDemoAccounts();
+  }
+});

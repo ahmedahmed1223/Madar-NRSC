@@ -9,6 +9,7 @@ import {
   BellRing,
   ListVideo,
   CircleHelp,
+  Download,
   Search,
   Bell,
   Plus,
@@ -36,8 +37,8 @@ import { ApiService } from '../../services/api';
 import { intercomCommand, intercomState, routeChanged } from '../../services/uiEvents';
 import { TwoFactorModal } from '../auth/TwoFactorModal';
 import { NotificationInbox } from './NotificationInbox';
-import { PWAInstallButton } from '../common/PWAInstallButton';
-import { syncAppBadge } from '../../hooks/usePWAInstall';
+import { PWA_INSTALL_LABEL, PWAInstallButton } from '../common/PWAInstallButton';
+import { syncAppBadge, usePWAInstall } from '../../hooks/usePWAInstall';
 import { dataStore } from '../../services/dataStore';
 import { RbacService } from '../../services/rbacService';
 import { groupNotifications, isNotificationSnoozed, notificationInboxPath } from '../../shared/notificationInbox';
@@ -116,6 +117,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   onTickerSettings,
 }) => {
   const { isClassic } = useUiStyle();
+  const { isInstalled } = usePWAInstall();
   const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
@@ -189,6 +191,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   const bellButton = useRef<HTMLButtonElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
+  const installButton = useRef<HTMLButtonElement>(null);
   const navigateRef = useRef(onNavigate);
   navigateRef.current = onNavigate;
   const currentUserRef = useRef(currentUser);
@@ -432,7 +435,7 @@ export const Topbar: React.FC<TopbarProps> = ({
         )}
 
         {/* PWA Workstation Install Prompt */}
-        <PWAInstallButton />
+        <PWAInstallButton buttonRef={installButton} />
 
         {/* Quick Create Dropdown */}
         {createActions.length > 0 && <div className="sm:relative" onBlur={event => {
@@ -645,6 +648,15 @@ export const Topbar: React.FC<TopbarProps> = ({
                   }}>
                     <ListVideo className="size-4 text-slate-500" aria-hidden />
                     <span>إعدادات شريط المتابعة</span>
+                  </button>}
+                  {!isInstalled && <button type="button"
+                    className={'workspace-popover-item ' + (isClassic ? 'md:hidden' : 'xl:hidden')}
+                    onClick={() => {
+                      setIsUserMenuOpen(false);
+                      installButton.current?.click();
+                    }}>
+                    <Download className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
+                    <span>{PWA_INSTALL_LABEL}</span>
                   </button>}
                   <button
                     type="button"
