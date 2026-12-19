@@ -132,7 +132,25 @@ it('accepts an early review once, and requires a new review if the bytes behind 
   server.db.writeRow('media', media.id, { ...media.d, fileUrl: '/api/v1/media/files/alternative' }, media.p, 'usr-3');
   const issues = evaluateBulletinReadiness(server.db.getRow('bulletins', bulletinId)!.d, [row().d], [], server.db.listCollection('media').map(row => row.d), new Date());
   expect(issues.some(issue => issue.code === 'MEDIA_REVIEW')).toBe(true);
-  expect((await save(writer, { slug: 'تحديث' })).mediaReview).toMatchObject({ uploadId: 'alternative', state: 'REPLACEMENT' });
+  await decide(editor, 'APPROVE', approved.d.mediaReview.id).expect(409);
+  expect(row().v).toBe(approved.v);
+  expect(row().d.mediaReview.uploadId).toBe('first');
+  const replacement = (await save(writer, { slug: 'تحديث' })).mediaReview;
+  expect(replacement).toMatchObject({ uploadId: 'alternative', state: 'REPLACEMENT' });
+  await decide(editor, 'APPROVE', replacement.id).expect(200);
+  expect(row().d).toMatchObject({ status: 'DRAFT', mediaReview: { uploadId: 'alternative', state: 'APPROVED', decision: 'MANUAL' } });
+});
+
+it('does not report a repeated approval as current after rights are revoked', async () => {
+  const writer = await signIn('journalist');
+  const editor = await signIn('editor');
+  await save(writer, { clipMediaId: 'first' });
+  await decide(editor, 'APPROVE').expect(200);
+  const approved = row();
+  const media = server.db.getRow('media', 'first')!;
+  server.db.writeRow('media', media.id, { ...media.d, rights: { status: 'RESTRICTED' } }, media.p, 'usr-3');
+  await decide(editor, 'APPROVE', approved.d.mediaReview.id).expect(409);
+  expect(row().v).toBe(approved.v);
 });
 
 it('keeps expired preview out of air when media usage rights are revoked', async () => {

@@ -116,6 +116,24 @@ fi
 version=""
 [ -f "$dir/VERSION" ] && version=$(tr -d '[:space:]' < "$dir/VERSION")
 cache_root="${IMPECCABLE_HOME:-${HOME:-/nonexistent}/.impeccable}"
+# Madar's managed workspaces can forbid writing outside the checkout.
+# Preserve explicit overrides and an existing installed home engine.
+if [ -z "${IMPECCABLE_HOME:-}" ] && [ ! -x "$cache_root/bin/$version/impeccable$exe" ]; then
+  cache_parent="$cache_root/bin/$version"
+  while [ ! -e "$cache_parent" ] && [ "$cache_parent" != / ] && [ "$cache_parent" != . ]; do
+    cache_parent=$(dirname -- "$cache_parent")
+  done
+  if [ ! -d "$cache_parent" ] || [ ! -w "$cache_parent" ]; then
+    case "$dir" in
+      */.claude/skills/impeccable/scripts)
+        workspace=${dir%/.claude/skills/impeccable/scripts}
+        if [ -f "$workspace/PRODUCT.md" ] && [ -w "$workspace" ]; then
+          cache_root="$workspace/.impeccable-runtime"
+        fi
+        ;;
+    esac
+  fi
+fi
 cached="$cache_root/bin/$version/impeccable$exe"
 asset="impeccable-$os-$arch"
 [ "$os" = windows ] && asset="$asset.exe"

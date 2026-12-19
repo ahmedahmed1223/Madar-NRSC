@@ -79,3 +79,15 @@ npx playwright test
 The test server recreates `tests/e2e/.data`; never point it at a real database.
 Stop that server after testing. OpenSSL must be on PATH for TLS delivery unit
 tests. The development server uses its separate ignored `data` directory.
+
+### Impeccable in a restricted workspace
+
+Use the repository launcher from the Madar checkout:
+`./.claude/skills/impeccable/scripts/impeccable engine-probe`, then
+`./.claude/skills/impeccable/scripts/impeccable context`.
+The launcher uses the repo's pinned engine and manifest. If its default home
+cache cannot be written, it reuses the ignored `.impeccable-runtime/` cache
+in this project. An explicit `IMPECCABLE_HOME` is still respected. The first
+run needs access to the official engine release or a previously verified
+cache; do not commit binaries or disable verification. This fallback covers
+the POSIX launcher; native Windows has its own launcher and setup.

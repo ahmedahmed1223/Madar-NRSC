@@ -1,0 +1,12 @@
+# Madar 8.9 | Graphics Studio and Media Graphics Library
+
+## Operator brief
+- Graphics designers work in a dedicated Madar workspace, without a separate editor window. Use the real OGraf Studio editor as an isolated service if the documented authoring/export interface and license checks pass. Its work surface owns the canvas and layers; Madar owns the surrounding navigation, project status, and review commands.
+- The masthead shows the project name and one state: draft, under review, changes requested, approved, or archived. The principal action follows the state: save draft, send for review, approve, or insert. A preview is explicitly labelled «معاينة خارج الهواء». Live output controls remain on their separate, existing surface.
+- Media → Graphics Library uses the same registry. Search, aspect ratio, template purpose, and publication state narrow the list; a thumbnail and version distinguish each approved package. In the news/bulletin/programme editor the same picker only lists authorised approved versions. Published stories remain pinned to their approved revisions.
+- Madar's Operate guidance governs the host UI: Arabic RTL and logical order, petrol action accent, broadcast red reserved for real urgent states, Arabic IBM Plex, mono timecodes, existing shell and spacing. A full-width canvas on desktop is the focal point. On mobile the library, filters, review, and preview remain usable; advanced editing may keep Studio's own interface with an explicit small-screen limitation, rather than a fake touch editor.
+- Start with the existing ready-to-use lower thirds for person, place, introduction and notice. Preserve 8.8 presets and legacy graphics. Add invitation to reopen a saved project after a failed editor load, and preserve an unsent draft on disconnect.
+- Release demonstration: design with two synthetic assets, save editable project, reopen in Studio, approve a frozen package as a different authorised user, reuse in content, preview the correct version, and verify station cache remains on its last approved revision offline. Do not connect this rehearsal to air.
+
+## Authority of systems
+Madar is the authority for project ownership, approved revisions and publication into its library. OGraf Studio supplies visual authoring, not Madar account access or approvals. Exported packages render separately from authenticated application pages. Existing newsroom CG controls remain unchanged.
