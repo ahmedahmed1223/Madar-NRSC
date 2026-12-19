@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
@@ -65,4 +66,34 @@ it('does not expose unfinished graphics storage by default', async () => {
     const admin = await loginAgent(disabled.app, 'admin@akhbar.tv');
     await admin.get(api).expect(404);
   } finally { disabled.close(); }
+});
+
+it('freezes the exact owner revision once for certification without approving it', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const path = api + '/submission-example';
+  const submission = path + '/certification-candidates';
+  const source = fixture('مراجعة معزولة');
+  const stage = (data: object, agent = admin) =>
+    agent.post(submission).set('X-NRCS-Client', 'web').send(data);
+  await admin.put(path).set('X-NRCS-Client', 'web').send({ revision: 0, source }).expect(200);
+  await stage({ revision: 1 }, editor).expect(404);
+  await stage({ revision: 1, source: fixture('نص مزيف'), approved: true }).expect(400);
+  const first = await stage({ revision: 1 }).expect(201);
+  expect(first.body).toMatchObject({ draftId: 'submission-example', revision: 1, state: 'pending_certification' });
+  expect(first.body).not.toHaveProperty('source');
+  await stage({ revision: 1 }).expect(200, first.body);
+  await admin.put(path).set('X-NRCS-Client', 'web').send({ revision: 1, source: fixture('أحدث') }).expect(200);
+  await stage({ revision: 1 }).expect(409);
+  const second = await stage({ revision: 2 }).expect(201);
+  expect(second.body.id).not.toBe(first.body.id);
+  await admin.get(submission).expect(200, { items: [second.body, first.body] });
+  await editor.get(submission).expect(404);
+  const owner = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
+  const snapshots = JSON.parse(server.db.getMeta('graphicsStudio.candidates.owner:' + owner)!);
+  expect(snapshots[1]).toMatchObject({
+    id: first.body.id,
+    source,
+    sha256: createHash('sha256').update(source, 'utf8').digest('hex'),
+  });
 });

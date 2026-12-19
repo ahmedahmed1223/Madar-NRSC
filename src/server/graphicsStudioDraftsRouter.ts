@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { assignedWorkOnly } from '../shared/assignedWork';
@@ -23,6 +24,15 @@ const projectEnvelope = z.object({
 type Draft = { id: string; revision: number; state: 'draft'; name: string; updatedAt: string; source: string };
 const parseDrafts = (stored: string | null): Draft[] => stored === null ? [] : JSON.parse(stored);
 const summary = ({ source: _source, ...metadata }: Draft) => metadata;
+type Candidate = {
+  id: string; draftId: string; revision: number; state: 'pending_certification';
+  name: string; submittedAt: string; sha256: string; source: string;
+};
+const candidateKey = (ownerId: string) => 'graphicsStudio.candidates.owner:' + ownerId;
+const candidateInput = z.strictObject({ revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });
+const parseCandidates = (stored: string | null): Candidate[] => stored === null ? [] : JSON.parse(stored);
+const candidateSummary = ({ source: _source, ...metadata }: Candidate) => metadata;
+
 const missing = 'مسودة الجرافيك غير موجودة.';
 
 // The server stores editable Studio JSON as inert text in an owner-scoped draft.
@@ -85,6 +95,52 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
       return { status: 200, draft: saved } as const;
     });
     return 'draft' in result ? res.json(summary(result.draft)) : res.status(result.status).json({ error: result.error });
+  });
+  router.get('/:id/certification-candidates', (req, res) => {
+    const owner = req.auth!.user.id;
+    const id = String(req.params.id);
+    if (!parseDrafts(db.getMeta(ownerKey(owner))).some(draft => draft.id === id)) {
+      return res.status(404).json({ error: missing });
+    }
+    const items = parseCandidates(db.getMeta(candidateKey(owner)))
+      .filter(candidate => candidate.draftId === id).map(candidateSummary);
+    return res.json({ items });
+  });
+
+  // Freeze persisted bytes under the same lock used by draft saves. HTTP callers
+  // may request staging, but cannot provide source bytes, mark success or approve.
+  router.post('/:id/certification-candidates', (req, res) => {
+    const owner = req.auth!.user.id;
+    const id = String(req.params.id);
+    const parsed = candidateInput.safeParse(req.body);
+    if (!ENTITY_ID_PATTERN.test(id) || !parsed.success) {
+      return res.status(400).json({ error: 'حدّد رقم المراجعة المحفوظة فقط.' });
+    }
+    const result = db.transaction(() => {
+      const current = parseDrafts(db.lockMeta(ownerKey(owner))).find(item => item.id === id);
+      if (!current) return { status: 404, error: missing } as const;
+      if (current.revision !== parsed.data.revision) {
+        return { status: 409, error: 'أعد فتح أحدث مراجعة قبل طلب التصديق.' } as const;
+      }
+      const key = candidateKey(owner);
+      const existing = parseCandidates(db.lockMeta(key, '[]'));
+      const prior = existing.find(candidate => candidate.draftId === id && candidate.revision === current.revision);
+      if (prior) return { status: 200, candidate: prior } as const;
+      const candidate: Candidate = {
+        id: randomUUID(), draftId: id, revision: current.revision, state: 'pending_certification',
+        name: current.name, submittedAt: new Date().toISOString(), source: current.source,
+        sha256: createHash('sha256').update(current.source, 'utf8').digest('hex'),
+      };
+      const stored = JSON.stringify([candidate, ...existing]);
+      if (existing.length >= maxDrafts || Buffer.byteLength(stored, 'utf8') > maxStoredBytes) {
+        return { status: 409, error: 'بلغت المساحة المؤقتة للمواد المنتظرة للتصديق.' } as const;
+      }
+      db.setMeta(key, stored);
+      return { status: 201, candidate } as const;
+    });
+    return 'candidate' in result
+      ? res.status(result.status).json(candidateSummary(result.candidate))
+      : res.status(result.status).json({ error: result.error });
   });
   return router;
 }
