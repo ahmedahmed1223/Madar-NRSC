@@ -1,3 +1,5 @@
+import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
+import { ografVideoMime } from '../../shared/ografExport';
 import { editorialDefaults } from '../../shared/editorialDefaults';
 import { storyPresenter } from '../../shared/bulletinReadiness';
 import { authClient } from '../../services/authClient';
@@ -19,7 +21,7 @@ import { StoryHistory } from './StoryHistory';
 import { StoryFlagSelect } from './StoryFlagSelect';
 import { AssistantEntry } from '../aiWorkspace/AssistantEntry';
 import { StoryTitleInsertion } from './StoryTitleInsertion';
-import { bulletinClipSource, mayReviewBulletinMedia } from '../../shared/bulletinMediaReview';
+import { bulletinClipSource, bulletinClipUploadId, mayReviewBulletinMedia } from '../../shared/bulletinMediaReview';
 import { MAX_BULLETIN_DURATION_SECONDS, parseBulletinDuration } from '../../shared/bulletinImport';
 import { readClipDuration } from './readClipDuration';
 import { dataStore } from '../../services/dataStore';
@@ -38,6 +40,8 @@ import { anchorCopyFromNews } from '../../services/newsRundown';
 import { useEditLock } from '../../hooks/useNewsEditLock';
 import { FormPage } from '../common/FormPage';
 import { StoryGraphicEditor } from './StoryGraphicEditor';
+import { StoryOgrafEditor } from './StoryOgrafEditor';
+import { ografCueError, type StoryOgrafCue } from '../../shared/ografStory';
 import { MediaPicker } from '../media/MediaPicker';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import {
@@ -77,6 +81,7 @@ interface Props {
   insertBefore?: Pick<BulletinStory, 'id' | 'slug'>;
   onClose: () => void;
   onSaved?: (text: string) => void;
+  onExportOgraf?: (input: { bulletinId: string; storyId: string; expectedVersion: number }) => Promise<void>;
 }
 
 const ISSUE_FIELDS: Record<string, string> = {
@@ -112,7 +117,7 @@ function hasStoryApproval(story: BulletinStory | undefined, stepId: string, user
     !!story.approvals?.some(approval => approval.stepId === stepId && approval.byId === userId);
 }
 
-export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, currentUser, focusIssue, insertBefore, onClose, onSaved }) => {
+export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, currentUser, focusIssue, insertBefore, onClose, onSaved, onExportOgraf }) => {
   const isOpen = !!story;
   const isNew = !story?.id;
   const [base, setBase] = useState<EntityRow | null>(null);
@@ -127,6 +132,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const lock = useEditLock('bulletinStories', story?.id, isOpen && !isNew && mayEdit);
   const lockedByOther = lock.status === 'locked';
   const canEdit = mayEdit && !lockedByOther;
+  const canDesignOgraf = RbacService.hasPermission(currentUser, 'bulletins.manage') ||
+    RbacService.hasPermission(currentUser, 'system.settings');
+  const ografDesigner = canDesignOgraf ? {
+    url: approvedOgrafStudioUrl(import.meta.env.VITE_MADAR_OGRAF_STUDIO_URL,
+      typeof window === 'undefined' ? '' : window.location.origin),
+  } : undefined;
 
   const [slug, setSlug] = useState('');
   const [suggestedTitle, setSuggestedTitle] = useState<{ before: string; after: string }>();
@@ -176,6 +187,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   };
   const [manualSeconds, setManualSeconds] = useState('');
   const [graphics, setGraphics] = useState<StoryGraphic[]>([]);
+  const [ografCue, setOgrafCue] = useState<StoryOgrafCue>();
   const [directorNotes, setDirectorNotes] = useState('');
   const [returnNote, setReturnNote] = useState('');
   const [newsStamp, setNewsStamp] = useState<string | undefined>();
@@ -234,6 +246,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     setClipSeconds(value.clipSeconds ? String(value.clipSeconds) : '');
     setManualSeconds(value.manualSeconds ? String(value.manualSeconds) : '');
     setGraphics(value.graphics || []);
+    setOgrafCue(value.ografCue);
     setDirectorNotes(value.directorNotes || '');
     setReturnNote('');
     setNewsStamp(value.newsUpdatedAt);
@@ -263,6 +276,11 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const invalidClipSeconds = Boolean(clipSeconds.trim()) && parsedClipSeconds === undefined;
   const timing = storyTiming({ type, script, clipSeconds: parsedClipSeconds ?? 0, manualSeconds: Number(manualSeconds) || 0 }, wordsPerMinute);
   const clip = useMemo(() => (clipMediaId ? apiService.getMedia().find((m) => m.id === clipMediaId) : undefined), [clipMediaId]);
+  const ografUploadId = clip?.mediaType === 'VIDEO' && RbacService.hasPermission(currentUser, 'media.view')
+    ? bulletinClipUploadId(clip) : undefined;
+  const ografMediaUrl = ografUploadId ? '/api/v1/media/files/' + encodeURIComponent(ografUploadId) : undefined;
+  const outgoingOgraf = meta.clip && ografCue ? { ...ografCue, title: ografCue.title.trim(), subtitle: ografCue.subtitle.trim() } : undefined;
+  const hasOgrafClip = !!(clipMediaId || validClipUrl(clipUrl.trim()));
   const news = savedStory?.newsId ? apiService.getNews().find((n) => n.id === savedStory.newsId) : undefined;
   const newsChanged = !!news && !!newsStamp && news.updatedAt > newsStamp;
   const status = savedStory?.status || 'DRAFT';
@@ -289,11 +307,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     clipSeconds: meta.clip ? parsedClipSeconds : undefined,
     manualSeconds: meta.manual && manualSeconds ? Number(manualSeconds) : undefined,
     graphics: prepareStoryGraphics(graphics),
+    ografCue: outgoingOgraf,
     directorNotes: directorNotes.trim() || undefined,
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || (insertBefore ? bulletin.id + ':before:' + insertBefore.id : bulletin.id)}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
+    { slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, manualSeconds, graphics, ografCue: ografCue ?? null, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
       setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setAnchorName(value.anchorName);
       if (value.editorialFlagId !== undefined) setEditorialFlagId(value.editorialFlagId || undefined);
@@ -301,6 +320,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       cancelClipDetection();
       setClipMediaId(value.clipMediaId || undefined); setClipSeconds(value.clipSeconds); setManualSeconds(value.manualSeconds);
       setClipUrl(value.clipUrl || '');
+      if (value.ografCue !== undefined) setOgrafCue(value.ografCue ?? undefined);
       setGraphics(value.graphics); setDirectorNotes(value.directorNotes); setNewsStamp(value.newsStamp || undefined); setSourceSnapshot(value.sourceSnapshot || undefined);
       setRemoteGuest(value.remoteGuest);
       const recoveredBase = value.base;
@@ -314,7 +334,21 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         setPendingId(typeof value.pendingId === 'string' && ENTITY_ID_PATTERN.test(value.pendingId) ? value.pendingId : undefined);
         setBase(null);
       }
-    }, ['base', 'pendingId']);
+    }, ['base', 'pendingId', 'ografCue']);
+  const mayExportOgraf = actor.canEdit || actor.canApprove ||
+    RbacService.hasPermission(currentUser, 'bulletins.manage') || RbacService.hasPermission(currentUser, 'onair.control');
+  const mediaApproved = base?.d.mediaReview?.state === 'APPROVED' && base.d.mediaReview.mediaId === clipMediaId &&
+    base.d.mediaReview.uploadId === ografUploadId;
+  const exportOgraf = mayExportOgraf && mediaApproved && !recovery.dirty && !recovery.recovered && !saving &&
+    base?.d.status === 'APPROVED' && outgoingOgraf && base.d.clipMediaId === clipMediaId && ografMediaUrl &&
+    !!ografVideoMime(clip?.mimeType) && onExportOgraf && storyId
+    ? async () => {
+      if (dataStore.confirmedRow('bulletinStories', storyId)?.v !== base.v) {
+        throw new Error('تغيّرت نسخة القصة. أعد فتح النسخة المعتمدة قبل تنزيل الحزمة.');
+      }
+      await onExportOgraf({ bulletinId: bulletin.id, storyId, expectedVersion: base.v });
+    }
+    : undefined;
   // A save can change the recovery snapshot while the server acknowledges each step.
   const clearSavedDraft = useRef(recovery.clearDraft);
   clearSavedDraft.current = recovery.clearDraft;
@@ -340,6 +374,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     if (meta.clip && invalidClipSeconds) {
       setError('أدخل مدة اللقطة بالثواني أو بصيغة دقائق:ثوانٍ مثل 04:30.');
       editorForm.current?.querySelector<HTMLInputElement>('#story-clip-seconds')?.focus();
+      return;
+    }
+    const ografIssue = ografCueError(outgoingOgraf, parsedClipSeconds, hasOgrafClip);
+    if (ografIssue) {
+      setError(ografIssue);
+      editorForm.current?.querySelector<HTMLElement>('#story-ograf select')?.focus();
       return;
     }
     setSaving(true); setError(null);
@@ -824,6 +864,11 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
             {meta.manual && <span>EST {mmss(timing.manual)}</span>}
             <span className="font-bold text-emerald-700">TOTAL {mmss(timing.total)}</span>
           </div>
+
+          {meta.clip && (canEdit || ografCue) && <StoryOgrafEditor designer={ografDesigner} key={storyId ?? 'new'} cue={ografCue} duration={parsedClipSeconds}
+            hasClip={hasOgrafClip} mediaUrl={ografMediaUrl} editable={canEdit} disabled={saving}
+            onChange={setOgrafCue} onExport={exportOgraf} />}
+          {!meta.clip && ografCue && <p className="text-xs text-slate-600">هذا النوع لا يتضمن فيديو؛ سيُزال ارتباط قالب OGraf عند الحفظ.</p>}
 
           <fieldset className="min-w-0 p-3 rounded-xl border border-slate-200 space-y-2">
             <legend className="px-1 text-xs font-bold text-slate-700">الشارات والجرافيك ({graphics.length})

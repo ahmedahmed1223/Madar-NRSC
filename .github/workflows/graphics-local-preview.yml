@@ -1,0 +1,43 @@
+name: Graphics local preview
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/graphics-local-preview.yml'
+      - 'package-lock.json'
+      - 'scripts/graphics-lab/**'
+      - 'src/shared/ografTemplateCatalog.mjs'
+      - 'src/shared/ografMediaFormat.mjs'
+      - 'src/shared/ograf-renderers/**'
+      - 'tests/scripts/graphics-launcher-smoke.mjs'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/graphics-local-preview.yml'
+      - 'package-lock.json'
+      - 'scripts/graphics-lab/**'
+      - 'src/shared/ografTemplateCatalog.mjs'
+      - 'src/shared/ografMediaFormat.mjs'
+      - 'src/shared/ograf-renderers/**'
+      - 'tests/scripts/graphics-launcher-smoke.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  local-preview:
+    name: Local ZIP and cache on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node tests/scripts/graphics-launcher-smoke.mjs

@@ -82,6 +82,8 @@ import { firstMediaRightsBlocker, plannedMediaAirAt, segmentMediaIds } from '../
 import { isApprover, type Bulletin, type BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
+import { approvedOgrafExportError, ografMaxVideoBytes, ografVideoMime, type OgrafExportTicket } from '../shared/ografExport';
+import { bulletinClipUploadId, bulletinMediaReviewIssue } from '../shared/bulletinMediaReview';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
 import { buildEditorialStyleGuidance } from './aiEditorialGuidance';
 import { CopilotConnectorError, copilotProviderNotice } from './copilotConnectorResult';
@@ -1136,6 +1138,40 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ dbId: db.dbId, userId: actor.id, bulletinV: bulletin.v, stories });
+  });
+
+  app.get('/api/v1/bulletins/:id/stories/:storyId/ograf-export', requireAuth, requireModule('bulletins'), requirePermission('media.view'), (req: ApiRequest, res) => {
+    const auth = req.auth!;
+    if (!['bulletins.edit', 'bulletins.approve', 'bulletins.manage', 'onair.control'].some(permission => auth.can(permission))) {
+      throw new HttpError(403, 'تنزيل الحزمة متاح لفريق النشرة والكنترول المصرح له');
+    }
+    const access = bulletinStoryVersionAccess(db, auth, req.params.id, req.params.storyId);
+    if (!access) throw new HttpError(404, 'قصة النشرة غير متاحة');
+    const bulletin = db.getRow('bulletins', req.params.id)!.d;
+    const story = access.current.d as BulletinStory;
+    const version = typeof req.query.version === 'string' && /^[1-9]\d{0,15}$/.test(req.query.version) ? Number(req.query.version) : 0;
+    const approvalError = approvedOgrafExportError(story, bulletin, access.current.v, version);
+    if (approvalError) throw new HttpError(409, approvalError);
+    const clip = db.getRow('media', story.clipMediaId!)?.d;
+    const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
+    if (!clip || clip.deletedAt || clip.trashedAt || clip.privateMessageMedia || !canRead(auth, 'media', clip, lookup)) {
+      throw new HttpError(404, 'فيديو الحزمة غير متاح');
+    }
+    const blocker = (!story.mediaReview ? 'يلزم اعتماد ملف الفيديو نفسه قبل تنزيل الحزمة' : null) ||
+      bulletinMediaReviewIssue(story.mediaReview, story.clipMediaId, clip) ||
+      firstMediaRightsBlocker([story.clipMediaId!], [clip], new Date(), plannedMediaAirAt(bulletin.date, bulletin.startTime, db.listCollection('settings')[0]?.d?.defaultTimezone));
+    if (blocker) throw new HttpError(409, blocker);
+    const uploadId = bulletinClipUploadId(clip);
+    const record = downloadableMediaUpload(db, auth, uploadId);
+    const mimeType = ografVideoMime(record?.mimeType);
+    if (!record || !mimeType ||
+        !Number.isSafeInteger(record.sizeBytes) || record.sizeBytes < 1 || record.sizeBytes > ografMaxVideoBytes) {
+      throw new HttpError(409, 'تنزيل الحزمة يدعم ملف MP4 أو WebM مثبتًا في المكتبة حتى 100 ميغابايت');
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    const data: OgrafExportTicket = { revision: access.current.v, cue: story.ografCue!, sizeBytes: record.sizeBytes, mimeType,
+      mediaPath: '/api/v1/media/files/' + uploadId, approvedAt: story.approvedAt!, approvedByName: story.approvedByName };
+    res.json({ data });
   });
 
   app.get('/api/v1/bulletins/:id/stories/:storyId/history', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {

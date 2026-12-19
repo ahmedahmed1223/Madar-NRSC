@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مدار | مختبر حزمة الجرافيك</title>
+<link rel="stylesheet" href="/preview.css">
+<main>
+  <header class="workspace-heading">
+    <div>
+      <h1>مختبر حزمة الجرافيك</h1>
+      <p>مدار · اختر قالبًا وعاينه فوق الفيديو المحلي.</p>
+    </div>
+    <strong class="mode">معاينة خارج الهواء</strong>
+  </header>
+  <div class="workspace">
+    <section class="controls" aria-labelledby="template-heading">
+      <h2 id="template-heading">إعداد المعاينة</h2>
+      <label for="template">قالب المعاينة فقط</label>
+      <select id="template" aria-describedby="template-hint" disabled></select>
+      <p id="template-hint">اختيارك هنا لا يغيّر القالب المعتمد للحزمة.</p>
+    </section>
+    <section class="preview" aria-labelledby="video-heading">
+      <header class="preview-header">
+        <h2 id="video-heading">الفيديو والجرافيك</h2>
+        <p id="status" role="status" data-state="loading">جارٍ فتح الحزمة المحلية…</p>
+      </header>
+      <figure>
+        <video aria-label="فيديو تجريبي" disablepictureinpicture disableremoteplayback playsinline preload="auto"></video>
+        <div id="graphic" aria-hidden="true"></div>
+      </figure>
+      <div class="playback" aria-label="أدوات تشغيل المعاينة">
+        <button id="playback" type="button" disabled>تشغيل</button>
+        <input id="seek" type="range" aria-label="موضع المعاينة" dir="ltr" min="0" max="1" step=".05" value="0" disabled>
+        <output id="timecode" for="seek" dir="ltr" aria-hidden="true">0:00 / 0:00</output>
+      </div>
+    </section>
+  </div>
+</main>
+<script type="module" src="/preview.mjs"></script>
+</html>

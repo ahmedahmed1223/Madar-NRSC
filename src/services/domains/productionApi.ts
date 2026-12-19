@@ -1,3 +1,4 @@
+import { approvedOgrafRevisionChanged } from '../../shared/ografStory';
 import { programAssignmentFields } from '../../shared/programAssignments';
 import { assignmentScope } from '../../shared/assignmentScope';
 import { COLLECTIONS, type EntityRow } from '../../shared/collections';
@@ -465,7 +466,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const err = storyError(next, deps.getSettings(), before) || storyStatusError(before, next, bulletin, actor) || (!actor.canEdit && !isApprover(bulletin, actor) ? 'صلاحياتك لا تسمح بتعديل قصص النشرة' : null);
     if (err) throw new Error(err);
     let approvals = [...(before?.approvals || [])];
-    if (before && storyContentChanged(before, next) && !isApprover(bulletin, actor, before)) {
+    if (approvedOgrafRevisionChanged(before, next) || (before && storyContentChanged(before, next) && !isApprover(bulletin, actor, before))) {
       approvals = [];
       if (next.status === 'APPROVED') next.status = 'READY';
     }

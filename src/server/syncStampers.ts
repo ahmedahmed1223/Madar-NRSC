@@ -1,3 +1,4 @@
+import { approvedOgrafRevisionChanged } from '../shared/ografStory';
 import { supportTrack } from '../shared/trackSupport';
 import {
   CollectionName,
@@ -355,8 +356,8 @@ export function stampBulletinStory(before: any, after: any, auth: AuthContext, b
   let approvals: StoryApproval[] = [...(before?.approvals || [])].filter((a: StoryApproval) => steps.some((s) => s.id === a.stepId));
   let status: string = before ? after.status : after.status === 'APPROVED' ? 'DRAFT' : after.status || 'DRAFT';
 
-  // Changing the copy (by anyone but whoever gives the next sign-off) restarts the chain.
-  if (before && (before.newsUpdatedAt !== after.newsUpdatedAt || (storyContentChanged(before, after) && !isApprover(bulletin, actor, before)))) {
+  // A published graphic timing/source change always restarts review, even for an approver.
+  if (approvedOgrafRevisionChanged(before, after) || (before && (before.newsUpdatedAt !== after.newsUpdatedAt || (storyContentChanged(before, after) && !isApprover(bulletin, actor, before))))) {
     approvals = [];
     if (status === 'APPROVED') status = 'READY';
   }
