@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مدار | مختبر حزمة الجرافيك</title>
+<style>
+  main { max-width: 48rem; margin: 1rem auto; font-family: system-ui, sans-serif; }
+  figure { position: relative; margin: 0; }
+  video { display: block; width: 100%; aspect-ratio: 16 / 9; background: black; }
+  #graphic { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+</style>
+<main>
+  <h1>مدار | مختبر حزمة الجرافيك</h1>
+  <p>معاينة محلية فقط، غير متصلة بالبث.</p>
+  <p id="status" role="status">جارٍ فتح الحزمة المحلية…</p>
+  <figure>
+    <video aria-label="فيديو تجريبي" controls controlslist="nofullscreen noremoteplayback" disablepictureinpicture playsinline preload="metadata"></video>
+    <div id="graphic" aria-hidden="true"></div>
+  </figure>
+</main>
+<script type="module" src="/preview.mjs"></script>
+</html>

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "video": {
+    "sha256": "4ea631a206d0d487731dae472b6ab8c2dc8f9fd4a15ff17d535ad7d53495629b",
+    "bytes": 38044
+  },
+  "cues": [
+    {
+      "inMs": 1000,
+      "outMs": 3000,
+      "title": "بلدية المدينة",
+      "subtitle": "غزة"
+    }
+  ]
+}
