@@ -107,6 +107,7 @@ export function cardPeopleContext(db: NewsroomDatabase, settings: any): CardNoti
       stationId: u.stationId,
       managedStationIds: u.managedStationIds,
       managedGroupIds: u.managedGroupIds,
+      stationScopeIds: u.stationScopeIds,
       role: u.role,
       departmentId: findDepartmentId(u, departments),
       canManage: evaluatePermission(u, 'cards.manage', roles, departments),

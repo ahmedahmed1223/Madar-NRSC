@@ -1,8 +1,8 @@
 import { departmentWorkScope, departmentsOf, type Department } from './departments';
-import { stationGroupsOf, stationScope, stationsOf, type Station, type StationGroup } from './stations';
+import { hasStationScopeRestriction, stationGroupsOf, stationScope, stationsOf, type Station, type StationGroup } from './stations';
 import type { User } from '../types';
 
-type AssignmentUser = Pick<User, 'id' | 'role' | 'isActive' | 'deletedAt' | 'departmentId' | 'department' | 'stationId' | 'managedStationIds' | 'managedGroupIds'>;
+type AssignmentUser = Pick<User, 'id' | 'role' | 'isActive' | 'deletedAt' | 'departmentId' | 'department' | 'stationId' | 'managedStationIds' | 'managedGroupIds' | 'stationScopeIds'>;
 type AssignmentSettings = { stations?: Station[]; stationGroups?: StationGroup[]; departments?: Department[] };
 
 const ROLE_LEVEL: Partial<Record<User['role'], number>> = {
@@ -31,7 +31,7 @@ export function assignmentScope(actor: AssignmentUser, settings?: AssignmentSett
         (recipientLevel === actorLevel && heads.has(recipient.id) && departmentWorkScope(recipient.id, departments).departmentFor(actor))) {
         return 'لا يمكنك إسناد مهمة إلى زميل في مستوى إداري أعلى';
       }
-      if (recipient.stationId && !stations.has(recipient.stationId)) return 'المكلف خارج نطاق المحطات التي تديرها أو ترتبط بها';
+      if (recipient.stationId ? !stations.has(recipient.stationId) : hasStationScopeRestriction(actor)) return 'المكلف خارج نطاق المحطات التي تديرها أو ترتبط بها';
       return null;
     },
   };

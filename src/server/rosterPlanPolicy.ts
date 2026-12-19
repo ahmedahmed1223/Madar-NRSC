@@ -5,14 +5,14 @@ import type { RosterPlan, RosterPlanRecord } from '../shared/rosterPlans';
 import { rosterPlanRecordError } from '../shared/rosterPlans';
 import { rosterScope } from '../shared/rosterScope';
 import { stationWall } from '../shared/stationTime';
-import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
+import { hasStationScopeRestriction, stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import type { SystemSettings } from '../types';
 import type { AuthContext } from './auth';
 import { moduleAllowed } from './moduleAccess';
 import type { Policy } from './policy';
 
 function stationVisible(auth: AuthContext, stationId: string, settings: SystemSettings | undefined) {
-  return typeof stationId === 'string' && (auth.can('system.settings') ||
+  return typeof stationId === 'string' && ((!hasStationScopeRestriction(auth.user) && auth.can('system.settings')) ||
     stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings)).has(stationId));
 }
 

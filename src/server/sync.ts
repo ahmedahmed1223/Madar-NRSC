@@ -183,6 +183,7 @@ export class SyncService {
     const access = JSON.stringify([[...auth.permissions].sort(), [...auth.productionAssignments?.() || []].sort(), assigned, teamTasks, moduleAvailability(auth), auth.user.stationId, auth.user.departmentId,
       WORKFLOW_TRACKS.map(track => auth.user.workflowRoles?.[track]), rights, sharedCards, settings?.moduleAccess,
       stationIds, this.db.getMeta('station_binding_rev'),
+      ...(auth.user.stationScopeIds != null ? [auth.user.stationScopeIds, this.db.getMeta('account_station_binding_rev')] : []),
       !moduleAllowed(auth, 'media') && auth.can('media.view') ? [...linkedMediaIds(this.db, auth)].sort() : null]);
     return createHash('sha256').update(access).digest('base64url');
   }
@@ -200,6 +201,8 @@ export class SyncService {
     }
     // A changed assigned-work scope prompts a fresh bootstrap; no hidden IDs travel as tombstones.
     if (row.deleted && assignedWorkOnly(auth.can)) return false;
+    if (row.deleted && auth.user.stationScopeIds != null &&
+        ['users', 'tasks', 'productionCards', 'requests'].includes(row.c)) return false;
     if (row.deleted && row.c === 'chatPins') return canRead(auth, row.c, this.db.chatPinTombstone(row.id), this.lookup);
     if (row.deleted && row.c === 'tasks' && auth.departmentTaskMembers?.()) return false;
     if (row.deleted) {
@@ -700,15 +703,16 @@ export class SyncService {
     const canViewDept = auth.can('workload.view_department');
     const allStations = stationsOf(settings);
     const allowedStations = managerScope(auth.user, allStations, canViewAll, stationGroupsOf(settings));
-    if (canViewAll) return items;
+    if (canViewAll && auth.user.stationScopeIds == null) return items;
     const ledScope = departmentWorkScope(auth.user.id, departments);
     const ownDeptId = findDepartmentId(auth.user, departments);
     const deptOnly = canViewDept && !canViewStation;
     return items.filter(item => {
-      if (item.userId === auth.user.id) return true;
+      if (item.userId === auth.user.id && auth.user.stationScopeIds == null) return true;
       const person = item.userId ? usersById.get(item.userId) : undefined;
       const itemStation = item.stationId || person?.stationId;
-      if (itemStation && allowedStations.size > 0 && !allowedStations.has(itemStation)) return false;
+      if (auth.user.stationScopeIds != null ? !itemStation || !allowedStations.has(itemStation)
+        : itemStation && allowedStations.size > 0 && !allowedStations.has(itemStation)) return false;
       if (!deptOnly) return true;
       const itemDept = person ? findDepartmentId(person, departments) : undefined;
       if (itemDept && ownDeptId && itemDept === ownDeptId) return true;

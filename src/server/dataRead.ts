@@ -112,10 +112,10 @@ export function dataReadRouter(
 		const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
 		if (query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH)
 			throw error(400, "عبارة البحث غير صالحة");
-		const assignedMode = assignedWorkOnly(auth.can) && auth.can("tasks.view") &&
+		const assignedMode = auth.user.stationScopeIds == null && assignedWorkOnly(auth.can) && auth.can("tasks.view") &&
 			auth.moduleAllowed?.("tasks") === true && auth.moduleHasStationLimits?.("tasks") === false &&
 			(nativeTestReader || taskLauncherTestReader || indexedReader?.appliesTo(auth));
-		const departmentScoped = !nativeTestReader && !taskLauncherTestReader &&
+		const departmentScoped = auth.user.stationScopeIds == null && !nativeTestReader && !taskLauncherTestReader &&
 			!assignedWorkOnly(auth.can) && indexedReader?.departmentAppliesTo(auth) === true;
 		if (assignedMode || departmentScoped) {
 			const unavailable = () => {

@@ -3,7 +3,7 @@ import type { WorkLogReportEntry } from './workLogReport';
 import type { EditorialTask, User } from '../types';
 import { assignedWorkOnly, taskAssigneeId } from './assignedWork';
 import { normalizeTaskStatus } from './taskWorkflow';
-import { stationGroupsOf, stationScope, stationsOf, type Station, type StationGroup } from './stations';
+import { hasStationScopeRestriction, stationGroupsOf, stationScope, stationsOf, type Station, type StationGroup } from './stations';
 
 /** Evaluate the department and station recorded at submission, even if the employee moves later. */
 export function canManageWorkLogScope(
@@ -13,12 +13,14 @@ export function canManageWorkLogScope(
   settings?: { stations?: Station[]; stationGroups?: StationGroup[] },
 ): boolean {
   const { user } = auth;
-  if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN') return true;
+  const restricted = hasStationScopeRestriction(user);
+  if (!restricted && (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN')) return true;
   const department = departments.find(item => item.id === scope.departmentId);
   if (!department) return false;
   const stations = departmentStationIds(department, departments);
   const stationId = departmentMemberStation(scope.stationId, department, departments);
   if (stations && (!stationId || !stations.includes(stationId))) return false;
+  if (restricted && (!stationId || !stationScope(stationsOf(settings), user, stationGroupsOf(settings)).has(stationId))) return false;
   if (user.role === 'GENERAL_MANAGER' || user.role === 'MAIN_STATION_MANAGER' || user.role === 'STATION_MANAGER') {
     if (!stationId) return user.role === 'GENERAL_MANAGER' && !user.stationId &&
       !user.managedStationIds?.length && !user.managedGroupIds?.length;

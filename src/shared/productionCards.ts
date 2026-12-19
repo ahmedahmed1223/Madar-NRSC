@@ -445,6 +445,7 @@ export interface CardActor {
   /** A general manager's stations and station groups (see stationScope). */
   managedStationIds?: string[];
   managedGroupIds?: string[];
+  stationScopeIds?: string[] | null;
   /** Role code and department decide which kinds of step a colleague may pick up (see stepFitsActor). */
   role?: string;
   departmentId?: string;
@@ -550,6 +551,7 @@ export function sendBackCard(card: ProductionCard, targetId: string, reason: str
  */
 export function canGovernCard(card: Pick<ProductionCard, 'ownerId' | 'ownerStationId'>, actor: CardActor, stations: Station[]): boolean {
   if (!actor.canManage) return false;
+  if (actor.stationScopeIds != null && (!card.ownerStationId || !stationScope(stations, actor).has(card.ownerStationId))) return false;
   if (card.ownerId === actor.id) return true;
   // Central management: no station of their own and no stations given to follow.
   if (!actor.stationId && !actor.managedStationIds?.length && !actor.managedGroupIds?.length) return true;
@@ -839,7 +841,7 @@ export function cardChangeError(before: ProductionCard | null, after: Production
   const scope = stationScope(ctx.stations, actor);
   const outOfScope = (userId: string) => {
     const station = ctx.users.get(userId)?.stationId;
-    return !!station && !scope.has(station);
+    return station ? !scope.has(station) : actor.stationScopeIds != null && userId !== actor.id;
   };
 
   if (actor.canManage) {

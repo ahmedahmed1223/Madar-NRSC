@@ -3,6 +3,7 @@ import { canGovernCard, type ProductionCard } from '../shared/productionCards';
 import { stationsOf } from '../shared/stations';
 import { cardWorkflowTrack, workflowAccess } from '../shared/workflowAccess';
 import type { SyncOp, SyncOpResult } from '../shared/collections';
+import { cardInAccountScope } from './accountStationScope';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 
@@ -14,7 +15,8 @@ function canConsolidate(db: NewsroomDatabase, auth: AuthContext, card: Productio
   const access = workflowAccess(auth.user, cardWorkflowTrack(card), { view: auth.can('cards.view'), manage: auth.can('cards.manage'), work: auth.can('cards.work') }, false);
   const settings = db.getRow('settings', 'singleton')?.d;
   const actor = { ...auth.user, ...access };
-  return card.status === 'OPEN' && !card.deletedAt && canGovernCard(card, actor, stationsOf(settings));
+  return card.status === 'OPEN' && !card.deletedAt &&
+    cardInAccountScope(auth.user, card, (collection, id) => db.getRow(collection, id)?.d) && canGovernCard(card, actor, stationsOf(settings));
 }
 
 function matches(a: ProductionCard, b: ProductionCard): boolean {

@@ -1,6 +1,6 @@
 import { assignedWorkOnly } from './assignedWork';
 import { departmentStationIds, departmentWorkScope, departmentsOf, findDepartmentId, type Department } from './departments';
-import { stationGroupsOf, stationScope, stationsOf, type Station, type StationGroup } from './stations';
+import { hasStationScopeRestriction, stationGroupsOf, stationScope, stationsOf, type Station, type StationGroup } from './stations';
 import type { User } from '../types';
 
 type Settings = { departments?: Department[]; stations?: Station[]; stationGroups?: StationGroup[] } | null | undefined;
@@ -10,7 +10,8 @@ type Member = Pick<User, 'id' | 'departmentId' | 'department' | 'stationId' | 'i
 export function rosterScope(actor: User, can: (permission: string) => boolean, settings: Settings) {
   const departments = departmentsOf(settings);
   const leadership = departmentWorkScope(actor.id, departments);
-  const unrestricted = actor.role === 'SUPER_ADMIN' || can('system.settings');
+  const restricted = hasStationScopeRestriction(actor);
+  const unrestricted = !restricted && (actor.role === 'SUPER_ADMIN' || can('system.settings'));
   const hasRosterRole = can('roster.manage') || unrestricted;
   const restrictedWork = assignedWorkOnly(can);
   const stations = stationScope(stationsOf(settings), actor, stationGroupsOf(settings));
@@ -30,7 +31,7 @@ export function rosterScope(actor: User, can: (permission: string) => boolean, s
       const department = departments.find(item => item.id === id)!;
       const scope = departmentStationIds(department, departments);
       if (scope && (!member.stationId || !scope.includes(member.stationId))) return false;
-      if (!unrestricted && member.stationId && !stations.has(member.stationId)) return false;
+      if (!unrestricted && (member.stationId ? !stations.has(member.stationId) : restricted)) return false;
       return hasRosterRole || findDepartmentId(member, departments) === id;
     },
   };

@@ -36,7 +36,7 @@ export function previewModuleAccess(
 }
 
 export function permissionTargetRestriction(
-  actor: Pick<User, 'id' | 'role' | 'customRoleId' | 'stationId' | 'managedStationIds' | 'managedGroupIds'>,
+  actor: Pick<User, 'id' | 'role' | 'customRoleId' | 'stationId' | 'managedStationIds' | 'managedGroupIds' | 'stationScopeIds'>,
   kind: PermissionTarget,
   selectedRole?: Pick<RoleDefinition, 'id' | 'roleCode'>,
   selectedUser?: Pick<User, 'id' | 'role' | 'stationId'>,
@@ -53,8 +53,8 @@ export function permissionTargetRestriction(
     if (selectedUser.id === actor.id) return 'اطلب من مسؤول آخر مخوّل تعديل صلاحيات حسابك.';
     if (selectedUser.role === 'SUPER_ADMIN') return 'حساب مدير النظام العام محمي ويملك كل الصلاحيات.';
     if (selectedUser.role === 'ADMIN' && actor.role !== 'SUPER_ADMIN') return 'تعديل صلاحيات حساب مدير النظام مخصّص لمدير النظام العام.';
-    if (actor.role === 'GENERAL_MANAGER') {
-      const hasScope = !!(actor.stationId || actor.managedStationIds?.length || actor.managedGroupIds?.length);
+    if (actor.stationScopeIds != null || actor.role === 'GENERAL_MANAGER') {
+      const hasScope = actor.stationScopeIds != null || !!(actor.stationId || actor.managedStationIds?.length || actor.managedGroupIds?.length);
       const scope = stationScope(stationsOf(settings), actor, stationGroupsOf(settings));
       if (selectedUser.stationId ? !scope.has(selectedUser.stationId) : hasScope) {
         return 'حساب الموظف خارج نطاق المحطات التي يتابعها المدير العام.';

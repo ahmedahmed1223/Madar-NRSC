@@ -4,7 +4,7 @@
  * manager follows, and a strip per station. Pure functions so the dashboard and tests agree.
  */
 import { isCardLate, isStepLate, isStepOpen, type CardStep, type ProductionCard } from './productionCards';
-import { stationChildrenIds, stationScope, type Station } from './stations';
+import { hasStationScopeRestriction, stationChildrenIds, stationScope, type Station, type StationScopeProfile } from './stations';
 
 /** Roles that follow others' work and get «حالة اليوم» at the top of their home screen. */
 export const MANAGER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'GENERAL_MANAGER', 'MAIN_STATION_MANAGER', 'STATION_MANAGER'] as const;
@@ -17,10 +17,11 @@ export const isCardBlocked = (card: ProductionCard) => card.status === 'OPEN' &&
  * Stations a manager follows: everyone for central management (no station), the main station
  * and administrators; a branch manager follows their station, its descendants and direct links.
  */
-export function managerScope(user: { role?: string; stationId?: string | null; managedStationIds?: string[]; managedGroupIds?: string[] }, stations: Station[], seesAll = false, groups?: StationGroup[]): Set<string> {
+export function managerScope(user: StationScopeProfile & { role?: string }, stations: Station[], seesAll = false, groups?: StationGroup[]): Set<string> {
+  if (hasStationScopeRestriction(user)) return stationScope(stations, user, groups);
   if (seesAll || user.role === 'SUPER_ADMIN' || user.role === 'ADMIN' || user.role === 'MAIN_STATION_MANAGER') return new Set(stations.map((s) => s.id));
   // The shared scope rule (own station, links, managed stations and station groups).
-  const scope = stationScope(stations, { stationId: user.stationId, managedStationIds: user.managedStationIds, managedGroupIds: user.managedGroupIds }, groups);
+  const scope = stationScope(stations, user, groups);
   // A manager of several stations (e.g. a general manager) follows each of them too.
   for (const id of Array.isArray(user.managedStationIds) ? user.managedStationIds : []) if (stations.some((s) => s.id === id)) scope.add(id);
   return scope;
