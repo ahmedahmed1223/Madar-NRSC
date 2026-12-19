@@ -105,12 +105,49 @@ test('install guidance reaches a narrow screen and opens the browser install dia
       });
       window.dispatchEvent(event);
     });
-    const install = page.getByRole('button', { name: 'تثبيت تطبيق مدار', exact: true });
-    await expect(install).toBeVisible();
+    const setup = page.getByRole('region', { name: 'ثبّت مدار للعمل من الجوال' });
+    const install = setup.getByRole('button', { name: 'اضغط هنا للتثبيت', exact: true });
+    await expect(install.getByText('اضغط هنا للتثبيت', { exact: true })).toBeVisible();
     await install.click();
     await expect(page.locator('body')).toHaveAttribute('data-install-prompted', 'true');
     await expect(install).toHaveCount(0);
   } finally { await close(); }
+});
+
+test('iPhone displays manual install steps from the visible install button without claiming installation', async ({ browser }) => {
+  const { page } = await signIn(browser, 'editor@akhbar.tv', {
+    viewport: { width: 320, height: 740 },
+    serviceWorkers: 'block',
+    beforeNavigate: async (page) => {
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1' });
+      });
+    },
+  });
+  try {
+    const setup = page.getByRole('region', { name: 'ثبّت مدار للعمل من الجوال' });
+    const install = setup.getByRole('button', { name: 'اضغط هنا للتثبيت', exact: true });
+    await expect(install.getByText('اضغط هنا للتثبيت', { exact: true })).toBeVisible();
+    await install.click();
+    const guide = page.getByRole('dialog', { name: 'تثبيت تطبيق مدار', exact: true });
+    await expect(guide.getByText(/Safari.*مشاركة.*إضافة إلى الشاشة الرئيسية/)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(guide).toHaveCount(0);
+    await expect(install).toBeFocused();
+
+    // Returning employees can still find the same action after dismissing the intro.
+    await setup.getByRole('button', { name: 'عدم العرض مجددًا' }).click();
+    await expect(setup).toHaveCount(0);
+    await page.locator('#workspace-account-button').click();
+    const fromMenu = page.getByRole('group', { name: 'خيارات الحساب' })
+      .getByRole('button', { name: 'اضغط هنا للتثبيت', exact: true });
+    await expect(fromMenu.getByText('اضغط هنا للتثبيت', { exact: true })).toBeVisible();
+    await fromMenu.click();
+    await expect(guide.getByText(/Safari.*مشاركة.*إضافة إلى الشاشة الرئيسية/)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(guide).toHaveCount(0);
+    await expect(page.locator('#pwa-install-button')).toBeFocused();
+  } finally { await page.context().close(); }
 });
 
 test('a remembered employee records an achievement after reopening offline and retries without duplication', async ({ browser, request }) => {
@@ -275,7 +312,9 @@ test('desktop remembers its own navigation choice and shows install help when a 
     await expect(modes.getByRole('button', { name: 'مبسّط', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await modes.getByRole('button', { name: 'احترافي', exact: true }).click();
     await expect(sidebar.getByRole('group', { name: 'إدارة النظام' })).toBeVisible();
-    const install = page.getByRole('button', { name: 'طريقة تثبيت تطبيق مدار', exact: true });
+    const install = page.locator('#pwa-install-button');
+    await expect(install).toHaveAccessibleName('اضغط هنا للتثبيت');
+    await expect(install.getByText('اضغط هنا للتثبيت', { exact: true })).toBeVisible();
     await install.click();
     const guide = page.getByRole('dialog', { name: 'تثبيت تطبيق مدار', exact: true });
     await expect(guide.getByText(/Vivaldi/)).toBeVisible();

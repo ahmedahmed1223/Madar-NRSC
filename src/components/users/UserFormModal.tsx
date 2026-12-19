@@ -11,12 +11,11 @@ import { previewModuleAccess, type PermissionWrite, type PermissionsSnapshot } f
 import { ApiError, apiFetch } from '../../services/http';
 import { notify } from '../../services/notify';
 import { temporaryPassword, validatePasswordStrength, webRandom } from '../../shared/passwords';
-import { stationGroupsOf } from '../../shared/stations';
+import { stationGroupsOf, stationScope, stationScopeRestrictionError, stationsOf } from '../../shared/stations';
 import { RoleDefinition } from '../../services/rbacService';
 import { evaluatePermission, resolvePermission } from '../../shared/rbac';
 import { canOpenScreen, SCREEN_GROUPS, screenLabel } from '../../shared/screens';
 import { apiService } from '../../services/api';
-import { stationsOf } from '../../shared/stations';
 import { PermissionOverridesSection } from './PermissionOverridesSection';
 import { WorkflowAccessFields } from './WorkflowAccessFields';
 import { sameOverrides } from '../../services/permissionOverrides';
@@ -36,6 +35,7 @@ interface UserFormModalProps {
   canManageOverrides?: boolean;
   canSetPassword?: boolean;
   canReadModulePolicy?: boolean;
+  canSetStationScope?: boolean;
   isOwnAccount?: boolean;
   canEditStation?: boolean;
 }
@@ -52,6 +52,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   canManageOverrides = false,
   canSetPassword = false,
   canReadModulePolicy = false,
+  canSetStationScope = false,
   isOwnAccount = false,
   canEditStation = true,
 }) => {
@@ -67,6 +68,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   const [jobTitle, setJobTitle] = useState('');
   const [departmentId, setDepartmentId] = useState<string>('newsroom');
   const [stationId, setStationId] = useState('');
+  const [stationScopeIds, setStationScopeIds] = useState<string[] | null>(null);
   const staff = apiService.getUsers();
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
@@ -124,6 +126,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       setTwoFactorEnabled(false);
       setIsActive(true);
     }
+    setStationScopeIds(userToEdit?.stationScopeIds ?? null);
     setCustomPermissions(userToEdit?.customPermissions || []);
     setWorkflowRoles(userToEdit?.workflowRoles ?? null);
     setWorkflowDelegations(userToEdit?.workflowDelegations || {});
@@ -138,6 +141,10 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   const role: UserRole = (selectedRole?.isSystemRole ? selectedRole.roleCode : userToEdit && roles.some((r) => r.isSystemRole && r.roleCode === userToEdit.role) ? userToEdit.role : 'VIEWER') as UserRole;
   const customRoleId = selectedRole && !selectedRole.isSystemRole ? selectedRole.id : undefined;
   const isGeneralManager = selectedRole?.roleCode === 'GENERAL_MANAGER';
+  const isStationManager = role === 'STATION_MANAGER' && !customRoleId;
+  const stationScopeOptions = stationId ? stationScope(stations, { stationId }, stationGroups) : new Set<string>();
+  const guardedStationScope = isStationManager ? stationScopeIds : null;
+  const stationScopeChanged = JSON.stringify(guardedStationScope) !== JSON.stringify(userToEdit?.stationScopeIds ?? null);
   /** Departments open at the chosen station (an archived department the colleague is still in stays listed). */
   const availableDepartments = departmentsAtStation(stationId);
   const originalDepartment = userToEdit && (userToEdit.stationId || '') === stationId
@@ -147,6 +154,10 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
 
   function changeStation(nextStation: string) {
     setStationId(nextStation);
+    if (stationScopeIds != null && canSetStationScope) {
+      const inherited = nextStation ? stationScope(stations, { stationId: nextStation }, stationGroups) : new Set<string>();
+      setStationScopeIds([...new Set([nextStation, ...stationScopeIds].filter(id => inherited.has(id)))]);
+    }
     if (canEditMembership && !departmentsAtStation(nextStation).some(d => d.id === departmentId)) setDepartmentId('');
     setErrors(current => ({ ...current, stationId: '' }));
   }
@@ -185,7 +196,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       [JSON.stringify(workflowRoles), JSON.stringify(userToEdit.workflowRoles ?? null)],
       [JSON.stringify(workflowDelegations), JSON.stringify(userToEdit.workflowDelegations || {})],
     ].some(([input, saved]) => input !== saved) || !sameOverrides(managedStationIds, userToEdit.managedStationIds) ||
-      !sameOverrides(managedGroupIds, userToEdit.managedGroupIds) || !!(submittedPassword || submittedConfirmation);
+      !sameOverrides(managedGroupIds, userToEdit.managedGroupIds) || stationScopeChanged || !!(submittedPassword || submittedConfirmation);
 
     if (userToEdit && overridesChanged && !profileChanged) {
       // Exception-only edits use the existing roles gate and never rewrite legacy profile fields.
@@ -202,7 +213,8 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           target.stationId !== userToEdit.stationId || target.departmentId !== userToEdit.departmentId ||
           (target.isActive !== false) !== (userToEdit.isActive !== false) ||
           !sameOverrides(target.managedStationIds, userToEdit.managedStationIds) ||
-          !sameOverrides(target.managedGroupIds, userToEdit.managedGroupIds);
+          !sameOverrides(target.managedGroupIds, userToEdit.managedGroupIds) ||
+          JSON.stringify(target.stationScopeIds ?? null) !== JSON.stringify(userToEdit.stationScopeIds ?? null);
         if (stale) throw new ApiError(409, 'تغيّر الحساب أو استثناءاته أثناء التحرير. أعد فتح الحساب وراجع تعديلاتك.');
         const write: PermissionWrite = { version: current.data.version, kind: 'user', id: target.id, permissions: customPermissions };
         const saved = await apiFetch<SnapshotResponse>(endpoint, { method: 'PUT', json: write });
@@ -223,6 +235,10 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       newErrors.email = 'البريد الإلكتروني مطلوب';
     } else if (!/^\S+@\S+\.\S+$/.test(email)) {
       newErrors.email = 'صيغة البريد الإلكتروني غير صحيحة';
+    }
+    if (canSetStationScope && (stationScopeChanged || stationId !== (userToEdit?.stationId || ''))) {
+      const invalid = stationScopeRestrictionError({ role, customRoleId, stationId, stationScopeIds: guardedStationScope }, stations, stationGroups);
+      if (invalid) newErrors.stationScope = invalid;
     }
     if (!jobTitle.trim()) newErrors.jobTitle = 'المسمى الوظيفي مطلوب';
     if (canManageOverrides) {
@@ -263,6 +279,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       jobTitle: jobTitle.trim(),
       ...(canEditMembership ? { role, customRoleId, departmentId, department: departmentName(departmentId) } : {}),
       ...(canEditStation ? { stationId: stationId || undefined } : {}),
+      ...(canSetStationScope && stationScopeChanged ? { stationScopeIds: guardedStationScope } : {}),
       staffId: staffId.trim(),
       bio: bio.trim(),
       avatarUrl,
@@ -530,6 +547,31 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             </ul>
           </>}
         </details>}
+
+        {isStationManager && (canSetStationScope || userToEdit?.stationScopeIds != null) && (
+          <fieldset className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4" disabled={!canSetStationScope}>
+            <legend className="px-1 text-sm font-bold text-slate-900">نطاق الإشراف</legend>
+            <label className="flex min-h-10 items-center gap-2 text-xs">
+              <input type="checkbox" name="stationScope" aria-describedby="user-form-station-scope-hint"
+                checked={stationScopeIds != null}
+                onChange={event => setStationScopeIds(event.target.checked ? (stationScopeOptions.has(stationId) ? [stationId] : []) : null)} />
+              محطات محددة فقط
+            </label>
+            <p id="user-form-station-scope-hint" className="text-xs text-slate-600">
+              {stationScopeIds != null ? 'اختر كل محطة تريد الإشراف عليها. لا تُضاف الفروع أو روابط التعاون تلقائيًا.' : 'حسب المحطة وروابطها، كما هو معمول به الآن.'}
+            </p>
+            {stationScopeIds != null && <div role="group" aria-label="محطات الإشراف المحددة" className="flex flex-wrap gap-x-5">
+              {stations.filter(station => stationScopeOptions.has(station.id)).map(station => (
+                <label key={station.id} className="flex min-h-10 items-center gap-2 text-xs">
+                  <input type="checkbox" checked={stationScopeIds.includes(station.id)} disabled={station.id === stationId}
+                    onChange={() => setStationScopeIds(list => toggle(list ?? [], station.id))} />
+                  {station.name}{station.id === stationId ? ' (محطة الحساب)' : ''}
+                </label>
+              ))}
+            </div>}
+            {errors.stationScope && <p role="alert" className="text-xs text-rose-700">{errors.stationScope}</p>}
+          </fieldset>
+        )}
 
         {isGeneralManager && (
           <fieldset className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3" disabled={!canManageOverrides}>

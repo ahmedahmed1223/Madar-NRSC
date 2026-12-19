@@ -24,7 +24,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
   // Let the browser own the field while typing or autofilling. A late
   // station/demo response may re-render before WebKit emits its input event.
   const [initialEmail, setInitialEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
@@ -46,6 +45,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
     if (emailInput.current) emailInput.current.value = address;
   };
   const passwordInput = useRef<HTMLInputElement>(null);
+  const setPassword = (value: string) => {
+    if (passwordInput.current) passwordInput.current.value = value;
+  };
   const codeInput = useRef<HTMLInputElement>(null);
   const creatingAdministrator = setupOpen && setupMode === 'browser';
 
@@ -139,7 +141,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void submit(emailInput.current?.value ?? initialEmail, password, needsCode ? code.trim() : undefined, rememberMe);
+    // Password managers and WebKit can fill a field before React receives an input event.
+    void submit(emailInput.current?.value ?? initialEmail, passwordInput.current?.value ?? '', needsCode ? code.trim() : undefined, rememberMe);
   };
 
   return (
@@ -209,8 +212,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
                 required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}

@@ -52,6 +52,19 @@ describe('isolated broadcast package', () => {
     expect(await readFile(join(cache, '1', 'video.webm'))).toEqual(video);
   });
 
+  it('stores explicit MP4 next to legacy WebM and keeps its format after source loss', async () => {
+    const { source, cache, update } = await fixture();
+    await syncPackage(source, cache);
+    const next = manifest(2);
+    await writeFile(join(source, 'video.mp4'), video);
+    await update({ ...next, video: { ...next.video, mimeType: 'video/mp4' } });
+    expect((await syncPackage(source, cache)).video).toEqual({ ...next.video, mimeType: 'video/mp4' });
+    await rm(source, { recursive: true });
+    expect((await loadCachedPackage(cache))?.video.mimeType).toBe('video/mp4');
+    expect(await readFile(join(cache, '2', 'video.mp4'))).toEqual(video);
+    expect(await readFile(join(cache, '1', 'video.webm'))).toEqual(video);
+  });
+
   it('never promotes corrupt, overlapping, stale or conflicting revisions', async () => {
     const { source, cache, update } = await fixture();
     await syncPackage(source, cache);

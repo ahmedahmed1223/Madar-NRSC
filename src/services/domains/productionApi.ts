@@ -659,7 +659,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
           canManage: WORKFLOW_TRACKS.some((track) => workflowAccess(me, track, legacy, existing).canManage),
           canWork: WORKFLOW_TRACKS.some((track) => workflowAccess(me, track, legacy, existing).canWork),
         };
-    return { id: me.id, stationId: me.stationId, managedStationIds: me.managedStationIds, managedGroupIds: me.managedGroupIds, role: me.role, departmentId: findDepartmentId(me), ...access };
+    return { id: me.id, stationId: me.stationId, managedStationIds: me.managedStationIds, managedGroupIds: me.managedGroupIds, stationScopeIds: me.stationScopeIds, role: me.role, departmentId: findDepartmentId(me), ...access };
   }
 
   function saveCard(card: ProductionCard): ProductionCard {

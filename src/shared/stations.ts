@@ -121,7 +121,16 @@ export function stationChildrenIds(stations: readonly Station[], stationId: stri
 }
 
 /** Who a scope is computed for: a station id, or a person (their station and, for a general manager, what they are given). */
-export type ScopeSubject = string | null | undefined | { stationId?: string | null; managedStationIds?: string[]; managedGroupIds?: string[] };
+export interface StationScopeProfile {
+  stationId?: string | null;
+  managedStationIds?: string[];
+  managedGroupIds?: string[];
+  stationScopeIds?: string[] | null;
+}
+export type ScopeSubject = string | null | undefined | StationScopeProfile;
+
+/** A deleted station or malformed stored restriction must not restore inherited cooperation. */
+export const hasStationScopeRestriction = (subject: StationScopeProfile): boolean => subject.stationScopeIds != null;
 
 /** Descendants are in scope without inheriting the other stations connected to them. */
 function ownScope(stations: Station[], own: Station): Set<string> {
@@ -144,7 +153,12 @@ function ownScope(stations: Station[], own: Station): Set<string> {
  * - A general manager given stations or groups: exactly those stations, their own station and the main station.
  */
 export function stationScope(stations: Station[], who?: ScopeSubject, groups: StationGroup[] = rememberedGroups): Set<string> {
-  const subject: { stationId?: string | null; managedStationIds?: string[]; managedGroupIds?: string[] } = typeof who === 'object' && who !== null ? who : { stationId: typeof who === 'string' ? who : undefined };
+  const subject: StationScopeProfile = typeof who === 'object' && who !== null ? who : { stationId: typeof who === 'string' ? who : undefined };
+  if (hasStationScopeRestriction(subject)) {
+    const inherited = stationScope(stations, { ...subject, stationScopeIds: null }, groups);
+    const allowed = Array.isArray(subject.stationScopeIds) ? subject.stationScopeIds : [];
+    return new Set(allowed.filter(id => inherited.has(id)));
+  }
   const managed = new Set<string>(subject.managedStationIds || []);
   for (const groupId of subject.managedGroupIds || []) groups.find((g) => g.id === groupId)?.stationIds.forEach((id) => managed.add(id));
   const known = [...managed].map((id) => stations.find((s) => s.id === id)).filter((s): s is Station => !!s);
@@ -184,6 +198,23 @@ export function stationsArchiveError(value: unknown): string | null {
     if (!item || typeof item.id !== 'string' || !STATION_ID.test(item.id) || typeof item.name !== 'string' || item.name.length > 60) return 'أرشيف المحطات غير صالح';
   }
   return null;
+}
+
+/** Check an administrator-edited restriction against the account's otherwise effective station scope. */
+export function stationScopeRestrictionError(subject: StationScopeProfile & { role?: string; customRoleId?: string | null }, stations: Station[], groups: StationGroup[]): string | null {
+  const allowed = subject.stationScopeIds;
+  if (allowed == null) return null;
+  if (subject.role !== 'STATION_MANAGER' || subject.customRoleId || !subject.stationId ||
+      !stations.some(site => site.id === subject.stationId)) {
+    return 'نطاق الإشراف المحدد متاح لحساب مدير محطة معيّنة فقط';
+  }
+  if (!Array.isArray(allowed) || !allowed.length || allowed.length > MAX_STATIONS ||
+      !allowed.includes(subject.stationId) || new Set(allowed).size !== allowed.length) {
+    return 'اختر محطة الحساب ضمن نطاق الإشراف دون تكرار';
+  }
+  const inherited = stationScope(stations, { ...subject, stationScopeIds: null }, groups);
+  return allowed.every(id => typeof id === 'string' && inherited.has(id)) ? null
+    : 'نطاق الإشراف لا يمكن أن يضيف محطات خارج صلاحيات الحساب';
 }
 
 /** A general manager's stations and groups must exist (checked whenever they change). */

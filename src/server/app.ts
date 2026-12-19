@@ -82,7 +82,7 @@ import { firstMediaRightsBlocker, plannedMediaAirAt, segmentMediaIds } from '../
 import { isApprover, type Bulletin, type BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
-import { approvedOgrafExportError, ografMaxVideoBytes, type OgrafExportTicket } from '../shared/ografExport';
+import { approvedOgrafExportError, ografMaxVideoBytes, ografVideoMime, type OgrafExportTicket } from '../shared/ografExport';
 import { bulletinClipUploadId, bulletinMediaReviewIssue } from '../shared/bulletinMediaReview';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
 import { buildEditorialStyleGuidance } from './aiEditorialGuidance';
@@ -1163,12 +1163,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     if (blocker) throw new HttpError(409, blocker);
     const uploadId = bulletinClipUploadId(clip);
     const record = downloadableMediaUpload(db, auth, uploadId);
-    if (!record || record.mimeType.split(';', 1)[0].trim().toLowerCase() !== 'video/webm' ||
+    const mimeType = ografVideoMime(record?.mimeType);
+    if (!record || !mimeType ||
         !Number.isSafeInteger(record.sizeBytes) || record.sizeBytes < 1 || record.sizeBytes > ografMaxVideoBytes) {
-      throw new HttpError(409, 'تنزيل الحزمة يدعم ملف WebM مثبتًا في المكتبة حتى 100 ميغابايت');
+      throw new HttpError(409, 'تنزيل الحزمة يدعم ملف MP4 أو WebM مثبتًا في المكتبة حتى 100 ميغابايت');
     }
     res.setHeader('Cache-Control', 'private, no-store');
-    const data: OgrafExportTicket = { revision: access.current.v, cue: story.ografCue!, sizeBytes: record.sizeBytes,
+    const data: OgrafExportTicket = { revision: access.current.v, cue: story.ografCue!, sizeBytes: record.sizeBytes, mimeType,
       mediaPath: '/api/v1/media/files/' + uploadId, approvedAt: story.approvedAt!, approvedByName: story.approvedByName };
     res.json({ data });
   });

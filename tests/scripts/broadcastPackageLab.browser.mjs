@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { cp, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -135,18 +136,32 @@ try {
   await open(2);
   await seek(1.5, true, 'تصحيح العنوان');
 
+  const mp4 = await readFile(join(source, 'video.mp4'));
+  next.revision = 3;
+  next.video = { bytes: mp4.length, sha256: createHash('sha256').update(mp4).digest('hex'), mimeType: 'video/mp4' };
+  await writeFile(join(source, 'incoming.json'), JSON.stringify(next));
+  await rename(join(source, 'incoming.json'), join(source, 'package.json'));
+  await waitForRevision(3);
+  await seek(1.6, true, 'تصحيح العنوان');
+  assert.equal(new URL(await player.evaluate(media => media.currentSrc)).pathname, '/video/2');
+
   await rename(source, join(root, 'source-offline'));
   await stopServer();
   await page.reload({ waitUntil: 'commit' }).then(() => assert.fail('Preview app unexpectedly survived process stop'), () => {});
   startServer(true, false);
-  await waitForRevision(2);
-  await open(2);
+  await waitForRevision(3);
+  await open(3);
+  const range = await fetch(base + 'video/3', { headers: { Range: 'bytes=0-31' } });
+  assert.equal(range.status, 206);
+  assert.equal(range.headers.get('content-type'), 'video/mp4');
+  assert.deepEqual(Buffer.from(await range.arrayBuffer()), mp4.subarray(0, 32));
+  assert.equal((await fetch(base + 'video/1', { method: 'HEAD' })).headers.get('content-type'), 'video/webm');
   assert.equal(await page.locator('#template option').count(), 4, 'built-in mode runs without Studio files');
   await seek(1.5, true, 'تصحيح العنوان');
   await seek(3.5, false);
   assert.deepEqual(remote, []);
   assert.deepEqual(errors, []);
-  console.log('PASS: four Madar default OGraf templates and Studio sample, timed Arabic OGraf over video, playback and seek, correction pins open revision, foreground launcher and cache-only restart after source loss, no external destinations.');
+  console.log('PASS: four Madar default OGraf templates and Studio sample, timed Arabic OGraf over video, playback and seek, correction pins open revision, legacy WebM stays pinned while MP4 syncs; MP4 seek and Range work after cache-only restart and source loss, no external destinations.');
 } finally {
   await browser?.close();
   await stopServer();

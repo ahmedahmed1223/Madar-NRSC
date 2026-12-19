@@ -1,4 +1,5 @@
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
+import { ografVideoMime } from '../../shared/ografExport';
 import { editorialDefaults } from '../../shared/editorialDefaults';
 import { storyPresenter } from '../../shared/bulletinReadiness';
 import { authClient } from '../../services/authClient';
@@ -340,7 +341,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     base.d.mediaReview.uploadId === ografUploadId;
   const exportOgraf = mayExportOgraf && mediaApproved && !recovery.dirty && !recovery.recovered && !saving &&
     base?.d.status === 'APPROVED' && outgoingOgraf && base.d.clipMediaId === clipMediaId && ografMediaUrl &&
-    clip?.mimeType?.split(';', 1)[0].trim().toLowerCase() === 'video/webm' && onExportOgraf && storyId
+    !!ografVideoMime(clip?.mimeType) && onExportOgraf && storyId
     ? async () => {
       if (dataStore.confirmedRow('bulletinStories', storyId)?.v !== base.v) {
         throw new Error('تغيّرت نسخة القصة. أعد فتح النسخة المعتمدة قبل تنزيل الحزمة.');

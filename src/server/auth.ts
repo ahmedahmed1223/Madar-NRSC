@@ -97,6 +97,7 @@ export interface AuthContext {
   moduleAllowsNewWork?: (id: ModuleId, stationId?: string) => boolean;
   productionAssignments?: () => ReadonlySet<string>;
   departmentTaskMembers?: () => ReadonlySet<string> | null;
+  accountScopeSettings?: SystemSettings;
 }
 
 declare global {
@@ -146,6 +147,7 @@ export function actorContext(db: NewsroomDatabase, user: User, sessionId: string
   return {
     user,
     sessionId,
+    accountScopeSettings: user.stationScopeIds == null ? undefined : settings,
     roles,
     can,
     // Scoped reads use can() and need only the permissions their handler checks.

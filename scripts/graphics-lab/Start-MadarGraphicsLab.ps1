@@ -6,6 +6,9 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'CachedOnly')]
     [switch] $CachedOnly,
 
+    [Parameter(Mandatory, ParameterSetName = 'Package')]
+    [string] $PackagePath,
+
     [Parameter(Mandatory)]
     [string] $CacheDirectory,
 
@@ -27,6 +30,8 @@ $arguments = @($launcher, '--cache', $CacheDirectory, '--port', [string] $Port)
 if ($OGrafDirectory) { $arguments += @('--ograf', $OGrafDirectory) }
 if ($PSCmdlet.ParameterSetName -eq 'CachedOnly') {
     $arguments += '--cached-only'
+} elseif ($PSCmdlet.ParameterSetName -eq 'Package') {
+    $arguments += @('--package', $PackagePath)
 } else {
     $arguments += @('--source', $SourceDirectory)
 }

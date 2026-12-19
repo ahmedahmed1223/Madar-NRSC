@@ -1,4 +1,5 @@
 import { nextApprovalStep, type Bulletin, type BulletinStory } from './bulletins';
+export { ografVideoMime, ografVideoFilename } from '../../scripts/graphics-lab/media-format.mjs';
 import { ografCueError, type StoryOgrafCue } from './ografStory';
 
 export const ografMaxVideoBytes = 100 * 1024 * 1024;
@@ -8,6 +9,7 @@ export interface OgrafExportTicket {
   revision: number;
   cue: StoryOgrafCue;
   sizeBytes: number;
+  mimeType: 'video/webm' | 'video/mp4';
   mediaPath: string;
   approvedAt: string;
   approvedByName?: string;

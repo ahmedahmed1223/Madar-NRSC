@@ -1,8 +1,9 @@
 import { apiFetch, streamApiResponse } from './http';
-import { ografMaxVideoBytes, ografMediaPathPattern, readOgrafMediaBytes, type OgrafExportTicket } from '../shared/ografExport';
+import { ografMaxVideoBytes, ografMediaPathPattern, ografVideoFilename, ografVideoMime, readOgrafMediaBytes, type OgrafExportTicket } from '../shared/ografExport';
 
 export async function buildOgrafArchive(ticket: OgrafExportTicket, video: Uint8Array<ArrayBuffer>) {
-  if (video.byteLength !== ticket.sizeBytes || !video.byteLength || video.byteLength > ografMaxVideoBytes ||
+  const mime = ografVideoMime(ticket.mimeType);
+  if (!mime || video.byteLength !== ticket.sizeBytes || !video.byteLength || video.byteLength > ografMaxVideoBytes ||
       !ografMediaPathPattern.test(ticket.mediaPath) || !Number.isSafeInteger(ticket.revision) || ticket.revision < 1) {
     throw new Error('ملف الحزمة لا يطابق النسخة المعتمدة');
   }
@@ -13,13 +14,13 @@ export async function buildOgrafArchive(ticket: OgrafExportTicket, video: Uint8A
   const archive = new JSZip();
   archive.file('package.json', JSON.stringify({
     schemaVersion: 1, revision: ticket.revision, templateId,
-    video: { bytes: video.byteLength, sha256 }, cues: [{ inMs, outMs, title, subtitle }],
+    video: { bytes: video.byteLength, sha256, ...(mime === 'video/mp4' ? { mimeType: mime } : {}) }, cues: [{ inMs, outMs, title, subtitle }],
   }, null, 2));
   archive.file('approval.json', JSON.stringify({
     approvedAt: ticket.approvedAt, approvedByName: ticket.approvedByName,
     purpose: 'LOCAL_PREVIEW_ONLY',
   }, null, 2));
-  archive.file('video.webm', video);
+  archive.file(ografVideoFilename(mime), video);
   return archive.generateAsync({ type: 'blob', compression: 'STORE' });
 }
 
@@ -30,14 +31,14 @@ export async function downloadApprovedOgrafPackage({ bulletinId, storyId, expect
     '/ograf-export?version=' + encodeURIComponent(expectedVersion);
   const load = () => apiFetch<{ data: OgrafExportTicket }>(path, { cache: 'no-store', redirect: 'error' });
   const { data: ticket } = await load();
-  if (!ografMediaPathPattern.test(ticket.mediaPath) || ticket.revision !== expectedVersion ||
+  if (!ografVideoMime(ticket.mimeType) || !ografMediaPathPattern.test(ticket.mediaPath) || ticket.revision !== expectedVersion ||
       !Number.isSafeInteger(ticket.sizeBytes) || ticket.sizeBytes < 1 || ticket.sizeBytes > ografMaxVideoBytes) {
     throw new Error('فيديو الحزمة أو نسختها غير متاح');
   }
   const response = await streamApiResponse(ticket.mediaPath + '?download=1', { cache: 'no-store', redirect: 'error' });
-  if (response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() !== 'video/webm') {
+  if (ografVideoMime(response.headers.get('Content-Type')) !== ticket.mimeType) {
     await response.body?.cancel().catch(() => {});
-    throw new Error('الحزمة المحلية تدعم حاليًا ملف WebM من مكتبة مدار');
+    throw new Error('نوع الفيديو الذي وصل لا يطابق ملف المكتبة المعتمد');
   }
   const archive = await buildOgrafArchive(ticket, await readOgrafMediaBytes(response, ticket.sizeBytes));
   // Check the same version and clip again after fetching bytes and building the archive.

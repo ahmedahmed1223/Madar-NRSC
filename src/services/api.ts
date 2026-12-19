@@ -207,6 +207,7 @@ export class ApiService {
       departmentId: user.departmentId || 'newsroom',
       department: user.department || 'غرفة التحرير',
       stationId: user.stationId,
+      ...(user.stationScopeIds != null ? { stationScopeIds: user.stationScopeIds } : {}),
       staffId: user.staffId || '',
       bio: user.bio || '',
       twoFactorEnabled: user.twoFactorEnabled ?? false,

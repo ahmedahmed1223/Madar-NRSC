@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { useUiStyle } from '../../hooks/useUiStyle';
 import { CheckCircle2, Download, Smartphone, WifiOff } from 'lucide-react';
@@ -6,7 +6,12 @@ import { Modal } from './Modal';
 
 const action = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold disabled:opacity-60';
 
-export function PWAInstallButton({ variant = 'topbar' }: { variant?: 'topbar' | 'card' | 'intro' }) {
+export const PWA_INSTALL_LABEL = 'اضغط هنا للتثبيت';
+
+export function PWAInstallButton({ variant = 'topbar', buttonRef }: {
+  variant?: 'topbar' | 'card' | 'intro';
+  buttonRef?: Ref<HTMLButtonElement>;
+}) {
   const { isInstallable, isInstalled, isIOS, isOfflineReady, install } = usePWAInstall();
   const { isClassic } = useUiStyle();
   const [showGuide, setShowGuide] = useState(false);
@@ -22,7 +27,7 @@ export function PWAInstallButton({ variant = 'topbar' }: { variant?: 'topbar' | 
 
   const guide = <Modal isOpen={showGuide} onClose={() => setShowGuide(false)} title="تثبيت تطبيق مدار" maxWidth="md">
     <div className="space-y-3 text-sm leading-relaxed text-slate-700">
-      <p>افتح مدار في نافذة عادية وعلى اتصال آمن.</p>
+      <p>إذا لم تظهر نافذة التثبيت، اتبع الخطوات من قائمة المتصفح. افتح مدار في نافذة عادية وعلى اتصال آمن.</p>
       {isIOS ? <p>من Safari اضغط «مشاركة» ثم «إضافة إلى الشاشة الرئيسية». فعّل «فتح كتطبيق ويب» إن ظهر الخيار، ثم افتح مدار من شاشتك الرئيسية.</p> :
         <ul className="list-disc space-y-2 ps-5">
           <li>في Vivaldi على الحاسوب ابحث عن رمز التثبيت بجانب العنوان، أو افتح قائمة تبويب مدار واختر تطبيقات الويب التقدمية.</li>
@@ -33,16 +38,17 @@ export function PWAInstallButton({ variant = 'topbar' }: { variant?: 'topbar' | 
     </div>
   </Modal>;
 
-  const trigger = !isInstalled && <button id={variant === 'topbar' ? 'pwa-install-button' : undefined}
+  const label = installing ? 'جارٍ فتح التثبيت…' : PWA_INSTALL_LABEL;
+  const trigger = !isInstalled && <button ref={buttonRef} id={variant === 'topbar' ? 'pwa-install-button' : undefined}
     type="button" onClick={event => { event.currentTarget.focus(); void openInstall(); }} disabled={installing}
     className={action + (variant === 'topbar'
       ? (isClassic ? ' min-w-11 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50' : ' min-w-11 border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 rounded-xl shadow-2xs')
       : ' bg-blue-600 text-white hover:bg-blue-700')}
-    title={isInstallable ? 'تثبيت تطبيق مدار' : 'طريقة تثبيت تطبيق مدار'}
-    aria-label={installing ? 'جارٍ فتح التثبيت' : isInstallable ? (variant === 'intro' ? 'تثبيت مدار' : 'تثبيت تطبيق مدار') : 'طريقة تثبيت تطبيق مدار'}>
+    title={label}
+    aria-label={label}>
     <Download size={16} aria-hidden="true" className="shrink-0" />
-    <span className={variant === 'topbar' ? (isClassic ? 'hidden md:inline' : 'hidden 2xl:inline') : undefined}>
-      {installing ? 'جارٍ فتح التثبيت…' : isInstallable ? 'تثبيت التطبيق' : 'طريقة التثبيت'}
+    <span className={variant === 'topbar' ? (isClassic ? 'hidden whitespace-nowrap md:inline' : 'hidden whitespace-nowrap xl:inline') : undefined}>
+      {label}
     </span>
   </button>;
 

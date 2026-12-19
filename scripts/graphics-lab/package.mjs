@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ografVideoFilename, ografVideoMime } from './media-format.mjs';
 import { defaultTemplates } from './templates/catalog.mjs';
 export { activeCaption } from './caption.mjs';
 
@@ -10,10 +11,16 @@ const validRevision = revision => Number.isSafeInteger(revision) && revision > 0
 async function readManifest(folder) {
   const path = join(folder, 'package.json');
   if ((await stat(path)).size > 32 * 1024) throw new Error('invalid manifest size');
-  const { schemaVersion, revision, video, cues, templateId } = JSON.parse(await readFile(path, 'utf8'));
+  return parsePackageManifest(await readFile(path, 'utf8'));
+}
+
+export function parsePackageManifest(json) {
+  const { schemaVersion, revision, video, cues, templateId } = JSON.parse(json);
   if (schemaVersion !== 1 || !validRevision(revision) || !/^[0-9a-f]{64}$/.test(video?.sha256) ||
       !Number.isSafeInteger(video?.bytes) || video.bytes <= 0 || video.bytes > maxVideo ||
       !Array.isArray(cues) || cues.length > 32) throw new Error('invalid manifest');
+  const mime = video.mimeType === undefined ? 'video/webm' : ografVideoMime(video.mimeType);
+  if (!mime) throw new Error('unsupported video format');
   if (templateId !== undefined && !defaultTemplates.some(template => template.id === templateId)) {
     throw new Error('invalid template id');
   }
@@ -26,7 +33,7 @@ async function readManifest(folder) {
     previousEnd = outMs;
     return { inMs, outMs, title, subtitle };
   });
-  return { schemaVersion, revision, video: { sha256: video.sha256, bytes: video.bytes }, cues: captions, ...(templateId === undefined ? {} : { templateId }) };
+  return { schemaVersion, revision, video: { sha256: video.sha256, bytes: video.bytes, ...(mime === 'video/mp4' ? { mimeType: mime } : {}) }, cues: captions, ...(templateId === undefined ? {} : { templateId }) };
 }
 
 export async function loadCachedPackage(cache, requestedRevision) {
@@ -57,7 +64,8 @@ export async function syncPackage(source, cache) {
     return latest;
   }
 
-  const sourceVideo = join(source, 'video.webm');
+  const filename = ografVideoFilename(manifest.video.mimeType ?? 'video/webm');
+  const sourceVideo = join(source, filename);
   if ((await stat(sourceVideo)).size !== manifest.video.bytes) throw new Error('video integrity mismatch (size)');
   const videoBytes = await readFile(sourceVideo);
   if (videoBytes.length !== manifest.video.bytes ||
@@ -67,7 +75,7 @@ export async function syncPackage(source, cache) {
   await mkdir(cache, { recursive: true });
   const staging = await mkdtemp(join(cache, '.incoming-'));
   try {
-    await writeFile(join(staging, 'video.webm'), videoBytes);
+    await writeFile(join(staging, filename), videoBytes);
     await writeFile(join(staging, 'package.json'), JSON.stringify(manifest));
     try {
       await rename(staging, finalFolder);

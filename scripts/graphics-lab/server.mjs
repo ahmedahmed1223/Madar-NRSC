@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ografVideoFilename } from './media-format.mjs';
 import { loadCachedPackage, syncPackage } from './package.mjs';
 import { fixtureManifest, readTrustedDemo } from './trusted-demo.mjs';
 import { defaultTemplates } from './templates/catalog.mjs';
@@ -82,11 +83,14 @@ export async function startGraphicsLab({ source, cache, ograf, port }) {
     }
     const version = pathname.match(/^\/video\/([1-9]\d*)$/)?.[1];
     if (!version || !Number.isSafeInteger(Number(version))) { res.writeHead(404).end(); return; }
-    const video = join(cache, version, 'video.webm');
+    const manifest = await loadCachedPackage(cache, Number(version));
+    const mime = manifest.video.mimeType ?? 'video/webm';
+    const video = join(cache, version, ografVideoFilename(mime));
     const { size } = await stat(video);
+    if (size !== manifest.video.bytes) { res.writeHead(409).end(); return; }
     let start = 0;
     let end = size - 1;
-    const headers = { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' };
+    const headers = { 'Content-Type': mime, 'Accept-Ranges': 'bytes' };
     if (req.headers.range) {
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range);
       if (range) {

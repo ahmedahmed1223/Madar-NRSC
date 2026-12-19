@@ -57,7 +57,7 @@ describe('offline OGraf export', () => {
   });
   it('reads the generated story archive with the same local player cache contract', async () => {
     const media = new Uint8Array(await readFile('scripts/graphics-lab/fixture/video.webm'));
-    const blob = await buildOgrafArchive({ cue, revision: 7, sizeBytes: media.byteLength,
+    const blob = await buildOgrafArchive({ cue, revision: 7, sizeBytes: media.byteLength, mimeType: 'video/webm',
       mediaPath: '/api/v1/media/files/a', approvedAt: approved.approvedAt, approvedByName: 'مراجع' }, media);
     const zip = await JSZip.loadAsync(await blob.arrayBuffer());
     const root = await mkdtemp(join(tmpdir(), 'madar-story-ograf-'));

@@ -18,13 +18,14 @@ beforeEach(async () => {
 });
 afterEach(() => server.close());
 
-it('allows the real upload only after editorial sign-off; rejects a stale receipt and reopens a corrected cue', async () => {
+it.each(['webm', 'mp4'])('exports an approved %s library upload, rejects a stale receipt, and reopens a corrected cue', async ext => {
+  const mimeType = 'video/' + ext;
   const editor = await loginAgent(server.app, 'editor@akhbar.tv');
   const writer = await loginAgent(server.app, 'journalist@akhbar.tv');
   const observer = await loginAgent(server.app, 'trainee@akhbar.tv');
-  const file = await readFile('scripts/graphics-lab/fixture/video.webm');
-  const uploaded = await editor.post('/api/v1/media/upload').set(header).set('Content-Type', 'video/webm')
-    .set('X-File-Name', 'graf-lab.webm').send(file).expect(201);
+  const file = await readFile('scripts/graphics-lab/fixture/video.' + ext);
+  const uploaded = await editor.post('/api/v1/media/upload').set(header).set('Content-Type', mimeType)
+    .set('X-File-Name', 'graf-lab.' + ext).send(file).expect(201);
   const path = uploaded.body.data.url;
   server.db.writeRow('media', mediaId, { id: mediaId, title: 'لقطة تجريبية', mediaType: 'VIDEO', durationSeconds: 5, url: path }, 0, 'usr-2');
   server.db.writeRow('bulletinStories', storyId, {
@@ -47,7 +48,7 @@ it('allows the real upload only after editorial sign-off; rejects a stale receip
   await editor.get(route).query({ version: was.v }).expect(409);
   await observer.get(route).query({ version: signed.v }).expect(403);
   const { body } = await editor.get(route).query({ version: signed.v }).expect(200);
-  expect(body.data).toMatchObject({ revision: signed.v, cue, mediaPath: path, sizeBytes: file.byteLength });
+  expect(body.data).toMatchObject({ revision: signed.v, cue, mediaPath: path, sizeBytes: file.byteLength, mimeType });
   await editor.get(body.data.mediaPath + '?download=1').expect(200);
   await save(editor, { ografCue: { ...cue, outMs: 3400 } });
   expect(current().d.status).toBe('READY');

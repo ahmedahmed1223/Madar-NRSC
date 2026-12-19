@@ -1,15 +1,16 @@
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { importMadarZip } from './import-madar-zip.mjs';
 import { startGraphicsLab } from './server.mjs';
 
-const usage = 'Usage: launch-local.mjs (--source <directory> | --cached-only) --cache <directory> [--ograf <directory>] [--port 4278]';
+const usage = 'Usage: launch-local.mjs (--source <directory> | --package <Madar ZIP> | --cached-only) --cache <directory> [--ograf <directory>] [--port 4278]';
 
 export function parseLocalOptions(args) {
   const options = new Map();
   for (let index = 0; index < args.length; index += 1) {
     const name = args[index];
-    if (!['--source', '--cached-only', '--cache', '--ograf', '--port'].includes(name)) throw new Error('Unknown option: ' + name);
+    if (!['--source', '--package', '--cached-only', '--cache', '--ograf', '--port'].includes(name)) throw new Error('Unknown option: ' + name);
     if (options.has(name)) throw new Error('Repeated option: ' + name);
     if (name === '--cached-only') {
       options.set(name, true);
@@ -20,12 +21,14 @@ export function parseLocalOptions(args) {
     options.set(name, value);
   }
   const cachedOnly = options.has('--cached-only');
-  if (cachedOnly === options.has('--source')) throw new Error('Choose exactly one mode: --source or --cached-only');
+  if (['--source', '--package', '--cached-only'].filter(option => options.has(option)).length !== 1) {
+    throw new Error('Choose exactly one mode: --source, --package or --cached-only');
+  }
   if (!options.has('--cache')) throw new Error('--cache path is required');
   const rawPort = options.get('--port') ?? '4278';
   const port = Number(rawPort);
   if (!/^[1-9]\d{0,4}$/.test(rawPort) || port > 65535) throw new Error('Invalid --port');
-  return { cachedOnly, source: options.get('--source') ?? null, cache: options.get('--cache'), ograf: options.get('--ograf') ?? null, port };
+  return { cachedOnly, source: options.get('--source') ?? null, archive: options.get('--package') ?? null, cache: options.get('--cache'), ograf: options.get('--ograf') ?? null, port };
 }
 
 export function pathsOverlap(a, b, paths = path) {
@@ -70,6 +73,11 @@ export async function resolvePlayerPaths(config) {
 async function main(args) {
   if (args.length === 1 && ['-h', '--help'].includes(args[0])) { console.log(usage); return; }
   const config = await resolvePlayerPaths(parseLocalOptions(args));
+  if (config.archive) {
+    if (!path.isAbsolute(config.archive)) throw new Error('Use an absolute path to the Madar ZIP');
+    const { revision } = await importMadarZip(config.archive, config.cache);
+    console.log('Imported local Madar package revision ' + revision);
+  }
   const close = await startGraphicsLab(config);
   console.log('Local preview only. Press Ctrl+C in this window to stop.');
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {

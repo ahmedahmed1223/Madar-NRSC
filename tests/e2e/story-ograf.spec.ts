@@ -1,12 +1,15 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
-import { loadCachedPackage, syncPackage } from '../../scripts/graphics-lab/package.mjs';
+import { loadCachedPackage } from '../../scripts/graphics-lab/package.mjs';
+import { importMadarZip } from '../../scripts/graphics-lab/import-madar-zip.mjs';
 
-test('a rundown story previews and restores an OGraf cue, then exports only after both approvals', async ({ browser }) => {
+for (const ext of ['webm', 'mp4'] as const) test('a rundown story approves and reopens an OGraf ' + ext + ' package offline', async ({ browser }) => {
+  const videoFilename = 'video.' + ext;
+  const uniqueSlug = 'تقرير ميداني للجرافيك ' + ext;
   test.setTimeout(90_000);
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', {
     serviceWorkers: 'block', viewport: { width: 390, height: 844 },
@@ -40,12 +43,12 @@ test('a rundown story previews and restores an OGraf cue, then exports only afte
     }
 
     const slug = editor.locator('#story-slug');
-    await slug.fill('تقرير ميداني للجرافيك');
+    await slug.fill(uniqueSlug);
     await editor.locator('#story-script').fill('مقدمة خبرية تجريبية لرحلة اعتماد حزمة الجرافيك.');
     await editor.getByRole('button', { name: 'اختيار من مكتبة الوسائط' }).click();
-    const fixture = await readFile('scripts/graphics-lab/fixture/video.webm');
+    const fixture = await readFile('scripts/graphics-lab/fixture/' + videoFilename);
     const media = page.getByRole('dialog', { name: 'إرفاق من مكتبة الوسائط' });
-    await media.locator('input[type=file]').setInputFiles({ name: 'b-roll-ograf.webm', mimeType: 'video/webm', buffer: fixture });
+    await media.locator('input[type=file]').setInputFiles({ name: 'b-roll-ograf.' + ext, mimeType: 'video/' + ext, buffer: fixture });
     await media.getByRole('button', { name: 'اعتماد المرفقات' }).last().click();
     await editor.locator('#story-clip-seconds').fill('5');
 
@@ -73,7 +76,7 @@ test('a rundown story previews and restores an OGraf cue, then exports only afte
     await slug.press('Control+s');
     await expect(editor).toBeHidden();
     const data = (await (await page.request.get('/api/v1/data')).json()).collections;
-    const story = data.bulletinStories.find((row: { d: { slug: string } }) => row.d.slug === 'تقرير ميداني للجرافيك').d;
+    const story = data.bulletinStories.find((row: { d: { slug: string } }) => row.d.slug === uniqueSlug).d;
     expect(story.ografCue).toEqual({ templateId: 'madar.notice.v1', title: 'تابعوا التغطية', subtitle: 'بعد قليل', inMs: 1000, outMs: 3000 });
     await page.goto('/bulletins/' + story.bulletinId + '?story=' + story.id);
     await expect(ograf.getByRole('combobox', { name: 'قالب OGraf' })).toHaveValue('madar.notice.v1');
@@ -114,23 +117,20 @@ test('a rundown story previews and restores an OGraf cue, then exports only afte
     expect(manifest).toMatchObject({
       schemaVersion: 1, templateId: 'madar.notice.v1',
       cues: [{ title: 'تابعوا التغطية', subtitle: 'بعد قليل', inMs: 1000, outMs: 3000 }],
-      video: { bytes: fixture.length },
+      video: { bytes: fixture.length, ...(ext === 'mp4' ? { mimeType: 'video/mp4' } : {}) },
     });
     expect(download.suggestedFilename()).toBe(`madar-ograf-${story.id}-v${manifest.revision}.zip`);
-    expect(await zip.file('video.webm')!.async('nodebuffer')).toEqual(fixture);
+    expect(await zip.file(videoFilename)!.async('nodebuffer')).toEqual(fixture);
     expect(JSON.parse(await zip.file('approval.json')!.async('text')).purpose).toBe('LOCAL_PREVIEW_ONLY');
     const root = await mkdtemp(join(tmpdir(), 'madar-downloaded-story-'));
-    const source = join(root, 'source');
+    const archive = join(root, 'Madar approved.zip');
     const cache = join(root, 'cache');
     try {
-      await mkdir(source);
-      for (const name of ['package.json', 'video.webm']) {
-        await writeFile(join(source, name), await zip.file(name)!.async('uint8array'));
-      }
-      expect(await syncPackage(source, cache)).toMatchObject(manifest);
-      await rm(source, { recursive: true });
+      await writeFile(archive, await readFile(downloadPath));
+      expect(await importMadarZip(archive, cache)).toMatchObject(manifest);
+      await rm(archive);
       expect(await loadCachedPackage(cache)).toMatchObject(manifest);
-      expect(await readFile(join(cache, String(manifest.revision), 'video.webm'))).toEqual(fixture);
+      expect(await readFile(join(cache, String(manifest.revision), videoFilename))).toEqual(fixture);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
