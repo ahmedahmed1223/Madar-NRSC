@@ -1,7 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import JSZip from 'jszip';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
+import { loadCachedPackage, syncPackage } from '../../scripts/graphics-lab/package.mjs';
 
 test('a rundown story previews and restores an OGraf cue, then exports only after both approvals', async ({ browser }) => {
   test.setTimeout(90_000);
@@ -99,6 +102,21 @@ test('a rundown story previews and restores an OGraf cue, then exports only afte
     expect(download.suggestedFilename()).toBe(`madar-ograf-${story.id}-v${manifest.revision}.zip`);
     expect(await zip.file('video.webm')!.async('nodebuffer')).toEqual(fixture);
     expect(JSON.parse(await zip.file('approval.json')!.async('text')).purpose).toBe('LOCAL_PREVIEW_ONLY');
+    const root = await mkdtemp(join(tmpdir(), 'madar-downloaded-story-'));
+    const source = join(root, 'source');
+    const cache = join(root, 'cache');
+    try {
+      await mkdir(source);
+      for (const name of ['package.json', 'video.webm']) {
+        await writeFile(join(source, name), await zip.file(name)!.async('uint8array'));
+      }
+      expect(await syncPackage(source, cache)).toMatchObject(manifest);
+      await rm(source, { recursive: true });
+      expect(await loadCachedPackage(cache)).toMatchObject(manifest);
+      expect(await readFile(join(cache, String(manifest.revision), 'video.webm'))).toEqual(fixture);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
     await ografTitle.fill('تصحيح بعد الاعتماد');
     await expect(exportButton).toHaveCount(0);
   } finally {
