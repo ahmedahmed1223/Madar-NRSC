@@ -22,6 +22,23 @@ test('a rundown story previews and restores an OGraf cue, then exports only afte
     await page.getByRole('button', { name: 'قصة جديدة', exact: true }).click();
     await page.getByRole('menuitem', { name: /تقرير/ }).first().click();
     const editor = page.getByTestId('story-editor');
+    if (process.env.E2E_OGRAF_STUDIO_URL) {
+      const href = process.env.E2E_OGRAF_STUDIO_URL;
+      let designerRequest: { url: string; referer?: string } | undefined;
+      await page.context().route(href, async route => {
+        designerRequest = { url: route.request().url(), referer: route.request().headers().referer };
+        await route.fulfill({ contentType: 'text/html', body: '<title>Studio entry test</title><main>Studio entry test</main>' });
+      });
+      const designerLink = editor.getByRole('link', { name: 'فتح مصمّم قوالب OGraf' });
+      await expect(designerLink).toHaveAttribute('href', href);
+      await expect(designerLink).toHaveAttribute('rel', 'noopener noreferrer');
+      const [designer] = await Promise.all([page.waitForEvent('popup'), designerLink.click()]);
+      await expect(designer.getByRole('main')).toHaveText('Studio entry test');
+      expect(designerRequest).toEqual({ url: href, referer: undefined });
+      expect(await designer.evaluate(() => window.opener)).toBeNull();
+      await designer.close();
+    }
+
     const slug = editor.locator('#story-slug');
     await slug.fill('تقرير ميداني للجرافيك');
     await editor.locator('#story-script').fill('مقدمة خبرية تجريبية لرحلة اعتماد حزمة الجرافيك.');
