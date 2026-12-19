@@ -61,6 +61,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 figure { position: relative; margin: 0; overflow: hidden; border-radius: .5rem; background: var(--ink); }
 video { display: block; inline-size: 100%; aspect-ratio: 16 / 9; background: var(--ink); }
 #graphic { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.builtin-stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: top left; }
 
 .playback { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .625rem; margin-block-start: .625rem; }
 .playback button { min-block-size: 2.75rem; padding: .25rem .75rem; border: 1px solid var(--control-rule); border-radius: .75rem; background: var(--paper); color: var(--ink); font: inherit; font-size: .875rem; font-weight: 700; }

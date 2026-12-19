@@ -21,6 +21,8 @@ node scripts/graphics-lab/server.mjs scripts/graphics-lab/fixture /path/to/empty
 
 واجهة المختبر تستخدم خط مدار وألوانه محليًا. اختيار القالب يخص المعاينة فقط، ويظهر بوضوح أن الشاشة خارج الهواء. أزرار التشغيل وشريط الزمن تحت الفيديو حتى تظل الشارة مقروءة، بما في ذلك عند إيقافها مؤقتًا على شاشة ضيقة.
 
+على Windows يتوفر [تشغيل من PowerShell ومدخل Node بديل، ووضع الكاش فقط](GRAPHICS_LAB_WINDOWS.md).
+
 ## ما ثبت وما تبقى
 
 - طابق ملف القالب مخطط JSON الرسمي لـ EBU OGraf v1. استُخدمت فعليًا حزمة OGraf الجاهزة، مع `load` و`updateAction` و`playAction` إلى الخطوة الثالثة و`stopAction` و`dispose` في Chromium. هذا ليس إثبات اعتمادًا شاملًا للمواصفة، ولا اختبارًا لإخراج البث.

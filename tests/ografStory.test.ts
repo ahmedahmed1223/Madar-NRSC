@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { ografCueError, ografRevisionChanged } from '../src/shared/ografStory';
+import { storyContentChanged, storyError } from '../src/shared/bulletins';
+import { stampBulletinStory } from '../src/server/syncStampers';
+
+const cue = { templateId: 'madar.person.v1', title: 'بلدية المدينة', subtitle: 'غزة', inMs: 1000, outMs: 3000 };
+const story = { id: 's', type: 'VO', bulletinId: 'b', slug: 'لقطة', rank: 1, script: 'نص', status: 'APPROVED', clipMediaId: 'media1', clipSeconds: 5, ografCue: cue };
+const bulletin = { id: 'b', editorId: 'editor', approvalSteps: [] };
+describe('timed OGraf stories', () => {
+  it('allows one builtin timed cue only inside a real source duration', () => {
+    expect(ografCueError(cue, 5, true)).toBeNull();
+    expect(ografCueError({ ...cue, templateId: 'https://elsewhere.test/template' }, 5, true)).toBeTruthy();
+    expect(ografCueError({ ...cue, outMs: 5001 }, 5, true)).toBeTruthy();
+    expect(ografCueError({ ...cue, inMs: 3000 }, 5, true)).toBeTruthy();
+    expect(ografCueError({ ...cue, title: 'س\nطر' }, 5, true)).toBeTruthy();
+    expect(ografCueError(cue, 5, false)).toBeTruthy();
+    expect(storyError({ ...story, ografCue: { ...cue, file: 'ignored?' } }, undefined)).toBeTruthy();
+  });
+  it('treats a timing correction or video replacement as a changed approved revision', () => {
+    const revised = { ...story, ografCue: { ...cue, inMs: 1100 } };
+    expect(storyContentChanged(story, revised)).toBe(true);
+    expect(ografRevisionChanged(story, revised)).toBe(true);
+    expect(ografRevisionChanged(story, { ...story, clipMediaId: 'media2' })).toBe(true);
+    const rankOnly = { ...story, rank: 2 };
+    expect(ografRevisionChanged(story, rankOnly)).toBe(false);
+    const decision = stampBulletinStory(story, revised, { user: { id: 'editor', fullName: 'مراجع' }, can: () => true } as any, bulletin);
+    expect(decision.status).toBe('READY');
+    expect(decision.approvals).toEqual([]);
+    expect(decision.approvedAt).toBeUndefined();
+  });
+});
+
+import { approvedOgrafExportError, readOgrafMediaBytes } from '../src/shared/ografExport';
+import { DEFAULT_APPROVAL_STEPS } from '../src/shared/bulletins';
+import { buildOgrafArchive } from '../src/services/ografPackage';
+import { syncPackage } from '../scripts/graphics-lab/package.mjs';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import JSZip from 'jszip';
+
+describe('offline OGraf export', () => {
+  const approved = { ...story, approvedById: 'e', approvedAt: '2026-12-19T00:00:00Z',
+    approvals: DEFAULT_APPROVAL_STEPS.map(step => ({ stepId: step.id })) } as any;
+  it('accepts only the exact version with all approvals and excludes floated or killed stories', () => {
+    expect(approvedOgrafExportError(approved, bulletin, 3, 3)).toBeNull();
+    expect(approvedOgrafExportError(approved, bulletin, 3, 2)).toBeTruthy();
+    expect(approvedOgrafExportError({ ...approved, approvals: [] }, bulletin, 3, 3)).toBeTruthy();
+    expect(approvedOgrafExportError({ ...approved, status: 'READY' }, bulletin, 3, 3)).toBeTruthy();
+    expect(approvedOgrafExportError({ ...approved, floated: true }, bulletin, 3, 3)).toBeTruthy();
+    expect(approvedOgrafExportError({ ...approved, clipMediaId: undefined, clipUrl: 'https://example.com/test.webm' }, bulletin, 3, 3)).toBeTruthy();
+  });
+  it('checks the entire byte count and refuses mismatched asset reads', async () => {
+    expect(Array.from(await readOgrafMediaBytes(new Response(Uint8Array.of(1, 2, 3)), 3))).toEqual([1, 2, 3]);
+    await expect(readOgrafMediaBytes(new Response(Uint8Array.of(1, 2)), 3)).rejects.toThrow();
+    await expect(readOgrafMediaBytes(new Response(Uint8Array.of(1, 2, 3, 4)), 3)).rejects.toThrow();
+  });
+  it('reads the generated story archive with the same local player cache contract', async () => {
+    const media = new Uint8Array(await readFile('scripts/graphics-lab/fixture/video.webm'));
+    const blob = await buildOgrafArchive({ cue, revision: 7, sizeBytes: media.byteLength,
+      mediaPath: '/api/v1/media/files/a', approvedAt: approved.approvedAt, approvedByName: 'مراجع' }, media);
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const root = await mkdtemp(join(tmpdir(), 'madar-story-ograf-'));
+    const source = join(root, 'source');
+    try {
+      await mkdir(source);
+      for (const filename of ['package.json', 'video.webm']) {
+        await writeFile(join(source, filename), await zip.file(filename)!.async('uint8array'));
+      }
+      const installed = await syncPackage(source, join(root, 'cache'));
+      expect(installed.revision).toBe(7);
+      expect(installed.templateId).toBe(cue.templateId);
+      expect(installed.cues[0].title).toBe(cue.title);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+});

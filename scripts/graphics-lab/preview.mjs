@@ -1,4 +1,3 @@
-import { mountOGrafGraphic } from '/ograf/ograf-player.js';
 import { activeCaption } from './caption.mjs';
 
 const media = document.querySelector('video');
@@ -41,6 +40,35 @@ function setStatus(text, state) {
   status.dataset.state = state;
 }
 
+async function mountBuiltin(kind, data, renderCharacteristics) {
+  const modules = {
+    person: () => import('/builtins/person.mjs'),
+    place: () => import('/builtins/place.mjs'),
+    intro: () => import('/builtins/intro.mjs'),
+    notice: () => import('/builtins/notice.mjs'),
+  };
+  if (!Object.hasOwn(modules, kind)) throw new Error('Unknown local template');
+  const { default: ctor } = await modules[kind]();
+  const tag = 'madar-local-' + kind;
+  if (!customElements.get(tag)) customElements.define(tag, ctor);
+  const stage = document.createElement('div');
+  stage.className = 'builtin-stage';
+  const element = document.createElement(tag);
+  stage.append(element);
+  graphic.replaceChildren(stage);
+  const fit = () => { stage.style.transform = 'scale(' + graphic.clientWidth / 1920 + ')'; };
+  const observer = new ResizeObserver(fit);
+  observer.observe(graphic);
+  fit();
+  await element.load({ data, renderType: 'realtime', renderCharacteristics });
+  return {
+    update: (next, options) => element.updateAction({ data: next, ...options }),
+    play: options => element.playAction(options),
+    stop: options => element.stopAction(options),
+    dispose: async () => { observer.disconnect(); await element.dispose(); stage.remove(); },
+  };
+}
+
 async function openPreview() {
   const result = await fetch('/package.json');
   if (!result.ok) throw new Error('No complete cached package.');
@@ -49,7 +77,7 @@ async function openPreview() {
   const previewId = new URL(location.href).searchParams.get('previewTemplate');
   const template = templates.find(item => item.id === previewId)
     ?? templates.find(item => item.id === templateId)
-    ?? templates.find(item => item.id === 'ogs.example');
+    ?? templates.find(item => item.id === 'ogs.example') ?? templates[0];
   for (const option of templates) picker.add(new Option(option.label, option.id));
   picker.value = template.id;
   picker.disabled = false;
@@ -61,12 +89,11 @@ async function openPreview() {
   const dataFor = cue => template.id === 'ogs.example'
     ? { liveTag: 'تجربة', headline: cue.title, location: cue.subtitle, breakingNews: false }
     : { title: cue.title, subtitle: cue.subtitle };
-  const player = await mountOGrafGraphic({
-    container: graphic,
-    manifestUrl: template.path,
-    data: dataFor(cues[0] ?? { title: 'معاينة', subtitle: 'مدار' }),
-    renderCharacteristics: { resolution: { width: 1920, height: 1080 }, frameRate: 50, accessToPublicInternet: false },
-  });
+  const data = dataFor(cues[0] ?? { title: 'معاينة', subtitle: 'مدار' });
+  const renderCharacteristics = { resolution: { width: 1920, height: 1080 }, frameRate: 50, accessToPublicInternet: false };
+  const player = template.id === 'ogs.example'
+    ? await (await import('/ograf/ograf-player.js')).mountOGrafGraphic({ container: graphic, manifestUrl: template.path, data, renderCharacteristics })
+    : await mountBuiltin(template.kind, data, renderCharacteristics);
 
   let wanted = null;
   let shown = null;

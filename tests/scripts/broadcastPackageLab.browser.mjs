@@ -3,15 +3,15 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { cp, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright';
 
-const trustedDemo = process.argv[2];
+const trustedDemo = process.argv[2] ? resolve(process.argv[2]) : null;
 if (!trustedDemo) throw new Error('Usage: node tests/scripts/broadcastPackageLab.browser.mjs <installed-ograf-demo-dir>');
 const port = Number(process.env.OGRAF_TEST_PORT ?? 4288);
 const base = 'http://127.0.0.1:' + port + '/';
-const root = await mkdtemp(join(tmpdir(), 'madar-ograf-browser-'));
+const root = await mkdtemp(join(tmpdir(), 'Madar OGraf - browser run '));
 const source = join(root, 'source');
 const cache = join(root, 'cache');
 const fixture = new URL('../../scripts/graphics-lab/fixture/', import.meta.url);
@@ -30,8 +30,11 @@ async function waitForRevision(revision) {
   throw new Error('Timed out waiting for revision ' + revision);
 }
 
-function startServer() {
-  server = spawn(process.execPath, ['scripts/graphics-lab/server.mjs', source, cache, trustedDemo, String(port)], { stdio: 'inherit' });
+function startServer(cachedOnly = false, withStudio = true) {
+  const mode = cachedOnly ? ['--cached-only'] : ['--source', source];
+  server = spawn(process.execPath, [
+    'scripts/graphics-lab/launch-local.mjs', ...mode, '--cache', cache, ...(withStudio ? ['--ograf', trustedDemo] : []), '--port', String(port),
+  ], { stdio: 'inherit' });
 }
 
 async function stopServer() {
@@ -135,14 +138,15 @@ try {
   await rename(source, join(root, 'source-offline'));
   await stopServer();
   await page.reload({ waitUntil: 'commit' }).then(() => assert.fail('Preview app unexpectedly survived process stop'), () => {});
-  startServer();
+  startServer(true, false);
   await waitForRevision(2);
   await open(2);
+  assert.equal(await page.locator('#template option').count(), 4, 'built-in mode runs without Studio files');
   await seek(1.5, true, 'تصحيح العنوان');
   await seek(3.5, false);
   assert.deepEqual(remote, []);
   assert.deepEqual(errors, []);
-  console.log('PASS: four Madar default OGraf templates and Studio sample, timed Arabic OGraf over video, playback and seek, correction pins open revision, cache survives source loss and restart, no network destinations.');
+  console.log('PASS: four Madar default OGraf templates and Studio sample, timed Arabic OGraf over video, playback and seek, correction pins open revision, foreground launcher and cache-only restart after source loss, no external destinations.');
 } finally {
   await browser?.close();
   await stopServer();

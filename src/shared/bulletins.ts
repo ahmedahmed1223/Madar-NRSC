@@ -1,3 +1,4 @@
+import { ografCueError, ografRevisionChanged, type StoryOgrafCue } from './ografStory';
 import { arabicDate } from './dates';
 import { storyFlagError, storyFlagsOf, type StoryFlag } from './storyFlags';
 import { bulletinFieldDefinitionsError, bulletinFieldValuesError, type StoryFieldCatalog, type StoryFieldValues } from './bulletinStoryFields';
@@ -408,6 +409,8 @@ export interface BulletinStory {
   /** Duration for live links, phone-ins, weather and breaks. */
   manualSeconds?: number;
   graphics?: StoryGraphic[];
+  /** One video-relative, first-party OGraf template; never sent to the live CG bridge. */
+  ografCue?: StoryOgrafCue;
   directorNotes?: string;
   remoteGuest?: BulletinRemoteGuest;
   newsId?: string;
@@ -555,7 +558,7 @@ export function rankBetween(before?: number, after?: number): number {
 const CONTENT_FIELDS = ['slug', 'type', 'storyKindId', 'script', 'clipMediaId', 'clipUrl', 'clipSeconds', 'manualSeconds', 'graphics', 'anchorName'] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 export const storyContentChanged = (before: any, after: any) =>
-  CONTENT_FIELDS.some((k) => !same(before?.[k], after?.[k])) ||
+  CONTENT_FIELDS.some((k) => !same(before?.[k], after?.[k])) || ografRevisionChanged(before, after) ||
   !same(before?.customFieldValues ?? {}, after?.customFieldValues ?? {}) ||
   !same([before?.remoteGuest?.guestId, before?.remoteGuest?.confirmed], [after?.remoteGuest?.guestId, after?.remoteGuest?.confirmed]);
 
@@ -700,6 +703,8 @@ export function storyError(s: any, settings?: BulletinCatalog, before?: Partial<
     if (!storyTypeOf(s.type).clip || s.clipMediaId) return 'اختر مصدر فيديو واحدًا لقصة تدعم اللقطات';
     if (!validClipUrl(s.clipUrl)) return 'أدخل رابط فيديو صالحًا يبدأ بـ https:// أو http:// دون بيانات دخول';
   }
+  const badOgraf = ografCueError(s.ografCue, s.clipSeconds, storyTypeOf(s.type).clip && !!(s.clipMediaId || s.clipUrl));
+  if (badOgraf) return badOgraf;
   if (!validStoryKind(s, settings)) return 'نوع القصة المخصص غير معروف أو لا يطابق أساسه التشغيلي';
   const invalidFlag = storyFlagError(settings, s.editorialFlagId, before?.editorialFlagId);
   if (invalidFlag) return invalidFlag;

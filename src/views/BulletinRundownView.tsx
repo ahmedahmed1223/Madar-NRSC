@@ -1,3 +1,4 @@
+import { downloadApprovedOgrafPackage } from '../services/ografPackage';
 import { WireStoryDraftModal } from '../components/news/WireStoryDraftModal';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
 import { StoryClipLink } from '../components/bulletins/StoryClipLink';
@@ -1130,7 +1131,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               }}><Trash2 className="size-4" aria-hidden />حذف القصة</button>}
         </div>
       </Modal>}
-      <StoryEditor bulletin={bulletin} rundown={{ stories: all, timing,
+      <StoryEditor bulletin={bulletin} onExportOgraf={downloadApprovedOgrafPackage} rundown={{ stories: all, timing,
         presenterPace: name => paces.get(presenterKey(name))?.wpm,
         onSelect: next => {
           if (focusStoryId && editing?.id === focusStoryId) onClearFocusStory?.();
