@@ -38,6 +38,7 @@ import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { isLockActive, lockIdFor, parseEditLockId } from '../shared/collections';
 import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
+import { graphicsStudioDraftsRouter } from './graphicsStudioDraftsRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
 import { chatEntriesRouter } from './chatEntriesRouter';
@@ -564,6 +565,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/media-archive', mediaArchiveRouter(db, audit, pilot?.evidenceLocalScorer));
   app.use('/api/v1/aq-tasks/settings', aqTasksAdminRouter(db, sync));
   app.use('/api/v1/media-projects', mediaProjectsRouter(db));
+  if (config.experimentalGraphicsStudioDrafts) app.use('/api/v1/graphics-studio/drafts', graphicsStudioDraftsRouter(db));
   app.use('/api/v1/media', mediaTranscriptionRouter(db, config, () => changeBus.emit('rev', db.currentRev())));
 
   app.use('/api/v1/media/resumable', requirePermission('media.upload'), requireModule('media'),

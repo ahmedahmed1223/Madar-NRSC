@@ -1,0 +1,90 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { assignedWorkOnly } from '../shared/assignedWork';
+import { ENTITY_ID_PATTERN } from '../shared/collections';
+import { requireAuth, requirePermission } from './auth';
+import type { NewsroomDatabase } from './db';
+import { requireModule } from './moduleAccess';
+
+const maxSourceBytes = 1024 * 1024;
+const maxStoredBytes = 4 * 1024 * 1024;
+const maxDrafts = 12;
+const ownerKey = (ownerId: string) => 'graphicsStudio.drafts.owner:' + ownerId;
+const saveInput = z.strictObject({
+  revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
+  source: z.string().min(1).max(maxSourceBytes),
+});
+const projectEnvelope = z.object({
+  id: z.string().min(1).max(128),
+  name: z.string().trim().min(1).max(160),
+  mainCompositionId: z.string().min(1).max(128),
+  compositions: z.array(z.object({ id: z.string().min(1).max(128) })).min(1).max(128),
+});
+type Draft = { id: string; revision: number; state: 'draft'; name: string; updatedAt: string; source: string };
+const parseDrafts = (stored: string | null): Draft[] => stored === null ? [] : JSON.parse(stored);
+const summary = ({ source: _source, ...metadata }: Draft) => metadata;
+const missing = 'مسودة الجرافيك غير موجودة.';
+
+// The server stores editable Studio JSON as inert text in an owner-scoped draft.
+// This is not a renderer, file server, export validator, or shared approval registry.
+function readProjectName(source: string): string | null {
+  if (Buffer.byteLength(source, 'utf8') > maxSourceBytes) return null;
+  try {
+    const result = projectEnvelope.safeParse(JSON.parse(source));
+    if (!result.success) return null;
+    const { mainCompositionId, compositions, name } = result.data;
+    const ids = new Set(compositions.map(({ id }) => id));
+    return ids.size === compositions.length && ids.has(mainCompositionId) ? name : null;
+  } catch { return null; }
+}
+
+export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
+  const router = Router();
+  router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
+  router.use(requireAuth, requirePermission('media.view'), requirePermission('media.upload'), requireModule('media'));
+  router.use((req, res, next) => {
+    if (assignedWorkOnly(req.auth!.can)) {
+      res.status(403).json({ error: 'صلاحيات حسابك لا تتيح مسودات استوديو الجرافيك.' });
+      return;
+    }
+    next();
+  });
+
+  router.get('/', (req, res) => {
+    res.json({ items: parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).map(summary) });
+  });
+  router.get('/:id', (req, res) => {
+    const draft = parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).find(item => item.id === req.params.id);
+    return draft ? res.json(draft) : res.status(404).json({ error: missing });
+  });
+  router.put('/:id', (req, res) => {
+    const id = String(req.params.id);
+    const input = saveInput.safeParse(req.body);
+    const name = input.success ? readProjectName(input.data.source) : null;
+    if (!ENTITY_ID_PATTERN.test(id) || !input.success || name === null) {
+      return res.status(400).json({ error: 'أرسل مسودة OGraf Studio مفردة وصالحة، بحجم لا يتجاوز 1 ميغابايت.' });
+    }
+    const { source, revision } = input.data;
+    const key = ownerKey(req.auth!.user.id);
+    const result = db.transaction(() => {
+      const existing = parseDrafts(db.lockMeta(key, '[]'));
+      const current = existing.find(item => item.id === id);
+      if (!current && revision !== 0) return { status: 404, error: missing } as const;
+      if (current && revision !== current.revision) {
+        return { status: 409, error: 'حُفظت مراجعة أحدث. أعد فتح المسودة قبل الحفظ.' } as const;
+      }
+      if (!current && existing.length >= maxDrafts) {
+        return { status: 409, error: 'بلغت الحد المؤقت لعدد مسودات الجرافيك.' } as const;
+      }
+      const saved: Draft = { id, revision: revision + 1, state: 'draft', name, updatedAt: new Date().toISOString(), source };
+      const stored = JSON.stringify([saved, ...existing.filter(item => item.id !== id)]);
+      if (Buffer.byteLength(stored, 'utf8') > maxStoredBytes) {
+        return { status: 409, error: 'بلغت مساحة التخزين المؤقت لمسودات الجرافيك.' } as const;
+      }
+      db.setMeta(key, stored);
+      return { status: 200, draft: saved } as const;
+    });
+    return 'draft' in result ? res.json(summary(result.draft)) : res.status(result.status).json({ error: result.error });
+  });
+  return router;
+}
