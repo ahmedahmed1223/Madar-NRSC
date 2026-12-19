@@ -5,9 +5,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   test(`MDR-002: the first-run tour offer does not intercept the intercom at ${viewport.width}px`, async ({ browser }) => {
     const { page, close } = await signIn(browser, 'admin@akhbar.tv', {
       viewport,
-      beforeNavigate: page => page.addInitScript(() => {
-        Object.defineProperty(navigator, 'webdriver', { get: () => false });
-      }),
+      beforeNavigate: async page => {
+        await page.addInitScript(() => {
+          Object.defineProperty(navigator, 'webdriver', { get: () => false });
+        });
+      },
     });
     try {
       await page.goto('/');
