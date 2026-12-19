@@ -290,7 +290,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
           </select>
           {destination.writable && <>
             <button type="button" className={button} disabled={busy || !result || !!move} onClick={async () => {
-              const name = await promptDialog({ title: 'مجلد جديد', label: 'اسم المجلد' });
+              const name = await promptDialog({ title: 'مجلد جديد', label: 'اسم المجلد', required: true, message: 'أدخل اسم المجلد للمتابعة.' });
               if (name?.trim()) void command('/entry', 'POST', { folder, operation: 'mkdir', name: name.trim() }, 'أُنشئ المجلد');
             }}><FolderPlus size={16} aria-hidden /> مجلد جديد</button>
             {!file && <label className={button + ' cursor-pointer focus-within:ring-2 focus-within:ring-blue-600'}>

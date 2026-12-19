@@ -121,9 +121,10 @@ export function decideBulletinMediaReview(db: NewsroomDatabase, auth: AuthContex
       return writeReview(db, row, story, { ...review, notes: [...notes, note] }, auth.user.id);
     }
     const state = action === 'APPROVE' ? 'APPROVED' : 'REJECTED';
-    if (review.state === state) return review;
+    const alreadyDecided = review.state === state;
     const now = new Date();
-    if ((review.state !== 'PREVIEW' && review.state !== 'REPLACEMENT') || (review.state === 'PREVIEW' && Date.parse(review.deadlineAt || '') <= now.getTime())) {
+    if (!alreadyDecided && ((review.state !== 'PREVIEW' && review.state !== 'REPLACEMENT') ||
+      (review.state === 'PREVIEW' && Date.parse(review.deadlineAt || '') <= now.getTime()))) {
       throw new BulletinMediaReviewError(409, 'انتهت هذه المعاينة؛ راجع حالة المادة الحالية');
     }
     let decidedStory = story;
@@ -134,12 +135,14 @@ export function decideBulletinMediaReview(db: NewsroomDatabase, auth: AuthContex
       // Recover a missing saved duration only during an explicit authorized approval.
       // Never use client-supplied timing here or let metadata change the automatic review gate.
       const measured = candidate?.media.durationSeconds;
-      if (!positiveDuration(story.clipSeconds) && positiveDuration(measured) && measured <= MAX_BULLETIN_DURATION_SECONDS) {
+      if (!alreadyDecided && !positiveDuration(story.clipSeconds) && positiveDuration(measured) && measured <= MAX_BULLETIN_DURATION_SECONDS) {
         decidedStory = { ...story, clipSeconds: Math.max(1, Math.round(measured)) };
       }
       const problem = approvalProblem(db, bulletin, decidedStory, candidate, now);
       if (problem) throw new BulletinMediaReviewError(409, problem);
     }
+    // A repeated approval is write-free, but it must still describe the current usable clip.
+    if (alreadyDecided) return review;
     const decided = writeReview(db, row, decidedStory, { ...review, state, decidedAt: now.toISOString(), decidedById: auth.user.id, decision: 'MANUAL' }, auth.user.id);
     if (state === 'REJECTED' && story.writerId && story.writerId !== auth.user.id) {
       const writer = lookup('users', story.writerId);

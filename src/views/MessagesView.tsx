@@ -244,11 +244,11 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
                 <Plus size={19} aria-hidden="true" />
               </button>
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-1 pointer-fine:[&>button]:size-9">
+            <div className="flex min-w-0 flex-wrap items-center gap-1 pointer-fine:[&>button[aria-label]]:size-9">
               <span role="status" className="me-auto px-1 text-xs font-semibold tabular-nums text-slate-600">
                 {query.trim() ? 'النتائج' : 'المحادثات'} ({shown.length})
               </span>
-              <button type="button" className="min-h-11 px-2 text-xs font-bold text-blue-800 hover:underline" onClick={() => setSearchMode('results')}>بحث في كل المحادثات</button>
+              <button type="button" className="min-h-11 max-w-full wrap-anywhere rounded-lg px-2 text-xs font-bold text-blue-800 hover:bg-blue-50 hover:underline focus-visible:outline-2 focus-visible:outline-blue-600 pointer-fine:min-h-9" onClick={() => setSearchMode('results')}>بحث في كل المحادثات</button>
               <button type="button" onClick={() => setSavedOpen(true)} title="الرسائل المحفوظة" aria-label="الرسائل المحفوظة"
                 className="relative grid size-11 shrink-0 place-items-center rounded-lg text-blue-800 hover:bg-blue-50">
                 <Bookmark aria-hidden="true" size={17} />
