@@ -4,15 +4,67 @@ import { activeCaption } from './caption.mjs';
 const media = document.querySelector('video');
 const graphic = document.querySelector('#graphic');
 const status = document.querySelector('#status');
+const playButton = document.querySelector('#playback');
+const position = document.querySelector('#seek');
+const timecode = document.querySelector('#timecode');
+
+function describeTime(seconds) {
+  const total = Math.floor(seconds);
+  return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+}
+
+function updatePlaybackControls() {
+  const ready = Number.isFinite(media.duration) && media.duration > 0 && !media.error;
+  playButton.disabled = !ready;
+  position.disabled = !ready;
+  playButton.textContent = media.paused || media.ended ? 'تشغيل' : 'إيقاف مؤقت';
+  if (!ready) return;
+  position.max = String(media.duration);
+  position.value = String(media.currentTime);
+  timecode.value = describeTime(media.currentTime) + ' / ' + describeTime(media.duration);
+  position.setAttribute('aria-valuetext', describeTime(media.currentTime));
+}
+
+playButton.addEventListener('click', () => {
+  if (media.paused || media.ended) {
+    void media.play().catch(() => setStatus('تعذّر تشغيل الفيديو. جرّب إعادة فتح المعاينة.', 'error'));
+  } else media.pause();
+});
+position.addEventListener('input', () => { media.currentTime = position.valueAsNumber; });
+for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'play', 'pause', 'ended', 'error']) {
+  media.addEventListener(event, updatePlaybackControls);
+}
+
+
+function setStatus(text, state) {
+  status.textContent = text;
+  status.dataset.state = state;
+}
 
 async function openPreview() {
   const result = await fetch('/package.json');
   if (!result.ok) throw new Error('No complete cached package.');
-  const { cues, revision, template } = await result.json();
+  const { cues, revision, templates, templateId } = await result.json();
+  const picker = document.querySelector('#template');
+  const previewId = new URL(location.href).searchParams.get('previewTemplate');
+  const template = templates.find(item => item.id === previewId)
+    ?? templates.find(item => item.id === templateId)
+    ?? templates.find(item => item.id === 'ogs.example');
+  for (const option of templates) picker.add(new Option(option.label, option.id));
+  picker.value = template.id;
+  picker.disabled = false;
+  picker.addEventListener('change', () => {
+    const url = new URL(location.href);
+    url.searchParams.set('previewTemplate', picker.value);
+    location.assign(url);
+  });
+  const dataFor = cue => template.id === 'ogs.example'
+    ? { liveTag: 'تجربة', headline: cue.title, location: cue.subtitle, breakingNews: false }
+    : { title: cue.title, subtitle: cue.subtitle };
   const player = await mountOGrafGraphic({
     container: graphic,
-    manifestUrl: template,
-    data: { liveTag: 'تجربة', headline: 'معاينة', location: 'مدار', breakingNews: false },
+    manifestUrl: template.path,
+    data: dataFor(cues[0] ?? { title: 'معاينة', subtitle: 'مدار' }),
     renderCharacteristics: { resolution: { width: 1920, height: 1080 }, frameRate: 50, accessToPublicInternet: false },
   });
 
@@ -28,8 +80,8 @@ async function openPreview() {
         const cue = wanted;
         graphic.style.visibility = 'hidden';
         if (cue) {
-          await player.update({ headline: cue.title, location: cue.subtitle }, { skipAnimation: true });
-          await player.play({ goto: 2, skipAnimation: true });
+          await player.update(dataFor(cue), { skipAnimation: true });
+          await player.play({ goto: template.step, skipAnimation: true });
         } else {
           await player.stop({ skipAnimation: true });
         }
@@ -37,7 +89,7 @@ async function openPreview() {
         if (!closed && wanted === shown && shown) graphic.style.visibility = 'visible';
       }
     } catch {
-      status.textContent = 'تعذّر عرض قالب OGraf في المعاينة.';
+      setStatus('تعذّر عرض قالب OGraf. اختر قالبًا آخر للمعاينة.', 'error');
       closed = true;
     } finally { draining = false; }
   }
@@ -62,9 +114,9 @@ async function openPreview() {
     closed = true;
     void player.dispose().catch(() => {});
   });
-  media.addEventListener('error', () => { status.textContent = 'تعذّر فتح فيديو الحزمة المحلية.'; });
-  status.textContent = 'نسخة المعاينة المحلية: ' + revision;
+  media.addEventListener('error', () => { setStatus('تعذّر فتح فيديو الحزمة المحلية. أعد فتح المعاينة بعد التحقق من الملف.', 'error'); });
+  setStatus('نسخة المعاينة المحلية: ' + revision, 'ready');
   media.src = '/video/' + revision;
 }
 
-openPreview().catch(() => { status.textContent = 'تعذّر فتح الحزمة المحلية أو قالب OGraf المثبّت.'; });
+openPreview().catch(() => { setStatus('تعذّر فتح الحزمة المحلية. تحقّق من اكتمال النسخة والقالب ثم أعد فتح المعاينة.', 'error'); });

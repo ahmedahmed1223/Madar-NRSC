@@ -71,3 +71,23 @@ describe('isolated broadcast package', () => {
     expect((await loadCachedPackage(cache))?.revision).toBe(3);
   });
 });
+
+describe('Madar default OGraf templates', () => {
+  it('pins a known template in a complete revision without executing source-package code', async () => {
+    const { source, cache, update } = await fixture();
+    await update({ ...manifest(), templateId: 'madar.person.v1' });
+    expect((await syncPackage(source, cache))?.templateId).toBe('madar.person.v1');
+
+    await update({ ...manifest(), templateId: 'madar.place.v1' });
+    await expect(syncPackage(source, cache)).rejects.toThrow(/conflict/);
+    await update({ ...manifest(2), templateId: 'https://outside.invalid/module.mjs' });
+    await expect(syncPackage(source, cache)).rejects.toThrow(/template/);
+    expect((await loadCachedPackage(cache))?.templateId).toBe('madar.person.v1');
+  });
+});
+
+it('allows an editorial notice template as a separate package choice', async () => {
+  const { source, cache, update } = await fixture();
+  await update({ ...manifest(), templateId: 'madar.notice.v1' });
+  expect((await syncPackage(source, cache))?.templateId).toBe('madar.notice.v1');
+});

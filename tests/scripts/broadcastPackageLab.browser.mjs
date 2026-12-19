@@ -77,6 +77,40 @@ try {
   }
 
   await open(1);
+  assert.equal(await page.locator('#template').inputValue(), 'madar.person.v1');
+  const playback = page.getByRole('button', { name: 'تشغيل', exact: true });
+  const scrubber = page.getByRole('slider', { name: 'موضع المعاينة', exact: true });
+  await playback.click();
+  await page.getByRole('button', { name: 'إيقاف مؤقت', exact: true }).click();
+  await scrubber.fill('1.5');
+  await graphic.getByText('بلدية المدينة', { exact: true }).waitFor({ state: 'visible' });
+  assert.equal(await player.getAttribute('controls'), null, 'controls do not cover the graphic');
+  for (const width of [320, 390, 1024]) {
+    await page.setViewportSize({ width, height: 780 });
+    const layout = await page.evaluate(() => ({
+      noOverflow: document.documentElement.scrollWidth <= innerWidth,
+      pickerHeight: document.querySelector('#template').getBoundingClientRect().height,
+      videoWidth: document.querySelector('video').getBoundingClientRect().width,
+      status: document.querySelector('#status').dataset.state,
+    }));
+    assert.equal(layout.noOverflow, true, 'no horizontal overflow at ' + width);
+    assert.ok(layout.pickerHeight >= 44, 'template picker keeps a mobile touch target');
+    assert.ok(layout.videoWidth >= 240, 'preview stays usable at ' + width);
+    assert.equal(layout.status, 'ready');
+    if (process.env.OGRAF_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.OGRAF_SCREENSHOT_DIR, 'preview-' + width + '.png'), fullPage: true });
+    }
+  }
+  for (const template of ['madar.place.v1', 'madar.intro.v1', 'madar.notice.v1', 'ogs.example', 'madar.person.v1']) {
+    await Promise.all([
+      page.waitForURL(url => url.searchParams.get('previewTemplate') === template),
+      page.locator('#template').selectOption(template),
+    ]);
+    await page.waitForFunction(() => document.querySelector('video').readyState >= HTMLMediaElement.HAVE_METADATA);
+    await seek(1.5, true, 'بلدية المدينة');
+    if (template === 'madar.notice.v1') await graphic.getByText('تنويه', { exact: true }).waitFor({ state: 'visible' });
+    await seek(3.5, false);
+  }
   await seek(0.5, false);
   await seek(1.5, true, 'بلدية المدينة');
   await graphic.getByText('غزة', { exact: true }).waitFor({ state: 'visible' });
@@ -108,7 +142,7 @@ try {
   await seek(3.5, false);
   assert.deepEqual(remote, []);
   assert.deepEqual(errors, []);
-  console.log('PASS: timed Arabic OGraf over video, playback and seek, correction pins open revision, cache survives source loss and restart, no network destinations.');
+  console.log('PASS: four Madar default OGraf templates and Studio sample, timed Arabic OGraf over video, playback and seek, correction pins open revision, cache survives source loss and restart, no network destinations.');
 } finally {
   await browser?.close();
   await stopServer();

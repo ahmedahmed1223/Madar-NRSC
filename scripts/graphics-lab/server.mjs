@@ -5,6 +5,7 @@ import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCachedPackage, syncPackage } from './package.mjs';
 import { fixtureManifest, readTrustedDemo } from './trusted-demo.mjs';
+import { defaultTemplates } from './templates/catalog.mjs';
 
 // CLI intentionally has no option to bind a public interface or configure an output.
 const source = process.argv[2] ? resolve(process.argv[2]) : fileURLToPath(new URL('./fixture/', import.meta.url));
@@ -17,6 +18,12 @@ if (source === cache) throw new Error('source and cache must be different direct
 const graphics = await readTrustedDemo(resolve(process.argv[4]));
 const port = Number(process.argv[5] ?? 4278);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('invalid local port');
+
+const availableTemplates = [
+  ...defaultTemplates.map(item => ({ id: item.id, label: item.label, path: '/builtins/' + item.manifest, step: 0 })),
+  { id: 'ogs.example', label: 'تصدير OGraf Studio التجريبي', path: '/ograf/' + fixtureManifest, step: 2 },
+];
+const builtinAssets = new Set(['graphic.mjs', ...defaultTemplates.flatMap(item => [item.manifest, item.kind + '.mjs'])]);
 
 let synchronizing = false;
 let lastStatus;
@@ -38,7 +45,7 @@ async function sync() {
 async function serve(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'");
   if (req.headers.host !== '127.0.0.1:' + port || !['GET', 'HEAD'].includes(req.method)) {
     res.writeHead(403).end();
     return;
@@ -47,7 +54,7 @@ async function serve(req, res) {
   if (pathname === '/package.json') {
     const manifest = await loadCachedPackage(cache);
     if (!manifest) { res.writeHead(404).end(); return; }
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end(req.method === 'HEAD' ? undefined : JSON.stringify({ ...manifest, template: '/ograf/' + fixtureManifest }));
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(req.method === 'HEAD' ? undefined : JSON.stringify({ ...manifest, templates: availableTemplates }));
     return;
   }
   const graphicPath = pathname.startsWith('/ograf/') ? pathname.slice('/ograf/'.length) : null;
@@ -58,11 +65,25 @@ async function serve(req, res) {
     res.writeHead(200, { 'Content-Type': mime }).end(req.method === 'HEAD' ? undefined : graphic);
     return;
   }
-  const assets = { '/': 'preview.html', '/preview.mjs': 'preview.mjs', '/caption.mjs': 'caption.mjs' };
+  const builtinFile = pathname.startsWith('/builtins/') ? pathname.slice('/builtins/'.length) : null;
+  if (builtinAssets.has(builtinFile)) {
+    const bytes = await readFile(new URL('./templates/' + builtinFile, import.meta.url));
+    const mime = builtinFile.endsWith('.json') ? 'application/json' : 'text/javascript; charset=utf-8';
+    res.writeHead(200, { 'Content-Type': mime }).end(req.method === 'HEAD' ? undefined : bytes);
+    return;
+  }
+  const font = /^\/fonts\/ibm-plex-arabic-(400|700)\.woff2$/.exec(pathname)?.[1];
+  if (font) {
+    const file = import.meta.resolve('@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-arabic-' + font + '-normal.woff2');
+    const bytes = await readFile(new URL(file));
+    res.writeHead(200, { 'Content-Type': 'font/woff2' }).end(req.method === 'HEAD' ? undefined : bytes);
+    return;
+  }
+  const assets = { '/': 'preview.html', '/preview.css': 'preview.css', '/preview.mjs': 'preview.mjs', '/caption.mjs': 'caption.mjs' };
   const asset = Object.hasOwn(assets, pathname) && assets[pathname];
   if (asset) {
     const content = await readFile(new URL(asset, import.meta.url));
-    res.writeHead(200, { 'Content-Type': asset.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8' })
+    res.writeHead(200, { 'Content-Type': asset.endsWith('.html') ? 'text/html; charset=utf-8' : asset.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8' })
       .end(req.method === 'HEAD' ? undefined : content);
     return;
   }

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+  "id": "madar.intro.v1",
+  "name": "مقدمة التقرير",
+  "version": "1.0.0",
+  "main": "intro.mjs",
+  "supportsRealTime": true,
+  "supportsNonRealTime": false,
+  "stepCount": 1,
+  "schema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "title": "عنوان التقرير",
+        "minLength": 1,
+        "maxLength": 26,
+        "gddType": "single-line"
+      },
+      "subtitle": {
+        "type": "string",
+        "title": "العنوان الفرعي",
+        "minLength": 1,
+        "maxLength": 17,
+        "gddType": "single-line"
+      }
+    },
+    "required": [
+      "title",
+      "subtitle"
+    ],
+    "additionalProperties": false
+  }
+}

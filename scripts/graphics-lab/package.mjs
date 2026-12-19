@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { defaultTemplates } from './templates/catalog.mjs';
 export { activeCaption } from './caption.mjs';
 
 const maxVideo = 100 * 1024 * 1024;
@@ -9,10 +10,13 @@ const validRevision = revision => Number.isSafeInteger(revision) && revision > 0
 async function readManifest(folder) {
   const path = join(folder, 'package.json');
   if ((await stat(path)).size > 32 * 1024) throw new Error('invalid manifest size');
-  const { schemaVersion, revision, video, cues } = JSON.parse(await readFile(path, 'utf8'));
+  const { schemaVersion, revision, video, cues, templateId } = JSON.parse(await readFile(path, 'utf8'));
   if (schemaVersion !== 1 || !validRevision(revision) || !/^[0-9a-f]{64}$/.test(video?.sha256) ||
       !Number.isSafeInteger(video?.bytes) || video.bytes <= 0 || video.bytes > maxVideo ||
       !Array.isArray(cues) || cues.length > 32) throw new Error('invalid manifest');
+  if (templateId !== undefined && !defaultTemplates.some(template => template.id === templateId)) {
+    throw new Error('invalid template id');
+  }
   let previousEnd = 0;
   const captions = cues.map(cue => {
     const { inMs, outMs, title, subtitle } = cue ?? {};
@@ -22,7 +26,7 @@ async function readManifest(folder) {
     previousEnd = outMs;
     return { inMs, outMs, title, subtitle };
   });
-  return { schemaVersion, revision, video: { sha256: video.sha256, bytes: video.bytes }, cues: captions };
+  return { schemaVersion, revision, video: { sha256: video.sha256, bytes: video.bytes }, cues: captions, ...(templateId === undefined ? {} : { templateId }) };
 }
 
 export async function loadCachedPackage(cache, requestedRevision) {
