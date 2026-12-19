@@ -6,6 +6,7 @@ on:
       - '.github/workflows/graphics-local-preview.yml'
       - 'package-lock.json'
       - 'scripts/graphics-lab/**'
+      - 'src/shared/ografTemplateCatalog.mjs'
       - 'tests/scripts/graphics-launcher-smoke.mjs'
   push:
     branches: [main]
@@ -13,6 +14,7 @@ on:
       - '.github/workflows/graphics-local-preview.yml'
       - 'package-lock.json'
       - 'scripts/graphics-lab/**'
+      - 'src/shared/ografTemplateCatalog.mjs'
       - 'tests/scripts/graphics-launcher-smoke.mjs'
 
 permissions:

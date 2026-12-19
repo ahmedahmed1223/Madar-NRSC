@@ -2,18 +2,20 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import JSZip from 'jszip';
+import { storyOgrafTemplates } from '../../src/shared/ografTemplateCatalog.mjs';
 
 const windows = process.platform === 'win32';
 const root = await mkdtemp(join(tmpdir(), 'Madar launcher smoke '));
 const archive = join(root, 'Madar approved.zip');
 const cache = join(root, 'Local cache');
 let child;
+const childEnv = { ...process.env };
 
 async function listenerPort() {
   const listener = createServer();
@@ -30,7 +32,7 @@ async function opening(mode) {
   const options = windows
     ? ['-NoProfile', '-File', 'scripts/graphics-lab/Start-MadarGraphicsLab.ps1', '-CacheDirectory', cache, '-Port', String(port), ...(mode === 'package' ? ['-PackagePath', archive] : ['-CachedOnly'])]
     : ['scripts/graphics-lab/launch-local.mjs', '--cache', cache, '--port', String(port), ...(mode === 'package' ? ['--package', archive] : ['--cached-only'])];
-  child = spawn(windows ? 'pwsh' : process.execPath, options, { stdio: 'inherit', windowsHide: true });
+  child = spawn(windows ? 'pwsh' : process.execPath, options, { env: childEnv, stdio: 'inherit', windowsHide: true });
   await once(child, 'spawn');
   let manifest;
   for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -41,6 +43,13 @@ async function opening(mode) {
   }
   assert.equal(manifest?.revision, 1);
   assert.equal(manifest.video.mimeType, 'video/mp4');
+  assert.deepEqual(manifest.templates.map(item => item.id), storyOgrafTemplates.map(item => item.id));
+  for (const metadata of storyOgrafTemplates) {
+    const manifestUrl = base + '/builtins/' + metadata.main.replace(/\.mjs$/, '.ograf.json');
+    const response = await fetch(manifestUrl);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), metadata);
+  }
   const range = await fetch(base + '/video/1', { headers: { Range: 'bytes=0-31' } });
   assert.equal(range.status, 206);
   assert.equal(range.headers.get('content-type'), 'video/mp4');
@@ -58,6 +67,14 @@ async function stop() {
 
 const video = await readFile('scripts/graphics-lab/fixture/video.mp4');
 try {
+  if (windows) {
+    // Ensure the test exercises PowerShell discovery with two distinct node.exe paths.
+    const alternateNode = join(root, 'Alternative Node');
+    await mkdir(alternateNode);
+    await copyFile(process.execPath, join(alternateNode, 'node.exe'));
+    const pathKey = Object.keys(childEnv).find(key => key.toLowerCase() === 'path') ?? 'Path';
+    childEnv[pathKey] = [dirname(process.execPath), alternateNode, childEnv[pathKey]].filter(Boolean).join(delimiter);
+  }
   const manifest = JSON.parse(await readFile('scripts/graphics-lab/fixture/package.json', 'utf8'));
   manifest.video = { bytes: video.length, sha256: createHash('sha256').update(video).digest('hex'), mimeType: 'video/mp4' };
   const zip = new JSZip();

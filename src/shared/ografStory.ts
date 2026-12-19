@@ -1,9 +1,6 @@
-import person from '../../scripts/graphics-lab/templates/person.ograf.json';
-import place from '../../scripts/graphics-lab/templates/place.ograf.json';
-import intro from '../../scripts/graphics-lab/templates/intro.ograf.json';
-import notice from '../../scripts/graphics-lab/templates/notice.ograf.json';
+import { storyOgrafTemplates } from './ografTemplateCatalog.mjs';
 
-export const storyOgrafTemplates = [person, place, intro, notice] as const;
+export { storyOgrafTemplates };
 
 export interface StoryOgrafCue {
   templateId: string;

@@ -17,7 +17,8 @@ export async function startGraphicsLab({ source, cache, ograf, port }) {
     ...defaultTemplates.map(item => ({ id: item.id, label: item.label, kind: item.kind, step: 0 })),
     ...(ograf ? [{ id: 'ogs.example', label: 'تصدير OGraf Studio التجريبي', path: '/ograf/' + fixtureManifest, step: 2 }] : []),
   ];
-  const builtinAssets = new Set(['graphic.mjs', ...defaultTemplates.flatMap(item => [item.manifest, item.kind + '.mjs'])]);
+  const builtinAssets = new Set(['graphic.mjs', ...defaultTemplates.map(item => item.metadata.main)]);
+  const builtinManifests = new Map(defaultTemplates.map(item => [item.manifest, item.metadata]));
 
   let synchronizing = false;
   let lastStatus;
@@ -60,10 +61,14 @@ export async function startGraphicsLab({ source, cache, ograf, port }) {
       return;
     }
     const builtinFile = pathname.startsWith('/builtins/') ? pathname.slice('/builtins/'.length) : null;
+    if (builtinManifests.has(builtinFile)) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+        .end(req.method === 'HEAD' ? undefined : JSON.stringify(builtinManifests.get(builtinFile)));
+      return;
+    }
     if (builtinAssets.has(builtinFile)) {
       const bytes = await readFile(new URL('./templates/' + builtinFile, import.meta.url));
-      const mime = builtinFile.endsWith('.json') ? 'application/json' : 'text/javascript; charset=utf-8';
-      res.writeHead(200, { 'Content-Type': mime }).end(req.method === 'HEAD' ? undefined : bytes);
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }).end(req.method === 'HEAD' ? undefined : bytes);
       return;
     }
     const font = /^\/fonts\/ibm-plex-arabic-(400|700)\.woff2$/.exec(pathname)?.[1];

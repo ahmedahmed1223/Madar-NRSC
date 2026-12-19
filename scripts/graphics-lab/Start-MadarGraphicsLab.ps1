@@ -19,7 +19,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$node = Get-Command 'node.exe' -CommandType Application -ErrorAction Stop
+$node = Get-Command 'node.exe' -CommandType Application -ErrorAction Stop | Select-Object -First 1
 $version = & $node.Source --version
 if ($LASTEXITCODE -ne 0 -or $version -notmatch '^v(\d+)\.' -or [int] $Matches[1] -lt 22) {
     throw 'This laboratory requires Node.js 22 or later. No software was installed.'
