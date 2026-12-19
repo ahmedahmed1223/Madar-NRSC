@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ografVideoFilename } from './media-format.mjs';
+import { ografVideoFilename } from '../../src/shared/ografMediaFormat.mjs';
 import { loadCachedPackage, syncPackage } from './package.mjs';
 import { fixtureManifest, readTrustedDemo } from './trusted-demo.mjs';
 import { defaultTemplates } from './templates/catalog.mjs';
@@ -67,7 +67,7 @@ export async function startGraphicsLab({ source, cache, ograf, port }) {
       return;
     }
     if (builtinAssets.has(builtinFile)) {
-      const bytes = await readFile(new URL('./templates/' + builtinFile, import.meta.url));
+      const bytes = await readFile(new URL('../../src/shared/ograf-renderers/' + builtinFile, import.meta.url));
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }).end(req.method === 'HEAD' ? undefined : bytes);
       return;
     }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { parsePackageManifest, syncPackage } from './package.mjs';
-import { ografVideoFilename } from './media-format.mjs';
+import { ografVideoFilename } from '../../src/shared/ografMediaFormat.mjs';
 
 async function bounded(stream, limit) {
   const chunks = [];

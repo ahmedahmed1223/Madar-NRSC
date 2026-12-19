@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ografVideoFilename, ografVideoMime } from './media-format.mjs';
+import { ografVideoFilename, ografVideoMime } from '../../src/shared/ografMediaFormat.mjs';
 import { defaultTemplates } from './templates/catalog.mjs';
 export { activeCaption } from './caption.mjs';
 

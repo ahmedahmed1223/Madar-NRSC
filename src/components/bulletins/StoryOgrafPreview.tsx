@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { StoryOgrafCue } from '../../shared/ografStory';
 
 const templateModules = {
-  'madar.person.v1': [ 'madar-preview-person', () => import('../../../scripts/graphics-lab/templates/person.mjs') ],
-  'madar.place.v1': [ 'madar-preview-place', () => import('../../../scripts/graphics-lab/templates/place.mjs') ],
-  'madar.intro.v1': [ 'madar-preview-intro', () => import('../../../scripts/graphics-lab/templates/intro.mjs') ],
-  'madar.notice.v1': [ 'madar-preview-notice', () => import('../../../scripts/graphics-lab/templates/notice.mjs') ],
+  'madar.person.v1': [ 'madar-preview-person', () => import('../../shared/ograf-renderers/person.mjs') ],
+  'madar.place.v1': [ 'madar-preview-place', () => import('../../shared/ograf-renderers/place.mjs') ],
+  'madar.intro.v1': [ 'madar-preview-intro', () => import('../../shared/ograf-renderers/intro.mjs') ],
+  'madar.notice.v1': [ 'madar-preview-notice', () => import('../../shared/ograf-renderers/notice.mjs') ],
 } as const;
 
 type TrustedGraphic = HTMLElement & {

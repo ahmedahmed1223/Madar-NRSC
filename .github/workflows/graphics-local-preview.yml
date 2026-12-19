@@ -7,6 +7,8 @@ on:
       - 'package-lock.json'
       - 'scripts/graphics-lab/**'
       - 'src/shared/ografTemplateCatalog.mjs'
+      - 'src/shared/ografMediaFormat.mjs'
+      - 'src/shared/ograf-renderers/**'
       - 'tests/scripts/graphics-launcher-smoke.mjs'
   push:
     branches: [main]
@@ -15,6 +17,8 @@ on:
       - 'package-lock.json'
       - 'scripts/graphics-lab/**'
       - 'src/shared/ografTemplateCatalog.mjs'
+      - 'src/shared/ografMediaFormat.mjs'
+      - 'src/shared/ograf-renderers/**'
       - 'tests/scripts/graphics-launcher-smoke.mjs'
 
 permissions:

@@ -1,5 +1,5 @@
 import { nextApprovalStep, type Bulletin, type BulletinStory } from './bulletins';
-export { ografVideoMime, ografVideoFilename } from '../../scripts/graphics-lab/media-format.mjs';
+export { ografVideoMime, ografVideoFilename } from './ografMediaFormat.mjs';
 import { ografCueError, type StoryOgrafCue } from './ografStory';
 
 export const ografMaxVideoBytes = 100 * 1024 * 1024;
