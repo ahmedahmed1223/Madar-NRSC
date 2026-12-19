@@ -80,11 +80,15 @@ async function waitForSetupReviewAcknowledgement(page: Page) {
 /** Let the normal UI unmount and confirm lock release before destroying the browser context. */
 export async function leaveEditors(page: Page) {
   const me = await (await page.request.get('/api/v1/auth/me')).json();
+  await expect(page.locator('.workspace-loading')).toHaveCount(0);
   const dialogs = page.locator('[role="dialog"], [role="alertdialog"]');
-  if (await dialogs.count()) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const openCount = await dialogs.count();
+    if (!openCount) break;
     await page.keyboard.press('Escape');
-    await expect(dialogs).toHaveCount(0);
+    await expect.poll(() => dialogs.count()).toBeLessThan(openCount);
   }
+  await expect(dialogs).toHaveCount(0);
   await openNav(page, 'الرئيسية');
   await expect.poll(async () => {
     const data = await (await page.request.get('/api/v1/data')).json();

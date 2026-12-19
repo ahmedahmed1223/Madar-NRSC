@@ -6,7 +6,7 @@ import { ApiError } from '../services/http';
 import { readTrials, startTrial, updateTrial, watchTrials } from '../services/pushTrials';
 import { notify } from '../services/notify';
 import { confirmSaved } from '../services/confirmSave';
-import { currentPushSubscription, disablePush, enablePush, pushSupport } from '../services/push';
+import { currentPushSubscription, deviceDeliveryTips, disablePush, enablePush, pushSupport } from '../services/push';
 import { useLiveData } from '../hooks/useLiveData';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { RbacService } from '../services/rbacService';
@@ -316,6 +316,10 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
             </dl>}
             <p className="text-xs leading-relaxed text-slate-700"><strong>الإرسال التلقائي من الخادم: </strong>{delivery ? delivery.push ? 'مُفعّل' : 'متوقف' : deliveryError ? 'تعذّر التحقق' : 'جارٍ التحقق…'}</p>
             {delivery && !delivery.push && <p className="text-xs text-amber-800">قد تنجح تجربة الجهاز رغم توقف إرسال التنبيهات التلقائية. راجع مدير النظام.</p>}
+            <details className="text-xs leading-relaxed text-slate-700">
+              <summary className="cursor-pointer py-2 font-bold">لا تصلني التنبيهات على هذا الجهاز</summary>
+              <ul className="list-disc space-y-1 ps-5">{deviceDeliveryTips(navigator.userAgent, window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true).map(tip => <li key={tip}>{tip}</li>)}</ul>
+            </details>
             {permission === 'denied' && <p role="alert" className="text-xs text-rose-700">المتصفح يحظر إشعارات مدار. اسمح بها من إعدادات الموقع ثم حدّث الحالة.</p>}
             {!support.ok ? (
               <p className="text-xs text-amber-800 leading-relaxed">{support.reason}</p>

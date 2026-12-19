@@ -1524,6 +1524,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       : Number.isInteger(Number(targetSecondsRaw)) && Number(targetSecondsRaw) >= 10 && Number(targetSecondsRaw) <= 300
         ? Number(targetSecondsRaw) : null;
     if (targetSeconds === null) throw new HttpError(400, 'المدة المستهدفة غير صالحة.');
+    const diacriticsRaw = req.body?.diacritics;
+    if (diacriticsRaw !== undefined && (diacriticsRaw !== 'full' || mode !== 'PROMPTER_POLISH')) throw new HttpError(400, 'مستوى التشكيل غير صالح.');
     const parsedClaimContext = req.body?.claimContext === undefined ? undefined
       : copilotClaimContextSchema.safeParse(req.body.claimContext);
     if (parsedClaimContext && !parsedClaimContext.success) {
@@ -1701,6 +1703,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
             instruction: text(req.body?.instruction),
             ...(formatCode ? { formatCode } : {}),
             ...(targetSeconds ? { targetSeconds } : {}),
+            ...(diacriticsRaw === 'full' ? { diacritics: 'full' as const } : {}),
             ...(parsedClaimContext?.success ? { claimContext: parsedClaimContext.data } : {}),
           }, targetPin ? start => {
             let blockedAtDispatch = false;

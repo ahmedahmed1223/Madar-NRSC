@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, SpellCheck, Wand2, X } from 'lucide-react';
+import { Check, Eraser, SpellCheck, Wand2, X } from 'lucide-react';
 import { applyFixes, ProofIssue, proofread, proofreadHtml } from '../../shared/proofread';
 import { Modal } from '../common/Modal';
 import { FieldTool } from './FieldTool';
@@ -36,6 +36,71 @@ export function excerptAround(raw: string, start: number, end: number, pad = 24)
 }
 
 export const suggestionNote = (i: ProofIssue) => `${KIND_NAME[i.kind]}: ${i.message}${i.suggestion && i.suggestion !== i.original ? ` — المقترح: «${i.suggestion.trim() || 'حذف'}»` : ''}`;
+
+const ARABIC_DIACRITIC_RE = /[\u064B-\u065F\u0670]/;
+const ARABIC_DIACRITICS_GLOBAL_RE = /[\u064B-\u065F\u0670]/g;
+
+/** Checks whether text (plain or HTML) currently contains Arabic diacritic marks outside HTML tags. */
+export function hasArabicDiacritics(text: string, html?: boolean): boolean {
+  if (!text) return false;
+  if (!html) return ARABIC_DIACRITIC_RE.test(text);
+  return text.split(/(<[^>]+>)/g).some((part, index) => index % 2 === 0 && ARABIC_DIACRITIC_RE.test(part));
+}
+
+/** Strips Arabic harakat/tashkeel marks only, keeping letters, hamzas, punctuation, tatweel, and HTML tags intact. */
+export function stripArabicDiacritics(text: string, html?: boolean): string {
+  if (!text) return text;
+  if (!html) return text.replace(ARABIC_DIACRITICS_GLOBAL_RE, '');
+  return text
+    .split(/(<[^>]+>)/g)
+    .map((part, index) => (index % 2 === 0 ? part.replace(ARABIC_DIACRITICS_GLOBAL_RE, '') : part))
+    .join('');
+}
+
+/**
+ * «إزالة التشكيل»: strips Arabic diacritics locally with an inline one-click undo button.
+ */
+export const StripDiacriticsButton: React.FC<{
+  value: string;
+  html?: boolean;
+  fieldLabel?: string;
+  onStrip: (next: string) => void;
+  disabled?: boolean;
+}> = ({ value, html, fieldLabel, onStrip, disabled }) => {
+  const [undo, setUndo] = useState<{ before: string; after: string } | null>(null);
+  const activeDiacritics = hasArabicDiacritics(value, html);
+  const canUndo = !!undo && value === undo.after && !disabled;
+
+  return (
+    <span className="inline-flex items-center gap-1">
+      <FieldTool
+        icon={Eraser}
+        dialog={false}
+        disabled={disabled || !activeDiacritics}
+        label={`إزالة التشكيل${fieldLabel ? ' ' + fieldLabel : ''}`}
+        tooltip={fieldLabel ? `إزالة التشكيل محليًا · ${fieldLabel}` : 'إزالة التشكيل محليًا'}
+        onClick={() => {
+          const next = stripArabicDiacritics(value, html);
+          if (next === value) return;
+          setUndo({ before: value, after: next });
+          onStrip(next);
+        }}
+      />
+      {canUndo && (
+        <button
+          type="button"
+          onClick={() => {
+            onStrip(undo.before);
+            setUndo(null);
+          }}
+          className="min-h-11 sm:min-h-9 rounded-lg px-2 text-xs font-semibold text-blue-800 underline hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600"
+        >
+          تراجع عن إزالة التشكيل
+        </button>
+      )}
+    </span>
+  );
+};
 
 /**
  * «تدقيق لغوي»: lists spelling, repetition, spacing and punctuation slips with one-click fixes.

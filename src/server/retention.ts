@@ -4,6 +4,7 @@ import { isTaskTrashCollection, TRASH_COLLECTIONS, trashRetentionError, type Tra
 import { logger } from './logger';
 import { changeBus } from './sync';
 import { removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
+import { cleanupTemporaryFiles } from './tempCleanup';
 import { purgeOrphanWorkUploads, removeUnreferencedWorkUpload, workUploadIdsFromEntity } from './workDeliverables';
 
 export interface RetentionConfig {
@@ -108,7 +109,10 @@ export function runRetention(db: NewsroomDatabase, dataDir: string, cfg: Retenti
   }
   const history = db.purgeOrphanHistory();
   const workUploads = db.transaction(() => purgeOrphanWorkUploads(db, dataDir, cutoff(1)));
+  const tempFiles = cleanupTemporaryFiles(dataDir, { now });
   if (Object.keys(removed).length) changeBus.emit('rev', db.currentRev());
-  if (Object.keys(removed).length || history || workUploads) logger.info('retention cleanup', { removed, history, workUploads });
-  return { removed, history, workUploads };
+  if (Object.keys(removed).length || history || workUploads || tempFiles.total) {
+    logger.info('retention cleanup', { removed, history, workUploads, tempFiles });
+  }
+  return { removed, history, workUploads, tempFiles };
 }

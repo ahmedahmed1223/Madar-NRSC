@@ -34,6 +34,8 @@ interface RequestInput extends AiEditorPatch {
   targetSeconds?: number;
   formatCode?: 'VO' | 'SOT' | 'VOSOT' | 'PKG';
   claimContext?: CopilotClaimContext;
+  /** Prompter polish only: 'full' asks for complete vowelisation instead of the selective default. */
+  diacritics?: 'full';
 }
 
 export const copilotBodyLimit = 12_000;
@@ -49,6 +51,7 @@ export function buildCopilotRequest(input: RequestInput) {
 
   const instruction = (input.instruction || '').trim().slice(0, 800);
   const edit = { ...basic, ...(instruction ? { instruction } : {}) };
+  if (mode === 'PROMPTER_POLISH' && input.diacritics === 'full') return { ...edit, content, diacritics: 'full' as const };
   if (mode === 'PROOFREAD' || mode === 'PROMPTER_POLISH') return { ...edit, content };
 
   const summary = plainText(input.summary || '').slice(0, 2000);

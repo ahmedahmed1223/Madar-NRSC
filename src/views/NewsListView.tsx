@@ -39,7 +39,8 @@ import { stationName, stationsOf } from '../shared/stations';
 import { NewsPreview } from '../components/news/NewsPreview';
 import { NewsArchiveModal } from '../components/news/NewsArchiveModal';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen, Sparkles, ChevronDown } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen, Sparkles, ChevronDown, MoreHorizontal } from 'lucide-react';
 import { NewsItem, NewsStatus, NewsPriority, User, Category, NewsSource } from '../types';
 import { Badge } from '../components/common/Badge';
 import { FilterTabs } from '../components/common/FilterTabs';
@@ -495,6 +496,71 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     LOW: { label: 'منخفض', variant: 'default' },
   };
 
+  type RowMenuAction = {
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
+    danger?: boolean;
+    onSelect: () => void;
+  };
+  const [rowMenu, setRowMenu] = useState<{ item: NewsItem; rect: DOMRect; trigger: HTMLButtonElement; actions: RowMenuAction[] } | null>(null);
+  const secondaryActionsFor = (item: NewsItem): RowMenuAction[] => {
+    const actions: RowMenuAction[] = [];
+    if (['DRAFT', 'IN_PROGRESS', 'NEEDS_REVISION'].includes(item.status) && allowed(item, 'UNDER_REVIEW')) {
+      actions.push({ id: 'review', label: 'إرسال للمراجعة', icon: Send, onSelect: () => handleOpenStatusModal(item, 'UNDER_REVIEW') });
+    }
+    if (allowed(item, 'APPROVED') && item.status !== 'APPROVED' && item.status !== 'SCHEDULED') {
+      actions.push({ id: 'approve', label: 'اعتماد الخبر', icon: CheckCircle, onSelect: () => handleOpenStatusModal(item, 'APPROVED') });
+    }
+    if (['UNDER_REVIEW', 'APPROVED'].includes(item.status) && allowed(item, 'NEEDS_REVISION')) {
+      actions.push({ id: 'revision', label: 'إعادة للكاتب مع ملاحظات', icon: Undo2, onSelect: () => handleOpenStatusModal(item, 'NEEDS_REVISION') });
+    }
+    if (allowed(item, 'PUBLISHED') && item.status !== 'PUBLISHED') {
+      actions.push({ id: 'publish', label: 'نشر رسمي الآن', icon: Radio, onSelect: () => handleOpenStatusModal(item, 'PUBLISHED') });
+    }
+    if (canManageBreaking && (item.status === 'PUBLISHED' || item.isBreaking)) {
+      actions.push({
+        id: 'breaking',
+        label: breakingActionLabel(item, currentUser.stationId),
+        icon: Flame,
+        danger: isBreakingLive(item),
+        onSelect: () => onToggleBreaking(item),
+      });
+    }
+    return actions;
+  };
+  useEffect(() => {
+    if (!rowMenu) return;
+    if (!pagedNews.some(item => item.id === rowMenu.item.id)) {
+      setRowMenu(null);
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest('[data-news-row-menu]') || rowMenu.trigger.contains(target)) return;
+      setRowMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      const trigger = rowMenu.trigger;
+      setRowMenu(null);
+      requestAnimationFrame(() => trigger.focus());
+    };
+    const close = () => setRowMenu(null);
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [rowMenu, pagedNews]);
+
   return (
     <div className="space-y-3 sm:space-y-4">
       {/* Top Header */}
@@ -596,7 +662,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
 
       {initialTab !== 'BREAKING' && <section aria-label="متابعة الديسك" className="min-w-0 border-b border-slate-200 pb-1">
-        <div className="flex items-center gap-1 overflow-x-auto py-1" role="group" aria-label="فرز المسؤوليات">
+        <div className="flex flex-wrap items-center gap-1 py-1 sm:flex-nowrap sm:overflow-x-auto" role="group" aria-label="فرز المسؤوليات">
           {Array.from(desk.filters, ([key, ids]) => <button key={key} type="button" aria-pressed={deskFilter === key}
             onClick={() => {
               setActiveTab(key === 'quality' || key === 'decision' ? 'UNDER_REVIEW' : 'ALL');
@@ -618,7 +684,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 setDeskEditor(deskEditor === row.userId ? '' : row.userId);
               }}>{row.name} · {row.count}</button></li>)}</ul>
           {scheduledDeadlines.slice(0, deadlineLimit).map(row => <button type="button" key={row.newsId}
-            className="block min-h-11 text-start text-blue-700 underline" onClick={event => showPreview(sourceList.find(n => n.id === row.newsId)!, event.currentTarget)}>
+            className="block min-h-11 max-w-full text-start text-blue-700 underline [overflow-wrap:anywhere]" onClick={event => showPreview(sourceList.find(n => n.id === row.newsId)!, event.currentTarget)}>
             {row.destination!.title} · {sourceList.find(n => n.id === row.newsId)?.title} · {reviewDeadlineLabel(row, reviewNow)}
           </button>)}
           {deadlineLimit < scheduledDeadlines.length && <button type="button" className="min-h-11 font-semibold" onClick={() => setDeadlineLimit(n => n + 10)}>
@@ -1087,108 +1153,89 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
                       {/* Actions stay in view (sticky) while a narrow table scrolls. */}
                       <td className="sticky end-0 z-[1] bg-white px-1 text-center sm:px-3 sm:py-3.5 2xl:static 2xl:bg-transparent">
-                        <div className="news-row-actions flex flex-wrap items-center justify-center gap-0.5 sm:min-w-[4.75rem] xl:min-w-0 xl:flex-nowrap">
-                          {/* Quick Preview (on phones the title itself opens it) */}
-                          <button
-                            type="button"
-                            onClick={event => showPreview(item, event.currentTarget)}
-                            className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 hidden sm:inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                            title="معاينة وسجل التدقيق"
-                            aria-label="معاينة وسجل التدقيق"
-                          >
-                            <Eye className="w-4 h-4" aria-hidden="true" />
-                          </button>
+                        {(() => {
+                          const secondaryActions = secondaryActionsFor(item);
+                          const menuOpen = rowMenu?.item.id === item.id;
+                          return (
+                            <div className="news-row-actions flex flex-wrap items-center justify-center gap-0.5 sm:min-w-[4.75rem] xl:min-w-0 xl:flex-nowrap">
+                              {/* Quick Preview (on phones the title itself opens it) */}
+                              <button
+                                type="button"
+                                onClick={event => showPreview(item, event.currentTarget)}
+                                className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 hidden sm:inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                                title="معاينة وسجل التدقيق"
+                                aria-label="معاينة وسجل التدقيق"
+                              >
+                                <Eye className="w-4 h-4" aria-hidden="true" />
+                              </button>
 
-                          {/* Edit */}
-                          <button
-                            type="button"
-                            onClick={() => onEditNews(item.id)}
-                            className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-blue-700 hover:bg-blue-50"
-                            title={lock ? `يحرره الآن ${lock.userName} (فتح للقراءة)` : canEditNewsContent(can, currentUser.id, item) ? 'تحرير الخبر' : 'فتح الخبر للقراءة'}
-                            aria-label={lock ? `يحرره الآن ${lock.userName} (فتح للقراءة)` : canEditNewsContent(can, currentUser.id, item) ? 'تحرير الخبر' : 'فتح الخبر للقراءة'}
-                          >
-                            {canEditNewsContent(can, currentUser.id, item) && !lock ? <Edit2 className="w-4 h-4" aria-hidden="true" /> : <BookOpen className="w-4 h-4" aria-hidden="true" />}
-                          </button>
+                              {/* Edit */}
+                              <button
+                                type="button"
+                                onClick={() => onEditNews(item.id)}
+                                className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-blue-700 hover:bg-blue-50"
+                                title={lock ? `يحرره الآن ${lock.userName} (فتح للقراءة)` : canEditNewsContent(can, currentUser.id, item) ? 'تحرير الخبر' : 'فتح الخبر للقراءة'}
+                                aria-label={lock ? `يحرره الآن ${lock.userName} (فتح للقراءة)` : canEditNewsContent(can, currentUser.id, item) ? 'تحرير الخبر' : 'فتح الخبر للقراءة'}
+                              >
+                                {canEditNewsContent(can, currentUser.id, item) && !lock ? <Edit2 className="w-4 h-4" aria-hidden="true" /> : <BookOpen className="w-4 h-4" aria-hidden="true" />}
+                              </button>
 
-                          {/* Workflow actions offered only when the server will accept them */}
-                          {['DRAFT', 'IN_PROGRESS', 'NEEDS_REVISION'].includes(item.status) && allowed(item, 'UNDER_REVIEW') && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenStatusModal(item, 'UNDER_REVIEW')}
-                              className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-blue-700 hover:bg-blue-50"
-                              title="إرسال للمراجعة"
-                              aria-label="إرسال للمراجعة"
-                            >
-                              <Send className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          )}
+                              {/* Direct unschedule remains inline on scheduled items */}
+                              {item.status === 'SCHEDULED' && allowed(item, 'APPROVED') && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenStatusModal(item, 'APPROVED')}
+                                  className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-blue-700 hover:bg-blue-50"
+                                  title="إلغاء الجدولة"
+                                  aria-label="إلغاء الجدولة"
+                                >
+                                  <Undo2 className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                              )}
 
-                          {allowed(item, 'APPROVED') && item.status !== 'APPROVED' && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenStatusModal(item, 'APPROVED')}
-                              className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-blue-700 hover:bg-blue-50"
-                              title={item.status === 'SCHEDULED' ? 'إلغاء الجدولة' : 'اعتماد الخبر'}
-                              aria-label={item.status === 'SCHEDULED' ? 'إلغاء الجدولة' : 'اعتماد الخبر'}
-                            >
-                              {item.status === 'SCHEDULED' ? <Undo2 className="w-4 h-4" aria-hidden /> : <CheckCircle className="w-4 h-4" aria-hidden />}
-                            </button>
-                          )}
+                              {/* Overflow menu for secondary workflow and breaking actions */}
+                              {secondaryActions.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    const trigger = event.currentTarget;
+                                    if (menuOpen) {
+                                      setRowMenu(null);
+                                      return;
+                                    }
+                                    setRowMenu({ item, rect: trigger.getBoundingClientRect(), trigger, actions: secondaryActions });
+                                  }}
+                                  className={`min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors ${
+                                    menuOpen
+                                      ? 'bg-blue-50 text-blue-700'
+                                      : isBreakingLive(item)
+                                      ? 'text-red-700 bg-red-50 hover:bg-red-100'
+                                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                                  }`}
+                                  aria-label="المزيد من الإجراءات"
+                                  title="المزيد من الإجراءات"
+                                  aria-haspopup="menu"
+                                  aria-expanded={menuOpen}
+                                >
+                                  <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                              )}
 
-                          {['UNDER_REVIEW', 'APPROVED'].includes(item.status) && allowed(item, 'NEEDS_REVISION') && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenStatusModal(item, 'NEEDS_REVISION')}
-                              className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-blue-700 hover:bg-blue-50"
-                              title="إعادة للكاتب مع ملاحظات"
-                              aria-label="إعادة للكاتب مع ملاحظات"
-                            >
-                              <Undo2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          )}
-
-                          {allowed(item, 'PUBLISHED') && item.status !== 'PUBLISHED' && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenStatusModal(item, 'PUBLISHED')}
-                              className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-blue-700 hover:bg-blue-50"
-                              title="نشر رسمي الآن"
-                              aria-label="نشر رسمي الآن"
-                            >
-                              <Radio className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          )}
-
-                          {/* Breaking flag: only for published stories (or to take one off air) */}
-                          {canManageBreaking && (item.status === 'PUBLISHED' || item.isBreaking) && (
-                            <button
-                              type="button"
-                              onClick={() => onToggleBreaking(item)}
-                              className={`min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors ${
-                                isBreakingLive(item)
-                                  ? 'text-red-700 bg-red-50 hover:bg-red-100'
-                                  : 'text-slate-600 hover:text-red-700 hover:bg-red-50'
-                              }`}
-                              aria-label={breakingActionLabel(item, currentUser.stationId)}
-                              title={breakingActionLabel(item, currentUser.stationId)}
-                            >
-                              <Flame className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          )}
-
-                          {/* Delete */}
-                          {canDelete && (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(item.id)}
-                              className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-red-700 hover:bg-red-50"
-                              aria-label="نقل إلى سلة المحذوفات"
-                              title="نقل إلى سلة المحذوفات"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          )}
-                        </div>
+                              {/* Delete */}
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(item.id)}
+                                  className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-red-700 hover:bg-red-50"
+                                  aria-label="نقل إلى سلة المحذوفات"
+                                  title="نقل إلى سلة المحذوفات"
+                                >
+                                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );
@@ -1199,7 +1246,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           {/* A mobile colspan for hidden columns would squeeze the title under the sticky actions. */}
           {filteredNews.length === 0 && (
             <div role="status" className="break-words px-4 py-10 text-center text-xs leading-6 text-slate-600">
-              {searchQuery.trim() ? `لا نتائج لـ«${searchQuery.trim()}» ضمن الفلاتر الحالية.` : activeTab === 'BREAKING' && !anyFilter ? 'لا عاجل على شريط مدار الآن. يُضاف الخبر المنشور بزر الشعلة في عمود الإجراءات.' : 'لا أخبار مطابقة للتصنيف أو الفلاتر المحددة.'}
+              {searchQuery.trim() ? `لا نتائج لـ«${searchQuery.trim()}» ضمن الفلاتر الحالية.` : activeTab === 'BREAKING' && !anyFilter ? 'لا عاجل على شريط مدار الآن. يُضاف الخبر المنشور من قائمة «المزيد» في عمود الإجراءات.' : 'لا أخبار مطابقة للتصنيف أو الفلاتر المحددة.'}
               <DidYouMean suggestion={correction} onPick={applySearch} className="mt-2" />
               {anyFilter && (
                 <button type="button" onClick={() => { resetFilters(); document.getElementById('news-list-search-input')?.focus(); }} className="block mx-auto mt-3 min-h-11 px-4 text-blue-600 font-semibold">
@@ -1349,6 +1396,53 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         confirmLabel="نقل إلى السلة"
         isDestructive
       />
+
+      {rowMenu && typeof document !== 'undefined' && createPortal(
+        (() => {
+          const menuWidth = Math.min(240, window.innerWidth - 24);
+          const left = Math.min(Math.max(12, rowMenu.rect.left), window.innerWidth - menuWidth - 12);
+          const estimatedHeight = Math.min(280, rowMenu.actions.length * 48 + 16);
+          const openUpwards = window.innerHeight - rowMenu.rect.bottom < estimatedHeight + 8 && rowMenu.rect.top >= estimatedHeight + 8;
+          return (
+            <div
+              dir="rtl"
+              data-news-row-menu
+              role="menu"
+              aria-label={`إجراءات الخبر: ${rowMenu.item.title}`}
+              style={{
+                left,
+                width: menuWidth,
+                ...(openUpwards ? { bottom: window.innerHeight - rowMenu.rect.top + 4 } : { top: rowMenu.rect.bottom + 4 }),
+              }}
+              className="fixed z-50 space-y-0.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+            >
+              {rowMenu.actions.map((action) => {
+                const Icon = action.icon;
+                return (
+                  <button
+                    key={action.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setRowMenu(null);
+                      action.onSelect();
+                    }}
+                    className={`flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                      action.danger
+                        ? 'text-red-700 hover:bg-red-50'
+                        : 'text-slate-700 hover:bg-blue-50 hover:text-blue-800'
+                    }`}
+                  >
+                    <Icon className="size-4 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 break-words">{action.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })(),
+        document.body
+      )}
     </div>
   );
 };

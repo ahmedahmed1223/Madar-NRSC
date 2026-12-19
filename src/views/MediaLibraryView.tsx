@@ -194,9 +194,18 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [confirmedStorage, setConfirmedStorage] = useState<StorageLocations>();
   const [dropboxOpen, setDropboxOpen] = useState(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
-  const [previewAsset, setPreviewAsset] = useState<MediaAsset | null>(null);
+  const [previewAsset, setPreviewAsset] = useState<MediaAsset | null>(() =>
+    focusId && !focusId.startsWith('folder:') && !focusId.startsWith('storage/') && !/^review:(\d{1,6}):(.+)$/.test(focusId)
+      ? mediaAssets.find((a) => a.id === focusId) || null
+      : null,
+  );
   const [previewFailure, setPreviewFailure] = useState('');
   const [previewAttempt, setPreviewAttempt] = useState(0);
+  const closePreview = () => {
+    setPreviewAsset(null);
+    setPreviewFailure('');
+    if (focusId && !focusId.startsWith('folder:') && !focusId.startsWith('storage/')) onClearFocus?.();
+  };
   const canOpenProjects = RbacService.canOpenScreen(currentUser, 'media-projects');
   const [quote, setQuote] = useState<{ asset: MediaAsset; segment: MediaTranscriptSegment }>();
   const canQuote = (RbacService.hasPermission(currentUser, 'news.create') && RbacService.canOpenScreen(currentUser, 'news')) ||
@@ -1318,7 +1327,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       {previewAsset && (
         <Modal
           isOpen={true}
-          onClose={() => { setPreviewAsset(null); setPreviewFailure(''); }}
+          onClose={closePreview}
           title={`معاينة المادة: ${previewAsset.title || previewAsset.fileName}`}
           maxWidth="6xl"
         >
@@ -1627,7 +1636,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                       const action = previewAsset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات';
                       if (!(await confirmDialog({ title: action, message, confirmLabel: action, danger: true }))) return;
                       const id = previewAsset.id;
-                      setPreviewAsset(null);
+                      closePreview();
                       onDeleteMedia(id);
                     }}
                     className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-3 py-1.5 text-xs font-bold border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 rounded-xl"
@@ -1638,7 +1647,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => setPreviewAsset(null)}
+                  onClick={closePreview}
                   className="min-h-11 sm:min-h-10 px-4 py-1.5 text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-xl"
                 >
                   إغلاق

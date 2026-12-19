@@ -14,6 +14,8 @@ type SearchableSelectProps = Omit<ComponentProps<'select'>, 'children' | 'value'
   value: string;
   onChange: (value: string) => void;
   label: string;
+  searchLabel?: string;
+  searchPlaceholder?: string;
   options: readonly SearchableSelectOption[];
   /** Supplied options already reflect this query (for an authorized server directory). */
   search?: { value: string; onChange: (value: string) => void; maxLength?: number };
@@ -31,7 +33,7 @@ export function filterSelectOptions(options: readonly SearchableSelectOption[], 
 }
 
 /** Filter only the choices supplied by the caller, keeping a native select as the form control. */
-export function SearchableSelect({ options, label, value, onChange, disabled, id, className, search, ...props }: SearchableSelectProps) {
+export function SearchableSelect({ options, label, searchLabel, searchPlaceholder, value, onChange, disabled, id, className, search, ...props }: SearchableSelectProps) {
   const [query, setQuery] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
   const changeQuery = search?.onChange ?? setQuery;
@@ -45,9 +47,9 @@ export function SearchableSelect({ options, label, value, onChange, disabled, id
       <input
         ref={searchInput}
         type="search"
-        aria-label={`بحث: ${label}`}
+        aria-label={searchLabel ?? `بحث: ${label}`}
         aria-controls={selectedId}
-        placeholder="ابحث في الخيارات"
+        placeholder={searchPlaceholder ?? 'ابحث في الخيارات'}
         autoComplete="off"
         value={search?.value ?? query}
         maxLength={search?.maxLength}

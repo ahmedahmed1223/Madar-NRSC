@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { QueueDateRange } from '../components/common/QueueDateRange';
+import { SkeletonRows } from '../components/common/SkeletonRows';
 import { TrashLink } from '../components/layout/SectionTrashLink';
 import { formatDay } from '../shared/dateFormat';
 import { isTrashCollection, isTrashScreen, TRASH_SCREEN_LABELS, TRASH_SECTIONS, type TrashFilters, type TrashItem, type TrashPage, type TrashScreen } from '../shared/trash';
@@ -244,7 +245,7 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
             <button type="button" className={btnCls} onClick={() => refresh()}>إعادة المحاولة</button>
           </div>
         )}
-        {loading && <p role="status" className="px-4 py-5 text-sm text-slate-600">جارٍ تحميل السجلات المحذوفة…</p>}
+        {loading && <SkeletonRows label="جارٍ تحميل السجلات المحذوفة…" rows={4} className="p-4" />}
         {!loading && !listError && page?.items.length === 0 && <p className={isClassic ? 'px-4 py-8 text-sm font-semibold text-slate-700' : 'px-4 py-10 text-center text-sm font-semibold text-slate-600'}>{filtered ? 'لا توجد سجلات تطابق البحث والفترة المحددين.' : 'لا توجد سجلات في هذا القسم من السلة.'}</p>}
 
         {!!page?.items.length && (

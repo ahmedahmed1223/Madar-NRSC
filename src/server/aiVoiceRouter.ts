@@ -6,13 +6,18 @@ import {
   dispatchVaultCopilot, getCopilotVaultPin, hasAiVaultSelection,
   lockUnmanagedCopilotCredential, type CopilotVaultPin,
 } from './aiCredentialVault';
+import { hasAiMonetaryBudgets } from './aiMonetaryBudget';
 import { effectiveAiServiceConfig } from './aiServicePreferences';
+import { aiAttemptCostCeiling } from './aiUsagePricing';
 import { prepareAiAttemptRuntime, prepareLocalAiAttemptRuntime, withAiAttemptSettlement } from './aiWorkspace/attemptGateway';
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import { recordAuditEntry } from './businessAudit';
-import type { AppConfig } from './config';
+import { managedGeminiModelId, type AppConfig } from './config';
 import { CopilotConnectorError, copilotProviderNotice, copilotResponseError } from './copilotConnectorResult';
+import { copilotMeasurement } from './copilotMeasurement';
 import type { NewsroomDatabase } from './db';
+import { GoogleAiCredentialRejected, googleAiGrant, refreshGoogleAiGrant, type GoogleAiGrant } from './googleAiConnection';
+import { logger } from './logger';
 import { moduleAllowed } from './moduleAccess';
 import { BusinessWriteError } from './postgres/businessCommands';
 
@@ -30,6 +35,22 @@ const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
   'audio/x-m4a': 'm4a',
   'audio/wav': 'wav',
   'audio/x-wav': 'wav',
+  'audio/aac': 'aac',
+  'audio/flac': 'flac',
+  'audio/x-flac': 'flac',
+};
+
+const CONTAINER_MIME_ALIASES: Readonly<Record<string, string>> = {
+  'video/webm': 'audio/webm',
+  'video/mp4': 'audio/mp4',
+  'video/ogg': 'audio/ogg',
+};
+
+const GEMINI_MIME_ALIASES: Readonly<Record<string, string>> = {
+  'audio/m4a': 'audio/mp4',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/x-wav': 'audio/wav',
+  'audio/mp3': 'audio/mpeg',
 };
 
 const jsonBodySchema = z.strictObject({
@@ -41,13 +62,14 @@ const jsonBodySchema = z.strictObject({
 });
 
 type VoiceTarget =
-  | { provider: 'openai' | 'gemini'; model: string; consentRequired: true; pin?: CopilotVaultPin; apiKey?: string; config: AppConfig }
+  | { provider: 'openai' | 'gemini'; model: string; consentRequired: true; pin?: CopilotVaultPin; apiKey?: string; googleGrant?: GoogleAiGrant; config: AppConfig }
   | { provider: 'local-whisper'; model: string; consentRequired: false; url: string; config: AppConfig };
 
 function canUseVoice(actor: AuthContext): boolean {
   const station = actor.user.stationId ?? undefined;
   return moduleAllowed(actor, 'editorialAi', station) ||
     moduleAllowed(actor, 'aiWorkspace', station) ||
+    moduleAllowed(actor, 'programmeAi', station) ||
     moduleAllowed(actor, 'news', station);
 }
 
@@ -61,31 +83,87 @@ function resolveLocalWhisperUrl(): string | null {
   return null;
 }
 
-function resolveVoiceTarget(db: NewsroomDatabase, baseConfig: AppConfig, actor: AuthContext): VoiceTarget | null {
+function resolveVoiceTarget(db: NewsroomDatabase, baseConfig: AppConfig, actor: AuthContext): { target: VoiceTarget | null; reason?: string } {
   const effective = effectiveAiServiceConfig(db, baseConfig, false);
-  if (!effective.generationEnabled || !canUseVoice(actor)) return null;
+  if (!effective.generationEnabled) {
+    return { target: null, reason: 'أوقف مسؤول النظام التوليد في إعدادات الذكاء الاصطناعي.' };
+  }
+  if (!canUseVoice(actor)) {
+    return { target: null, reason: 'وحدة الذكاء الاصطناعي أو الأخبار غير مفعّلة لنطاق حسابك.' };
+  }
 
-  for (const provider of ['openai', 'gemini'] as const) {
+  const candidates: VoiceTarget[] = [];
+  const orderedProviders: readonly ('openai' | 'gemini')[] =
+    effective.config.defaultAiProvider === 'gemini' ? ['gemini', 'openai'] : ['openai', 'gemini'];
+
+  for (const provider of orderedProviders) {
     if (!effective.config.aiProviderEnabled[provider]) continue;
     const configuredProfile = effective.config.aiCopilotVaultProfiles[provider];
-    const pin = getCopilotVaultPin(db, provider, configuredProfile, 'newsroom');
+    const pin = getCopilotVaultPin(db, provider, configuredProfile, 'newsroom') ??
+      getCopilotVaultPin(db, provider, configuredProfile, 'programmes');
     const managed = hasAiVaultSelection(db, provider, 'copilot');
-    const model = provider === 'openai' ? 'whisper-1' : effective.config.gemini.model;
-    if (pin) return { provider, model, consentRequired: true, pin, config: effective.config };
-    if (!managed && !configuredProfile && effective.config[provider].apiKey) {
-      return { provider, model, consentRequired: true, apiKey: effective.config[provider].apiKey, config: effective.config };
+    const model = provider === 'openai'
+      ? 'whisper-1'
+      : (managedGeminiModelId(effective.config.gemini.model) || 'gemini-2.5-flash');
+    if (pin) {
+      candidates.push({ provider, model, consentRequired: true, pin, config: effective.config });
+    } else if (!managed && !configuredProfile && effective.config[provider].apiKey) {
+      candidates.push({ provider, model, consentRequired: true, apiKey: effective.config[provider].apiKey, config: effective.config });
     }
+  }
+
+  if (effective.config.aiProviderEnabled.gemini) {
+    const grant = googleAiGrant(db, effective.config, actor.user.id);
+    if (grant) {
+      candidates.push({
+        provider: 'gemini',
+        model: managedGeminiModelId(grant.saved.model) || 'gemini-2.5-flash',
+        consentRequired: true,
+        googleGrant: grant,
+        config: effective.config,
+      });
+    }
+  }
+
+  if (candidates.length > 0) {
+    const hasMonetaryBound = effective.config.aiUsage.requireKnownAttemptCost ||
+      hasAiMonetaryBudgets(effective.config.aiUsage.monetaryBudgets);
+    if (hasMonetaryBound) {
+      const now = Date.now();
+      const priced = candidates.find(candidate => {
+        if (candidate.provider === 'local-whisper') return true;
+        const tariff = effective.config.aiUsageTextTariffs.find(rate =>
+          rate.provider === candidate.provider &&
+          rate.modelId === candidate.model &&
+          rate.pricedAt <= now &&
+          rate.validUntil > now,
+        );
+        return Boolean(aiAttemptCostCeiling(tariff, now));
+      });
+      if (priced) return { target: priced };
+    }
+    return { target: candidates[0]! };
   }
 
   const localUrl = resolveLocalWhisperUrl();
   if (localUrl) {
-    return { provider: 'local-whisper', model: 'whisper-local', consentRequired: false, url: localUrl, config: effective.config };
+    return {
+      target: { provider: 'local-whisper', model: 'whisper-local', consentRequired: false, url: localUrl, config: effective.config },
+    };
   }
-  return null;
+  return {
+    target: null,
+    reason: 'لم يُهيّأ مزوّد يدعم الإملاء السحابي (OpenAI أو Gemini أو حساب Google) في إعدادات الذكاء الاصطناعي.',
+  };
 }
 
 function normalizeMime(raw: string): string {
-  return raw.split(';')[0]!.trim().toLowerCase();
+  const base = raw.split(';')[0]!.trim().toLowerCase();
+  return CONTAINER_MIME_ALIASES[base] ?? base;
+}
+
+function geminiAudioMime(mimeType: string): string {
+  return GEMINI_MIME_ALIASES[mimeType] ?? mimeType;
 }
 
 function parseVoiceInput(req: Request): {
@@ -152,35 +230,49 @@ async function transcribeGemini(
   mimeType: string,
   language: 'ar' | 'en',
   signal: AbortSignal,
-): Promise<string> {
+  projectId?: string,
+): Promise<{ text: string; usageMetadata?: unknown }> {
+  const id = managedGeminiModelId(model);
+  if (!id) throw new CopilotConnectorError('provider-invalid');
   const prompt = language === 'en'
     ? 'Transcribe this audio accurately in English. Return only the plain transcript.'
     : 'فرّغ هذا التسجيل الصوتي بدقة باللغة العربية. أعد نص التفريغ فقط دون أي إضافات.';
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: 'POST',
-      signal,
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': secret },
-      body: JSON.stringify({
-        contents: [{
-          parts: [
-            { text: prompt },
-            { inlineData: { mimeType, data: audioBuffer.toString('base64') } },
-          ],
-        }],
-        generationConfig: { temperature: 0 },
-      }),
-    },
-  );
+  const url = projectId
+    ? `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/locations/global/publishers/google/models/${id}:generateContent`
+    : `https://generativelanguage.googleapis.com/v1beta/models/${id}:generateContent`;
+  const headers: Record<string, string> = projectId
+    ? { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` }
+    : { 'Content-Type': 'application/json', 'x-goog-api-key': secret };
+  const response = await fetch(url, {
+    method: 'POST',
+    signal,
+    headers,
+    body: JSON.stringify({
+      contents: [{
+        role: 'user',
+        parts: [
+          { text: prompt },
+          { inlineData: { mimeType: geminiAudioMime(mimeType), data: audioBuffer.toString('base64') } },
+        ],
+      }],
+      generationConfig: { temperature: 0 },
+    }),
+  });
   if (!response.ok) throw await copilotResponseError(response.status, response.body);
   const data = await response.json() as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;
+    candidates?: Array<{ content?: { parts?: Array<{ text?: unknown; thought?: unknown }> } }>;
+    usageMetadata?: unknown;
   };
-  const rawText = data.candidates?.[0]?.content?.parts?.map(part => (typeof part.text === 'string' ? part.text : '')).join(' ').trim() ?? '';
+  const parts = data.candidates?.[0]?.content?.parts ?? [];
+  const rawText = parts
+    .filter((part): part is { text: string; thought?: unknown } =>
+      !!part && typeof part.text === 'string' && part.thought !== true)
+    .map(part => part.text)
+    .join(' ')
+    .trim();
   const text = rawText.slice(0, MAX_TRANSCRIPT_CHARS);
   if (!text) throw new CopilotConnectorError('provider-invalid');
-  return text;
+  return { text, usageMetadata: data.usageMetadata };
 }
 
 async function transcribeLocalWhisper(
@@ -213,12 +305,13 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
     const data = db.transaction(() => {
       const actor = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId });
       if (!actor) throw new BusinessWriteError(401, 'الجلسة غير صالحة.');
-      const target = resolveVoiceTarget(db, baseConfig, actor);
+      const resolved = resolveVoiceTarget(db, baseConfig, actor);
       return {
-        available: target !== null,
-        provider: target?.provider ?? null,
+        available: resolved.target !== null,
+        provider: resolved.target?.provider ?? null,
         maxBytes: MAX_AUDIO_BYTES,
-        consentRequired: target?.consentRequired ?? false,
+        consentRequired: resolved.target?.consentRequired ?? false,
+        ...(resolved.target ? {} : { reason: resolved.reason }),
       };
     });
     res.json({ success: true, data });
@@ -227,10 +320,13 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
   router.post(
     '/transcribe',
     rateLimiter,
-    express.raw({ type: ['audio/*', 'application/octet-stream'], limit: '5mb' }),
+    express.raw({ type: ['audio/*', 'video/webm', 'video/mp4', 'video/ogg', 'application/octet-stream'], limit: '6mb' }),
     async (req, res, next) => {
+      let logProvider: string | undefined;
+      let logMimeType: string | undefined;
       try {
         const { audioBuffer, mimeType, language, consentConfirmed, requestKey } = parseVoiceInput(req);
+        logMimeType = mimeType;
         if (!MIME_EXTENSIONS[mimeType]) {
           throw new BusinessWriteError(400, 'صيغة الملف الصوتي غير مدعومة.', 'AI_VOICE_UNSUPPORTED_MIME');
         }
@@ -244,8 +340,9 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
         const setup = db.transaction(() => {
           const actor = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId }, true);
           if (!actor) throw new BusinessWriteError(401, 'انتهت الجلسة أو تغيّرت الصلاحية.');
-          const target = resolveVoiceTarget(db, baseConfig, actor);
-          if (!target) throw new BusinessWriteError(503, 'خدمة التفريغ الصوتي غير مفعّلة على الخادم.', 'AI_VOICE_UNAVAILABLE');
+          const resolved = resolveVoiceTarget(db, baseConfig, actor);
+          if (!resolved.target) throw new BusinessWriteError(503, resolved.reason || 'خدمة التفريغ الصوتي غير مفعّلة على الخادم.', 'AI_VOICE_UNAVAILABLE');
+          const target = resolved.target;
           if (target.consentRequired && !consentConfirmed) {
             throw new BusinessWriteError(400, 'يتطلب الإملاء السحابي تأكيد موافقتك قبل إرسال الصوت.', 'AI_VOICE_CONSENT_REQUIRED');
           }
@@ -280,6 +377,7 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
           }
           return { actor, target, attempt };
         });
+        logProvider = setup.target.provider;
 
         const authorizeActor = (): AuthContext | undefined => {
           const fresh = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId }, true);
@@ -287,16 +385,19 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
         };
 
         const controller = new AbortController();
-        res.once('close', () => controller.abort());
+        res.once('close', () => { if (!res.writableEnded) controller.abort(); });
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(VOICE_TIMEOUT_MS)]);
         const startedAt = Date.now();
 
-        const invokeWithSecret = (secret: string) =>
-          setup.target.provider === 'openai'
-            ? transcribeOpenAi(secret, audioBuffer, mimeType, language, signal)
-            : setup.target.provider === 'gemini'
-              ? transcribeGemini(secret, setup.target.model, audioBuffer, mimeType, language, signal)
-              : Promise.reject(new CopilotConnectorError('provider-invalid'));
+        const invokeWithSecret = async (secret: string): Promise<{ text: string; usageMetadata?: unknown }> => {
+          if (setup.target.provider === 'openai') {
+            return { text: await transcribeOpenAi(secret, audioBuffer, mimeType, language, signal) };
+          }
+          if (setup.target.provider === 'gemini') {
+            return transcribeGemini(secret, setup.target.model, audioBuffer, mimeType, language, signal);
+          }
+          throw new CopilotConnectorError('provider-invalid');
+        };
 
         const text = await withAiAttemptSettlement(setup.attempt.accounting, async () => {
           let transcript: string;
@@ -328,13 +429,43 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
               throw new BusinessWriteError(409, 'تغيّر مرجع المزوّد أثناء الطلب.');
             }
             const resolved = await outcome.response;
-            if (typeof resolved !== 'string') throw new CopilotConnectorError('provider-invalid');
-            transcript = resolved;
-            setup.attempt.accounting?.observe({
-              usage: {},
-              cost: { kind: 'unknown' },
-              latencyMs: Date.now() - startedAt,
+            const payload = resolved && typeof resolved === 'object'
+              ? (resolved as { text?: unknown; usageMetadata?: unknown })
+              : null;
+            if (!payload || typeof payload.text !== 'string') throw new CopilotConnectorError('provider-invalid');
+            transcript = payload.text;
+            setup.attempt.accounting?.observe(
+              setup.target.provider === 'gemini'
+                ? copilotMeasurement('gemini', payload.usageMetadata, Date.now() - startedAt)
+                : { usage: {}, cost: { kind: 'unknown' }, latencyMs: Date.now() - startedAt },
+            );
+          } else if (setup.target.googleGrant) {
+            const grant = setup.target.googleGrant;
+            let token: string;
+            try {
+              token = await refreshGoogleAiGrant(db, setup.target.config, setup.actor.user.id, grant);
+            } catch (err) {
+              if (err instanceof GoogleAiCredentialRejected) {
+                throw new BusinessWriteError(409, 'أعد ربط حساب Google من مركز المساعد.', 'AI_GOOGLE_RECONNECT');
+              }
+              throw err;
+            }
+            db.transaction(() => {
+              if (!authorizeActor()) throw new BusinessWriteError(409, 'تغيّرت صلاحيات الجلسة.');
+              const current = googleAiGrant(db, setup.target.config, setup.actor.user.id, true);
+              if (!current || current.saved.credentialRevision !== grant.saved.credentialRevision || current.linked.id !== grant.linked.id) {
+                throw new BusinessWriteError(409, 'تغيّر ربط حساب Google.');
+              }
+              if (!setup.attempt.canDispatchMonetary()) throw new BusinessWriteError(503, 'تعذّر ضمان سقف التكلفة للتفريغ الصوتي.');
+              setup.attempt.accounting?.markDispatched();
             });
+            const resolved = await transcribeGemini(
+              token, setup.target.model, audioBuffer, mimeType, language, signal, grant.saved.projectId,
+            );
+            transcript = resolved.text;
+            setup.attempt.accounting?.observe(
+              copilotMeasurement('gemini', resolved.usageMetadata, Date.now() - startedAt),
+            );
           } else {
             const apiKey = setup.target.apiKey;
             const provider = setup.target.provider;
@@ -345,12 +476,13 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
               if (!setup.attempt.canDispatchMonetary()) throw new BusinessWriteError(503, 'تعذّر ضمان سقف التكلفة.');
               setup.attempt.accounting?.markDispatched();
             });
-            transcript = await invokeWithSecret(apiKey);
-            setup.attempt.accounting?.observe({
-              usage: {},
-              cost: { kind: 'unknown' },
-              latencyMs: Date.now() - startedAt,
-            });
+            const resolved = await invokeWithSecret(apiKey);
+            transcript = resolved.text;
+            setup.attempt.accounting?.observe(
+              setup.target.provider === 'gemini'
+                ? copilotMeasurement('gemini', resolved.usageMetadata, Date.now() - startedAt)
+                : { usage: {}, cost: { kind: 'unknown' }, latencyMs: Date.now() - startedAt },
+            );
           }
 
           db.transaction(() => {
@@ -373,6 +505,12 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
           data: { text, provider: setup.target.provider, language },
         });
       } catch (err) {
+        logger.warn('AI voice transcription failed', {
+          provider: logProvider,
+          mimeType: logMimeType,
+          classification: err instanceof CopilotConnectorError ? err.classification : undefined,
+          status: err instanceof BusinessWriteError ? err.status : undefined,
+        });
         if (err instanceof CopilotConnectorError) {
           next(new BusinessWriteError(502, copilotProviderNotice(err) ?? 'تعذّر التفريغ الصوتي عبر المزوّد. حاول مجددًا.', 'AI_VOICE_PROVIDER_ERROR'));
           return;

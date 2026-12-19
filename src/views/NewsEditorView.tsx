@@ -208,6 +208,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     initialMode?: 'TV_REWRITE' | 'PROMPTER_POLISH' | 'PROOFREAD' | 'HEADLINES' | 'ANCHOR_LEAD';
     headlineTarget?: 'title' | 'shortTitle';
     initialInstruction?: string;
+    fullDiacritics?: boolean;
   } | null>(null);
   const [selectedParagraph, setSelectedParagraph] = useState<ReturnType<typeof selectedEditorialParagraph>>();
   const [workspaceAiInsertion, setWorkspaceAiInsertion] = useState<{ key: number; text: string; original: WorkspaceAiInsertionOriginal } | null>(null);
@@ -1620,6 +1621,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           canUseEditorialAi={canUseEditorialAi}
           assistantOpen={assistantOpen}
           onOpenAiCopilot={() => setAssistant(assistantOpen ? null : {})}
+          onOpenAiTool={(initialMode, fullDiacritics) => setAssistant({ initialMode, ...(fullDiacritics ? { fullDiacritics } : {}) })}
           onOpenCgModal={() => setGraphicsSource('toolbar')}
           newsItem={newsItem}
           canCreateRequest={can('requests.create')}
@@ -1755,7 +1757,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               errorDescriptionId={contentError?.field === 'content' ? 'news-content-error' : undefined}
               readTimeLead={summary}
               onProofSuggestion={ro && canPostReview ? (sg) => setReviewSeed({ quote: sg.excerpt, note: sg.note, key: Date.now() }) : undefined}
-              onAiSelectionAction={canEditContent && canUseEditorialAi && !reviewMode ? ({ selectedText, mode, instruction }) => {
+              onAiSelectionAction={canEditContent && canUseEditorialAi && !reviewMode ? ({ selectedText, mode, instruction, fullDiacritics }) => {
                 const editor = editableWritingBody();
                 const sel = window.getSelection();
                 const para = editor && sel ? selectedEditorialParagraph(editor, sel, content) : undefined;
@@ -1767,6 +1769,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                   paragraph: mappedMode === 'PROOFREAD' ? para : undefined,
                   initialMode: mappedMode,
                   initialInstruction: combinedInstruction,
+                  ...(fullDiacritics ? { fullDiacritics: true } : {}),
                 });
               } : undefined}
               minHeight={reviewMode ? '240px' : '400px'}
@@ -1939,6 +1942,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           headlineTarget={assistant?.headlineTarget}
           initialMode={assistant?.initialMode ?? (assistant?.paragraph ? 'PROOFREAD' : 'TV_REWRITE')}
           initialInstruction={assistant?.initialInstruction}
+          initialFullDiacritics={assistant?.fullDiacritics}
           onClose={() => { setAssistant(null); setSelectedParagraph(undefined); }}
           currentTitle={title}
           currentShortTitle={shortTitle}

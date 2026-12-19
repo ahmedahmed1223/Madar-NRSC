@@ -5,6 +5,7 @@ import { confirmDialog } from '../services/dialogs';
 import { matchesQuery } from '../shared/search';
 import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
+import { SkeletonRows } from '../components/common/SkeletonRows';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { Avatar } from '../components/common/Avatar';
 import { RbacService } from '../services/rbacService';
@@ -325,7 +326,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
         {selection.size > 0 && <button type="button" className="min-h-11 px-2 font-semibold text-blue-700 hover:underline"
           onClick={() => setSelection(new Set())}>إلغاء التحديد</button>}
       </div>}
-      {searchState === 'error' && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+      {searchState === 'error' && filteredGuests.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
         <p role="alert" className="text-sm text-amber-800">تعذّر البحث في الدليل الكامل. يقتصر البحث الآن على الضيوف المحمّلين.</p>
         <button type="button" onClick={() => { document.getElementById('guests-search-input')?.focus(); setSearchAttempt(value => value + 1); }} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-amber-900 underline">إعادة المحاولة</button>
       </div>}
@@ -529,15 +530,27 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
           </article>
         ); })}
         {filteredGuests.length === 0 && (
-          <ListEmptyState
-            message={searchState === 'loading' ? 'جارٍ البحث في دليل الضيوف…' : searchState === 'error' ? 'لا نتائج ضمن الضيوف المحمّلين.' : languageFilter || requiredAt ? 'لا ضيوف يطابقون شروط التوفّر واللغة.' : searchQuery.trim() || selectedSpecialty !== 'ALL' ? 'لا ضيوف يطابقون البحث أو التخصص.' : 'لا ضيوف في الدليل بعد.'}
-            action={languageFilter || requiredAt || searchQuery || selectedSpecialty !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
-              setSearchQuery('');
-              setSelectedSpecialty('ALL');
-              setLanguageFilter(''); setRequiredAt('');
-              document.getElementById('guests-search-input')?.focus();
-            } } : undefined}
-          />
+          searchState === 'loading' ? (
+            <SkeletonRows label="جارٍ البحث في دليل الضيوف…" rows={3} variant="cards" className="col-span-full" />
+          ) : searchState === 'error' ? (
+            <ListEmptyState
+              message="تعذّر البحث في الدليل الكامل ولا نتائج ضمن الضيوف المحمّلين؛ جرّب إعادة المحاولة."
+              action={{ label: 'إعادة المحاولة', run: () => {
+                document.getElementById('guests-search-input')?.focus();
+                setSearchAttempt(value => value + 1);
+              } }}
+            />
+          ) : (
+            <ListEmptyState
+              message={languageFilter || requiredAt ? 'لا ضيوف يطابقون شروط التوفّر واللغة.' : searchQuery.trim() || selectedSpecialty !== 'ALL' ? 'لا ضيوف يطابقون البحث أو التخصص.' : 'لا ضيوف في الدليل بعد.'}
+              action={languageFilter || requiredAt || searchQuery || selectedSpecialty !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
+                setSearchQuery('');
+                setSelectedSpecialty('ALL');
+                setLanguageFilter(''); setRequiredAt('');
+                document.getElementById('guests-search-input')?.focus();
+              } } : undefined}
+            />
+          )
         )}
       </div>
       <ShowMore

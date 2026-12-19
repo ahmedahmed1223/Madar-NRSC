@@ -63,7 +63,7 @@ export function StudioSegmentTimer({ episode, state, zone }: TimerProps & { zone
     return (
       <div>
         <span className="block text-lg xl:text-2xl font-bold text-slate-300">{remaining < 0 ? 'تجاوزت الفقرة وقتها بـ' : 'المتبقي للفقرة'}</span>
-        <span className={`block ${monoCls}text-8xl sm:text-9xl xl:text-[11rem] font-black tabular-nums leading-none ${color}`} dir="ltr">{formatClock(Math.abs(remaining))}</span>
+        <span className={`block ${monoCls}text-[clamp(4.5rem,14vw,11rem)] font-black tabular-nums leading-none ${color}`} dir="ltr">{formatClock(Math.abs(remaining))}</span>
       </div>
     );
   }
@@ -109,11 +109,11 @@ export function StudioProgrammeTimers({ episode, state }: TimerProps) {
   return (
     <section aria-label="توقيت البرنامج" className="flex flex-col gap-4">
       <div className="grid grid-cols-2 xl:grid-cols-1 gap-4">
-        <div className="rounded-3xl border border-slate-800 bg-[#0C181C] p-5 sm:p-6">
+        <div className="rounded-3xl border border-slate-800 bg-air-panel p-5 sm:p-6">
           <span className="block text-sm sm:text-base xl:text-xl font-bold text-slate-300 mb-2">المنقضي من البرنامج</span>
           <span className="block font-mono text-4xl sm:text-5xl xl:text-6xl font-black tabular-nums text-white" dir="ltr">{timing ? formatClock(timing.onAirSeconds) : '--:--'}</span>
         </div>
-        <div className="rounded-3xl border border-slate-800 bg-[#0C181C] p-5 sm:p-6">
+        <div className="rounded-3xl border border-slate-800 bg-air-panel p-5 sm:p-6">
           <span className="block text-sm sm:text-base xl:text-xl font-bold text-slate-300 mb-2">{overrun ? 'تجاوز البرنامج مدته بـ' : 'المتبقي للبرنامج'}</span>
           <span className={`block font-mono text-4xl sm:text-5xl xl:text-6xl font-black tabular-nums ${overrun ? 'text-red-500' : 'text-white'}`} dir="ltr">
             {remaining !== null ? formatClock(Math.abs(remaining)) : showLength ? formatClock(showLength) : '--:--'}
@@ -123,7 +123,7 @@ export function StudioProgrammeTimers({ episode, state }: TimerProps) {
       {timing && state?.status === 'LIVE' ? (
         <DriftIndicator drift={timing.drift} size="wall" className="w-full" />
       ) : (
-        <div className="rounded-2xl border border-dashed border-slate-700/90 bg-[#0A1418] px-6 py-5 text-center text-base xl:text-xl font-semibold text-slate-300">التقدم والتأخر يظهران مع بدء البث</div>
+        <div className="rounded-2xl border border-dashed border-slate-700/90 bg-air-shell px-6 py-5 text-center text-base xl:text-xl font-semibold text-slate-300">التقدم والتأخر يظهران مع بدء البث</div>
       )}
     </section>
   );

@@ -268,10 +268,16 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
                 placeholder="مثال: د. عبد الله بن خالد الشمري"
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all font-semibold"
+                className="min-h-11 w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all font-semibold"
               />
+              {guestName.trim() && (
+                <p className="mt-1 text-2xs text-slate-600">
+                  <bdi dir="ltr">{[...guestName.trim()].length}</bdi> حرفًا
+                  {[...guestName.trim()].length > 45 && <span className="ms-2 font-semibold text-amber-800">سطر طويل على الشاشة — يُفضّل اختصاره</span>}
+                </p>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="cg-guest-title" className="block text-xs font-bold text-slate-700 mb-1">الصفة أو اللقب التحريري</label>
                 <input
@@ -280,8 +286,14 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
                   value={guestTitle}
                   onChange={(e) => setGuestTitle(e.target.value)}
                   placeholder="مثال: باحث أول في العلاقات الدولية"
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                  className="min-h-11 w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
                 />
+                {guestTitle.trim() && (
+                  <p className="mt-1 text-2xs text-slate-600">
+                    <bdi dir="ltr">{[...guestTitle.trim()].length}</bdi> حرفًا
+                    {[...guestTitle.trim()].length > 65 && <span className="ms-2 font-semibold text-amber-800">يُفضّل اختصاره</span>}
+                  </p>
+                )}
               </div>
               <div>
                 <label htmlFor="cg-guest-org" className="block text-xs font-bold text-slate-700 mb-1">المؤسسة أو جهة العمل</label>
@@ -291,8 +303,14 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
                   value={guestOrg}
                   onChange={(e) => setGuestOrg(e.target.value)}
                   placeholder="مثال: مركز الدراسات الاستراتيجية"
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                  className="min-h-11 w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
                 />
+                {guestOrg.trim() && (
+                  <p className="mt-1 text-2xs text-slate-600">
+                    <bdi dir="ltr">{[...guestOrg.trim()].length}</bdi> حرفًا
+                    {[...guestOrg.trim()].length > 65 && <span className="ms-2 font-semibold text-amber-800">يُفضّل اختصاره</span>}
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -308,8 +326,14 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
                 value={headlineText}
                 onChange={(e) => setHeadlineText(e.target.value)}
                 placeholder="مثال: قمة الرياض للطاقة والمناخ"
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all font-bold"
+                className="min-h-11 w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all font-bold"
               />
+              {headlineText.trim() && (
+                <p className="mt-1 text-2xs text-slate-600">
+                  <bdi dir="ltr">{[...headlineText.trim()].length}</bdi> حرفًا
+                  {[...headlineText.trim()].length > 45 && <span className="ms-2 font-semibold text-amber-800">سطر طويل على الشاشة — يُفضّل اختصاره</span>}
+                </p>
+              )}
             </div>
             <div>
               <label htmlFor="cg-subheadline-text" className="block text-xs font-bold text-slate-700 mb-1">السطر الثاني (فرعي / تفاصيل)</label>
@@ -319,8 +343,14 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
                 value={subHeadlineText}
                 onChange={(e) => setSubHeadlineText(e.target.value)}
                 placeholder="مثال: اتفاقيات استراتيجية لخفض الانبعاثات الكربونية"
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                className="min-h-11 w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
               />
+              {subHeadlineText.trim() && (
+                <p className="mt-1 text-2xs text-slate-600">
+                  <bdi dir="ltr">{[...subHeadlineText.trim()].length}</bdi> حرفًا
+                  {[...subHeadlineText.trim()].length > 65 && <span className="ms-2 font-semibold text-amber-800">يُفضّل اختصاره</span>}
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -335,10 +365,15 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
                 value={reporterName}
                 onChange={(e) => setReporterName(e.target.value)}
                 placeholder="مثال: أحمد المنصور"
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all font-semibold"
+                className="min-h-11 w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all font-semibold"
               />
+              {reporterName.trim() && (
+                <p className="mt-1 text-2xs text-slate-600">
+                  <bdi dir="ltr">{[...reporterName.trim()].length}</bdi> حرفًا
+                </p>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="cg-location-city" className="block text-xs font-bold text-slate-700 mb-1">المدينة / العاصمة</label>
                 <input
@@ -347,8 +382,11 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
                   value={locationCity}
                   onChange={(e) => setLocationCity(e.target.value)}
                   placeholder="مثال: جنيف"
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                  className="min-h-11 w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
                 />
+                {locationCity.trim() && (
+                  <p className="mt-1 text-2xs text-slate-600"><bdi dir="ltr">{[...locationCity.trim()].length}</bdi> حرفًا</p>
+                )}
               </div>
               <div>
                 <label htmlFor="cg-location-country" className="block text-xs font-bold text-slate-700 mb-1">الدولة أو المقر</label>
@@ -358,8 +396,11 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
                   value={locationCountry}
                   onChange={(e) => setLocationCountry(e.target.value)}
                   placeholder="مثال: سويسرا (مقر الأمم المتحدة)"
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                  className="min-h-11 w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
                 />
+                {locationCountry.trim() && (
+                  <p className="mt-1 text-2xs text-slate-600"><bdi dir="ltr">{[...locationCountry.trim()].length}</bdi> حرفًا</p>
+                )}
               </div>
             </div>
           </div>
@@ -371,12 +412,18 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
               <label htmlFor="cg-breaking-text" className="block text-xs font-bold text-red-900 mb-1">نص الخبر العاجل في الشريط السفلي *</label>
               <textarea
                 id="cg-breaking-text"
-                rows={2}
+                rows={3}
                 value={breakingText}
                 onChange={(e) => setBreakingText(e.target.value)}
                 placeholder="اكتب جملة الخبر العاجل بوضوح واختصار..."
-                className="w-full px-3.5 py-2.5 bg-white border border-red-300 rounded-xl text-xs text-slate-800 placeholder:text-red-300 focus:outline-hidden focus:ring-2 focus:ring-red-500 focus:border-red-500 transition-all"
+                className="min-h-24 w-full px-3.5 py-2.5 bg-white border border-red-300 rounded-xl text-sm leading-relaxed text-slate-800 placeholder:text-red-300 focus:outline-hidden focus:ring-2 focus:ring-red-500 focus:border-red-500 transition-all"
               />
+              {breakingText.trim() && (
+                <p className="mt-1 text-2xs text-slate-600">
+                  <bdi dir="ltr">{[...breakingText.trim()].length}</bdi> حرفًا
+                  {[...breakingText.trim()].length > 110 && <span className="ms-2 font-semibold text-amber-800">نص عاجل طويل — يُفضّل اختصاره للشريط السفلي</span>}
+                </p>
+              )}
             </div>
           </div>
         )}

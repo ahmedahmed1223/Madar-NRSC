@@ -25,6 +25,7 @@ test('unified search works with the keyboard only', async ({ browser }) => {
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name: 'البحث الموحد' })).toHaveCount(0);
+  await expect(page.locator('.workspace-loading')).toHaveCount(0);
   // Escape closes from any element in the dialog.
   await page.keyboard.press('Control+k');
   await page.keyboard.press('Tab');

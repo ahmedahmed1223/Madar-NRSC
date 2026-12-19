@@ -21,6 +21,16 @@
 
 /* A calm «live» pulse: slow and never fading below 60%, used only on small live dots/icons. */
 @theme {
+  /* Broadcast-room surfaces (wallboard, on-air, studio screen): one dark teal family. */
+  --color-air-void: #060E11;
+  --color-air-base: #071115;
+  --color-air-deep: #081317;
+  --color-air-shell: #0A1418;
+  --color-air-panel: #0C181C;
+  --color-air-panel-2: #0C1C22;
+  --color-air-raised: #0F2026;
+  --color-air-card: #102026;
+  --color-air-accent: #0D2832;
   /* Unified 8.0.0 editorial broadcast radii across cards, bars, and controls. */
   --radius-lg: 0.5rem;
   --radius-xl: 0.75rem;
