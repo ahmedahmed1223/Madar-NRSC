@@ -1,3 +1,4 @@
+import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
 import { editorialDefaults } from '../../shared/editorialDefaults';
 import { storyPresenter } from '../../shared/bulletinReadiness';
 import { authClient } from '../../services/authClient';
@@ -130,6 +131,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const lock = useEditLock('bulletinStories', story?.id, isOpen && !isNew && mayEdit);
   const lockedByOther = lock.status === 'locked';
   const canEdit = mayEdit && !lockedByOther;
+  const canDesignOgraf = RbacService.hasPermission(currentUser, 'bulletins.manage') ||
+    RbacService.hasPermission(currentUser, 'system.settings');
+  const ografDesigner = canDesignOgraf ? {
+    url: approvedOgrafStudioUrl(import.meta.env.VITE_MADAR_OGRAF_STUDIO_URL,
+      typeof window === 'undefined' ? '' : window.location.origin),
+  } : undefined;
 
   const [slug, setSlug] = useState('');
   const [suggestedTitle, setSuggestedTitle] = useState<{ before: string; after: string }>();
@@ -857,7 +864,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
             <span className="font-bold text-emerald-700">TOTAL {mmss(timing.total)}</span>
           </div>
 
-          {meta.clip && (canEdit || ografCue) && <StoryOgrafEditor key={storyId ?? 'new'} cue={ografCue} duration={parsedClipSeconds}
+          {meta.clip && (canEdit || ografCue) && <StoryOgrafEditor designer={ografDesigner} key={storyId ?? 'new'} cue={ografCue} duration={parsedClipSeconds}
             hasClip={hasOgrafClip} mediaUrl={ografMediaUrl} editable={canEdit} disabled={saving}
             onChange={setOgrafCue} onExport={exportOgraf} />}
           {!meta.clip && ografCue && <p className="text-xs text-slate-600">هذا النوع لا يتضمن فيديو؛ سيُزال ارتباط قالب OGraf عند الحفظ.</p>}

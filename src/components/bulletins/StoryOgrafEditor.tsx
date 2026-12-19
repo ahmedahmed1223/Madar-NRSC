@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Captions, Download, Film, Plus, X } from 'lucide-react';
+import { Captions, Download, ExternalLink, Film, Plus, X } from 'lucide-react';
 import { ografCueError, storyOgrafTemplates, type StoryOgrafCue } from '../../shared/ografStory';
 import { StoryOgrafPreview } from './StoryOgrafPreview';
 
@@ -12,6 +12,7 @@ interface Props {
   disabled: boolean;
   onChange: (cue?: StoryOgrafCue) => void;
   onExport?: () => Promise<void>;
+  designer?: { url?: string };
 }
 
 const fieldClass = 'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900';
@@ -22,7 +23,7 @@ function milliseconds(value: string) {
   return value !== '' && Number.isFinite(numeric) ? Math.round(numeric * 1000) : -1;
 }
 
-export function StoryOgrafEditor({ cue, duration, hasClip, mediaUrl, editable, disabled, onChange, onExport }: Props) {
+export function StoryOgrafEditor({ cue, duration, hasClip, mediaUrl, editable, disabled, onChange, onExport, designer }: Props) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
@@ -31,6 +32,11 @@ export function StoryOgrafEditor({ cue, duration, hasClip, mediaUrl, editable, d
   const set = (patch: Partial<StoryOgrafCue>) => { if (cue) onChange({ ...cue, ...patch }); };
   return <fieldset id="story-ograf" className="min-w-0 space-y-3 rounded-xl border border-slate-200 p-3" disabled={disabled}>
     <legend className="px-1 text-xs font-bold text-slate-700"><Captions aria-hidden className="me-1 inline size-4 text-blue-700" />جرافيك OGraf للقصة</legend>
+    {designer && <div className="flex flex-wrap items-center gap-2">
+      {designer.url ? <a className={actionClass} href={designer.url} target="_blank" rel="noopener noreferrer">
+        <ExternalLink aria-hidden className="size-4" />فتح مصمّم قوالب OGraf
+      </a> : <p className="text-xs text-slate-600">مصمّم OGraf Studio غير مهيّأ لهذه البيئة. تبقى القوالب الافتراضية متاحة.</p>}
+    </div>}
     {!cue ? (
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-slate-600">قالب اختياري يعرض شارةً مرتبطة بوقت الفيديو. لا يغيّر الشارات الحالية.</p>
