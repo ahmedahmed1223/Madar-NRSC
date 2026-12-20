@@ -3,12 +3,14 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const maxPrivatePackageBytes = 4 * 1024 * 1024;
-const refPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const maxPrivateGraphicsPackageBytes = 4 * 1024 * 1024;
+export const privateGraphicsRefPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-const artifactDir = (dataDir: string) => join(dataDir, 'graphics-certification-private');
+export const graphicsCandidateMetaPrefix = 'graphicsStudio.candidates.owner:';
+export const privateGraphicsDirectory = 'graphics-certification-private';
+const artifactDir = (dataDir: string) => join(dataDir, privateGraphicsDirectory);
 function artifactPath(dataDir: string, ref: string) {
-  if (!refPattern.test(ref)) throw new Error('Invalid graphics artifact reference');
+  if (!privateGraphicsRefPattern.test(ref)) throw new Error('Invalid graphics artifact reference');
   return join(artifactDir(dataDir), ref + '.zip');
 }
 async function ensurePrivateStore(dataDir: string) {
@@ -21,7 +23,7 @@ async function ensurePrivateStore(dataDir: string) {
 }
 
 export async function storeGraphicsCertificationArtifact(dataDir: string, ref: string, bytes: Uint8Array) {
-  if (bytes.byteLength < 1 || bytes.byteLength > maxPrivatePackageBytes) {
+  if (bytes.byteLength < 1 || bytes.byteLength > maxPrivateGraphicsPackageBytes) {
     throw new Error('Graphics artifact exceeds pilot file limit');
   }
   const leaf = artifactPath(dataDir, ref);
@@ -37,7 +39,7 @@ export async function storeGraphicsCertificationArtifact(dataDir: string, ref: s
 }
 
 export async function readGraphicsCertificationArtifact(dataDir: string, ref: string, size: number, sha256: string) {
-  if (!Number.isSafeInteger(size) || size < 1 || size > maxPrivatePackageBytes) {
+  if (!Number.isSafeInteger(size) || size < 1 || size > maxPrivateGraphicsPackageBytes) {
     throw new Error('Invalid graphics artifact size');
   }
   const leaf = artifactPath(dataDir, ref);

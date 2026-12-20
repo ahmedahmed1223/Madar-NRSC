@@ -7,7 +7,7 @@ import type { ApprovedOgrafReference } from '../shared/ografStory';
 import type { User } from '../types';
 import { requireAuth, requirePermission, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { discardUncommittedGraphicsArtifact, readGraphicsCertificationArtifact, storeGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
+import { graphicsCandidateMetaPrefix, discardUncommittedGraphicsArtifact, readGraphicsCertificationArtifact, storeGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
 import { certifyFrozenGraphicsCandidate } from './graphicsCertificationTransfer';
 import { moduleAllowed, requireModule } from './moduleAccess';
 
@@ -38,7 +38,7 @@ type Candidate = {
   evidence?: Awaited<ReturnType<typeof certifyFrozenGraphicsCandidate>>['evidence'];
   name: string; submittedAt: string; sha256: string; source: string;
 };
-const candidateKey = (ownerId: string) => 'graphicsStudio.candidates.owner:' + ownerId;
+const candidateKey = (ownerId: string) => graphicsCandidateMetaPrefix + ownerId;
 const candidateInput = z.strictObject({ revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });
 const parseCandidates = (stored: string | null): Candidate[] => stored === null ? [] : JSON.parse(stored);
 const candidateSummary = ({ source: _source, lease: _lease, evidence: _evidence, artifactRef: _artifactRef, scope: _scope, review: _review, ...metadata }: Candidate) => metadata;

@@ -1,3 +1,4 @@
+import { backupGraphicsInventory } from './backupGraphicsInventory';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -103,6 +104,7 @@ export async function rehearseBackup(db: NewsroomDatabase, fileName: string, tem
     const probe = new Database(source, { fileMustExist: true });
     const counts: Record<string, number> = {};
     let uploads: BackupSnapshotInventory['uploads'] | undefined;
+    let graphics: BackupSnapshotInventory['graphics'];
     let rollback: BackupRehearsal['rollback'];
     const mediaScope: NonNullable<BackupRehearsal['mediaScope']> = {
       bundle: !!exists, uploads: 0, externalOnly: 0, cloudReferences: 0, sample: [],
@@ -136,6 +138,8 @@ export async function rehearseBackup(db: NewsroomDatabase, fileName: string, tem
       mediaScope.externalOnly = Number(probe.prepare("SELECT COUNT(*) FROM uploads WHERE local_evicted = 1 OR stored_name = ''").pluck().get());
       const rows = probe.prepare('SELECT collection, COUNT(*) AS count FROM entities WHERE deleted = 0 GROUP BY collection').all() as { collection: string; count: number }[];
       for (const row of rows) if (db.isKnownCollection(row.collection)) counts[row.collection] = row.count;
+      graphics = backupGraphicsInventory(probe);
+      if (!exists && graphics.length) throw new Error('Standalone backup is missing its private graphics inventory');
       if (exists) {
         const columns = probe.pragma('table_info(uploads)') as { name: string }[];
         const evictable = columns.some(column => column.name === 'local_evicted');
@@ -149,7 +153,7 @@ export async function rehearseBackup(db: NewsroomDatabase, fileName: string, tem
     let mediaVerified = false;
     if (uploads) {
       const fetchFile = primary ? await primaryBackupBundleReader(db.dataDir, primary) : undefined;
-      const inventory = { sha256, bytes, uploads };
+      const inventory = { sha256, bytes, uploads, graphics };
       const verified = await verifyBackupBundle(bundle, { inventory, fetchFile });
       if (verified.valid === false) throw new Error(verified.reason);
       mediaVerified = verified.mediaVerified;

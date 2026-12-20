@@ -1,3 +1,5 @@
+import { backupGraphicsInventory, isPrivateGraphicsBackupPath, type BackupGraphicsEntry } from './backupGraphicsInventory';
+import { privateGraphicsDirectory, readGraphicsCertificationArtifact, storeGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
 import fs from 'node:fs/promises';
 import { constants, createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
@@ -110,10 +112,12 @@ async function stageRemoteUpload(db: NewsroomDatabase, id: string, target: strin
 async function buildBundle(db: NewsroomDatabase, source: string, staging: string, origin: string, includeRemote = false) {
   await fs.mkdir(path.join(staging, 'uploads'), { mode: 0o700 });
   await fs.copyFile(source, path.join(staging, 'newsroom.sqlite'));
-  const snapshot = new Database(path.join(staging, 'newsroom.sqlite'), { readonly: true, fileMustExist: true });
+  const snapshotPath = path.join(staging, 'newsroom.sqlite');
+  const snapshot = new Database(snapshotPath, { readonly: true, fileMustExist: true });
   let uploads: { id: string; stored_name: string; size_bytes: number; local_evicted?: number }[];
   // Files kept only in Dropbox, Google Drive or the shared folder (nothing on this server's disk).
   let elsewhere = 0;
+  let graphics: BackupGraphicsEntry[];
   try {
     if (snapshot.pragma('integrity_check', { simple: true }) !== 'ok') throw new Error('Backup database failed integrity check');
     const evictable = (snapshot.prepare('PRAGMA table_info(uploads)').all() as { name: string }[]).some((c) => c.name === 'local_evicted');
@@ -124,7 +128,19 @@ async function buildBundle(db: NewsroomDatabase, source: string, staging: string
     ];
     uploads = all.filter(u => u.stored_name && (includeRemote || !u.local_evicted));
     elsewhere = all.length - uploads.length;
-  } finally { snapshot.close(); }
+    graphics = backupGraphicsInventory(snapshot);
+  } finally {
+    snapshot.close();
+    // This backup generation is private and freshly copied; any SQLite sidecars
+    // here were created by the read-only inventory probe, not the snapshot.
+    // Check before removal so a nonempty WAL cannot be silently discarded.
+    const wal = await fs.stat(snapshotPath + '-wal').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (wal && wal.size) throw new Error('Backup snapshot depends on a write-ahead log');
+    for (const suffix of ['-wal', '-shm']) await fs.rm(snapshotPath + suffix, { force: true });
+  }
   const files: BundleFile[] = [];
   for (const upload of uploads) {
     if (path.basename(upload.stored_name) !== upload.stored_name) throw new Error('Unsafe upload path');
@@ -141,6 +157,11 @@ async function buildBundle(db: NewsroomDatabase, source: string, staging: string
     if ((await fs.stat(target)).size !== upload.size_bytes) throw new Error(`Incomplete upload: ${upload.stored_name}`);
     files.push({ path: relative, bytes: upload.size_bytes, sha256: await digest(target) });
   }
+  for (const { ref, path: relative, bytes, sha256 } of graphics) {
+    const contents = await readGraphicsCertificationArtifact(db.dataDir, ref, bytes, sha256);
+    await storeGraphicsCertificationArtifact(staging, ref, contents);
+    files.push({ path: relative, bytes, sha256 });
+  }
   const database = path.join(staging, 'newsroom.sqlite');
   files.push({ path: 'newsroom.sqlite', bytes: (await fs.stat(database)).size, sha256: await digest(database) });
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -155,6 +176,9 @@ async function copyExternal(bundle: string, directory: string, name: string, ori
   await withStaging(pending, async () => {
     const mode = constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL;
     await fs.mkdir(path.join(pending, 'uploads'));
+    if (files.some(file => isPrivateGraphicsBackupPath(file.path))) {
+      await fs.mkdir(path.join(pending, privateGraphicsDirectory), { mode: 0o700 });
+    }
     for (const file of files) await fs.copyFile(path.join(bundle, file.path), path.join(pending, file.path), mode);
     await fs.copyFile(path.join(bundle, 'manifest.json'), path.join(pending, 'manifest.json'), mode);
     if (await digest(path.join(pending, 'manifest.json')) !== await digest(path.join(bundle, 'manifest.json'))) throw new Error('External backup manifest checksum mismatch');

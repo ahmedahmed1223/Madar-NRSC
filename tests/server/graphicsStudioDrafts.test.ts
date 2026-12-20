@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
@@ -167,37 +169,117 @@ it('leases the frozen revision once and records evidence without approving the d
 
 it.runIf(Boolean(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT))(
   'consumes the isolated upstream receipt for a frozen candidate in the actual database', async () => {
-    const { readVerifiedGraphicsArtifact, runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
-    const receipt = JSON.parse(readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT!, 'utf8'));
-    const { projectOgrafEditorialFields } = await import('../../src/shared/ografEditorialFields');
-    const editorialFields = receipt.manifestSchema === undefined ? undefined : projectOgrafEditorialFields(receipt.manifestSchema.schema);
-    const source = readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_SOURCE!, 'utf8');
-    const build = process.env.MADAR_SYNTHETIC_OGRAF_BUILD!;
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const path = api + '/real-isolated-certificate';
-    const target = path + '/certification-candidates';
-    await admin.put(path).set('X-NRCS-Client', 'web').send({ revision: 0, source }).expect(200);
-    const candidate = (await admin.post(target).set('X-NRCS-Client', 'web').send({ revision: 1 }).expect(201)).body;
-    const owner = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
-    const execution = await runPendingGraphicsCertification(server.db, owner, candidate.id, build, async job => {
-      expect(job.projectBytes).toEqual(Buffer.from(source));
-      const { lease, revision, candidateId } = job;
-      expect(receipt.checks).toEqual(['project', 'manifest', 'package', 'module', 'lifecycle']);
-      const packageBytes = Buffer.from(receipt.packageBase64, 'base64');
-      expect(packageBytes.length).toBe(receipt.packageBytes);
-      return { packageBytes, result: { lease, revision, build, candidateId,
-        sourceSha256: receipt.projectSha256, packageSha256: receipt.packageSha256,
-        ...(editorialFields === undefined ? {} : { editorialFields }),
-        checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' },
-      }};
-    });
-    expect(execution.status).toBe('verified_evidence');
-    await admin.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
-    const stored = JSON.parse(server.db.getMeta('graphicsStudio.candidates.owner:' + owner)!);
-    const verified = await readVerifiedGraphicsArtifact(server.db, owner, candidate.id);
-    expect(verified?.bytes).toEqual(Buffer.from(receipt.packageBase64, 'base64'));
-    expect(stored[0].evidence.packageSha256).toBe(receipt.packageSha256);
-    expect(verified?.evidence.editorialFields).toEqual(editorialFields);
+    const fixtureServer = await createTestServer({ MADAR_GRAPHICS_STUDIO_DRAFTS: 'true' });
+    try {
+      const { readVerifiedGraphicsArtifact, runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
+      const receipt = JSON.parse(readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT!, 'utf8'));
+      const { projectOgrafEditorialFields } = await import('../../src/shared/ografEditorialFields');
+      const editorialFields = receipt.manifestSchema === undefined ? undefined : projectOgrafEditorialFields(receipt.manifestSchema.schema);
+      const source = readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_SOURCE!, 'utf8');
+      const build = process.env.MADAR_SYNTHETIC_OGRAF_BUILD!;
+      const admin = await loginAgent(fixtureServer.app, 'admin@akhbar.tv');
+      const reviewer = await loginAgent(fixtureServer.app, 'editor@akhbar.tv');
+      const reviewerId = (await reviewer.get('/api/v1/auth/me').expect(200)).body.user.id;
+      for (const [id, permissions] of [['usr-1', undefined], [reviewerId, ['media.view', 'media.graphics_approve']]] as const) {
+        const row = fixtureServer.db.getRow('users', id)!;
+        fixtureServer.db.writeRow('users', id, { ...row.d, stationId: 'gaza', departmentId: 'qa-cold-graphics',
+          ...(permissions ? { customPermissions: permissions } : {}) }, row.p, null);
+      }
+      const path = api + '/real-isolated-certificate';
+      const target = path + '/certification-candidates';
+      await admin.put(path).set('X-NRCS-Client', 'web').send({ revision: 0, source }).expect(200);
+      const candidate = (await admin.post(target).set('X-NRCS-Client', 'web').send({ revision: 1 }).expect(201)).body;
+      const owner = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
+      const execution = await runPendingGraphicsCertification(fixtureServer.db, owner, candidate.id, build, async job => {
+        expect(job.projectBytes).toEqual(Buffer.from(source));
+        const { lease, revision, candidateId } = job;
+        expect(receipt.checks).toEqual(['project', 'manifest', 'package', 'module', 'lifecycle']);
+        const packageBytes = Buffer.from(receipt.packageBase64, 'base64');
+        expect(packageBytes.length).toBe(receipt.packageBytes);
+        return { packageBytes, result: { lease, revision, build, candidateId,
+          sourceSha256: receipt.projectSha256, packageSha256: receipt.packageSha256,
+          ...(editorialFields === undefined ? {} : { editorialFields }),
+          checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' },
+        }};
+      });
+      expect(execution.status).toBe('verified_evidence');
+      await admin.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
+      const stored = JSON.parse(fixtureServer.db.getMeta('graphicsStudio.candidates.owner:' + owner)!);
+      const verified = await readVerifiedGraphicsArtifact(fixtureServer.db, owner, candidate.id);
+      expect(verified?.bytes).toEqual(Buffer.from(receipt.packageBase64, 'base64'));
+      expect(stored[0].evidence.packageSha256).toBe(receipt.packageSha256);
+      expect(verified?.evidence.editorialFields).toEqual(editorialFields);
+      await reviewer.post(api + '/review/' + owner + '/' + candidate.id).set('X-NRCS-Client', 'web')
+        .send({ revision: 1, packageSha256: receipt.packageSha256 }).expect(200);
+      const newsId = 'graf-cold-news';
+      if (editorialFields?.some(field => field.key === 'guest')) {
+        const write = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
+          c: 'news', id: newsId, op: 'upsert', d: { id: newsId, authorId: owner, status: 'DRAFT',
+            title: 'خبر استعادة القالب', content: 'محتوى معزول للتجربة', stationId: 'gaza',
+            approvedOgrafUsage: { mode: 'static', reference: { candidateId: candidate.id, revision: 1 },
+              values: [{ key: 'guest', text: 'أمينة خليل' }] } },
+        }] }).expect(200);
+        expect(write.body.results[0]).toMatchObject({ ok: true });
+      }
+      const { rehearseBackup } = await import('../../src/server/databaseRecovery');
+      const { createFullBackup, verifyBackupBundle } = await import('../../src/server/backupDelivery');
+      const { NewsroomDatabase } = await import('../../src/server/db');
+      const { createApp } = await import('../../src/server/app');
+      const { loadConfig } = await import('../../src/server/config');
+      const external = await fs.mkdtemp(join(tmpdir(), 'madar89-export-'));
+      const cold = await fs.mkdtemp(join(tmpdir(), 'madar89-cold-restore-'));
+      const negative = await fs.mkdtemp(join(tmpdir(), 'madar89-cold-missing-'));
+      const ref = stored[0].artifactRef;
+      const artifact = 'graphics-certification-private/' + ref + '.zip';
+      try {
+        const backup = await createFullBackup(fixtureServer.db, { backupRetention: 2, backupDirectory: external });
+        const exported = join(external, backup.file.fileName + '.bundle');
+        expect(await verifyBackupBundle(exported)).toMatchObject({ valid: true });
+        await fs.cp(exported, cold, { recursive: true });
+        await fs.cp(exported, negative, { recursive: true });
+        await fs.unlink(join(negative, artifact));
+        expect(await verifyBackupBundle(negative)).toMatchObject({ valid: false, reason: 'Missing bundled file', tamperedPath: artifact });
+        const manifestPath = join(negative, 'manifest.json');
+        const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+        manifest.files = manifest.files.filter((item: { path: string }) => item.path !== artifact);
+        await fs.writeFile(manifestPath, JSON.stringify(manifest));
+        expect(await verifyBackupBundle(negative)).toMatchObject({ valid: false, reason: 'Bundle does not match its private graphics inventory' });
+
+        const config = loadConfig({ DATA_DIR: cold, NODE_ENV: 'test', SEED_DEMO_DATA: 'false', MADAR_GRAPHICS_STUDIO_DRAFTS: 'true',
+          SESSION_SECRET: 'disposable-graphics-cold-recovery-test-secret' });
+        const replica = new NewsroomDatabase(cold);
+        try {
+          if (editorialFields?.some(field => field.key === 'guest')) {
+            expect(replica.getRow('news', newsId)?.d.approvedOgrafUsage).toMatchObject({
+              reference: { candidateId: candidate.id, revision: 1 }, values: [{ key: 'guest', text: 'أمينة خليل' }],
+            });
+          }
+          const { app } = createApp(replica, config);
+          const actor = await loginAgent(app, 'admin@akhbar.tv');
+          const path = api + '/library/' + candidate.id;
+          await actor.get(path + '/editorial-fields').expect(200).expect(res => {
+            expect(res.body).toMatchObject({ revision: 1, fields: editorialFields ?? null });
+          });
+          const archive = await actor.get(path + '/package').buffer(true).expect(200);
+          expect(createHash('sha256').update(archive.body).digest('hex')).toBe(receipt.packageSha256);
+          await fs.unlink(join(cold, artifact));
+          await actor.get(path + '/package').expect(409);
+        } finally { replica.close(); }
+
+        const settings = fixtureServer.db.getRow('settings', 'singleton')!;
+        fixtureServer.db.writeRow('settings', settings.id, { ...settings.d,
+          storage: { ...settings.d.storage, primaryBackups: 'nas' } }, settings.p, null);
+        const nas = await createFullBackup(fixtureServer.db, { backupRetention: 2, backupNasDirectory: external });
+        expect(nas.target).toBe('nas');
+        expect(await rehearseBackup(fixtureServer.db, nas.file.fileName, join(external, 'scratch')))
+          .toMatchObject({ mediaVerified: true });
+        await fs.unlink(join(nas.bundle, artifact));
+        await expect(rehearseBackup(fixtureServer.db, nas.file.fileName, join(external, 'scratch')))
+          .rejects.toThrow('Missing bundled file');
+      } finally {
+        await Promise.all([external, cold, negative].map(dir => fs.rm(dir, { recursive: true, force: true })));
+      }
+    } finally { fixtureServer.close(); }
   },
 );
 
