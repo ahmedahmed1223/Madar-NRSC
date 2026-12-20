@@ -14,6 +14,7 @@ import {
   lockIdFor,
 } from '../shared/collections';
 import { ApiError, apiFetch } from './http';
+import { selectTerminalAccount, sharedTerminalEnabled } from './sharedTerminal';
 import type { EditorialTask, TaskStatus } from '../types';
 import { migrateLegacyOutbox, newOutboxToken, syncScopeKey, updateOutbox, withOutboxLock, type OutboxAcknowledgement, type OutboxEntry, type OutboxSnapshot, type SyncScope } from './dataSyncOutbox';
 import { moduleForCollection, moduleForRecord, MODULE_UNAVAILABLE, type ModuleAvailability } from '../shared/moduleAccess';
@@ -314,6 +315,9 @@ export class DataStore {
   }
 
   private offlineWriteOutcome(): WriteOutcome {
+    if (this.pendingStorage?.scope.memoryOnly) {
+      return { ok: false, pending: true, message: 'التغييرات في هذه الصفحة فقط. أبقها مفتوحة حتى يؤكد الخادم الحفظ.' };
+    }
     return this.pendingStorageFailed
       ? { ok: false, pending: true, message: PENDING_STORAGE_WARNING }
       : { ...QUEUED_OUTCOME };
@@ -877,7 +881,8 @@ export class DataStore {
     const signal = this.lifecycleController?.signal;
     const res = await this.request<{ rev: number; dbId?: string; access?: string; modules?: ModuleAvailability; collections: Partial<Record<CollectionName, EntityRow[]>>; windows?: Partial<Record<CollectionName, CollectionWindow>> }>('/api/v1/data', { signal });
     if (!this.isCurrent(lifecycle, userId)) return;
-    const scope = res.dbId ? { userId, dbId: res.dbId } : null;
+    const scope = res.dbId ? { userId, dbId: res.dbId, memoryOnly: sharedTerminalEnabled() } : null;
+    if (sharedTerminalEnabled()) selectTerminalAccount(userId, res.dbId ?? null);
     if (this.journalDbId !== (scope?.dbId ?? null)) this.loadJournal(scope?.dbId ?? null);
     const nextScopeKey = scope && syncScopeKey(scope);
     const storageChanged = typeof window !== 'undefined' &&
@@ -1386,7 +1391,8 @@ export class DataStore {
     });
 
     try {
-      const syncScope = storage?.scope ?? (userId && this.dbId ? { userId, dbId: this.dbId } : undefined);
+      const syncScope = storage ? { userId: storage.scope.userId, dbId: storage.scope.dbId }
+        : userId && this.dbId ? { userId, dbId: this.dbId } : undefined;
       const timeout = signal && typeof window !== 'undefined' ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : signal;
       const res = await this.request<{ rev: number; dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
         method: 'POST', priority: 'high', json: { ops, syncScope }, signal: timeout,
@@ -1469,7 +1475,7 @@ export class DataStore {
       if (this.connectivity.isOnline() && Date.now() - this.lastErrorAt > 60_000 && entries[0]) {
         this.lastErrorAt = Date.now();
         const reason = err instanceof ApiError ? err.message : 'تعذر الاتصال بالخادم';
-        const message = this.pendingStorageFailed
+        const message = storage?.scope.memoryOnly ? 'تعذّر الإرسال. أبقِ هذه الصفحة مفتوحة حتى يؤكد الخادم الحفظ.' : this.pendingStorageFailed
           ? PENDING_STORAGE_WARNING
           : `${reason} — تعديلاتك محفوظة على جهازك وستُرسل تلقائياً عند استجابة الخادم.`;
         this.emit({ type: 'sync-error', code: 'RETRY', message, collection: entries[0][1].c });
@@ -1680,8 +1686,8 @@ export class DataStore {
   }
 
   private persistJournal() {
-    if (typeof localStorage === 'undefined' || !this.userId || !this.journalDbId) return;
     this.pruneJournal();
+    if (sharedTerminalEnabled() || typeof localStorage === 'undefined' || !this.userId || !this.journalDbId) return;
     try {
       const payload: PersistedJournal = { userId: this.userId, dbId: this.journalDbId, rev: this.journalRev, entries: [...this.journal.values()] };
       localStorage.setItem(scopedJournalKey(this.userId, this.journalDbId), JSON.stringify(payload));
@@ -1694,7 +1700,7 @@ export class DataStore {
     this.journal.clear();
     this.journalDbId = dbId;
     this.journalRev = 0;
-    if (typeof localStorage === 'undefined' || !this.userId || !dbId) return;
+    if (sharedTerminalEnabled() || typeof localStorage === 'undefined' || !this.userId || !dbId) return;
     const target = scopedJournalKey(this.userId, dbId);
     for (const key of [target, accountStorageKey(JOURNAL_KEY, this.userId), JOURNAL_KEY]) {
       try {

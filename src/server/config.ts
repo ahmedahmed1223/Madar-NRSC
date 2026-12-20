@@ -1,4 +1,5 @@
 import path from 'path';
+import { parseNewsDestinations } from './newsDestinations';
 import { approvedOgrafStudioUrl } from '../shared/ografStudioUrl';
 import { z } from 'zod';
 import { parseAiRequestLimits } from './aiScopedRequestLimits';
@@ -83,6 +84,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     EXPERIMENTAL_TASK_BLOCKED_LEDGER: bool(false),
     EXPERIMENTAL_ASSIGNED_TASK_SEARCH: bool(false),
     EXPERIMENTAL_EVIDENCE_REPLAY: bool(false),
+    MADAR_NEWS_DESTINATIONS: z.string().trim().optional(),
     MADAR_GRAPHICS_STUDIO_DRAFTS: bool(true),
     MADAR_OGRAF_WORKER_QUEUE: z.string().trim().optional(),
     MADAR_OGRAF_STUDIO_URL: z.string().trim().optional(),
@@ -253,6 +255,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   }
   return {
     isProduction,
+    newsDestinations: parseNewsDestinations(c.MADAR_NEWS_DESTINATIONS),
     graphicsStudioUrl,
     graphicsWorkerQueue: graphicsStudioUrl && c.MADAR_OGRAF_WORKER_QUEUE && path.isAbsolute(c.MADAR_OGRAF_WORKER_QUEUE)
       ? c.MADAR_OGRAF_WORKER_QUEUE : undefined,

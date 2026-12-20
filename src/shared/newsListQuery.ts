@@ -1,7 +1,7 @@
 import type { Category, NewsItem, NewsStatus } from '../types';
 import { toLocalInputValue } from './dates';
 import { resolveCategoryId } from './newsCategories';
-import { matchesQuery } from './search';
+import { matchesRecordQuery } from './search';
 
 export type NewsListTab = 'ALL' | NewsStatus | 'BREAKING';
 
@@ -44,7 +44,7 @@ export function filterNewsList({
     const day = item.updatedAt ? toLocalInputValue(item.updatedAt).slice(0, 10) : '';
     if (fromDate && (!day || day < fromDate)) return false;
     if (toDate && (!day || day > toDate)) return false;
-    if (searchQuery.trim() && !matchesQuery(searchQuery, item.title, item.shortTitle, item.summary, item.authorName, item.categoryName, item.sourceName, item.locationName, item.keywords || [],
+    if (searchQuery.trim() && !matchesRecordQuery(searchQuery, item.id, item.title, item.shortTitle, item.summary, item.authorName, item.categoryName, item.sourceName, item.locationName, item.keywords || [],
       aliases.get(resolveCategoryId(categories, item.categoryId || item.categoryName || '')) || [])) return false;
     return true;
   });

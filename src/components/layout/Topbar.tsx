@@ -87,6 +87,7 @@ interface TopbarProps {
   mobileWorkspaceTabsOpen?: boolean;
   onToggleWorkspaceTabs?: () => void;
   onOpenAssistant?: () => void;
+  onRestoreTicker?: () => void;
   onTickerSettings?: () => void;
 }
 
@@ -114,6 +115,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   mobileWorkspaceTabsOpen = false,
   onToggleWorkspaceTabs,
   onOpenAssistant,
+  onRestoreTicker,
   onTickerSettings,
 }) => {
   const { isClassic } = useUiStyle();
@@ -121,7 +123,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
-  const [syncStatus, setSyncStatus] = useState({ pending: dataStore.pendingCount(), online: true });
+  const [syncStatus, setSyncStatus] = useState({ pending: dataStore.pendingCount(), online: dataStore.isServerOnline() });
   const [isTwoFactorOpen, setIsTwoFactorOpen] = useState(false);
   const userId = currentUser.id;
   const [notificationState, setNotificationState] = useState({ userId, items: EMPTY_NOTIFICATIONS });
@@ -338,17 +340,21 @@ export const Topbar: React.FC<TopbarProps> = ({
           </button>
         )}
 
+        {onRestoreTicker && <button type="button" className="workspace-icon-button" title="إظهار شريط المتابعة" aria-label="إظهار شريط المتابعة" onClick={onRestoreTicker}>
+          <ListVideo className="size-5" aria-hidden="true" />
+        </button>}
         {/* Station clock + shared on-air lock (enforced by the server for every user) */}
         {isLiveLockActive && (
           <span className="sm:hidden p-1.5 rounded-lg bg-red-50 text-red-600" role="status" aria-label="قفل البث المباشر مفعّل" title="قفل البث المباشر مفعّل">
             <Lock className="w-4 h-4" />
           </span>
         )}
+        <div className="sm:inline-flex sm:items-center sm:gap-1 sm:rounded-xl sm:border sm:border-slate-200 sm:px-1 dark:sm:border-slate-700">
         <TopbarClock timezone={ApiService.getSettings()?.defaultTimezone} locked={isLiveLockActive} canToggle={canToggleLock} onToggle={onToggleLiveLock} />
 
         {/* Real synchronisation status with the server */}
         <div
-          className={`hidden 2xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-2xs font-bold border whitespace-nowrap max-w-[16rem] truncate ${
+          className={`hidden 2xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-2xs font-bold whitespace-nowrap max-w-[16rem] truncate ${
             !syncStatus.online
               ? 'bg-red-50 text-red-700 border-red-200'
               : syncStatus.pending > 0
@@ -367,7 +373,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           role="status"
           title={connectionFeedback(typeof navigator === 'undefined' || navigator.onLine, syncStatus.online, syncStatus.pending)}
           aria-label={!syncStatus.online ? 'غير متصل بالخادم' : syncStatus.pending > 0 ? 'جارٍ المزامنة' : 'متصل بالخادم'}
-          className={`max-sm:sr-only sm:inline-flex 2xl:hidden items-center gap-1 px-2 py-1 rounded-lg text-2xs font-bold border whitespace-nowrap shrink-0 ${
+          className={`max-sm:sr-only sm:inline-flex 2xl:hidden items-center gap-1 px-2 py-1 rounded-lg text-2xs font-bold whitespace-nowrap shrink-0 ${
             !syncStatus.online
               ? 'bg-red-50 text-red-700 border-red-200'
               : syncStatus.pending > 0
@@ -381,6 +387,8 @@ export const Topbar: React.FC<TopbarProps> = ({
           />
           <span>{!syncStatus.online ? 'غير متصل' : syncStatus.pending > 0 ? 'مزامنة' : 'متصل'}</span>
         </span>
+
+        </div>
 
         {/* Mobile Search Button */}
         <button

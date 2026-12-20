@@ -269,6 +269,8 @@ export function matchesSearch(query: string, ...fields: unknown[]): boolean {
 
 export interface SearchIndexOptions<T> {
   id: (item: T) => string;
+  /** Opt in only when the ID is itself visible and searchable, not just an internal cache key. */
+  matchExactId?: boolean;
   /** Changes whenever the record's text may have changed (updatedAt, version…). */
   version?: (item: T) => unknown;
   /** Short, important fields (title, name, keywords). */
@@ -306,6 +308,7 @@ export function createSearchIndex<T>(opts: SearchIndexOptions<T>): SearchIndex<T
   };
   const search = (items: readonly T[], query: string): SearchHit<T>[] => {
     const q = parseQuery(query);
+    const exactKey = opts.matchExactId ? query.trim() : '';
     if (q.empty) {
       const out: SearchHit<T>[] = [];
       for (const item of items) {
@@ -316,6 +319,10 @@ export function createSearchIndex<T>(opts: SearchIndexOptions<T>): SearchIndex<T
     }
     const hits: SearchHit<T>[] = [];
     for (const item of items) {
+      if (exactKey && opts.id(item) === exactKey) {
+        hits.push({ item, score: Number.MAX_SAFE_INTEGER });
+        continue;
+      }
       const p = prepared(item);
       const score = scorePrepared(q, p.title, p.body);
       if (score !== null) hits.push({ item, score });

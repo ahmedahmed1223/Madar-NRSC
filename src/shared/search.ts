@@ -14,3 +14,8 @@ export function normalizeArabic(text: unknown): string {
 export function matchesQuery(query: string, ...fields: unknown[]): boolean {
   return matchesSearch(query, ...fields);
 }
+
+/** Match opaque keys as typed. Never stem, split or partially match identifiers. */
+export function matchesRecordQuery(query: string, key: string, ...fields: unknown[]): boolean {
+  return key === query.trim() || matchesSearch(query, ...fields);
+}

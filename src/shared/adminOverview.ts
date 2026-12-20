@@ -1,5 +1,15 @@
 /** What an administrator needs to follow and maintain the system, in one read-only report. */
+export interface IntegrationHealth {
+  kind: 'feed' | 'read' | 'write' | 'iptv';
+  label: string;
+  lastSuccessAt?: string;
+  lastFailureAt?: string;
+  lastFailureCode?: number;
+  failures: number;
+}
+
 export interface AdminOverview {
+  integrations?: IntegrationHealth[];
   generatedAt: string;
   sessions: {
     /** Signed-in people (a person may have several devices). */
@@ -47,6 +57,8 @@ export interface AdminOverview {
 export function supportSummary(overview: AdminOverview) {
   return JSON.stringify({
     generatedAt: overview.generatedAt,
+    integrations: overview.integrations?.map(({ kind, lastSuccessAt, lastFailureAt, lastFailureCode, failures }) =>
+      ({ kind, lastSuccessAt, lastFailureAt, lastFailureCode, failures })),
     jobs: overview.jobs.map(({ name, lastRunAt, lastSuccessAt, everyMinutes, ok, incident }) => ({ name, lastRunAt, lastSuccessAt, everyMinutes, ok, incident })),
     exceptions: overview.alerts.map(({ level, owner, since, impact, remedy }) => ({ level, owner, since, impact, remedy })),
   }, null, 2);

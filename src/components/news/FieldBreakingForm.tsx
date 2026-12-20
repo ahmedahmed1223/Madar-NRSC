@@ -1,3 +1,4 @@
+import { sharedTerminalEnabled } from '../../services/sharedTerminal';
 import React, { useRef, useState } from 'react';
 import { ArrowRight, Flame, MapPin, Mic, Send, FileText } from 'lucide-react';
 import type { User } from '../../types';
@@ -149,7 +150,7 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
         savedId && !target ? <p role="status" className="text-sm text-slate-700">{alreadySent
           ? 'حُفظ هذا العاجل. بقيت المسودة المحلية للمراجعة.'
           : 'حُفظت النسخة السابقة. بقيت تعديلاتك الأحدث في المسودة ولم تُرسل.'}</p> :
-        draftStored === 'saved' && <p role="status" className="text-xs text-slate-600">حُفظت مسودة على هذا الجهاز فقط، ولم تُرسل.</p>}
+        draftStored === 'saved' && <p role="status" className="text-xs text-slate-600">{sharedTerminalEnabled() ? 'مسودة مؤقتة في هذه الصفحة. أرسلها قبل المغادرة.' : 'حُفظت مسودة على هذا الجهاز فقط، ولم تُرسل.'}</p>}
       {draftStored === 'failed' && <p role="alert" className="text-sm text-rose-700">تعذر حفظ المسودة على هذا الجهاز. لا تغلق الصفحة قبل إرسالها أو نسخ النص.</p>}
 
       {error && (

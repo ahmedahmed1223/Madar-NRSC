@@ -2,7 +2,7 @@ import type { NewsItem, StationEditorialDefaults } from '../types';
 import { isQualityPassed } from './newsWorkflow';
 
 export type RevisionFollowup = {
-  userId: string; userName: string; requestedById: string; note: string; at: string;
+  userId: string; userName: string; requestedById: string; requestedByName?: string; note: string; at: string;
   receivedAt?: string; completedAt?: string; completedById?: string;
 };
 

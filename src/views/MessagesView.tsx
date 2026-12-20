@@ -239,12 +239,14 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
                   <X size={16} aria-hidden="true" />
                 </button>}
               </div>
+
+            </div>
+            <ChatInboxFilters value={inboxFilter} unread={unreadThreads} archived={archivedThreads} onChange={setInboxFilter} />
+            <div className="flex min-w-0 flex-wrap items-center gap-1 pointer-fine:[&>button[aria-label]]:size-9">
               <button type="button" data-tour="message-new" onClick={() => setPicking(true)} aria-label="رسالة جديدة" title="رسالة جديدة"
                 className="grid size-11 shrink-0 place-items-center rounded-lg bg-blue-600 text-white hover:bg-blue-700">
                 <Plus size={19} aria-hidden="true" />
               </button>
-            </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-1 pointer-fine:[&>button[aria-label]]:size-9">
               <span role="status" className="me-auto px-1 text-xs font-semibold tabular-nums text-slate-600">
                 {query.trim() ? 'النتائج' : 'المحادثات'} ({shown.length})
               </span>
@@ -270,7 +272,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
                 <CheckCheck size={17} aria-hidden="true" />
               </button>}
             </div>
-            <ChatInboxFilters value={inboxFilter} unread={unreadThreads} archived={archivedThreads} onChange={setInboxFilter} />
+
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto p-1.5 pb-4">
             {section('المثبّتة', pinnedChannels)}

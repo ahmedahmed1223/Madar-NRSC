@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
-test('walk-up upload uses a single external link and the wallboard has no controls', async ({ browser }) => {
+test('walk-up upload uses a single external link and wallboard controls appear on demand', async ({ browser }) => {
   test.setTimeout(120_000);
   const staff = await signIn(browser, 'admin@akhbar.tv');
   const contributor = await browser.newContext();
@@ -35,6 +35,27 @@ test('walk-up upload uses a single external link and the wallboard has no contro
       await page.setViewportSize({ width, height: 900 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }
+    await page.keyboard.press('Tab');
+    const controls = page.getByRole('navigation', { name: 'أدوات شاشة غرفة الأخبار' });
+    await expect(controls.getByRole('link', { name: 'العودة إلى النظام' })).toBeFocused();
+    await expect(controls.getByRole('button', { name: 'ملء الشاشة' })).toBeVisible();
+    await controls.getByRole('button', { name: 'إيقاف التحديث مؤقتًا' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'العرض متوقف مؤقتًا' })).toBeVisible();
+    const clock = page.locator('main header time');
+    const paused = await clock.textContent();
+    await page.waitForTimeout(1250);
+    await expect(clock).toHaveText(paused!);
+    await controls.getByRole('button', { name: 'استئناف التحديث' }).click();
+    await expect(clock).not.toHaveText(paused!);
+    const rect = await clock.boundingBox();
+    const before = await clock.textContent();
+    await expect(clock).not.toHaveText(before!);
+    expect(await clock.boundingBox()).toEqual(rect);
+    await expect(controls).toBeHidden({ timeout: 7500 });
+    await page.mouse.move(10, 20);
+    await expect(controls.getByRole('button', { name: 'تحديث البيانات الآن' })).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     expect(staff.errors).toEqual([]);
   } finally {
     await contributor.close();

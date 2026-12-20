@@ -1,5 +1,5 @@
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
-import { arabicDate } from '../shared/dates';
+import { arabicDate, stationTimeZone } from '../shared/dates';
 import { plannedRundownTiming, rundownTimingSummary } from '../shared/rundown';
 import { countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
@@ -235,7 +235,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   const resources = canSeeBookings ? apiService.getResources() : [];
   const allBookings = canSeeBookings ? apiService.getBookings() : [];
   const studioBookings = episodeStudioBookings(episode.id, allBookings, resources);
-  const studioSlot = episodeStudioSlot(episode);
+  const studioSlot = episodeStudioSlot(episode, new Date(), stationTimeZone(apiService.getSettings().defaultTimezone));
   const settledSlots = studioBookings.filter(item => !dataStore.hasPendingWrite('bookings', item.id));
   const studioIds = [...new Set(studioBookings.map(item => item.resourceId))];
   const namedStudios = resources.filter(r => r.kind === 'STUDIO' && !r.deletedAt && r.name === episode.studioName
@@ -244,8 +244,9 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
     .map(id => ({ id, ...studioCoverage(id, studioSlot.scheduledStart, episode.durationMinutes, settledSlots, allBookings) }))
     .sort((a, b) => a.missingMinutes - b.missingMinutes)[0];
   const openBooking = (studioOnly: boolean) => {
-    const studio = resources.find(resource => resource.kind === 'STUDIO' && resource.isActive !== false && resource.name === episode.studioName)
-      || resources.find(resource => resource.kind === 'STUDIO' && resource.isActive !== false);
+    const studio = namedStudios.find(resource => resource.isActive !== false)
+      || resources.find(resource => resource.kind === 'STUDIO' && resource.isActive !== false &&
+        (!episode.stationId || !resource.stationId || resource.stationId === episode.stationId));
     const title = `${episode.programName} — ${episode.title}`;
     setBooking({ studioOnly, data: { resourceId: studioOnly ? studio?.id : undefined, title, start: studioSlot.from, end: studioSlot.to, link: { kind: 'episode', id: episode.id, title } } });
   };

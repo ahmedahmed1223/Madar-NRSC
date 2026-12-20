@@ -15,6 +15,7 @@ import { CoverageResearchPanel } from '../components/stories/CoverageResearchPan
 import { CoverageRelationsPanel } from '../components/stories/CoverageRelationsPanel';
 import { CoverageFollowUpPanel } from '../components/stories/CoverageFollowUpPanel';
 import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
+import { RisingWireStories } from '../components/news/RisingWireStories';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { dataStore } from '../services/dataStore';
 import { apiService } from '../services/api';
@@ -562,6 +563,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
               </li>)}
             </ul> : <p className="text-sm text-slate-600">{selected ? 'لا توجد روابط مرجعية متاحة لهذا السجل.' : 'تظهر الروابط المرجعية هنا عند اختيار سجل.'}</p>}
             {opens('wires') && incoming.length > 0 && <div className={isClassic ? 'space-y-1 border-t border-slate-200 pt-3' : 'space-y-2 border-t border-slate-100 pt-3'}>
+              <RisingWireStories wires={wires} stationId={user.stationId} onReview={can('news.create') ? setIdeaWireId : undefined} />
               <h3 className="text-sm font-semibold text-slate-900">وصل حديثًا من المصادر</h3>
               <ul className={isClassic ? 'divide-y divide-slate-200' : 'space-y-2'}>
                 {incoming.map(item => <li key={item.id} className={isClassic ? 'py-2' : 'rounded-xl border border-slate-200/80 bg-slate-50/40 p-3 space-y-1'}>

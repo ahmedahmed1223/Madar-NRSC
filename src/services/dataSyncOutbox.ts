@@ -3,6 +3,7 @@ import { isCollectionName, type SyncOp } from '../shared/collections';
 export interface SyncScope {
   userId: string;
   dbId: string;
+  memoryOnly?: boolean;
 }
 
 export interface OutboxEntry {
@@ -36,6 +37,9 @@ type ScopeRecord = {
   lease?: { token: string; expiresAt: number };
 };
 type ImportRecord = { fingerprints: string[] };
+// Unsent work can survive a forced sign-in in the same tab, scoped to the
+// original user and database. Never migrate or overwrite a private-device queue.
+const temporaryQueues = new Map<string, ScopeRecord>();
 
 async function transact<T>(run: (store: IDBObjectStore, result: (value: T) => void) => void): Promise<T> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -62,7 +66,17 @@ async function transact<T>(run: (store: IDBObjectStore, result: (value: T) => vo
 
 export const newOutboxToken = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), part => part.toString(16).padStart(8, '0')).join('');
 
-function accessScope<T>(scope: SyncScope, run: (record: ScopeRecord, store: IDBObjectStore) => T) {
+type WriteRecord = { put(record: ScopeRecord, key: string): void };
+function accessScope<T>(scope: SyncScope, run: (record: ScopeRecord, store: WriteRecord) => T) {
+  if (scope.memoryOnly) {
+    const record = temporaryQueues.get(syncScopeKey(scope)) ?? { entries: [] };
+    return Promise.resolve(run(structuredClone(record), {
+      put(next, key) {
+        if (next.entries.length) temporaryQueues.set(key, structuredClone(next));
+        else temporaryQueues.delete(key);
+      },
+    }));
+  }
   return transact<T>((store, result) => {
     const request = store.get(syncScopeKey(scope));
     request.onsuccess = () => result(run(request.result ?? { entries: [] }, store));
@@ -124,6 +138,7 @@ function legacySnapshots(userId: string) {
 }
 
 export async function migrateLegacyOutbox(scope: SyncScope) {
+  if (scope.memoryOnly) return loadOutbox(scope);
   const snapshots = legacySnapshots(scope.userId);
   if (!snapshots.length) return loadOutbox(scope);
   if (!globalThis.crypto.subtle) throw new Error('Legacy outbox migration requires a secure context');
@@ -169,6 +184,10 @@ export async function migrateLegacyOutbox(scope: SyncScope) {
 }
 
 export async function withOutboxLock<T>(scope: SyncScope, signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T | undefined> {
+  if (scope.memoryOnly) {
+    signal?.throwIfAborted();
+    return run();
+  }
   if (navigator.locks) return navigator.locks.request('madar-sync:' + syncScopeKey(scope), { signal }, run);
   // Older or insecure browser contexts use a lease. The sync request has a shorter timeout.
   const token = newOutboxToken();

@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { saveFeedback, connectionFeedback } from '../src/shared/saveFeedback';
+import { saveFeedback, connectionFeedback, canRetrySync } from '../src/shared/saveFeedback';
 
 describe('save and connection feedback', () => {
+  it('permits retry while offline, in backoff or stalled, never for an idle queue or a short save', () => {
+    expect(canRetrySync(0, false, 1, true)).toBe(false);
+    expect(canRetrySync(1, true, null, false)).toBe(false);
+    expect(canRetrySync(1, false, null, false)).toBe(true);
+    expect(canRetrySync(1, true, 1, false)).toBe(true);
+    expect(canRetrySync(1, true, null, true)).toBe(true);
+    expect(connectionFeedback(true, true, 1, false, true)).toContain('بانتظار تأكيد الخادم');
+    expect(connectionFeedback(true, false, 2, true)).toContain('أبقِ الصفحة مفتوحة');
+    expect(connectionFeedback(false, false, 0, true)).not.toContain('يبقى على جهازك');
+  });
   it('reports pending requests before any saved state', () => {
     expect(saveFeedback(true, 'saved', true)).toBe('جارٍ الحفظ على الخادم...');
     expect(saveFeedback(false, 'saved', true)).toBe('تغييرات غير محفوظة');

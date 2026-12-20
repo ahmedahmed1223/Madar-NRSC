@@ -3,11 +3,11 @@ import type { DeptRequest, RequestType } from './production';
 import type { Episode } from '../types';
 import { fromLocalInputValue, localDateString } from './dates';
 
-export function episodeStudioSlot(episode: Pick<Episode, 'recordingDate' | 'broadcastDate' | 'startTime' | 'durationMinutes'>, now = new Date()) {
+export function episodeStudioSlot(episode: Pick<Episode, 'recordingDate' | 'broadcastDate' | 'startTime' | 'durationMinutes'>, now = new Date(), stationZone?: string) {
   const recordedDay = (episode.recordingDate || episode.broadcastDate || '').slice(0, 10);
   const day = /^\d{4}-\d{2}-\d{2}$/.test(recordedDay) ? recordedDay : localDateString(now);
   const startTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(episode.startTime) ? episode.startTime : '09:00';
-  const scheduled = Date.parse(fromLocalInputValue(`${day}T${startTime}`));
+  const scheduled = Date.parse(fromLocalInputValue(`${day}T${startTime}`, stationZone));
   const start = Number.isFinite(scheduled) ? scheduled : now.getTime();
   return {
     scheduledStart: new Date(start).toISOString(),

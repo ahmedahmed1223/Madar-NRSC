@@ -369,7 +369,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                   <dt className="inline font-bold">مرتبط بـ: </dt>
                   <dd className="inline">
                     <a
-                      href={viewing.link.kind === 'episode' ? `/episodes/${encodeURIComponent(viewing.link.id)}` : '/diary'}
+                      href={viewing.link.kind === 'episode' ? `/episodes/${encodeURIComponent(viewing.link.id)}`
+                        : viewing.link.kind === 'bulletin' ? `/bulletins/${encodeURIComponent(viewing.link.id)}` : '/diary'}
                       className="text-blue-700 hover:underline font-semibold"
                     >
                       {viewing.link.title}

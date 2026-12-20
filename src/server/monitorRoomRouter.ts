@@ -9,6 +9,8 @@ import type { NewsSource, User } from '../types';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
+import { observedTarget, recordOutcome } from './integrationHealth';
+import { createRateLimiter } from './rateLimit';
 
 const id = z.string().min(1).max(160);
 const ids = z.array(id).max(80).refine(values => new Set(values).size === values.length);
@@ -36,9 +38,7 @@ const CONFIG_DENIED = 'صلاحياتك لا تسمح بإدارة مصادر ا
 const keyFor = (stationId: string) => 'monitor-room:' + stationId;
 const readConfig = (value: string | null): MonitorConfig => value ? JSON.parse(value) : emptyMonitorConfig();
 
-export function monitorRoomRouter(db: NewsroomDatabase, audit: MonitorAudit) {
-  const router = Router();
-  function scope(auth: AuthContext) {
+function monitorScope(db: NewsroomDatabase, auth: AuthContext) {
     const settings = db.getRow('settings', 'singleton')?.d;
     const role = findUserRole(auth.user, auth.roles);
     const visible = !assignedWorkOnly(auth.can) && moduleAllowed(auth, 'news') &&
@@ -54,26 +54,55 @@ export function monitorRoomRouter(db: NewsroomDatabase, audit: MonitorAudit) {
       canEdit: (stationId: string) => auth.can('system.settings') ||
         (auth.can('news.monitor_manage') && manageIds.has(stationId)),
     };
-  }
+}
+
+export function visibleMonitorStations(db: NewsroomDatabase, auth: AuthContext): MonitorStation[] | null {
+  const { visible, stations, canEdit } = monitorScope(db, auth);
+  if (!visible) return null;
+  return stations.map(({ id, name }) => {
+    const config = readConfig(db.getMeta(keyFor(id)));
+    const mayEdit = canEdit(id);
+    return { id, name, canEdit: mayEdit, config: mayEdit ? config : { ...config, channels: config.channels.filter(channel => channel.enabled) } };
+  });
+}
+
+export function channelTarget(stationId: string, channel: MonitorConfig['channels'][number]) {
+  return observedTarget('iptv', stationId + ':' + channel.id, channel.url, channel.format);
+}
+
+export function monitorRoomRouter(db: NewsroomDatabase, audit: MonitorAudit) {
+  const router = Router();
 
   router.use((_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
   });
   router.get('/', (req, res) => {
-    const { visible, stations, canEdit } = scope(req.auth!);
-    if (!visible) return res.status(403).json({ error: 'غرفة المراقبة غير متاحة لهذا الحساب' });
-    const data: MonitorStation[] = stations.map(({ id, name }) => {
-      const config = readConfig(db.getMeta(keyFor(id)));
-      const mayEdit = canEdit(id);
-      return { id, name, canEdit: mayEdit, config: mayEdit ? config : { ...config, channels: config.channels.filter(channel => channel.enabled) } };
-    });
+    const data = visibleMonitorStations(db, req.auth!);
+    if (!data) return res.status(403).json({ error: 'غرفة المراقبة غير متاحة لهذا الحساب' });
     return res.json({ data });
+  });
+
+  // Passive playback evidence from a station manager, never an instruction to fetch a URL.
+  const report = z.strictObject({ revision: z.number().int(), channelId: z.uuid(), playing: z.boolean() });
+  const limiter = createRateLimiter({ windowMs: 60_000, max: 30, key: req => req.auth!.user.id,
+    message: 'تجاوزت حد تحديث حالة القنوات' });
+  router.post('/:stationId/playback', limiter, (req, res) => {
+    const stationId = String(req.params.stationId);
+    const { visible, stations, canEdit } = monitorScope(db, req.auth!);
+    if (!visible || !stations.some(row => row.id === stationId) || !canEdit(stationId)) return res.status(403).json({ error: CONFIG_DENIED });
+    const parsed = report.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'حالة التشغيل غير صالحة' });
+    const config = readConfig(db.getMeta(keyFor(stationId)));
+    const channel = config.channels.find(c => c.id === parsed.data.channelId && c.enabled && c.format !== 'external');
+    if (!channel || parsed.data.revision !== config.revision) return res.status(409).json({ error: 'تغير إعداد القناة' });
+    recordOutcome(db, channelTarget(stationId, channel), parsed.data.playing);
+    return res.status(204).end();
   });
 
   router.put('/:stationId', (req, res) => {
     const auth = req.auth!;
-    const { visible, stations, canEdit } = scope(auth);
+    const { visible, stations, canEdit } = monitorScope(db, auth);
     const station = stations.find(item => item.id === req.params.stationId);
     if (!visible || !station || !canEdit(station.id)) return res.status(403).json({ error: CONFIG_DENIED });
     const parsed = monitorConfigSchema.safeParse(req.body);

@@ -7,7 +7,11 @@ import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { notify } from '../../services/notify';
 import { FormPage } from '../common/FormPage';
-import { fromLocalInputValue, toLocalInputValue } from '../../shared/dates';
+import { fromLocalInputValue, stationTimeZone, toLocalInputValue } from '../../shared/dates';
+import { broadcastInterval, reporterBusy, reporterConflict, studioConflict } from '../../shared/bookingSchedule';
+import { stationWall } from '../../shared/stationTime';
+import { visibleBroadcastSlots } from './visibleBroadcastSlots';
+import { useLiveData } from '../../hooks/useLiveData';
 import { newId } from '../../shared/ids';
 import { Booking, BookingLink, BOOKING_CONFLICT_MESSAGE, type BookingSuggestion, bookingConflicts, BOOKING_STATUSES, RESOURCE_KINDS, resourceKindName, type ResourceKind } from '../../shared/planning';
 import { stationName, stationsArchiveOf, stationsOf } from '../../shared/stations';
@@ -27,6 +31,7 @@ interface BookingFormProps {
 
 /** Book a studio, camera, live unit, edit suite or crew; clashes are shown before saving. */
 export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, currentUser, users, booking, onSaved, confirmOnSave, reconfirmOnReschedule, resourceKind }) => {
+  const version = useLiveData(['bookings', 'resources', 'episodes', 'bulletins', 'users', 'settings']);
   const resources = apiService.getResources(false).filter(resource => !resourceKind || resource.kind === resourceKind);
   const initialStart = booking?.start ? new Date(booking.start) : (() => {
     const d = new Date();
@@ -48,10 +53,15 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
   const [chosen, setChosen] = useState<Extract<BookingSuggestion, { kind: 'suggested' }> | null>(null);
   const [suggestion, setSuggestion] = useState<{ key: string; data?: BookingSuggestion; error?: boolean }>({ key: '' });
   const savingRef = useRef(false);
-  const link: BookingLink | undefined = booking?.link;
+  const [link, setLink] = useState<BookingLink | undefined>(booking?.link);
   const changeSlot = (setValue: (value: string) => void, value: string) => {
     setValue(value);
-    if (setValue === setResourceId) setChosen(null);
+    if (setValue === setResourceId) {
+      setChosen(null);
+      const station = resources.find(r => r.id === value)?.stationId;
+      if (!booking?.link && station && link && slots.some(slot => slot.refId === link.id && slot.kind === link.kind &&
+          slot.stationId && slot.stationId !== station)) setLink(undefined);
+    }
     setSuggestion({ key: '' });
     setSaveMessage('');
     if (reconfirmOnReschedule && booking?.id && status === 'CONFIRMED') setStatus('TENTATIVE');
@@ -66,16 +76,41 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
     [bookingId, resourceId, start, end, status, chosen, booking?.start, booking?.end]
   );
   const validTimes = !!draft.start && !!draft.end && Date.parse(draft.end) > Date.parse(draft.start);
-  const clashes = validTimes ? bookingConflicts(draft as Booking, apiService.getBookings()) : [];
+  const proposed = { ...draft, assigneeId, link };
+  const bookings = apiService.getBookings();
+  const clashes = validTimes ? bookingConflicts(draft, bookings) : [];
+  const selectedResource = resources.find(r => r.id === resourceId);
+  const kind = selectedResource?.kind;
+  const slots = useMemo(() => visibleBroadcastSlots(), [version]);
+  const zone = stationTimeZone(apiService.getSettings().defaultTimezone) ?? 'UTC';
+  const [scheduleDay, setScheduleDay] = useState(() => stationWall(initialStart, zone).date);
+  const choices = slots.filter(slot => slot.broadcastDate?.slice(0, 10) === scheduleDay &&
+    (!selectedResource?.stationId || !slot.stationId || selectedResource.stationId === slot.stationId) &&
+    !!broadcastInterval(slot, zone)).sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
+  const selectShow = (value: string) => {
+    const slot = choices.find(item => item.id === value);
+    if (!slot || slot.kind === 'scheduled-bulletin') { setLink(undefined); return; }
+    const interval = broadcastInterval(slot, zone);
+    if (!interval) return;
+    setLink({ kind: slot.kind, id: slot.refId, title: slot.title });
+    if (!title.trim() || title === link?.title) setTitle(slot.title);
+    changeSlot(setStart, toLocalInputValue(new Date(interval.start)));
+    changeSlot(setEnd, toLocalInputValue(new Date(interval.end)));
+    setChosen(null);
+  };
+  const onSchedule = validTimes && selectedResource && studioConflict(proposed, selectedResource, slots, zone);
+  const reporterClash = validTimes && users.some(user => user.id === assigneeId && user.role === 'REPORTER') &&
+    reporterConflict(proposed, bookings);
+  const blocked = !validTimes || clashes.length > 0 || !!onSchedule || !!reporterClash;
   // Free alternatives of the same kind for the requested slot.
-  const kind = resources.find((r) => r.id === resourceId)?.kind;
-  const alternatives = clashes.length
-    ? resources.filter((r) => r.id !== resourceId && r.kind === kind && !bookingConflicts({ ...draft, resourceId: r.id } as Booking, apiService.getBookings()).length)
+  const alternatives = (clashes.length || onSchedule) && !reporterClash
+    ? resources.filter((r) => r.id !== resourceId && r.kind === kind && !bookingConflicts({ ...draft, resourceId: r.id }, bookings).length
+      && !studioConflict({ ...proposed, resourceId: r.id }, r, slots, zone))
     : [];
 
   const suggestionKey = JSON.stringify([draft.resourceId, draft.start, draft.end, status]);
   const showSuggestion = !booking?.id && !!resources.find(r => r.id === resourceId)?.stationId && validTimes &&
-    (clashes.length > 0 || saveMessage === BOOKING_CONFLICT_MESSAGE);
+    (clashes.length > 0 || !!onSchedule || saveMessage === BOOKING_CONFLICT_MESSAGE);
   const currentSuggestion = suggestion.key === suggestionKey && showSuggestion ? suggestion : null;
   const requestSuggestion = async () => {
     setSuggestion({ key: suggestionKey });
@@ -100,7 +135,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (savingRef.current) return;
+    if (savingRef.current || blocked) return;
     savingRef.current = true;
     setSaving(true);
     setSaveMessage('');
@@ -148,6 +183,22 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
       ) : (
         <form onSubmit={save}>
           <fieldset disabled={saving} className="space-y-4 min-w-0">
+          {!booking?.link && <details className="rounded-xl border border-slate-200 p-3 text-xs">
+            <summary className="cursor-pointer font-bold text-blue-800">{link ? 'مرتبط بالبث · ' + link.title : 'ربط بموعد حلقة أو نشرة'}</summary>
+            <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+              <label>يوم البث بتوقيت المحطة
+                <input className="mt-1 block min-h-11 w-full rounded-lg border px-2" type="date" value={scheduleDay}
+                  onChange={e => { setScheduleDay(e.target.value); setLink(undefined); }} />
+              </label>
+              <label className="min-w-0">اختيار الموعد يضبط بداية الحجز ونهايته، ويمكن تعديلهما
+                <select className="mt-1 block min-h-11 w-full rounded-lg border px-2"
+                  value={link?.kind === 'bulletin' ? 'bulletin:' + link.id : link?.id || ''} onChange={e => selectShow(e.target.value)}>
+                  <option value="">حجز مستقل</option>
+                  {choices.map(slot => <option key={slot.id} value={slot.id}>{slot.startTime} · {slot.kind === 'episode' ? 'حلقة' : 'نشرة'} · {slot.title}</option>)}
+                </select>
+              </label>
+            </div>
+          </details>}
           <div className="grid sm:grid-cols-2 gap-3">
             <label className="block text-xs font-bold text-slate-700">
               المورد
@@ -207,11 +258,13 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
 
           {!validTimes ? (
             <p className="text-xs text-rose-600 font-bold">ينتهي الحجز بعد بدايته.</p>
-          ) : clashes.length ? (
+          ) : blocked ? (
             <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1.5">
               <p className="font-bold flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4" /> تعارض: المورد محجوز في هذا الوقت
+                <AlertTriangle className="w-4 h-4" /> {reporterClash ? reporterBusy : 'تعارض: المورد محجوز في هذا الوقت'}
               </p>
+              {onSchedule && <p>موعد بث · {onSchedule.title} · <bdi dir="ltr">{onSchedule.broadcastDate} · {onSchedule.startTime}</bdi> بتوقيت المحطة</p>}
+              {clashes.slice(0, 3).map(row => <p key={row.id}>{row.title} · <bdi dir="ltr">{toLocalInputValue(row.start).replace('T', ' ')} – {toLocalInputValue(row.end).replace('T', ' ')}</bdi></p>)}
               {alternatives.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   <span>متاح بدلاً منه:</span>
@@ -260,7 +313,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
             <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">
               إلغاء
             </button>
-            <button type="submit" disabled={!validTimes || clashes.length > 0} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-bold">
+            <button type="submit" disabled={blocked} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-bold">
               <CalendarPlus className="w-4 h-4" />
               {saving ? 'بانتظار تأكيد الخادم…' : booking?.id ? 'حفظ الحجز' : 'احجز'}
             </button>

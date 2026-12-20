@@ -9,6 +9,7 @@ import type { NewsroomDatabase } from './db';
 import type { NewsSource, WireItem } from '../types/index';
 import { changeBus } from './sync';
 import { logger } from './logger';
+import { observedTarget, recordOutcome, safeHealthLabel } from './integrationHealth';
 import { alertForWires, wireCorrection } from './notifications';
 import { isFlashWire } from '../shared/notifications';
 import { isPublicNetworkAddress, lookupPublicAddress } from './networkDestinations';
@@ -26,7 +27,9 @@ export interface WireConfig {
 export interface FeedStatus {
   sourceId: string;
   sourceName: string;
-  feedUrl: string;
+  failures?: number;
+  lastSuccessAt?: string;
+  lastFailureAt?: string;
   ok: boolean;
   message: string;
   added: number;
@@ -47,8 +50,8 @@ const MAX_REDIRECTS = 3;
 const MAX_ITEMS_PER_FEED = 100;
 
 /** Last poll result per source (kept in memory; refreshed on every poll). */
-const feedStatus = new Map<string, FeedStatus>();
-export const getFeedStatus = () => [...feedStatus.values()];
+const feedStatus = new WeakMap<NewsroomDatabase, FeedStatus[]>();
+export const getFeedStatus = (db: NewsroomDatabase) => feedStatus.get(db) ?? [];
 
 // ---------- text helpers ----------
 
@@ -345,13 +348,14 @@ export function ingestMonitoredPage(db: NewsroomDatabase, source: NewsSource, fe
   });
 }
 
-let polling: Promise<FeedStatus[]> | null = null;
+const polls = new WeakMap<NewsroomDatabase, Promise<FeedStatus[]>>();
 
 /** Polls every enabled feed once (concurrent calls share the same run). */
 export function pollWires(db: NewsroomDatabase, cfg: WireConfig): Promise<FeedStatus[]> {
-  if (moduleRule(db.getRow('settings', 'singleton')?.d?.moduleAccess, 'news').mode === 'disabled') return Promise.resolve(getFeedStatus());
+  if (moduleRule(db.getRow('settings', 'singleton')?.d?.moduleAccess, 'news').mode === 'disabled') return Promise.resolve([]);
+  const polling = polls.get(db);
   if (polling) return polling;
-  polling = (async () => {
+  const run = (async () => {
     const sources = db.listCollection('sources').map((r) => r.d).filter((s: any) => s?.feedEnabled && s?.feedUrl && !s.deletedAt);
     const results: FeedStatus[] = [];
     const channels = sources.filter(source => source.monitorTransport === 'telegram').map(source => source.feedUrl);
@@ -363,7 +367,8 @@ export function pollWires(db: NewsroomDatabase, cfg: WireConfig): Promise<FeedSt
     }
     const initialRev = db.currentRev();
     for (const source of sources) {
-      const status: FeedStatus = { sourceId: source.id, sourceName: source.name, feedUrl: source.feedUrl, ok: false, message: '', added: 0, itemCount: 0, checkedAt: new Date().toISOString() };
+      const status: FeedStatus = { sourceId: source.id, sourceName: safeHealthLabel(source.name), ok: false, message: '', added: 0, itemCount: 0, checkedAt: new Date().toISOString() };
+      let httpStatus: number | undefined;
       try {
         const feed = source.monitorTransport === 'telegram'
           ? batch?.get(source.feedUrl)
@@ -375,25 +380,34 @@ export function pollWires(db: NewsroomDatabase, cfg: WireConfig): Promise<FeedSt
         status.message = status.added ? `أضيفت ${status.added} مادة جديدة` : 'لا جديد';
       } catch (err: any) {
         if (source.monitorTransport === 'telegram') telegramFailure = err;
-        status.message = err?.name === 'TimeoutError' ? 'انتهت مهلة الاتصال بمصدر الخلاصة' : String(err?.message || err);
+        // Never forward upstream errors, which may include signed URLs or response bodies.
+        const code = /^استجاب مصدر الخلاصة بالرمز ([45]\d{2})$/.exec(err?.message ?? '');
+        if (code) httpStatus = Number(code[1]);
+        status.message = httpStatus ? 'استجاب مصدر الخلاصة بالرمز ' + httpStatus
+          : err?.name === 'TimeoutError' ? 'انتهت مهلة الاتصال بمصدر الخلاصة'
+          : err?.message === 'الرابط يشير إلى عنوان داخلي أو غير عام' ? err.message : 'تعذّر جلب المصدر أو قراءة محتواه';
         logger.warn('wire feed failed', { source: source.name, error: status.message });
+      }
+      const outcome = recordOutcome(db, observedTarget('feed', source.id, source.feedUrl, source.monitorTransport), status.ok, httpStatus);
+      if (outcome) {
+        status.failures = outcome.failures;
+        status.lastSuccessAt = outcome.lastSuccessAt;
+        status.lastFailureAt = outcome.lastFailureAt;
       }
       const activity = 'feed-activity:' + source.id;
       const previous = db.getMeta(activity)?.split('|');
       status.watchingSince = previous?.[0] || status.checkedAt;
       status.lastContentAt = status.added ? status.checkedAt : previous?.[1] || undefined;
       if (!previous || status.added) db.setMeta(activity, [status.watchingSince, status.lastContentAt].join('|'));
-      feedStatus.set(source.id, status);
       results.push(status);
     }
     if (batch && !telegramFailure) acknowledgeTelegramSources(batch);
     // Forget sources that were removed or disabled.
-    for (const id of [...feedStatus.keys()]) if (!sources.some((s: any) => s.id === id)) feedStatus.delete(id);
+    feedStatus.set(db, results);
     if (db.currentRev() !== initialRev) changeBus.emit('rev', db.currentRev());
     return results;
-  })().finally(() => {
-    polling = null;
-  });
-  return polling;
+  })().finally(() => { polls.delete(db); });
+  polls.set(db, run);
+  return run;
 }
 import { moduleRule } from '../shared/moduleAccess';

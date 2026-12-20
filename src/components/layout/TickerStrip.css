@@ -31,6 +31,7 @@
   .follow-strip { display:grid; grid-template-columns:auto 1fr auto; gap:0 .4rem; }
   .follow-tag { max-inline-size:min(32vw, calc(100vw - 264px)); padding-inline:.35rem; }
   .follow-controls { grid-column:3; grid-row:1; }
+  .follow-strip:has(.follow-control:nth-child(6)) .follow-index { display:none; }
   .follow-story { grid-column:1/-1; padding:.1rem 0 .35rem; }
   .follow-control { min-width:clamp(35px,11vw,44px); height:40px; }
 }

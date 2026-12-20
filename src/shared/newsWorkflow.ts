@@ -127,6 +127,11 @@ export function contentDenial(item: Partial<NewsItem> | null | undefined, to: Ne
   if (!title || title === UNTITLED_NEWS || title.length < 5) {
     return { field: 'title', message: 'اكتب عنواناً فعلياً للخبر (5 أحرف على الأقل) قبل إرساله للمراجعة أو اعتماده أو نشره' };
   }
+  return newsBodyDenial(item);
+}
+
+/** The editor's live checklist evaluates copy even when the headline is not ready yet. */
+export function newsBodyDenial(item: Partial<NewsItem> | null | undefined): { field: 'content'; message: string } | null {
   const text = plainText(item?.content);
   if (item?.breakingRequest || item?.deskAlertCount !== undefined || text.includes('[عاجل من الميدان: يُستكمل النص في الديسك]')) {
     const line = plainText(item?.summary);

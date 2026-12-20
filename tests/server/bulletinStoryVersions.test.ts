@@ -21,6 +21,16 @@ type Agent = Awaited<ReturnType<typeof signIn>>;
 const sync = async (actor: Agent, op: object) => (await actor.post('/api/v1/data/sync').set(header).send({ ops: [op] })).body.results[0];
 const save = (actor: Agent, base: ReturnType<typeof row>, patch: object) => sync(actor, { c: 'bulletinStories', id: storyId, op: 'upsert', baseV: base.v, d: { ...base.d, ...patch } });
 
+it.each(['news', 'bulletinStories'] as const)('keeps the most recent signed copy when %s draft history rolls over', collection => {
+  const record = (version: number, status = 'DRAFT') => server.db.recordHistory(collection, 'rolling', version, { status }, 'usr-2', 'المراجع', 3);
+  record(1, 'APPROVED');
+  record(2); record(3); record(4);
+  expect(server.db.listHistory(collection, 'rolling').map(v => v.version)).toEqual([4, 3, 1]);
+  record(5, 'APPROVED');
+  record(6); record(7); record(8);
+  expect(server.db.listHistory(collection, 'rolling').map(v => v.version)).toEqual([8, 7, 5]);
+});
+
 it('lets a rank move coexist with another editor’s text lock and preserves both edits', async () => {
   const writer = await signIn('journalist');
   const editor = await signIn('editor');

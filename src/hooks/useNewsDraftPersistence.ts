@@ -1,3 +1,4 @@
+import { workspaceDraftStorage, sharedTerminalEnabled } from '../services/sharedTerminal';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useUnsavedChangesGuard } from './useUnsavedChangesGuard';
 
@@ -33,8 +34,8 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
       try {
         const savedAt = new Date();
         const originalDraft = recovery.current?.key === key ? recovery.current.original : undefined;
-        const created = draftKey.startsWith('nrcs_record_draft:') && !localStorage.getItem(draftKey);
-        localStorage.setItem(draftKey, JSON.stringify({ ...fields, savedAt: savedAt.toISOString(), baseUpdatedAt, originalDraft }));
+        const created = draftKey.startsWith('nrcs_record_draft:') && !workspaceDraftStorage().getItem(draftKey);
+        workspaceDraftStorage().setItem(draftKey, JSON.stringify({ ...fields, savedAt: savedAt.toISOString(), baseUpdatedAt, originalDraft }));
         if (created) window.dispatchEvent(new Event('madar-record-draft'));
         if (report) {
           setDraftStorageFailed(false);
@@ -52,6 +53,10 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
   useLayoutEffect(() => () => { persistRef.current(draftKey, false); }, [draftKey]);
   useUnsavedChangesGuard(isDirty, { onBeforeUnload: () => persistRef.current(draftKey, true) });
   useEffect(() => {
+    if (sharedTerminalEnabled()) {
+      persistRef.current(draftKey, true);
+      return;
+    }
     const timer = window.setTimeout(() => persistRef.current(draftKey, true), 400);
     return () => window.clearTimeout(timer);
   }, [serializedFields, draftKey, baseUpdatedAt, canPersist]);
@@ -61,13 +66,13 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
     try {
       if (expectedSnapshot !== undefined) {
         // An old in-flight save must not clear a newer edit written after this editor was left.
-        const raw = localStorage.getItem(draftKey);
+        const raw = workspaceDraftStorage().getItem(draftKey);
         if (raw) {
           const { savedAt: _saved, baseUpdatedAt: _base, originalDraft: _original, ...storedFields } = JSON.parse(raw);
           if (JSON.stringify(storedFields) !== expectedSnapshot) return false;
         }
       }
-      localStorage.removeItem(draftKey);
+      workspaceDraftStorage().removeItem(draftKey);
       if (draftKey.startsWith('nrcs_record_draft:')) window.dispatchEvent(new Event('madar-record-draft'));
       recovery.current = undefined;
       return true;

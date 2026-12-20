@@ -1092,6 +1092,8 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2 no-print">
             {stationSelect(handoverStationId, setHandoverStationId, 'كل المحطات')}
+            {RbacService.hasPermission(currentUser, 'handover.view') && RbacService.canOpenScreen(currentUser, 'roster') &&
+              <button type="button" className={TOOL} onClick={() => navigateTo.emit('/roster/handover')}>مراجعة تسليم الوردية وتأكيد الاستلام</button>}
             <select aria-label="مدة المناوبة" value={shiftHours} onChange={(e) => setShiftHours(Number(e.target.value))} className={SELECT}>
               {[6, 8, 12, 24].map((h) => (
                 <option key={h} value={h}>آخر {countLabel(h, AR.hour)}</option>

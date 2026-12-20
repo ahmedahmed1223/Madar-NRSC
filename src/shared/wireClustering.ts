@@ -1,4 +1,5 @@
-import { tokenize } from './arabicSearch';
+import { foldArabic, tokenize } from './arabicSearch';
+import type { WireItem } from '../types';
 
 const ARABIC_STOPWORDS = new Set([
   'من', 'في', 'علي', 'الي', 'عن', 'مع', 'ان', 'هذا', 'هذه', 'التي', 'الذي',
@@ -24,6 +25,57 @@ export interface WireCluster<T extends ClusterableWire> {
   members: T[];
   agencies: string[];
   sourcesCount: number;
+}
+
+export function publicWireLink(link?: string): string | undefined {
+  if (!link) return;
+  try {
+    const url = new URL(link);
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch { /* An unsigned manual observation may have no link. */ }
+}
+
+/** Count one report per agency, including multiple feeds and manual observations attributed
+ * to the same agency. Reposted links provide one indication, never independent confirmation. */
+export function risingWires(wires: readonly WireItem[], now: number, minimum = 3, minutes = 10) {
+  if (!Number.isInteger(minimum) || minimum < 2 || minimum > 10 ||
+      !Number.isInteger(minutes) || minutes < 1 || minutes > 60) return [];
+  const arrival = (wire: WireItem) => Date.parse(wire.fetchedAt || wire.publishedAt);
+  const recent = wires.filter(w => {
+    const age = now - arrival(w);
+    return !w.deletedAt && (!w.manual || w.observedSourceId) && age >= 0 && age <= minutes * 60_000;
+  }).sort((a, b) => arrival(b) - arrival(a));
+  if (recent.length < minimum) return [];
+  // Group by arrival rather than the local clock or an agency's publication timezone.
+  return clusterWires(recent, { windowHours: Infinity }).flatMap(cluster => {
+    const ids = new Set<string>();
+    const names = new Set<string>();
+    const links = new Set<string>();
+    const reports = cluster.members.filter(w => {
+      const id = w.manual ? w.observedSourceId : w.sourceId;
+      const name = foldArabic(w.sourceName);
+      const link = publicWireLink(w.link)?.split('#')[0];
+      if (!id || id === 'manual' || !name || ids.has(id) || names.has(name) || link && links.has(link)) return false;
+      names.add(name);
+      ids.add(id);
+      if (link) links.add(link);
+      return true;
+    });
+    return reports.length >= minimum ? [reports] : [];
+  });
+}
+
+/** Keep attribution beside editorial notes. No source URL becomes part of the public copy. */
+export function risingDraft(reports: WireItem[]) {
+  const primary = reports.find(w => w.flash) ?? reports[0];
+  const points = new Map<string, string>();
+  const sources = reports.map(report => {
+    const point = (report.summary?.trim() || report.title).split(/[\n.!؟]/, 1)[0].trim().slice(0, 350);
+    const normalized = foldArabic(point);
+    if (normalized && !points.has(normalized)) points.set(normalized, point);
+    return [report.sourceName, publicWireLink(report.link) ?? '/wires/' + encodeURIComponent(report.id)].join(' · ');
+  });
+  return { wire: { ...primary, link: publicWireLink(primary.link), summary: [...points.values()].join('\n').slice(0, 4000) }, sources };
 }
 
 function wireTokenSet(wire: ClusterableWire): Set<string> {

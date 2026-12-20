@@ -1,3 +1,5 @@
+import { episodeWindow } from './schedule';
+
 /**
  * How a producer builds an episode: a brief, topics (محاور) that group segments,
  * guests with roles and a booking pipeline, questions tied to a segment and a guest,
@@ -121,24 +123,18 @@ export function episodeGuestList(episode: any): any[] {
 export const guestSegments = (episode: any, guestId: string) =>
   (episode?.rundown || []).filter((s: any) => segmentGuests(s).some((g) => g.guestId === guestId));
 
-const minutesOf = (hhmm?: string) => {
-  const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || '');
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
-};
-
 /** Other episodes airing at an overlapping time that have the same guest. */
 export function guestClashes(episode: any, guestId: string, allEpisodes: any[]): any[] {
   const day = (episode?.broadcastDate || '').slice(0, 10);
-  const start = minutesOf(episode?.startTime);
-  const end = minutesOf(episode?.endTime);
+  if (!day || !guestId || episode.deletedAt || ['CANCELLED', 'ARCHIVED'].includes(episode.status)) return [];
+  const slot = episodeWindow({ ...episode, broadcastDate: day });
   return allEpisodes.filter((other) => {
     if (!other || other.id === episode.id || other.deletedAt || ['CANCELLED', 'ARCHIVED'].includes(other.status)) return false;
-    if ((other.broadcastDate || '').slice(0, 10) !== day) return false;
     if (!episodeGuestList(other).some((g) => guestKey(g) === guestId && bookingStatusOf(g) !== 'DECLINED')) return false;
-    const os = minutesOf(other.startTime);
-    const oe = minutesOf(other.endTime);
-    if (start === null || end === null || os === null || oe === null) return true;
-    return os < end && start < oe;
+    const otherDay = (other.broadcastDate || '').slice(0, 10);
+    const candidate = episodeWindow({ ...other, broadcastDate: otherDay });
+    if (!slot || !candidate) return day === otherDay;
+    return candidate.start < slot.end && slot.start < candidate.end;
   });
 }
 

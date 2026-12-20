@@ -24,7 +24,9 @@ import { ApiDomainDeps, getReferencedSnapshot, getSnapshot, getStored, setStored
 export interface WireFeedStatus {
   sourceId: string;
   sourceName: string;
-  feedUrl: string;
+  failures?: number;
+  lastSuccessAt?: string;
+  lastFailureAt?: string;
   ok: boolean;
   message: string;
   added: number;

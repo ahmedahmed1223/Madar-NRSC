@@ -1,7 +1,8 @@
 import type { Episode, Guest } from '../types';
-import { segmentGuests } from './episodePlan';
+import { guestKey, segmentGuests } from './episodePlan';
 import type { OnAirState } from './onair';
 import { stationWall } from './stationTime';
+import type { TechnicalCheckStatus } from './guestFollowUp';
 
 export interface GuestAppearance {
   episodeId: string;
@@ -9,6 +10,7 @@ export interface GuestAppearance {
   programName: string;
   date: string;
   topics: string[];
+  connectionQuality?: TechnicalCheckStatus;
 }
 
 export function airedGuestAppearances(episodes: Episode[], states: OnAirState[], zone?: string) {
@@ -29,7 +31,10 @@ export function airedGuestAppearances(episodes: Episode[], states: OnAirState[],
       }
     }
     for (const [id, topics] of topicsByGuest) {
-      const entry = { episodeId: episode.id, episodeTitle: episode.title, programName: episode.programName || state.programName || '', date, topics: [...topics] };
+      const booking = episode.guests?.find(guest => guestKey(guest) === id);
+      const check = booking && 'technicalCheckStatus' in booking ? booking.technicalCheckStatus : undefined;
+      const entry = { episodeId: episode.id, episodeTitle: episode.title, programName: episode.programName || state.programName || '', date, topics: [...topics],
+        ...(check ? { connectionQuality: check } : {}) };
       const history = appearances.get(id) || [];
       history.push(entry);
       appearances.set(id, history);

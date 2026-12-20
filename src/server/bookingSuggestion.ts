@@ -1,4 +1,6 @@
 import { SINGLETON_ID } from '../shared/collections';
+import { broadcastSlots } from './bookingSchedule';
+import { studioSlotInterval } from '../shared/bookingSchedule';
 import { stationTimeZone } from '../shared/dates';
 import { explicitBookingInstant } from '../shared/planning';
 import { stationsOf } from '../shared/stations';
@@ -32,6 +34,12 @@ export function bookingSuggestion(db: NewsroomDatabase, auth: AuthContext, resou
   if (rows.length > SCAN_LIMIT) return { kind: 'unknown' as const };
   const busy: { start: number; end: number }[] = [];
   const horizon = start + 48 * HOUR;
+  if (resource.kind === 'STUDIO') {
+    for (const slot of broadcastSlots(db, start, horizon, timeZone)) {
+      const interval = studioSlotInterval(slot, resource, timeZone);
+      if (interval && interval.start < horizon && interval.end > start) busy.push(interval);
+    }
+  }
   for (const { d } of rows) {
     if (d.deletedAt || d.status === 'CANCELLED') continue;
     if (!explicitBookingInstant(d.start) || !explicitBookingInstant(d.end)) return { kind: 'unknown' as const };

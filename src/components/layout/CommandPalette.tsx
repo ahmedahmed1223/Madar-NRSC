@@ -18,7 +18,7 @@ import { useSectionOrder } from '../../hooks/useSectionOrder';
 import { defaultLauncherFilters, launcherScope, matchesLauncherScope, type LauncherScope } from '../../shared/launcherScope';
 import { stationsOf } from '../../shared/stations';
 import { commandShortcutScopeKey, loadCommandShortcuts, saveCommandShortcuts } from '../../services/commandShortcuts';
-import { matchesQuery } from '../../shared/search';
+import { matchesQuery, matchesRecordQuery } from '../../shared/search';
 import { buildVocabulary, completeQuery, didYouMean, matchingRecentSearches, FEW_RESULTS } from '../../shared/arabicSearch';
 import { bulletinKindName, BULLETIN_STATUSES } from '../../shared/bulletins';
 import { cardKindName, CARD_STATUSES } from '../../shared/productionCards';
@@ -235,7 +235,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       if (canOpen('work-calendar') && matchesQuery(searchTerm, 'تقويم العمل', 'موعد يوم أسبوع شهر')) actions.push({ key: 'a-calendar', group: ACTIONS_GROUP, icon: CheckSquare, title: 'فتح تقويم العمل', open: run(() => onOpenLink('/work-calendar')) });
     }
     const allowedScreens = onNavigate
-      ? QUICK_SCREENS.filter(screen => canOpen(screen.nav) && matchesQuery(searchTerm, screen.label, screen.keywords))
+      ? QUICK_SCREENS.filter(screen => canOpen(screen.nav) && matchesRecordQuery(searchTerm, screen.nav, screen.label, screen.keywords))
       : [];
     const screenById = new Map(allowedScreens.map(screen => [screen.nav, screen]));
     const shortcutIds = shortcutKey && shortcuts.owner === shortcutKey && !searchTerm.trim() ? shortcuts.ids : [];
@@ -281,7 +281,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const cards = canScreen('cards') ? r.cards : [];
     const extra: Result[] = [];
     const matchingMedia = onOpenLink && canOpen('media') ? ApiService.getMedia().filter(asset =>
-      matchesQuery(searchTerm, asset.title, asset.fileName, asset.description, ...(asset.tags || []))) : [];
+      matchesRecordQuery(searchTerm, asset.id, asset.title, asset.fileName, asset.description, ...(asset.tags || []))) : [];
     if (onOpenLink && currentUser) {
       if (canOpen('personal-notes')) for (const note of ApiService.getPersonalNotes()) if (note.ownerId === currentUser.id && matchesQuery(searchTerm, note.title, note.body)) extra.push({ scope: launcherScope(note), key: `note-${note.id}`, group: 'ملاحظاتي', icon: FileText, title: note.title, meta: note.body.slice(0, 150), open: run(() => onOpenLink(`/personal-notes/${encodeURIComponent(note.id)}`)) });
       if (canOpen('personal-tasks')) for (const task of ApiService.getPersonalTasks()) if (task.ownerId === currentUser.id && matchesQuery(searchTerm, task.title, task.notes)) extra.push({ scope: launcherScope(task), key: `pt-${task.id}`, group: 'مهامي الشخصية', icon: CheckSquare, title: task.title, meta: task.notes.slice(0, 150), open: run(() => onOpenLink(`/personal-tasks/${encodeURIComponent(task.id)}`)) });

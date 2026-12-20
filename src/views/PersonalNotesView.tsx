@@ -1,3 +1,4 @@
+import { workspaceDraftStorage, sharedTerminalEnabled } from '../services/sharedTerminal';
 import { NoteText } from '../components/notes/NoteText';
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Archive, ArchiveRestore, Copy, ListChecks, Pin, PinOff, Plus, Search, StickyNote, Trash2, Undo2 } from 'lucide-react';
@@ -62,9 +63,9 @@ function ConnectedNotes({ userId, ...focus }: { userId: string } & FocusProps) {
     loadDrafts: async () => {
       const load = () => {
         assertCurrent();
-        const stored = JSON.parse(localStorage.getItem(draftKey) ?? 'null');
+        const stored = JSON.parse(workspaceDraftStorage().getItem(draftKey) ?? 'null');
         const drafts = readNoteDrafts(stored);
-        if (stored && !Array.isArray(stored)) localStorage.setItem(draftKey, JSON.stringify(drafts));
+        if (stored && !Array.isArray(stored)) workspaceDraftStorage().setItem(draftKey, JSON.stringify(drafts));
         return drafts;
       };
       return navigator.locks ? navigator.locks.request(draftKey, load) : load();
@@ -72,10 +73,10 @@ function ConnectedNotes({ userId, ...focus }: { userId: string } & FocusProps) {
     storeDraft: async (id, draft, expected) => {
       const save = () => {
         assertCurrent();
-        const stored = JSON.parse(localStorage.getItem(draftKey) ?? 'null');
+        const stored = JSON.parse(workspaceDraftStorage().getItem(draftKey) ?? 'null');
         const drafts = updateNoteDraft(stored, id, draft, expected);
-        if (drafts) localStorage.setItem(draftKey, JSON.stringify(drafts));
-        else localStorage.removeItem(draftKey);
+        if (drafts) workspaceDraftStorage().setItem(draftKey, JSON.stringify(drafts));
+        else workspaceDraftStorage().removeItem(draftKey);
       };
       if (navigator.locks) await navigator.locks.request(draftKey, save);
       else save();
@@ -359,7 +360,7 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
           localStatus={status || (draftStorage === 'error'
             ? <p role="alert" className="text-sm text-rose-800">تعذّر حفظ المسودة على هذا الجهاز. احفظ الملاحظة قبل الإغلاق.</p>
             : ((draftStorage === 'saving' || (draftStorage === 'saved' && recoverableDraft?.id === draft.id)) &&
-              <p role="status" className="text-xs text-slate-600">{draftStorage === 'saving' ? 'جارٍ حفظ المسودة…' : 'المسودة محفوظة على هذا الجهاز.'}</p>))} />}
+              <p role="status" className="text-xs text-slate-600">{draftStorage === 'saving' ? 'جارٍ حفظ المسودة…' : sharedTerminalEnabled() ? 'مسودة مؤقتة حتى تُغلق الصفحة.' : 'المسودة محفوظة على هذا الجهاز.'}</p>))} />}
       </FormPage>
     </div>
   );

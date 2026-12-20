@@ -16,10 +16,11 @@ const STATUSES = {
 } as const;
 type Status = keyof typeof STATUSES;
 
-export function MonitorPlayer({ channel, muted, onStatus }: {
+export function MonitorPlayer({ channel, muted, onStatus, onPlayback }: {
   channel: MonitorChannel;
   muted: boolean;
   onStatus?: (playing: boolean) => void;
+  onPlayback?: (playing: boolean) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
@@ -29,6 +30,18 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
   const sequence = useRef(0);
   const onStatusRef = useRef(onStatus);
   onStatusRef.current = onStatus;
+  const playbackRef = useRef(onPlayback);
+  playbackRef.current = onPlayback;
+  const evidence = useRef<boolean | undefined>(undefined);
+
+  useEffect(() => {
+    if (status === 'loading') evidence.current = undefined;
+    if (status !== 'playing' && status !== 'frozen' && status !== 'error') return;
+    const playing = status === 'playing';
+    if (evidence.current === playing) return;
+    evidence.current = playing;
+    playbackRef.current?.(playing);
+  }, [status]);
 
   useEffect(() => {
     const handle = (event: MessageEvent) => {

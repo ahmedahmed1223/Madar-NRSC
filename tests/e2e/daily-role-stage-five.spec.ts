@@ -74,6 +74,8 @@ test('the dashboard shows each summary only to the appropriate permissions', asy
   try {
     const adminPanel = admin.page.locator('#admin-exception-summary');
     const viewerPanel = reader.page.locator('#approved-material-summary');
+    await admin.page.getByRole('tab', { name: 'مؤشرات الإدارة', exact: true }).click();
+    await expect(reader.page.getByRole('tab', { name: 'مؤشرات الإدارة', exact: true })).toHaveCount(0);
     await expect(adminPanel.getByText('أخطاء النظام')).toBeVisible();
     await expect(admin.page.locator('#approved-material-summary')).toHaveCount(0);
     await expect(reader.page.locator('#admin-exception-summary')).toHaveCount(0);

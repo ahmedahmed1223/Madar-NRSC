@@ -975,7 +975,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </section>
         ) : (
         <div className="overflow-x-auto">
-          <SizedTable preference="news" data-news-list data-density={listPreferences.density} className="workspace-dense-table w-full table-fixed text-right text-xs sm:table-auto">
+          <SizedTable preference="news" data-news-list data-density={listPreferences.density} className="workspace-dense-table max-sm:border-separate max-sm:border-spacing-y-2 max-sm:[&_tbody_tr]:outline max-sm:[&_tbody_tr]:outline-slate-200 max-sm:[&_tbody_tr]:-outline-offset-1 max-sm:[&_tbody_tr]:rounded-lg w-full table-fixed text-right text-xs sm:table-auto">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th scope="col" className="w-13 px-1 text-center sm:w-10 sm:px-3">

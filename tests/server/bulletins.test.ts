@@ -67,7 +67,16 @@ describe('bulletins', () => {
     expect(row('bulletinStories', 'bst-1').d.status).toBe('APPROVED');
 
     // Sent back to the writer with a note.
+    const lastApproved = row('bulletinStories', 'bst-1');
+    const blank = await sync(editor, [put('bulletinStories', { ...lastApproved.d, status: 'DRAFT', returnNote: '  \n ' }, lastApproved.v)]);
+    expect(blank.body.results[0]).toMatchObject({ ok: false, code: 'INVALID' });
+    expect(row('bulletinStories', 'bst-1').v).toBe(lastApproved.v);
     await sync(editor, [put('bulletinStories', { ...row('bulletinStories', 'bst-1').d, status: 'DRAFT', returnNote: 'اختصر المقدمة' }, row('bulletinStories', 'bst-1').v)]);
+    const returned = row('bulletinStories', 'bst-1');
+    expect(returned.d).toMatchObject({ returnedById: 'usr-2', returnedByName: expect.any(String), returnedAt: expect.any(String) });
+    expect(server.db.getHistoryVersion('bulletinStories', 'bst-1', lastApproved.v)).toMatchObject({ status: 'APPROVED', script: lastApproved.d.script });
+    await sync(journalist, [put('bulletinStories', { ...returned.d, returnNote: 'ملاحظة مغيّرة', returnedByName: 'محرر آخر', script: 'المقدمة المختصرة' }, returned.v)]);
+    expect(row('bulletinStories', 'bst-1').d).toMatchObject({ returnNote: 'اختصر المقدمة', returnedByName: returned.d.returnedByName, script: 'المقدمة المختصرة' });
     expect(server.db.listCollection('notifications').some((n) => n.d.userId === 'usr-3' && n.d.message.includes('اختصر المقدمة'))).toBe(true);
   });
 

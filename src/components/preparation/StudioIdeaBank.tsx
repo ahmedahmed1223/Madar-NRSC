@@ -1,4 +1,6 @@
 import { relatedIdea } from '../../shared/editorialIdeaBank';
+import { knowledgeLines, knowledgeNames, knowledgeSchema } from '../../shared/editorialKnowledge';
+import { KnowledgeFields, KnowledgePreview } from './KnowledgeFields';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Clock3, Edit2, Plus, RefreshCw, Search, UserRound, Users, X } from 'lucide-react';
 import { Badge } from '../common/Badge';
@@ -12,6 +14,7 @@ import type { EditorialIdea, IdeaBankAction, IdeaBankDomain, IdeaBankList, IdeaB
 export type IdeaSeed = Partial<IdeaText> & { source?: { wireId: string; version: number } };
 export type IdeaProgrammeOption = Pick<ProgrammeIdeaTarget, 'programId' | 'programVersion'> & { name: string };
 type Form = {
+  template?: boolean;
   draft: IdeaText;
   requestId: string;
   source?: IdeaSeed['source'];
@@ -35,6 +38,7 @@ const formFields = [
 
 const initialForm = (seed?: IdeaSeed, existing?: EditorialIdea): Form => ({
   draft: {
+    knowledge: existing?.knowledge,
     title: (existing?.title ?? seed?.title ?? '').slice(0, limits.title),
     angle: (existing?.angle ?? seed?.angle ?? '').slice(0, limits.angle),
     reason: (existing?.reason ?? seed?.reason ?? '').slice(0, limits.reason),
@@ -151,8 +155,18 @@ export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavig
 
   const save = () => {
     if (!form) return;
-    const draft = { title: form.draft.title.trim(), angle: form.draft.angle.trim(), reason: form.draft.reason.trim() };
-    if (Object.values(draft).some(value => value.length < 3)) {
+    const parsed = knowledgeSchema.optional().safeParse(form.draft.knowledge);
+    if (!parsed.success) {
+      setFeedback({ error: true, message: 'أكمل حقول القالب واكتب القيم الرقمية وروابط المراجع بصيغة http أو https.' });
+      return;
+    }
+    const knowledge = parsed.data;
+    const draft = { title: form.draft.title.trim(), angle: form.draft.angle.trim(), reason: form.draft.reason.trim(), knowledge };
+    if (knowledge) {
+      draft.angle = (knowledgeNames[knowledge.kind] + ' · ' + knowledgeLines(knowledge)[0]).slice(0, limits.angle);
+      draft.reason = ('المراجع · ' + knowledge.references.map(row => row.label).join('، ')).slice(0, limits.reason);
+    }
+    if ([draft.title, draft.angle, draft.reason].some(value => value.length < 3)) {
       setFeedback({ error: true, message: 'اكتب ثلاثة أحرف على الأقل في العنوان والزاوية والسبب.' });
       return;
     }
@@ -204,7 +218,8 @@ export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavig
     }}>{title}</a>
   );
   const ideas = (list?.ideas || []).filter(idea => (area === 'mine' ? idea.ownerId === userId : idea.visibility === 'team') &&
-    (!status || status === idea.status) && matchesQuery(query, idea.title, idea.angle, idea.reason, idea.source?.name));
+    (!status || status === idea.status) && matchesQuery(query, idea.title, idea.angle, idea.reason, idea.source?.name,
+      idea.knowledge && knowledgeLines(idea.knowledge).join(' ')));
 
   return (
     <section aria-labelledby="studio-ideas-title" className="min-w-0 rounded-xl border border-slate-200 bg-white">
@@ -214,6 +229,9 @@ export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavig
           {list?.canCreate && <button type="button" className={primary} disabled={busy} onClick={() => { setFeedback(undefined); setForm(initialForm()); }}>
             <Plus size={16} aria-hidden="true" />فكرة جديدة
           </button>}
+          {list?.canCreate && <button type="button" className={button} disabled={busy} onClick={() => {
+            setFeedback(undefined); setForm({ ...initialForm(), template: true });
+          }}><BookmarkPlus size={16} aria-hidden />قالب معرفي</button>}
           <button type="button" className={button} disabled={busy} onClick={refresh} aria-label="تحديث بنك الأفكار">
             <RefreshCw size={16} aria-hidden="true" />
           </button>
@@ -257,8 +275,10 @@ export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavig
                 <time className="text-xs text-slate-600" dateTime={idea.updatedAt}>{arabicDate(idea.updatedAt.slice(0, 10))}</time>
               </div>
               <h3 className="wrap-anywhere font-bold text-slate-900">{idea.title}</h3>
-              <p className="whitespace-pre-line wrap-anywhere text-sm text-slate-800">{idea.angle}</p>
-              <p className="whitespace-pre-line wrap-anywhere text-xs text-slate-600">{idea.reason}</p>
+              {idea.knowledge ? <KnowledgePreview value={idea.knowledge} /> : <>
+                <p className="whitespace-pre-line wrap-anywhere text-sm text-slate-800">{idea.angle}</p>
+                <p className="whitespace-pre-line wrap-anywhere text-xs text-slate-600">{idea.reason}</p>
+              </>}
               {idea.source && <div className="flex flex-wrap items-center gap-x-2">
                 <span className="text-xs text-slate-600">{idea.source.name}</span>
                 {link(idea.source.path, idea.source.title)}
@@ -292,15 +312,18 @@ export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavig
           {query || status ? 'لا توجد أفكار مطابقة للبحث.' : area === 'team' ? 'لا توجد أفكار مشتركة في فريقك حاليًا.' : 'لا توجد أفكار محفوظة بعد. اختر «فكرة جديدة» أو احفظ مقترحًا من المساعد.'}
         </p>}
       </>}
-      {form && <Modal isOpen onClose={() => { if (!busy) { setFeedback(undefined); setForm(undefined); } }} title={form.existing ? 'تعديل الفكرة' : 'حفظ فكرة'} maxWidth="lg">
+      {form && <Modal isOpen onClose={() => { if (!busy) { setFeedback(undefined); setForm(undefined); } }} title={form.template || form.draft.knowledge ? 'قالب معرفي' : form.existing ? 'تعديل الفكرة' : 'حفظ فكرة'} maxWidth="lg">
         <form className="space-y-3" onSubmit={event => { event.preventDefault(); save(); }}>
-          {formFields.map(({ key, label }) => <label key={key} className="block space-y-1 text-sm font-semibold text-slate-900">
+          {formFields.filter(({ key }) => key === 'title' || (!form.template && !form.draft.knowledge)).map(({ key, label }) => <label key={key} className="block space-y-1 text-sm font-semibold text-slate-900">
             <span>{label}</span>
             {key === 'title' ? <input required maxLength={limits[key]} className={field} value={form.draft[key]}
               onChange={event => setForm({ ...form, draft: { ...form.draft, [key]: event.target.value } })} />
               : <textarea required maxLength={limits[key]} rows={3} className={field} value={form.draft[key]}
                 onChange={event => setForm({ ...form, draft: { ...form.draft, [key]: event.target.value } })} />}
           </label>)}
+          {(form.template || form.draft.knowledge) && <KnowledgeFields value={form.draft.knowledge} fixed={!!form.existing}
+            onChange={knowledge => setForm({ ...form, draft: { ...form.draft, knowledge } })} />}
+          {(form.template || form.draft.knowledge) && <p className="text-xs text-slate-600">بعد القبول يمكنك اختيار النص وإدراجه من محرّر قصة النشرة أو فقرة الحلقة.</p>}
           {list?.ideas.filter(i => i.id !== form.existing?.id && relatedIdea(i.title, form.draft.title)).map(i =>
             <p key={i.id} className="bg-amber-50 p-2 text-sm">فكرة مشابهة · {i.title} — {i.angle}</p>)}
           {form.source && <p className="text-xs text-slate-600">يرتبط الاقتراح بنسخة من المادة الواردة التي راجعتها.</p>}
@@ -315,7 +338,7 @@ export function StudioIdeaBank({ domain, userId, seed, programmeOptions, onNavig
           <p className="text-xs text-slate-600">{form.existing ? 'ترجع الفكرة إلى المراجعة بعد تعديل مضمونها.' : 'تُحفظ الفكرة خاصة. يمكنك مشاركتها بعد الحفظ.'}</p>
           {feedback?.error && <p role="alert" className="text-sm text-rose-700">{feedback.message}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="submit" className={primary} disabled={busy || !list?.canCreate}>{busy ? 'جارٍ الحفظ…' : 'حفظ الفكرة'}</button>
+            <button type="submit" className={primary} disabled={busy || !list?.canCreate}>{busy ? 'جارٍ الحفظ…' : form.template || form.draft.knowledge ? 'حفظ القالب' : 'حفظ الفكرة'}</button>
             <button type="button" className={button} disabled={busy} onClick={() => { setFeedback(undefined); setForm(undefined); }}>إلغاء</button>
           </div>
         </form>

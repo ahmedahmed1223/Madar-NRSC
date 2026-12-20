@@ -1,3 +1,4 @@
+import { workspaceDraftStorage } from '../../services/sharedTerminal';
 import { HandoverTaskTransfers } from './HandoverTaskTransfers';
 import { OpenNewsPicker, HandoverNewsReview, NewsReferenceFields, type NewsSelection } from './HandoverNews';
 import { dataStore } from '../../services/dataStore';
@@ -21,7 +22,7 @@ import { newId } from '../../shared/ids';
 import { DEPARTMENTS, departmentName, isDepartmentId } from '../../shared/departments';
 import { SHIFTS, shiftName } from '../../shared/roster';
 import { suggestHandoverShifts } from '../../shared/roster';
-import { endingShift, suggestedReferences } from '../../shared/handoverSuggestion';
+import { endingShift, shiftDigest } from '../../shared/handoverSuggestion';
 import { stationTimeZone, addDaysIso } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
 import { HANDOVER_REFERENCE_LIMIT, editableReference } from '../../shared/shiftHandovers';
@@ -50,10 +51,12 @@ function shiftPreview(user: User, rows: HandoverRow[]) {
   const { now, zone, roster } = shiftContext(user);
   const result = endingShift(now, zone, scope, roster, rows.map(row => row.d));
   if (!result) return;
-  const references = suggestedReferences(scope,
-    RbacService.hasPermission(user, 'news.view') ? apiService.getNews() : [],
-    RbacService.hasPermission(user, 'tasks.view') ? apiService.getTasks() : []);
-  return { ...result, references, zone, departmentId: scope.departmentId };
+  const can = (code: string) => RbacService.hasPermission(user, code);
+  const digest = shiftDigest(scope, +now, zone, can('news.view') ? apiService.getNews() : [],
+    can('tasks.view') ? apiService.getTasks() : [],
+    can('rundown.view') || can('bulletins.edit') || can('bulletins.manage') ? apiService.getBulletins() : [],
+    can('programs.view') || can('episodes.view') ? apiService.getEpisodes() : []);
+  return { ...result, ...digest, zone, departmentId: scope.departmentId };
 }
 const blank = (user: User): HandoverDraftInput => {
   const departmentId = isDepartmentId(user.departmentId) ? user.departmentId : 'newsroom';
@@ -257,7 +260,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
     try {
       const row = await apiService.getShiftHandover(id);
       session.clearDraft();
-      try { localStorage.removeItem(`madar-form-draft:v1:handover:${currentUser.id}:${id}`); } catch { /* Keep confirmed read usable. */ }
+      try { workspaceDraftStorage().removeItem(`madar-form-draft:v1:handover:${currentUser.id}:${id}`); } catch { /* Keep confirmed read usable. */ }
       unknown.current = null; setConflict(false); clearConfirmedDraft.current = true;
       setSelected(row); setBaseV(row.v); setDraft(row.d.state === 'DRAFT' && row.d.references.every(r => r.available) ? editable(row) : null);
       setMessage('حُمّلت النسخة الحالية من الخادم');
@@ -355,9 +358,10 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
       <div className="min-w-0 flex-1 basis-64">
         <strong>{preview.title}</strong>
         <p>تنتهي ورديتك عند <bdi>{preview.end}</bdi> بتوقيت <bdi>{preview.zone}</bdi>.
-          {preview.references.length > 0 && <> لديك {preview.references.length} من الأخبار والمهام المفتوحة.
-            {preview.references.length > HANDOVER_REFERENCE_LIMIT && <> ستُدرج أول {HANDOVER_REFERENCE_LIMIT} فقط.</>}</>}
+          {preview.references.length > 0 && <> مراجع مقترحة ({preview.references.length}).</>}
         </p>
+        <p className="my-1 whitespace-pre-line">{preview.note}</p>
+        {preview.omitted > 0 && <p className="text-amber-800">تجاوز الحدّ ({preview.omitted}). راجع المراجع المتبقية في تسليم إضافي.</p>}
         <p className="text-xs text-slate-600">راجع المراجع واحذف ما لا تريد مشاركته قبل الحفظ. تبقى المسؤوليات كما هي.</p>
       </div>
       <button type="button" className={button} onClick={() => {
@@ -367,7 +371,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
         }
         setMessage(''); setConflict(false); setAiUndoNote(null); setReference(''); setBaseV(undefined);
         setDraft({ id: newId('handover'), schemaVersion: 1, departmentId: fresh.departmentId,
-          ...fresh.shifts, title: fresh.title, note: '', references: fresh.references.slice(0, HANDOVER_REFERENCE_LIMIT) });
+          ...fresh.shifts, title: fresh.title, note: fresh.note, references: fresh.references });
       }}>مراجعة المسودة المقترحة</button>
     </aside>}
     <div className="flex flex-wrap gap-2">
@@ -448,6 +452,8 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
           if (ref.collection === 'bulletinStories') { const story = apiService.getBulletinStories().find(s => s.id === ref.id); if (!story) { setMessage('المرجع غير متاح حالياً'); return; } try { sessionStorage.setItem('madar-open-bulletin-story', ref.id); } catch { /* Navigation remains available. */ } onNavigate(`/bulletins/${encodeURIComponent(story.bulletinId)}`); }
           else onNavigate(`/${ref.collection === 'productionCards' ? 'cards' : ref.collection}/${encodeURIComponent(ref.id)}`);
         }}><ExternalLink size={16} />{ref.title}</button><p className="whitespace-pre-wrap">{ref.note}</p>
+          {ref.atPublication && ref.atPublication.title !== ref.title &&
+            <p className="text-xs text-slate-600">العنوان عند التسليم · <bdi>{ref.atPublication.title}</bdi></p>}
           {ref.work && <HandoverReferenceStatus work={ref.work} />}
           {ref.collection === 'tasks' && receiptState === 'pending' && <label className="flex min-h-11 items-center gap-2">
             <input type="checkbox" disabled={pending || !isOnline} checked={receivedTasks.includes(ref.id)}
@@ -461,6 +467,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
           {selected.d.state === 'PUBLISHED' && <WorkspaceAssistant key={selected.id} handoverId={selected.id} onNavigate={onNavigate} />}
           {selected.d.state === 'PUBLISHED' && <><h3 className="text-sm font-bold">الاستلام ({selected.receipts.length})</h3>{selected.recipients.map(r => <p key={r.userId} className="text-sm text-slate-600">{r.userName} · {r.received ? 'أكد الاستلام' : 'لم يؤكد الاستلام'}</p>)}{selected.receipts.map(r => <p key={r.id} className="text-sm text-slate-600 break-words">{r.userName} · {new Date(r.createdAt).toLocaleString('ar')} {r.note}</p>)}{receiptState === 'confirmed' && <p className="text-sm font-semibold text-emerald-700">تم تأكيد استلامك.</p>}{receiptState === 'pending' && <p className="text-xs text-slate-600">يُسجَّل تأكيدك في التسليم. تبقى حالة المهام والإنجازات كما هي.</p>}{receiptState === 'pending' && <label className="block text-sm font-semibold">ملاحظة الاستلام<textarea className={control} maxLength={500} value={receiptNote} disabled={pending || !isOnline} onChange={e => setReceiptNote(e.target.value)} /></label>}</>}
         </div>}
+        {selected?.d.publicationDigest && <p className="text-xs text-slate-600">بصمة التسليم · <bdi dir="ltr">{selected.d.publicationDigest.slice(0, 12)}</bdi> · يُوثَّق تأكيد الاستلام باسم حسابك ووقته.</p>}
         <FormSaveBar draft={draft ? session : undefined} saving={pending} status={selected?.d.state === 'DRAFT' ? 'مسودة محفوظة على الخادم' : undefined}>
           {pending ? <button className={button} onClick={() => abortRef.current?.abort()}><Square size={16} />إيقاف الانتظار</button> : <>
             {draft && <button className={button} disabled={!isOnline || !canPublish || !!handoverDraftError(draft) || conflict} onClick={() => run('save')}><Save size={18} />حفظ المسودة</button>}

@@ -314,7 +314,8 @@ test('desktop remembers its own navigation choice and shows install help when a 
     await expect(sidebar.getByRole('group', { name: 'إدارة النظام' })).toBeVisible();
     const install = page.locator('#pwa-install-button');
     await expect(install).toHaveAccessibleName('اضغط هنا للتثبيت');
-    await expect(install.getByText('اضغط هنا للتثبيت', { exact: true })).toBeVisible();
+    await expect(install).toHaveAttribute('title', 'اضغط هنا للتثبيت');
+    await expect(install.locator('svg')).toBeVisible();
     await install.click();
     const guide = page.getByRole('dialog', { name: 'تثبيت تطبيق مدار', exact: true });
     await expect(guide.getByText(/Vivaldi/)).toBeVisible();

@@ -8,6 +8,8 @@ import { useEditLock } from '../hooks/useNewsEditLock';
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { arabicDate } from '../shared/dates';
 import { evaluateBulletinReadiness, RUNDOWN_TOLERANCE_SECONDS, stationClock, storyPresenter, timingDelta } from '../shared/bulletinReadiness';
+import { storySignals } from '../shared/rundownReadiness';
+import { RundownSignals } from '../components/rundown/RundownSignals';
 import { usePresenterPaces } from '../hooks/usePresenterPaces';
 import { presenterKey } from '../shared/presenterTiming';
 import { AR, countLabel } from '../shared/arabicPlural';
@@ -132,7 +134,7 @@ const NEWS_STATUS: Record<string, string> = { APPROVED: 'معتمد', SCHEDULED:
 // Never calculate timing, approvals or a missing story from a partial bootstrap page.
 export const BulletinRundownView: React.FC<Props> = props => {
   const { bulletinId, onBack } = props;
-  useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media', 'settings', 'roles', 'users'], 1000);
+  useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media', 'requests', 'guests', 'settings', 'roles', 'users'], 1000);
   const complete = dataStore.collectionContextComplete('bulletins', bulletinId);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -343,7 +345,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
       (storyKind === 'ALL' || s.type === storyKind || s.storyKindId === storyKind) && matchesQuery(rowQuery, s.slug, s.script, s.anchorName, s.writerName, bulletinStoryName(s, settings))
   );
   const air = all.filter((s) => !s.floated && !s.killed);
-  const readinessIssues = evaluateBulletinReadiness(bulletin, all, apiService.getNews(), apiService.getMedia(), new Date());
+  const signalsContext = { requests: apiService.getRequests(), media: apiService.getMedia(), guests: apiService.getGuests() };
+  const readinessIssues = evaluateBulletinReadiness(bulletin, all, apiService.getNews(), signalsContext.media, new Date(), settings.defaultTimezone);
   const blockedStories = new Set(readinessIssues.filter(issue => issue.severity === 'blocker').map(issue => issue.storyId));
   const canExportAir = air.length > 0 && !blockedStories.size;
   const approvedCount = air.filter((s) => s.status === 'APPROVED').length;
@@ -460,7 +463,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
       .filter(story => picked.includes(story.id))
       .map(story => ({ story, origin }))).sort((a, b) => picked.indexOf(a.story.id) - picked.indexOf(b.story.id))
     : [];
-  const copyDuration = copySelection.reduce((total, { story }) => total + storyTiming(story, paceFor(story)?.wpm).total, 0);
+  const copyDuration = copySelection.reduce((total, { story }) => total + storyTiming(story, bulletin.readingWpm ?? paceFor(story)?.wpm).total, 0);
   const materialSource = (story: BulletinStory) => story.newsId ? `news:${story.newsId}` : story.wireId ? `wire:${story.wireId}` : `story:${story.sourceStoryId || story.id}`;
   const targetSources = new Set(all.filter(story => !story.killed).map(materialSource));
   const selectedSourceCounts = new Map<string, number>();
@@ -694,7 +697,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
             { label: 'النهاية المحددة', value: clockOf(timing.hardOut) },
             { label: 'المخطط', value: mmss(timing.planned) },
             { label: 'المجموع', value: mmss(timing.total) },
-            { label: delta.state === 'ON_TIME' ? 'في الوقت' : `${delta.verdict} عن المخطط`, value: delta.amount || '—', rtl: true, tone: delta.state === 'ON_TIME' ? 'text-emerald-700' : delta.state === 'OVER' ? 'text-rose-600' : 'text-amber-700' },
+            { label: delta.state === 'ON_TIME' ? 'ضمن الهامش' : `${delta.verdict} عن المخطط`, value: (timing.overUnder > 0 ? '+' : '') + mmss(timing.overUnder), rtl: false, tone: delta.state === 'ON_TIME' ? 'text-emerald-700' : delta.state === 'OVER' ? 'text-rose-600' : 'text-amber-700' },
             { label: 'حتى الهواء', value: toAir === null ? '—' : toAir > 0 ? clockOf(toAir) : onAir?.status === 'LIVE' ? 'على الهواء' : '—', tone: toAir !== null && toAir > 0 && toAir < 900 ? 'text-amber-700' : '' },
           ].map((c) => (
             <div key={c.label} className={compact ? 'lg:flex lg:flex-wrap lg:items-center lg:justify-center lg:gap-x-2' : ''}>
@@ -912,7 +915,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
             )}
             {visible.map((s) => {
               const pace = paceFor(s);
-              const st = storyTiming(s, pace?.wpm);
+              const st = storyTiming(s, bulletin.readingWpm ?? pace?.wpm);
               const row = timing.rows.get(s.id);
               const n = air.findIndex((x) => x.id === s.id);
               const t = bulletinStoryPresentation(s, settings);
@@ -970,6 +973,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                     </div>
                     <div className="flex flex-wrap gap-1 mt-0.5">
                       <span className="sm:hidden text-xs font-semibold text-blue-700" title={t.code}>{t.name}</span>
+                      {!s.floated && !s.killed && <RundownSignals signals={storySignals(s, readinessIssues, signalsContext)} />}
                       {s.floated && <span className="text-2xs font-bold text-slate-500">عائمة (خارج التوقيت)</span>}
                       {s.killed && <span className="text-2xs font-bold text-rose-500">مستبعدة</span>}
                       {changed && <span className="text-2xs font-bold text-blue-700">تحدّث الخبر</span>}
@@ -1012,12 +1016,18 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                           disabled={batchApproval.busy}
                           aria-label={`حالة «${s.slug}»`}
                           title="تغيير حالة القصة"
-                          onChange={(e) => {
+                          onChange={async (e) => {
                             const to = e.target.value as BulletinStory['status'];
+                            let returnNote: string | undefined;
+                            if (to === 'DRAFT' && (approver || s.writerId !== currentUser.id)) {
+                              returnNote = (await promptDialog({ title: 'إعادة القصة للتعديل', message: s.slug,
+                                label: 'سبب الإعادة للكاتب', required: true, multiline: true, confirmLabel: 'تأكيد الإعادة' }))?.trim();
+                              if (!returnNote) return;
+                            }
                             const pr = approvalProgress(bulletin, s);
                             toggle(
                               s,
-                              { status: to },
+                              { status: to, ...(returnNote ? { returnNote } : {}) },
                               to === 'APPROVED'
                                 ? pr.total - pr.done > 1
                                   ? `سُجّل اعتمادك لـ«${s.slug}»؛ بانتظار الخطوة التالية`
@@ -1052,7 +1062,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                   </td>
                   <td className="p-2 text-center font-mono rundown-timing-column hidden xl:table-cell" dir="ltr">{mmss(st.read)}</td>
                   <td className="p-2 text-center font-mono rundown-timing-column hidden xl:table-cell" dir="ltr">{st.clip || st.manual ? mmss(st.clip + st.manual) : '—'}</td>
-                  <td className="p-2 text-center font-mono font-bold" dir="ltr" title={pace && st.read ? `تقدير القراءة: ${pace.wpm} كلمة/دقيقة من ${pace.samples} قراءات في ${pace.sessions} عمليات بث` : undefined}>{mmss(st.total)}</td>
+                  <td className="p-2 text-center font-mono font-bold" dir="ltr" title={bulletin.readingWpm && st.read ? `سرعة النشرة ${bulletin.readingWpm} كلمة/دقيقة` : pace && st.read ? `تقدير القراءة: ${pace.wpm} كلمة/دقيقة من ${pace.samples} قراءات في ${pace.sessions} عمليات بث` : undefined}>{mmss(st.total)}</td>
                   <td className="p-2 text-center font-mono text-slate-600 hidden sm:table-cell" dir="ltr">{row ? clockOf(row.front) : '—'}</td>
                   <td className="p-2 text-center font-mono text-slate-600 rundown-timing-column hidden xl:table-cell" dir="ltr">{row ? clockOf(row.back) : '—'}</td>
                   <td className="p-2">
@@ -1132,7 +1142,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
         </div>
       </Modal>}
       <StoryEditor bulletin={bulletin} onExportOgraf={downloadApprovedOgrafPackage} rundown={{ stories: all, timing,
-        presenterPace: name => paces.get(presenterKey(name))?.wpm,
+        presenterPace: name => bulletin.readingWpm ?? paces.get(presenterKey(name))?.wpm,
         onSelect: next => {
           if (focusStoryId && editing?.id === focusStoryId) onClearFocusStory?.();
           setInsertBeforeStory(undefined);
@@ -1355,9 +1365,16 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               </label>
               <label className="block text-xs font-bold text-slate-700">
                 المدة (دقائق)
-                <input type="number" min={1} required value={meta.minutes} onChange={(e) => setMeta({ ...meta, minutes: e.target.value })} className="mt-1 w-full px-2 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                <input type="number" min={1} step="any" required value={meta.minutes} onChange={(e) => setMeta({ ...meta, minutes: e.target.value })} className="mt-1 w-full px-2 py-2.5 border border-slate-300 rounded-xl text-xs" />
               </label>
             </div>
+            <label className="block text-xs font-bold text-slate-700">
+              سرعة القراءة للنشرة (كلمة في الدقيقة)
+              <input type="number" dir="ltr" min={60} max={300} placeholder="تلقائي" value={meta.readingWpm ?? ''}
+                onChange={e => setMeta({ ...meta, readingWpm: e.target.value ? e.target.valueAsNumber : undefined })}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-2 py-2.5 text-xs" />
+              <span className="mt-1 block font-normal">اتركها فارغة لاحتساب سرعة كل مذيع من قراءاته السابقة أو استخدام السرعة الافتراضية.</span>
+            </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block text-xs font-bold text-slate-700">
                 محرر النشرة

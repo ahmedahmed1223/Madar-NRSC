@@ -7,6 +7,22 @@ export interface AccountSecurityPolicy extends PasswordRules {
   maxAttempts: number;
   lockMinutes: number;
   temporaryHours: number;
+  /** Older clients may omit the switch; omission must not turn off enforcement. */
+  requirePrivilegedTotp?: boolean;
+}
+
+export interface PrivilegedTotpReadiness {
+  covered: number;
+  missing: number;
+  recoveryAdmins: number;
+  canEnable: boolean;
+}
+
+export interface AccountPolicySnapshot {
+  policy: AccountSecurityPolicy;
+  attemptLimit: number;
+  version: string;
+  totp: PrivilegedTotpReadiness;
 }
 
 export interface AccountSecurityStatus {
@@ -48,5 +64,7 @@ export function parseAccountSecurityPolicy(value: unknown): AccountSecurityPolic
     requiredClasses.length > PASSWORD_CHARACTER_RULES.length || new Set(requiredClasses).size !== requiredClasses.length ||
     requiredClasses.some(id => !PASSWORD_CHARACTER_RULES.some(rule => rule.id === id)))) return null;
   const { maxAttempts, lockMinutes, temporaryHours } = input as AccountSecurityPolicy;
-  return { maxAttempts, lockMinutes, temporaryHours, ...passwordRulesFromPolicy(input as AccountSecurityPolicy) };
+  if (input.requirePrivilegedTotp !== undefined && typeof input.requirePrivilegedTotp !== 'boolean') return null;
+  return { maxAttempts, lockMinutes, temporaryHours, ...passwordRulesFromPolicy(input as AccountSecurityPolicy),
+    ...(input.requirePrivilegedTotp !== undefined && { requirePrivilegedTotp: input.requirePrivilegedTotp }) };
 }

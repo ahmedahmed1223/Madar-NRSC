@@ -1,4 +1,5 @@
 import { countLabel } from '../shared/labels';
+import { FieldModeDashboard } from '../components/dashboard/FieldModeDashboard';
 import { StationClock } from '../components/common/StationClock';
 import { validZone } from '../shared/dateFormat';
 import { arabicDate, localDateString } from '../shared/dates';
@@ -18,9 +19,12 @@ import { PWAMobilePrompt } from '../components/common/PWAMobilePrompt';
 import { TodayStatusPanel } from '../components/dashboard/TodayStatusPanel';
 import { OperationalOverview, type OverviewSection } from '../components/dashboard/OperationalOverview';
 import { DashboardMetrics } from '../components/dashboard/DashboardMetrics';
+import { useDashboardSections } from '../components/dashboard/dashboardSections';
+import { AirDayPreview } from '../components/dashboard/AirDayPreview';
+import { FilterTabs } from '../components/common/FilterTabs';
 import { isManagerRole, issuesInScope, managerScope, reviewableNews, stationGroupsOf } from '../shared/managerToday';
 import { stationsOf } from '../shared/stations';
-import { awaitsMyReview } from '../shared/newsWorkflow';
+import { awaitsMyReview, canRequestBreaking } from '../shared/newsWorkflow';
 import { apiService } from '../services/api';
 import { useSetupReminder } from '../components/setup/SetupWizard';
 import { sectionOrderFor } from '../shared/navigation';
@@ -30,7 +34,7 @@ import { canShowAdminExceptions, canShowApprovedMaterial, isApprovedMaterial } f
 import { isTaskClosed } from '../shared/taskWorkflow';
 import { assignedWorkOnly, cardAssignedTo, taskAssigneeId } from '../shared/assignedWork';
 import { cardState, isCardLate, isStepOpen } from '../shared/productionCards';
-import { isRequestClosed } from '../shared/production';
+import { episodeReadiness, isRequestClosed } from '../shared/production';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 interface DashboardViewProps {
   newsList: NewsItem[];
@@ -76,7 +80,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onCreateTask,
   onOpenBulletin,
 }) => {
-  useLiveData(['settings', 'roles', 'productionCards', 'requests', 'bulletins'], 60_000);
+  useLiveData(['settings', 'roles', 'productionCards', 'requests', 'bulletins', 'media'], 60_000);
   const referenceTime = Date.now();
   const stationZone = apiService.getSettings().defaultTimezone;
   const can = (permission: string) => RbacService.hasPermission(currentUser, permission);
@@ -91,7 +95,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const reviewQueue = reviewableNews(newsList, currentUser, { canReview, stations, stationOf: (id) => stationOfUser.get(id) });
   const pendingReviewNewsCount = reviewQueue.length;
   const isManager = isManagerRole(currentUser.role);
-  const activeBreakingCount = (breakingNews || []).filter((b) => b.isActive).length;
+  const activeBreaking = (breakingNews || []).filter(b => b.isActive && (!b.expiresAt || Date.parse(b.expiresAt) > referenceTime));
+  const activeBreakingCount = activeBreaking.length;
   const todayKey = stationWorkDay(new Date(referenceTime), stationZone);
   // Upcoming = on air now, or scheduled from today on and not yet aired; earliest first.
   const nowKey = `${todayKey} ${stationWorkTime(new Date(referenceTime), stationZone)}`;
@@ -204,11 +209,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             : canCreateEpisode
               ? { label: 'إعداد حلقة جديدة', Icon: Video, run: onCreateEpisode }
               : null;
-  const showQueues = canOpen('news') && (can('news.create') || canReview);
-  const showSchedule = canOpen('episodes') && (domain === 'programs' || domain === 'air' || domain === 'admin' || can('episodes.create'));
-  const showGuests = canOpen('guests') && (domain === 'programs' || domain === 'admin' || can('guests.manage'));
+  const airAccess = canOpen('episodes') || canOpen('bulletins') || canOpen('breaking');
+  const adminAccess = canShowAdminExceptions(can, canOpen);
+  const { tabs, selected, select } = useDashboardSections(currentUser.id, airAccess, isManager || adminAccess);
+  const work = selected.id === 'work';
+  const air = selected.id === 'air';
+  const management = selected.id === 'management';
+  const showQueues = work && canOpen('news') && (can('news.create') || canReview);
+  const showSchedule = air && canOpen('episodes');
+  const showGuests = (air || (!airAccess && work)) && canOpen('guests') && (domain === 'programs' || domain === 'admin' || can('guests.manage'));
+  const showTasks = work && canOpen('tasks');
+  const showBroadcast = air && (canOpen('bulletins') || canOpen('breaking'));
+  const readiness = showSchedule ? { media: apiService.getMedia(), requests: apiService.getRequests(), timeZone: stationZone } : undefined;
   const setup = useSetupReminder(currentUser);
-  const sideOnly = !showSchedule && !showQueues;
+  const sideOnly = !showSchedule && !showQueues && !showBroadcast;
   const metrics = workFirst
     ? [
         canOpen('tasks')
@@ -258,6 +272,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         { screen: 'tasks', label: 'مهام مفتوحة', period: 'الآن', value: openTasks.length, note: `${overdueTasks} متأخرة · من ${visibleTasks.length} في كل الفترات`, tone: overdueTasks ? 'text-amber-700' : 'text-slate-900' },
       ].filter(metric => canOpen(metric.screen)).map(({ screen, ...metric }) => ({ ...metric, onSelect: () => onNavigate(screen === 'tasks' ? '/tasks?queue=open' : screen) }));
   const dailyBulletins = canOpen('bulletins') ? apiService.getBulletins().filter(bulletin => bulletin.date === todayKey && !bulletin.deletedAt) : [];
+  const airMetrics = [
+    { screen: 'bulletins', label: 'نشرات', value: dailyBulletins.length, note: `${dailyBulletins.filter(b => b.status === 'PLANNING').length} قيد الإعداد` },
+    { screen: 'episodes', label: 'حلقات متبقية', value: todayEpisodes.length, note: 'مجدولة أو على الهواء' },
+    { screen: 'breaking', label: 'عواجل نشطة', value: activeBreakingCount, note: 'على الشريط الآن' },
+    { screen: 'guests', label: 'دليل الضيوف', value: guests.length, note: 'الضيوف المتاحون لك' },
+  ].filter(item => canOpen(item.screen)).map(({ screen, ...item }) => ({
+    ...item, period: screen === 'breaking' || screen === 'guests' ? 'الآن' : 'اليوم', tone: 'text-slate-900', onSelect: () => onNavigate(screen),
+  }));
   const visibleOverview: OverviewSection[] = [
     { id: 'tasks', rows: [
       { label: 'مفتوحة ضمن المهلة', count: openTasks.length - overdueTasks, detail: 'المهام المفتوحة التي لم يفت موعدها، مع المهام التي لا موعد لها.' },
@@ -310,6 +332,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         canOpen('news') && canReview && countLabel(pendingReviewNewsCount, { zero: 'لا أخبار تنتظر مراجعتك', one: 'خبر واحد ينتظر مراجعتك', two: 'خبران ينتظران مراجعتك', few: 'أخبار تنتظر مراجعتك', many: 'خبراً ينتظر مراجعتك' }),
       ]
   ).filter(Boolean).join(' · ');
+  const fieldScope = JSON.stringify([currentUser.stationId, currentUser.id]);
   const openApprovedMaterial = (id: string) => {
     const viewer = apiService.getCurrentUser();
     if (viewer.id !== currentUser.id || !canShowApprovedMaterial((permission) => RbacService.hasPermission(viewer, permission), (screen) => RbacService.canOpenScreen(viewer, screen))) return false;
@@ -320,7 +343,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   return (
-    <div className="@container/dashboard min-w-0 space-y-4 sm:space-y-5">
+    <div className="@container/dashboard min-w-0 space-y-3 sm:space-y-4 max-sm:[&>[data-field-active=true]~*]:hidden">
+      <FieldModeDashboard key={fieldScope} scope={fieldScope} today={todayKey} zone={stationZone}
+        tasks={canOpen('tasks') ? myOpenTasks : undefined}
+        breaking={canOpen('breaking') ? activeBreaking : undefined}
+        reports={canOpen('news') ? newsList : undefined}
+        episodes={canOpen('episodes') ? todayEpisodes : undefined}
+        bulletins={canOpen('bulletins') ? dailyBulletins : undefined}
+        report={canOpen('news') && canRequestBreaking(can)} upload={canOpen('media') && can('media.upload')}
+        navigate={onNavigate} openEpisode={canOpen('episode-workspace') ? onSelectEpisode : undefined} />
       <header className="workspace-heading flex flex-col items-stretch justify-between gap-2.5 border-b border-slate-200/90 pb-3.5 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
         <div className="min-w-0 flex-none space-y-1 @2xl/dashboard:flex-[1_1_19rem]">
           <h1 className="text-xl font-bold leading-relaxed sm:text-2xl">{greeting}، <bdi>{currentUser.fullName}</bdi></h1>
@@ -352,7 +383,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </header>
 
-      {canOpen('news') && criticalNews.length > 0 && (
+      {tabs.length > 1 && <FilterTabs label="أقسام الرئيسية" tabs={tabs} active={selected.id} onChange={select}
+        visibleOnMobile className="max-sm:[&_[role=tablist]]:w-full max-sm:[&_[role=presentation]]:w-full max-sm:[&_[role=presentation]]:flex-nowrap max-sm:[&_[role=tab]]:min-w-0 max-sm:[&_[role=tab]]:flex-1 max-sm:[&_[role=tab]]:justify-center max-sm:[&_[role=tab]]:px-1 max-sm:[&_[role=tab]]:text-center" />}
+      <div role={tabs.length > 1 ? 'tabpanel' : undefined} aria-label={tabs.length > 1 ? selected.label : undefined} className="min-w-0 space-y-3 sm:space-y-4">
+      {work && <DashboardMetrics label="مؤشرات غرفة الأخبار اليوم" metrics={metrics} />}
+      {air && <DashboardMetrics label="مؤشرات البث اليوم" metrics={airMetrics} />}
+
+      {work && canOpen('news') && criticalNews.length > 0 && (
         <section aria-labelledby="dashboard-critical-title" className="rounded-2xl border border-red-200 bg-red-50 shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-2">
             <h2 id="dashboard-critical-title" className="flex items-center gap-2 text-sm font-bold text-red-800">
@@ -378,7 +415,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      {canSetup && setup.pending && (
+      {work && canSetup && setup.pending && (
         <section data-tour="setup-wizard" aria-label="الإعداد السريع" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl border border-blue-200 bg-blue-50/90 px-4 py-2.5 shadow-2xs">
           <div className="flex-1 min-w-0">
             <h2 className="text-sm font-bold text-slate-900">أكمل إعداد «مدار» لفريقك</h2>
@@ -393,8 +430,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      {/* Managers first see whether tonight is on track; everyone else starts with their own work. */}
-      {isManager && (
+      {management && isManager && (
         <TodayStatusPanel
           currentUser={currentUser}
           episodes={episodes}
@@ -404,7 +440,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         />
       )}
 
-      <MyWorkPanel
+      {work && <MyWorkPanel
         referenceTime={referenceTime}
         currentUser={currentUser}
         newsList={newsList}
@@ -414,21 +450,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onOpenEpisode={onSelectEpisode}
         onNavigate={(v) => onNavigate(v as AppView)}
         onOpenBulletin={onOpenBulletin}
-      />
+      />}
 
-      <PWAMobilePrompt key={'pwa-' + currentUser.id} userId={currentUser.id} />
+      {work && <OperationalOverview key={'overview-' + currentUser.id} sections={overview} today={todayKey}
+        canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />}
 
-      <OperationalOverview key={'overview-' + currentUser.id} sections={overview} today={todayKey}
-        canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />
-
-      <DashboardMetrics label="مؤشرات غرفة الأخبار اليوم" metrics={metrics} />
-      {canShowAdminExceptions(can, canOpen) && <AdminExceptionSummary key={'exceptions-' + currentUser.id} onOpenMonitor={() => onNavigate('/settings/monitor')} />}
-      {canShowApprovedMaterial(can, canOpen) && <ApprovedMaterialSummary key={'approved-' + currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} />}
+      {management && adminAccess && <AdminExceptionSummary key={'exceptions-' + currentUser.id} onOpenMonitor={() => onNavigate('/settings/monitor')} />}
+      {work && canShowApprovedMaterial(can, canOpen) && <ApprovedMaterialSummary key={'approved-' + currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} />}
 
       {/* Main Two-Column Operational Layout */}
-      <div className={`grid grid-cols-1 gap-4 ${sideOnly ? '' : '@4xl/dashboard:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'}`}>
+      {!management && <div className={`grid grid-cols-1 gap-4 ${sideOnly || (!showTasks && !showGuests) ? '' : '@4xl/dashboard:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'}`}>
         {/* Left Column (2 Cols in Arabic RTL): Upcoming Broadcast Schedule & News Flow */}
-        {(showSchedule || showQueues) && <div className="min-w-0 space-y-4">
+        {!sideOnly && <div className="min-w-0 space-y-4">
+          {showBroadcast && <AirDayPreview bulletins={canOpen('bulletins') ? dailyBulletins : undefined}
+            breaking={canOpen('breaking') ? activeBreaking : undefined} onOpen={onOpenBulletin} onNavigate={onNavigate} />}
           {/* Upcoming Episodes / Playout */}
           {showSchedule && (
           <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -453,7 +488,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   key={ep.id}
                   type="button"
-                  onClick={() => onSelectEpisode(ep.id)}
+                  onClick={() => canOpen('episode-workspace') ? onSelectEpisode(ep.id) : onNavigate('episodes')}
                   className="w-full text-start p-4 rounded-xl border border-slate-200/80 hover:border-blue-300 hover:bg-blue-50/20 focus-visible:ring-2 focus-visible:ring-blue-500 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <span className="block space-y-1">
@@ -479,7 +514,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <strong className="text-slate-800 font-bold font-mono tabular-nums whitespace-nowrap" dir="ltr">{ep.startTime}–{ep.endTime}</strong>
                     </span>
                     <span className="px-3 py-1 text-xs font-bold rounded-lg bg-blue-50 text-blue-700 whitespace-nowrap">
-                      فتح الرانداون
+                      {readiness && episodeReadiness(ep, readiness).ready ? 'جاهزة' : 'تحتاج متابعة'}
                     </span>
                   </span>
                 </button>
@@ -493,9 +528,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>}
 
         {/* Right Column: Editorial Tasks & Guest Directory Preview (side by side when they are all there is) */}
-        <div className={sideOnly ? `grid grid-cols-1 gap-4 items-start ${showGuests ? 'lg:grid-cols-2' : ''}` : 'space-y-6'}>
+        {(showTasks || showGuests) && <div className={sideOnly ? `grid grid-cols-1 gap-4 items-start ${showGuests && showTasks ? 'lg:grid-cols-2' : ''}` : 'space-y-6'}>
           {/* Urgent Editorial Tasks */}
-          {canOpen('tasks') && <div className="bg-white border border-slate-200 rounded-xl p-5">
+          {showTasks && <div className="bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <CheckSquare className="w-5 h-5 text-amber-700" />
@@ -596,8 +631,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
           )}
-        </div>
+        </div>}
+      </div>}
       </div>
+      <PWAMobilePrompt key={'pwa-' + currentUser.id} userId={currentUser.id} />
     </div>
   );
 };

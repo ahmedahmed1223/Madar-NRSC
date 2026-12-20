@@ -38,6 +38,7 @@ import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { isLockActive, lockIdFor, parseEditLockId } from '../shared/collections';
 import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
+import { newsDeliveryRouter } from './newsDelivery';
 import { graphicsStudioDraftsRouter } from './graphicsStudioDraftsRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
@@ -524,7 +525,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   // What the administrator follows day to day: sessions, storage, people, content and background jobs.
   app.get('/api/v1/admin/overview', requirePermission('system.settings'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: adminOverview(db, config, Date.now(), req.auth!.can('users.view')) });
+    res.json({ success: true, data: adminOverview(db, config, Date.now(), req.auth!.can('users.view'), req.auth!) });
   });
 
   app.get('/api/v1/admin/sessions', requirePermission('users.view'), requirePermission('audit.view'), (req: ApiRequest, res) => {
@@ -560,6 +561,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       logger.error('could not record media transfer audit', { id: record.id, action });
     }
   };
+  app.use('/api/v1/news-delivery', newsDeliveryRouter(db, config.newsDestinations));
   app.use('/api/v1/external-intake', externalIntakeRouter(db, config));
 
   const pilot = config.experimentalEvidenceReplay && !config.isProduction ? options : undefined;
@@ -1274,7 +1276,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   // --- Agency wire feeds -----------------------------------------------------
 
   app.get('/api/v1/wires/status', requirePermission('news.view'), requireModule('news'), (_req, res) => {
-    res.json({ success: true, data: { pollMinutes: config.wires.pollMinutes, retentionDays: config.wires.retentionDays, feeds: getFeedStatus() } });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, data: { pollMinutes: config.wires.pollMinutes, retentionDays: config.wires.retentionDays, feeds: getFeedStatus(db) } });
   });
 
   const wireRefreshLimiter = createRateLimiter({

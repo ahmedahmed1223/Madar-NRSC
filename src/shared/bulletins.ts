@@ -373,6 +373,8 @@ export interface Bulletin {
   startTime: string;
   /** Planned length; the hard out is start + planned. */
   plannedSeconds: number;
+  /** Optional speed for this edition. Otherwise use the presenter's measured pace. */
+  readingWpm?: number;
   editorId?: string;
   editorName?: string;
   anchors: string[];
@@ -409,6 +411,7 @@ export interface BulletinStory {
   /** Duration for live links, phone-ins, weather and breaks. */
   manualSeconds?: number;
   graphics?: StoryGraphic[];
+  knowledgeRefs?: import('./editorialKnowledge').KnowledgeLink[];
   /** One video-relative, first-party OGraf template; never sent to the live CG bridge. */
   ografCue?: StoryOgrafCue;
   approvedOgraf?: ApprovedOgrafReference | null;
@@ -433,6 +436,9 @@ export interface BulletinStory {
   /** Sign-offs collected so far, in chain order (server-stamped). */
   approvals?: StoryApproval[];
   returnNote?: string;
+  returnedById?: string;
+  returnedByName?: string;
+  returnedAt?: string;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
@@ -490,16 +496,20 @@ export function plainText(html: string): string {
 
 /** Anchor read time; bracketed directions like [كاميرا 2] are not read aloud. */
 export function readSeconds(script: string, wpm?: number): number {
-  const words = wpm ? anchorScriptWords(script) : (String(script || '').replace(/\[[^\]]*\]/g, ' ').match(/\S+/g) || []).length;
-  const wordsPerSecond = wpm ? wpm / 60 : WORDS_PER_SECOND;
+  const speed = typeof wpm === 'number' && Number.isInteger(wpm) && wpm >= 60 && wpm <= 300 ? wpm : undefined;
+  const text = plainText(script);
+  const words = speed ? anchorScriptWords(text) : (text.replace(/\[[^\]]*\]/g, ' ').match(/\S+/g) || []).length;
+  const wordsPerSecond = speed ? speed / 60 : WORDS_PER_SECOND;
   return words ? Math.max(3, Math.ceil(words / wordsPerSecond)) : 0;
 }
+
+const durationSeconds = (n?: number) => Number.isFinite(Number(n)) && Number(n) > 0 ? Math.min(86400, Math.round(Number(n))) : 0;
 
 export function storyTiming(s: Pick<BulletinStory, 'type' | 'script' | 'clipSeconds' | 'manualSeconds'>, wpm?: number) {
   const t = storyTypeOf(s.type);
   const read = t.read ? readSeconds(s.script, wpm) : 0;
-  const clip = t.clip ? Math.round(Number(s.clipSeconds) || 0) : 0;
-  const manual = t.manual ? Math.round(Number(s.manualSeconds) || 0) : 0;
+  const clip = t.clip ? durationSeconds(s.clipSeconds) : 0;
+  const manual = t.manual ? durationSeconds(s.manualSeconds) : 0;
   return { read, clip, manual, total: read + clip + manual };
 }
 
@@ -528,11 +538,12 @@ export const mmss = (seconds: number) => {
  * Front time (when each story starts on the clock), back time (when it must start to hit
  * the hard out), and over/under for the whole bulletin.
  */
-export function bulletinTiming(bulletin: Pick<Bulletin, 'startTime' | 'plannedSeconds'>, stories: BulletinStory[], paceFor?: (story: BulletinStory) => number | undefined) {
+export function bulletinTiming(bulletin: Pick<Bulletin, 'startTime' | 'plannedSeconds' | 'readingWpm'>, stories: BulletinStory[], paceFor?: (story: BulletinStory) => number | undefined) {
   const start = minutesOfDay(bulletin.startTime) * 60;
-  const hardOut = start + (Number(bulletin.plannedSeconds) || 0);
+  const planned = durationSeconds(bulletin.plannedSeconds);
+  const hardOut = start + planned;
   const list = airStories(stories);
-  const durations = list.map((s) => storyTiming(s, paceFor?.(s)).total);
+  const durations = list.map((s) => storyTiming(s, bulletin.readingWpm ?? paceFor?.(s)).total);
   const total = durations.reduce((a, b) => a + b, 0);
   const rows = new Map<string, { front: number; back: number; duration: number }>();
   let front = start;
@@ -542,7 +553,7 @@ export function bulletinTiming(bulletin: Pick<Bulletin, 'startTime' | 'plannedSe
     front += durations[i];
     remaining -= durations[i];
   });
-  return { start, hardOut, total, planned: Number(bulletin.plannedSeconds) || 0, overUnder: total - (Number(bulletin.plannedSeconds) || 0), rows };
+  return { start, hardOut, total, planned, overUnder: total - planned, rows };
 }
 
 /** Rank between two neighbours (or at an end) for inserting/moving a story. */
@@ -557,7 +568,7 @@ export function rankBetween(before?: number, after?: number): number {
 // Rules
 // ---------------------------------------------------------------------------
 
-const CONTENT_FIELDS = ['slug', 'type', 'storyKindId', 'script', 'clipMediaId', 'clipUrl', 'clipSeconds', 'manualSeconds', 'graphics', 'anchorName'] as const;
+const CONTENT_FIELDS = ['slug', 'type', 'storyKindId', 'script', 'clipMediaId', 'clipUrl', 'clipSeconds', 'manualSeconds', 'graphics', 'knowledgeRefs', 'anchorName'] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 export const storyContentChanged = (before: any, after: any) =>
   CONTENT_FIELDS.some((k) => !same(before?.[k], after?.[k])) || ografRevisionChanged(before, after) ||
@@ -776,6 +787,7 @@ export function bulletinError(b: any, settings?: BulletinCatalog): string | null
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '')) return 'تاريخ النشرة غير صالح';
   if (!/^\d{2}:\d{2}$/.test(b.startTime || '')) return 'موعد النشرة غير صالح';
   if (!(Number(b.plannedSeconds) > 0) || b.plannedSeconds > 6 * 3600) return 'مدة النشرة غير صالحة';
+  if (b.readingWpm != null && (!Number.isInteger(b.readingWpm) || b.readingWpm < 60 || b.readingWpm > 300)) return 'سرعة المذيع بين 60 و300 كلمة في الدقيقة';
   if (!bulletinKindsOf(settings).some((k) => k.id === b.kind)) return 'نوع النشرة غير معروف';
   if (!BULLETIN_STATUSES.some((k) => k.id === b.status)) return 'حالة النشرة غير معروفة';
   if (!Array.isArray(b.anchors)) return 'المذيعون غير صالحين';
@@ -873,7 +885,7 @@ export function bulletinAsShow(b: Bulletin, stories: BulletinStory[], activeStor
     broadcastDate: b.date,
     startTime: b.startTime,
     status: b.status === 'ON_AIR' ? 'ON_AIR' : b.status === 'DONE' ? 'BROADCASTED' : 'READY_FOR_BROADCAST',
-    durationMinutes: Math.round((b.plannedSeconds || 0) / 60),
+    durationMinutes: durationSeconds(b.plannedSeconds) / 60,
     presenterName: b.anchors.join('، '),
     studioName: b.studioName,
     producerId: b.editorId,
@@ -888,7 +900,7 @@ export function bulletinAsShow(b: Bulletin, stories: BulletinStory[], activeStor
       orderIndex: i + 1,
       title: s.slug,
       segmentType: s.type === 'BREAK' ? 'BREAK' : s.type === 'PKG' ? 'REPORT' : 'NEWS_ITEM',
-      durationSeconds: storyTiming(s).total,
+      durationSeconds: storyTiming(s, b.readingWpm).total,
       presenterName: s.anchorName || b.anchors[0] || '',
       // Only approved copy reaches the prompter.
       scriptText: s.status === 'APPROVED' ? s.script : '⟨القصة بانتظار اعتماد محرر النشرة⟩',

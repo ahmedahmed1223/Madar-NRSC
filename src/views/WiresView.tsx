@@ -4,7 +4,7 @@ import { isHandledBy, MONITOR_MEDIA } from '../shared/wires';
 import { addManualObservation, addWireToCard, deleteManualObservation, sendWireToColleague, toggleWireHandled } from '../services/newsReview';
 import { toLocalInputValue, fromLocalInputValue, localDateString, addDaysIso } from '../shared/dates';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
-import { matchesQuery } from '../shared/search';
+import { matchesRecordQuery } from '../shared/search';
 import { channelOf, monitoringLabel } from '../shared/socialSources';
 import { SearchableSelect } from '../components/common/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -18,6 +18,7 @@ import { dataStore } from '../services/dataStore';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
 import { WireEditorialIdeaModal } from '../components/news/WireEditorialIdeaModal';
+import { RisingWireStories, type WireDraftHandler } from '../components/news/RisingWireStories';
 import { WireStoryDraftModal } from '../components/news/WireStoryDraftModal';
 import { navigateTo } from '../services/uiEvents';
 import { useUiStyle } from '../hooks/useUiStyle';
@@ -27,7 +28,7 @@ interface WiresViewProps {
   sources: NewsSource[];
   newsList: NewsItem[];
   currentUser: User;
-  onConvert: (wire: WireItem) => void;
+  onConvert: WireDraftHandler;
   onOpenNews: (newsId: string) => void;
   /**
    * Opens Settings. `section` is a settings section id ('sources' from this screen);
@@ -105,9 +106,16 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
   }, [focusWireId]);
 
   useEffect(() => {
-    apiService.getWireStatus().then(setStatus).catch(() => undefined);
-    const t = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(t);
+    let active = true;
+    const refresh = () => {
+      if (document.hidden) return;
+      setNow(Date.now());
+      apiService.getWireStatus().then(status => { if (active) setStatus(status); }).catch(() => undefined);
+    };
+    refresh();
+    const t = setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { active = false; clearInterval(t); document.removeEventListener('visibilitychange', refresh); };
   }, []);
 
   const feedSources = sources.filter((s) => s.feedUrl && s.feedEnabled);
@@ -121,10 +129,10 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
   const today = localDateString(new Date(now));
   const startDate = period === 'TODAY' ? today : period === 'WEEK' ? addDaysIso(today, -6) : '';
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     return [...wires]
       .filter((w) => sourceFilter === 'ALL' || w.sourceId === sourceFilter)
-      .filter((w) => !q || matchesQuery(q, w.title, w.summary, w.sourceName))
+      .filter((w) => !q || matchesRecordQuery(q, w.id, w.title, w.summary, w.sourceName))
       .filter((w) => !w.deletedAt)
       .filter(w => {
         if (!startDate) return true;
@@ -448,7 +456,9 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
             {status.feeds.map((f) => {
               const name = sourceById.get(f.sourceId)?.name || f.sourceName;
               const silent = feedActivity(f) === 'silent';
-              const text = [name, 'آخر فحص ' + timeAgo(f.checkedAt, now), f.lastContentAt ? 'آخر مادة ' + timeAgo(f.lastContentAt, now) : 'لم تصل مادة بعد', !f.ok ? f.message : silent ? 'متصل بلا جديد منذ يوم أو أكثر' : 'متصل'].join(' · ');
+              const text = [name, 'آخر فحص ' + timeAgo(f.checkedAt, now), f.lastContentAt ? 'آخر مادة ' + timeAgo(f.lastContentAt, now) : 'لم تصل مادة بعد', !f.ok ? f.message : silent ? 'متصل بلا جديد منذ يوم أو أكثر' : 'متصل',
+                (f.failures ?? 0) > 1 ? 'تعطّل متكرر (' + f.failures + ')' : '',
+                !f.ok && f.lastSuccessAt ? 'آخر نجاح ' + timeAgo(f.lastSuccessAt, now) : ''].filter(Boolean).join(' · ');
               const chipClass = `inline-flex items-center gap-1.5 ${isClassic ? 'px-2.5 py-1 rounded-lg' : 'px-3 py-1 rounded-full shadow-2xs'} text-2xs font-bold border ${
                 silent ? 'bg-amber-50 border-amber-200 text-amber-800' : f.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'
               }`;
@@ -459,7 +469,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                     <button
                       type="button"
                       onClick={() => onOpenSettings('sources', f.sourceId)}
-                      title={`${f.feedUrl}\n${f.message}`}
+                      title={text}
                       aria-label={`${text}. ${f.ok ? 'فتح إعدادات الخلاصة' : 'إصلاح الخلاصة في الإعدادات'}`}
                       className={`${chipClass} min-h-11 sm:min-h-0 text-start hover:underline`}
                     >
@@ -467,7 +477,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       {text}
                     </button>
                   ) : (
-                    <span title={`${f.feedUrl}\n${f.message}`} className={chipClass}>
+                    <span title={text} className={chipClass}>
                       {icon}
                       {text}
                     </span>
@@ -613,6 +623,8 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
         </div>
       )}
 
+      <RisingWireStories wires={filtered} stationId={currentUser.stationId} onDraft={canWrite ? onConvert : undefined}
+        canBreak={can('news.breaking_request') || can('news.breaking_push')} onReview={canWrite && can('news.view') ? setIdeaWireId : undefined} />
       <div className="space-y-3">
         {(feedSources.length > 0 || wires.length > 0) && filtered.length === 0 && (
           <p className="text-xs text-slate-500 text-center py-8">
@@ -811,7 +823,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
             const openSiblings = expandedCluster === c.key;
             const combinedSummary = [
               c.primary.summary,
-              ...c.members.slice(1).map((m) => `[${sourceById.get(m.sourceId)?.name || m.sourceName}] ${m.title}${m.summary ? ': ' + m.summary : ''}`),
+              ...c.members.filter(m => m.id !== c.primary.id).map((m) => `[${sourceById.get(m.sourceId)?.name || m.sourceName}] ${m.title}${m.summary ? ': ' + m.summary : ''}`),
             ].filter(Boolean).join('\n\n').slice(0, 4000);
             return (
               <div

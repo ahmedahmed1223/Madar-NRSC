@@ -27,6 +27,34 @@ async function openTimeline(page: Page, story: NewsItem) {
   return page.getByRole('region', { name: 'سجل سير الموافقات والاعتمادات' });
 }
 
+test('a waiting editor sees the holder and can reload the draft after release', async ({ browser }) => {
+  const writer = await signIn(browser, 'journalist@akhbar.tv');
+  const editor = await signIn(browser, 'admin@akhbar.tv');
+  const title = 'انتقال قفل التحرير ' + Date.now();
+  try {
+    await startStory(writer.page, title);
+    await writer.page.getByRole('button', { name: 'حفظ كمسودة', exact: true }).click();
+    const draft = await confirmedStory(writer.page, title, 'DRAFT');
+    const path = '/news/' + draft.id;
+    // Saving a new draft switches the existing editor to its persisted id.
+    await expect(writer.page.locator('#news-headline-input')).toHaveValue(title);
+    await expect.poll(async () => {
+      const { collections } = await (await writer.page.request.get('/api/v1/data')).json();
+      return collections.editLocks.some((row: any) => row.id === 'news:' + draft.id && row.d.userId === draft.authorId);
+    }).toBe(true);
+    await editor.page.goto(path);
+    await expect(editor.page.getByText(/هذا الخبر قيد التحرير الآن لدى/)).toBeVisible();
+    await expect(editor.page.locator('#news-headline-input')).not.toBeEditable();
+    await expect(editor.page.getByRole('button', { name: 'تولي التحرير' })).toBeVisible();
+    await openNav(writer.page, 'الرئيسية');
+    const available = editor.page.getByRole('status').filter({ hasText: 'أصبحت المادة متاحة للتحرير' });
+    await expect(available).toBeVisible({ timeout: 15_000 });
+    await available.getByRole('button', { name: 'إعادة تحميل النسخة المحفوظة' }).click();
+    await expect(editor.page.locator('#news-headline-input')).toBeEditable();
+    await expect(editor.page.locator('#news-headline-input')).toHaveValue(title);
+  } finally { await Promise.all([writer.close(), editor.close()]); }
+});
+
 test('a saved draft, its submission, and a return note appear as separate events', async ({ browser }) => {
   const writer = await signIn(browser, 'journalist@akhbar.tv');
   const editor = await signIn(browser, 'editor@akhbar.tv');
@@ -95,6 +123,9 @@ test('E07 directs a correction to the editor and confirms receipt and completion
     await editor.page.goto('/news/' + item.id);
     const correction = editor.page.getByRole('region', { name: 'متابعة التصحيح' });
     await expect(correction).toContainText('تثبّت من البيان الرسمي');
+    const reviewer = (await (await admin.page.request.get('/api/v1/auth/me')).json()).user;
+    await expect(correction).toContainText(reviewer.fullName);
+    await expect(correction.locator('time')).toHaveAttribute('datetime', returned.revisionFollowup!.at);
     await correction.getByRole('button', { name: 'استلام التصحيح' }).click();
     await expect(correction).toContainText('أكّد الاستلام');
     await editor.page.getByRole('button', { name: 'إرسال للمراجعة والتدقيق', exact: true }).first().click();

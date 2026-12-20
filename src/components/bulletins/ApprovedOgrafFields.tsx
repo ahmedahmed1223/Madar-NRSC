@@ -1,7 +1,8 @@
 import { GraphicsPreview } from '../media/GraphicsCanvas';
 import { useEffect, useState } from 'react';
 import { approvedGraphicsPosterUrl, getApprovedGraphicsFields } from '../../services/graphicsStudioDraftsApi';
-import { ografEditorialFieldsSchema, type OgrafEditorialFields, type OgrafEditorialUsage } from '../../shared/ografEditorialFields';
+import type { GraphicCheck } from '../../shared/editorialReadiness';
+import { ografEditorialFieldsSchema, ografEditorialUsageSchema, ografEditorialValuesMatch, type OgrafEditorialFields, type OgrafEditorialUsage } from '../../shared/ografEditorialFields';
 import type { ApprovedOgrafReference } from '../../shared/ografStory';
 
 export type StoryGrafDraft = {
@@ -17,6 +18,7 @@ type Props = {
   draft: StoryGrafDraft | null | undefined;
   onChange: (draft: StoryGrafDraft) => void;
   editable: boolean;
+  onReadiness?: (value: GraphicCheck) => void;
   uploadId?: string;
   context?: 'story' | 'segment' | 'news';
 };
@@ -38,7 +40,7 @@ function ApprovedOgrafStill({ reference }: { reference: ApprovedOgrafReference }
   </div>;
 }
 
-export function ApprovedOgrafFields({ reference, draft, onChange, editable, uploadId, context = 'story' }: Props) {
+export function ApprovedOgrafFields({ reference, draft, onChange, editable, onReadiness, uploadId, context = 'story' }: Props) {
   type Result = { document?: Awaited<ReturnType<typeof getApprovedGraphicsFields>>['document']; key: string; fields: OgrafEditorialFields | null; failed?: boolean };
   const key = JSON.stringify([reference.candidateId, reference.revision]);
   const [result, setResult] = useState<Result>();
@@ -55,6 +57,13 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, uplo
   }, [attempt, key, reference.candidateId, reference.revision]);
   const active = result?.key === key ? result : undefined;
   const current = draft ?? { mode: 'static', start: '', end: '', values: [] };
+  useEffect(() => {
+    if (!onReadiness) return;
+    if (!active?.fields) { onReadiness('unknown'); return; }
+    const values = (draft?.values ?? []).map(field => ({ ...field, text: field.text.trim() })).filter(field => field.text);
+    const usage = ografEditorialUsageSchema.safeParse({ mode: 'static', values });
+    onReadiness(usage.success && ografEditorialValuesMatch(usage.data, active.fields, true) ? 'complete' : 'incomplete');
+  }, [active, draft, onReadiness]);
   const exactVideo = uploadId && uploadId === current.uploadId;
   return <fieldset className="min-w-0 space-y-2 rounded-xl border border-slate-200 p-3">
     <legend className="px-1 text-xs font-bold text-slate-700">{context === 'story' ? 'حقول القالب وتوقيته' : 'حقول القالب'}</legend>

@@ -1,4 +1,5 @@
 import type { MediaAsset } from '../types';
+import { sharedTerminalEnabled } from './sharedTerminal';
 import type { SyncOpResult } from '../shared/collections';
 import { authClient } from './authClient';
 import { dataStore } from './dataStore';
@@ -72,6 +73,7 @@ async function copyFile(entry: FieldUpload, file: File) {
 export class FieldUploadQueueQuotaError extends Error {}
 
 export async function queueFieldFile(scope: FieldScope, file: File, placement: Pick<FieldUpload, 'folderId' | 'context' | 'destination' | 'plannedStorage'>) {
+  if (sharedTerminalEnabled()) throw new Error('طابور الرفع المحلي معطّل في هذه الجلسة. استخدم الرفع المباشر.');
   if (!globalThis.crypto?.subtle || typeof indexedDB === 'undefined') throw new Error('هذا المتصفح لا يتيح حفظ ملفات الرفع محليًا.');
   if (!file.size || !ACCEPTED_UPLOAD_TYPES.includes(file.type)) throw new Error('اختر ملفًا غير فارغ بنوع وسائط مدعوم.');
   const entry: FieldUpload = { ...scope, ...placement, queueId: crypto.randomUUID(), name: file.name,

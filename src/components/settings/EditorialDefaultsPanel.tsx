@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { readinessProfiles, type ReadinessProfile } from '../../shared/editorialReadiness';
 import { newsApprovalLabels, urgentApprovalAllowed } from '../../shared/newsApproval';
 import { RotateCcw, Search, X } from 'lucide-react';
 import { matchesQuery } from '../../shared/search';
@@ -10,6 +11,11 @@ import { deskDutyLabels, editorialKeys, editorialLabels, priorityLabels, type Ed
 
 const filters = { all: 'الكل', inherited: 'موروث', custom: 'مخصّص', edited: 'معدّل' } as const;
 const descriptions: Record<EditorialKey, string> = {
+  newsReadiness: 'تتغيّر أوزان فحص الخبر داخل المحرر من دون تعديل شروط الاعتماد.',
+  urgentReadiness: 'للعاجل والأولوية العاجلة والحرجة. يُنصح بزيادة وزن المصدر.',
+  reportReadiness: 'لقصص النشرة المصوّرة. يُنصح بزيادة وزن الفيديو والمدة والجرافيك.',
+  studioReadiness: 'لقصص النشرة التي لا تتطلب فيديو.',
+  editorialLockMode: 'يسمح القفل الصارم لمحرر واحد بالكتابة. في وضع التنبيه يمكن لزميله الكتابة أيضًا، ويُرفض الحفظ إذا تغيّرت النسخة. يطبّق على جميع المحطات.',
   newsApprovalPolicy: 'اختر إن كان الاعتماد يتطلّب تدقيق النص، وإن كان القرار النهائي لموظف آخر. تعديل النص أو المصدر أو الوسائط يتطلب تدقيقًا جديدًا.',
   urgentApprovalException: 'يسمح للمخوّل بالاعتماد بتجاوز التدقيق لأولوية عاجلة أو حرجة فقط بعد تسجيل السبب. لا يغيّر شروط النشر.',
   deskDutyPolicy: 'عند وجود جدول يقتصر التنبيه على المناوبين الآن. اختر «المناوبون فقط» لمنع الإرسال عند غياب الجدول.',
@@ -22,9 +28,14 @@ const descriptions: Record<EditorialKey, string> = {
   defaultSegmentDurationSeconds: 'المدة المقترحة للفقرة الجديدة.',
   breakingDurationHours: 'مدة بقاء الخبر عاجلًا عند تشغيله.',
   fieldBreakingLineLimit: 'اتركه فارغًا أو أدخل صفرًا لإلغاء الحد. يظهر تنبيه عند تجاوزه دون اقتطاع الكتابة أو الإملاء.',
+  wireSourceMinimum: 'يعرض قسم المصادر تنبيهًا عند تغطية مصادر مختلفة للحدث نفسه. اختر صفرًا لإيقاف التنبيه.',
+  wireWindowMinutes: 'تُحسب المدة من وقت ورود البرقيات إلى مدار. الافتراضي ١٠ دقائق.',
   editorAssistantEnabled: 'يبقى استخدامه اختياريًا وضمن صلاحيات الموظف وسياسة المؤسسة.',
 };
 const ids: Record<EditorialKey, string> = {
+  newsReadiness: 'news-readiness', urgentReadiness: 'urgent-readiness',
+  reportReadiness: 'report-readiness', studioReadiness: 'studio-readiness',
+  editorialLockMode: 'editorial-lock-mode',
   newsApprovalPolicy: 'station-approval-policy',
   urgentApprovalException: 'station-urgent-exception',
   deskDutyPolicy: 'desk-duty-policy', deskBackupId: 'desk-backup-user', deskChiefId: 'desk-chief-user',
@@ -32,6 +43,7 @@ const ids: Record<EditorialKey, string> = {
   defaultNewsPriority: 'station-priority-select', defaultSegmentDurationSeconds: 'station-duration-input',
   editorAssistantEnabled: 'station-assistant-checkbox', breakingDurationHours: 'station-breaking-input',
   fieldBreakingLineLimit: 'station-field-line-limit',
+  wireSourceMinimum: 'station-wire-minimum', wireWindowMinutes: 'station-wire-window',
   bulletinReminderMinutes: 'station-bulletin-reminder',
 };
 
@@ -53,7 +65,7 @@ export function EditorialDefaultsPanel({ stations, members, defaults, baseline, 
   const values = { ...defaults, ...overrides[scope] };
   const inherited = (key: EditorialKey) => Boolean(scope) && overrides[scope]?.[key] === undefined;
   const changed = (key: EditorialKey) => scope ? previous[scope]?.[key] !== overrides[scope]?.[key] : baseline[key] !== defaults[key];
-  const visible = editorialKeys.filter(key => matchesQuery(query, editorialLabels[key], descriptions[key], key === 'editorAssistantEnabled' ? 'AI الذكاء الاصطناعي' : '') &&
+  const visible = editorialKeys.filter(key => !(scope && key === 'editorialLockMode') && matchesQuery(query, editorialLabels[key], descriptions[key], key === 'editorAssistantEnabled' ? 'AI الذكاء الاصطناعي' : '') &&
     (filter === 'all' || (filter === 'edited' ? changed(key) : filter === 'inherited' ? inherited(key) : !inherited(key))));
   const control = (key: EditorialKey) => {
     const id = ids[key];
@@ -76,6 +88,16 @@ export function EditorialDefaultsPanel({ stations, members, defaults, baseline, 
     if (key === 'deskBackupMinutes' || key === 'deskChiefMinutes') return <input id={id} aria-describedby={described}
       type="number" min={1} max={120} required step={1} inputMode="numeric" value={values[key] || ''}
       onChange={event => onChange(scope, key, Number(event.target.value))} className={GENERAL_INPUT + ' tabular-nums'} />;
+    if (key === 'newsReadiness' || key === 'urgentReadiness' || key === 'reportReadiness' || key === 'studioReadiness')
+      return <select id={id} aria-describedby={described} value={values[key]} className={GENERAL_INPUT}
+        onChange={event => onChange(scope, key, event.target.value as ReadinessProfile)}>
+        {Object.entries(readinessProfiles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>;
+    if (key === 'editorialLockMode') return <select id={id} aria-describedby={described} value={values[key]}
+      className={GENERAL_INPUT} onChange={event => onChange(scope, key, event.target.value as typeof values.editorialLockMode)}>
+      <option value="strict">القفل الصارم</option>
+      <option value="warn">التنبيه فقط مع حماية النسخة</option>
+    </select>;
     if (key === 'newsApprovalPolicy') return <select id={id} aria-describedby={described} value={values[key]}
       className={GENERAL_INPUT} onChange={event => onChange(scope, key, event.target.value as typeof values.newsApprovalPolicy)}>
       {Object.entries(newsApprovalLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -88,6 +110,14 @@ export function EditorialDefaultsPanel({ stations, members, defaults, baseline, 
     </select>;
     if (key === 'bulletinReminderMinutes') return <input id={id} aria-describedby={described} type="number"
       inputMode="numeric" min={0} max={120} step={1} placeholder="معطّل" value={values[key] || ''}
+      onChange={event => onChange(scope, key, Number(event.target.value))} className={GENERAL_INPUT + ' tabular-nums'} />;
+    if (key === 'wireSourceMinimum') return <select id={id} aria-describedby={described} value={values[key]}
+      onChange={event => onChange(scope, key, Number(event.target.value))} className={GENERAL_INPUT}>
+      <option value={0}>معطّل</option>
+      {Array.from({ length: 9 }, (_, i) => <option key={i + 2} value={i + 2}>{i + 2}</option>)}
+    </select>;
+    if (key === 'wireWindowMinutes') return <input id={id} aria-describedby={described} type="number"
+      required inputMode="numeric" min={1} max={60} step={1} value={values[key] || ''}
       onChange={event => onChange(scope, key, Number(event.target.value))} className={GENERAL_INPUT + ' tabular-nums'} />;
     if (key === 'fieldBreakingLineLimit') return <input id={id} aria-describedby={described} type="number"
       inputMode="numeric" min={0} step={1} placeholder="بلا حد" value={values[key] || ''}

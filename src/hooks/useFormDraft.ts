@@ -1,3 +1,4 @@
+import { workspaceDraftStorage, sharedTerminalEnabled } from '../services/sharedTerminal';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { confirmDialog } from '../services/dialogs';
 import { useUnsavedChangesGuard } from './useUnsavedChangesGuard';
@@ -38,7 +39,7 @@ export function useFormDraft<T>(
       setError(false);
       setDirty(false);
       try {
-        const raw = localStorage.getItem(storageKey);
+        const raw = workspaceDraftStorage().getItem(storageKey);
         if (raw) {
           const draft = JSON.parse(raw);
           const valid = draft.version === 1 && draft.value != null &&
@@ -55,7 +56,7 @@ export function useFormDraft<T>(
             setRecovered(true);
             return;
           }
-          localStorage.removeItem(storageKey);
+          workspaceDraftStorage().removeItem(storageKey);
         }
       } catch {
         setError(true);
@@ -69,23 +70,23 @@ export function useFormDraft<T>(
     const changed = serialized !== current.baseline;
     setDirty(changed);
     try {
-      if (changed) localStorage.setItem(storageKey, JSON.stringify({ version: 1, value, savedAt: new Date().toISOString() }));
-      else localStorage.removeItem(storageKey);
+      if (changed) workspaceDraftStorage().setItem(storageKey, JSON.stringify({ version: 1, value, savedAt: new Date().toISOString() }));
+      else workspaceDraftStorage().removeItem(storageKey);
       setError(false);
     } catch {
       setError(true);
     }
   }, [active, storageKey, serialized]);
 
-  useUnsavedChangesGuard(active && dirty && error);
+  useUnsavedChangesGuard(active && dirty && (error || sharedTerminalEnabled()));
 
   const clearDraft = (resetValue?: T) => {
     const current = session.current;
     if (current) current.baseline = resetValue === undefined ? serialized : JSON.stringify(resetValue);
     const stillDirty = !!current && current.snapshot !== serialized;
     try {
-      if (stillDirty) localStorage.setItem(storageKey, JSON.stringify({ version: 1, value: current!.value, savedAt: new Date().toISOString() }));
-      else localStorage.removeItem(storageKey);
+      if (stillDirty) workspaceDraftStorage().setItem(storageKey, JSON.stringify({ version: 1, value: current!.value, savedAt: new Date().toISOString() }));
+      else workspaceDraftStorage().removeItem(storageKey);
       setError(false);
     } catch {
       setError(true);

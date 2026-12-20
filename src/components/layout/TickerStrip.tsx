@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, History, Pause, Play, SlidersHorizontal, Zap, Newspaper, Megaphone, Workflow, Target } from 'lucide-react';
+import { ChevronUp, ChevronLeft, ChevronRight, History, Pause, Play, SlidersHorizontal, Zap, Newspaper, Megaphone, Workflow, Target } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import type { TickerEntry } from '../../shared/followTicker';
 import './TickerStrip.css';
@@ -10,9 +10,9 @@ const pixelsPerSecond = 42;
 const startHold = 1400;
 const endHold = 1800;
 
-export function TickerStrip({ entries, suspended, seconds, onSettings, onOpen }: {
+export function TickerStrip({ entries, suspended, seconds, onSettings, onOpen, onFold }: {
   entries: TickerEntry[]; suspended: boolean; seconds: number;
-  onSettings: () => void; onOpen: (path: string) => void;
+  onFold?: () => void; onSettings: () => void; onOpen: (path: string) => void;
 }) {
   const [paused, setPaused] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -148,6 +148,7 @@ export function TickerStrip({ entries, suspended, seconds, onSettings, onOpen }:
       {entries.length > 1 && control('العنوان التالي', () => move(1), ChevronLeft)}
       {control('آخر عناوين الشريط', () => { setHistoryLimit(30); setHistoryOpen(true); }, History)}
       {control('إعدادات شريط المتابعة', onSettings, SlidersHorizontal)}
+      {onFold && control('طي شريط المتابعة', onFold, ChevronUp)}
     </div>
     {historyOpen && <Modal isOpen onClose={() => setHistoryOpen(false)} title="آخر عناوين الشريط" maxWidth="xl">
       <ul className="divide-y divide-slate-200" dir="rtl">
