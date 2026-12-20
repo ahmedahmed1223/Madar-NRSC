@@ -7,6 +7,34 @@ import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName } from '../
 export type SaveStamp = { phase: string; start: number; sentAt: number; end: number };
 const p95 = (samples: number[]) => samples.slice().sort((a,b) => a-b)[Math.ceil(samples.length * .95)-1];
 
+type SaveBreakdown = {
+  phase: string;
+  client: number;
+  server: number;
+  before: number;
+  admission: number;
+  business: number;
+  response: number;
+  httpReaders: number;
+  pendingSearch: boolean;
+};
+
+// Separate percentiles can come from unrelated requests. Keep the timings
+// together for the slow end-to-end saves in each disposable test phase.
+export function slowSaveBreakdown(records: SaveBreakdown[], phase: string, limit = 5) {
+  return records.filter(record => record.phase === phase)
+    .map(({ client, server, before, admission, business, response, httpReaders, pendingSearch }, i) => ({
+      round: i + 1, client, server, before, admission, business, response, httpReaders, pendingSearch,
+    }))
+    .sort((a, b) => b.client - a.client || a.round - b.round)
+    .slice(0, limit)
+    .map(({ client, server, before, admission, business, response, ...rest }) => {
+      const ms = (value: number) => Math.round(100 * value) / 100;
+      return { ...rest, client: ms(client), server: ms(server), before: ms(before), admission: ms(admission),
+        business: ms(business), response: ms(response) };
+    });
+}
+
 // One outstanding write per phase in the isolated driver. Use the process-wide
 // monotonic clock, never payloads, cookies or account identifiers.
 export function measureSaveIngress(db: NewsroomDatabase) {
@@ -84,13 +112,13 @@ export function measureSaveIngress(db: NewsroomDatabase) {
           throw new Error('Invalid business dispatch timestamps');
         if (end === undefined || start < stamp.start || end < start) throw new Error('Invalid save timestamps');
         return {phase: stamp.phase, httpReaders: times[i].httpReaders, pendingSearch: times[i].pendingSearch, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
-          transit: start-stamp.sentAt, server: end-start,
+          transit: start-stamp.sentAt, client: stamp.end-stamp.start, server: end-start,
           admission: writer-start, business: written-writer, response: end-written, finishOffset: stamp.end-end};
       });
       return Object.fromEntries(['save-only','incumbent','indexed','separate-control','separate-mixed'].map(phase => {
         const records = pairs.filter(record => record.phase === phase);
         if (!records.length) throw new Error('Missing write phase');
-        return [phase, {n: records.length, overlappingSaves: records.filter(s=>s.pendingSearch).length,
+        return [phase, {n: records.length, slowSaves: slowSaveBreakdown(pairs, phase), overlappingSaves: records.filter(s=>s.pendingSearch).length,
           minReadersAtIngress: Math.min(...records.map(s => s.httpReaders)),
           fullBursts: records.filter(s => s.httpReaders === 50).length,
           beforeRequestP95: p95(records.map(s=>s.before)),
