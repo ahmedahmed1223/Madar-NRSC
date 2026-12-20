@@ -3,7 +3,7 @@ import { ografEditorialUsageSchema, ografEditorialValuesMatch, sameOgrafEditoria
 import type { Episode } from '../types';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { approvedEditorialFieldsForTarget, approvedOgrafReferenceSchema, canAttachApprovedOgraf, storedEpisodeOgrafEvidence } from './graphicsStudioDraftsRouter';
+import { approvedEditorialFieldsForTarget, approvedOgrafReferenceSchema, canAttachApprovedOgraf, storedEditorialOgrafEvidence } from './graphicsStudioDraftsRouter';
 import { moduleAllowed } from './moduleAccess';
 import { SyncReject } from './syncStampers';
 
@@ -79,7 +79,7 @@ export function checkEpisodeGraphics(db: NewsroomDatabase, auth: AuthContext, en
   for (const { ref, usage } of check) {
     const canAttach = canAttachApprovedOgraf(db, auth, ref, { stationId });
     const stored = !canAttach && reviewing && after.status === 'READY_FOR_BROADCAST' && !changed
-      ? storedEpisodeOgrafEvidence(db, auth, ref, stationId) : null;
+      ? storedEditorialOgrafEvidence(db, auth, ref, stationId, 'episodes.edit') : null;
     if (!canAttach && !stored) throw new SyncReject('FORBIDDEN', unavailable);
     if (!usage && !reviewing) continue;
     const fields = canAttach ? approvedEditorialFieldsForTarget(db, auth, ref, { stationId }) : stored?.editorialFields;

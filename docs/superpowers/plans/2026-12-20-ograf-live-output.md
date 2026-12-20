@@ -26,3 +26,23 @@ The browser receiver loaded a freshly certified synthetic OGraf rectangle (not a
 
 ### Reconnect and composite acceptance
 On an isolated station receiver, deliver take but lose the reply, change the operator or restart Madar, and reconcile the receiver and layer before permitting a new take. Confirmation is receiver/layer scoped; the authenticated operator is still recorded separately. Deliver a local clear while Madar is disconnected, then prove reconnection leaves the layer clear and the original command ID produces at most one transition. A legacy bridge JPEG capture cannot measure channel alpha. If raw alpha is unavailable, capture before/active/clear over two contrasting test backgrounds in the same chain and verify the Arabic graphic, its edges, timing, and the unchanged outside area. Record that as compositing evidence, not raw alpha or an on-air test.
+
+### Second isolated receiver rehearsal: bound Arabic text (2026-12-20)
+
+An upstream-certified synthetic package with two actual text bindings (required guest,
+optional role) rendered «مريم أمين», «سليم نادر», and template default «نص القالب»
+distinctly in an offline 1920×1080 Chromium receiver. An omitted role in a partial
+update retained the first item's role pixels exactly; an explicit empty role
+removed its pixels without changing the second guest's pixels. Use a fresh data
+snapshot or a fresh renderer instance for each item; missing optional fields must
+not inherit values from the previously displayed item.
+
+With this intentionally static package, 12,727 visible pixels were already
+present after load and before Take. A later Stop result of 200 left 8,260 visible
+pixels. Disposing and removing the element left zero. The receiver must own
+visibility independently of template actions: stage hidden, only reveal after
+explicit authorized Take, and physically hide on Clear even if the renderer or
+network cannot acknowledge it. Treat visual change as the evidence, not 200.
+Use a visible post-entry frame for the approval poster, distinct from a preview
+of the edited values. This rehearsal did not exercise an animated Arabic entry,
+a station or Windows receiver, or any production signal.

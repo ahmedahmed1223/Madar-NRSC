@@ -211,14 +211,14 @@ export function approvedEditorialFieldsForTarget(db: NewsroomDatabase, actor: Au
   target: { stationId?: unknown; ownerStationId?: unknown }) {
   return approvedForTarget(db, actor, ref, target)?.candidate.evidence?.editorialFields ?? null;
 }
-// Server-only validation of an unchanged pin already persisted on an episode.
+// Server-only validation of an unchanged pin already persisted on an editorial item.
 // This does not grant library access or return a template to the reviewer.
-export function storedEpisodeOgrafEvidence(db: NewsroomDatabase, actor: AuthContext, ref: ApprovedOgrafReference,
-  stationId: string) {
+export function storedEditorialOgrafEvidence(db: NewsroomDatabase, actor: AuthContext, ref: ApprovedOgrafReference,
+  stationId: string, authority: 'episodes.edit' | 'news.approve') {
   const departmentId = actor.user.departmentId;
   const scope = departmentId ? { stationId, departmentId } : null;
   if (!scope || !sameGraphicsScope(actor.user, scope) || assignedWorkOnly(actor.can) ||
-      !actor.can('episodes.edit')) return null;
+      !actor.can(authority)) return null;
   return scopedApprovedCandidate(db, scope, ref.candidateId, ref.revision)?.candidate.evidence ?? null;
 }
 

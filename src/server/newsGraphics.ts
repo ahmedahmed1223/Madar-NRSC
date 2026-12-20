@@ -1,9 +1,10 @@
 import type { NewsItem } from '../types';
 import { boundStaticOgrafSchema, ografEditorialValuesMatch, sameOgrafEditorialUsage } from '../shared/ografEditorialFields';
+import { reviewedContentChanged } from '../shared/newsApproval';
 import { sameApprovedOgrafReference } from '../shared/ografStory';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { approvedEditorialFieldsForTarget, canAttachApprovedOgraf } from './graphicsStudioDraftsRouter';
+import { approvedEditorialFieldsForTarget, canAttachApprovedOgraf, storedEditorialOgrafEvidence } from './graphicsStudioDraftsRouter';
 import { moduleAllowed } from './moduleAccess';
 import { SyncReject } from './syncStampers';
 
@@ -43,9 +44,16 @@ export function checkNewsGraphics(db: NewsroomDatabase, auth: AuthContext, enabl
   if (!parsed?.success) return;
   const stationId = before ? before.stationId : auth.user.stationId;
   if (!stationId || after.stationId && after.stationId !== stationId ||
-      !moduleAllowed(auth, 'news', stationId) || auth.moduleScopeAllowed?.('news', stationId) === false ||
-      !canAttachApprovedOgraf(db, auth, parsed.data.reference, { stationId })) throw new SyncReject('FORBIDDEN', unavailable);
-  const fields = approvedEditorialFieldsForTarget(db, auth, parsed.data.reference, { stationId });
+      !moduleAllowed(auth, 'news', stationId) || auth.moduleScopeAllowed?.('news', stationId) === false) {
+    throw new SyncReject('FORBIDDEN', unavailable);
+  }
+  const ref = parsed.data.reference;
+  const canAttach = canAttachApprovedOgraf(db, auth, ref, { stationId });
+  const stored = !canAttach && !changed && !restoring && before?.status === 'UNDER_REVIEW' &&
+    after.status === 'APPROVED' && before.authorId === after.authorId && !reviewedContentChanged(before, after)
+    ? storedEditorialOgrafEvidence(db, auth, ref, stationId, 'news.approve') : null;
+  if (!canAttach && !stored) throw new SyncReject('FORBIDDEN', unavailable);
+  const fields = canAttach ? approvedEditorialFieldsForTarget(db, auth, ref, { stationId }) : stored?.editorialFields;
   if (!fields || !ografEditorialValuesMatch({ mode: 'static', values: parsed.data.values }, fields, advancing)) throw new SyncReject('INVALID', invalid);
   after.stationId = stationId;
   after.approvedOgrafUsage = parsed.data;

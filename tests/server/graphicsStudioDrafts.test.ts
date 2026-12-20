@@ -589,11 +589,11 @@ it('pins approved Studio graphics to an episode segment only during preparation 
     content: 'نص خبر اصطناعي للتجربة.', summary: 'موجز تجريبي.', status: 'DRAFT', createdAt: now, updatedAt: now };
   server.db.writeRow('news', newsId, news, 0, authorId);
   const newsRow = () => server.db.getRow('news', newsId)!;
-  const saveNews = async (data: Record<string, unknown>, omitGraphics = false) => {
+  const saveNews = async (data: Record<string, unknown>, omitGraphics = false, actor = author) => {
     const beforeNews = newsRow();
     const copy = { ...beforeNews.d, ...data };
     if (omitGraphics) delete copy.approvedOgrafUsage;
-    const res = await author.post('/api/v1/data/sync').set(header, 'web').send({
+    const res = await actor.post('/api/v1/data/sync').set(header, 'web').send({
       ops: [{ c: 'news', id: newsId, op: 'upsert', baseV: beforeNews.v, d: copy }],
     }).expect(200);
     return res.body.results[0];
@@ -613,4 +613,21 @@ it('pins approved Studio graphics to an episode segment only during preparation 
   expect(submitted.ok, submitted.message).toBe(true);
   expect(await saveNews({ approvedOgrafUsage: { ...secondUsage, values: [{ key: 'guest', text: 'اسم جديد' }] } }))
     .toMatchObject({ ok: false, code: 'INVALID' });
+  const desk = server.db.getRow('users', reviewerId)!;
+  server.db.writeRow('users', reviewerId, { ...desk.d,
+    customPermissions: ['news.view', 'news.approve', '!media.view'] }, desk.p, null);
+  await reviewer.get(api + '/library').expect(403);
+  const reviewedNews = newsRow();
+  expect((await saveNews({ status: 'APPROVED', content: 'مادة غير مراجعة' }, true, reviewer)).ok).toBe(false);
+  expect((await saveNews({ status: 'APPROVED', approvedOgrafUsage: null }, false, reviewer)).ok).toBe(false);
+  const deskScoped = server.db.getRow('users', reviewerId)!;
+  server.db.writeRow('users', reviewerId, { ...deskScoped.d, departmentId: 'other-department' }, desk.p, null);
+  expect((await saveNews({ status: 'APPROVED' }, true, reviewer)).ok).toBe(false);
+  expect(newsRow()).toEqual(reviewedNews);
+  server.db.writeRow('users', reviewerId, deskScoped.d, desk.p, null);
+  const approvedByDesk = await saveNews({ status: 'APPROVED' }, true, reviewer);
+  expect(approvedByDesk.ok, approvedByDesk.message).toBe(true);
+  expect(newsRow().d.status).toBe('APPROVED');
+  await reviewer.get(api + '/library').expect(403);
+  expect(newsRow().d.approvedOgrafUsage).toEqual(secondUsage);
 });
