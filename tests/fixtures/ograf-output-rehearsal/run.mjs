@@ -40,32 +40,54 @@ try {
     customElements.define('ograf-qa-receiver', Graphic);
     const viewport = { width: 1920, height: 1080 };
     let pending = null;
+    let loading = null;
     let active = null;
     let releaseStop = null;
     let cleanup = null;
+    let failLoad;
+    let failedPlayCalls = 0;
+    let blockedResult;
     const detach = instance => { if (instance) instance.layer.remove(); };
     const dispose = instance => { if (instance) void Promise.resolve().then(() => instance.graphic.dispose()).catch(() => {}); };
     window.qa = {
-      async stage(data) {
+      async stage(data, id, delayedFailure = false) {
         const layer = document.createElement('aside');
         layer.hidden = !baseline;
         const graphic = document.createElement('ograf-qa-receiver');
         layer.append(graphic);
         document.body.append(layer);
-        const item = { layer, graphic };
-        detach(pending);
-        dispose(pending);
+        const item = { layer, graphic, id };
+        if (delayedFailure) {
+          graphic.load = () => new Promise(resolve => { failLoad = resolve; });
+          graphic.playAction = async () => { failedPlayCalls++; return { statusCode: 200 }; };
+        }
+        detach(loading);
+        dispose(loading);
+        loading = item;
+        try {
+          const answer = await graphic.load({
+            renderType: 'realtime',
+            renderCharacteristics: { resolution: viewport, frameRate: 25, accessToPublicInternet: false },
+            data,
+          });
+          if (answer.statusCode !== 200 || loading !== item) throw new Error('Staging failed or was cancelled');
+        } catch (error) {
+          if (loading === item) {
+            loading = null;
+            detach(item);
+            dispose(item);
+          }
+          throw error;
+        }
+        const priorReady = pending;
+        loading = null;
         pending = item;
-        const answer = await graphic.load({
-          renderType: 'realtime',
-          renderCharacteristics: { resolution: viewport, frameRate: 25, accessToPublicInternet: false },
-          data,
-        });
-        if (answer.statusCode !== 200 || pending !== item) throw new Error('Staging failed or was cancelled');
+        detach(priorReady);
+        dispose(priorReady);
       },
-      async take() {
+      async take(id) {
         const item = pending;
-        if (!item) throw new Error('No staged item');
+        if (!item || item.id !== id) throw new Error('Not ready: no staged item matches Take');
         const answer = await item.graphic.playAction({ goto: 0 });
         if (answer.statusCode !== 200 || pending !== item) throw new Error('Take failed or was cancelled');
         const old = active;
@@ -75,17 +97,30 @@ try {
         active.layer.hidden = false;
         dispose(old);
       },
+      startFailingStage(data, id) {
+        blockedResult = this.stage(data, id, true).then(() => 'unexpected success', error => error.message);
+      },
+      finishFailingStage() {
+        if (!failLoad) throw new Error('No pending failure');
+        failLoad({ statusCode: 500 });
+        return blockedResult;
+      },
+      playCount() { return failedPlayCalls; },
       // The receiver must remove the active layer without waiting for a renderer ACK.
       clearWithFailedStop() {
         const old = active;
         const staged = pending;
+        const inFlight = loading;
         if (!old) throw new Error('No active layer');
         old.graphic.stopAction = () => new Promise(resolve => { releaseStop = resolve; });
         active = null;
         pending = null;
+        loading = null;
         detach(old);
         detach(staged);
         dispose(staged);
+        detach(inFlight);
+        dispose(inFlight);
         cleanup = old.graphic.stopAction({}).finally(() => dispose(old));
       },
       finishFailedStop() {
@@ -124,17 +159,25 @@ try {
 
   const first = { guest: 'مريم أمين', role: 'مراسلة' };
   const second = { guest: 'سليم نادر' };
-  await page.evaluate(data => window.qa.stage(data), first);
+  await page.evaluate(data => window.qa.stage(data, 'A'), first);
   const before = await capture('before-take');
   assert.equal(before.guest + before.role, 0, 'A staged graphic must not appear before Take');
-  await page.evaluate(() => window.qa.take());
+  await page.evaluate(() => window.qa.take('A'));
   const onA = await capture('item-a');
   assert.ok(onA.guest > 0 && onA.role > 0);
 
-  await page.evaluate(data => window.qa.stage(data), second);
+  await page.evaluate(data => window.qa.stage(data, 'B'), second);
   const stagedB = await capture('staged-b');
   assert.deepEqual(stagedB, onA, 'Staging another item must not alter active output');
-  await page.evaluate(() => window.qa.take());
+  await page.evaluate(() => window.qa.startFailingStage({ guest: 'لا تعرض هذا الاسم' }, 'C'));
+  await assert.rejects(page.evaluate(() => window.qa.take('C')), /No staged item|Not ready/);
+  assert.equal(await page.evaluate(() => window.qa.playCount()), 0, 'Do not call play while the item is loading');
+  assert.deepEqual(await capture('while-c-load-pending'), onA);
+  assert.match(await page.evaluate(() => window.qa.finishFailingStage()), /Staging failed/);
+  await assert.rejects(page.evaluate(() => window.qa.take('C')), /No staged item|Not ready/);
+  assert.equal(await page.evaluate(() => window.qa.playCount()), 0, 'Do not call play following a failed load');
+  assert.deepEqual(await capture('after-c-load-failed'), onA);
+  await page.evaluate(() => window.qa.take('B'));
   const onB = await capture('item-b');
   assert.ok(onB.guest > 0);
   assert.notEqual(onB.guestHash, onA.guestHash);
@@ -146,7 +189,7 @@ try {
   assert.equal(failed.statusCode, 500);
   const cleared = await capture('cleared-after-failed-stop');
   assert.deepEqual(cleared, awaitingStop, 'A failed Stop must not restore visible output');
-  await page.evaluate(data => window.qa.stage(data), first);
+  await page.evaluate(data => window.qa.stage(data, 'A'), first);
   const restaged = await capture('restaged-without-take');
   assert.equal(restaged.guest + restaged.role, 0, 'Restaging after Clear must not resume visible output');
   assert.equal(requests, 0);
