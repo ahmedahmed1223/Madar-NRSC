@@ -33,6 +33,8 @@ import { updateWorkReminders } from './workReminders';
 import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { supportTrack } from '../shared/trackSupport';
+import { sameApprovedOgrafReference } from '../shared/ografStory';
+import { approvedOgrafReferenceSchema, canAttachApprovedOgraf } from './graphicsStudioDraftsRouter';
 import { findShow } from '../shared/bulletins';
 import { alertCoverageFollowers } from './coverageFollowUp';
 import { alertForNewsKeywords } from './notifications';
@@ -74,6 +76,7 @@ export interface SyncMutationContext {
   dataDir: string;
   autoMedia?: { video: boolean };
   taskBlockedLedger?: boolean;
+  graphicsStudioDrafts?: boolean;
   lookup: (collection: CollectionName, id: string) => any;
   listData: (collection: CollectionName) => any[];
   visible: (auth: AuthContext, row: EntityRow, includeTaskTrash?: boolean) => boolean;
@@ -488,6 +491,21 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'bulletinStories' && !after.deletedAt) {
           const bulletin = context.db.getRow('bulletins', String(after.bulletinId))?.d;
+          if (after.approvedOgraf != null) {
+            const reference = approvedOgrafReferenceSchema.safeParse(after.approvedOgraf);
+            if (!reference.success) throw new SyncReject('INVALID', 'مرجع قالب الجرافيك غير صالح.');
+            const introduced = !sameApprovedOgrafReference(before?.approvedOgraf, reference.data) ||
+              before?.bulletinId !== after.bulletinId || before?.killed || before?.deletedAt;
+            if (introduced) {
+              if (!context.graphicsStudioDrafts || !bulletin || bulletin.deletedAt ||
+                !canAttachApprovedOgraf(context.db, auth, reference.data, bulletin)) {
+                throw new SyncReject('FORBIDDEN', 'لا يتاح إصدار قالب الجرافيك المعتمد في نطاق هذه النشرة.');
+              }
+              if (bulletin.status !== 'PLANNING' || context.db.getRow('onAir', bulletin.id)?.d.status === 'LIVE') {
+                throw new SyncReject('INVALID', 'يمكن إدراج قالب جرافيك معتمد في نشرة قيد الإعداد فقط.');
+              }
+            }
+          }
           const introducingNews = !before || before.bulletinId !== after.bulletinId ||
             before.newsId !== after.newsId || before.deletedAt || before.killed;
           if (introducingNews && after.newsId != null && after.newsId !== '' &&

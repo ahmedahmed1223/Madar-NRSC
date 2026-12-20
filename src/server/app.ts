@@ -227,7 +227,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   const indexedSearch = !config.isProduction && config.experimentalAssignedTaskSearch && db.engine === 'postgresql';
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
     config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined,
-    config.experimentalTaskBlockedLedger, indexedSearch);
+    config.experimentalTaskBlockedLedger, indexedSearch, config.experimentalGraphicsStudioDrafts);
   const updates = createAppUpdates(config.updates, db);
   const broadcastActive = () => db.listCollection('onAir').some(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(String(row.d?.status)));
   let draining = false;

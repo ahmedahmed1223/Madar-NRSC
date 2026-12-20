@@ -268,3 +268,67 @@ it('requires a separate same-station reviewer and the inspected exact package', 
   await reviewer.get(library + '/' + id + '/package').expect(404);
   await author.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
 });
+
+it('pins only a currently approved in-scope Studio revision to a bulletin story', async () => {
+  const { runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
+  const author = await loginAgent(server.app, 'admin@akhbar.tv');
+  const reviewer = await loginAgent(server.app, 'editor@akhbar.tv');
+  const authorId = (await author.get('/api/v1/auth/me').expect(200)).body.user.id;
+  const reviewerId = (await reviewer.get('/api/v1/auth/me').expect(200)).body.user.id;
+  for (const [id, customPermissions] of [[authorId, undefined], [reviewerId, ['media.view', 'media.graphics_approve']]] as const) {
+    const row = server.db.getRow('users', id)!;
+    server.db.writeRow('users', id, { ...row.d, stationId: 'gaza', departmentId: 'qa-pin',
+      ...(customPermissions ? { customPermissions } : {}) }, row.p, null);
+  }
+  const bulletinId = 'graf-pin-bulletin';
+  const storyId = 'graf-pin-story';
+  const header = 'X-NRCS-Client';
+  const bulletin = server.db.listCollection('bulletins')[0].d;
+  server.db.writeRow('bulletins', bulletinId, { ...bulletin, id: bulletinId, editorId: authorId, stationId: 'gaza', status: 'PLANNING' }, 0, authorId);
+  const data = { id: storyId, bulletinId, type: 'READER', slug: 'تجربة تثبيت الجرافيك', script: 'نص عربي للاختبار', rank: 1000, status: 'DRAFT', writerId: authorId };
+  server.db.writeRow('bulletinStories', storyId, data, 0, authorId);
+  const current = () => server.db.getRow('bulletinStories', storyId)!;
+  const save = async (graphics: unknown, patch: Record<string, unknown> = {}) => {
+    const base = current();
+    const res = await author.post('/api/v1/data/sync').set(header, 'web').send({
+      ops: [{ c: 'bulletinStories', id: storyId, op: 'upsert', baseV: base.v,
+        d: { ...base.d, ...patch, approvedOgraf: graphics } }],
+    }).expect(200);
+    return res.body.results[0];
+  };
+  const draft = api + '/story-pin-qa';
+  await author.put(draft).set(header, 'web').send({ revision: 0, source: fixture('قالب ثابت النشرة') }).expect(200);
+  const { id } = (await author.post(draft + '/certification-candidates').set(header, 'web').send({ revision: 1 }).expect(201)).body;
+  const ref = { candidateId: id, revision: 1 };
+  expect(await save(ref)).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  expect(current().d.approvedOgraf).toBeUndefined();
+  const packageBytes = Buffer.from([80, 75, 3, 4, 55]);
+  const packageSha256 = createHash('sha256').update(packageBytes).digest('hex');
+  const reviewPath = api + '/review/' + authorId + '/' + id;
+  expect((await runPendingGraphicsCertification(server.db, authorId, id, 'a'.repeat(40), async job => ({
+    packageBytes, result: { lease: job.lease, revision: job.revision, build: job.build, candidateId: job.candidateId,
+      sourceSha256: job.sourceSha256, packageSha256,
+      checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' } },
+  }))).status).toBe('verified_evidence');
+  expect(await save(ref)).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  await reviewer.post(reviewPath).set(header, 'web').send({ revision: 1, packageSha256 }).expect(200);
+  expect(await save({ ...ref, revision: 2 }, { killed: true })).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  expect(await save({ ...ref, revision: 2 })).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  expect(await save({ ...ref, url: 'https://example.invalid/' })).toMatchObject({ ok: false, code: 'INVALID' });
+  const beforeParent = server.db.getRow('bulletins', bulletinId)!;
+  server.db.writeRow('bulletins', bulletinId, { ...beforeParent.d, stationId: 'other-bureau' }, beforeParent.p, null);
+  expect(await save(ref)).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  server.db.writeRow('bulletins', bulletinId, { ...beforeParent.d, status: 'ON_AIR' }, beforeParent.p, null);
+  expect(await save(ref)).toMatchObject({ ok: false, code: 'INVALID' });
+  server.db.writeRow('bulletins', bulletinId, beforeParent.d, beforeParent.p, null);
+  expect(await save(ref)).toMatchObject({ ok: true });
+  expect(current().d.approvedOgraf).toEqual(ref);
+  expect(current().d.ografCue).toBeUndefined();
+  await author.put(draft).set(header, 'web').send({ revision: 1, source: fixture('مسودة أحدث') }).expect(200);
+  expect(await save(ref, { script: 'تم تحديث النص لا القالب' })).toMatchObject({ ok: true });
+  expect(current().d.approvedOgraf).toEqual(ref);
+  const pinned = current();
+  server.db.writeRow('bulletinStories', storyId, { ...pinned.d, status: 'APPROVED', approvals: [] }, pinned.p, null);
+  expect(await save(null)).toMatchObject({ ok: true });
+  expect(current().d.status).toBe('READY');
+});

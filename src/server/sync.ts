@@ -121,7 +121,7 @@ export function createRevCoalescer(flush: (rev: number, collections?: Collection
 
 export class SyncService {
   constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }, private taskBlockedLedger = false,
-    private readonly experimentalTaskSync = false) {}
+    private readonly experimentalTaskSync = false, private readonly graphicsStudioDrafts = false) {}
 
   personalWorkspace(auth: AuthContext) {
     const read = (collection: 'personalTasks' | 'personalNotes') => this.db.listPrivateRecords(collection, auth.user.id)
@@ -1030,7 +1030,7 @@ export class SyncService {
 
   private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false, suppressTaskNotices = false): SyncOpResult {
     return applySyncMutation({
-      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger,
+      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger, graphicsStudioDrafts: this.graphicsStudioDrafts,
       lookup: this.lookup, listData: this.listData,
       visible: (actor, row, includeTrash) => this.visible(actor, row, includeTrash),
       readableRow: (actor, row) => this.readableRow(actor, row),

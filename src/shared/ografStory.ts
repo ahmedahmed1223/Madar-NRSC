@@ -32,9 +32,16 @@ export function ografCueError(cue: unknown, duration?: number, hasClip?: boolean
   return null;
 }
 
-type CueSource = { ografCue?: StoryOgrafCue | null; clipMediaId?: string; clipUrl?: string; clipSeconds?: number };
+/** A data-only pointer; rendering and the default 8.8 cue are separate. */
+export type ApprovedOgrafReference = { candidateId: string; revision: number };
+export function sameApprovedOgrafReference(a?: ApprovedOgrafReference | null, b?: ApprovedOgrafReference | null) {
+  return a == null ? b == null : b != null && a.candidateId === b.candidateId && a.revision === b.revision;
+}
+type CueSource = { approvedOgraf?: ApprovedOgrafReference | null; ografCue?: StoryOgrafCue | null; clipMediaId?: string; clipUrl?: string; clipSeconds?: number };
 export function ografRevisionChanged(before: CueSource | null | undefined, after: CueSource) {
-  if (!before || (!before.ografCue && !after.ografCue)) return false;
+  if (!before) return false;
+  if (!sameApprovedOgrafReference(before.approvedOgraf, after.approvedOgraf)) return true;
+  if (!before.ografCue && !after.ografCue) return false;
   const a = before.ografCue;
   const b = after.ografCue;
   return Boolean(a) !== Boolean(b) || (!!a && !!b && (

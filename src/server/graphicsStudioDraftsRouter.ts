@@ -3,8 +3,9 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
+import type { ApprovedOgrafReference } from '../shared/ografStory';
 import type { User } from '../types';
-import { requireAuth, requirePermission } from './auth';
+import { requireAuth, requirePermission, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { discardUncommittedGraphicsArtifact, readGraphicsCertificationArtifact, storeGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
 import { certifyFrozenGraphicsCandidate } from './graphicsCertificationTransfer';
@@ -165,8 +166,7 @@ const approvedIndexKey = (scope: NonNullable<Candidate['scope']>) =>
 const parseApprovedIndex = (value: string | null): ApprovedGraphicsIndexItem[] =>
   value === null ? [] : JSON.parse(value);
 const maxPilotApproved = 60;
-function approvedIndexScope(req: Request) {
-  const actor = req.auth!;
+function approvedIndexScope(actor: AuthContext) {
   const { stationId, departmentId } = actor.user;
   if (!stationId || !departmentId) return null;
   const scope = { stationId, departmentId };
@@ -176,6 +176,29 @@ function approvedIndexScope(req: Request) {
 function approvedOriginalAuthorIsInScope(db: NewsroomDatabase, ownerId: string, scope: NonNullable<Candidate['scope']>) {
   const author = db.getRow('users', ownerId)?.d as User | undefined;
   return author ? sameGraphicsScope(author, scope) : false;
+}
+
+function scopedApprovedCandidate(db: NewsroomDatabase, scope: GraphicsScope, id: string, revision?: number) {
+  const indexed = parseApprovedIndex(db.getMeta(approvedIndexKey(scope))).find(item =>
+    item.id === id && (revision === undefined || revision === item.revision));
+  if (!indexed || !approvedOriginalAuthorIsInScope(db, indexed.ownerId, scope)) return null;
+  const candidate = parseCandidates(db.getMeta(candidateKey(indexed.ownerId))).find(item =>
+    item.id === id && item.state === 'approved' && item.revision === indexed.revision &&
+    item.scope?.stationId === scope.stationId && item.scope?.departmentId === scope.departmentId);
+  return candidate?.artifactRef && candidate.evidence && candidate.review ? { indexed, candidate } : null;
+}
+
+export const approvedOgrafReferenceSchema = z.strictObject({
+  candidateId: z.uuid(), revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+});
+
+export function canAttachApprovedOgraf(db: NewsroomDatabase, actor: AuthContext, ref: ApprovedOgrafReference,
+  target: { stationId?: unknown; ownerStationId?: unknown }) {
+  const scope = approvedIndexScope(actor);
+  return !!scope && actor.can('media.view') && !assignedWorkOnly(actor.can) &&
+    (target.stationId ?? target.ownerStationId) === scope.stationId &&
+    (target.ownerStationId == null || target.ownerStationId === scope.stationId) &&
+    scopedApprovedCandidate(db, scope, ref.candidateId, ref.revision) !== null;
 }
 
 export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
@@ -191,7 +214,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
   });
 
   router.get('/library', (req, res) => {
-    const scope = approvedIndexScope(req);
+    const scope = approvedIndexScope(req.auth!);
     if (!scope) return res.json({ items: [] });
     const items = parseApprovedIndex(db.getMeta(approvedIndexKey(scope)))
       .filter(item => approvedOriginalAuthorIsInScope(db, item.ownerId, scope))
@@ -200,15 +223,12 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
   });
 
   router.get('/library/:candidate/package', async (req, res) => {
-    const scope = approvedIndexScope(req);
+    const scope = approvedIndexScope(req.auth!);
     const id = String(req.params.candidate);
     if (!scope || !z.uuid().safeParse(id).success) return res.sendStatus(404);
-    const indexed = parseApprovedIndex(db.getMeta(approvedIndexKey(scope))).find(item => item.id === id);
-    if (!indexed || !approvedOriginalAuthorIsInScope(db, indexed.ownerId, scope)) return res.sendStatus(404);
-    const candidate = parseCandidates(db.getMeta(candidateKey(indexed.ownerId))).find(item =>
-      item.id === id && item.state === 'approved' && item.revision === indexed.revision &&
-      item.scope?.stationId === scope.stationId && item.scope?.departmentId === scope.departmentId);
-    if (!candidate?.artifactRef || !candidate.evidence || !candidate.review) return res.sendStatus(404);
+    const approved = scopedApprovedCandidate(db, scope, id);
+    if (!approved) return res.sendStatus(404);
+    const { indexed, candidate } = approved;
     try {
       const bytes = await readGraphicsCertificationArtifact(db.dataDir, candidate.artifactRef,
         candidate.evidence.packageSize, candidate.evidence.packageSha256);
@@ -219,7 +239,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
   });
 
   router.get('/review-queue', requirePermission('media.graphics_approve'), (req, res) => {
-    const scope = approvedIndexScope(req);
+    const scope = approvedIndexScope(req.auth!);
     if (!scope) return res.json({ items: [] });
     const items = parseReviewQueue(db.getMeta(reviewQueueKey(scope)))
       .filter(item => item.ownerId !== req.auth!.user.id && approvedOriginalAuthorIsInScope(db, item.ownerId, scope));
