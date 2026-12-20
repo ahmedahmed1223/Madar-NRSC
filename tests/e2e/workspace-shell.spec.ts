@@ -58,6 +58,7 @@ test('mobile navigation keeps keyboard focus in the drawer and restores its trig
     await page.keyboard.press('Escape');
     await expect(create).toBeFocused();
 
+    await page.locator('#workspace-account-button').click();
     const appearance = page.getByRole('button', { name: /^المظهر/ });
     await appearance.focus();
     await appearance.press('Enter');
@@ -83,6 +84,7 @@ for (const [width, height] of [[390, 844], [1440, 900]] as const) {
       const menu = page.getByRole('menu', { name: 'المظهر', exact: true });
       const first = menu.getByRole('menuitemradio', { name: /^نهاري/ });
       const open = async () => {
+        if (width < 640 && !await appearance.isVisible()) await account.click();
         await appearance.focus();
         await appearance.press('Enter');
         await expect(first).toBeFocused();
@@ -90,6 +92,10 @@ for (const [width, height] of [[390, 844], [1440, 900]] as const) {
       await open();
       await page.keyboard.press('Tab');
       await expect(menu).toHaveCount(0);
+      if (width < 640) {
+        await expect(page.locator('#workspace-account-actions :focus')).toHaveCount(1);
+        await page.keyboard.press('Escape');
+      }
       await expect(account).toBeFocused();
       await open();
       await page.keyboard.press('End');

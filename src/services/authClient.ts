@@ -1,5 +1,5 @@
 import { DEFAULT_PASSWORD_RULES, type PasswordRules } from '../shared/passwords';
-import { passwordRulesFromPolicy, type AccountSecurityPolicy, type AccountSecurityStatus } from '../shared/accountSecurity';
+import { passwordRulesFromPolicy, type AccountSecurityPolicy, type AccountPolicySnapshot, type AccountSecurityStatus } from '../shared/accountSecurity';
 import type { User } from '../types';
 import { ApiError, apiFetch } from './http';
 import { listPacketMetadata, purgeUser } from './offlineAirStore';
@@ -146,12 +146,12 @@ export const authClient = {
     return this.getPasswordRules();
   },
 
-  async accountSecurityPolicy(signal?: AbortSignal): Promise<{ policy: AccountSecurityPolicy; attemptLimit: number }> {
+  async accountSecurityPolicy(signal?: AbortSignal): Promise<AccountPolicySnapshot> {
     return apiFetch('/api/v1/admin/account-security/policy', { cache: 'no-store', signal });
   },
 
-  async saveAccountSecurityPolicy(policy: AccountSecurityPolicy): Promise<{ policy: AccountSecurityPolicy; attemptLimit: number }> {
-    const saved = await apiFetch<{ policy: AccountSecurityPolicy; attemptLimit: number }>('/api/v1/admin/account-security/policy', { method: 'PUT', json: policy });
+  async saveAccountSecurityPolicy(policy: AccountSecurityPolicy, policyVersion?: string): Promise<AccountPolicySnapshot> {
+    const saved = await apiFetch<AccountPolicySnapshot>('/api/v1/admin/account-security/policy', { method: 'PUT', json: { ...policy, policyVersion } });
     if (session) session = { ...session, passwordRules: passwordRulesFromPolicy(saved.policy) };
     return saved;
   },

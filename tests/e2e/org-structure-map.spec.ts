@@ -79,6 +79,7 @@ test('administrator explores station cooperation and switches organizational vie
     await views.getByRole('button', { name: 'خريطة المحطات', exact: true }).click();
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.locator('#workspace-account-button').click();
     await page.getByRole('button', { name: /المظهر:/ }).first().click();
     await page.getByRole('menuitemradio', { name: /^ليلي/ }).click();
     await expect(map).toBeVisible();

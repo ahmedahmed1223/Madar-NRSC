@@ -6,7 +6,7 @@ import { readAccountSecurityPolicy } from './accountSecurity';
 import type { CredentialRecord, NewsroomDatabase } from './db';
 
 // Include custom roles and departmental or personal grants. Titles alone do not confer access.
-export const privilegedPermissions = ['system.settings', 'system.database_manage', 'users.manage_roles_permissions',
+export const privilegedPermissions = ['system.settings', 'system.database_manage', 'users.manage_roles_permissions', 'users.create',
   'users.suspend_delete', 'news.approve', 'news.publish'];
 export const protectedAccount = (credential?: CredentialRecord | null) =>
   !!credential?.totpEnabled && !!credential.totpSecret && credential.totpLastCounter > 0;
@@ -31,7 +31,9 @@ export function privilegedTotpReadiness(db: NewsroomDatabase, now = Date.now()):
       missing++;
       continue;
     }
-    if (can('system.settings') && can('users.manage_roles_permissions') && can('users.suspend_delete') &&
+    // accountSecurityAdminError permits only a SUPER_ADMIN to recover another
+    // administrator. Two ordinary administrators cannot recover one another.
+    if (user.role === 'SUPER_ADMIN' &&
       credentials.passwordHash && !credentials.mustChangePassword &&
       (!credentials.lockedUntil || Date.parse(credentials.lockedUntil) <= now)) recoveryAdmins++;
   }
@@ -39,7 +41,7 @@ export function privilegedTotpReadiness(db: NewsroomDatabase, now = Date.now()):
 }
 
 export const enrollBeforeGrant = 'فعّل التحقق بخطوتين للحساب قبل منحه صلاحيات الإدارة أو اعتماد الأخبار أو نشرها. أنشئ الحساب بدور عادي أولًا.';
-export const recoveryRequired = 'يلزم مديران نشطان يستطيعان إدارة السياسة واستعادة الحسابات، مع تحقق بخطوتين وكلمتَي مرور دائمتين وحسابين غير مقفلين.';
+export const recoveryRequired = 'يلزم حسابان نشطان لمدير النظام العام، مع تحقق بخطوتين وكلمتَي مرور دائمتين وحسابين غير مقفلين.';
 export const demoteBeforeReset = 'تتطلب صلاحيات الحساب التحقق بخطوتين. اسحب الصلاحيات المشمولة مؤقتًا قبل إعادة التهيئة.';
 
 /** Evaluate the resulting user/role/department graph inside the writer's transaction.

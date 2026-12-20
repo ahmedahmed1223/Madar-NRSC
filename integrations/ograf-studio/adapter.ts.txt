@@ -13,6 +13,13 @@ export function startMadar(render: () => void) {
     if (event.source !== window.parent || event.origin !== host) return;
     const message = event.data;
     if (current) {
+      if (message?.type === 'madar.ograf.save.v1' && message.nonce === current.nonce && !reply) {
+        const nonce = current.nonce;
+        void saveToMadar().catch(() => window.parent.postMessage({
+          type: 'madar.ograf.save-failed.v1', nonce,
+        }, host));
+        return;
+      }
       if (reply && message?.type === 'madar.ograf.ack.v1' && message.nonce === current.nonce &&
           message.baseRevision === current.revision && typeof message.ok === 'boolean') {
         if (message.ok) {

@@ -38,8 +38,16 @@ test('real Studio layers survive saving to Madar and reopening from the library'
     await expect(editor.getByRole('dialog', { name: 'Start creating' })).toBeHidden();
     await editor.getByRole('button', { name: 'Add Rectangle', exact: true }).click({ timeout: 10000 });
     await expect(editor.getByText(/Layer stack \(2\)/).first()).toBeVisible();
-    await editor.getByRole('button', { name: 'File', exact: true }).click({ timeout: 10000 });
-    await editor.getByRole('menuitem', { name: 'Save draft to Madar', exact: true }).click({ timeout: 10000 });
+    if (site) {
+      await page.getByRole('button', { name: 'ملء شاشة التصميم' }).click();
+      await page.getByRole('button', { name: 'حفظ المشروع في مدار' }).click();
+      await expect(page.getByRole('status').filter({ hasText: 'حُفظت المسودة في مدار.' })).toBeVisible();
+      await page.getByRole('button', { name: 'العودة إلى مساحة العمل' }).click();
+      await expect(editor.getByText(/Layer stack \(2\)/).first()).toBeVisible();
+    } else {
+      await editor.getByRole('button', { name: 'File', exact: true }).click({ timeout: 10000 });
+      await editor.getByRole('menuitem', { name: 'Save draft to Madar', exact: true }).click({ timeout: 10000 });
+    }
     await expect(page.getByRole('button', { name: /مراجعة 2$/ })).toBeVisible();
   } finally {
     await close();

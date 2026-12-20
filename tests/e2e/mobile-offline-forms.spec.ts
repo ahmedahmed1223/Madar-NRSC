@@ -146,7 +146,7 @@ test('iPhone displays manual install steps from the visible install button witho
     await expect(guide.getByText(/Safari.*مشاركة.*إضافة إلى الشاشة الرئيسية/)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(guide).toHaveCount(0);
-    await expect(page.locator('#pwa-install-button')).toBeFocused();
+    await expect(page.locator('#workspace-account-button')).toBeFocused();
   } finally { await page.context().close(); }
 });
 

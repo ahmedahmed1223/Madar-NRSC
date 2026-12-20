@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { securityPolicyFields, type AccountSecurityPolicy } from '../../shared/accountSecurity';
+import { securityPolicyFields, type AccountSecurityPolicy, type AccountPolicySnapshot } from '../../shared/accountSecurity';
 import { MAX_PASSWORD_WORDS, MIN_PASSWORD_WORDS, PASSWORD_CHARACTER_RULES, passwordCharacterClasses } from '../../shared/passwords';
 import { authClient } from '../../services/authClient';
 import { confirmDialog } from '../../services/dialogs';
@@ -14,6 +14,7 @@ export function AccountSecuritySettings({ onClose }: { onClose: () => void }) {
   const [policy, setPolicy] = useState<AccountSecurityPolicy>();
   const [saved, setSaved] = useState<AccountSecurityPolicy>();
   const [attemptLimit, setAttemptLimit] = useState(20);
+  const [snapshot, setSnapshot] = useState<AccountPolicySnapshot>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -23,6 +24,7 @@ export function AccountSecuritySettings({ onClose }: { onClose: () => void }) {
     setError('');
     void authClient.accountSecurityPolicy(abort.signal).then(result => {
       if (abort.signal.aborted) return;
+      setSnapshot(result);
       setPolicy(result.policy);
       setSaved(result.policy);
       setAttemptLimit(result.attemptLimit);
@@ -38,12 +40,20 @@ export function AccountSecuritySettings({ onClose }: { onClose: () => void }) {
       confirmLabel: 'مغادرة دون حفظ', cancelLabel: 'البقاء' })) onClose();
   };
   const save = async () => {
-    if (!policy || !dirty || working || customIncomplete) return;
+    if (!policy || !snapshot || !dirty || working || customIncomplete) return;
+    if (!!policy.requirePrivilegedTotp !== !!saved?.requirePrivilegedTotp && !await confirmDialog({
+      title: policy.requirePrivilegedTotp ? 'إلزام التحقق بخطوتين' : 'إيقاف إلزام التحقق بخطوتين',
+      message: policy.requirePrivilegedTotp
+        ? 'ستحتاج الحسابات إلى تفعيل التحقق قبل منح الصلاحيات العليا. لن يمكن تصفير التحقق لحساب مشمول قبل سحب هذه الصلاحيات.'
+        : 'ستبقى حسابات الموظفين المحمية كما هي، ويمكن منح الصلاحيات العليا دون إلزام بتفعيل التحقق.',
+      confirmLabel: 'حفظ السياسة', cancelLabel: 'رجوع', danger: !policy.requirePrivilegedTotp,
+    })) return;
     setWorking(true);
     setError('');
     setStatus('');
     try {
-      const result = await authClient.saveAccountSecurityPolicy(policy);
+      const result = await authClient.saveAccountSecurityPolicy(policy, snapshot.version);
+      setSnapshot(result);
       setSaved(result.policy);
       setPolicy(result.policy);
       setAttemptLimit(result.attemptLimit);
@@ -58,6 +68,26 @@ export function AccountSecuritySettings({ onClose }: { onClose: () => void }) {
         تطبّق على المحاولات الجديدة وكلمات المرور التي تُنشأ أو تتغيّر بعد الحفظ. تحتفظ الكلمات المؤقتة الصادرة سابقًا بموعد انتهائها.
       </p>
       {policy ? <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(); }}>
+        {snapshot?.totp && <fieldset className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm" disabled={working}>
+          <legend className="px-1 font-semibold">حماية الصلاحيات العليا</legend>
+          <label className="flex min-h-11 items-center gap-2 font-semibold">
+            <input type="checkbox" checked={!!policy.requirePrivilegedTotp} className="size-5 shrink-0 accent-blue-700"
+              disabled={!saved?.requirePrivilegedTotp && !snapshot.totp.canEnable}
+              onChange={event => {
+                setStatus('');
+                const required = event.target.checked;
+                setPolicy({ ...policy, requirePrivilegedTotp: required === !!saved?.requirePrivilegedTotp ? saved?.requirePrivilegedTotp : required });
+              }} />
+            إلزام التحقق بخطوتين للإدارة ومن يملك اعتماد الأخبار أو نشرها
+          </label>
+          <p className="text-slate-700">الحسابات المشمولة {snapshot.totp.covered} · دون تحقق {snapshot.totp.missing} · مديرو الاستعادة المتاحون {snapshot.totp.recoveryAdmins}</p>
+          <p className="text-xs leading-relaxed text-slate-600">
+            {saved?.requirePrivilegedTotp
+              ? 'لترقية موظف، يفعّل أولًا التحقق من قائمة حسابه. عند فقدان الجهاز، يسحب مدير آخر الصلاحيات المشمولة مؤقتًا قبل إعادة التهيئة.'
+              : 'للتفعيل، يجب تجهيز كل الحسابات المشمولة وتوفير حسابين نشطين لمدير النظام العام، بكلمات مرور دائمة ودون قفل دخول. مدير النظام العام وحده يستطيع استعادة حساب مدير آخر.'}
+          </p>
+          {!dirty && <button type="button" className={quiet} onClick={() => { setSnapshot(undefined); setPolicy(undefined); setReload(n => n + 1); }}>تحديث الجاهزية</button>}
+        </fieldset>}
         <fieldset disabled={working} className="grid min-w-0 gap-3 sm:grid-cols-2">
           {securityPolicyFields.map(({ key, label, min, max }) => <label key={key} className="grid min-w-0 gap-1 text-sm font-semibold">{label}
             <input type="number" required min={min} max={key === 'maxAttempts' ? attemptLimit : max} step={1} className={input}

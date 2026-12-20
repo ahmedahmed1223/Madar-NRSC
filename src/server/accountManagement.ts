@@ -10,6 +10,8 @@ import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import { accountSecurityAdminError, accountStationError } from './permissionChanges';
 import { verifyTotp } from './totp';
+import { demoteBeforeReset, enrollBeforeGrant, privilegedPermissions, privilegedTotpEnabled, privilegedTotpReadiness, protectedAccount, recoveryRequired } from './privilegedTotp';
+import { evaluatePermission } from '../shared/rbac';
 import { BusinessWriteError } from './postgres/businessCommands';
 
 type PolicyDefaults = Pick<AppConfig, 'tempPasswordHours'>;
@@ -123,9 +125,24 @@ export function executeAccountManagement(db: NewsroomDatabase, auth: AuthContext
     if (storedPolicyVersion(db) !== expectedPolicyVersion) {
       throw new BusinessWriteError(409, 'تغيّرت سياسة تسجيل الدخول. حدّث الإعدادات قبل المحاولة مجددًا.', 'ACCOUNT_POLICY_CHANGED');
     }
+    const wasRequired = privilegedTotpEnabled(db);
+    if (policy.requirePrivilegedTotp === undefined && wasRequired) policy.requirePrivilegedTotp = true;
+    const changingTotp = wasRequired !== !!policy.requirePrivilegedTotp;
+    if (changingTotp) {
+      if (!protectedAccount(db.getCredentials(auth.user.id))) {
+        throw new BusinessWriteError(403, 'فعّل التحقق بخطوتين لحسابك أولًا.', 'TOTP_REQUIRED');
+      }
+      if (policy.requirePrivilegedTotp) {
+        const readiness = privilegedTotpReadiness(db);
+        if (!readiness.canEnable) {
+          throw new BusinessWriteError(409, readiness.missing ? enrollBeforeGrant : recoveryRequired, 'TOTP_PREREQUISITES');
+        }
+      }
+    }
     db.setMeta(ACCOUNT_SECURITY_KEY, JSON.stringify(policy));
     recordAuditEntry(db, auth.user, 'ACCOUNT_SECURITY_POLICY_UPDATE', 'SETTINGS', 'account-security', 'SECURITY',
-      'تحديث سياسة تسجيل الدخول وكلمات المرور', ip);
+      changingTotp ? (policy.requirePrivilegedTotp ? 'إلزام التحقق بخطوتين للصلاحيات العليا' : 'إيقاف إلزام التحقق بخطوتين للصلاحيات العليا')
+        : 'تحديث سياسة تسجيل الدخول وكلمات المرور', ip);
     return { policy, attemptLimit };
   }
 
@@ -165,6 +182,13 @@ export function executeAccountManagement(db: NewsroomDatabase, auth: AuthContext
     if (user.id === auth.user.id) {
       throw new BusinessWriteError(403, 'لإلغاء التحقق بخطوتين لحسابك استخدم إعدادات الأمان في حسابك.', 'FORBIDDEN');
     }
+    if (privilegedTotpEnabled(db)) {
+      const roles = loadRoles(db);
+      const departments = departmentsOf(db.getRow('settings', SINGLETON_ID)?.d);
+      if (privilegedPermissions.some(permission => evaluatePermission(user, permission, roles, departments))) {
+        throw new BusinessWriteError(409, demoteBeforeReset, 'TOTP_POLICY');
+      }
+    }
     db.writeRow('users', user.id, { ...user, twoFactorEnabled: false }, rowPosition, auth.user.id);
     db.setTotp(user.id, null, false);
     db.deleteUserSessions(user.id);
@@ -195,6 +219,9 @@ export function changeOwnTotp(db: NewsroomDatabase, auth: AuthContext,
     input.enable ? 'ابدأ إعداد التحقق بخطوتين أولاً' : 'التحقق بخطوتين غير مفعّل');
   if (input.enable && credential.totpEnabled) throw new BusinessWriteError(409, 'التحقق بخطوتين مفعّل مسبقاً');
   if (input.enable === false) {
+    if (privilegedTotpEnabled(db) && privilegedPermissions.some(auth.can)) {
+      throw new BusinessWriteError(409, demoteBeforeReset, 'TOTP_POLICY');
+    }
     if (credential.passwordHash !== input.previousHash) {
       throw new BusinessWriteError(409, 'تغيّرت بيانات الدخول. سجّل الدخول من جديد.', 'ACCOUNT_SECURITY_CHANGED');
     }

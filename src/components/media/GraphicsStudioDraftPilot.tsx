@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Maximize2, Minimize2, Save } from 'lucide-react';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { parseOgrafTemplateDocument, type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
@@ -32,6 +33,23 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, canReview 
   const switching = useRef(false);
   const handshaken = useRef(false);
   const changeSerial = useRef(0);
+  const [fullScreen, setFullScreen] = useState(false);
+  useEffect(() => {
+    const change = () => setFullScreen(!!editor.current && document.fullscreenElement === editor.current);
+    document.addEventListener('fullscreenchange', change);
+    return () => document.removeEventListener('fullscreenchange', change);
+  }, []);
+  const toggleFullScreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await editor.current?.requestFullscreen();
+    } catch { setError('لم يسمح المتصفّح بملء الشاشة. يمكنك الاستمرار هنا.'); }
+  };
+  const requestStudioSave = () => {
+    const current = active.current;
+    if (!current || !handshaken.current || !frame.current?.contentWindow || busy) return;
+    frame.current.contentWindow.postMessage({ type: 'madar.ograf.save.v1', nonce: current.nonce }, origin);
+  };
   const [studioDirty, setStudioDirty] = useState(false);
   const dirty = !!session && (template ? session.source !== JSON.stringify(template) : studioDirty);
   useUnsavedChangesGuard(dirty || busy);
@@ -92,6 +110,10 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, canReview 
       const current = active.current;
       const target = frame.current?.contentWindow;
       if (!current || !target || !handshaken.current || event.source !== target || event.origin !== origin) return;
+      if (event.data?.type === 'madar.ograf.save-failed.v1' && event.data.nonce === current.nonce) {
+        setError(previous => previous || 'لم يتأكد الحفظ. تأكد من فتح مشروع مفرد لا يتجاوز 1 ميغابايت.');
+        return;
+      }
       if (event.data?.type === 'madar.ograf.changed.v1' && event.data.nonce === current.nonce) {
         changeSerial.current++;
         setStudioDirty(true);
@@ -232,22 +254,30 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, canReview 
       {items.map(item => <li key={item.id}><button type="button" className={action} disabled={busy}
         onClick={() => void select(item.id)}>{item.name} · مراجعة {item.revision}</button></li>)}
     </ul>}
-    {status && <p role="status" className="text-sm">{status}</p>}
-    {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+    {!fullScreen && status && <p role="status" className="text-sm">{status}</p>}
+    {!fullScreen && error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
     {session && template && <div ref={editor}><GraphicsTemplateEditor key={session.nonce} doc={template} dirty={dirty} busy={busy}
       onChange={value => { setTemplate(value); setStatus('تعديلات غير محفوظة'); setError(''); }}
       onSave={copy => void saveNative(copy)} /></div>}
     <GraphicsStudioWorkflow action={action} canReview={canReview} onDuplicate={busy ? undefined : document => void select(undefined, document)}
       draft={busy || dirty || (!template && !developmentUrl && !isolatedCertification) ? undefined : items.find(item => item.id === session?.id)} />
-    {session && !template && studioUrl && <div ref={editor} className="space-y-2">
+    {session && !template && studioUrl && <div ref={editor} className={fullScreen ? "flex h-dvh w-screen flex-col gap-1 bg-white p-2" : "space-y-2"}>
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <span>لحفظ مشروع مفرد اختر <bdi>File → Save draft to Madar</bdi> ثم انتظر تأكيد الحفظ. المسودة خاصة، خارج الهواء.</span>
+        {!developmentUrl && <button type="button" className={action + ' gap-2'} disabled={busy || !studioDirty} onClick={requestStudioSave}>
+          <Save aria-hidden="true" size={17}/> حفظ المشروع في مدار
+        </button>}
+        {typeof document !== 'undefined' && document.fullscreenEnabled && <button type="button" className={action + ' gap-2'} onClick={() => void toggleFullScreen()}>
+          {fullScreen ? <Minimize2 aria-hidden="true" size={17}/> : <Maximize2 aria-hidden="true" size={17}/>}
+          {fullScreen ? 'العودة إلى مساحة العمل' : 'ملء شاشة التصميم'}
+        </button>}
+        {fullScreen && status && <span role="status">{status}</span>}
+        {fullScreen && error && <span role="alert" className="text-rose-700">{error}</span>}
         {!isolatedCertification && !developmentUrl && <span>الحفظ متاح. يحتاج اعتماد مشروع OGraf إلى تشغيل خدمة الفحص المعزولة.</span>}
         <a className="underline" href={new URL('/madar-source.tar.gz', studioUrl).href} target="_blank" rel="noopener noreferrer">مصدر OGraf Studio · AGPL-3.0</a>
       </div>
       <iframe key={session.nonce} ref={frame} src={studioUrl} title="محرر OGraf Studio"
         sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'"
-        className="h-[78dvh] min-h-96 w-full rounded-lg border border-slate-200" onLoad={connect} />
+        className={fullScreen ? "w-full min-h-0 flex-1" : "h-[78dvh] min-h-96 w-full rounded-lg border border-slate-200"} onLoad={connect} />
     </div>}
   </section>;
 }

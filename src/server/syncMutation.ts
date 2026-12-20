@@ -47,6 +47,7 @@ import { applyDeskHandoff, sameFieldDispatch } from './newsDesk';
 import { sameFieldUpdate } from '../shared/comments';
 import { stampEditorialReview } from './newsApproval';
 import { revokeDeliveryApproval, syncDeliveryApproval } from './newsDeliveryApproval';
+import { privilegedTotpChangeError } from './privilegedTotp';
 import { mergeCardChanges, recordStepWeights, stepTypesOf } from '../shared/productionCards';
 import { handoverDepartmentDecisions } from './settingsWorkImpact';
 import { cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
@@ -294,6 +295,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
           const workUploadIds = collection === 'productionCards' || collection === 'tasks' ? workUploadIdsFromEntity(before) : [];
           const row = context.db.deleteRow(collection, id, auth.user.id)!;
+          if (collection === 'users' || collection === 'roles' || collection === 'settings') {
+            const issue = privilegedTotpChangeError(context.db);
+            if (issue) throw new SyncReject('FORBIDDEN', issue);
+          }
           if (collection === 'news') revokeDeliveryApproval(context.db, id);
           if (purgeTrash) recordAuditEntry(context.db, auth.user, 'TRASH_PURGE', collection, id, 'WARNING',
             `حذف نهائي من السلة بعد التأكيد · نسخة ${current.v}`, ip);
@@ -886,6 +891,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           applyDeskHandoff(context.db, auth, before, after);
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if (collection === 'users' || collection === 'roles' ||
+          (collection === 'settings' && JSON.stringify(before?.departments) !== JSON.stringify(after.departments))) {
+          const issue = privilegedTotpChangeError(context.db);
+          if (issue) throw new SyncReject('FORBIDDEN', issue);
+        }
         if (collection === 'news') {
           if (restore) revokeDeliveryApproval(context.db, id);
           else syncDeliveryApproval(context.db, before, row.d, auth.user.id);
