@@ -61,17 +61,7 @@ jobs:
           }
           in_isolation --make-synthetic-source > "$RUNNER_TEMP/frozen.ogs"
           in_isolation < "$RUNNER_TEMP/frozen.ogs" > "$RUNNER_TEMP/verified.json"
-          node -e '
-            const fs = require("node:fs"), crypto = require("node:crypto"), assert = require("node:assert/strict");
-            const hash = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
-            const evidence = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            const output = Buffer.from(evidence.packageBase64, "base64");
-            assert.equal(evidence.projectSha256, hash(fs.readFileSync(process.argv[2])));
-            assert.equal(evidence.packageSha256, hash(output));
-            assert.equal(evidence.packageBytes, output.length);
-            assert.equal(evidence.checks.length, 5);
-            console.log(JSON.stringify({ packageBytes: output.length, checks: evidence.checks }));
-          ' "$RUNNER_TEMP/verified.json" "$RUNNER_TEMP/frozen.ogs"
+          node tests/fixtures/ograf-certification/verify.mjs "$RUNNER_TEMP/verified.json" "$RUNNER_TEMP/frozen.ogs" "$STUDIO_COMMIT"
           printf '%s' '{"id":"broken","mainCompositionId":"not-found","compositions":[]}' > "$RUNNER_TEMP/invalid.ogs"
           if in_isolation < "$RUNNER_TEMP/invalid.ogs" > "$RUNNER_TEMP/rejected.json" 2> "$RUNNER_TEMP/rejected.err"; then
             echo 'Invalid template was unexpectedly accepted'; exit 1

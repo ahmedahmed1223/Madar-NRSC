@@ -57,3 +57,44 @@ export function acceptGraphicsCertificationResult(
     sourceSha256: result.sourceSha256, packageSha256: result.packageSha256, packageSize: packageBytes.byteLength,
   };
 }
+
+type CertificationJob = ReturnType<typeof prepareGraphicsCertification>;
+type IsolatedCertificationRunner = (job: CertificationJob, signal: AbortSignal) => Promise<{
+  result: unknown; packageBytes: Uint8Array;
+}>;
+
+// Internal orchestration. Only an administrator-controlled runner implementing
+// process isolation may be supplied; cancellation must tear down its process.
+export async function certifyFrozenGraphicsCandidate(
+  candidate: Parameters<typeof prepareGraphicsCertification>[0], lease: string, pinnedBuild: string,
+  runIsolated: IsolatedCertificationRunner, timeoutMs = 120_000,
+) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) {
+    throw new Error('Invalid certification deadline');
+  }
+  const job = prepareGraphicsCertification(candidate, lease, pinnedBuild);
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error('Certification worker deadline exceeded');
+        reject(error);
+        controller.abort(error);
+      }, timeoutMs);
+    });
+    const output = await Promise.race([
+      deadline,
+      Promise.resolve().then(() => runIsolated({ ...job, projectBytes: Buffer.from(job.projectBytes) }, controller.signal)),
+    ]);
+    controller.signal.throwIfAborted();
+    if (!(output.packageBytes instanceof Uint8Array) || output.packageBytes.byteLength > maxPackageBytes) {
+      throw new Error('Invalid certification output size');
+    }
+    const packageBytes = new Uint8Array(output.packageBytes);
+    const evidence = acceptGraphicsCertificationResult(job, output.result, packageBytes);
+    return { packageBytes, evidence };
+  } finally {
+    clearTimeout(timer);
+  }
+}

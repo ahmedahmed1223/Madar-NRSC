@@ -47,3 +47,28 @@ it('binds technical evidence to one worker lease, tool build and unchanged outpu
   ]) expect(() => acceptGraphicsCertificationResult(input, changed, packageBytes)).toThrow();
   expect(() => acceptGraphicsCertificationResult(input, result, new Uint8Array([80, 75, 3, 4, 18]))).toThrow();
 });
+
+it('returns evidence from the assigned worker and refuses failure, deadline and late responses', async () => {
+  const { certifyFrozenGraphicsCandidate } = await import('../../src/server/graphicsCertificationTransfer');
+  const result = {
+    build, candidateId: snapshot.id, lease, revision: 2, sourceSha256: snapshot.sha256,
+    packageSha256: sha256(packageBytes), checks,
+  };
+  const certified = await certifyFrozenGraphicsCandidate(snapshot, lease, build, async (job, signal) => {
+    expect(job.projectBytes.toString('utf8')).toBe(source);
+    expect(signal.aborted).toBe(false);
+    return { result, packageBytes };
+  }, 1000);
+  expect(certified.evidence.packageSha256).toBe(sha256(packageBytes));
+  expect(certified.packageBytes).toEqual(packageBytes);
+  await expect(certifyFrozenGraphicsCandidate(snapshot, lease, build, async () => {
+    throw new Error('Renderer stopped');
+  }, 1000)).rejects.toThrow('Renderer stopped');
+  let didAbort = false;
+  await expect(certifyFrozenGraphicsCandidate(snapshot, lease, build, (_job, signal) =>
+    new Promise(resolve => signal.addEventListener('abort', () => {
+      didAbort = true;
+      resolve({ result, packageBytes });
+    }, { once: true })), 15)).rejects.toThrow('Certification worker deadline exceeded');
+  expect(didAbort).toBe(true);
+});
