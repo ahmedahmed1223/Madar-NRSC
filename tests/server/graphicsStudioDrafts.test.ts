@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
@@ -100,7 +101,7 @@ it('freezes the exact owner revision once for certification without approving it
 });
 
 it('leases the frozen revision once and records evidence without approving the draft', async () => {
-  const { runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
+  const { readVerifiedGraphicsArtifact, runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
   const path = api + '/leased-certification';
   const current = fixture('إصدار معزول');
@@ -125,7 +126,17 @@ it('leases the frozen revision once and records evidence without approving the d
     expect(item.state).toBe('verified_evidence');
     expect(item).not.toHaveProperty('lease');
     expect(item).not.toHaveProperty('evidence');
+    expect(item).not.toHaveProperty('artifactRef');
   });
+  const verified = await readVerifiedGraphicsArtifact(server.db, owner, candidate.id);
+  expect(verified?.bytes).toEqual(Buffer.from([80, 75, 3, 4]));
+  expect(await readVerifiedGraphicsArtifact(server.db, 'another-owner', candidate.id)).toBeNull();
+  expect(await readVerifiedGraphicsArtifact(server.db, owner, '../something')).toBeNull();
+  const rows = JSON.parse(server.db.getMeta('graphicsStudio.candidates.owner:' + owner)!);
+  expect(rows[0].artifactRef).toMatch(/^[0-9a-f-]{36}$/);
+  const storedPath = join(server.dir, 'graphics-certification-private', rows[0].artifactRef + '.zip');
+  writeFileSync(storedPath, Buffer.from([80, 75, 3, 5]));
+  await expect(readVerifiedGraphicsArtifact(server.db, owner, candidate.id)).rejects.toThrow('integrity');
   await admin.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
   await admin.put(path).set('X-NRCS-Client', 'web').send({ revision: 1, source: fixture('مراجعة لاحقة') }).expect(200);
   const second = (await admin.post(target).set('X-NRCS-Client', 'web').send({ revision: 2 }).expect(201)).body;
@@ -156,7 +167,7 @@ it('leases the frozen revision once and records evidence without approving the d
 
 it.runIf(Boolean(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT))(
   'consumes the isolated upstream receipt for a frozen candidate in the actual database', async () => {
-    const { runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
+    const { readVerifiedGraphicsArtifact, runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
     const receipt = JSON.parse(readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT!, 'utf8'));
     const source = readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_SOURCE!, 'utf8');
     const build = process.env.MADAR_SYNTHETIC_OGRAF_BUILD!;
@@ -180,6 +191,8 @@ it.runIf(Boolean(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT))(
     expect(execution.status).toBe('verified_evidence');
     await admin.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
     const stored = JSON.parse(server.db.getMeta('graphicsStudio.candidates.owner:' + owner)!);
+    const verified = await readVerifiedGraphicsArtifact(server.db, owner, candidate.id);
+    expect(verified?.bytes).toEqual(Buffer.from(receipt.packageBase64, 'base64'));
     expect(stored[0].evidence.packageSha256).toBe(receipt.packageSha256);
   },
 );

@@ -5,6 +5,7 @@ import { assignedWorkOnly } from '../shared/assignedWork';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { requireAuth, requirePermission } from './auth';
 import type { NewsroomDatabase } from './db';
+import { discardUncommittedGraphicsArtifact, readGraphicsCertificationArtifact, storeGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
 import { certifyFrozenGraphicsCandidate } from './graphicsCertificationTransfer';
 import { requireModule } from './moduleAccess';
 
@@ -29,17 +30,18 @@ type Candidate = {
   id: string; draftId: string; revision: number;
   state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed';
   lease?: { id: string; expiresAt: number };
+  artifactRef?: string;
   evidence?: Awaited<ReturnType<typeof certifyFrozenGraphicsCandidate>>['evidence'];
   name: string; submittedAt: string; sha256: string; source: string;
 };
 const candidateKey = (ownerId: string) => 'graphicsStudio.candidates.owner:' + ownerId;
 const candidateInput = z.strictObject({ revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });
 const parseCandidates = (stored: string | null): Candidate[] => stored === null ? [] : JSON.parse(stored);
-const candidateSummary = ({ source: _source, lease: _lease, evidence: _evidence, ...metadata }: Candidate) => metadata;
+const candidateSummary = ({ source: _source, lease: _lease, evidence: _evidence, artifactRef: _artifactRef, ...metadata }: Candidate) => metadata;
 const leaseMs = 150_000;
 
 // Internal only. Not a boot-time worker, and no renderer or worker-result HTTP
-// endpoint is registered. Verified evidence is not a stored artifact or approval.
+// endpoint is registered. Neither the evidence nor artifact grants approval.
 export async function runPendingGraphicsCertification(
   db: NewsroomDatabase, owner: string, id: string, pinnedBuild: string,
   runIsolated: Parameters<typeof certifyFrozenGraphicsCandidate>[3],
@@ -63,12 +65,13 @@ export async function runPendingGraphicsCertification(
   let evidence: Candidate['evidence'];
   try {
     const verified = await certifyFrozenGraphicsCandidate(item, lease.id, pinnedBuild, runIsolated);
+    await storeGraphicsCertificationArtifact(db.dataDir, lease.id, verified.packageBytes);
     evidence = verified.evidence;
   } catch {
     // Do not return or persist upstream diagnostics; they may include user input.
     evidence = undefined;
   }
-  return db.transaction(() => {
+  const outcome = db.transaction(() => {
     const entries = parseCandidates(db.lockMeta(key));
     const index = entries.findIndex(candidate => candidate.id === item.id &&
       candidate.state === 'certifying' && candidate.lease?.id === lease.id &&
@@ -76,10 +79,25 @@ export async function runPendingGraphicsCertification(
     if (index < 0) return { status: 'lease_lost' } as const;
     const state = evidence ? 'verified_evidence' : 'certification_failed';
     const { lease: _lease, ...stored } = entries[index];
-    entries[index] = { ...stored, state, evidence };
+    entries[index] = { ...stored, state, evidence, artifactRef: evidence ? lease.id : undefined };
     db.setMeta(key, JSON.stringify(entries));
     return { status: state };
   });
+  if (outcome.status === 'lease_lost' && evidence) {
+    await discardUncommittedGraphicsArtifact(db.dataDir, lease.id);
+  }
+  return outcome;
+}
+
+export async function readVerifiedGraphicsArtifact(db: NewsroomDatabase, owner: string, id: string) {
+  const verified = parseCandidates(db.getMeta(candidateKey(owner))).find(item =>
+    item.id === id && item.state === 'verified_evidence');
+  if (!verified?.artifactRef || !verified.evidence) return null;
+  const { packageSize, packageSha256 } = verified.evidence;
+  return {
+    evidence: verified.evidence,
+    bytes: await readGraphicsCertificationArtifact(db.dataDir, verified.artifactRef, packageSize, packageSha256),
+  };
 }
 
 
