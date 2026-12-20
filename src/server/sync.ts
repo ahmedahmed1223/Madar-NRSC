@@ -920,7 +920,8 @@ export class SyncService {
 
   async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
     const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia,
-      taskBlockedLedger: this.taskBlockedLedger, experimentalTaskSync: this.experimentalTaskSync && command.kind === 'sync' };
+      taskBlockedLedger: this.taskBlockedLedger, experimentalTaskSync: this.experimentalTaskSync && command.kind === 'sync',
+      graphicsStudioDrafts: this.graphicsStudioDrafts };
     const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
       : executeBusiness(this.db, this, request);
     if (output.collections.length) changeBus.emit('rev', output.revision, output.collections);
