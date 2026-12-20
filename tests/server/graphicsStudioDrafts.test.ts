@@ -411,11 +411,11 @@ it('pins approved Studio graphics to an episode segment only during preparation 
     status: 'IN_PREPARATION', rundown: [segment], rundownSegments: undefined, updatedAt: now }, 0, authorId);
   const current = () => server.db.getRow('episodes', id)!;
   const header = 'X-NRCS-Client';
-  const save = async (item: unknown, body: Record<string, unknown> = {}, key = 'rundown') => {
+  const save = async (item: unknown, body: Record<string, unknown> = {}, key = 'rundown', use?: unknown) => {
     const before = current();
     const res = await author.post('/api/v1/data/sync').set(header, 'web').send({
       ops: [{ c: 'episodes', id, op: 'upsert', baseV: before.v,
-        d: { ...before.d, ...body, [key]: [{ ...segment, approvedOgraf: item }] } }],
+        d: { ...before.d, ...body, [key]: [{ ...segment, approvedOgraf: item, ...(use === undefined ? {} : { approvedOgrafUsage: use }) }] } }],
     }).expect(200);
     return res.body.results[0];
   };
@@ -430,6 +430,7 @@ it('pins approved Studio graphics to an episode segment only during preparation 
   expect((await runPendingGraphicsCertification(server.db, authorId, c.id, 'a'.repeat(40), async job => ({
     packageBytes, result: { lease: job.lease, revision: job.revision, build: job.build, candidateId: job.candidateId,
       sourceSha256: job.sourceSha256, packageSha256,
+      editorialFields: [{ key: 'guest', label: 'اسم الضيف', minLength: 1, maxLength: 32, required: true }],
       checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' } },
   }))).status).toBe('verified_evidence');
   await reviewer.post(api + '/review/' + authorId + '/' + c.id).set(header, 'web').send({ revision: 1, packageSha256 }).expect(200);
@@ -445,8 +446,20 @@ it('pins approved Studio graphics to an episode segment only during preparation 
   await author.put(draft).set(header, 'web').send({ revision: 1, source: fixture('نسخة غير معتمدة') }).expect(200);
   expect(await save(ref, { description: 'وصف معدّل' })).toMatchObject({ ok: true });
   expect(current().d.rundown[0].approvedOgraf).toEqual(ref);
-  const ready = current();
-  server.db.writeRow('episodes', id, { ...ready.d, status: 'READY_FOR_BROADCAST' }, ready.p, null);
+  const beforeUsage = current();
+  expect(await save(ref, {}, 'rundown', { mode: 'static', values: [{ key: 'notDeclared', text: 'خاطئ' }] }))
+    .toMatchObject({ ok: false, code: 'INVALID' });
+  expect(await save(ref, {}, 'rundown', { mode: 'timed', values: [], uploadId: 'not-a-programme-video', inMs: 0, outMs: 1000 }))
+    .toMatchObject({ ok: false, code: 'INVALID' });
+  expect(await save(ref, { status: 'READY_FOR_BROADCAST' })).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(current()).toEqual(beforeUsage);
+  const usage = { mode: 'static', values: [{ key: 'guest', text: 'سلمى خليل' }] };
+  expect(await save(ref, {}, 'rundown', usage)).toMatchObject({ ok: true });
+  expect(await save(ref, { description: 'محرر قديم' })).toMatchObject({ ok: true });
+  expect(current().d.rundown[0].approvedOgrafUsage).toEqual(usage);
+  expect(await save(ref, { status: 'READY_FOR_BROADCAST' })).toMatchObject({ ok: true });
+  expect(current().d.status).toBe('READY_FOR_BROADCAST');
+  expect(await save(ref, {}, 'rundown', null)).toMatchObject({ ok: false, code: 'INVALID' });
   const result = await save(null);
   expect(result.ok).toBe(false);
   expect(current().d.rundown[0].approvedOgraf).toEqual(ref);

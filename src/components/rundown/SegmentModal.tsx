@@ -16,7 +16,9 @@ import { PULLABLE_NEWS } from '../../shared/newsRundown';
 import { RbacService } from '../../services/rbacService';
 import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
 import { ApprovedOgrafPicker } from '../bulletins/ApprovedOgrafPicker';
-import { episodeOgrafIsEditable, type ApprovedOgrafReference } from '../../shared/ografStory';
+import { ApprovedOgrafFields, type StoryGrafDraft } from '../bulletins/ApprovedOgrafFields';
+import { ografEditorialUsageSchema } from '../../shared/ografEditorialFields';
+import { episodeOgrafIsEditable, sameApprovedOgrafReference, type ApprovedOgrafReference } from '../../shared/ografStory';
 import { plannedRundownTiming, rundownTimingSummary } from '../../shared/rundown';
 import { countWords, readingSeconds } from '../../shared/readTime';
 import { segmentClock } from '../../shared/durations';
@@ -89,6 +91,11 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   const [segmentType, setSegmentType] = useState<RundownSegmentType>('REPORT');
   const [editorialFlagId, setEditorialFlagId] = useState<string>();
   const [approvedOgraf, setApprovedOgraf] = useState<ApprovedOgrafReference | null>(null);
+  const [grafDraft, setGrafDraft] = useState<StoryGrafDraft | null>();
+  const selectOgraf = (next: ApprovedOgrafReference | null) => {
+    if (!sameApprovedOgrafReference(next, approvedOgraf)) setGrafDraft(null);
+    setApprovedOgraf(next);
+  };
   const [durationInput, setDurationInput] = useState('03:00'); // MM:SS
   const [presenterName, setPresenterName] = useState(defaultPresenter);
   const [segGuests, setSegGuests] = useState<SegmentGuest[]>([]);
@@ -154,6 +161,8 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   useEffect(() => {
     setEditorialFlagId(segment?.editorialFlagId);
     setApprovedOgraf(segment?.approvedOgraf ?? null);
+    const usage = segment?.approvedOgrafUsage;
+    setGrafDraft(usage ? { mode: 'static', values: usage.values, start: '', end: '' } : undefined);
     if (segment) {
       setTitle(segment.title);
       setSegmentType(segment.segmentType);
@@ -241,6 +250,18 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
       setFormError(briefError);
       return;
     }
+    let approvedOgrafUsage: RundownSegment['approvedOgrafUsage'];
+    if (studioPilot && grafDraft !== undefined) {
+      if (!approvedOgraf || !grafDraft) approvedOgrafUsage = null;
+      else {
+        const values = grafDraft.values.map(value => ({ ...value, text: value.text.trim() })).filter(value => value.text);
+        const parsed = ografEditorialUsageSchema.safeParse({ mode: 'static', values });
+        if (!parsed.success || parsed.data.mode !== 'static') {
+          setFormError('راجع قيم حقول قالب الجرافيك.'); return;
+        }
+        approvedOgrafUsage = parsed.data;
+      }
+    }
     const id = segment?.id || newId('seg');
 
     const saved = onSave(
@@ -251,6 +272,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
           segmentType,
           editorialFlagId,
           ...(studioPilot && (approvedOgraf != null || segment?.approvedOgraf != null) ? { approvedOgraf } : {}),
+          ...(approvedOgrafUsage !== undefined ? { approvedOgrafUsage } : {}),
           durationSeconds,
           presenterName,
           topicId: topicId || undefined,
@@ -698,7 +720,10 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
 
         {studioPilot && isOpen && (mayChooseStudio || approvedOgraf) &&
           <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
-            value={approvedOgraf} onChange={setApprovedOgraf} editable={mayChooseStudio} />}
+            value={approvedOgraf} onChange={selectOgraf} editable={mayChooseStudio} />}
+        {studioPilot && isOpen && approvedOgraf && <ApprovedOgrafFields
+          key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, approvedOgraf.candidateId, approvedOgraf.revision])}
+          reference={approvedOgraf} draft={grafDraft} onChange={setGrafDraft} editable={mayChooseStudio} context="segment" />}
 
         {/* Notes */}
         <div>

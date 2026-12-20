@@ -383,6 +383,7 @@ export type RundownSegmentType =
 
 export interface RundownSegment {
   approvedOgraf?: import('../shared/ografStory').ApprovedOgrafReference | null;
+  approvedOgrafUsage?: Extract<import("../shared/ografEditorialFields").OgrafEditorialUsage, { mode: "static" }> | null;
   id: string;
   episodeId: string;
   editorialFlagId?: string;

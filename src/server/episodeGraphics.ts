@@ -1,44 +1,64 @@
 import { episodeOgrafIsEditable, sameApprovedOgrafReference, type ApprovedOgrafReference } from '../shared/ografStory';
+import { ografEditorialUsageSchema, ografEditorialValuesMatch, sameOgrafEditorialUsage, type OgrafEditorialUsage } from '../shared/ografEditorialFields';
 import type { Episode } from '../types';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { approvedOgrafReferenceSchema, canAttachApprovedOgraf } from './graphicsStudioDraftsRouter';
+import { approvedEditorialFieldsForTarget, approvedOgrafReferenceSchema, canAttachApprovedOgraf } from './graphicsStudioDraftsRouter';
 import { moduleAllowed } from './moduleAccess';
 import { SyncReject } from './syncStampers';
 
 type ScopedEpisode = Episode & { ownerStationId?: string; deletedAt?: string };
 const unavailable = 'لا يتاح إصدار قالب الجرافيك المعتمد في نطاق هذه الحلقة.';
+const invalidFields = 'راجع حقول قالب الجرافيك المعتمد للفقرة.';
+const reviewStates = new Set(['READY', 'RECORDING', 'READY_FOR_BROADCAST', 'ON_AIR']);
 
 export function checkEpisodeGraphics(db: NewsroomDatabase, auth: AuthContext, enabled: boolean,
   before: ScopedEpisode | null, after: ScopedEpisode) {
   const moving = before?.programId !== after.programId || before?.stationId !== after.stationId ||
     before?.ownerStationId !== after.ownerStationId || Boolean(before?.deletedAt);
-  const introduced: ApprovedOgrafReference[] = [];
+  const reviewing = enabled && before?.status !== after.status && reviewStates.has(after.status);
+  const check: { ref: ApprovedOgrafReference; usage: OgrafEditorialUsage | null }[] = [];
   let changed = false;
   for (const key of ['rundown', 'rundownSegments'] as const) {
     const prior = new Map((Array.isArray(before?.[key]) ? before[key] : []).filter(row => row?.approvedOgraf != null)
-      .map(row => [row.id, row.approvedOgraf]));
+      .map(row => [row.id, row]));
     const current = Array.isArray(after[key]) ? after[key] : [];
     const seen = new Set<string>();
     for (const row of current) {
-      if (row?.approvedOgraf == null) continue;
+      if (row?.approvedOgraf == null) {
+        if (row?.approvedOgrafUsage != null) throw new SyncReject('INVALID', invalidFields);
+        continue;
+      }
       const parsed = approvedOgrafReferenceSchema.safeParse(row.approvedOgraf);
       if (!parsed.success || typeof row.id !== 'string' || !row.id || seen.has(row.id)) {
         throw new SyncReject('INVALID', 'مرجع قالب الجرافيك للفقرة غير صالح.');
       }
       seen.add(row.id);
-      if (moving || !sameApprovedOgrafReference(prior.get(row.id), parsed.data)) introduced.push(parsed.data);
+      const previous = prior.get(row.id);
+      const samePin = sameApprovedOgrafReference(previous?.approvedOgraf, parsed.data);
+      if (!Object.hasOwn(row, 'approvedOgrafUsage') && samePin && previous?.approvedOgrafUsage != null) {
+        row.approvedOgrafUsage = previous.approvedOgrafUsage;
+      }
+      const usage = row.approvedOgrafUsage == null ? null : ografEditorialUsageSchema.safeParse(row.approvedOgrafUsage);
+      if (usage && (!usage.success || usage.data.mode !== 'static')) throw new SyncReject('INVALID', invalidFields);
+      if (!samePin && previous?.approvedOgrafUsage != null && row.approvedOgrafUsage != null &&
+          sameOgrafEditorialUsage(previous.approvedOgrafUsage, row.approvedOgrafUsage)) {
+        throw new SyncReject('INVALID', 'أعد إدخال حقول القالب بعد تغيير المراجعة.');
+      }
+      const editing = !samePin || !sameOgrafEditorialUsage(previous?.approvedOgrafUsage, row.approvedOgrafUsage);
+      if (editing || moving) changed = true;
+      if (editing || moving || reviewing) check.push({ ref: parsed.data, usage: usage?.success ? usage.data : null });
       prior.delete(row.id);
     }
     if (prior.size) changed = true;
   }
-  if (!changed && !introduced.length) return;
-  if (before && !auth.can('episodes.edit') && !auth.can('rundown.edit')) throw new SyncReject('FORBIDDEN', unavailable);
-  if ((before && !episodeOgrafIsEditable(before.status)) || !episodeOgrafIsEditable(after.status) ||
-    ['LIVE', 'RUNNING', 'PAUSED'].includes(String(db.getRow('onAir', after.id)?.d.status))) {
-    throw new SyncReject('INVALID', 'يمكن تغيير قالب الجرافيك في مرحلة إعداد الحلقة فقط.');
+  if (!changed && !check.length) return;
+  if (changed && before && !auth.can('episodes.edit') && !auth.can('rundown.edit')) throw new SyncReject('FORBIDDEN', unavailable);
+  if (changed && ((before && !episodeOgrafIsEditable(before.status)) || !episodeOgrafIsEditable(after.status) ||
+    ['LIVE', 'RUNNING', 'PAUSED'].includes(String(db.getRow('onAir', after.id)?.d.status)))) {
+    throw new SyncReject('INVALID', 'يمكن تغيير قالب الجرافيك وحقوله في مرحلة إعداد الحلقة فقط.');
   }
-  if (!introduced.length) return;
+  if (!check.length) return;
   const program = typeof after.programId === 'string' ? db.getRow('programs', after.programId)?.d : null;
   if (!enabled || !program || program.deletedAt) throw new SyncReject('FORBIDDEN', unavailable);
   // Only the already stored programme may set this scope; an episode payload
@@ -47,8 +67,12 @@ export function checkEpisodeGraphics(db: NewsroomDatabase, auth: AuthContext, en
   const bindings = [program.stationId, program.ownerStationId, after.stationId, after.ownerStationId]
     .filter(value => value != null && value !== '');
   if (!stationId || bindings.some(value => value !== stationId) || !moduleAllowed(auth, 'programmes', stationId) ||
-    auth.moduleScopeAllowed?.('programmes', stationId) === false ||
-    introduced.some(ref => !canAttachApprovedOgraf(db, auth, ref, { stationId }))) {
-    throw new SyncReject('FORBIDDEN', unavailable);
+    auth.moduleScopeAllowed?.('programmes', stationId) === false) throw new SyncReject('FORBIDDEN', unavailable);
+  for (const { ref, usage } of check) {
+    if (!canAttachApprovedOgraf(db, auth, ref, { stationId })) throw new SyncReject('FORBIDDEN', unavailable);
+    if (!usage && !reviewing) continue;
+    const fields = approvedEditorialFieldsForTarget(db, auth, ref, { stationId });
+    if ((usage && (!fields || !ografEditorialValuesMatch(usage, fields, reviewing))) ||
+        (!usage && fields?.some(field => field.required))) throw new SyncReject('INVALID', invalidFields);
   }
 }

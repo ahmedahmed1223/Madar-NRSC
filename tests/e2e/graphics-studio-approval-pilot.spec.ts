@@ -124,15 +124,29 @@ test('المراجع يعتمد الحزمة والكاتب يعيد فتح نف
     const segmentPicker = segmentEditor.getByRole('combobox', { name: 'قالب من مكتبة الجرافيك المعتمدة' });
     await expect(segmentPicker.locator('option').filter({ hasText: title })).toHaveCount(1);
     await segmentPicker.selectOption(id);
+    const editorHasGuest = Boolean(receipt.manifestSchema?.schema?.properties?.guest);
+    const segmentGuest = segmentEditor.getByRole('textbox', { name: /اسم الضيف/ });
+    if (editorHasGuest) {
+      await expect(segmentGuest).toHaveValue('');
+      await segmentGuest.fill('مريم أمين');
+    }
     await segmentEditor.getByRole('button', { name: 'حفظ التعديلات', exact: true }).click();
     await expect(segmentEditor).toBeHidden();
     await expect.poll(async () => {
       const { collections: rows } = await (await author.page.request.get('/api/v1/data')).json();
-      return rows.episodes.find((row: {id: string}) => row.id === 'graphics-qa-episode')?.d.rundown[0].approvedOgraf;
-    }).toEqual({ candidateId: id, revision: 1 });
+      const segment = rows.episodes.find((row: {id: string}) => row.id === 'graphics-qa-episode')?.d.rundown[0];
+      return { reference: segment?.approvedOgraf, usage: segment?.approvedOgrafUsage ?? null };
+    }).toEqual({ reference: { candidateId: id, revision: 1 },
+      usage: editorHasGuest ? { mode: 'static', values: [{ key: 'guest', text: 'مريم أمين' }] } : null });
     await author.page.reload();
     await editSegment.click();
     await expect(segmentPicker).toHaveValue(id);
+    if (editorHasGuest) {
+      await author.page.setViewportSize({ width: 390, height: 844 });
+      await expect(segmentGuest).toHaveValue('مريم أمين', { timeout: 30_000 });
+      const fields = segmentEditor.getByRole('group', { name: 'حقول القالب', exact: true });
+      expect(await fields.evaluate(group => group.scrollWidth - group.clientWidth)).toBeLessThanOrEqual(1);
+    }
     expect(reviewer.errors).toEqual([]);
     expect(author.errors).toEqual([]);
   } finally {await reviewer.page.context().close();await author.page.context().close();}
