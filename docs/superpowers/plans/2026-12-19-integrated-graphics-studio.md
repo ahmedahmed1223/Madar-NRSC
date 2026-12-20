@@ -69,3 +69,6 @@ The pilot indexes at most 60 approved revisions per station/department, as part 
 
 ### Review queue for existing media workspace
 The development server adds only verified, scoped candidates to a bounded review index. A reviewer sees eligible peers' names of projects and revision IDs, not source bytes, private file references, or their own candidates. Approval moves the candidate from the review index to the approved scope library in the same transaction. Typed client calls cover staging, review queue, approval and library retrieval; the visual workspace has not yet been wired to these calls.
+
+### Media workspace controls
+The existing development workspace now calls the staging, scoped review queue and approved library APIs without replacing the styling or iframe boundary. Members with media-view permission can see the library in the pilot, even without permission to open the authoring iframe; only reviewers see approval controls. A reviewer inspects the authenticated ZIP attachment before confirming the specific revision. The Chromium host fixture exercised draft save/reopen, staging the saved revision through the UI and confirming it does not appear in the approved list; the full real-worker-to-reviewer browser journey and insertion into editorial content remain separate.

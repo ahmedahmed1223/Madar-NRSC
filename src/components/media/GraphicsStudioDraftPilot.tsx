@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { listGraphicsDrafts, openGraphicsDraft, saveGraphicsDraft, type GraphicsDraftSummary } from '../../services/graphicsStudioDraftsApi';
+import { GraphicsStudioWorkflow } from './GraphicsStudioWorkflow';
 import { readOgrafStudioArchive } from '../../shared/ografStudioArchiveBridge';
 
 type Session = { id: string; nonce: string; revision: number; source?: string };
 const action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50';
 
-export function GraphicsStudioDraftPilot({ studioUrl }: { studioUrl: string }) {
+export function GraphicsStudioDraftPilot({ studioUrl, canReview = false }: { studioUrl: string; canReview?: boolean }) {
   const origin = new URL(studioUrl).origin;
   const [items, setItems] = useState<GraphicsDraftSummary[]>([]);
   const [session, setSession] = useState<Session | null>(null);
@@ -132,6 +133,7 @@ export function GraphicsStudioDraftPilot({ studioUrl }: { studioUrl: string }) {
     </ul>}
     {status && <p role="status" className="text-sm">{status}</p>}
     {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+    <GraphicsStudioWorkflow action={action} canReview={canReview} draft={busy ? undefined : items.find(item => item.id === session?.id)} />
     {session && <iframe key={session.nonce} ref={frame} src={studioUrl} title="محرر OGraf Studio"
       sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'"
       className="h-[70dvh] min-h-96 w-full rounded-lg border border-slate-200" onLoad={connect} />}

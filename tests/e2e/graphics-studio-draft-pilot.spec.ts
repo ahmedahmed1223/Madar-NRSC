@@ -62,6 +62,10 @@ test('author saves in a sandboxed Studio frame, reopens the same revision and a 
     await expect(editor.locator('output')).toHaveText('أعيد فتح: ' + title + ' — 1');
     await editor.getByRole('button', { name: 'حفظ من الاستوديو' }).click();
     await expect(editor.locator('output')).toHaveText('تأكيد الخادم: 2');
+    await author.page.getByRole('button', { name: 'إرسال المراجعة المحفوظة للتصديق' }).click();
+    await expect(author.page.getByRole('status').filter({ hasText: 'أُرسلت المراجعة 2 للتصديق' })).toBeVisible();
+    await expect(author.page.getByRole('heading', { name: 'القوالب المعتمدة' })).toBeVisible();
+    await expect(author.page.getByText('لا توجد قوالب معتمدة في نطاقك.')).toBeVisible();
     await peer.page.goto('/media/graphics-studio');
     await expect(peer.page.getByRole('button', { name: 'مسودة جرافيك جديدة' })).toBeEnabled();
     await expect(peer.page.getByRole('button', { name: /شارة تجربة حفظ الجرافيك/ })).toHaveCount(0);

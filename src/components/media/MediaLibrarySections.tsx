@@ -8,14 +8,18 @@ import { MediaNavigation } from './MediaNavigation';
 import type { User } from '../../types';
 import { OfflineMediaQueuePanel } from './OfflineMediaQueuePanel';
 
+const GraphicsStudioWorkflow = lazy(() => import('./GraphicsStudioWorkflow').then(module => ({ default: module.GraphicsStudioWorkflow })));
 const GraphicsStudioDraftPilot = lazy(() => import('./GraphicsStudioDraftPilot').then(module => ({ default: module.GraphicsStudioDraftPilot })));
 
 export function MediaLibrarySections({ children, focusId, user }: { children: ReactNode; focusId?: string | null; user: User }) {
   const canUpload = RbacService.hasPermission(user, 'media.upload');
-  const pilotUrl = canUpload && import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'true'
+  const pilotEnabled = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'true';
+  const canReview = RbacService.hasPermission(user, 'media.graphics_approve');
+  const canUseGraphics = pilotEnabled && RbacService.hasPermission(user, 'media.view');
+  const pilotUrl = canUpload && pilotEnabled
     ? approvedOgrafStudioUrl(import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_URL, window.location.origin)
     : undefined;
-  const showPilot = !!pilotUrl && focusId === 'graphics-studio';
+  const showPilot = canUseGraphics && focusId === 'graphics-studio';
   const uploads = canUpload && focusId === 'field-uploads';
   useLiveData(uploads ? ['news', 'tasks'] : []);
   const contexts = uploads ? [
@@ -26,15 +30,20 @@ export function MediaLibrarySections({ children, focusId, user }: { children: Re
   return <div className="min-w-0 space-y-4">
     <MediaNavigation active={uploads ? 'field-uploads' : 'media'} user={user} />
     {uploads && <h1 className="text-xl font-bold text-slate-900">الرفع</h1>}
-    {pilotUrl && !uploads && <a href={showPilot ? '/media' : '/media/graphics-studio'}
+    {canUseGraphics && !uploads && <a href={showPilot ? '/media' : '/media/graphics-studio'}
       className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-blue-800"
       onClick={event => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         navigateTo.emit(showPilot ? '/media' : '/media/graphics-studio');
       }}>{showPilot ? 'العودة إلى مكتبة الوسائط' : 'استوديو الجرافيك التجريبي'}</a>}
-    {showPilot && pilotUrl
-      ? <Suspense fallback={null}><GraphicsStudioDraftPilot key={user.id + ':' + (user.stationId ?? '')} studioUrl={pilotUrl} /></Suspense>
+    {showPilot
+      ? <Suspense fallback={null}>{pilotUrl
+        ? <GraphicsStudioDraftPilot key={JSON.stringify([user.id, user.stationId, user.departmentId])} studioUrl={pilotUrl} canReview={canReview} />
+        : <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="text-lg font-bold">استوديو الجرافيك التجريبي</h2>
+          <GraphicsStudioWorkflow key={JSON.stringify([user.id, user.stationId, user.departmentId])} canReview={canReview} />
+        </section>}</Suspense>
       : <div hidden={uploads}>{children}</div>}
     {uploads && <OfflineMediaQueuePanel key={JSON.stringify([user.id, user.stationId])} userId={user.id} stationId={user.stationId ?? null} contexts={contexts} />}
   </div>;
