@@ -70,9 +70,17 @@ test('settings search offers keyboard traversal and opens the selected settings 
     await page.keyboard.press('Escape');
     await expect(search).toBeFocused();
     await expect(search).toHaveValue('');
-    await nav.getByRole('combobox', { name: 'قسم الإعدادات' }).selectOption('stations');
+    const picker = nav.getByRole('combobox', { name: 'قسم الإعدادات' });
+    await picker.selectOption('stations');
     const contents = page.getByRole('group', { name: 'محتوى قسم المحطات والتكليفات' });
     await expect(contents).toBeFocused();
+    await picker.selectOption('production');
+    await expect(page.getByRole('group', { name: 'محتوى قسم قوائم الإنتاج' })).toBeFocused();
+    await expect.poll(() => picker.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.height >= 44 && box.width >= 44 && [box.top + 4, box.bottom - 4].every(y =>
+        document.elementFromPoint(box.left + box.width / 2, y) === node);
+    })).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(admin.errors).toEqual([]);
   } finally { await admin.close(); }
