@@ -397,7 +397,19 @@ export function stampBulletinStory(before: any, after: any, auth: AuthContext, b
     next.approvedByName = undefined;
     next.approvedAt = undefined;
   }
-  if (status !== 'DRAFT') next.returnNote = undefined;
+  // Review metadata belongs to the decision. A writer may withdraw their own copy
+  // without a review, but may not rewrite the reviewer's instructions when editing.
+  const selfRewrite = before?.status === 'READY' && before.writerId === auth.user.id &&
+    storyContentChanged(before, after) && !after.returnNote;
+  const returned = before && before.status !== 'DRAFT' && status === 'DRAFT' && !after.deletedAt && !selfRewrite &&
+    (before.writerId !== auth.user.id || isApprover(bulletin, actor));
+  const note = typeof after.returnNote === 'string' ? after.returnNote.trim() : '';
+  if (returned && (!note || note.length > 2000)) throw new SyncReject('INVALID', 'اكتب سبب إعادة القصة للتعديل في ٢٠٠٠ حرف على الأكثر');
+  const previousReturn = status === 'DRAFT' && before?.status === 'DRAFT' ? before : undefined;
+  next.returnNote = returned || (!before && status === 'DRAFT' && note && note.length <= 2000) ? note : previousReturn?.returnNote;
+  next.returnedById = returned ? auth.user.id : previousReturn?.returnedById;
+  next.returnedByName = returned ? auth.user.fullName : previousReturn?.returnedByName;
+  next.returnedAt = returned ? now : previousReturn?.returnedAt;
   next.remoteGuest = after.remoteGuest
     ? {
         guestId: after.remoteGuest.guestId,

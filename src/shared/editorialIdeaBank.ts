@@ -9,6 +9,7 @@ export interface IdeaText {
   title: string;
   angle: string;
   reason: string;
+  knowledge?: import('./editorialKnowledge').EditorialKnowledge;
 }
 
 export interface IdeaBankScope {

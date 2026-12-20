@@ -45,7 +45,11 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 8.9.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 9.0.0 ]]; then
+    # Verify downgrade against the exact predecessor on a disposable data copy.
+    pinned_tag="v8.9.0"
+    pinned_commit="4f79fbbeea8f7fd560e537c238cdb8d08eee4cb5"
+  elif [[ "$RELEASE_VERSION" == 8.9.0 ]]; then
     # v8.8.0 has no published image asset. Rebuild its exact released source
     # for CI compatibility; this is not the running production image.
     pinned_tag="v8.8.0"

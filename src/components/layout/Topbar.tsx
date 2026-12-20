@@ -10,6 +10,7 @@ import {
   ListVideo,
   CircleHelp,
   Download,
+  Ellipsis,
   Search,
   Bell,
   Plus,
@@ -87,6 +88,7 @@ interface TopbarProps {
   mobileWorkspaceTabsOpen?: boolean;
   onToggleWorkspaceTabs?: () => void;
   onOpenAssistant?: () => void;
+  onRestoreTicker?: () => void;
   onTickerSettings?: () => void;
 }
 
@@ -114,6 +116,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   mobileWorkspaceTabsOpen = false,
   onToggleWorkspaceTabs,
   onOpenAssistant,
+  onRestoreTicker,
   onTickerSettings,
 }) => {
   const { isClassic } = useUiStyle();
@@ -121,7 +124,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
-  const [syncStatus, setSyncStatus] = useState({ pending: dataStore.pendingCount(), online: true });
+  const [syncStatus, setSyncStatus] = useState({ pending: dataStore.pendingCount(), online: dataStore.isServerOnline() });
   const [isTwoFactorOpen, setIsTwoFactorOpen] = useState(false);
   const userId = currentUser.id;
   const [notificationState, setNotificationState] = useState({ userId, items: EMPTY_NOTIFICATIONS });
@@ -191,6 +194,10 @@ export const Topbar: React.FC<TopbarProps> = ({
   const bellButton = useRef<HTMLButtonElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
+  const closeAccount = () => {
+    setIsUserMenuOpen(false);
+    accountButton.current?.focus({ preventScroll: true });
+  };
   const installButton = useRef<HTMLButtonElement>(null);
   const navigateRef = useRef(onNavigate);
   navigateRef.current = onNavigate;
@@ -278,6 +285,30 @@ export const Topbar: React.FC<TopbarProps> = ({
   const chatNotices = notifications.filter(notice => !notice.isRead &&
     (notice.category === 'message' || notice.category === 'channel-message') && !isNotificationSnoozed(notice, entries, now));
   const chatUnread = Math.max(chatSummary.count, chatNotices.length);
+  const chatLabel = chatUnread > 0 ? `المحادثة الداخلية (${chatUnread} رسالة جديدة)` : 'المحادثة الداخلية';
+  const openChat = (opener: HTMLButtonElement) => {
+    setIsNotifOpen(false);
+    const newest = chatSummary.last;
+    const notice = [...chatNotices].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).find(item => {
+      const path = pathFor(item);
+      if (!path) return false;
+      const route = parsePath(path);
+      const channel = route.id?.split('/entry/')[0];
+      const parsed = parseChannel(channel);
+      return route.view === 'messages' && (parsed?.kind !== 'group' || chatSummary.groups.has(parsed.id));
+    });
+    const noticePath = notice && pathFor(notice);
+    const target = newest && (!noticePath || (newest.timestamp ?? '') >= (notice?.createdAt ?? ''))
+      ? messageEntryPath(canonicalMessageChannel(newest.channel), newest.id)
+      : noticePath;
+    if (target && onNavigate) {
+      intercomCommand.emit('close');
+      if (noticePath === target && notice && !requiresNotificationAcknowledgment(notice)) ApiService.markNotificationRead(notice.id);
+      onNavigate(target);
+      return;
+    }
+    intercomCommand.emit({ action: 'toggle', opener });
+  };
   useEffect(() => {
     const closeAll = () => {
       setIsNotifOpen(false);
@@ -288,7 +319,7 @@ export const Topbar: React.FC<TopbarProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !document.querySelector('[role=alertdialog]')) {
         const expandedButton = [bellButton, createButton, accountButton].find(ref => ref.current?.getAttribute('aria-expanded') === 'true');
-        expandedButton?.current?.focus();
+        expandedButton?.current?.focus({ preventScroll: true });
         closeAll();
       }
     };
@@ -328,27 +359,31 @@ export const Topbar: React.FC<TopbarProps> = ({
           <button
             type="button"
             onClick={onToggleMobileMenu}
-            className="workspace-icon-button lg:hidden"
+            className="workspace-icon-button relative lg:hidden"
             title="فتح القائمة الرئيسية"
             aria-label="فتح القائمة الرئيسية"
             aria-controls="workspace-navigation"
             aria-expanded={isMobileMenuOpen}
           >
             <Menu className="w-5 h-5" />
+            {isLiveLockActive && (
+              <span className="sm:hidden absolute top-0 end-0 rounded-full bg-red-50 p-0.5 text-red-700" role="status" aria-label="قفل البث المباشر مفعّل" title="قفل البث المباشر مفعّل">
+                <Lock className="size-3.5" aria-hidden />
+              </span>
+            )}
           </button>
         )}
 
+        {onRestoreTicker && <button type="button" className="workspace-icon-button hidden sm:inline-grid" title="إظهار شريط المتابعة" aria-label="إظهار شريط المتابعة" onClick={onRestoreTicker}>
+          <ListVideo className="size-5" aria-hidden="true" />
+        </button>}
         {/* Station clock + shared on-air lock (enforced by the server for every user) */}
-        {isLiveLockActive && (
-          <span className="sm:hidden p-1.5 rounded-lg bg-red-50 text-red-600" role="status" aria-label="قفل البث المباشر مفعّل" title="قفل البث المباشر مفعّل">
-            <Lock className="w-4 h-4" />
-          </span>
-        )}
+        <div className="workspace-clock-status sm:inline-flex sm:items-center sm:gap-1 sm:rounded-xl sm:border sm:border-slate-200 sm:px-1 dark:sm:border-slate-700">
         <TopbarClock timezone={ApiService.getSettings()?.defaultTimezone} locked={isLiveLockActive} canToggle={canToggleLock} onToggle={onToggleLiveLock} />
 
         {/* Real synchronisation status with the server */}
         <div
-          className={`hidden 2xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-2xs font-bold border whitespace-nowrap max-w-[16rem] truncate ${
+          className={`hidden 2xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-2xs font-bold whitespace-nowrap max-w-[16rem] truncate ${
             !syncStatus.online
               ? 'bg-red-50 text-red-700 border-red-200'
               : syncStatus.pending > 0
@@ -367,7 +402,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           role="status"
           title={connectionFeedback(typeof navigator === 'undefined' || navigator.onLine, syncStatus.online, syncStatus.pending)}
           aria-label={!syncStatus.online ? 'غير متصل بالخادم' : syncStatus.pending > 0 ? 'جارٍ المزامنة' : 'متصل بالخادم'}
-          className={`max-sm:sr-only sm:inline-flex 2xl:hidden items-center gap-1 px-2 py-1 rounded-lg text-2xs font-bold border whitespace-nowrap shrink-0 ${
+          className={`max-sm:sr-only sm:inline-flex 2xl:hidden items-center gap-1 px-2 py-1 rounded-lg text-2xs font-bold whitespace-nowrap shrink-0 ${
             !syncStatus.online
               ? 'bg-red-50 text-red-700 border-red-200'
               : syncStatus.pending > 0
@@ -381,6 +416,8 @@ export const Topbar: React.FC<TopbarProps> = ({
           />
           <span>{!syncStatus.online ? 'غير متصل' : syncStatus.pending > 0 ? 'مزامنة' : 'متصل'}</span>
         </span>
+
+        </div>
 
         {/* Mobile Search Button */}
         <button
@@ -482,33 +519,11 @@ export const Topbar: React.FC<TopbarProps> = ({
 
         {canOpen('messages') && <button
           type="button"
-          onClick={event => {
-            setIsNotifOpen(false);
-            const newest = chatSummary.last;
-            const notice = [...chatNotices].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).find(item => {
-              const path = pathFor(item);
-              if (!path) return false;
-              const route = parsePath(path);
-              const channel = route.id?.split('/entry/')[0];
-              const parsed = parseChannel(channel);
-              return route.view === 'messages' && (parsed?.kind !== 'group' || chatSummary.groups.has(parsed.id));
-            });
-            const noticePath = notice && pathFor(notice);
-            const target = newest && (!noticePath || (newest.timestamp ?? '') >= (notice?.createdAt ?? ''))
-              ? messageEntryPath(canonicalMessageChannel(newest.channel), newest.id)
-              : noticePath;
-            if (target && onNavigate) {
-              intercomCommand.emit('close');
-              if (noticePath === target && notice && !requiresNotificationAcknowledgment(notice)) ApiService.markNotificationRead(notice.id);
-              onNavigate(target);
-              return;
-            }
-            intercomCommand.emit({ action: 'toggle', opener: event.currentTarget });
-          }}
-          aria-label={chatUnread > 0 ? `المحادثة الداخلية (${chatUnread} رسالة جديدة)` : 'المحادثة الداخلية'}
+          onClick={event => openChat(event.currentTarget)}
+          aria-label={chatLabel}
           aria-expanded={chat.open}
           title={chatUnread ? 'فتح أحدث رسالة غير مقروءة' : 'المحادثة الداخلية بين الأقسام'}
-          className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 sm:px-2 rounded-lg transition-colors relative ${chat.open ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:text-slate-800 hover:bg-slate-100'}`}
+          className={`min-h-[44px] min-w-[44px] hidden min-[360px]:inline-flex items-center justify-center gap-1.5 sm:px-2 rounded-lg transition-colors relative ${chat.open ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:text-slate-800 hover:bg-slate-100'}`}
         >
           <MessageSquare className="w-5 h-5" />
           <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap">محادثة الأقسام</span>
@@ -564,7 +579,7 @@ export const Topbar: React.FC<TopbarProps> = ({
         </div>
 
         <div ref={notesSlotRef} className="empty:hidden" />
-        <ThemeToggle className="workspace-theme max-sm:static" />
+        <ThemeToggle className="workspace-theme hidden sm:block" />
 
         {/* Keyboard Shortcuts Trigger Button */}
         {onOpenShortcuts && (
@@ -581,7 +596,7 @@ export const Topbar: React.FC<TopbarProps> = ({
 
         {/* Signed-in user menu */}
         <div className="sm:relative" onBlur={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setIsUserMenuOpen(false);
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setIsUserMenuOpen(false);
         }}>
           <button
             type="button"
@@ -592,13 +607,17 @@ export const Topbar: React.FC<TopbarProps> = ({
               setIsCreateMenuOpen(false);
               setIsUserMenuOpen(open => !open);
             }}
-            className="min-h-[44px] min-w-[44px] max-sm:w-[44px] flex items-center justify-center gap-1.5 sm:px-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-xl transition-colors"
-            title="حسابي: كلمة المرور والتحقق بخطوتين وتسجيل الخروج"
+            className="relative min-h-[44px] min-w-[44px] max-sm:w-[44px] flex items-center justify-center gap-1.5 sm:px-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-xl transition-colors"
+            title="حسابي والمزيد من أدوات مساحة العمل"
             aria-label={`الحساب ${currentUser.fullName}`}
+            aria-describedby="workspace-overflow-hint"
             aria-expanded={isUserMenuOpen}
             aria-controls={isUserMenuOpen ? 'workspace-account-actions' : undefined}
           >
             <span aria-hidden="true" className="inline-flex"><Avatar src={currentUser.avatarUrl} name={currentUser.fullName} className="size-7 rounded-full ring-1 ring-slate-200" /></span>
+            <span className="absolute bottom-0 end-0 rounded-md bg-slate-800 px-0.5 text-white sm:hidden" aria-hidden="true"><Ellipsis className="size-4" /></span>
+            {canOpen('messages') && chatUnread > 0 && <span className="absolute -top-0.5 -start-0.5 min-w-4 rounded-full bg-blue-700 px-1 text-2xs font-bold text-white min-[360px]:hidden" aria-hidden="true">{chatUnread > 9 ? '9+' : chatUnread}</span>}
+            <span className="sr-only sm:hidden" id="workspace-overflow-hint">المزيد من أدوات مساحة العمل والمظهر</span>
             <div className="hidden sm:block text-start max-w-[9rem] min-w-0">
               <span className="text-2xs font-bold text-slate-800 2xl:hidden">الحساب</span>
               <span className="hidden 2xl:block text-xs font-bold text-slate-800 leading-tight truncate">
@@ -625,6 +644,20 @@ export const Topbar: React.FC<TopbarProps> = ({
                   </span>
                 </div>
                 <div className="py-1 space-y-0.5">
+                  {canOpen('messages') && <button type="button" className="workspace-popover-item min-[360px]:hidden" aria-label={chatLabel} onClick={() => {
+                    closeAccount();
+                    if (accountButton.current) openChat(accountButton.current);
+                  }}>
+                    <MessageSquare className="size-4 text-slate-500" aria-hidden />
+                    {chatLabel}
+                  </button>}
+                  {onRestoreTicker && <button type="button" className="workspace-popover-item sm:hidden" onClick={() => {
+                    closeAccount();
+                    onRestoreTicker();
+                  }}>
+                    <ListVideo className="size-4 text-slate-500" aria-hidden />
+                    إظهار شريط المتابعة
+                  </button>}
                   {onToggleWorkspaceTabs && <button type="button" className="workspace-popover-item min-[420px]:hidden"
                     aria-expanded={mobileWorkspaceTabsOpen} aria-controls="workspace-records" onClick={() => {
                       setIsUserMenuOpen(false);
@@ -632,6 +665,20 @@ export const Topbar: React.FC<TopbarProps> = ({
                     }}>
                     <Files className="size-4 text-slate-500" aria-hidden="true" />
                     <span>تبويبات مساحة العمل</span>
+                  </button>}
+                  <div className="sm:hidden" onClick={event => {
+                    if ((event.target as Element).closest('[role="menuitemradio"]')) closeAccount();
+                  }}>
+                    <ThemeToggle className="workspace-overflow-theme" />
+                  </div>
+                  {!isInstalled && <button type="button"
+                    className={'workspace-popover-item ' + (isClassic ? 'md:hidden' : 'xl:hidden')}
+                    onClick={() => {
+                      closeAccount();
+                      installButton.current?.click();
+                    }}>
+                    <Download className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
+                    <span>{PWA_INSTALL_LABEL}</span>
                   </button>}
                   {activeScreen && contextArticle[activeScreen] && RbacService.canOpenScreen(currentUser, 'help') && (
                     <button type="button" className="workspace-popover-item" onClick={() => {
@@ -649,15 +696,6 @@ export const Topbar: React.FC<TopbarProps> = ({
                   }}>
                     <ListVideo className="size-4 text-slate-500" aria-hidden />
                     <span>إعدادات شريط المتابعة</span>
-                  </button>}
-                  {!isInstalled && <button type="button"
-                    className={'workspace-popover-item ' + (isClassic ? 'md:hidden' : 'xl:hidden')}
-                    onClick={() => {
-                      setIsUserMenuOpen(false);
-                      installButton.current?.click();
-                    }}>
-                    <Download className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
-                    <span>{PWA_INSTALL_LABEL}</span>
                   </button>}
                   <button
                     type="button"

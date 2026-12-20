@@ -56,7 +56,7 @@ export function stampEditorialReview(db: NewsroomDatabase, actor: AuthContext, b
         (before.qualityCheck?.byId === userId && recipient.can('news.review')))) {
       throw new SyncReject('FORBIDDEN', 'الموظف غير متاح لهذا الخبر أو خارج نطاق المحطة');
     }
-    after.revisionFollowup = { userId, userName: recipient.user.fullName, requestedById: user.id, at: now, note };
+    after.revisionFollowup = { userId, userName: recipient.user.fullName, requestedById: user.id, requestedByName: user.fullName, at: now, note };
     stamp(note);
     return;
   }

@@ -4,7 +4,7 @@ import { ArrowRight, X } from 'lucide-react';
 import { DraftStatus } from './DraftStatus';
 import type { FormDraftStatus } from '../../hooks/useFormDraft';
 import { confirmDialog } from '../../services/dialogs';
-import { canFocus, tabStops } from '../../shared/focus';
+import { canFocus, tabStops, trapTab } from '../../shared/focus';
 import { writeBrowserHistory } from '../../services/browserHistory';
 
 interface FormPageProps {
@@ -13,6 +13,7 @@ interface FormPageProps {
   closeLabel?: string;
   closeDisabled?: boolean;
   stickyHeader?: boolean;
+  drawer?: boolean;
   title: string;
   subtitle?: string;
   children: React.ReactNode;
@@ -56,19 +57,26 @@ const WIDTHS: Record<string, string> = {
  * while it is open). Browser Back closes it, and the screen underneath keeps its scroll position.
  */
 export const FormPage: React.FC<FormPageProps> = ({
-  isOpen, onClose, closeLabel, closeDisabled, stickyHeader, title, subtitle, children, maxWidth, size, draft,
+  isOpen, onClose, closeLabel, closeDisabled, stickyHeader, drawer, title, subtitle, children, maxWidth, size, draft,
 }) => {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const scopedRootId = useContext(FormPageRootContext);
   const rootId = scopedRootId ?? FORM_PAGE_ROOT_ID;
+  const asDrawer = drawer && !scopedRootId;
   const onCloseRef = useRef<() => boolean | Promise<boolean>>(() => true);
+  const confirming = useRef(false);
   const requestClose = async () => {
-    if (closeDisabled) return false;
-    if (draft?.dirty && draft.error && !(await confirmDialog({
-      title: 'تغييرات غير محفوظة', message: 'تعذر حفظ نسخة الاستعادة. المغادرة ستفقد التغييرات.',
-      confirmLabel: 'مغادرة دون حفظ', cancelLabel: 'البقاء', danger: true,
-    }))) return false;
-    return (await onClose()) !== false;
+    if (closeDisabled || confirming.current) return false;
+    confirming.current = true;
+    try {
+      if (draft?.dirty && draft.error && !(await confirmDialog({
+        title: 'تغييرات غير محفوظة', message: 'تعذر حفظ نسخة الاستعادة. المغادرة ستفقد التغييرات.',
+        confirmLabel: 'مغادرة دون حفظ', cancelLabel: 'البقاء', danger: true,
+      }))) return false;
+      return (await onClose()) !== false;
+    } finally {
+      confirming.current = false;
+    }
   };
   onCloseRef.current = requestClose;
   const pageRef = useRef<HTMLElement>(null);
@@ -90,8 +98,17 @@ export const FormPage: React.FC<FormPageProps> = ({
 
     openForms.push(id);
     document.body.classList.add(OPEN_CLASS);
-    if (scroller) scroller.scrollTop = 0;
-    else window.scrollTo(0, 0);
+    const main = asDrawer ? document.getElementById('app-main') : null;
+    const wasInert = main?.inert;
+    if (main) main.inert = true;
+    // Keep a quick conversation and its draft mounted behind the modal drawer.
+    // The existing layer check skips inert elements, leaving nested pickers in charge.
+    const chat = asDrawer ? document.querySelector<HTMLElement>('[data-intercom-drawer]:not([inert])') : null;
+    if (chat) chat.inert = true;
+    if (!asDrawer) {
+      if (scroller) scroller.scrollTop = 0;
+      else window.scrollTo(0, 0);
+    }
 
     const pushFormEntry = () => writeBrowserHistory('push', { ...(history.state || {}), nrcsFormPage: id });
     pushFormEntry();
@@ -106,8 +123,16 @@ export const FormPage: React.FC<FormPageProps> = ({
     };
     window.addEventListener('popstate', onPop);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('[role=dialog], [role=alertdialog]')) return;
-      if (openForms.at(-1) !== id) return;
+      if ((event.key !== 'Tab' && event.key !== 'Escape') || event.defaultPrevented || event.isComposing || openForms.at(-1) !== id) return;
+      // Ignore hidden or inert layers underneath this form, but let an open prompt or picker own its keys.
+      const layers = document.querySelectorAll<HTMLElement>('[role=dialog]:not(.form-drawer), [role=alertdialog]');
+      if (Array.from(layers).some(canFocus)) return;
+      if (document.activeElement?.matches('[role=combobox][aria-expanded=true]')) return;
+      if (asDrawer && event.key === 'Tab' && pageRef.current) {
+        trapTab(event, pageRef.current);
+        return;
+      }
+      if (event.key !== 'Escape') return;
       event.preventDefault();
       void onCloseRef.current();
     };
@@ -127,6 +152,8 @@ export const FormPage: React.FC<FormPageProps> = ({
     }, 50);
 
     return () => {
+      if (main) main.inert = !!wasInert;
+      if (chat) chat.inert = false;
       window.clearTimeout(t);
       window.removeEventListener('popstate', onPop);
       window.removeEventListener('keydown', onKey);
@@ -192,7 +219,7 @@ export const FormPage: React.FC<FormPageProps> = ({
 
   const width = WIDTHS[(size || maxWidth || '2xl') as string] || 'max-w-4xl';
   const CloseIcon = closeLabel ? X : ArrowRight;
-  const headerPosition = stickyHeader
+  const headerPosition = asDrawer ? ' sticky z-20 top-0 bg-slate-100 py-2' : stickyHeader
     ? ' sticky z-20 bg-slate-100 py-2 ' + (scopedRootId ? 'top-0' : 'top-[var(--workspace-toolbar-height,0px)]')
     : '';
   const page = (
@@ -214,12 +241,18 @@ export const FormPage: React.FC<FormPageProps> = ({
         </div>
       </div>
       <div ref={bodyRef} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
-        {draft && <DraftStatus draft={draft} />}
+        {draft && <DraftStatus draft={draft} disabled={closeDisabled} />}
         {children}
       </div>
     </section>
   );
 
+  if (root && asDrawer) return createPortal(
+    <div role="dialog" aria-modal="true" aria-label={title} className="form-drawer fixed inset-0 z-40 flex justify-end bg-slate-900/45" dir="rtl">
+      <div className={`h-full w-full ${width} overflow-y-auto overscroll-contain bg-slate-100 px-3 sm:px-5 pb-[max(2rem,env(safe-area-inset-bottom))] shadow-2xl`}>
+        {page}
+      </div>
+    </div>, root);
   if (root) return createPortal(scopedRootId
     ? <div className="fixed inset-0 z-30 overflow-y-auto bg-slate-50 p-4 sm:p-6">{page}</div>
     : page, root);

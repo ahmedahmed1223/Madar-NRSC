@@ -1,6 +1,7 @@
 import { AlertCircle, HardDrive, Info, LoaderCircle } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { FormDraftStatus } from '../../hooks/useFormDraft';
+import { sharedTerminalEnabled } from '../../services/sharedTerminal';
 
 export function FormSaveBar({ children, draft, status, statusLabel, error, saving, docked = true, className = '' }: {
   children: ReactNode;
@@ -32,7 +33,9 @@ export function FormSaveBar({ children, draft, status, statusLabel, error, savin
 
   const feedback = saving ? 'بانتظار تأكيد الخادم…' : error || (draft?.error
     ? 'تعذّر الحفظ على الجهاز'
-    : draft?.dirty || draft?.recovered ? 'مسودة محفوظة على هذا الجهاز' : status);
+    : draft?.dirty || draft?.recovered
+      ? sharedTerminalEnabled() ? 'مسودة مؤقتة في هذه الصفحة' : 'مسودة محفوظة على هذا الجهاز'
+      : status);
   const failed = !saving && Boolean(error || draft?.error);
   const local = !saving && !failed && Boolean(draft?.dirty || draft?.recovered);
   const Indicator = saving ? LoaderCircle : failed ? AlertCircle : local ? HardDrive : Info;

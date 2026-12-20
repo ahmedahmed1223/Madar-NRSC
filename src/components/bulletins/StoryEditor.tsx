@@ -6,7 +6,14 @@ import { authClient } from '../../services/authClient';
 import { AiNewsCoPilotModal } from '../editor/AiNewsCoPilotModal';
 import { StoryRundownPanel, type StoryRundownContext } from './StoryRundownPanel';
 import { FormSaveBar } from '../common/FormSaveBar';
-import { EditLeaseNotice } from '../common/EditLeaseNotice';
+import { storyReadiness, type GraphicCheck } from '../../shared/editorialReadiness';
+import { KnowledgeInsert } from '../preparation/KnowledgeInsert';
+import type { KnowledgeLink } from '../../shared/editorialKnowledge';
+import { matchesShortcutKey } from '../../shared/keyboard';
+import { EditorialStage } from '../common/EditorialStage';
+import { EditorialReadiness } from '../common/EditorialReadiness';
+import { EditorialReturnNote } from '../common/EditorialReturnNote';
+import { EditAvailableNotice, EditLeaseNotice } from '../common/EditLeaseNotice';
 import { TaskCustomFieldInput } from '../tasks/TaskCustomFieldInput';
 import type { StoryFieldValues } from '../../shared/bulletinStoryFields';
 import { countLabel } from '../../shared/arabicPlural';
@@ -134,7 +141,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const progress = savedStory ? approvalProgress(bulletin, { status: savedStory.status || 'DRAFT', approvals: savedStory.approvals }) : null;
   const mayEdit = actor.canEdit || approver;
   const lock = useEditLock('bulletinStories', story?.id, isOpen && !isNew && mayEdit);
-  const lockedByOther = lock.status === 'locked';
+  const advisory = apiService.getSettings().editorialLockMode === 'warn' && !!lock.holder && !lock.holder.revokedAt && mayEdit;
+  const lockedByOther = lock.status === 'locked' && !advisory;
   const canEdit = mayEdit && !lockedByOther;
   const canDesignOgraf = RbacService.hasPermission(currentUser, 'bulletins.manage') ||
     RbacService.hasPermission(currentUser, 'system.settings');
@@ -153,6 +161,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [customFieldValues, setCustomFieldValues] = useState<StoryFieldValues>({});
   const [remoteGuest, setRemoteGuest] = useState<BulletinRemoteGuest>();
   const [anchorName, setAnchorName] = useState('');
+  const [knowledgeRefs, setKnowledgeRefs] = useState<KnowledgeLink[]>([]);
   const [script, setScript] = useState('');
   const [clipMediaId, setClipMediaId] = useState<string | undefined>();
   const [clipUrl, setClipUrl] = useState('');
@@ -201,6 +210,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
   const mayChooseStudio = canEdit && bulletin.status === 'PLANNING' && RbacService.hasPermission(currentUser, 'media.view');
   const [directorNotes, setDirectorNotes] = useState('');
+  const [grafCheck, setGrafCheck] = useState<GraphicCheck>('unknown');
   const [returnNote, setReturnNote] = useState('');
   const [newsStamp, setNewsStamp] = useState<string | undefined>();
   const [assistantTool, setAssistantTool] = useState<StoryTool>();
@@ -253,6 +263,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     setRemoteGuest(value.remoteGuest);
     setAnchorName(value.anchorName || '');
     setScript(value.script || '');
+    setKnowledgeRefs(value.knowledgeRefs ?? []);
     setClipMediaId(value.clipMediaId);
     setClipUrl(value.clipUrl || '');
     setClipSeconds(value.clipSeconds ? String(value.clipSeconds) : '');
@@ -299,6 +310,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const outgoingOgraf = meta.clip && ografCue ? { ...ografCue, title: ografCue.title.trim(), subtitle: ografCue.subtitle.trim() } : undefined;
   const hasOgrafClip = !!(clipMediaId || validClipUrl(clipUrl.trim()));
   const news = savedStory?.newsId ? apiService.getNews().find((n) => n.id === savedStory.newsId) : undefined;
+  const wireId = savedStory?.wireId;
+  const wireAvailable = useMemo(() => !!wireId && apiService.getWires().some(wire => wire.id === wireId && !!wire.sourceName),
+    [wireId, currentUser.id, currentUser.stationId, isOpen]);
   const newsChanged = !!news && !!newsStamp && news.updatedAt > newsStamp;
   const status = savedStory?.status || 'DRAFT';
   const statusOptions = storyStatusOptions(savedStory || {}, bulletin, actor, !canEdit);
@@ -309,6 +323,14 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const grafTimedUpload = meta.clip && typeof grafVideoSeconds === 'number' && Number.isFinite(grafVideoSeconds) &&
     grafVideoSeconds > 0 ? ografUploadId : undefined;
   const grafLimit = typeof grafVideoSeconds === 'number' ? Math.min(grafVideoSeconds, parsedClipSeconds ?? grafVideoSeconds) * 1000 : 0;
+  const grafStart = grafDraft?.mode === 'timed' ? parseOgrafTimeMs(grafDraft.start) : null;
+  const grafEnd = grafDraft?.mode === 'timed' ? parseOgrafTimeMs(grafDraft.end) : null;
+  const invalidGrafTime = grafDraft?.mode === 'timed' && (!grafTimedUpload || grafDraft.uploadId !== grafTimedUpload ||
+    grafStart === null || grafEnd === null || grafStart >= grafEnd || grafEnd > grafLimit);
+  const invalidGraphic = !!ografCueError(outgoingOgraf, parsedClipSeconds, hasOgrafClip) ||
+    graphics.some(graphic => graphic.lines.some((line, i) => graphicFieldValueError(graphic.fieldTypes?.[i], line)));
+  const graphicCheck = invalidGraphic || (studioPilot && approvedOgraf && invalidGrafTime) ? 'incomplete'
+    : studioPilot && approvedOgraf ? grafCheck : outgoingOgraf || prepareStoryGraphics(graphics).length ? 'complete' : undefined;
   const payload = (id?: string, grafUsage?: OgrafEditorialUsage | null): Partial<BulletinStory> & { bulletinId: string } => ({
     id,
     bulletinId: bulletin.id,
@@ -323,6 +345,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     remoteGuest: type === 'LIVE' || type === 'PHONE' ? remoteGuest : undefined,
     anchorName: anchorName.trim() || undefined,
     script,
+    ...(knowledgeRefs.length || savedStory?.knowledgeRefs?.length ? { knowledgeRefs } : {}),
     clipMediaId: meta.clip ? clipMediaId : undefined,
     clipUrl: meta.clip && !clipMediaId ? clipUrl.trim() || undefined : undefined,
     clipSeconds: meta.clip ? parsedClipSeconds : undefined,
@@ -334,9 +357,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || (insertBefore ? bulletin.id + ':before:' + insertBefore.id : bulletin.id)}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, manualSeconds, graphics, ografCue: ografCue ?? null, ...(studioPilot ? { approvedOgraf, grafDraft } : {}), directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
+    { slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, knowledgeRefs, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, manualSeconds, graphics, ografCue: ografCue ?? null, ...(studioPilot ? { approvedOgraf, grafDraft } : {}), directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
-      setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setAnchorName(value.anchorName);
+      setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setKnowledgeRefs(value.knowledgeRefs ?? value.base?.d.knowledgeRefs ?? []); setAnchorName(value.anchorName);
       if (value.editorialFlagId !== undefined) setEditorialFlagId(value.editorialFlagId || undefined);
       if (value.customFieldValues) setCustomFieldValues(value.customFieldValues);
       cancelClipDetection();
@@ -414,16 +437,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       if (!approvedOgraf || grafDraft === null) grafUsage = null;
       else {
         const values = grafDraft.values.map(item => ({ ...item, text: item.text.trim() })).filter(item => item.text);
-        const inMs = parseOgrafTimeMs(grafDraft.start);
-        const outMs = parseOgrafTimeMs(grafDraft.end);
-        if (grafDraft.mode === 'timed' && (!grafTimedUpload || grafTimedUpload !== grafDraft.uploadId ||
-          inMs === null || outMs === null || inMs >= outMs || outMs > grafLimit)) {
+        if (invalidGrafTime) {
           setError('راجع توقيت القالب: البداية قبل النهاية وضمن مدة الفيديو الحالي، مثل 00:01 إلى 00:04.');
           return;
         }
         const parsed = ografEditorialUsageSchema.safeParse(grafDraft.mode === 'static'
           ? { mode: 'static', values }
-          : { mode: 'timed', values, uploadId: grafDraft.uploadId, inMs, outMs });
+          : { mode: 'timed', values, uploadId: grafDraft.uploadId, inMs: grafStart, outMs: grafEnd });
         if (!parsed.success) { setError('راجع قيم حقول قالب الجرافيك.'); return; }
         grafUsage = parsed.data;
       }
@@ -518,12 +538,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
   const changeStatus = async (next: BulletinStory['status']) => {
     if (saving || next === status || !statusOptions.some(item => item.id === next)) return;
-    if (next === 'DRAFT' && approver) {
+    if (next === 'DRAFT' && (approver || savedStory?.writerId !== currentUser.id)) {
       const note = await promptDialog({ title: 'إعادة القصة للتعديل', message: 'ستعود «' + slug + '» إلى المسودة مع تغييراتك الحالية.',
-        label: 'ملاحظة للكاتب (اختيارية)', multiline: true, defaultValue: returnNote, confirmLabel: 'تأكيد الإعادة' });
-      if (note === null) return;
+        label: 'سبب الإعادة للكاتب', required: true, multiline: true, defaultValue: returnNote, confirmLabel: 'تأكيد الإعادة' });
+      if (!note?.trim()) return;
       setReturnNote(note);
-      await save('DRAFT', { returnNote: note.trim() || undefined });
+      await save('DRAFT', { returnNote: note.trim() });
       return;
     }
     const label = next === 'APPROVED' && progress && progress.total - progress.done > 1
@@ -605,7 +625,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const titleField = (kind: typeof graphicKinds[number]) =>
     kind.fieldTypes?.findIndex(type => type === 'text' || type === 'long') ?? 0;
   const strapKind = graphicKinds.find(k => !k.archived && k.base === 'TITLE' && titleField(k) >= 0);
-  const showRundown = !!rundown && !!storyId;
+  const [focusStory, setFocusStory] = useState(false);
+  useEffect(() => { if (!isOpen) setFocusStory(false); }, [isOpen]);
+  const showRundown = !!rundown && !!storyId && !focusStory;
   const assistantRevision = () => {
     const user = authClient.getSession()?.user;
     const scope = user && dataStore.workspaceEntryScope(user.id);
@@ -637,7 +659,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   return (
     <FormPage isOpen={isOpen} onClose={() => { if (saving) return false; onClose(); }} draft={recovery} title={isNew ? (insertBefore ? 'إدراج قصة في النشرة' : 'قصة جديدة في النشرة') : `قصة: ${slug.trim() || story?.slug || ''}`}
       subtitle={isNew && insertBefore ? bulletin.title + ' · قبل «' + insertBefore.slug + '»' : bulletin.title} maxWidth={showRundown || showAssistant ? "6xl" : "4xl"}>
-      <div className="@container">
+      <div className="@container" data-editorial-focus={focusStory}>
       <div className={'grid min-w-0 items-start gap-4 [--news-assistant-top:var(--workspace-toolbar-height,1rem)] ' +
         (showAssistant ? (showRundown
           ? 'lg:@[38rem]:grid-cols-[minmax(0,1fr)_minmax(18rem,32%)] lg:@[65rem]:grid-cols-[27%_minmax(0,1fr)_30%]'
@@ -655,7 +677,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           }}
           onKeyDown={(e) => {
             // Ctrl+S saves; Ctrl+Enter saves and sends a draft for approval.
-            if (e.defaultPrevented || e.repeat || e.nativeEvent.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || lockedByOther || document.querySelector('[role=dialog][aria-modal=true], [role=alertdialog]')) return;
+            if (e.defaultPrevented || e.repeat || e.nativeEvent.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector('[role=dialog][aria-modal=true], [role=alertdialog]')) return;
+            if (e.shiftKey && matchesShortcutKey(e, 'f')) {
+              e.preventDefault();
+              setFocusStory(value => !value);
+              return;
+            }
+            if (lockedByOther) return;
             if (e.key === 's' || e.key === 'S' || e.code === 'KeyS') {
               e.preventDefault();
               save();
@@ -671,13 +699,36 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           data-testid="story-editor"
         >
           <fieldset disabled={saving} className="min-w-0 space-y-4 [&_button]:min-h-11">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <button type="button" aria-pressed={focusStory} aria-keyshortcuts="Control+Shift+F Meta+Shift+F"
+              title="وضع التركيز (Ctrl+Shift+F)" onClick={() => setFocusStory(value => !value)}
+              className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 aria-pressed:border-blue-300 aria-pressed:bg-blue-50 aria-pressed:text-blue-800">
+              وضع التركيز
+            </button>
+            <EditorialStage kind="story" status={status} returned={!!savedStory?.returnNote} killed={savedStory?.killed}
+              holder={lock.status === 'held' ? currentUser.fullName : (lock.holder?.revokedAt ? undefined : lock.holder?.userName) || lock.readerSees?.userName} />
+          </div>
           {canAssist && <AssistantEntry />}
           {lock.holder?.revokedAt && <EditLeaseNotice lease={lock} />}
-      {lockedByOther && lock.holder && !lock.holder?.revokedAt && (
-            <p role="alert" className="flex items-center gap-2 text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl p-3">
-              <Lock className="w-4 h-4" /> القصة قيد التحرير الآن لدى {lock.holder.userName}؛ يمكنك القراءة فقط.
-            </p>
+          {story.id && <EditAvailableNotice key={story.id} lease={lock} entityId={story.id} collection="bulletinStories"
+            dirty={recovery.dirty || saving} onReload={row => loadSavedStory(row.d, row)} />}
+          {(lockedByOther || advisory) && lock.holder && !lock.holder?.revokedAt && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl p-3">
+              <Lock className="w-4 h-4" /> القصة قيد التحرير الآن لدى {lock.holder.userName}.
+              {advisory ? 'يمكنك التحرير أيضًا. إذا تغيّرت النسخة فستحتاج إلى مراجعتها قبل الحفظ.' : 'يمكنك القراءة فقط.'}
+              {actor.canApprove && <button type="button" className="ms-auto min-h-11 rounded-lg bg-amber-800 px-3 text-white" onClick={async () => {
+                if (await confirmDialog(`سيُسحب القفل من ${lock.holder?.userName}. هل تريد تولّي تحرير القصة؟`)) void lock.takeOver();
+              }}>تولّي التحرير</button>}
+            </div>
           )}
+          {lock.readerSees && <p role="status" className="text-sm text-amber-800">القصة قيد التحرير الآن لدى {lock.readerSees.userName}</p>}
+          {!focusStory && <EditorialReadiness result={storyReadiness({
+            slug, script, timing, reads: !!meta.read, clip: !!meta.clip, news, graphic: graphicCheck,
+            linkedSource: wireId ? wireAvailable : savedStory?.newsId ? false : undefined,
+            videoReady: (clipMediaId ? clip?.mediaType === 'VIDEO' : validClipUrl(clipUrl.trim())) && !!parsedClipSeconds,
+          }, editorialDefaults(editorialSettings, currentUser.stationId))} />}
+          {savedStory?.returnNote && status === 'DRAFT' && <EditorialReturnNote note={savedStory.returnNote}
+            reviewer={savedStory.returnedByName} at={savedStory.returnedAt} />}
             <div className="flex flex-wrap items-center gap-2 text-2xs">
               <label className="inline-flex min-w-0 items-center gap-2 text-xs font-semibold">حالة القصة
                 <select value={status} disabled={statusOptions.length < 2}
@@ -820,7 +871,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
               label={`نص المذيع ${meta.clip ? '(المقدمة / الربط)' : ''}`}
               aside={
                 <span className="text-2xs tabular-nums text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
-                  {countLabel(words, { one: 'كلمة واحدة', two: 'كلمتان', few: 'كلمات', many: 'كلمة', zero: 'لا كلمات' })} · قراءة <span className="font-mono">{mmss(timing.read)}</span>
+                  {countLabel(words, { one: 'كلمة واحدة', two: 'كلمتان', few: 'كلمات', many: 'كلمة', zero: 'لا كلمات' })} · قراءة <span className="font-mono">{mmss(timing.read)}</span> ({timing.read} ث)
                 </span>
               }
               rows={8}
@@ -830,6 +881,15 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
               placeholder="النص كما سيقرؤه المذيع على الملقن. ضع التوجيهات بين أقواس مربعة [كاميرا 2] ولن تُحسب في زمن القراءة."
               className="px-3.5 py-3 border border-slate-300 rounded-xl bg-white"
             />
+            {isOpen && (canEdit || knowledgeRefs.length > 0) && <KnowledgeInsert
+              key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, storyId, bulletin.id])}
+              user={currentUser} preferred="news" links={knowledgeRefs}
+              disabled={!canEdit || saving || bulletin.status !== 'PLANNING' || apiService.getOnAir(bulletin.id)?.status === 'LIVE'}
+              onInsert={(copy, link) => {
+                setScript(previous => previous ? previous + '\n\n' + copy : copy);
+                setScriptUndo(undefined);
+                setKnowledgeRefs(previous => [...previous, link]);
+              }} onUnlink={id => setKnowledgeRefs(previous => previous.filter(row => row.id !== id))} />}
             </div>
           )}
 
@@ -919,7 +979,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
               value={approvedOgraf} onChange={selectApprovedOgraf} editable={mayChooseStudio && !saving} />}
           {studioPilot && isOpen && approvedOgraf && <ApprovedOgrafFields
             key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, approvedOgraf.candidateId, approvedOgraf.revision])}
-            reference={approvedOgraf} draft={grafDraft} onChange={setGrafDraft}
+            reference={approvedOgraf} onReadiness={setGrafCheck} draft={grafDraft} onChange={setGrafDraft}
             editable={mayChooseStudio && !saving} uploadId={grafTimedUpload} />}
           {!meta.clip && ografCue && <p className="text-xs text-slate-600">هذا النوع لا يتضمن فيديو؛ سيُزال ارتباط قالب OGraf عند الحفظ.</p>}
 
@@ -958,10 +1018,6 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
             ملاحظات للمخرج والكنترول
             <textarea readOnly={!canEdit} rows={2} dir="auto" value={directorNotes} onChange={(e) => setDirectorNotes(e.target.value)} placeholder="مثال: كاميرا 2، خط SNG-1" className="mt-1 w-full resize-y rounded-xl border border-slate-300 px-3 py-2.5 text-sm leading-relaxed" />
           </label>
-
-          {story.returnNote && status === 'DRAFT' && (
-            <p className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5">ملاحظة المحرر: {story.returnNote}</p>
-          )}
 
           {story.id && <ReviewThreads collection="bulletinStories" entityId={story.id} title={story.slug} text={script} version={story.updatedAt || 'legacy'} canPost={canEdit && !saving} />}
           <FormSaveBar draft={recovery} error={error ?? undefined} saving={saving}>

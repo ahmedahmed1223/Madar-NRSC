@@ -12,6 +12,7 @@ import { bytesLabel, supportSummary, type AdminOverview } from '../../shared/adm
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 const TH = 'p-3 font-bold text-right whitespace-nowrap';
+const OPERATION = { feed: 'جلب المصدر', read: 'تصفح', write: 'حفظ ملف', iptv: 'تشغيل IPTV' };
 
 /** Short description of a browser from its user-agent string. */
 function deviceLabel(agent?: string) {
@@ -113,6 +114,28 @@ export function SystemMonitor() {
               ))}
             </ul>
           )}
+          {!!data.integrations?.length && <section aria-label="صحة التكاملات" className="min-w-0 space-y-2">
+            <h3 className="font-bold text-slate-900">صحة التكاملات</h3>
+            <p className="text-xs text-slate-600">آخر عمليات فعلية دون طلبات فحص خارجية. حالة IPTV من مشغّل مسؤول المحطة عند فتح البث. تُحدّث اللوحة كل ٣٠ ثانية.</p>
+            <div className="max-h-80 overflow-auto rounded-xl border border-slate-200 bg-white">
+              <table className="w-full text-right text-sm">
+                <thead className="sticky top-0 bg-slate-100 text-slate-800"><tr>
+                  {['المصدر أو الوجهة', 'العملية', 'الإخفاقات المتتالية', 'آخر نجاح', 'آخر خطأ'].map(label => <th scope="col" key={label} className={TH}>{label}</th>)}
+                </tr></thead>
+                <tbody className="divide-y divide-slate-200">{data.integrations.map((row, index) => (
+                  <tr key={row.kind + index} className="text-slate-800">
+                    <th scope="row" className="p-3 text-start"><bdi>{row.label}</bdi></th>
+                    <td className="whitespace-nowrap p-3">{OPERATION[row.kind]}</td>
+                    <td className={'whitespace-nowrap p-3 font-semibold ' + (row.failures ? 'text-rose-700' : 'text-slate-700')}>
+                      {!row.lastFailureAt && !row.lastSuccessAt ? 'لم يُفحص' : row.failures > 1 ? 'تعطّل متكرر (' + row.failures + ')' : row.failures}
+                    </td>
+                    <td className="whitespace-nowrap p-3">{when(row.lastSuccessAt)}</td>
+                    <td className="whitespace-nowrap p-3">{when(row.lastFailureAt)} {row.lastFailureCode && <bdi dir="ltr">HTTP {row.lastFailureCode}</bdi>}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </section>}
 
           <div className="space-y-2">
             <h3 className="text-sm font-bold text-slate-900">التخزين</h3>
@@ -135,7 +158,7 @@ export function SystemMonitor() {
               <Stat label="بانتظار تغيير كلمة المرور" value={data.people.mustChangePassword} tone={data.people.mustChangePassword ? 'text-amber-700' : ''} />
             </dl>
             {data.people.privilegedWithout2fa.length > 0 && (
-              <p className="text-sm text-slate-700">أصحاب صلاحيات إدارية بلا تحقق بخطوتين: {data.people.privilegedWithout2fa.map((u) => u.name).join('، ')}.</p>
+              <p className="text-sm text-slate-700">أصحاب صلاحيات الإدارة أو اعتماد الأخبار أو نشرها بلا تحقق بخطوتين: {data.people.privilegedWithout2fa.map((u) => u.name).join('، ')}.</p>
             )}
             {!!data.people.pendingPasswordUsers?.length && (
               <details className="text-sm text-slate-700">

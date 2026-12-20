@@ -37,7 +37,7 @@ for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1440, 900]]
       await expect(page.locator('h1:empty')).toHaveCount(0);
       await checkTargets(page.locator('.workspace-topbar button:visible'), touch ? 44 : 0);
       const topbar = await page.locator('.workspace-topbar').boundingBox();
-      expect(topbar?.height).toBeLessThanOrEqual(width < 640 ? 100 : 70);
+      expect(topbar?.height).toBeLessThanOrEqual(width === 320 ? 60 : width === 390 ? 64 : 70);
       await checkTargets(desk, touch ? 44 : 0);
       if (width === 768) await checkTargets(page.locator('#app-main [role=tab]:visible'), 44);
       if (width < 768) {
@@ -68,3 +68,41 @@ for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1440, 900]]
     }
   });
 }
+
+test('UX-02: field staff keep quick creation, chat, alerts and overflow actions within one phone row', async ({ browser }) => {
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 640 }, hasTouch: true, serviceWorkers: 'block',
+  });
+  try {
+    await page.goto('/');
+    await page.fill('#login-email', 'reporter@akhbar.tv');
+    await page.fill('#login-password', DEMO_PASSWORD);
+    await page.click('button[type=submit]');
+    await page.locator('#login-email').waitFor({ state: 'hidden' });
+    await enterWorkspace(page);
+    const header = page.locator('.workspace-topbar');
+    const menu = header.getByRole('group', { name: 'خيارات الحساب' });
+    const account = header.locator('#workspace-account-button');
+    for (const width of [320, 360, 390, 420]) {
+      await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
+      await checkTargets(header.locator('button:visible'), 44);
+      await expect(header.getByRole('button', { name: /^الإشعارات/ })).toBeVisible();
+      expect((await header.boundingBox())!.height).toBeLessThanOrEqual(width === 320 ? 60 : 64);
+      expect((await page.locator('.workspace-mobile-nav').boundingBox())!.height).toBeLessThanOrEqual(width === 320 ? 60 : 64);
+      await header.getByRole('button', { name: 'إنشاء جديد', exact: true }).tap();
+      await expect(header.getByRole('button', { name: 'خبر عاجل', exact: true })).toBeVisible();
+      await page.keyboard.press('Escape');
+      if (width >= 360) await expect(header.getByRole('button', { name: /^المحادثة الداخلية/ })).toBeVisible();
+      await account.tap();
+      if (width === 320) await expect(menu.getByRole('button', { name: /^المحادثة الداخلية/ })).toBeVisible();
+      await expect(menu.getByRole('button', { name: 'اضغط هنا للتثبيت' })).toBeVisible();
+      await menu.getByRole('button', { name: /^المظهر:/ }).tap();
+      await expect(menu.getByRole('menuitemradio', { name: /^نهاري/ })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await expect(account).toBeFocused();
+      await expect(page.locator('.app-body')).toHaveJSProperty('scrollTop', 0);
+      await checkTargets(header.locator('button:visible'), 44);
+    }
+  } finally { await page.close(); }
+});

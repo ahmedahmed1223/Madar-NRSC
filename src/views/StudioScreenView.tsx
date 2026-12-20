@@ -14,6 +14,7 @@ import { appLocale } from '../shared/dateFormat';
 import { StudioClock, StudioSegmentTimer, StudioProgrammeTimers, StudioCueBanner } from '../components/onair/StudioTimers';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { useAirConnection } from '../hooks/useAirConnection';
+import { useAirDisplayTiming } from '../components/onair/useAirDisplayTiming';
 import { displayProtocols, STUDIO_DISPLAY_PROFILES, useStudioDisplayProfile } from '../hooks/useStudioDisplayProfile';
 import { useUiStyle } from '../hooks/useUiStyle';
 
@@ -57,7 +58,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
   const studios = [...new Set(shows.filter(show => !show.deletedAt).map(studioOf))].sort();
   const available = shows.filter(show => !show.deletedAt && (!studio || studioOf(show) === studio)
     && (show.status !== 'BROADCASTED' || show.id === selectedShowId || liveStates.some(state => state.episodeId === show.id)));
-  const episode = available.find(show => show.id === selectedShowId);
+  const { episode } = useAirDisplayTiming(available.find(show => show.id === selectedShowId));
   const effectiveId = episode?.id ?? '';
   const liveShows = available.filter(show => liveStates.some(state => state.episodeId === show.id));
   const anotherShowLive = liveShows.length === 1 && liveShows[0].id !== effectiveId;

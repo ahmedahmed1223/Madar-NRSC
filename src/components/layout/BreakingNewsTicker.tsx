@@ -14,6 +14,8 @@ import { TickerStrip } from './TickerStrip';
 
 interface Props {
   account: User;
+  folded?: boolean;
+  onFold?: () => void;
   database: string | null;
   items: {id: string; newsId: string; title: string}[];
   sources: NewsSource[];
@@ -110,7 +112,7 @@ export function BreakingNewsTicker(props: Props) {
   };
   return <>
     <AnnouncementAlertHost currentUser={account} onAir={props.onAir} readingDetail={props.readingDetail} onRecords={setAnnouncements} />
-    {entries.length > 0 && <TickerStrip entries={entries} seconds={preferences.seconds}
+    {!props.folded && entries.length > 0 && <TickerStrip onFold={props.onFold} entries={entries} seconds={preferences.seconds}
       suspended={settingsOpen} onSettings={() => setSettingsOpen(true)}
       onOpen={path => { if (notificationInboxPath(path, can)) props.onOpen(path); }} />}
     {settingsOpen && <FollowTickerSettings value={preferences} sources={sourceChoices}

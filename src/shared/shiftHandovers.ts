@@ -28,6 +28,7 @@ export interface HandoverDraftInput {
 export interface ShiftHandover extends HandoverDraftInput {
   authorId: string; authorName: string; createdAt: string; updatedAt: string;
   state: 'DRAFT' | 'PUBLISHED'; publishedAt?: string; lastRemindedAt?: string;
+  publicationDigest?: string;
 }
 export type HandoverOpenStatus = 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'IN_REVIEW';
 export const handoverOpenStatusLabel: Record<HandoverOpenStatus, string> = {
@@ -44,7 +45,8 @@ export interface HandoverWorkSummary {
   nearestDueAt?: string;
   decision?: string;
 }
-export type ProjectedReference = ({ available: true; title: string; work?: HandoverWorkSummary; newsState?: HandoverNewsState } & HandoverReference) | { available: false };
+export interface PublicationState { title: string; status?: string; version: number }
+export type ProjectedReference = ({ available: true; title: string; atPublication?: PublicationState; work?: HandoverWorkSummary; newsState?: HandoverNewsState } & HandoverReference) | { available: false };
 export function editableReference({ collection, id, note, offerNews, dueAt }: HandoverReference): HandoverReference {
   return { collection, id, note, ...(offerNews && { offerNews }), ...(dueAt && { dueAt }) };
 }

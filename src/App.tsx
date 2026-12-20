@@ -1,3 +1,4 @@
+import { workspaceSessionStorage, workspaceDraftStorage, sharedTerminalEnabled } from './services/sharedTerminal';
 import { isAssistantBlocked } from './shared/assistantSurfaces';
 import { breakingPeriod, newsTimeLabel } from './services/newsTime';
 import { rememberRecent } from './services/recentItems';
@@ -229,6 +230,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   }, []);
   const [tourOfferSlot, setTourOfferSlot] = useState<HTMLDivElement | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [foldedFor, setFoldedFor] = useState<string>();
+  const tickerOwner = JSON.stringify([currentUser.id, currentUser.stationId]);
   const [tickerSettings, setTickerSettings] = useState(false);
   // Shared across all workstations and enforced by the server.
   const [isLiveLockActive, setIsLiveLockActive] = useState(() => apiService.getBroadcastState().liveLock);
@@ -322,13 +325,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     RbacService.hasPermission(currentUser, 'news.create');
   const getWorkspaceDrafts = () => {
     if (!canUseNewsWorkspace) return [];
-    try { return readNewsWorkspace(window.sessionStorage, draftDatabase, currentUser.id); } catch { return []; }
+    try { return readNewsWorkspace(workspaceSessionStorage(), draftDatabase, currentUser.id); } catch { return []; }
   };
   const workspaceDrafts = getWorkspaceDrafts();
   const workspaceDraftAllowed = !workspaceDraftId || workspaceDrafts.some(draft => draft.id === workspaceDraftId);
   const saveWorkspaceDrafts = (next: NewsDraftRef[]) => {
     let saved = false;
-    try { saved = writeNewsWorkspace(window.sessionStorage, draftDatabase, currentUser.id, next); } catch { /* storage unavailable */ }
+    try { saved = writeNewsWorkspace(workspaceSessionStorage(), draftDatabase, currentUser.id, next); } catch { /* storage unavailable */ }
     if (saved) refreshWorkspaceDrafts(i => i + 1);
     return saved;
   };
@@ -677,9 +680,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     };
   }, []);
 
-  const handleConvertWire = (wire: WireItem) => {
+  const handleConvertWire = (wire: WireItem, options?: { breaking: boolean; sources: string[] }) => {
     setWorkspaceDraftId(undefined);
-    setNewBreaking(false);
+    setNewBreaking(options?.breaking ?? false);
     setNewsReturnDesk(activeNav === 'monitor-room' ? 'monitor-room' : 'wires');
     const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const paragraphs = (wire.summary || '').split('\n').filter(Boolean).map((p) => `<p>${escape(p)}</p>`).join('');
@@ -692,7 +695,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       summary: (wire.summary || '').slice(0, 400),
       content: `${paragraphs}<p><em>المصدر: ${escape(wire.sourceName)}</em></p>`,
       sourceId: known?.id,
-      internalNotes: `محرر من مادة ${wire.sourceName} (${new Date(wire.publishedAt).toLocaleString(appLocale(), zoneOptions())})${wire.link ? `\n${wire.link}` : ''}`,
+      internalNotes: `محرر من مادة ${wire.sourceName} (${new Date(wire.publishedAt).toLocaleString(appLocale(), zoneOptions())})${wire.link ? `\n${wire.link}` : ''}` + (options?.sources.length ? '\nمصادر المتابعة\n' + options.sources.join('\n') : ''),
     });
     setActiveNav('news-editor');
   };
@@ -1194,7 +1197,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const canOpenWorkspaceRecord = ({ kind }: WorkspaceRecord) => workspaceAccess[kind];
   const hasRecordDraft = (ref: WorkspaceRecord) => {
     if (ref.kind !== 'news' || !draftDatabase) return false;
-    try { return !!localStorage.getItem(newsDraftKey(currentUser.id, ref.id, undefined, draftDatabase)); } catch { return false; }
+    try { return !!workspaceDraftStorage().getItem(newsDraftKey(currentUser.id, ref.id, undefined, draftDatabase)); } catch { return false; }
   };
   const visibleWorkspaceRecords = workspace.records.flatMap(ref => {
     const title = canOpenWorkspaceRecord(ref) && workspace.names?.get(workspaceRecordKey(ref));
@@ -1273,7 +1276,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
   let hasLegacyNewsDraft = false;
   if (canUseNewsWorkspace) {
-    try { hasLegacyNewsDraft = Boolean(window.localStorage.getItem(`nrcs_draft_${currentUser.id}_new`)); } catch { /* unavailable */ }
+    try { hasLegacyNewsDraft = Boolean(workspaceDraftStorage().getItem(`nrcs_draft_${currentUser.id}_new`)); } catch { /* unavailable */ }
   }
 
   const inlineTrash = <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} compact />;
@@ -1380,6 +1383,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       <NetworkStatusBanner />
 
       <BreakingNewsTicker key={workspaceScope || currentUser.id} account={currentUser}
+        folded={foldedFor === tickerOwner} onFold={() => setFoldedFor(tickerOwner)}
         database={draftDatabase} items={breakingNewsItems} wires={wires} sources={sources}
         hidden={isAssistantBlocked(activeNav) || activeNav === 'breaking'}
         onAir={['onair', 'on-air', 'studio', 'studio-screen', 'wallboard'].includes(activeNav)}
@@ -1396,6 +1400,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           isCollapsed={workspaceLayout.layout.collapsed}
           onToggleCollapse={() => workspaceLayout.update({ collapsed: !workspaceLayout.layout.collapsed })}
           activeNav={activeNav}
+          focusId={focusId}
           currentUser={currentUser}
           breakingCount={breakingNewsItems.length}
           isMobileOpen={isMobileSidebarOpen}
@@ -1412,6 +1417,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           {/* Topbar */}
           <Topbar
             currentUser={currentUser}
+            onRestoreTicker={foldedFor === tickerOwner ? () => setFoldedFor(undefined) : undefined}
             onTickerSettings={() => setTickerSettings(true)}
             activeScreen={activeNav}
             onLogout={onLogout}
@@ -1500,7 +1506,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 </button>
               </nav>
             )}
-            {['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
+            {!sharedTerminalEnabled() && ['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
               isClassic ? (
                 <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-3">
                   <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel(offlineReadiness)}</span>
@@ -1823,7 +1829,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'work-focus' && <WorkFocusView key={currentUser.id} focusId={focusId} onNavigate={openLink}
               canCreateTask={RbacService.canOpenScreen(currentUser, 'tasks') && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser))}
               canCreateCard={RbacService.canOpenScreen(currentUser, 'cards') && apiService.cardActor(undefined, false).canManage && RbacService.acceptsNewAssignments(currentUser)} />}
-            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} initialEntryId={focusId} onOpenLink={openLink} onOpenOffline={() => onOpenOfflineWorkLog()} />}
+            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} initialEntryId={focusId} onOpenLink={openLink} onOpenOffline={sharedTerminalEnabled() ? undefined : () => onOpenOfflineWorkLog()} />}
             {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} initialEntryId={focusId} reportOnly />}
             {activeNav === 'announcements' && <AnnouncementsView key={currentUser.id} currentUser={currentUser} focusId={focusId} onClearFocus={() => setFocusId(null)} />}
             {activeNav === 'calendar' && (
@@ -1842,7 +1848,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 currentUser={currentUser}
                 onUploadMedia={handleUploadMedia}
                 onDeleteMedia={handleDeleteMedia}
-                focusId={focusId === 'field-uploads' ? undefined : focusId}
+                focusId={focusId === 'field-uploads' || focusId === 'graphics-studio' ? undefined : focusId}
                 onClearFocus={() => setFocusId(null)}
                 trashLink={!isClassic ? inlineTrash : undefined}
               /></MediaLibrarySections>

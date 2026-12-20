@@ -26,6 +26,7 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
   const newsId = enabled ? entityId : undefined;
   const [status, setStatus] = useState<EditLockStatus>('none');
   const [holder, setHolder] = useState<EditLock | null>(null);
+  const [waited, setWaited] = useState(false);
   const me = authClient.getSession()?.user.id;
   const entry = useSyncExternalStore(subscribeWorkspace, () => me ? dataStore.workspaceEntryScope(me) : null, () => null);
   const [leaseEntry, setLeaseEntry] = useState<string | null>(null);
@@ -56,6 +57,7 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
 
   useEffect(() => {
     setLeaseEntry(entry);
+    setWaited(false);
     setHolder(null);
     setStatus('none');
     acquireRef.current = async () => undefined;
@@ -93,6 +95,7 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
             forgetHeldLock(lockId, scope);
           }
           setHolder(held ? null : lock ?? null);
+          if (!held && lock && isLockActive(lock)) setWaited(true);
           setStatus(held ? 'held' : lock && (isLockActive(lock) || lock.revokedAt) ? 'locked' : 'none');
         } catch {
           if (!disposed && inOrigin()) setStatus('none');
@@ -116,6 +119,7 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
       if (lock && isLockActive(lock)) {
         held = lock.userId === me;
         if (held) rememberLock();
+        else setWaited(true);
         setHolder(held ? null : lock);
         setStatus(held ? 'held' : 'locked');
       } else {
@@ -129,6 +133,7 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
       setHolder(revoked);
       setStatus('locked');
     } else if (foreign) {
+      setWaited(true);
       setHolder(foreign);
       setStatus('locked');
     } else {
@@ -188,6 +193,8 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
   return {
     status: current ? status : 'none' as EditLockStatus,
     holder: current ? holder : null,
+    becameAvailable: current && waited && status === 'held',
+    dismissAvailability: () => setWaited(false),
     /** A colleague holding the lock while this screen only reads (no lock requested). */
     readerSees: current ? watched : null,
     /** Editors (news.edit_any) may take a story over from a colleague. */

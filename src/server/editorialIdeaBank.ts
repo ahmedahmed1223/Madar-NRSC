@@ -1,4 +1,7 @@
 import { ideaDue } from '../shared/editorialIdeaBank';
+import { knowledgeSchema, knowledgeLinksSchema, canInsertKnowledge, type KnowledgeLink } from '../shared/editorialKnowledge';
+import { SyncReject } from './syncStampers';
+import type { Episode } from '../types';
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -26,7 +29,7 @@ const version = z.number().int().positive();
 const visibility = z.enum(['private', 'team']);
 const plain = (max: number) => z.string().trim().min(3).max(max)
   .refine(value => !/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value));
-const textShape = { title: plain(180).refine(value => !/[\r\n\t]/.test(value)), angle: plain(420), reason: plain(500) };
+const textShape = { title: plain(180).refine(value => !/[\r\n\t]/.test(value)), angle: plain(420), reason: plain(500), knowledge: knowledgeSchema.optional() };
 const scopeShape = z.object({ userId: id, dbId: z.string().min(1).max(128), stationId: id.nullable(), departmentId: id.nullable() }).strict();
 const target = { scope: scopeShape, ideaId, version };
 const programmeSelection = z.object({ programId: id, programVersion: version, seasonNumber: version, episodeNumber: version }).strict();
@@ -153,7 +156,7 @@ function present(db: NewsroomDatabase, auth: AuthContext, access: Access, view: 
   const team = d.visibility === 'team' && d.stationId && d.departmentId ?
     { stationId: d.stationId, departmentId: d.departmentId } : undefined;
   const draft = view.owned ? validDraft(db, access, view.row) : undefined;
-  return { id, version: v, domain: d.domain, ownerId: d.ownerId, title: d.title, angle: d.angle, reason: d.reason,
+  return { id, version: v, domain: d.domain, ownerId: d.ownerId, title: d.title, angle: d.angle, reason: d.reason, knowledge: d.knowledge,
     status: d.status === 'deferred' && (ideaDue(d.decision?.at) || (view.source && view.source.version !== (d.decision?.sourceVersion ?? view.source.reviewedVersion))) ? 'candidate' : d.status,
     visibility: d.visibility, team, createdAt: d.createdAt, updatedAt: d.updatedAt, decision: d.decision,
     source: view.source, converted: !!d.conversion, draft, canEdit: view.owned && access.canCreate && !d.conversion,
@@ -167,7 +170,7 @@ function present(db: NewsroomDatabase, auth: AuthContext, access: Access, view: 
 const contextMatches = (a: IdeaBankScope, b: z.infer<typeof scopeShape>) => a.dbId === b.dbId && a.userId === b.userId &&
   a.stationId === b.stationId && a.departmentId === b.departmentId;
 const digest = (fields: unknown) => createHash('sha256').update(JSON.stringify(fields)).digest('hex');
-const textOf = ({ title, angle, reason }: IdeaText): IdeaText => ({ title, angle, reason });
+const textOf = ({ title, angle, reason, knowledge }: IdeaText): IdeaText => ({ title, angle, reason, knowledge });
 
 function createIdea({ db, auth }: Writer, access: Access, input: Extract<Input, { action: 'create' }>) {
   if (!access.canCreate) return denied();
@@ -251,6 +254,7 @@ export function changeEditorialIdeaBank(context: Writer, input: Input): { idea: 
       patch = { visibility: input.visibility };
     } else if (input.action === 'edit') {
       if (!owned || !access.canCreate || idea.conversion) return denied();
+      if (idea.knowledge && !input.knowledge) return conflict('القالب المعرفي مطلوب. حدّث المحرر قبل التعديل.');
       if (input.sourceVersion !== undefined && source?.version !== input.sourceVersion) return conflict('تغيّرت مادة المصدر.');
       const text = textOf(input);
       const wire = idea.wire && { ...idea.wire, version: input.sourceVersion ?? idea.wire.version };
@@ -285,6 +289,45 @@ function viewBank(db: NewsroomDatabase, auth: AuthContext, workspace: IdeaBankDo
     return found ? [present(db, auth, access, found)] : [];
   });
   return { scope: access.scope, canCreate: access.canCreate, ideas };
+}
+
+/** Only opaque ids travel with the shared script. Dereference anew under the reader's own access. */
+type KnowledgeTarget = { id: string; status: string; stationId?: string; ownerStationId?: string };
+export function checkKnowledgeLinks(db: NewsroomDatabase, auth: AuthContext, prior: KnowledgeLink[] | undefined,
+  next: unknown, target: KnowledgeTarget | undefined, editable: boolean) {
+  if (next === undefined) return;
+  const parsed = knowledgeLinksSchema.safeParse(next);
+  if (!parsed.success) throw new SyncReject('INVALID', 'راجع مراجع القوالب المعرفية للفقرة أو القصة');
+  for (const ref of parsed.data) {
+    if (Array.isArray(prior) && prior.some(old => old.id === ref.id && old.version === ref.version && old.domain === ref.domain)) continue;
+    const error = new SyncReject('FORBIDDEN', 'القالب غير متاح أو تغيّرت نسخته. راجع المصدر قبل الإدراج.');
+    if (!target || !editable || db.getRow('onAir', target.id)?.d.status === 'LIVE') {
+      throw new SyncReject('INVALID', 'يمكن إدراج قالب معرفي أثناء الإعداد فقط.');
+    }
+    try {
+      const result = viewBank(db, auth, ref.domain, ref.id);
+      if (!('idea' in result) || !result.idea || result.idea.version !== ref.version || !canInsertKnowledge(result.idea) ||
+        [target.stationId, target.ownerStationId].some(id => id && id !== result.scope.stationId)) throw error;
+    } catch (e) {
+      if (e instanceof BusinessWriteError) throw error;
+      throw e;
+    }
+  }
+}
+
+const editableEpisodeStates = new Set(['PLANNING', 'IN_PREPARATION', 'PREPARING', 'READY', 'RECORDING', 'RECORDED', 'EDITING']);
+export function checkEpisodeKnowledgeLinks(db: NewsroomDatabase, auth: AuthContext, before: Episode | null, after: Episode) {
+  const editable = editableEpisodeStates.has(after.status) && (!before || editableEpisodeStates.has(before.status));
+  for (const key of ['rundown', 'rundownSegments'] as const) {
+    const segments = after[key];
+    if (!Array.isArray(segments) || !segments.some(row => row?.knowledgeRefs !== undefined)) continue;
+    const previous = before?.[key];
+    const prior = new Map(Array.isArray(previous) ? previous.map(row => [row.id, row.knowledgeRefs]) : []);
+    for (const row of segments) {
+      checkKnowledgeLinks(db, auth, prior.get(row?.id), row?.knowledgeRefs, after, editable);
+      prior.delete(row?.id);
+    }
+  }
 }
 
 export function editorialIdeaBankRouter(db: NewsroomDatabase, sync: SyncService): Router {

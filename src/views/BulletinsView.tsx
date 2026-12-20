@@ -18,6 +18,8 @@ import { ProductionNameField } from '../components/common/ProductionNameField';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
+import { useFormDraft } from '../hooks/useFormDraft';
+import { useFieldIssues } from '../hooks/useFieldIssues';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { FormPage } from '../components/common/FormPage';
 import { moveInArray, SortableItem, SortableList, SortableScope } from '../components/dnd/Sortable';
@@ -82,6 +84,7 @@ const dayLabel = (date: string, today: string) => {
 };
 
 interface NewForm {
+  pendingId: string;
   title: string;
   kind: BulletinKind;
   date: string;
@@ -127,7 +130,13 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const rangeKey = date + '/' + days;
   const setDate = (value: string) => setSelectedDate(value === today ? undefined : value);
   const [form, setForm] = useState<NewForm | null>(null);
-  const [titleIssue, setTitleIssue] = useState(false);
+  const [creationIssue, setCreationIssue] = useState('');
+  const fields = useFieldIssues(!!form);
+  const bulletinDraft = useFormDraft<NewForm | null>(`bulletin:new:${filterKey}`, !!form, form, recovered => {
+    fields.reset();
+    setCreationIssue('');
+    setForm(recovered);
+  });
   const [formatDraft, setFormatDraft] = useState<FormatDraft | null>(null);
   const formatAttempt = React.useRef({ id: '', version: 0 });
   const [savingFormat, setSavingFormat] = useState(false);
@@ -186,8 +195,9 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const presenters = users.filter((u) => departmentIdOf(u) === 'presenters');
 
   const openNew = () => {
-    setTitleIssue(false);
+    setCreationIssue('');
     setForm({
+      pendingId: '',
       title: '',
       kind: 'MAIN',
       date,
@@ -208,10 +218,9 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
     e.preventDefault();
     if (!form || creating) return;
     const title = form.title.trim();
-    if (!title) {
-      setTitleIssue(true);
-      const titleField = e.currentTarget.querySelector<HTMLInputElement>('#bulletin-title');
-      titleField?.focus();
+    setCreationIssue('');
+    if (!title && !form.pendingId) {
+      fields.report('title', 'أدخل عنوان النشرة.', e.currentTarget.querySelector('#bulletin-title'));
       return;
     }
     const base: Partial<Bulletin> = {
@@ -225,11 +234,22 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
       studioName: form.studioName.trim() || undefined,
     };
     try {
-      const b = form.start === 'FORMAT' && form.formatId ? apiService.createBulletinFromFormat(form.formatId, form.date, { overrides: base }) : apiService.saveBulletin(base);
+      // A delayed or offline save already has an ID. Recheck that write instead of creating a second rundown.
+      const b = form.pendingId ? { id: form.pendingId, title }
+        : form.start === 'FORMAT' && form.formatId ? apiService.createBulletinFromFormat(form.formatId, form.date, { overrides: base }) : apiService.saveBulletin(base);
       // Open the rundown only once the server has stored the bulletin (the form keeps its input otherwise).
       setCreating(true);
-      const ok = await confirmSaved('bulletins', b.id, `أُنشئت «${b.title}»`);
-      if (!ok) { setCreating(false); return; }
+      const accepted = form.pendingId && !dataStore.hasPendingWrite('bulletins', b.id)
+        ? Boolean(dataStore.confirmedRow('bulletins', b.id))
+        : await confirmSaved('bulletins', b.id, `أُنشئت «${b.title}»`);
+      if (!accepted) {
+        const pendingId = dataStore.hasPendingWrite('bulletins', b.id) ? b.id : '';
+        setForm({ ...form, pendingId });
+        if (!pendingId) setCreationIssue('تعذر تأكيد حفظ النشرة. راجع قائمة النشرات قبل إعادة المحاولة.');
+        setCreating(false);
+        return;
+      }
+      bulletinDraft.clearDraft();
       try {
         // Load the parent and its stories while FormPage still owns the history entry. Closing
         // first triggers an asynchronous history.back() that can race the selected bulletin route.
@@ -245,7 +265,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
       onOpenBulletin(b.id);
     } catch (err: any) {
       setCreating(false);
-      flash(false, err?.message || 'تعذر إنشاء النشرة');
+      setCreationIssue(err?.message || 'تعذر إنشاء النشرة');
     }
   };
 
@@ -261,6 +281,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const pickFormatForForm = (id: string) => {
     const f = formats.find((x) => x.id === id);
     if (!f || !form) return;
+    fields.reset();
     setForm({
       ...form,
       formatId: id,
@@ -692,9 +713,10 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
         notify({ type: 'success', title: 'حُفظت النشرة', message: `استُوردت ${result.stories} فقرة${tasks}.` });
         onOpenBulletin(result.id);
       }} />}
-      <FormPage isOpen={!!form} onClose={() => setForm(null)} title="نشرة جديدة" subtitle="حدد الموعد والمحرر المسؤول والمذيعين" maxWidth="2xl">
+      <FormPage drawer isOpen={!!form} draft={bulletinDraft} closeDisabled={creating} onClose={() => setForm(null)} title="نشرة جديدة" subtitle="حدد الموعد والمحرر المسؤول والمذيعين" maxWidth="2xl">
         {form && (
-          <form onSubmit={submitNew} className="space-y-4">
+          <form onSubmit={submitNew} aria-busy={creating} className="space-y-4">
+            <fieldset className="min-w-0 space-y-4" disabled={creating || !!form.pendingId}>
             <fieldset className="p-3 rounded-xl border border-slate-200 space-y-2">
               <legend className="px-1 text-xs font-bold text-slate-700">البداية</legend>
               <div role="radiogroup" className="grid grid-cols-2 gap-2">
@@ -720,7 +742,8 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                 ))}
               </div>
               {form.start === 'FORMAT' && (
-                <select aria-label="القالب" value={form.formatId} onChange={(e) => pickFormatForForm(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white">
+                <select aria-label="القالب" required {...fields.props('format', 'اختر قالبًا متاحًا أو ابدأ بنشرة فارغة.')} value={form.formatId} onChange={(e) => pickFormatForForm(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white">
+                  {!formats.some(f => f.id === form.formatId) && <option value="">القالب السابق غير متاح</option>}
                   {formats.map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.name} ({countLabel(f.stories.length, { ...AR.story, zero: 'لا قصص' })})
@@ -728,18 +751,16 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                   ))}
                 </select>
               )}
+              {form.start === 'FORMAT' && fields.hint('format')}
             </fieldset>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="bulletin-title" className="block text-xs font-bold text-slate-700">عنوان النشرة</label>
-                <input id="bulletin-title" data-autofocus value={form.title} onChange={e => {
-                  const title = e.target.value;
-                  setForm({ ...form, title });
-                  if (title.trim()) setTitleIssue(false);
-                }} aria-required="true" aria-invalid={titleIssue ? true : undefined}
-                  aria-describedby={titleIssue ? 'bulletin-title-error' : undefined} placeholder="مثال: نشرة الثامنة"
+                <input id="bulletin-title" data-autofocus required pattern=".*\S.*" value={form.title}
+                  onChange={e => setForm({ ...form, title: e.target.value })}
+                  {...fields.props('title', 'أدخل عنوان النشرة.')} placeholder="مثال: نشرة الثامنة"
                   className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-bold aria-[invalid=true]:border-red-600" />
-                {titleIssue && <p id="bulletin-title-error" role="alert" className="mt-1 text-xs font-semibold text-red-700">أدخل عنوان النشرة.</p>}
+                {fields.hint('title')}
               </div>
               <label className="block text-xs font-bold text-slate-700">
                 النوع
@@ -755,15 +776,18 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="block text-xs font-bold text-slate-700">
                 التاريخ
-                <input type="date" required value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                <input type="date" required {...fields.props('date', 'حدد تاريخ النشرة.')} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                {fields.hint('date')}
               </label>
               <label className="block text-xs font-bold text-slate-700">
                 موعد البث
-                <input id="bulletin-time" type="time" required value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                <input id="bulletin-time" type="time" required {...fields.props('startTime', 'حدد موعد البث.')} value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                {fields.hint('startTime')}
               </label>
               <label className="block text-xs font-bold text-slate-700">
                 المدة (دقائق)
-                <input type="number" min={1} max={360} required value={form.minutes} onChange={(e) => setForm({ ...form, minutes: e.target.value })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                <input type="number" min={1} max={360} required {...fields.props('minutes', 'أدخل عددًا صحيحًا من 1 إلى 360 دقيقة.')} value={form.minutes} onChange={(e) => setForm({ ...form, minutes: e.target.value })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                {fields.hint('minutes')}
               </label>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -787,12 +811,15 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               الاستوديو
               <ProductionNameField kind="STUDIO" label="الاستوديو" value={form.studioName} onChange={studioName => setForm({ ...form, studioName })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
             </label>
-            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-              <button type="button" onClick={() => setForm(null)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">
-                إلغاء
+            </fieldset>
+            {creationIssue && <p role="alert" className="text-sm font-semibold text-red-700">{creationIssue}</p>}
+            {form.pendingId && <p role="status" className="text-sm text-amber-800">بانتظار تأكيد الحفظ. يمكنك إغلاق النموذج ثم العودة للتحقق دون تكرار النشرة.</p>}
+            <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100">
+              <button type="button" disabled={creating} onClick={() => void bulletinDraft.close(() => setForm(null))} className="min-h-11 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">
+                {bulletinDraft.dirty && !bulletinDraft.error ? 'إغلاق مع الاحتفاظ بالمسودة' : 'إلغاء'}
               </button>
               <button type="submit" disabled={creating} className="px-5 py-2 text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl">
-                {creating ? 'جارٍ الحفظ…' : 'إنشاء وفتح الرانداون'}
+                {creating ? 'جارٍ الحفظ…' : form.pendingId ? 'تحقق من الحفظ وافتح الرانداون' : 'إنشاء وفتح الرانداون'}
               </button>
             </div>
           </form>

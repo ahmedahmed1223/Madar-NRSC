@@ -1,9 +1,15 @@
+import { workspaceDraftStorage, sharedTerminalEnabled } from '../services/sharedTerminal';
 import { ApprovedOgrafPicker } from '../components/bulletins/ApprovedOgrafPicker';
 import { ApprovedOgrafFields } from '../components/bulletins/ApprovedOgrafFields';
 import { boundStaticOgrafSchema } from '../shared/ografEditorialFields';
 import { sameApprovedOgrafReference, type ApprovedOgrafReference } from '../shared/ografStory';
 import type { BoundStaticOgrafUsage } from '../types';
-import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
+import { newsReadiness, type GraphicCheck } from '../shared/editorialReadiness';
+import { matchesShortcutKey } from '../shared/keyboard';
+import { EditorialStage } from '../components/common/EditorialStage';
+import { EditorialReadiness } from '../components/common/EditorialReadiness';
+import { EditorialReturnNote } from '../components/common/EditorialReturnNote';
+import { EditAvailableNotice, EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { NewsRundownAction } from '../components/news/NewsRundownAction';
 import { notify } from '../services/notify';
 import { authClient } from '../services/authClient';
@@ -18,6 +24,7 @@ import { RevisionRecipient } from '../components/news/RevisionRecipient';
 import { correctionChoices, newsApprovalBlock, urgentApprovalAllowed, type NewsDecisionOptions } from '../shared/newsApproval';
 import { activeReviewClaim, canRequestBreaking, canReviewNews, claimDenial, isQualityPassed, qualityPassDenial } from '../shared/newsWorkflow';
 import { categoryTree } from '../shared/newsCategories';
+import { NewsDelivery } from '../components/news/NewsDelivery';
 import { digitalApprovalStatus, digitalCopyOf, digitalPackageError, hasDigitalCopy } from '../shared/digitalPublishing';
 import { emptyEditorialPublishing } from '../shared/editorialStylebook';
 import { EditorialPublishingPanel } from '../components/editor/EditorialPublishingPanel';
@@ -167,7 +174,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const editableStory = canEditNewsContent(can, currentUser.id, newsItem);
   const lock = useNewsEditLock(newsItem?.id, editableStory);
   const lockHolder = lock.holder || lock.readerSees;
-  const lockedByOther = lock.status === 'locked' || !!lock.readerSees;
+  const advisory = defaults.editorialLockMode === 'warn' && !!lock.holder && !lock.holder.revokedAt && editableStory;
+  const lockedByOther = (lock.status === 'locked' && !advisory) || !!lock.readerSees;
   const startsInFieldForm = !newsItem && !!initialBreaking && canRequestBreaking(can);
   const [fieldBreaking, setFieldBreaking] = useState(startsInFieldForm);
   const [fieldLine, setFieldLine] = useState('');
@@ -181,6 +189,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [content, setContent] = useState('');
   const [digitalDraft, setDigitalDraft] = useState(() => digitalCopyOf(newsItem?.digitalPackage));
   const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
+  const [grafCheck, setGrafCheck] = useState<GraphicCheck>('unknown');
   const [grafDraft, setGrafDraft] = useState<BoundStaticOgrafUsage | null>(newsItem?.approvedOgrafUsage ?? null);
   const pickGraf = (reference: ApprovedOgrafReference | null) => {
     if (!sameApprovedOgrafReference(reference, grafDraft?.reference)) {
@@ -325,7 +334,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
   const compareEmergencyDraft = (original = false) => {
     try {
-      const raw = localStorage.getItem(draftKey);
+      const raw = workspaceDraftStorage().getItem(draftKey);
       if (!raw) throw new Error();
       const draft = JSON.parse(raw);
       const current = formFields();
@@ -343,7 +352,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const checkForDraft = (serverUpdatedAt: string | undefined) => {
     if (!supportsLocalDraft) return;
     try {
-      const raw = localStorage.getItem(draftKey);
+      const raw = workspaceDraftStorage().getItem(draftKey);
       if (!raw) return;
       const draft = JSON.parse(raw);
       if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return;
@@ -352,7 +361,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       const differs = JSON.stringify({ ...JSON.parse(loadedSnapshotRef.current || '{}'), ...fields }) !== loadedSnapshotRef.current;
       if (!differs && !originalDraft) {
         // The server already holds this text (e.g. sent after the connection came back): nothing to recover.
-        if (newsItem?.id) localStorage.removeItem(draftKey);
+        if (newsItem?.id) workspaceDraftStorage().removeItem(draftKey);
       } else if ((workspaceDraftId || standaloneFieldDraft) && !newsItem?.id) {
         // Both paths are account scoped: the exact workspace tab or the dedicated quick-form entry.
         // Neither adopts text from the legacy catch-all slot.
@@ -413,7 +422,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const handleRestoreEmergencyDraft = async () => {
     if (!canEditContent || newerVersionAvailable || saving) return;
     try {
-      const raw = localStorage.getItem(draftKey);
+      const raw = workspaceDraftStorage().getItem(draftKey);
       if (!raw || (comparison && raw !== comparison.raw)) return compareEmergencyDraft();
       const draft = JSON.parse(raw);
       const conflict = !!newsItem && draft.baseUpdatedAt !== newsItem.updatedAt;
@@ -429,7 +438,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         confirmLabel: 'استعادة للمراجعة',
       }))) return;
       if (context !== recoveryContext.current || JSON.stringify(formFieldsRef.current()) !== JSON.stringify(current) ||
-          raw !== localStorage.getItem(draftKey) || savingRef.current) {
+          raw !== workspaceDraftStorage().getItem(draftKey) || savingRef.current) {
         setDraftComparison(undefined);
         notify({ type: 'warning', message: 'تغيّرت النسخة أثناء المراجعة. قارن الحقول مجددًا.' });
         return;
@@ -775,6 +784,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     const scroller = grid?.closest<HTMLElement>('.app-scroll');
     if (!grid || !header || !scroller) return;
     const resize = () => {
+      grid.parentElement?.style.setProperty('--news-toolbar-height', header.offsetHeight + 'px');
       grid.style.setProperty('--news-assistant-top', 'calc(var(--workspace-toolbar-height, 4rem) + ' + (header.offsetHeight + 12) + 'px)');
       grid.style.setProperty('--news-assistant-height', scroller.clientHeight + 'px');
     };
@@ -930,6 +940,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const shortcutRef = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcutRef.current = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.repeat || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || showCommentModal || document.body.classList.contains('form-page-open') || document.querySelector('[role=dialog], [role=alertdialog]')) return;
+    if (e.shiftKey && matchesShortcutKey(e, 'f') && canFocusWriting && !isFieldForm) {
+      e.preventDefault();
+      toggleWritingFocus();
+      return;
+    }
     if (!e.shiftKey && (e.key === 's' || e.key === 'S' || e.code === 'KeyS')) {
       e.preventDefault();
       if (isFieldForm) {
@@ -1246,7 +1261,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   }
 
   return (
-    <div className="space-y-2 sm:space-y-6">
+    <div className="space-y-2 sm:space-y-6" data-editorial-focus={focusedWriting}>
       {draftStorageFailed && (
         <p role="alert" className="bg-red-50 border border-red-200 p-3 text-sm text-red-800 rounded-lg">
           تعذر حفظ النسخة المحلية. احفظ تغييراتك قبل تحديث الصفحة أو إغلاقها.
@@ -1293,13 +1308,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
       {/* Edit lock: someone else is editing this story */}
       {lock.holder?.revokedAt && <EditLeaseNotice lease={lock} />}
-      {lockedByOther && lockHolder && !lock.holder?.revokedAt && (
+      {newsItem?.id && <EditAvailableNotice key={'availability:' + newsItem.id} lease={lock} collection="news" entityId={newsItem.id}
+        dirty={isDirty || saving || pendingWrite || hasEmergencyDraft} onReload={row => loadFromItem(row.d)} />}
+      {(lockedByOther || advisory) && lockHolder && !lock.holder?.revokedAt && (
         <div role="alert" className="bg-amber-50 border border-amber-300 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-amber-900">
           <div className="flex items-center gap-2.5">
             <Lock className="w-5 h-5 text-amber-700 shrink-0" />
             <div>
               <strong className="text-xs font-bold block">هذا الخبر قيد التحرير الآن لدى {lockHolder.userName}</strong>
-              <span className="text-2xs text-amber-700">{editableStory ? 'يمكنك القراءة فقط حتى ينتهي من التحرير. ستُتاح الكتابة تلقائياً عند إغلاقه للخبر.' : 'يتحدث النص هنا تلقائياً حين يحفظ تعديلاته.'}</span>
+              <span className="text-2xs text-amber-700">{advisory ? 'يمكنك التحرير أيضًا. إذا تغيّرت النسخة فستحتاج إلى مراجعتها قبل الحفظ.' : editableStory ? 'يمكنك القراءة فقط حتى ينتهي من التحرير. ستُتاح الكتابة تلقائياً عند إغلاقه للخبر.' : 'يتحدث النص هنا تلقائياً حين يحفظ تعديلاته.'}</span>
             </div>
           </div>
           {editableStory && lock.status === 'locked' && can('news.edit_any') && (
@@ -1334,7 +1351,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         <div className="min-w-0 flex-1 basis-64">
           <strong>مسؤول التصحيح · {followup.userName}</strong> · {pendingWrite ? 'بانتظار المزامنة' : followup.completedAt
             ? 'أُنجز وأُعيد للمراجعة' : followup.receivedAt ? 'أكّد الاستلام' : 'بانتظار الاستلام'}
-          {!followup.completedAt && <p className="wrap-anywhere">{followup.note}</p>}
+          {!followup.completedAt && <EditorialReturnNote note={followup.note} reviewer={followup.requestedByName} at={followup.at} />}
         </div>
         {!followup.receivedAt && !followup.completedAt && followup.userId === currentUser.id &&
           <button type="button" className={QUIET_BUTTON + ' min-h-11 px-3'} disabled={pendingWrite || reviewBusy || isDirty}
@@ -1470,7 +1487,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                     <>
                       <CheckCircle className="w-3 h-3 shrink-0 text-amber-500" />
                       <span>تغييرات غير محفوظة{' '}
-                        <span className="font-normal tabular-nums lg:block">نسخة احتياطية على هذا الجهاز {new Date(draftSavedMinute * 60_000).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' })}</span>
+                        <span className="font-normal tabular-nums lg:block">{sharedTerminalEnabled() ? 'نسخة مؤقتة في هذه الصفحة' : 'نسخة احتياطية على هذا الجهاز'} {new Date(draftSavedMinute * 60_000).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' })}</span>
                       </span>
                     </>
                   ) : isDirty ? 'تغييرات غير محفوظة' : newsItem?.id ? 'لا توجد تغييرات غير محفوظة' : null}
@@ -1680,15 +1697,17 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         />
       )}
 
-      {canFocusWriting && (
-        <div className={focusedWriting && !assistantOpen
-          ? 'sticky top-[var(--workspace-toolbar-height)] z-20 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-white px-2 py-1.5'
+      <div className={focusedWriting && !assistantOpen
+          ? 'sticky top-[var(--workspace-toolbar-height)] sm:top-[calc(var(--workspace-toolbar-height)+var(--news-toolbar-height,0px))] z-20 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-white px-2 py-1.5'
           : 'flex flex-wrap items-center gap-x-3 gap-y-1'}>
-          <button type="button" aria-pressed={focusedWriting} aria-controls="news-editor-metadata"
+          {canFocusWriting && <button type="button" aria-pressed={focusedWriting} aria-controls="news-editor-metadata"
+            title="وضع التركيز (Ctrl+Shift+F)" aria-keyshortcuts="Control+Shift+F Meta+Shift+F"
             onPointerDown={rememberWritingPosition} onClick={toggleWritingFocus}
             className={`min-h-11 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ${focusedWriting ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}>
             وضع التركيز
-          </button>
+          </button>}
+          <EditorialStage kind="news" status={newsItem?.status || 'DRAFT'} pending={pendingWrite}
+            holder={lock.status === 'held' ? currentUser.fullName : lockHolder?.revokedAt ? undefined : lockHolder?.userName} />
           {focusedWriting && <>
             <button type="button" aria-expanded={showWritingHelp} aria-controls="news-writing-help"
               onPointerDown={rememberWritingPosition}
@@ -1701,7 +1720,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               className="min-h-11 rounded-md px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600">
               مساعدة الكتابة
             </button>
-            <span className="hidden text-sm text-slate-700 sm:inline">بيانات الخبر مخفية، والحفظ متاح.</span>
+            <span className="hidden tabular-nums text-xs text-slate-700 sm:inline">عدد الكلمات {textStats.words} · زمن الإلقاء {textStats.readingSeconds} ث</span>
             {showWritingHelp && <section ref={writingHelp} id="news-writing-help" tabIndex={-1}
               aria-label="مساعدة الكتابة" className="absolute inset-x-0 top-full space-y-2 rounded-b-lg border border-slate-200 bg-white p-3 shadow-md">
               <p className="text-sm text-slate-800">استخدم «حفظ» للاحتفاظ بالتغييرات، و«وضع التركيز» لإظهار بيانات الخبر مجددًا.</p>
@@ -1711,8 +1730,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               </button>
             </section>}
           </>}
-        </div>
-      )}
+      </div>
 
       {/* Main Grid: Content Area & Metadata Sidebar */}
       <div ref={editorWorkspace} className={assistantOpen ? 'grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(20rem,30vw,26rem)]'
@@ -1741,6 +1759,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                   initialInstruction: field === 'shortTitle' ? 'اقترح عناوين مناسبة لشريط الأخبار من عشر كلمات على الأكثر، بحد أقصى 120 حرفًا.' : undefined }) : undefined}
             onOpenGraphics={showFieldTools ? () => setGraphicsSource('ticker') : undefined}
           />
+          {!focusedWriting && <EditorialReadiness result={newsReadiness({
+            title, summary, content, sourceId, sourceName: sources.find(source => source.id === sourceId)?.name,
+            keywords, storyId, priority, isBreaking, locationName, breakingRequest: newsItem?.breakingRequest,
+            deskAlertCount: newsItem?.deskAlertCount,
+          }, defaults, studioPilot && grafDraft ? grafCheck : undefined)} />}
           {!activeHandoff && handoffPanel}
           {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
@@ -1834,6 +1857,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             />
           )}
 
+          {newsItem?.id && newsItem.stationId && (can('news.publish') || can('news.approve')) && ['APPROVED', 'PUBLISHED'].includes(newsItem.status) && (
+            <NewsDelivery key={newsItem.id + ':' + newsItem.updatedAt} item={newsItem} version={dataStore.confirmedRow('news', newsItem.id)?.v}
+              blocked={isDirty || newerVersionAvailable || saving || waitingForConnection()} />
+          )}
           <EditorialPublishingPanel
             fields={[
               { label: 'العنوان الرئيسي', text: title, change: setTitle },
@@ -1862,7 +1889,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, grafDraft.reference.candidateId, grafDraft.reference.revision])}
               reference={grafDraft.reference} draft={{ mode: 'static', values: grafDraft.values, start: '', end: '' }}
               onChange={draft => setGrafDraft(current => current && { ...current, values: draft.values })}
-              context="news" editable={mayEditNewsGraf && !saving} />}
+              context="news" onReadiness={setGrafCheck} editable={mayEditNewsGraf && !saving} />}
           </div>}
 
           {/* Embargo */}
@@ -2057,7 +2084,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 setSaveState('saved');
               },
             } : undefined}
-          current={{ title, summary, content, status: newsItem.status, updatedAt: newsItem.updatedAt, updatedByName: undefined }}
+          current={{ title, summary, content, status: newsItem.status, revisionFollowup: followup, updatedAt: newsItem.updatedAt, updatedByName: undefined }}
           onRestore={(data) => {
             // Loaded as unsaved changes on top of the current version.
             setTitle(data.title || '');

@@ -17,7 +17,13 @@ function check(editorialByStation: unknown, allowed = true) {
 }
 
 const desk = { deskDutyPolicy: 'auto', deskBackupMinutes: 2, deskChiefMinutes: 5, bulletinReminderMinutes: 0, deskBackupId: '', deskChiefId: '',
-  newsApprovalPolicy: 'direct', urgentApprovalException: false };
+  wireSourceMinimum: 3, wireWindowMinutes: 10,
+  newsReadiness: 'balanced', urgentReadiness: 'sources', reportReadiness: 'production', studioReadiness: 'balanced',
+  editorialLockMode: 'strict', newsApprovalPolicy: 'direct', urgentApprovalException: false };
+it('uses one lock mode across the organisation, strict by default and invalid overrides refused', () => {
+  expect(editorialDefaults({ ...settings, editorialLockMode: 'warn' }, 'gaza').editorialLockMode).toBe('warn');
+  expect(check({ gaza: { editorialLockMode: 'warn' } })).toMatch(/غير معروف/);
+});
 it('inherits per key, retains false, and removes individual overrides without changing other stations', () => {
   expect(editorialDefaults(settings, 'gaza')).toEqual({ defaultSegmentDurationSeconds: 90, defaultNewsPriority: 'HIGH',
     ...desk, breakingDurationHours: 4, fieldBreakingLineLimit: 0, editorAssistantEnabled: false });

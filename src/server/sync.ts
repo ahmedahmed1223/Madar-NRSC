@@ -50,7 +50,7 @@ import { WORKFLOW_TRACKS } from '../shared/workflowTracks';
 import { moduleForRecord } from '../shared/moduleAccess';
 import { moduleAvailability, moduleAllowed } from './moduleAccess';
 import { linkedMediaAsset, linkedMediaIds } from './linkedMedia';
-import { matchesQuery } from '../shared/search';
+import { matchesQuery, matchesRecordQuery } from '../shared/search';
 import { logger } from './logger';
 import { episodeGuestList, guestKey } from '../shared/episodePlan';
 import { isTaskTrashCollection, type TrashCollection } from '../shared/trash';
@@ -302,7 +302,7 @@ export class SyncService {
   private matchesCollectionSearch(auth: AuthContext, collection: CollectionName, data: any, query: string): boolean {
     if (!query) return true;
     if (data?.deletedAt) return false;
-    if (collection === 'guests') return matchesQuery(query, data.fullName, data.organization, data.jobTitle, data.specialty, ...(auth.can('guests.manage') ? [data.email, data.phone] : []));
+    if (collection === 'guests') return matchesRecordQuery(query, data.id, data.fullName, data.organization, data.jobTitle, data.specialty, ...(auth.can('guests.manage') ? [data.email, data.phone] : []));
     if (collection === 'tasks') return matchesQuery(query, data.title, data.description, data.assigneeName, data.assignedToName, data.relatedEntityTitle);
     if (collection === 'episodes') return matchesQuery(query, data.title, data.programName, data.presenterName, data.producerName, data.studioName, String(data.episodeNumber ?? ''));
     if (collection === 'productionCards') return matchesQuery(query, data.title, data.brief, data.ownerName, data.target?.title, data.templateName, ...(data.steps || []).map((step: any) => step.assigneeName));

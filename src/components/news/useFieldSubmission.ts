@@ -1,3 +1,4 @@
+import { workspaceSessionStorage } from '../../services/sharedTerminal';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { dataStore, type WriteOutcome } from '../../services/dataStore';
 import { fieldDeskMessage, matchesFieldReceipt, sendFieldBreaking, sendFieldUpdate, type FieldBreakingInput } from '../../services/newsReview';
@@ -17,8 +18,8 @@ type Attempt = { id: string; snapshot?: string; updateOf?: string };
 // A scoped row ID is enough to follow a pending write after reload. The sync store owns the data.
 function trackSend(key: string, id?: string) {
   try {
-    if (id) sessionStorage.setItem(key, id);
-    else sessionStorage.removeItem(key);
+    if (id) workspaceSessionStorage().setItem(key, id);
+    else workspaceSessionStorage().removeItem(key);
   } catch { /* The live form still works with storage disabled. */ }
 }
 
@@ -81,16 +82,16 @@ export function useFieldSubmission(userId: string, input: FieldBreakingInput, dr
   useLayoutEffect(() => {
     activeKey.current = key;
     let id: string | null = null;
-    try { id = sessionStorage.getItem(key); } catch { /* No storage. */ }
+    try { id = workspaceSessionStorage().getItem(key); } catch { /* No storage. */ }
     retryId.current = id ?? '';
     setSavedId('');
     let target = '';
-    try { target = sessionStorage.getItem(key + ':target') || ''; } catch { /* No storage. */ }
+    try { target = workspaceSessionStorage().getItem(key + ':target') || ''; } catch { /* No storage. */ }
     setUpdateOf(target);
     setPending('');
     setError(null);
     let update = '';
-    try { update = sessionStorage.getItem(key + ':update') || ''; } catch { /* No storage. */ }
+    try { update = workspaceSessionStorage().getItem(key + ':update') || ''; } catch { /* No storage. */ }
     if (id && update) {
       setUpdateOf(id);
       if (dataStore.hasPendingWrite('comments', update)) {

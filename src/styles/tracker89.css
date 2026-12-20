@@ -21,6 +21,14 @@
   .workspace-topbar button[aria-label^="الحساب "] { padding-inline: .25rem; }
 }
 @media screen and (max-width: 63.99rem) {
+  /* Hidden overflow still lets focus scroll the frame above the sticky toolbar.
+     Only .app-scroll and the open popover own the vertical scroll position. */
+  .app-shell > .app-body {
+    min-block-size: 0;
+    min-inline-size: 0;
+    overflow: clip;
+  }
+  .workspace-topbar .workspace-popover { overscroll-behavior: contain; }
   /* Keep the first pointer target in place from the moment the drawer opens. */
   #workspace-navigation[aria-modal="true"] { transition-property: opacity; }
   .workspace-topbar .workspace-toolbar-group { gap: .125rem; }
@@ -41,26 +49,45 @@
 @media screen and (max-width: 39.99rem) {
   .workspace-topbar > .workspace-toolbar-group { display: contents; }
   .workspace-topbar {
-    padding-block: .125rem;
-    padding-inline: .25rem;
+    min-block-size: 56px;
+    padding-block: 2px;
+    padding-inline: 4px;
     gap: 0;
+    flex-wrap: nowrap;
     justify-content: space-around;
+  }
+  /* Keep seven full 44px targets at 320px, adding chat at 360px and tabs at 420px.
+     The account menu exposes the remaining tools; the install guide stays mounted. */
+  .workspace-topbar #pwa-install-button { display: none; }
+  .workspace-topbar .workspace-clock-status { position: absolute; }
+  .workspace-topbar #workspace-ai-entry .aiw-launcher:not(.aiw-launcher-positioned) {
+    inline-size: 44px;
+    padding-inline: 0;
+  }
+  .workspace-topbar .workspace-overflow-theme > button {
+    display: flex;
+    gap: .625rem;
+    inline-size: 100%;
+    padding-inline: .75rem;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--color-slate-800);
+  }
+  .workspace-overflow-theme > button::after { content: attr(aria-label); }
+  .workspace-overflow-theme > button > svg { inline-size: 1rem; }
+  .workspace-overflow-theme .theme-options {
+    position: static;
+    inline-size: 100%;
+    margin-block-start: 0;
+    box-shadow: none;
   }
   .workspace-topbar > .workspace-toolbar-group > :not(.hidden) { flex-shrink: 0; }
   .workspace-topbar .pinned-notes-dock.relative > section { max-inline-size: calc(100vw - 1rem); }
 }
-@media screen and (max-width: 29.99rem) {
-  .workspace-topbar {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(44px, 1fr));
-    justify-items: center;
-  }
-  .workspace-topbar:has(.workspace-toolbar-group:first-child > span[role="status"]:not(.hidden)) {
-    grid-template-columns: repeat(6, minmax(44px, 1fr));
-  }
-}
-@media screen and (min-width: 26.25rem) and (max-width: 29.99rem) {
-  .workspace-topbar { grid-template-columns: repeat(6, minmax(44px, 1fr)); }
+@media screen and (min-width: 40rem) and (max-width: 63.99rem) {
+  .workspace-topbar { min-block-size: 56px; padding-block: 4px; padding-inline: 6px; }
+  .workspace-topbar .workspace-ai-fallback { min-block-size: 44px; }
+  .workspace-topbar #pwa-install-button { min-inline-size: 44px; min-block-size: 44px; padding-inline: 0; }
 }
 @media screen and (min-width: 40rem) and (max-width: 63.99rem) {
   #app-main .workspace-filters[role="tablist"] > [role="presentation"] {

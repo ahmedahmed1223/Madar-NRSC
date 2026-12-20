@@ -14,6 +14,8 @@ import {
 import { parseTimeToSeconds, apiService } from '../../services/api';
 import { PULLABLE_NEWS } from '../../shared/newsRundown';
 import { RbacService } from '../../services/rbacService';
+import { KnowledgeInsert } from '../preparation/KnowledgeInsert';
+import type { KnowledgeLink } from '../../shared/editorialKnowledge';
 import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
 import { ApprovedOgrafPicker } from '../bulletins/ApprovedOgrafPicker';
 import { ApprovedOgrafFields, type StoryGrafDraft } from '../bulletins/ApprovedOgrafFields';
@@ -114,6 +116,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
     : undefined;
   const [newsId, setNewsId] = useState('');
   const usedNews = new Set((episodeId ? apiService.getEpisodeById(episodeId)?.rundown : [])?.map(item => item.newsId));
+  const [knowledgeRefs, setKnowledgeRefs] = useState<KnowledgeLink[]>([]);
   const [scriptText, setScriptText] = useState('');
   const [videoAssetUrl, setVideoAssetUrl] = useState('');
   const [notes, setNotes] = useState('');
@@ -160,6 +163,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
 
   useEffect(() => {
     setEditorialFlagId(segment?.editorialFlagId);
+    setKnowledgeRefs(segment?.knowledgeRefs ?? []);
     setApprovedOgraf(segment?.approvedOgraf ?? null);
     const usage = segment?.approvedOgrafUsage;
     setGrafDraft(usage ? { mode: 'static', values: usage.values, start: '', end: '' } : undefined);
@@ -279,6 +283,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
           newsId: newsId || undefined,
           newsTitle: selectedNews?.shortTitle || selectedNews?.title,
           scriptText,
+          ...(knowledgeRefs.length || segment?.knowledgeRefs?.length ? { knowledgeRefs } : {}),
           videoAssetUrl: videoAssetUrl || undefined,
           mediaIds,
           notes,
@@ -717,6 +722,15 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
           placeholder="النص الذي سيظهر على شاشة المذيع أو التوجيه الصوتي على الهواء..."
           className="px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
         />
+
+        {isOpen && (canEditFlag || knowledgeRefs.length > 0) && <KnowledgeInsert
+          key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, episodeId, segment?.id])}
+          user={currentUser} preferred="programmes" links={knowledgeRefs}
+          disabled={!canEditFlag || (!!episodeId && apiService.getOnAir(episodeId)?.status === 'LIVE')}
+          onInsert={(copy, link) => {
+            setScriptText(previous => previous ? previous + '\n\n' + copy : copy);
+            setKnowledgeRefs(previous => [...previous, link]);
+          }} onUnlink={id => setKnowledgeRefs(previous => previous.filter(row => row.id !== id))} />}
 
         {studioPilot && isOpen && (mayChooseStudio || approvedOgraf) &&
           <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}

@@ -185,7 +185,9 @@ test('episode approval, air desk and dashboards use the station time for a media
 
     await page.clock.setFixedTime(reference);
     await page.goto('/');
+    await page.getByRole('tab', { name: 'مؤشرات الإدارة', exact: true }).click();
     await expect(page.getByTestId('today-status').getByRole('button', { name: new RegExp(title) })).toContainText('مانع واحد');
+    await page.getByRole('tab', { name: 'عملي الآن', exact: true }).click();
     const myEpisode = page.getByTestId('my-episodes').getByRole('button', { name: new RegExp(title) });
     await expect(myEpisode).not.toContainText(' · جاهزة');
     await expect(myEpisode).toContainText(/0\/1 جاهزة|نواقص على قسمك/);

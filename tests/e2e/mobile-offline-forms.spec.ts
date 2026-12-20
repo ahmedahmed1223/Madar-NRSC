@@ -146,7 +146,7 @@ test('iPhone displays manual install steps from the visible install button witho
     await expect(guide.getByText(/Safari.*مشاركة.*إضافة إلى الشاشة الرئيسية/)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(guide).toHaveCount(0);
-    await expect(page.locator('#pwa-install-button')).toBeFocused();
+    await expect(page.locator('#workspace-account-button')).toBeFocused();
   } finally { await page.context().close(); }
 });
 
@@ -314,7 +314,8 @@ test('desktop remembers its own navigation choice and shows install help when a 
     await expect(sidebar.getByRole('group', { name: 'إدارة النظام' })).toBeVisible();
     const install = page.locator('#pwa-install-button');
     await expect(install).toHaveAccessibleName('اضغط هنا للتثبيت');
-    await expect(install.getByText('اضغط هنا للتثبيت', { exact: true })).toBeVisible();
+    await expect(install).toHaveAttribute('title', 'اضغط هنا للتثبيت');
+    await expect(install.locator('svg')).toBeVisible();
     await install.click();
     const guide = page.getByRole('dialog', { name: 'تثبيت تطبيق مدار', exact: true });
     await expect(guide.getByText(/Vivaldi/)).toBeVisible();

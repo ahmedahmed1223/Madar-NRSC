@@ -17,6 +17,7 @@ import { writeNotification } from './notifications';
 import { stationGroupsOf, stationsOf, stationScope } from '../shared/stations';
 import { ALL_STORAGE_STATIONS, safeFileName, storageDestinationServesStation, STORAGE_DESTINATION_PROVIDERS, type StorageDestinationProvider, type MediaUploadDefaultScope, type StorageDestinationScope } from '../shared/storage';
 import { findUserRole } from '../shared/rbac';
+import { observedTarget, observeStorage } from './integrationHealth';
 
 const exec = promisify(execFile);
 const configuredKey = 'storage.destinations.configured';
@@ -128,6 +129,8 @@ export function replaceUploadDefault(rows: MediaDestination[], destination: Medi
 }
 
 export const destinationBinding = (d: MediaDestination) => createHash('sha256').update(JSON.stringify([d.remote, d.root, d.stationId, d.provider])).digest('hex');
+export const destinationTarget = (d: MediaDestination, kind: 'read' | 'write') =>
+  observedTarget(kind, 'destination:' + d.id, destinationBinding(d), kind === 'write' && d.uploadBase);
 export const destinationRemotePath = (d: MediaDestination, relative: string) => d.remote + ':' + [d.root, relative].filter(Boolean).join('/');
 export const destinationChild = (folder: string, name: string) => folder ? folder + '/' + name : name;
 
@@ -204,6 +207,10 @@ export async function linkedMediaAccounts() {
 }
 
 export async function listDestination(d: MediaDestination, folder: string, db?: NewsroomDatabase): Promise<DestinationEntry[]> {
+  return observeStorage(db, destinationTarget(d, 'read'), () => listEntries(d, folder, db));
+}
+
+async function listEntries(d: MediaDestination, folder: string, db?: NewsroomDatabase): Promise<DestinationEntry[]> {
   const rows = d.remote.startsWith(nativeStoragePrefix) && db
     ? (await listNativeDestination(db, d, folder)).map(row => ({ Name: row.name, IsDir: row.folder, Size: row.size, ModTime: row.modifiedAt, readOnly: row.readOnly }))
     : JSON.parse(await run(['lsjson', destinationRemotePath(d, folder), '--no-mimetype'])) as Array<{
@@ -292,6 +299,10 @@ export async function changeDestination(d: MediaDestination, folder: string, ope
 }
 
 export async function uploadToDestination(d: MediaDestination, folder: string, local: string, name: string, db?: NewsroomDatabase) {
+  return observeStorage(db, destinationTarget(d, 'write'), () => uploadFile(d, folder, local, name, db));
+}
+
+async function uploadFile(d: MediaDestination, folder: string, local: string, name: string, db?: NewsroomDatabase) {
   const file = safeFileName(name);
   if (db && d.remote.startsWith(nativeStoragePrefix)) return uploadNativeDestination(db, d, folder, local, file);
   const { size } = await fs.stat(local);

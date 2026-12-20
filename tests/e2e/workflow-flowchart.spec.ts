@@ -21,6 +21,7 @@ test('workflow graphs follow rules and connect template and assignment nodes to 
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await graph.getByRole('button', { name: 'القائمة', exact: true }).click();
+    await page.locator('#workspace-account-button').click();
     await page.getByRole('button', { name: /المظهر:/ }).first().click();
     await page.getByRole('menuitemradio', { name: /^ليلي/ }).click();
     await page.screenshot({ path: 'test-results/workflow-status-mobile-dark.png', fullPage: true, animations: 'disabled' });

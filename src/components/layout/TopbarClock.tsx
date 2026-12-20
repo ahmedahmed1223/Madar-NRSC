@@ -20,7 +20,7 @@ export function TopbarClock({ timezone, locked, canToggle, onToggle }: {
     now.toLocaleTimeString(appLocale(settings), { timeZone, hour: '2-digit', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) });
 
   return (
-    <div className="hidden sm:flex items-center gap-2 shrink-0 border-e border-slate-200 pe-3 text-slate-800">
+    <div className="hidden sm:flex items-center gap-1 shrink-0 border-e border-slate-200 pe-2 text-slate-800">
       {(canToggle || locked) && <button
         type="button"
         onClick={onToggle}

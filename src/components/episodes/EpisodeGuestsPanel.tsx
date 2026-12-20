@@ -2,6 +2,8 @@ import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { countLabel } from '../../shared/arabicPlural';
 import { EP_NOUNS } from '../../shared/episodeNouns';
 import { confirmDialog } from '../../services/dialogs';
+import { GuestLocalTime } from './GuestLocalTime';
+import { useLiveData } from '../../hooks/useLiveData';
 import { notify } from '../../services/notify';
 import { GuestFollowUp } from './GuestFollowUp';
 import React, { useRef, useState } from 'react';
@@ -55,7 +57,8 @@ const clean = ({ virtual: _v, ...g }: any): EpisodeGuest => g;
 export const EpisodeGuestsPanel: React.FC<Props> = ({ episode, allGuests, currentUser, canEditEpisode, canEditRundown, onSaveEpisode, onUpdateRundown }) => {
   const list = episodeGuestList(episode);
   const rundown = episode.rundown || [];
-  const allEpisodes = apiService.getEpisodes();
+  useLiveData(['episodes', 'bulletins', 'bulletinStories', 'settings', 'guests'], 30_000);
+  const allEpisodes = apiService.getAirShows();
   const requests = apiService.getRequests();
   const canRequest = RbacService.hasPermission(currentUser, 'requests.create');
   const canUpload = RbacService.canUseModule(currentUser, 'media') && RbacService.hasPermission(currentUser, 'media.upload');
@@ -260,10 +263,11 @@ export const EpisodeGuestsPanel: React.FC<Props> = ({ episode, allGuests, curren
                 )}
               </div>
 
+              <GuestLocalTime show={episode} stationZone={apiService.getSettings().defaultTimezone} guestZone={bank?.timeZone} />
               {clashes.length > 0 && (
                 <p className="flex items-start gap-1.5 text-2xs font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  محجوز في نفس التوقيت: {clashes.map((e) => `${e.programName || ''} (${e.startTime})`).join('، ')}
+                  محجوز في نفس التوقيت: {clashes.map((e) => `${e.programName || e.title} (${e.broadcastDate} · ${e.startTime})`).join('، ')}
                 </p>
               )}
 
@@ -463,7 +467,10 @@ export const EpisodeGuestsPanel: React.FC<Props> = ({ episode, allGuests, curren
               ))}
             </select>
           </label>
-          {newGuestId && <GuestBookingOverlap guestId={newGuestId} showId={episode.id} producerId={episode.producerId} />}
+          {newGuestId && <>
+            <GuestLocalTime show={episode} stationZone={apiService.getSettings().defaultTimezone} guestZone={bankOf(newGuestId)?.timeZone} />
+            <GuestBookingOverlap guestId={newGuestId} showId={episode.id} producerId={episode.producerId} />
+          </>}
           <p className="text-2xs text-slate-500">بعد الترشيح أضفه إلى فقرة من بطاقته أو من «تحضير الحلقة».</p>
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button type="button" onClick={() => setAdding(false)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">

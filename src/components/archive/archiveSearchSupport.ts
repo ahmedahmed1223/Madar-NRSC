@@ -78,6 +78,7 @@ export function archiveSampleMatches(mode: ArchiveSearchMode, query: string, fie
 
 export function spellingAlternative(query: string): string | null {
   if (!/\p{Script=Arabic}/u.test(query)) return null;
-  const normalized = foldArabic(query);
-  return normalized && normalized !== query.toLowerCase() ? normalized : null;
+  // Only fold Arabic runs. Preserve case-sensitive filename components, keys and separators.
+  const normalized = query.replace(/[\p{Script=Arabic}\u0640\u064B-\u065F\u0670]+/gu, foldArabic);
+  return normalized.trim() && normalized !== query ? normalized : null;
 }

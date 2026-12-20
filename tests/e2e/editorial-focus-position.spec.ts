@@ -1,6 +1,78 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('UX-05 mobile field home remembers the opt-in, respects width and opens the existing field form', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    const field = page.getByRole('region', { name: 'الميدان السريع' });
+    const toggle = field.getByRole('button', { name: /الميدان السريع/ });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await toggle.click();
+    await page.reload();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#app-main .workspace-heading').first()).toBeHidden();
+    await field.getByRole('button', { name: /عواجل اليوم/ }).click();
+    await expect(field.getByRole('region', { name: 'عواجل اليوم' })).toBeVisible();
+    for (const button of await field.getByRole('button').all()) {
+      const box = (await button.boundingBox())!;
+      expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(44);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(field).toBeHidden();
+    await expect(page.locator('#app-main .workspace-heading').first()).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await field.getByRole('button', { name: 'خبر سريع' }).click();
+    await expect(page.getByRole('button', { name: 'إرسال العاجل للمراجعة' })).toBeVisible();
+  } finally { await close(); }
+});
+
+test('UX-06 keyboard focus folds chrome without losing text and font size stops at each limit', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto('/news/new');
+    const title = page.locator('#news-headline-input');
+    const nav = page.locator('#workspace-navigation');
+    await title.fill('تجربة التركيز');
+    await expect(nav).toBeVisible();
+    await title.press('Control+Shift+f');
+    await expect(nav).toBeHidden();
+    await expect(page.getByRole('list', { name: 'مراحل التحرير' }).locator('[aria-current="step"]')).toHaveText('مسودة');
+    const size = page.getByRole('group', { name: 'عرض نص الخبر', exact: true });
+    for (const direction of ['تكبير', 'تصغير']) {
+      const control = size.getByRole('button', { name: direction + ' خط نص الخبر' });
+      await expect(control).toBeVisible();
+      for (let i = 0; i < 6 && await control.isEnabled(); i++) await control.click();
+      await expect(control).toBeDisabled();
+    }
+    await title.press('Control+Shift+f');
+    await expect(nav).toBeVisible();
+    await expect(title).toHaveValue('تجربة التركيز');
+  } finally { await close(); }
+});
+
+test('UX-06 story writing focus restores the rundown and preserves the unsaved script and selection', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto('/bulletins/bul-demo-main');
+    await page.getByRole('button', { name: 'فتح القمة الاقتصادية', exact: true }).click();
+    const story = page.getByTestId('story-editor');
+    const script = story.locator('#story-script');
+    const panel = page.getByRole('complementary', { name: 'قصص النشرة' });
+    const label = 'مقدمة تجريبية غير محفوظة';
+    await expect(panel).toBeVisible();
+    await script.fill(label);
+    await script.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 8));
+    for (const focused of [true, false]) {
+      await script.press('Control+Shift+f');
+      await expect(story.getByRole('button', { name: 'وضع التركيز', exact: true })).toHaveAttribute('aria-pressed', String(focused));
+      await expect(panel).toBeVisible({ visible: !focused });
+      await expect(story.getByRole('list', { name: 'مراحل التحرير' }).locator('[aria-current="step"]')).toHaveCount(1);
+      await expect(script).toHaveValue(label);
+      expect(await script.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd])).toEqual([2, 8]);
+    }
+  } finally { await close(); }
+});
+
 for (const [email, width] of [['editor@akhbar.tv', 1440], ['producer@akhbar.tv', 390]] as const) {
   test(`W08 writing position and inline help survive focus mode for ${email} at ${width}px`, async ({ browser }) => {
     const { page, errors } = await signIn(browser, email, { viewport: { width, height: 844 }, serviceWorkers: 'block' });

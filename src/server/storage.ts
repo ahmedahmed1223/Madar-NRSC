@@ -1,4 +1,5 @@
 import { isNasBackupPath } from './primaryBackupStorage';
+import { cloudTarget, observeStorage } from './integrationHealth';
 import { requireModule } from './moduleAccess';
 import { libraryFolders, readLibraryFolder } from './libraryFolders';
 import { downloadableMediaUpload } from './linkedMedia';
@@ -350,6 +351,10 @@ function uniqueTarget(dir: string, name: string): string {
 }
 
 async function copyBytes(db: NewsroomDatabase, target: CopyTarget, record: UploadRecord, source: string, primaryDataDir?: string): Promise<string> {
+  return observeStorage(db, cloudTarget(db, target), () => transferBytes(db, target, record, source, primaryDataDir));
+}
+
+async function transferBytes(db: NewsroomDatabase, target: CopyTarget, record: UploadRecord, source: string, primaryDataDir?: string): Promise<string> {
   const primary = primaryDataDir !== undefined;
   const name = safeFileName(primary ? `${record.id}-${record.originalName}` : record.originalName);
   const folder = datedFolder(new Date(record.createdAt));

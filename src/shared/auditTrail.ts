@@ -18,6 +18,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   CREATE: 'إنشاء', UPDATE: 'تعديل', DELETE: 'حذف', RESTORE: 'استعادة', PUBLISH: 'نشر', UNPUBLISH: 'إلغاء نشر',
   STATUS_CHANGE: 'تغيير حالة', LOGIN: 'تسجيل دخول', LOGOUT: 'تسجيل خروج', LOGIN_FAILED: 'محاولة دخول فاشلة',
   ACCOUNT_SECURITY_POLICY_UPDATE: 'تعديل سياسة الدخول', ACCOUNT_UNLOCKED: 'رفع قفل الدخول',
+  EDIT_LOCK_TAKEOVER: 'تولّي التحرير',
   EDIT_LOCK_REVOKED: 'فك قفل التحرير',
   CHAT_MESSAGE_EDIT: 'تعديل رسالة', CHAT_MESSAGE_WITHDRAW: 'حذف رسالة للجميع',
   SETTINGS_UPDATE: 'تعديل إعدادات', SECURITY_VIOLATION: 'محاولة غير مصرح بها', PASSWORD_CHANGE: 'تغيير كلمة المرور',
@@ -62,6 +63,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   ANNOUNCEMENT_RESPONSE: 'حفظ رد على تعميم',
   ANNOUNCEMENT_PUBLISH: 'نشر تعميم إداري', ANNOUNCEMENT_ARCHIVE: 'أرشفة تعميم إداري', ANNOUNCEMENT_UNARCHIVE: 'إلغاء أرشفة تعميم',
   SHIFT_HANDOVER_PUBLISH: 'نشر تسليم مناوبة', SHIFT_HANDOVER_DELETE: 'حذف مسودة تسليم مناوبة',
+  SHIFT_HANDOVER_RECEIPT: 'تأكيد استلام المناوبة',
   WORK_LOG_CREATE: 'توثيق إنجاز', WORK_LOG_DELETE: 'حذف بند إنجاز',
   WORK_LOG_SUMMARY_ACCEPTED: 'استخدام ملخص الإنجاز', WORK_LOG_SUMMARY_EDITED: 'استخدام ملخص الإنجاز بعد تعديله',
   WORK_LOG_SUMMARY_REJECTED: 'رفض ملخص الإنجاز',
@@ -269,7 +271,9 @@ const SETTING_LABELS: Record<string, string> = {
   dateTime: 'التاريخ والوقت', defaultSegmentDurationSeconds: 'مدة الفقرة الافتراضية', defaultNewsPriority: 'أولوية الخبر الافتراضية',
   editorAssistantEnabled: 'مساعد التحرير', editorialByStation: 'تخصيص التحرير للمحطات',
   fieldBreakingLineLimit: 'حد أحرف سطر العاجل الميداني',
-  newsApprovalPolicy: 'مسار اعتماد الأخبار', urgentApprovalException: 'استثناء التدقيق للعاجل',
+  wireSourceMinimum: 'الحد الأدنى لمصادر القصة المتصاعدة', wireWindowMinutes: 'فترة رصد القصة المتصاعدة',
+  newsReadiness: 'جاهزية الخبر', urgentReadiness: 'جاهزية العاجل', reportReadiness: 'جاهزية التقرير', studioReadiness: 'جاهزية قراءة الاستوديو',
+  editorialLockMode: 'قفل التحرير', newsApprovalPolicy: 'مسار اعتماد الأخبار', urgentApprovalException: 'استثناء التدقيق للعاجل',
   deskDutyPolicy: 'تنبيه الديسك', deskBackupId: 'المحرر البديل', deskChiefId: 'رئيس التحرير',
   deskBackupMinutes: 'مهلة البديل', deskChiefMinutes: 'مهلة رئيس التحرير',
   bulletinReminderMinutes: 'تذكير محرر النشرة قبل البث',
@@ -279,7 +283,8 @@ const SETTING_LABELS: Record<string, string> = {
   logoUrl: 'الشعار', allowGuestProposals: 'مقترحات الضيوف', autoSaveIntervalSeconds: 'الحفظ التلقائي', defaultLanguage: 'اللغة',
 };
 const SCALAR = new Set(['organizationName', 'organizationNameEn', 'primaryChannelName', 'defaultTimezone', 'defaultSegmentDurationSeconds', 'defaultNewsPriority', 'breakingDurationHours', 'fieldBreakingLineLimit', 'editorAssistantEnabled', 'onAirDisplayMode', 'studioDisplayMode', 'messageChangeMinutes']);
-const deskKeys = ['deskDutyPolicy', 'deskBackupId', 'deskChiefId', 'deskBackupMinutes', 'deskChiefMinutes', 'newsApprovalPolicy', 'urgentApprovalException', 'bulletinReminderMinutes'];
+const deskKeys = ['newsReadiness', 'urgentReadiness', 'reportReadiness', 'studioReadiness', 'editorialLockMode', 'deskDutyPolicy', 'deskBackupId', 'deskChiefId', 'deskBackupMinutes', 'deskChiefMinutes', 'newsApprovalPolicy', 'urgentApprovalException', 'bulletinReminderMinutes'];
+deskKeys.push('wireSourceMinimum', 'wireWindowMinutes');
 for (const key of deskKeys) SCALAR.add(key);
 /** Sections described elsewhere (stations, departments) or not worth an entry. */
 const NOT_SETTINGS = new Set(['stations', 'stationsArchive', 'stationGroups', 'departments', 'id', 'updatedAt']);

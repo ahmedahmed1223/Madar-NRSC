@@ -1,4 +1,6 @@
 import path from 'path';
+import { parseNewsDestinations } from './newsDestinations';
+import { approvedOgrafStudioUrl } from '../shared/ografStudioUrl';
 import { z } from 'zod';
 import { parseAiRequestLimits } from './aiScopedRequestLimits';
 import { parseAiTextTariffs } from './aiUsagePricing';
@@ -82,7 +84,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     EXPERIMENTAL_TASK_BLOCKED_LEDGER: bool(false),
     EXPERIMENTAL_ASSIGNED_TASK_SEARCH: bool(false),
     EXPERIMENTAL_EVIDENCE_REPLAY: bool(false),
+    MADAR_NEWS_DESTINATIONS: z.string().trim().optional(),
     MADAR_GRAPHICS_STUDIO_DRAFTS: bool(true),
+    MADAR_OGRAF_WORKER_QUEUE: z.string().trim().optional(),
+    MADAR_OGRAF_STUDIO_URL: z.string().trim().optional(),
     ALLOW_DB_RESET: bool(!isProduction),
     SHUTDOWN_GRACE_SECONDS: int(isProduction ? 60 : 10, 5).refine(seconds => seconds <= 3600, 'must be no more than 3600 seconds'),
     BACKUP_INTERVAL_HOURS: int(24, 0),
@@ -239,12 +244,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     else trustProxy = c.TRUST_PROXY;
   }
 
+  let graphicsStudioUrl: string | undefined;
+  if (c.MADAR_GRAPHICS_STUDIO_DRAFTS && c.MADAR_OGRAF_STUDIO_URL) {
+    const host = new URL(c.APP_URL || 'http://localhost');
+    graphicsStudioUrl = approvedOgrafStudioUrl(c.MADAR_OGRAF_STUDIO_URL, host.origin);
+    if (!graphicsStudioUrl || (isProduction && (!c.APP_URL || host.protocol !== 'https:' ||
+        !graphicsStudioUrl.startsWith('https://') || new URL(graphicsStudioUrl).hostname === host.hostname))) {
+      throw new Error('OGraf Studio requires an isolated HTTPS origin distinct from APP_URL.');
+    }
+  }
   return {
     isProduction,
+    newsDestinations: parseNewsDestinations(c.MADAR_NEWS_DESTINATIONS),
+    graphicsStudioUrl,
+    graphicsWorkerQueue: graphicsStudioUrl && c.MADAR_OGRAF_WORKER_QUEUE && path.isAbsolute(c.MADAR_OGRAF_WORKER_QUEUE)
+      ? c.MADAR_OGRAF_WORKER_QUEUE : undefined,
     experimentalTaskBlockedLedger: !isProduction && c.EXPERIMENTAL_TASK_BLOCKED_LEDGER,
     experimentalAssignedTaskSearch: !isProduction && c.EXPERIMENTAL_ASSIGNED_TASK_SEARCH,
     experimentalGraphicsStudioDrafts: c.MADAR_GRAPHICS_STUDIO_DRAFTS,
-    graphicsUpstreamPilot: isTest || env.NODE_ENV === 'development',
+    graphicsUpstreamPilot: Boolean(graphicsStudioUrl) || isTest || env.NODE_ENV === 'development',
     experimentalEvidenceReplay: c.EXPERIMENTAL_EVIDENCE_REPLAY && (isTest || env.NODE_ENV === 'development' || env.NODE_ENV === 'staging'),
     shutdownGraceMs: c.SHUTDOWN_GRACE_SECONDS * 1000,
     isTest,

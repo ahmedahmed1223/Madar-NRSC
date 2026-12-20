@@ -15,7 +15,7 @@ import { canRead, stationBindingVisible } from './policy';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { handoverTaskWork, handoverWork } from '../shared/handoverWork';
 import { stepTypesOf } from '../shared/productionCards';
-import { editableReference } from '../shared/shiftHandovers';
+import { editableReference, type PublicationState } from '../shared/shiftHandovers';
 import { incomingNewsScope, projectedNews, snapshotHandoverNews } from './shiftHandoverNews';
 
 class HandoverError extends Error {
@@ -101,7 +101,9 @@ export function projectHandover(db: NewsroomDatabase, auth: AuthContext, row: En
     ? incomingNewsScope(db, auth, row.d) : undefined;
   return { ...row, d: { ...record, references: references.map(ref => {
     const target = handoverTarget(db, auth, ref);
+    const atPublication = (ref as HandoverReference & { atPublication?: PublicationState }).atPublication;
     return target ? { ...editableReference(ref), available: true as const, title: String(target.title || target.slug || target.name || 'مرجع'),
+      ...(atPublication && { atPublication }),
       ...(ref.collection === 'news' && { newsState: projectedNews(db, ref, newsScope) }),
       ...(ref.collection === 'productionCards' ? { work: handoverWork(target, stepTypesOf(db.getRow('settings', 'singleton')?.d)) }
         : ref.collection === 'tasks' ? { work: handoverTaskWork(target) } : {}) } : { available: false as const };
@@ -222,10 +224,21 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
     if (row.d.state !== 'DRAFT') throw new HandoverError(409, 'هذا التسليم منشور بالفعل');
     checkManualRecipient(db, auth, row.d);
     const now = new Date().toISOString();
-    const references = snapshotHandoverNews(db, auth, row.d);
-    const published = db.writeRow('shiftHandovers', row.id, { ...row.d, references, state: 'PUBLISHED', publishedAt: now, updatedAt: now }, row.p, auth.user.id);
+    const references = snapshotHandoverNews(db, auth, row.d).map(ref => {
+      const target = handoverTarget(db, auth, ref);
+      if (!target) return ref;
+      return { ...ref, atPublication: { title: String(target.title || target.slug || target.name || 'مرجع'),
+        status: typeof target.status === 'string' ? target.status : undefined, version: db.getRow(ref.collection, ref.id)!.v } };
+    });
+    // Both account-stamped decisions refer to the same immutable publication, even if
+    // reference targets, transfer acceptances or reminder times subsequently change.
+    const publicationDigest = createHash('sha256').update(JSON.stringify([row.id, row.v, auth.user.id, now,
+      row.d.sourceDate, row.d.sourceShift, row.d.recipientDate, row.d.recipientShift, row.d.departmentId,
+      row.d.recipientUserId, row.d.title, row.d.note, references])).digest('hex');
+    const published = db.writeRow('shiftHandovers', row.id, { ...row.d, references, publicationDigest, state: 'PUBLISHED', publishedAt: now, updatedAt: now }, row.p, auth.user.id);
     alertHandoverRecipients(db, published.d, 'publication', Date.now(), published);
-    recordAuditEntry(db, auth.user, 'SHIFT_HANDOVER_PUBLISH', 'SHIFT_HANDOVER', row.id, 'INFO', `نشر تسليم مناوبة: ${row.d.title || row.id} (${row.d.departmentId})`, req.ip);
+    recordAuditEntry(db, auth.user, 'SHIFT_HANDOVER_PUBLISH', 'SHIFT_HANDOVER', row.id, 'INFO',
+      `نشر تسليم مناوبة: ${row.d.title || row.id} (${row.d.departmentId}) · ${row.d.sourceDate} ← ${row.d.recipientDate} · المراجع ${references.length} · بصمة التسليم ${publicationDigest}`, req.ip);
     return { row: projectHandover(db, auth, published) };
   }, true));
   router.post('/:id/acknowledge', endpoint((auth, req) => {
@@ -246,6 +259,8 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
     const receipt = { id, publicationId: row.id, userId: auth.user.id, userName: auth.user.fullName, createdAt: new Date().toISOString(), note: req.body?.note || '',
       ...(tasks.length && { taskIds: tasks }) };
     db.writeRow('handoverReceipts', id, receipt, db.positionBounds('handoverReceipts').min - 1, auth.user.id);
+    recordAuditEntry(db, auth.user, 'SHIFT_HANDOVER_RECEIPT', 'SHIFT_HANDOVER', row.id, 'INFO',
+      'تأكيد استلام المناوبة · المهام المحددة ' + tasks.length + (row.d.publicationDigest ? ' · بصمة التسليم ' + row.d.publicationDigest : ''), req.ip);
     return { receipt, row: projectHandover(db, auth, row) };
   }, true));
   router.post('/:id/remind', endpoint((auth, req) => {

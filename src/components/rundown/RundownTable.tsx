@@ -24,6 +24,9 @@ import { insertIntoTopic, EpisodeTopic, segmentGuests } from '../../shared/episo
 import { RequestFormPage, RequestDraft } from '../requests/RequestFormPage';
 import { RbacService } from '../../services/rbacService';
 import { segmentReadiness } from '../../shared/production';
+import { segmentSignals } from '../../shared/rundownReadiness';
+import { RundownSignals } from './RundownSignals';
+import { useLiveData } from '../../hooks/useLiveData';
 import { departmentName } from '../../shared/departments';
 import { TeleprompterModal } from './TeleprompterModal';
 import { apiService } from '../../services/api';
@@ -64,7 +67,8 @@ export const RundownTable: React.FC<RundownTableProps> = ({
   const canRequest = !!episodeId && RbacService.hasPermission(apiService.getCurrentUser(), 'requests.create');
   const episodeRecord = episodeId ? apiService.getEpisodes().find((e) => e.id === episodeId) : undefined;
   const settings = apiService.getSettings();
-  const readinessCtx = { requests: apiService.getRequests(), media: apiService.getMedia(), timeZone: settings.defaultTimezone };
+  useLiveData(['requests', 'media', 'guests', 'episodes']);
+  const readinessCtx = { requests: apiService.getRequests(), media: apiService.getMedia(), guests: apiService.getGuests(), timeZone: settings.defaultTimezone };
   const [editingSegment, setEditingSegment] = useState<RundownSegment | null>(null);
   const [insertBefore, setInsertBefore] = useState<Pick<RundownSegment, 'id' | 'title' | 'topicId'>>();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -471,6 +475,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                   const badgeInfo = typeBadges[seg.segmentType] || { label: seg.segmentType, variant: 'default' };
                   const planned = planRows.get(seg.id)!;
                   const recorded = recordedDurations.get(seg.id);
+                  const checks = segmentReadiness(seg, episodeRecord, readinessCtx);
 
                   return (
                     <SortableItem
@@ -590,7 +595,8 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                       {/* Readiness per department */}
                       <td className="py-3.5 px-2.5">
                         <div className="flex flex-wrap gap-1 max-w-[180px]">
-                          {segmentReadiness(seg, episodeRecord, readinessCtx).map((item) => (
+                          <RundownSignals signals={segmentSignals(seg, checks, readinessCtx)} />
+                          {checks.filter(item => !['text', 'video', 'guest', 'req:graphics', 'req:montage'].includes(item.key)).map((item) => (
                             <span
                               key={item.key}
                               title={`${departmentName(item.departmentId)}: ${item.detail}`}

@@ -3,6 +3,7 @@ import type { apiService } from '../../services/api';
 import { formatClock, isCueActive, liveTiming, type Cue, type OnAirState } from '../../shared/onair';
 import { programmeSeconds, secondsUntilStart, stationWall } from '../../shared/stationTime';
 import { DriftIndicator } from './DriftIndicator';
+import { countdownColor, RundownGap } from './RundownGap';
 import { useUiStyle } from '../../hooks/useUiStyle';
 
 let now = Date.now();
@@ -40,14 +41,14 @@ export function StudioClock({ zone }: { zone?: string }) {
     return (
       <div className="text-left" role="timer" aria-label={`الساعة ${wall.clock}`}>
         <span className="block text-sm xl:text-lg font-bold text-slate-300 text-right">{zone ? 'الساعة (توقيت المحطة)' : 'الساعة'}</span>
-        <span className="block text-6xl xl:text-8xl font-black tabular-nums leading-none text-white">{wall.clock}</span>
+        <span dir="ltr" className="block font-mono text-[clamp(2rem,10vw,3.75rem)] xl:text-8xl font-black tabular-nums leading-none text-white">{wall.clock}</span>
       </div>
     );
   }
   return (
     <div className="text-left" role="timer" aria-label={`الساعة ${wall.clock}`}>
       <span className="block text-xs sm:text-sm xl:text-base font-bold text-slate-300 text-right mb-1">{zone ? 'الساعة (توقيت المحطة)' : 'الساعة'}</span>
-      <span dir="ltr" className="block font-mono text-5xl sm:text-6xl xl:text-7xl font-black tracking-tight tabular-nums leading-none text-white">{wall.clock}</span>
+      <span dir="ltr" className="block font-mono text-[clamp(2rem,10vw,3rem)] sm:text-6xl xl:text-7xl font-black tracking-tight tabular-nums leading-none text-white">{wall.clock}</span>
     </div>
   );
 }
@@ -56,14 +57,14 @@ export function StudioSegmentTimer({ episode, state, zone }: TimerProps & { zone
   const { isClassic } = useUiStyle();
   const currentTime = useStudioTime();
   const timing = liveTiming(state, episode, currentTime);
-  const monoCls = isClassic ? '' : 'font-mono tracking-tight ';
+  const monoCls = isClassic ? 'font-mono ' : 'font-mono tracking-tight ';
   if (timing) {
     const remaining = timing.remaining;
-    const color = remaining < 0 ? 'text-red-500' : remaining <= 30 ? 'text-amber-300' : 'text-emerald-300';
+    const color = countdownColor(remaining);
     return (
       <div>
         <span className="block text-lg xl:text-2xl font-bold text-slate-300">{remaining < 0 ? 'تجاوزت الفقرة وقتها بـ' : 'المتبقي للفقرة'}</span>
-        <span className={`block ${monoCls}text-[clamp(4.5rem,14vw,11rem)] font-black tabular-nums leading-none ${color}`} dir="ltr">{formatClock(Math.abs(remaining))}</span>
+        <span className={`block ${monoCls}text-[clamp(2rem,11vw,11rem)] font-black tabular-nums leading-none`} style={{ color }} dir="ltr">{formatClock(Math.abs(remaining))}</span>
       </div>
     );
   }
@@ -72,7 +73,7 @@ export function StudioSegmentTimer({ episode, state, zone }: TimerProps & { zone
   return (
     <div>
       <span className="block text-lg xl:text-2xl font-bold text-slate-300">حتى الهواء</span>
-      <span className={`block ${monoCls}text-8xl xl:text-9xl font-black tabular-nums leading-none text-white`} dir="ltr">{formatClock(untilStart)}</span>
+      <span className={`block ${monoCls}text-[clamp(2rem,11vw,8rem)] font-black tabular-nums leading-none`} style={{ color: countdownColor(untilStart) }} dir="ltr">{formatClock(untilStart)}</span>
     </div>
   );
 }
@@ -80,24 +81,26 @@ export function StudioSegmentTimer({ episode, state, zone }: TimerProps & { zone
 export function StudioProgrammeTimers({ episode, state }: TimerProps) {
   const { isClassic } = useUiStyle();
   const timing = liveTiming(state, episode, useStudioTime());
-  const showLength = programmeSeconds(episode);
+  const showLength = Math.round(programmeSeconds(episode));
+  const gap = <RundownGap episode={episode} planned={showLength} state={state} timing={timing} />;
   const remaining = timing && showLength > 0 ? showLength - timing.onAirSeconds : null;
   const overrun = remaining !== null && remaining < 0;
   if (isClassic) {
     return (
       <section aria-label="توقيت البرنامج" className="flex flex-col gap-4">
-        <div className="grid grid-cols-2 xl:grid-cols-1 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-4">
           <div className="rounded-3xl border-2 border-slate-700 p-5">
             <span className="block text-lg xl:text-2xl font-bold text-slate-300">المنقضي من البرنامج</span>
-            <span className="block text-5xl xl:text-7xl font-black tabular-nums text-white" dir="ltr">{timing ? formatClock(timing.onAirSeconds) : '--:--'}</span>
+            <span className="block font-mono text-3xl sm:text-5xl xl:text-7xl font-black tabular-nums text-white" dir="ltr">{timing ? formatClock(timing.onAirSeconds) : '--:--'}</span>
           </div>
           <div className="rounded-3xl border-2 border-slate-700 p-5">
             <span className="block text-lg xl:text-2xl font-bold text-slate-300">{overrun ? 'تجاوز البرنامج مدته بـ' : 'المتبقي للبرنامج'}</span>
-            <span className={`block text-5xl xl:text-7xl font-black tabular-nums ${overrun ? 'text-red-500' : 'text-white'}`} dir="ltr">
+            <span className="block font-mono text-3xl sm:text-5xl xl:text-7xl font-black tabular-nums text-white" style={{ color: remaining === null ? undefined : countdownColor(remaining) }} dir="ltr">
               {remaining !== null ? formatClock(Math.abs(remaining)) : showLength ? formatClock(showLength) : '--:--'}
             </span>
           </div>
         </div>
+        {gap}
         {timing && state?.status === 'LIVE' ? (
           <DriftIndicator drift={timing.drift} size="wall" className="w-full" />
         ) : (
@@ -108,18 +111,19 @@ export function StudioProgrammeTimers({ episode, state }: TimerProps) {
   }
   return (
     <section aria-label="توقيت البرنامج" className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 xl:grid-cols-1 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-4">
         <div className="rounded-3xl border border-slate-800 bg-air-panel p-5 sm:p-6">
           <span className="block text-sm sm:text-base xl:text-xl font-bold text-slate-300 mb-2">المنقضي من البرنامج</span>
           <span className="block font-mono text-4xl sm:text-5xl xl:text-6xl font-black tabular-nums text-white" dir="ltr">{timing ? formatClock(timing.onAirSeconds) : '--:--'}</span>
         </div>
         <div className="rounded-3xl border border-slate-800 bg-air-panel p-5 sm:p-6">
           <span className="block text-sm sm:text-base xl:text-xl font-bold text-slate-300 mb-2">{overrun ? 'تجاوز البرنامج مدته بـ' : 'المتبقي للبرنامج'}</span>
-          <span className={`block font-mono text-4xl sm:text-5xl xl:text-6xl font-black tabular-nums ${overrun ? 'text-red-500' : 'text-white'}`} dir="ltr">
+          <span className="block font-mono text-4xl sm:text-5xl xl:text-6xl font-black tabular-nums text-white" style={{ color: remaining === null ? undefined : countdownColor(remaining) }} dir="ltr">
             {remaining !== null ? formatClock(Math.abs(remaining)) : showLength ? formatClock(showLength) : '--:--'}
           </span>
         </div>
       </div>
+      {gap}
       {timing && state?.status === 'LIVE' ? (
         <DriftIndicator drift={timing.drift} size="wall" className="w-full" />
       ) : (

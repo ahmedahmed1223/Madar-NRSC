@@ -5,9 +5,9 @@ import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { canRead } from './policy';
 
-const SERVER_FIELDS = new Set(['id', 'updatedAt', 'createdAt', 'writerId', 'writerName', 'approvals', 'approvedById', 'approvedByName', 'approvedAt', 'mediaReview']);
+const SERVER_FIELDS = new Set(['id', 'updatedAt', 'createdAt', 'writerId', 'writerName', 'approvals', 'approvedById', 'approvedByName', 'approvedAt', 'returnedById', 'returnedByName', 'returnedAt', 'mediaReview']);
 const RESTORE_FIELDS = ['slug', 'type', 'storyKindId', 'anchorName', 'script', 'clipMediaId', 'clipUrl', 'clipSeconds', 'manualSeconds', 'graphics', 'ografCue', 'approvedOgraf', 'approvedOgrafUsage',
-  'directorNotes', 'remoteGuest'] as const satisfies readonly (keyof BulletinStory)[];
+  'directorNotes', 'remoteGuest', 'knowledgeRefs'] as const satisfies readonly (keyof BulletinStory)[];
 
 /** Changes between the form's starting revision and its submitted content. */
 export function reconcileBulletinStory(base: Record<string, unknown>, current: Record<string, unknown>, incoming: Record<string, unknown>): { data: Record<string, unknown>; rankOnly: boolean } | null {
@@ -43,5 +43,5 @@ export function bulletinStoryVersionAccess(db: NewsroomDatabase, auth: AuthConte
 /** Historical material returns through the normal editorial workflow. Keep the live placement and source linkage. */
 export function restoreBulletinStoryDraft(current: BulletinStory, historical: BulletinStory): BulletinStory {
   const source = current.newsId === historical.newsId ? { newsUpdatedAt: historical.newsUpdatedAt, newsSourceSnapshot: historical.newsSourceSnapshot } : {};
-  return { ...current, ...Object.fromEntries(RESTORE_FIELDS.map(key => [key, historical[key]])), customFieldValues: historical.customFieldValues ?? {}, ...source, status: 'DRAFT', returnNote: undefined };
+  return { ...current, ...Object.fromEntries(RESTORE_FIELDS.map(key => [key, historical[key]])), customFieldValues: historical.customFieldValues ?? {}, ...source, status: 'DRAFT', returnNote: current.status === 'DRAFT' ? current.returnNote : 'استعادة نسخة سابقة للمراجعة' };
 }

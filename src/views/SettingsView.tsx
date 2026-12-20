@@ -196,6 +196,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       // Private mode: the choice lasts for this visit only.
     }
   }, [initialSection, canManageAi]);
+  const settingsGrid = useRef<HTMLDivElement>(null);
   const settingsContent = useRef<HTMLDivElement>(null);
   const sectionPrompt = useRef(false);
   const chooseSection = async (next: SettingsSection) => {
@@ -789,7 +790,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {sectionTabs && <div className="min-w-0 w-full @3xl/settings:w-auto">{sectionTabs}</div>}
       </header>
 
-      <div className={`grid min-w-0 items-start ${isClassic ? 'gap-3 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]' : 'gap-4 @3xl/settings:grid-cols-[minmax(14rem,0.32fr)_minmax(0,1fr)]'}`}>
+      <div ref={settingsGrid} className={`grid min-w-0 items-start ${isClassic ? 'gap-3 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]' : 'gap-4 @3xl/settings:grid-cols-[minmax(14rem,0.32fr)_minmax(0,1fr)]'}`}>
       <SettingsNav
         section={section}
         onChange={async (next, focusContent) => {
@@ -798,10 +799,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           requestAnimationFrame(() => {
             const content = settingsContent.current;
             if (!content) return;
-            // Switching sections from the sticky rail must not drop readers into the middle of a form.
+            // On phones the picker sits above the form. Scrolling just the form to the
+            // toolbar leaves the picker beneath its buttons. Both share a row on wide screens.
             const toolbar = content.closest('.app-scroll')?.querySelector('.workspace-topbar');
             if (focusContent || content.getBoundingClientRect().top < (toolbar?.getBoundingClientRect().bottom ?? 0)) {
-              content.scrollIntoView({ block: 'start' });
+              (settingsGrid.current ?? content).scrollIntoView({ block: 'start' });
             }
             if (focusContent) content.focus({ preventScroll: true });
           });

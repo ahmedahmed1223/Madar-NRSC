@@ -7,6 +7,7 @@ const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-co
 const HEADERS = { 'X-NRCS-Client': 'web' };
 
 async function setTheme(page: Page, mode: 'light' | 'dark') {
+  if ((page.viewportSize()?.width ?? 640) < 640) await page.locator('#workspace-account-button').click();
   const appearance = page.getByRole('button', { name: /^المظهر/ });
   await appearance.click();
   const menu = page.getByRole('menu', { name: 'المظهر' });

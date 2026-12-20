@@ -1,6 +1,6 @@
 import React from 'react';
 import { Activity, BrainCircuit, Building2, CalendarClock, Cloud, FileText, HardDrive, Layers, Network, NotebookPen, Palette, Rss, Settings, Tv, Users, Workflow, Search, X } from 'lucide-react';
-import { matchesQuery } from '../../shared/search';
+import { matchesRecordQuery } from '../../shared/search';
 import { useUiStyle } from '../../hooks/useUiStyle';
 
 export type SettingsSection = 'cg' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'bulletins' | 'programme-types' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'ai' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
@@ -66,7 +66,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
     items: SECTIONS.filter((item) => item.group === group.id &&
       (item.id === 'workLog' ? canManageWorkLog : !workLogOnly) &&
       (item.id !== 'ai' || canManageAi) &&
-      (!searching || matchesQuery(query, item.label, item.hint, item.keywords ?? '', group.label))),
+      (!searching || matchesRecordQuery(query, item.id, item.label, item.hint, item.keywords ?? '', group.label))),
   })).filter(({ items }) => items.length);
   const matching = groups.flatMap(group => group.items);
   const inputRef = React.useRef<HTMLInputElement>(null);

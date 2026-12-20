@@ -47,7 +47,7 @@ export function PWAInstallButton({ variant = 'topbar', buttonRef }: {
     title={label}
     aria-label={label}>
     <Download size={16} aria-hidden="true" className="shrink-0" />
-    <span className={variant === 'topbar' ? (isClassic ? 'hidden whitespace-nowrap md:inline' : 'hidden whitespace-nowrap xl:inline') : undefined}>
+    <span className={variant === 'topbar' ? 'sr-only' : undefined}>
       {label}
     </span>
   </button>;

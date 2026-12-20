@@ -13,6 +13,7 @@ import { recordAuditEntry } from '../businessAudit';
 import { BulletinMediaReviewError, decideBulletinMediaReview } from '../bulletinMediaReview';
 import { bulletinStoryVersionAccess, restoreBulletinStoryDraft } from '../bulletinStoryVersions';
 import { CardMergeError } from '../cardConsolidation';
+import { enrollBeforeGrant } from '../privilegedTotp';
 import { OfflineAirError } from '../offlineAir';
 import { applyOfflineDraft } from '../offlineAirDrafts';
 import { applyEpisodeTimingReview } from '../episodeTimingReview';
@@ -71,6 +72,7 @@ const operations = {
       throw new BusinessWriteError(403, 'يتطلب إنشاء مسؤول حساب إدارة بالصلاحيات المناسبة');
     }
     const { policy, proof: current } = passwordPolicySnapshot(db, proof);
+    if (policy.requirePrivilegedTotp) throw new BusinessWriteError(409, enrollBeforeGrant, 'TOTP_POLICY');
     if (current.version !== proof.version) throw new BusinessWriteError(409, 'تغيّرت سياسة كلمات المرور.', 'ACCOUNT_POLICY_CHANGED');
     if (db.findUserIdByEmail(email) || db.getCredentialsByEmail(email)) throw new BusinessWriteError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
     const user: User = { id, fullName, email, role, avatarUrl: '/icon.svg', jobTitle: 'مسؤول النظام',

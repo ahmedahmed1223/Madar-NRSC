@@ -2,7 +2,7 @@ import { createDepartmentLabeler } from '../services/departmentLabels';
 import React, { useEffect, useMemo, useState } from 'react';
 import { saveMessageDraft, selectPublicMessageChannel, useMessageWorkspace } from '../services/messageWorkspace';
 import { canonicalMessageChannel, chatStickerLabel, messageEntryPath, splitChatEntryFocus } from '../shared/chat';
-import { Bookmark, CheckCheck, ChevronDown, Hash, MessagesSquare, Pin, Plus, Users, X } from 'lucide-react';
+import { Bookmark, CheckCheck, ChevronDown, Hash, MessagesSquare, Pin, Plus, Search, Users, X } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
@@ -230,25 +230,30 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
       <div className="grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[minmax(16rem,30%)_minmax(0,1fr)] bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden @3xl:h-[calc(100dvh-13rem)] @3xl:min-h-[30rem]">
         <nav aria-label="المحادثات" className={`${active ? 'hidden @3xl:flex' : 'flex'} flex-col min-w-0 min-h-0 @3xl:border-e border-slate-200`}>
           <div className="space-y-1 border-b border-slate-200 p-2">
-            <div className="flex min-w-0 items-center gap-1">
-              <div className="relative min-w-0 flex-1">
-                <input ref={searchInput} type="search" aria-label="بحث في المحادثات" value={query} onChange={e => setQuery(e.target.value)}
-                  placeholder="بحث في المحادثات…" className={INPUT + ' min-h-11 [&::-webkit-search-cancel-button]:hidden' + (query ? ' pe-11' : '')} />
-                {query && <button type="button" onClick={clearSearch} aria-label="مسح البحث" title="مسح البحث"
-                  className="absolute inset-y-0 end-0 grid w-11 place-items-center rounded-xl text-slate-600 hover:bg-slate-100">
-                  <X size={16} aria-hidden="true" />
-                </button>}
-              </div>
+            <div className="relative min-w-0">
+              <input ref={searchInput} type="search" aria-label="بحث في المحادثات" value={query} onChange={e => setQuery(e.target.value)}
+                placeholder="بحث في المحادثات…" className={INPUT + ' min-h-11 [&::-webkit-search-cancel-button]:hidden' + (query ? ' pe-11' : '')} />
+              {query && <button type="button" onClick={clearSearch} aria-label="مسح البحث" title="مسح البحث"
+                className="absolute inset-y-0 end-0 grid w-11 place-items-center rounded-xl text-slate-600 hover:bg-slate-100">
+                <X size={16} aria-hidden="true" />
+              </button>}
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-1">
+              <button type="button" onClick={() => setSearchMode('results')}
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-bold text-blue-800 hover:bg-blue-50 hover:underline focus-visible:outline-2 focus-visible:outline-blue-600 pointer-fine:min-h-9">
+                <Search aria-hidden="true" size={16} />
+                بحث في كل المحادثات
+              </button>
+              <span role="status" className="px-1 text-xs font-semibold tabular-nums text-slate-600">
+                {query.trim() ? 'النتائج' : 'المحادثات'} ({shown.length})
+              </span>
+            </div>
+            <ChatInboxFilters value={inboxFilter} unread={unreadThreads} archived={archivedThreads} onChange={setInboxFilter} />
+            <div className="flex min-w-0 flex-wrap items-center gap-1 pointer-fine:[&>button[aria-label]]:size-9">
               <button type="button" data-tour="message-new" onClick={() => setPicking(true)} aria-label="رسالة جديدة" title="رسالة جديدة"
                 className="grid size-11 shrink-0 place-items-center rounded-lg bg-blue-600 text-white hover:bg-blue-700">
                 <Plus size={19} aria-hidden="true" />
               </button>
-            </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-1 pointer-fine:[&>button[aria-label]]:size-9">
-              <span role="status" className="me-auto px-1 text-xs font-semibold tabular-nums text-slate-600">
-                {query.trim() ? 'النتائج' : 'المحادثات'} ({shown.length})
-              </span>
-              <button type="button" className="min-h-11 max-w-full wrap-anywhere rounded-lg px-2 text-xs font-bold text-blue-800 hover:bg-blue-50 hover:underline focus-visible:outline-2 focus-visible:outline-blue-600 pointer-fine:min-h-9" onClick={() => setSearchMode('results')}>بحث في كل المحادثات</button>
               <button type="button" onClick={() => setSavedOpen(true)} title="الرسائل المحفوظة" aria-label="الرسائل المحفوظة"
                 className="relative grid size-11 shrink-0 place-items-center rounded-lg text-blue-800 hover:bg-blue-50">
                 <Bookmark aria-hidden="true" size={17} />
@@ -270,7 +275,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
                 <CheckCheck size={17} aria-hidden="true" />
               </button>}
             </div>
-            <ChatInboxFilters value={inboxFilter} unread={unreadThreads} archived={archivedThreads} onChange={setInboxFilter} />
+
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto p-1.5 pb-4">
             {section('المثبّتة', pinnedChannels)}

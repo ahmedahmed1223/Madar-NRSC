@@ -42,7 +42,30 @@ it('revokes only the reviewed lease and blocks a delayed heartbeat and save', as
     expect(isLockActive(reopened.row.d)).toBe(true);
     expect(reopened.row.d.explicit).toBeUndefined();
     expect(await reserve(manager, reopened.row.v, true)).toMatchObject({ ok: true });
+    expect(server.db.listCollection('auditLogs').filter(row => row.d.actionType === 'EDIT_LOCK_TAKEOVER' && row.d.targetId === entityId)).toHaveLength(1);
     expect(server.db.listCollection('auditLogs').some(row => row.d.actionType === 'EDIT_LOCK_REVOKED' && row.d.targetId === entityId)).toBe(true);
+  } finally { server.close(); }
+});
+
+it('allows advisory saves against the reviewed version only and keeps ownership of the lease', async () => {
+  const server = await createTestServer();
+  try {
+    const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const { id, d: story, v } = server.db.listCollection('bulletinStories').find(r => r.d.bulletinId === 'bul-demo-main')!;
+    const post = async (agent: typeof editor, op: object) => (await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [op] })).body.results[0];
+    const lock = { id: 'bulletinStories:' + id, collection: 'bulletinStories', entityId: id };
+    const lease = await post(editor, { op: 'upsert', c: 'editLocks', id: lock.id, d: lock });
+    expect(lease.ok).toBe(true);
+    const save = { op: 'upsert', c: lock.collection, id, d: { ...story, slug: 'عنوان أحدث' } };
+    expect(await post(manager, { ...save, baseV: v })).toMatchObject({ ok: false, code: 'CONFLICT' });
+    const settings = server.db.listCollection('settings')[0];
+    server.db.writeRow('settings', settings.id, { ...settings.d, editorialLockMode: 'warn' }, settings.p, null);
+    expect(await post(manager, save)).toMatchObject({ ok: false });
+    expect(await post(manager, { ...save, baseV: v })).toMatchObject({ ok: true });
+    expect(await post(manager, { ...save, baseV: v, d: { ...story, slug: 'عنوان قديم' } })).toMatchObject({ ok: false, code: 'CONFLICT' });
+    expect(server.db.getRow('bulletinStories', id)?.d.slug).toBe('عنوان أحدث');
+    expect(server.db.getRow('editLocks', lock.id)?.d.userId).toBe(lease.row.d.userId);
   } finally { server.close(); }
 });
 

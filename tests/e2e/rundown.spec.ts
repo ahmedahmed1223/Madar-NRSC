@@ -43,7 +43,16 @@ test('story status can be changed straight from the bulletin rundown', async ({ 
   const target = options.find((v) => v !== before)!;
   expect(target).toBeTruthy();
   await status.selectOption(target);
-  await expect(page.getByRole('status').filter({ hasText: /اعتُمدت|اعتمادك|جاهزة للاعتماد|أُعيدت .* مسودة/ }).first()).toBeVisible();
+  const confirmation = page.getByRole('status').filter({ hasText: /اعتُمدت|اعتمادك|جاهزة للاعتماد|أُعيدت .* مسودة/ }).first();
+  if (target === 'DRAFT') {
+    const reason = page.getByLabel('سبب الإعادة للكاتب');
+    await expect(reason.or(confirmation).first()).toBeVisible();
+    if (await reason.isVisible()) {
+      await reason.fill('يرجى التحقق من تاريخ الحدث');
+      await page.getByRole('button', { name: 'تأكيد الإعادة' }).click();
+    }
+  }
+  await expect(confirmation).toBeVisible();
   expect(errors).toEqual([]);
   await close();
 });

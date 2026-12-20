@@ -778,6 +778,13 @@ export class NewsroomDatabase {
     return rows.map(row => row.id);
   }
 
+  listBroadcastDates(collection: 'episodes' | 'bulletins', first: string, last: string): EntityRow[] {
+    const day = collection === 'episodes' ? "json_extract(data, '$.broadcastDate')" : "json_extract(data, '$.date')";
+    const rows = this.db.prepare(`SELECT * FROM entities
+      WHERE collection = ? AND deleted = 0 AND ${day} >= ? AND ${day} <= ?`).all(collection, first, last + 'T23:59:59.999Z') as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   listBulletinsForDates(first: string, last: string): EntityRow[] {
     const rows = this.db.prepare(`SELECT * FROM entities
       WHERE collection = 'bulletins' AND deleted = 0 AND json_extract(data, '$.date') IN (?, ?)
@@ -892,17 +899,18 @@ export class NewsroomDatabase {
   }
 
   /** Restricts conflict candidates in SQL; timestamps may contain different UTC offsets. */
-  listBookingConflicts(booking: { id: string; resourceId: string; start: string; end: string; status?: string; deletedAt?: string }): EntityRow[] {
+  listBookingConflicts(booking: { id: string; resourceId: string; start: string; end: string; status?: string; deletedAt?: string }, assigneeId?: string): EntityRow[] {
     if (booking.deletedAt || booking.status === 'CANCELLED') return [];
     const start = this.engine === 'postgresql' ? "CAST(json_extract(data, '$.start') AS timestamptz)" : "julianday(json_extract(data, '$.start'))";
     const end = this.engine === 'postgresql' ? "CAST(json_extract(data, '$.end') AS timestamptz)" : "julianday(json_extract(data, '$.end'))";
     const parameter = this.engine === 'postgresql' ? 'CAST(? AS timestamptz)' : 'julianday(?)';
-    const rows = this.db.prepare(`SELECT * FROM entities INDEXED BY idx_bookings_resource_window
-      WHERE collection = 'bookings' AND deleted = 0 AND json_extract(data, '$.resourceId') = ?
+    const key = assigneeId ? "json_extract(data, '$.assigneeId')" : "json_extract(data, '$.resourceId')";
+    const rows = this.db.prepare(`SELECT * FROM entities ${assigneeId ? '' : 'INDEXED BY idx_bookings_resource_window'}
+      WHERE collection = 'bookings' AND deleted = 0 AND ${key} = ?
         AND id <> ? AND NULLIF(json_extract(data, '$.deletedAt'), '') IS NULL
         AND COALESCE(json_extract(data, '$.status'), '') <> 'CANCELLED'
         AND ${start} < ${parameter} AND ${end} > ${parameter}
-      ORDER BY position ASC, id ASC`).all(booking.resourceId, booking.id, booking.end, booking.start) as RawEntityRow[];
+      ORDER BY position ASC, id ASC`).all(assigneeId || booking.resourceId, booking.id, booking.end, booking.start) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
   }
 
@@ -1727,7 +1735,7 @@ export class NewsroomDatabase {
 
   // --- Revision history ------------------------------------------------------
 
-  /** Keeps the state a row had *before* an update, pruned to the newest `keep` revisions. */
+  /** Keeps the state before an update. One slot protects the last signed copy during a long rewrite. */
   recordHistory(collection: CollectionName, id: string, version: number, data: unknown, userId: string | null, userName: string | null, keep = 100) {
     this.db
       .prepare(
@@ -1735,6 +1743,18 @@ export class NewsroomDatabase {
          VALUES (?, ?, ?, ?, ?, ?, ?)`
       )
       .run(collection, id, version, JSON.stringify(data), userId, userName, new Date().toISOString());
+    if ((collection === 'news' || collection === 'bulletinStories') && version > keep) {
+      this.db.prepare(
+        `DELETE FROM entity_history WHERE collection = ? AND entity_id = ? AND version NOT IN (
+           SELECT version FROM entity_history WHERE collection = ? AND entity_id = ?
+           ORDER BY CASE WHEN version = (
+             SELECT version FROM entity_history WHERE collection = ? AND entity_id = ?
+               AND json_extract(data, '$.status') IN ('APPROVED', 'SCHEDULED', 'PUBLISHED')
+             ORDER BY version DESC LIMIT 1
+           ) THEN 0 ELSE 1 END, version DESC LIMIT ?)`
+      ).run(collection, id, collection, id, collection, id, keep);
+      return;
+    }
     this.db
       .prepare(
         `DELETE FROM entity_history WHERE collection = ? AND entity_id = ? AND version NOT IN (

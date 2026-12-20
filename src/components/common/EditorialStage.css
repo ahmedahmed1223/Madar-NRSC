@@ -1,0 +1,14 @@
+/* Keep the editor, selection, and safety notices mounted while the shell folds. */
+body:has([data-editorial-focus=true]) .app-shell > .follow-strip {
+  display: none;
+}
+
+@media (min-width: 64rem) {
+  body:has([data-editorial-focus=true]) #workspace-records,
+  body:has([data-editorial-focus=true]) .app-shell :is(#workspace-navigation:not([aria-modal=true]), .app-topbar) {
+    display: none;
+  }
+  [data-editorial-focus=true] {
+    --workspace-toolbar-height: 0px;
+  }
+}

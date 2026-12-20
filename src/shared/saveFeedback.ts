@@ -18,8 +18,17 @@ export function changesLabel(pending: number): string {
  * One calm line about the connection. Changes waiting to be sent are kept on this device and go
  * out automatically; it never claims every field on screen is stored.
  */
-export function connectionFeedback(browserOnline: boolean, serverOnline: boolean, pending: number): string {
+export function canRetrySync(pending: number, connected: boolean, retryAt: number | null, stalled: boolean) {
+  return pending > 0 && (!connected || retryAt !== null || stalled);
+}
+
+export function connectionFeedback(browserOnline: boolean, serverOnline: boolean, pending: number, temporary = false, retryAvailable = false): string {
+  if (temporary) {
+    if (pending) return `${changesLabel(pending)} بانتظار التأكيد · أبقِ الصفحة مفتوحة`;
+    return browserOnline && serverOnline ? 'جلسة متصلة فقط · المسودات مؤقتة' : 'انقطع الاتصال · لا تغلق الصفحة قبل حفظ عملك على الخادم';
+  }
   if (!browserOnline) return pending > 0 ? `غير متصل — ${changesLabel(pending)} بانتظار الإرسال` : 'غير متصل — ما تحفظه يبقى على جهازك حتى يعود الاتصال';
   if (!serverOnline) return pending > 0 ? `تعذر الوصول إلى الخادم — ${changesLabel(pending)} بانتظار الإرسال` : 'تعذر الوصول إلى الخادم — نعيد المحاولة تلقائياً';
+  if (pending > 0 && retryAvailable) return `${changesLabel(pending)} بانتظار تأكيد الخادم`;
   return pending > 0 ? `جارٍ إرسال ${changesLabel(pending)}…` : 'متصل';
 }

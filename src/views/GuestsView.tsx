@@ -1,11 +1,13 @@
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { arabicDate, fromLocalInputValue, stationTimeZone } from '../shared/dates';
+import { GuestLocalTime, guestZoneLabel } from '../components/episodes/GuestLocalTime';
 import { availableGuest } from '../shared/guestAvailability';
 import { confirmDialog } from '../services/dialogs';
-import { matchesQuery } from '../shared/search';
+import { matchesRecordQuery } from '../shared/search';
 import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
 import { SkeletonRows } from '../components/common/SkeletonRows';
+import { useFieldIssues } from '../hooks/useFieldIssues';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { Avatar } from '../components/common/Avatar';
 import { RbacService } from '../services/rbacService';
@@ -57,6 +59,9 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [searchAttempt, setSearchAttempt] = useState(0);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const fields = useFieldIssues(isModalOpen);
+  const [saveIssue, setSaveIssue] = useState('');
+  const closeForm = () => { setSaveIssue(''); setIsModalOpen(false); };
   const [editingGuest, setEditingGuest] = useState<Guest | null>(null);
   const [transfer, setTransfer] = useState<'import' | 'export'>();
   const [selection, setSelection] = useState(new Set<string>());
@@ -164,21 +169,25 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
+    setSaveIssue('');
     setSaving(true);
     try {
-    const saved = await onSaveGuest({
-      id: editingGuest?.id,
-      fullName: fullName.trim(),
-      organization: organization.trim(),
-      jobTitle: jobTitle.trim(),
-      specialty: specialty.trim(),
-      languages: languages.trim(), timeZone, availableFrom, availableUntil,
-      phone: phone.trim(),
-      email: email.trim(),
-      notes: notes.trim(),
-      avatarUrl: avatarUrl || '/avatar.svg',
-    });
-    if (saved) { draft.clearDraft(); setIsModalOpen(false); }
+      const saved = await onSaveGuest({
+        id: editingGuest?.id,
+        fullName: fullName.trim(),
+        organization: organization.trim(),
+        jobTitle: jobTitle.trim(),
+        specialty: specialty.trim(),
+        languages: languages.trim(), timeZone, availableFrom, availableUntil,
+        phone: phone.trim(),
+        email: email.trim(),
+        notes: notes.trim(),
+        avatarUrl: avatarUrl || '/avatar.svg',
+      });
+      if (saved) { draft.clearDraft(); closeForm(); }
+      else setSaveIssue('لم يتأكد حفظ الضيف. راجع حالة الاتصال قبل إعادة المحاولة.');
+    } catch {
+      setSaveIssue('تعذر حفظ الضيف. ما زالت بياناتك في النموذج.');
     } finally { setSaving(false); }
   };
 
@@ -188,7 +197,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
     if (!availableGuest(g, languageFilter, instant)) return false;
     if (selectedSpecialty !== 'ALL' && g.specialty !== selectedSpecialty) return false;
     if (searchQuery.trim()) {
-      return matchesQuery(searchQuery, g.fullName, g.organization, g.jobTitle, g.specialty, ...(canManage ? [g.email, g.phone] : []));
+      return matchesRecordQuery(searchQuery, g.id, g.fullName, g.organization, g.jobTitle, g.specialty, ...(canManage ? [g.email, g.phone] : []));
     }
     return true;
   });
@@ -207,7 +216,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
       .sort((a, b) => `${a.broadcastDate}${a.startTime}`.localeCompare(`${b.broadcastDate}${b.startTime}`));
     for (const episode of upcoming) for (const booking of episodeGuestList(episode) as EpisodeGuest[]) {
       const key = guestKey(booking);
-      if (key && !followUps.has(key)) followUps.set(key, { episode, booking });
+      if (key && bookingStatusOf(booking) !== 'DECLINED' && !followUps.has(key)) followUps.set(key, { episode, booking });
     }
   }
   const ownerNames = new Map(followUps.size ? apiService.getUsers().map(user => [user.id, user.fullName]) : []);
@@ -232,7 +241,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             </div>
           )}
           <p className={isClassic ? 'text-xs sm:text-sm text-slate-500 mt-1' : 'text-xs text-slate-600 mt-1'}>
-            دليل الضيوف وسجل الظهور والحجوزات المقبلة المتاحة لك.{zone && <> المواعيد بتوقيت <bdi dir="ltr" className={isClassic ? '' : 'font-mono font-semibold text-slate-700'}>{zone}</bdi>.</>}
+            دليل الضيوف وسجل الظهور والحجوزات المقبلة المتاحة لك.{zone && <> المواعيد حسب {guestZoneLabel(zone)}.</>}
           </p>
         </div>
 
@@ -314,7 +323,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
       {/* Guests Grid */}
       <div className="flex flex-wrap gap-3 text-xs font-bold text-slate-700">
         <label className="grid min-w-0 max-w-full gap-1">لغة الضيف<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" value={languageFilter} onChange={e => setLanguageFilter(e.target.value)} /></label>
-        <label className="grid min-w-0 max-w-full gap-1">متاح بتوقيت المحطة ({zone})<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="datetime-local" value={requiredAt} onChange={e => setRequiredAt(e.target.value)} /></label>
+        <label className="grid min-w-0 max-w-full gap-1">متاح بتوقيت المحطة ({guestZoneLabel(zone)})<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="datetime-local" value={requiredAt} onChange={e => setRequiredAt(e.target.value)} /></label>
         {requiredAt && <span className="self-center">يشمل من سُجّلت أوقات توفّرهم فقط.</span>}
       </div>
       {canManage && <div role="group" aria-label="تحديد الضيوف للتصدير" className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
@@ -395,9 +404,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
                   {bookingStatusName(bookingStatusOf(followUp.booking))}{followUp.booking.connectionType ? ` · ${connectionName(followUp.booking.connectionType)}` : ''}
                 </p>
                 <p className="text-slate-600">مسؤول التواصل {ownerNames.get(followUp.booking.contactOwnerId || '') || 'غير مسند'}</p>
-                <p className="text-slate-700">
-                  {arabicDate(followUp.episode.broadcastDate)} · <span dir="ltr" className={isClassic ? '' : 'font-mono tabular-nums'}>{followUp.episode.startTime}</span>{zone ? <> · <bdi dir="ltr">{zone}</bdi></> : ''}
-                </p>
+                <GuestLocalTime show={followUp.episode} stationZone={zone} guestZone={guest.timeZone} />
                 <button type="button" onClick={() => navigateTo.emit(`/episodes/${encodeURIComponent(followUp.episode.id)}`)} className={isClassic ? 'min-h-11 font-semibold text-blue-700 hover:underline break-words' : 'min-h-11 lg:pointer-fine:min-h-9 max-w-full text-start font-semibold text-blue-700 hover:underline wrap-anywhere'}>{followUp.episode.title}</button>
               </div>}
               {/* Contact Info */}
@@ -566,14 +573,15 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
       />
 
       {/* Add/Edit Modal */}
-      <FormPage
+      <FormPage drawer={!editingGuest}
         isOpen={isModalOpen}
         draft={draft}
-        onClose={() => setIsModalOpen(false)}
+        closeDisabled={saving}
+        onClose={closeForm}
         title={editingGuest ? 'تعديل بيانات الضيف' : 'إضافة ضيف جديد للأرشيف'}
         maxWidth="md"
       >
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} inert={saving} aria-busy={saving} className="space-y-4">
           <div>
             <div className="flex items-center justify-between mb-1">
               <label htmlFor="guest-fullname-input" className="block text-xs font-bold text-slate-700">الاسم الكامل واللقب العلمي *</label>
@@ -590,12 +598,13 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             <input
               id="guest-fullname-input"
               type="text"
-              required
+              required pattern=".*\S.*" {...fields.props('name', 'أدخل اسم الضيف.')}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="مثال: د. عبد الله السعيد أو سعادة السفير..."
               className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
             />
+            {fields.hint('name')}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -691,6 +700,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
               <label htmlFor="guest-email-input" className="block text-xs font-bold text-slate-700 mb-1">البريد الإلكتروني</label>
               <input
                 id="guest-email-input"
+                {...fields.props('email', 'أدخل بريدًا إلكترونيًا صالحًا مثل name@example.com.')}
                 type="email"
                 inputMode="email"
                 autoComplete="email"
@@ -700,6 +710,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-left font-mono text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
                 dir="ltr"
               />
+              {fields.hint('email')}
             </div>
           </div>
 
@@ -746,25 +757,27 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             <legend className="mb-2">التوفّر اليومي بتوقيت الضيف</legend>
             <label className="grid gap-1">اللغات (افصل بفاصلة)<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" value={languages} onChange={e => setLanguages(e.target.value)} /></label>
             <label className="grid gap-1">المنطقة الزمنية
-              <select className="min-h-11 min-w-0 rounded-lg border px-2" value={timeZone} required={!!availableFrom || !!availableUntil} onChange={e => setTimeZone(e.target.value)}>
+              <select className="min-h-11 min-w-0 rounded-lg border px-2" value={timeZone} {...fields.props('zone', 'اختر المنطقة الزمنية للضيف.')} required={!!availableFrom || !!availableUntil} onChange={e => setTimeZone(e.target.value)}>
                 <option value="">غير محددة</option>
-                {[...new Set(['UTC', zone, timeZone, 'Asia/Hebron', 'Asia/Gaza', ...(Intl.supportedValuesOf?.('timeZone') || [])])].filter(Boolean).map(tz => <option key={tz} value={tz}>{tz}</option>)}
+                {[...new Set(['UTC', zone, timeZone, 'Asia/Hebron', 'Asia/Gaza', ...(Intl.supportedValuesOf?.('timeZone') || [])])].filter(Boolean).map(tz => <option key={tz} value={tz}>{guestZoneLabel(tz)} · {tz}</option>)}
               </select>
+              {fields.hint('zone')}
             </label>
-            <label className="grid min-w-0 max-w-full gap-1">متاح من<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="time" value={availableFrom} required={!!availableUntil} onChange={e => setAvailableFrom(e.target.value)} /></label>
-            <label className="grid min-w-0 max-w-full gap-1">متاح إلى<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="time" value={availableUntil} required={!!availableFrom} onChange={e => setAvailableUntil(e.target.value)} /></label>
+            <label className="grid min-w-0 max-w-full gap-1">متاح من<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="time" value={availableFrom} {...fields.props('from', 'حدد بداية التوفّر.')} required={!!availableUntil} onChange={e => { setAvailableFrom(e.target.value); if (!e.target.value && !availableUntil) fields.reset(); }} />{fields.hint('from')}</label>
+            <label className="grid min-w-0 max-w-full gap-1">متاح إلى<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="time" value={availableUntil} {...fields.props('until', 'حدد نهاية التوفّر.')} required={!!availableFrom} onChange={e => { setAvailableUntil(e.target.value); if (!e.target.value && !availableFrom) fields.reset(); }} />{fields.hint('until')}</label>
           </fieldset>
+          {saveIssue && <p role="alert" className="text-sm font-semibold text-red-700">{saveIssue}</p>}
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button
               type="button"
-              onClick={() => void draft.close(() => setIsModalOpen(false))}
+              onClick={() => void draft.close(closeForm)}
               className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl"
             >
               إلغاء
             </button>
             <button
               type="submit"
-              disabled={saving || !fullName.trim()}
+              disabled={saving}
               className="px-5 py-2 text-xs font-bold bg-blue-600 text-white rounded-xl hover:bg-blue-700 shadow-xs"
             >
               حفظ في الأرشيف
@@ -795,6 +808,9 @@ function AppearanceHistory({ entries, monthCount, showPaths }: {
                 <button type="button" className="min-h-11 text-start font-semibold text-blue-700 hover:underline" onClick={() => navigateTo.emit(showPaths.get(entry.episodeId)!)}>{entry.episodeTitle}</button>
               ) : <p className="mt-1 font-semibold">{entry.episodeTitle}</p>}
               {entry.topics.length > 0 && <p>{entry.topics.join('، ')}</p>}
+              <p>اختبار الاتصال · {entry.connectionQuality
+                ? ({ PASSED: 'ناجح', FAILED: 'متعثّر', PENDING: 'بانتظار الاختبار', NOT_REQUIRED: 'غير مطلوب' })[entry.connectionQuality]
+                : 'غير مسجل'}</p>
             </li>
           ))}
         </ul>

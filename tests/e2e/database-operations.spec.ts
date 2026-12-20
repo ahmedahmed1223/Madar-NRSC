@@ -112,6 +112,7 @@ test('database manager creates, verifies and downloads a selected snapshot and s
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       for (const theme of ['نهاري', 'ليلي']) {
+      if (width < 640) await page.locator('#workspace-account-button').click();
       await page.getByRole('button', { name: /^المظهر/ }).click();
       await page.getByRole('menuitemradio', { name: new RegExp(theme) }).click();
       await page.evaluate(() => Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined))));

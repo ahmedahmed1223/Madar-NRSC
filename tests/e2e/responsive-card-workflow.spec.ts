@@ -27,6 +27,7 @@ test('long Arabic card headings and unbroken tokens fit a full phone row in both
 
     for (const dark of [false, true]) {
       if (dark) {
+        await page.locator('#workspace-account-button').click();
         await page.getByRole('button', { name: /المظهر:/ }).first().click();
         await page.getByRole('menuitemradio', { name: /^ليلي/ }).click();
         await expect(page.locator('html')).toHaveClass(/dark/);

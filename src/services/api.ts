@@ -84,10 +84,10 @@ export function newsMatchUsesContent(news: NewsItem, query: string): boolean {
 
 /** Search indexes of the unified search, memoised per record id + updatedAt. */
 const GLOBAL_INDEX = {
-  news: createSearchIndex<NewsItem>({ id: (n) => n.id, version: versionOf, title: newsSearchTitle, body: (n) => [...newsSearchMetadata(n), htmlText(n.content)] }),
+  news: createSearchIndex<NewsItem>({ id: (n) => n.id, matchExactId: true, version: versionOf, title: newsSearchTitle, body: (n) => [...newsSearchMetadata(n), htmlText(n.content)] }),
   programs: createSearchIndex<Program & { createdAt?: string }>({ id: (p) => p.id, version: versionOf, title: (p) => [p.name], body: (p) => [p.description, p.presenterName, p.producerName] }),
   episodes: createSearchIndex<Episode & { createdAt?: string }>({ id: (e) => e.id, version: versionOf, title: (e) => [e.title], body: (e) => [e.description, e.programName, e.episodeNumber, e.broadcastDate] }),
-  guests: createSearchIndex<Guest & { createdAt?: string }>({ id: (g) => g.id, version: versionOf, title: (g) => [g.fullName], body: (g) => [g.organization, g.specialty, g.jobTitle] }),
+  guests: createSearchIndex<Guest & { createdAt?: string }>({ id: (g) => g.id, matchExactId: true, version: versionOf, title: (g) => [g.fullName], body: (g) => [g.organization, g.specialty, g.jobTitle] }),
   tasks: createSearchIndex<EditorialTask & { createdAt?: string }>({ id: (t) => t.id, version: versionOf, title: (t) => [t.title], body: (t) => [t.description, t.assigneeName, t.assignedToName] }),
   bulletins: createSearchIndex<Bulletin>({ id: (b) => b.id, version: versionOf, title: (b) => [b.title], body: (b) => [b.date, b.editorName, b.anchors, b.studioName, b.notes] }),
   cards: createSearchIndex<ProductionCard>({ id: (c) => c.id, version: versionOf, title: (c) => [c.title], body: (c) => [c.brief, c.ownerName, c.target?.title, c.steps.map((st) => st.assigneeName || '')] }),

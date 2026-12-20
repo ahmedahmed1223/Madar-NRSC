@@ -8,7 +8,10 @@ import { matchesQuery } from '../shared/search';
 import { AirDisplayControls } from '../components/onair/AirDisplayControls';
 import { OfflineAirPreparation } from '../components/onair/OfflineAirPreparation';
 import { AirScriptPanel } from '../components/onair/AirScriptPanel';
-import { evaluateBulletinReadiness, storyPresenter } from '../shared/bulletinReadiness';
+import { evaluateBulletinReadiness } from '../shared/bulletinReadiness';
+import { rundownWarning, segmentSignals, storySignals, type ReadinessSignals } from '../shared/rundownReadiness';
+import { RundownSignals } from '../components/rundown/RundownSignals';
+import { RundownGap } from '../components/onair/RundownGap';
 import { ReadinessPanel } from '../components/bulletins/ReadinessPanel';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { PrompterCorrectionCue } from '../components/onair/PrompterCorrectionCue';
@@ -29,10 +32,10 @@ import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
 import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
 import { type AirControlAction, canControlOnAir, CUE_PRESETS, Cue, formatClock, liveTiming, PRESENTER_INSTRUCTIONS } from '../shared/onair';
-import { usePresenterPaces } from '../hooks/usePresenterPaces';
+import { useAirDisplayTiming } from '../components/onair/useAirDisplayTiming';
 import { estimatedSegmentRead, presenterKey, rundownBackTimes } from '../shared/presenterTiming';
-import { bulletinTiming, clockOf, minutesOfDay, storyTiming, storyTypeOf } from '../shared/bulletins';
-import { episodeReadiness } from '../shared/production';
+import { clockOf, minutesOfDay, storyTiming, storyTypeOf } from '../shared/bulletins';
+import { episodeReadiness, segmentReadiness } from '../shared/production';
 import { stationTimeZone } from '../shared/dates';
 import { programmeSeconds, secondsUntilStart, stationWall } from '../shared/stationTime';
 import { DriftIndicator } from '../components/onair/DriftIndicator';
@@ -156,7 +159,7 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
 
 const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScreen, selectedShowId, onSelectShow }) => {
   const { isClassic } = useUiStyle();
-  useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'cues', 'requests', 'media', 'settings', 'users', 'notifications'], 1000);
+  useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'cues', 'requests', 'media', 'guests', 'settings', 'users', 'notifications'], 1000);
   const settings = apiService.getSettings();
   const departments = departmentsOf(settings);
   const labelDepartment = createDepartmentLabeler();
@@ -194,7 +197,8 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const [instructionText, setInstructionText] = useState('');
   const [instructionRecipient, setInstructionRecipient] = useState<{ showId: string; userId: string }>();
 
-  const episode = episodes.find((e) => e.id === episodeId) as Episode | undefined;
+  const { episode, paces, isBulletin, bulletin, bulletinStories, bulletinPlan } =
+    useAirDisplayTiming(episodes.find(e => e.id === episodeId) as Episode | undefined);
   const state = episode ? apiService.getOnAir(episode.id) : null;
   const rundown = (episode?.rundown || []).filter((s) => s && s.id);
   const live = state?.status === 'LIVE';
@@ -204,20 +208,14 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const rundownRows = rundown.map((segment, position) => ({ segment, position })).filter(({ segment, position }) =>
     (live && position === timing?.index) || matchesQuery(rundownQuery, segment.title, segment.presenterName));
   const untilStart = episode && !live && state?.status !== 'ENDED' ? secondsUntilStart(episode.broadcastDate, episode.startTime, nowMs, stationZone) : null;
-  const isBulletin = (episode as any)?.kind === 'bulletin';
-  const bulletin = isBulletin && episode ? apiService.getBulletins().find(b => b.id === episode.id) : undefined;
-  const bulletinStories = bulletin ? apiService.getBulletinStories(bulletin.id) : [];
   const showLength = bulletin?.plannedSeconds || programmeSeconds(episode);
-  const paces = usePresenterPaces();
-  const bulletinPace = (story: (typeof bulletinStories)[number]) => paces.get(presenterKey(bulletin ? storyPresenter(bulletin, story) : story.anchorName))?.wpm;
-  const bulletinPlan = bulletin && bulletinTiming(bulletin, bulletinStories, bulletinPace);
-  const bulletinForecast = bulletinPlan && bulletinStories.some(story => bulletinPace(story) && storyTiming(story).read)
-    ? bulletinPlan.rows : undefined;
+  const bulletinForecast = bulletinPlan?.rows;
+  const gap = <RundownGap episode={episode} planned={showLength} state={state} timing={timing} />;
   const programmeForecast = !isBulletin && episode?.startTime && showLength > 0 && rundown.some(segment => estimatedSegmentRead(segment, paces, episode.presenterName) !== null)
     ? rundownBackTimes(rundown, minutesOfDay(episode.startTime) * 60 + showLength, paces, episode.presenterName) : undefined;
   const currentOrFirst = timing?.current || rundown[0];
   const presenter = currentOrFirst?.presenterName || episode?.presenterName;
-  const readingPace = paces.get(presenterKey(presenter));
+  const readingPace = bulletin?.readingWpm ? { wpm: bulletin.readingWpm, samples: 0, sessions: 0 } : paces.get(presenterKey(presenter));
   const currentStory = bulletinStories.find(story => story.id === currentOrFirst?.id && story.status === 'APPROVED');
   const estimatedRead = currentStory && readingPace ? storyTiming(currentStory, readingPace.wpm).read || null
     : currentOrFirst ? estimatedSegmentRead(currentOrFirst, paces, presenter) : null;
@@ -228,7 +226,18 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const manuallySelected = instructionRecipient?.showId === episodeId ? instructionRecipient?.userId : undefined;
   const selectedRecipient = manuallySelected !== undefined && (manuallySelected === '' || presenters.some(user => user.id === manuallySelected)) ? manuallySelected : assigned || '';
   const activeSession = live && state ? { showId: state.episodeId, startedAt: state.startedAt } : undefined;
-  const issues = bulletin ? evaluateBulletinReadiness(bulletin, bulletinStories, apiService.getNews(), apiService.getMedia(), new Date(nowMs), stationZone, activeSession) : [];
+  const context = { requests: apiService.getRequests(), media: apiService.getMedia(), guests: apiService.getGuests(), timeZone: stationZone };
+  const issues = bulletin ? evaluateBulletinReadiness(bulletin, bulletinStories, apiService.getNews(), context.media, new Date(nowMs), stationZone, activeSession) : [];
+  const signals = new Map<string, ReadinessSignals>();
+  if (bulletin) {
+    for (const story of bulletinStories) signals.set(story.id, storySignals(story, issues, context));
+  } else {
+    for (const segment of rundown) signals.set(segment.id, segmentSignals(segment, segmentReadiness(segment, episode, context), context));
+  }
+  const warnOnTake = (index: number) => {
+    const warning = rundownWarning(signals.get(rundown[index].id));
+    if (warning) notify({ type: 'warning', message: `تنبيه جاهزية «${rundown[index].title}» · ${warning}` });
+  };
   const bulletinBlocked = isBulletin && (!bulletin || rundown.length === 0 || issues.some(issue => issue.severity === 'blocker'));
   const canOpenBulletin = RbacService.canOpenScreen(currentUser, 'bulletins');
   const bulletinPreflight = !live && bulletin && bulletinPlan && (
@@ -250,7 +259,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   ) : undefined;
   // A bulletin is ready when every story on air is approved; an episode when every department delivered.
   const readiness = episode && !isBulletin
-    ? episodeReadiness(episode, { requests: apiService.getRequests(), media: apiService.getMedia(), timeZone: stationZone })
+    ? episodeReadiness(episode, context)
     : null;
   const myCues = apiService
     .getCues()
@@ -276,7 +285,8 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   };
 
   const goTo = (index: number) => {
-    if (!episode || !live || !canControl || index < 0 || index >= rundown.length) return;
+    if (!episode || !live || !canControl || !connected || commandPending || index < 0 || index >= rundown.length) return;
+    warnOnTake(index);
     run(() => apiService.setOnAir(episode.id, 'LIVE', rundown[index].id));
   };
 
@@ -350,6 +360,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
       confirmLabel: 'بث المحتوى السابق', cancelLabel: 'إلغاء', danger: true,
     }))) return;
     if (readiness && !readiness.ready && !(await confirmDialog(`الحلقة غير مكتملة الجاهزية (النواقص: ${countLabel(readiness.blockers.length, EP_NOUNS.item)}). بدء البث رغم ذلك؟`))) return;
+    warnOnTake(0);
     if (!await run(() => apiService.setOnAir(episode.id, 'LIVE', rundown[0].id))) {
       void dataStore.pull();
     }
@@ -445,18 +456,19 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                 </div>
                 <div aria-live="off" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm font-bold text-slate-200 tabular-nums">
                   <span title={stationZone ? `بتوقيت المحطة (${displayZoneName(stationZone)})` : 'بتوقيت هذا الجهاز'}>
-                    الساعة <span className="text-white text-base">{wall.clock}</span>
+                    الساعة <span dir="ltr" className="inline-block min-w-[8ch] font-mono text-white text-base">{wall.clock}</span>
                   </span>
+                  {gap}
                   {timing ? (
                     <>
-                      <span>على الهواء <span className="text-white text-base">{formatClock(timing.onAirSeconds)}</span></span>
+                      <span>على الهواء <span dir="ltr" className="inline-block min-w-[8ch] font-mono text-white text-base">{formatClock(timing.onAirSeconds)}</span></span>
                       {showLength > 0 && (
-                        <span>المتبقي للبرنامج <span className="text-white text-base">{formatClock(Math.max(0, showLength - timing.onAirSeconds))}</span></span>
+                        <span>المتبقي للبرنامج <span dir="ltr" className="inline-block min-w-[8ch] font-mono text-white text-base">{formatClock(Math.max(0, showLength - timing.onAirSeconds))}</span></span>
                       )}
                     </>
                   ) : (
                     untilStart !== null && untilStart > 0 && untilStart < 24 * 3600 && (
-                      <span>حتى الهواء <span className="text-white text-base">{formatClock(untilStart)}</span></span>
+                      <span>حتى الهواء <span dir="ltr" className="inline-block min-w-[8ch] font-mono text-white text-base">{formatClock(untilStart)}</span></span>
                     )
                   )}
                 </div>
@@ -480,13 +492,13 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                       {timing.current.presenterName || ''}
                       {segmentGuests(timing.current).length ? ` · ${segmentGuests(timing.current).map((g) => g.guestName).join('، ')}` : ''}
                     </p>
-                    {estimatedRead !== null && readingPace && <p className="text-xs text-slate-300" title={`${readingPace.samples} قراءات في ${readingPace.sessions} عمليات بث`}>
+                    {estimatedRead !== null && readingPace && <p className="text-xs text-slate-300" title={bulletin?.readingWpm ? 'سرعة القراءة المحددة لهذه النشرة' : `${readingPace.samples} قراءات في ${readingPace.sessions} عمليات بث`}>
                       زمن الإلقاء المقدّر {formatClock(estimatedRead)} · {readingPace.wpm} كلمة/دقيقة
                     </p>}
                   </div>
                   <div className="text-center">
                     <span className="text-xs font-bold text-slate-300 block">المتبقي للفقرة</span>
-                    <span className={`text-5xl font-bold tabular-nums ${remainingCls}`} dir="ltr">
+                    <span className={`inline-block min-w-[9ch] font-mono text-3xl sm:text-5xl font-bold tabular-nums ${remainingCls}`} dir="ltr">
                       {formatClock(timing.remaining)}
                     </span>
                   </div>
@@ -584,6 +596,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                         <span className={`w-6 h-6 rounded-full flex items-center justify-center font-bold ${isCurrent ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-600'}`}>{i + 1}</span>
                         <span className="flex-1 min-w-0">
                           <strong className="block truncate text-slate-800">{seg.title}</strong>
+                          <RundownSignals signals={signals.get(seg.id)} />
                           <span className="text-slate-500">{seg.presenterName || ''}</span>
                           {forecast && <span className="block text-slate-600">أقصى بدء للحاق بنهاية البث <bdi>{clockOf(forecast.back)}</bdi></span>}
                           {estimate != null && estimate !== seg.durationSeconds && <span className="block text-slate-600">المدة المقدّرة <bdi>{formatClock(estimate)}</bdi></span>}
@@ -809,16 +822,17 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                   <span className="text-slate-300 font-medium">الساعة</span>
                   <span dir="ltr" className="font-mono text-white text-sm sm:text-base">{wall.clock}</span>
                 </span>
+                {gap}
                 {timing ? (
                   <>
                     <span className="rounded-xl border border-slate-700/80 bg-air-raised px-3 py-1.5 inline-flex items-center gap-2">
                       <span className="text-slate-300 font-medium">على الهواء</span>
-                      <span dir="ltr" className="font-mono text-white text-sm sm:text-base">{formatClock(timing.onAirSeconds)}</span>
+                      <span dir="ltr" className="min-w-[8ch] text-center font-mono text-white text-sm sm:text-base">{formatClock(timing.onAirSeconds)}</span>
                     </span>
                     {showLength > 0 && (
                       <span className="rounded-xl border border-slate-700/80 bg-air-raised px-3 py-1.5 inline-flex items-center gap-2">
                         <span className="text-slate-300 font-medium">المتبقي للبرنامج</span>
-                        <span dir="ltr" className="font-mono text-white text-sm sm:text-base">{formatClock(Math.max(0, showLength - timing.onAirSeconds))}</span>
+                        <span dir="ltr" className="min-w-[8ch] text-center font-mono text-white text-sm sm:text-base">{formatClock(Math.max(0, showLength - timing.onAirSeconds))}</span>
                       </span>
                     )}
                   </>
@@ -851,13 +865,13 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                     {timing.current.presenterName || ''}
                     {segmentGuests(timing.current).length ? ` · ${segmentGuests(timing.current).map((g) => g.guestName).join('، ')}` : ''}
                   </p>
-                  {estimatedRead !== null && readingPace && <p className="text-xs text-slate-300" title={`${readingPace.samples} قراءات في ${readingPace.sessions} عمليات بث`}>
+                  {estimatedRead !== null && readingPace && <p className="text-xs text-slate-300" title={bulletin?.readingWpm ? 'سرعة القراءة المحددة لهذه النشرة' : `${readingPace.samples} قراءات في ${readingPace.sessions} عمليات بث`}>
                     زمن الإلقاء المقدّر <span dir="ltr" className="font-mono">{formatClock(estimatedRead)}</span> · {readingPace.wpm} كلمة/دقيقة
                   </p>}
                 </div>
                 <div className="rounded-2xl border border-slate-700/80 bg-air-panel-2 px-5 py-4 text-center">
                   <span className="text-xs font-bold text-slate-300 block mb-1">المتبقي للفقرة</span>
-                  <span className={`font-mono text-4xl sm:text-5xl font-bold tabular-nums ${remainingCls}`} dir="ltr">
+                    <span className={`inline-block min-w-[9ch] font-mono text-3xl sm:text-5xl font-bold tabular-nums ${remainingCls}`} dir="ltr">
                     {formatClock(timing.remaining)}
                   </span>
                 </div>
@@ -973,6 +987,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                       <span className={`w-6 h-6 shrink-0 rounded-full flex items-center justify-center font-bold tabular-nums ${isCurrent ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{i + 1}</span>
                       <span className="flex-1 min-w-0">
                         <strong className="block truncate text-slate-900">{seg.title}</strong>
+                        <RundownSignals signals={signals.get(seg.id)} />
                         <span className="text-slate-500">{seg.presenterName || ''}</span>
                         {forecast && <span className="block text-slate-600">أقصى بدء للحاق بنهاية البث <bdi>{clockOf(forecast.back)}</bdi></span>}
                         {estimate != null && estimate !== seg.durationSeconds && <span className="block text-slate-600">المدة المقدّرة <bdi>{formatClock(estimate)}</bdi></span>}

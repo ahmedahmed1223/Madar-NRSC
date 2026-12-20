@@ -7,6 +7,7 @@ import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { checkEpisodeGraphics } from './episodeGraphics';
 import { checkBulletinOgrafUsage } from './bulletinOgrafUsage';
 import { checkEpisodeNewsLinks } from './episodeNewsLinks';
+import { checkEpisodeKnowledgeLinks, checkKnowledgeLinks } from './editorialIdeaBank';
 import { sanitizeChatInbox } from '../shared/chatInbox';
 import { chatReadsError, discardUnchangedLegacyChatReads } from '../shared/chat';
 import { recordWorkLogCompletion } from './workLogCompletions';
@@ -39,11 +40,14 @@ import { supportTrack } from '../shared/trackSupport';
 import { sameApprovedOgrafReference } from '../shared/ografStory';
 import { approvedOgrafReferenceSchema, canAttachApprovedOgraf } from './graphicsStudioDraftsRouter';
 import { findShow } from '../shared/bulletins';
+import { bookingScheduleConflict, showBookingConflict } from './bookingSchedule';
 import { alertCoverageFollowers } from './coverageFollowUp';
 import { alertForNewsKeywords } from './notifications';
 import { applyDeskHandoff, sameFieldDispatch } from './newsDesk';
 import { sameFieldUpdate } from '../shared/comments';
 import { stampEditorialReview } from './newsApproval';
+import { revokeDeliveryApproval, syncDeliveryApproval } from './newsDeliveryApproval';
+import { privilegedTotpChangeError } from './privilegedTotp';
 import { mergeCardChanges, recordStepWeights, stepTypesOf } from '../shared/productionCards';
 import { handoverDepartmentDecisions } from './settingsWorkImpact';
 import { cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
@@ -248,7 +252,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (op.op === 'upsert' && lock?.revokedAt && lock.userId === auth.user.id && Date.now() - Date.parse(lock.revokedAt) < 120_000) {
             return { ok: false, code: 'CONFLICT', message: 'حررت الإدارة القفل. راجع أحدث نسخة واطلب التحرير مجددًا', current };
           }
-          if (isLockActive(lock) && lock.userId !== auth.user.id) {
+          // Warnings never grant access, bypass deletion policy or merge a stale submission.
+          const advisory = (collection === 'news' || collection === 'bulletinStories') &&
+            op.op === 'upsert' && op.baseV === current.v && isPlainObject(op.d) && !op.d.deletedAt &&
+            !before?.deletedAt && context.lookup('settings', SINGLETON_ID)?.editorialLockMode === 'warn';
+          if (isLockActive(lock) && lock.userId !== auth.user.id && !advisory) {
             return {
               ok: false,
               code: 'CONFLICT',
@@ -287,6 +295,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
           const workUploadIds = collection === 'productionCards' || collection === 'tasks' ? workUploadIdsFromEntity(before) : [];
           const row = context.db.deleteRow(collection, id, auth.user.id)!;
+          if (collection === 'users' || collection === 'roles' || collection === 'settings') {
+            const issue = privilegedTotpChangeError(context.db);
+            if (issue) throw new SyncReject('FORBIDDEN', issue);
+          }
+          if (collection === 'news') revokeDeliveryApproval(context.db, id);
           if (purgeTrash) recordAuditEntry(context.db, auth.user, 'TRASH_PURGE', collection, id, 'WARNING',
             `حذف نهائي من السلة بعد التأكيد · نسخة ${current.v}`, ip);
           if (['users', 'productionCards', 'requests', 'tasks'].includes(collection)) {
@@ -462,6 +475,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'episodes' && !after.deletedAt) {
           checkEpisodeNewsLinks(context.db, auth, before, after);
+          checkEpisodeKnowledgeLinks(context.db, auth, before, after);
           checkEpisodeGraphics(context.db, auth, context.graphicsStudioDrafts === true, before, after);
         }
         if (collection === 'onAir') {
@@ -570,6 +584,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             }
           }
           checkBulletinOgrafUsage(context.db, auth, context.graphicsStudioDrafts === true, bulletin, before, after);
+          checkKnowledgeLinks(context.db, auth, before?.knowledgeRefs, after.knowledgeRefs, bulletin, bulletin?.status === 'PLANNING');
           after = stampBulletinMediaReview(context.db, before, stampBulletinStory(before, after, auth, bulletin));
         }
         if (collection === 'cues') after = stampCue(before, after, auth);
@@ -806,10 +821,24 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           const resource = context.db.getRow('resources', String(after.resourceId))?.d;
           if (!resource || resource.deletedAt) throw new SyncReject('INVALID', 'المورد غير موجود');
           if (resource.isActive === false && (!before || before.resourceId !== after.resourceId)) throw new SyncReject('INVALID', `${resource.name} خارج الخدمة حالياً`);
+          if (after.status !== 'CANCELLED' && (after.link?.kind === 'episode' || after.link?.kind === 'bulletin')) {
+            const target = after.link.kind === 'episode' ? 'episodes' : 'bulletins';
+            const show = context.lookup(target, after.link.id);
+            if (!show || show.deletedAt || !canRead(auth, target, show, context.lookup) ||
+                !stationBindingVisible(auth, show.stationId, context.lookup('settings', SINGLETON_ID))) {
+              throw new SyncReject('FORBIDDEN', 'موعد البث المرتبط غير متاح لهذا الحساب');
+            }
+          }
           const clash = context.db.listBookingConflicts(after)[0]?.d;
           if (clash) {
             throw new SyncReject('INVALID', BOOKING_CONFLICT_MESSAGE);
           }
+          const conflict = bookingScheduleConflict(context.db, after, resource);
+          if (conflict) throw new SyncReject('INVALID', conflict);
+        }
+        if ((collection === 'episodes' || collection === 'bulletins') && !after.deletedAt) {
+          const conflict = showBookingConflict(context.db, before, after, () => context.listData('resources'));
+          if (conflict) throw new SyncReject('INVALID', conflict);
         }
         if (collection === 'diary' && !after.deletedAt && (after.assigneeIds || []).length) {
           const known = new Set(context.listData('users').filter((u: any) => u.isActive !== false).map((u: any) => u.id));
@@ -862,6 +891,19 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           applyDeskHandoff(context.db, auth, before, after);
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if (collection === 'users' || collection === 'roles' ||
+          (collection === 'settings' && JSON.stringify(before?.departments) !== JSON.stringify(after.departments))) {
+          const issue = privilegedTotpChangeError(context.db);
+          if (issue) throw new SyncReject('FORBIDDEN', issue);
+        }
+        if (collection === 'news') {
+          if (restore) revokeDeliveryApproval(context.db, id);
+          else syncDeliveryApproval(context.db, before, row.d, auth.user.id);
+        }
+        if (collection === 'editLocks' && before && before.userId !== auth.user.id && incoming.explicit === true && isLockActive(before)) {
+          recordAuditEntry(context.db, auth.user, 'EDIT_LOCK_TAKEOVER', after.collection, after.entityId, 'WARNING',
+            `تولّى التحرير من ${before.userName}`, ip);
+        }
         if (newsStation?.binding) persistNewsStationBinding(context.db, id, newsStation.binding);
         if (rehearseProductionStation && productionStation?.binding) {
           persistProductionStationBinding(context.db, collection, id, productionStation.binding);

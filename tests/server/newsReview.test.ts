@@ -115,6 +115,7 @@ describe('quality pass and review claims on the server', () => {
       toStatus: 'NEEDS_REVISION', comment: 'صحح اسم المصدر' }] };
     expect(await write(admin, id, { ...returned, revisionFollowup: { at: 'fake', userId: 'invalid' } })).toMatchObject({ ok: false });
     expect(await write(admin, id, { ...returned, revisionFollowup: { at: 'fake', userId: assignee.id } })).toMatchObject({ ok: true });
+    expect(server.db.getRow('news', id)!.d.revisionFollowup.requestedByName).toBe(server.db.getRow('users', server.db.getCredentialsByEmail('admin@akhbar.tv')!.userId)!.d.fullName);
     const notice = server.db.listCollection('notifications').map(r => r.d).filter(n => n.linkUrl === '/news/' + id && n.message.includes('صحح اسم المصدر'));
     expect(notice.map(n => n.userId)).toEqual([assignee.id]);
     const receive = { revisionFollowup: { ...read().revisionFollowup, receivedAt: 'fake' } };

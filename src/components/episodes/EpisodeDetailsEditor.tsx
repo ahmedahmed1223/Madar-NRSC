@@ -3,6 +3,8 @@ import { Lock } from 'lucide-react';
 import type { Episode, User } from '../../types';
 import { FormPage } from '../common/FormPage';
 import { reviewStudioSlot } from './reviewStudioSlot';
+import { confirmDialog } from '../../services/dialogs';
+import { bookingStatusOf, episodeGuestList, guestClashes, guestKey } from '../../shared/episodePlan';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { useFormDraft } from '../../hooks/useFormDraft';
@@ -125,6 +127,12 @@ const ScopedEpisodeDetailsEditor: React.FC<ScopedEditorProps> = ({
     try {
       if (patchMovesSlot(patch)) {
         const moved = { ...episode, ...patch, id: episode.id };
+        const guests = episodeGuestList(moved).filter(g => bookingStatusOf(g) !== 'DECLINED');
+        const shows = guests.length ? apiService.getAirShows() : [];
+        const conflicts = guests.flatMap(g => guestClashes(moved, guestKey(g), shows).map(
+          other => `${g.guestName || 'ضيف'} · ${other.programName || other.title} · ${other.broadcastDate} · ${other.startTime}`));
+        if (conflicts.length && !await confirmDialog(`تعارض في مواعيد الضيوف\n${conflicts.join('\n')}\nهل تريد حفظ الموعد رغم التعارض؟`)) return;
+        if (!scopeStillCurrent()) return;
         // Bulletins in the same studio count too, not only other episodes.
         const decision = await reviewStudioSlot(moved, [...episodes, ...bulletinSlotsAround(moved.broadcastDate)], currentUser);
         if (decision === null) return;

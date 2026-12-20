@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Maximize, Minimize, Pause, Play, RefreshCw } from 'lucide-react';
+import { dataStore } from '../services/dataStore';
 import { useLiveData } from '../hooks/useLiveData';
 import { useAirConnection } from '../hooks/useAirConnection';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
@@ -16,13 +18,13 @@ export function WallboardView() {
   const { isClassic } = useUiStyle();
   const revision = useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'news', 'tasks', 'productionCards', 'settings'], 15_000);
   const connected = useAirConnection();
-  const [now, clock] = useState(Date.now);
+  const [currentTime, clock] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => clock(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  const data = useMemo(() => ({
+  const latest = useMemo(() => ({
     shows: apiService.getAirShows(),
     sessions: apiService.getOnAirStates(),
     news: apiService.getNews(),
@@ -30,9 +32,22 @@ export function WallboardView() {
     cards: apiService.getCards(),
     zone: stationTimeZone(apiService.getSettings().defaultTimezone),
   }), [revision]);
+  // Pause this display only. The shared store keeps receiving the latest data.
+  const access = useLiveData(['users', 'settings']);
+  const [snapshot, setSnapshot] = useState<{ data: typeof latest; at: number; access: number }>();
+  const paused = snapshot?.access === access ? snapshot : undefined;
+  const data = paused?.data ?? latest;
+  const now = paused?.at ?? currentTime;
+  const controls = <BoardControls paused={!!paused} onToggle={() =>
+    setSnapshot(paused ? undefined : { data: latest, at: currentTime, access })}
+    onRefresh={async () => {
+      if (!(await dataStore.verifySync())?.current) throw new Error('لم يؤكد الخادم التحديث');
+      setSnapshot(undefined);
+      clock(Date.now());
+    }} />;
   // Remember when the server link was last healthy, so a frozen screen says so instead of looking live.
   const lastLive = useRef(Date.now());
-  if (connected) lastLive.current = now;
+  if (connected && !paused) lastLive.current = now;
   const stale = !connected;
   const updatedLabel = new Date(lastLive.current).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'short' });
   const live = data.sessions.filter(session => session.status === 'LIVE');
@@ -59,13 +74,13 @@ export function WallboardView() {
   if (isClassic) {
     return (
       <main dir="rtl" className="theme-fixed min-h-dvh bg-slate-950 px-[max(1rem,3vw)] py-[max(1rem,3vh)] text-slate-100">
-        <ExitBoard />
+        {controls}
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
           <h1 className="no-strap text-2xl font-bold md:text-4xl">شاشة غرفة الأخبار</h1>
-          <time dir="ltr" aria-live="off" className="font-mono text-3xl tabular-nums sm:text-5xl">{new Date(now).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'medium' })}</time>
+          <time dir="ltr" aria-live="off" className="min-w-[11ch] text-end font-mono text-3xl tabular-nums sm:text-5xl">{new Date(now).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'medium' })}</time>
         </header>
         <div className="mt-4">
-          <AirSourceStatus connected={connected} />
+          {paused ? <PausedLabel /> : <AirSourceStatus connected={connected} />}
           {stale && <p role="status" className="mt-2 text-sm font-semibold text-amber-300">آخر تحديث مؤكد للبيانات: <bdi dir="ltr">{updatedLabel}</bdi> — قد تكون المعروضات متأخرة</p>}
         </div>
         {liveShows.length > 0 && (
@@ -129,17 +144,17 @@ export function WallboardView() {
 
   return (
     <main dir="rtl" className="theme-fixed min-h-dvh bg-air-base px-[max(1rem,3vw)] py-[max(1rem,3vh)] text-slate-100 flex flex-col gap-5">
-      <ExitBoard />
+      {controls}
       <header className="rounded-2xl border border-slate-800/90 bg-air-panel px-4 py-4 sm:px-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-cyan-400 animate-pulse" aria-hidden="true" />
             <h1 className="no-strap text-xl font-bold text-white sm:text-2xl md:text-3xl [overflow-wrap:anywhere]">شاشة غرفة الأخبار</h1>
           </div>
-          <AirSourceStatus connected={connected} tone="dark" />
+          {paused ? <PausedLabel /> : <AirSourceStatus connected={connected} tone="dark" />}
           {stale && <p role="status" className="text-sm font-semibold text-amber-300">آخر تحديث مؤكد للبيانات: <bdi dir="ltr">{updatedLabel}</bdi> — قد تكون المعروضات متأخرة</p>}
         </div>
-        <time dir="ltr" aria-live="off" className="font-mono text-2xl font-bold tracking-tight tabular-nums text-white sm:text-4xl md:text-5xl">
+        <time dir="ltr" aria-live="off" className="min-w-[11ch] text-end font-mono text-2xl font-bold tracking-tight tabular-nums text-white sm:text-4xl md:text-5xl">
           {new Date(now).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'medium' })}
         </time>
       </header>
@@ -261,6 +276,87 @@ export function WallboardView() {
   );
 }
 
-function ExitBoard() {
-  return <a href="/" className="fixed start-0 top-0 z-40 inline-flex min-h-11 items-center rounded-b-lg bg-slate-900 px-4 font-bold text-white transition-opacity [@media(hover:hover)]:opacity-0 hover:opacity-100 focus-visible:opacity-100">العودة إلى النظام</a>;
+function PausedLabel() {
+  return <p role="status" className="rounded-lg bg-amber-300 px-3 py-1.5 text-sm font-bold text-black">
+    العرض متوقف مؤقتًا · المواعيد والعدّادات ثابتة حتى الاستئناف
+  </p>;
+}
+
+function BoardControls({ paused, onToggle, onRefresh }: { paused: boolean; onToggle: () => void; onRefresh: () => Promise<void> }) {
+  const [visible, setVisible] = useState(false);
+  const [full, setFull] = useState(!!document.fullscreenElement);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const container = useRef<HTMLElement>(null);
+  const home = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    let timer: number;
+    let frame: number;
+    const show = () => {
+      setVisible(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!container.current?.querySelector(':focus-visible')) {
+          setVisible(false);
+          setError('');
+        }
+      }, 4500);
+    };
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' && event.key !== 'Escape') return;
+      if (event.key === 'Tab' && !container.current?.contains(document.activeElement)) {
+        event.preventDefault();
+        frame = window.requestAnimationFrame(() => home.current?.focus());
+      }
+      if (event.key === 'Escape' && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      show();
+    };
+    const change = () => { setFull(!!document.fullscreenElement); show(); };
+    window.addEventListener('pointermove', show, { passive: true });
+    window.addEventListener('pointerdown', show, { passive: true });
+    window.addEventListener('keydown', keyboard);
+    document.addEventListener('fullscreenchange', change);
+    return () => {
+      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', show);
+      window.removeEventListener('pointerdown', show);
+      window.removeEventListener('keydown', keyboard);
+      document.removeEventListener('fullscreenchange', change);
+    };
+  }, []);
+  if (!visible) return null;
+  const toggleFull = async () => {
+    setError('');
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch { setError('تعذر تغيير وضع ملء الشاشة في هذا المتصفح.'); }
+  };
+  const refresh = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try { await onRefresh(); }
+    catch { setError('تعذر تحديث البيانات. تحقّق من الاتصال.'); }
+    finally { setBusy(false); }
+  };
+  const action = 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 text-sm font-bold hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-cyan-300';
+  return <nav ref={container} aria-label="أدوات شاشة غرفة الأخبار"
+    className="fixed inset-x-2 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 mx-auto flex w-fit max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-1 rounded-2xl border border-slate-600 bg-slate-900 p-1.5 text-white shadow-xl">
+    <a ref={home} href="/" className={action}><ArrowRight className="size-4" aria-hidden />العودة إلى النظام</a>
+    <button type="button" className={action} onClick={toggleFull} aria-label={full ? 'مغادرة ملء الشاشة' : 'ملء الشاشة'}>
+      {full ? <Minimize aria-hidden className="size-5" /> : <Maximize aria-hidden className="size-5" />}
+      <span className="hidden sm:inline">{full ? 'مغادرة ملء الشاشة' : 'ملء الشاشة'}</span>
+    </button>
+    <button type="button" className={action} onClick={onToggle} disabled={busy} aria-label={paused ? 'استئناف التحديث' : 'إيقاف التحديث مؤقتًا'}>
+      {paused ? <Play aria-hidden className="size-5" /> : <Pause aria-hidden className="size-5" />}
+      <span className="hidden sm:inline">{paused ? 'استئناف التحديث' : 'إيقاف التحديث مؤقتًا'}</span>
+    </button>
+    <button type="button" className={action} onClick={refresh} aria-label="تحديث البيانات الآن" disabled={busy}>
+      <RefreshCw aria-hidden className={'size-5' + (busy ? ' motion-safe:animate-spin' : '')} />
+      <span className="hidden sm:inline">تحديث البيانات الآن</span>
+    </button>
+    {error && <span role="alert" className="basis-full px-2 text-center text-sm text-amber-300">{error}</span>}
+  </nav>;
 }

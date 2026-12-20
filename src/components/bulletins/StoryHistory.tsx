@@ -5,7 +5,15 @@ import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { confirmDialog } from '../../services/dialogs';
 import { apiFetch } from '../../services/http';
 import { dataStore } from '../../services/dataStore';
+import { EditorialReturnNote } from '../common/EditorialReturnNote';
 import { Modal } from '../common/Modal';
+
+function stage(story: BulletinStory) {
+  if (story.status === 'DRAFT' && story.returnNote) return 'مُعاد للتعديل';
+  if (story.status === 'READY') return 'قيد المراجعة';
+  if (story.status === 'APPROVED') return 'جاهز للهواء';
+  return storyStatusName(story.status);
+}
 
 interface Props {
   bulletinId: string;
@@ -63,14 +71,15 @@ export function StoryHistory({ bulletinId, storyId, allowRestore, onClose, onRes
       {preview && record && <>
         <label className="block text-sm font-semibold">النسخة المعروضة
           <select value={selection} disabled={saving || loading} onChange={event => setSelection(event.target.value)} className="mt-1 block w-full min-h-11 rounded-lg border border-slate-300 px-2">
-            <option value="current">النسخة الحالية ({record.current.v})</option>
-            {record.versions.map(entry => <option key={entry.version} value={entry.version}>النسخة {entry.version} · عدّلها لاحقًا {entry.changedByName || 'النظام'} · {new Date(entry.changedAt).toLocaleString(appLocale(), zoneOptions())}</option>)}
+            <option value="current">النسخة الحالية ({record.current.v}) · {stage(record.current.d)}</option>
+            {record.versions.map(entry => <option key={entry.version} value={entry.version}>النسخة {entry.version} · {stage(entry.data)} · عدّلها لاحقًا {entry.changedByName || 'النظام'} · {new Date(entry.changedAt).toLocaleString(appLocale(), zoneOptions())}</option>)}
           </select>
         </label>
         {record.versions.length === 0 && <p className="text-sm text-slate-600">تظهر النسخ السابقة بعد أول تعديل محفوظ.</p>}
         <section className="space-y-2 rounded-lg border border-slate-200 p-3">
           <h3 className="font-semibold break-words">{preview.slug}</h3>
-          <p className="text-sm text-slate-600">{storyStatusName(preview.status)} · ترتيب {preview.rank}</p>
+          <p className="text-sm text-slate-600">{stage(preview)} · ترتيب {preview.rank}</p>
+          {preview.status === 'DRAFT' && preview.returnNote && <EditorialReturnNote note={preview.returnNote} reviewer={preview.returnedByName} at={preview.returnedAt} />}
           <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words">{plainText(preview.script || '') || 'لا نص في هذه النسخة.'}</p>
         </section>
       </>}

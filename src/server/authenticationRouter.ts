@@ -6,6 +6,7 @@ import type { SyncService } from './sync';
 import { changeBus } from './changeBus';
 import { randomInt } from 'node:crypto';
 import { passwordPolicySnapshot, readAccountSecurityPolicy } from './accountSecurity';
+import { privilegedPermissions, privilegedTotpReadiness, protectedAccount } from './privilegedTotp';
 import { passwordRulesFromPolicy } from '../shared/accountSecurity';
 import { temporaryPassword } from '../shared/passwords';
 import { newId } from '../shared/ids';
@@ -107,6 +108,10 @@ export function authenticationRouter(options: {
         }
 
         let counter: number | null = null;
+        if (loginPolicy.requirePrivilegedTotp && !protectedAccount(cred) &&
+          privilegedPermissions.some(buildAuthContext(db, user, '').can)) {
+          throw new HttpError(403, 'تحتاج هذه الصلاحيات إلى التحقق بخطوتين. راجع مديرًا آخر لإعادة تهيئة حسابك.', 'TOTP_POLICY');
+        }
         if (cred.totpEnabled) {
           const code = typeof req.body?.totp === 'string' ? req.body.totp : '';
           if (!code) throw new HttpError(401, 'أدخل رمز التحقق من تطبيق المصادقة', 'TOTP_REQUIRED');
@@ -286,16 +291,19 @@ export function authenticationRouter(options: {
   const canAccessPolicy = [requirePermission('system.settings'), requirePermission('users.manage_roles_permissions')];
   const sendPolicy = (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ policy: policy(), attemptLimit: Math.min(20, config.loginRateLimitPer15Min) });
+    res.json({ ...accountSecurityPolicyState(db, config), totp: privilegedTotpReadiness(db) });
   };
   app.get('/api/v1/admin/account-security/policy', ...canAccessPolicy, sendPolicy);
   app.put('/api/v1/admin/account-security/policy', ...canAccessPolicy, async (req, res) => {
     const { version, attemptLimit } = accountSecurityPolicyState(db, config);
+    if ((req.body?.requirePrivilegedTotp !== undefined || req.body?.policyVersion !== undefined) && req.body?.policyVersion !== version) {
+      return res.status(409).json({ code: 'ACCOUNT_POLICY_CHANGED', error: 'حدّث سياسة الدخول قبل تغيير إلزام التحقق بخطوتين.' });
+    }
     const data = await sync.runBusiness(req.auth!, { kind: 'accountSecurityPolicy', input: {
       policy: req.body, expectedPolicyVersion: version, attemptLimit,
     } }, req.ip);
     res.setHeader('Cache-Control', 'no-store');
-    res.json(data);
+    res.json({ ...data, ...accountSecurityPolicyState(db, config), totp: privilegedTotpReadiness(db) });
   });
 
   app.get('/api/v1/users/:id/security', requirePermission('users.view'), (req: ApiRequest, res) => {

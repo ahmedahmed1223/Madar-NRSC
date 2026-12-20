@@ -198,6 +198,11 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
               </div>
             </header>
             {playable ? (isPlaying(id) ? <MonitorPlayer key={id} channel={channel} muted={sound !== id}
+              onPlayback={station.canEdit ? playing => {
+                void apiFetch('/api/v1/monitor-room/' + encodeURIComponent(station.id) + '/playback', {
+                  method: 'POST', json: { revision: station.config.revision, channelId: id, playing },
+                }).catch(() => undefined);
+              } : undefined}
               onStatus={playing => { if (playing) setConnectedAt(previous => ({ ...previous, [id]: new Date().toISOString() })); }} />
               : <div className={stage + ' grid place-items-center text-sm'}><div className="grid justify-items-center gap-2 text-slate-200"><Pause size={20} aria-hidden="true" />البث متوقف</div></div>)
               : <p className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">البث متاح من صفحة المصدر.</p>}

@@ -38,6 +38,7 @@ import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { isLockActive, lockIdFor, parseEditLockId } from '../shared/collections';
 import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
+import { newsDeliveryRouter } from './newsDelivery';
 import { graphicsStudioDraftsRouter } from './graphicsStudioDraftsRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
@@ -199,6 +200,7 @@ function securityHeaders(config: AppConfig) {
     "media-src 'self' data: blob: https:",
     "connect-src 'self'",
     "frame-ancestors 'self'",
+    ...(config.graphicsStudioUrl ? ["frame-src 'self' " + new URL(config.graphicsStudioUrl).origin] : []),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -523,7 +525,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   // What the administrator follows day to day: sessions, storage, people, content and background jobs.
   app.get('/api/v1/admin/overview', requirePermission('system.settings'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: adminOverview(db, config, Date.now(), req.auth!.can('users.view')) });
+    res.json({ success: true, data: adminOverview(db, config, Date.now(), req.auth!.can('users.view'), req.auth!) });
   });
 
   app.get('/api/v1/admin/sessions', requirePermission('users.view'), requirePermission('audit.view'), (req: ApiRequest, res) => {
@@ -559,13 +561,14 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       logger.error('could not record media transfer audit', { id: record.id, action });
     }
   };
+  app.use('/api/v1/news-delivery', newsDeliveryRouter(db, config.newsDestinations));
   app.use('/api/v1/external-intake', externalIntakeRouter(db, config));
 
   const pilot = config.experimentalEvidenceReplay && !config.isProduction ? options : undefined;
   app.use('/api/v1/media-archive', mediaArchiveRouter(db, audit, pilot?.evidenceLocalScorer));
   app.use('/api/v1/aq-tasks/settings', aqTasksAdminRouter(db, sync));
   app.use('/api/v1/media-projects', mediaProjectsRouter(db));
-  if (config.experimentalGraphicsStudioDrafts) app.use('/api/v1/graphics-studio/drafts', graphicsStudioDraftsRouter(db, config.graphicsUpstreamPilot));
+  if (config.experimentalGraphicsStudioDrafts) app.use('/api/v1/graphics-studio/drafts', graphicsStudioDraftsRouter(db, config.graphicsUpstreamPilot, config.graphicsStudioUrl, config.graphicsWorkerQueue));
   app.use('/api/v1/media', mediaTranscriptionRouter(db, config, () => changeBus.emit('rev', db.currentRev())));
 
   app.use('/api/v1/media/resumable', requirePermission('media.upload'), requireModule('media'),
@@ -1273,7 +1276,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   // --- Agency wire feeds -----------------------------------------------------
 
   app.get('/api/v1/wires/status', requirePermission('news.view'), requireModule('news'), (_req, res) => {
-    res.json({ success: true, data: { pollMinutes: config.wires.pollMinutes, retentionDays: config.wires.retentionDays, feeds: getFeedStatus() } });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, data: { pollMinutes: config.wires.pollMinutes, retentionDays: config.wires.retentionDays, feeds: getFeedStatus(db) } });
   });
 
   const wireRefreshLimiter = createRateLimiter({

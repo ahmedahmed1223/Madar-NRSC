@@ -14,6 +14,7 @@ import { cardsAwaitingMyDecision, issuesInScope, managerScope, stationDayStrip, 
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { localDateString } from '../../shared/dates';
 import { DashboardMetrics } from './DashboardMetrics';
+import { ScheduleConflicts } from '../planning/ScheduleConflicts';
 
 interface TodayStatusPanelProps {
   currentUser: User;
@@ -163,6 +164,7 @@ export const TodayStatusPanel: React.FC<TodayStatusPanelProps> = ({ currentUser,
         </span>
       </div>
 
+      <ScheduleConflicts scope={scope} />
       <DashboardMetrics label="مؤشرات حالة اليوم" metrics={metrics.map(({ target, ...metric }) => ({
         ...metric,
         onSelect: target === 'today-stations' && !strip.length ? undefined : () => jump(target),

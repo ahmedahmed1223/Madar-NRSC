@@ -2,6 +2,8 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import { flushSync } from 'react-dom';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { authClient, SessionInfo } from './services/authClient';
+import { clearTerminalSession, hasTerminalDrafts, sharedTerminalEnabled } from './services/sharedTerminal';
+import { confirmDialog } from './services/dialogs';
 import { dataStore } from './services/dataStore';
 import { ApiError, setPasswordChangeHandler, setUnauthorizedHandler } from './services/http';
 import { interruptNewsTrashMoves } from './services/newsTrash';
@@ -24,7 +26,7 @@ const App = lazy(() => import('./App'));
 type Phase = 'checking' | 'login' | 'change-password' | 'loading-data' | 'ready' | 'error' | 'offline' | 'signing-out';
 
 const FullScreenMessage: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="theme-fixed min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans text-white" dir="rtl">
+  <div className="theme-fixed min-h-screen bg-[var(--madar-login-backdrop)] flex items-center justify-center p-4 font-sans text-white" dir="rtl">
     <div className="flex flex-col items-center gap-3 text-sm font-semibold text-center">{children}</div>
   </div>
 );
@@ -41,8 +43,10 @@ function OfflineMessage({ retry, workLog }: { retry: () => void; workLog?: () =>
   return (
     <FullScreenMessage>
       <AlertTriangle className="w-8 h-8 text-amber-400" aria-hidden="true" />
-      <span role="status">غير متصل بالخادم. ستظل مسوداتك المحلية محفوظة، ويعيد مدار التحقق من الجلسة تلقائيًا عند عودة الاتصال.</span>
-      <OfflineAccessStatus />
+      <span role="status">{sharedTerminalEnabled()
+        ? 'تحتاج هذه الجلسة إلى الاتصال. سيعيد مدار المحاولة تلقائيًا.'
+        : 'غير متصل بالخادم. ستظل مسوداتك المحلية محفوظة، ويعيد مدار التحقق من الجلسة تلقائيًا عند عودة الاتصال.'}</span>
+      {!sharedTerminalEnabled() && <OfflineAccessStatus />}
       <button type="button" onClick={retry} className="min-h-11 rounded-lg border border-slate-500 px-4">إعادة محاولة الاتصال</button>
       {workLog && <button type="button" onClick={workLog} className="min-h-11 rounded-lg bg-blue-700 px-4 font-bold text-white">فتح سجل العمل دون اتصال</button>}
       {airPrepared && <a
@@ -70,6 +74,7 @@ export default function AppShell() {
   const [workLogStatus, setWorkLogStatus] = useState<OfflineWorkspaceReadiness>('preparing');
   const [offlineTab, setOfflineTab] = useState<OfflinePersonalTab>('achievements');
   const openWorkLog = (tab: OfflinePersonalTab = 'achievements') => {
+    if (sharedTerminalEnabled()) return;
     workLogOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setOfflineTab(tab); setWorkLogStarted(true); setWorkLogOpen(true);
   };
@@ -84,7 +89,7 @@ export default function AppShell() {
     saveAutomaticOfflineWorkspace(enabled);
     setAutomaticOffline(enabled);
   }, []);
-  useFieldUploadSession(phase === 'ready' ? authClient.getSession()?.user.id : undefined);
+  useFieldUploadSession(phase === 'ready' && !sharedTerminalEnabled() ? authClient.getSession()?.user.id : undefined);
   const [workLogReady, setWorkLogReady] = useState(false);
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -94,7 +99,7 @@ export default function AppShell() {
     return () => window.removeEventListener('storage', sync);
   }, []);
   useEffect(() => {
-    if (phase !== 'offline') return;
+    if (phase !== 'offline' || sharedTerminalEnabled()) return;
     let active = true;
     void offlineWorkLogProtection().then(protection => {
       if (!active) return;
@@ -108,7 +113,7 @@ export default function AppShell() {
     return () => { active = false; };
   }, [phase, automaticOffline]);
   useEffect(() => {
-    if (phase === 'ready' && automaticOffline) setWorkLogStarted(true);
+    if (phase === 'ready' && automaticOffline && !sharedTerminalEnabled()) setWorkLogStarted(true);
   }, [phase, automaticOffline]);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -215,7 +220,7 @@ export default function AppShell() {
   }, [enter]);
 
   const handleLogin = async (email: string, password: string, totp?: string, rememberMe?: boolean) => {
-    const session = await authClient.login(email, password, totp, rememberMe);
+    const session = await authClient.login(email, password, totp, rememberMe && !sharedTerminalEnabled());
     setNotice(null);
     await enter(session);
   };
@@ -232,6 +237,17 @@ export default function AppShell() {
       } catch {
         // unsent edits stay queued in this browser for the next sign-in
       }
+      if (sharedTerminalEnabled()) {
+        if (dataStore.pendingCount()) {
+          setLogoutError('هناك تغييرات لم يؤكدها الخادم بعد. أبقِ الصفحة مفتوحة وأعد المحاولة بعد المزامنة.');
+          return;
+        }
+        if (hasTerminalDrafts() && !await confirmDialog({
+          title: 'مسودات مؤقتة في هذه الصفحة',
+          message: 'ستُحذف المسودات غير المرسلة عند الخروج. اختر البقاء لحفظها على الخادم أولًا.',
+          confirmLabel: 'تجاهل المسودات والخروج', cancelLabel: 'البقاء', danger: true,
+        })) return;
+      }
       try {
         outcome = await authClient.logout(() => {
           const session = authClient.getSession();
@@ -239,6 +255,7 @@ export default function AppShell() {
           // Unmount the authenticated workspace before clearing its session and local copies.
           flushSync(() => { lockWorkLog(); setPhase('signing-out'); });
           dataStore.stop();
+          clearTerminalSession();
         });
         if (outcome === 'cancelled') return;
       } catch {
@@ -273,7 +290,7 @@ export default function AppShell() {
     </Suspense>
   </div>;
 
-  const screen = (content: React.ReactNode) => <><div inert={workLogOpen || undefined}>{content}</div>{offlineWorkLog}</>;
+  const screen = (content: React.ReactNode) => <><div inert={workLogOpen || (loggingOut && sharedTerminalEnabled()) || undefined}>{content}</div>{offlineWorkLog}</>;
   if (phase === 'signing-out') return <FullScreenMessage><span role="status">جارٍ إكمال تسجيل الخروج…</span></FullScreenMessage>;
   if (phase === 'checking' || phase === 'loading-data') {
     return screen(
@@ -284,7 +301,7 @@ export default function AppShell() {
     );
   }
 
-  if (phase === 'offline') return screen(<OfflineMessage retry={() => retryBoot.current()} workLog={workLogReady ? () => openWorkLog() : undefined} />);
+  if (phase === 'offline') return screen(<OfflineMessage retry={() => retryBoot.current()} workLog={workLogReady && !sharedTerminalEnabled() ? () => openWorkLog() : undefined} />);
 
   if (phase === 'login') return screen(<LoginView onLogin={handleLogin} notice={notice}
     automaticOffline={automaticOffline} onAutomaticOfflineChange={changeAutomaticOffline} />);

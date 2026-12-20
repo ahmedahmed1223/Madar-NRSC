@@ -6,21 +6,60 @@ import { cardState, isCardLate } from '../shared/productionCards';
 import { evaluatePermission, type RoleDefinition } from '../shared/rbac';
 import { departmentsOf } from '../shared/departments';
 import { stationsOf } from '../shared/stations';
-import type { AdminOverview } from '../shared/adminOverview';
+import type { AdminOverview, IntegrationHealth } from '../shared/adminOverview';
+import { MEDIA_STORAGE_SERVICES, storageOf } from '../shared/storage';
+import type { AuthContext } from './auth';
+import { cloudTarget, healthSnapshot, observedTarget } from './integrationHealth';
+import { accessibleDestinations, destinationTarget } from './mediaDestinations';
+import { channelTarget, visibleMonitorStations } from './monitorRoomRouter';
+import { moduleAllowed } from './moduleAccess';
 import { SESSION_RECENT_MINUTES } from '../shared/adminSessions';
 import { deploymentWarnings } from './deploymentChecks';
 import { backupScheduleHealth } from './databaseDiagnostics';
 
-/** Permissions whose holders should protect their account with two-step verification. */
-const PRIVILEGED = ['system.settings', 'system.database_manage', 'users.manage_roles_permissions', 'users.suspend_delete'];
+import { privilegedPermissions, protectedAccount } from './privilegedTotp';
 const LOW_DISK_BYTES = 2 * 1024 ** 3;
 
+function integrationsFor(db: NewsroomDatabase, auth: AuthContext): IntegrationHealth[] {
+  const snapshot = healthSnapshot(db);
+  const rows: IntegrationHealth[] = [];
+  if (auth.can('news.view') && moduleAllowed(auth, 'news')) {
+    for (const { d } of db.listCollection('sources')) {
+      if (!d?.feedUrl || !d.feedEnabled || d.deletedAt) continue;
+      rows.push(snapshot(observedTarget('feed', d.id, d.feedUrl, d.monitorTransport), d.name));
+    }
+  }
+  if (auth.can('media.view') && moduleAllowed(auth, 'media')) {
+    const storage = storageOf(db.getRow('settings', 'singleton')?.d);
+    for (const target of ['dropbox', 'gdrive', 'share'] as const) {
+      if (storage[target].enabled || storage.primaryMedia === (target === 'share' ? 'nas' : target)) {
+        rows.push(snapshot(cloudTarget(db, target), MEDIA_STORAGE_SERVICES[target]));
+      }
+    }
+    for (const d of accessibleDestinations(db, auth)) {
+      const label = MEDIA_STORAGE_SERVICES[d.provider] + ' · ' + d.label;
+      rows.push(snapshot(destinationTarget(d, 'read'), label));
+      if (d.writable) rows.push(snapshot(destinationTarget(d, 'write'), label));
+    }
+  }
+  for (const station of visibleMonitorStations(db, auth) ?? []) {
+    for (const channel of station.config.channels) {
+      if (channel.enabled && channel.format !== 'external') {
+        rows.push(snapshot(channelTarget(station.id, channel), station.name + ' · ' + channel.name));
+      }
+    }
+  }
+  return rows.sort((a, b) => b.failures - a.failures || a.label.localeCompare(b.label, 'ar'));
+}
+
 /** One read-only report for the administrator: who is signed in, storage, people, content and background jobs. */
-export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Date.now(), canViewAccounts = false): AdminOverview {
+export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Date.now(), canViewAccounts = false, auth?: AuthContext): AdminOverview {
   const users = db.listCollection('users').map((r) => r.d).filter((u) => u && !u.deletedAt);
   const names = new Map<string, string>(users.map((u) => [u.id, u.fullName]));
   const roles = db.listCollection('roles').map((r) => r.d) as RoleDefinition[];
-  const stations = stationsOf(db.getRow('settings', 'singleton')?.d);
+  const settings = db.getRow('settings', 'singleton')?.d;
+  const stations = stationsOf(settings);
+  const departments = departmentsOf(settings);
 
   const byUser = new Map<string, AdminOverview['sessions']['list'][number]>();
   const sessions = db.listSessions(new Date(now).toISOString());
@@ -48,7 +87,7 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
   const active = users.filter((u) => u.isActive !== false);
   const credentials = new Map(active.map((u) => [u.id, db.getCredentials(u.id)]));
   const privilegedWithout2fa = active
-    .filter((u) => PRIVILEGED.some((p) => evaluatePermission(u, p, roles, departmentsOf(db.getRow('settings', 'singleton')?.d))) && !credentials.get(u.id)?.totpEnabled)
+    .filter((u) => privilegedPermissions.some((p) => evaluatePermission(u, p, roles, departments)) && !protectedAccount(credentials.get(u.id)))
     .map((u) => ({ id: u.id, name: u.fullName }));
 
   const cards = db.listCollection('productionCards').map((r) => r.d).filter((c) => c && !c.deletedAt && c.status === 'OPEN');
@@ -59,6 +98,17 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
   const jobs = jobRuns(now);
   const alerts: AdminOverview['alerts'] = deploymentWarnings(db, config).map(({ level, text, owner, remedy, impact }) =>
     ({ level, text, owner, remedy, impact }));
+  let integrations: IntegrationHealth[] = [];
+  if (auth?.can('system.settings')) {
+    try {
+      integrations = integrationsFor(db, auth);
+      const repeated = integrations.filter(row => row.failures >= 2).length;
+      if (repeated) alerts.push({ level: 'error', text: 'تعطّل متكرر في عمليات التكامل (' + repeated + ')',
+        remedy: 'راجع العمليات المتعثّرة في «صحة التكاملات» أدناه. يظهر نجاح الاستعادة عند أول عملية ناجحة من النوع نفسه.' });
+    } catch {
+      alerts.push({ level: 'warning', text: 'تعذّرت قراءة صحة التكاملات.', remedy: 'راجع إعدادات الوجهات والقنوات ثم أعد الفحص.' });
+    }
+  }
   if (!db.isHealthy()) alerts.push({ level: 'error', text: 'فحص قاعدة البيانات لم ينجح؛ راجع «قاعدة البيانات» وأنشئ نسخة احتياطية.' });
   for (const job of jobs) {
     if (!job.incident || job.incident.resolvedAt) continue;
@@ -86,12 +136,17 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
     alerts.push({ level: 'warning', text: 'النسخ الاحتياطي المجدول متوقف. راجع إعدادات التخزين.',
       remedy: backup.primaryDisabled ? 'اختر وجهة للنسخ الاحتياطية ثم راجع خيار تشغيل النسخ المجدولة.'
         : 'راجع خيار «تشغيل النسخ الاحتياطية المجدولة» وتحقّق من وصول النسخة إلى الوجهة المختارة.' });
+  } else if (backup.lastDelivery?.status === 'failed' || (backup.lastAttempt?.status === 'failed' &&
+    (!backup.lastDelivery || backup.lastAttempt.at >= backup.lastDelivery.at))) {
+    alerts.push({ level: 'error', text: 'فشل النسخ الاحتياطي أو تسليم النسخة في المحاولة الأخيرة.',
+      owner: 'مسؤول النسخ الاحتياطي', since: backup.lastDelivery?.status === 'failed' ? backup.lastDelivery.at : backup.lastAttempt?.at,
+      remedy: 'راجع سجل النسخ والوجهة الآن. تحقّق من تسليم نسخة كاملة بعد الإصلاح.' });
   } else if (backup.overdue) {
     alerts.push({ level: 'warning', text: 'لا يوجد تسليم ناجح لنسخة كاملة خلال آخر ' + backup.intervalHours + ' ساعة.',
       lastSuccessAt: backup.lastDelivery?.status === 'ok' ? backup.lastDelivery.at : undefined,
       owner: 'مسؤول النسخ الاحتياطي', remedy: 'افتح «قاعدة البيانات» وراجع آخر محاولة ووجهة التسليم. اختبر الاستعادة من النسخة الكاملة في بيئة منفصلة.' });
   }
-  if (privilegedWithout2fa.length) alerts.push({ level: 'warning', text: `${privilegedWithout2fa.length} من أصحاب الصلاحيات الإدارية بلا تحقق بخطوتين.`,
+  if (privilegedWithout2fa.length) alerts.push({ level: 'warning', text: `${privilegedWithout2fa.length} من أصحاب صلاحيات الإدارة أو اعتماد الأخبار أو نشرها بلا تحقق بخطوتين.`,
     remedy: 'راجع الأسماء في «الحسابات» أدناه واطلب من كل مسؤول تفعيل «التحقق بخطوتين» من حسابه ثم أعد الفحص.' });
   const pendingPasswords = active.filter((u) => credentials.get(u.id)?.mustChangePassword);
   const mustChangePassword = pendingPasswords.length;
@@ -111,7 +166,7 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
       locked: active.filter((u) => (credentials.get(u.id)?.lockedUntil || '') > new Date(now).toISOString()).length,
       mustChangePassword,
       ...(canViewAccounts ? { pendingPasswordUsers: pendingPasswords.map(u => ({ id: u.id, name: u.fullName })) } : {}),
-      privilegedWithout2fa,
+      privilegedWithout2fa: canViewAccounts ? privilegedWithout2fa : [],
     },
     content: {
       stations: stations.length,
@@ -124,6 +179,7 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
       groups: db.listCollection('conversations').filter((r) => r.d && !r.d.deletedAt).length,
       notificationsWaiting,
     },
+    integrations,
     jobs,
     alerts,
   };

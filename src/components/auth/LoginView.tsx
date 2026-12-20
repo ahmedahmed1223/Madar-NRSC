@@ -8,6 +8,7 @@ import { applyColorPalette, applyOrganizationUiStyle } from '../../services/them
 import { ThemeToggle } from '../common/ThemeToggle';
 import { FirstAdministratorForm } from './FirstAdministratorForm';
 import { OfflineAccessStatus } from './OfflineAccessStatus';
+import { setSharedTerminal, sharedTerminalEnabled } from '../../services/sharedTerminal';
 import { LoginSetupPanel } from './LoginSetupPanel';
 import React, { useEffect, useRef, useState } from 'react';
 import { Mail, Lock, LogIn, AlertCircle, Loader2, Users, ChevronDown } from 'lucide-react';
@@ -27,6 +28,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
+  const [onlineOnly, setOnlineOnly] = useState(sharedTerminalEnabled);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [needsCode, setNeedsCode] = useState(false);
@@ -142,20 +144,20 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     // Password managers and WebKit can fill a field before React receives an input event.
-    void submit(emailInput.current?.value ?? initialEmail, passwordInput.current?.value ?? '', needsCode ? code.trim() : undefined, rememberMe);
+    void submit(emailInput.current?.value ?? initialEmail, passwordInput.current?.value ?? '', needsCode ? code.trim() : undefined, rememberMe && !onlineOnly);
   };
 
   return (
-    <div role="main" aria-label="دخول مدار" className="login-page relative isolate min-h-dvh flex items-start justify-center px-4 py-16 sm:pb-12 sm:pt-[max(3rem,calc((100dvh-44rem)/2))] font-sans" dir="rtl">
+    <div role="main" aria-label="دخول مدار" className="login-page relative isolate min-h-dvh flex items-start justify-center px-4 pt-12 pb-5 sm:pt-[max(3rem,calc((100dvh-47rem)/2))] font-sans" dir="rtl">
       <div aria-hidden className="theme-fixed absolute inset-0 -z-10 bg-[var(--madar-login-backdrop)]" />
       {/* Appearance before sign-in, in the top corner (the end side), clear of the card. */}
       <div className="absolute top-3 end-3">
         <ThemeToggle onDark />
       </div>
-      <section className="w-full max-w-md flex flex-col gap-5" aria-label="الدخول إلى مدار">
+      <section className="w-full max-w-md flex flex-col gap-3" aria-label="الدخول إلى مدار">
       <StationClock variant="hero" onDark />
-      <div className="w-full bg-white border border-slate-200 rounded-2xl p-5 sm:p-8">
-        <div className="flex items-center gap-3 mb-6">
+      <div className="w-full bg-white border border-slate-200 rounded-2xl p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-4">
           <img src={APP_ICON_URL} alt="" width={48} height={48} className="size-12 shrink-0 rounded-xl" />
           <div>
             <h1 className="font-sans text-3xl font-bold text-slate-900 leading-tight">{APP_NAME}</h1>
@@ -171,7 +173,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
         {administratorCreated && (
           <p role="status" className="mb-4 rounded-lg bg-blue-50 p-3 text-xs font-semibold text-blue-800">أُنشئ حساب المسؤول. سجّل الدخول به لإكمال الإعداد.</p>
         )}
-        {!creatingAdministrator && <form onSubmit={handleSubmit} aria-busy={isSubmitting} className="space-y-5">
+        {!creatingAdministrator && <form onSubmit={handleSubmit} aria-busy={isSubmitting} className="space-y-3">
           <div className="space-y-1">
             <h2 className="text-lg font-bold text-slate-900">{needsCode ? 'التحقق بخطوتين' : 'تسجيل الدخول'}</h2>
             <p className="text-sm text-slate-600">{needsCode ? 'أدخل الرمز المكوّن من ستة أرقام من تطبيق المصادقة.' : 'استخدم بريدك المؤسسي وكلمة المرور للمتابعة.'}</p>
@@ -224,7 +226,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
           </div>
 
           {!needsCode && <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg px-1 py-1 text-sm text-slate-800">
-            <input type="checkbox" checked={rememberMe} disabled={isSubmitting}
+            <input type="checkbox" checked={rememberMe} disabled={isSubmitting || onlineOnly}
               onChange={event => setRememberMe(event.target.checked)} aria-labelledby="remember-login-label" aria-describedby="remember-login-hint"
               className="mt-0.5 size-5 shrink-0 accent-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" />
             <span className="grid min-w-0 gap-0.5">
@@ -234,11 +236,27 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
           </label>}
 
           {!needsCode && <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-1 text-sm text-slate-700">
-            <input type="checkbox" checked={!automaticOffline} disabled={isSubmitting}
+            <input type="checkbox" checked={!automaticOffline || onlineOnly} disabled={isSubmitting || onlineOnly}
               onChange={event => onAutomaticOfflineChange(!event.target.checked)}
               className="size-5 shrink-0 accent-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" />
-            <span>جهاز مشترك · جهّز العمل دون اتصال يدويًا</span>
+            <span>جهاز مشترك · {onlineOnly ? 'تجهيز العمل دون اتصال معطّل' : 'جهّز العمل دون اتصال يدويًا'}</span>
           </label>}
+          {!needsCode && (!automaticOffline || onlineOnly) && (
+            <label className="flex min-h-11 items-start gap-3 px-1 py-1.5 text-sm text-slate-700">
+              <input type="checkbox" checked={onlineOnly} disabled={isSubmitting} aria-labelledby="online-only-title"
+                aria-describedby="online-only-detail" className="mt-0.5 size-5 shrink-0 accent-blue-600"
+                onChange={event => {
+                  const selected = event.target.checked;
+                  if (!setSharedTerminal(selected)) return setError('تعذّر حفظ اختيار هذا الجهاز. تحقّق من إعدادات التخزين.');
+                  setOnlineOnly(selected);
+                  if (selected) setRememberMe(false);
+                }} />
+              <span className="grid gap-0.5">
+                <span id="online-only-title" className="font-semibold">جلسة متصلة فقط</span>
+                <span id="online-only-detail" className="text-xs text-slate-600">يعطّل تذكّر الدخول وحفظ طابور المزامنة على الجهاز. احفظ عملك على الخادم قبل إغلاق الصفحة.</span>
+              </span>
+            </label>
+          )}
 
 
           {needsCode && (
@@ -287,7 +305,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
             <p className="leading-relaxed">اطلب من مدير النظام إصدار كلمة مرور مؤقتة من «المستخدمون والصلاحيات». ستختار كلمة جديدة عند أول دخول، وتحلّ الكلمة الجديدة محل كل ما سبقها. إن ظهر لك قفل مؤقت فانتظر مدته أو اطلب من المدير رفعه.</p>
           </details>
         </form>}
-        {!creatingAdministrator && !needsCode && <OfflineAccessStatus />}
+        {!creatingAdministrator && !needsCode && !onlineOnly && <OfflineAccessStatus />}
 
         {(setupError || setupMode) && <div className={creatingAdministrator ? undefined : 'mt-4'}>
           {setupError && <div className="flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-slate-200 px-3 py-1 text-sm text-slate-700">

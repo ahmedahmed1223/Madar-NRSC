@@ -20,6 +20,7 @@ test('the editorial dashboard opens a story by keyboard', async ({ browser }) =>
 test('manager overview moves keyboard focus to the selected detail on a narrow screen', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 320, height: 780 } });
   try {
+    await page.getByRole('tab', { name: 'مؤشرات الإدارة', exact: true }).click();
     const overview = page.getByTestId('today-status');
     const metric = overview.getByRole('button', { name: /^نشرات وحلقات/ });
     await metric.focus();

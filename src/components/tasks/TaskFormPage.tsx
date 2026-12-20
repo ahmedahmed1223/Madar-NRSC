@@ -13,6 +13,7 @@ import { TaskScheduleFields } from './TaskScheduleFields';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import { BLOCKED_REASON_LIMIT, INITIAL_STATUS_OPTIONS } from './taskUiHelpers';
 import { useFormDraft } from '../../hooks/useFormDraft';
+import { useFieldIssues } from '../../hooks/useFieldIssues';
 import { confirmUnsavedDiscard } from '../../hooks/useUnsavedChangesGuard';
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
 import { TaskWritingField } from './TaskWritingField';
@@ -138,6 +139,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [saving, setSaving] = useState(false);
   const [savingBridgeStatus, setSavingBridgeStatus] = useState(false);
   const formBusy = saving || savingBridgeStatus;
+  const fields = useFieldIssues(isOpen);
   const [saveError, setSaveError] = useState('');
   const guided = guidedAssignment && canAssign && !editingTask;
   const [step, setStep] = useState<AssignmentStep>(0);
@@ -285,7 +287,13 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       else moveToStep(2);
       return;
     }
-    if (!title.trim()) { setSaveError('أدخل عنوان المهمة.'); return; }
+    const invalid = (key: string, message: string) => {
+      const control = e.currentTarget.querySelector<HTMLElement>('#' + key);
+      if (!control) return setSaveError(message);
+      setSaveError('');
+      fields.report(key, message, control);
+    };
+    if (!title.trim()) return invalid('task-title-input', 'أدخل عنوان المهمة.');
     if (!guided && !e.currentTarget.reportValidity()) return;
     if (leaseBlocked || saving || !(editingTask ? canManage(editingTask) : canCreateTask)) return;
     const reason = blockedReason.trim();
@@ -295,20 +303,17 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       return;
     }
     if (status === 'BLOCKED' && workflow?.requireBlockedReason && !reason && (normalizeTaskStatus(editingTask?.status) !== 'BLOCKED' || !!editingTask?.blockedReason)) {
-      setSaveError('أدخل سبب توقف المهمة.');
-      return;
+      return invalid('task-blocked-reason', 'أدخل سبب توقف المهمة.');
     }
     if (!bridgeManaged && !(editingTask ? optionsFor(editingTask, true) : INITIAL_STATUS_OPTIONS).some(option => option.value === status)) {
       setSaveError('الحالة المختارة غير متاحة لهذه المهمة. اختر حالة من القائمة.');
       return;
     }
     if (assigneeError) {
-      setSaveError(assigneeError);
-      return;
+      return invalid(allowPool && !effectiveAssigneeId ? 'task-pool-department' : 'task-assignee-input', assigneeError);
     }
     if (!deadline && (!editingTask || !!editingTask.dueDate || !!dueDate)) {
-      setSaveError('حدد موعد تسليم صالحًا.');
-      return;
+      return invalid('task-due-date-input', 'حدد موعد تسليم صالحًا.');
     }
     const enteringComplete = editingTask && normalizeTaskStatus(editingTask.status) !== status && (status === 'IN_REVIEW' || status === 'COMPLETED');
     const cfError = customFieldError(!editingTask ? 'create' : enteringComplete ? 'complete' : 'update');
@@ -394,9 +399,10 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const pastDueOpenTask = Number.isFinite(selectedDeadline) && selectedDeadline < now && !isTaskClosed(status);
 
   return (
-    <FormPage
+    <FormPage drawer={!guided && !editingTask}
       isOpen={isOpen}
       draft={draft}
+      closeDisabled={formBusy}
       onClose={() => { if (formBusy) return false; onClose(); }}
       title={guided ? 'معالج التكليف' : editingTask ? 'تعديل المهمة' : canAssign ? 'إسناد مهمة جديدة' : 'مهمة جديدة لنفسي'}
       maxWidth="md"
@@ -454,6 +460,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
             <TaskWritingField label="العنوان" value={title} onChange={setTitle} maxLength={240}>
               <input
                 id="task-title-input"
+                {...fields.props('task-title-input', 'أدخل عنوان المهمة.')}
                 type="text"
                 required
                 value={title}
@@ -462,6 +469,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:ring-2 focus:ring-blue-500"
               />
             </TaskWritingField>
+            {fields.hint('task-title-input')}
             {!guided && !editingTask && matchingTemplates.length > 0 && <TaskTemplatePicker templates={matchingTemplates} categories={activeCategories}
               onApply={applyTemplate} />}
           </div>}
@@ -513,6 +521,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 <select
                   id="task-assignee-input"
                   value={assigneeId}
+                  {...fields.props('task-assignee-input', 'اختر مسؤولًا نشطًا عن المهمة.')}
                   onChange={(e) => setAssigneeId(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 bg-white"
                 >
@@ -529,6 +538,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                   ))}
                 </select>
               )}
+              {fields.hint('task-assignee-input')}
             </div>}
           </div>}
 
@@ -538,6 +548,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               <label htmlFor="task-pool-department" className="block text-xs font-bold text-slate-700 mb-1">القسم المستهدف للاستلام</label>
               <select
                 id="task-pool-department"
+                {...fields.props('task-pool-department', 'اختر قسمًا ضمن نطاق إدارتك.')}
                 value={departmentId}
                 onChange={(e) => setDepartmentId(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 bg-white"
@@ -545,6 +556,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 <option value="">{teamIds ? 'اختر القسم المستهدف' : 'متاحة لجميع الأقسام'}</option>
                 {activeDepartments.map((d) => <option key={d.id} value={d.id}>{location.department(d.id) || d.name}</option>)}
               </select>
+              {fields.hint('task-pool-department')}
             </div>
           )}
 
@@ -588,6 +600,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
             <label className="block space-y-1 text-xs font-bold text-slate-700">
               سبب التوقف
               <textarea
+                id="task-blocked-reason"
+                {...fields.props('task-blocked-reason', 'أدخل سبب توقف المهمة.')}
                 value={blockedReason}
                 onChange={(event) => setBlockedReason(event.target.value)}
                 maxLength={BLOCKED_REASON_LIMIT}
@@ -595,6 +609,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                 rows={3}
               />
+              {fields.hint('task-blocked-reason')}
             </label>
             <label className="grid gap-1 text-xs font-bold">مسؤول إزالة العائق
               <select className="min-h-11 rounded-lg border px-2" value={blockerOwner} onChange={e => setBlockerOwner(e.target.value)}>
@@ -734,14 +749,17 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
             </div>
             <input
               id="task-due-date-input"
+              {...fields.props('task-due-date-input', 'حدد موعد تسليم صالحًا.')}
               type="datetime-local"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-blue-500"
               dir="ltr"
             />
+            {fields.hint('task-due-date-input')}
             {canAssign && !bridgeManaged && <label className="mt-2 grid gap-1 text-xs font-bold">الجهد المقدّر بالدقائق
-              <input type="number" min={1} max={100000} value={estimate} onChange={e => setEstimate(e.target.value)} className="min-h-11 rounded-lg border px-2" />
+              <input type="number" min={1} max={100000} {...fields.props('estimate', 'أدخل عددًا صحيحًا من 1 إلى 100000 دقيقة.')} value={estimate} onChange={e => setEstimate(e.target.value)} className="min-h-11 rounded-lg border px-2" />
+              {fields.hint('estimate')}
             </label>}
             {pastDueOpenTask && <p role="status" className="mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">موعد التسليم الذي اخترته مضى، والمهمة ما زالت مفتوحة.</p>}
           </div>

@@ -509,7 +509,8 @@ export function createProductionApi(deps: ApiDomainDeps) {
   function copyStoriesToBulletin(storyIds: string[], bulletinId: string): number {
     const source = getStored<BulletinStory[]>(COLLECTIONS.bulletinStories.storageKey, []).filter((x) => storyIds.includes(x.id));
     source.sort(byRank).forEach((x) => {
-      const { id: _id, rank: _r, status: _s, approvedById: _a, approvedByName: _n, approvedAt: _t, writerId: _w, writerName: _wn, createdAt: _c, floated: _f, killed: _k, approvals: _ap, returnNote: _rn, deletedAt: _d, ...rest } = x;
+      const { id: _id, rank: _r, status: _s, approvedById: _a, approvedByName: _n, approvedAt: _t, writerId: _w, writerName: _wn, createdAt: _c, floated: _f, killed: _k, approvals: _ap,
+        returnNote: _rn, returnedById: _rb, returnedByName: _rbn, returnedAt: _ra, deletedAt: _d, ...rest } = x;
       saveBulletinStory({ ...rest, bulletinId, sourceStoryId: x.id, status: 'DRAFT' });
     });
     return source.length;

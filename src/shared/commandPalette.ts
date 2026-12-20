@@ -1,4 +1,4 @@
-import { matchesQuery } from './search';
+import { matchesRecordQuery } from './search';
 import { ENTITY_ID_PATTERN } from './collections';
 
 /**
@@ -139,7 +139,7 @@ export function screenAllows(nav: string, can: (permission: string) => boolean):
 
 /** Screens the user may open whose name or keywords match the query (all of them when it is empty). */
 export function matchScreens(query: string, can: (permission: string) => boolean): QuickScreen[] {
-  return QUICK_SCREENS.filter((s) => screenAllows(s.nav, can) && matchesQuery(query, s.label, s.keywords));
+  return QUICK_SCREENS.filter((s) => screenAllows(s.nav, can) && matchesRecordQuery(query, s.nav, s.label, s.keywords));
 }
 
 export const SHORTCUT_LIMIT = 8;

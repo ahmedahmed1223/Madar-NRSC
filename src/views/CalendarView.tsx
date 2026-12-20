@@ -8,6 +8,7 @@ import { workCalendarDays } from '../shared/workCalendar';
 import { stationName, stationsOf } from '../shared/stations';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { apiService } from '../services/api';
+import { ScheduleConflicts } from '../components/planning/ScheduleConflicts';
 import { exportDocument } from '../services/documents/exportDoc';
 import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
@@ -526,6 +527,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       )}
 
+      <ScheduleConflicts dates={viewMode === 'STUDIO' ? [anchor] : visibleDates}
+        station={selectedStation} studio={selectedStudio}
+        slots={filteredSlots.map(slot => ({ ...slot, stationId: stationOfSlot(slot) }))} />
       {/* Studio clashes this week, each with links to both bookings */}
       <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
         هامش تجهيز الاستوديو بالدقائق

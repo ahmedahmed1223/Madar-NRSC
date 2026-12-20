@@ -6,6 +6,9 @@ on:
       - 'tests/fixtures/ograf-certification/**'
       - 'tests/fixtures/ograf-output-rehearsal/**'
       - 'src/server/graphicsCertificationTransfer.ts'
+      - 'src/server/graphicsWorkerQueue.ts'
+      - 'integrations/ograf-studio/**'
+      - 'tests/server/graphicsWorkerQueue.test.ts'
 permissions:
   contents: read
 jobs:
@@ -38,6 +41,7 @@ jobs:
           mkdir "$stage/node_modules/jszip"
           cp node_modules/jszip/dist/jszip.min.js "$stage/node_modules/jszip/index.js"
           cp -R node_modules/{playwright,playwright-core} "$stage/node_modules/"
+          echo "$STUDIO_COMMIT" > "$stage/revision"
           cp "$fixture/run.mjs" "$stage"
           cp -R tests/fixtures/ograf-output-rehearsal "$stage/"
           cd "$studio"
@@ -80,7 +84,8 @@ jobs:
           MADAR_SYNTHETIC_OGRAF_RECEIPT="$RUNNER_TEMP/verified.json" \
           MADAR_SYNTHETIC_OGRAF_SOURCE="$RUNNER_TEMP/frozen.ogs" \
           MADAR_SYNTHETIC_OGRAF_BUILD="$STUDIO_COMMIT" \
-          npm test -- tests/server/graphicsStudioDrafts.test.ts
+          MADAR_SYNTHETIC_OGRAF_STAGE="$RUNNER_TEMP/studio-smoke" \
+          npm test -- tests/server/graphicsStudioDrafts.test.ts tests/server/graphicsWorkerQueue.test.ts
       - name: Remove any timed-out synthetic renderer
         if: always()
         run: docker rm -f madar-ograf-smoke >/dev/null 2>&1 || true

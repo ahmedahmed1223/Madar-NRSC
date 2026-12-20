@@ -402,6 +402,7 @@ export interface RundownSegment {
   guestId?: string;
   guestName?: string;
   scriptText: string;
+  knowledgeRefs?: import('../shared/editorialKnowledge').KnowledgeLink[];
   script?: string;
   videoAssetUrl?: string;
   /** Library items used by the segment (the edited package, stills, audio). */
@@ -702,7 +703,8 @@ export interface AuditLog {
   createdAt?: string;
 }
 
-export interface StationEditorialDefaults {
+export interface StationEditorialDefaults extends Partial<Record<import('../shared/editorialReadiness').ReadinessKey, import('../shared/editorialReadiness').ReadinessProfile>> {
+  editorialLockMode?: 'strict' | 'warn';
   newsApprovalPolicy?: 'direct' | 'quality' | 'independent';
   urgentApprovalException?: boolean;
   defaultSegmentDurationSeconds?: number;
@@ -710,6 +712,8 @@ export interface StationEditorialDefaults {
   breakingDurationHours?: number;
   /** Zero permits field reporters to enter an unrestricted line. */
   fieldBreakingLineLimit?: number;
+  wireSourceMinimum?: number;
+  wireWindowMinutes?: number;
   deskDutyPolicy?: 'auto' | 'required' | 'all';
   deskBackupMinutes?: number;
   deskChiefMinutes?: number;

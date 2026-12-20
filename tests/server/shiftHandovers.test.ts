@@ -80,6 +80,24 @@ it('publishes immutably and creates an explicitly linked correction with its own
   expect(correction.body.row.receipts).toEqual([]);
   expect((await post(manager, '', draft('bad-correction', { departmentId: 'graphics', supersedesId: 'published' }))).status).toBe(403);
 });
+it('preserves the publication snapshot after edits and hides it on permission withdrawal', async () => {
+  const { db } = server;
+  const id = 'news-snapshot-qa';
+  db.writeRow('news', id, { id, title: 'Original headline', status: 'UNDER_REVIEW' }, 0, null);
+  const made = await post(author, '', draft('fixed-brief', { references: [{ collection: 'news', id, note: '' }] }));
+  const published = await post(author, '/fixed-brief/publish', { baseV: made.body.row.v });
+  expect(published.status).toBe(200);
+  db.writeRow('news', id, { id, title: 'New headline', status: 'APPROVED' }, 0, null);
+  const read = async () => (await author.get('/api/v1/shift-handovers/fixed-brief').expect(200)).body.row.d;
+  const visible = await read();
+  expect(visible.publicationDigest).toBe(published.body.row.d.publicationDigest);
+  expect(visible.references[0]).toMatchObject({ title: 'New headline', atPublication: { title: 'Original headline', status: 'UNDER_REVIEW' } });
+  const user = db.getRow('users', authorId)!;
+  try {
+    db.writeRow('users', authorId, { ...user.d, customPermissions: ['!news.view'] }, user.p, null);
+    expect((await read()).references).toEqual([{ available: false }]);
+  } finally { db.writeRow('users', authorId, user.d, user.p, null); }
+});
 it('projects hidden references in list detail and version conflicts without target metadata', async () => {
   server.db.writeRow('news', 'secret-reference', { id: 'secret-reference', title: 'Secret title' }, 0, null);
   const made = await post(author, '', draft('projection', { references: [{ collection: 'news', id: 'secret-reference', note: 'Secret note' }] }));
@@ -119,6 +137,13 @@ it('reading never acknowledges and explicit receipts require recipient membershi
   expect(first.status).toBe(200);
   const again = await post(recipient, '/published/acknowledge', { note: 'Do not overwrite' });
   expect(again.body.receipt).toEqual(first.body.receipt);
+  const events = server.db.listCollection('auditLogs').filter(e => e.d.targetId === 'published' &&
+    ['SHIFT_HANDOVER_PUBLISH', 'SHIFT_HANDOVER_RECEIPT'].includes(e.d.actionType));
+  const signature = first.body.row.d.publicationDigest;
+  expect(signature).toMatch(/^[a-f0-9]{64}$/);
+  expect(events).toHaveLength(2);
+  expect(events.every(e => e.d.details.includes(signature))).toBe(true);
+  expect(events.find(e => e.d.actionType === 'SHIFT_HANDOVER_RECEIPT')!.d.userId).toBe(recipientId);
   expect((await recipient.get('/api/v1/shift-handovers/published')).body.row.receipts).toHaveLength(1);
   server.db.deleteRow('roster', `incoming-${recipientId}`, null);
   expect((await post(recipient, '/published/acknowledge', { note: '' })).status).toBe(403);

@@ -7,7 +7,7 @@ const root = '/api/v1/graphics-studio/drafts';
 const pathOf = (id: string) => root + '/' + encodeURIComponent(id);
 
 export const listGraphicsDrafts = (signal?: AbortSignal) =>
-  apiFetch<{ items: GraphicsDraftSummary[] }>(root, { signal, cache: 'no-store' });
+  apiFetch<{ items: GraphicsDraftSummary[]; studioUrl?: string; isolatedCertification?: boolean }>(root, { signal, cache: 'no-store' });
 export const openGraphicsDraft = (id: string, signal?: AbortSignal) =>
   apiFetch<GraphicsDraft>(pathOf(id), { signal, cache: 'no-store' });
 export const saveGraphicsDraft = (id: string, revision: number, source: string, signal?: AbortSignal) =>

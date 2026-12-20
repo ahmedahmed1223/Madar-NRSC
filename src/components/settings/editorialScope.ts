@@ -1,16 +1,24 @@
 import type { NewsPriority, StationEditorialDefaults } from '../../types';
+import { readinessProfiles } from '../../shared/editorialReadiness';
 import { newsApprovalLabels } from '../../shared/newsApproval';
 import { stationPlacementLabel, type Station } from '../../shared/stations';
 
 export type Overrides = Record<string, StationEditorialDefaults>;
 export type EditorialKey = keyof StationEditorialDefaults;
 export const editorialLabels: Record<EditorialKey, string> = {
+  newsReadiness: 'وزن الجاهزية · خبر',
+  urgentReadiness: 'وزن الجاهزية · خبر عاجل',
+  reportReadiness: 'وزن الجاهزية · تقرير مصوّر',
+  studioReadiness: 'وزن الجاهزية · قراءة الاستوديو',
+  editorialLockMode: 'قفل تحرير الأخبار وقصص النشرات',
   newsApprovalPolicy: 'مسار اعتماد الأخبار',
   urgentApprovalException: 'السماح باستثناء العاجل من التدقيق',
   defaultSegmentDurationSeconds: 'الزمن الافتراضي للفقرة (ثانية)',
   defaultNewsPriority: 'أولوية الخبر الافتراضية',
   breakingDurationHours: 'مدة العاجل الافتراضية (ساعة)',
   fieldBreakingLineLimit: 'حد أحرف سطر العاجل الميداني',
+  wireSourceMinimum: 'الحد الأدنى لمصادر القصة المتصاعدة',
+  wireWindowMinutes: 'فترة رصد القصة المتصاعدة (دقيقة)',
   deskDutyPolicy: 'تنبيه الديسك عند وصول عاجل ميداني',
   deskBackupId: 'المحرر البديل',
   deskBackupMinutes: 'مهلة تنبيه البديل (دقيقة)',
@@ -26,11 +34,14 @@ export const priorityLabels: Record<NewsPriority, string> = {
 
 export const deskDutyLabels = { auto: 'المناوبون عند وجود جدول', all: 'جميع المخوّلين', required: 'المناوبون فقط' };
 export function displayEditorialValue(key: EditorialKey, value: unknown, accountName?: (id: string) => string | undefined) {
+  if (key.endsWith('Readiness')) return readinessProfiles[value as keyof typeof readinessProfiles];
+  if (key === 'editorialLockMode') return value === 'warn' ? 'التنبيه فقط' : 'القفل الصارم';
   if (key === 'newsApprovalPolicy') return newsApprovalLabels[value as keyof typeof newsApprovalLabels];
   if (key === 'urgentApprovalException') return value ? 'مسموح بسبب موثّق' : 'غير مسموح';
   if (key === 'deskDutyPolicy') return deskDutyLabels[value as keyof typeof deskDutyLabels];
   if (key === 'deskBackupId' || key === 'deskChiefId') return value ? accountName?.(String(value)) ?? 'حساب غير متاح' : 'بلا تصعيد';
   if (key === 'fieldBreakingLineLimit' && value === 0) return 'بلا حد';
+  if (key === 'wireSourceMinimum' && value === 0) return 'معطّل';
   if (key === 'bulletinReminderMinutes') return value ? String(value) + ' د' : 'معطّل';
   if (key === 'editorAssistantEnabled') return value ? 'مفعّل' : 'معطّل';
   if (key === 'defaultNewsPriority') return priorityLabels[value as NewsPriority];

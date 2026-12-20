@@ -75,7 +75,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2">
                 <div className="flex items-center gap-1">
                   <label htmlFor="news-headline-input" className="text-xs font-bold text-slate-700">
-                    العنوان الرئيسي للمادة الصحفية *
+                    العنوان الرئيسي<span className="max-sm:sr-only"> للمادة الصحفية</span> *
                   </label>
                   {onSuggest && <FieldTool icon={WandSparkles} label="اقتراح عنوان الخبر" disabled={toolsDisabled} onClick={() => onSuggest('title')} />}
                 </div>
@@ -92,7 +92,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                     }`}
                   >
                     <bdi dir="ltr">{title.length}/75</bdi> حرف{' '}
-                    {title.length >= 30 && title.length <= 75 ? '(طول مثالي للبث)' : title.length > 75 ? '(طويل نسبياً)' : ''}
+                    <span className="max-sm:sr-only">{title.length >= 30 && title.length <= 75 ? '(طول مثالي للبث)' : title.length > 75 ? '(طويل نسبياً)' : ''}</span>
                   </span>
                   {title && (
                     <button
@@ -126,13 +126,13 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                   aria-invalid={contentError?.field === 'title' || undefined}
                   aria-describedby={contentError?.field === 'title' ? 'news-content-error' : undefined}
                   placeholder="اكتب عنواناً جذاباً ودقيقاً يصف جوهر الحدث..."
-                  className="block w-full resize-none overflow-hidden leading-snug pl-10 pr-4 py-3 bg-white border border-slate-300 aria-[invalid=true]:border-rose-500 rounded-xl text-base font-bold text-slate-800 placeholder:font-normal placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                  className="block w-full resize-none overflow-hidden leading-snug pl-12 pr-4 py-3 bg-white border border-slate-300 aria-[invalid=true]:border-rose-500 rounded-xl text-base font-bold text-slate-800 placeholder:font-normal placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
                 />
                 {title && !readOnly && (
                   <button
                     type="button"
                     onClick={() => onTitleChange('')}
-                    className="absolute left-3 top-2.5 p-1.5 text-slate-500 hover:text-rose-600 rounded-full hover:bg-slate-100"
+                    className="absolute left-1 top-1 grid min-h-11 min-w-11 place-items-center text-slate-500 hover:text-rose-600 rounded-full hover:bg-slate-100"
                     title="مسح العنوان"
                     aria-label="مسح العنوان"
                   >
