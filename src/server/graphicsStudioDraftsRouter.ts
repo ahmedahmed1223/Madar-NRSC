@@ -192,15 +192,24 @@ export const approvedOgrafReferenceSchema = z.strictObject({
   candidateId: z.uuid(), revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
 });
 
-export function canAttachApprovedOgraf(db: NewsroomDatabase, actor: AuthContext, ref: ApprovedOgrafReference,
+function approvedForTarget(db: NewsroomDatabase, actor: AuthContext, ref: ApprovedOgrafReference,
   target: { stationId?: unknown; ownerStationId?: unknown }) {
   const scope = approvedIndexScope(actor);
-  return !!scope && actor.can('media.view') && !assignedWorkOnly(actor.can) &&
-    (target.stationId ?? target.ownerStationId) === scope.stationId &&
-    (target.ownerStationId == null || target.ownerStationId === scope.stationId) &&
-    scopedApprovedCandidate(db, scope, ref.candidateId, ref.revision) !== null;
+  if (!scope || !actor.can('media.view') || assignedWorkOnly(actor.can) ||
+      (target.stationId ?? target.ownerStationId) !== scope.stationId ||
+      (target.ownerStationId != null && target.ownerStationId !== scope.stationId)) return null;
+  return scopedApprovedCandidate(db, scope, ref.candidateId, ref.revision);
 }
 
+export function canAttachApprovedOgraf(db: NewsroomDatabase, actor: AuthContext, ref: ApprovedOgrafReference,
+  target: { stationId?: unknown; ownerStationId?: unknown }) {
+  return approvedForTarget(db, actor, ref, target) !== null;
+}
+
+export function approvedEditorialFieldsForTarget(db: NewsroomDatabase, actor: AuthContext, ref: ApprovedOgrafReference,
+  target: { stationId?: unknown; ownerStationId?: unknown }) {
+  return approvedForTarget(db, actor, ref, target)?.candidate.evidence?.editorialFields ?? null;
+}
 export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
   const router = Router();
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });

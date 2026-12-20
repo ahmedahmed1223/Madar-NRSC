@@ -1,3 +1,4 @@
+import { sameOgrafEditorialUsage, type OgrafEditorialUsage } from './ografEditorialFields';
 import { storyOgrafTemplates } from './ografTemplateCatalog.mjs';
 
 export { storyOgrafTemplates };
@@ -40,10 +41,11 @@ export type ApprovedOgrafReference = { candidateId: string; revision: number };
 export function sameApprovedOgrafReference(a?: ApprovedOgrafReference | null, b?: ApprovedOgrafReference | null) {
   return a == null ? b == null : b != null && a.candidateId === b.candidateId && a.revision === b.revision;
 }
-type CueSource = { approvedOgraf?: ApprovedOgrafReference | null; ografCue?: StoryOgrafCue | null; clipMediaId?: string; clipUrl?: string; clipSeconds?: number };
+type CueSource = { approvedOgrafUsage?: OgrafEditorialUsage | null; approvedOgraf?: ApprovedOgrafReference | null; ografCue?: StoryOgrafCue | null; clipMediaId?: string; clipUrl?: string; clipSeconds?: number };
 export function ografRevisionChanged(before: CueSource | null | undefined, after: CueSource) {
   if (!before) return false;
-  if (!sameApprovedOgrafReference(before.approvedOgraf, after.approvedOgraf)) return true;
+  if (!sameApprovedOgrafReference(before.approvedOgraf, after.approvedOgraf) ||
+      !sameOgrafEditorialUsage(before.approvedOgrafUsage, after.approvedOgrafUsage)) return true;
   const pinned = before.approvedOgraf != null || after.approvedOgraf != null;
   if (!pinned && !before.ografCue && !after.ografCue) return false;
   const a = before.ografCue;

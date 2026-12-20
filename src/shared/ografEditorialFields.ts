@@ -45,3 +45,41 @@ export function projectOgrafEditorialFields(schema: unknown): OgrafEditorialFiel
   const parsed = ografEditorialFieldsSchema.safeParse(fields);
   return parsed.success ? parsed.data : null;
 }
+
+const usageValues = z.array(z.strictObject({
+  key: z.string().regex(keyPattern).refine(key => !reserved.has(key)),
+  text: z.string().min(1).max(maxCharacters).refine(text => text === text.trim() && !control.test(text)),
+})).max(maxFields).refine(items => new Set(items.map(item => item.key)).size === items.length);
+const milliseconds = z.number().int().min(0).max(86_400_000);
+export const ografEditorialUsageSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('static'), values: usageValues }),
+  z.strictObject({
+    mode: z.literal('timed'), values: usageValues, uploadId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+    inMs: milliseconds, outMs: milliseconds,
+  }),
+]).refine(usage => usage.mode === 'static' || usage.inMs < usage.outMs);
+export type OgrafEditorialUsage = z.infer<typeof ografEditorialUsageSchema>;
+
+export function ografEditorialValuesMatch(usage: OgrafEditorialUsage, fields: OgrafEditorialFields, requireComplete: boolean) {
+  const definitions = new Map(fields.map(item => [item.key, item]));
+  const values = new Set(usage.values.map(item => item.key));
+  return usage.values.every(({ key, text }) => {
+    const def = definitions.get(key);
+    if (!def) return false;
+    const length = [...text].length;
+    return length >= def.minLength && length <= def.maxLength;
+  }) && (!requireComplete || fields.every(field => !field.required || values.has(field.key)));
+}
+
+export function sameOgrafEditorialUsage(a: unknown, b: unknown) {
+  if (a == null || b == null) return a == null && b == null;
+  const left = ografEditorialUsageSchema.safeParse(a);
+  const right = ografEditorialUsageSchema.safeParse(b);
+  if (!left.success || !right.success) return false;
+  const first = left.data, second = right.data;
+  if (first.mode !== second.mode || first.values.length !== second.values.length) return false;
+  if (first.mode === 'timed' && second.mode === 'timed' &&
+      (first.uploadId !== second.uploadId || first.inMs !== second.inMs || first.outMs !== second.outMs)) return false;
+  const byKey = new Map(first.values.map(item => [item.key, item.text]));
+  return second.values.every(item => byKey.get(item.key) === item.text);
+}

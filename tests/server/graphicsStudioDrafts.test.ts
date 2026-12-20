@@ -318,6 +318,7 @@ it('pins only a currently approved in-scope Studio revision to a bulletin story'
   expect((await runPendingGraphicsCertification(server.db, authorId, id, 'a'.repeat(40), async job => ({
     packageBytes, result: { lease: job.lease, revision: job.revision, build: job.build, candidateId: job.candidateId,
       sourceSha256: job.sourceSha256, packageSha256,
+      editorialFields: [{ key: 'guest', label: 'اسم الضيف', minLength: 1, maxLength: 25, required: true }],
       checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' } },
   }))).status).toBe('verified_evidence');
   expect(await save(ref)).toMatchObject({ ok: false, code: 'FORBIDDEN' });
@@ -341,10 +342,46 @@ it('pins only a currently approved in-scope Studio revision to a bulletin story'
   await author.put(draft).set(header, 'web').send({ revision: 1, source: fixture('مسودة أحدث') }).expect(200);
   expect(await save(ref, { script: 'تم تحديث النص لا القالب' })).toMatchObject({ ok: true });
   expect(current().d.approvedOgraf).toEqual(ref);
+  const values = [{ key: 'guest', text: 'ريم سالم' }];
+  const usage = { mode: 'static', values };
+  expect(await save(null, { approvedOgrafUsage: usage })).toMatchObject({ ok: false, code: 'INVALID' });
+  const beforeInvalid = current();
+  for (const invalid of [
+    { ...usage, values: [{ key: 'unknown', text: 'جديد' }] },
+    { ...usage, values: [...values, ...values] },
+    { ...usage, values: [{ key: 'guest', text: 'سطر\nجديد' }] },
+    { ...usage, values: [{ key: 'guest', text: 'ا'.repeat(26) }] },
+    { ...usage, url: 'https://example.invalid' },
+    { ...usage, mode: 'timed', uploadId: 'missing', inMs: 200, outMs: 500 },
+  ]) expect(await save(ref, { approvedOgrafUsage: invalid })).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(current()).toEqual(beforeInvalid);
+  expect(await save(ref, { approvedOgrafUsage: { ...usage, values: [] } })).toMatchObject({ ok: true });
+  expect(await save(ref, { status: 'READY' })).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(await save(ref, { approvedOgrafUsage: usage })).toMatchObject({ ok: true });
+  expect(current().d.approvedOgrafUsage).toEqual(usage);
   const pinned = current();
   server.db.writeRow('bulletinStories', storyId, { ...pinned.d, status: 'APPROVED', approvals: [] }, pinned.p, null);
-  expect(await save(null)).toMatchObject({ ok: true });
+  expect(await save(ref, { approvedOgrafUsage: { ...usage, values: [{ key: 'guest', text: 'ضيف آخر' }] } })).toMatchObject({ ok: true });
   expect(current().d.status).toBe('READY');
+  expect(current().d.approvals).toEqual([]);
+  const replacement = await author.post('/api/v1/media/upload').set(header, 'web').set('Content-Type', 'video/webm')
+    .set('X-File-Name', 'm89-usage.webm').send(readFileSync('scripts/graphics-lab/fixture/video.webm')).expect(201);
+  const videoUrl = replacement.body.data.url;
+  const uploadId = videoUrl.split('/').at(-1);
+  const videoId = 'm89-usage-fixture';
+  server.db.writeRow('media', videoId, { id: videoId, title: 'فيديو تجريبي', mediaType: 'VIDEO', durationSeconds: 5,
+    url: videoUrl, ownerStationId: 'gaza' }, 0, authorId);
+  const clip = { type: 'VO', clipMediaId: videoId, clipSeconds: 5, status: 'DRAFT' };
+  const timed = { mode: 'timed', values, uploadId, inMs: 700, outMs: 3200 };
+  expect(await save(ref, { ...clip, approvedOgrafUsage: timed })).toMatchObject({ ok: true });
+  expect(current().d.approvedOgrafUsage).toEqual(timed);
+  const beforeOverrun = current();
+  expect(await save(ref, { clipSeconds: 9, approvedOgrafUsage: { ...timed, outMs: 5500 } })).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(await save(ref, { clipSeconds: 2 })).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(await save(ref, { approvedOgrafUsage: { ...timed, uploadId: 'different-upload' } })).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(current()).toEqual(beforeOverrun);
+  expect(await save(null, { approvedOgrafUsage: null })).toMatchObject({ ok: true });
+  expect(current().d.approvedOgrafUsage).toBeNull();
 });
 
 it('pins approved Studio graphics to an episode segment only during preparation in its programme station', async () => {

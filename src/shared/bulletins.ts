@@ -412,6 +412,7 @@ export interface BulletinStory {
   /** One video-relative, first-party OGraf template; never sent to the live CG bridge. */
   ografCue?: StoryOgrafCue;
   approvedOgraf?: ApprovedOgrafReference | null;
+  approvedOgrafUsage?: import('./ografEditorialFields').OgrafEditorialUsage | null;
   directorNotes?: string;
   remoteGuest?: BulletinRemoteGuest;
   newsId?: string;

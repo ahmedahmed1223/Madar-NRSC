@@ -4,6 +4,7 @@ import { PULLABLE_NEWS } from '../shared/newsRundown';
 import { coverageRecordAccess } from './coverageAccess';
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { checkEpisodeGraphics } from './episodeGraphics';
+import { checkBulletinOgrafUsage } from './bulletinOgrafUsage';
 import { checkEpisodeNewsLinks } from './episodeNewsLinks';
 import { sanitizeChatInbox } from '../shared/chatInbox';
 import { chatReadsError, discardUnchangedLegacyChatReads } from '../shared/chat';
@@ -551,6 +552,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
                 message: 'هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.' } as SyncOpResult;
             }
           }
+          checkBulletinOgrafUsage(context.db, auth, context.graphicsStudioDrafts === true, bulletin, before, after);
           after = stampBulletinMediaReview(context.db, before, stampBulletinStory(before, after, auth, bulletin));
         }
         if (collection === 'cues') after = stampCue(before, after, auth);
