@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { resolve, sep, extname } from 'node:path';
@@ -31,12 +32,28 @@ try {
     route.continue() : route.abort());
   const page = await context.newPage();
   await page.goto(url, { waitUntil: 'load', timeout: 15000 });
-  await page.waitForFunction(() => typeof window.runOGrafIsolationSmoke === 'function', undefined, { timeout: 15000 });
-  const result = await page.evaluate(() => window.runOGrafIsolationSmoke());
-  assert.equal(result.invalidRejected, true);
-  assert.equal(result.checks.length, 5);
-  assert.ok(result.packageBytes > 0);
-  console.log(JSON.stringify(result));
+  await page.waitForFunction(() => typeof window.certifyFrozenOGrafSource === 'function', undefined, { timeout: 15000 });
+  if (process.argv.includes('--make-synthetic-source')) {
+    process.stdout.write(await page.evaluate(() => window.makeOGrafSyntheticSource()));
+  } else {
+    const parts = [];
+    let length = 0;
+    for await (const part of process.stdin) {
+      length += part.byteLength;
+      if (length > 1024 * 1024) throw new Error('Studio source is too large');
+      parts.push(part);
+    }
+    assert.ok(length > 0, 'Expected the exact frozen Studio source on stdin');
+    const source = Buffer.concat(parts);
+    const result = await page.evaluate(bytes => window.certifyFrozenOGrafSource(bytes), [...source]);
+    assert.equal(result.checks.length, 5);
+    assert.ok(result.packageBase64.length <= Math.ceil(32 * 1024 * 1024 / 3) * 4);
+    const zip = Buffer.from(result.packageBase64, 'base64');
+    assert.ok(zip.length > 0 && zip.length <= 32 * 1024 * 1024);
+    const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+    console.log(JSON.stringify({ packageBytes: zip.length, checks: result.checks,
+      projectSha256: sha256(source), packageSha256: sha256(zip), packageBase64: result.packageBase64 }));
+  }
 } finally {
   await browser?.close();
   await new Promise(ok => server.close(ok));

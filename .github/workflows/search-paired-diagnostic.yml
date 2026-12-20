@@ -1,0 +1,83 @@
+name: Search paired performance diagnostic
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/search-paired-diagnostic.yml'
+permissions:
+  contents: read
+jobs:
+  paired:
+    name: Main versus PR (${{ matrix.tasks }} tasks, ${{ matrix.order }} first)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tasks: [50000, 500000]
+        order: [base, candidate]
+    services:
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_search
+          POSTGRES_USER: madar_search
+          POSTGRES_PASSWORD: madar_search
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_search -d madar_search"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Install both trees before measuring
+        run: |
+          set -euo pipefail
+          (cd base && npm ci)
+          (cd candidate && npm ci)
+          for file in indexedTaskLauncherRehearsal.test.ts indexedTaskLauncherLoadDriver.mjs indexedTaskLauncherWriter.mjs indexedTaskLauncherMeasurements.ts; do
+            cmp "base/tests/server/$file" "candidate/tests/server/$file"
+          done
+      - name: Run both original gates on the same machine
+        env:
+          FIRST: ${{ matrix.order }}
+          MADAR_SEARCH_REHEARSAL: '1'
+          MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
+          MADAR_SEARCH_REHEARSAL_ROUNDS: '60'
+          MADAR_SEARCH_ENFORCE_BUDGET: '1'
+          MADAR_SEARCH_COMPARE_REVISIONS: '1'
+          POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
+        run: |
+          set -euo pipefail
+          mkdir paired-results
+          second=base
+          if test "$FIRST" = base; then second=candidate; fi
+          failed=0
+          for ref in "$FIRST" "$second"; do
+            git -C "$ref" rev-parse HEAD | tee "paired-results/$ref.sha"
+            (cd "$ref" && node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }')
+            if (cd "$ref" && npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts) 2>&1 | tee "paired-results/$ref.txt"; then
+              echo pass > "paired-results/$ref.status"
+            else
+              echo fail > "paired-results/$ref.status"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: search-paired-${{ matrix.tasks }}-${{ matrix.order }}
+          path: paired-results
+          retention-days: 7

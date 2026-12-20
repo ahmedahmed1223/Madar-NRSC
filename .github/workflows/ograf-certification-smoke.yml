@@ -50,13 +50,34 @@ jobs:
           set -euo pipefail
           stage="$RUNNER_TEMP/studio-smoke"
           docker pull "$RENDER_IMAGE"
-          timeout 120s docker run --name madar-ograf-smoke --rm --init \
-            --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --user 65534:65534 --memory 1536m --cpus 2 --pids-limit 256 --shm-size 192m \
-            --tmpfs /tmp:rw,nosuid,nodev,size=256m \
-            --mount "type=bind,src=$stage,dst=/stage,readonly" -w /stage \
-            -e HOME=/tmp -e MADAR_REQUIRE_LOOPBACK_ONLY=1 \
-            "$RENDER_IMAGE" node run.mjs
+          in_isolation() {
+            timeout 120s docker run --name madar-ograf-smoke --rm --init -i \
+              --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --user 65534:65534 --memory 1536m --cpus 2 --pids-limit 256 --shm-size 192m \
+              --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+              --mount "type=bind,src=$stage,dst=/stage,readonly" -w /stage \
+              -e HOME=/tmp -e MADAR_REQUIRE_LOOPBACK_ONLY=1 \
+              "$RENDER_IMAGE" node run.mjs "$@"
+          }
+          in_isolation --make-synthetic-source > "$RUNNER_TEMP/frozen.ogs"
+          in_isolation < "$RUNNER_TEMP/frozen.ogs" > "$RUNNER_TEMP/verified.json"
+          node -e '
+            const fs = require("node:fs"), crypto = require("node:crypto"), assert = require("node:assert/strict");
+            const hash = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
+            const evidence = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const output = Buffer.from(evidence.packageBase64, "base64");
+            assert.equal(evidence.projectSha256, hash(fs.readFileSync(process.argv[2])));
+            assert.equal(evidence.packageSha256, hash(output));
+            assert.equal(evidence.packageBytes, output.length);
+            assert.equal(evidence.checks.length, 5);
+            console.log(JSON.stringify({ packageBytes: output.length, checks: evidence.checks }));
+          ' "$RUNNER_TEMP/verified.json" "$RUNNER_TEMP/frozen.ogs"
+          printf '%s' '{"id":"broken","mainCompositionId":"not-found","compositions":[]}' > "$RUNNER_TEMP/invalid.ogs"
+          if in_isolation < "$RUNNER_TEMP/invalid.ogs" > "$RUNNER_TEMP/rejected.json" 2> "$RUNNER_TEMP/rejected.err"; then
+            echo 'Invalid template was unexpectedly accepted'; exit 1
+          fi
+          test ! -s "$RUNNER_TEMP/rejected.json"
+          grep -F 'Missing main composition' "$RUNNER_TEMP/rejected.err"
       - name: Remove any timed-out synthetic renderer
         if: always()
         run: docker rm -f madar-ograf-smoke >/dev/null 2>&1 || true
