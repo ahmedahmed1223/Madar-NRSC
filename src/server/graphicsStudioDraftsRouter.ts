@@ -140,6 +140,28 @@ function scopedReviewCandidate(db: NewsroomDatabase, req: Request, owner: string
   return candidate;
 }
 
+type ApprovedGraphicsIndexItem = {
+  id: string; ownerId: string; revision: number; name: string;
+  reviewedByName: string; reviewedAt: string;
+};
+const approvedIndexKey = (scope: NonNullable<Candidate['scope']>) =>
+  'graphicsStudio.approved.scope:' + JSON.stringify([scope.stationId, scope.departmentId]);
+const parseApprovedIndex = (value: string | null): ApprovedGraphicsIndexItem[] =>
+  value === null ? [] : JSON.parse(value);
+const maxPilotApproved = 60;
+function approvedIndexScope(req: Request) {
+  const actor = req.auth!;
+  const { stationId, departmentId } = actor.user;
+  if (!stationId || !departmentId) return null;
+  const scope = { stationId, departmentId };
+  return sameGraphicsScope(actor.user, scope) && moduleAllowed(actor, 'media', stationId) &&
+    actor.moduleScopeAllowed?.('media', stationId) !== false ? scope : null;
+}
+function approvedOriginalAuthorIsInScope(db: NewsroomDatabase, ownerId: string, scope: NonNullable<Candidate['scope']>) {
+  const author = db.getRow('users', ownerId)?.d as User | undefined;
+  return author ? sameGraphicsScope(author, scope) : false;
+}
+
 export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
   const router = Router();
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
@@ -150,6 +172,34 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
       return;
     }
     next();
+  });
+
+  router.get('/library', (req, res) => {
+    const scope = approvedIndexScope(req);
+    if (!scope) return res.json({ items: [] });
+    const items = parseApprovedIndex(db.getMeta(approvedIndexKey(scope)))
+      .filter(item => approvedOriginalAuthorIsInScope(db, item.ownerId, scope))
+      .map(({ ownerId: _ownerId, ...item }) => item);
+    return res.json({ items });
+  });
+
+  router.get('/library/:candidate/package', async (req, res) => {
+    const scope = approvedIndexScope(req);
+    const id = String(req.params.candidate);
+    if (!scope || !z.uuid().safeParse(id).success) return res.sendStatus(404);
+    const indexed = parseApprovedIndex(db.getMeta(approvedIndexKey(scope))).find(item => item.id === id);
+    if (!indexed || !approvedOriginalAuthorIsInScope(db, indexed.ownerId, scope)) return res.sendStatus(404);
+    const candidate = parseCandidates(db.getMeta(candidateKey(indexed.ownerId))).find(item =>
+      item.id === id && item.state === 'approved' && item.revision === indexed.revision &&
+      item.scope?.stationId === scope.stationId && item.scope?.departmentId === scope.departmentId);
+    if (!candidate?.artifactRef || !candidate.evidence || !candidate.review) return res.sendStatus(404);
+    try {
+      const bytes = await readGraphicsCertificationArtifact(db.dataDir, candidate.artifactRef,
+        candidate.evidence.packageSize, candidate.evidence.packageSha256);
+      if (!approvedOriginalAuthorIsInScope(db, indexed.ownerId, scope)) return res.sendStatus(404);
+      res.set('X-Content-Type-Options', 'nosniff');
+      return res.attachment('approved-graphics.ograf.zip').type('application/octet-stream').send(bytes);
+    } catch { return res.sendStatus(409); }
   });
 
   const reviewPath = '/review/:owner/:candidate';
@@ -196,8 +246,18 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
         item.state === 'verified_evidence' && item.evidence?.packageSha256 === input.data.packageSha256 &&
         item.artifactRef === candidate.artifactRef);
       if (index < 0 || !scopedReviewCandidate(db, req, owner, candidate.id)) return null;
+      const scope = entries[index].scope;
+      if (!scope) return null;
+      const libraryKey = approvedIndexKey(scope);
+      const indexed = parseApprovedIndex(db.lockMeta(libraryKey, '[]'));
+      if (indexed.length >= maxPilotApproved) return null;
       const review = { by: actor.id, name: actor.fullName, at: new Date().toISOString() };
       const approved: Candidate = { ...entries[index], state: 'approved', review };
+      const libraryItem: ApprovedGraphicsIndexItem = {
+        id: approved.id, ownerId: owner, revision: approved.revision, name: approved.name,
+        reviewedByName: review.name, reviewedAt: review.at,
+      };
+      db.setMeta(libraryKey, JSON.stringify([libraryItem, ...indexed]));
       entries[index] = approved;
       db.setMeta(key, JSON.stringify(entries));
       return { ...candidateSummary(approved), reviewedBy: review.by, reviewedByName: review.name, reviewedAt: review.at };

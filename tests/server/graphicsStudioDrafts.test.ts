@@ -224,6 +224,7 @@ it('requires a separate same-station reviewer and the inspected exact package', 
   await approve(reviewer, packageSha256).expect(404);
   editUser(reviewerId, { stationId: 'gaza' });
   await approve(reviewer, packageSha256).expect(409);
+  await reviewer.get(api + '/library').expect(200, { items: [] });
   await runPendingGraphicsCertification(server.db, authorId, id, 'a'.repeat(40), async job => ({
     packageBytes,
     result: { lease: job.lease, revision: job.revision, build: job.build, candidateId: job.candidateId,
@@ -231,7 +232,9 @@ it('requires a separate same-station reviewer and the inspected exact package', 
       checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' },
     },
   }));
+  await reviewer.get(api + '/library').expect(200, { items: [] });
   await reviewer.get(review).expect(200).expect(res => expect(res.body.packageSha256).toBe(packageSha256));
+  await reviewer.get(api + '/library/' + id + '/package').expect(404);
   await reviewer.get(review + '/package').expect(200).expect('Content-Disposition', /attachment/);
   await approve(reviewer, '4'.repeat(64)).expect(409);
   await approve(reviewer, packageSha256).expect(200).expect(res => {
@@ -239,5 +242,20 @@ it('requires a separate same-station reviewer and the inspected exact package', 
     expect(res.body.reviewedByName).toBeTruthy();
   });
   await approve(reviewer, packageSha256).expect(409);
+  const library = api + '/library';
+  await author.get(library).expect(200).expect(res => {
+    expect(res.body.items).toHaveLength(1);
+    expect(res.body.items[0]).toMatchObject({ id, revision: 1, name: 'عنوان تجريبي' });
+    expect(res.body.items[0]).not.toHaveProperty('artifactRef');
+    expect(res.body.items[0]).not.toHaveProperty('source');
+  });
+  await author.get(library + '/' + id + '/package').expect(200).expect(res => {
+    expect(res.body).toEqual(packageBytes);
+  });
+  await author.put(path).set('X-NRCS-Client', 'web').send({ revision: 1, source: fixture('نسخة جديدة') }).expect(200);
+  await author.get(library).expect(200).expect(res => expect(res.body.items[0].revision).toBe(1));
+  editUser(reviewerId, { stationId: 'other-bureau' });
+  await reviewer.get(library).expect(200, { items: [] });
+  await reviewer.get(library + '/' + id + '/package').expect(404);
   await author.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
 });
