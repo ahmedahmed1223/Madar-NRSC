@@ -360,7 +360,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
                       summary, confirmLabel: 'حذف', danger: true })) await command('/entry', 'POST', { ...request, ...confirmation }, 'تم الحذف');
                   } catch (error) { setNotice(''); setError(explain(error)); }
                   finally { setBusy(false); }
-                }}><Trash2 size={16} aria-hidden /><span className="sr-only">حذف <bdi dir="auto">{entry.name}</bdi></span></button>
+                }}><Trash2 size={16} aria-hidden /><span className="sr-only">{'حذف ' + entry.name}</span></button>
               </>}
             </div>}
           </div>)}

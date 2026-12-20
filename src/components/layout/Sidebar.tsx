@@ -581,7 +581,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               ) : (
                 <button
                   type="button"
-                  aria-label={'مجموعة ' + group.label} onClick={() => toggleSection(group.id)}
+                  aria-label={group.label + (open ? '، طي المجموعة' : '، توسيع المجموعة') + (!open && waiting > 0 ? '، ' + waiting : '')}
+                  onClick={() => toggleSection(group.id)}
                   aria-expanded={open}
                   aria-controls={listId}
                   className="w-full flex items-center gap-2 px-3 min-h-8 rounded-lg text-2xs font-bold tracking-normal text-slate-400 hover:text-slate-100 hover:bg-white/5"

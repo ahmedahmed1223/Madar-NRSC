@@ -17,7 +17,8 @@ export type GraphicsCandidateSummary = {
   id: string;
   draftId: string;
   revision: number;
-  state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed' | 'approved';
+  state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed' | 'approved' | 'changes_requested';
+  changeRequest?: string;
   name: string;
   submittedAt: string;
   sha256: string;
@@ -43,6 +44,11 @@ export const approveGraphicsReview = (
   reviewPath(ownerId, id), { method: 'POST', json: { revision, packageSha256 }, signal },
 );
 export const graphicsReviewPackageUrl = (ownerId: string, id: string) => reviewPath(ownerId, id) + '/package';
+export const returnGraphicsReview = (
+  ownerId: string, id: string, revision: number, packageSha256: string, changeRequest: string, signal: AbortSignal,
+) => apiFetch<GraphicsCandidateSummary>(
+  reviewPath(ownerId, id), { method: 'POST', json: { revision, packageSha256, changeRequest }, signal },
+);
 export const listApprovedGraphics = (signal?: AbortSignal) =>
   apiFetch<{ items: GraphicsLibraryItem[] }>(root + '/library', { signal, cache: 'no-store' });
 export const approvedGraphicsPackageUrl = (id: string) => root + '/library/' + encodeURIComponent(id) + '/package';

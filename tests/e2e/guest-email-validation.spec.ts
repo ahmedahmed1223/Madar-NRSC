@@ -5,7 +5,7 @@ test('a producer can open Guests from Programs and cannot save an invalid email'
   const { page, close } = await signIn(browser, 'producer@akhbar.tv');
   try {
     const navigation = page.locator('aside nav');
-    const programs = navigation.getByRole('button', { name: 'البرامج', exact: true })
+    const programs = navigation.getByRole('button', { name: /^البرامج، (طي|توسيع) المجموعة/ })
       .and(navigation.locator('button[aria-expanded]'));
     if (await programs.getAttribute('aria-expanded') === 'false') await programs.click();
     await navigation.getByRole('button', { name: 'الضيوف', exact: true }).click();

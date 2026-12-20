@@ -670,7 +670,8 @@ details[open] > summary.flex::after {
 }
 :root:not(.dark) #app-main [role="tab"][aria-selected="true"].bg-blue-600 > span:not([class*="bg-"]) { color: inherit; }
 :where(.relative):has(> button[aria-label*="مسح"]) > input[type="search"]::-webkit-search-cancel-button { display:none; }
-#app-main select:not([multiple]):not([size]) { min-block-size: 2.25rem; padding-block: .375rem; line-height: 1.45; }
+#app-main select:not([multiple]):not([size]) { padding-block: .375rem; line-height: 1.45; }
+#app-main select:not([multiple]):not([size]):where(:not([class*="min-h-"])) { min-block-size: 2.25rem; }
 @media (max-width: 767px), (pointer: coarse) {
   #app-main select:not([multiple]), #app-main :is(button, [role="tab"]):not(.sr-only):not([role="switch"]) { min-block-size: 44px; }
   #app-main button:has(> svg:only-child) { min-inline-size:44px; }

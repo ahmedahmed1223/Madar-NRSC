@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { confirmDialog } from '../../services/dialogs';
+import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { ApiError } from '../../services/http';
 import { matchesQuery } from '../../shared/search';
 import { type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
 import { GraphicsPreview } from './GraphicsCanvas';
 import {
-  approveGraphicsReview, approvedGraphicsPackageUrl, getGraphicsReview, graphicsReviewPackageUrl,
+  approveGraphicsReview, returnGraphicsReview, approvedGraphicsPackageUrl, getGraphicsReview, graphicsReviewPackageUrl,
   listApprovedGraphics, listGraphicsReviewQueue, stageGraphicsCandidate, listGraphicsCandidates, getApprovedGraphicsFields,
   type GraphicsDraftSummary, type GraphicsLibraryItem, type GraphicsReviewItem, type GraphicsCandidateSummary,
 } from '../../services/graphicsStudioDraftsApi';
@@ -18,6 +18,7 @@ const states: Record<GraphicsCandidateSummary['state'], string> = {
   verified_evidence: 'نجح التصديق. بانتظار اعتماد مراجع آخر في القسم.',
   certification_failed: 'فشل التصديق ولم يُعتمد القالب. راجع الحقول وأعد المحاولة.',
   approved: 'اعتُمد القالب وأضيف إلى مكتبة القسم.',
+  changes_requested: 'أعاد المراجع القالب للتعديل. احفظ التغييرات ثم أرسل النسخة الجديدة للفحص.',
 };
 
 export function GraphicsStudioWorkflow({ canReview, draft, onDuplicate, action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50' }: {
@@ -110,6 +111,20 @@ export function GraphicsStudioWorkflow({ canReview, draft, onDuplicate, action =
     catch { if (!signal.aborted) setError('تمّت الموافقة، لكن القائمة لم تتحدّث بعد. حدّثها يدويًا.'); }
   }, 'لم يؤكّد الخادم الاعتماد. حدّث القائمة قبل إعادة المحاولة.');
 
+  const requestChanges = (item: Review) => void perform(async signal => {
+    const note = await promptDialog({ title: 'إعادة «' + item.name + '» للتعديل', label: 'ما المطلوب من المصمم؟',
+      message: 'تظهر الملاحظة للمصمم على المراجعة ' + item.revision + ' فقط. الحد الأقصى ١٠٠٠ حرف.',
+      required: true, multiline: true, confirmLabel: 'إعادة للمصمم' });
+    if (!note?.trim() || signal.aborted) return;
+    if (note.trim().length > 1000) { setError('اختصر الملاحظة إلى ١٠٠٠ حرف أو أقل.'); return; }
+    await returnGraphicsReview(item.ownerId, item.id, item.revision, item.packageSha256, note.trim(), signal);
+    if (signal.aborted) return;
+    setSelected(null);
+    setStatus('أُعيدت المراجعة للمصمم.');
+    try { await refresh(signal); }
+    catch { if (!signal.aborted) setError('أُعيد القالب. حدّث قائمة المراجعة.'); }
+  }, 'تعذّر تأكيد الإعادة. حدّث القائمة قبل المحاولة مجددًا.');
+
   const shown = items?.filter(item => !query.trim() || matchesQuery(query, item.name, item.reviewedByName));
   return <div className="space-y-3">
     <div className="flex flex-wrap gap-2">
@@ -124,6 +139,7 @@ export function GraphicsStudioWorkflow({ canReview, draft, onDuplicate, action =
     </div>
     {revision && <p role={revision.state === 'certification_failed' ? 'alert' : 'status'} className={revision.state === 'certification_failed' ? 'text-sm text-rose-700' : 'text-sm'}>
       {revision.state === 'pending_certification' ? 'أُرسلت المراجعة ' + revision.revision + ' للتصديق. لم تُعتمد بعد.' : states[revision.state]}
+      {revision.changeRequest && <span className="block whitespace-pre-wrap break-words font-bold">{revision.changeRequest}</span>}
     </p>}
     {status && <p role="status" className="text-sm">{status}</p>}
     {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
@@ -139,6 +155,7 @@ export function GraphicsStudioWorkflow({ canReview, draft, onDuplicate, action =
         <div className="flex flex-wrap gap-2">
           <a className={action} href={graphicsReviewPackageUrl(selected.ownerId, selected.id)}>تنزيل الحزمة للفحص</a>
           <button type="button" className={action} disabled={busy} onClick={() => approve(selected)}>اعتماد القالب بعد الفحص</button>
+          <button type="button" className={action} disabled={busy} onClick={() => requestChanges(selected)}>إعادة للتعديل</button>
         </div>
       </div>}
     </section>}

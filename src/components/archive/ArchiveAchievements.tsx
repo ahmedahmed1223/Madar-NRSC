@@ -78,9 +78,9 @@ export function ArchiveAchievements({ capability, renderPreview }: {
         {open && <>
           <form className="grid min-w-0 grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,12rem)_auto]"
             onSubmit={event => { event.preventDefault(); if (valid) { setDates(draft); setOffset(0); setRevision(value => value + 1); } }}>
-            <label className="min-w-0 text-sm">من تاريخ<ArabicDateInput className={dateField}
+            <label className="min-w-0 text-sm">من تاريخ<ArabicDateInput aria-label="من تاريخ" className={dateField}
               value={draft.from} onChange={event => setDraft({ ...draft, from: event.currentTarget.value })} required /></label>
-            <label className="min-w-0 text-sm">إلى تاريخ<ArabicDateInput className={dateField}
+            <label className="min-w-0 text-sm">إلى تاريخ<ArabicDateInput aria-label="إلى تاريخ" className={dateField}
               value={draft.to} onChange={event => setDraft({ ...draft, to: event.currentTarget.value })} required /></label>
             <button type="submit" className={button + ' col-span-2 sm:col-span-1 sm:justify-self-start'} disabled={!valid || pending}>تطبيق الفترة</button>
             <p className="col-span-2 text-xs text-slate-600 sm:col-span-3">تشمل الفترة كامل اليوم الأخير بحسب توقيت جهازك.</p>

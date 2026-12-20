@@ -90,9 +90,11 @@ test('offline breaking report survives a lost receipt with one desk alert each a
     const launcher = page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ });
     await expect(launcher).toBeVisible();
     const assistant = (await launcher.boundingBox())!;
+    await expect(page.locator('.workspace-topbar #workspace-ai-entry .aiw-launcher')).toBeVisible();
     for (const action of await form.locator('.field-breaking-actions button').all()) {
       const rect = (await action.boundingBox())!;
-      expect(rect.x).toBeGreaterThanOrEqual(assistant.x + assistant.width);
+      expect(rect.y).toBeGreaterThanOrEqual(assistant.y + assistant.height);
+      await action.click({ trial: true });
     }
     expect(await snapshot()).toEqual(before);
     expect([...new Set(attempts)]).toEqual([attempts[0]]);

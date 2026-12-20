@@ -14,12 +14,12 @@ export function QueueDateRange({ from, to, onFrom, onTo, label }: {
       <div className="grid grid-cols-1 gap-2 @[19rem]/range:grid-cols-2">
         <label className="grid min-w-0 gap-1 text-xs font-semibold">
           من تاريخ
-          <ArabicDateInput className={field} value={from} max={to || undefined} onChange={event => onFrom(event.target.value)}
+          <ArabicDateInput aria-label="من تاريخ" className={field} value={from} max={to || undefined} onChange={event => onFrom(event.target.value)}
             aria-invalid={invalid} aria-describedby={invalid ? hint : undefined} />
         </label>
         <label className="grid min-w-0 gap-1 text-xs font-semibold">
           إلى تاريخ
-          <ArabicDateInput className={field} value={to} min={from || undefined} onChange={event => onTo(event.target.value)}
+          <ArabicDateInput aria-label="إلى تاريخ" className={field} value={to} min={from || undefined} onChange={event => onTo(event.target.value)}
             aria-invalid={invalid} aria-describedby={invalid ? hint : undefined} />
         </label>
       </div>

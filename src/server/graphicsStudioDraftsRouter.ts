@@ -32,7 +32,8 @@ const parseDrafts = (stored: string | null): Draft[] => stored === null ? [] : J
 const summary = ({ source: _source, ...metadata }: Draft) => metadata;
 type Candidate = {
   id: string; draftId: string; revision: number;
-  state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed' | 'approved';
+  state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed' | 'approved' | 'changes_requested';
+  changeRequest?: string;
   scope?: { stationId: string; departmentId: string };
   review?: { by: string; name: string; at: string };
   lease?: { id: string; expiresAt: number };
@@ -151,6 +152,7 @@ function readProjectName(source: string, upstreamPilot: boolean): string | null 
 const approvalInput = z.strictObject({
   revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   packageSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  changeRequest: z.string().trim().min(1).max(1000).optional(),
 });
 function sameGraphicsScope(user: User, scope: NonNullable<Candidate['scope']>) {
   return user.isActive && !user.deletedAt && user.stationId === scope.stationId &&
@@ -374,10 +376,17 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       if (!scope) return null;
       const keyForReview = reviewQueueKey(scope);
       const pending = parseReviewQueue(db.lockMeta(keyForReview, '[]'));
+      const review = { by: actor.id, name: actor.fullName, at: new Date().toISOString() };
+      if (input.data.changeRequest !== undefined) {
+        const returned: Candidate = { ...entries[index], state: 'changes_requested', review, changeRequest: input.data.changeRequest };
+        entries[index] = returned;
+        db.setMeta(key, JSON.stringify(entries));
+        db.setMeta(keyForReview, JSON.stringify(pending.filter(item => item.id !== returned.id)));
+        return candidateSummary(returned);
+      }
       const libraryKey = approvedIndexKey(scope);
       const indexed = parseApprovedIndex(db.lockMeta(libraryKey, '[]'));
       if (indexed.length >= maxPilotApproved) return null;
-      const review = { by: actor.id, name: actor.fullName, at: new Date().toISOString() };
       const approved: Candidate = { ...entries[index], state: 'approved', review };
       const libraryItem: ApprovedGraphicsIndexItem = {
         id: approved.id, ownerId: owner, revision: approved.revision, name: approved.name,

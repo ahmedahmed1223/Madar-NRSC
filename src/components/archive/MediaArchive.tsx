@@ -345,8 +345,8 @@ function Browser({ caps, attach, collect, overview, editorial }: {
             <select key={filter.label} aria-label={filter.label} className={field} value={filter.value} onChange={event => { first(); filter.set(event.target.value); }}>
               <option value="">{filter.label}</option>{filter.values.map(value => <option key={value}>{value}</option>)}
             </select>)}
-          <label className="grid min-w-0 gap-1 text-sm">فُهرس من <ArabicDateInput className={field + ' w-full'} value={from} onChange={e => { first(); setFrom(e.target.value); }} /></label>
-          <label className="grid min-w-0 gap-1 text-sm">إلى <ArabicDateInput className={field + ' w-full'} value={to} onChange={e => { first(); setTo(e.target.value); }} /></label>
+          <label className="grid min-w-0 gap-1 text-sm">فُهرس من <ArabicDateInput aria-label="فُهرس من" className={field + ' w-full'} value={from} onChange={e => { first(); setFrom(e.target.value); }} /></label>
+          <label className="grid min-w-0 gap-1 text-sm">إلى <ArabicDateInput aria-label="إلى" className={field + ' w-full'} value={to} onChange={e => { first(); setTo(e.target.value); }} /></label>
         </>}
       </div>}
       {filtersActive && <button type="button" className={button} onClick={clearFilters}><X size={16} aria-hidden="true" />مسح الفلاتر</button>}

@@ -389,9 +389,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					launcherPositionKey(userId, preferenceStorageScope),
 				) || "null",
 			);
-			const width = launcherAreaWidth();
-			const overRail = width < window.innerWidth && saved?.x + (launcherRef.current?.offsetWidth || 168) > width;
-			setLauncherPosition(!overRail && Number.isFinite(saved?.x) && Number.isFinite(saved?.y)
+			// A smaller screen should clamp a custom position, not discard it.
+			setLauncherPosition(Number.isFinite(saved?.x) && Number.isFinite(saved?.y)
 				? { x: saved.x, y: saved.y } : null);
 		} catch {
 			setLauncherPosition(null);
@@ -491,8 +490,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		if (drag.moved) {
 			const rect = event.currentTarget.getBoundingClientRect();
 			const next = clampLauncherPosition(
-				rect.left,
-				rect.top,
+				drag.x + event.clientX - drag.startX,
+				drag.y + event.clientY - drag.startY,
 				rect.width,
 				rect.height,
 				launcherAreaWidth(),
@@ -509,6 +508,14 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const handleLauncherKeyDown = (
 		event: React.KeyboardEvent<HTMLButtonElement>,
 	) => {
+		if (event.altKey && event.key === "Home") {
+			event.preventDefault();
+			setLauncherPosition(null);
+			try { localStorage.removeItem(launcherPositionKey(userId, preferenceStorageScope)); }
+			catch { /* The header position still applies for this session. */ }
+			setLauncherAnnouncement("عاد زر مساعد مدار إلى شريط الأدوات.");
+			return;
+		}
 		if (
 			!event.altKey ||
 			!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)
@@ -516,10 +523,14 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			return;
 		event.preventDefault();
 		const rect = launcherRef.current?.getBoundingClientRect();
-		const current = launcherPosition ?? {
+		const header = launcherRef.current?.closest(".workspace-topbar");
+		const current = launcherPosition ?? (header ? {
+			x: 16,
+			y: Math.max(header.getBoundingClientRect().bottom + 8, window.innerHeight - 156),
+		} : {
 			x: rect?.left ?? 16,
 			y: rect?.top ?? Math.max(16, window.innerHeight - 72),
-		};
+		});
 		const delta = event.shiftKey ? 48 : 16;
 		moveLauncher(
 			current.x +
@@ -747,8 +758,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					}
 					type="button"
 					aria-label="فتح مساحة الذكاء الاصطناعي. حرّك الزر بالضغط مع السحب أو باستخدام Alt مع الأسهم."
-					aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
-					title="اسحب لتحريك الزر، أو استخدم Alt مع الأسهم"
+					aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Home"
+					title="اسحب لتحريك الزر أو استخدم Alt مع الأسهم. اضغط Alt مع Home لإعادته إلى شريط الأدوات"
 					onPointerDown={handleLauncherPointerDown}
 					onPointerMove={handleLauncherPointerMove}
 					onPointerUp={finishLauncherDrag}

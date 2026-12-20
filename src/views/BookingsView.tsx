@@ -137,7 +137,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
               حجز الموارد
             </h1>
           )}
-          <p className={isClassic ? 'text-xs text-slate-500 mt-1' : 'text-xs text-slate-600 mt-1'}>احجز الاستوديوهات والمعدات والطواقم. تُراجع التداخلات لكل مورد. {timezone ? <>التوقيت <bdi title={timezone} className="font-semibold">{displayZoneName(timezone)}</bdi>.</> : 'المواعيد بتوقيت الجهاز.'}</p>
+          <p className={isClassic ? 'text-xs text-slate-500 mt-1' : 'text-xs text-slate-600 mt-1'}>احجز الاستوديوهات والمعدات والطواقم. تُراجع التداخلات لكل مورد. {timezone ? <>توقيت المحطة · <bdi className="font-semibold">{displayZoneName(timezone)}</bdi> <bdi dir="ltr" className="text-xs [overflow-wrap:anywhere]">{timezone}</bdi></> : 'المواعيد بتوقيت الجهاز.'}</p>
         </div>
         {isClassic ? (
           <div role="group" aria-label="تاريخ الحجوزات وإجراءاتها" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 xl:flex xl:flex-wrap">

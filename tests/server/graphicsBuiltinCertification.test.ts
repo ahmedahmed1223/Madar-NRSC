@@ -70,6 +70,22 @@ it('certifies a data-only project once, retries storage failures, requires indep
     await reviewer.post(review).set(header, 'web').send(decision).expect(200);
     await reviewer.post(review).set(header, 'web').send(decision).expect(409);
     expect((await reviewer.get(api + '/review-queue')).body.items).toHaveLength(0);
+    // Returning a newer revision must not publish it or unpin the earlier approval.
+    await author.put(draft).set(header, 'web').send({ revision: 1, source: JSON.stringify({ ...template, name: 'نسخة ثانية' }) }).expect(200);
+    const submitNext = () => author.post(draft + '/certification-candidates').set(header, 'web').send({ revision: 2 });
+    const next = (await submitNext().expect(201)).body;
+    const nextReview = api + '/review/' + owner + '/' + next.id;
+    const received = (await reviewer.get(nextReview).expect(200)).body;
+    const nextDecision = { revision: 2, packageSha256: received.packageSha256 };
+    const returned = { ...nextDecision, changeRequest: 'تعديل موضع الاسم' };
+    await author.post(nextReview).set(header, 'web').send(returned).expect(403);
+    await reviewer.post(nextReview).set(header, 'web').send({ ...returned, changeRequest: '   ' }).expect(400);
+    await reviewer.post(nextReview).set(header, 'web').send({ ...returned, revision: 1 }).expect(409);
+    await reviewer.post(nextReview).set(header, 'web').send(returned).expect(200);
+    await reviewer.post(nextReview).set(header, 'web').send(nextDecision).expect(409);
+    expect((await submitNext().expect(200)).body).toMatchObject({ state: 'changes_requested', changeRequest: returned.changeRequest });
+    expect((await reviewer.get(api + '/review-queue')).body.items).toHaveLength(0);
+    await author.get(api + '/library/' + next.id + '/editorial-fields').expect(404);
     const archive = await reviewer.get(approved + '/package').buffer(true).expect(200);
     expect(createHash('sha256').update(archive.body).digest('hex')).toBe(decision.packageSha256);
     const zip = await JSZip.loadAsync(archive.body, { checkCRC32: true });
