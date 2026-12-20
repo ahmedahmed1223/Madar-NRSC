@@ -27,3 +27,6 @@ The full news editor reuses the approved picker and text fields. Graphics can be
 
 ### Cold recovery acceptance for approved graphics
 The snapshot inventory lists private packages referenced by certified and approved candidates only. The full backup copies the verified ZIP bytes into the private subdirectory and includes them in the manifest, local/external copies and the primary destination path without moving them into public uploads. Verification compares the manifest to the same SQLite snapshot inventory; omitting the file and its entry is still incomplete. An isolated restore must download the exact approved revision with the original hash. In-place database rollback remains distinct from bringing up an empty server from a complete bundle.
+
+### Still template preview (development)
+Editors can open the frozen approved template's PNG from the existing fields panel. The read-only route is scoped to the approved station/department, candidate and revision; it verifies the stored package before reading its bounded manifest and declared still image. Browser receives only PNG, never ZIP contents, renderer code or SVG. It is a preview of the template, not of an editorial field override, animation, timing, station composition or an offline cache promise.

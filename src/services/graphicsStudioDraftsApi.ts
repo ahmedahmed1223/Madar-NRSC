@@ -49,3 +49,6 @@ export const getApprovedGraphicsFields = (id: string, signal?: AbortSignal) =>
   apiFetch<{ revision: number; fields: unknown }>(
     root + '/library/' + encodeURIComponent(id) + '/editorial-fields', { signal, cache: 'no-store' },
   );
+
+export const approvedGraphicsPosterUrl = (id: string, revision: number) =>
+  root + '/library/' + encodeURIComponent(id) + '/poster/' + encodeURIComponent(String(revision));

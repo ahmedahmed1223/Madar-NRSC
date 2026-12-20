@@ -260,10 +260,17 @@ it.runIf(Boolean(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT))(
           await actor.get(path + '/editorial-fields').expect(200).expect(res => {
             expect(res.body).toMatchObject({ revision: 1, fields: editorialFields ?? null });
           });
+          await request(app).get(path + '/poster/1').expect(401);
+          await actor.get(path + '/poster/2').expect(404);
+          const poster = await actor.get(path + '/poster/1').buffer(true).expect('Content-Type', /image\/png/).expect(200);
+          expect(poster.headers['cache-control']).toContain('no-store');
+          expect(poster.headers['x-content-type-options']).toBe('nosniff');
+          expect(createHash('sha256').update(poster.body).digest('hex')).toBe(receipt.preview.sha256);
           const archive = await actor.get(path + '/package').buffer(true).expect(200);
           expect(createHash('sha256').update(archive.body).digest('hex')).toBe(receipt.packageSha256);
           await fs.unlink(join(cold, artifact));
           await actor.get(path + '/package').expect(409);
+          await actor.get(path + '/poster/1').expect(409);
         } finally { replica.close(); }
 
         const settings = fixtureServer.db.getRow('settings', 'singleton')!;
@@ -332,6 +339,7 @@ it('requires a separate same-station reviewer and the inspected exact package', 
   await reviewer.get(review).expect(200).expect(res => expect(res.body.packageSha256).toBe(packageSha256));
   await reviewer.get(api + '/library/' + id + '/package').expect(404);
   await reviewer.get(fieldsUrl).expect(404);
+  await reviewer.get(api + '/library/' + id + '/poster/1').expect(404);
   await reviewer.get(review + '/package').expect(200).expect('Content-Disposition', /attachment/);
   await approve(reviewer, '4'.repeat(64)).expect(409);
   await approve(reviewer, packageSha256).expect(200).expect(res => {
@@ -357,6 +365,7 @@ it('requires a separate same-station reviewer and the inspected exact package', 
   await reviewer.get(library).expect(200, { items: [] });
   await reviewer.get(library + '/' + id + '/package').expect(404);
   await reviewer.get(fieldsUrl).expect(404);
+  await reviewer.get(api + '/library/' + id + '/poster/1').expect(404);
   await author.get(fieldsUrl).expect(200, { revision: 1, fields: editorialFields });
   await author.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
 });

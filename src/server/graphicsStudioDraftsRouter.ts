@@ -1,3 +1,4 @@
+import { readApprovedGrafPoster } from './graphicsApprovedPoster';
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
@@ -239,6 +240,33 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
     if (!approved) return res.sendStatus(404);
     // A missing field schema from an older receipt cannot imply a writable form.
     return res.json({ revision: approved.candidate.revision, fields: approved.candidate.evidence?.editorialFields ?? null });
+  });
+
+  let activePosters = 0;
+  router.get('/library/:candidate/poster/:revision', async (req, res) => {
+    const scope = approvedIndexScope(req.auth!);
+    const id = String(req.params.candidate);
+    const rev = String(req.params.revision);
+    if (!scope || !z.uuid().safeParse(id).success || !/^[1-9]\d{0,15}$/.test(rev) ||
+        !Number.isSafeInteger(Number(rev))) return res.sendStatus(404);
+    const approved = scopedApprovedCandidate(db, scope, id, Number(rev));
+    if (!approved) return res.sendStatus(404);
+    if (activePosters >= 4) return res.sendStatus(429);
+    activePosters++;
+    try {
+      const candidate = approved.candidate;
+      const bytes = await readGraphicsCertificationArtifact(db.dataDir, candidate.artifactRef,
+        candidate.evidence.packageSize, candidate.evidence.packageSha256);
+      const image = await readApprovedGrafPoster(bytes);
+      if (!image || scopedApprovedCandidate(db, scope, id, Number(rev))?.candidate.artifactRef !== candidate.artifactRef) {
+        return res.sendStatus(404);
+      }
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.set('Cross-Origin-Resource-Policy', 'same-origin');
+      res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+      return res.type('png').send(image);
+    } catch { return res.sendStatus(409); }
+    finally { activePosters--; }
   });
 
   router.get('/library/:candidate/package', async (req, res) => {

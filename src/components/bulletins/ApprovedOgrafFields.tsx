@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getApprovedGraphicsFields } from '../../services/graphicsStudioDraftsApi';
+import { approvedGraphicsPosterUrl, getApprovedGraphicsFields } from '../../services/graphicsStudioDraftsApi';
 import { ografEditorialFieldsSchema, type OgrafEditorialFields, type OgrafEditorialUsage } from '../../shared/ografEditorialFields';
 import type { ApprovedOgrafReference } from '../../shared/ografStory';
 
@@ -21,6 +21,21 @@ type Props = {
 };
 
 const inputClass = 'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900';
+
+function ApprovedOgrafStill({ reference }: { reference: ApprovedOgrafReference }) {
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return <div className="space-y-2">
+    <button type="button" aria-expanded={open} className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-700"
+      onClick={() => { setOpen(value => !value); setFailed(false); }}>{open ? 'إخفاء صورة القالب' : 'معاينة صورة القالب'}</button>
+    {open && (failed ? <p role="status" className="text-xs text-slate-600">تعذّر عرض صورة المراجعة المعتمدة. لم تتغير الحقول المحفوظة.</p>
+      : <figure className="w-full max-w-sm space-y-1">
+        <img src={approvedGraphicsPosterUrl(reference.candidateId, reference.revision)}
+          alt="صورة القالب المعتمد" onError={() => setFailed(true)} className="block h-auto w-full rounded-lg bg-slate-100" />
+        <figcaption className="text-xs text-slate-600">صورة ثابتة للمراجعة {reference.revision}. لا تعرض قيم هذه المادة أو حركتها.</figcaption>
+      </figure>)}
+  </div>;
+}
 
 export function ApprovedOgrafFields({ reference, draft, onChange, editable, uploadId, context = 'story' }: Props) {
   type Result = { key: string; fields: OgrafEditorialFields | null; failed?: boolean };
@@ -47,6 +62,7 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, uplo
       <button type="button" className="text-blue-700 underline" onClick={() => setAttempt(n => n + 1)}>إعادة محاولة تحميل الحقول</button>
     </p>}
     {active && !active.failed && !active.fields && <p className="text-xs text-slate-600">حقول هذه المراجعة غير متاحة للتحرير.</p>}
+    <ApprovedOgrafStill key={key} reference={reference} />
     {active?.fields && <>
       {active.fields.map(field => <label key={field.key} className="block text-xs font-bold text-slate-700">
         {field.label}{field.required ? ' (مطلوب للمراجعة)' : ''}

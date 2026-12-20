@@ -194,6 +194,17 @@ test('المراجع يعتمد الحزمة والكاتب يعيد فتح نف
         .toContainText('تم الحفظ على الخادم', { timeout: 30_000 });
       await author.page.goto(newsUrl);
       await expect(newsGuest).toHaveValue('أمينة خليل', { timeout: 40_000 });
+      await author.page.getByRole('button', { name: 'معاينة صورة القالب', exact: true }).click();
+      const poster = author.page.getByRole('img', { name: 'صورة القالب المعتمد' });
+      await expect(poster).toBeVisible();
+      await expect.poll(async () => poster.evaluate((img: HTMLImageElement) => [img.complete, img.naturalWidth, img.naturalHeight]))
+        .toEqual([true, receipt.preview.width, receipt.preview.height]);
+      const imageResponse = await author.page.request.get(api + '/library/' + id + '/poster/1');
+      expect(imageResponse.status()).toBe(200);
+      expect(createHash('sha256').update(await imageResponse.body()).digest('hex')).toBe(receipt.preview.sha256);
+      await author.page.getByRole('button', { name: 'إخفاء صورة القالب', exact: true }).click();
+      await expect(poster).toHaveCount(0);
+
     }
     expect(reviewer.errors).toEqual([]);
     expect(author.errors).toEqual([]);
