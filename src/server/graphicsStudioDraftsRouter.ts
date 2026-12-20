@@ -41,6 +41,13 @@ const candidateKey = (ownerId: string) => 'graphicsStudio.candidates.owner:' + o
 const candidateInput = z.strictObject({ revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });
 const parseCandidates = (stored: string | null): Candidate[] => stored === null ? [] : JSON.parse(stored);
 const candidateSummary = ({ source: _source, lease: _lease, evidence: _evidence, artifactRef: _artifactRef, scope: _scope, review: _review, ...metadata }: Candidate) => metadata;
+type GraphicsScope = NonNullable<Candidate['scope']>;
+type GraphicsReviewQueueItem = { id: string; ownerId: string; revision: number; name: string; submittedAt: string };
+const reviewQueueKey = (scope: GraphicsScope) =>
+  'graphicsStudio.review.scope:' + JSON.stringify([scope.stationId, scope.departmentId]);
+const parseReviewQueue = (value: string | null): GraphicsReviewQueueItem[] =>
+  value === null ? [] : JSON.parse(value);
+const maxPilotReviewQueue = 60;
 const leaseMs = 150_000;
 
 // Internal only. Not a boot-time worker, and no renderer or worker-result HTTP
@@ -80,13 +87,22 @@ export async function runPendingGraphicsCertification(
       candidate.state === 'certifying' && candidate.lease?.id === lease.id &&
       candidate.lease.expiresAt > Date.now());
     if (index < 0) return { status: 'lease_lost' } as const;
-    const state = evidence ? 'verified_evidence' : 'certification_failed';
     const { lease: _lease, ...stored } = entries[index];
-    entries[index] = { ...stored, state, evidence, artifactRef: evidence ? lease.id : undefined };
+    let acceptedEvidence = evidence;
+    if (evidence && stored.scope) {
+      const keyForReview = reviewQueueKey(stored.scope);
+      const pending = parseReviewQueue(db.lockMeta(keyForReview, '[]'));
+      if (pending.length >= maxPilotReviewQueue) acceptedEvidence = undefined;
+      else db.setMeta(keyForReview, JSON.stringify([{
+        id: stored.id, ownerId: owner, revision: stored.revision, name: stored.name, submittedAt: stored.submittedAt,
+      }, ...pending]));
+    }
+    const state = acceptedEvidence ? 'verified_evidence' : 'certification_failed';
+    entries[index] = { ...stored, state, evidence: acceptedEvidence, artifactRef: acceptedEvidence ? lease.id : undefined };
     db.setMeta(key, JSON.stringify(entries));
     return { status: state };
   });
-  if (outcome.status === 'lease_lost' && evidence) {
+  if (outcome.status !== 'verified_evidence' && evidence) {
     await discardUncommittedGraphicsArtifact(db.dataDir, lease.id);
   }
   return outcome;
@@ -202,6 +218,14 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
     } catch { return res.sendStatus(409); }
   });
 
+  router.get('/review-queue', requirePermission('media.graphics_approve'), (req, res) => {
+    const scope = approvedIndexScope(req);
+    if (!scope) return res.json({ items: [] });
+    const items = parseReviewQueue(db.getMeta(reviewQueueKey(scope)))
+      .filter(item => item.ownerId !== req.auth!.user.id && approvedOriginalAuthorIsInScope(db, item.ownerId, scope));
+    return res.json({ items });
+  });
+
   const reviewPath = '/review/:owner/:candidate';
   const requiredReviewer = requirePermission('media.graphics_approve');
   router.get(reviewPath, requiredReviewer, (req, res) => {
@@ -248,6 +272,8 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
       if (index < 0 || !scopedReviewCandidate(db, req, owner, candidate.id)) return null;
       const scope = entries[index].scope;
       if (!scope) return null;
+      const keyForReview = reviewQueueKey(scope);
+      const pending = parseReviewQueue(db.lockMeta(keyForReview, '[]'));
       const libraryKey = approvedIndexKey(scope);
       const indexed = parseApprovedIndex(db.lockMeta(libraryKey, '[]'));
       if (indexed.length >= maxPilotApproved) return null;
@@ -258,6 +284,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
         reviewedByName: review.name, reviewedAt: review.at,
       };
       db.setMeta(libraryKey, JSON.stringify([libraryItem, ...indexed]));
+      db.setMeta(keyForReview, JSON.stringify(pending.filter(item => item.id !== approved.id)));
       entries[index] = approved;
       db.setMeta(key, JSON.stringify(entries));
       return { ...candidateSummary(approved), reviewedBy: review.by, reviewedByName: review.name, reviewedAt: review.at };

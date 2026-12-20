@@ -219,11 +219,13 @@ it('requires a separate same-station reviewer and the inspected exact package', 
   const packageBytes = Buffer.from([80, 75, 3, 4, 55]);
   const packageSha256 = createHash('sha256').update(packageBytes).digest('hex');
   await approve(reviewer, packageSha256).expect(403);
+  await reviewer.get(api + '/review-queue').expect(403);
   await approve(author, packageSha256).expect(403);
   editUser(reviewerId, { customPermissions: ['media.graphics_approve'], stationId: 'other-bureau' });
   await approve(reviewer, packageSha256).expect(404);
   editUser(reviewerId, { stationId: 'gaza' });
   await approve(reviewer, packageSha256).expect(409);
+  await reviewer.get(api + '/review-queue').expect(200, { items: [] });
   await reviewer.get(api + '/library').expect(200, { items: [] });
   await runPendingGraphicsCertification(server.db, authorId, id, 'a'.repeat(40), async job => ({
     packageBytes,
@@ -233,6 +235,12 @@ it('requires a separate same-station reviewer and the inspected exact package', 
     },
   }));
   await reviewer.get(api + '/library').expect(200, { items: [] });
+  await reviewer.get(api + '/review-queue').expect(200).expect(res => {
+    expect(res.body.items).toMatchObject([{ id, ownerId: authorId, revision: 1, name: 'عنوان تجريبي' }]);
+    expect(res.body.items[0]).not.toHaveProperty('source');
+    expect(res.body.items[0]).not.toHaveProperty('artifactRef');
+  });
+  await author.get(api + '/review-queue').expect(200, { items: [] });
   await reviewer.get(review).expect(200).expect(res => expect(res.body.packageSha256).toBe(packageSha256));
   await reviewer.get(api + '/library/' + id + '/package').expect(404);
   await reviewer.get(review + '/package').expect(200).expect('Content-Disposition', /attachment/);
@@ -242,6 +250,7 @@ it('requires a separate same-station reviewer and the inspected exact package', 
     expect(res.body.reviewedByName).toBeTruthy();
   });
   await approve(reviewer, packageSha256).expect(409);
+  await reviewer.get(api + '/review-queue').expect(200, { items: [] });
   const library = api + '/library';
   await author.get(library).expect(200).expect(res => {
     expect(res.body.items).toHaveLength(1);

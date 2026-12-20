@@ -66,3 +66,6 @@ The separate `media.graphics_approve` permission is not assigned to ordinary rol
 
 ### Approved-only scope index
 The pilot indexes at most 60 approved revisions per station/department, as part of the same database transaction that records the human approval. Listing returns only display metadata and approval attribution, never owner storage references, source or draft summaries. Only members with media access in that exact active scope can list or retrieve the approved attachment; the originating author must still belong to that scope. Opening the attachment checks the approved candidate again and revalidates its stored bytes. Further draft edits leave the approved revision and its package untouched. This API is not yet the visible library or a story/bulletin/program picker.
+
+### Review queue for existing media workspace
+The development server adds only verified, scoped candidates to a bounded review index. A reviewer sees eligible peers' names of projects and revision IDs, not source bytes, private file references, or their own candidates. Approval moves the candidate from the review index to the approved scope library in the same transaction. Typed client calls cover staging, review queue, approval and library retrieval; the visual workspace has not yet been wired to these calls.

@@ -11,3 +11,37 @@ export const openGraphicsDraft = (id: string, signal?: AbortSignal) =>
   apiFetch<GraphicsDraft>(pathOf(id), { signal, cache: 'no-store' });
 export const saveGraphicsDraft = (id: string, revision: number, source: string, signal?: AbortSignal) =>
   apiFetch<GraphicsDraftSummary>(pathOf(id), { method: 'PUT', json: { revision, source }, signal });
+
+export type GraphicsCandidateSummary = {
+  id: string;
+  draftId: string;
+  revision: number;
+  state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed' | 'approved';
+  name: string;
+  submittedAt: string;
+  sha256: string;
+};
+export type GraphicsReviewItem = Pick<GraphicsCandidateSummary, 'id' | 'revision' | 'name' | 'submittedAt'> &
+  { ownerId: string };
+export type GraphicsLibraryItem = Pick<GraphicsCandidateSummary, 'id' | 'revision' | 'name'> &
+  { reviewedByName: string; reviewedAt: string };
+const reviewPath = (ownerId: string, candidateId: string) =>
+  root + '/review/' + encodeURIComponent(ownerId) + '/' + encodeURIComponent(candidateId);
+
+export const listGraphicsCandidates = (id: string, signal?: AbortSignal) =>
+  apiFetch<{ items: GraphicsCandidateSummary[] }>(pathOf(id) + '/certification-candidates', { signal, cache: 'no-store' });
+export const stageGraphicsCandidate = (id: string, revision: number, signal?: AbortSignal) =>
+  apiFetch<GraphicsCandidateSummary>(pathOf(id) + '/certification-candidates', { method: 'POST', json: { revision }, signal });
+export const listGraphicsReviewQueue = (signal?: AbortSignal) =>
+  apiFetch<{ items: GraphicsReviewItem[] }>(root + '/review-queue', { signal, cache: 'no-store' });
+export const getGraphicsReview = (ownerId: string, id: string, signal?: AbortSignal) =>
+  apiFetch<GraphicsCandidateSummary & { packageSha256: string }>(reviewPath(ownerId, id), { signal, cache: 'no-store' });
+export const approveGraphicsReview = (
+  ownerId: string, id: string, revision: number, packageSha256: string, signal?: AbortSignal,
+) => apiFetch<GraphicsCandidateSummary & { reviewedBy: string; reviewedByName: string; reviewedAt: string }>(
+  reviewPath(ownerId, id), { method: 'POST', json: { revision, packageSha256 }, signal },
+);
+export const graphicsReviewPackageUrl = (ownerId: string, id: string) => reviewPath(ownerId, id) + '/package';
+export const listApprovedGraphics = (signal?: AbortSignal) =>
+  apiFetch<{ items: GraphicsLibraryItem[] }>(root + '/library', { signal, cache: 'no-store' });
+export const approvedGraphicsPackageUrl = (id: string) => root + '/library/' + encodeURIComponent(id) + '/package';
