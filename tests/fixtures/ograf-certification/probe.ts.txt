@@ -1,0 +1,44 @@
+// Synthetic test fixture copied into the pinned upstream worktree for building.
+// No Studio source or generated bundle is part of this repository.
+import { createLayerKeyframe, createProject, createRectangleLayer, defaultTransformFor } from '@ograf-editor/scene-model';
+import JSZip from 'jszip';
+import { parseProjectSource } from '../src/state/studioDocument';
+import { createCertifiedProjectPackage } from '../src/state/exportPackage';
+
+const ids = ['project', 'manifest', 'package', 'module', 'lifecycle'];
+
+Object.assign(window, {
+  runOGrafIsolationSmoke: async () => {
+    const sample = createProject({ name: 'Madar synthetic rectangle' });
+    const rectangle = createRectangleLayer();
+    rectangle.animationTrackMode = 'independent';
+    rectangle.keyframes = [createLayerKeyframe(0, defaultTransformFor('rectangle'))];
+    sample.compositions[0].layers.push(rectangle);
+    const frozen = JSON.stringify(sample) + '\n';
+    const project = parseProjectSource(frozen);
+    const comp = project.compositions.find(item => item.id === project.mainCompositionId);
+    if (!comp) throw new Error('Missing synthetic main composition');
+    const { blob, artifacts, compatibility } = await createCertifiedProjectPackage(project, comp);
+    if (!compatibility.valid || compatibility.checks.length !== ids.length ||
+        ids.some(id => !compatibility.checks.some(check => check.id === id && check.valid))) {
+      throw new Error('A required official check did not pass');
+    }
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer(), { checkCRC32: true });
+    if (!zip.file(artifacts.manifestFileName) || !zip.file('main.js') ||
+        !Object.keys(zip.files).some(name => name.endsWith('.png'))) {
+      throw new Error('Missing manifest, renderer or thumbnail');
+    }
+    // Malformed source must never yield a package.
+    let invalidRejected = false;
+    try {
+      const altered = parseProjectSource(frozen.replace(
+        JSON.stringify(project.mainCompositionId), JSON.stringify('missing-main'),
+      ));
+      const invalidComp = altered.compositions.find(item => item.id === altered.mainCompositionId);
+      if (!invalidComp) throw new Error('Missing main composition');
+      await createCertifiedProjectPackage(altered, invalidComp);
+    } catch { invalidRejected = true; }
+    if (!invalidRejected) throw new Error('Invalid source produced a package');
+    return { packageBytes: blob.size, checks: ids, invalidRejected };
+  },
+});
