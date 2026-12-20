@@ -3,7 +3,7 @@ import { ografEditorialUsageSchema, ografEditorialValuesMatch, sameOgrafEditoria
 import type { Episode } from '../types';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { approvedEditorialFieldsForTarget, approvedOgrafReferenceSchema, canAttachApprovedOgraf } from './graphicsStudioDraftsRouter';
+import { approvedEditorialFieldsForTarget, approvedOgrafReferenceSchema, canAttachApprovedOgraf, storedEpisodeOgrafEvidence } from './graphicsStudioDraftsRouter';
 import { moduleAllowed } from './moduleAccess';
 import { SyncReject } from './syncStampers';
 
@@ -77,9 +77,12 @@ export function checkEpisodeGraphics(db: NewsroomDatabase, auth: AuthContext, en
   if (!stationId || bindings.some(value => value !== stationId) || !moduleAllowed(auth, 'programmes', stationId) ||
     auth.moduleScopeAllowed?.('programmes', stationId) === false) throw new SyncReject('FORBIDDEN', unavailable);
   for (const { ref, usage } of check) {
-    if (!canAttachApprovedOgraf(db, auth, ref, { stationId })) throw new SyncReject('FORBIDDEN', unavailable);
+    const canAttach = canAttachApprovedOgraf(db, auth, ref, { stationId });
+    const stored = !canAttach && reviewing && after.status === 'READY_FOR_BROADCAST' && !changed
+      ? storedEpisodeOgrafEvidence(db, auth, ref, stationId) : null;
+    if (!canAttach && !stored) throw new SyncReject('FORBIDDEN', unavailable);
     if (!usage && !reviewing) continue;
-    const fields = approvedEditorialFieldsForTarget(db, auth, ref, { stationId });
+    const fields = canAttach ? approvedEditorialFieldsForTarget(db, auth, ref, { stationId }) : stored?.editorialFields;
     if ((usage && (!fields || !ografEditorialValuesMatch(usage, fields, reviewing))) ||
         (!usage && fields?.some(field => field.required))) throw new SyncReject('INVALID', invalidFields);
   }

@@ -502,9 +502,9 @@ it('pins approved Studio graphics to an episode segment only during preparation 
     status: 'IN_PREPARATION', rundown: [segment], rundownSegments: undefined, updatedAt: now }, 0, authorId);
   const current = () => server.db.getRow('episodes', id)!;
   const header = 'X-NRCS-Client';
-  const save = async (item: unknown, body: Record<string, unknown> = {}, key = 'rundown', use?: unknown) => {
+  const save = async (item: unknown, body: Record<string, unknown> = {}, key = 'rundown', use?: unknown, actor = author) => {
     const before = current();
-    const res = await author.post('/api/v1/data/sync').set(header, 'web').send({
+    const res = await actor.post('/api/v1/data/sync').set(header, 'web').send({
       ops: [{ c: 'episodes', id, op: 'upsert', baseV: before.v,
         d: { ...before.d, ...body, [key]: [{ ...segment, approvedOgraf: item, ...(use === undefined ? {} : { approvedOgrafUsage: use }) }] } }],
     }).expect(200);
@@ -563,7 +563,21 @@ it('pins approved Studio graphics to an episode segment only during preparation 
   const secondUsage = { ...usage, reference: secondRef };
   expect(await save(secondRef, {}, 'rundown', secondUsage)).toMatchObject({ ok: true });
   expect(current().d.rundown[0].approvedOgrafUsage).toEqual(secondUsage);
-  expect(await save(secondRef, { status: 'READY_FOR_BROADCAST' })).toMatchObject({ ok: true });
+  const producer = server.db.getRow('users', reviewerId)!;
+  server.db.writeRow('users', reviewerId, { ...producer.d, customPermissions: ['episodes.view', 'episodes.edit', '!media.view'] }, producer.p, null);
+  await reviewer.get(api + '/library').expect(403);
+  const preHandoff = current();
+  expect(await save(secondRef, {}, 'rundown', { ...secondUsage, values: [{ key: 'guest', text: 'اسم آخر' }] }, reviewer))
+    .toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  expect(current()).toEqual(preHandoff);
+  const producerWithoutMedia = server.db.getRow('users', reviewerId)!;
+  server.db.writeRow('users', reviewerId, { ...producerWithoutMedia.d, departmentId: 'other-department' }, producer.p, null);
+  expect((await save(secondRef, { status: 'READY_FOR_BROADCAST' }, 'rundown', undefined, reviewer)).ok).toBe(false);
+  expect(current()).toEqual(preHandoff);
+  server.db.writeRow('users', reviewerId, producerWithoutMedia.d, producer.p, null);
+  const handedOff = await save(secondRef, { status: 'READY_FOR_BROADCAST' }, 'rundown', undefined, reviewer);
+  expect(handedOff.ok, handedOff.message).toBe(true);
+  expect(current().d.rundown[0].approvedOgrafUsage).toEqual(secondUsage);
   expect(current().d.status).toBe('READY_FOR_BROADCAST');
   expect(await save(secondRef, {}, 'rundown', null)).toMatchObject({ ok: false, code: 'INVALID' });
   const result = await save(null);
