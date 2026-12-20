@@ -222,6 +222,16 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
     return res.json({ items });
   });
 
+  router.get('/library/:candidate/editorial-fields', (req, res) => {
+    const scope = approvedIndexScope(req.auth!);
+    const id = String(req.params.candidate);
+    if (!scope || !z.uuid().safeParse(id).success) return res.sendStatus(404);
+    const approved = scopedApprovedCandidate(db, scope, id);
+    if (!approved) return res.sendStatus(404);
+    // A missing field schema from an older receipt cannot imply a writable form.
+    return res.json({ revision: approved.candidate.revision, fields: approved.candidate.evidence?.editorialFields ?? null });
+  });
+
   router.get('/library/:candidate/package', async (req, res) => {
     const scope = approvedIndexScope(req.auth!);
     const id = String(req.params.candidate);

@@ -72,3 +72,29 @@ it('returns evidence from the assigned worker and refuses failure, deadline and 
     }, { once: true })), 15)).rejects.toThrow('Certification worker deadline exceeded');
   expect(didAbort).toBe(true);
 });
+
+it('binds a bounded text-only form to the successful frozen package and excludes untrusted controls', async () => {
+  const { projectOgrafEditorialFields } = await import('../../src/shared/ografEditorialFields');
+  const input = prepareGraphicsCertification(snapshot, lease, build);
+  const fields = projectOgrafEditorialFields({ type: 'object', properties: {
+    guest: { type: 'string', title: 'اسم الضيف', minLength: 1, maxLength: 65, default: 'لا تنشر القيمة الافتراضية' },
+    place: { type: 'string', title: 'الموقع' },
+  }, required: ['guest'] });
+  expect(fields).toEqual([
+    { key: 'guest', label: 'اسم الضيف', minLength: 1, maxLength: 65, required: true },
+    { key: 'place', label: 'الموقع', minLength: 0, maxLength: 250, required: false },
+  ]);
+  expect(projectOgrafEditorialFields(undefined)).toEqual([]);
+  for (const invalid of [
+    { type: 'string' }, { type: 'object', properties: { clip: { type: 'string', format: 'uri', title: 'رابط' } } },
+    { type: 'object', required: ['missing'], properties: {} },
+    { type: 'object', properties: { guest: { type: 'string', pattern: '[a-z]', title: 'اسم' } } },
+    JSON.parse('{"type":"object","properties":{"__proto__":{"type":"string","title":"name"}}}'),
+  ]) expect(projectOgrafEditorialFields(invalid)).toBeNull();
+  const result = { build, candidateId: snapshot.id, lease, revision: 2, sourceSha256: snapshot.sha256,
+    packageSha256: sha256(packageBytes), checks, editorialFields: fields };
+  expect(acceptGraphicsCertificationResult(input, result, packageBytes).editorialFields).toEqual(fields);
+  expect(() => acceptGraphicsCertificationResult(input, { ...result, editorialFields: [fields![0], fields![0]] }, packageBytes)).toThrow();
+  expect(() => acceptGraphicsCertificationResult(input, { ...result, editorialFields: [{ ...fields![0], src: 'https://example.test' }] }, packageBytes)).toThrow();
+  expect(() => acceptGraphicsCertificationResult(input, { ...result, revision: 1 }, packageBytes)).toThrow();
+});

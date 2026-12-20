@@ -79,6 +79,7 @@ try {
     }
     const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
     console.log(JSON.stringify({ packageBytes: zip.length, checks: result.checks,
+      manifestSchema: result.manifestSchema,
       preview: { width: 320, height: 180, viewports: previews, sha256: sha256(png) },
       projectSha256: sha256(source), packageSha256: sha256(zip), packageBase64: result.packageBase64 }));
   }

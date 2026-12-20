@@ -1,6 +1,6 @@
 // Synthetic test fixture copied into the pinned upstream worktree for building.
 // No Studio source or generated bundle is part of this repository.
-import { createLayerKeyframe, createProject, createRectangleLayer, defaultTransformFor } from '@ograf-editor/scene-model';
+import { createFieldDefinition, createLayerKeyframe, createProject, createRectangleLayer, defaultTransformFor } from '@ograf-editor/scene-model';
 import JSZip from 'jszip';
 import { parseProjectSource } from '../src/state/studioDocument';
 import { createCertifiedProjectPackage } from '../src/state/exportPackage';
@@ -14,6 +14,10 @@ Object.assign(window, {
     rectangle.animationTrackMode = 'independent';
     rectangle.keyframes = [createLayerKeyframe(0, defaultTransformFor('rectangle'))];
     project.compositions[0].layers.push(rectangle);
+    project.compositions[0].dataFields.push(createFieldDefinition('text', {
+      key: 'guest', label: 'اسم الضيف', required: true, defaultValue: 'ضيف تجريبي',
+      constraints: { minLength: 1, maxLength: 65 },
+    }));
     return JSON.stringify(project) + '\n';
   },
   certifyFrozenOGrafSource: async (bytes: number[]) => {
@@ -45,6 +49,9 @@ Object.assign(window, {
       reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
       reader.readAsDataURL(blob);
     });
-    return { packageBase64, posterBase64, checks: ids };
+    // Keep worker metadata bounded independently of the binary archive.
+    const schema = manifest.schema;
+    const manifestSchema = schema === undefined ? {} : JSON.stringify(schema).length <= 16_384 ? { schema } : { schema: null };
+    return { packageBase64, posterBase64, manifestSchema, checks: ids };
   },
 });

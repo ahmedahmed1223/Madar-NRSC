@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { ografEditorialFieldsSchema } from '../shared/ografEditorialFields.ts';
 
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
 const identity = z.strictObject({
@@ -11,6 +12,7 @@ const identity = z.strictObject({
 });
 const resultSchema = identity.extend({
   packageSha256: sha,
+  editorialFields: ografEditorialFieldsSchema.nullable().optional(),
   checks: z.strictObject({
     semantics: z.literal('pass'),
     manifest: z.literal('pass'),
@@ -55,6 +57,7 @@ export function acceptGraphicsCertificationResult(
   return {
     build: result.build, candidateId: result.candidateId, revision: result.revision,
     sourceSha256: result.sourceSha256, packageSha256: result.packageSha256, packageSize: packageBytes.byteLength,
+    ...(result.editorialFields === undefined ? {} : { editorialFields: result.editorialFields }),
   };
 }
 

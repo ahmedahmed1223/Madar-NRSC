@@ -169,6 +169,8 @@ it.runIf(Boolean(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT))(
   'consumes the isolated upstream receipt for a frozen candidate in the actual database', async () => {
     const { readVerifiedGraphicsArtifact, runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
     const receipt = JSON.parse(readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT!, 'utf8'));
+    const { projectOgrafEditorialFields } = await import('../../src/shared/ografEditorialFields');
+    const editorialFields = receipt.manifestSchema === undefined ? undefined : projectOgrafEditorialFields(receipt.manifestSchema.schema);
     const source = readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_SOURCE!, 'utf8');
     const build = process.env.MADAR_SYNTHETIC_OGRAF_BUILD!;
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
@@ -185,6 +187,7 @@ it.runIf(Boolean(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT))(
       expect(packageBytes.length).toBe(receipt.packageBytes);
       return { packageBytes, result: { lease, revision, build, candidateId,
         sourceSha256: receipt.projectSha256, packageSha256: receipt.packageSha256,
+        ...(editorialFields === undefined ? {} : { editorialFields }),
         checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' },
       }};
     });
@@ -194,6 +197,7 @@ it.runIf(Boolean(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT))(
     const verified = await readVerifiedGraphicsArtifact(server.db, owner, candidate.id);
     expect(verified?.bytes).toEqual(Buffer.from(receipt.packageBase64, 'base64'));
     expect(stored[0].evidence.packageSha256).toBe(receipt.packageSha256);
+    expect(verified?.evidence.editorialFields).toEqual(editorialFields);
   },
 );
 
@@ -214,6 +218,8 @@ it('requires a separate same-station reviewer and the inspected exact package', 
   const { id } = (await author.post(path + '/certification-candidates')
     .set('X-NRCS-Client', 'web').send({ revision: 1 }).expect(201)).body;
   const review = api + '/review/' + authorId + '/' + id;
+  const fieldsUrl = api + '/library/' + id + '/editorial-fields';
+  const editorialFields = [{ key: 'guest', label: 'اسم الضيف', minLength: 1, maxLength: 60, required: true }];
   const approve = (agent: typeof reviewer, packageSha256: string) =>
     agent.post(review).set('X-NRCS-Client', 'web').send({ revision: 1, packageSha256 });
   const packageBytes = Buffer.from([80, 75, 3, 4, 55]);
@@ -230,7 +236,7 @@ it('requires a separate same-station reviewer and the inspected exact package', 
   await runPendingGraphicsCertification(server.db, authorId, id, 'a'.repeat(40), async job => ({
     packageBytes,
     result: { lease: job.lease, revision: job.revision, build: job.build, candidateId: job.candidateId,
-      sourceSha256: job.sourceSha256, packageSha256,
+      sourceSha256: job.sourceSha256, packageSha256, editorialFields,
       checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' },
     },
   }));
@@ -243,6 +249,7 @@ it('requires a separate same-station reviewer and the inspected exact package', 
   await author.get(api + '/review-queue').expect(200, { items: [] });
   await reviewer.get(review).expect(200).expect(res => expect(res.body.packageSha256).toBe(packageSha256));
   await reviewer.get(api + '/library/' + id + '/package').expect(404);
+  await reviewer.get(fieldsUrl).expect(404);
   await reviewer.get(review + '/package').expect(200).expect('Content-Disposition', /attachment/);
   await approve(reviewer, '4'.repeat(64)).expect(409);
   await approve(reviewer, packageSha256).expect(200).expect(res => {
@@ -252,6 +259,7 @@ it('requires a separate same-station reviewer and the inspected exact package', 
   await approve(reviewer, packageSha256).expect(409);
   await reviewer.get(api + '/review-queue').expect(200, { items: [] });
   const library = api + '/library';
+  await author.get(fieldsUrl).expect(200, { revision: 1, fields: editorialFields });
   await author.get(library).expect(200).expect(res => {
     expect(res.body.items).toHaveLength(1);
     expect(res.body.items[0]).toMatchObject({ id, revision: 1, name: 'عنوان تجريبي' });
@@ -266,6 +274,8 @@ it('requires a separate same-station reviewer and the inspected exact package', 
   editUser(reviewerId, { stationId: 'other-bureau' });
   await reviewer.get(library).expect(200, { items: [] });
   await reviewer.get(library + '/' + id + '/package').expect(404);
+  await reviewer.get(fieldsUrl).expect(404);
+  await author.get(fieldsUrl).expect(200, { revision: 1, fields: editorialFields });
   await author.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
 });
 

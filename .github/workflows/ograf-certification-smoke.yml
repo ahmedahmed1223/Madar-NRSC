@@ -61,7 +61,7 @@ jobs:
           }
           in_isolation --make-synthetic-source > "$RUNNER_TEMP/frozen.ogs"
           in_isolation < "$RUNNER_TEMP/frozen.ogs" > "$RUNNER_TEMP/verified.json"
-          node tests/fixtures/ograf-certification/verify.mjs "$RUNNER_TEMP/verified.json" "$RUNNER_TEMP/frozen.ogs" "$STUDIO_COMMIT"
+          node tests/fixtures/ograf-certification/verify.mjs "$RUNNER_TEMP/verified.json" "$RUNNER_TEMP/frozen.ogs" "$STUDIO_COMMIT" --assert-synthetic-editorial-fields
           printf '%s' '{"id":"broken","mainCompositionId":"not-found","compositions":[]}' > "$RUNNER_TEMP/invalid.ogs"
           if in_isolation < "$RUNNER_TEMP/invalid.ogs" > "$RUNNER_TEMP/rejected.json" 2> "$RUNNER_TEMP/rejected.err"; then
             echo 'Invalid template was unexpectedly accepted'; exit 1

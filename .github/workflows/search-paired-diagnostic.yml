@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tasks: [50000, 500000]
+        tasks: [50000, 100000, 500000]
         order: [base, candidate]
     services:
       postgres:

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
+import { projectOgrafEditorialFields } from '../../../src/shared/ografEditorialFields.ts';
 import { certifyFrozenGraphicsCandidate } from '../../../src/server/graphicsCertificationTransfer.ts';
 
 const [resultPath, inputPath, build] = process.argv.slice(2);
@@ -24,7 +25,16 @@ const { evidence } = await certifyFrozenGraphicsCandidate({ id, revision: 1, sou
   return { packageBytes, result: {
     candidateId: job.candidateId, revision: job.revision, lease: job.lease, build: job.build,
     sourceSha256: worker.projectSha256, packageSha256: worker.packageSha256,
+    ...(worker.manifestSchema === undefined ? {} : { editorialFields: projectOgrafEditorialFields(worker.manifestSchema.schema) }),
     checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' },
   }};
 });
+if (worker.manifestSchema !== undefined) {
+  assert.deepEqual(evidence.editorialFields, projectOgrafEditorialFields(worker.manifestSchema.schema));
+}
+if (process.argv.includes('--assert-synthetic-editorial-fields')) {
+  assert.deepEqual(evidence.editorialFields, [
+    { key: 'guest', label: 'اسم الضيف', minLength: 1, maxLength: 65, required: true },
+  ]);
+}
 console.log(JSON.stringify({ packageBytes: evidence.packageSize, checks: worker.checks }));
