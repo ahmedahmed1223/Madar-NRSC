@@ -1,0 +1,52 @@
+import type { NewsItem } from '../types';
+import { boundStaticOgrafSchema, ografEditorialValuesMatch, sameOgrafEditorialUsage } from '../shared/ografEditorialFields';
+import { sameApprovedOgrafReference } from '../shared/ografStory';
+import type { AuthContext } from './auth';
+import type { NewsroomDatabase } from './db';
+import { approvedEditorialFieldsForTarget, canAttachApprovedOgraf } from './graphicsStudioDraftsRouter';
+import { moduleAllowed } from './moduleAccess';
+import { SyncReject } from './syncStampers';
+
+const editable = new Set(['DRAFT', 'IN_PROGRESS', 'NEEDS_REVISION']);
+const reviewing = new Set(['UNDER_REVIEW', 'APPROVED', 'SCHEDULED', 'PUBLISHED']);
+const invalid = 'راجع الحقول المطلوبة في قالب الجرافيك المعتمد للخبر.';
+const unavailable = 'لا يتاح قالب الجرافيك المعتمد في نطاق هذا الخبر.';
+
+export function checkNewsGraphics(db: NewsroomDatabase, auth: AuthContext, enabled: boolean,
+  before: (NewsItem & { deletedAt?: string }) | undefined | null, after: NewsItem & { deletedAt?: string }) {
+  if (after.deletedAt) {
+    if (before?.approvedOgrafUsage != null) after.approvedOgrafUsage = before.approvedOgrafUsage;
+    else delete after.approvedOgrafUsage;
+    return;
+  }
+  if (!Object.hasOwn(after, 'approvedOgrafUsage') && before?.approvedOgrafUsage != null) {
+    after.approvedOgrafUsage = before.approvedOgrafUsage;
+  }
+  const current = after.approvedOgrafUsage ?? null;
+  const previous = before?.approvedOgrafUsage ?? null;
+  if (current === null && previous === null) return;
+  const parsed = current === null ? null : boundStaticOgrafSchema.safeParse(current);
+  if (parsed && !parsed.success) throw new SyncReject('INVALID', invalid);
+  const { reference, ...form } = current ?? {};
+  const { reference: previousReference, ...previousForm } = previous ?? {};
+  const changed = !sameApprovedOgrafReference(previousReference, reference) ||
+    !sameOgrafEditorialUsage(previous && previousForm, current && form);
+  const moving = !!before && before.stationId !== after.stationId;
+  const restoring = !!before?.deletedAt;
+  const advancing = before?.status !== after.status && reviewing.has(after.status);
+  if (!changed && !moving && !restoring && !advancing) return;
+  if (!enabled) throw new SyncReject('FORBIDDEN', unavailable);
+  if (moving) throw new SyncReject('FORBIDDEN', 'لا تغيّر محطة خبر مرتبط بالجرافيك؛ افصل القالب أولًا.');
+  if (changed && (!editable.has(after.status) || before && !editable.has(before.status))) {
+    throw new SyncReject('INVALID', 'أعد الخبر إلى المسودة أو التصحيح قبل تعديل قالب الجرافيك.');
+  }
+  if (!parsed?.success) return;
+  const stationId = before ? before.stationId : auth.user.stationId;
+  if (!stationId || after.stationId && after.stationId !== stationId ||
+      !moduleAllowed(auth, 'news', stationId) || auth.moduleScopeAllowed?.('news', stationId) === false ||
+      !canAttachApprovedOgraf(db, auth, parsed.data.reference, { stationId })) throw new SyncReject('FORBIDDEN', unavailable);
+  const fields = approvedEditorialFieldsForTarget(db, auth, parsed.data.reference, { stationId });
+  if (!fields || !ografEditorialValuesMatch({ mode: 'static', values: parsed.data.values }, fields, advancing)) throw new SyncReject('INVALID', invalid);
+  after.stationId = stationId;
+  after.approvedOgrafUsage = parsed.data;
+}

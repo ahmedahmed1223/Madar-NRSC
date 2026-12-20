@@ -478,4 +478,34 @@ it('pins approved Studio graphics to an episode segment only during preparation 
   const result = await save(null);
   expect(result.ok).toBe(false);
   expect(current().d.rundown[0].approvedOgraf).toEqual(secondRef);
+
+  const newsId = 'graphics-editorial-news';
+  const news = { id: newsId, title: 'خبر تجربة الجرافيك', shortTitle: 'تجربة الجرافيك', authorId, stationId: 'gaza',
+    content: 'نص خبر اصطناعي للتجربة.', summary: 'موجز تجريبي.', status: 'DRAFT', createdAt: now, updatedAt: now };
+  server.db.writeRow('news', newsId, news, 0, authorId);
+  const newsRow = () => server.db.getRow('news', newsId)!;
+  const saveNews = async (data: Record<string, unknown>, omitGraphics = false) => {
+    const beforeNews = newsRow();
+    const copy = { ...beforeNews.d, ...data };
+    if (omitGraphics) delete copy.approvedOgrafUsage;
+    const res = await author.post('/api/v1/data/sync').set(header, 'web').send({
+      ops: [{ c: 'news', id: newsId, op: 'upsert', baseV: beforeNews.v, d: copy }],
+    }).expect(200);
+    return res.body.results[0];
+  };
+  const baseline = newsRow();
+  expect(await saveNews({ approvedOgrafUsage: { ...secondUsage, values: [{ key: 'unknown', text: 'قيمة' }] } }))
+    .toMatchObject({ ok: false, code: 'INVALID' });
+  expect(await saveNews({ approvedOgrafUsage: secondUsage, stationId: 'other-bureau' }))
+    .toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  expect(newsRow()).toEqual(baseline);
+  expect(await saveNews({ approvedOgrafUsage: { ...secondUsage, values: [] } })).toMatchObject({ ok: true });
+  expect(await saveNews({ status: 'UNDER_REVIEW' })).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(await saveNews({ approvedOgrafUsage: secondUsage })).toMatchObject({ ok: true });
+  expect(await saveNews({ content: 'نص معدل من محرر متوافق لاختبار حفظ اسم الضيف مع بقاء العنوان والمصدر في النسخة نفسها.' }, true)).toMatchObject({ ok: true });
+  expect(newsRow().d.approvedOgrafUsage).toEqual(secondUsage);
+  const submitted = await saveNews({ status: 'UNDER_REVIEW' });
+  expect(submitted.ok, submitted.message).toBe(true);
+  expect(await saveNews({ approvedOgrafUsage: { ...secondUsage, values: [{ key: 'guest', text: 'اسم جديد' }] } }))
+    .toMatchObject({ ok: false, code: 'INVALID' });
 });

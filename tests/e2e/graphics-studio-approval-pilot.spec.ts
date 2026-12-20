@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 import { signIn } from './helpers';
 test.skip(process.env.E2E_GRAPHICS_STUDIO_REVIEW !== 'true', 'Opt-in browser review using an exact pre-certified synthetic fixture');
 test('المراجع يعتمد الحزمة والكاتب يعيد فتح نفس الإصدار في قصة وفقرة برنامج', async ({browser}) => {
-  test.setTimeout(165_000);
+  test.setTimeout(215_000);
   const author=await signIn(browser,'admin@akhbar.tv');
   const reviewer=await signIn(browser,'editor@akhbar.tv',{ viewport:{width:390,height:844} });
   const source=readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_SOURCE!,'utf8');
@@ -175,6 +175,25 @@ test('المراجع يعتمد الحزمة والكاتب يعيد فتح نف
       await editSegment.click();
       await expect(segmentPicker).toHaveValue(secondId);
       await expect(segmentGuest).toHaveValue('مريم أمين', { timeout: 30_000 });
+    }
+    if (editorHasGuest) {
+      const newsUrl = '/news/graphics-qa-news';
+      await author.page.goto(newsUrl);
+      const newsPicker = author.page.getByRole('combobox', { name: 'قالب من مكتبة الجرافيك المعتمدة' });
+      await expect(newsPicker.locator('option[value="'+id+'"]')).toHaveCount(1);
+      await newsPicker.selectOption(id);
+      const newsGuest = author.page.getByRole('textbox', { name: /اسم الضيف/ });
+      await expect(newsGuest).toHaveValue('');
+      await newsGuest.fill('أمينة خليل');
+      await author.page.getByRole('button', { name: 'حفظ التغييرات', exact: true }).first().click();
+      await expect.poll(async () => {
+        const { collections: rows } = await (await author.page.request.get('/api/v1/data')).json();
+        return rows.news.find((row: {id: string}) => row.id === 'graphics-qa-news')?.d.approvedOgrafUsage;
+      }).toEqual({ mode: 'static', values: [{ key: 'guest', text: 'أمينة خليل' }], reference: { candidateId: id, revision: 1 } });
+      await expect(author.page.getByRole('status', { name: 'حالة حفظ الخبر' }))
+        .toContainText('تم الحفظ على الخادم', { timeout: 30_000 });
+      await author.page.goto(newsUrl);
+      await expect(newsGuest).toHaveValue('أمينة خليل', { timeout: 40_000 });
     }
     expect(reviewer.errors).toEqual([]);
     expect(author.errors).toEqual([]);

@@ -1,3 +1,4 @@
+import { checkNewsGraphics } from './newsGraphics';
 import { BOOKING_CONFLICT_MESSAGE } from '../shared/planning';
 import { cardAccountScopeKey } from './accountStationScope';
 import { PULLABLE_NEWS } from '../shared/newsRundown';
@@ -365,6 +366,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'media') after = canonicalMediaAsset(after);
         if (collection === 'news') {
           after = canonicalNewsItem(after);
+          checkNewsGraphics(context.db, auth, context.graphicsStudioDrafts === true, before, after);
           if (before?.fieldDispatchFingerprint) after.fieldDispatchFingerprint = before.fieldDispatchFingerprint;
           else delete after.fieldDispatchFingerprint;
           if (!restore) {

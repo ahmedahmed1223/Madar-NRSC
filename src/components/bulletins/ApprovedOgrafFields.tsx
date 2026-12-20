@@ -17,7 +17,7 @@ type Props = {
   onChange: (draft: StoryGrafDraft) => void;
   editable: boolean;
   uploadId?: string;
-  context?: 'story' | 'segment';
+  context?: 'story' | 'segment' | 'news';
 };
 
 const inputClass = 'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900';
@@ -80,7 +80,7 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, uplo
           </label>
         </div>
       </>}
-      <p className="text-xs text-slate-600">تُحفظ القيم مع {context === 'story' ? 'القصة' : 'الفقرة'}، ولا تغيّر القالب المعتمد أو تشغّله.</p>
+      <p className="text-xs text-slate-600">تُحفظ القيم مع {context === 'story' ? 'القصة' : context === 'news' ? 'الخبر' : 'الفقرة'}، ولا تغيّر القالب المعتمد أو تشغّله.</p>
     </>}
   </fieldset>;
 }

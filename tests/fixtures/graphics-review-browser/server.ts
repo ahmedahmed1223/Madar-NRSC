@@ -45,6 +45,10 @@ async function main() {
     mediaType: 'VIDEO', durationSeconds: 5, mimeType: 'video/webm', url: '/api/v1/media/files/' + uploadId }, 0, 'usr-1');
   db.writeRow('bulletinStories', 'graphics-qa-story', { id: 'graphics-qa-story', bulletinId, rank: 1000, writerId: 'usr-1',
     type: 'VO', clipMediaId: mediaId, clipSeconds: 5, slug: 'قصة تجريبية', script: 'نص تجريبي', status: 'DRAFT', createdAt: now, updatedAt: now }, 0, 'usr-1');
+  const newsId = 'graphics-qa-news';
+  db.writeRow('news', newsId, { id: newsId, title: 'خبر اختبار حقول القالب', shortTitle: 'خبر اختباري',
+    content: 'هذا نص اصطناعي لاختبار تحرير اسم الضيف في خبر داخلي مع قالب جرافيك معتمد.',
+    status: 'DRAFT', summary: '', authorId: 'usr-1', stationId: 'gaza', createdAt: now, updatedAt: now }, 0, 'usr-1');
   const programId = 'graphics-qa-programme';
   const episodeId = 'graphics-qa-episode';
   db.writeRow('programs', programId, { ...db.listCollection('programs')[0].d, id: programId, stationId: 'gaza',

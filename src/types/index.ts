@@ -213,7 +213,10 @@ export interface NewsWorkflowLog {
   action?: 'CREATED' | 'QUALITY_PASSED' | 'REVIEW_CLAIMED' | 'REVIEW_RELEASED' | 'BREAKING_REQUESTED' | 'DESK_ASSIGNED' | 'DESK_RECEIVED';
 }
 
+export type BoundStaticOgrafUsage = import('zod').infer<typeof import('../shared/ografEditorialFields').boundStaticOgrafSchema>;
+
 export interface NewsItem {
+  approvedOgrafUsage?: BoundStaticOgrafUsage | null;
   editorialFlagId?: string;
   messageOrigin?: import('../shared/messageActions').MessageActionOrigin;
   id: string;
@@ -383,8 +386,7 @@ export type RundownSegmentType =
 
 export interface RundownSegment {
   approvedOgraf?: import('../shared/ografStory').ApprovedOgrafReference | null;
-  approvedOgrafUsage?: (Extract<import('../shared/ografEditorialFields').OgrafEditorialUsage, { mode: 'static' }> &
-    { reference: import('../shared/ografStory').ApprovedOgrafReference }) | null;
+  approvedOgrafUsage?: BoundStaticOgrafUsage | null;
   id: string;
   episodeId: string;
   editorialFlagId?: string;

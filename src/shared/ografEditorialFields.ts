@@ -83,3 +83,9 @@ export function sameOgrafEditorialUsage(a: unknown, b: unknown) {
   const byKey = new Map(first.values.map(item => [item.key, item.text]));
   return second.values.every(item => byKey.get(item.key) === item.text);
 }
+
+export const boundStaticOgrafSchema = z.strictObject({
+  mode: z.literal('static'),
+  values: usageValues,
+  reference: z.strictObject({ candidateId: z.uuid(), revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }),
+});
