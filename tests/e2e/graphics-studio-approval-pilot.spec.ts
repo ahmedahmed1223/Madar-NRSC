@@ -137,7 +137,7 @@ test('المراجع يعتمد الحزمة والكاتب يعيد فتح نف
       const segment = rows.episodes.find((row: {id: string}) => row.id === 'graphics-qa-episode')?.d.rundown[0];
       return { reference: segment?.approvedOgraf, usage: segment?.approvedOgrafUsage ?? null };
     }).toEqual({ reference: { candidateId: id, revision: 1 },
-      usage: editorHasGuest ? { mode: 'static', values: [{ key: 'guest', text: 'مريم أمين' }] } : null });
+      usage: editorHasGuest ? { mode: 'static', values: [{ key: 'guest', text: 'مريم أمين' }], reference: { candidateId: id, revision: 1 } } : null });
     await author.page.reload();
     await editSegment.click();
     await expect(segmentPicker).toHaveValue(id);
@@ -146,6 +146,35 @@ test('المراجع يعتمد الحزمة والكاتب يعيد فتح نف
       await expect(segmentGuest).toHaveValue('مريم أمين', { timeout: 30_000 });
       const fields = segmentEditor.getByRole('group', { name: 'حقول القالب', exact: true });
       expect(await fields.evaluate(group => group.scrollWidth - group.clientWidth)).toBeLessThanOrEqual(1);
+      expect((await author.page.request.put(draft, { ...context, data: { revision: 1, source } })).status()).toBe(200);
+      const nextCandidate = await author.page.request.post(draft + '/certification-candidates', { ...context, data: { revision: 2 } });
+      expect(nextCandidate.status()).toBe(201);
+      const { id: secondId } = await nextCandidate.json();
+      writeFileSync(file+'.temp', JSON.stringify({ ownerId: me.user.id, id: secondId }));
+      renameSync(file+'.temp', file);
+      await expect.poll(async () => {
+        const res = await reviewer.page.request.get(api+'/review-queue');
+        return res.ok() ? (await res.json()).items.some((item: { id: string }) => item.id === secondId) : false;
+      }).toBe(true);
+      const reviewed = await reviewer.page.request.post(api+'/review/'+me.user.id+'/'+secondId,
+        { ...context, data: { revision: 2, packageSha256: receipt.packageSha256 } });
+      expect(reviewed.status(), await reviewed.text()).toBe(200);
+      await author.page.goto(episodeUrl);
+      await editSegment.click();
+      await expect(segmentPicker.locator('option[value="'+secondId+'"]')).toHaveCount(1);
+      await segmentPicker.selectOption(secondId);
+      await expect(segmentGuest).toHaveValue('');
+      await segmentGuest.fill('مريم أمين');
+      await segmentEditor.getByRole('button', { name: 'حفظ التعديلات', exact: true }).click();
+      await expect(segmentEditor).toBeHidden();
+      await expect.poll(async () => {
+        const { collections: rows } = await (await author.page.request.get('/api/v1/data')).json();
+        return rows.episodes.find((row: {id: string}) => row.id === 'graphics-qa-episode')?.d.rundown[0].approvedOgrafUsage;
+      }).toEqual({ mode: 'static', values: [{ key: 'guest', text: 'مريم أمين' }], reference: { candidateId: secondId, revision: 2 } });
+      await author.page.reload();
+      await editSegment.click();
+      await expect(segmentPicker).toHaveValue(secondId);
+      await expect(segmentGuest).toHaveValue('مريم أمين', { timeout: 30_000 });
     }
     expect(reviewer.errors).toEqual([]);
     expect(author.errors).toEqual([]);

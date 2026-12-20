@@ -19,3 +19,5 @@ The existing approved template picker stays in place. The editor fetches field d
 
 ### Programme rundown fields (development)
 The segment editor reuses the approved picker and certified text controls. Values belong to the exact template revision and segment; saving a segment does not run a renderer. Validation covers both persisted rundown representations, rejects unknown values and changes outside episode preparation, and checks completeness when an episode moves to ready/recording/air. A compatible older editor omitting values preserves them for the same frozen revision. Segment-level timing is separate from clip timing and is not represented as video timing until an exact playable source and timing contract are available.
+
+On a programme design change, explicit field values carry the selected candidate and revision. An unchanged Arabic name can be re-entered for a new approved revision; binding those values to the superseded reference is rejected. Merely opening or previewing a new candidate does not reconnect the old values.

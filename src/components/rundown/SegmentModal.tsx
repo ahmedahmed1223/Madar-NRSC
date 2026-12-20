@@ -259,7 +259,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
         if (!parsed.success || parsed.data.mode !== 'static') {
           setFormError('راجع قيم حقول قالب الجرافيك.'); return;
         }
-        approvedOgrafUsage = parsed.data;
+        approvedOgrafUsage = { ...parsed.data, reference: approvedOgraf };
       }
     }
     const id = segment?.id || newId('seg');

@@ -39,13 +39,21 @@ export function checkEpisodeGraphics(db: NewsroomDatabase, auth: AuthContext, en
       if (!Object.hasOwn(row, 'approvedOgrafUsage') && samePin && previous?.approvedOgrafUsage != null) {
         row.approvedOgrafUsage = previous.approvedOgrafUsage;
       }
-      const usage = row.approvedOgrafUsage == null ? null : ografEditorialUsageSchema.safeParse(row.approvedOgrafUsage);
-      if (usage && (!usage.success || usage.data.mode !== 'static')) throw new SyncReject('INVALID', invalidFields);
-      if (!samePin && previous?.approvedOgrafUsage != null && row.approvedOgrafUsage != null &&
-          sameOgrafEditorialUsage(previous.approvedOgrafUsage, row.approvedOgrafUsage)) {
-        throw new SyncReject('INVALID', 'أعد إدخال حقول القالب بعد تغيير المراجعة.');
+      const currentUsage = row.approvedOgrafUsage ?? null;
+      const previousUsage = previous?.approvedOgrafUsage ?? null;
+      const { reference: suppliedReference, ...form } = currentUsage ?? {};
+      const { reference: previousReference, ...previousForm } = previousUsage ?? {};
+      const compatibility = samePin && currentUsage != null && previousUsage != null &&
+        suppliedReference === undefined && previousReference === undefined && sameOgrafEditorialUsage(previousForm, form);
+      if (currentUsage && !compatibility) {
+        const pin = approvedOgrafReferenceSchema.safeParse(suppliedReference);
+        if (!pin.success || !sameApprovedOgrafReference(parsed.data, pin.data)) {
+          throw new SyncReject('INVALID', 'أعد إدخال حقول القالب بعد تغيير المراجعة.');
+        }
       }
-      const editing = !samePin || !sameOgrafEditorialUsage(previous?.approvedOgrafUsage, row.approvedOgrafUsage);
+      const usage = currentUsage === null ? null : ografEditorialUsageSchema.safeParse(form);
+      if (usage && (!usage.success || usage.data.mode !== 'static')) throw new SyncReject('INVALID', invalidFields);
+      const editing = !samePin || !sameOgrafEditorialUsage(previousUsage && previousForm, currentUsage && form);
       if (editing || moving) changed = true;
       if (editing || moving || reviewing) check.push({ ref: parsed.data, usage: usage?.success ? usage.data : null });
       prior.delete(row.id);
