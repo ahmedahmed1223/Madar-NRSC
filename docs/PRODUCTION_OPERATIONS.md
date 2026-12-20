@@ -151,11 +151,30 @@ on these backups for production recovery.
 ## Recovery Drill
 
 Restore into an isolated environment for verification. For live recovery, schedule a maintenance window, preserve the original storage and record the recovery decision. The in-app restore and reset close API admission, allow up to ten seconds for admitted requests and background jobs to finish, and defer new background work. A request rejected during maintenance returns `503 DATABASE_MAINTENANCE` with `Retry-After`. Liveness remains available and readiness returns 503 until the window ends. If the drain times out, the operation aborts before taking the safety snapshot. Reconfirm the operation after the active requests have finished. A database-only restore uses the existing storage locations. Stop the target server for a full bundle recovery that also replaces files.
-Verify every manifest hash, stop the target server, then restore `newsroom.sqlite` and
-`uploads/` together into an empty `DATA_DIR`. Preserve the original live volume first.
+Verify every manifest hash, stop the target server, then restore `newsroom.sqlite`,
+`uploads/`, and, where present, the manifest's `graphics-certification-private/` files
+into an empty `DATA_DIR`. Keep the private graphics directory readable only by the
+application account and out of public media. Preserve the original live volume first.
 Start the same application version and test login, media access and a newsroom workflow.
-Record recovery duration and the timestamp of the newest recovered write. A real cloud
-delivery and recovery drill are still required before claiming production readiness.
+For a graphics bundle, also reopen a linked story and fetch the exact approved template
+revision before accepting the restore. Record recovery duration and the timestamp of the
+newest recovered write. A real cloud delivery and recovery drill are still required before
+claiming production readiness.
+
+### Rollback from a release that stores approved OGraf packages
+
+An 8.9 bundle with private graphics entries is **not** an 8.8 rollback point. The 8.8
+verifier rejects the new directory even though the manifest version is unchanged. Do
+not remove entries or files to make a newer bundle pass, and do not treat switching
+container images against the post-upgrade data volume as a tested downgrade.
+
+Before upgrading, keep a verified complete 8.8 generation outside the destination's
+automatic retention and keep the matching release image. Restore that exact generation
+into an empty isolated 8.8 deployment; check the database and a restored attachment.
+Separately restore a complete 8.9 generation into isolated 8.9 and verify the bound
+template. Record the snapshot time and which post-upgrade edits would not be present
+after rollback. Preserve those writes in the newer volume or a separate full bundle
+before any rollback; reconcile them separately rather than assuming automatic replay.
 
 Schema migration 7 builds the Arabic news archive index on first start. Rehearse the
 upgrade on an isolated copy and measure the startup time and disk growth for your archive.
