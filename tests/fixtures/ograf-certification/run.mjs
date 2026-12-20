@@ -50,8 +50,36 @@ try {
     assert.ok(result.packageBase64.length <= Math.ceil(32 * 1024 * 1024 / 3) * 4);
     const zip = Buffer.from(result.packageBase64, 'base64');
     assert.ok(zip.length > 0 && zip.length <= 32 * 1024 * 1024);
+    // Verify only the raster preview from the exact certified synthetic ZIP.
+    // Do not load the package's main.js in this view.
+    assert.equal(typeof result.posterBase64, 'string', 'Certified archive must provide its manifest thumbnail');
+    assert.ok(result.posterBase64.length <= 350_000, 'Synthetic thumbnail exceeds its budget');
+    const png = Buffer.from(result.posterBase64, 'base64');
+    assert.equal(png.toString('base64'), result.posterBase64);
+    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    const previews = [];
+    for (const width of [390, 1440]) {
+      const preview = await browser.newContext({
+        offline: true, javaScriptEnabled: false, serviceWorkers: 'block',
+        viewport: { width, height: 800 },
+      });
+      try {
+        const previewPage = await preview.newPage();
+        const requests = [];
+        previewPage.on('request', request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
+        await previewPage.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:"><meta name="viewport" content="width=device-width,initial-scale=1"><img width="320" alt="معاينة تجريبية" src="data:image/png;base64,${result.posterBase64}">`);
+        const image = await previewPage.locator('img').evaluate(img => ({
+          complete: img.complete, width: img.naturalWidth, height: img.naturalHeight,
+          fits: img.getBoundingClientRect().right <= innerWidth,
+        }));
+        assert.deepEqual(image, { complete: true, width: 320, height: 180, fits: true });
+        assert.deepEqual(requests, []);
+        previews.push(width);
+      } finally { await preview.close(); }
+    }
     const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
     console.log(JSON.stringify({ packageBytes: zip.length, checks: result.checks,
+      preview: { width: 320, height: 180, viewports: previews, sha256: sha256(png) },
       projectSha256: sha256(source), packageSha256: sha256(zip), packageBase64: result.packageBase64 }));
   }
 } finally {

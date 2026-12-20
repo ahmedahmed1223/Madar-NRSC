@@ -29,16 +29,22 @@ Object.assign(window, {
     if (blob.size === 0 || blob.size > 32 * 1024 * 1024) throw new Error('Invalid package size');
     const binary = await blob.arrayBuffer();
     const zip = await JSZip.loadAsync(binary, { checkCRC32: true });
-    if (!zip.file(artifacts.manifestFileName) || !zip.file('main.js') ||
-        !Object.keys(zip.files).some(name => name.endsWith('.png'))) {
-      throw new Error('Missing manifest, renderer or thumbnail');
+    const manifestFile = zip.file(artifacts.manifestFileName);
+    if (!manifestFile || !zip.file('main.js')) throw new Error('Missing manifest or renderer');
+    const manifest = JSON.parse(await manifestFile.async('string'));
+    const thumbnailName = manifest.thumbnails?.[0]?.file;
+    if (typeof thumbnailName !== 'string' || !/^[a-z0-9._-]+[.]png$/i.test(thumbnailName)) {
+      throw new Error('Missing valid manifest thumbnail');
     }
+    const thumbnail = zip.file(thumbnailName);
+    if (!thumbnail) throw new Error('Manifest thumbnail missing from certified ZIP');
+    const posterBase64 = await thumbnail.async('base64');
     const packageBase64 = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = () => reject(reader.error);
       reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
       reader.readAsDataURL(blob);
     });
-    return { packageBase64, checks: ids };
+    return { packageBase64, posterBase64, checks: ids };
   },
 });

@@ -84,3 +84,7 @@ The existing story form now lists approved Studio versions alongside, not instea
 
 ### Programme preparation (development)
 The existing episode segment form reuses the approved picker. Saving through the normal rundown write validates newly introduced references in both rundown shapes, requires a prepared episode and the stored parent programme's station, and prevents template changes outside preparation or during a live session. The browser rehearsal adds the same approved review to a programme segment, persists its exact ID and revision, and reloads it from the normal episode screen. Existing graphics and broadcast controls remain untouched; on-air or off-air rendering and station cache are not established by this rehearsal.
+
+### Static off-air preview smoke (synthetic only)
+
+The isolated OGraf smoke test reads the thumbnail named by the manifest from the exact archive that passed upstream certification and CRC verification. Chromium loads only the bounded PNG with scripting disabled and the network offline at 390 px and 1440 px. The test does not load the package renderer or add a Madar playback route. This proves static preview of the synthetic package, not animation, station cache, or broadcast readiness.
