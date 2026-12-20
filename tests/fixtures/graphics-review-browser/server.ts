@@ -1,9 +1,10 @@
 import path from 'node:path';
-import { readFileSync, renameSync, rmSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, existsSync, statSync } from 'node:fs';
 import { createServer } from 'vite';
 import { loadConfig } from '../../../src/server/config';
 import { openConfiguredDatabase } from '../../../src/server/openDatabase';
 import { seedDatabase } from '../../../src/server/seed';
+import { projectOgrafEditorialFields } from '../../../src/shared/ografEditorialFields';
 import { createApp } from '../../../src/server/app';
 import { runPendingGraphicsCertification } from '../../../src/server/graphicsStudioDraftsRouter';
 
@@ -31,8 +32,19 @@ async function main() {
   db.writeRow('bulletins', bulletinId, { id: bulletinId, title: 'بروفة اعتماد الجرافيك', kind: 'NEWS', status: 'PLANNING',
     date: now.slice(0, 10), startTime: '18:00', plannedSeconds: 420, stationId: 'gaza',
     editorId: 'usr-1', anchors: [], studioName: 'معزول', createdAt: now, updatedAt: now }, 0, 'usr-1');
+  const videoFixture = 'scripts/graphics-lab/fixture/video.webm';
+  const uploadId = 'upl-graf-review-fixture';
+  const storedName = uploadId + '.webm';
+  const uploadDir = path.join(config.dataDir, 'uploads');
+  mkdirSync(uploadDir, { recursive: true });
+  copyFileSync(videoFixture, path.join(uploadDir, storedName));
+  db.insertUpload({ id: uploadId, storedName, originalName: 'fixture.webm', mimeType: 'video/webm',
+    sizeBytes: statSync(videoFixture).size, uploadedBy: 'usr-1', createdAt: now, scope: 'media' });
+  const mediaId = 'graphics-qa-review-video';
+  db.writeRow('media', mediaId, { id: mediaId, title: 'لقطة الجرافيك المعزولة', ownerStationId: 'gaza',
+    mediaType: 'VIDEO', durationSeconds: 5, mimeType: 'video/webm', url: '/api/v1/media/files/' + uploadId }, 0, 'usr-1');
   db.writeRow('bulletinStories', 'graphics-qa-story', { id: 'graphics-qa-story', bulletinId, rank: 1000, writerId: 'usr-1',
-    type: 'READER', slug: 'قصة تجريبية', script: 'نص تجريبي', status: 'DRAFT', createdAt: now, updatedAt: now }, 0, 'usr-1');
+    type: 'VO', clipMediaId: mediaId, clipSeconds: 5, slug: 'قصة تجريبية', script: 'نص تجريبي', status: 'DRAFT', createdAt: now, updatedAt: now }, 0, 'usr-1');
   const programId = 'graphics-qa-programme';
   const episodeId = 'graphics-qa-episode';
   db.writeRow('programs', programId, { ...db.listCollection('programs')[0].d, id: programId, stationId: 'gaza',
@@ -54,6 +66,7 @@ async function main() {
         return { packageBytes: Buffer.from(receipt.packageBase64, 'base64'), result: {
           lease: job.lease, revision: job.revision, candidateId: job.candidateId, build: job.build,
           sourceSha256: receipt.projectSha256, packageSha256: receipt.packageSha256,
+          editorialFields: projectOgrafEditorialFields(receipt.manifestSchema?.schema),
           checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' },
         } };
       });

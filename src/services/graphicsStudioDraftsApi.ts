@@ -45,3 +45,7 @@ export const graphicsReviewPackageUrl = (ownerId: string, id: string) => reviewP
 export const listApprovedGraphics = (signal?: AbortSignal) =>
   apiFetch<{ items: GraphicsLibraryItem[] }>(root + '/library', { signal, cache: 'no-store' });
 export const approvedGraphicsPackageUrl = (id: string) => root + '/library/' + encodeURIComponent(id) + '/package';
+export const getApprovedGraphicsFields = (id: string, signal?: AbortSignal) =>
+  apiFetch<{ revision: number; fields: unknown }>(
+    root + '/library/' + encodeURIComponent(id) + '/editorial-fields', { signal, cache: 'no-store' },
+  );

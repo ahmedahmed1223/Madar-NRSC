@@ -342,6 +342,10 @@ it('pins only a currently approved in-scope Studio revision to a bulletin story'
   await author.put(draft).set(header, 'web').send({ revision: 1, source: fixture('مسودة أحدث') }).expect(200);
   expect(await save(ref, { script: 'تم تحديث النص لا القالب' })).toMatchObject({ ok: true });
   expect(current().d.approvedOgraf).toEqual(ref);
+  const beforeEmpty = current();
+  expect(await save(ref, { status: 'READY' })).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(await save(ref, { approvedOgrafUsage: null, status: 'READY' })).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(current()).toEqual(beforeEmpty);
   const values = [{ key: 'guest', text: 'ريم سالم' }];
   const usage = { mode: 'static', values };
   expect(await save(null, { approvedOgrafUsage: usage })).toMatchObject({ ok: false, code: 'INVALID' });

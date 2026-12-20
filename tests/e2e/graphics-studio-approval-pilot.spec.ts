@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 import { signIn } from './helpers';
 test.skip(process.env.E2E_GRAPHICS_STUDIO_REVIEW !== 'true', 'Opt-in browser review using an exact pre-certified synthetic fixture');
 test('المراجع يعتمد الحزمة والكاتب يعيد فتح نفس الإصدار في قصة وفقرة برنامج', async ({browser}) => {
-  test.setTimeout(90_000);
+  test.setTimeout(165_000);
   const author=await signIn(browser,'admin@akhbar.tv');
   const reviewer=await signIn(browser,'editor@akhbar.tv',{ viewport:{width:390,height:844} });
   const source=readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_SOURCE!,'utf8');
@@ -63,6 +63,11 @@ test('المراجع يعتمد الحزمة والكاتب يعيد فتح نف
     const picker = story.getByRole('combobox', { name: 'قالب من مكتبة الجرافيك المعتمدة' });
     await expect(picker.locator('option').filter({ hasText: title })).toHaveCount(1);
     await picker.selectOption(id);
+    const guest = story.getByRole('textbox', { name: /اسم الضيف/ });
+    if (receipt.manifestSchema?.schema?.properties?.guest) {
+      await expect(guest).toHaveValue('');
+      await guest.fill('ليلى إبراهيم');
+    }
     await story.getByRole('button', { name: 'حفظ', exact: true }).click();
     await expect(story).toBeHidden();
     await author.page.goto(storyUrl);
@@ -78,6 +83,38 @@ test('المراجع يعتمد الحزمة والكاتب يعيد فتح نف
     const pinned = collections.bulletinStories.find((row: { id: string }) => row.id === 'graphics-qa-story');
     expect(pinned.d.approvedOgraf).toEqual({ candidateId: id, revision: 1 });
     expect(pinned.d.ografCue).toBeUndefined();
+    if (receipt.manifestSchema?.schema?.properties?.guest) {
+      await expect(guest).toHaveValue('ليلى إبراهيم');
+      const values = [{ key: 'guest', text: 'ليلى إبراهيم' }];
+      expect(pinned.d.approvedOgrafUsage).toEqual({ mode: 'static', values });
+      const form = story.getByRole('group', { name: 'حقول القالب وتوقيته' });
+      await form.getByRole('combobox', { name: 'توقيت القالب' }).selectOption('timed');
+      await form.getByLabel('بداية القالب').fill('٠٠:٠١');
+      await form.getByLabel('نهاية القالب').fill('00:06');
+      const save = story.getByRole('button', { name: 'حفظ', exact: true });
+      await save.click();
+      await expect(story.getByText(/راجع توقيت القالب/)).toBeVisible();
+      await form.getByLabel('نهاية القالب').fill('00:04.25');
+      await author.page.reload();
+      await expect(guest).toHaveValue('ليلى إبراهيم');
+      await expect(form.getByLabel('نهاية القالب')).toHaveValue('00:04.25');
+      await save.click();
+      await expect(story).toBeHidden();
+      const fieldsPath = '**/library/' + id + '/editorial-fields';
+      await author.page.route(fieldsPath, route => route.abort());
+      await author.page.goto(storyUrl);
+      await expect(story.getByText(/تعذّر جلب تعريف الحقول/)).toBeVisible();
+      await story.locator('#story-script').fill('تعديل النص مع الحفاظ على حقول القالب وتوقيته.');
+      await save.click();
+      await expect(story).toBeHidden();
+      const after = await (await author.page.request.get('/api/v1/data')).json();
+      expect(after.collections.bulletinStories.find((row: { id: string }) => row.id === 'graphics-qa-story')
+        .d.approvedOgrafUsage).toEqual({ mode: 'timed', values, uploadId: 'upl-graf-review-fixture', inMs: 1000, outMs: 4250 });
+      await author.page.unroute(fieldsPath);
+      await author.page.goto(storyUrl);
+      await expect(form.getByLabel('نهاية القالب')).toHaveValue('4.25', { timeout: 30_000 });
+      expect(await form.evaluate(group => group.scrollWidth - group.clientWidth)).toBeLessThanOrEqual(1);
+    }
     await author.page.setViewportSize({ width: 1440, height: 900 });
     const episodeUrl = '/episodes/graphics-qa-episode?stage=rundown';
     await author.page.goto(episodeUrl);

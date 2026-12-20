@@ -18,7 +18,6 @@ export function checkBulletinOgrafUsage(db: NewsroomDatabase, auth: AuthContext,
     after.approvedOgrafUsage = sameApprovedOgrafReference(before.approvedOgraf, after.approvedOgraf)
       ? before.approvedOgrafUsage : null;
   }
-  if (before?.approvedOgrafUsage == null && after.approvedOgrafUsage == null) return;
   const parsed = after.approvedOgrafUsage == null ? null : ografEditorialUsageSchema.safeParse(after.approvedOgrafUsage);
   if (parsed && (!parsed.success || !after.approvedOgraf)) throw new SyncReject('INVALID', invalid);
   if (parsed?.success) after.approvedOgrafUsage = parsed.data;
@@ -28,14 +27,29 @@ export function checkBulletinOgrafUsage(db: NewsroomDatabase, auth: AuthContext,
   const deciding = after.status !== before?.status || after.status === 'APPROVED' && Boolean(before?.approvals?.length);
   // A stale compatible client cannot change a frozen graphic by omitting these values.
   if (!changing && !moving && !deciding) return;
+  // Pin-only legacy templates remain valid. A certified required field cannot
+  // be skipped by omitting the usage or by explicitly clearing it.
+  if (before?.approvedOgrafUsage == null && after.approvedOgrafUsage == null) {
+    if (enabled && bulletin && after.approvedOgraf && after.status !== 'DRAFT' &&
+        approvedEditorialFieldsForTarget(db, auth, after.approvedOgraf, bulletin)?.some(field => field.required)) {
+      throw new SyncReject('INVALID', 'أكمل حقول قالب الجرافيك المطلوبة قبل إرسال القصة للمراجعة أو اعتمادها.');
+    }
+    return;
+  }
   if (!enabled || !bulletin || bulletin.deletedAt || bulletin.status !== 'PLANNING' ||
       db.getRow('onAir', bulletin.id)?.d.status === 'LIVE') throw new SyncReject('FORBIDDEN', invalid);
   // A single submit cannot create/change this usage and simultaneously sign it off.
   if (changing && after.status === 'APPROVED' && before?.status !== 'APPROVED') {
     throw new SyncReject('INVALID', 'احفظ تعديل الجرافيك أولًا ثم اعتمد النسخة المحفوظة.');
   }
-  if (!parsed?.success || !after.approvedOgraf) return;
+  if (!after.approvedOgraf) return;
   const fields = approvedEditorialFieldsForTarget(db, auth, after.approvedOgraf, bulletin);
+  if (!parsed?.success) {
+    if (after.status !== 'DRAFT' && fields?.some(field => field.required)) {
+      throw new SyncReject('INVALID', 'أكمل حقول قالب الجرافيك المطلوبة قبل إرسال القصة للمراجعة أو اعتمادها.');
+    }
+    return;
+  }
   if (!fields || !ografEditorialValuesMatch(parsed.data, fields, after.status !== 'DRAFT')) throw new SyncReject('INVALID', invalid);
   if (parsed.data.mode === 'timed') {
     const media = after.clipMediaId ? db.getRow('media', after.clipMediaId)?.d : undefined;

@@ -1,0 +1,85 @@
+import { useEffect, useState } from 'react';
+import { getApprovedGraphicsFields } from '../../services/graphicsStudioDraftsApi';
+import { ografEditorialFieldsSchema, type OgrafEditorialFields, type OgrafEditorialUsage } from '../../shared/ografEditorialFields';
+import type { ApprovedOgrafReference } from '../../shared/ografStory';
+
+export type StoryGrafDraft = {
+  mode: 'static' | 'timed';
+  values: OgrafEditorialUsage['values'];
+  uploadId?: string;
+  start: string;
+  end: string;
+};
+
+type Props = {
+  reference: ApprovedOgrafReference;
+  draft: StoryGrafDraft | null | undefined;
+  onChange: (draft: StoryGrafDraft) => void;
+  editable: boolean;
+  uploadId?: string;
+};
+
+const inputClass = 'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900';
+
+export function ApprovedOgrafFields({ reference, draft, onChange, editable, uploadId }: Props) {
+  type Result = { key: string; fields: OgrafEditorialFields | null; failed?: boolean };
+  const key = JSON.stringify([reference.candidateId, reference.revision]);
+  const [result, setResult] = useState<Result>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setResult(undefined);
+    void getApprovedGraphicsFields(reference.candidateId, controller.signal).then(response => {
+      if (controller.signal.aborted) return;
+      const parsed = response.revision === reference.revision && ografEditorialFieldsSchema.safeParse(response.fields);
+      setResult({ key, fields: parsed && parsed.success ? parsed.data : null });
+    }).catch(() => { if (!controller.signal.aborted) setResult({ key, fields: null, failed: true }); });
+    return () => controller.abort();
+  }, [attempt, key, reference.candidateId, reference.revision]);
+  const active = result?.key === key ? result : undefined;
+  const current = draft ?? { mode: 'static', start: '', end: '', values: [] };
+  const exactVideo = uploadId && uploadId === current.uploadId;
+  return <fieldset className="min-w-0 space-y-2 rounded-xl border border-slate-200 p-3">
+    <legend className="px-1 text-xs font-bold text-slate-700">حقول القالب وتوقيته</legend>
+    {!active && <p role="status" className="text-xs text-slate-600">جارٍ تحميل حقول المراجعة المعتمدة…</p>}
+    {active?.failed && <p role="alert" className="text-xs text-slate-600">تعذّر جلب تعريف الحقول. لن تُحذف القيم المحفوظة.{' '}
+      <button type="button" className="text-blue-700 underline" onClick={() => setAttempt(n => n + 1)}>إعادة محاولة تحميل الحقول</button>
+    </p>}
+    {active && !active.failed && !active.fields && <p className="text-xs text-slate-600">حقول هذه المراجعة غير متاحة للتحرير.</p>}
+    {active?.fields && <>
+      {active.fields.map(field => <label key={field.key} className="block text-xs font-bold text-slate-700">
+        {field.label}{field.required ? ' (مطلوب للمراجعة)' : ''}
+        <input className={inputClass} dir="auto" readOnly={!editable} maxLength={field.maxLength}
+          value={current.values.find(item => item.key === field.key)?.text ?? ''}
+          onChange={event => onChange({ ...current, values: [...current.values.filter(item => item.key !== field.key),
+            ...(event.target.value ? [{ key: field.key, text: event.target.value }] : [])] })} />
+      </label>)}
+      {editable && (uploadId || current.mode === 'timed') && <label className="block text-xs font-bold text-slate-700">
+        توقيت القالب
+        <select className={inputClass} value={current.mode}
+          onChange={event => onChange(event.target.value === 'timed'
+            ? { ...current, mode: 'timed', uploadId }
+            : { ...current, mode: 'static', uploadId: undefined, start: '', end: '' })}>
+          <option value="static">بدون توقيت</option>
+          <option value="timed" disabled={!uploadId}>ضمن اللقطة</option>
+        </select>
+      </label>}
+      {current.mode === 'timed' && <>
+        {!exactVideo && <p role="status" className="text-xs text-slate-600">تغيّر الفيديو أو لم تعد مدته متاحة. راجع التوقيت قبل الحفظ.</p>}
+        {editable && uploadId && !exactVideo && <button type="button" className="text-xs text-blue-700 underline"
+          onClick={() => onChange({ ...current, uploadId, start: '', end: '' })}>ضبط التوقيت للفيديو الحالي</button>}
+        <div className="grid min-w-0 grid-cols-2 gap-2">
+          <label className="min-w-0 text-xs font-bold text-slate-700">بداية القالب
+            <input className={inputClass} dir="ltr" placeholder="00:01" readOnly={!editable || !exactVideo} value={current.start}
+              onChange={e => onChange({ ...current, start: e.target.value })} />
+          </label>
+          <label className="min-w-0 text-xs font-bold text-slate-700">نهاية القالب
+            <input className={inputClass} dir="ltr" placeholder="00:04" readOnly={!editable || !exactVideo} value={current.end}
+              onChange={e => onChange({ ...current, end: e.target.value })} />
+          </label>
+        </div>
+      </>}
+      <p className="text-xs text-slate-600">تُحفظ القيم مع القصة، ولا تغيّر القالب المعتمد أو تشغّله.</p>
+    </>}
+  </fieldset>;
+}
