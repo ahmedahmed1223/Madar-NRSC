@@ -16,6 +16,22 @@ describe('timed OGraf stories', () => {
     expect(ografCueError(cue, 5, false)).toBeTruthy();
     expect(storyError({ ...story, ografCue: { ...cue, file: 'ignored?' } }, undefined)).toBeTruthy();
   });
+  it('requires the reviewer to reapprove media changes even with the same pinned Studio template', () => {
+    const { ografCue: _legacy, ...fields } = story;
+    const before = { ...fields, approvedOgraf: { candidateId: 'candidate', revision: 3 } };
+    const reviewer = { user: { id: 'editor', fullName: 'مراجع' }, can: () => true } as any;
+    const rankOnly = { ...before, rank: 2 };
+    expect(ografRevisionChanged(before, rankOnly)).toBe(false);
+    expect(ografRevisionChanged({ ...fields }, { ...fields, clipMediaId: 'without-pin' })).toBe(false);
+    for (const patch of [{ clipMediaId: 'replacement' }, { clipSeconds: 7 }, { clipUrl: 'https://example.test/revision.mp4' }]) {
+      const next = { ...before, ...patch };
+      expect(ografRevisionChanged(before, next)).toBe(true);
+      const stamped = stampBulletinStory(before, next, reviewer, bulletin);
+      expect(stamped.approvedOgraf).toEqual(before.approvedOgraf);
+      expect(stamped.status).toBe('READY');
+      expect(stamped.approvals).toEqual([]);
+    }
+  });
   it('treats a timing correction or video replacement as a changed approved revision', () => {
     const revised = { ...story, ografCue: { ...cue, inMs: 1100 } };
     expect(storyContentChanged(story, revised)).toBe(true);

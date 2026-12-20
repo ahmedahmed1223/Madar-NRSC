@@ -57,8 +57,8 @@ for (const ext of ['webm', 'mp4'] as const) test('a rundown story approves and r
     await ograf.getByRole('combobox', { name: 'قالب OGraf' }).selectOption('madar.notice.v1');
     await ograf.getByRole('textbox', { name: 'عنوان التنويه' }).fill('تابعوا التغطية');
     await ograf.getByRole('textbox', { name: 'معلومة إضافية' }).fill('بعد قليل');
-    await ograf.getByRole('spinbutton', { name: 'بداية الظهور (ثوانٍ)' }).fill('1');
-    await ograf.getByRole('spinbutton', { name: 'نهاية الظهور (ثوانٍ)' }).fill('3');
+    await ograf.getByRole('textbox', { name: 'بداية الظهور (ثوانٍ)' }).fill('00:01');
+    await ograf.getByRole('textbox', { name: 'نهاية الظهور (ثوانٍ)' }).fill('٠٠:٠٣');
     await ograf.getByRole('button', { name: 'معاينة فوق الفيديو' }).click();
     const video = ograf.locator('video');
     await expect(video).toBeVisible();

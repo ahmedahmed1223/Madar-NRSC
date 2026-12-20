@@ -44,7 +44,8 @@ type CueSource = { approvedOgraf?: ApprovedOgrafReference | null; ografCue?: Sto
 export function ografRevisionChanged(before: CueSource | null | undefined, after: CueSource) {
   if (!before) return false;
   if (!sameApprovedOgrafReference(before.approvedOgraf, after.approvedOgraf)) return true;
-  if (!before.ografCue && !after.ografCue) return false;
+  const pinned = before.approvedOgraf != null || after.approvedOgraf != null;
+  if (!pinned && !before.ografCue && !after.ografCue) return false;
   const a = before.ografCue;
   const b = after.ografCue;
   return Boolean(a) !== Boolean(b) || (!!a && !!b && (

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Captions, Download, ExternalLink, Film, Plus, X } from 'lucide-react';
 import { ografCueError, storyOgrafTemplates, type StoryOgrafCue } from '../../shared/ografStory';
 import { StoryOgrafPreview } from './StoryOgrafPreview';
+import { parseOgrafTimeMs } from '../../shared/ografTime';
 
 interface Props {
   cue?: StoryOgrafCue;
@@ -18,9 +19,18 @@ interface Props {
 const fieldClass = 'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900';
 const actionClass = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-bold text-blue-700 disabled:opacity-50';
 
-function milliseconds(value: string) {
-  const numeric = Number(value);
-  return value !== '' && Number.isFinite(numeric) ? Math.round(numeric * 1000) : -1;
+function OgrafTimeInput({ value, editable, onChange }: {
+  value: number; editable: boolean; onChange: (ms: number) => void;
+}) {
+  const [entry, setEntry] = useState<{ value: number; text: string }>();
+  const text = entry?.value === value ? entry.text : value < 0 ? '' : String(value / 1000);
+  return <input className={fieldClass} dir="ltr" type="text" readOnly={!editable}
+    autoComplete="off" placeholder="00:00" value={text} onChange={event => {
+      const text = event.target.value;
+      const next = parseOgrafTimeMs(text) ?? -1;
+      setEntry({ value: next, text });
+      onChange(next);
+    }} />;
 }
 
 export function StoryOgrafEditor({ cue, duration, hasClip, mediaUrl, editable, disabled, onChange, onExport, designer }: Props) {
@@ -57,13 +67,12 @@ export function StoryOgrafEditor({ cue, duration, hasClip, mediaUrl, editable, d
             onChange={e => set({ [key]: e.target.value })} />
         </label>)}
         <label className="min-w-0 text-xs font-bold text-slate-700">بداية الظهور (ثوانٍ)
-          <input className={fieldClass} dir="ltr" type="number" min={0} step={0.001} readOnly={!editable}
-            value={cue.inMs < 0 ? '' : cue.inMs / 1000} onChange={e => set({ inMs: milliseconds(e.target.value) })} />
+          <OgrafTimeInput value={cue.inMs} editable={editable} onChange={inMs => set({ inMs })} />
         </label>
         <label className="min-w-0 text-xs font-bold text-slate-700">نهاية الظهور (ثوانٍ)
-          <input className={fieldClass} dir="ltr" type="number" min={0} step={0.001} readOnly={!editable}
-            value={cue.outMs < 0 ? '' : cue.outMs / 1000} onChange={e => set({ outMs: milliseconds(e.target.value) })} />
+          <OgrafTimeInput value={cue.outMs} editable={editable} onChange={outMs => set({ outMs })} />
         </label>
+        <p className="text-xs text-slate-600 sm:col-span-2">أدخل الثواني أو الدقائق والثواني، مثل 04:30.</p>
       </div>
       {issue && <p id="story-ograf-hint" className="text-xs text-amber-800">{issue}</p>}
       {!mediaUrl && <p className="text-xs text-slate-600">المعاينة فوق الفيديو متاحة لملفات مكتبة مدار المحلية فقط. لا يجلب OGraf رابط فيديو خارجيًا.</p>}
