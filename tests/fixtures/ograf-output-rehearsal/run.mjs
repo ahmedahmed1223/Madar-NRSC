@@ -42,6 +42,7 @@ try {
     let pending = null;
     let loading = null;
     let active = null;
+    let expiryTimer;
     let releaseStop = null;
     let cleanup = null;
     let failLoad;
@@ -85,7 +86,10 @@ try {
         detach(priorReady);
         dispose(priorReady);
       },
-      async take(id) {
+      async take(id, durationMs) {
+        if (durationMs !== undefined && (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > 60000)) {
+          throw new Error('Invalid rehearsal duration');
+        }
         const item = pending;
         if (!item || item.id !== id) throw new Error('Not ready: no staged item matches Take');
         const answer = await item.graphic.playAction({ goto: 0 });
@@ -95,6 +99,14 @@ try {
         active = item;
         pending = null;
         active.layer.hidden = false;
+        clearTimeout(expiryTimer);
+        expiryTimer = durationMs === undefined ? undefined : setTimeout(() => {
+          if (active !== item) return;
+          active = null;
+          expiryTimer = undefined;
+          detach(item);
+          void Promise.resolve().then(() => item.graphic.stopAction({})).catch(() => {}).finally(() => dispose(item));
+        }, durationMs);
         dispose(old);
       },
       startFailingStage(data, id) {
@@ -113,6 +125,8 @@ try {
         const inFlight = loading;
         if (!old) throw new Error('No active layer');
         old.graphic.stopAction = () => new Promise(resolve => { releaseStop = resolve; });
+        clearTimeout(expiryTimer);
+        expiryTimer = undefined;
         active = null;
         pending = null;
         loading = null;
@@ -192,8 +206,35 @@ try {
   await page.evaluate(data => window.qa.stage(data, 'A'), first);
   const restaged = await capture('restaged-without-take');
   assert.equal(restaged.guest + restaged.role, 0, 'Restaging after Clear must not resume visible output');
+  // Use the receiver's actual timer while the browser is offline. Wait on
+  // visibility transitions instead of asserting at a wall-clock boundary.
+  await page.evaluate(() => window.qa.take('A', 2000));
+  assert.deepEqual(await capture('timed-a-visible'), onA);
+  await page.waitForFunction(() => !document.querySelector('aside:not([hidden])'),
+    null, { timeout: 4500 });
+  const timedAExpired = await capture('timed-a-expired-offline');
+  assert.deepEqual(timedAExpired, awaitingStop,
+    'A must clear at its local deadline without contacting Madar');
+
+  const replacement = await page.evaluate(async ({ first, second }) => {
+    await window.qa.stage(first, 'A');
+    await window.qa.take('A', 2000);
+    const aTaken = performance.now();
+    await window.qa.stage(second, 'B');
+    await window.qa.take('B', 6000);
+    return performance.now() - aTaken;
+  }, { first, second });
+  assert.ok(replacement < 1500, 'B must replace A before its deadline');
+  await page.waitForTimeout(2200);
+  const timedBSurvived = await capture('timed-b-survives-a-expiry');
+  assert.deepEqual(timedBSurvived, onB,
+    'An expired timer belonging to A must not clear B');
+  await page.waitForFunction(() => !document.querySelector('aside:not([hidden])'),
+    null, { timeout: 6500 });
+  const timedBExpired = await capture('timed-b-expired');
+  assert.deepEqual(timedBExpired, awaitingStop);
   assert.equal(requests, 0);
-  console.log(JSON.stringify({ before, onA, stagedB, onB, cleared, restaged, requests }));
+  console.log(JSON.stringify({ before, onA, stagedB, onB, cleared, restaged, timedAExpired, timedBSurvived, timedBExpired, requests }));
 } finally {
   await browser.close();
 }
