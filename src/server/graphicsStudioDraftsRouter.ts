@@ -5,6 +5,7 @@ import { assignedWorkOnly } from '../shared/assignedWork';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { requireAuth, requirePermission } from './auth';
 import type { NewsroomDatabase } from './db';
+import { certifyFrozenGraphicsCandidate } from './graphicsCertificationTransfer';
 import { requireModule } from './moduleAccess';
 
 const maxSourceBytes = 1024 * 1024;
@@ -25,13 +26,62 @@ type Draft = { id: string; revision: number; state: 'draft'; name: string; updat
 const parseDrafts = (stored: string | null): Draft[] => stored === null ? [] : JSON.parse(stored);
 const summary = ({ source: _source, ...metadata }: Draft) => metadata;
 type Candidate = {
-  id: string; draftId: string; revision: number; state: 'pending_certification';
+  id: string; draftId: string; revision: number;
+  state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed';
+  lease?: { id: string; expiresAt: number };
+  evidence?: Awaited<ReturnType<typeof certifyFrozenGraphicsCandidate>>['evidence'];
   name: string; submittedAt: string; sha256: string; source: string;
 };
 const candidateKey = (ownerId: string) => 'graphicsStudio.candidates.owner:' + ownerId;
 const candidateInput = z.strictObject({ revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });
 const parseCandidates = (stored: string | null): Candidate[] => stored === null ? [] : JSON.parse(stored);
-const candidateSummary = ({ source: _source, ...metadata }: Candidate) => metadata;
+const candidateSummary = ({ source: _source, lease: _lease, evidence: _evidence, ...metadata }: Candidate) => metadata;
+const leaseMs = 150_000;
+
+// Internal only. Not a boot-time worker, and no renderer or worker-result HTTP
+// endpoint is registered. Verified evidence is not a stored artifact or approval.
+export async function runPendingGraphicsCertification(
+  db: NewsroomDatabase, owner: string, id: string, pinnedBuild: string,
+  runIsolated: Parameters<typeof certifyFrozenGraphicsCandidate>[3],
+) {
+  const key = candidateKey(owner);
+  const claimed = db.transaction(() => {
+    const entries = parseCandidates(db.lockMeta(key));
+    const now = Date.now();
+    const index = entries.findIndex(item => item.id === id && (item.state === 'pending_certification' ||
+      (item.state === 'certifying' && item.lease !== undefined && item.lease.expiresAt <= now)));
+    if (index < 0) return null;
+    const lease = { id: randomUUID(), expiresAt: now + leaseMs };
+    const item: Candidate = { ...entries[index], state: 'certifying', lease };
+    entries[index] = item;
+    db.setMeta(key, JSON.stringify(entries));
+    return { item, lease };
+  });
+  if (!claimed) return { status: 'not_claimed' } as const;
+
+  const { item, lease } = claimed;
+  let evidence: Candidate['evidence'];
+  try {
+    const verified = await certifyFrozenGraphicsCandidate(item, lease.id, pinnedBuild, runIsolated);
+    evidence = verified.evidence;
+  } catch {
+    // Do not return or persist upstream diagnostics; they may include user input.
+    evidence = undefined;
+  }
+  return db.transaction(() => {
+    const entries = parseCandidates(db.lockMeta(key));
+    const index = entries.findIndex(candidate => candidate.id === item.id &&
+      candidate.state === 'certifying' && candidate.lease?.id === lease.id &&
+      candidate.lease.expiresAt > Date.now());
+    if (index < 0) return { status: 'lease_lost' } as const;
+    const state = evidence ? 'verified_evidence' : 'certification_failed';
+    const { lease: _lease, ...stored } = entries[index];
+    entries[index] = { ...stored, state, evidence };
+    db.setMeta(key, JSON.stringify(entries));
+    return { status: state };
+  });
+}
+
 
 const missing = 'مسودة الجرافيك غير موجودة.';
 

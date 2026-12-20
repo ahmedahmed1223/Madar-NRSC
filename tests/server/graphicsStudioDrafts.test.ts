@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
 
@@ -97,3 +98,88 @@ it('freezes the exact owner revision once for certification without approving it
     sha256: createHash('sha256').update(source, 'utf8').digest('hex'),
   });
 });
+
+it('leases the frozen revision once and records evidence without approving the draft', async () => {
+  const { runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const path = api + '/leased-certification';
+  const current = fixture('إصدار معزول');
+  await admin.put(path).set('X-NRCS-Client', 'web').send({ revision: 0, source: current }).expect(200);
+  const target = path + '/certification-candidates';
+  const candidate = (await admin.post(target).set('X-NRCS-Client', 'web').send({ revision: 1 }).expect(201)).body;
+  const owner = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
+  const run = async (job: ReturnType<typeof import('../../src/server/graphicsCertificationTransfer').prepareGraphicsCertification>) => {
+    expect(job.projectBytes.toString('utf8')).toBe(current);
+    const packageBytes = new Uint8Array([80, 75, 3, 4]);
+    const { lease, revision, build, candidateId, sourceSha256 } = job;
+    return { packageBytes, result: { lease, revision, build, candidateId, sourceSha256,
+      packageSha256: createHash('sha256').update(packageBytes).digest('hex'),
+      checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' },
+    }};
+  };
+  const execute = () => runPendingGraphicsCertification(server.db, owner, candidate.id, 'a'.repeat(40), run);
+  const outcomes = await Promise.all([execute(), execute()]);
+  expect(outcomes.map(x => x.status).sort()).toEqual(['not_claimed', 'verified_evidence']);
+  await admin.get(target).expect(200).expect(res => {
+    const item = res.body.items[0];
+    expect(item.state).toBe('verified_evidence');
+    expect(item).not.toHaveProperty('lease');
+    expect(item).not.toHaveProperty('evidence');
+  });
+  await admin.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
+  await admin.put(path).set('X-NRCS-Client', 'web').send({ revision: 1, source: fixture('مراجعة لاحقة') }).expect(200);
+  const second = (await admin.post(target).set('X-NRCS-Client', 'web').send({ revision: 2 }).expect(201)).body;
+  expect((await runPendingGraphicsCertification(server.db, owner, second.id, 'a'.repeat(40), async () => {
+    throw new Error('isolated worker interrupted');
+  })).status).toBe('certification_failed');
+  await admin.get(target).expect(200).expect(res => expect(res.body.items[0].state).toBe('certification_failed'));
+  await admin.put(path).set('X-NRCS-Client', 'web').send({ revision: 2, source: current }).expect(200);
+  const third = (await admin.post(target).set('X-NRCS-Client', 'web').send({ revision: 3 }).expect(201)).body;
+  let release: (() => void) | undefined;
+  const originalTime = Date.now();
+  const time = vi.spyOn(Date, 'now').mockReturnValue(originalTime);
+  try {
+    const previous = runPendingGraphicsCertification(server.db, owner, third.id, 'a'.repeat(40),
+      job => new Promise(resolve => { release = () => { void run(job).then(resolve); }; }));
+    await Promise.resolve();
+    expect(release).toBeTypeOf('function');
+    time.mockReturnValue(originalTime + 151_000);
+    expect((await runPendingGraphicsCertification(server.db, owner, third.id, 'a'.repeat(40), run)).status)
+      .toBe('verified_evidence');
+    release?.();
+    expect((await previous).status).toBe('lease_lost');
+  } finally {
+    time.mockRestore();
+    release?.();
+  }
+});
+
+it.runIf(Boolean(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT))(
+  'consumes the isolated upstream receipt for a frozen candidate in the actual database', async () => {
+    const { runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
+    const receipt = JSON.parse(readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT!, 'utf8'));
+    const source = readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_SOURCE!, 'utf8');
+    const build = process.env.MADAR_SYNTHETIC_OGRAF_BUILD!;
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const path = api + '/real-isolated-certificate';
+    const target = path + '/certification-candidates';
+    await admin.put(path).set('X-NRCS-Client', 'web').send({ revision: 0, source }).expect(200);
+    const candidate = (await admin.post(target).set('X-NRCS-Client', 'web').send({ revision: 1 }).expect(201)).body;
+    const owner = (await admin.get('/api/v1/auth/me').expect(200)).body.user.id;
+    const execution = await runPendingGraphicsCertification(server.db, owner, candidate.id, build, async job => {
+      expect(job.projectBytes).toEqual(Buffer.from(source));
+      const { lease, revision, candidateId } = job;
+      expect(receipt.checks).toEqual(['project', 'manifest', 'package', 'module', 'lifecycle']);
+      const packageBytes = Buffer.from(receipt.packageBase64, 'base64');
+      expect(packageBytes.length).toBe(receipt.packageBytes);
+      return { packageBytes, result: { lease, revision, build, candidateId,
+        sourceSha256: receipt.projectSha256, packageSha256: receipt.packageSha256,
+        checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' },
+      }};
+    });
+    expect(execution.status).toBe('verified_evidence');
+    await admin.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
+    const stored = JSON.parse(server.db.getMeta('graphicsStudio.candidates.owner:' + owner)!);
+    expect(stored[0].evidence.packageSha256).toBe(receipt.packageSha256);
+  },
+);

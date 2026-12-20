@@ -33,7 +33,7 @@ jobs:
           git -C "$studio" fetch --depth=1 https://github.com/zerodensity/ograf-studio.git "$STUDIO_COMMIT"
           git -C "$studio" checkout --detach FETCH_HEAD
           test "$(git -C "$studio" rev-parse HEAD)" = "$STUDIO_COMMIT"
-          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
           cp -R node_modules/{playwright,playwright-core} "$stage/node_modules/"
           cp "$fixture/run.mjs" "$stage"
           cd "$studio"
@@ -68,6 +68,13 @@ jobs:
           fi
           test ! -s "$RUNNER_TEMP/rejected.json"
           grep -F 'Missing main composition' "$RUNNER_TEMP/rejected.err"
+      - name: Verify the synthetic receipt against a frozen database revision
+        shell: bash
+        run: |
+          MADAR_SYNTHETIC_OGRAF_RECEIPT="$RUNNER_TEMP/verified.json" \
+          MADAR_SYNTHETIC_OGRAF_SOURCE="$RUNNER_TEMP/frozen.ogs" \
+          MADAR_SYNTHETIC_OGRAF_BUILD="$STUDIO_COMMIT" \
+          npm test -- tests/server/graphicsStudioDrafts.test.ts
       - name: Remove any timed-out synthetic renderer
         if: always()
         run: docker rm -f madar-ograf-smoke >/dev/null 2>&1 || true
