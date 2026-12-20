@@ -382,6 +382,7 @@ export type RundownSegmentType =
   | 'DISCUSSION';
 
 export interface RundownSegment {
+  approvedOgraf?: import('../shared/ografStory').ApprovedOgrafReference | null;
   id: string;
   episodeId: string;
   editorialFlagId?: string;

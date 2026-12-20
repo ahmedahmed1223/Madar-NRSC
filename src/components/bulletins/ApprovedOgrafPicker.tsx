@@ -46,6 +46,6 @@ export function ApprovedOgrafPicker({ value, onChange, editable }: {
     {editable && !failed && !list && <p role="status" className="text-xs text-slate-600">جارٍ تحميل القوالب المعتمدة…</p>}
     {editable && list?.length === 0 && <p className="text-xs text-slate-600">لا توجد قوالب معتمدة في نطاقك.</p>}
     {!editable && value && <p className="text-xs text-slate-600">قالب مثبت · مراجعة {value.revision}</p>}
-    <p className="text-xs text-slate-600">يحفظ الاختيار إصدار القالب مع القصة ولا يعرضه على الهواء.</p>
+    <p className="text-xs text-slate-600">يحفظ الاختيار إصدار القالب ثابتًا ولا يعرضه على الهواء.</p>
   </fieldset>;
 }

@@ -336,3 +336,67 @@ it('pins only a currently approved in-scope Studio revision to a bulletin story'
   expect(await save(null)).toMatchObject({ ok: true });
   expect(current().d.status).toBe('READY');
 });
+
+it('pins approved Studio graphics to an episode segment only during preparation in its programme station', async () => {
+  const { runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
+  const author = await loginAgent(server.app, 'admin@akhbar.tv');
+  const reviewer = await loginAgent(server.app, 'editor@akhbar.tv');
+  const authorId = (await author.get('/api/v1/auth/me').expect(200)).body.user.id;
+  const reviewerId = (await reviewer.get('/api/v1/auth/me').expect(200)).body.user.id;
+  for (const [id, customPermissions] of [[authorId, undefined], [reviewerId, ['media.view', 'media.graphics_approve']]] as const) {
+    const row = server.db.getRow('users', id)!;
+    server.db.writeRow('users', id, { ...row.d, stationId: 'gaza', departmentId: 'qa-episode-pin',
+      ...(customPermissions ? { customPermissions } : {}) }, row.p, null);
+  }
+  const id = 'graphics-pin-episode';
+  const programId = 'graphics-pin-programme';
+  const now = new Date().toISOString();
+  const sourceProgram = server.db.listCollection('programs')[0].d;
+  const sourceEpisode = server.db.listCollection('episodes')[0].d;
+  server.db.writeRow('programs', programId, { ...sourceProgram, id: programId, stationId: 'gaza' }, 0, authorId);
+  const segment = { id: 'graphics-pin-segment', episodeId: id, title: 'فقرة تجريبية', orderIndex: 0,
+    segmentType: 'INTRO', durationSeconds: 10, startTimeOffset: '00:00:00', endTimeOffset: '00:00:10', scriptText: 'نص عربي' };
+  server.db.writeRow('episodes', id, { ...sourceEpisode, id, programId, stationId: undefined, ownerStationId: undefined,
+    status: 'IN_PREPARATION', rundown: [segment], rundownSegments: undefined, updatedAt: now }, 0, authorId);
+  const current = () => server.db.getRow('episodes', id)!;
+  const header = 'X-NRCS-Client';
+  const save = async (item: unknown, body: Record<string, unknown> = {}, key = 'rundown') => {
+    const before = current();
+    const res = await author.post('/api/v1/data/sync').set(header, 'web').send({
+      ops: [{ c: 'episodes', id, op: 'upsert', baseV: before.v,
+        d: { ...before.d, ...body, [key]: [{ ...segment, approvedOgraf: item }] } }],
+    }).expect(200);
+    return res.body.results[0];
+  };
+  const draft = api + '/episode-graphics-pin-qa';
+  await author.put(draft).set(header, 'web').send({ revision: 0, source: fixture('فقرة برنامج') }).expect(200);
+  const c = (await author.post(draft + '/certification-candidates').set(header, 'web').send({ revision: 1 }).expect(201)).body;
+  const ref = { candidateId: c.id, revision: 1 };
+  expect(await save(ref)).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  expect(await save(ref, {}, 'rundownSegments')).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  const packageBytes = Buffer.from([80, 75, 3, 4, 55]);
+  const packageSha256 = createHash('sha256').update(packageBytes).digest('hex');
+  expect((await runPendingGraphicsCertification(server.db, authorId, c.id, 'a'.repeat(40), async job => ({
+    packageBytes, result: { lease: job.lease, revision: job.revision, build: job.build, candidateId: job.candidateId,
+      sourceSha256: job.sourceSha256, packageSha256,
+      checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' } },
+  }))).status).toBe('verified_evidence');
+  await reviewer.post(api + '/review/' + authorId + '/' + c.id).set(header, 'web').send({ revision: 1, packageSha256 }).expect(200);
+  expect(await save({ ...ref, revision: 2 })).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  const prog = server.db.getRow('programs', programId)!;
+  server.db.writeRow('programs', programId, { ...prog.d, stationId: 'other-bureau' }, prog.p, null);
+  expect(await save(ref)).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  server.db.writeRow('programs', programId, { ...prog.d, stationId: undefined, ownerStationId: undefined }, prog.p, null);
+  expect(await save(ref, { stationId: 'gaza' })).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  server.db.writeRow('programs', programId, prog.d, prog.p, null);
+  expect(await save(ref)).toMatchObject({ ok: true });
+  expect(current().d.rundown[0].approvedOgraf).toEqual(ref);
+  await author.put(draft).set(header, 'web').send({ revision: 1, source: fixture('نسخة غير معتمدة') }).expect(200);
+  expect(await save(ref, { description: 'وصف معدّل' })).toMatchObject({ ok: true });
+  expect(current().d.rundown[0].approvedOgraf).toEqual(ref);
+  const ready = current();
+  server.db.writeRow('episodes', id, { ...ready.d, status: 'READY_FOR_BROADCAST' }, ready.p, null);
+  const result = await save(null);
+  expect(result.ok).toBe(false);
+  expect(current().d.rundown[0].approvedOgraf).toEqual(ref);
+});

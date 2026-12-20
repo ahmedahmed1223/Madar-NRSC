@@ -3,6 +3,7 @@ import { cardAccountScopeKey } from './accountStationScope';
 import { PULLABLE_NEWS } from '../shared/newsRundown';
 import { coverageRecordAccess } from './coverageAccess';
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
+import { checkEpisodeGraphics } from './episodeGraphics';
 import { checkEpisodeNewsLinks } from './episodeNewsLinks';
 import { sanitizeChatInbox } from '../shared/chatInbox';
 import { chatReadsError, discardUnchangedLegacyChatReads } from '../shared/chat';
@@ -441,7 +442,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             after = { ...after, addressedToName: member.fullName };
           }
         }
-        if (collection === 'episodes' && !after.deletedAt) checkEpisodeNewsLinks(context.db, auth, before, after);
+        if (collection === 'episodes' && !after.deletedAt) {
+          checkEpisodeNewsLinks(context.db, auth, before, after);
+          checkEpisodeGraphics(context.db, auth, context.graphicsStudioDrafts === true, before, after);
+        }
         if (collection === 'onAir') {
           const action = after.controlAction;
           const request = before?.controlRequest;

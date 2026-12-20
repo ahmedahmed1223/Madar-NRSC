@@ -33,6 +33,9 @@ export function ografCueError(cue: unknown, duration?: number, hasClip?: boolean
 }
 
 /** A data-only pointer; rendering and the default 8.8 cue are separate. */
+const episodeOgrafPreparation = new Set(['PLANNING', 'IN_PREPARATION', 'PREPARING', 'EDITING']);
+export const episodeOgrafIsEditable = (status: string) => episodeOgrafPreparation.has(status);
+
 export type ApprovedOgrafReference = { candidateId: string; revision: number };
 export function sameApprovedOgrafReference(a?: ApprovedOgrafReference | null, b?: ApprovedOgrafReference | null) {
   return a == null ? b == null : b != null && a.candidateId === b.candidateId && a.revision === b.revision;

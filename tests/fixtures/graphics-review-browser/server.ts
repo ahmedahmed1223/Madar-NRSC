@@ -33,6 +33,15 @@ async function main() {
     editorId: 'usr-1', anchors: [], studioName: 'معزول', createdAt: now, updatedAt: now }, 0, 'usr-1');
   db.writeRow('bulletinStories', 'graphics-qa-story', { id: 'graphics-qa-story', bulletinId, rank: 1000, writerId: 'usr-1',
     type: 'READER', slug: 'قصة تجريبية', script: 'نص تجريبي', status: 'DRAFT', createdAt: now, updatedAt: now }, 0, 'usr-1');
+  const programId = 'graphics-qa-programme';
+  const episodeId = 'graphics-qa-episode';
+  db.writeRow('programs', programId, { ...db.listCollection('programs')[0].d, id: programId, stationId: 'gaza',
+    name: 'برنامج بروفة الجرافيك' }, 0, 'usr-1');
+  db.writeRow('episodes', episodeId, { ...db.listCollection('episodes')[0].d, id: episodeId, programId, stationId: undefined,
+    title: 'حلقة بروفة الجرافيك', status: 'IN_PREPARATION', rundown: [{ id: 'graphics-qa-segment', episodeId,
+      segmentType: 'INTRO', title: 'مقدمة حلقة تجريبية', durationSeconds: 35, orderIndex: 0,
+      startTimeOffset: '00:00:00', endTimeOffset: '00:00:35', scriptText: 'المقدمة التجريبية' }],
+    rundownSegments: undefined }, 0, 'usr-1');
   const runFixture = async () => {
     if (!existsSync(requestPath)) return;
     renameSync(requestPath, claimedPath);

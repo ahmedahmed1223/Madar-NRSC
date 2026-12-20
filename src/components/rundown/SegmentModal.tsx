@@ -15,6 +15,8 @@ import { parseTimeToSeconds, apiService } from '../../services/api';
 import { PULLABLE_NEWS } from '../../shared/newsRundown';
 import { RbacService } from '../../services/rbacService';
 import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
+import { ApprovedOgrafPicker } from '../bulletins/ApprovedOgrafPicker';
+import { episodeOgrafIsEditable, type ApprovedOgrafReference } from '../../shared/ografStory';
 import { plannedRundownTiming, rundownTimingSummary } from '../../shared/rundown';
 import { countWords, readingSeconds } from '../../shared/readTime';
 import { segmentClock } from '../../shared/durations';
@@ -86,6 +88,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   const [title, setTitle] = useState('');
   const [segmentType, setSegmentType] = useState<RundownSegmentType>('REPORT');
   const [editorialFlagId, setEditorialFlagId] = useState<string>();
+  const [approvedOgraf, setApprovedOgraf] = useState<ApprovedOgrafReference | null>(null);
   const [durationInput, setDurationInput] = useState('03:00'); // MM:SS
   const [presenterName, setPresenterName] = useState(defaultPresenter);
   const [segGuests, setSegGuests] = useState<SegmentGuest[]>([]);
@@ -121,6 +124,11 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   const currentUser = apiService.getCurrentUser();
   const canEditFlag = RbacService.hasPermission(currentUser, 'episodes.edit') || RbacService.hasPermission(currentUser, 'rundown.edit');
 
+  const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'true';
+  const episode = studioPilot && episodeId ? apiService.getEpisodeById(episodeId) : undefined;
+  const mayChooseStudio = Boolean(episode && episodeOgrafIsEditable(episode.status) && canEditFlag &&
+    RbacService.hasPermission(currentUser, 'media.view') && apiService.getOnAir(episode.id)?.status !== 'LIVE');
+
   /** Attaching an edited package fills in its real length. */
   const handleMediaChange = (ids: string[]) => {
     const added = ids.filter((id) => !mediaIds.includes(id));
@@ -145,6 +153,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
 
   useEffect(() => {
     setEditorialFlagId(segment?.editorialFlagId);
+    setApprovedOgraf(segment?.approvedOgraf ?? null);
     if (segment) {
       setTitle(segment.title);
       setSegmentType(segment.segmentType);
@@ -241,6 +250,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
           title,
           segmentType,
           editorialFlagId,
+          ...(studioPilot && (approvedOgraf != null || segment?.approvedOgraf != null) ? { approvedOgraf } : {}),
           durationSeconds,
           presenterName,
           topicId: topicId || undefined,
@@ -685,6 +695,10 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
           placeholder="النص الذي سيظهر على شاشة المذيع أو التوجيه الصوتي على الهواء..."
           className="px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
         />
+
+        {studioPilot && isOpen && (mayChooseStudio || approvedOgraf) &&
+          <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
+            value={approvedOgraf} onChange={setApprovedOgraf} editable={mayChooseStudio} />}
 
         {/* Notes */}
         <div>

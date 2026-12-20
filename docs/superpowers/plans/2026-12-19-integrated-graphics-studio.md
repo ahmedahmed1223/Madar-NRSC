@@ -81,3 +81,6 @@ The existing story write transaction can bind an exact approved project with `ap
 
 ### Story-editor scope (development)
 The existing story form now lists approved Studio versions alongside, not instead of, the 8.8 built-in graphic controls. It saves only the chosen candidate ID and review version, preserves the field in draft recovery, and leaves a saved reference untouched when the library cannot load. The two-account browser rehearsal selects the approved version in a planning bulletin, saves Arabic script with it, reopens the story, and confirms the version from the server while the legacy cue is unchanged. This is a reference, not a live or off-air render.
+
+### Programme preparation (development)
+The existing episode segment form reuses the approved picker. Saving through the normal rundown write validates newly introduced references in both rundown shapes, requires a prepared episode and the stored parent programme's station, and prevents template changes outside preparation or during a live session. The browser rehearsal adds the same approved review to a programme segment, persists its exact ID and revision, and reloads it from the normal episode screen. Existing graphics and broadcast controls remain untouched; on-air or off-air rendering and station cache are not established by this rehearsal.

@@ -4,7 +4,8 @@ import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { signIn } from './helpers';
 test.skip(process.env.E2E_GRAPHICS_STUDIO_REVIEW !== 'true', 'Opt-in browser review using an exact pre-certified synthetic fixture');
-test('المراجع يعتمد الحزمة والكاتب يثبت نفس الإصدار في قصة ويعيد فتحها', async ({browser}) => {
+test('المراجع يعتمد الحزمة والكاتب يعيد فتح نفس الإصدار في قصة وفقرة برنامج', async ({browser}) => {
+  test.setTimeout(90_000);
   const author=await signIn(browser,'admin@akhbar.tv');
   const reviewer=await signIn(browser,'editor@akhbar.tv',{ viewport:{width:390,height:844} });
   const source=readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_SOURCE!,'utf8');
@@ -77,6 +78,24 @@ test('المراجع يعتمد الحزمة والكاتب يثبت نفس ال
     const pinned = collections.bulletinStories.find((row: { id: string }) => row.id === 'graphics-qa-story');
     expect(pinned.d.approvedOgraf).toEqual({ candidateId: id, revision: 1 });
     expect(pinned.d.ografCue).toBeUndefined();
+    await author.page.setViewportSize({ width: 1440, height: 900 });
+    const episodeUrl = '/episodes/graphics-qa-episode?stage=rundown';
+    await author.page.goto(episodeUrl);
+    const editSegment = author.page.getByRole('button', { name: 'تعديل الفقرة: مقدمة حلقة تجريبية' });
+    await editSegment.click();
+    const segmentEditor = author.page.locator('#form-page-root');
+    const segmentPicker = segmentEditor.getByRole('combobox', { name: 'قالب من مكتبة الجرافيك المعتمدة' });
+    await expect(segmentPicker.locator('option').filter({ hasText: title })).toHaveCount(1);
+    await segmentPicker.selectOption(id);
+    await segmentEditor.getByRole('button', { name: 'حفظ التعديلات', exact: true }).click();
+    await expect(segmentEditor).toBeHidden();
+    await expect.poll(async () => {
+      const { collections: rows } = await (await author.page.request.get('/api/v1/data')).json();
+      return rows.episodes.find((row: {id: string}) => row.id === 'graphics-qa-episode')?.d.rundown[0].approvedOgraf;
+    }).toEqual({ candidateId: id, revision: 1 });
+    await author.page.reload();
+    await editSegment.click();
+    await expect(segmentPicker).toHaveValue(id);
     expect(reviewer.errors).toEqual([]);
     expect(author.errors).toEqual([]);
   } finally {await reviewer.page.context().close();await author.page.context().close();}
