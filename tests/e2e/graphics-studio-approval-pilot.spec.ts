@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { signIn } from './helpers';
 test.skip(process.env.E2E_GRAPHICS_STUDIO_REVIEW !== 'true', 'Opt-in browser review using an exact pre-certified synthetic fixture');
-test('مدار يعرض الحزمة المصدقة للمراجع فقط ثم يحفظ الاعتماد في المكتبة', async ({browser}) => {
+test('المراجع يعتمد الحزمة والكاتب يثبت نفس الإصدار في قصة ويعيد فتحها', async ({browser}) => {
   const author=await signIn(browser,'admin@akhbar.tv');
   const reviewer=await signIn(browser,'editor@akhbar.tv',{ viewport:{width:390,height:844} });
   const source=readFileSync(process.env.MADAR_SYNTHETIC_OGRAF_SOURCE!,'utf8');
@@ -54,6 +54,29 @@ test('مدار يعرض الحزمة المصدقة للمراجع فقط ثم �
     await approved.click();
     expect(createHash('sha256').update(readFileSync((await (await complete).path())!)).digest('hex')).toBe(receipt.packageSha256);
     expect(await reviewer.page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    const storyUrl = '/bulletins/graphics-qa-planning?story=graphics-qa-story';
+    await author.page.goto(storyUrl);
+    const story = author.page.getByTestId('story-editor');
+    await expect(story).toBeVisible();
+    await story.locator('#story-script').fill('نص عربي مع قالب جرافيك معتمد.');
+    const picker = story.getByRole('combobox', { name: 'قالب من مكتبة الجرافيك المعتمدة' });
+    await expect(picker.locator('option').filter({ hasText: title })).toHaveCount(1);
+    await picker.selectOption(id);
+    await story.getByRole('button', { name: 'حفظ', exact: true }).click();
+    await expect(story).toBeHidden();
+    await author.page.goto(storyUrl);
+    await expect(picker).toHaveValue(id);
+    await expect(story.locator('#story-script')).toHaveValue('نص عربي مع قالب جرافيك معتمد.');
+    const pickerGroup = story.getByRole('group', { name: 'قوالب استوديو الجرافيك' });
+    await pickerGroup.screenshot({ path: test.info().outputPath('story-studio-picker-desktop.png') });
+    await author.page.setViewportSize({ width: 390, height: 844 });
+    await expect(picker).toHaveValue(id);
+    expect(await pickerGroup.evaluate(group => group.scrollWidth - group.clientWidth)).toBeLessThanOrEqual(1);
+    await pickerGroup.screenshot({ path: test.info().outputPath('story-studio-picker-mobile.png') });
+    const { collections } = await (await author.page.request.get('/api/v1/data')).json();
+    const pinned = collections.bulletinStories.find((row: { id: string }) => row.id === 'graphics-qa-story');
+    expect(pinned.d.approvedOgraf).toEqual({ candidateId: id, revision: 1 });
+    expect(pinned.d.ografCue).toBeUndefined();
     expect(reviewer.errors).toEqual([]);
     expect(author.errors).toEqual([]);
   } finally {await reviewer.page.context().close();await author.page.context().close();}

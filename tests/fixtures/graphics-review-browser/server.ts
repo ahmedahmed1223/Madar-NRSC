@@ -26,6 +26,13 @@ async function main() {
       }, row.p, null);
     }
   }
+  const now = new Date().toISOString();
+  const bulletinId = 'graphics-qa-planning';
+  db.writeRow('bulletins', bulletinId, { id: bulletinId, title: 'بروفة اعتماد الجرافيك', kind: 'NEWS', status: 'PLANNING',
+    date: now.slice(0, 10), startTime: '18:00', plannedSeconds: 420, stationId: 'gaza',
+    editorId: 'usr-1', anchors: [], studioName: 'معزول', createdAt: now, updatedAt: now }, 0, 'usr-1');
+  db.writeRow('bulletinStories', 'graphics-qa-story', { id: 'graphics-qa-story', bulletinId, rank: 1000, writerId: 'usr-1',
+    type: 'READER', slug: 'قصة تجريبية', script: 'نص تجريبي', status: 'DRAFT', createdAt: now, updatedAt: now }, 0, 'usr-1');
   const runFixture = async () => {
     if (!existsSync(requestPath)) return;
     renameSync(requestPath, claimedPath);

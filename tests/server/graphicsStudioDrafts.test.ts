@@ -319,7 +319,11 @@ it('pins only a currently approved in-scope Studio revision to a bulletin story'
   server.db.writeRow('bulletins', bulletinId, { ...beforeParent.d, stationId: 'other-bureau' }, beforeParent.p, null);
   expect(await save(ref)).toMatchObject({ ok: false, code: 'FORBIDDEN' });
   server.db.writeRow('bulletins', bulletinId, { ...beforeParent.d, status: 'ON_AIR' }, beforeParent.p, null);
-  expect(await save(ref)).toMatchObject({ ok: false, code: 'INVALID' });
+  const beforeAirEdit = current();
+  const refusedOnAir = await save(ref);
+  expect(refusedOnAir.ok).toBe(false);
+  expect(['INVALID', 'FORBIDDEN']).toContain(refusedOnAir.code);
+  expect(current()).toEqual(beforeAirEdit);
   server.db.writeRow('bulletins', bulletinId, beforeParent.d, beforeParent.p, null);
   expect(await save(ref)).toMatchObject({ ok: true });
   expect(current().d.approvedOgraf).toEqual(ref);
