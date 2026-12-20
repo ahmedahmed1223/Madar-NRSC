@@ -44,7 +44,13 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   # still have the same package version.
   pinned_tag=""
   pinned_sha=""
-  if [[ "$RELEASE_VERSION" == 8.0.* || "$RELEASE_VERSION" == 8.1.* || "$RELEASE_VERSION" == 8.2.* || "$RELEASE_VERSION" == 8.3.0 || "$RELEASE_VERSION" == 8.4.0 || "$RELEASE_VERSION" == 8.5.0 || "$RELEASE_VERSION" == 8.5.1 || "$RELEASE_VERSION" == 8.6.0 || "$RELEASE_VERSION" == 8.7.0 || "$RELEASE_VERSION" == 8.7.1 || "$RELEASE_VERSION" == 8.8.0 ]]; then
+  pinned_commit=""
+  if [[ "$RELEASE_VERSION" == 8.9.0 ]]; then
+    # v8.8.0 has no published image asset. Rebuild its exact released source
+    # for CI compatibility; this is not the running production image.
+    pinned_tag="v8.8.0"
+    pinned_commit="2cea432ba0adfdf3cbbd3125ef6b4457d5c42c2b"
+  elif [[ "$RELEASE_VERSION" == 8.0.* || "$RELEASE_VERSION" == 8.1.* || "$RELEASE_VERSION" == 8.2.* || "$RELEASE_VERSION" == 8.3.0 || "$RELEASE_VERSION" == 8.4.0 || "$RELEASE_VERSION" == 8.5.0 || "$RELEASE_VERSION" == 8.5.1 || "$RELEASE_VERSION" == 8.6.0 || "$RELEASE_VERSION" == 8.7.0 || "$RELEASE_VERSION" == 8.7.1 || "$RELEASE_VERSION" == 8.8.0 ]]; then
     # The 8.x releases have no newer published container asset. Keep the last checksum-pinned image.
     pinned_tag="v7.11.0"
     pinned_sha="c3adc2db138ce700ed0249d99ea94e523f3719f93165206f667ed5155d190f23"
@@ -74,12 +80,26 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
     echo "Add pinned rollback release for $RELEASE_VERSION in scripts/smoke-release-container.sh" >&2
     exit 1
   fi
-  gh release download "$pinned_tag" --repo ahmedahmed1223/Madar-NRSC \
-    --pattern madar-container.tar.gz --dir "$fixture"
-  printf '%s  %s\n' "$pinned_sha" "$fixture/madar-container.tar.gz" | sha256sum --check
-  docker load --input "$fixture/madar-container.tar.gz"
   previous_image="madar-rollback:${pinned_tag#v}"
-  docker tag "madar-nrcs:${pinned_tag#v}" "$previous_image"
+  if [[ -n "$pinned_commit" ]]; then
+    actual_commit="$(git rev-parse --verify "refs/tags/$pinned_tag^{commit}")"
+    if [[ "$actual_commit" != "$pinned_commit" ]]; then
+      echo "Rollback source $pinned_tag does not match $pinned_commit" >&2
+      exit 1
+    fi
+    rollback_source="$fixture/rollback-source"
+    mkdir "$rollback_source"
+    git archive "$pinned_commit" | tar -x -C "$rollback_source"
+    test "$(cd "$rollback_source" && node -p 'require("./package.json").version')" = "${pinned_tag#v}"
+    docker build --label "org.opencontainers.image.revision=$pinned_commit" --tag "$previous_image" "$rollback_source"
+    echo "Using release-source rebuild $pinned_tag at $pinned_commit for CI only."
+  else
+    gh release download "$pinned_tag" --repo ahmedahmed1223/Madar-NRSC \
+      --pattern madar-container.tar.gz --dir "$fixture"
+    printf '%s  %s\n' "$pinned_sha" "$fixture/madar-container.tar.gz" | sha256sum --check
+    docker load --input "$fixture/madar-container.tar.gz"
+    docker tag "madar-nrcs:${pinned_tag#v}" "$previous_image"
+  fi
 fi
 docker build --tag "$image" .
 start() {
