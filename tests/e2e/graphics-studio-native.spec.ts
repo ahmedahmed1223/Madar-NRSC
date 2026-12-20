@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { openNav, signIn } from './helpers';
 
 test('native graphics editor preserves unsaved edits, waits for saves and supports independent approval', async ({ browser }) => {
   test.setTimeout(100_000);
@@ -14,14 +14,23 @@ test('native graphics editor preserves unsaved edits, waits for saves and suppor
     const updated = await admin.page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: {
       ops: accounts.map((row, i) => ({ c: 'users', id: row.id, op: 'upsert', baseV: row.v,
         d: { ...row.d, stationId: 'gaza', departmentId: 'newsroom', role: 'EDITOR',
-          customPermissions: ['media.view', i ? 'media.graphics_approve' : 'media.upload'] } })),
+          customPermissions: i ? ['media.view', 'media.graphics_approve', '!media.upload'] : ['media.view', 'media.upload'] } })),
     } });
     expect((await updated.json()).results).toMatchObject([{ ok: true }, { ok: true }]);
     author = await signIn(browser, accounts[0].d.email, { serviceWorkers: 'block', viewport: { width: 1366, height: 768 } });
     const { page } = author;
     await expect(page.locator('#login-email')).toBeHidden();
     await page.goto('/media');
-    await page.getByRole('link', { name: 'استوديو الجرافيك', exact: true }).click();
+    const studioName = 'استوديو الجرافيك';
+    const studioLink = page.getByRole('link', { name: studioName, exact: true });
+    const rail = page.locator('aside nav');
+    const studioButton = rail.getByRole('button', { name: studioName, exact: true });
+    await expect(studioLink).toHaveAttribute('href', '/media/graphics-studio');
+    await openNav(page, studioName);
+    await expect(page).toHaveURL(/\/media\/graphics-studio$/);
+    await expect(studioButton).toHaveAttribute('aria-current', 'page');
+    await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
+    await expect(studioLink).toHaveAttribute('aria-current', 'page');
     const title = 'شارة لقاء المراسل';
     const name = page.getByLabel('اسم القالب', { exact: true });
     const back = page.getByRole('link', { name: 'العودة إلى مكتبة الوسائط' });
@@ -30,7 +39,21 @@ test('native graphics editor preserves unsaved edits, waits for saves and suppor
     await page.getByLabel('اسم الحقل', { exact: true }).fill('اسم المراسل');
     await page.getByRole('button', { name: 'إضافة نص' }).click();
     await page.getByLabel('نص الطبقة', { exact: true }).fill('مباشر');
-    await back.click();
+    const timeline = page.getByRole('region', { name: 'الخط الزمني' });
+    await expect(timeline.getByRole('listitem')).toHaveCount(3);
+    await page.getByRole('button', { name: 'تكرار الطبقة' }).click();
+    await expect(timeline.getByRole('listitem')).toHaveCount(4);
+    await page.getByRole('button', { name: 'تراجع', exact: true }).click();
+    await expect(timeline.getByRole('listitem')).toHaveCount(3);
+    await expect(page.getByRole('button', { name: /^تغيير حجم الطبقة من/ })).toHaveCount(8);
+    const trim = timeline.getByRole('slider', { name: /^بداية طبقة/ });
+    await trim.press('ArrowRight');
+    await expect(trim).toHaveAttribute('aria-valuenow', '100');
+    await timeline.getByRole('button', { name: 'تشغيل المعاينة' }).click();
+    await timeline.getByRole('button', { name: 'إيقاف المعاينة مؤقتًا' }).click();
+    await timeline.scrollIntoViewIfNeeded();
+    await page.screenshot({path: test.info().outputPath('studio9.png')});
+    await rail.getByRole('button', { name: 'مكتبة الوسائط', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'البقاء هنا' }).click();
     await expect(name).toHaveValue(title);
     const waiting = new Promise<void>(resolve => { release = resolve; });
@@ -46,7 +69,11 @@ test('native graphics editor preserves unsaved edits, waits for saves and suppor
     await expect(page.getByText('حُفظت المسودة في مدار.')).toBeVisible();
     await back.click();
     await expect(page).toHaveURL(/\/media$/);
+    await expect(studioButton).not.toHaveAttribute('aria-current', 'page');
+    await studioLink.click();
+    await expect(page).toHaveURL(/\/media\/graphics-studio$/);
     await page.goto('/media/graphics-studio');
+    await expect(studioButton).toHaveAttribute('aria-current', 'page');
     const label = title + ' · مراجعة 1';
     await page.getByRole('button', { name: label }).click();
     await expect(name).toHaveValue(title);
@@ -65,7 +92,12 @@ test('native graphics editor preserves unsaved edits, waits for saves and suppor
     reviewer = await signIn(browser, accounts[1].d.email, { serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
     const desk = reviewer.page;
     await expect(desk.locator('#login-email')).toBeHidden();
-    await desk.goto('/media/graphics-studio');
+    await desk.getByRole('button', { name: 'فتح القائمة الرئيسية', exact: true }).click();
+    await desk.getByRole('group', { name: 'وضع واجهة الجوال' }).getByRole('button', { name: 'مبسّط' }).click();
+    await desk.locator('aside nav').getByRole('button', { name: studioName, exact: true }).click();
+    await expect(desk).toHaveURL(/\/media\/graphics-studio$/);
+    await expect(desk.getByRole('link', { name: studioName, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(desk.getByRole('button', { name: 'مسودة جرافيك جديدة' })).toHaveCount(0);
     await desk.getByRole('button', { name: label }).click();
     await expect(desk.getByRole('img', { name: 'معاينة ' + title })).toBeVisible();
     await desk.getByRole('button', { name: 'اعتماد القالب بعد الفحص' }).click();

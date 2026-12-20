@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { ArrowDown, ArrowUp, Copy, Save, Square, Trash2, Type } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Grid2X2, Scan, Undo2, Redo2, CopyPlus, AlignCenterHorizontal, AlignCenterVertical, Copy, Save, Square, Trash2, Type } from 'lucide-react';
 import { ografCanvasSizes, type OgrafTemplateDocument, type OgrafTemplateLayer } from '../../shared/ografTemplateDocument';
+import { GraphicsTimeline } from './GraphicsTimeline';
 import { GraphicsCanvas } from './GraphicsCanvas';
 
 type Doc = OgrafTemplateDocument;
@@ -31,11 +32,37 @@ function fitDocument(doc: Doc, ratio: Doc['aspectRatio']): Doc {
   }) };
 }
 
-export function GraphicsTemplateEditor({ doc, onChange, onSave, busy, dirty }: {
+export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, dirty }: {
   doc: Doc; onChange: (doc: Doc) => void; onSave: (copy?: boolean) => void; busy: boolean; dirty: boolean;
 }) {
   const [id, setId] = useState(doc.layers.at(-1)?.id);
   const [time, setTime] = useState(doc.layers.at(-1)?.startMs ?? 0);
+  const [safeArea, setSafeArea] = useState(true);
+  const [snap, setSnap] = useState(false);
+  const past = useRef<Doc[]>([]);
+  const future = useRef<Doc[]>([]);
+  const interaction = useRef(false);
+  const grouped = useRef(false);
+  const onChange = (next: Doc) => {
+    if (busy) return;
+    if (!grouped.current) past.current = [...past.current.slice(-59), doc];
+    grouped.current = interaction.current;
+    future.current = [];
+    publish(next);
+  };
+  const restore = (redo: boolean) => {
+    const source = redo ? future : past;
+    const destination = redo ? past : future;
+    const next = source.current.pop();
+    if (!next) return;
+    grouped.current = false;
+    destination.current.push(doc);
+    const selected = next.layers.find(l => l.id === id) ?? next.layers.at(-1);
+    setId(selected?.id);
+    setTime(selected?.startMs || 0);
+    publish(next);
+  };
+  const stopGrouping = () => { interaction.current = false; grouped.current = false; };
   const index = doc.layers.findIndex(l => l.id === id);
   const layer = doc.layers[index];
   const { width, height } = ografCanvasSizes[doc.aspectRatio];
@@ -66,7 +93,14 @@ export function GraphicsTemplateEditor({ doc, onChange, onSave, busy, dirty }: {
   };
 
   const duration = Math.max(1, ...doc.layers.map(l => Number.isFinite(l.endMs) ? l.endMs : 0));
-  return <fieldset className="min-w-0 space-y-3 border-t border-slate-200 pt-3 text-sm" disabled={busy}>
+  return <fieldset
+    onPointerDownCapture={() => { interaction.current = true; grouped.current = false; }}
+    onPointerUpCapture={stopGrouping} onPointerCancel={stopGrouping} onBlurCapture={stopGrouping}
+    onKeyDown={e => {
+      if (busy || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); restore(e.shiftKey); }
+    }}
+    className="min-w-0 space-y-3 border-t border-slate-200 pt-3 text-sm" disabled={busy}>
     <legend className="sr-only">تحرير القالب</legend>
     <div className="flex flex-wrap items-end gap-2">
       <label className="min-w-0 grow basis-48">اسم القالب
@@ -82,30 +116,22 @@ export function GraphicsTemplateEditor({ doc, onChange, onSave, busy, dirty }: {
     </div>
     <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]">
       <div className="min-w-0 space-y-2">
-        <GraphicsCanvas document={doc} timeMs={Math.min(time, duration - 1)} selected={id} onMove={(target, x, y) => {
+        <div role="group" aria-label="أدوات اللوحة" className="flex flex-wrap items-center gap-1">
+          <button type="button" className={action} title="تراجع" aria-label="تراجع" disabled={!past.current.length} onClick={() => restore(false)}><Undo2 size={16}/></button>
+          <button type="button" className={action} title="إعادة" aria-label="إعادة" disabled={!future.current.length} onClick={() => restore(true)}><Redo2 size={16}/></button>
+          <button className={action} type="button" disabled={doc.layers.length >= 48} onClick={() => add('text')}><Type size={16} />إضافة نص</button>
+          <button className={action} type="button" disabled={doc.layers.length >= 48} onClick={() => add('shape')}><Square size={16} />إضافة مستطيل</button>
+          <button type="button" className={action + ' ms-auto aria-pressed:bg-blue-100 aria-pressed:text-blue-900'} aria-pressed={safeArea} title="إظهار المساحة الآمنة" onClick={() => setSafeArea(!safeArea)}><Scan size={16}/>المساحة الآمنة</button>
+          <button type="button" className={action + ' aria-pressed:bg-blue-100 aria-pressed:text-blue-900'} aria-pressed={snap} title="محاذاة مع الشبكة" onClick={() => setSnap(!snap)}><Grid2X2 size={16}/>الشبكة</button>
+        </div>
+        <GraphicsCanvas showSafeArea={safeArea} snapToGrid={snap} onResize={(target, box) => update(box, target)} document={doc} timeMs={Math.min(time, duration - 1)} selected={id} onMove={(target, x, y) => {
           setId(target);
           const original = doc.layers.find(l => l.id === target);
           if (original?.x !== x || original?.y !== y) update({ x, y }, target);
         }} />
-        <label className="flex gap-2">المعاينة عند {(Math.min(time, duration - 1) / 1000).toFixed(2)} ث
-          <input className="min-w-0 flex-1" dir="ltr" type="range" min={0} max={duration - 1} value={Math.min(time, duration - 1)}
-            onChange={e => setTime(e.target.valueAsNumber)} />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <button className={action} type="button" disabled={doc.layers.length >= 48} onClick={() => add('text')}><Type size={16} />إضافة نص</button>
-          <button className={action} type="button" disabled={doc.layers.length >= 48} onClick={() => add('shape')}><Square size={16} />إضافة مستطيل</button>
-        </div>
-        <ol className="flex max-h-36 flex-col gap-1 overflow-auto" aria-label="الطبقات من الأمام إلى الخلف">
-          {[...doc.layers].reverse().map(item => <li key={item.id}>
-            <button type="button" aria-pressed={item.id === id}
-              className="w-full truncate rounded-lg border border-slate-200 px-3 py-2 text-start aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-900"
-              onClick={() => { setId(item.id); setTime(item.startMs || 0); }}>
-              {item.kind === 'text' ? (item.value || 'نص') + (item.field ? ' · حقل' : '') : 'مستطيل'}
-            </button>
-          </li>)}
-        </ol>
+        <GraphicsTimeline doc={doc} time={time} selectedId={id} busy={busy} onChange={onChange} onTime={setTime} onSelect={setId} />
       </div>
-      {layer && layer.kind !== 'image' && <div className="min-w-0 space-y-2">
+      {layer && layer.kind !== 'image' && <div className="min-w-0 space-y-2 rounded-lg bg-slate-50 p-2">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <strong>خصائص الطبقة</strong>
           <div className="flex gap-1">
@@ -116,6 +142,17 @@ export function GraphicsTemplateEditor({ doc, onChange, onSave, busy, dirty }: {
               onChange({ ...doc, layers }); setId(layers.at(-1)?.id);
             }}><Trash2 size={16} className="text-rose-700" /></button>
           </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          <button type="button" className={action} disabled={doc.layers.length >= 48} onClick={() => {
+            const clone = { ...layer, id: 'l' + crypto.randomUUID(), x: Math.min(width - layer.width, layer.x + 20), y: Math.min(height - layer.height, layer.y + 20) };
+            if (clone.kind === 'text' && clone.field) clone.field = 'f' + clone.id.replace(/-/g, '').slice(-30);
+            onChange({ ...doc, layers: [...doc.layers.slice(0, index + 1), clone, ...doc.layers.slice(index + 1)] });
+            setId(clone.id);
+            setTime(clone.startMs);
+          }}><CopyPlus size={16}/>تكرار الطبقة</button>
+          <button type="button" className={action} title="توسيط أفقي" aria-label="توسيط أفقي" onClick={() => update({ x: Math.round((width - layer.width) / 2) })}><AlignCenterHorizontal size={16}/></button>
+          <button type="button" className={action} title="توسيط عمودي" aria-label="توسيط عمودي" onClick={() => update({ y: Math.round((height - layer.height) / 2) })}><AlignCenterVertical size={16}/></button>
         </div>
         {layer.kind === 'text' && <>
           <label className="block">{layer.field ? 'اسم الحقل' : 'نص الطبقة'}

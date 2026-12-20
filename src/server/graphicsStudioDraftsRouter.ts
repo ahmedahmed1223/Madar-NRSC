@@ -1,3 +1,4 @@
+import { graphicsWorkerBuild, graphicsWorkerQueue } from './graphicsWorkerQueue';
 import { readApprovedGrafPoster } from './graphicsApprovedPoster';
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
@@ -243,7 +244,7 @@ function previewDocument(candidate: Candidate) {
   return { document: nativeTemplate(candidate.source) };
 }
 
-export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot = false) {
+export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot = false, studioUrl?: string, workerDirectory?: string) {
   const router = Router();
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   router.use(requireAuth, requirePermission('media.view'), requireModule('media'));
@@ -403,7 +404,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
   router.use(requirePermission('media.upload'));
 
   router.get('/', (req, res) => {
-    res.json({ items: parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).map(summary) });
+    res.json({ items: parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).map(summary), studioUrl, ...(workerDirectory ? { isolatedCertification: true } : {}) });
   });
   router.get('/:id', (req, res) => {
     const draft = parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).find(item => item.id === req.params.id);
@@ -468,10 +469,10 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       const scope = author.stationId && author.departmentId
         ? { stationId: author.stationId, departmentId: author.departmentId } : undefined;
       const document = nativeTemplate(current.source);
-      if (!document && !upstreamPilot) {
+      if (!document && (!upstreamPilot || (studioUrl && !workerDirectory))) {
         return { status: 400, error: 'هذا المشروع يحتاج إلى مسار تصديق خارجي معزول.' } as const;
       }
-      if (document && !approvedIndexScope(req.auth!)) {
+      if ((document || workerDirectory) && !approvedIndexScope(req.auth!)) {
         return { status: 403, error: 'يتطلب طلب التصديق محطة وقسمًا مخوّلين.' } as const;
       }
       if (document && !nativeFields(document)) {
@@ -481,7 +482,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       const existing = parseCandidates(db.lockMeta(key, '[]'));
       const prior = existing.find(candidate => candidate.draftId === id && candidate.revision === current.revision);
       if (prior) {
-        if (document && (!prior.scope || !sameGraphicsScope(author, prior.scope))) {
+        if ((document || workerDirectory) && (!prior.scope || !sameGraphicsScope(author, prior.scope))) {
           return { status: 409, error: 'تغيّر نطاق العمل. احفظ نسخة جديدة في القسم الحالي.' } as const;
         }
         if (prior.state === 'certification_failed') {
@@ -504,8 +505,9 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     });
     if (!('candidate' in result)) return res.status(result.status).json({ error: result.error });
     let candidate = result.candidate;
-    if (result.native && (candidate.state === 'pending_certification' || candidate.state === 'certifying')) {
-      await processFrozenRevision(db, owner, candidate.id, certifyNativeTemplate);
+    if ((result.native || workerDirectory) && (candidate.state === 'pending_certification' || candidate.state === 'certifying')) {
+      if (result.native) await processFrozenRevision(db, owner, candidate.id, certifyNativeTemplate);
+      else if (workerDirectory) await runPendingGraphicsCertification(db, owner, candidate.id, graphicsWorkerBuild, graphicsWorkerQueue(workerDirectory));
       const updated = parseCandidates(db.getMeta(candidateKey(owner))).find(item => item.id === candidate.id);
       if (!updated) return res.sendStatus(409);
       candidate = updated;

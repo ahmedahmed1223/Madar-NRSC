@@ -1396,6 +1396,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           isCollapsed={workspaceLayout.layout.collapsed}
           onToggleCollapse={() => workspaceLayout.update({ collapsed: !workspaceLayout.layout.collapsed })}
           activeNav={activeNav}
+          focusId={focusId}
           currentUser={currentUser}
           breakingCount={breakingNewsItems.length}
           isMobileOpen={isMobileSidebarOpen}
@@ -1842,7 +1843,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 currentUser={currentUser}
                 onUploadMedia={handleUploadMedia}
                 onDeleteMedia={handleDeleteMedia}
-                focusId={focusId === 'field-uploads' ? undefined : focusId}
+                focusId={focusId === 'field-uploads' || focusId === 'graphics-studio' ? undefined : focusId}
                 onClearFocus={() => setFocusId(null)}
                 trashLink={!isClassic ? inlineTrash : undefined}
               /></MediaLibrarySections>

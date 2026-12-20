@@ -6,6 +6,7 @@ import { COLLECTIONS } from '../../shared/collections';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { queueFieldFile, verifyFieldScope } from '../../services/fieldUploadQueue';
+import { sharedTerminalEnabled } from '../../services/sharedTerminal';
 import { listFieldUploads } from '../../services/fieldUploadStore';
 import { ensureLibraryPath } from '../../services/mediaLibraryDay';
 import { ACCEPTED_UPLOAD_TYPES, mediaUploadFolder } from '../../services/mediaUpload';
@@ -28,7 +29,7 @@ export function useLibraryDrop(target: Target) {
   const directory = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const load = async (get: () => LibraryBatch | Promise<LibraryBatch>) => {
-    if (busy.current || preview || !target.canUpload) return;
+    if (busy.current || preview || !target.canUpload || sharedTerminalEnabled()) return;
     busy.current = true;
     setReading(true);
     setError('');
@@ -51,7 +52,7 @@ export function useLibraryDrop(target: Target) {
     onDragOver(event: DragEvent) {
       if (!isLibraryFileDrop(event.dataTransfer)) return;
       event.preventDefault();
-      const allowed = target.canUpload && !busy.current && !preview;
+      const allowed = target.canUpload && !sharedTerminalEnabled() && !busy.current && !preview;
       event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
       setDragging(allowed);
     },
@@ -66,7 +67,7 @@ export function useLibraryDrop(target: Target) {
       void load(() => droppedMedia(transfer));
     },
   };
-  const strip = target.canUpload && <>
+  const strip = target.canUpload && !sharedTerminalEnabled() && <>
     <div className={'flex flex-wrap items-center gap-2 rounded-xl border border-dashed p-2 ' +
       (dragging ? 'border-blue-600 bg-blue-50' : 'border-slate-300 bg-slate-50')}>
       <UploadCloud className="size-5 text-blue-700" aria-hidden="true" />

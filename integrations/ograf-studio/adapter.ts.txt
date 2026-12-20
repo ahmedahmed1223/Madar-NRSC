@@ -1,0 +1,60 @@
+// Standalone OGraf Studio entry adapter. SPDX-License-Identifier: AGPL-3.0-only
+import { useProjectStore } from './state/projectStore';
+import { useProjectSetStore } from './state/projectSetStore';
+import { parseProjectSource } from './state/studioDocument';
+
+const host = __MADAR_ORIGIN__;
+let current: { nonce: string; revision: number } | undefined;
+let reply: ((ok: boolean) => void) | undefined;
+
+export function startMadar(render: () => void) {
+  if (window === window.parent) return;
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || event.origin !== host) return;
+    const message = event.data;
+    if (current) {
+      if (reply && message?.type === 'madar.ograf.ack.v1' && message.nonce === current.nonce &&
+          message.baseRevision === current.revision && typeof message.ok === 'boolean') {
+        if (message.ok) {
+          if (message.revision !== current.revision + 1) return;
+          current.revision = message.revision;
+        }
+        reply(message.ok);
+      }
+      return;
+    }
+    if (message?.type !== 'madar.ograf.session.v1' || typeof message.nonce !== 'string' || !message.nonce ||
+        !Number.isSafeInteger(message.revision) || message.revision < 0) return;
+    try {
+      if (message.revision || message.projectBytes !== undefined) {
+        if (!(message.projectBytes instanceof ArrayBuffer) || message.projectBytes.byteLength > 1048576) throw Error();
+        const project = parseProjectSource(new TextDecoder('utf-8', { fatal: true }).decode(message.projectBytes));
+        useProjectStore.getState().loadProject(project);
+      }
+      current = { nonce: message.nonce, revision: message.revision };
+      render();
+      useProjectStore.subscribe((state, previous) => {
+        if (state.project !== previous.project && current) {
+          window.parent.postMessage({ type: 'madar.ograf.changed.v1', nonce: current.nonce }, host);
+        }
+      });
+    } catch {
+      document.getElementById('root')!.textContent = 'تعذّر فتح المشروع. بقيت نسخة مدار دون تغيير.';
+    }
+  });
+}
+
+export async function saveToMadar() {
+  if (!current || reply) throw new Error('انتظر اتصال المحرر بمدار أو اكتمال الحفظ.');
+  if (useProjectSetStore.getState().projectSet) throw new Error('اختر مشروعًا مفردًا للحفظ في مدار.');
+  const bytes = new TextEncoder().encode(JSON.stringify(useProjectStore.getState().project)).buffer;
+  if (bytes.byteLength > 1048576) throw new Error('حجم المشروع يتجاوز حد المسودة البالغ 1 ميغابايت.');
+  const { nonce, revision } = current;
+  const ok = await new Promise<boolean>(resolve => {
+    const timer = setTimeout(() => { reply = undefined; resolve(false); }, 30000);
+    reply = accepted => { clearTimeout(timer); reply = undefined; resolve(accepted); };
+    window.parent.postMessage({ type: 'madar.ograf.artifact.v1', nonce, baseRevision: revision,
+      kind: 'project', fileName: 'template.ogs', bytes }, host, [bytes]);
+  });
+  if (!ok) throw new Error('لم يتأكد الحفظ. احتفظ بالتعديلات وراجع حالة المشروع في مدار.');
+}

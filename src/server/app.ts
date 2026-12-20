@@ -199,6 +199,7 @@ function securityHeaders(config: AppConfig) {
     "media-src 'self' data: blob: https:",
     "connect-src 'self'",
     "frame-ancestors 'self'",
+    ...(config.graphicsStudioUrl ? ["frame-src 'self' " + new URL(config.graphicsStudioUrl).origin] : []),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -565,7 +566,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/media-archive', mediaArchiveRouter(db, audit, pilot?.evidenceLocalScorer));
   app.use('/api/v1/aq-tasks/settings', aqTasksAdminRouter(db, sync));
   app.use('/api/v1/media-projects', mediaProjectsRouter(db));
-  if (config.experimentalGraphicsStudioDrafts) app.use('/api/v1/graphics-studio/drafts', graphicsStudioDraftsRouter(db, config.graphicsUpstreamPilot));
+  if (config.experimentalGraphicsStudioDrafts) app.use('/api/v1/graphics-studio/drafts', graphicsStudioDraftsRouter(db, config.graphicsUpstreamPilot, config.graphicsStudioUrl, config.graphicsWorkerQueue));
   app.use('/api/v1/media', mediaTranscriptionRouter(db, config, () => changeBus.emit('rev', db.currentRev())));
 
   app.use('/api/v1/media/resumable', requirePermission('media.upload'), requireModule('media'),

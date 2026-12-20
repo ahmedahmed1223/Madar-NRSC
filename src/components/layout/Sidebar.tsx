@@ -11,6 +11,7 @@ import { useUiStyle } from '../../hooks/useUiStyle';
 import { apiService } from '../../services/api';
 import React, { useEffect, useRef, useState } from 'react';
 import { SimpleMenuEditor } from './SimpleMenuEditor';
+import { GRAPHICS_STUDIO_NAV, graphicsStudioNavigation } from '../media/graphicsStudioNavigation';
 import { NAV_SECTIONS, defaultFolded, sectionOfScreen, type NavSectionId } from '../../shared/navigation';
 import { useSectionOrder } from '../../hooks/useSectionOrder';
 
@@ -45,6 +46,7 @@ import {
   Image as ImageIcon,
   Archive,
   Film,
+  Shapes,
   BarChart3,
   ShieldCheck,
   Settings,
@@ -111,6 +113,7 @@ export interface SidebarProps {
   currentView?: AppView | string;
   onNavigate?: (view: any) => void;
   activeNav?: string;
+  focusId?: string | null;
   onSelectNav?: (navId: string) => void;
   onOpenAssistant?: () => void;
   isCollapsed?: boolean;
@@ -128,7 +131,7 @@ export interface SidebarProps {
   };
 }
 
-const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'media-storage', 'media-archive', 'media-projects', 'help']);
+const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'media-storage', 'media-archive', 'media-projects', GRAPHICS_STUDIO_NAV, 'help']);
 
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
@@ -136,6 +139,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentView,
   onNavigate,
   activeNav,
+  focusId,
   onSelectNav,
   onOpenAssistant,
   isCollapsed: controlledCollapsed,
@@ -154,7 +158,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const toggleCollapse = controlledToggle || (() => setInternalCollapsed(!internalCollapsed));
 
   // Determine current active navigation identifier (normalize to lowercase for matching)
-  const activeIdentifier = (activeNav || currentView || 'dashboard').toString().toLowerCase();
+  const screen = (activeNav || currentView || 'dashboard').toString().toLowerCase();
+  const studio = graphicsStudioNavigation(currentUser);
+  const activeIdentifier = screen === 'media' && focusId === 'graphics-studio' && studio ? GRAPHICS_STUDIO_NAV : screen;
 
   const handleNavigate = (key: string) => {
     if (onSelectNav) {
@@ -221,6 +227,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Hide administration screens the signed-in user cannot use (the server enforces this too).
   const canSeeNav = (id: string) => {
+    if (id === GRAPHICS_STUDIO_NAV) return !!studio;
     if (!currentUser) return true;
     if (id === 'work-log-settings' && RbacService.canOpenScreen(currentUser, 'settings')) return false;
     return RbacService.canOpenScreen(currentUser, id);
@@ -351,12 +358,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     try { localStorage.setItem(navigationModeKey, mode); } catch { /* Applies in this app session. */ }
   }
   const simpleNavigation = navigationMode === 'simple';
-  const activeSection = sectionOfScreen(activeIdentifier);
+  const activeSection = sectionOfScreen(screen);
   const programmesHidden = !!currentUser && !RbacService.canUseModule(currentUser, 'programmes');
   const navGroups = order.map((id) => ({
     ...NAV_SECTIONS[id],
     label: id === 'programs' && programmesHidden ? 'جدول البث والضيوف' : NAV_SECTIONS[id].label,
-    entries: NAV_SECTIONS[id].items.map((item) => ITEMS[item]).filter(Boolean),
+    entries: NAV_SECTIONS[id].items.flatMap<NavItem>(item => item === 'media' && studio
+      ? [ITEMS[item], { id: GRAPHICS_STUDIO_NAV, label: studio.label, icon: Shapes, badge: null }]
+      : [ITEMS[item]]).filter(Boolean),
   }));
 
   const shortcutKey = navigationModeKey + ':shortcuts-v1';
