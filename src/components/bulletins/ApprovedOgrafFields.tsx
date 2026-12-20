@@ -1,4 +1,4 @@
-import { GraphicsCanvas } from '../media/GraphicsCanvas';
+import { GraphicsPreview } from '../media/GraphicsCanvas';
 import { useEffect, useState } from 'react';
 import { approvedGraphicsPosterUrl, getApprovedGraphicsFields } from '../../services/graphicsStudioDraftsApi';
 import { ografEditorialFieldsSchema, type OgrafEditorialFields, type OgrafEditorialUsage } from '../../shared/ografEditorialFields';
@@ -64,7 +64,7 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, uplo
     </p>}
     {active && !active.failed && !active.fields && <p className="text-xs text-slate-600">حقول هذه المراجعة غير متاحة للتحرير.</p>}
     {active?.document ? <figure className="w-full max-w-lg">
-      <GraphicsCanvas document={active.document} values={draft?.values ?? []} />
+      <GraphicsPreview key={key} document={active.document} values={draft?.values ?? []} />
       <figcaption className="text-xs text-slate-600">معاينة القالب بالقيم الحالية قبل الحفظ</figcaption>
     </figure> : <ApprovedOgrafStill key={key} reference={reference} />}
     {active?.fields && <>

@@ -50,10 +50,10 @@ export function GraphicsCanvas({ document, timeMs, values, selected, onMove }: P
   </div>;
 }
 
-export function GraphicsPreview({ document }: Pick<Props, 'document'>) {
+export function GraphicsPreview({ document, values }: Pick<Props, 'document' | 'values'>) {
   const [time, setTime] = useState(() => Math.min(...document.layers.map(layer => layer.startMs)));
   return <div className="mx-auto max-w-xl space-y-1">
-    <GraphicsCanvas document={document} timeMs={time} />
+    <GraphicsCanvas document={document} timeMs={time} values={values} />
     <label className="flex items-center gap-2 text-sm">معاينة عند {(time / 1000).toFixed(2)} ث
       <input className="min-w-0 flex-1" dir="ltr" type="range" min={0} max={Math.max(...document.layers.map(layer => layer.endMs)) - 1}
         value={time} onChange={e => setTime(e.target.valueAsNumber)} />

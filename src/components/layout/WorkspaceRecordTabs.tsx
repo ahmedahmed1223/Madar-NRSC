@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { notify } from '../../services/notify';
 import { useUiStyle } from '../../hooks/useUiStyle';
 import { WorkspaceLayoutDialog, type VisibleRecord, type WorkspacePreferences } from './WorkspaceLayoutDialog';
@@ -90,8 +90,10 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
   }
   const selectedIndex = ordered.findIndex(ref => workspaceRecordKey(ref) === active);
   const toggleLabel = expanded ? 'استعادة عرض الصفحة' : 'توسيع مساحة العمل';
-  useEffect(() => {
-    if (!active) return;
+  useLayoutEffect(() => {
+    // Revalidation can finish between pointerdown and pointerup. Revealing the
+    // previous page here moves the intended target out from under the pointer.
+    if (!active || checking || (pressed.current && pressed.current !== active)) return;
     const current = strip.current?.querySelector('[aria-current="page"]');
     if (!current || !strip.current) return;
     const box = strip.current.getBoundingClientRect();
@@ -99,7 +101,7 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
     if (item.right > box.right || item.left < box.left) {
       strip.current.scrollLeft += (item.right + item.left - box.right - box.left) / 2;
     }
-  }, [active, records.length, mobileOpen, layout.tabWidth, customizing, selectedIndex]);
+  }, [active, checking, records.length, mobileOpen, layout.tabWidth, customizing, selectedIndex]);
   return <>
     <nav ref={nav} id="workspace-records" aria-label="تبويبات مساحة العمل" tabIndex={-1}
       className={'z-[25] sm:[@media(min-height:500px)]:sticky ' + (mobileOpen ? 'flex' : 'hidden sm:[@media(min-height:500px)]:flex') + (isClassic

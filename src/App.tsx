@@ -214,7 +214,15 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       event.preventDefault();
       event.stopImmediatePropagation();
       if (target instanceof HTMLDetailsElement) { target.open = false; target.querySelector('summary')?.focus(); }
-      else target.click();
+      else if (target.dataset.dismissInline === 'dirty') {
+        void confirmDialog({
+          title: 'إلغاء التعديلات؟',
+          message: 'لم تُحفظ تغييراتك بعد. سيؤدي إغلاق النموذج إلى فقدها.',
+          confirmLabel: 'إغلاق دون حفظ',
+          cancelLabel: 'متابعة التحرير',
+          danger: true,
+        }).then(discard => { if (discard && target.isConnected) target.click(); });
+      } else target.click();
     };
     window.addEventListener('keydown', dismiss, true);
     return () => window.removeEventListener('keydown', dismiss, true);

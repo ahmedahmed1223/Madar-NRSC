@@ -1,34 +1,70 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { DEMO_PASSWORD, enterWorkspace } from './helpers';
-const sizes = [[1440,900],[768,1024],[390,844],[320,640]];
-test('tracker controls', async ({ browser }) => {
-  test.setTimeout(150000);
-  for(const [width,height] of sizes){
-    const page=await browser.newPage({viewport:{width,height},hasTouch:width<=768, serviceWorkers:'block'});
-    await page.goto('/');
-    const bounds = async(sel:string)=>page.locator(sel).evaluateAll(ns=>ns.filter(n=>n.clientWidth).map(n=>{const r=n.getBoundingClientRect();return [n.getAttribute('aria-label')?.slice(0,16)||n.textContent?.trim().slice(0,14),...([r.x,r.y,r.width,r.height].map(Math.round))]}));
-    await page.locator('#login-email').waitFor();
-    console.log(width,'login', JSON.stringify(await bounds('button[type=submit],summary,#login-email,#login-password')));
-    await page.fill('#login-email','admin@akhbar.tv');
-    await page.fill('#login-password',DEMO_PASSWORD);
-    await page.click('button[type=submit]');
-    await page.locator('#login-email').waitFor({state:'hidden'});
-    await enterWorkspace(page);
-    await page.goto('/news');
-    await page.locator('#app-main').first().waitFor({timeout:4000});
-    await page.locator('#workspace-ai-entry .aiw-launcher').waitFor({timeout:1200}).catch(()=>{});
-    console.log(width,'header',JSON.stringify(await bounds('.workspace-topbar,.workspace-toolbar-group,.workspace-topbar button,.pinned-notes-dock button,.workspace-mobile-nav,#app-main,.aiw-launcher,[data-follow-ticker]')));
-    console.log(width,'filters',JSON.stringify(await bounds('#app-main [role=tab],#app-main [aria-pressed],#app-main select')).slice(0,600));
-    console.log(width,'emptyh1', await page.locator('h1:empty').count());
-    await page.screenshot({path:'test-results/graphics-build89/news-'+width+'.png'});
-    if(width===1440) {
-      for (const path of ['news-preparation','work-log','cards','work-log-reports','work-calendar','roster']) {
-        await page.goto('/'+path);
-        await page.locator('#app-main button').first().waitFor({timeout:3000}).catch(()=>{});
-        const tab=await page.locator('#app-main :is([aria-selected=true],[aria-pressed=true],button.bg-blue-600,button.bg-slate-900)').evaluateAll(ns=>ns.filter(n=>n.clientWidth).map(n=>[n.textContent?.slice(0,16),getComputedStyle(n).backgroundColor,getComputedStyle(n).color]));
-        console.log(path, JSON.stringify(tab).slice(0,390));
+
+// Check the actual hit target, not just viewport containment. A floating control
+// can leave an underlying button visible while intercepting every tap on it.
+async function checkTargets(targets: Locator, minimumSize = 0) {
+  await expect(targets.first()).toBeVisible();
+  await expect.poll(() => targets.evaluateAll((nodes, minimum) => nodes.flatMap(node => {
+    const rect = node.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    if (rect.x >= -0.5 && rect.right <= innerWidth + 0.5 && rect.y >= -0.5 && rect.bottom <= innerHeight + 0.5
+      && rect.width >= minimum && rect.height >= minimum && node.contains(hit)) return [];
+    return [{ control: node.getAttribute('aria-label') || node.textContent, rect: rect.toJSON(), hit: hit?.tagName }];
+  }), minimumSize)).toEqual([]);
+}
+
+for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1440, 900]]) {
+  test(`RTL workspace controls remain reachable at ${width} × ${height}`, async ({ browser }) => {
+    test.setTimeout(65000);
+    const touch = width <= 768;
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch, serviceWorkers: 'block' });
+    try {
+      await page.goto('/');
+      const login = page.getByRole('main', { name: 'دخول مدار' });
+      await expect(login.locator('#login-email')).toHaveAttribute('name', 'email');
+      await expect(login.locator('#login-password')).toHaveAttribute('name', 'password');
+      await checkTargets(login.locator('button[type=submit], summary'));
+      await page.fill('#login-email', 'admin@akhbar.tv');
+      await page.fill('#login-password', DEMO_PASSWORD);
+      await page.click('button[type=submit]');
+      await page.locator('#login-email').waitFor({ state: 'hidden' });
+      await enterWorkspace(page);
+      await page.goto('/news');
+      const desk = page.locator('#app-main [aria-label="فرز المسؤوليات"] button:visible');
+      await expect(desk.first()).toBeVisible();
+      await expect(page.locator('#workspace-ai-entry .aiw-launcher')).toBeVisible();
+      await expect(page.locator('h1:empty')).toHaveCount(0);
+      await checkTargets(page.locator('.workspace-topbar button:visible'), touch ? 44 : 0);
+      const topbar = await page.locator('.workspace-topbar').boundingBox();
+      expect(topbar?.height).toBeLessThanOrEqual(width < 640 ? 100 : 70);
+      await checkTargets(desk, touch ? 44 : 0);
+      if (width === 768) await checkTargets(page.locator('#app-main [role=tab]:visible'), 44);
+      if (width < 768) {
+        await checkTargets(page.locator('#app-main select:visible').first(), 44);
+        await checkTargets(page.locator('.workspace-mobile-nav button:visible'));
       }
+      await page.locator('.pinned-notes-dock button').first().click();
+      await checkTargets(page.locator('.pinned-notes-dock section'));
+      await page.keyboard.press('Escape');
+      if (touch) {
+        await page.getByRole('button', { name: 'فتح القائمة الرئيسية' }).click();
+        await page.locator('#workspace-navigation .nav-item:visible:not(.nav-item-active)').first().click();
+        await expect(page).not.toHaveURL(/\/news$/);
+      } else {
+        for (const path of ['news-preparation', 'work-log', 'cards', 'work-log-reports', 'work-calendar', 'roster']) {
+          await page.goto('/' + path);
+          const active = page.locator('#app-main :is([aria-selected=true],[aria-pressed=true],button.bg-blue-600,button.bg-slate-900):visible');
+          await expect(active.first()).toBeVisible();
+          await expect(active.first()).toHaveCSS('color', 'rgb(255, 255, 255)');
+        }
+      }
+      await page.goto('/bulletins');
+      await page.getByRole('button', { name: 'نشرة جديدة', exact: true }).first().click();
+      await expect(page.locator('#form-page-root h1.form-page-title')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await page.getByRole('button', { name: 'إنشاء وفتح الرانداون' }).click({ trial: true, timeout: 4000 });
+    } finally {
+      await page.close();
     }
-    await page.close();
-  }
-});
+  });
+}

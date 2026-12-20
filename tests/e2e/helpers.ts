@@ -56,7 +56,7 @@ export async function signIn(browser: Browser, email: string, opts: { viewport?:
 }
 
 export async function enterWorkspace(page: Page) {
-  const main = page.locator('main:not(.login-page)');
+  const main = page.locator('main');
   await expect(main).toBeAttached();
   const setup = page.getByRole('region', { name: 'الإعداد السريع للنظام' });
   if (await setup.isVisible()) {

@@ -1,0 +1,69 @@
+/* A dock in the header no longer needs the old floating corner's offsets. */
+:root .app-shell .workspace-topbar .pinned-notes-dock.relative {
+  position: static;
+  inset: auto;
+  z-index: auto;
+}
+.workspace-topbar .pinned-notes-dock.relative > section {
+  inset-inline-end: .5rem;
+  max-inline-size: calc(100% - 1rem);
+  max-block-size: calc(100dvh - 10rem);
+  overflow-y: auto;
+}
+:root .app-shell:has(.workspace-topbar .pinned-notes-dock.relative) .workspace-mobile-nav {
+  padding-inline-end: max(.25rem, env(safe-area-inset-left, 0px));
+}
+
+/* Keep the named actions available through their icons when the rail takes room. */
+@media screen and (max-width: 95.99rem) {
+  .workspace-topbar button[aria-label^="الحساب "] > :is(div, svg),
+  .workspace-topbar button[aria-label^="المحادثة الداخلية"] > .whitespace-nowrap { display: none; }
+  .workspace-topbar button[aria-label^="الحساب "] { padding-inline: .25rem; }
+}
+@media screen and (max-width: 63.99rem) {
+  /* Keep the first pointer target in place from the moment the drawer opens. */
+  #workspace-navigation[aria-modal="true"] { transition-property: opacity; }
+  .workspace-topbar .workspace-toolbar-group { gap: .125rem; }
+  .workspace-topbar .workspace-toolbar-group > button,
+  .workspace-topbar :is(button[aria-pressed], button[aria-label="إنشاء جديد"]) {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    justify-content: center;
+  }
+  #app-main.workspace-content select:not([multiple]):not([size]),
+  #app-main .workspace-filters [role="tab"],
+  #app-main .workspace-filters button { min-block-size: 44px; }
+}
+@media screen and (pointer: coarse) {
+  #form-page-root select:not([multiple]):not([size]),
+  #app-main.workspace-content select:not([multiple]):not([size]) { min-block-size: 44px; }
+}
+@media screen and (max-width: 39.99rem) {
+  .workspace-topbar > .workspace-toolbar-group { display: contents; }
+  .workspace-topbar {
+    padding-block: .125rem;
+    padding-inline: .25rem;
+    gap: 0;
+    justify-content: space-around;
+  }
+  .workspace-topbar > .workspace-toolbar-group > :not(.hidden) { flex-shrink: 0; }
+  .workspace-topbar .pinned-notes-dock.relative > section { max-inline-size: calc(100vw - 1rem); }
+}
+@media screen and (max-width: 29.99rem) {
+  .workspace-topbar {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(44px, 1fr));
+    justify-items: center;
+  }
+  .workspace-topbar:has(.workspace-toolbar-group:first-child > span[role="status"]:not(.hidden)) {
+    grid-template-columns: repeat(6, minmax(44px, 1fr));
+  }
+}
+@media screen and (min-width: 26.25rem) and (max-width: 29.99rem) {
+  .workspace-topbar { grid-template-columns: repeat(6, minmax(44px, 1fr)); }
+}
+@media screen and (min-width: 40rem) and (max-width: 63.99rem) {
+  #app-main .workspace-filters[role="tablist"] > [role="presentation"] {
+    display: contents;
+  }
+}

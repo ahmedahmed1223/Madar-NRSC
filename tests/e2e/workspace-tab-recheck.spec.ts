@@ -14,14 +14,17 @@ test('revalidation finishing before pointer-up must not move the pressed news ta
       await page.goto('/news/' + encodeURIComponent(rows[i].id));
       await expect(tab(i)).toHaveAttribute('aria-current', 'page');
     }
+    await expect(page.locator('#news-headline-input')).toHaveValue(rows.at(-1).d.title);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    // Hover scrolls to the target and waits for a stable, actionable tab before
+    // trapping the recheck. The editor may still be acquiring its lock on load.
+    await tab(0).focus();
+    await tab(0).hover();
+    await page.mouse.down();
     await page.route('**/api/v1/data/references', async route => {
       await hold;
       await route.continue();
     });
-    await tab(0).scrollIntoViewIfNeeded();
-    const box = (await tab(0).boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await expect(bar.getByRole('button', { name: 'جارٍ التحقق من التبويب' })).toBeFocused();
     await expect(tab(0)).toHaveCount(0);
@@ -54,6 +57,9 @@ for (const mode of ['allow', 'deny', 'focus only']) {
       await expect(target).toHaveAttribute('aria-current', 'page');
       await page.goto(origin);
       await expect(bar.getByRole('button', { name: bulletin.d.title, exact: true })).toHaveAttribute('aria-current', 'page');
+      // Wait for the actual rundown and toolbar before measuring click coordinates.
+      await expect(page.getByTestId('bulletin-rundown')).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
       await expect(target).toBeVisible();
 
       let reads = 0;

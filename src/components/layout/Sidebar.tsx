@@ -159,8 +159,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handleNavigate = (key: string) => {
     if (onSelectNav) {
       onSelectNav(key);
-    }
-    if (onNavigate) {
+    } else if (onNavigate) {
       onNavigate(key.toUpperCase() as AppView);
     }
     if (onCloseMobile) {
@@ -424,7 +423,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         type="button"
         onClick={() => handleNavigate(item.id)}
         aria-current={isActive ? 'page' : undefined}
-        className={`nav-item w-full flex items-center gap-2.5 ${isCollapsed ? 'justify-center px-0' : 'px-2.5'} min-h-11 ${isClassic ? 'rounded-md' : 'rounded-lg'} text-xs lg:pointer-fine:min-h-9 font-semibold transition-colors relative ${
+        className={`nav-item w-full flex items-center gap-2.5 ${isCollapsed ? 'justify-center px-0' : 'px-2.5'} min-h-11 ${isClassic ? 'rounded-md' : 'rounded-lg'} text-xs lg:pointer-fine:min-h-9 font-semibold relative ${
           isActive
             ? (isClassic ? 'nav-item-active text-white' : 'nav-item-active bg-blue-600 text-white shadow-xs')
             : 'text-slate-300 hover:text-white hover:bg-white/5'
@@ -464,7 +463,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         aria-label="القائمة الرئيسية"
         {...(isSmallScreen && !isMobileOpen ? { inert: true, 'aria-hidden': true } : {})}
         {...(isSmallScreen && isMobileOpen ? { role: 'dialog', 'aria-modal': true } : {})}
-        className={`theme-fixed bg-slate-950 text-slate-300 border-s border-white/5 flex shrink-0 flex-col transition-transform duration-200 ease-out select-none
+        className={`theme-fixed bg-slate-950 text-slate-300 border-s border-white/5 flex shrink-0 flex-col select-none
           fixed inset-y-0 start-0 z-50 lg:relative lg:z-20 lg:transition-none
           ${isMobileOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full lg:translate-x-0'}
           ${isCollapsed ? 'w-16' : 'w-64 sm:w-72 lg:w-56 2xl:w-64'} max-w-[calc(100vw-3rem)]

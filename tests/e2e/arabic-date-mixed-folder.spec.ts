@@ -26,5 +26,9 @@ test('MDR-021 preserves native calendar editing and the entire mixed-direction d
     await page.goto('/media-storage');
     await expect(page.getByRole('button', { name: 'حذف ' + name, exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+    await page.goto('/episodes');
+    const all = page.locator('#episodes-program-filter option[value="ALL"]');
+    await expect(all).toHaveText(/^جميع البرامج \(\d+\)$/);
+    await expect(all).toHaveAccessibleName(/^جميع البرامج \(\d+\)$/);
   } finally { await close(); }
 });

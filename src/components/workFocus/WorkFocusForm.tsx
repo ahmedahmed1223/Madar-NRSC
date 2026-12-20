@@ -36,6 +36,7 @@ export function WorkFocusForm({ catalog, initial, focusId, onCancel, onReload, o
     const today = localDateString();
     return { title: '', startsOn: today, endsOn: today, stationIds: [], departmentIds: [], priority: 'NORMAL', state: 'OPEN' };
   });
+  const [original] = useState(draft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
@@ -104,7 +105,7 @@ export function WorkFocusForm({ catalog, initial, focusId, onCancel, onReload, o
     <div className="flex flex-wrap gap-2">
       <button type="submit" disabled={busy || conflict} className={button + ' border-blue-700 bg-blue-700 text-white'}>{busy ? 'جارٍ الحفظ…' : 'حفظ المحدد'}</button>
       {conflict && onReload && <button type="button" className={button} onClick={() => { onReload(); onCancel(); }}>تحميل أحدث نسخة</button>}
-      <button type="button" data-dismiss-inline disabled={busy} className={button} onClick={onCancel}>إلغاء</button>
+      <button type="button" data-dismiss-inline={draft === original ? 'clean' : 'dirty'} disabled={busy} className={button} onClick={onCancel}>إلغاء</button>
     </div>
   </form>;
 }
