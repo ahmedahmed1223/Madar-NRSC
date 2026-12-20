@@ -392,6 +392,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'LOW',
   },
   {
+    code: 'media.graphics_approve',
+    nameAr: 'اعتماد قوالب الجرافيك',
+    nameEn: 'Approve Graphics Templates',
+    description: 'اعتماد مراجعة مصدّقة لزميل ضمن نفس المحطة والقسم',
+    category: 'MEDIA',
+    categoryNameAr: 'المكتبة والوسائط',
+    riskLevel: 'HIGH',
+  },
+  {
     code: 'media.delete',
     nameAr: 'حذف مواد من الأرشيف',
     nameEn: 'Delete Media',
@@ -898,7 +907,7 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     badgeBg: 'bg-purple-50 text-purple-700 border-purple-200',
     badgeText: 'مدير الأخبار',
     isSystemRole: true,
-    permissions: ALL_PERMISSIONS.filter((p) => !['system.database_manage', AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION, 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child', 'workLog.edit_child', 'workLog.return_child'].includes(p.code)).map((p) => p.code),
+    permissions: ALL_PERMISSIONS.filter((p) => !['system.database_manage', AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION, 'media.graphics_approve', 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child', 'workLog.edit_child', 'workLog.return_child'].includes(p.code)).map((p) => p.code),
   },
   {
     id: 'role-editor',

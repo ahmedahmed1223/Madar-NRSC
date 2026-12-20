@@ -196,3 +196,48 @@ it.runIf(Boolean(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT))(
     expect(stored[0].evidence.packageSha256).toBe(receipt.packageSha256);
   },
 );
+
+it('requires a separate same-station reviewer and the inspected exact package', async () => {
+  const { runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
+  const author = await loginAgent(server.app, 'admin@akhbar.tv');
+  const reviewer = await loginAgent(server.app, 'editor@akhbar.tv');
+  const authorId = (await author.get('/api/v1/auth/me').expect(200)).body.user.id;
+  const reviewerId = (await reviewer.get('/api/v1/auth/me').expect(200)).body.user.id;
+  const editUser = (id: string, fields: Record<string, unknown>) => {
+    const row = server.db.getRow('users', id)!;
+    server.db.writeRow('users', id, { ...row.d, ...fields }, row.p, null);
+  };
+  editUser(authorId, { stationId: 'gaza', departmentId: 'qa-graphics' });
+  editUser(reviewerId, { stationId: 'gaza', departmentId: 'qa-graphics' });
+  const path = api + '/approval-example';
+  await author.put(path).set('X-NRCS-Client', 'web').send({ revision: 0, source: fixture() }).expect(200);
+  const { id } = (await author.post(path + '/certification-candidates')
+    .set('X-NRCS-Client', 'web').send({ revision: 1 }).expect(201)).body;
+  const review = api + '/review/' + authorId + '/' + id;
+  const approve = (agent: typeof reviewer, packageSha256: string) =>
+    agent.post(review).set('X-NRCS-Client', 'web').send({ revision: 1, packageSha256 });
+  const packageBytes = Buffer.from([80, 75, 3, 4, 55]);
+  const packageSha256 = createHash('sha256').update(packageBytes).digest('hex');
+  await approve(reviewer, packageSha256).expect(403);
+  await approve(author, packageSha256).expect(403);
+  editUser(reviewerId, { customPermissions: ['media.graphics_approve'], stationId: 'other-bureau' });
+  await approve(reviewer, packageSha256).expect(404);
+  editUser(reviewerId, { stationId: 'gaza' });
+  await approve(reviewer, packageSha256).expect(409);
+  await runPendingGraphicsCertification(server.db, authorId, id, 'a'.repeat(40), async job => ({
+    packageBytes,
+    result: { lease: job.lease, revision: job.revision, build: job.build, candidateId: job.candidateId,
+      sourceSha256: job.sourceSha256, packageSha256,
+      checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' },
+    },
+  }));
+  await reviewer.get(review).expect(200).expect(res => expect(res.body.packageSha256).toBe(packageSha256));
+  await reviewer.get(review + '/package').expect(200).expect('Content-Disposition', /attachment/);
+  await approve(reviewer, '4'.repeat(64)).expect(409);
+  await approve(reviewer, packageSha256).expect(200).expect(res => {
+    expect(res.body).toMatchObject({ revision: 1, state: 'approved', reviewedBy: reviewerId });
+    expect(res.body.reviewedByName).toBeTruthy();
+  });
+  await approve(reviewer, packageSha256).expect(409);
+  await author.get(path).expect(200).expect(res => expect(res.body.state).toBe('draft'));
+});

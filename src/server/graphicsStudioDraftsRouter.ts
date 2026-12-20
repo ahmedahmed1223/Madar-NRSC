@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
+import type { User } from '../types';
 import { requireAuth, requirePermission } from './auth';
 import type { NewsroomDatabase } from './db';
 import { discardUncommittedGraphicsArtifact, readGraphicsCertificationArtifact, storeGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
 import { certifyFrozenGraphicsCandidate } from './graphicsCertificationTransfer';
-import { requireModule } from './moduleAccess';
+import { moduleAllowed, requireModule } from './moduleAccess';
 
 const maxSourceBytes = 1024 * 1024;
 const maxStoredBytes = 4 * 1024 * 1024;
@@ -28,7 +29,9 @@ const parseDrafts = (stored: string | null): Draft[] => stored === null ? [] : J
 const summary = ({ source: _source, ...metadata }: Draft) => metadata;
 type Candidate = {
   id: string; draftId: string; revision: number;
-  state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed';
+  state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed' | 'approved';
+  scope?: { stationId: string; departmentId: string };
+  review?: { by: string; name: string; at: string };
   lease?: { id: string; expiresAt: number };
   artifactRef?: string;
   evidence?: Awaited<ReturnType<typeof certifyFrozenGraphicsCandidate>>['evidence'];
@@ -37,7 +40,7 @@ type Candidate = {
 const candidateKey = (ownerId: string) => 'graphicsStudio.candidates.owner:' + ownerId;
 const candidateInput = z.strictObject({ revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });
 const parseCandidates = (stored: string | null): Candidate[] => stored === null ? [] : JSON.parse(stored);
-const candidateSummary = ({ source: _source, lease: _lease, evidence: _evidence, artifactRef: _artifactRef, ...metadata }: Candidate) => metadata;
+const candidateSummary = ({ source: _source, lease: _lease, evidence: _evidence, artifactRef: _artifactRef, scope: _scope, review: _review, ...metadata }: Candidate) => metadata;
 const leaseMs = 150_000;
 
 // Internal only. Not a boot-time worker, and no renderer or worker-result HTTP
@@ -116,10 +119,31 @@ function readProjectName(source: string): string | null {
   } catch { return null; }
 }
 
+const approvalInput = z.strictObject({
+  revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  packageSha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+function sameGraphicsScope(user: User, scope: NonNullable<Candidate['scope']>) {
+  return user.isActive && !user.deletedAt && user.stationId === scope.stationId &&
+    user.departmentId === scope.departmentId &&
+    (!Array.isArray(user.stationScopeIds) || user.stationScopeIds.includes(scope.stationId));
+}
+function scopedReviewCandidate(db: NewsroomDatabase, req: Request, owner: string, id: string) {
+  if (!ENTITY_ID_PATTERN.test(owner) || !z.uuid().safeParse(id).success) return null;
+  const actor = req.auth!;
+  const candidate = parseCandidates(db.getMeta(candidateKey(owner))).find(item => item.id === id);
+  const scope = candidate?.scope;
+  const author = db.getRow('users', owner)?.d as User | undefined;
+  if (!candidate || !scope || !author || !sameGraphicsScope(author, scope) ||
+      !sameGraphicsScope(actor.user, scope) || !moduleAllowed(actor, 'media', scope.stationId) ||
+      actor.moduleScopeAllowed?.('media', scope.stationId) === false) return null;
+  return candidate;
+}
+
 export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
   const router = Router();
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
-  router.use(requireAuth, requirePermission('media.view'), requirePermission('media.upload'), requireModule('media'));
+  router.use(requireAuth, requirePermission('media.view'), requireModule('media'));
   router.use((req, res, next) => {
     if (assignedWorkOnly(req.auth!.can)) {
       res.status(403).json({ error: 'صلاحيات حسابك لا تتيح مسودات استوديو الجرافيك.' });
@@ -127,6 +151,60 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
     }
     next();
   });
+
+  const reviewPath = '/review/:owner/:candidate';
+  const requiredReviewer = requirePermission('media.graphics_approve');
+  router.get(reviewPath, requiredReviewer, (req, res) => {
+    const owner = String(req.params.owner);
+    if (owner === req.auth!.user.id) return res.sendStatus(403);
+    const candidate = scopedReviewCandidate(db, req, owner, String(req.params.candidate));
+    if (!candidate) return res.sendStatus(404);
+    if (candidate.state !== 'verified_evidence' || !candidate.evidence) return res.sendStatus(409);
+    return res.json({ ...candidateSummary(candidate), packageSha256: candidate.evidence.packageSha256 });
+  });
+  router.get(reviewPath + '/package', requiredReviewer, async (req, res) => {
+    const owner = String(req.params.owner);
+    if (owner === req.auth!.user.id) return res.sendStatus(403);
+    const candidate = scopedReviewCandidate(db, req, owner, String(req.params.candidate));
+    if (!candidate) return res.sendStatus(404);
+    try {
+      const artifact = await readVerifiedGraphicsArtifact(db, owner, candidate.id);
+      if (!artifact) return res.sendStatus(409);
+      if (scopedReviewCandidate(db, req, owner, candidate.id)?.state !== 'verified_evidence') return res.sendStatus(409);
+      res.set('X-Content-Type-Options', 'nosniff');
+      return res.attachment('graphics-review.ograf.zip').type('application/octet-stream').send(artifact.bytes);
+    } catch { return res.sendStatus(409); }
+  });
+  router.post(reviewPath, requiredReviewer, async (req, res) => {
+    const owner = String(req.params.owner);
+    const actor = req.auth!.user;
+    if (owner === actor.id) return res.sendStatus(403);
+    const input = approvalInput.safeParse(req.body);
+    if (!input.success) return res.sendStatus(400);
+    const candidate = scopedReviewCandidate(db, req, owner, String(req.params.candidate));
+    if (!candidate) return res.sendStatus(404);
+    if (candidate.revision !== input.data.revision || candidate.evidence?.packageSha256 !== input.data.packageSha256) {
+      return res.sendStatus(409);
+    }
+    try {
+      if (!await readVerifiedGraphicsArtifact(db, owner, candidate.id)) return res.sendStatus(409);
+    } catch { return res.sendStatus(409); }
+    const result = db.transaction(() => {
+      const key = candidateKey(owner);
+      const entries = parseCandidates(db.lockMeta(key));
+      const index = entries.findIndex(item => item.id === candidate.id && item.revision === input.data.revision &&
+        item.state === 'verified_evidence' && item.evidence?.packageSha256 === input.data.packageSha256 &&
+        item.artifactRef === candidate.artifactRef);
+      if (index < 0 || !scopedReviewCandidate(db, req, owner, candidate.id)) return null;
+      const review = { by: actor.id, name: actor.fullName, at: new Date().toISOString() };
+      const approved: Candidate = { ...entries[index], state: 'approved', review };
+      entries[index] = approved;
+      db.setMeta(key, JSON.stringify(entries));
+      return { ...candidateSummary(approved), reviewedBy: review.by, reviewedByName: review.name, reviewedAt: review.at };
+    });
+    return result ? res.json(result) : res.sendStatus(409);
+  });
+  router.use(requirePermission('media.upload'));
 
   router.get('/', (req, res) => {
     res.json({ items: parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).map(summary) });
@@ -194,9 +272,12 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
       const existing = parseCandidates(db.lockMeta(key, '[]'));
       const prior = existing.find(candidate => candidate.draftId === id && candidate.revision === current.revision);
       if (prior) return { status: 200, candidate: prior } as const;
+      const author = req.auth!.user;
+      const scope = author.stationId && author.departmentId
+        ? { stationId: author.stationId, departmentId: author.departmentId } : undefined;
       const candidate: Candidate = {
         id: randomUUID(), draftId: id, revision: current.revision, state: 'pending_certification',
-        name: current.name, submittedAt: new Date().toISOString(), source: current.source,
+        scope, name: current.name, submittedAt: new Date().toISOString(), source: current.source,
         sha256: createHash('sha256').update(current.source, 'utf8').digest('hex'),
       };
       const stored = JSON.stringify([candidate, ...existing]);
