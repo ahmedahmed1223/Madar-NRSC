@@ -70,6 +70,9 @@ test('mobile navigation keeps keyboard focus in the drawer and restores its trig
     await expect(theme.getByRole('menuitemradio', { name: /ليلي/ })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(appearance).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#workspace-account-button')).toBeFocused();
+    await expect(page.locator('#workspace-account-actions')).toHaveCount(0);
   } finally {
     await close();
   }
@@ -111,6 +114,11 @@ for (const [width, height] of [[390, 844], [1440, 900]] as const) {
       await page.keyboard.press('Escape');
       await expect(menu).toHaveCount(0);
       await expect(appearance).toBeFocused();
+      if (width < 640) {
+        await page.keyboard.press('Escape');
+        await expect(account).toBeFocused();
+        await expect(page.locator('#workspace-account-actions')).toHaveCount(0);
+      }
     } finally {
       await close();
     }

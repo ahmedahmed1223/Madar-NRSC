@@ -21,6 +21,14 @@
   .workspace-topbar button[aria-label^="الحساب "] { padding-inline: .25rem; }
 }
 @media screen and (max-width: 63.99rem) {
+  /* Hidden overflow still lets focus scroll the frame above the sticky toolbar.
+     Only .app-scroll and the open popover own the vertical scroll position. */
+  .app-shell > .app-body {
+    min-block-size: 0;
+    min-inline-size: 0;
+    overflow: clip;
+  }
+  .workspace-topbar .workspace-popover { overscroll-behavior: contain; }
   /* Keep the first pointer target in place from the moment the drawer opens. */
   #workspace-navigation[aria-modal="true"] { transition-property: opacity; }
   .workspace-topbar .workspace-toolbar-group { gap: .125rem; }

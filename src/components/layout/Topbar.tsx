@@ -319,7 +319,7 @@ export const Topbar: React.FC<TopbarProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !document.querySelector('[role=alertdialog]')) {
         const expandedButton = [bellButton, createButton, accountButton].find(ref => ref.current?.getAttribute('aria-expanded') === 'true');
-        expandedButton?.current?.focus();
+        expandedButton?.current?.focus({ preventScroll: true });
         closeAll();
       }
     };

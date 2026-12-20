@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { DEMO_PASSWORD, enterWorkspace, signIn } from './helpers';
+import { DEMO_PASSWORD, enterWorkspace } from './helpers';
 
 // Check the actual hit target, not just viewport containment. A floating control
 // can leave an underlying button visible while intercepting every tap on it.
@@ -70,10 +70,16 @@ for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1440, 900]]
 }
 
 test('UX-02: field staff keep quick creation, chat, alerts and overflow actions within one phone row', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'reporter@akhbar.tv', {
+  const page = await browser.newPage({
     viewport: { width: 320, height: 640 }, hasTouch: true, serviceWorkers: 'block',
   });
   try {
+    await page.goto('/');
+    await page.fill('#login-email', 'reporter@akhbar.tv');
+    await page.fill('#login-password', DEMO_PASSWORD);
+    await page.click('button[type=submit]');
+    await page.locator('#login-email').waitFor({ state: 'hidden' });
+    await enterWorkspace(page);
     const header = page.locator('.workspace-topbar');
     const menu = header.getByRole('group', { name: 'خيارات الحساب' });
     const account = header.locator('#workspace-account-button');
@@ -95,6 +101,8 @@ test('UX-02: field staff keep quick creation, chat, alerts and overflow actions 
       await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
       await expect(account).toBeFocused();
+      await expect(page.locator('.app-body')).toHaveJSProperty('scrollTop', 0);
+      await checkTargets(header.locator('button:visible'), 44);
     }
-  } finally { await close(); }
+  } finally { await page.close(); }
 });

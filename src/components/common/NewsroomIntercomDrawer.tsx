@@ -11,6 +11,7 @@ import { clearSentMessageDraft, messagePosition, rememberMessagePosition, saveMe
 import { useLiveData } from '../../hooks/useLiveData';
 import { PinnedAnnouncement, usePinnedAnnouncement } from '../messages/PinnedAnnouncement';
 import { RbacService } from '../../services/rbacService';
+import { canFocus } from '../../shared/focus';
 
 /** The quick drawer carries the open channels; private conversations live on the «المراسلات» screen. */
 const openChannelMessages = () => apiService.getMessages().filter((m) => ['general', 'department', 'legacy'].includes(parseChannel(m.channel)?.kind || ''));
@@ -58,6 +59,7 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
   const [sendStatus, setSendStatus] = useState('');
   const [sending, setSending] = useState(false);
   const streamRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
   const previousChannel = useRef('');
   const followLatest = useRef(true);
   const channelFilteredMessages = messages.filter(message => canonicalMessageChannel(message.channel) === activeChannel)
@@ -74,6 +76,7 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
 
   useEffect(() => {
     if (!isOpen || !streamRef.current) { previousChannel.current = ''; return; }
+    if (drawerRef.current?.inert) return;
     const scope = `${userId}:${activeChannel}`;
     if (previousChannel.current !== scope) {
       const saved = messagePosition(userId, activeChannel);
@@ -85,7 +88,6 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
   }, [isOpen, activeChannel, newestTimestamp, userId]);
 
   // Opened from the top bar; closes on Esc and when the screen changes; focus goes in and back.
-  const drawerRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const closeDrawer = useCallback((restoreFocus = false) => {
     const opener = openerRef.current;
@@ -113,7 +115,9 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
     if (!isOpen) return;
     drawerRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !document.querySelector('[role=alertdialog]')) closeDrawer(true);
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.repeat || drawerRef.current?.inert) return;
+      const overlays = document.querySelectorAll<HTMLElement>('[role=alertdialog], [role=dialog][aria-modal=true]');
+      if (!Array.from(overlays).some(canFocus)) closeDrawer(true);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -150,7 +154,7 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
     <>
       {/* Slide-out Drawer */}
       {isOpen && (
-        <div ref={drawerRef} data-intercom-drawer="" tabIndex={-1} role="dialog" aria-modal="false" aria-label="المحادثة الداخلية بين الأقسام" className="fixed inset-y-0 left-0 z-50 flex w-full max-w-md flex-col bg-slate-50 text-slate-900 shadow-xl outline-none" dir="rtl">
+        <div ref={drawerRef} data-intercom-drawer="" tabIndex={-1} role="dialog" aria-modal="false" aria-label="المحادثة الداخلية بين الأقسام" className="fixed inset-y-0 left-0 z-50 flex w-full max-w-md flex-col bg-slate-50 text-slate-900 shadow-xl outline-none [&[inert]]:invisible" dir="rtl">
           {/* Drawer Header */}
           <div className="theme-fixed min-h-16 px-3 py-2 bg-slate-900 border-b border-slate-800 flex items-center gap-2 justify-between shrink-0">
             <div className="flex items-center gap-2 min-w-0">

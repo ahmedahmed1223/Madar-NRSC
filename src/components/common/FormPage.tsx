@@ -101,6 +101,10 @@ export const FormPage: React.FC<FormPageProps> = ({
     const main = asDrawer ? document.getElementById('app-main') : null;
     const wasInert = main?.inert;
     if (main) main.inert = true;
+    // Keep a quick conversation and its draft mounted behind the modal drawer.
+    // The existing layer check skips inert elements, leaving nested pickers in charge.
+    const chat = asDrawer ? document.querySelector<HTMLElement>('[data-intercom-drawer]:not([inert])') : null;
+    if (chat) chat.inert = true;
     if (!asDrawer) {
       if (scroller) scroller.scrollTop = 0;
       else window.scrollTo(0, 0);
@@ -149,6 +153,7 @@ export const FormPage: React.FC<FormPageProps> = ({
 
     return () => {
       if (main) main.inert = !!wasInert;
+      if (chat) chat.inert = false;
       window.clearTimeout(t);
       window.removeEventListener('popstate', onPop);
       window.removeEventListener('keydown', onKey);

@@ -1,6 +1,46 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('UX-03: bulletin drawer suspends an open intercom, nested Escape closes one layer at a time', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto('/bulletins');
+    const launch = page.getByRole('button', { name: 'نشرة جديدة', exact: true });
+    await expect(launch).toBeVisible();
+    await page.getByRole('button', { name: /^المحادثة الداخلية/ }).click();
+    const chat = page.locator('[data-intercom-drawer]');
+    const message = chat.getByRole('textbox', { name: 'نص الرسالة' });
+    await message.fill('مسودة محادثة دون إرسال');
+    await launch.focus();
+    await page.keyboard.press('Enter');
+    const drawer = page.getByRole('dialog', { name: 'نشرة جديدة', exact: true });
+    const title = drawer.locator('#bulletin-title');
+    await expect(title).toBeFocused();
+    await expect(chat).toHaveJSProperty('inert', true);
+    await expect(chat).toBeHidden();
+    const back = drawer.getByRole('button', { name: 'رجوع', exact: true });
+    await back.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(drawer.getByRole('button', { name: 'إنشاء وفتح الرانداون', exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(back).toBeFocused();
+    await title.fill('مسودة النشرة');
+    await drawer.getByRole('button', { name: 'تجاهل المسودة المحلية' }).click();
+    const prompt = page.getByRole('alertdialog', { name: 'تجاهل المسودة المحلية' });
+    await expect(prompt).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(prompt).toHaveCount(0);
+    await expect(title).toHaveValue('مسودة النشرة');
+    await expect(chat).toHaveJSProperty('inert', true);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+    await expect(launch).toBeFocused();
+    await expect(message).toHaveValue('مسودة محادثة دون إرسال');
+    await page.keyboard.press('Escape');
+    await expect(chat).toHaveCount(0);
+  } finally { await close(); }
+});
+
 test('UX-03: the new bulletin drawer contains focus and recovers only an unsubmitted local draft', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv');
   try {
