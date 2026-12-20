@@ -2,6 +2,41 @@ import { expect, test } from '@playwright/test';
 import { openNav, openSettingsSection, signIn } from './helpers';
 import type { Guest, Program } from '../../src/types';
 
+test('the administrator can cancel or confirm permanent deletion of a single guest on mobile', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const { page } = admin;
+  try {
+    const id = 'trash-purge-' + Date.now();
+    const fullName = 'تجربة تأكيد الحذف النهائي';
+    const guest: Guest = { id, fullName, avatarUrl: '/avatar.svg', organization: '', jobTitle: '',
+      specialty: '', phone: '', email: '', totalAppearances: 0, createdAt: new Date().toISOString() };
+    const save = async (d: object, baseV?: number) => (await (await page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'guests', id, op: 'upsert', baseV, d }] },
+    })).json()).results[0];
+    const created = await save(guest);
+    expect(created.ok).toBe(true);
+    const deleted = await save({ ...guest, deletedAt: new Date().toISOString() }, created.row.v);
+    expect(deleted.ok).toBe(true);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/trash/guests');
+    const remove = page.getByRole('button', { name: 'حذف نهائي ' + fullName });
+    await expect(page.locator('li').filter({ has: remove }).locator('time')).toContainText(/:/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await remove.click();
+    await page.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await expect(remove).toBeEnabled();
+    await remove.click();
+    await page.getByRole('button', { name: 'حذف نهائي', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: fullName })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'محذوفات الضيوف' })).toBeVisible();
+    await expect(remove).toHaveCount(0);
+    expect(admin.errors).toEqual([]);
+  } finally {
+    await admin.close();
+  }
+});
+
 test('administrator opens distinct program and guest bins and restores their records', async ({ browser }) => {
   const admin = await signIn(browser, 'admin@akhbar.tv');
   const { page } = admin;

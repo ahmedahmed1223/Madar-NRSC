@@ -36,6 +36,9 @@ export interface DeploymentWarning {
   text: string;
   /** English, for the server log. */
   log: string;
+  owner?: string;
+  impact?: string;
+  remedy?: string;
 }
 
 /** pg uses plaintext unless TLS is selected in the URL or its environment. */
@@ -60,7 +63,10 @@ export function deploymentWarnings(db: NewsroomDatabase, config: AppConfig): Dep
     if (!db.hasStoredSecretsEncryption()) out.push({ level: 'error', text: 'تشفير الأسرار المخزنة غير مفعّل. اضبط STORED_SECRETS_KEY لتشفير مفاتيح الربط والتحقق الثنائي.', log: 'STORED_SECRETS_KEY is not configured: stored integration and TOTP secrets are not encrypted' });
     if (config.trustProxy === true) out.push({ level: 'error', text: 'TRUST_PROXY=true مقيّد بالوسيط المحلي في الإنتاج. اضبط شبكات الوسطاء الموثوقين صراحةً.', log: 'TRUST_PROXY=true is restricted to loopback in production; configure trusted proxy addresses' });
     if (db.engine === 'postgresql' && insecureRemotePostgres(config.database.postgresUrl)) out.push({
-      level: 'warning', text: 'اتصال PostgreSQL البعيد لا يفرض TLS. اضبط التشفير وتحقق من شهادة الخادم.',
+      level: 'warning', text: 'إعداد اتصال PostgreSQL البعيد لا يفرض TLS.',
+      owner: 'مسؤول قاعدة البيانات',
+      impact: 'هذا فحص لإعداد الاتصال. لا يثبت تشفير الجلسة الفعلية.',
+      remedy: 'اختبر شهادة الخادم واسم المضيف في بيئة معزولة باستخدام sslmode=verify-full، ثم راجع الاتصال بعد تطبيق الإعداد.',
       log: 'remote PostgreSQL connection does not explicitly require TLS',
     });
     if (!config.appUrl) out.push({ level: 'warning', text: 'عنوان النظام APP_URL غير مضبوط؛ روابط البريد والتنبيهات لن تفتح النظام.', log: 'APP_URL is not set: links in e-mails and push notifications cannot point at the system' });

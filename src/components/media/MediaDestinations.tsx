@@ -1,5 +1,6 @@
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { useEffect, useRef, useState } from 'react';
+import { appLocale, formatReadingTime } from '../../shared/dateFormat';
 import { Bell, Copy, File, Download, FolderInput, FolderOpen, FolderOutput, History, Folder, FolderPlus, Pencil, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
 import { useUiStyle } from '../../hooks/useUiStyle';
 import { Modal } from '../common/Modal';
@@ -275,7 +276,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
             {activity.filter(row => matchesQuery(activitySearch, row.employee, row.file, actions[row.action])).map(row => <li className="grid gap-0.5 py-2" key={row.id}>
               <span className="font-medium">{row.employee} · {actions[row.action] ?? row.action}</span>
               <span dir="auto" className="break-all">{row.file}</span>
-              <time className="text-xs text-slate-600" dateTime={row.at}>{new Date(row.at).toLocaleString('ar')}</time>
+              <time className="text-xs text-slate-600" dateTime={row.at}><bdi>{formatReadingTime(row.at)}</bdi></time>
             </li>)}
           </ul>
           {!activity.length && <p className="text-sm">لا توجد عمليات مسجّلة لهذه الوجهة.</p>}
@@ -341,7 +342,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
                   onClick={() => setMove({ name: entry.name, folder, isFolder: entry.folder, action: 'move' })}><FolderOutput size={16} aria-hidden /></button>
                 <button type="button" className={button} disabled={busy || !!file || !!move} title="نسخ إلى مجلد" aria-label={'نسخ ' + entry.name}
                   onClick={() => setMove({ name: entry.name, folder, isFolder: entry.folder, action: 'copy' })}><Copy size={16} aria-hidden /></button>
-                <button type="button" className={button} disabled={entry.readOnly || busy || !!file || !!move} title={entry.folder ? (destination.canTrashFolders ? 'حذف المجلد ومحتوياته' : 'حذف مجلد فارغ') : 'حذف الملف'} aria-label={'حذف ' + entry.name} onClick={async () => {
+                <button type="button" className={button} disabled={entry.readOnly || busy || !!file || !!move} title={entry.folder ? (destination.canTrashFolders ? 'حذف المجلد ومحتوياته' : 'حذف مجلد فارغ') : 'حذف الملف'}  onClick={async () => {
                   const request = { folder, operation: entry.folder ? (destination.canTrashFolders ? 'delete-folder' : 'remove-empty-folder') : 'delete-file', name: entry.name };
                   setBusy(true); setError(''); setNotice('');
                   try {
@@ -352,14 +353,14 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
                       const { data } = await apiFetch<{ data: { files: number; folders: number; bytes: number; review: string; expiresAt: number } }>(
                         path + '/entry', { method: 'POST', json: { ...request, preview: true } });
                       setNotice('');
-                      summary = `\nيشمل الحذف ${data.files} ملفًا و${data.folders} مجلدًا فرعيًا بحجم ${data.bytes.toLocaleString('ar')} بايت.`;
+                      summary = `\nيشمل الحذف ${data.files} ملفًا و${data.folders} مجلدًا فرعيًا بحجم ${data.bytes.toLocaleString(appLocale())} بايت.`;
                       confirmation = { review: data.review, expiresAt: data.expiresAt };
                     }
-                    if (await confirmDialog({ title: 'حذف من وجهة التخزين', message: 'هل تريد حذف «' + entry.name + '» من الوجهة المتصلة؟' +
+                    if (await confirmDialog({ title: 'حذف من وجهة التخزين', message: 'هل تريد حذف «\u2068' + entry.name + '\u2069» من الوجهة المتصلة؟' +
                       summary, confirmLabel: 'حذف', danger: true })) await command('/entry', 'POST', { ...request, ...confirmation }, 'تم الحذف');
                   } catch (error) { setNotice(''); setError(explain(error)); }
                   finally { setBusy(false); }
-                }}><Trash2 size={16} aria-hidden /></button>
+                }}><Trash2 size={16} aria-hidden /><span className="sr-only">حذف <bdi dir="auto">{entry.name}</bdi></span></button>
               </>}
             </div>}
           </div>)}

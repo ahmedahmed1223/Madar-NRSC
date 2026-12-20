@@ -131,7 +131,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   const currentUser = apiService.getCurrentUser();
   const canEditFlag = RbacService.hasPermission(currentUser, 'episodes.edit') || RbacService.hasPermission(currentUser, 'rundown.edit');
 
-  const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'true';
+  const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
   const episode = studioPilot && episodeId ? apiService.getEpisodeById(episodeId) : undefined;
   const mayChooseStudio = Boolean(episode && episodeOgrafIsEditable(episode.status) && canEditFlag &&
     RbacService.hasPermission(currentUser, 'media.view') && apiService.getOnAir(episode.id)?.status !== 'LIVE');

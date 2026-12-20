@@ -1,19 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 import { confirmDialog } from '../../services/dialogs';
+import { ApiError } from '../../services/http';
+import { matchesQuery } from '../../shared/search';
+import { type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
+import { GraphicsPreview } from './GraphicsCanvas';
 import {
   approveGraphicsReview, approvedGraphicsPackageUrl, getGraphicsReview, graphicsReviewPackageUrl,
-  listApprovedGraphics, listGraphicsReviewQueue, stageGraphicsCandidate,
-  type GraphicsDraftSummary, type GraphicsLibraryItem, type GraphicsReviewItem,
+  listApprovedGraphics, listGraphicsReviewQueue, stageGraphicsCandidate, listGraphicsCandidates, getApprovedGraphicsFields,
+  type GraphicsDraftSummary, type GraphicsLibraryItem, type GraphicsReviewItem, type GraphicsCandidateSummary,
 } from '../../services/graphicsStudioDraftsApi';
 
 type Review = Awaited<ReturnType<typeof getGraphicsReview>> & { ownerId: string };
 
-export function GraphicsStudioWorkflow({ canReview, draft, action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50' }: {
-  canReview: boolean; draft?: GraphicsDraftSummary; action?: string;
+const states: Record<GraphicsCandidateSummary['state'], string> = {
+  pending_certification: 'بانتظار التصديق',
+  certifying: 'التصديق جارٍ',
+  verified_evidence: 'نجح التصديق. بانتظار اعتماد مراجع آخر في القسم.',
+  certification_failed: 'فشل التصديق ولم يُعتمد القالب. راجع الحقول وأعد المحاولة.',
+  approved: 'اعتُمد القالب وأضيف إلى مكتبة القسم.',
+};
+
+export function GraphicsStudioWorkflow({ canReview, draft, onDuplicate, action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50' }: {
+  canReview: boolean; draft?: GraphicsDraftSummary; action?: string; onDuplicate?: (doc: OgrafTemplateDocument) => void;
 }) {
   const [items, setItems] = useState<GraphicsLibraryItem[] | null>(null);
   const [queue, setQueue] = useState<GraphicsReviewItem[] | null>(null);
   const [selected, setSelected] = useState<Review | null>(null);
+  const [preview, setPreview] = useState<{ id: string; document: OgrafTemplateDocument }>();
+  const [candidate, setCandidate] = useState<GraphicsCandidateSummary>();
+  const [refreshNumber, setRefreshNumber] = useState(0);
+  const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -35,7 +51,9 @@ export function GraphicsStudioWorkflow({ canReview, draft, action = 'inline-flex
     setError('');
     setStatus('');
     try { await work(controller.signal); }
-    catch { if (!controller.signal.aborted) setError(failure); }
+    catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof ApiError && [400, 403, 409].includes(e.status) && !e.message.startsWith('HTTP ') ? e.message : failure);
+    }
     finally {
       if (operation.current === controller) {
         operation.current = null;
@@ -52,11 +70,26 @@ export function GraphicsStudioWorkflow({ canReview, draft, action = 'inline-flex
     return () => { controller.abort(); operation.current?.abort(); operation.current = null; };
   }, [canReview]);
 
+  const revision = candidate?.draftId === draft?.id && candidate?.revision === draft?.revision ? candidate : undefined;
+  const reading = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setCandidate(undefined);
+    if (!draft) return;
+    const controller = new AbortController();
+    reading.current = controller;
+    void listGraphicsCandidates(draft.id, controller.signal).then(({ items }) => {
+      if (!controller.signal.aborted) setCandidate(items.find(item => item.revision === draft.revision));
+    }).catch(() => {
+      if (!controller.signal.aborted) setError('تعذّر تحميل حالة التصديق. حدّث القائمة للتحقق.');
+    });
+    return () => controller.abort();
+  }, [draft?.id, draft?.revision, refreshNumber]);
+
   const submit = () => draft && void perform(async signal => {
+    // A slow history response cannot replace the result of a later certification.
+    reading.current?.abort();
     const request = await stageGraphicsCandidate(draft.id, draft.revision, signal);
-    if (!signal.aborted) setStatus(request.state === 'pending_certification'
-      ? 'أُرسلت المراجعة ' + request.revision + ' للتصديق. لم تُعتمد بعد.'
-      : 'هذه المراجعة مسجّلة في مسار التصديق أو الاعتماد. حدّث القائمة لمراجعة المعتمد.');
+    if (!signal.aborted) setCandidate(request);
   }, 'لم يؤكّد الخادم الإرسال. أعد فتح أحدث مراجعة ثم حاول مجددًا.');
 
   const openReview = (item: GraphicsReviewItem) => void perform(async signal => {
@@ -77,14 +110,21 @@ export function GraphicsStudioWorkflow({ canReview, draft, action = 'inline-flex
     catch { if (!signal.aborted) setError('تمّت الموافقة، لكن القائمة لم تتحدّث بعد. حدّثها يدويًا.'); }
   }, 'لم يؤكّد الخادم الاعتماد. حدّث القائمة قبل إعادة المحاولة.');
 
+  const shown = items?.filter(item => !query.trim() || matchesQuery(query, item.name, item.reviewedByName));
   return <div className="space-y-3">
     <div className="flex flex-wrap gap-2">
-      {draft && <button type="button" className={action} disabled={busy} onClick={submit}>إرسال المراجعة المحفوظة للتصديق</button>}
+      {draft && (!revision || revision.state === 'certification_failed') && <button type="button" className={action} disabled={busy} onClick={submit}>
+        {revision ? 'إعادة محاولة التصديق' : 'إرسال المراجعة المحفوظة للتصديق'}</button>}
       <button type="button" className={action} disabled={busy} onClick={() => {
         setSelected(null);
+        setPreview(undefined);
+        setRefreshNumber(n => n + 1);
         void perform(refresh, 'تعذر تحديث القائمة. حاول مجددًا.');
       }}>تحديث قائمة الجرافيك</button>
     </div>
+    {revision && <p role={revision.state === 'certification_failed' ? 'alert' : 'status'} className={revision.state === 'certification_failed' ? 'text-sm text-rose-700' : 'text-sm'}>
+      {revision.state === 'pending_certification' ? 'أُرسلت المراجعة ' + revision.revision + ' للتصديق. لم تُعتمد بعد.' : states[revision.state]}
+    </p>}
     {status && <p role="status" className="text-sm">{status}</p>}
     {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
     {canReview && <section aria-labelledby="graphics-review-heading" className="space-y-2">
@@ -95,6 +135,7 @@ export function GraphicsStudioWorkflow({ canReview, draft, action = 'inline-flex
             disabled={busy} onClick={() => openReview(item)}>{item.name} · مراجعة {item.revision}</button></li>)}</ul>}
       {selected && <div className="space-y-2">
         <p className="text-sm">{selected.name} · مراجعة {selected.revision}</p>
+        {selected.document && <GraphicsPreview document={selected.document} />}
         <div className="flex flex-wrap gap-2">
           <a className={action} href={graphicsReviewPackageUrl(selected.ownerId, selected.id)}>تنزيل الحزمة للفحص</a>
           <button type="button" className={action} disabled={busy} onClick={() => approve(selected)}>اعتماد القالب بعد الفحص</button>
@@ -103,11 +144,31 @@ export function GraphicsStudioWorkflow({ canReview, draft, action = 'inline-flex
     </section>}
     <section aria-labelledby="graphics-library-heading" className="space-y-2">
       <h3 id="graphics-library-heading" className="text-base font-bold">القوالب المعتمدة</h3>
+      {items && items.length > 0 && <input className="min-h-10 w-full max-w-lg rounded-lg border border-slate-300 px-3 text-sm"
+        type="search" aria-label="البحث في القوالب المعتمدة" placeholder="ابحث باسم القالب أو المعتمد" value={query} onChange={e => setQuery(e.target.value)} />}
+      {items && items.length > 0 && !shown?.length && <p>لا توجد نتائج مطابقة.</p>}
       {items === null ? <p className="text-sm">قائمة المعتمد غير محمّلة.</p>
         : items.length === 0 ? <p className="text-sm">لا توجد قوالب معتمدة في نطاقك.</p>
-          : <ul className="space-y-2">{items.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2">
+          : <ul className="space-y-2">{shown?.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2">
             <span className="text-sm">{item.name} · مراجعة {item.revision} · اعتماد {item.reviewedByName}</span>
+            <button type="button" className={action} disabled={busy} aria-expanded={preview?.id === item.id}
+              onClick={() => {
+                if (preview?.id === item.id) { setPreview(undefined); return; }
+                void perform(async signal => {
+                  const result = await getApprovedGraphicsFields(item.id, signal);
+                  if (signal.aborted) return;
+                  if (!result.document || result.revision !== item.revision) {
+                    setError('لا تتوفر معاينة داخلية لهذه المراجعة. نزّل الحزمة لفحصها.');
+                    return;
+                  }
+                  setPreview({ id: item.id, document: result.document });
+                }, 'تعذّرت معاينة القالب. حدّث قائمة الجرافيك.');
+              }}>معاينة</button>
             <a className={action} href={approvedGraphicsPackageUrl(item.id)} aria-label={'تنزيل حزمة ' + item.name}>تنزيل الحزمة</a>
+            {preview?.id === item.id && <div className="w-full space-y-2">
+              <GraphicsPreview document={preview.document} />
+              {onDuplicate && <button type="button" className={action} onClick={() => onDuplicate(preview.document)}>نسخ إلى مسوداتي</button>}
+            </div>}
           </li>)}</ul>}
     </section>
   </div>;

@@ -66,7 +66,7 @@ function NotesDock({ model, toolbarSlot }: DockSlots & { model: DockModel }) {
   const [expanded, setExpanded] = useState(false);
   const drag = useNotesDrag(positionKey + '.free', () => setExpanded(false));
   const mobileNavVisible = useSyncExternalStore(watchMobileNav, matchesMobileNav);
-  const defaultSlot = mobileNavVisible ? null : toolbarSlot;
+  const defaultSlot = toolbarSlot;
   const activeSlot = corner === 'auto' && !drag.position ? defaultSlot : null;
   const positionMenu = useRef<HTMLSelectElement>(null);
   const restorePositionFocus = useRef(false);

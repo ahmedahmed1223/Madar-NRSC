@@ -22,6 +22,45 @@ export const trashFiltersSchema = z.object({
 }).refine(value => !value.from || !value.to || value.from <= value.to);
 const SCAN_SIZE = 100;
 
+/** Prevent manual purge of records still used by live or restorable editorial work.
+ * Only a conflict is returned to the caller, never metadata about a linked record. */
+const links: Partial<Record<TrashCollection, [CollectionName[], string[]]>> = {
+  programs: [['episodes', 'bookings', 'tasks', 'productionCards'], ['programId', 'programmeId']],
+  episodes: [['onAir', 'bookings', 'tasks', 'productionCards', 'workLogEntries'], ['episodeId']],
+  bulletins: [['bulletinStories', 'onAir', 'tasks', 'productionCards', 'bookings'], ['bulletinId']],
+  bulletinStories: [['bulletinStories', 'tasks', 'productionCards'], ['sourceStoryId', 'bulletinStoryId']],
+  bulletinFormats: [['bulletins'], ['formatId', 'templateId']],
+  news: [['bulletinStories', 'episodes', 'stories', 'newsCorrections', 'productionCards', 'tasks'], ['newsId', 'newsIds', 'linkedNewsIds', 'sourceNewsId']],
+  stories: [['news', 'tasks', 'productionCards'], ['storyId']],
+  guests: [['episodes', 'bulletinStories', 'bookings'], ['guestId', 'guestIds']],
+  diary: [['news', 'stories', 'productionCards', 'tasks'], ['diaryId']],
+  resources: [['bookings'], ['resourceId']],
+  bookings: [['episodes', 'bulletins'], ['bookingId', 'bookingIds']],
+  workflowTemplates: [['productionCards'], ['workflowTemplateId', 'templateId']],
+  productionCards: [['tasks', 'workLogEntries'], ['productionCardId', 'cardId', 'assignmentId']],
+  tasks: [['tasks', 'productionCards', 'workLogEntries'], ['parentTaskId', 'taskId', 'taskIds', 'linkedTaskId']],
+  media: [['news', 'bulletinStories', 'episodes', 'tasks', 'requests', 'productionCards', 'workLogEntries'],
+    ['mediaId', 'mediaIds', 'sourceMediaIds', 'resultMediaId', 'clipMediaId', 'attachments']],
+};
+
+export function hasTrashDependents(db: NewsroomDatabase, collection: TrashCollection, id: string) {
+  if (['bulletins', 'episodes', 'programs'].includes(collection) && db.getRow('onAir', id)?.d.status === 'LIVE') return true;
+  const rule = links[collection];
+  if (!rule) return false;
+  const [sources, fields] = rule;
+  function references(value: unknown): boolean {
+    if (Array.isArray(value)) return value.some(references);
+    if (!value || typeof value !== 'object') return false;
+    return Object.entries(value).some(([key, part]) => {
+      if (fields.includes(key) && (part === id ||
+          Array.isArray(part) && part.some(entry => entry === id || entry?.id === id))) return true;
+      if (key === 'target' && part?.id === id || key === 'relatedEntityId' && part === id) return true;
+      return references(part);
+    });
+  }
+  return db.hasTrashReference(sources, id, references);
+}
+
 export function trashScope(auth: AuthContext): TrashCollection[] {
   const role = findUserRole(auth.user, auth.roles);
   const leadsTasks = !!auth.departmentTaskMembers?.();

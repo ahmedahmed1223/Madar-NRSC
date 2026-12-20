@@ -405,7 +405,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
             <button type="submit" disabled={busy} className="min-h-11 px-4 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50">
               <Plus className="w-4 h-4" /> إضافة الرصد
             </button>
-            <button type="button" onClick={() => setManualOpen(false)} className="min-h-11 px-3 rounded-xl text-xs text-slate-600 hover:bg-slate-100">
+            <button type="button" data-dismiss-inline onClick={() => setManualOpen(false)} className="min-h-11 px-3 rounded-xl text-xs text-slate-600 hover:bg-slate-100">
               إلغاء
             </button>
           </div>

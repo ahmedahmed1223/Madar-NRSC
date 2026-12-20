@@ -178,6 +178,23 @@ revision before accepting the restore. Record recovery duration and the timestam
 newest recovered write. A real cloud delivery and recovery drill are still required before
 claiming production readiness.
 
+### Built-in graphics in 8.9
+
+The built-in editor stages native text and shape documents. A server lease protects
+the frozen revision during validation and a private data-only ZIP round trip. The
+archive contains only `template.json` and `manifest.json`. It does not contain an
+executable OGraf module. External Studio project staging requires the separate
+isolated development/test workflow. No approval starts playback.
+
+Assign an active station and department to both users. The author needs media view
+and upload. A different reviewer in the same scope needs media view and
+`media.graphics_approve`. Check that a retry of a failed submission references
+the same candidate. After an interrupted check, resubmit the same revision after
+the 150-second lease expires. Verify the reviewed template from the restored
+private directory as well as from the current instance. To opt out set
+`MADAR_GRAPHICS_STUDIO_DRAFTS=false` on the server and
+`VITE_MADAR_GRAPHICS_STUDIO_DRAFTS=false` when building the client.
+
 ### Rollback from a release that stores approved OGraf packages
 
 An 8.9 bundle with private graphics entries is **not** an 8.8 rollback point. The 8.8

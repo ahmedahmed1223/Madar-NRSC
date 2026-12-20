@@ -64,8 +64,8 @@ it('refuses invalid or oversized input and does not accept client approval claim
   await admin.get(id).expect(404);
 });
 
-it('does not expose unfinished graphics storage by default', async () => {
-  const disabled = await createTestServer();
+it('does not expose graphics storage when explicitly turned off', async () => {
+  const disabled = await createTestServer({ MADAR_GRAPHICS_STUDIO_DRAFTS: 'false' });
   try {
     const admin = await loginAgent(disabled.app, 'admin@akhbar.tv');
     await admin.get(api).expect(404);
@@ -389,9 +389,9 @@ it('pins only a currently approved in-scope Studio revision to a bulletin story'
   const data = { id: storyId, bulletinId, type: 'READER', slug: 'تجربة تثبيت الجرافيك', script: 'نص عربي للاختبار', rank: 1000, status: 'DRAFT', writerId: authorId };
   server.db.writeRow('bulletinStories', storyId, data, 0, authorId);
   const current = () => server.db.getRow('bulletinStories', storyId)!;
-  const save = async (graphics: unknown, patch: Record<string, unknown> = {}) => {
+  const save = async (graphics: unknown, patch: Record<string, unknown> = {}, actor = author) => {
     const base = current();
-    const res = await author.post('/api/v1/data/sync').set(header, 'web').send({
+    const res = await actor.post('/api/v1/data/sync').set(header, 'web').send({
       ops: [{ c: 'bulletinStories', id: storyId, op: 'upsert', baseV: base.v,
         d: { ...base.d, ...patch, approvedOgraf: graphics } }],
     }).expect(200);
@@ -437,6 +437,15 @@ it('pins only a currently approved in-scope Studio revision to a bulletin story'
   expect(await save(ref, { status: 'READY' })).toMatchObject({ ok: false, code: 'INVALID' });
   expect(await save(ref, { approvedOgrafUsage: null, status: 'READY' })).toMatchObject({ ok: false, code: 'INVALID' });
   expect(current()).toEqual(beforeEmpty);
+  const designer = server.db.getRow('users', authorId)!;
+  server.db.writeRow('users', authorId, { ...designer.d, departmentId: 'transferred' }, designer.p, null);
+  expect(await save(ref, { status: 'READY' })).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  expect(current()).toEqual(beforeEmpty);
+  server.db.writeRow('users', authorId, designer.d, designer.p, null);
+  const desk = server.db.getRow('users', reviewerId)!;
+  server.db.writeRow('users', reviewerId, { ...desk.d, customPermissions: ['bulletins.edit', '!media.view'] }, desk.p, null);
+  expect(await save(ref, { status: 'READY' }, reviewer)).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(current()).toEqual(beforeEmpty);
   const values = [{ key: 'guest', text: 'ريم سالم' }];
   const usage = { mode: 'static', values };
   expect(await save(null, { approvedOgrafUsage: usage })).toMatchObject({ ok: false, code: 'INVALID' });
@@ -454,6 +463,8 @@ it('pins only a currently approved in-scope Studio revision to a bulletin story'
   expect(await save(ref, { status: 'READY' })).toMatchObject({ ok: false, code: 'INVALID' });
   expect(await save(ref, { approvedOgrafUsage: usage })).toMatchObject({ ok: true });
   expect(current().d.approvedOgrafUsage).toEqual(usage);
+  expect(await save(ref, { status: 'READY' }, reviewer)).toMatchObject({ ok: true });
+  expect(current().d.status).toBe('READY');
   const pinned = current();
   server.db.writeRow('bulletinStories', storyId, { ...pinned.d, status: 'APPROVED', approvals: [] }, pinned.p, null);
   expect(await save(ref, { approvedOgrafUsage: { ...usage, values: [{ key: 'guest', text: 'ضيف آخر' }] } })).toMatchObject({ ok: true });
@@ -599,6 +610,33 @@ it('pins approved Studio graphics to an episode segment only during preparation 
     return res.body.results[0];
   };
   const baseline = newsRow();
+  const newNews = async (id: string, fields: Record<string, unknown>) => {
+    const response = await author.post('/api/v1/data/sync').set(header, 'web').send({
+      ops: [{ c: 'news', id, op: 'upsert', d: { ...news, id, stationId: undefined,
+        content: 'هذا نص تجريبي مكتمل لإرسال الخبر مع جرافيك معتمد إلى مكتب المراجعة مباشرة.', ...fields } }],
+    }).expect(200);
+    return response.body.results[0];
+  };
+  expect(await newNews('new-review-missing', { status: 'UNDER_REVIEW', approvedOgrafUsage: { ...secondUsage, values: [] } }))
+    .toMatchObject({ ok: false, code: 'INVALID' });
+  expect(await newNews('new-review-ok', { status: 'UNDER_REVIEW', approvedOgrafUsage: secondUsage }))
+    .toMatchObject({ ok: true });
+  expect(await newNews('new-draft-no-pin', {})).toMatchObject({ ok: true });
+  expect(server.db.getRow('news', 'new-draft-no-pin')?.d.stationId).toBe('gaza');
+  const legacyId = 'legacy-draft-no-pin';
+  server.db.writeRow('news', legacyId, { ...news, id: legacyId, stationId: undefined }, 0, authorId);
+  const attachLegacy = async (stationId?: string) => {
+    const row = server.db.getRow('news', legacyId)!;
+    const response = await author.post('/api/v1/data/sync').set(header, 'web').send({
+      ops: [{ c: 'news', id: legacyId, op: 'upsert', baseV: row.v,
+        d: { ...row.d, stationId, approvedOgrafUsage: secondUsage } }],
+    }).expect(200);
+    return response.body.results[0];
+  };
+  expect(await attachLegacy()).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  expect(await attachLegacy('other-bureau')).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  expect(await attachLegacy('gaza')).toMatchObject({ ok: true });
+  expect(server.db.getRow('news', legacyId)?.d).toMatchObject({ stationId: 'gaza', approvedOgrafUsage: secondUsage });
   expect(await saveNews({ approvedOgrafUsage: { ...secondUsage, values: [{ key: 'unknown', text: 'قيمة' }] } }))
     .toMatchObject({ ok: false, code: 'INVALID' });
   expect(await saveNews({ approvedOgrafUsage: secondUsage, stationId: 'other-bureau' }))

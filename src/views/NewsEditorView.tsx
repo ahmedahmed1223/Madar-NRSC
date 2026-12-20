@@ -180,7 +180,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [summary, setSummary] = useState('');
   const [content, setContent] = useState('');
   const [digitalDraft, setDigitalDraft] = useState(() => digitalCopyOf(newsItem?.digitalPackage));
-  const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'true';
+  const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
   const [grafDraft, setGrafDraft] = useState<BoundStaticOgrafUsage | null>(newsItem?.approvedOgrafUsage ?? null);
   const pickGraf = (reference: ApprovedOgrafReference | null) => {
     if (!sameApprovedOgrafReference(reference, grafDraft?.reference)) {
@@ -590,9 +590,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const canEditContent = editableStory && !lockedByOther && !(workspaceDraftId && saving);
   /** Read-only: every field shows the text without accepting input. */
   const ro = !canEditContent;
+  const canBindDraft = newsItem?.status === 'DRAFT' && !newsItem.stationId && !newsItem.approvedOgrafUsage &&
+    !newsItem.deskAssignment && !newsItem.breakingRequest && newsItem.authorId === currentUser.id;
   const mayEditNewsGraf = studioPilot && !ro && !isFieldForm && can('media.view') && !!currentUser.stationId &&
     (!newsItem || ((newsItem.status === 'DRAFT' || newsItem.status === 'IN_PROGRESS' || newsItem.status === 'NEEDS_REVISION') &&
-     newsItem.stationId === currentUser.stationId));
+     (newsItem.stationId === currentUser.stationId || canBindDraft)));
   const reviewBlock = newsItem && newsApprovalBlock(newsItem, currentUser.id, defaults);
   const urgentException = !!(reviewBlock && newsItem && urgentApprovalAllowed(newsItem, defaults));
   const followup = newsItem?.revisionFollowup;
@@ -738,6 +740,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       content,
       digitalPackage: hasDigitalCopy(digitalDraft) || newsItem?.digitalPackage ? digitalDraft : undefined,
       ...(studioPilot && (approvedOgrafUsage || newsItem?.approvedOgrafUsage) ? { approvedOgrafUsage } : {}),
+      ...(mayEditNewsGraf && canBindDraft && approvedOgrafUsage ? { stationId: currentUser.stationId } : {}),
       categoryId,
       categoryName: selectedCat?.nameAr || '',
       editorialFlagId: editorialFlagId || undefined,
@@ -817,6 +820,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       notify({ type: 'warning', title: 'راجع مقاطع الفيديو', message: badClip });
       document.querySelector('[data-testid="news-videos"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return null;
+    }
+    if (canBindDraft && mayEditNewsGraf && grafDraft && !extra.digitalPackage?.requestApproval) {
+      const station = stationsOf(apiService.getSettings()).find(s => s.id === currentUser.stationId)?.name ?? currentUser.stationId;
+      if (!await confirmDialog({
+        title: 'ربط المسودة بالمحطة',
+        message: `لم تُحدّد محطة لهذه المسودة. سيؤدي حفظ قالب الجرافيك إلى ربط الخبر بمحطة «${station}». هل تريد المتابعة؟`,
+        confirmLabel: 'ربط وحفظ',
+        cancelLabel: 'متابعة التحرير',
+      }) || savingRef.current) return null;
     }
     const snapshot = JSON.stringify(formFields());
     persistDraft();

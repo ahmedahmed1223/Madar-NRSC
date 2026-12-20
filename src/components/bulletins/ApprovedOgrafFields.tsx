@@ -1,3 +1,4 @@
+import { GraphicsCanvas } from '../media/GraphicsCanvas';
 import { useEffect, useState } from 'react';
 import { approvedGraphicsPosterUrl, getApprovedGraphicsFields } from '../../services/graphicsStudioDraftsApi';
 import { ografEditorialFieldsSchema, type OgrafEditorialFields, type OgrafEditorialUsage } from '../../shared/ografEditorialFields';
@@ -38,7 +39,7 @@ function ApprovedOgrafStill({ reference }: { reference: ApprovedOgrafReference }
 }
 
 export function ApprovedOgrafFields({ reference, draft, onChange, editable, uploadId, context = 'story' }: Props) {
-  type Result = { key: string; fields: OgrafEditorialFields | null; failed?: boolean };
+  type Result = { document?: Awaited<ReturnType<typeof getApprovedGraphicsFields>>['document']; key: string; fields: OgrafEditorialFields | null; failed?: boolean };
   const key = JSON.stringify([reference.candidateId, reference.revision]);
   const [result, setResult] = useState<Result>();
   const [attempt, setAttempt] = useState(0);
@@ -48,7 +49,7 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, uplo
     void getApprovedGraphicsFields(reference.candidateId, controller.signal).then(response => {
       if (controller.signal.aborted) return;
       const parsed = response.revision === reference.revision && ografEditorialFieldsSchema.safeParse(response.fields);
-      setResult({ key, fields: parsed && parsed.success ? parsed.data : null });
+      setResult({ key, document: parsed && parsed.success ? response.document : undefined, fields: parsed && parsed.success ? parsed.data : null });
     }).catch(() => { if (!controller.signal.aborted) setResult({ key, fields: null, failed: true }); });
     return () => controller.abort();
   }, [attempt, key, reference.candidateId, reference.revision]);
@@ -62,7 +63,10 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, uplo
       <button type="button" className="text-blue-700 underline" onClick={() => setAttempt(n => n + 1)}>إعادة محاولة تحميل الحقول</button>
     </p>}
     {active && !active.failed && !active.fields && <p className="text-xs text-slate-600">حقول هذه المراجعة غير متاحة للتحرير.</p>}
-    <ApprovedOgrafStill key={key} reference={reference} />
+    {active?.document ? <figure className="w-full max-w-lg">
+      <GraphicsCanvas document={active.document} values={draft?.values ?? []} />
+      <figcaption className="text-xs text-slate-600">معاينة القالب بالقيم الحالية قبل الحفظ</figcaption>
+    </figure> : <ApprovedOgrafStill key={key} reference={reference} />}
     {active?.fields && <>
       {active.fields.map(field => <label key={field.key} className="block text-xs font-bold text-slate-700">
         {field.label}{field.required ? ' (مطلوب للمراجعة)' : ''}

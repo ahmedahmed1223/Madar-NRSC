@@ -124,7 +124,7 @@ export function ProgramTypesSettings({ currentUser }: { currentUser: User }) {
                 <strong className="block text-sm break-words">{label}</strong>
                 <span className="text-xs text-slate-600">{used === 0 ? 'غير مستخدم' : `مستخدم في ${usedLabel(used)}`}</span>
                 {used > 0 && <p className="text-xs break-words">{affected(t.id)}</p>}
-                {canEdit && <button type="button" className="min-h-11 text-sm text-blue-700" disabled={!!busy} onClick={() => void editTemplate(t.id, t.preparationTemplate)}>قالب إعداد اختياري</button>}
+                {canEdit && <button type="button" className="ms-3 min-h-11 text-sm text-blue-700" disabled={!!busy} onClick={() => void editTemplate(t.id, t.preparationTemplate)}>قالب إعداد اختياري</button>}
               </div>
               {canEdit && (
                 <>

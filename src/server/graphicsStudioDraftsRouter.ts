@@ -10,6 +10,7 @@ import { requireAuth, requirePermission, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { graphicsCandidateMetaPrefix, discardUncommittedGraphicsArtifact, readGraphicsCertificationArtifact, storeGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
 import { certifyFrozenGraphicsCandidate } from './graphicsCertificationTransfer';
+import { certifyNativeTemplate, nativeFields, nativeFormat, nativeTemplate } from './graphicsBuiltinCertification';
 import { moduleAllowed, requireModule } from './moduleAccess';
 
 const maxSourceBytes = 1024 * 1024;
@@ -52,11 +53,20 @@ const parseReviewQueue = (value: string | null): GraphicsReviewQueueItem[] =>
 const maxPilotReviewQueue = 60;
 const leaseMs = 150_000;
 
-// Internal only. Not a boot-time worker, and no renderer or worker-result HTTP
-// endpoint is registered. Neither the evidence nor artifact grants approval.
+// Only an administrator-supplied isolated runner handles executable OGraf.
 export async function runPendingGraphicsCertification(
   db: NewsroomDatabase, owner: string, id: string, pinnedBuild: string,
   runIsolated: Parameters<typeof certifyFrozenGraphicsCandidate>[3],
+) {
+  return processFrozenRevision(db, owner, id, (item, lease) =>
+    certifyFrozenGraphicsCandidate(item, lease, pinnedBuild, runIsolated));
+}
+
+// Both workflows share the same lease, storage, recovery and approval queue.
+// An HTTP caller cannot supply a result or elevate technical evidence to approval.
+async function processFrozenRevision(
+  db: NewsroomDatabase, owner: string, id: string,
+  certify: (item: Candidate, lease: string) => Promise<{ packageBytes: Uint8Array; evidence: NonNullable<Candidate['evidence']> }>,
 ) {
   const key = candidateKey(owner);
   const claimed = db.transaction(() => {
@@ -76,7 +86,7 @@ export async function runPendingGraphicsCertification(
   const { item, lease } = claimed;
   let evidence: Candidate['evidence'];
   try {
-    const verified = await certifyFrozenGraphicsCandidate(item, lease.id, pinnedBuild, runIsolated);
+    const verified = await certify(item, lease.id);
     await storeGraphicsCertificationArtifact(db.dataDir, lease.id, verified.packageBytes);
     evidence = verified.evidence;
   } catch {
@@ -124,10 +134,11 @@ export async function readVerifiedGraphicsArtifact(db: NewsroomDatabase, owner: 
 
 const missing = 'مسودة الجرافيك غير موجودة.';
 
-// The server stores editable Studio JSON as inert text in an owner-scoped draft.
-// This is not a renderer, file server, export validator, or shared approval registry.
-function readProjectName(source: string): string | null {
+function readProjectName(source: string, upstreamPilot: boolean): string | null {
   if (Buffer.byteLength(source, 'utf8') > maxSourceBytes) return null;
+  const document = nativeTemplate(source);
+  if (document) return document.name.trim();
+  if (!upstreamPilot) return null;
   try {
     const result = projectEnvelope.safeParse(JSON.parse(source));
     if (!result.success) return null;
@@ -214,7 +225,7 @@ export function approvedEditorialFieldsForTarget(db: NewsroomDatabase, actor: Au
 // Server-only validation of an unchanged pin already persisted on an editorial item.
 // This does not grant library access or return a template to the reviewer.
 export function storedEditorialOgrafEvidence(db: NewsroomDatabase, actor: AuthContext, ref: ApprovedOgrafReference,
-  stationId: string, authority: 'episodes.edit' | 'news.approve') {
+  stationId: string, authority: 'episodes.edit' | 'news.approve' | 'bulletins.edit' | 'bulletins.approve') {
   const departmentId = actor.user.departmentId;
   const scope = departmentId ? { stationId, departmentId } : null;
   if (!scope || !sameGraphicsScope(actor.user, scope) || assignedWorkOnly(actor.can) ||
@@ -222,7 +233,15 @@ export function storedEditorialOgrafEvidence(db: NewsroomDatabase, actor: AuthCo
   return scopedApprovedCandidate(db, scope, ref.candidateId, ref.revision)?.candidate.evidence ?? null;
 }
 
-export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
+function previewDocument(candidate: Candidate) {
+  if (candidate.evidence?.build !== nativeFormat) return {};
+  if (createHash('sha256').update(candidate.source).digest('hex') !== candidate.evidence.sourceSha256) {
+    throw new Error('Frozen graphics source differs from reviewed bytes');
+  }
+  return { document: nativeTemplate(candidate.source) };
+}
+
+export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot = false) {
   const router = Router();
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   router.use(requireAuth, requirePermission('media.view'), requireModule('media'));
@@ -250,7 +269,8 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
     const approved = scopedApprovedCandidate(db, scope, id);
     if (!approved) return res.sendStatus(404);
     // A missing field schema from an older receipt cannot imply a writable form.
-    return res.json({ revision: approved.candidate.revision, fields: approved.candidate.evidence?.editorialFields ?? null });
+    return res.json({ revision: approved.candidate.revision, fields: approved.candidate.evidence?.editorialFields ?? null,
+      ...previewDocument(approved.candidate) });
   });
 
   let activePosters = 0;
@@ -292,7 +312,8 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
         candidate.evidence.packageSize, candidate.evidence.packageSha256);
       if (!approvedOriginalAuthorIsInScope(db, indexed.ownerId, scope)) return res.sendStatus(404);
       res.set('X-Content-Type-Options', 'nosniff');
-      return res.attachment('approved-graphics.ograf.zip').type('application/octet-stream').send(bytes);
+      return res.attachment(candidate.evidence.build === nativeFormat ? 'madar-template.zip' : 'approved-graphics.ograf.zip')
+        .type('application/octet-stream').send(bytes);
     } catch { return res.sendStatus(409); }
   });
 
@@ -312,7 +333,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
     const candidate = scopedReviewCandidate(db, req, owner, String(req.params.candidate));
     if (!candidate) return res.sendStatus(404);
     if (candidate.state !== 'verified_evidence' || !candidate.evidence) return res.sendStatus(409);
-    return res.json({ ...candidateSummary(candidate), packageSha256: candidate.evidence.packageSha256 });
+    return res.json({ ...candidateSummary(candidate), packageSha256: candidate.evidence.packageSha256, ...previewDocument(candidate) });
   });
   router.get(reviewPath + '/package', requiredReviewer, async (req, res) => {
     const owner = String(req.params.owner);
@@ -324,7 +345,8 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
       if (!artifact) return res.sendStatus(409);
       if (scopedReviewCandidate(db, req, owner, candidate.id)?.state !== 'verified_evidence') return res.sendStatus(409);
       res.set('X-Content-Type-Options', 'nosniff');
-      return res.attachment('graphics-review.ograf.zip').type('application/octet-stream').send(artifact.bytes);
+      return res.attachment(artifact.evidence.build === nativeFormat ? 'madar-template.zip' : 'graphics-review.ograf.zip')
+        .type('application/octet-stream').send(artifact.bytes);
     } catch { return res.sendStatus(409); }
   });
   router.post(reviewPath, requiredReviewer, async (req, res) => {
@@ -381,9 +403,9 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
   router.put('/:id', (req, res) => {
     const id = String(req.params.id);
     const input = saveInput.safeParse(req.body);
-    const name = input.success ? readProjectName(input.data.source) : null;
+    const name = input.success ? readProjectName(input.data.source, upstreamPilot) : null;
     if (!ENTITY_ID_PATTERN.test(id) || !input.success || name === null) {
-      return res.status(400).json({ error: 'أرسل مسودة OGraf Studio مفردة وصالحة، بحجم لا يتجاوز 1 ميغابايت.' });
+      return res.status(400).json({ error: 'تحقّق من بنية مسودة الجرافيك وحجمها. الحد الأقصى 1 ميغابايت.' });
     }
     const { source, revision } = input.data;
     const key = ownerKey(req.auth!.user.id);
@@ -420,7 +442,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
 
   // Freeze persisted bytes under the same lock used by draft saves. HTTP callers
   // may request staging, but cannot provide source bytes, mark success or approve.
-  router.post('/:id/certification-candidates', (req, res) => {
+  router.post('/:id/certification-candidates', async (req, res) => {
     const owner = req.auth!.user.id;
     const id = String(req.params.id);
     const parsed = candidateInput.safeParse(req.body);
@@ -433,28 +455,53 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase) {
       if (current.revision !== parsed.data.revision) {
         return { status: 409, error: 'أعد فتح أحدث مراجعة قبل طلب التصديق.' } as const;
       }
-      const key = candidateKey(owner);
-      const existing = parseCandidates(db.lockMeta(key, '[]'));
-      const prior = existing.find(candidate => candidate.draftId === id && candidate.revision === current.revision);
-      if (prior) return { status: 200, candidate: prior } as const;
       const author = req.auth!.user;
       const scope = author.stationId && author.departmentId
         ? { stationId: author.stationId, departmentId: author.departmentId } : undefined;
+      const document = nativeTemplate(current.source);
+      if (!document && !upstreamPilot) {
+        return { status: 400, error: 'هذا المشروع يحتاج إلى مسار تصديق خارجي معزول.' } as const;
+      }
+      if (document && !approvedIndexScope(req.auth!)) {
+        return { status: 403, error: 'يتطلب طلب التصديق محطة وقسمًا مخوّلين.' } as const;
+      }
+      if (document && !nativeFields(document)) {
+        return { status: 400, error: 'أضف نصًا أو شكلًا وراجع أسماء الحقول. يدعم التصديق حتى 16 حقلًا ولا يدعم طبقات الصور.' } as const;
+      }
+      const key = candidateKey(owner);
+      const existing = parseCandidates(db.lockMeta(key, '[]'));
+      const prior = existing.find(candidate => candidate.draftId === id && candidate.revision === current.revision);
+      if (prior) {
+        if (document && (!prior.scope || !sameGraphicsScope(author, prior.scope))) {
+          return { status: 409, error: 'تغيّر نطاق العمل. احفظ نسخة جديدة في القسم الحالي.' } as const;
+        }
+        if (prior.state === 'certification_failed') {
+          prior.state = 'pending_certification';
+          db.setMeta(key, JSON.stringify(existing));
+        }
+        return { status: 200, candidate: prior, native: !!document } as const;
+      }
       const candidate: Candidate = {
         id: randomUUID(), draftId: id, revision: current.revision, state: 'pending_certification',
         scope, name: current.name, submittedAt: new Date().toISOString(), source: current.source,
         sha256: createHash('sha256').update(current.source, 'utf8').digest('hex'),
       };
       const stored = JSON.stringify([candidate, ...existing]);
-      if (existing.length >= maxDrafts || Buffer.byteLength(stored, 'utf8') > maxStoredBytes) {
-        return { status: 409, error: 'بلغت المساحة المؤقتة للمواد المنتظرة للتصديق.' } as const;
+      if (existing.length >= 240 || Buffer.byteLength(stored, 'utf8') > maxStoredBytes) {
+        return { status: 409, error: 'بلغت مساحة تخزين مراجعات الجرافيك حدّها.' } as const;
       }
       db.setMeta(key, stored);
-      return { status: 201, candidate } as const;
+      return { status: 201, candidate, native: !!document } as const;
     });
-    return 'candidate' in result
-      ? res.status(result.status).json(candidateSummary(result.candidate))
-      : res.status(result.status).json({ error: result.error });
+    if (!('candidate' in result)) return res.status(result.status).json({ error: result.error });
+    let candidate = result.candidate;
+    if (result.native && (candidate.state === 'pending_certification' || candidate.state === 'certifying')) {
+      await processFrozenRevision(db, owner, candidate.id, certifyNativeTemplate);
+      const updated = parseCandidates(db.getMeta(candidateKey(owner))).find(item => item.id === candidate.id);
+      if (!updated) return res.sendStatus(409);
+      candidate = updated;
+    }
+    return res.status(result.status).json(candidateSummary(candidate));
   });
   return router;
 }

@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { parseOgrafTemplateDocument, type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
+import { GraphicsTemplateEditor, lowerThird } from './GraphicsTemplateEditor';
 import { ApiError } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { listGraphicsDrafts, openGraphicsDraft, saveGraphicsDraft, type GraphicsDraftSummary } from '../../services/graphicsStudioDraftsApi';
@@ -8,8 +11,11 @@ import { readOgrafStudioArchive } from '../../shared/ografStudioArchiveBridge';
 type Session = { id: string; nonce: string; revision: number; source?: string };
 const action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50';
 
-export function GraphicsStudioDraftPilot({ studioUrl, canReview = false }: { studioUrl: string; canReview?: boolean }) {
-  const origin = new URL(studioUrl).origin;
+export function GraphicsStudioDraftPilot({ studioUrl, canReview = false, graphicsLeave }: {
+  studioUrl?: string; canReview?: boolean; graphicsLeave: RefObject<(() => Promise<boolean>) | null>;
+}) {
+  const origin = studioUrl ? new URL(studioUrl).origin : '';
+  const [template, setTemplate] = useState<OgrafTemplateDocument>();
   const [items, setItems] = useState<GraphicsDraftSummary[]>([]);
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState('');
@@ -17,10 +23,34 @@ export function GraphicsStudioDraftPilot({ studioUrl, canReview = false }: { stu
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
   const active = useRef<Session | null>(null);
   const operation = useRef<AbortController | null>(null);
   const switching = useRef(false);
   const handshaken = useRef(false);
+  const dirty = !!session && (!template || session.source !== JSON.stringify(template));
+  useUnsavedChangesGuard(dirty || busy);
+  useEffect(() => {
+    if (session) editor.current?.scrollIntoView({ block: 'nearest' });
+  }, [session?.nonce]);
+
+  useLayoutEffect(() => {
+    if (!dirty && !busy) return;
+    graphicsLeave.current = async () => {
+      if (operation.current) {
+        setError('انتظر تأكيد الخادم قبل مغادرة الاستوديو.');
+        return false;
+      }
+      if (switching.current) return false;
+      switching.current = true;
+      try {
+        return await confirmDialog({ title: 'مغادرة الاستوديو؟',
+          message: 'ستفقد أي تعديلات لم تحفظها بعد. هل تريد المتابعة؟',
+          confirmLabel: 'مغادرة الاستوديو', cancelLabel: 'البقاء هنا', danger: true, focusCancel: true });
+      } finally { switching.current = false; }
+    };
+    return () => { graphicsLeave.current = null; };
+  }, [graphicsLeave, dirty, busy]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -47,6 +77,7 @@ export function GraphicsStudioDraftPilot({ studioUrl, canReview = false }: { stu
   }
 
   useEffect(() => {
+    if (!origin) return;
     function receive(event: MessageEvent) {
       const current = active.current;
       const target = frame.current?.contentWindow;
@@ -74,6 +105,8 @@ export function GraphicsStudioDraftPilot({ studioUrl, canReview = false }: { stu
       void saveGraphicsDraft(current.id, current.revision, source, request.signal).then(saved => {
         if (request.signal.aborted || active.current !== current || frame.current?.contentWindow !== target) return;
         active.current = { ...current, revision: saved.revision, source };
+        setSession(active.current);
+        setError('');
         setItems(previous => [saved, ...previous.filter(item => item.id !== saved.id)]);
         reply(true, saved.revision);
         setStatus('حُفظت المسودة في مدار.');
@@ -92,11 +125,11 @@ export function GraphicsStudioDraftPilot({ studioUrl, canReview = false }: { stu
     return () => window.removeEventListener('message', receive);
   }, [origin]);
 
-  async function select(id?: string) {
+  async function select(id?: string, duplicate?: OgrafTemplateDocument) {
     if (operation.current || switching.current) return;
     switching.current = true;
     try {
-      if (active.current && !await confirmDialog({ title: 'تبديل المسودة', message: 'احفظ عملك في الاستوديو قبل تبديل المسودة. هل تريد المتابعة؟', confirmLabel: 'تبديل المسودة', cancelLabel: 'البقاء هنا' })) return;
+      if (dirty && !await confirmDialog({ title: 'تبديل المسودة', message: 'احفظ عملك في الاستوديو قبل تبديل المسودة. هل تريد المتابعة؟', confirmLabel: 'تبديل المسودة', cancelLabel: 'البقاء هنا' })) return;
       const request = new AbortController();
       operation.current = request;
       setBusy(true);
@@ -105,9 +138,20 @@ export function GraphicsStudioDraftPilot({ studioUrl, canReview = false }: { stu
       try {
         const saved = id ? await openGraphicsDraft(id, request.signal) : null;
         if (request.signal.aborted) return;
+        let document: OgrafTemplateDocument | undefined;
+        if (saved) {
+          const raw = JSON.parse(saved.source);
+          if (raw.schemaVersion === 1 && Array.isArray(raw.layers)) document = parseOgrafTemplateDocument(raw);
+          else if (!studioUrl) {
+            setError('تتطلب هذه المسودة محرّر OGraf الخارجي الذي أنشأها.');
+            return;
+          }
+        } else if (duplicate) document = { ...duplicate, name: ('نسخة ' + duplicate.name).slice(0, 100) };
+        else if (!studioUrl) document = lowerThird();
         handshaken.current = false;
-        const next = { id: saved?.id ?? ('graphics-' + crypto.randomUUID()), nonce: crypto.randomUUID(), revision: saved?.revision ?? 0, source: saved?.source };
+        const next = { id: saved?.id ?? ('graphics-' + crypto.randomUUID()), nonce: crypto.randomUUID(), revision: saved?.revision ?? 0, source: saved && document ? JSON.stringify(document) : saved?.source };
         active.current = next;
+        setTemplate(document);
         setSession(next);
       } catch {
         if (!request.signal.aborted) setError('لم أتمكن من فتح المسودة. بقي عملك الحالي مفتوحًا.');
@@ -120,9 +164,42 @@ export function GraphicsStudioDraftPilot({ studioUrl, canReview = false }: { stu
     } finally { switching.current = false; }
   }
 
+  async function saveNative(copy = false) {
+    if (!template || !session || switching.current || operation.current) return;
+    const request = new AbortController();
+    operation.current = request;
+    setBusy(true);
+    setError('');
+    setStatus('جارٍ حفظ المسودة…');
+    try {
+      const checked = parseOgrafTemplateDocument(copy ? { ...template, name: ('نسخة ' + template.name).slice(0, 100) } : template);
+      const source = JSON.stringify(checked);
+      const saved = await saveGraphicsDraft(copy ? 'graphics-' + crypto.randomUUID() : session.id, copy ? 0 : session.revision, source, request.signal);
+      if (request.signal.aborted) return;
+      const next = { ...session, id: saved.id, source, revision: saved.revision };
+      active.current = next;
+      setSession(next);
+      setTemplate(checked);
+      setItems(previous => [saved, ...previous.filter(item => item.id !== saved.id)]);
+      setError('');
+      setStatus('حُفظت المسودة في مدار.');
+    } catch (failure) {
+      if (request.signal.aborted) return;
+      setStatus('');
+      setError(failure instanceof ApiError ? failure.message + (failure.status === 409 ? ' يمكنك حفظ نسخة مستقلة.' : '')
+        : failure instanceof TypeError && failure.message.startsWith('حقل غير صالح') ? failure.message
+        : 'لم يؤكد الخادم الحفظ. ما زالت تعديلاتك هنا.');
+    } finally {
+      if (operation.current === request) {
+        operation.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
   return <section aria-labelledby="madar-graphics-pilot-title" className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 id="madar-graphics-pilot-title" className="text-lg font-bold">استوديو الجرافيك التجريبي</h2>
+      <div><h2 id="madar-graphics-pilot-title" className="text-lg font-bold">{studioUrl ? 'استوديو الجرافيك التجريبي' : 'استوديو الجرافيك'}</h2>
         <p className="text-sm text-slate-700">مسودات خاصة. الحفظ لا يعتمد القالب ولا يرسله للبث.</p>
       </div>
       <button type="button" className={action} disabled={busy || !ready} onClick={() => void select()}>مسودة جرافيك جديدة</button>
@@ -133,8 +210,12 @@ export function GraphicsStudioDraftPilot({ studioUrl, canReview = false }: { stu
     </ul>}
     {status && <p role="status" className="text-sm">{status}</p>}
     {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-    <GraphicsStudioWorkflow action={action} canReview={canReview} draft={busy ? undefined : items.find(item => item.id === session?.id)} />
-    {session && <iframe key={session.nonce} ref={frame} src={studioUrl} title="محرر OGraf Studio"
+    {session && template && <div ref={editor}><GraphicsTemplateEditor key={session.nonce} doc={template} dirty={dirty} busy={busy}
+      onChange={value => { setTemplate(value); setStatus('تعديلات غير محفوظة'); setError(''); }}
+      onSave={copy => void saveNative(copy)} /></div>}
+    <GraphicsStudioWorkflow action={action} canReview={canReview} onDuplicate={busy ? undefined : document => void select(undefined, document)}
+      draft={busy || (template && dirty) ? undefined : items.find(item => item.id === session?.id)} />
+    {session && !template && studioUrl && <iframe key={session.nonce} ref={frame} src={studioUrl} title="محرر OGraf Studio"
       sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'"
       className="h-[70dvh] min-h-96 w-full rounded-lg border border-slate-200" onLoad={connect} />}
   </section>;

@@ -1,6 +1,6 @@
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import { arabicDate } from '../shared/dates';
-import { appLocale } from '../shared/dateFormat';
+import { appLocale, displayZoneName } from '../shared/dateFormat';
 import { stationsOf } from '../shared/stations';
 import { airDisplayDefault, type AirDisplayMode } from '../shared/airDisplay';
 import { AirBroadcastCapture } from '../components/onair/AirBroadcastCapture';
@@ -444,7 +444,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                   </span>
                 </div>
                 <div aria-live="off" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm font-bold text-slate-200 tabular-nums">
-                  <span title={stationZone ? `بتوقيت المحطة (${stationZone})` : 'بتوقيت هذا الجهاز'}>
+                  <span title={stationZone ? `بتوقيت المحطة (${displayZoneName(stationZone)})` : 'بتوقيت هذا الجهاز'}>
                     الساعة <span className="text-white text-base">{wall.clock}</span>
                   </span>
                   {timing ? (
@@ -805,7 +805,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                 </span>
               </div>
               <div aria-live="off" className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-bold text-slate-200 tabular-nums">
-                <span title={stationZone ? `بتوقيت المحطة (${stationZone})` : 'بتوقيت هذا الجهاز'} className="rounded-xl border border-slate-700/80 bg-air-raised px-3 py-1.5 inline-flex items-center gap-2">
+                <span title={stationZone ? `بتوقيت المحطة (${displayZoneName(stationZone)})` : 'بتوقيت هذا الجهاز'} className="rounded-xl border border-slate-700/80 bg-air-raised px-3 py-1.5 inline-flex items-center gap-2">
                   <span className="text-slate-300 font-medium">الساعة</span>
                   <span dir="ltr" className="font-mono text-white text-sm sm:text-base">{wall.clock}</span>
                 </span>

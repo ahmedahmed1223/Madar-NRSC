@@ -61,7 +61,7 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
                           onClick={() => onSelectTask(t.id)}
                           className="text-right text-xs font-bold text-slate-900 hover:text-blue-700 hover:underline"
                         >
-                          {t.title}
+                          <bdi dir="auto" className="[overflow-wrap:anywhere]">{t.title}</bdi>
                         </button>
                         <OverdueBadge task={t} now={now} />
                       </div>

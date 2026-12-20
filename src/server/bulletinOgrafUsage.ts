@@ -1,11 +1,11 @@
 import type { BulletinStory } from '../shared/bulletins';
 import { storyTypeOf } from '../shared/bulletins';
 import { bulletinClipUploadId } from '../shared/bulletinMediaReview';
-import { ografEditorialUsageSchema, ografEditorialValuesMatch, sameOgrafEditorialUsage } from '../shared/ografEditorialFields';
+import { ografEditorialUsageSchema, ografEditorialValuesMatch } from '../shared/ografEditorialFields';
 import { ografRevisionChanged, sameApprovedOgrafReference } from '../shared/ografStory';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { approvedEditorialFieldsForTarget } from './graphicsStudioDraftsRouter';
+import { approvedEditorialFieldsForTarget, canAttachApprovedOgraf, storedEditorialOgrafEvidence } from './graphicsStudioDraftsRouter';
 import { canRead } from './policy';
 import { SyncReject } from './syncStampers';
 
@@ -27,15 +27,7 @@ export function checkBulletinOgrafUsage(db: NewsroomDatabase, auth: AuthContext,
   const deciding = after.status !== before?.status || after.status === 'APPROVED' && Boolean(before?.approvals?.length);
   // A stale compatible client cannot change a frozen graphic by omitting these values.
   if (!changing && !moving && !deciding) return;
-  // Pin-only legacy templates remain valid. A certified required field cannot
-  // be skipped by omitting the usage or by explicitly clearing it.
-  if (before?.approvedOgrafUsage == null && after.approvedOgrafUsage == null) {
-    if (enabled && bulletin && after.approvedOgraf && after.status !== 'DRAFT' &&
-        approvedEditorialFieldsForTarget(db, auth, after.approvedOgraf, bulletin)?.some(field => field.required)) {
-      throw new SyncReject('INVALID', 'أكمل حقول قالب الجرافيك المطلوبة قبل إرسال القصة للمراجعة أو اعتمادها.');
-    }
-    return;
-  }
+  if (!after.approvedOgraf && before?.approvedOgrafUsage == null) return;
   if (!enabled || !bulletin || bulletin.deletedAt || bulletin.status !== 'PLANNING' ||
       db.getRow('onAir', bulletin.id)?.d.status === 'LIVE') throw new SyncReject('FORBIDDEN', invalid);
   // A single submit cannot create/change this usage and simultaneously sign it off.
@@ -43,7 +35,16 @@ export function checkBulletinOgrafUsage(db: NewsroomDatabase, auth: AuthContext,
     throw new SyncReject('INVALID', 'احفظ تعديل الجرافيك أولًا ثم اعتمد النسخة المحفوظة.');
   }
   if (!after.approvedOgraf) return;
-  const fields = approvedEditorialFieldsForTarget(db, auth, after.approvedOgraf, bulletin);
+  const station = bulletin.stationId ?? bulletin.ownerStationId;
+  const allowed = canAttachApprovedOgraf(db, auth, after.approvedOgraf, bulletin);
+  // A desk reviewer may validate the exact unchanged revision without gaining
+  // access to the graphics library. Missing evidence is not a fieldless template.
+  const stored = !allowed && !changing && !moving && typeof station === 'string' &&
+    (bulletin.ownerStationId == null || bulletin.ownerStationId === station)
+    ? storedEditorialOgrafEvidence(db, auth, after.approvedOgraf, station,
+      auth.can('bulletins.edit') ? 'bulletins.edit' : 'bulletins.approve') : null;
+  if (!allowed && !stored) throw new SyncReject('FORBIDDEN', invalid);
+  const fields = allowed ? approvedEditorialFieldsForTarget(db, auth, after.approvedOgraf, bulletin) : stored?.editorialFields;
   if (!parsed?.success) {
     if (after.status !== 'DRAFT' && fields?.some(field => field.required)) {
       throw new SyncReject('INVALID', 'أكمل حقول قالب الجرافيك المطلوبة قبل إرسال القصة للمراجعة أو اعتمادها.');

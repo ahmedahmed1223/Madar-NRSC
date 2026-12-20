@@ -33,8 +33,8 @@ export async function openSettingsSection(page: Page, label: string) {
 }
 
 /** Signs in as a demo colleague in a fresh browser context; page errors fail the test. */
-export async function signIn(browser: Browser, email: string, opts: { viewport?: { width: number; height: number }; bypassCSP?: boolean; timezoneId?: string; serviceWorkers?: 'allow' | 'block'; beforeNavigate?: (page: Page) => Promise<void> } = {}) {
-  const context = await browser.newContext({ viewport: opts.viewport, bypassCSP: opts.bypassCSP, timezoneId: opts.timezoneId, serviceWorkers: opts.serviceWorkers });
+export async function signIn(browser: Browser, email: string, opts: { viewport?: { width: number; height: number }; locale?: string; bypassCSP?: boolean; timezoneId?: string; serviceWorkers?: 'allow' | 'block'; beforeNavigate?: (page: Page) => Promise<void> } = {}) {
+  const context = await browser.newContext({ viewport: opts.viewport, ...(opts.locale && { locale: opts.locale }), bypassCSP: opts.bypassCSP, timezoneId: opts.timezoneId, serviceWorkers: opts.serviceWorkers });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -56,7 +56,7 @@ export async function signIn(browser: Browser, email: string, opts: { viewport?:
 }
 
 export async function enterWorkspace(page: Page) {
-  const main = page.locator('main');
+  const main = page.locator('main:not(.login-page)');
   await expect(main).toBeAttached();
   const setup = page.getByRole('region', { name: 'الإعداد السريع للنظام' });
   if (await setup.isVisible()) {

@@ -1021,15 +1021,19 @@ export class SyncService {
   }
 
   restoreTrashLocal(auth: AuthContext, collection: TrashCollection, id: string, baseV: number, ip?: string) {
-    return this.applyOne(auth, { c: collection, id, op: 'upsert', baseV, d: {} }, ip, true);
+    return this.applyOne(auth, { c: collection, id, op: 'upsert', baseV, d: {} }, ip, 'restore');
+  }
+
+  purgeTrashLocal(auth: AuthContext, collection: TrashCollection, id: string, baseV: number, ip?: string) {
+    return this.applyOne(auth, { c: collection, id, op: 'delete', baseV }, ip, 'purge');
   }
 
   /** Server-side handover consent is not an outbound reassignment notification. */
   applyHandoverTaskTransfer(issuer: AuthContext, op: SyncOp, ip?: string): SyncOpResult {
-    return this.applyOne(issuer, op, ip, false, true);
+    return this.applyOne(issuer, op, ip, 'handover');
   }
 
-  private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false, suppressTaskNotices = false): SyncOpResult {
+  private applyOne(auth: AuthContext, op: SyncOp, ip?: string, mode?: 'restore' | 'purge' | 'handover'): SyncOpResult {
     return applySyncMutation({
       db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger, graphicsStudioDrafts: this.graphicsStudioDrafts,
       lookup: this.lookup, listData: this.listData,
@@ -1038,7 +1042,7 @@ export class SyncService {
       validateUser: (id, user) => this.validateUser(id, user),
       auditLifecycle: (collection, before, after, actor, address) => this.auditLifecycle(collection, before, after, actor, address),
       auditAdministration: (collection, before, after, actor, address) => this.auditAdministration(collection, before, after, actor, address),
-    }, auth, op, ip, restore, suppressTaskNotices);
+    }, auth, op, ip, mode);
   }
 
   private validateUser(id: string, user: any): string | null {

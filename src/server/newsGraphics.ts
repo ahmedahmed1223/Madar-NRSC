@@ -25,6 +25,11 @@ export function checkNewsGraphics(db: NewsroomDatabase, auth: AuthContext, enabl
   }
   const current = after.approvedOgrafUsage ?? null;
   const previous = before?.approvedOgrafUsage ?? null;
+  // Bind new drafts before their first graphics edit, including offline drafts.
+  // Historical records are bound only when the author explicitly chooses a
+  // station together with the first template in an unassigned draft.
+  if (enabled && !before && !after.stationId && after.status === 'DRAFT' && auth.user.stationId &&
+      after.authorId === auth.user.id) after.stationId = auth.user.stationId;
   if (current === null && previous === null) return;
   const parsed = current === null ? null : boundStaticOgrafSchema.safeParse(current);
   if (parsed && !parsed.success) throw new SyncReject('INVALID', invalid);
@@ -32,17 +37,21 @@ export function checkNewsGraphics(db: NewsroomDatabase, auth: AuthContext, enabl
   const { reference: previousReference, ...previousForm } = previous ?? {};
   const changed = !sameApprovedOgrafReference(previousReference, reference) ||
     !sameOgrafEditorialUsage(previous && previousForm, current && form);
-  const moving = !!before && before.stationId !== after.stationId;
+  const bindingDraft = before?.status === 'DRAFT' && after.status === 'DRAFT' && !before.stationId &&
+    !before.deletedAt && !before.deskAssignment && !before.breakingRequest && !previous &&
+    before.authorId === auth.user.id && before.authorId === after.authorId && after.stationId === auth.user.stationId;
+  const moving = !!before && before.stationId !== after.stationId && !bindingDraft;
   const restoring = !!before?.deletedAt;
   const advancing = before?.status !== after.status && reviewing.has(after.status);
   if (!changed && !moving && !restoring && !advancing) return;
   if (!enabled) throw new SyncReject('FORBIDDEN', unavailable);
   if (moving) throw new SyncReject('FORBIDDEN', 'لا تغيّر محطة خبر مرتبط بالجرافيك؛ افصل القالب أولًا.');
-  if (changed && (!editable.has(after.status) || before && !editable.has(before.status))) {
+  const firstSubmission = !before && after.status === 'UNDER_REVIEW' && !after.breakingRequest;
+  if (changed && !firstSubmission && (!editable.has(after.status) || before && !editable.has(before.status))) {
     throw new SyncReject('INVALID', 'أعد الخبر إلى المسودة أو التصحيح قبل تعديل قالب الجرافيك.');
   }
   if (!parsed?.success) return;
-  const stationId = before ? before.stationId : auth.user.stationId;
+  const stationId = before && !bindingDraft ? before.stationId : auth.user.stationId;
   if (!stationId || after.stationId && after.stationId !== stationId ||
       !moduleAllowed(auth, 'news', stationId) || auth.moduleScopeAllowed?.('news', stationId) === false) {
     throw new SyncReject('FORBIDDEN', unavailable);

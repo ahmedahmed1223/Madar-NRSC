@@ -25,6 +25,7 @@ export interface AdminOverview {
     locked: number;
     /** Still on the password an administrator set for them. */
     mustChangePassword: number;
+    pendingPasswordUsers?: { id: string; name: string }[];
     /** Holders of high-risk permissions without two-step verification. */
     privilegedWithout2fa: { id: string; name: string }[];
   };

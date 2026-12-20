@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import {
 	Archive,
 	ArrowDownToLine,
@@ -733,8 +734,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		}
 	};
 	if (isBroadcastScreen || isHidden) return null;
-	if (presentation === "quick")
-		return (
+	if (presentation === "quick") {
+		const launcher = (
 			<>
 				<button
 					ref={launcherRef}
@@ -769,9 +770,12 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 				</span>
 			</>
 		);
-	return (
-		<>
-			{presentation === "full" && (
+        const slot = typeof document === 'undefined' ? null : document.getElementById('workspace-ai-entry');
+        return slot ? createPortal(launcher, slot) : launcher;
+    }
+    return (
+        <>
+            {presentation === "full" && (
 				<div
 					className="aiw-backdrop"
 					role="presentation"

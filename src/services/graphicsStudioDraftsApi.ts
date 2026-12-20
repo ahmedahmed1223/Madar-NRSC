@@ -1,4 +1,5 @@
 import { apiFetch } from './http';
+import type { OgrafTemplateDocument } from '../shared/ografTemplateDocument';
 
 export type GraphicsDraftSummary = { id: string; name: string; revision: number; state: 'draft'; updatedAt: string };
 export type GraphicsDraft = GraphicsDraftSummary & { source: string };
@@ -35,7 +36,7 @@ export const stageGraphicsCandidate = (id: string, revision: number, signal?: Ab
 export const listGraphicsReviewQueue = (signal?: AbortSignal) =>
   apiFetch<{ items: GraphicsReviewItem[] }>(root + '/review-queue', { signal, cache: 'no-store' });
 export const getGraphicsReview = (ownerId: string, id: string, signal?: AbortSignal) =>
-  apiFetch<GraphicsCandidateSummary & { packageSha256: string }>(reviewPath(ownerId, id), { signal, cache: 'no-store' });
+  apiFetch<GraphicsCandidateSummary & { packageSha256: string; document?: OgrafTemplateDocument }>(reviewPath(ownerId, id), { signal, cache: 'no-store' });
 export const approveGraphicsReview = (
   ownerId: string, id: string, revision: number, packageSha256: string, signal?: AbortSignal,
 ) => apiFetch<GraphicsCandidateSummary & { reviewedBy: string; reviewedByName: string; reviewedAt: string }>(
@@ -46,7 +47,7 @@ export const listApprovedGraphics = (signal?: AbortSignal) =>
   apiFetch<{ items: GraphicsLibraryItem[] }>(root + '/library', { signal, cache: 'no-store' });
 export const approvedGraphicsPackageUrl = (id: string) => root + '/library/' + encodeURIComponent(id) + '/package';
 export const getApprovedGraphicsFields = (id: string, signal?: AbortSignal) =>
-  apiFetch<{ revision: number; fields: unknown }>(
+  apiFetch<{ revision: number; fields: unknown; document?: OgrafTemplateDocument }>(
     root + '/library/' + encodeURIComponent(id) + '/editorial-fields', { signal, cache: 'no-store' },
   );
 

@@ -1,5 +1,6 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode, type RefObject } from 'react';
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
+import { assignedWorkOnly } from '../../shared/assignedWork';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { navigateTo } from '../../services/uiEvents';
@@ -11,12 +12,16 @@ import { OfflineMediaQueuePanel } from './OfflineMediaQueuePanel';
 const GraphicsStudioWorkflow = lazy(() => import('./GraphicsStudioWorkflow').then(module => ({ default: module.GraphicsStudioWorkflow })));
 const GraphicsStudioDraftPilot = lazy(() => import('./GraphicsStudioDraftPilot').then(module => ({ default: module.GraphicsStudioDraftPilot })));
 
-export function MediaLibrarySections({ children, focusId, user }: { children: ReactNode; focusId?: string | null; user: User }) {
+export function MediaLibrarySections({ children, focusId, user, graphicsLeave }: {
+  children: ReactNode; focusId?: string | null; user: User; graphicsLeave: RefObject<(() => Promise<boolean>) | null>;
+}) {
   const canUpload = RbacService.hasPermission(user, 'media.upload');
-  const pilotEnabled = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'true';
+  const pilotEnabled = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
   const canReview = RbacService.hasPermission(user, 'media.graphics_approve');
-  const canUseGraphics = pilotEnabled && RbacService.hasPermission(user, 'media.view');
-  const pilotUrl = canUpload && pilotEnabled
+  const canUseGraphics = pilotEnabled && RbacService.hasPermission(user, 'media.view') &&
+    !assignedWorkOnly(permission => RbacService.hasPermission(user, permission));
+  // The production server only accepts native Madar documents.
+  const pilotUrl = import.meta.env.DEV && canUpload && pilotEnabled
     ? approvedOgrafStudioUrl(import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_URL, window.location.origin)
     : undefined;
   const showPilot = canUseGraphics && focusId === 'graphics-studio';
@@ -36,12 +41,12 @@ export function MediaLibrarySections({ children, focusId, user }: { children: Re
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         navigateTo.emit(showPilot ? '/media' : '/media/graphics-studio');
-      }}>{showPilot ? 'العودة إلى مكتبة الوسائط' : 'استوديو الجرافيك التجريبي'}</a>}
+      }}>{showPilot ? 'العودة إلى مكتبة الوسائط' : pilotUrl ? 'استوديو الجرافيك التجريبي' : 'استوديو الجرافيك'}</a>}
     {showPilot
-      ? <Suspense fallback={null}>{pilotUrl
-        ? <GraphicsStudioDraftPilot key={JSON.stringify([user.id, user.stationId, user.departmentId])} studioUrl={pilotUrl} canReview={canReview} />
+      ? <Suspense fallback={<p role="status">جارٍ فتح الاستوديو…</p>}>{canUpload
+        ? <GraphicsStudioDraftPilot key={JSON.stringify([user.id, user.stationId, user.departmentId])} studioUrl={pilotUrl || undefined} canReview={canReview} graphicsLeave={graphicsLeave} />
         : <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-          <h2 className="text-lg font-bold">استوديو الجرافيك التجريبي</h2>
+          <h2 className="text-lg font-bold">استوديو الجرافيك</h2>
           <GraphicsStudioWorkflow key={JSON.stringify([user.id, user.stationId, user.departmentId])} canReview={canReview} />
         </section>}</Suspense>
       : <div hidden={uploads}>{children}</div>}

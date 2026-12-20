@@ -48,6 +48,16 @@ describe('timed OGraf stories', () => {
     expect(reconcileBulletinStory(base, base, rebind)?.data.approvedOgrafUsage).toBeNull();
     expect(ografRevisionChanged(base, { ...base, approvedOgrafUsage: {} as any })).toBe(true);
   });
+  it('merges a template reference and its fields atomically in either save order', async () => {
+    const { reconcileBulletinStory } = await import('../src/server/bulletinStoryVersions');
+    const base = { approvedOgraf: { candidateId: 'A', revision: 1 }, approvedOgrafUsage: null };
+    const rebind = { ...base, approvedOgraf: { candidateId: 'B', revision: 1 } };
+    const filled = { ...base, approvedOgrafUsage: { mode: 'static', values: [{ key: 'guest', text: 'ريم' }] } };
+    expect(reconcileBulletinStory(base, rebind, filled)).toBeNull();
+    expect(reconcileBulletinStory(base, filled, rebind)).toBeNull();
+    expect(reconcileBulletinStory(base, filled, { ...base, rank: 2 })?.data).toEqual({ ...filled, rank: 2 });
+    expect(reconcileBulletinStory(base, filled, filled)?.data).toEqual(filled);
+  });
   it('treats a timing correction or video replacement as a changed approved revision', () => {
     const revised = { ...story, ografCue: { ...cue, inMs: 1100 } };
     expect(storyContentChanged(story, revised)).toBe(true);

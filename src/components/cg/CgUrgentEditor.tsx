@@ -26,7 +26,7 @@ export function CgUrgentEditor({ title, fields, values, enabled, busy, blocked, 
     {stale && <p role="status" className="text-sm text-amber-900">تغيّر جدول العواجل. يمكنك نسخ النص هنا ثم فتح الصف مجددًا للمراجعة.</p>}
     <div className={cgRow}>
       <button type="submit" className={cgPrimary} disabled={busy || blocked || stale}>{busy ? 'جارٍ الحفظ…' : 'حفظ العاجل'}</button>
-      <button type="button" className={cgButton} disabled={busy} onClick={onCancel}>إلغاء</button>
+      <button type="button" className={cgButton} disabled={busy} data-dismiss-inline onClick={onCancel}>إلغاء</button>
     </div>
   </CgEditorForm>;
 }

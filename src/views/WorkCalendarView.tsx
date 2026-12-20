@@ -589,7 +589,7 @@ export function WorkCalendarView({
 						type="button"
 						className={button}
 						disabled={creating}
-						onClick={() => setQuickCreateOpen(false)}
+						data-dismiss-inline onClick={() => setQuickCreateOpen(false)}
 					>
 						إغلاق
 					</button>

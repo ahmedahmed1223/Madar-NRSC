@@ -198,7 +198,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     if (!sameApprovedOgrafReference(approvedOgraf, next)) setGrafDraft(null);
     setApprovedOgraf(next);
   };
-  const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'true';
+  const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
   const mayChooseStudio = canEdit && bulletin.status === 'PLANNING' && RbacService.hasPermission(currentUser, 'media.view');
   const [directorNotes, setDirectorNotes] = useState('');
   const [returnNote, setReturnNote] = useState('');

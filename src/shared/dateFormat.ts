@@ -118,3 +118,24 @@ export function formatDay(isoDay: string | Date, settings: DateTimeSettings = cu
 function dayOptions(settings: DateTimeSettings): Intl.DateTimeFormatOptions {
   return settings.dateStyle === 'numeric' ? { day: '2-digit', month: '2-digit', year: 'numeric' } : { day: 'numeric', month: 'long', year: 'numeric' };
 }
+
+/** Evaluate at display time so changing the station settings updates open panels. */
+export function formatReadingTime(instant: string | Date): string {
+  const at = new Date(instant);
+  if (!Number.isFinite(at.getTime())) return '—';
+  return formatDay(at) + ' · ' + at.toLocaleTimeString(appLocale(), {
+    ...zoneOptions(), hour: '2-digit', minute: '2-digit',
+  });
+}
+
+const zoneCities: Record<string, string> = {
+  'Asia/Gaza': 'غزة', 'Asia/Hebron': 'الخليل', 'Asia/Jerusalem': 'القدس', 'Asia/Beirut': 'بيروت',
+  'Europe/Istanbul': 'إسطنبول', 'Asia/Amman': 'عمّان', 'Asia/Riyadh': 'الرياض', 'Asia/Dubai': 'دبي',
+  'Asia/Qatar': 'قطر', 'Africa/Cairo': 'القاهرة', 'Europe/London': 'لندن', UTC: 'التوقيت العالمي المنسق',
+};
+export function displayZoneName(zone: string): string {
+  if (Object.hasOwn(zoneCities, zone)) return zoneCities[zone];
+  if (!validZone(zone)) return zone;
+  return new Intl.DateTimeFormat(appLocale(), { timeZone: validZone(zone), timeZoneName: 'longGeneric' })
+    .formatToParts().find(part => part.type === 'timeZoneName')?.value || zone;
+}

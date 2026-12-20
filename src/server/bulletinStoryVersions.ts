@@ -18,8 +18,14 @@ export function reconcileBulletinStory(base: Record<string, unknown>, current: R
   const approvalChanged = keys.includes('status') && (storyContentChanged(base, current) ||
     base.newsUpdatedAt !== current.newsUpdatedAt || !isDeepStrictEqual(base.approvals, current.approvals));
   const legacyRebind = keys.includes('approvedOgraf') && !Object.hasOwn(incoming, 'approvedOgrafUsage');
+  // A template and its field values share a revision. Never combine fields
+  // authored for A with a concurrently selected B, even if the keys match.
+  const graphics = ['approvedOgraf', 'approvedOgrafUsage'];
+  const graphicsConflict = graphics.some(key => keys.includes(key)) &&
+    graphics.some(key => !isDeepStrictEqual(base[key] ?? null, current[key] ?? null)) &&
+    graphics.some(key => !isDeepStrictEqual(incoming[key] ?? null, current[key] ?? null));
   if (conflicts || approvalChanged || !isDeepStrictEqual(base.deletedAt, current.deletedAt) ||
-      (legacyRebind && !isDeepStrictEqual(base.approvedOgrafUsage, current.approvedOgrafUsage))) return null;
+      graphicsConflict) return null;
   const clearOldUsage = legacyRebind && current.approvedOgrafUsage != null ? { approvedOgrafUsage: null } : {};
   return { data: { ...current, ...clearOldUsage, ...Object.fromEntries(keys.map(key => [key, incoming[key]])) }, rankOnly: keys.length === 1 && keys[0] === 'rank' };
 }

@@ -1,6 +1,42 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('revalidation finishing before pointer-up must not move the pressed news tab', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block', viewport: { width: 1100, height: 650 } });
+  let release = () => {};
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    const rows = collections.news.filter((row: { d: { title?: string; deletedAt?: string } }) => row.d.title && !row.d.deletedAt).slice(0, 5);
+    const bar = page.getByRole('navigation', { name: 'تبويبات مساحة العمل' });
+    const tab = (index: number) => bar.getByRole('button', { name: rows[index].d.title, exact: true });
+    for (let i = 0; i < rows.length; i++) {
+      await page.goto('/news/' + encodeURIComponent(rows[i].id));
+      await expect(tab(i)).toHaveAttribute('aria-current', 'page');
+    }
+    await page.route('**/api/v1/data/references', async route => {
+      await hold;
+      await route.continue();
+    });
+    await tab(0).scrollIntoViewIfNeeded();
+    const box = (await tab(0).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(bar.getByRole('button', { name: 'جارٍ التحقق من التبويب' })).toBeFocused();
+    await expect(tab(0)).toHaveCount(0);
+    release();
+    await expect(tab(0)).toBeFocused();
+    await page.mouse.up();
+    await expect(tab(0)).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('#news-headline-input')).toHaveValue(rows[0].d.title);
+  } finally {
+    release();
+    await page.mouse.up();
+    await close();
+  }
+});
+
 for (const mode of ['allow', 'deny', 'focus only']) {
   test('rechecking a workspace tab during interaction · ' + mode, async ({ browser }) => {
     const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });

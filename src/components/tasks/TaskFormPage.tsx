@@ -285,7 +285,9 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       else moveToStep(2);
       return;
     }
-    if (leaseBlocked || !title.trim() || saving || !(editingTask ? canManage(editingTask) : canCreateTask)) return;
+    if (!title.trim()) { setSaveError('أدخل عنوان المهمة.'); return; }
+    if (!guided && !e.currentTarget.reportValidity()) return;
+    if (leaseBlocked || saving || !(editingTask ? canManage(editingTask) : canCreateTask)) return;
     const reason = blockedReason.trim();
     const current = editingTask && apiService.getTasks().find(item => item.id === editingTask.id);
     if (editingTask && (!current || normalizeTaskStatus(current.status) !== normalizeTaskStatus(editingTask.status) || current.blockedReason !== editingTask.blockedReason)) {
@@ -399,7 +401,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       title={guided ? 'معالج التكليف' : editingTask ? 'تعديل المهمة' : canAssign ? 'إسناد مهمة جديدة' : 'مهمة جديدة لنفسي'}
       maxWidth="md"
     >
-      <form onSubmit={handleSubmit} noValidate={guided} aria-busy={formBusy} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate aria-busy={formBusy} className="space-y-4">
         {workFocusId && <p className="rounded-lg bg-blue-50 p-2 text-sm text-blue-900">سترتبط المهمة بالمحدد بعد تأكيد حفظها.</p>}
         <EditLeaseNotice lease={lease} />
         {guided && <div className="flex flex-col gap-2">

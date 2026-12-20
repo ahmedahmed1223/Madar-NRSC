@@ -535,7 +535,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {editingShortcuts ? <SimpleMenuEditor key={shortcutKey} options={available} defaults={defaultShortcuts}
           initial={shortcutIds} save={saveShortcuts} cancel={closeShortcuts} /> : <>
         {canSeeNav('dashboard') && navButton(ITEMS.dashboard)}
-        {currentUser && !isCollapsed && !simpleNavigation && visibleGroups.length > 1 && <details className="px-2 text-xs text-slate-200">
+        {currentUser && !isCollapsed && !simpleNavigation && visibleGroups.length > 1 && <details data-dismiss-inline className="px-2 text-xs text-slate-200">
           <summary className="cursor-pointer py-3">ترتيب الأقسام</summary>
           {visibleGroups.map((group, index) => <div key={group.id} className="flex items-center">
             <span className="flex-1">{group.label}</span>
@@ -582,7 +582,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={() => toggleSection(group.id)}
+                  aria-label={'مجموعة ' + group.label} onClick={() => toggleSection(group.id)}
                   aria-expanded={open}
                   aria-controls={listId}
                   className="w-full flex items-center gap-2 px-3 min-h-8 rounded-lg text-2xs font-bold tracking-normal text-slate-400 hover:text-slate-100 hover:bg-white/5"

@@ -8,14 +8,20 @@ import { useUiStyle } from '../hooks/useUiStyle';
 import { QueueDateRange } from '../components/common/QueueDateRange';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { TrashLink } from '../components/layout/SectionTrashLink';
-import { formatDay } from '../shared/dateFormat';
+import { appLocale, formatDay, zoneOptions } from '../shared/dateFormat';
 import { isTrashCollection, isTrashScreen, TRASH_SCREEN_LABELS, TRASH_SECTIONS, type TrashFilters, type TrashItem, type TrashPage, type TrashScreen } from '../shared/trash';
 import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
-import { listTrash, restoreTrashItem } from '../services/trashClient';
+import { listTrash, purgeTrashItem, restoreTrashItem } from '../services/trashClient';
+import { confirmDialog } from '../services/dialogs';
 import type { User } from '../types';
 
 const messageOf = (error: unknown, fallback: string) => error instanceof Error && error.name !== 'TypeError' ? error.message : fallback;
+
+const recordCount = (n: number) => n === 0 ? 'لا سجلات' : n === 1 ? 'سجل واحد' : n === 2 ? 'سجلان'
+  : n.toLocaleString(appLocale()) + (n <= 10 ? ' سجلات' : ' سجلًا');
+const sectionCount = (n: number) => n === 0 ? 'لا أقسام متاحة' : n === 1 ? 'قسم واحد متاح' : n === 2 ? 'قسمان متاحان'
+  : n.toLocaleString(appLocale()) + (n <= 10 ? ' أقسام متاحة' : ' قسمًا متاحًا');
 
 const sectionIcons = {
   news: Newspaper, stories: FolderGit2, bulletins: ListVideo, diary: CalendarDays,
@@ -32,7 +38,7 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
   const { isClassic } = useUiStyle();
   const available = new Set(RbacService.availableTrashCollections(user).map(key => TRASH_SECTIONS[key].screen));
   const section = isTrashScreen(focusId) ? focusId : isTrashCollection(focusId) ? TRASH_SECTIONS[focusId].screen : null;
-  if (section && available.has(section)) return <SectionTrashView key={section} section={section} onOpen={onOpen} />;
+  if (section && available.has(section)) return <SectionTrashView key={section} section={section} onOpen={onOpen} canPurge={user.role === 'SUPER_ADMIN'} />;
   if (isClassic) {
     return (
       <section aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
@@ -67,8 +73,7 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
           </div>
         </div>
         <div className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 max-sm:ms-14 sm:rounded-xl sm:border sm:border-slate-200 sm:bg-slate-50 sm:px-3.5 sm:py-2">
-          <span className="text-base font-extrabold tabular-nums text-blue-700">{available.size}</span>
-          <span>أقسام متاحة</span>
+          <span className="tabular-nums text-blue-700">{sectionCount(available.size)}</span>
         </div>
       </div>
       {focusId && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">سلة هذا القسم غير متاحة لحسابك.</p>}
@@ -99,7 +104,7 @@ const initialFilters = { q: '', from: '', to: '', order: 'newest', limit: 25 } s
 const filterInput = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-sm focus-visible:ring-2 focus-visible:ring-blue-600';
 const filterButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
 
-function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (path: string) => void }) {
+function SectionTrashView({ section, onOpen, canPurge }: { section: TrashScreen; onOpen: (path: string) => void; canPurge: boolean }) {
   const { isClassic } = useUiStyle();
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const cursor = cursors[cursors.length - 1];
@@ -137,19 +142,30 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
     setRequest(previous => previous + 1);
   };
 
-  const restore = async (item: TrashItem) => {
+  const changeItem = async (item: TrashItem, action: 'restore' | 'purge') => {
     if (restoring) return;
-    setRestoring(`${item.collection}:${item.id}`);
+    setRestoring(`${action}:${item.collection}:${item.id}`);
     setFeedback(null);
     try {
-      await restoreTrashItem(item);
+      if (action === 'purge') {
+        if (!canPurge || !await confirmDialog({
+          title: 'تأكيد الحذف النهائي',
+          message: `سيُحذف «${item.title}» من سلة ${TRASH_SECTIONS[item.collection].label}. لن تتمكن من استعادته من السلة.`,
+          confirmLabel: 'حذف نهائي', cancelLabel: 'إلغاء', danger: true, focusCancel: true,
+        })) return;
+        await purgeTrashItem(item);
+      } else await restoreTrashItem(item);
       void dataStore.pull();
       setPage(null);
       setRequest(previous => previous + 1);
+      if (action === 'purge') {
+        setFeedback({ ok: true, message: `حُذف «${item.title}» نهائيًا من السلة.` });
+        return;
+      }
       const broken = item.dependencies?.filter(link => link.unavailable).map(link => link.label);
       setFeedback({ ok: true, message: `أُعيد «${item.title}» إلى قسمه.` + (broken?.length ? ' راجع الروابط غير المتاحة في ' + broken.join('، ') + '. استعادة المحذوف منها مستقلة.' : '') });
     } catch (error) {
-      setFeedback({ ok: false, message: messageOf(error, 'تعذّرت استعادة السجل. تحقق من الاتصال ثم أعد المحاولة.') });
+      setFeedback({ ok: false, message: messageOf(error, action === 'purge' ? 'لم يتأكد الحذف النهائي. حدّث السلة للتحقق.' : 'تعذّرت استعادة السجل. تحقق من الاتصال ثم أعد المحاولة.') });
     } finally {
       setRestoring(null);
     }
@@ -175,7 +191,7 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
             </h1>
             {!isClassic && !loading && page && (
               <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-2xs font-bold tabular-nums text-slate-700">
-                {page.items.length} سجلًا
+                {recordCount(page.items.length)}
               </span>
             )}
           </div>
@@ -259,30 +275,36 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
                     {page.collections.length > 1 && <p className={isClassic ? 'mt-1 text-xs text-slate-600' : 'mt-1.5 inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-2xs font-bold text-slate-700'}>{TRASH_SECTIONS[item.collection].label}</p>}
                   </div>
                   <div className="text-xs text-slate-600 tabular-nums">
-                    <p>نُقل إلى السلة في <time dateTime={item.deletedAt}>{formatDay(new Date(item.deletedAt))}</time></p>
+                    <p>نُقل إلى السلة في <time dateTime={item.deletedAt}>{formatDay(new Date(item.deletedAt))} · <bdi>{new Date(item.deletedAt).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' })}</bdi></time></p>
                     {item.retentionDays > 0
                       ? <p className="mt-1">مؤهل للحذف في {formatDay(new Date(Date.parse(item.deletedAt) + item.retentionDays * 86_400_000))}</p>
                       : <p className="mt-1">احتفاظ دون مدة محددة</p>}
                   </div>
-                  {!!item.dependencies?.length && <div className="col-start-1 space-y-1 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" disabled={loading || !!restoring} onClick={() => void changeItem(item, 'restore')} aria-label={`استعادة ${item.title}`}
+                      className={isClassic
+                        ? 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-60'
+                        : 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 text-sm font-bold text-blue-800 transition-colors hover:bg-blue-100/80 disabled:opacity-60'}>
+                      <ArchiveRestore className="size-4" aria-hidden="true" /> {restoring === 'restore:' + key ? 'جارٍ الاستعادة…' : 'استعادة'}
+                    </button>
+                    {canPurge && <button type="button" disabled={loading || !!restoring} onClick={() => void changeItem(item, 'purge')}
+                      aria-label={`حذف نهائي ${item.title}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-rose-200 px-3 text-sm font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-60">
+                      <Trash2 className="size-4" aria-hidden="true" /> {restoring === 'purge:' + key ? 'بانتظار التأكيد…' : 'حذف نهائي'}
+                    </button>}
+                  </div>
+                  {!!item.dependencies?.length && <div className="sm:col-span-3 space-y-1 text-sm">
                     <strong>تُستعاد هذه المادة وحدها. استعادة المرفقات والسجلات المحذوفة مستقلة.</strong>
                     {item.dependencies.map(link => <p key={link.label} className={link.unavailable ? 'text-amber-900' : 'text-slate-700'}>
                       {link.label} · {link.total} {link.unavailable ? ' · روابط تحتاج مراجعة أو إصلاح ' + link.unavailable : ' · متاحة'}
                     </p>)}
                   </div>}
-                  <button type="button" disabled={loading || !!restoring} onClick={() => void restore(item)} aria-label={`استعادة ${item.title}`}
-                    className={isClassic
-                      ? 'inline-flex min-h-11 items-center justify-center gap-2 justify-self-start rounded-lg border border-slate-300 px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-60'
-                      : 'inline-flex min-h-11 items-center justify-center gap-2 justify-self-start rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 text-sm font-bold text-blue-800 transition-colors hover:bg-blue-100/80 disabled:opacity-60'}>
-                    <ArchiveRestore className="size-4" aria-hidden="true" /> {restoring === key ? 'جارٍ الاستعادة…' : 'استعادة'}
-                  </button>
                 </li>
               );
             })}
           </ul>
         )}
         {(page || cursors.length > 1) && <nav aria-label="صفحات المحذوفات" className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-3">
-          <p aria-live="polite" className="text-sm text-slate-700">صفحة {cursors.length}{page ? ' · ' + page.items.length + ' سجلًا' : ''}</p>
+          <p aria-live="polite" className="text-sm text-slate-700">صفحة {cursors.length}{page ? ' · ' + recordCount(page.items.length) : ''}</p>
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-2 text-xs font-semibold">سجلات في الصفحة
               <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm" disabled={!!restoring}
