@@ -40,8 +40,8 @@ const primary = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounde
 const corners = {
   bottomEnd: 'bottom-[max(4.5rem,calc(4rem+env(safe-area-inset-bottom)))] lg:bottom-4 end-3 flex-col-reverse items-end',
   bottomStart: 'bottom-[max(4.5rem,calc(4rem+env(safe-area-inset-bottom)))] lg:bottom-4 start-3 flex-col-reverse items-start',
-  topEnd: 'top-[max(4rem,env(safe-area-inset-top))] end-3 flex-col items-end',
-  topStart: 'top-[max(4rem,env(safe-area-inset-top))] start-3 flex-col items-start',
+  topEnd: 'top-[max(6.5rem,env(safe-area-inset-top))] end-3 flex-col items-end',
+  topStart: 'top-[max(6.5rem,env(safe-area-inset-top))] start-3 flex-col items-start',
 };
 type Corner = keyof typeof corners | 'auto';
 const mobileNavQuery = '(width < 48rem)';
@@ -66,8 +66,10 @@ function NotesDock({ model, toolbarSlot }: DockSlots & { model: DockModel }) {
   const [expanded, setExpanded] = useState(false);
   const drag = useNotesDrag(positionKey + '.free', () => setExpanded(false));
   const mobileNavVisible = useSyncExternalStore(watchMobileNav, matchesMobileNav);
-  const defaultSlot = mobileNavVisible ? null : toolbarSlot;
-  const activeSlot = corner === 'auto' && !drag.position ? defaultSlot : null;
+  const defaultSlot = toolbarSlot;
+  // Keep the same portal until the drag finishes so pointer capture is not lost.
+  const [draggingFromHeader, setDraggingFromHeader] = useState(false);
+  const activeSlot = corner === 'auto' && (!drag.position || draggingFromHeader) ? defaultSlot : null;
   const positionMenu = useRef<HTMLSelectElement>(null);
   const restorePositionFocus = useRef(false);
   useLayoutEffect(() => {
@@ -114,14 +116,27 @@ function NotesDock({ model, toolbarSlot }: DockSlots & { model: DockModel }) {
   const panelPosition = !activeSlot ? 'w-full'
     : 'absolute end-0 top-full z-10 mt-2 w-[min(34rem,calc(100vw-1.5rem))]';
   const dock = (
-    <aside aria-label="ملصقاتي" data-mobile-auto={mobileNavVisible && corner === 'auto' && !drag.position ? true : undefined}
+    <aside aria-label="ملصقاتي" data-mobile-auto={!activeSlot && mobileNavVisible && corner === 'auto' && !drag.position ? true : undefined}
       onKeyDown={event => { if (event.key === 'Escape' && expanded) { event.stopPropagation(); dismiss(); } }}
       className={'pinned-notes-dock ' + dockClass}>
       <button type="button" ref={trigger} aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
-        {...(!activeSlot ? drag.handlers : {})} style={drag.buttonStyle} title={activeSlot ? 'ملاحظاتي' : 'ملاحظاتي · اسحب لتغيير الموضع'}
+        {...drag.handlers}
+        onPointerDown={event => {
+          if (activeSlot && event.isPrimary && event.button === 0) setDraggingFromHeader(true);
+          drag.handlers.onPointerDown(event);
+        }}
+        onPointerUp={event => {
+          drag.handlers.onPointerUp(event);
+          if (event.isPrimary) setDraggingFromHeader(false);
+        }}
+        onLostPointerCapture={() => {
+          drag.handlers.onLostPointerCapture();
+          setDraggingFromHeader(false);
+        }}
+        style={drag.buttonStyle} title="ملاحظاتي · اسحب لتغيير الموضع"
         onClick={event => { if (event.detail === 0 || !drag.consumeClick()) setExpanded(!expanded); }}
         className={activeSlot
-          ? 'workspace-icon-button relative'
+          ? 'workspace-icon-button relative touch-none select-none cursor-grab active:cursor-grabbing'
           : 'pointer-events-auto touch-none select-none cursor-grab active:cursor-grabbing inline-flex min-h-[44px] min-w-[44px] max-w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-2 text-sm sm:px-3 font-bold text-slate-900 shadow-md hover:border-blue-500 hover:text-blue-800'}>
         <StickyNote className={activeSlot ? 'size-5 shrink-0' : 'size-4 shrink-0 text-blue-700'} aria-hidden="true" />
         <span className={activeSlot ? 'sr-only' : 'sr-only sm:not-sr-only'}>ملاحظاتي</span>

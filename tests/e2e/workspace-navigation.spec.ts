@@ -11,7 +11,9 @@ test('system navigation, contextual trash, role-aware tours and private pinned n
     await expect(nav.getByRole('group', { name: 'المساعدة', exact: true })).toBeVisible();
     const groups = await nav.getByRole('group').evaluateAll(elements => elements.map(element => element.getAttribute('aria-label')));
     expect(groups.slice(-3)).toEqual(['الاستعادة', 'إدارة النظام', 'المساعدة']);
-    await nav.getByRole('button', { name: 'إدارة النظام', exact: true }).click();
+    const system = nav.getByRole('group', { name: 'إدارة النظام', exact: true });
+    await system.getByRole('button', { name: /^إدارة النظام، توسيع المجموعة/, expanded: false }).click();
+    await expect(system.getByRole('button', { name: 'إدارة النظام، طي المجموعة', expanded: true })).toBeVisible();
     await expect(nav.getByRole('group', { name: 'إدارة النظام' }).getByRole('button', { name: 'المستخدمون والصلاحيات' })).toBeVisible();
     await page.getByRole('button', { name: /إعداد حلقة من الفكرة إلى البث/ }).click();
     await expect(page).toHaveURL(/\/episodes$/);

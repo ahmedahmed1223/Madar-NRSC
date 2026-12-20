@@ -73,8 +73,14 @@ test('mobile actions follow the heading and the notes shortcut clears the list',
       await expect.poll(() => notes.evaluate(button => {
         const nav = document.querySelector('.workspace-mobile-nav')!;
         const box = button.getBoundingClientRect();
-        return box.top >= nav.getBoundingClientRect().top &&
-          [...nav.querySelectorAll('button')].every(item => item.getBoundingClientRect().left >= box.right);
+        const header = button.closest('.workspace-topbar');
+        return header && box.bottom <= header.getBoundingClientRect().bottom &&
+          box.bottom < nav.getBoundingClientRect().top &&
+          button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) &&
+          [...nav.querySelectorAll('button')].every(item => {
+            const r = item.getBoundingClientRect();
+            return !r.width || item.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+          });
       })).toBe(true);
     }
 

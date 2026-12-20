@@ -7,6 +7,7 @@
 @import "./styles/table-sizing.css";
 @import "./styles/ui-style-classic.css";
 @import "./styles/ui-style-modern.css";
+@import "./styles/tracker89.css";
 
 /* Keep the send action clear even when the previous submission's receipt is visible. */
 @media (max-width: 48rem) {
@@ -639,4 +640,39 @@ details[open] > summary.flex::after {
 }
 :root.dark .tour-hole {
   box-shadow: 0 0 0 9999px oklch(8% 0.02 266 / 0.7), 0 0 0 2px var(--color-blue-600);
+}
+
+/* Keep primary controls reachable at narrow sizes, including short laptop windows. */
+#workspace-ai-entry:has(.aiw-launcher) + .workspace-ai-fallback { display: none; }
+#workspace-ai-entry .aiw-launcher:not(.aiw-launcher-positioned) {
+  position: static; inset: auto; min-height: 44px; min-width: 44px; height: 44px; width: auto;
+  justify-content: center; padding: 0 10px; margin: 0; box-shadow: none;
+}
+@media (max-width: 1279px) {
+  #workspace-ai-entry .aiw-launcher:not(.aiw-launcher-positioned) span { display: none; }
+}
+@media (max-height: 840px), (max-width: 640px) {
+  .login-page { padding-block: 3rem 1rem; padding-inline: .75rem; }
+  .login-page > section { gap: .5rem; }
+  .login-page > section > .bg-white { padding: .875rem; }
+  .login-page > section > .bg-white > .mb-6 { margin-bottom: .6rem; }
+  .login-page form > :not(:last-child) { margin-block-end: .45rem; }
+}
+@media (max-height: 720px) {
+  .login-page > section > :first-child:not(.bg-white) { display:none; }
+  .login-page form > div:first-child > p { display: none; }
+}
+#app-main h1.form-page-title, #form-page-root h1.form-page-title {
+  background: transparent; color: var(--color-slate-900); padding: 0; clip-path: none;
+}
+:root:not(.dark) #app-main :is(button, a):is(.bg-blue-600,.bg-blue-700,.bg-blue-800,.bg-blue-900,.bg-slate-900):is([aria-pressed="true"],[aria-selected="true"],.text-white) {
+  color: white;
+}
+:root:not(.dark) #app-main [role="tab"][aria-selected="true"].bg-blue-600 > span:not([class*="bg-"]) { color: inherit; }
+:where(.relative):has(> button[aria-label*="مسح"]) > input[type="search"]::-webkit-search-cancel-button { display:none; }
+#app-main select:not([multiple]):not([size]) { padding-block: .375rem; line-height: 1.45; }
+#app-main select:not([multiple]):not([size]):where(:not([class*="min-h-"])) { min-block-size: 2.25rem; }
+@media (max-width: 767px), (pointer: coarse) {
+  #app-main select:not([multiple]), #app-main :is(button, [role="tab"]):not(.sr-only):not([role="switch"]) { min-block-size: 44px; }
+  #app-main button:has(> svg:only-child) { min-inline-size:44px; }
 }

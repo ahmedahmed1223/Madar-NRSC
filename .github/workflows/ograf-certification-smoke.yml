@@ -1,0 +1,86 @@
+name: OGraf isolated certification smoke
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ograf-certification-smoke.yml'
+      - 'tests/fixtures/ograf-certification/**'
+      - 'tests/fixtures/ograf-output-rehearsal/**'
+      - 'src/server/graphicsCertificationTransfer.ts'
+permissions:
+  contents: read
+jobs:
+  synthetic-certification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      STUDIO_COMMIT: 218385a1d9d8c59ca439fb5941b490b224991cc3
+      RENDER_IMAGE: mcr.microsoft.com/playwright@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.24.0'
+      - name: Stage public upstream and synthetic test only
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$PWD/tests/fixtures/ograf-certification"
+          studio="$RUNNER_TEMP/studio-src"
+          stage="$RUNNER_TEMP/studio-smoke"
+          mkdir -p "$studio" "$stage/node_modules"
+          git -C "$studio" init
+          git -C "$studio" fetch --depth=1 https://github.com/zerodensity/ograf-studio.git "$STUDIO_COMMIT"
+          git -C "$studio" checkout --detach FETCH_HEAD
+          test "$(git -C "$studio" rev-parse HEAD)" = "$STUDIO_COMMIT"
+          npm ci --no-audit --no-fund
+          mkdir "$stage/node_modules/jszip"
+          cp node_modules/jszip/dist/jszip.min.js "$stage/node_modules/jszip/index.js"
+          cp -R node_modules/{playwright,playwright-core} "$stage/node_modules/"
+          cp "$fixture/run.mjs" "$stage"
+          cp -R tests/fixtures/ograf-output-rehearsal "$stage/"
+          cd "$studio"
+          npm ci --no-audit --no-fund
+          npm run build --workspace @ograf-editor/ograf-runtime
+          cd apps/editor
+          mkdir madar-smoke
+          cp "$fixture/index.html" madar-smoke/
+          cp "$fixture/probe.ts.txt" madar-smoke/probe.ts
+          ../../node_modules/.bin/vite build madar-smoke --outDir "$stage/site"
+      - name: Certify synthetic template without network or production data
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/studio-smoke"
+          docker pull "$RENDER_IMAGE"
+          in_isolation() {
+            timeout 120s docker run --name madar-ograf-smoke --rm --init -i \
+              --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --user 65534:65534 --memory 1536m --cpus 2 --pids-limit 256 --shm-size 192m \
+              --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+              --mount "type=bind,src=$stage,dst=/stage,readonly" -w /stage \
+              -e HOME=/tmp -e MADAR_REQUIRE_LOOPBACK_ONLY=1 \
+              "$RENDER_IMAGE" node "$@"
+          }
+          in_isolation run.mjs --make-synthetic-source > "$RUNNER_TEMP/frozen.ogs"
+          in_isolation run.mjs < "$RUNNER_TEMP/frozen.ogs" > "$RUNNER_TEMP/verified.json"
+          node tests/fixtures/ograf-certification/verify.mjs "$RUNNER_TEMP/verified.json" "$RUNNER_TEMP/frozen.ogs" "$STUDIO_COMMIT" --assert-synthetic-editorial-fields
+          printf '%s' '{"id":"broken","mainCompositionId":"not-found","compositions":[]}' > "$RUNNER_TEMP/invalid.ogs"
+          if in_isolation run.mjs < "$RUNNER_TEMP/invalid.ogs" > "$RUNNER_TEMP/rejected.json" 2> "$RUNNER_TEMP/rejected.err"; then
+            echo 'Invalid template was unexpectedly accepted'; exit 1
+          fi
+          test ! -s "$RUNNER_TEMP/rejected.json"
+          grep -F 'Missing main composition' "$RUNNER_TEMP/rejected.err"
+          in_isolation run.mjs < "$stage/ograf-output-rehearsal/arabic-two-items.ogs" > "$stage/arabic-receipt.json"
+          in_isolation ograf-output-rehearsal/run.mjs arabic-receipt.json /tmp/receiver-frames
+      - name: Verify the synthetic receipt against a frozen database revision
+        shell: bash
+        run: |
+          MADAR_SYNTHETIC_OGRAF_RECEIPT="$RUNNER_TEMP/verified.json" \
+          MADAR_SYNTHETIC_OGRAF_SOURCE="$RUNNER_TEMP/frozen.ogs" \
+          MADAR_SYNTHETIC_OGRAF_BUILD="$STUDIO_COMMIT" \
+          npm test -- tests/server/graphicsStudioDrafts.test.ts
+      - name: Remove any timed-out synthetic renderer
+        if: always()
+        run: docker rm -f madar-ograf-smoke >/dev/null 2>&1 || true

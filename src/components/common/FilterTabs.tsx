@@ -80,7 +80,7 @@ export function FilterTabs<K extends string>({
   };
 
   return (
-    <div className={className}>
+    <div className={'min-w-0 max-w-full ' + className}>
       {!visibleOnMobile && <label className="grid min-w-0 gap-1 sm:hidden">
         <span className="text-xs font-semibold text-slate-600">{label}</span>
         <select aria-label={label} value={active} onChange={(e) => onChange(e.target.value as K)} className="block w-full min-w-0 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-base font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500">
@@ -98,8 +98,8 @@ export function FilterTabs<K extends string>({
         role="tablist"
         aria-label={label}
         className={(visibleOnMobile ? 'flex' : 'hidden sm:flex') + (isClassic
-          ? ' flex-wrap items-center gap-0.5 max-w-full w-fit p-1 bg-slate-100 border border-slate-200 rounded-2xl text-xs font-semibold'
-          : ' workspace-filters flex-wrap items-center gap-0.5 max-w-full w-fit p-1 bg-white border border-slate-200/90 shadow-2xs rounded-2xl text-xs font-semibold')}
+          ? ' min-w-0 flex-wrap items-center gap-0.5 max-w-full w-fit p-1 bg-slate-100 border border-slate-200 rounded-2xl text-xs font-semibold'
+          : ' workspace-filters min-w-0 flex-wrap items-center gap-0.5 max-w-full w-fit p-1 bg-white border border-slate-200/90 shadow-2xs rounded-2xl text-xs font-semibold')}
       >
         {(() => {
           const renderTab = (t: FilterTab<K>) => {

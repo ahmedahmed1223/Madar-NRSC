@@ -16,6 +16,48 @@ describe('timed OGraf stories', () => {
     expect(ografCueError(cue, 5, false)).toBeTruthy();
     expect(storyError({ ...story, ografCue: { ...cue, file: 'ignored?' } }, undefined)).toBeTruthy();
   });
+  it('requires the reviewer to reapprove media changes even with the same pinned Studio template', () => {
+    const { ografCue: _legacy, ...fields } = story;
+    const before = { ...fields, approvedOgraf: { candidateId: 'candidate', revision: 3 } };
+    const reviewer = { user: { id: 'editor', fullName: 'مراجع' }, can: () => true } as any;
+    const rankOnly = { ...before, rank: 2 };
+    expect(ografRevisionChanged(before, rankOnly)).toBe(false);
+    expect(ografRevisionChanged({ ...fields }, { ...fields, clipMediaId: 'without-pin' })).toBe(false);
+    for (const patch of [{ clipMediaId: 'replacement' }, { clipSeconds: 7 }, { clipUrl: 'https://example.test/revision.mp4' }]) {
+      const next = { ...before, ...patch };
+      expect(ografRevisionChanged(before, next)).toBe(true);
+      const stamped = stampBulletinStory(before, next, reviewer, bulletin);
+      expect(stamped.approvedOgraf).toEqual(before.approvedOgraf);
+      expect(stamped.status).toBe('READY');
+      expect(stamped.approvals).toEqual([]);
+    }
+  });
+  it('rejects approving a stale OGraf use but preserves it on an older editor metadata save', async () => {
+    const { reconcileBulletinStory } = await import('../src/server/bulletinStoryVersions');
+    const ref = { candidateId: 'x', revision: 1 };
+    const { ografCue: _legacy, ...fields } = story;
+    const base = { ...fields, status: 'READY', approvedOgraf: ref,
+      approvedOgrafUsage: { mode: 'static' as const, values: [{ key: 'guest', text: 'ريم' }] } };
+    const current = { ...base, approvedOgrafUsage: { mode: 'static' as const, values: [{ key: 'guest', text: 'سالم' }] } };
+    expect(reconcileBulletinStory(base, current, { ...base, status: 'APPROVED' })).toBeNull();
+    const { approvedOgrafUsage: _omitted, ...legacyEditor } = base;
+    expect(reconcileBulletinStory(base, current, { ...legacyEditor, rank: 2 })?.data.approvedOgrafUsage)
+      .toEqual(current.approvedOgrafUsage);
+    const rebind = { ...legacyEditor, approvedOgraf: { candidateId: 'y', revision: 1 } };
+    expect(reconcileBulletinStory(base, current, rebind)).toBeNull();
+    expect(reconcileBulletinStory(base, base, rebind)?.data.approvedOgrafUsage).toBeNull();
+    expect(ografRevisionChanged(base, { ...base, approvedOgrafUsage: {} as any })).toBe(true);
+  });
+  it('merges a template reference and its fields atomically in either save order', async () => {
+    const { reconcileBulletinStory } = await import('../src/server/bulletinStoryVersions');
+    const base = { approvedOgraf: { candidateId: 'A', revision: 1 }, approvedOgrafUsage: null };
+    const rebind = { ...base, approvedOgraf: { candidateId: 'B', revision: 1 } };
+    const filled = { ...base, approvedOgrafUsage: { mode: 'static', values: [{ key: 'guest', text: 'ريم' }] } };
+    expect(reconcileBulletinStory(base, rebind, filled)).toBeNull();
+    expect(reconcileBulletinStory(base, filled, rebind)).toBeNull();
+    expect(reconcileBulletinStory(base, filled, { ...base, rank: 2 })?.data).toEqual({ ...filled, rank: 2 });
+    expect(reconcileBulletinStory(base, filled, filled)?.data).toEqual(filled);
+  });
   it('treats a timing correction or video replacement as a changed approved revision', () => {
     const revised = { ...story, ografCue: { ...cue, inMs: 1100 } };
     expect(storyContentChanged(story, revised)).toBe(true);

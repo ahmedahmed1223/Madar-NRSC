@@ -131,7 +131,8 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
   const visible = groups[bucket]
     .sort((a, b) => Number(b.priority === 'URGENT') - Number(a.priority === 'URGENT') || a.endsOn.localeCompare(b.endsOn) || a.title.localeCompare(b.title, 'ar'));
   if (isCreating && catalog.canManage) return <section aria-label="محدد جديد" className={panel}>
-    <h2 className="mb-4 text-lg font-bold">محدد جديد</h2>
+    <h2 className="mb-2 text-lg font-bold">محدد جديد</h2>
+    <p className="mb-4 text-sm text-slate-600">يمكنك أرشفة المحدد بعد انتهاء العمل عليه. تبقى روابطه بالسجلات محفوظة.</p>
     <WorkFocusForm catalog={catalog} onCancel={() => setIsCreating(false)} onSave={async draft => {
       const saved = await apiFetch<WorkFocus>(endpoint, { method: 'POST', json: draft });
       reload();

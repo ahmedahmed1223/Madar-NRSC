@@ -1,4 +1,5 @@
-import { appLocale, basisZone, zoneOptions } from '../shared/dateFormat';
+import { ArabicDateInput } from '../components/common/ArabicDateInput';
+import { appLocale, basisZone, displayZoneName, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog } from '../services/dialogs';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CollectionPager } from '../components/common/CollectionPager';
@@ -136,14 +137,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
               حجز الموارد
             </h1>
           )}
-          <p className={isClassic ? 'text-xs text-slate-500 mt-1' : 'text-xs text-slate-600 mt-1'}>احجز الاستوديوهات والمعدات والطواقم. تُراجع التداخلات لكل مورد. {timezone ? <>التوقيت <bdi dir="ltr" className={isClassic ? '' : 'font-mono font-semibold text-slate-700'}>{timezone}</bdi>.</> : 'المواعيد بتوقيت الجهاز.'}</p>
+          <p className={isClassic ? 'text-xs text-slate-500 mt-1' : 'text-xs text-slate-600 mt-1'}>احجز الاستوديوهات والمعدات والطواقم. تُراجع التداخلات لكل مورد. {timezone ? <>توقيت المحطة · <bdi className="font-semibold">{displayZoneName(timezone)}</bdi> <bdi dir="ltr" className="text-xs [overflow-wrap:anywhere]">{timezone}</bdi></> : 'المواعيد بتوقيت الجهاز.'}</p>
         </div>
         {isClassic ? (
           <div role="group" aria-label="تاريخ الحجوزات وإجراءاتها" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 xl:flex xl:flex-wrap">
             <button type="button" onClick={() => setDay(shiftDay(day, -1))} className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="اليوم السابق">
               <ChevronRight className="w-4 h-4" />
             </button>
-            <input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="اليوم" className="min-w-0 w-full sm:w-auto min-h-11 sm:min-h-9 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs" />
+            <ArabicDateInput value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="اليوم" className="min-w-0 w-full sm:w-auto min-h-11 sm:min-h-9 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs" />
             <button type="button" onClick={() => setDay(shiftDay(day, 1))} className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="اليوم التالي">
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -172,7 +173,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
               <button type="button" onClick={() => setDay(localDateString())} className={`min-h-11 sm:min-h-8 px-2.5 rounded-lg text-xs font-bold transition-colors ${day === localDateString() ? 'bg-blue-50 text-blue-700' : 'text-slate-700 hover:bg-slate-100'}`}>
                 اليوم
               </button>
-              <input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="اليوم" className="min-w-0 min-h-11 sm:min-h-8 px-2 rounded-lg border border-transparent hover:border-slate-200 bg-transparent text-xs font-mono font-semibold text-slate-800" />
+              <ArabicDateInput value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="اليوم" className="min-w-0 min-h-11 sm:min-h-8 px-2 rounded-lg border border-transparent hover:border-slate-200 bg-transparent text-xs font-mono font-semibold text-slate-800" />
               <button type="button" onClick={() => setDay(shiftDay(day, 1))} className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 transition-colors" aria-label="اليوم التالي">
                 <ChevronLeft className="w-4 h-4" />
               </button>

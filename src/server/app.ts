@@ -38,6 +38,7 @@ import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { isLockActive, lockIdFor, parseEditLockId } from '../shared/collections';
 import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
+import { graphicsStudioDraftsRouter } from './graphicsStudioDraftsRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
 import { chatEntriesRouter } from './chatEntriesRouter';
@@ -226,7 +227,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   const indexedSearch = !config.isProduction && config.experimentalAssignedTaskSearch && db.engine === 'postgresql';
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
     config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined,
-    config.experimentalTaskBlockedLedger, indexedSearch);
+    config.experimentalTaskBlockedLedger, indexedSearch, config.experimentalGraphicsStudioDrafts);
   const updates = createAppUpdates(config.updates, db);
   const broadcastActive = () => db.listCollection('onAir').some(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(String(row.d?.status)));
   let draining = false;
@@ -520,9 +521,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
 
 
   // What the administrator follows day to day: sessions, storage, people, content and background jobs.
-  app.get('/api/v1/admin/overview', requirePermission('system.settings'), (_req, res) => {
+  app.get('/api/v1/admin/overview', requirePermission('system.settings'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: adminOverview(db, config) });
+    res.json({ success: true, data: adminOverview(db, config, Date.now(), req.auth!.can('users.view')) });
   });
 
   app.get('/api/v1/admin/sessions', requirePermission('users.view'), requirePermission('audit.view'), (req: ApiRequest, res) => {
@@ -564,6 +565,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/media-archive', mediaArchiveRouter(db, audit, pilot?.evidenceLocalScorer));
   app.use('/api/v1/aq-tasks/settings', aqTasksAdminRouter(db, sync));
   app.use('/api/v1/media-projects', mediaProjectsRouter(db));
+  if (config.experimentalGraphicsStudioDrafts) app.use('/api/v1/graphics-studio/drafts', graphicsStudioDraftsRouter(db, config.graphicsUpstreamPilot));
   app.use('/api/v1/media', mediaTranscriptionRouter(db, config, () => changeBus.emit('rev', db.currentRev())));
 
   app.use('/api/v1/media/resumable', requirePermission('media.upload'), requireModule('media'),
@@ -927,13 +929,17 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     res.json({ success: true, data });
   });
 
-  app.post('/api/v1/trash/:collection/:id/restore', requireAuth, async (req, res) => {
+  app.post(['/api/v1/trash/:collection/:id/restore', '/api/v1/trash/:collection/:id/purge'], requireAuth, async (req, res) => {
     const { collection, id } = req.params;
     if (!isTrashCollection(collection)) throw new HttpError(404, 'القسم غير موجود في سلة المحذوفات');
     if (typeof id !== 'string') throw new HttpError(400, 'معرّف السجل غير صالح');
     const baseV: unknown = req.body?.baseV;
     if (typeof baseV !== 'number' || !Number.isSafeInteger(baseV) || baseV < 1) throw new HttpError(400, 'نسخة السجل غير صالحة');
-    const result = await sync.restoreTrash(req.auth!, collection, id, baseV, req.ip);
+    const purge = /\/purge\/?$/i.test(req.path);
+    if (purge && req.body?.confirmed !== true) throw new HttpError(400, 'أكد حذف السجل نهائيًا');
+    const result = purge
+      ? await sync.runBusiness(req.auth!, { kind: 'purgeTrash', input: { collection, id, baseV } }, req.ip)
+      : await sync.restoreTrash(req.auth!, collection, id, baseV, req.ip);
     if (result.ok === false) {
       const status = { INVALID: 400, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, SYNC_SESSION_CHANGED: 401 }[result.code];
       throw new HttpError(status, result.message, result.code);

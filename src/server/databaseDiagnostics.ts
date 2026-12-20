@@ -38,17 +38,21 @@ export function nextBackupDelayMs(
   return Math.max(Math.min(intervalMs, 60 * 1000), intervalMs - elapsed);
 }
 
-export function backupStatus(db: NewsroomDatabase, intervalHours: number, destinations: BackupTransportConfig = {}): BackupStatus {
+/** The monitor only needs scheduler metadata. Avoid enumerating files or contacting external storage. */
+export function backupScheduleHealth(db: NewsroomDatabase, intervalHours: number, now = Date.now()) {
   const effectiveInterval = scheduledBackupInterval(db, intervalHours);
-  const files = listAllBackupFiles(db);
-  const lastSnapshotAt = files[0]?.createdAt || null;
   const lastAttempt = attempt(db.getMeta('backup_last_attempt'));
   const lastDelivery = attempt(db.getMeta('backup_last_delivery'));
   const lastCompleteDeliveryAt = lastDelivery?.status === 'ok' ? Date.parse(lastDelivery.at) : NaN;
   const primaryTarget = storageOf(db.getRow('settings', 'singleton')?.d).primaryBackups;
-  return { lastSnapshotAt, count: files.length, intervalHours: effectiveInterval, primaryTarget, primaryDisabled: primaryTarget === 'none', incidents: backupIncidents(db),
-    overdue: effectiveInterval > 0 && (!Number.isFinite(lastCompleteDeliveryAt) || Date.now() - lastCompleteDeliveryAt > effectiveInterval * 3600000),
-    lastAttempt, lastDelivery,
+  return { intervalHours: effectiveInterval, primaryTarget, primaryDisabled: primaryTarget === 'none',
+    overdue: effectiveInterval > 0 && (!Number.isFinite(lastCompleteDeliveryAt) || now - lastCompleteDeliveryAt > effectiveInterval * 3600000),
+    lastAttempt, lastDelivery };
+}
+export function backupStatus(db: NewsroomDatabase, intervalHours: number, destinations: BackupTransportConfig = {}): BackupStatus {
+  const files = listAllBackupFiles(db);
+  const lastSnapshotAt = files[0]?.createdAt || null;
+  return { lastSnapshotAt, count: files.length, ...backupScheduleHealth(db, intervalHours), incidents: backupIncidents(db),
     lastVerifiedExternal: lastVerifiedExternalBackup(db, destinations), lastRehearsal: rehearsal(readRehearsalEvidence(db.dataDir)) };
 }
 

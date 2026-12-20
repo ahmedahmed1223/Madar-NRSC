@@ -103,9 +103,10 @@ export function SystemMonitor() {
               {data.alerts.map((alert) => (
                 <li key={alert.text} className={`flex items-start gap-2 p-3 rounded-xl border text-sm font-bold ${alert.level === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>{alert.level === 'error' ? 'خطأ: ' : 'تنبيه: '}{alert.text}
-                    <p>{alert.impact}</p>
-                    <p className="mt-1 font-normal">{alert.owner || 'مدير النظام'} · {alert.since ? 'منذ ' + when(alert.since) : 'رُصد عند الفحص ' + when(data.generatedAt)} · {alert.remedy || 'راجع إعدادات الخدمة وأعد الفحص.'}</p>
+                  <div className="min-w-0 [overflow-wrap:anywhere]">{alert.level === 'error' ? 'خطأ: ' : 'تنبيه: '}{alert.text}
+                    {alert.impact && <p className="mt-1 font-normal">{alert.impact}</p>}
+                    <p className="mt-1 font-normal">{alert.remedy || 'راجع إعدادات الخدمة وأعد الفحص.'}</p>
+                    <p className="mt-1 text-xs">{alert.owner || 'مدير النظام'} · {alert.since ? 'منذ ' + when(alert.since) : 'رُصد عند الفحص ' + when(data.generatedAt)}</p>
                     {alert.lastSuccessAt && <p>آخر نجاح · {when(alert.lastSuccessAt)}</p>}
                   </div>
                 </li>
@@ -131,10 +132,18 @@ export function SystemMonitor() {
               <Stat label="موقوفة" value={data.people.suspended} />
               <Stat label="بلا محطة" value={data.people.withoutStation} />
               <Stat label="مقفلة بعد محاولات خاطئة" value={data.people.locked} tone={data.people.locked ? 'text-amber-700' : ''} />
-              <Stat label="لم تغيّر كلمة المرور الأولى" value={data.people.mustChangePassword} />
+              <Stat label="بانتظار تغيير كلمة المرور" value={data.people.mustChangePassword} tone={data.people.mustChangePassword ? 'text-amber-700' : ''} />
             </dl>
             {data.people.privilegedWithout2fa.length > 0 && (
               <p className="text-sm text-slate-700">أصحاب صلاحيات إدارية بلا تحقق بخطوتين: {data.people.privilegedWithout2fa.map((u) => u.name).join('، ')}.</p>
+            )}
+            {!!data.people.pendingPasswordUsers?.length && (
+              <details className="text-sm text-slate-700">
+                <summary className="cursor-pointer py-2 font-bold">حسابات بانتظار تغيير كلمة المرور ({data.people.pendingPasswordUsers.length})</summary>
+                <ul className="grid max-h-48 gap-1 overflow-auto sm:grid-cols-2">
+                  {data.people.pendingPasswordUsers.map(user => <li key={user.id}>{user.name}</li>)}
+                </ul>
+              </details>
             )}
           </div>
 

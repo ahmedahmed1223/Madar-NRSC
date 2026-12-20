@@ -36,6 +36,7 @@ export function WorkFocusForm({ catalog, initial, focusId, onCancel, onReload, o
     const today = localDateString();
     return { title: '', startsOn: today, endsOn: today, stationIds: [], departmentIds: [], priority: 'NORMAL', state: 'OPEN' };
   });
+  const [original] = useState(draft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
@@ -50,11 +51,12 @@ export function WorkFocusForm({ catalog, initial, focusId, onCancel, onReload, o
     setDraft(previous => ({ ...previous, [key]: value }));
   }
 
-  return <form className="space-y-3 text-sm" onSubmit={async event => {
+  return <form noValidate className="space-y-3 text-sm" onSubmit={async event => {
     event.preventDefault();
     if (busy || conflict) return;
     setError('');
     if (!draft.title.trim()) { setError('أدخل عنوان المحدد.'); return; }
+    if (!draft.startsOn || !draft.endsOn) { setError('حدّد تاريخ البدء والانتهاء.'); return; }
     if (draft.endsOn < draft.startsOn) { setError('يجب أن يكون تاريخ الانتهاء في يوم البدء أو بعده.'); return; }
     setBusy(true);
     try { await onSave({ ...draft, title: draft.title.trim() }); }
@@ -103,7 +105,7 @@ export function WorkFocusForm({ catalog, initial, focusId, onCancel, onReload, o
     <div className="flex flex-wrap gap-2">
       <button type="submit" disabled={busy || conflict} className={button + ' border-blue-700 bg-blue-700 text-white'}>{busy ? 'جارٍ الحفظ…' : 'حفظ المحدد'}</button>
       {conflict && onReload && <button type="button" className={button} onClick={() => { onReload(); onCancel(); }}>تحميل أحدث نسخة</button>}
-      <button type="button" disabled={busy} className={button} onClick={onCancel}>إلغاء</button>
+      <button type="button" data-dismiss-inline={draft === original ? 'clean' : 'dirty'} disabled={busy} className={button} onClick={onCancel}>إلغاء</button>
     </div>
   </form>;
 }

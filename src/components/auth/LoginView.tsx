@@ -146,7 +146,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
   };
 
   return (
-    <div className="relative isolate min-h-dvh flex items-start justify-center px-4 py-16 sm:pb-12 sm:pt-[max(3rem,calc((100dvh-44rem)/2))] font-sans" dir="rtl">
+    <div role="main" aria-label="دخول مدار" className="login-page relative isolate min-h-dvh flex items-start justify-center px-4 py-16 sm:pb-12 sm:pt-[max(3rem,calc((100dvh-44rem)/2))] font-sans" dir="rtl">
       <div aria-hidden className="theme-fixed absolute inset-0 -z-10 bg-[var(--madar-login-backdrop)]" />
       {/* Appearance before sign-in, in the top corner (the end side), clear of the card. */}
       <div className="absolute top-3 end-3">
@@ -183,7 +183,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
             <div className="relative">
               <Mail className="w-4 h-4 text-slate-500 absolute right-3 top-4" aria-hidden="true" />
               <input
-                id="login-email"
+                id="login-email" name="email"
                 ref={emailInput}
                 readOnly={isSubmitting || needsCode}
                 autoCapitalize="none"
@@ -205,7 +205,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-500 absolute right-3 top-4" aria-hidden="true" />
               <input
-                id="login-password"
+                id="login-password" name="password"
                 ref={passwordInput}
                 readOnly={isSubmitting || needsCode}
                 aria-describedby={error ? 'login-error' : undefined}
@@ -239,7 +239,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
               className="size-5 shrink-0 accent-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" />
             <span>جهاز مشترك · جهّز العمل دون اتصال يدويًا</span>
           </label>}
-          {!needsCode && <OfflineAccessStatus />}
+
 
           {needsCode && (
             <div>
@@ -247,7 +247,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
                 رمز التحقق من تطبيق المصادقة
               </label>
               <input
-                id="login-totp"
+                id="login-totp" name="totp"
                 ref={codeInput}
                 readOnly={isSubmitting}
                 type="text"
@@ -287,6 +287,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
             <p className="leading-relaxed">اطلب من مدير النظام إصدار كلمة مرور مؤقتة من «المستخدمون والصلاحيات». ستختار كلمة جديدة عند أول دخول، وتحلّ الكلمة الجديدة محل كل ما سبقها. إن ظهر لك قفل مؤقت فانتظر مدته أو اطلب من المدير رفعه.</p>
           </details>
         </form>}
+        {!creatingAdministrator && !needsCode && <OfflineAccessStatus />}
 
         {(setupError || setupMode) && <div className={creatingAdministrator ? undefined : 'mt-4'}>
           {setupError && <div className="flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-slate-200 px-3 py-1 text-sm text-slate-700">

@@ -15,6 +15,53 @@ function restore(agent: request.Agent, collection: string, id: string, baseV: nu
 }
 
 describe('shared recycle bin', () => {
+  it('only purges one confirmed trash version for the system administrator, audits it and blocks stale sync', async () => {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const id = 'qa-trash-news-89';
+    const item = server.db.writeRow('news', id, { id, title: 'private title', deletedAt }, 0, null);
+    const path = '/api/v1/trash/news/' + id + '/purge';
+    const input = { baseV: item.v, confirmed: true };
+    await editor.post(path).set(clientHeader).send(input).expect(403);
+    await admin.post(path).set(clientHeader).send({ baseV: item.v }).expect(400);
+    await admin.post(path).set(clientHeader).send({ ...input, baseV: item.v + 1 }).expect(409);
+    const direct = await admin.post('/api/v1/data/sync').set(clientHeader).send({
+      ops: [{ c: 'news', id, op: 'delete', baseV: item.v, purge: true }],
+    }).expect(200);
+    expect(direct.body.results[0].ok).toBe(false);
+    expect(server.db.getRow('news', id)?.v).toBe(item.v);
+    await admin.post(path).set(clientHeader).send(input).expect(200);
+    expect(server.db.getRow('news', id, true)?.deleted).toBe(true);
+    await admin.post(path).set(clientHeader).send(input).expect(404);
+    await restore(admin, 'news', id, item.v).expect(404);
+    const logs = server.db.listCollection('auditLogs').filter(row => row.d.targetId === id && row.d.actionType === 'TRASH_PURGE');
+    expect(logs).toHaveLength(1);
+    expect(logs[0].d.userRole).toBe('SUPER_ADMIN');
+    expect(logs[0].d.details).not.toContain(item.d.title);
+  });
+  it('protects records in use, live records and records outside the current station scope', async () => {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const id = 'qa-trash-program-89';
+    const item = server.db.writeRow('programs', id, { id, name: 'برنامج' }, 0, null);
+    const path = '/api/v1/trash/programs/' + id + '/purge';
+    const purge = (baseV: number) => admin.post(path).set(clientHeader).send({ baseV, confirmed: true });
+    await purge(item.v).expect(404);
+    const removed = server.db.writeRow('programs', id, { ...item.d, deletedAt }, 0, null);
+    const episode = server.db.writeRow('episodes', id + '-episode', { id: id + '-episode', programId: id, deletedAt }, 0, null);
+    await purge(removed.v).expect(409);
+    server.db.deleteRow('episodes', episode.id, null);
+    const actor = server.db.getRow('users', 'usr-1')!;
+    const scoped = server.db.writeRow('programs', id, { ...removed.d, stationId: 'other' }, 0, null);
+    try {
+      server.db.writeRow('users', actor.id, { ...actor.d, stationScopeIds: ['gaza'] }, actor.p, null);
+      const denied = await purge(scoped.v);
+      expect([403, 404]).toContain(denied.status);
+      expect(server.db.getRow('programs', id)?.d.name).toBe('برنامج');
+    } finally {
+      server.db.writeRow('users', actor.id, actor.d, actor.p, null);
+      server.db.deleteRow('programs', id, null);
+    }
+  });
   it('previews a deleted attachment and only brings back the episode once', async () => {
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     const original = server.db.listCollection('episodes')[0];

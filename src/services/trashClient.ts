@@ -17,3 +17,13 @@ export async function restoreTrashItem(item: TrashItem): Promise<void> {
   });
   if (response?.success !== true) throw new Error('لم يؤكد الخادم استعادة السجل. حدّث السلة وحاول مرة أخرى.');
 }
+
+/** Available online only. Do not queue a destructive action for offline replay. */
+export async function purgeTrashItem(item: TrashItem): Promise<void> {
+  const response = await apiFetch<{ success: boolean }>(`/api/v1/trash/${item.collection}/${encodeURIComponent(item.id)}/purge`, {
+    method: 'POST',
+    json: { baseV: item.version, confirmed: true },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (response?.success !== true) throw new Error('لم يؤكد الخادم الحذف النهائي. حدّث السلة للتحقق.');
+}

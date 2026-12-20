@@ -1,3 +1,4 @@
+import { ArabicDateInput } from '../components/common/ArabicDateInput';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { matchesQuery } from '../shared/search';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -409,11 +410,11 @@ export const AuditLogsView: React.FC = () => {
         <div id="audit-advanced-filters" className={isClassic ? 'flex flex-wrap items-end gap-3' : 'flex flex-wrap items-end gap-3 pt-2 border-t border-slate-100'}>
           <div>
             <label htmlFor="audit-from-day" className="block text-2xs font-bold text-slate-600 mb-1">من تاريخ</label>
-            <input id="audit-from-day" type="date" value={fromDay} max={toDay || undefined} onChange={(e) => setFromDay(e.target.value)} className={FIELD} dir="ltr" />
+            <ArabicDateInput id="audit-from-day" value={fromDay} max={toDay || undefined} onChange={(e) => setFromDay(e.target.value)} className={FIELD} dir="ltr" />
           </div>
           <div>
             <label htmlFor="audit-to-day" className="block text-2xs font-bold text-slate-600 mb-1">إلى تاريخ</label>
-            <input id="audit-to-day" type="date" value={toDay} min={fromDay || undefined} onChange={(e) => setToDay(e.target.value)} className={FIELD} dir="ltr" />
+            <ArabicDateInput id="audit-to-day" value={toDay} min={fromDay || undefined} onChange={(e) => setToDay(e.target.value)} className={FIELD} dir="ltr" />
           </div>
           {fromDay && toDay && fromDay > toDay && (
             <p role="alert" className="basis-full text-xs font-bold text-amber-800">
@@ -500,7 +501,7 @@ export const AuditLogsView: React.FC = () => {
                 auditPage.visible.map((log) => (
                   <tr key={log.id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="py-3 px-4 tabular-nums text-slate-500 whitespace-nowrap">
-                      {fullTime(timeOf(log))}
+                      <bdi>{fullTime(timeOf(log))}</bdi>
                     </td>
                     <td className="py-3 px-3">
                       {isClassic ? (
@@ -580,7 +581,7 @@ export const AuditLogsView: React.FC = () => {
               ) : (
                 activityPage.visible.map((a) => (
                   <tr key={a.id} className="hover:bg-slate-50/60 transition-colors">
-                    <td className="py-3 px-4 tabular-nums text-slate-500 whitespace-nowrap">{fullTime(a.timestamp)}</td>
+                    <td className="py-3 px-4 tabular-nums text-slate-500 whitespace-nowrap"><bdi>{fullTime(a.timestamp)}</bdi></td>
                     <td className="py-3 px-3 font-bold text-slate-800">
                       {isClassic ? a.userName : (
                         <div className="inline-flex items-center gap-2 whitespace-nowrap">

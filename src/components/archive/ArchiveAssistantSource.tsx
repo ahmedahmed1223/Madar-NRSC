@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { formatReadingTime } from '../../shared/dateFormat';
 import { z } from 'zod';
 import { dataStore } from '../../services/dataStore';
 import { ApiError, apiFetch } from '../../services/http';
@@ -21,7 +22,6 @@ const response = z.object({
     suggestions: z.tuple([z.string().min(1).max(200)]),
   }),
 });
-const time = new Intl.DateTimeFormat('ar', { dateStyle: 'short', timeStyle: 'short' });
 
 export function ArchiveAssistantSource({ target, targetId, attachmentId, actionClass }: {
   target: 'news' | 'episodes'; targetId: string; attachmentId: string; actionClass: string;
@@ -100,7 +100,7 @@ export function ArchiveAssistantSource({ target, targetId, attachmentId, actionC
     {answer && <div role="status" className="space-y-1 text-sm text-slate-800">
       <p className="font-semibold">اقتراح محلي عن مرجع مَشهد</p>
       <p>{answer.suggestions[0]}</p>
-      <p className="text-xs text-slate-600">وقت التحقق <time dateTime={answer.source.checkedAt}>{time.format(new Date(answer.source.checkedAt))}</time></p>
+      <p className="text-xs text-slate-600">وقت التحقق <time dateTime={answer.source.checkedAt}><bdi>{formatReadingTime(answer.source.checkedAt)}</bdi></time></p>
     </div>}
   </div>;
 }

@@ -421,13 +421,14 @@ export const Topbar: React.FC<TopbarProps> = ({
 
       {/* Left side (RTL End): Quick Actions, Notifications, Role Switcher */}
       <div className="workspace-toolbar-group">
+        <div id="workspace-ai-entry" className="empty:hidden" />
         {!isClassic && onOpenAssistant && (
           <button
             type="button"
             onClick={onOpenAssistant}
             aria-label="غرفة AI — مساعد مدار"
             title="غرفة AI — مساعد مدار"
-            className="hidden md:inline-flex items-center gap-1.5 min-h-9 px-3 rounded-xl border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50/70 hover:text-blue-900 text-xs font-bold shadow-2xs transition-colors whitespace-nowrap"
+            className="workspace-ai-fallback hidden md:inline-flex items-center gap-1.5 min-h-9 px-3 rounded-xl border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50/70 hover:text-blue-900 text-xs font-bold shadow-2xs transition-colors whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
             <span>غرفة AI</span>

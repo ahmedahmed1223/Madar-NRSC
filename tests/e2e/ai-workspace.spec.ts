@@ -27,6 +27,9 @@ test('keeps private drafts through presentation changes and navigation while lea
     await setModule({ mode: 'everyone' });
     await expect(launcher(editor)).toBeVisible();
     await launcher(editor).focus();
+    await expect(launcher(editor)).not.toHaveClass(/aiw-launcher-positioned/);
+    await editor.page.keyboard.press('Alt+ArrowUp');
+    await expect(launcher(editor)).toHaveClass(/aiw-launcher-positioned/);
     const before = await launcher(editor).boundingBox();
     await editor.page.keyboard.press('Alt+ArrowUp');
     expect((await launcher(editor).boundingBox())?.y).toBeLessThan(before!.y);
@@ -158,13 +161,14 @@ test('keeps private drafts through presentation changes and navigation while lea
   }
 });
 
-test('the assistant starts on the left and cannot be dragged over the right navigation', async ({ browser }) => {
+test('the assistant starts in the header and preserves custom positions clear of navigation', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1280, height: 720 } });
   const button = page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ });
   try {
     await expect(button).toBeInViewport({ ratio: 1 });
     const start = (await button.boundingBox())!;
-    expect(start.x).toBeLessThan(32);
+    await expect(page.locator('.workspace-topbar #workspace-ai-entry .aiw-launcher')).toBeVisible();
+    expect(start.y + start.height).toBeLessThanOrEqual((await page.locator('.workspace-topbar').boundingBox())!.height);
     const rail = page.locator('#workspace-navigation');
     const gap = async () => {
       const box = (await button.boundingBox())!;
@@ -183,7 +187,13 @@ test('the assistant starts on the left and cannot be dragged over the right navi
     await expect.poll(gap).toBeGreaterThan(0);
     await page.reload();
     await expect(button).toBeVisible();
-    await expect.poll(async () => (await button.boundingBox())!.x).toBeLessThan(32);
+    await expect(button).toHaveClass(/aiw-launcher-positioned/);
+    await expect.poll(gap).toBeGreaterThan(0);
+    expect((await button.boundingBox())!.x).toBeGreaterThan(500);
+    await button.press('Alt+Home');
+    await expect(button).not.toHaveClass(/aiw-launcher-positioned/);
+    await page.reload();
+    await expect(page.locator('.workspace-topbar #workspace-ai-entry .aiw-launcher:not(.aiw-launcher-positioned)')).toBeVisible();
   } finally { await close(); }
 });
 
@@ -193,9 +203,15 @@ test('the mobile assistant remains reachable when the phone rotates with the pan
   const dock = page.locator('.aiw-dock');
   try {
     await expect(launcher).toBeInViewport({ ratio: 1 });
-    expect((await launcher.boundingBox())!.x).toBeLessThan(32);
+    const header = page.locator('.workspace-topbar');
+    const mobileNav = page.locator('.workspace-mobile-nav');
+    const start = (await launcher.boundingBox())!;
+    expect(start.y + start.height).toBeLessThanOrEqual((await header.boundingBox())!.height);
     await launcher.press('Alt+ArrowUp');
     await expect(launcher).toHaveClass(/aiw-launcher-positioned/);
+    const moved = (await launcher.boundingBox())!;
+    expect(moved.y).toBeGreaterThan((await header.boundingBox())!.height);
+    expect(moved.y + moved.height).toBeLessThan((await mobileNav.boundingBox())!.y);
     await launcher.click();
     await expect(dock).toBeVisible();
     await page.setViewportSize({ width: 844, height: 390 });

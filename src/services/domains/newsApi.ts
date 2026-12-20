@@ -144,6 +144,9 @@ export function createNewsApi(deps: ApiDomainDeps) {
       summary: data.summary || '',
       mainImageUrl: data.mainImageUrl || '',
       digitalPackage: data.digitalPackage,
+      ...(data.approvedOgrafUsage != null || (initialStatus === 'DRAFT' && currentUser.stationId)
+        ? { stationId: currentUser.stationId } : {}),
+      ...(data.approvedOgrafUsage != null ? { approvedOgrafUsage: data.approvedOgrafUsage } : {}),
       videoUrl: data.videoUrl,
       videos: data.videos,
       storyId: data.storyId,

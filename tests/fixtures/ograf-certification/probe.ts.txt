@@ -1,0 +1,57 @@
+// Synthetic test fixture copied into the pinned upstream worktree for building.
+// No Studio source or generated bundle is part of this repository.
+import { createFieldDefinition, createLayerKeyframe, createProject, createRectangleLayer, defaultTransformFor } from '@ograf-editor/scene-model';
+import JSZip from 'jszip';
+import { parseProjectSource } from '../src/state/studioDocument';
+import { createCertifiedProjectPackage } from '../src/state/exportPackage';
+
+const ids = ['project', 'manifest', 'package', 'module', 'lifecycle'];
+
+Object.assign(window, {
+  makeOGrafSyntheticSource: () => {
+    const project = createProject({ name: 'Madar synthetic rectangle' });
+    const rectangle = createRectangleLayer();
+    rectangle.animationTrackMode = 'independent';
+    rectangle.keyframes = [createLayerKeyframe(0, defaultTransformFor('rectangle'))];
+    project.compositions[0].layers.push(rectangle);
+    project.compositions[0].dataFields.push(createFieldDefinition('text', {
+      key: 'guest', label: 'اسم الضيف', required: true, defaultValue: 'ضيف تجريبي',
+      constraints: { minLength: 1, maxLength: 65 },
+    }));
+    return JSON.stringify(project) + '\n';
+  },
+  certifyFrozenOGrafSource: async (bytes: number[]) => {
+    const source = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes));
+    const project = parseProjectSource(source);
+    const comp = project.compositions.find(item => item.id === project.mainCompositionId);
+    if (!comp) throw new Error('Missing main composition');
+    const { blob, artifacts, compatibility } = await createCertifiedProjectPackage(project, comp);
+    if (!compatibility.valid || compatibility.checks.length !== ids.length ||
+        ids.some(id => !compatibility.checks.some(check => check.id === id && check.valid))) {
+      throw new Error('A required official check did not pass');
+    }
+    if (blob.size === 0 || blob.size > 32 * 1024 * 1024) throw new Error('Invalid package size');
+    const binary = await blob.arrayBuffer();
+    const zip = await JSZip.loadAsync(binary, { checkCRC32: true });
+    const manifestFile = zip.file(artifacts.manifestFileName);
+    if (!manifestFile || !zip.file('main.js')) throw new Error('Missing manifest or renderer');
+    const manifest = JSON.parse(await manifestFile.async('string'));
+    const thumbnailName = manifest.thumbnails?.[0]?.file;
+    if (typeof thumbnailName !== 'string' || !/^[a-z0-9._-]+[.]png$/i.test(thumbnailName)) {
+      throw new Error('Missing valid manifest thumbnail');
+    }
+    const thumbnail = zip.file(thumbnailName);
+    if (!thumbnail) throw new Error('Manifest thumbnail missing from certified ZIP');
+    const posterBase64 = await thumbnail.async('base64');
+    const packageBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
+      reader.readAsDataURL(blob);
+    });
+    // Keep worker metadata bounded independently of the binary archive.
+    const schema = manifest.schema;
+    const manifestSchema = schema === undefined ? {} : JSON.stringify(schema).length <= 16_384 ? { schema } : { schema: null };
+    return { packageBase64, posterBase64, manifestSchema, checks: ids };
+  },
+});

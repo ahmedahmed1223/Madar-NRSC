@@ -4,7 +4,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { TableColumnFilter } from '../common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Eye, Link2, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ClipboardCheck, Eye, Link2, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
 import { appLocale } from '../../shared/dateFormat';
 import { stationWall } from '../../shared/stationTime';
@@ -124,20 +124,20 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   const listKey = new URLSearchParams(request);
   listKey.delete('page'); listKey.delete('pageSize');
   const filterKey = listKey.toString();
-  const [result, setResult] = useState<{ request: string; filterKey: string; data?: WorkLogRows; error?: string }>();
+  const [result, setResult] = useState<{ request: string; filterKey: string; refreshVersion: number; data?: WorkLogRows; error?: string }>();
   useEffect(() => {
     if (invalidRange || (!showReviewFilter && !employeeId)) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void apiFetch<WorkLogRows>('/api/v1/work-log/rows?' + request, { signal: controller.signal })
-        .then(data => { if (!controller.signal.aborted) setResult({ request, filterKey, data }); })
-        .catch(error => { if (!controller.signal.aborted) setResult({ request, filterKey, error: error instanceof Error ? error.message : 'تعذّر تحميل سجل العمل.' }); });
-    }, 160);
+        .then(data => { if (!controller.signal.aborted) setResult({ request, filterKey, refreshVersion, data }); })
+        .catch(error => { if (!controller.signal.aborted) setResult({ request, filterKey, refreshVersion, error: error instanceof Error ? error.message : 'تعذّر تحميل سجل العمل.' }); });
+    }, result?.request === request && result.refreshVersion !== refreshVersion ? 0 : 160);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [request, filterKey, refreshVersion, retry, invalidRange, employeeId, showReviewFilter]);
   const canQuery = Boolean(showReviewFilter || employeeId);
-  const current = !invalidRange && canQuery && result?.request === request ? result : undefined;
-  const pageData = !invalidRange && canQuery && result?.filterKey === filterKey ? result?.data : undefined;
+  const current = !invalidRange && canQuery && result?.request === request && result.refreshVersion === refreshVersion ? result : undefined;
+  const pageData = !invalidRange && canQuery && result?.filterKey === filterKey && result.refreshVersion === refreshVersion ? result.data : undefined;
   const pageRows = pageData?.items ?? [];
   const [selection, setSelection] = useState<{ scope: string; keys: string[] }>();
   const [deleting, setDeleting] = useState(false);
@@ -261,7 +261,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
             const extraCount = Object.values(groupsFilter).filter(Boolean).length + (time.timeFrom ? 1 : 0) + (time.timeTo ? 1 : 0) + (photographyOnly ? 1 : 0);
             return extraCount > 0 ? <span>· {count.format(extraCount)}</span> : null;
           })()}
-          <ChevronDown size={16} aria-hidden="true" className="ms-auto" />
+
         </summary>
         <div className="grid gap-3 border-t border-slate-200 p-3">
           {groups && <div className="grid min-w-0 gap-3 sm:grid-cols-3">

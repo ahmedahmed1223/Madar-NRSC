@@ -324,7 +324,11 @@ test('admin saves and reloads AI service policy on the real isolated server with
     const reviewBox = await reviewButton.boundingBox();
     expect(notesBox).not.toBeNull();
     expect(reviewBox).not.toBeNull();
-    expect(reviewBox!.x).toBeGreaterThanOrEqual(notesBox!.x + notesBox!.width);
+    // Notes are docked in the header, clear of the bottom review controls.
+    await expect(page.locator('.workspace-topbar .pinned-notes-dock')).toBeVisible();
+    expect(reviewBox!.y).toBeGreaterThanOrEqual(notesBox!.y + notesBox!.height);
+    await notes.click({ trial: true });
+    await reviewButton.click({ trial: true });
     await page.screenshot({ path: info.outputPath('ai-policy-sticky-390.png') });
     await page.setViewportSize({ width: 1440, height: 900 });
     await budget.scrollIntoViewIfNeeded();

@@ -120,24 +120,41 @@ directly to external resources remain references in the database.
 1. Use the original carrier configuration and target path. On NAS, list the mount's `.madar-backups` directory.
    For cloud storage, run `rclone lsd remote:path` and use the newest verified generation that
    meets the recovery point. The app stores each generation in a `newsroom_backup_…sqlite.bundle-…`
-   folder containing `manifest.json`, `newsroom.sqlite`, and `uploads/`.
+   folder containing `manifest.json`, `newsroom.sqlite`, `uploads/` and, when listed in the
+   manifest, `graphics-certification-private/`. The database administration download
+   returns the SQLite image only, not that directory or its manifest. To retain a full
+   copy outside the host, transfer the exact generation directory from its primary carrier,
+   not the SQLite download or the media library alone.
 2. In an isolated recovery workspace, copy the selected directory from NAS or run
    `rclone copy remote:path/<bundle-directory> /absolute/recovery/workspace`. Retain the original
    `STORED_SECRETS_KEY` when the installation encrypts stored credentials.
-3. Verify the exact byte size and SHA-256 of every file against `manifest.json` before changing the
-   recovery workspace. The manifest is shipped with the backup, so the local catalog is optional.
+3. Verify the exact byte size and SHA-256 of every manifest entry and confirm the inventory
+   has no managed files kept elsewhere before accepting the copy as self-contained. The
+   manifest is shipped with the backup, so the local catalog is optional. Do not infer this
+   from the last in-app rehearsal timestamp.
 4. For SQLite, place the checked `newsroom.sqlite` and required `uploads/` in an empty, stopped
    test installation's `DATA_DIR`. For a PostgreSQL target, place a temporary copy of the checked
    portable SQLite image under a valid `newsroom_backup_<timestamp>.sqlite` name in the isolated
    instance's `DATA_DIR/backups`, then use **إدارة قاعدة البيانات → استعادة** to import it into
-   the active PostgreSQL database. Remove the temporary source once the rehearsal is complete.
+   the isolated PostgreSQL database. Remove the temporary source once the rehearsal is complete.
+   For either database engine, restore any checked `graphics-certification-private/` entries
+   at the same relative path under that installation's `DATA_DIR`, while the test server is
+   stopped. Keep the directory private and readable only by the application account.
 5. The in-app database restore applies the database image and retains media storage locations.
    When disaster recovery needs files rehydrated locally because the media carrier is gone,
    copy those checked `uploads/` files to the isolated host and clear their upload registry
    `local_evicted` flag and, where present, `remote_primary` flag. Make this change on the restored
    database only for files present in the checked bundle, then select the intended primary media
-   location before resuming work. Check a restored attachment and record the observed recovery
-   point and duration.
+   location before resuming work. Boot the matching release image, open a restored
+   attachment (prefer one previously carried remotely), and, when the bundle includes
+   graphics, reopen a linked story and confirm its exact approved template revision.
+
+Record the generation and snapshot time (UTC), destination outside the source host, release
+image reference, manifest verification, count of managed files kept elsewhere (must be zero
+for a self-contained copy), isolated startup and restored attachment result, linked graphics
+revision when applicable, and recovery duration. Do not include passwords or credentials.
+Retain the verified 8.8 generation outside automatic rotation before merging an upgrade that
+the deployment system may roll out automatically.
 
 ### Replit workflow
 
@@ -151,11 +168,47 @@ on these backups for production recovery.
 ## Recovery Drill
 
 Restore into an isolated environment for verification. For live recovery, schedule a maintenance window, preserve the original storage and record the recovery decision. The in-app restore and reset close API admission, allow up to ten seconds for admitted requests and background jobs to finish, and defer new background work. A request rejected during maintenance returns `503 DATABASE_MAINTENANCE` with `Retry-After`. Liveness remains available and readiness returns 503 until the window ends. If the drain times out, the operation aborts before taking the safety snapshot. Reconfirm the operation after the active requests have finished. A database-only restore uses the existing storage locations. Stop the target server for a full bundle recovery that also replaces files.
-Verify every manifest hash, stop the target server, then restore `newsroom.sqlite` and
-`uploads/` together into an empty `DATA_DIR`. Preserve the original live volume first.
+Verify every manifest hash, stop the target server, then restore `newsroom.sqlite`,
+`uploads/`, and, where present, the manifest's `graphics-certification-private/` files
+into an empty `DATA_DIR`. Keep the private graphics directory readable only by the
+application account and out of public media. Preserve the original live volume first.
 Start the same application version and test login, media access and a newsroom workflow.
-Record recovery duration and the timestamp of the newest recovered write. A real cloud
-delivery and recovery drill are still required before claiming production readiness.
+For a graphics bundle, also reopen a linked story and fetch the exact approved template
+revision before accepting the restore. Record recovery duration and the timestamp of the
+newest recovered write. A real cloud delivery and recovery drill are still required before
+claiming production readiness.
+
+### Built-in graphics in 8.9
+
+The built-in editor stages native text and shape documents. A server lease protects
+the frozen revision during validation and a private data-only ZIP round trip. The
+archive contains only `template.json` and `manifest.json`. It does not contain an
+executable OGraf module. External Studio project staging requires the separate
+isolated development/test workflow. No approval starts playback.
+
+Assign an active station and department to both users. The author needs media view
+and upload. A different reviewer in the same scope needs media view and
+`media.graphics_approve`. Check that a retry of a failed submission references
+the same candidate. After an interrupted check, resubmit the same revision after
+the 150-second lease expires. Verify the reviewed template from the restored
+private directory as well as from the current instance. To opt out set
+`MADAR_GRAPHICS_STUDIO_DRAFTS=false` on the server and
+`VITE_MADAR_GRAPHICS_STUDIO_DRAFTS=false` when building the client.
+
+### Rollback from a release that stores approved OGraf packages
+
+An 8.9 bundle with private graphics entries is **not** an 8.8 rollback point. The 8.8
+verifier rejects the new directory even though the manifest version is unchanged. Do
+not remove entries or files to make a newer bundle pass, and do not treat switching
+container images against the post-upgrade data volume as a tested downgrade.
+
+Before upgrading, keep a verified complete 8.8 generation outside the destination's
+automatic retention and keep the matching release image. Restore that exact generation
+into an empty isolated 8.8 deployment; check the database and a restored attachment.
+Separately restore a complete 8.9 generation into isolated 8.9 and verify the bound
+template. Record the snapshot time and which post-upgrade edits would not be present
+after rollback. Preserve those writes in the newer volume or a separate full bundle
+before any rollback; reconcile them separately rather than assuming automatic replay.
 
 Schema migration 7 builds the Arabic news archive index on first start. Rehearse the
 upgrade on an isolated copy and measure the startup time and disk growth for your archive.

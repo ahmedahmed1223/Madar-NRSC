@@ -1,3 +1,5 @@
+import { isPrivateGraphicsBackupPath } from './backupGraphicsInventory';
+import { privateGraphicsDirectory } from './graphicsCertificationArtifacts';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs, { constants, createReadStream } from 'node:fs';
@@ -237,6 +239,9 @@ async function copyToNas(local: string, destination: string, files: BackupBundle
   await fsp.mkdir(pending, { mode: 0o700 });
   try {
     await fsp.mkdir(path.join(pending, 'uploads'), { mode: 0o700 });
+    if (files.some(file => isPrivateGraphicsBackupPath(file.path))) {
+      await fsp.mkdir(path.join(pending, privateGraphicsDirectory), { mode: 0o700 });
+    }
     for (const file of files) await fsp.copyFile(path.join(local, file.path), path.join(pending, file.path), constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
     await fsp.copyFile(path.join(local, 'manifest.json'), path.join(pending, 'manifest.json'), constants.COPYFILE_EXCL);
     for (const file of files) await assertHash(path.join(pending, file.path), file.sha256);
@@ -312,9 +317,9 @@ export async function primaryBackupBundleReader(dataDir: string, entry: Entry) {
   if (!root.isDirectory() || root.isSymbolicLink()) throw new Error('Invalid primary backup artifact');
   return async (relative: string, output: string, maxBytes: number) => {
     const source = path.join(artifact, relative);
-    if (relative.startsWith('uploads/')) {
-      const uploads = await fsp.lstat(path.join(artifact, 'uploads'));
-      if (!uploads.isDirectory() || uploads.isSymbolicLink()) throw new Error('Invalid primary backup uploads');
+    if (relative.startsWith('uploads/') || isPrivateGraphicsBackupPath(relative)) {
+      const directory = await fsp.lstat(path.join(artifact, path.dirname(relative)));
+      if (!directory.isDirectory() || directory.isSymbolicLink()) throw new Error('Invalid primary backup subdirectory');
     }
     const stat = await fsp.lstat(source);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes) throw new Error('Invalid primary backup file');

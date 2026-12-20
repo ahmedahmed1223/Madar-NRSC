@@ -59,6 +59,8 @@ const operations = {
   sync: ({ sync, auth, ip }: Context, { op }: { op: SyncOp }) => sync.applyBusinessOperation(auth, op, ip),
   restore: ({ sync, auth, ip }: Context, { collection, id, baseV }: { collection: TrashCollection; id: string; baseV: number }) =>
     sync.restoreTrashLocal(auth, collection, id, baseV, ip),
+  purgeTrash: ({ sync, auth, ip }: Context, { collection, id, baseV }: { collection: TrashCollection; id: string; baseV: number }) =>
+    sync.purgeTrashLocal(auth, collection, id, baseV, ip),
   createAccount: ({ sync, auth, ip }: Context, { id, profile, credentials }: { id: string; profile: Record<string, unknown>; credentials: AccountCredentials }) =>
     sync.createAccountLocal(auth, id, profile, credentials, ip),
   setupAdministrator: ({ db, auth, ip }: Context, input: { role: 'ADMIN' | 'SUPER_ADMIN'; id: string; fullName: string; email: string; hash: string; proof: PasswordPolicyProof }) => {
@@ -200,7 +202,7 @@ export function executeBusiness<K extends keyof Operations>(db: NewsroomDatabase
     const before = db.currentRev();
     const auth = currentBusinessActor(db, request.actor, true, request.command.kind === 'changeOwnPassword', experimentalTaskSync);
     if (!auth) {
-      if (request.command.kind === 'sync' || request.command.kind === 'restore' || request.command.kind === 'createAccount') {
+      if (request.command.kind === 'sync' || request.command.kind === 'restore' || request.command.kind === 'purgeTrash' || request.command.kind === 'createAccount') {
         return { result: sessionChanged as BusinessResult<K>, revision: before, collections: [] as CollectionName[] };
       }
       throw new BusinessWriteError(401, 'انتهت صلاحية الجلسة', 'SYNC_SESSION_CHANGED');

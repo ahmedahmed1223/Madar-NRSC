@@ -1,25 +1,23 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
+import { ArabicDateInput } from '../common/ArabicDateInput';
+import { basisZone, formatReadingTime } from '../../shared/dateFormat';
+import { addDaysIso, localDateString } from '../../shared/dates';
+import { bookingDayWindow } from '../../shared/bookingDay';
 import { archiveAchievementPage, archiveAchievementPageSize, archiveAchievementQuery, type ArchiveAchievementPage } from '../../shared/archiveAchievements';
 
 const labels = { uploaded: 'رُفعت', described: 'أُدخلت أو وُصفت لأول مرة', corrected: 'صُحّح توصيفها', uniqueMaterials: 'مواد فريدة' };
 const prefix = '/api/v1/media-archive/achievements';
 const dateField = 'min-w-0 w-full rounded border border-slate-300 bg-white px-2 py-2 text-sm';
 const button = 'min-h-11 rounded border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 disabled:opacity-50';
-const timestamp = new Intl.DateTimeFormat('ar', { dateStyle: 'short', timeStyle: 'short' });
-const day = 86_400_000;
-function localDate(d: Date) {
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-}
 function initialDates() {
-  const today = new Date();
-  return { from: localDate(new Date(today.getTime() - 29 * day)), to: localDate(today) };
+  const today = localDateString();
+  return { from: addDaysIso(today, -29), to: today };
 }
 function windowQuery(dates: { from: string; to: string }, offset: number) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dates.from) || !/^\d{4}-\d{2}-\d{2}$/.test(dates.to)) return null;
-  const from = new Date(dates.from + 'T00:00:00');
-  const to = new Date(dates.to + 'T00:00:00');
+  const from = new Date(bookingDayWindow(dates.from, basisZone()).start);
+  const to = new Date(bookingDayWindow(dates.to, basisZone()).end);
   if (!Number.isFinite(+from) || !Number.isFinite(+to) || dates.from > dates.to) return null;
-  to.setDate(to.getDate() + 1);
   return archiveAchievementQuery({ from: from.toISOString(), to: to.toISOString(), offset: String(offset) });
 }
 type Row = ArchiveAchievementPage['items'][number];
@@ -80,9 +78,9 @@ export function ArchiveAchievements({ capability, renderPreview }: {
         {open && <>
           <form className="grid min-w-0 grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,12rem)_auto]"
             onSubmit={event => { event.preventDefault(); if (valid) { setDates(draft); setOffset(0); setRevision(value => value + 1); } }}>
-            <label className="min-w-0 text-sm">من تاريخ<input type="date" dir="ltr" className={dateField}
+            <label className="min-w-0 text-sm">من تاريخ<ArabicDateInput aria-label="من تاريخ" className={dateField}
               value={draft.from} onChange={event => setDraft({ ...draft, from: event.currentTarget.value })} required /></label>
-            <label className="min-w-0 text-sm">إلى تاريخ<input type="date" dir="ltr" className={dateField}
+            <label className="min-w-0 text-sm">إلى تاريخ<ArabicDateInput aria-label="إلى تاريخ" className={dateField}
               value={draft.to} onChange={event => setDraft({ ...draft, to: event.currentTarget.value })} required /></label>
             <button type="submit" className={button + ' col-span-2 sm:col-span-1 sm:justify-self-start'} disabled={!valid || pending}>تطبيق الفترة</button>
             <p className="col-span-2 text-xs text-slate-600 sm:col-span-3">تشمل الفترة كامل اليوم الأخير بحسب توقيت جهازك.</p>
@@ -97,13 +95,13 @@ export function ArchiveAchievements({ capability, renderPreview }: {
                 <dt className="text-xs font-medium text-slate-700">{labels[key]}</dt><dd className="text-lg font-bold tabular-nums">{page.counts[key]}</dd>
               </div>)}
             </dl>
-            <p className="text-sm">آخر قراءة {timestamp.format(readAt)} · {page.total} حركة. تُحسب المادة مرة واحدة ضمن موادك ولو شارك فيها زملاء، وتظهر عملياتك عليها منفصلة في السجل.</p>
+            <p className="text-sm">آخر قراءة <bdi>{formatReadingTime(new Date(readAt))}</bdi> · {page.total} حركة. تُحسب المادة مرة واحدة ضمن موادك ولو شارك فيها زملاء، وتظهر عملياتك عليها منفصلة في السجل.</p>
             {page.total === 0 ? <p role="status">لا توجد إنجازات مسجّلة في هذه الفترة.</p> : <>
               <ul className="divide-y divide-slate-200 rounded border border-slate-200">
                 {page.items.map(row => <li key={rowKey(row)} className="flex min-w-0 flex-wrap items-center justify-between gap-2 p-2.5">
                   <div className="min-w-0 grow basis-48 space-y-1">
                     <p dir="auto" className="wrap-anywhere font-semibold">{row.title}</p>
-                    <p className="wrap-anywhere text-xs text-slate-700">{labels[row.action]} · {timestamp.format(new Date(row.performedAt))}
+                    <p className="wrap-anywhere text-xs text-slate-700">{labels[row.action]} · <bdi>{formatReadingTime(row.performedAt)}</bdi>
                       {row.folder && <> · <bdi>{row.folder}</bdi></>}
                       {row.state === 'uploaded_only' && <> · رُفعت؛ لم يُؤكَّد توثيق الأرشفة</>}
                     </p>

@@ -919,6 +919,22 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  /** Include restorable rows. Narrow the scan in SQL before inspecting embedded references. */
+  hasTrashReference(collections: readonly CollectionName[], id: string, matches: (data: Record<string, unknown>) => boolean): boolean {
+    if (!collections.length) return false;
+    const query = this.db.prepare(`SELECT id, collection, data FROM entities WHERE collection IN (${collections.map(() => '?').join(',')})
+      AND deleted = 0 AND instr(data, ?) > 0 AND (collection > ? OR (collection = ? AND id > ?))
+      ORDER BY collection, id LIMIT 50`);
+    let cursor = { collection: '', id: '' };
+    for (;;) {
+      const rows = query.all(...collections, JSON.stringify(id), cursor.collection, cursor.collection, cursor.id) as
+        { id: string; collection: string; data: string }[];
+      if (rows.some(row => matches(JSON.parse(row.data)))) return true;
+      if (rows.length < 50) return false;
+      cursor = rows[rows.length - 1];
+    }
+  }
+
   listTrashPageAfter(collections: readonly CollectionName[], after: TrashPagePosition | null, limit: number,
     order: 'newest' | 'oldest' = 'newest') {
     if (collections.length === 0) return [];

@@ -9,7 +9,16 @@ test('personal welcome and notes position persist after reopening the dashboard'
     const name = await welcome.locator('bdi').textContent();
     expect(name?.trim().length).toBeGreaterThan(0);
     const button = page.getByRole('complementary', { name: 'ملصقاتي' }).getByRole('button', { name: /^ملاحظاتي/ });
+    await expect(page.locator('.workspace-topbar .pinned-notes-dock button')).toBeVisible();
+    const headerButton = (await button.boundingBox())!;
+    await page.mouse.move(headerButton.x + 12, headerButton.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(155, 380, { steps: 8 });
+    await page.mouse.up();
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    await expect.poll(async () => Math.round((await button.boundingBox())!.y)).toBe(368);
     await button.click();
+    await expect(page.getByLabel('موضع الزر')).toHaveValue('free');
     await page.getByLabel('موضع الزر').selectOption('topStart');
     await page.getByRole('button', { name: 'إخفاء الملصقات' }).click();
     await page.reload();

@@ -28,7 +28,7 @@ interface AvatarProps {
  * loaded, and stay when there is no image or it fails (no empty box on a slow network).
  */
 export const Avatar: React.FC<AvatarProps> = ({ src, name, className = 'w-8 h-8 rounded-full' }) => {
-  const usable = !!src && !/\/avatar\.svg$/.test(src);
+  const usable = !!src?.trim() && !/\/avatar\.svg$/.test(src);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {

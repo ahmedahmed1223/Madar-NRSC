@@ -1,3 +1,8 @@
+import { ApprovedOgrafPicker } from '../components/bulletins/ApprovedOgrafPicker';
+import { ApprovedOgrafFields } from '../components/bulletins/ApprovedOgrafFields';
+import { boundStaticOgrafSchema } from '../shared/ografEditorialFields';
+import { sameApprovedOgrafReference, type ApprovedOgrafReference } from '../shared/ografStory';
+import type { BoundStaticOgrafUsage } from '../types';
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { NewsRundownAction } from '../components/news/NewsRundownAction';
 import { notify } from '../services/notify';
@@ -175,6 +180,13 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [summary, setSummary] = useState('');
   const [content, setContent] = useState('');
   const [digitalDraft, setDigitalDraft] = useState(() => digitalCopyOf(newsItem?.digitalPackage));
+  const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
+  const [grafDraft, setGrafDraft] = useState<BoundStaticOgrafUsage | null>(newsItem?.approvedOgrafUsage ?? null);
+  const pickGraf = (reference: ApprovedOgrafReference | null) => {
+    if (!sameApprovedOgrafReference(reference, grafDraft?.reference)) {
+      setGrafDraft(reference ? { mode: 'static', reference, values: [] } : null);
+    }
+  };
   const categoryOptions = useMemo(() => categoryTree(categories).filter(({ category }) => !category.mergedIntoId || category.id === newsItem?.categoryId), [categories, newsItem?.categoryId]);
   const [categoryId, setCategoryId] = useState('');
   const [editorialFlagId, setEditorialFlagId] = useState('');
@@ -268,12 +280,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     return { words: spoken.words, chars, readingSeconds: spoken.seconds, timeFormatted: spoken.clock, label: spoken.label };
   }, [summary, content]);
 
+  const normalizedGrafDraft = grafDraft ? { ...grafDraft,
+    values: grafDraft.values.map(field => ({ ...field, text: field.text.trim() })).filter(field => field.text) } : null;
   const formFields = () => ({
     title,
     shortTitle,
     summary,
     content,
     digitalDraft,
+    ...(studioPilot ? { grafDraft: normalizedGrafDraft } : {}),
     categoryId,
     editorialFlagId,
     sourceId,
@@ -359,6 +374,13 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     if (parsed.summary !== undefined) setSummary(parsed.summary);
     if (parsed.content !== undefined) setContent(parsed.content);
     if (parsed.digitalDraft !== undefined) setDigitalDraft(digitalCopyOf(parsed.digitalDraft));
+    if (studioPilot && parsed.grafDraft !== undefined) {
+      if (parsed.grafDraft === null) setGrafDraft(null);
+      else {
+        const parsedGraphics = boundStaticOgrafSchema.safeParse(parsed.grafDraft);
+        if (parsedGraphics.success) setGrafDraft(parsedGraphics.data);
+      }
+    }
     if (parsed.categoryId !== undefined) setCategoryId(parsed.categoryId);
     if (typeof parsed.editorialFlagId === 'string') setEditorialFlagId(parsed.editorialFlagId);
     if (parsed.sourceId !== undefined) setSourceId(parsed.sourceId);
@@ -449,6 +471,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       summary: item.summary || '',
       content: item.content || '',
       digitalDraft: digitalCopyOf(item.digitalPackage),
+      ...(studioPilot ? { grafDraft: item.approvedOgrafUsage ?? null } : {}),
       categoryId: item.categoryId || '',
       editorialFlagId: item.editorialFlagId || '',
       sourceId: item.sourceId || '',
@@ -474,6 +497,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setSummary(fields.summary);
     setContent(fields.content);
     setDigitalDraft(fields.digitalDraft);
+    setGrafDraft(item.approvedOgrafUsage ?? null);
     setCategoryId(fields.categoryId);
     setEditorialFlagId(fields.editorialFlagId);
     setSourceId(fields.sourceId);
@@ -507,6 +531,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         summary: '',
         content: '',
         digitalDraft: digitalCopyOf(),
+        ...(studioPilot ? { grafDraft: null } : {}),
         categoryId: categories.find(row => !row.mergedIntoId)?.id || '',
         editorialFlagId: '',
         sourceId: sources[0]?.id || '',
@@ -528,6 +553,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       };
       setEmbargoUntil('');
       setEmbargoNote('');
+      setGrafDraft(null);
       setCategoryId(fields.categoryId);
       setEditorialFlagId(fields.editorialFlagId);
       setSourceId(fields.sourceId);
@@ -564,6 +590,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const canEditContent = editableStory && !lockedByOther && !(workspaceDraftId && saving);
   /** Read-only: every field shows the text without accepting input. */
   const ro = !canEditContent;
+  const canBindDraft = newsItem?.status === 'DRAFT' && !newsItem.stationId && !newsItem.approvedOgrafUsage &&
+    !newsItem.deskAssignment && !newsItem.breakingRequest && newsItem.authorId === currentUser.id;
+  const mayEditNewsGraf = studioPilot && !ro && !isFieldForm && can('media.view') && !!currentUser.stationId &&
+    (!newsItem || ((newsItem.status === 'DRAFT' || newsItem.status === 'IN_PROGRESS' || newsItem.status === 'NEEDS_REVISION') &&
+     (newsItem.stationId === currentUser.stationId || canBindDraft)));
   const reviewBlock = newsItem && newsApprovalBlock(newsItem, currentUser.id, defaults);
   const urgentException = !!(reviewBlock && newsItem && urgentApprovalAllowed(newsItem, defaults));
   const followup = newsItem?.revisionFollowup;
@@ -698,6 +729,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     newsItem?.embargoUntil && toLocalInputValue(newsItem.embargoUntil) === embargoUntil
       ? newsItem.embargoUntil : newsWallInstant(embargoUntil);
   const buildPayload = () => {
+    const approvedOgrafUsage = normalizedGrafDraft;
     const selectedCat = categories.find((c) => c.id === categoryId);
     const selectedSrc = sources.find((src) => src.id === sourceId);
     return {
@@ -707,6 +739,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       summary,
       content,
       digitalPackage: hasDigitalCopy(digitalDraft) || newsItem?.digitalPackage ? digitalDraft : undefined,
+      ...(studioPilot && (approvedOgrafUsage || newsItem?.approvedOgrafUsage) ? { approvedOgrafUsage } : {}),
+      ...(mayEditNewsGraf && canBindDraft && approvedOgrafUsage ? { stationId: currentUser.stationId } : {}),
       categoryId,
       categoryName: selectedCat?.nameAr || '',
       editorialFlagId: editorialFlagId || undefined,
@@ -786,6 +820,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       notify({ type: 'warning', title: 'راجع مقاطع الفيديو', message: badClip });
       document.querySelector('[data-testid="news-videos"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return null;
+    }
+    if (canBindDraft && mayEditNewsGraf && grafDraft && !extra.digitalPackage?.requestApproval) {
+      const station = stationsOf(apiService.getSettings()).find(s => s.id === currentUser.stationId)?.name ?? currentUser.stationId;
+      if (!await confirmDialog({
+        title: 'ربط المسودة بالمحطة',
+        message: `لم تُحدّد محطة لهذه المسودة. سيؤدي حفظ قالب الجرافيك إلى ربط الخبر بمحطة «${station}». هل تريد المتابعة؟`,
+        confirmLabel: 'ربط وحفظ',
+        cancelLabel: 'متابعة التحرير',
+      }) || savingRef.current) return null;
     }
     const snapshot = JSON.stringify(formFields());
     persistDraft();
@@ -1811,6 +1854,16 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             onSave={() => void saveContent(true)}
             onApprove={() => void saveContent(true, { digitalPackage: { ...digitalDraft, requestApproval: true } })}
           />
+
+          {studioPilot && (mayEditNewsGraf || grafDraft) && <div className="min-w-0 space-y-3">
+            <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
+              value={grafDraft?.reference ?? null} onChange={pickGraf} editable={mayEditNewsGraf && !saving} />
+            {grafDraft && <ApprovedOgrafFields
+              key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, grafDraft.reference.candidateId, grafDraft.reference.revision])}
+              reference={grafDraft.reference} draft={{ mode: 'static', values: grafDraft.values, start: '', end: '' }}
+              onChange={draft => setGrafDraft(current => current && { ...current, values: draft.values })}
+              context="news" editable={mayEditNewsGraf && !saving} />}
+          </div>}
 
           {/* Embargo */}
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-2">

@@ -127,6 +127,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const rangeKey = date + '/' + days;
   const setDate = (value: string) => setSelectedDate(value === today ? undefined : value);
   const [form, setForm] = useState<NewForm | null>(null);
+  const [titleIssue, setTitleIssue] = useState(false);
   const [formatDraft, setFormatDraft] = useState<FormatDraft | null>(null);
   const formatAttempt = React.useRef({ id: '', version: 0 });
   const [savingFormat, setSavingFormat] = useState(false);
@@ -184,7 +185,8 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const editors = users.filter((u) => RbacService.hasPermission(u, 'bulletins.edit') || RbacService.hasPermission(u, 'bulletins.approve'));
   const presenters = users.filter((u) => departmentIdOf(u) === 'presenters');
 
-  const openNew = () =>
+  const openNew = () => {
+    setTitleIssue(false);
     setForm({
       title: '',
       kind: 'MAIN',
@@ -197,6 +199,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
       start: formats.length ? 'FORMAT' : 'BLANK',
       formatId: formats[0]?.id || '',
     });
+  };
 
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -204,8 +207,15 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const submitNew = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form || creating) return;
+    const title = form.title.trim();
+    if (!title) {
+      setTitleIssue(true);
+      const titleField = e.currentTarget.querySelector<HTMLInputElement>('#bulletin-title');
+      titleField?.focus();
+      return;
+    }
     const base: Partial<Bulletin> = {
-      title: form.title.trim() || `${bulletinKindName(form.kind, settings)} ${form.startTime}`,
+      title,
       kind: form.kind,
       date: form.date,
       startTime: form.startTime,
@@ -720,10 +730,17 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               )}
             </fieldset>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block text-xs font-bold text-slate-700">
-                عنوان النشرة
-                <input id="bulletin-title" data-autofocus value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="مثال: نشرة الثامنة" className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-bold" />
-              </label>
+              <div>
+                <label htmlFor="bulletin-title" className="block text-xs font-bold text-slate-700">عنوان النشرة</label>
+                <input id="bulletin-title" data-autofocus value={form.title} onChange={e => {
+                  const title = e.target.value;
+                  setForm({ ...form, title });
+                  if (title.trim()) setTitleIssue(false);
+                }} aria-required="true" aria-invalid={titleIssue ? true : undefined}
+                  aria-describedby={titleIssue ? 'bulletin-title-error' : undefined} placeholder="مثال: نشرة الثامنة"
+                  className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-bold aria-[invalid=true]:border-red-600" />
+                {titleIssue && <p id="bulletin-title-error" role="alert" className="mt-1 text-xs font-semibold text-red-700">أدخل عنوان النشرة.</p>}
+              </div>
               <label className="block text-xs font-bold text-slate-700">
                 النوع
                 <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as BulletinKind })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white">

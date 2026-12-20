@@ -109,6 +109,22 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const activeNavRef = useRef(activeNav);
   activeNavRef.current = activeNav;
   const permissionDirty = useRef(false);
+  const graphicsLeave = useRef<(() => Promise<boolean>) | null>(null);
+  const graphicsLeaving = useRef(false);
+  const guardGraphicsLeave = (next: () => void) => {
+    const check = graphicsLeave.current;
+    if (!check || graphicsLeaving.current) return false;
+    void check().then(discard => {
+      if (check !== graphicsLeave.current) return;
+      if (discard) {
+        graphicsLeaving.current = true;
+        try { next(); } finally { graphicsLeaving.current = false; }
+      } else if (!sameScreenAddress(browserAddress(), routePathRef.current)) {
+        writeBrowserHistory('replace', { nrcsRoute: routePathRef.current }, routePathRef.current);
+      }
+    });
+    return true;
+  };
   const permissionNavigationPending = useRef(false);
   const confirmPermissionNavigation = (navigate: () => void, enteringAir = false) => {
     if (permissionNavigationPending.current) return;
@@ -153,6 +169,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     return true;
   };
   const setActiveNav = (target: string) => {
+    if (target !== activeNavRef.current && guardGraphicsLeave(() => setActiveNav(target))) return;
     if (activeNavRef.current === 'on-air' && guardAirSwitch(target, () => setActiveNavState(target))) return;
     if (target === activeNavRef.current || !permissionDirty.current) { setActiveNavState(target); return; }
     confirmPermissionNavigation(() => setActiveNavState(target));
@@ -172,6 +189,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [createTarget, setCreateTarget] = useState<'programs' | 'episodes' | 'tasks' | 'cards' | null>(null);
   const clearCreateTarget = useCallback(() => setCreateTarget(null), []);
   const openCreate = (target: NonNullable<typeof createTarget>, programId: string | null = null) => {
+    if (guardGraphicsLeave(() => openCreate(target, programId))) return;
     if (target === 'episodes') setFilterProgramId(programId);
     if (target === 'programs') setEditProgramId(null);
     setFocusId(null);
@@ -187,6 +205,29 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [mobileWorkspaceTabsOpen, setMobileWorkspaceTabsOpen] = useState(false);
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
   const [workspaceOpenRequest, requestAssistant] = useState<string>();
+  useEffect(() => {
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('[aria-modal="true"], [role="menu"], [aria-expanded="true"][aria-haspopup]')) return;
+      const options = [...document.querySelectorAll<HTMLElement>('details[data-dismiss-inline][open], button[data-dismiss-inline]:enabled')].filter(el => el.getClientRects().length);
+      const target = options.find(el => el.closest('form, details')?.contains(document.activeElement)) ?? options.at(-1);
+      if (!target) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (target instanceof HTMLDetailsElement) { target.open = false; target.querySelector('summary')?.focus(); }
+      else if (target.dataset.dismissInline === 'dirty') {
+        void confirmDialog({
+          title: 'إلغاء التعديلات؟',
+          message: 'لم تُحفظ تغييراتك بعد. سيؤدي إغلاق النموذج إلى فقدها.',
+          confirmLabel: 'إغلاق دون حفظ',
+          cancelLabel: 'متابعة التحرير',
+          danger: true,
+        }).then(discard => { if (discard && target.isConnected) target.click(); });
+      } else target.click();
+    };
+    window.addEventListener('keydown', dismiss, true);
+    return () => window.removeEventListener('keydown', dismiss, true);
+  }, []);
+  const [tourOfferSlot, setTourOfferSlot] = useState<HTMLDivElement | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [tickerSettings, setTickerSettings] = useState(false);
   // Shared across all workstations and enforced by the server.
@@ -559,6 +600,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     const route = parsePath(nav);
     const { view, id } = route;
     if (!skipAirPrompt && !permissionDirty.current && guardAirSwitch(view, () => openLinkRef.current(nav, true))) return;
+    if ((view !== 'media' || id !== 'graphics-studio') && guardGraphicsLeave(() => openLinkRef.current(nav, skipAirPrompt))) return;
     const sameNews = view === 'news' && id === selectedNewsItem?.id;
     if (!sameNews && recordEditor.current && !recordEditor.current.prepareSwitch()) {
       if (!sameScreenAddress(browserAddress(), routePathRef.current)) {
@@ -1413,6 +1455,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           <main id="app-main" tabIndex={-1} data-layout={workspaceLayoutFor(activeNav, Boolean(activeBulletinId))}
             style={workspaceStyle}
             className="workspace-content flex-1 w-full mx-auto pb-12">
+            {screenAllowed && activeNav === 'dashboard' && <div ref={setTourOfferSlot} className="mb-4 empty:hidden" />}
             <ViewErrorBoundary key={`${activeNav}:${activeBulletinId || ''}:${selectedEpisodeId || ''}`} onHome={() => setActiveNav('dashboard')}>
             <Suspense
               fallback={<div role="status" className="workspace-loading text-sm font-semibold text-slate-600">جارٍ تحميل {screenTitle(activeNav).split(' · ')[0]}…</div>}
@@ -1794,7 +1837,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
 
             {activeNav === 'media' && (
-              <MediaLibrarySections focusId={focusId} user={currentUser}><MediaLibraryView
+              <MediaLibrarySections focusId={focusId} user={currentUser} graphicsLeave={graphicsLeave}><MediaLibraryView
                 mediaAssets={mediaAssets}
                 currentUser={currentUser}
                 onUploadMedia={handleUploadMedia}
@@ -1962,7 +2005,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         </div>
       </div>
 
-      <TourHost currentUser={currentUser} />
+      <TourHost currentUser={currentUser} offerSlot={tourOfferSlot} />
       {workspaceScope && draftDatabase && assistantAvailable && (
         <div hidden={isMobileSidebarOpen} inert={isMobileSidebarOpen || undefined} className={isMobileSidebarOpen ? 'hidden' : 'contents'}>
         <Suspense fallback={null}>

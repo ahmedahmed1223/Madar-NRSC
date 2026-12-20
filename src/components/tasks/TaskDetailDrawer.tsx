@@ -507,7 +507,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 )}
               </div>
               <h2 id={titleId} ref={headingRef} tabIndex={inline ? -1 : undefined} className="text-base sm:text-lg font-bold text-slate-900 leading-snug wrap-anywhere">
-                {task.title}
+                <bdi dir="auto" className="[overflow-wrap:anywhere]">{task.title}</bdi>
               </h2>
             </div>
 

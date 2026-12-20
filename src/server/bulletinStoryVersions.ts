@@ -6,19 +6,28 @@ import type { NewsroomDatabase } from './db';
 import { canRead } from './policy';
 
 const SERVER_FIELDS = new Set(['id', 'updatedAt', 'createdAt', 'writerId', 'writerName', 'approvals', 'approvedById', 'approvedByName', 'approvedAt', 'mediaReview']);
-const RESTORE_FIELDS = ['slug', 'type', 'storyKindId', 'anchorName', 'script', 'clipMediaId', 'clipUrl', 'clipSeconds', 'manualSeconds', 'graphics', 'ografCue',
+const RESTORE_FIELDS = ['slug', 'type', 'storyKindId', 'anchorName', 'script', 'clipMediaId', 'clipUrl', 'clipSeconds', 'manualSeconds', 'graphics', 'ografCue', 'approvedOgraf', 'approvedOgrafUsage',
   'directorNotes', 'remoteGuest'] as const satisfies readonly (keyof BulletinStory)[];
 
 /** Changes between the form's starting revision and its submitted content. */
-export function reconcileBulletinStory(base: Record<string, unknown>, current: Record<string, unknown>, incoming: Record<string, unknown>) {
+export function reconcileBulletinStory(base: Record<string, unknown>, current: Record<string, unknown>, incoming: Record<string, unknown>): { data: Record<string, unknown>; rankOnly: boolean } | null {
   const keys = [...new Set([...Object.keys(base), ...Object.keys(incoming)])]
-    .filter(key => !SERVER_FIELDS.has(key) && (key !== 'customFieldValues' || Object.hasOwn(incoming, key)) && !isDeepStrictEqual(base[key], incoming[key]));
+    .filter(key => !SERVER_FIELDS.has(key) && (!['customFieldValues', 'approvedOgrafUsage'].includes(key) || Object.hasOwn(incoming, key)) && !isDeepStrictEqual(base[key], incoming[key]));
   const conflicts = keys.some(key => !isDeepStrictEqual(base[key], current[key]) && !isDeepStrictEqual(incoming[key], current[key]));
   // An editorial decision is about the script and sign-offs the editor actually reviewed.
   const approvalChanged = keys.includes('status') && (storyContentChanged(base, current) ||
     base.newsUpdatedAt !== current.newsUpdatedAt || !isDeepStrictEqual(base.approvals, current.approvals));
-  if (conflicts || approvalChanged || !isDeepStrictEqual(base.deletedAt, current.deletedAt)) return null;
-  return { data: { ...current, ...Object.fromEntries(keys.map(key => [key, incoming[key]])) }, rankOnly: keys.length === 1 && keys[0] === 'rank' };
+  const legacyRebind = keys.includes('approvedOgraf') && !Object.hasOwn(incoming, 'approvedOgrafUsage');
+  // A template and its field values share a revision. Never combine fields
+  // authored for A with a concurrently selected B, even if the keys match.
+  const graphics = ['approvedOgraf', 'approvedOgrafUsage'];
+  const graphicsConflict = graphics.some(key => keys.includes(key)) &&
+    graphics.some(key => !isDeepStrictEqual(base[key] ?? null, current[key] ?? null)) &&
+    graphics.some(key => !isDeepStrictEqual(incoming[key] ?? null, current[key] ?? null));
+  if (conflicts || approvalChanged || !isDeepStrictEqual(base.deletedAt, current.deletedAt) ||
+      graphicsConflict) return null;
+  const clearOldUsage = legacyRebind && current.approvedOgrafUsage != null ? { approvedOgrafUsage: null } : {};
+  return { data: { ...current, ...clearOldUsage, ...Object.fromEntries(keys.map(key => [key, incoming[key]])) }, rankOnly: keys.length === 1 && keys[0] === 'rank' };
 }
 
 export function bulletinStoryVersionAccess(db: NewsroomDatabase, auth: AuthContext, bulletinId: string, storyId: string) {

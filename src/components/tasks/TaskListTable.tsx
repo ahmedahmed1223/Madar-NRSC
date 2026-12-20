@@ -458,7 +458,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                       onClick={() => onSelectTask(t.id)}
                       className="text-right hover:text-blue-700 hover:underline @max-[54rem]/task-list:text-sm focus-visible:outline-2 focus-visible:outline-blue-500 rounded"
                     >
-                      {t.title}
+                      <bdi dir="auto" className="[overflow-wrap:anywhere]">{t.title}</bdi>
                     </button>
                     {categoryBadge(t)}
                     {(t.checklist?.length ?? 0) > 0 && (

@@ -209,7 +209,7 @@ export const FormPage: React.FC<FormPageProps> = ({
           {closeLabel ?? 'رجوع'}
         </button>
         <div className="min-w-0 pt-0.5 wrap-anywhere">
-          <h1 className="strap form-page-title inline-block! max-w-full wrap-anywhere">{title}</h1>
+          <h1 className="form-page-title text-slate-900 inline-block! max-w-full wrap-anywhere">{title}</h1>
           {subtitle && <p className="max-w-prose text-sm leading-relaxed text-slate-600 mt-1">{subtitle}</p>}
         </div>
       </div>

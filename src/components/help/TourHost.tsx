@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import type { User } from '../../types';
 import { RbacService } from '../../services/rbacService';
@@ -30,7 +31,7 @@ function findTarget(selector?: string): HTMLElement | null {
  * a card beside it. Keyboard: arrows move, Escape ends. On the first sign-in it offers the basic
  * tour once.
  */
-export const TourHost: React.FC<{ currentUser: User }> = ({ currentUser }) => {
+export const TourHost: React.FC<{ currentUser: User; offerSlot: HTMLElement | null }> = ({ currentUser, offerSlot }) => {
   const [tour, setTour] = useState<Tour | null>(null);
   const [index, setIndex] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
@@ -138,12 +139,15 @@ export const TourHost: React.FC<{ currentUser: User }> = ({ currentUser }) => {
   }, [tour, index]);
 
   if (!tour || !step) {
-    if (!offer) return null;
-    return (
-      <section aria-labelledby="tour-offer-title" className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:left-5 sm:w-96 z-[60] bg-white border border-slate-200 rounded-xl shadow-xl p-4 space-y-3">
-        <h2 id="tour-offer-title" className="strap text-base">جولة سريعة على «مدار»؟</h2>
-        <p className="text-sm text-slate-700 leading-6">دقيقة واحدة تعرّفك بالقائمة والبحث والإشعارات والمراسلات. تجدها لاحقاً في «المساعدة».</p>
-        <div className="flex gap-2">
+    if (!offer || !offerSlot) return null;
+    // Keep the passive invitation in the dashboard flow. Only a tour the user starts is modal.
+    return createPortal(
+      <section aria-labelledby="tour-offer-title" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+        <div className="min-w-0 space-y-1">
+          <h2 id="tour-offer-title" className="strap text-base">جولة سريعة على «مدار»؟</h2>
+          <p className="text-sm text-slate-700 leading-6">دقيقة واحدة تعرّفك بالقائمة والبحث والإشعارات والمراسلات. تجدها لاحقاً في «المساعدة».</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => { closeOffer(); start('basics'); }} className="min-h-11 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold">
             ابدأ الجولة
           </button>
@@ -151,7 +155,7 @@ export const TourHost: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             لاحقاً
           </button>
         </div>
-      </section>
+      </section>, offerSlot
     );
   }
 

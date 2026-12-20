@@ -32,4 +32,15 @@ describe('selective news recovery', () => {
     expect(selectedDraftFields(current, fields, ['videos'])).toMatchObject({ videos: [{ url: '/test.mp4' }] });
     expect(draftDifferences(current, draft, true).map(f => f.key)).toContain('fieldLine');
   });
+
+  it('restores approved graphics and their revision as one selected field', () => {
+    const reference = { candidateId: '134679ab-de12-4334-9777-123456789abc', revision: 2 };
+    const current = { grafDraft: null, title: 'عنوان' };
+    const next = { mode: 'static', reference, values: [{ key: 'guest', text: 'ليلى أمين' }] };
+    const fields = draftDifferences(current, { grafDraft: next, title: 'مسودة' }, false);
+    expect(selectedDraftFields(current, fields, ['grafDraft'])).toEqual({ grafDraft: next });
+    expect(draftDifferences(current, { grafDraft: { ...next, reference: { ...reference, revision: -1 } } }, false)).toEqual([]);
+    expect(selectedDraftFields({ grafDraft: next }, draftDifferences({ grafDraft: next }, { grafDraft: null }, false), ['grafDraft']))
+      .toEqual({ grafDraft: null });
+  });
 });

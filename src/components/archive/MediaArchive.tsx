@@ -8,6 +8,8 @@ import { confirmDialog } from '../../services/dialogs';
 import { navigateTo } from '../../services/uiEvents';
 import { archiveMediaKind, ArchiveImagePreview, ArchiveThumbnail, type ArchiveMedia } from './ArchiveMediaPreview';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ArabicDateInput } from '../common/ArabicDateInput';
+import { formatReadingTime } from '../../shared/dateFormat';
 import { parseTranscriptCue, transcriptTimecode } from './archiveTranscriptCue';
 import { ArchiveFocusLink } from './ArchiveFocusLink';
 import { ArchiveAchievements } from './ArchiveAchievements';
@@ -343,8 +345,8 @@ function Browser({ caps, attach, collect, overview, editorial }: {
             <select key={filter.label} aria-label={filter.label} className={field} value={filter.value} onChange={event => { first(); filter.set(event.target.value); }}>
               <option value="">{filter.label}</option>{filter.values.map(value => <option key={value}>{value}</option>)}
             </select>)}
-          <label className="grid min-w-0 gap-1 text-sm">فُهرس من <input className={field + ' w-full'} type="date" value={from} onChange={e => { first(); setFrom(e.target.value); }} /></label>
-          <label className="grid min-w-0 gap-1 text-sm">إلى <input className={field + ' w-full'} type="date" value={to} onChange={e => { first(); setTo(e.target.value); }} /></label>
+          <label className="grid min-w-0 gap-1 text-sm">فُهرس من <ArabicDateInput aria-label="فُهرس من" className={field + ' w-full'} value={from} onChange={e => { first(); setFrom(e.target.value); }} /></label>
+          <label className="grid min-w-0 gap-1 text-sm">إلى <ArabicDateInput aria-label="إلى" className={field + ' w-full'} value={to} onChange={e => { first(); setTo(e.target.value); }} /></label>
         </>}
       </div>}
       {filtersActive && <button type="button" className={button} onClick={clearFilters}><X size={16} aria-hidden="true" />مسح الفلاتر</button>}
@@ -409,7 +411,7 @@ function Browser({ caps, attach, collect, overview, editorial }: {
     </div>}
     {page?.coverage === 'provider_index' && <p className="text-sm">يعتمد البحث على فهرس التخزين. قد تتأخر الملفات الجديدة في الظهور.</p>}
     {page?.checkedAt && <div className="flex flex-wrap items-center gap-2 text-sm">
-      <time dateTime={page.checkedAt}>آخر قراءة {new Date(page.checkedAt).toLocaleString('ar')}</time>
+      <time dateTime={page.checkedAt}>آخر قراءة <bdi>{formatReadingTime(page.checkedAt)}</bdi></time>
       <button type="button" className={button} disabled={pending} onClick={() => setRefresh(value => value + 1)}><RefreshCcw size={15} aria-hidden="true" />تحديث النتائج</button>
     </div>}
     {page && !page.items.length && <p role="status">{page.nextCursor ? 'لا توجد نتائج في هذه الصفحة. تابع إلى الصفحة التالية.' : 'لا توجد نتائج مطابقة.'}</p>}

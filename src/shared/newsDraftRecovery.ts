@@ -1,3 +1,4 @@
+import { boundStaticOgrafSchema } from './ografEditorialFields';
 import { DIGITAL_FIELDS, digitalCopyOf } from './digitalPublishing';
 import { videosOf } from './newsVideos';
 import { wordDiff, type DiffRun } from './textDiff';
@@ -47,6 +48,17 @@ export function draftDifferences(current: Record<string, unknown>, draft: Record
     const value = key === 'videos' && !draft.videos && typeof draft.videoUrl === 'string'
       ? videosOf({ videoUrl: draft.videoUrl }) : draft[key];
     add(key, label, current[key], value);
+  }
+  const graf = draft.grafDraft === null ? null : boundStaticOgrafSchema.safeParse(draft.grafDraft);
+  if ((graf === null || graf.success) && JSON.stringify(current.grafDraft ?? null) !== JSON.stringify(graf && graf.success ? graf.data : null)) {
+    const value = graf && graf.success ? graf.data : null;
+    const names = (input: unknown) => {
+      const item = boundStaticOgrafSchema.safeParse(input);
+      return item.success ? 'مراجعة ' + item.data.reference.revision + ' · ' +
+        (item.data.values.map(field => field.text).join('، ') || 'حقول فارغة') : 'بدون قالب';
+    };
+    result.push({ key: 'grafDraft', label: 'قالب الجرافيك وحقوله', value,
+      runs: [{ kind: 'del', text: names(current.grafDraft) }, { kind: 'add', text: names(value) }] });
   }
   const digital = digitalCopyOf(current.digitalDraft as ReturnType<typeof digitalCopyOf>);
   if (draft.digitalDraft && typeof draft.digitalDraft === 'object') {

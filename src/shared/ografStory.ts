@@ -1,3 +1,4 @@
+import { sameOgrafEditorialUsage, type OgrafEditorialUsage } from './ografEditorialFields';
 import { storyOgrafTemplates } from './ografTemplateCatalog.mjs';
 
 export { storyOgrafTemplates };
@@ -32,9 +33,21 @@ export function ografCueError(cue: unknown, duration?: number, hasClip?: boolean
   return null;
 }
 
-type CueSource = { ografCue?: StoryOgrafCue | null; clipMediaId?: string; clipUrl?: string; clipSeconds?: number };
+/** A data-only pointer; rendering and the default 8.8 cue are separate. */
+const episodeOgrafPreparation = new Set(['PLANNING', 'IN_PREPARATION', 'PREPARING', 'EDITING']);
+export const episodeOgrafIsEditable = (status: string) => episodeOgrafPreparation.has(status);
+
+export type ApprovedOgrafReference = { candidateId: string; revision: number };
+export function sameApprovedOgrafReference(a?: ApprovedOgrafReference | null, b?: ApprovedOgrafReference | null) {
+  return a == null ? b == null : b != null && a.candidateId === b.candidateId && a.revision === b.revision;
+}
+type CueSource = { approvedOgrafUsage?: OgrafEditorialUsage | null; approvedOgraf?: ApprovedOgrafReference | null; ografCue?: StoryOgrafCue | null; clipMediaId?: string; clipUrl?: string; clipSeconds?: number };
 export function ografRevisionChanged(before: CueSource | null | undefined, after: CueSource) {
-  if (!before || (!before.ografCue && !after.ografCue)) return false;
+  if (!before) return false;
+  if (!sameApprovedOgrafReference(before.approvedOgraf, after.approvedOgraf) ||
+      !sameOgrafEditorialUsage(before.approvedOgrafUsage, after.approvedOgrafUsage)) return true;
+  const pinned = before.approvedOgraf != null || after.approvedOgraf != null;
+  if (!pinned && !before.ografCue && !after.ografCue) return false;
   const a = before.ografCue;
   const b = after.ografCue;
   return Boolean(a) !== Boolean(b) || (!!a && !!b && (

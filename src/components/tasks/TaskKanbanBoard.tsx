@@ -119,7 +119,7 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
             onClick={() => onSelectTask(t.id)}
             className="text-right text-xs font-bold text-slate-800 hover:text-blue-700 leading-snug w-full focus-visible:outline-2 focus-visible:outline-blue-500 rounded"
           >
-            {t.title}
+            <bdi dir="auto" className="[overflow-wrap:anywhere]">{t.title}</bdi>
           </button>
 
           {t.description && (

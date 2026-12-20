@@ -1,8 +1,11 @@
+import { checkNewsGraphics } from './newsGraphics';
 import { BOOKING_CONFLICT_MESSAGE } from '../shared/planning';
 import { cardAccountScopeKey } from './accountStationScope';
 import { PULLABLE_NEWS } from '../shared/newsRundown';
 import { coverageRecordAccess } from './coverageAccess';
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
+import { checkEpisodeGraphics } from './episodeGraphics';
+import { checkBulletinOgrafUsage } from './bulletinOgrafUsage';
 import { checkEpisodeNewsLinks } from './episodeNewsLinks';
 import { sanitizeChatInbox } from '../shared/chatInbox';
 import { chatReadsError, discardUnchangedLegacyChatReads } from '../shared/chat';
@@ -33,6 +36,8 @@ import { updateWorkReminders } from './workReminders';
 import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { supportTrack } from '../shared/trackSupport';
+import { sameApprovedOgrafReference } from '../shared/ografStory';
+import { approvedOgrafReferenceSchema, canAttachApprovedOgraf } from './graphicsStudioDraftsRouter';
 import { findShow } from '../shared/bulletins';
 import { alertCoverageFollowers } from './coverageFollowUp';
 import { alertForNewsKeywords } from './notifications';
@@ -55,7 +60,8 @@ import { prepareDigitalPackage } from '../shared/digitalPublishing';
 import { moduleForRecord, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
 import { moduleAllowed, moduleAllowsRecord } from './moduleAccess';
 import { isTaskTrashCollection, isTrashCollection } from '../shared/trash';
-import { canRestoreTrashRecord, trashScope } from './trash';
+import { canRestoreTrashRecord, hasTrashDependents, trashScope } from './trash';
+import { recordAuditEntry } from './businessAudit';
 import { SyncReject, isPlainObject, stampRequest, stampOnAir, stampBulletinStory, stampCue, stamp, stampMessage, stampTaskContextSnapshot, stampCardContextSnapshot } from './syncStampers';
 import { enrollReceiptEscalation } from './receiptEscalation';
 import { rehearseCanonicalTaskAuditReceipt } from './taskAutomationCanonicalReceipt';
@@ -74,6 +80,7 @@ export interface SyncMutationContext {
   dataDir: string;
   autoMedia?: { video: boolean };
   taskBlockedLedger?: boolean;
+  graphicsStudioDrafts?: boolean;
   lookup: (collection: CollectionName, id: string) => any;
   listData: (collection: CollectionName) => any[];
   visible: (auth: AuthContext, row: EntityRow, includeTaskTrash?: boolean) => boolean;
@@ -84,7 +91,9 @@ export interface SyncMutationContext {
 }
 
 /** One authorized write transaction. Reads, projections and SSE stay in SyncService. */
-export function applySyncMutation(context: SyncMutationContext, auth: AuthContext, op: SyncOp, ip?: string, restore = false, suppressTaskNotices = false): SyncOpResult {
+export function applySyncMutation(context: SyncMutationContext, auth: AuthContext, op: SyncOp, ip?: string, mode?: 'restore' | 'purge' | 'handover'): SyncOpResult {
+    // Only internal commands set the mode; it is never taken from a client sync operation.
+    const restore = mode === 'restore', purgeTrash = mode === 'purge', suppressTaskNotices = mode === 'handover';
     if (!isPlainObject(op) || !isCollectionName(op.c) || !['upsert', 'delete'].includes(op.op)) {
       return { ok: false, code: 'INVALID', message: 'عملية مزامنة غير صالحة' };
     }
@@ -98,7 +107,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
 
     try {
       return context.db.transaction(() => {
-        if (!restore && isPersonalSyncOp(op)) {
+        if (!restore && !purgeTrash && isPersonalSyncOp(op)) {
           const prepared = preparePersonalMutation(context.db, auth, op, MAX_ENTITY_BYTES);
           if ('result' in prepared) return prepared.result.ok
             ? { ok: true, row: context.readableRow(auth, prepared.result.row) }
@@ -164,9 +173,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'media' && before?.deletedAt && !restore && op.op === 'upsert') {
           return { ok: false, code: 'FORBIDDEN', message: 'استعد المادة من سلة المحذوفات قبل تعديلها' } as SyncOpResult;
         }
-        if (restore) {
-          if (!isTrashCollection(collection) || !trashScope(auth).includes(collection)) {
-            return { ok: false, code: 'FORBIDDEN', message: 'لا تملك صلاحية الاستعادة من هذا القسم' } as SyncOpResult;
+        if (restore || purgeTrash) {
+          if ((purgeTrash && (auth.user.role !== 'SUPER_ADMIN' || op.op !== 'delete')) ||
+              !isTrashCollection(collection) || !trashScope(auth).includes(collection)) {
+            return { ok: false, code: 'FORBIDDEN', message: 'لا تملك صلاحية هذه العملية في سلة المحذوفات' } as SyncOpResult;
           }
           if (!current || !before?.deletedAt || !canRestoreTrashRecord(auth, collection, before, context.lookup, context.listData)) {
             return { ok: false, code: 'NOT_FOUND', message: 'السجل غير موجود في سلة المحذوفات' } as SyncOpResult;
@@ -174,7 +184,17 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (current.v !== op.baseV) {
             return { ok: false, code: 'CONFLICT', message: 'تغيّر السجل، حدّث سلة المحذوفات ثم حاول مجدداً' } as SyncOpResult;
           }
-          op = { ...op, d: { ...before, deletedAt: null } };
+          if (purgeTrash) {
+            const settings = context.lookup('settings', SINGLETON_ID);
+            if (![before.stationId, before.ownerStationId].every(station => stationBindingVisible(auth, station, settings))) {
+              return { ok: false, code: 'FORBIDDEN', message: 'هذا السجل خارج نطاق إشرافك' } as SyncOpResult;
+            }
+            if (hasTrashDependents(context.db, collection, id)) {
+              return { ok: false, code: 'CONFLICT', message: 'لا يمكن حذف السجل نهائيًا ما دامت سجلات أخرى مرتبطة به.' } as SyncOpResult;
+            }
+          } else op = { ...op, d: { ...before, deletedAt: null } };
+        } else if (!taskTrash && isTrashCollection(collection) && before?.deletedAt && op.op === 'delete') {
+          return { ok: false, code: 'FORBIDDEN', message: 'استخدم الحذف النهائي من سلة المحذوفات' } as SyncOpResult;
         } else if (!current && op.op === 'upsert' && typeof op.baseV === 'number' && op.baseV > 0 && isTrashCollection(collection)) {
           // A stale edit must not re-create a purged record.
           return { ok: false, code: 'NOT_FOUND', message: 'لم يعد السجل موجوداً' } as SyncOpResult;
@@ -207,7 +227,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             !context.visible(auth, current, true)) {
           return { ok: false, code: 'FORBIDDEN', message: 'هذا السجل خارج نطاق إشرافك' } as SyncOpResult;
         }
-        if (current && PRODUCTION_READ_BOUND.has(collection) && !context.visible(auth, current, restore)) {
+        if (current && PRODUCTION_READ_BOUND.has(collection) && !context.visible(auth, current, restore || purgeTrash)) {
           return { ok: false, code: 'FORBIDDEN', message: 'هذه المادة الإنتاجية غير متاحة لك' } as SyncOpResult;
         }
         // This exact retry is a read of a committed receipt. It must not wait
@@ -252,7 +272,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (collection === 'rosterPlans' && (typeof op.baseV !== 'number' || op.baseV !== current.v)) {
             return { ok: false, code: 'CONFLICT', message: 'تغيّر سجل الدوام؛ حدّثه قبل الحذف', current } as SyncOpResult;
           }
-          if (taskTrash) {
+          if (taskTrash && !purgeTrash) {
             if (!before.deletedAt && op.baseV !== undefined && op.baseV !== current.v) {
               return { ok: false, code: 'CONFLICT', message: 'تغيّر السجل؛ راجع النسخة الحالية قبل حذفه', current } as SyncOpResult;
             }
@@ -265,10 +285,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             return { ok: true, row: context.readableRow(auth, row) } as SyncOpResult;
           }
           const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
-          // `tasks` always takes the `taskTrash` soft-delete branch above and purges in retention.ts.
-          const workUploadIds = collection === 'productionCards' ? workUploadIdsFromEntity(before) : [];
+          const workUploadIds = collection === 'productionCards' || collection === 'tasks' ? workUploadIdsFromEntity(before) : [];
           const row = context.db.deleteRow(collection, id, auth.user.id)!;
-          if (['users', 'productionCards', 'requests'].includes(collection)) {
+          if (purgeTrash) recordAuditEntry(context.db, auth.user, 'TRASH_PURGE', collection, id, 'WARNING',
+            `حذف نهائي من السلة بعد التأكيد · نسخة ${current.v}`, ip);
+          if (['users', 'productionCards', 'requests', 'tasks'].includes(collection)) {
             context.db.setMeta('account_station_binding_rev', String(context.db.currentRev()));
           }
           if (collection === 'bulletinStories' && before) resolveStoryActions(context.db, before);
@@ -360,6 +381,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'media') after = canonicalMediaAsset(after);
         if (collection === 'news') {
           after = canonicalNewsItem(after);
+          checkNewsGraphics(context.db, auth, context.graphicsStudioDrafts === true, before, after);
           if (before?.fieldDispatchFingerprint) after.fieldDispatchFingerprint = before.fieldDispatchFingerprint;
           else delete after.fieldDispatchFingerprint;
           if (!restore) {
@@ -438,7 +460,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             after = { ...after, addressedToName: member.fullName };
           }
         }
-        if (collection === 'episodes' && !after.deletedAt) checkEpisodeNewsLinks(context.db, auth, before, after);
+        if (collection === 'episodes' && !after.deletedAt) {
+          checkEpisodeNewsLinks(context.db, auth, before, after);
+          checkEpisodeGraphics(context.db, auth, context.graphicsStudioDrafts === true, before, after);
+        }
         if (collection === 'onAir') {
           const action = after.controlAction;
           const request = before?.controlRequest;
@@ -488,6 +513,21 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'bulletinStories' && !after.deletedAt) {
           const bulletin = context.db.getRow('bulletins', String(after.bulletinId))?.d;
+          if (after.approvedOgraf != null) {
+            const reference = approvedOgrafReferenceSchema.safeParse(after.approvedOgraf);
+            if (!reference.success) throw new SyncReject('INVALID', 'مرجع قالب الجرافيك غير صالح.');
+            const introduced = !sameApprovedOgrafReference(before?.approvedOgraf, reference.data) ||
+              before?.bulletinId !== after.bulletinId || before?.killed || before?.deletedAt;
+            if (introduced) {
+              if (!context.graphicsStudioDrafts || !bulletin || bulletin.deletedAt ||
+                !canAttachApprovedOgraf(context.db, auth, reference.data, bulletin)) {
+                throw new SyncReject('FORBIDDEN', 'لا يتاح إصدار قالب الجرافيك المعتمد في نطاق هذه النشرة.');
+              }
+              if (bulletin.status !== 'PLANNING' || context.db.getRow('onAir', bulletin.id)?.d.status === 'LIVE') {
+                throw new SyncReject('INVALID', 'يمكن إدراج قالب جرافيك معتمد في نشرة قيد الإعداد فقط.');
+              }
+            }
+          }
           const introducingNews = !before || before.bulletinId !== after.bulletinId ||
             before.newsId !== after.newsId || before.deletedAt || before.killed;
           if (introducingNews && after.newsId != null && after.newsId !== '' &&
@@ -529,6 +569,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
                 message: 'هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.' } as SyncOpResult;
             }
           }
+          checkBulletinOgrafUsage(context.db, auth, context.graphicsStudioDrafts === true, bulletin, before, after);
           after = stampBulletinMediaReview(context.db, before, stampBulletinStory(before, after, auth, bulletin));
         }
         if (collection === 'cues') after = stampCue(before, after, auth);

@@ -16,17 +16,18 @@ export function useChatPresenceHeartbeat(userId: string | undefined, allowed: bo
     const send = () => {
       if (document.visibilityState !== 'visible' || Date.now() - lastRequest < CHAT_PRESENCE_HEARTBEAT_MS / 2) return;
       lastRequest = Date.now();
-      controller?.abort();
+      if (controller) return;
       controller = new AbortController();
       void apiFetch('/api/v1/chat/presence/heartbeat', {
         method: 'POST', json: {}, signal: controller.signal,
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => { controller = undefined; });
     };
-    send();
+    const initial = window.setTimeout(send, 80);
     const timer = window.setInterval(send, CHAT_PRESENCE_HEARTBEAT_MS);
     document.addEventListener('visibilitychange', send);
     return () => {
       controller?.abort();
+      window.clearTimeout(initial);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', send);
     };

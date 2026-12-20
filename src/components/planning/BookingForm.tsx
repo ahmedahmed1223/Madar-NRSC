@@ -1,4 +1,4 @@
-import { appLocale } from '../../shared/dateFormat';
+import { appLocale, displayZoneName } from '../../shared/dateFormat';
 import React, { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CalendarPlus, CheckCircle2 } from 'lucide-react';
 import type { User } from '../../types';
@@ -236,7 +236,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
               </button>
               {currentSuggestion?.data?.kind === 'suggested' ? (
                 <div role="status">
-                  <p>وقت مقترح حسب توقيت النظام ({currentSuggestion.data.timeZone})، غير محجوز:</p>
+                  <p>وقت مقترح حسب توقيت النظام ({displayZoneName(currentSuggestion.data.timeZone)})، غير محجوز:</p>
                   <p><bdi>{displaySuggestedTime(currentSuggestion.data.start, currentSuggestion.data.timeZone)}</bdi> إلى <bdi>{displaySuggestedTime(currentSuggestion.data.end, currentSuggestion.data.timeZone)}</bdi></p>
                   <button type="button" onClick={() => {
                     const data = currentSuggestion.data;

@@ -662,7 +662,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
 
       {initialTab !== 'BREAKING' && <section aria-label="متابعة الديسك" className="min-w-0 border-b border-slate-200 pb-1">
-        <div className="flex flex-wrap items-center gap-1 py-1 sm:flex-nowrap sm:overflow-x-auto" role="group" aria-label="فرز المسؤوليات">
+        <div className="flex flex-wrap items-center gap-1 py-1 xl:flex-nowrap xl:overflow-x-auto" role="group" aria-label="فرز المسؤوليات">
           {Array.from(desk.filters, ([key, ids]) => <button key={key} type="button" aria-pressed={deskFilter === key}
             onClick={() => {
               setActiveTab(key === 'quality' || key === 'decision' ? 'UNDER_REVIEW' : 'ALL');

@@ -1,4 +1,4 @@
-import { ografCueError, ografRevisionChanged, type StoryOgrafCue } from './ografStory';
+import { ografCueError, ografRevisionChanged, type StoryOgrafCue, type ApprovedOgrafReference } from './ografStory';
 import { arabicDate } from './dates';
 import { storyFlagError, storyFlagsOf, type StoryFlag } from './storyFlags';
 import { bulletinFieldDefinitionsError, bulletinFieldValuesError, type StoryFieldCatalog, type StoryFieldValues } from './bulletinStoryFields';
@@ -411,6 +411,8 @@ export interface BulletinStory {
   graphics?: StoryGraphic[];
   /** One video-relative, first-party OGraf template; never sent to the live CG bridge. */
   ografCue?: StoryOgrafCue;
+  approvedOgraf?: ApprovedOgrafReference | null;
+  approvedOgrafUsage?: import('./ografEditorialFields').OgrafEditorialUsage | null;
   directorNotes?: string;
   remoteGuest?: BulletinRemoteGuest;
   newsId?: string;

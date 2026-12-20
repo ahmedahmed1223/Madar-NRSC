@@ -61,9 +61,14 @@ export const NetworkStatusBanner: React.FC = () => {
   const text = sent && online && pending === 0 ? 'تم الإرسال' : connectionFeedback(browserOnline, serverOnline, pending);
   const tone = !online ? 'bg-amber-50 text-amber-900 border-amber-200' : sent ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-50 text-slate-700 border-slate-200';
   const Icon = !online ? WifiOff : sent ? CheckCircle2 : Wifi;
+  // A brief background save must not move tabs, editor fields or buttons under
+  // a pressed pointer. Only the actionable offline banner occupies a full row.
+  const position = online
+    ? 'pointer-events-none fixed inset-x-0 mx-auto w-fit max-w-[90vw] bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] md:bottom-4 z-[26] rounded-full shadow-sm border no-print'
+    : 'shrink-0 border-b';
 
   return (
-    <div className={idle ? 'sr-only' : `shrink-0 border-b px-3 sm:px-4 text-xs flex items-center gap-2 min-h-8 ${tone}`}>
+    <div className={idle ? 'sr-only' : `${position} px-3 sm:px-4 text-xs flex items-center gap-2 min-h-8 ${tone}`}>
       <div role="status" aria-live="polite" className="flex items-center gap-2 min-w-0 flex-1">
         {!idle && <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />}
         <span className="truncate">{idle ? '' : text}</span>

@@ -499,7 +499,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <CheckSquare className="w-5 h-5 text-amber-700" />
-                <h3 className="font-bold text-slate-800 text-sm">{workFirst ? 'مهام العمل المفتوحة' : 'مهام تحريرية مستعجلة'}</h3>
+                <h3 className="font-bold text-slate-800 text-sm">{workFirst ? 'مهام العمل المفتوحة' : 'مهام التحرير المفتوحة'}</h3>
               </div>
               <button
                 onClick={() => onNavigate('TASKS')}

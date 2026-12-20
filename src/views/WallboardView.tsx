@@ -59,6 +59,7 @@ export function WallboardView() {
   if (isClassic) {
     return (
       <main dir="rtl" className="theme-fixed min-h-dvh bg-slate-950 px-[max(1rem,3vw)] py-[max(1rem,3vh)] text-slate-100">
+        <ExitBoard />
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
           <h1 className="no-strap text-2xl font-bold md:text-4xl">شاشة غرفة الأخبار</h1>
           <time dir="ltr" aria-live="off" className="font-mono text-3xl tabular-nums sm:text-5xl">{new Date(now).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'medium' })}</time>
@@ -128,6 +129,7 @@ export function WallboardView() {
 
   return (
     <main dir="rtl" className="theme-fixed min-h-dvh bg-air-base px-[max(1rem,3vw)] py-[max(1rem,3vh)] text-slate-100 flex flex-col gap-5">
+      <ExitBoard />
       <header className="rounded-2xl border border-slate-800/90 bg-air-panel px-4 py-4 sm:px-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -257,4 +259,8 @@ export function WallboardView() {
       </div>
     </main>
   );
+}
+
+function ExitBoard() {
+  return <a href="/" className="fixed start-0 top-0 z-40 inline-flex min-h-11 items-center rounded-b-lg bg-slate-900 px-4 font-bold text-white transition-opacity [@media(hover:hover)]:opacity-0 hover:opacity-100 focus-visible:opacity-100">العودة إلى النظام</a>;
 }

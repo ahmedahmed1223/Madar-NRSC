@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { appLocale, configureDateFormat, formatDay, sanitizeDateSettings, zoneOptions } from '../../src/shared/dateFormat';
+import { appLocale, configureDateFormat, displayZoneName, formatDay, formatReadingTime, sanitizeDateSettings, zoneOptions } from '../../src/shared/dateFormat';
 import { addDaysIso, arabicDate, fromLocalInputValue, localDateString, toLocalInputValue } from '../../src/shared/dates';
 
 const riyadhUnified = { defaultTimezone: 'Asia/Riyadh (GMT+3)', dateTime: { timeBasis: 'station' } };
@@ -7,6 +7,15 @@ const riyadhUnified = { defaultTimezone: 'Asia/Riyadh (GMT+3)', dateTime: { time
 afterEach(() => configureDateFormat(null));
 
 describe('station-wide date and time', () => {
+  it('MDR-021 adapts archive timestamps to the selected station and its digits at display time', () => {
+    const instant = '2026-12-18T22:30:00Z';
+    configureDateFormat({ defaultTimezone: 'Asia/Gaza', dateTime: { timeBasis: 'station', dateStyle: 'numeric' } });
+    expect(displayZoneName('Asia/Gaza')).toBe('غزة');
+    expect(formatReadingTime(instant).replace(/\u200f/g, '')).toBe('19/12/2026 · 00:30');
+    configureDateFormat({ defaultTimezone: 'UTC', dateTime: { timeBasis: 'station', digits: 'arab' } });
+    expect(formatReadingTime(instant)).toContain('١٨ ديسمبر ٢٠٢٦');
+    expect(formatReadingTime('invalid')).toBe('—');
+  });
   it('unified station time: fields are read and shown in the station zone on any device', () => {
     configureDateFormat(riyadhUnified);
     expect(fromLocalInputValue('2026-09-27T10:30')).toBe('2026-09-27T07:30:00.000Z');

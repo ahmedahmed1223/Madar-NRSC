@@ -121,7 +121,7 @@ export function createRevCoalescer(flush: (rev: number, collections?: Collection
 
 export class SyncService {
   constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }, private taskBlockedLedger = false,
-    private readonly experimentalTaskSync = false) {}
+    private readonly experimentalTaskSync = false, private readonly graphicsStudioDrafts = false) {}
 
   personalWorkspace(auth: AuthContext) {
     const read = (collection: 'personalTasks' | 'personalNotes') => this.db.listPrivateRecords(collection, auth.user.id)
@@ -920,7 +920,8 @@ export class SyncService {
 
   async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
     const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia,
-      taskBlockedLedger: this.taskBlockedLedger, experimentalTaskSync: this.experimentalTaskSync && command.kind === 'sync' };
+      taskBlockedLedger: this.taskBlockedLedger, experimentalTaskSync: this.experimentalTaskSync && command.kind === 'sync',
+      graphicsStudioDrafts: this.graphicsStudioDrafts };
     const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
       : executeBusiness(this.db, this, request);
     if (output.collections.length) changeBus.emit('rev', output.revision, output.collections);
@@ -1020,24 +1021,28 @@ export class SyncService {
   }
 
   restoreTrashLocal(auth: AuthContext, collection: TrashCollection, id: string, baseV: number, ip?: string) {
-    return this.applyOne(auth, { c: collection, id, op: 'upsert', baseV, d: {} }, ip, true);
+    return this.applyOne(auth, { c: collection, id, op: 'upsert', baseV, d: {} }, ip, 'restore');
+  }
+
+  purgeTrashLocal(auth: AuthContext, collection: TrashCollection, id: string, baseV: number, ip?: string) {
+    return this.applyOne(auth, { c: collection, id, op: 'delete', baseV }, ip, 'purge');
   }
 
   /** Server-side handover consent is not an outbound reassignment notification. */
   applyHandoverTaskTransfer(issuer: AuthContext, op: SyncOp, ip?: string): SyncOpResult {
-    return this.applyOne(issuer, op, ip, false, true);
+    return this.applyOne(issuer, op, ip, 'handover');
   }
 
-  private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false, suppressTaskNotices = false): SyncOpResult {
+  private applyOne(auth: AuthContext, op: SyncOp, ip?: string, mode?: 'restore' | 'purge' | 'handover'): SyncOpResult {
     return applySyncMutation({
-      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger,
+      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger, graphicsStudioDrafts: this.graphicsStudioDrafts,
       lookup: this.lookup, listData: this.listData,
       visible: (actor, row, includeTrash) => this.visible(actor, row, includeTrash),
       readableRow: (actor, row) => this.readableRow(actor, row),
       validateUser: (id, user) => this.validateUser(id, user),
       auditLifecycle: (collection, before, after, actor, address) => this.auditLifecycle(collection, before, after, actor, address),
       auditAdministration: (collection, before, after, actor, address) => this.auditAdministration(collection, before, after, actor, address),
-    }, auth, op, ip, restore, suppressTaskNotices);
+    }, auth, op, ip, mode);
   }
 
   private validateUser(id: string, user: any): string | null {
