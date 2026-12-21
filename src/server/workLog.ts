@@ -10,7 +10,7 @@ import { readWorkLogWork } from './departmentWork';
 import { DEFAULT_DEPARTMENTS, departmentMemberStation, type Department } from '../shared/departments';
 import { normalizeWorkLogTags, WORK_LOG_LONG_TEXT_MAX, WORK_LOG_MAX_FIELDS, workLogDateError, workLogDurationValue, workLogEntriesError, workLogFieldVisible, workLogReferenceDepartment, type WorkLogFieldValue } from '../shared/workLogBatch';
 import { workLogEntryTitle } from '../shared/workLogEntryTitle';
-import { confirmedDeliveryKeys, filterWorkLogReportEntries, workLogReport, type WorkLogReportEntry, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
+import { confirmedDeliveryKeys, filterWorkLogReportEntries, workLogReport, workLogReportTotals, type WorkLogReportEntry, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
 import { WORK_LOG_EXCEL_DEFAULT_COLUMNS, workLogExcelFields } from '../shared/workLogExcel';
 import { makeWorkLogExport } from './workLogExport';
 import type { CollectionName } from '../shared/collections';
@@ -154,6 +154,7 @@ const rowQuery = z.object({ ...datesAndSearch, ...groupFilters, ...paging, sort:
   review: z.literal('1').optional(), entryId: id.optional(),
 }).refine(appliesInOrder);
 const personalQuery = z.object({ ...datesAndSearch, ...paging, source: z.enum(['manual', 'assignments', 'cg']).optional(),
+  totalsOnly: z.literal('1').optional(),
   status: z.enum(['recorded', 'pending', 'approved', 'returned']).optional(), sort: listSort }).refine(appliesInOrder);
 
 type StoredReferenceFields = {
@@ -1004,11 +1005,17 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       if (workLogListMatches(item, filters.data, timeZone, item.title)) items.push(pending);
       }
     }
-    const sorted = items.filter(item => !status || item.status === status)
-      .sort((a, b) => compareWorkLogRows(sort, a, b) || a.id.localeCompare(b.id));
+    const matching = items.filter(item => !status || item.status === status);
     const summaries = new Map(allItems.map(item => [item, {
       ...item, employeeId: auth.user.id, departmentId: '', templateId: item.kind, ...provenance.get(item),
     }] as const));
+    if (filters.data.totalsOnly) {
+      res.set('Cache-Control', 'private, no-store').json({
+        totals: workLogReportTotals(matching.map(item => summaries.get(item)!), [...summaries.values()]),
+      });
+      return;
+    }
+    const sorted = matching.sort((a, b) => compareWorkLogRows(sort, a, b) || a.id.localeCompare(b.id));
     const { totals, days } = workLogReport(sorted.map(item => summaries.get(item)!), {}, [...summaries.values()]);
     const result = page || pageSize ? workLogPage(sorted, page ?? 1, pageSize ?? 25) : { items: sorted };
     res.json({ ...result, totals, days: days.map(({ id, counted }) => ({ id, counted })), cgCount: sorted.filter(item => item.status !== 'pending' && (item.kind === 'cgBulletin' || item.kind === 'cgDaily')).length });

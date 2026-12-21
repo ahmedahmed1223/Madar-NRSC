@@ -49,9 +49,9 @@ function reportRequest(filters: Filters) {
   return { query: params.toString(), from, to, source, sort, status, q, timeFrom, timeTo, zone };
 }
 
-export function PersonalWorkLogReport() {
-  const [filters, setFilters] = useState(initialFilters);
-  const [applied, setApplied] = useState(() => reportRequest(initialFilters));
+export function PersonalWorkLogReport({ initialPeriod = 'week' }: { initialPeriod?: 'today' | 'week' }) {
+  const [filters, setFilters] = useState<Filters>(() => ({ ...initialFilters, period: initialPeriod }));
+  const [applied, setApplied] = useState(() => reportRequest(filters));
   const [state, setState] = useState<ReportState>({ kind: 'loading' });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<WorkLogPageSize>(25);
