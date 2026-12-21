@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { foldArabic, matchesSearch, parseQuery } from '../shared/arabicSearch';
+import { assistanceFor, citedExtracts } from '../shared/editorialAssistance';
+import { SINGLETON_ID } from '../shared/collections';
 import { ENTITY_ID_PATTERN, type EntityRow } from '../shared/collections';
 import type { StudioEvidenceHit, StudioEvidenceKind, StudioEvidenceWorkspace } from '../shared/studioEvidence';
 import { recordedNewsDate } from '../shared/coverageSourceDate';
@@ -214,7 +216,8 @@ export function studioEvidenceRouter(
       const scope = { userId: auth.user.id, dbId: db.dbId };
       const items = !activeScorer && replay && req.query.ranking === 'hybrid' && !result.partial
         ? replayEvidenceRanking(replay, { ...scope, workspace: workspace.data }, query.data, result.items) : result.items;
-      return { workspace: workspace.data, contextId: selectedId, scope, query: query.data,
+      const minimum = assistanceFor(db.getRow('settings', SINGLETON_ID)?.d?.editorialAssistance, auth.user.stationId).minimumSources;
+      return { workspace: workspace.data, contextId: selectedId, scope, query: query.data, minimum,
         total: result.total, items, partial: result.partial };
     });
     let data = read();
@@ -280,7 +283,10 @@ export function studioEvidenceRouter(
         } else data = current;
       }
     }
-    res.json({ data: activeScorer ? { ...data, items: data.items.slice(0, limit), ranking: { requested, applied } } : data });
+    const { minimum, ...visible } = data;
+    const items = visible.items.slice(0, limit);
+    res.json({ data: { ...visible, items, ...(activeScorer && { ranking: { requested, applied } }),
+      ...(req.query.digest === '1' && { digest: { minimum, quotes: citedExtracts(items, visible.query, minimum) } }) } });
   });
   return router;
 }

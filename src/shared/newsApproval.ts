@@ -7,6 +7,7 @@ export type RevisionFollowup = {
 };
 
 export type NewsDecisionOptions = {
+  aiReviewVersion?: number;
   scheduledDate?: string;
   revisionUserId?: string;
   urgentApprovalReason?: string;

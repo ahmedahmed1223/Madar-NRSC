@@ -20,6 +20,7 @@ interface ServerScope {
 
 export function approvalUnavailable(story: BulletinStory, bulletin: Bulletin, actor: BulletinActor, lockOf: GetLock) {
   if (story.killed) return 'القصة مستبعدة من النشرة';
+  if (story.aiAssisted) return 'افتح القصة لمراجعة النص ومصادره قبل الاعتماد';
   if (story.status !== 'READY') return story.status === 'DRAFT' ? 'أرسل المسودة للاعتماد أولًا' : 'القصة معتمدة بالفعل';
   const step = nextApprovalStep(bulletin, story);
   if (!step) return 'لا توجد خطوة اعتماد متبقية';

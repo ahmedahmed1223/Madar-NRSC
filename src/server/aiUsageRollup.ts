@@ -1,5 +1,6 @@
 import { AI_ATTEMPT_OUTCOMES, type AiAttemptClassification, type AiUsageClassifications } from '../shared/aiAdminUsageReport';
 import { formatAiMoney, parseAiMoney } from './aiUsageMoney';
+import { aiAttemptPoints } from '../shared/aiPoints';
 
 const providers = ['anthropic', 'custom', 'deepseek', 'gemini', 'ollama', 'openai', 'openrouter'] as const;
 export type UsageProvider = (typeof providers)[number];
@@ -125,12 +126,14 @@ function totals(rows: readonly AiUsageAttempt[]) {
     'provider-failure': 0, 'provider-invalid': 0, 'delivery-unknown': 0,
   };
   let classified = 0;
+  let points = 0;
   const tokens = { input: { sum: 0n, known: 0 }, output: { sum: 0n, known: 0 }, total: { sum: 0n, known: 0 } };
   type MoneyCell = { units: bigint; attempts: number };
   const currencies = new Map<string, Record<'actual' | 'estimated', MoneyCell>>();
   let unknown = 0;
   for (const row of rows) {
     requests.add(row.requestId);
+    points += aiAttemptPoints(row.feature);
     outcomes[row.outcome]++;
     if (row.classification !== undefined) {
       classified++;
@@ -159,7 +162,7 @@ function totals(rows: readonly AiUsageAttempt[]) {
   const measured = responseTimes.length;
   const percentile = (percent: number) => measured ? responseTimes[Math.ceil(measured * percent / 100) - 1] : null;
   return {
-    requests: requests.size, attempts: rows.length, outcomes,
+    requests: requests.size, attempts: rows.length, outcomes, points,
     classifications: { counts, classified, unclassified: rows.length - classified },
     latency: { measured, unmeasured: rows.length - measured, p50Ms: percentile(50), p95Ms: percentile(95) },
     tokens: { input: tokenMetric(tokens.input), output: tokenMetric(tokens.output), total: tokenMetric(tokens.total) },

@@ -32,6 +32,7 @@ interface NewsStoryFieldsProps {
   onApplyProofread: (title: string, summary: string) => void;
   onNoteOnHeadline: (excerpt: string, note: string) => void;
   onSuggest?: (field: 'title' | 'shortTitle' | 'summary') => void;
+  onQuick?: (command: '/ملخص' | '/كايران') => void;
   onOpenGraphics?: () => void;
   toolsDisabled?: boolean;
 }
@@ -39,7 +40,7 @@ interface NewsStoryFieldsProps {
 export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
   title, shortTitle, summary, readOnly, canEditContent, canPostReview, isNew, stationId, isBreaking, contentError,
   onTitleChange, onShortTitleChange, onSummaryChange, onApplyProofread, onNoteOnHeadline,
-  onSuggest, onOpenGraphics, toolsDisabled,
+  onSuggest, onQuick, onOpenGraphics, toolsDisabled,
 }) => {
   const headlineRef = useRef<HTMLTextAreaElement>(null);
   const [copiedTitle, setCopiedTitle] = useState(false);
@@ -157,6 +158,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                   </label>
                   {onSuggest && <FieldTool icon={Captions} label="اقتراح عنوان مختصر للشريط" disabled={toolsDisabled} onClick={() => onSuggest('shortTitle')} />}
                   {onOpenGraphics && <FieldTool icon={PanelBottom} label="إعداد شارات الخبر" disabled={toolsDisabled} onClick={onOpenGraphics} />}
+                  {onQuick && <FieldTool icon={WandSparkles} label="توليد سريع للكايران" disabled={toolsDisabled} onClick={() => onQuick('/كايران')} />}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-2xs tabular-nums text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
@@ -231,6 +233,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                     المقدمة والملخص الإخباري
                   </label>
                   {onSuggest && <FieldTool icon={Mic} label="اقتراح مقدمة المذيع" disabled={toolsDisabled} onClick={() => onSuggest('summary')} />}
+                  {onQuick && <FieldTool icon={WandSparkles} label="توليد سريع لملخص سطرين" disabled={toolsDisabled} onClick={() => onQuick('/ملخص')} />}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-2xs tabular-nums text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">

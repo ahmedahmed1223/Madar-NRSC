@@ -1711,9 +1711,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
             res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(retryAt) - Date.now()) / 1000))));
             throw new HttpError(429, 'بلغت خدمة المساعد سقف الإنفاق. ينتهي التقييد عند تجديد السقف.', 'AI_MONETARY_BUDGET');
           }
-          if (denial === 'scope-exhausted' && retryAt) {
+          if ((denial === 'scope-exhausted' || denial === 'points-exhausted') && retryAt) {
             res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(retryAt) - Date.now()) / 1000))));
             const renewal = new Intl.DateTimeFormat('ar', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(Date.parse(retryAt));
+            if (denial === 'points-exhausted') throw new HttpError(429, 'نفد رصيد النقاط. موعد التجديد ' + renewal + ' UTC.', 'AI_POINTS_BUDGET');
             throw new HttpError(429, 'بلغت الحصة المقررة لاستخدام المساعد. موعد التجديد ' + renewal + ' UTC.', 'AI_SCOPED_BUDGET');
           }
           if (budget.blocked === 'unverified-cost') {

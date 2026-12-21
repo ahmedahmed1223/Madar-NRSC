@@ -1,7 +1,9 @@
 import { confirmDialog } from '../../services/dialogs';
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CheckSquare, CornerDownLeft, Edit2, MessageCircleQuestion, Plus, Square, Trash2 } from 'lucide-react';
 import { FieldTool } from '../editor/FieldTool';
+import { AiReviewBadge } from '../editor/AiHumanReview';
 import type { Episode, EpisodeQuestion } from '../../types';
 import { newId } from '../../shared/ids';
 import { canImportEpisodeQuestions } from '../../shared/episodeQuestionImport';
@@ -12,6 +14,8 @@ import { notify } from '../../services/notify';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { AiNewsCoPilotModal } from '../editor/AiNewsCoPilotModal';
+import { FieldUndo } from '../editor/AiFieldActions';
+import { dataStore } from '../../services/dataStore';
 import { episodeGuestList, guestKey, QUESTION_KINDS, QuestionKind, questionKindName, segmentGuests, segmentQuestions, TALK_SEGMENT_TYPES } from '../../shared/episodePlan';
 
 interface Props {
@@ -25,6 +29,7 @@ interface Props {
 }
 
 interface Draft {
+  aiAssisted?: boolean;
   id?: string;
   segmentId: string;
   guestId: string;
@@ -50,12 +55,14 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, canIm
   const pendingQuestionId = useRef<string | null>(null);
   const [onlyTalk, setOnlyTalk] = useState(true);
   const [copilot, setCopilot] = useState(false);
+  const [questionUndo, setQuestionUndo] = useState<{ before: Draft | null; after: Draft }>();
   const [importSelection, setImportSelection] = useState<string[] | null>(null);
   const canSuggest = canEdit && RbacService.canOpenScreen(apiService.getCurrentUser(), 'programmes-preparation');
 
   const save = (next: EpisodeQuestion[]) => onSaveEpisode({ id: episode.id, questions: next.map((q, i) => ({ ...q, orderIndex: i + 1 })) });
 
   const open = (segmentId: string, q?: EpisodeQuestion) => {
+    setQuestionUndo(undefined);
     pendingQuestionId.current = null;
     setQuestionError('');
     setDraft(
@@ -88,6 +95,7 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, canIm
       return;
     }
     const fields = {
+      ...(draft.aiAssisted && { aiAssisted: true }),
       segmentId: draft.segmentId || undefined,
       guestId: draft.guestId || undefined,
       kind: draft.kind,
@@ -192,11 +200,12 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, canIm
             {({ handle }) => (
             <>
             {canEdit && handle}
-            <button type="button" onClick={() => canEdit && toggle(q.id)} disabled={!canEdit} aria-label={q.isAsked ? 'إلغاء «طُرح»' : 'تعليم كمطروح'} className={q.isAsked ? 'text-emerald-700' : 'text-slate-300 hover:text-slate-500'}>
+            <button type="button" onClick={() => canEdit && toggle(q.id)} disabled={!canEdit || (q.aiAssisted && !episode.aiReview && !q.isAsked)} aria-label={q.isAsked ? 'إلغاء «طُرح»' : 'تعليم كمطروح'} className={q.isAsked ? 'text-emerald-700' : 'text-slate-300 hover:text-slate-500'}>
               {q.isAsked ? <CheckSquare className="w-5 h-5" /> : <Square className="w-5 h-5" />}
             </button>
             <div className="flex-1 min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5 text-2xs font-bold">
+                <AiReviewBadge item={{ aiAssisted: q.aiAssisted, aiReview: episode.aiReview }} />
                 {q.parentId && <CornerDownLeft className="w-3 h-3 text-slate-400" aria-hidden />}
                 <span className={`px-1.5 py-0.5 rounded ${KIND_TONE[q.kind || 'MAIN']}`}>{questionKindName(q.kind)}</span>
                 {(guest || q.assignedToName) && <span className="text-slate-600 font-semibold">إلى: {guest?.guestName || q.assignedToName}</span>}
@@ -226,6 +235,22 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, canIm
   const draftSeg = segments.find((s) => s.id === draft?.segmentId);
   const draftGuests = draftSeg && segmentGuests(draftSeg).length ? segmentGuests(draftSeg).map((g) => ({ id: g.guestId, name: g.guestName })) : guests.map((g) => ({ id: guestKey(g), name: g.guestName }));
   const parents = draftSeg ? segmentQuestions(episode, draftSeg).filter((q) => !q.parentId && q.id !== draft?.id) : [];
+  const questionRevision = () => {
+    const user = apiService.getCurrentUser();
+    const saved = dataStore.confirmedRow('episodes', episode.id);
+    if (!entryIsCurrent() || user?.id !== userId || !saved || saved.d.deletedAt || !canEdit || savingQuestion ||
+      !RbacService.canOpenScreen(user, 'programmes-preparation')) return null;
+    return JSON.stringify([episode.id, userId, saved.v, draft?.id, draft?.segmentId, draft?.guestId]);
+  };
+  function applyQuestionSuggestion(questionText: string) {
+    if (!questionRevision()) return;
+    if (!draft) pendingQuestionId.current = null;
+    const after: Draft = draft ? { ...draft, aiAssisted: true, questionText }
+      : { segmentId: '', guestId: '', kind: 'MAIN', parentId: '', questionText, notes: '', aiAssisted: true };
+    setQuestionUndo({ before: draft, after });
+    setQuestionError('');
+    setDraft(after);
+  }
 
   return (
     <SortableScope onDrop={dropQuestion} disabled={!canEdit}>
@@ -280,13 +305,6 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, canIm
         </section>
       )}
 
-      <AiNewsCoPilotModal isOpen={copilot && canSuggest} onClose={() => setCopilot(false)} planningOnly workspace="programmes" initialMode="QUESTIONS" currentTitle={episode.title}
-        onReviewQuestions={canImport && canImportEpisodeQuestions(episode.status) ? selected => { if (entryIsCurrent()) setImportSelection(selected); } : undefined}
-        onUseQuestion={questionText => {
-          pendingQuestionId.current = null;
-          setQuestionError('');
-          setDraft({ segmentId: '', guestId: '', kind: 'MAIN', parentId: '', questionText, notes: '' });
-        }} />
       {importSelection && <EpisodeQuestionImportReview episode={episode} questions={importSelection} userId={userId}
         canReview={canImport} entryIsCurrent={entryIsCurrent} onClose={() => setImportSelection(null)} />}
       <FormPage isOpen={!!draft} onClose={() => { if (savingQuestion) return false; setDraft(null); }} title={draft?.id ? 'تعديل السؤال' : 'سؤال جديد'} maxWidth="md">
@@ -342,6 +360,9 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, canIm
                 </select>
               </label>
             )}
+            {canSuggest && <button type="button" className="min-h-11 rounded-lg px-2 text-xs font-bold text-blue-800 hover:bg-blue-50"
+              onClick={() => setCopilot(true)}>توليد سريع لأسئلة الضيف</button>}
+            {questionUndo && questionUndo.after === draft && <FieldUndo undo={() => { setDraft(questionUndo.before); setQuestionUndo(undefined); }} />}
             <label className="block text-xs font-bold text-slate-700">
               نص السؤال *
               <textarea data-autofocus required rows={3} value={draft.questionText} onChange={(e) => setDraft({ ...draft, questionText: e.target.value })} className="mt-1 w-full px-3 py-2 border border-slate-300 rounded-xl text-sm leading-relaxed" />
@@ -362,6 +383,13 @@ export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, canIm
           </form>
         )}
       </FormPage>
+      {copilot && canSuggest && createPortal(<AiNewsCoPilotModal isOpen onClose={() => setCopilot(false)} planningOnly workspace="programmes" initialMode="QUESTIONS" currentTitle={episode.title}
+        getEditorRevision={questionRevision}
+        fields={{ context: 'question', initial: draft ? '/أسئلة-ضيف' : undefined, previous: () => draft?.questionText ?? '',
+          questionBrief: [draftSeg?.title, draftGuests.find(guest => guest.id === draft?.guestId)?.name].filter(Boolean).join(' · '),
+          apply: (_, text) => applyQuestionSuggestion(text) }}
+        onReviewQuestions={!draft && canImport && canImportEpisodeQuestions(episode.status) ? selected => { if (entryIsCurrent()) setImportSelection(selected); } : undefined}
+        onUseQuestion={!draft ? applyQuestionSuggestion : undefined} />, document.body)}
     </div>
     </SortableScope>
   );

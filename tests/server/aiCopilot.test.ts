@@ -91,6 +91,14 @@ describe('AI provider requests', () => {
     expect(unknown).not.toHaveProperty('classification');
   });
 
+  it('requires explicit reporter/source blanks for missing numbers, names and times', async () => {
+    geminiGenerate.mockResolvedValue({ text: JSON.stringify({ suggestions: [], headlines: [{ title: 'عنوان بديل' }] }) });
+    for (const mode of ['HEADLINES', 'QUESTIONS'] as const) {
+      await runCopilot(config(), { mode, title: 'خبر ناقص' });
+      expect(geminiGenerate.mock.calls.at(-1)?.[0].contents).toContain('[يُستكمل من المراسل / المصدر: ...]');
+    }
+  });
+
   it('bounds explicit editing instructions and excludes them from planning prompts', async () => {
     const instruction = `${'أ'.repeat(800)}مرجع خاص`;
     const content = `<p>${'ب'.repeat(12_000)}سياق زائد</p>`;

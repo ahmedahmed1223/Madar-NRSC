@@ -6,6 +6,7 @@ import { canRead } from './policy';
 import { moduleAllowed } from './moduleAccess';
 import { findShow, approvalProgress } from '../shared/bulletins';
 import { canControlOnAir } from '../shared/onair';
+import { AI_REVIEW_REQUIRED, episodeAiReviewPending } from '../shared/aiHumanReview';
 import { offlineAirPacketSchema, offlineEpisodeBriefSchema, type OfflineAirPacket } from '../shared/offlineAir';
 
 export class OfflineAirError extends Error {
@@ -42,6 +43,7 @@ export function prepareOfflinePacket(db: NewsroomDatabase, auth: AuthContext, sh
   if (!parent || parent.d.deletedAt) return fail(404, 'الحلقة أو النشرة غير موجودة');
   const lookup = (collection: Parameters<typeof canRead>[1], id: string) => db.getRow(collection, id)?.d;
   if (!canRead(auth, parent.c, parent.d, lookup)) return fail(403, 'لا تملك صلاحية قراءة الحلقة');
+  if (episodeAiReviewPending(episode?.d)) return fail(409, AI_REVIEW_REQUIRED);
   const stories = bulletin ? db.listCollection('bulletinStories').filter(row => row.d.bulletinId === showId && !row.d.deletedAt) : [];
   if (stories.some(row => !canRead(auth, 'bulletinStories', row.d, lookup))) return fail(403, 'لا يمكن تجهيز نسخة جزئية من النشرة');
   const show = findShow(showId, collection => db.listCollection(collection).map(row => row.d));

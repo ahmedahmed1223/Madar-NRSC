@@ -91,6 +91,7 @@ export interface NewsMetadataPanelProps {
   videos: NewsVideo[];
   onVideosChange: (videos: NewsVideo[]) => void;
   keywords: string[];
+  onSuggestKeywords?: () => void;
   onKeywordsChange: React.Dispatch<React.SetStateAction<string[]>>;
   tagInput: string;
   onTagInputChange: (value: string) => void;
@@ -132,6 +133,7 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
   videos,
   onVideosChange,
   keywords,
+  onSuggestKeywords,
   onKeywordsChange,
   tagInput,
   onTagInputChange,
@@ -494,11 +496,13 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
 
       {/* Keywords / Tags with Trending Suggestions */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-100 pb-2">
           <label htmlFor="news-tag-input" className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5 cursor-pointer">
             <Tag className="w-3.5 h-3.5 text-blue-500" />
             الكلمات المفتاحية والوسوم
           </label>
+          {!ro && onSuggestKeywords && <button type="button" aria-label="توليد سريع للكلمات المفتاحية" onClick={onSuggestKeywords}
+            className="min-h-11 rounded-lg px-2 text-xs font-bold text-blue-800 hover:bg-blue-50">توليد سريع</button>}
           {keywords.length > 0 && !ro && (
             <button
               type="button"

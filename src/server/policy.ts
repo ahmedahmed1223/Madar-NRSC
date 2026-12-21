@@ -946,6 +946,9 @@ const settingsPolicy: Policy = (input) => {
   if (base) return base;
   const { kind, before, after, list } = input;
   if (kind === 'delete') return 'لا يمكن حذف إعدادات النظام';
+  if (changed(before, after, 'editorialAssistance') && !['ADMIN', 'SUPER_ADMIN'].includes(input.auth.user.role)) {
+    return 'تعديل سياسة المساعد يتطلب مدير النظام.';
+  }
   const invalid = settingsError(after, before);
   if (invalid) return invalid;
   const permissionsInvalid = permissionChangeError(input);

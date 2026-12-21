@@ -29,6 +29,7 @@ function UsageResults({ report }: { report: UsageReport }) {
   const tokenMetrics = [['الإدخال', tokens.input], ['الإخراج', tokens.output], ['الإجمالي المبلّغ عنه', tokens.total]] as const;
   return <div className="space-y-4 border-t border-slate-200 pt-4">
     <p className="text-sm font-semibold text-slate-900">{scope.stationName} · {scope.departmentName}</p>
+    {totals.points !== undefined && <p className="text-sm">النقاط الموزونة للمحاولات المسجّلة · <b>{count.format(totals.points)}</b></p>}
     {report.services?.length ? <details>
       <summary className="cursor-pointer py-3 font-semibold">تكلفة الطلب الناجح والحجوزات حسب الخدمة</summary>
       <p className="text-xs">متوسط التكلفة الفعلية بالدولار يشمل إعادات الطلب الناجح داخل الفترة. يختفي عند نقص بيانات الفوترة.</p>

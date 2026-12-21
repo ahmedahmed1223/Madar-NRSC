@@ -1,4 +1,5 @@
 import { editorialDefaultsError } from './editorialDefaults';
+import { validAssistance } from './editorialAssistance';
 import { bulletinTypeSettingsError } from './bulletins';
 import type { SystemSettings } from '../types';
 import { validZone } from './dateFormat';
@@ -30,6 +31,9 @@ export const INITIAL_SETTINGS: SystemSettings = {
 };
 
 export function settingsError(settings: Partial<SystemSettings>, previous?: Partial<SystemSettings>): string | null {
+  if (settings.editorialAssistance !== undefined && !validAssistance(settings.editorialAssistance, stationsOf(settings))) {
+    return 'تحقق من المحطة وخيار فرز البرقيات وعدد مصادر الملخص من ٢ إلى ٦.';
+  }
   const bulletinError = bulletinTypeSettingsError(settings, previous);
   if (bulletinError) return bulletinError;
   const retentionError = trashRetentionError(settings.trashRetentionDays);

@@ -66,7 +66,7 @@ it('previews only the submitted selection, skips Arabic duplicates and saves exa
     const saved = db.getRow('episodes', row.id)!;
     expect(saved.v).toBe(row.v + 1);
     expect(saved.d.questions).toEqual([row.d.questions[0], expect.objectContaining({
-      id: first.questionIds[0], questionText, segmentId: 'discussion', guestId: 'guest-1',
+      id: first.questionIds[0], questionText, aiAssisted: true, segmentId: 'discussion', guestId: 'guest-1',
       topicName: 'النقل', assignedToName: 'ضيف الفقرة', orderIndex: 3, isAsked: false,
     })]);
     expect(saved.d.rundown).toEqual(row.d.rundown);

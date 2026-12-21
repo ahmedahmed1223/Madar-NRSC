@@ -1,6 +1,7 @@
 import { Mic, Square, Volume2 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../../services/http";
+import { aiAttemptPoints } from "../../shared/aiPoints";
 
 type SpeechAvailability =
 	| "available"
@@ -88,6 +89,8 @@ export interface AiWorkspaceVoiceProps {
 	onInsertTranscript?: (text: string) => void;
 	onDraftFieldBreaking?: (text: string) => void;
 	allowCloudDictation?: boolean;
+	allowSpeech?: boolean;
+	onVoiceAttempt?: () => void;
 	locale?: "ar" | "en";
 	enabled?: boolean;
 }
@@ -97,6 +100,8 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 	onInsertTranscript,
 	onDraftFieldBreaking,
 	allowCloudDictation = true,
+	allowSpeech = true,
+	onVoiceAttempt,
 	locale = "ar",
 	enabled = true,
 }) => {
@@ -144,7 +149,7 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 		const synthesis = speechWindow.speechSynthesis;
 		const refreshVoice = () => {
 			const voices = synthesis?.getVoices() ?? [];
-			setVoice(findLocalVoice(voices, locale));
+			setVoice(allowSpeech ? findLocalVoice(voices, locale) : null);
 		};
 		refreshVoice();
 		synthesis?.addEventListener?.("voiceschanged", refreshVoice);
@@ -213,7 +218,7 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 			streamRef.current?.getTracks().forEach((track) => track.stop());
 			streamRef.current = null;
 		};
-	}, [allowCloudDictation, enabled, language, locale]);
+	}, [allowCloudDictation, allowSpeech, enabled, language, locale]);
 
 	if (!enabled) return null;
 	const canSpeak = Boolean(
@@ -261,7 +266,7 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 		);
 
 	const speak = () => {
-		if (!voice || !text.trim() || typeof window === "undefined") return;
+		if (!allowSpeech || !voice || !text.trim() || typeof window === "undefined") return;
 		const synthesis = window.speechSynthesis;
 		if (!synthesis || typeof SpeechSynthesisUtterance === "undefined") return;
 		synthesis.cancel();
@@ -505,6 +510,7 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 						);
 					})
 					.finally(() => {
+						onVoiceAttempt?.();
 						if (transcribeAbortRef.current === abort) {
 							transcribeAbortRef.current = null;
 						}
@@ -589,6 +595,7 @@ export const AiWorkspaceVoice: React.FC<AiWorkspaceVoiceProps> = ({
 				))}
 			{canCloudDictation && (
 				<div className="flex flex-wrap items-center gap-2">
+					<span className="text-xs">تفريغ التسجيل على الخادم · {aiAttemptPoints("VOICE_TRANSCRIBE")} نقاط لكل مقطع</span>
 					{cloudStatus?.consentRequired && (
 						<label className="flex min-h-11 cursor-pointer items-center gap-1.5 text-xs text-slate-700">
 							<input

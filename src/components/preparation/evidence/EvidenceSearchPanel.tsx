@@ -54,7 +54,7 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
     controller.current = current;
     setBusy(true); setError(''); setData(null);
     try {
-      const params = new URLSearchParams({ workspace, q: query.trim(), limit: '12' });
+      const params = new URLSearchParams({ workspace, q: query.trim(), limit: '12', digest: '1' });
       if (canRank && ranking !== 'lexical') params.set('ranking', ranking);
       if (storyId) params.set('storyId', storyId);
       if (episodeId) params.set('episodeId', episodeId);
@@ -111,7 +111,9 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
     </div>
     <form onSubmit={event => void search(event)} className="flex flex-wrap gap-2">
       <label className="sr-only" htmlFor={queryId}>ابحث في الأدلة</label>
-      <input id={queryId} value={query} onChange={event => setQuery(event.target.value)} maxLength={100}
+      <input id={queryId} value={query} onChange={event => {
+        controller.current?.abort(); setBusy(false); setData(null); setQuery(event.target.value);
+      }} maxLength={100}
         className="min-h-11 min-w-0 flex-[1_1_11rem] rounded-lg border border-slate-300 bg-white px-3 text-start text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600" placeholder="عنوان، اسم، أو عبارة من المادة" />
       {canRank && <select aria-label="ترتيب أدلة الصفحة" disabled={busy} value={ranking}
         onChange={event => setRanking(event.target.value as StudioEvidenceOrder)}
@@ -152,6 +154,19 @@ export function EvidenceSearchPanel({ workspace, userId, storyId, episodeId, sel
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {busy && <p role="status">جارٍ البحث في السجلات المسموح بها…</p>}
     {data && <div className="space-y-2">
+      {data.digest && <details className="rounded-xl border border-slate-300 p-3 text-sm dark:border-slate-600">
+        <summary className="cursor-pointer font-semibold">اسأل أرشيف الأخبار · اقتباسات موثّقة</summary>
+        {data.digest.quotes.length < data.digest.minimum
+          ? <p className="mt-2" role="status">الأدلة غير كافية. نحتاج إلى {data.digest.minimum} مواد منشورة مختلفة على الأقل. جرّب عبارة أوسع.</p>
+          : <ol className="mt-2 space-y-3">{data.digest.quotes.map(ref => {
+            const hit = data.items.find(item => item.kind === 'news' && item.id === ref.source);
+            return <li key={ref.source}>
+              <blockquote dir="auto" className="wrap-anywhere leading-7">«{ref.quote}» <bdi>[{ref.number}]</bdi></blockquote>
+              {hit && onOpen ? <button type="button" className="min-h-9 text-start text-blue-800 underline dark:text-blue-200"
+                onClick={() => onOpen(hit)}>[{ref.number}] {ref.title}</button> : <p>[{ref.number}] {ref.title}</p>}
+            </li>;
+          })}</ol>}
+      </details>}
       <p className="text-xs text-slate-600">{data.total ? `عُثر على ${data.total} نتيجة` : 'لا توجد نتائج في نطاقك الحالي.'}</p>
       {data.partial && <p role="status" className="text-xs text-amber-800">النتائج جزئية: فُحصت أول 2,000 مادة في مجموعة واحدة أو أكثر. استخدم عبارة أدق أو حدّد السياق.</p>}
       <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">

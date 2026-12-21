@@ -36,6 +36,7 @@ export function pullNewsIntoBulletin(n: NewsItem, bulletinId: string) {
     type: video || clips.length ? 'VO' : 'READER',
     script: anchorCopyFromNews(n),
     newsId: n.id,
+    ...(n.aiAssisted && { aiAssisted: true }),
     newsUpdatedAt: n.updatedAt,
     newsSourceSnapshot: anchorCopyFromNews(n),
     clipMediaId: video?.id,

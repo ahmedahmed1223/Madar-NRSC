@@ -26,6 +26,7 @@ import { AiWorkspaceTranscriptSearch } from './AiWorkspaceTranscriptSearch';
 import { EvidenceSearchPanel } from '../preparation/evidence/EvidenceSearchPanel';
 import type { StudioEvidenceHit, StudioEvidenceWorkspace } from '../../shared/studioEvidence';
 import { AiWorkspaceDock, type AiWorkspaceArea, type AiWorkspaceMessage, type AiWorkspacePresentation } from './AiWorkspaceDock';
+import { AiPointCapsule } from './AiPointCapsule';
 import { useAiWorkspaceGeneration } from './useAiWorkspaceGeneration';
 import { WorkspaceDisclosure, routeKey, providerName } from './WorkspaceDisclosure';
 import { lazy, Suspense } from 'react';
@@ -615,7 +616,9 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const hideLauncherButton = <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-800" onClick={hideLauncher}>
     <EyeOff size={16} aria-hidden="true" />إخفاء زر المساعد العائم
   </button>;
-  const composerOptions = enabled ? <>{optionsOpen && <fieldset className="aiw-generation-options">
+  const composerOptions = enabled ? <>
+    <AiPointCapsule points={generation.availability.points} />
+    {optionsOpen && <fieldset className="aiw-generation-options">
     <label>
       <span>{remoteRoutes.length ? 'المزوّد والنموذج' : 'النموذج المحلي'}</span>
       <select value={remote ? routeKey(remote) : model} disabled={generation.sending} onChange={event => {
@@ -892,6 +895,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       onClose={closeAssistant} isBroadcastScreen={screenBlocked} isHidden={hidden || projectOpen}
       selectedThreadId={thread?.id} onSelectThread={setThread}
       messages={!projectOpen ? messages : undefined} temporary={temporary} contextStrip={contextStrip} startPanel={startPanel} composerOptions={composerOptions} localVoice={enabled}
+      browserSpeech={generation.availability.browserSpeech} onVoiceAttempt={generation.refreshUsage}
       allowRegeneration={allowRegeneration} formattedAnswers={formattedAnswers}
       onForkMessage={allowBranching && !temporary && thread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}
@@ -915,6 +919,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       onClose={closeAssistant} isBroadcastScreen={screenBlocked} isHidden={hidden || !projectOpen}
       selectedThreadId={projectThread?.id} onSelectThread={setProjectThread}
       onDirtyChange={dirty => { projectDirty.current = dirty; }} contextStrip={contextStrip} startPanel={startPanel} composerOptions={composerOptions} localVoice={enabled}
+      browserSpeech={generation.availability.browserSpeech} onVoiceAttempt={generation.refreshUsage}
       messages={projectOpen ? messages : undefined}
       allowRegeneration={allowRegeneration} formattedAnswers={formattedAnswers}
       onForkMessage={allowBranching && projectThread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}

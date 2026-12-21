@@ -27,7 +27,7 @@ export function reviewRoute(
 }
 
 export function approvalCandidates(ids: string[], rows: readonly NewsItem[]) {
-  const eligible = new Set(rows.filter(row => !row.deletedAt && row.status === 'UNDER_REVIEW' && !fieldIntake(row)).map(row => row.id));
+  const eligible = new Set(rows.filter(row => !row.deletedAt && !row.aiAssisted && row.status === 'UNDER_REVIEW' && !fieldIntake(row)).map(row => row.id));
   return ids.filter(id => eligible.has(id));
 }
 

@@ -58,6 +58,7 @@ import { AiProviderAccountCredits } from '../components/settings/AiProviderAccou
 import { AiSetupWizard } from '../components/settings/AiSetupWizard';
 import { AiStudioQualityCenter } from '../components/settings/aiStudioQuality/AiStudioQualityCenter';
 import { GoogleAiSettings } from '../components/settings/GoogleAiSettings';
+import { EditorialAssistanceSettings } from '../components/settings/EditorialAssistanceSettings';
 import { ProviderConnectionCheck } from '../components/settings/ProviderConnectionCheck';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
@@ -937,6 +938,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {runtime?.aiProviderCatalogAvailable === true && !runtimeError &&
           <SettingsPanelTarget id="ai-providers"><AiProviderCatalog onConfigured={setAiConnectionConfigured} onSaved={() => setRuntimeRevision(value => value + 1)} /></SettingsPanelTarget>}
         <SettingsPanelTarget id="ai-workspace-local"><AiWorkspaceLocalSettings /></SettingsPanelTarget>
+        <EditorialAssistanceSettings />
         <SettingsPanelTarget id="ai-service">
           <AiServicePreferences onReadiness={setAiReadiness} onSaved={() => setRuntimeRevision(value => value + 1)} />
         </SettingsPanelTarget>

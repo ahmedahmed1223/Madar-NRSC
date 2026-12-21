@@ -32,7 +32,7 @@ function fromEnvironment(base: AppConfig): AiServicePreferences {
     models: { openai: base.openai.model, gemini: base.gemini.model, openrouter: base.openrouter.model,
       anthropic: base.anthropic.model, deepseek: base.deepseek.model, ollama: base.ollama.model, custom: base.custom.model,
     },
-    dailyRequests: base.aiUsage.dailyRequests, roleLimits: base.aiUsage.roleLimits,
+    dailyRequests: base.aiUsage.dailyRequests, roleLimits: base.aiUsage.roleLimits, pointLimits: base.aiUsage.pointLimits,
     scopedRequestLimits: base.aiUsage.scopedRequestLimits,
     requireKnownAttemptCost: base.aiUsage.requireKnownAttemptCost,
   };
@@ -95,6 +95,7 @@ export function effectiveAiServiceConfig(db: PreferenceStore & Pick<NewsroomData
     aiProviderManagedWebSearch: value.finOps.providerManagedWebSearch === true,
     aiUsage: {
       ...base.aiUsage, monetaryBudgets: value.monetaryBudgets, dailyRequests: value.dailyRequests, roleLimits: value.roleLimits,
+      pointLimits: value.pointLimits,
       scopedRequestLimits: value.scopedRequestLimits, requireKnownAttemptCost: value.requireKnownAttemptCost,
     },
   };

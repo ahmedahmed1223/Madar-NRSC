@@ -18,6 +18,7 @@ export function useFormDraft<T>(
   value: T,
   restore: (value: T) => void,
   legacyOptionalFields: readonly (keyof T)[] = [],
+  migrateLegacyText?: (text: string) => T,
 ) {
   const session = useRef<DraftSession<T> | null>(null);
   const [recovered, setRecovered] = useState(false);
@@ -42,6 +43,7 @@ export function useFormDraft<T>(
         const raw = workspaceDraftStorage().getItem(storageKey);
         if (raw) {
           const draft = JSON.parse(raw);
+          if (draft.version === 1 && typeof draft.value === 'string' && migrateLegacyText) draft.value = migrateLegacyText(draft.value);
           const valid = draft.version === 1 && draft.value != null &&
             typeof draft.value === typeof value &&
             (typeof value !== 'object' || Object.keys(value as object).every(key => {

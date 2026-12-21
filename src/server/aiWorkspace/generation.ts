@@ -7,7 +7,7 @@ import { aiWorkspaceGenerationRequest, workspaceWebResultSchema, type AiWorkspac
 import { recordAuditEntry } from '../businessAudit';
 import { disclosureReview, dispatchChat, permittedChatRoutes, workspaceRole } from './remoteChat';
 import { streamWorkspaceProvider } from './providerStream';
-import { isCopilotRequestKey } from '../aiBudget';
+import { createAiBudget, isCopilotRequestKey } from '../aiBudget';
 import { hasAiMonetaryBudgets } from '../aiMonetaryBudget';
 import { openAiWebSearchCeiling } from '../aiWebSearchPricing';
 import { effectiveAiServiceConfig } from '../aiServicePreferences';
@@ -62,6 +62,14 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
   function readRuntime(hold = false) {
     const policy = readLocalWorkspacePolicy(db, hold);
     const service = effectiveAiServiceConfig(db, appConfig, hold);
+    // Narrow the fresh policy snapshot. A pinned route never grants a new destination.
+    const pin = service.featureRoutes.assistant;
+    if (pin !== undefined) {
+      policy.allowedModels = policy.allowedModels.filter(id => pin?.provider === 'ollama' && id === pin.model);
+      policy.defaultModel = policy.allowedModels[0] ?? null;
+      if (policy.remote) policy.remote.routes = policy.remote.routes.filter(route =>
+        route.provider === pin?.provider && route.model === pin.model);
+    }
     const enabled = cloudDisabled() && policy.enabled && service.generationEnabled && service.config.aiProviderEnabled.ollama &&
       policy.allowedModels.length > 0;
     return { service, policy, enabled, capabilities: policy.capabilities ?? defaultWorkspaceCapabilities };
@@ -94,6 +102,8 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         }) : [];
       return {
         enabled: enabled || routes.length > 0,
+        ...(service.config.aiPersonalUsageSummaryEnabled && { points: createAiBudget(db, service.config.aiUsage).points(actor.user.id) }),
+        browserSpeech: service.featureRoutes.speech !== null,
         ...(routes.length && { remoteRoutes: routes, remoteContext: policy.remote?.allowContext === true }),
         ...(routes.length && policy.remote?.allowHistoryOnly && { remoteHistory: true }),
         allowedModels: enabled ? policy.allowedModels : [], defaultModel: enabled ? policy.defaultModel : null,
@@ -263,6 +273,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
         if (count.denial === 'request-expired') throw new BusinessWriteError(409, 'انتهت مهلة المحاولة. ابدأ طلبًا جديدًا.');
         if (count.denial === 'request-repeated') throw new BusinessWriteError(409, 'سُجّل هذا الطلب من قبل. تحقق من المحادثة.');
         if (count.denial === 'access-changed') throw changed();
+        if (count.denial === 'points-exhausted') throw new BusinessWriteError(429, 'نفد رصيد النقاط. أعد المحاولة بعد التجديد.', 'AI_POINTS_BUDGET');
         if (count.denial === 'monetary-exhausted') throw new BusinessWriteError(429, 'بلغت خدمة المساعد سقف الإنفاق.');
         if (count.budget.blocked === 'unverified-cost') throw new BusinessWriteError(503, webSearch
           ? 'يتطلب بحث الويب تعرفة صالحة وميزانية بالدولار. يمكنك إيقاف البحث لهذه الرسالة.'

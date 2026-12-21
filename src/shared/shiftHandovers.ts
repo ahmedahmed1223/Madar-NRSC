@@ -19,6 +19,7 @@ export interface HandoverNewsState {
   canAccept: boolean;
 }
 export interface HandoverDraftInput {
+  aiAssisted?: true;
   id: string; schemaVersion: 1; departmentId: DepartmentId;
   sourceDate: string; sourceShift: ShiftId; recipientDate: string; recipientShift: ShiftId;
   /** Overrides the incoming roster for this handover only. */
@@ -26,6 +27,7 @@ export interface HandoverDraftInput {
   title: string; note: string; references: HandoverReference[]; supersedesId?: string;
 }
 export interface ShiftHandover extends HandoverDraftInput {
+  aiReview?: import('./aiHumanReview').AiReviewReceipt;
   authorId: string; authorName: string; createdAt: string; updatedAt: string;
   state: 'DRAFT' | 'PUBLISHED'; publishedAt?: string; lastRemindedAt?: string;
   publicationDigest?: string;
@@ -61,7 +63,7 @@ export function personalHandoverReceiptState(row: HandoverRow, userId: string): 
 
 export const shiftHandoverPath = (id: string) => `/roster/handover/${encodeURIComponent(id)}`;
 
-const fields = new Set(['id', 'schemaVersion', 'departmentId', 'sourceDate', 'sourceShift', 'recipientDate', 'recipientShift', 'recipientUserId', 'title', 'note', 'references', 'supersedesId']);
+const fields = new Set(['id', 'schemaVersion', 'departmentId', 'sourceDate', 'sourceShift', 'recipientDate', 'recipientShift', 'recipientUserId', 'title', 'note', 'references', 'supersedesId', 'aiAssisted']);
 export const handoverPlainText = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max && !/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value);
 export function handoverDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
@@ -70,6 +72,7 @@ export function handoverDate(value: unknown): value is string {
 }
 export function handoverDraftError(value: unknown): string | null {
   if (!isFilterObject(value) || Object.keys(value).some(key => !fields.has(key))) return 'حقول تسليم الوردية غير صالحة';
+  if (value.aiAssisted !== undefined && value.aiAssisted !== true) return 'وسم مساعدة الذكاء الاصطناعي غير صالح';
   if (typeof value.id !== 'string' || !ENTITY_ID_PATTERN.test(value.id) || value.schemaVersion !== 1) return 'معرّف أو إصدار التسليم غير صالح';
   if (!isDepartmentId(value.departmentId)) return 'اختر قسماً صالحاً';
   if (value.recipientUserId !== undefined && (typeof value.recipientUserId !== 'string' || !ENTITY_ID_PATTERN.test(value.recipientUserId))) return 'اختر مستلماً صالحاً';

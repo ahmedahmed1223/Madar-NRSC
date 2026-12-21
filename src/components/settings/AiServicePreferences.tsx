@@ -253,6 +253,20 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
         </div>
         <div id="ai-settings-limits" className="scroll-mt-24 space-y-2 border-t border-slate-200 pt-4">
           <h3 className="text-sm font-bold">حصص الطلبات</h3>
+          <fieldset className="grid grid-cols-2 gap-2">
+            <legend className="text-sm font-semibold">حدّ النقاط الموزونة لكل حساب</legend>
+            {(['daily', 'monthly'] as const).map(period => <label key={period} className="min-w-0 text-xs">
+              {period === 'daily' ? 'النقاط اليومية' : 'النقاط الشهرية'}
+              <input className={field} type="number" min={0} max={1000000} step={1}
+                placeholder="دون حدّ إضافي" value={draft.pointLimits?.[period] ?? ''}
+                onChange={event => {
+                  const limits = { ...draft.pointLimits };
+                  if (event.target.value === '') delete limits[period]; else limits[period] = Number(event.target.value);
+                  change({ ...draft, pointLimits: Object.keys(limits).length ? limits : undefined });
+                }} />
+            </label>)}
+            <p className="col-span-2 text-xs leading-relaxed">تُحتسب المحاولة عند قبولها. رسالة أو أمر بنقطة، ومرفق بنقطتين، وصورة أو تفريغ صوتي بعشر نقاط. يتجدد الرصيد عند منتصف الليل بتوقيت UTC وأول الشهر. الصفر يمنع الطلبات.</p>
+          </fieldset>
           <label className="block text-sm font-semibold">الحد اليومي لكل حساب<input className={field} type="number" min={0} max={1000000} step={1} value={draft.dailyRequests} onChange={event => change({ ...draft, dailyRequests: Number(event.target.value) })}/></label>
           <p className="text-xs text-slate-600">الصفر يمنع الطلبات، والحقل الفارغ في حصص النطاق يعني عدم ضبط حد إضافي. هذه حدود عدد الطلبات وليست سقوفًا نقدية.</p>
           <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2 items-center">

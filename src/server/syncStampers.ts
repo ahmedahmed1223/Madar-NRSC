@@ -357,7 +357,9 @@ export function stampBulletinStory(before: any, after: any, auth: AuthContext, b
   let status: string = before ? after.status : after.status === 'APPROVED' ? 'DRAFT' : after.status || 'DRAFT';
 
   // A published graphic timing/source change always restarts review, even for an approver.
-  if (approvedOgrafRevisionChanged(before, after) || (before && (before.newsUpdatedAt !== after.newsUpdatedAt || (storyContentChanged(before, after) && !isApprover(bulletin, actor, before))))) {
+  if (approvedOgrafRevisionChanged(before, after) || (before && (before.newsUpdatedAt !== after.newsUpdatedAt ||
+      (after.aiAssisted && (!before.aiAssisted || before.newsId !== after.newsId)) ||
+      (storyContentChanged(before, after) && (after.aiAssisted || !isApprover(bulletin, actor, before)))))) {
     approvals = [];
     if (status === 'APPROVED') status = 'READY';
   }

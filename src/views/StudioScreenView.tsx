@@ -91,7 +91,8 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
         .concat(lowerThirdsFromStory(seg))
         .filter((line, i, arr) => arr.indexOf(line) === i)
     : [];
-  const questions = seg && episode ? segmentQuestions(episode, seg).filter((q: any) => !q.isAsked).slice(0, 4) : [];
+  const questions = seg && episode ? segmentQuestions(episode, seg)
+    .filter((q: any) => !q.isAsked && (!q.aiAssisted || episode.aiReview)).slice(0, 4) : [];
   const cues = apiService
     .getCues()
     .filter((c) => !c.expiresAt && (!c.episodeId || c.episodeId === effectiveId))

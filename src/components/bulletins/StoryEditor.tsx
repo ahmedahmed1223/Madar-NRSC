@@ -1,9 +1,12 @@
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
+import { AiReviewBadge, AiReviewCheck } from '../editor/AiHumanReview';
 import { ografVideoMime } from '../../shared/ografExport';
 import { editorialDefaults } from '../../shared/editorialDefaults';
 import { storyPresenter } from '../../shared/bulletinReadiness';
 import { authClient } from '../../services/authClient';
 import { AiNewsCoPilotModal } from '../editor/AiNewsCoPilotModal';
+import { FieldUndo } from '../editor/AiFieldActions';
+import type { FieldCommand } from '../../shared/aiFieldCommands';
 import { StoryRundownPanel, type StoryRundownContext } from './StoryRundownPanel';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { storyReadiness, type GraphicCheck } from '../../shared/editorialReadiness';
@@ -132,6 +135,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const isOpen = !!story;
   const isNew = !story?.id;
   const [base, setBase] = useState<EntityRow | null>(null);
+  const [aiAssisted, setAiAssisted] = useState(false);
+  const [aiReviewVersion, setAiReviewVersion] = useState<number>();
   const [pendingId, setPendingId] = useState<string>();
   const savedStory: Partial<BulletinStory> | null = base && base.id === (story?.id || pendingId) ? base.d : story;
   const actor = { id: currentUser.id, canApprove: RbacService.hasPermission(currentUser, 'bulletins.approve'), canEdit: RbacService.hasPermission(currentUser, 'bulletins.edit'), role: currentUser.role };
@@ -214,6 +219,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [returnNote, setReturnNote] = useState('');
   const [newsStamp, setNewsStamp] = useState<string | undefined>();
   const [assistantTool, setAssistantTool] = useState<StoryTool>();
+  const [quickCommand, setQuickCommand] = useState<FieldCommand>();
+  const [fieldUndo, setFieldUndo] = useState<{ after: string; restore: () => void }>();
   const [assistantFullDiacritics, setAssistantFullDiacritics] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -223,6 +230,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const applySuggestedTitle = (text: string) => {
     const title = text.trim();
     if (!title) return;
+    setAiAssisted(true);
     setSlug(title);
     setSuggestedTitle({ before: slug, after: title });
     requestAnimationFrame(() => {
@@ -252,6 +260,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const loadSavedStory = (value: Partial<BulletinStory>, source: EntityRow | null) => {
+    setAiAssisted(!!value.aiAssisted);
+    setAiReviewVersion(undefined);
     cancelClipDetection();
     setSlug(value.slug || '');
     setSuggestedTitle(undefined);
@@ -285,6 +295,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
   useEffect(() => {
     setAssistantTool(focusIssue === 'ASSISTANT' ? 'PROOFREAD' : undefined);
+    setQuickCommand(undefined);
+    setFieldUndo(undefined);
     setAssistantFullDiacritics(false);
     if (!story) { cancelClipDetection(); setInitialized(''); setHistoryOpen(false); return; }
     const source = story.id ? dataStore.confirmedRow('bulletinStories', story.id) : null;
@@ -333,6 +345,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     : studioPilot && approvedOgraf ? grafCheck : outgoingOgraf || prepareStoryGraphics(graphics).length ? 'complete' : undefined;
   const payload = (id?: string, grafUsage?: OgrafEditorialUsage | null): Partial<BulletinStory> & { bulletinId: string } => ({
     id,
+    ...(aiAssisted && { aiAssisted: true }),
     bulletinId: bulletin.id,
     ...(story?.rank !== undefined && !story.id ? { rank: story.rank } : {}),
     ...(savedStory?.newsId ? { newsId: savedStory.newsId, newsUpdatedAt: newsStamp, newsSourceSnapshot: sourceSnapshot } : {}),
@@ -357,8 +370,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || (insertBefore ? bulletin.id + ':before:' + insertBefore.id : bulletin.id)}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, knowledgeRefs, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, manualSeconds, graphics, ografCue: ografCue ?? null, ...(studioPilot ? { approvedOgraf, grafDraft } : {}), directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
+    { aiAssisted, slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, knowledgeRefs, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, manualSeconds, graphics, ografCue: ografCue ?? null, ...(studioPilot ? { approvedOgraf, grafDraft } : {}), directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
+      if (value.aiAssisted) setAiAssisted(true);
       setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setKnowledgeRefs(value.knowledgeRefs ?? value.base?.d.knowledgeRefs ?? []); setAnchorName(value.anchorName);
       if (value.editorialFlagId !== undefined) setEditorialFlagId(value.editorialFlagId || undefined);
       if (value.customFieldValues) setCustomFieldValues(value.customFieldValues);
@@ -384,7 +398,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         setPendingId(typeof value.pendingId === 'string' && ENTITY_ID_PATTERN.test(value.pendingId) ? value.pendingId : undefined);
         setBase(null);
       }
-    }, ['base', 'pendingId', 'ografCue', 'approvedOgraf', 'grafDraft']);
+    }, ['base', 'pendingId', 'ografCue', 'approvedOgraf', 'grafDraft', 'aiAssisted']);
   const mayExportOgraf = actor.canEdit || actor.canApprove ||
     RbacService.hasPermission(currentUser, 'bulletins.manage') || RbacService.hasPermission(currentUser, 'onair.control');
   const mediaApproved = base?.d.mediaReview?.state === 'APPROVED' && base.d.mediaReview.mediaId === clipMediaId &&
@@ -418,8 +432,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     }
     return true;
   };
+  const needsSaveBeforeReview = !base || recovery.dirty || !!latest || !!recovery.recovered;
+  const aiReviewPending = aiAssisted && (needsSaveBeforeReview || !aiReviewVersion || aiReviewVersion !== base?.v);
+  useEffect(() => { if (needsSaveBeforeReview) setAiReviewVersion(undefined); }, [needsSaveBeforeReview]);
   const save = async (statusChange?: BulletinStory['status'], extra: Partial<BulletinStory> = {}) => {
     if (saving || !canEdit || !validateGraphics()) return;
+    if (statusChange === 'APPROVED' && aiReviewPending) return;
     if (meta.clip && detectingClip) { setError('انتظر اكتمال كشف مدة اللقطة أو أدخلها يدويًا.'); return; }
     if (meta.clip && invalidClipSeconds) {
       setError('أدخل مدة اللقطة بالثواني أو بصيغة دقائق:ثوانٍ مثل 04:30.');
@@ -503,7 +521,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         }
         accepted = confirmed.d;
       } else {
-        const saved = apiService.saveBulletinStory({ ...fields, ...placement, ...(statusChange ? { status: statusChange } : {}), ...extra }, saveBase ?? undefined);
+        const saved = apiService.saveBulletinStory(aiAssisted && statusChange === 'APPROVED'
+          ? { id, bulletinId: bulletin.id, status: 'APPROVED', aiReviewVersion }
+          : { ...fields, ...placement, ...(statusChange ? { status: statusChange } : {}), ...extra }, saveBase ?? undefined);
         id = saved.id;
         if (isNew) setPendingId(id);
         accepted = (await confirmStoryWrite(saved.id)).d;
@@ -614,6 +634,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const showAssistant = !!assistantTool && canAssist;
   const openTool = (mode: StoryTool, fullDiacritics = false) => {
     if (!showAssistant) {
+      setQuickCommand(undefined);
       setAssistantFullDiacritics(fullDiacritics);
       setAssistantTool(mode);
     } else if (!scriptTool.current?.(mode, fullDiacritics)) {
@@ -625,6 +646,10 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const titleField = (kind: typeof graphicKinds[number]) =>
     kind.fieldTypes?.findIndex(type => type === 'text' || type === 'long') ?? 0;
   const strapKind = graphicKinds.find(k => !k.archived && k.base === 'TITLE' && titleField(k) >= 0);
+  const openQuick = (command: FieldCommand) => {
+    setQuickCommand(command);
+    setAssistantTool('TV_REWRITE');
+  };
   const [focusStory, setFocusStory] = useState(false);
   useEffect(() => { if (!isOpen) setFocusStory(false); }, [isOpen]);
   const showRundown = !!rundown && !!storyId && !focusStory;
@@ -637,6 +662,42 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     if (storyId && (base?.id !== storyId || lock.status !== 'held' || apiService.getForeignLock(storyId, 'bulletinStories') ||
         dataStore.confirmedRow('bulletinStories', storyId)?.v !== base.v)) return null;
     return JSON.stringify([scope, user.id, bulletin.id, storyId, base?.v, type, storyKindId]);
+  };
+  const applySuggestedGraphic = (text: string) => {
+    if (!strapKind || !assistantRevision()) return;
+    if (graphics.some(g => g.lines.join('\n').trim() === text)) { setError('هذه الشارة موجودة في القصة.'); return; }
+    if (graphics.length >= 20) { setError('يمكن إضافة ٢٠ شارة لكل قصة. احذف شارة قبل إضافة أخرى.'); return; }
+    const index = titleField(strapKind);
+    const graphic = graphicForKind(strapKind);
+    graphic.lines[index] = text;
+    setAiAssisted(true);
+    addGraphic(graphic, index);
+    return [...graphics, graphic];
+  };
+  const applySuggestedStory = (patch: { title?: string; content?: string }) => {
+    if (!assistantRevision()) { setError('تغيّرت نسخة القصة أو صلاحية التحرير. راجع القصة قبل المحاولة من جديد.'); return; }
+    if (patch.title?.trim()) applySuggestedTitle(patch.title);
+    if (patch.content?.trim()) {
+      setScriptUndo({ before: script, after: patch.content });
+      setScript(patch.content);
+    }
+    if (patch.title?.trim() || patch.content?.trim()) setAiAssisted(true);
+  };
+  const applyField = (command: FieldCommand, text: string) => {
+    if (!assistantRevision()) return;
+    const title = command === '/عناوين';
+    const strap = command === '/كايران';
+    const nextGraphics = strap ? applySuggestedGraphic(text) : graphics;
+    if (!nextGraphics) return;
+    if (!strap) applySuggestedStory(title ? { title: text } : { content: text });
+    setFieldUndo({
+      after: JSON.stringify([storyId, title ? text : slug, title || strap ? script : text, nextGraphics]),
+      restore: () => {
+        setSlug(slug); setScript(script); setGraphics(graphics);
+        setScriptUndo(undefined); setSuggestedTitle(undefined); setFieldUndo(undefined);
+        setAiAssisted(aiAssisted);
+      },
+    });
   };
   const switchStory = async (next: BulletinStory) => {
     if (!rundown || saving || next.id === storyId) return;
@@ -699,6 +760,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           data-testid="story-editor"
         >
           <fieldset disabled={saving} className="min-w-0 space-y-4 [&_button]:min-h-11">
+            {fieldUndo && canEdit && !latest && fieldUndo.after === JSON.stringify([storyId, slug, script, graphics]) &&
+              <FieldUndo undo={fieldUndo.restore} />}
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <button type="button" aria-pressed={focusStory} aria-keyshortcuts="Control+Shift+F Meta+Shift+F"
               title="وضع التركيز (Ctrl+Shift+F)" onClick={() => setFocusStory(value => !value)}
@@ -792,6 +855,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                 if (!await confirmDialog({ title: 'استبدال نص النشرة', message: 'سيُستبدل نص النشرة بالنص المعروض. يبقى التغيير غير محفوظ حتى تأكيد الحفظ.', confirmLabel: 'استبدال النص' })) return;
                 if (apiService.getNews().find(n => n.id === story.newsId)?.updatedAt !== comparison.stamp) { setError('تغير الخبر أثناء التأكيد؛ افتح المقارنة مجدداً'); setComparison(null); return; }
                 setSourceUndo({ script, stamp: newsStamp, snapshot: sourceSnapshot, applied: comparison.script });
+                if (latest.aiAssisted) setAiAssisted(true);
                 setScript(comparison.script); setSourceSnapshot(comparison.script); setNewsStamp(comparison.stamp); setComparison(null);
               }}>استبدال النص من الخبر</button>
             </div>
@@ -860,6 +924,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                 {canAssist && <>
                   <FieldTool label="تدقيق لغوي" icon={SpellCheck} onClick={() => openTool('PROOFREAD')} />
                   <FieldTool label="مساعد نص المذيع" tooltip="صياغة نص المذيع" icon={Mic} onClick={() => openTool('TV_REWRITE')} />
+                  {!showAssistant && <FieldTool label="توليد سريع لملخص سطرين" icon={WandSparkles} onClick={() => openQuick('/ملخص')} />}
                   <FieldTool label="تشكيل كامل" tooltip="تشكيل كامل لنص المذيع للقراءة على الهواء" icon={Sparkles} onClick={() => openTool('PROMPTER_POLISH', true)} />
                 </>}
                 {canEdit && <StripDiacriticsButton value={script} fieldLabel="نص المذيع" onStrip={(next) => { setScriptUndo({ before: script, after: next }); setScript(next); }} />}
@@ -986,6 +1051,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           <fieldset className="min-w-0 p-3 rounded-xl border border-slate-200 space-y-2">
             <legend className="px-1 text-xs font-bold text-slate-700">الشارات والجرافيك ({graphics.length})
               {canAssist && strapKind && <FieldTool icon={Captions} label="اقتراح شارة" onClick={() => openTool('HEADLINES')} />}
+              {canAssist && strapKind && !showAssistant && <FieldTool icon={WandSparkles} label="توليد سريع للكايران" onClick={() => openQuick('/كايران')} />}
             </legend>
             {graphics.map((graphic, index) => (
               <StoryGraphicEditor key={index} graphic={graphic} index={index} kinds={graphicKinds} canEdit={canEdit}
@@ -1020,6 +1086,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           </label>
 
           {story.id && <ReviewThreads collection="bulletinStories" entityId={story.id} title={story.slug} text={script} version={story.updatedAt || 'legacy'} canPost={canEdit && !saving} />}
+          {aiAssisted && <div className="space-y-2">
+            <AiReviewBadge item={{ aiAssisted, aiReview: recovery.dirty ? undefined : savedStory?.aiReview }} />
+            {approverNow && !lockedByOther && !savedStory?.killed && (status !== 'APPROVED' || progress?.next) &&
+              (needsSaveBeforeReview ? <p className="text-sm">احفظ النص ثم افتح القصة لمراجعة النسخة المحفوظة واعتمادها.</p> :
+              <AiReviewCheck checked={!aiReviewPending} disabled={saving}
+                onChange={checked => setAiReviewVersion(checked ? base?.v : undefined)} />)}
+          </div>}
           <FormSaveBar draft={recovery} error={error ?? undefined} saving={saving}>
             <div id="story-approval" tabIndex={-1} className="flex min-w-0 flex-wrap items-center gap-2">
               {canSend && (
@@ -1028,7 +1101,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                 </button>
               )}
               {approverNow && !lockedByOther && !savedStory?.killed && (status !== 'APPROVED' || progress?.next) && (
-                <button type="button" onClick={() => save('APPROVED')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold">
+                <button type="button" disabled={aiReviewPending} onClick={() => save('APPROVED')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50">
                   <CheckCircle2 className="w-4 h-4" />
                   {progress && progress.total - progress.done > 1 ? `اعتمادي (${progress.nextName})` : 'حفظ واعتماد للهواء'}
                 </button>
@@ -1091,26 +1164,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       {showAssistant && <AiNewsCoPilotModal key={storyId} isOpen sidePanel scriptOnly workspace="newsroom"
         currentTitle={slug} initialMode={assistantTool} initialFullDiacritics={assistantFullDiacritics}
         scriptToolRef={scriptTool}
-        onAddStrap={strapKind ? text => {
-          if (!assistantRevision()) return;
-          if (graphics.some(g => g.lines.join('\n').trim() === text)) { setError('هذه الشارة موجودة في القصة.'); return; }
-          const index = titleField(strapKind);
-          const graphic = graphicForKind(strapKind);
-          graphic.lines[index] = text;
-          addGraphic(graphic, index);
-        } : undefined}
+        fields={{ context: 'story', hasStrap: !!strapKind, wpm: wordsPerMinute, initial: quickCommand,
+          previous: command => command === '/عناوين' ? slug : command === '/كايران' ? '' : script, apply: applyField }}
+        onAddStrap={strapKind ? applySuggestedGraphic : undefined}
         currentContent={script.split('\n').map(line => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join('')}
         getEditorRevision={assistantRevision}
-        onClose={() => { setAssistantTool(undefined); setAssistantFullDiacritics(false); }}
-        onApplyChanges={patch => {
-          if (!assistantRevision()) { setError('تغيّرت نسخة القصة أو صلاحية التحرير. راجع القصة قبل المحاولة من جديد.'); return; }
-          if (patch.title?.trim()) applySuggestedTitle(patch.title);
-          if (patch.content && plainText(patch.content)) {
-            const after = plainText(patch.content);
-            setScriptUndo({ before: script, after });
-            setScript(after);
-          }
-        }} />}
+        onClose={() => { setAssistantTool(undefined); setAssistantFullDiacritics(false); setQuickCommand(undefined); }}
+        onApplyChanges={patch => applySuggestedStory({ title: patch.title, content: patch.content && plainText(patch.content) })} />}
       </div>
       </div>
     </FormPage>

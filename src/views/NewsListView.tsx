@@ -510,7 +510,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       actions.push({ id: 'review', label: 'إرسال للمراجعة', icon: Send, onSelect: () => handleOpenStatusModal(item, 'UNDER_REVIEW') });
     }
     if (allowed(item, 'APPROVED') && item.status !== 'APPROVED' && item.status !== 'SCHEDULED') {
-      actions.push({ id: 'approve', label: 'اعتماد الخبر', icon: CheckCircle, onSelect: () => handleOpenStatusModal(item, 'APPROVED') });
+      actions.push({ id: 'approve', label: item.aiAssisted ? 'مراجعة النص واعتماده' : 'اعتماد الخبر', icon: CheckCircle,
+        onSelect: () => item.aiAssisted ? onEditNews(item.id) : handleOpenStatusModal(item, 'APPROVED') });
     }
     if (['UNDER_REVIEW', 'APPROVED'].includes(item.status) && allowed(item, 'NEEDS_REVISION')) {
       actions.push({ id: 'revision', label: 'إعادة للكاتب مع ملاحظات', icon: Undo2, onSelect: () => handleOpenStatusModal(item, 'NEEDS_REVISION') });

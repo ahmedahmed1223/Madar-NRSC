@@ -343,6 +343,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     aiUsageTextTariffs: parseAiTextTariffs(c.AI_USAGE_TEXT_TARIFFS),
     aiProviderManagedWebSearch: false,
     aiUsage: {
+      pointLimits: undefined as AiServicePreferences['pointLimits'],
       monetaryBudgets: {} as AiServicePreferences['monetaryBudgets'],
       dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits,
       scopedRequestLimits: parseAiRequestLimits(c.AI_REQUEST_LIMITS),

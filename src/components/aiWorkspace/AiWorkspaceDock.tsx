@@ -137,6 +137,8 @@ export interface AiWorkspaceDockProps {
 	startPanel?: React.ReactNode;
 	composerOptions?: React.ReactNode;
 	localVoice?: boolean;
+	browserSpeech?: boolean;
+	onVoiceAttempt?: () => void;
 	generationNotice?: string;
 	modelHint?: React.ReactNode;
 	temporary?: boolean;
@@ -227,6 +229,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		contextStrip,
 		startPanel,
 		localVoice,
+		browserSpeech,
+		onVoiceAttempt,
 		generationNotice,
 		modelHint,
 		temporary = false,
@@ -1300,6 +1304,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								<details className="rounded-lg border border-slate-200 px-2 py-1 text-xs" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
 									<summary className="min-h-8 cursor-pointer font-medium">الصوت على الجهاز</summary>
 									{voiceOpen && <AiWorkspaceVoice key={temporary ? 'temporary' : selectedThreadId}
+										allowSpeech={browserSpeech} onVoiceAttempt={onVoiceAttempt}
 										text={lastReply?.text}
 										onInsertTranscript={text => {
 											const next = (composerDraft ? composerDraft + '\n' : '') + text;

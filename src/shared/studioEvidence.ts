@@ -21,6 +21,7 @@ export interface StudioEvidenceHit {
 export type StudioEvidenceOrder = 'lexical' | 'semantic' | 'hybrid';
 
 export interface StudioEvidenceSearch {
+  digest?: { minimum: number; quotes: ReturnType<typeof import('./editorialAssistance').citedExtracts> };
   ranking?: { requested: StudioEvidenceOrder; applied: StudioEvidenceOrder };
   workspace: StudioEvidenceWorkspace;
   contextId?: string;

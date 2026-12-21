@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { aiAttemptPoints, type AiPointBalance, type AiPointLimits } from '../shared/aiPoints';
 import type { AiStationQuotaNotice } from '../shared/aiStationQuotaNotice';
 
 const windowPolicy = z.strictObject({ daily: z.int().min(0).optional(), monthly: z.int().min(0).optional() });
@@ -43,6 +44,17 @@ function nextMonthReset(day: string) {
   return month.toISOString();
 }
 
+const pointKey = (user: string) => JSON.stringify(['points', user]);
+export function personalAiPoints(counts: Counts, user: string, day: string, nextDay: string, limits?: AiPointLimits): AiPointBalance {
+  const key = pointKey(user);
+  function period(window: 'daily' | 'monthly', resetsAt: string) {
+    const used = counts[window][key] ?? 0;
+    const limit = limits?.[window] ?? null;
+    return { used, limit, remaining: limit === null ? null : Math.max(0, limit - used), resetsAt };
+  }
+  return { daily: period('daily', nextDay), monthly: period('monthly', nextMonthReset(day)) };
+}
+
 /** Project one active warning from each reached, durable station counter. */
 export function stationQuotaNotices(policy: Policy, counts: Counts, stationId: string | null | undefined,
   day: string, nextDay: string,
@@ -60,7 +72,7 @@ export function stationQuotaNotices(policy: Policy, counts: Counts, stationId: s
 }
 
 export function reserveScopedRequests(policy: Policy, counts: Counts, scope: AiRequestScope,
-  user: string, role: string, day: string, nextDay: string) {
+  user: string, role: string, day: string, nextDay: string, pointLimits?: AiPointLimits) {
   const buckets: Buckets = {
     organization: 'all',
     station: scope.stationId ?? null,
@@ -82,5 +94,13 @@ export function reserveScopedRequests(policy: Policy, counts: Counts, scope: AiR
     daily[key] = dayCount;
     monthly[key] = monthCount;
   }
-  return { daily, monthly, retryAt };
+  const points = aiAttemptPoints(scope.feature);
+  const key = pointKey(user);
+  daily[key] = (daily[key] ?? 0) + points;
+  monthly[key] = (monthly[key] ?? 0) + points;
+  const dailyExceeded = daily[key] > (pointLimits?.daily ?? Number.MAX_SAFE_INTEGER);
+  const monthlyExceeded = monthly[key] > (pointLimits?.monthly ?? Number.MAX_SAFE_INTEGER);
+  if (dailyExceeded) retryAt ??= nextDay;
+  if (monthlyExceeded) retryAt = nextMonthlyReset;
+  return { daily, monthly, retryAt, pointsExceeded: dailyExceeded || monthlyExceeded };
 }
