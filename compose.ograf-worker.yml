@@ -2,7 +2,7 @@
 services:
   broker:
     build:
-      context: ../..
+      context: .
       dockerfile: integrations/ograf-studio/Worker.Dockerfile
       target: broker
     restart: unless-stopped
@@ -25,7 +25,7 @@ services:
       retries: 14
   renderer:
     build:
-      context: ../..
+      context: .
       dockerfile: integrations/ograf-studio/Worker.Dockerfile
       target: renderer
     depends_on:

@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/ograf-certification-smoke.yml'
+      - 'compose.ograf-worker.yml'
       - 'tests/fixtures/ograf-certification/**'
       - 'tests/fixtures/ograf-output-rehearsal/**'
       - 'src/server/graphicsCertificationTransfer.ts'
@@ -16,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      COMPOSE_FILE: integrations/ograf-studio/compose.worker.yml
+      COMPOSE_FILE: compose.ograf-worker.yml
       COMPOSE_PROJECT_NAME: ograf-smoke
     steps:
       - uses: actions/checkout@v7
