@@ -22,7 +22,7 @@ export const newsApprovalLabels = {
 // In addition to the existing text signature, changes to sources and media
 // invalidate a pass even when the displayed headline and body are identical.
 const reviewedFields = ['title', 'shortTitle', 'summary', 'content', 'sourceId', 'sourceName', 'wireId',
-  'mediaIds', 'mainImageUrl', 'videos', 'videoUrl', 'locationName', 'eventDate', 'stationId', 'approvedOgrafUsage'] as const;
+  'mediaIds', 'mainImageUrl', 'videos', 'videoUrl', 'locationName', 'eventDate', 'stationId', 'approvedOgrafUsage', 'ografInstances'] as const;
 export const reviewedContentChanged = (before: Partial<NewsItem>, after: Partial<NewsItem>) =>
   reviewedFields.some(key => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null));
 

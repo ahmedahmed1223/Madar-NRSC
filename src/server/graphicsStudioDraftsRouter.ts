@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { ografEditorialFieldsSchema } from '../shared/ografEditorialFields';
+import { graphicDefaultsSchema, type GraphicDefaults } from '../shared/ografDefaults';
+import { canRead } from './policy';
 import type { ApprovedOgrafReference } from '../shared/ografStory';
 import type { User } from '../types';
 import { currentBusinessActor, requireAuth, requirePermission, type AuthContext } from './auth';
@@ -16,11 +18,11 @@ import { graphicsCandidateMetaPrefix, discardUncommittedGraphicsArtifact, readGr
 import { certifyFrozenGraphicsCandidate } from './graphicsCertificationTransfer';
 import { certifyNativeTemplate, nativeFields, nativeFormat, nativeTemplate } from './graphicsBuiltinCertification';
 import { moduleAllowed, requireModule } from './moduleAccess';
+import { graphicsPage, graphicsUsage, libraryQuery, managementInput } from './graphicsStudioLibrary';
+import { draftScope, ownerKey, ownsDraft, parseDrafts, storeDraft, summary, withSource } from './graphicsStudioStorage';
 
 const maxSourceBytes = 1024 * 1024;
-const maxStoredBytes = 4 * 1024 * 1024;
-const maxDrafts = 12;
-const ownerKey = (ownerId: string) => 'graphicsStudio.drafts.owner:' + ownerId;
+const maxDrafts = 512;
 const saveInput = z.strictObject({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
   source: z.string().min(1).max(maxSourceBytes),
@@ -31,31 +33,29 @@ const projectEnvelope = z.object({
   mainCompositionId: z.string().min(1).max(128),
   compositions: z.array(z.object({ id: z.string().min(1).max(128) })).min(1).max(128),
 });
-type Draft = { id: string; revision: number; state: 'draft'; name: string; updatedAt: string; source: string };
-const parseDrafts = (stored: string | null): Draft[] => stored === null ? [] : JSON.parse(stored);
-const summary = ({ source: _source, ...metadata }: Draft) => metadata;
 type Candidate = {
   id: string; draftId: string; revision: number;
   state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed' | 'approved' | 'changes_requested';
   changeRequest?: string;
   scope?: { stationId: string; departmentId: string };
+  sourceScope?: { stationId: string; departmentId: string };
   review?: { by: string; name: string; at: string; selfApproved?: true };
   lease?: { id: string; expiresAt: number };
   artifactRef?: string;
   evidence?: Awaited<ReturnType<typeof certifyFrozenGraphicsCandidate>>['evidence'];
-  name: string; submittedAt: string; sha256: string; source: string;
+  name: string; submittedAt: string; sha256: string; source?: string; category?: string;
 };
 const candidateKey = (ownerId: string) => graphicsCandidateMetaPrefix + ownerId;
 const candidateInput = z.strictObject({ revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });
 const parseCandidates = (stored: string | null): Candidate[] => stored === null ? [] : JSON.parse(stored);
-const candidateSummary = ({ source: _source, lease: _lease, evidence: _evidence, artifactRef: _artifactRef, scope: _scope, review: _review, ...metadata }: Candidate) => metadata;
+const candidateSummary = ({ source: _source, sourceScope: _sourceScope, lease: _lease, evidence: _evidence, artifactRef: _artifactRef, scope: _scope, review: _review, ...metadata }: Candidate) => metadata;
 type GraphicsScope = NonNullable<Candidate['scope']>;
 type GraphicsReviewQueueItem = { id: string; ownerId: string; revision: number; name: string; submittedAt: string };
 const reviewQueueKey = (scope: GraphicsScope) =>
   'graphicsStudio.review.scope:' + JSON.stringify([scope.stationId, scope.departmentId]);
 const parseReviewQueue = (value: string | null): GraphicsReviewQueueItem[] =>
   value === null ? [] : JSON.parse(value);
-const maxPilotReviewQueue = 60;
+const maxReviewQueue = 1024;
 const leaseMs = 150_000;
 
 // Only an administrator-supplied isolated runner handles executable OGraf.
@@ -71,7 +71,7 @@ export async function runPendingGraphicsCertification(
 // An HTTP caller cannot supply a result or elevate technical evidence to approval.
 async function processFrozenRevision(
   db: NewsroomDatabase, owner: string, id: string,
-  certify: (item: Candidate, lease: string) => Promise<{ packageBytes: Uint8Array; evidence: NonNullable<Candidate['evidence']> }>,
+  certify: (item: Candidate & { source: string }, lease: string) => Promise<{ packageBytes: Uint8Array; evidence: NonNullable<Candidate['evidence']> }>,
 ) {
   const key = candidateKey(owner);
   const claimed = db.transaction(() => {
@@ -84,13 +84,14 @@ async function processFrozenRevision(
     const item: Candidate = { ...entries[index], state: 'certifying', lease };
     entries[index] = item;
     db.setMeta(key, JSON.stringify(entries));
-    return { item, lease };
+    return { item: withSource(db, owner, item), lease, id };
   });
   if (!claimed) return { status: 'not_claimed' } as const;
 
   const { item, lease } = claimed;
   let evidence: Candidate['evidence'];
   try {
+    if (!item) throw new Error('Missing graphics source');
     const verified = await certify(item, lease.id);
     await storeGraphicsCertificationArtifact(db.dataDir, lease.id, verified.packageBytes);
     evidence = verified.evidence;
@@ -100,7 +101,7 @@ async function processFrozenRevision(
   }
   const outcome = db.transaction(() => {
     const entries = parseCandidates(db.lockMeta(key));
-    const index = entries.findIndex(candidate => candidate.id === item.id &&
+    const index = entries.findIndex(candidate => candidate.id === claimed.id &&
       candidate.state === 'certifying' && candidate.lease?.id === lease.id &&
       candidate.lease.expiresAt > Date.now());
     if (index < 0) return { status: 'lease_lost' } as const;
@@ -109,7 +110,7 @@ async function processFrozenRevision(
     if (evidence && stored.scope) {
       const keyForReview = reviewQueueKey(stored.scope);
       const pending = parseReviewQueue(db.lockMeta(keyForReview, '[]'));
-      if (pending.length >= maxPilotReviewQueue) acceptedEvidence = undefined;
+      if (pending.length >= maxReviewQueue) acceptedEvidence = undefined;
       else db.setMeta(keyForReview, JSON.stringify([{
         id: stored.id, ownerId: owner, revision: stored.revision, name: stored.name, submittedAt: stored.submittedAt,
       }, ...pending]));
@@ -126,8 +127,8 @@ async function processFrozenRevision(
 }
 
 export async function readVerifiedGraphicsArtifact(db: NewsroomDatabase, owner: string, id: string) {
-  const verified = parseCandidates(db.getMeta(candidateKey(owner))).find(item =>
-    item.id === id && item.state === 'verified_evidence');
+  const verified = withSource(db, owner, parseCandidates(db.getMeta(candidateKey(owner))).find(item =>
+    item.id === id && item.state === 'verified_evidence'));
   if (!verified || !hasVerifiedPackage(verified)) return null;
   const { packageSize, packageSha256 } = verified.evidence;
   return {
@@ -163,7 +164,7 @@ function sameGraphicsScope(user: User, scope: NonNullable<Candidate['scope']>) {
     user.departmentId === scope.departmentId &&
     (!Array.isArray(user.stationScopeIds) || user.stationScopeIds.includes(scope.stationId));
 }
-function hasVerifiedPackage(candidate: Candidate): candidate is Candidate & Required<Pick<Candidate, 'artifactRef' | 'evidence'>> {
+function hasVerifiedPackage(candidate: Candidate): candidate is Candidate & Required<Pick<Candidate, 'artifactRef' | 'evidence' | 'source'>> {
   const { evidence, artifactRef, id, revision, sha256, source } = candidate;
   return !!artifactRef && !!evidence && typeof source === 'string' && evidence.candidateId === id && evidence.revision === revision &&
     evidence.sourceSha256 === sha256 && createHash('sha256').update(source).digest('hex') === sha256;
@@ -177,18 +178,28 @@ function scopedReviewCandidate(db: NewsroomDatabase, actor: AuthContext, owner: 
   if (!candidate || !scope || !author || !sameGraphicsScope(author, scope) ||
       !sameGraphicsScope(actor.user, scope) || !moduleAllowed(actor, 'media', scope.stationId) ||
       actor.moduleScopeAllowed?.('media', scope.stationId) === false) return null;
-  return candidate;
+  return withSource(db, owner, candidate);
 }
 
 type ApprovedGraphicsIndexItem = {
+  editorial?: GraphicDefaults;
   id: string; ownerId: string; revision: number; name: string;
+  templateId?: string; category?: string; folder?: 'active' | 'archive';
   reviewedByName: string; reviewedAt: string; selfApproved?: true;
 };
 const approvedIndexKey = (scope: NonNullable<Candidate['scope']>) =>
   'graphicsStudio.approved.scope:' + JSON.stringify([scope.stationId, scope.departmentId]);
+// A stable public grouping across renames without exposing the private draft identifier.
+const templateIdentity = (scope: GraphicsScope, owner: string, draftId: string) => createHash('sha256')
+  .update(JSON.stringify([scope.stationId, scope.departmentId, owner, draftId])).digest('hex');
 const parseApprovedIndex = (value: string | null): ApprovedGraphicsIndexItem[] =>
   value === null ? [] : JSON.parse(value);
-const maxPilotApproved = 60;
+const maxApproved = 4096;
+const favoritesKey = (user: User) => 'graphicsStudio.favorites:' + JSON.stringify([user.id, user.stationId, user.departmentId]);
+const archiveKey = (ref: ApprovedOgrafReference) => 'graphicsStudio.archived:' + JSON.stringify([ref.candidateId, ref.revision]);
+export function isArchivedOgraf(db: NewsroomDatabase, ref: ApprovedOgrafReference): boolean {
+  return db.getMeta(archiveKey(ref)) !== null;
+}
 function approvedIndexScope(actor: AuthContext) {
   const { stationId, departmentId } = actor.user;
   if (!stationId || !departmentId) return null;
@@ -215,12 +226,13 @@ function rehearsalCandidates(db: NewsroomDatabase, actor: AuthContext) {
     const draft = drafts.get(draftId);
     if (candidate.state !== 'verified_evidence' || !artifactRef || !evidence ||
         candidate.scope?.stationId !== scope.stationId || candidate.scope.departmentId !== scope.departmentId ||
-        !draft || draft.revision !== revision || draft.source !== candidate.source ||
-        evidence.candidateId !== id || evidence.revision !== revision || evidence.sourceSha256 !== candidate.sha256 ||
-        createHash('sha256').update(draft.source).digest('hex') !== evidence.sourceSha256) return [];
+        !draft || !ownsDraft(actor.user, draft) || (draft.folder ?? 'active') !== 'active' || draft.revision !== revision ||
+        evidence.candidateId !== id || evidence.revision !== revision || evidence.sourceSha256 !== candidate.sha256) return [];
+    const saved = withSource(db, owner, draft);
+    if (!saved || saved.source !== withSource(db, owner, candidate)?.source) return [];
     const fields = ografEditorialFieldsSchema.safeParse(evidence.editorialFields);
     if (!fields.success) return [];
-    return [{ artifactRef, evidence, source: draft.source, item: { id, revision, draftId, name: draft.name, fields: fields.data } }];
+    return [{ artifactRef, evidence, source: saved.source, item: { id, revision, draftId, name: draft.name, fields: fields.data } }];
   });
 }
 
@@ -228,9 +240,9 @@ function scopedApprovedCandidate(db: NewsroomDatabase, scope: GraphicsScope, id:
   const indexed = parseApprovedIndex(db.getMeta(approvedIndexKey(scope))).find(item =>
     item.id === id && (revision === undefined || revision === item.revision));
   if (!indexed || !approvedOriginalAuthorIsInScope(db, indexed.ownerId, scope)) return null;
-  const candidate = parseCandidates(db.getMeta(candidateKey(indexed.ownerId))).find(item =>
+  const candidate = withSource(db, indexed.ownerId, parseCandidates(db.getMeta(candidateKey(indexed.ownerId))).find(item =>
     item.id === id && item.state === 'approved' && item.revision === indexed.revision &&
-    item.scope?.stationId === scope.stationId && item.scope?.departmentId === scope.departmentId);
+    item.scope?.stationId === scope.stationId && item.scope?.departmentId === scope.departmentId));
   if (!candidate?.review || !hasVerifiedPackage(candidate)) return null;
   // Keep decisions valid after a policy change, but never infer an exception from an owner ID alone.
   if (candidate.review.by === indexed.ownerId && (!candidate.review.selfApproved || !indexed.selfApproved)) return null;
@@ -270,7 +282,7 @@ export function storedEditorialOgrafEvidence(db: NewsroomDatabase, actor: AuthCo
   return scopedApprovedCandidate(db, scope, ref.candidateId, ref.revision)?.candidate.evidence ?? null;
 }
 
-function previewDocument(candidate: Candidate) {
+function previewDocument(candidate: Candidate & { source: string }) {
   if (candidate.evidence?.build !== nativeFormat) return {};
   return { document: nativeTemplate(candidate.source) };
 }
@@ -284,6 +296,11 @@ function libraryRevision(db: NewsroomDatabase, actor: AuthContext, id: string, r
 
 export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot = false, studioUrl?: string, workerDirectory?: string) {
   const router = Router();
+  const validProgram = (actor: AuthContext, id: string) => {
+    const program = db.getRow('programs', id)?.d;
+    return !!program && !program.deletedAt && (program.stationId ?? program.ownerStationId) === actor.user.stationId &&
+      (!program.ownerStationId || program.ownerStationId === actor.user.stationId) && canRead(actor, 'programs', program);
+  };
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   router.use(requireAuth, requirePermission('media.view'), requireModule('media'));
   router.use((req, res, next) => {
@@ -295,12 +312,73 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
   });
 
   router.get('/library', (req, res) => {
-    const scope = approvedIndexScope(req.auth!);
+    const actor = req.auth!;
+    const scope = approvedIndexScope(actor);
+    const query = libraryQuery.safeParse(req.query);
+    if (!query.success || query.data.folder === 'trash') return res.sendStatus(400);
     if (!scope) return res.json({ items: [] });
+    const favorites = new Set<string>(JSON.parse(db.getMeta(favoritesKey(actor.user)) ?? '[]'));
+    const authors = new Map<string, boolean>();
+    const legacy = new Map<string, Map<string, string>>();
+    const versions = new Map<string, number>();
     const items = parseApprovedIndex(db.getMeta(approvedIndexKey(scope)))
-      .filter(item => approvedOriginalAuthorIsInScope(db, item.ownerId, scope))
-      .map(({ ownerId: _ownerId, ...item }) => item);
-    return res.json({ items });
+      .filter(({ ownerId }) => {
+        if (!authors.has(ownerId)) authors.set(ownerId, approvedOriginalAuthorIsInScope(db, ownerId, scope));
+        return authors.get(ownerId);
+      }).map(({ ownerId, editorial, ...item }) => {
+        if (!item.templateId) {
+          if (!legacy.has(ownerId)) legacy.set(ownerId, new Map(parseCandidates(db.getMeta(candidateKey(ownerId)))
+            .map(candidate => [candidate.id, templateIdentity(scope, ownerId, candidate.draftId)])));
+          item.templateId = legacy.get(ownerId)?.get(item.id);
+        }
+        if (item.templateId) versions.set(item.templateId, (versions.get(item.templateId) ?? 0) + 1);
+        const defaults = editorial?.programId && !validProgram(actor, editorial.programId)
+          ? { ...editorial, programId: undefined, segmentType: undefined } : editorial;
+        return { ...item, ...(defaults && { editorial: defaults }), status: 'approved', favorite: favorites.has(item.id) };
+      });
+    const page = graphicsPage(items, query.data);
+    if (!page.page) return res.json(page);
+    const counts = graphicsUsage(db, actor, scope.stationId, page.items);
+    return res.json({ ...page, items: page.items.map(item => ({ ...item, usageCount: counts.get(item.id) ?? 0,
+      revisionCount: item.templateId ? versions.get(item.templateId) : 1 })) });
+  });
+
+  router.post('/library/:candidate/manage', (req, res) => {
+    const actor = req.auth!;
+    const scope = approvedIndexScope(actor);
+    const id = String(req.params.candidate);
+    const parsed = managementInput.safeParse(req.body);
+    if (!parsed.success || ['trash', 'duplicate'].includes(parsed.data.action)) return res.sendStatus(400);
+    const input = parsed.data;
+    if (input.action !== 'favorite' && !actor.can('media.graphics_approve')) return res.sendStatus(403);
+    if (!scope || !z.uuid().safeParse(id).success) return res.sendStatus(404);
+    const result = db.transaction(() => {
+      const key = approvedIndexKey(scope);
+      const items = parseApprovedIndex(db.lockMeta(key));
+      const item = items.find(entry => entry.id === id);
+      if (!item || !approvedOriginalAuthorIsInScope(db, item.ownerId, scope)) return 404;
+      if (item.revision !== input.revision) return 409;
+      if (input.action === 'favorite') {
+        const privateKey = favoritesKey(actor.user);
+        const favorites = new Set<string>(JSON.parse(db.lockMeta(privateKey, '[]')!));
+        if (input.favorite) favorites.add(id);
+        else favorites.delete(id);
+        db.setMeta(privateKey, JSON.stringify([...favorites]));
+      } else {
+        if (input.action === 'categorize') item.category = input.category || undefined;
+        else {
+          const ref = archiveKey({ candidateId: id, revision: item.revision });
+          item.folder = input.action === 'archive' ? 'archive' : 'active';
+          if (item.folder === 'archive') db.setMeta(ref, new Date().toISOString());
+          else db.deleteMeta(ref);
+        }
+        db.setMeta(key, JSON.stringify(items));
+        recordAuditEntry(db, actor.user, 'GRAPHICS_STUDIO_LIBRARY', 'GRAPHICS_TEMPLATE', id, 'INFO',
+          input.action + ' · ' + item.revision + ' · ' + scope.stationId + ' · ' + scope.departmentId, req.ip);
+      }
+      return 200;
+    });
+    return result === 200 ? res.json({ ok: true }) : res.sendStatus(result);
   });
 
   router.get('/library/:candidate/editorial-fields', (req, res) => {
@@ -386,14 +464,43 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     const approved = scopedApprovedCandidate(db, scope, id);
     if (!approved) return res.sendStatus(404);
     const { indexed, candidate } = approved;
+    if (req.query.revision !== undefined && req.query.revision !== String(candidate.revision)) return res.sendStatus(409);
     try {
       const bytes = await readGraphicsCertificationArtifact(db.dataDir, candidate.artifactRef,
         candidate.evidence.packageSize, candidate.evidence.packageSha256);
       if (!approvedOriginalAuthorIsInScope(db, indexed.ownerId, scope)) return res.sendStatus(404);
+      res.set('X-Madar-Package-Sha256', candidate.evidence.packageSha256);
+      res.set('X-Madar-Package-Revision', String(candidate.revision));
       res.set('X-Content-Type-Options', 'nosniff');
       return res.attachment(candidate.evidence.build === nativeFormat ? 'madar-template.zip' : 'approved-graphics.ograf.zip')
         .type('application/octet-stream').send(bytes);
     } catch { return res.sendStatus(409); }
+  });
+
+  router.put('/editorial-defaults', requirePermission('system.settings'), (req, res) => {
+    const parsed = approvedOgrafReferenceSchema.extend({ editorial: graphicDefaultsSchema }).safeParse(req.body);
+    if (!parsed.success) return res.sendStatus(400);
+    const { candidateId, revision, editorial } = parsed.data;
+    const result = db.transaction(() => {
+      const actor = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId }, true);
+      const scope = actor && approvedIndexScope(actor);
+      if (!actor || !scope || !actor.can('system.settings') || !actor.can('media.view') || assignedWorkOnly(actor.can)) return 403;
+      const key = approvedIndexKey(scope);
+      const items = parseApprovedIndex(db.lockMeta(key));
+      const target = items.find(item => item.id === candidateId && item.revision === revision && item.folder !== 'archive');
+      const approved = target && scopedApprovedCandidate(db, scope, candidateId, revision);
+      const fields = approved?.candidate.evidence?.editorialFields;
+      if (!target || !fields) return 404;
+      if ((target.editorial?.version ?? 0) !== editorial.version) return 409;
+      if ([editorial.programId, target.editorial?.programId].some(id => id && !validProgram(actor, id))) return 403;
+      if (editorial.mappings.some(entry => !fields.some(field => field.key === entry.key))) return 400;
+      target.editorial = { ...editorial, version: editorial.version + 1 };
+      db.setMeta(key, JSON.stringify(items));
+      recordAuditEntry(db, actor.user, 'GRAPHICS_STUDIO_DEFAULTS', 'GRAPHICS_TEMPLATE', candidateId, 'INFO',
+        'تعديل اقتراح القالب ومصادر الحقول · ' + revision + ' · ' + scope.stationId + ' · ' + scope.departmentId, req.ip);
+      return target.editorial;
+    });
+    return typeof result === 'number' ? res.sendStatus(result) : res.json(result);
   });
 
   const maySelfApprove = (actor: AuthContext, hold = false) =>
@@ -471,7 +578,8 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       const index = entries.findIndex(item => item.id === candidate.id && item.revision === input.data.revision &&
         item.state === 'verified_evidence' && item.evidence?.packageSha256 === input.data.packageSha256 &&
         item.artifactRef === candidate.artifactRef);
-      if (index < 0 || !hasVerifiedPackage(entries[index]) || !scopedReviewCandidate(db, reviewer, owner, candidate.id)) return null;
+      const matched = index < 0 ? null : scopedReviewCandidate(db, reviewer, owner, candidate.id);
+      if (!matched || !hasVerifiedPackage(matched)) return null;
       const scope = entries[index].scope;
       if (!scope) return null;
       const keyForReview = reviewQueueKey(scope);
@@ -487,11 +595,12 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       }
       const libraryKey = approvedIndexKey(scope);
       const indexed = parseApprovedIndex(db.lockMeta(libraryKey, '[]'));
-      if (indexed.length >= maxPilotApproved) return null;
+      if (indexed.length >= maxApproved) return null;
       const approved: Candidate = { ...entries[index], state: 'approved', review };
       const libraryItem: ApprovedGraphicsIndexItem = {
         id: approved.id, ownerId: owner, revision: approved.revision, name: approved.name,
-        reviewedByName: review.name, reviewedAt: review.at, ...exception,
+        templateId: templateIdentity(scope, owner, approved.draftId),
+        reviewedByName: review.name, reviewedAt: review.at, category: approved.category, ...exception,
       };
       db.setMeta(libraryKey, JSON.stringify([libraryItem, ...indexed]));
       db.setMeta(keyForReview, JSON.stringify(pending.filter(item => item.id !== approved.id)));
@@ -536,15 +645,67 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
   });
 
   router.get('/', async (req, res) => {
+    const query = libraryQuery.safeParse(req.query);
+    if (!query.success) return res.sendStatus(400);
     const ready = workerDirectory && await graphicsWorkerStatus(workerDirectory) === 'ready';
     const policy = graphicsStudioPolicy(db, studioUrl, workerDirectory);
-    res.json({ items: parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).map(summary),
+    const user = req.auth!.user;
+    const states = new Map(parseCandidates(db.getMeta(candidateKey(user.id)))
+      .filter(item => !item.scope || sameGraphicsScope(user, item.scope))
+      .map(item => [item.draftId + ':' + item.revision, item.state]));
+    const items = parseDrafts(db.getMeta(ownerKey(user.id))).filter(item => ownsDraft(user, item)).map(item => {
+      const state = states.get(item.id + ':' + item.revision);
+      const status = !state ? 'draft' : state === 'approved' ? 'approved'
+        : state === 'changes_requested' || state === 'certification_failed' ? 'returned' : 'review';
+      return { ...summary(item), status };
+    });
+    res.json({ ...graphicsPage(items, query.data),
       ...(policy.enabled ? { studioUrl: policy.studioUrl } : {}),
       ...(policy.certificationEnabled && ready ? { isolatedCertification: true } : {}) });
   });
   router.get('/:id', (req, res) => {
-    const draft = parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).find(item => item.id === req.params.id);
-    return draft ? res.json(draft) : res.status(404).json({ error: missing });
+    const user = req.auth!.user;
+    const item = parseDrafts(db.getMeta(ownerKey(user.id))).find(item => item.id === req.params.id && ownsDraft(user, item));
+    const draft = withSource(db, user.id, item);
+    return draft ? res.json({ ...summary(draft), source: draft.source }) : res.status(404).json({ error: missing });
+  });
+
+  const quotaExceeded = { status: 409, error: 'بلغت مساحة مصادر الجرافيك في المحطة حدّها.' } as const;
+  const draftsFull = { status: 409, error: 'بلغت حدّ المسودات الخاصة، بما فيها الأرشيف والسلة.' } as const;
+  const inactive = { status: 409, error: 'استعد المسودة من الأرشيف أو السلة أولًا.' } as const;
+  const disabled = { status: 403, error: 'عطّل المدير إنشاء مشاريع OGraf الخارجية.' } as const;
+  router.post('/:id/manage', (req, res) => {
+    const user = req.auth!.user;
+    const key = ownerKey(user.id);
+    const parsed = managementInput.safeParse(req.body);
+    if (!parsed.success) return res.sendStatus(400);
+    const input = parsed.data;
+    const result = db.transaction(() => {
+      const drafts = parseDrafts(db.lockMeta(key));
+      const item = drafts.find(draft => draft.id === req.params.id && ownsDraft(user, draft));
+      if (!item) return { status: 404, error: missing } as const;
+      if (item.revision !== input.revision) return { status: 409, error: 'تغيّرت المراجعة. حدّث القائمة أولًا.' } as const;
+      if (input.action === 'duplicate') {
+        if (drafts.length >= maxDrafts) return draftsFull;
+        const original = withSource(db, user.id, item);
+        if (!original) return { status: 409, error: 'تعذّر التحقق من ملف المسودة.' } as const;
+        const name = ('نسخة ' + item.name).slice(0, 100).replace(/[\uD800-\uDBFF]$/, '');
+        const source = JSON.stringify({ ...JSON.parse(original.source), name });
+        const project = readProject(source, upstreamPilot);
+        if (!project) return { status: 400, error: 'تعذّر نسخ ملف المسودة. راجع حجمه وبنيته.' } as const;
+        if (!project.native && studioUrl && !graphicsStudioPolicy(db, studioUrl, workerDirectory, true).enabled) return disabled;
+        const copy = { id: 'graphics-' + randomUUID(), name, revision: 1, source, category: item.category,
+          state: 'draft' as const, scope: draftScope(user), updatedAt: new Date().toISOString() };
+        if (!storeDraft(db, user.id, drafts, [], copy)) return quotaExceeded;
+        return { status: 201, draft: copy } as const;
+      }
+      if (input.action === 'favorite') item.favorite = input.favorite;
+      else if (input.action === 'categorize') item.category = input.category || undefined;
+      else item.folder = input.action === 'restore' ? 'active' : input.action;
+      db.setMeta(key, JSON.stringify(drafts));
+      return { status: 200, draft: item } as const;
+    });
+    return 'draft' in result ? res.status(result.status).json(summary(result.draft)) : res.status(result.status).json({ error: result.error });
   });
   router.put('/:id', (req, res) => {
     const id = String(req.params.id);
@@ -555,41 +716,37 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     }
     const { name } = project;
     const { source, revision } = input.data;
-    const key = ownerKey(req.auth!.user.id);
+    const user = req.auth!.user;
     const result = db.transaction(() => {
-      const existing = parseDrafts(db.lockMeta(key, '[]'));
+      const existing = parseDrafts(db.lockMeta(ownerKey(user.id), '[]'));
       const current = existing.find(item => item.id === id);
-      if (!current && revision !== 0) return { status: 404, error: missing } as const;
+      if (current ? !ownsDraft(user, current) : revision !== 0) return { status: 404, error: missing } as const;
       if (current && revision !== current.revision) {
         return { status: 409, error: 'حُفظت مراجعة أحدث. أعد فتح المسودة قبل الحفظ.' } as const;
       }
-      // An open editor can still flush an existing external draft after disable.
-      // Do not let a stale client create one or convert a native draft.
-      if (!project.native && studioUrl && !graphicsStudioPolicy(db, studioUrl, workerDirectory, true).enabled &&
-          (!current || nativeTemplate(current.source))) {
-        return { status: 403, error: 'عطّل المدير إنشاء مشاريع OGraf الخارجية.' } as const;
+      if ((current?.folder ?? 'active') !== 'active') return inactive;
+      // Only allow a final external save of a previously external project after disable.
+      if (!project.native && studioUrl && !graphicsStudioPolicy(db, studioUrl, workerDirectory, true).enabled) {
+        const prior = withSource(db, user.id, current);
+        if (!prior || nativeTemplate(prior.source)) return disabled;
       }
-      if (!current && existing.length >= maxDrafts) {
-        return { status: 409, error: 'بلغت الحد المؤقت لعدد مسودات الجرافيك.' } as const;
-      }
-      const saved: Draft = { id, revision: revision + 1, state: 'draft', name, updatedAt: new Date().toISOString(), source };
-      const stored = JSON.stringify([saved, ...existing.filter(item => item.id !== id)]);
-      if (Buffer.byteLength(stored, 'utf8') > maxStoredBytes) {
-        return { status: 409, error: 'بلغت مساحة التخزين المؤقت لمسودات الجرافيك.' } as const;
-      }
-      db.setMeta(key, stored);
-      return { status: 200, draft: saved } as const;
+      if (!current && existing.length >= maxDrafts) return draftsFull;
+      const saved = { ...current, scope: draftScope(user), id, revision: revision + 1, state: 'draft' as const,
+        name, updatedAt: new Date().toISOString(), source };
+      const frozen = current ? parseCandidates(db.getMeta(candidateKey(user.id))) : [];
+      if (!storeDraft(db, user.id, existing, frozen, saved)) return quotaExceeded;
+      return { draft: saved } as const;
     });
     return 'draft' in result ? res.json(summary(result.draft)) : res.status(result.status).json({ error: result.error });
   });
   router.get('/:id/certification-candidates', (req, res) => {
     const owner = req.auth!.user.id;
     const id = String(req.params.id);
-    if (!parseDrafts(db.getMeta(ownerKey(owner))).some(draft => draft.id === id)) {
+    if (!parseDrafts(db.getMeta(ownerKey(owner))).some(draft => draft.id === id && ownsDraft(req.auth!.user, draft))) {
       return res.status(404).json({ error: missing });
     }
     const items = parseCandidates(db.getMeta(candidateKey(owner)))
-      .filter(candidate => candidate.draftId === id).map(candidateSummary);
+      .filter(candidate => candidate.draftId === id && (!candidate.scope || sameGraphicsScope(req.auth!.user, candidate.scope))).map(candidateSummary);
     return res.json({ items });
   });
 
@@ -604,8 +761,10 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     }
     const workerReady = workerDirectory && await graphicsWorkerStatus(workerDirectory) === 'ready';
     const result = db.transaction(() => {
-      const current = parseDrafts(db.lockMeta(ownerKey(owner))).find(item => item.id === id);
+      const drafts = parseDrafts(db.lockMeta(ownerKey(owner)));
+      const current = withSource(db, owner, drafts.find(item => item.id === id && ownsDraft(req.auth!.user, item)));
       if (!current) return { status: 404, error: missing } as const;
+      if ((current.folder ?? 'active') !== 'active') return inactive;
       if (current.revision !== parsed.data.revision) {
         return { status: 409, error: 'أعد فتح أحدث مراجعة قبل طلب التصديق.' } as const;
       }
@@ -626,7 +785,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
         return { status: 403, error: 'يتطلب طلب التصديق محطة وقسمًا مخوّلين.' } as const;
       }
       if (document && !nativeFields(document)) {
-        return { status: 400, error: 'أضف نصًا أو شكلًا وراجع أسماء الحقول. يدعم التصديق حتى 16 حقلًا ولا يدعم طبقات الصور.' } as const;
+        return { status: 400, error: 'أضف طبقة صالحة وراجع أسماء الحقول والصور. يدعم التصديق حتى 16 حقلًا، ويلزم تضمين صورة PNG بدل ربطها بمعرّف وسائط فقط.' } as const;
       }
       const key = candidateKey(owner);
       const existing = parseCandidates(db.lockMeta(key, '[]'));
@@ -641,16 +800,14 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
         }
         return { status: 200, candidate: prior, native: !!document } as const;
       }
+      if (existing.length >= 2048) return { status: 409, error: 'بلغت مساحة تخزين مراجعات الجرافيك حدّها.' } as const;
+      if (!current.sha256 && !storeDraft(db, owner, drafts, existing, { ...current, scope: draftScope(author) })) return quotaExceeded;
       const candidate: Candidate = {
         id: randomUUID(), draftId: id, revision: current.revision, state: 'pending_certification',
-        scope, name: current.name, submittedAt: new Date().toISOString(), source: current.source,
+        scope, sourceScope: current.scope ?? draftScope(author), category: current.category, name: current.name, submittedAt: new Date().toISOString(),
         sha256: createHash('sha256').update(current.source, 'utf8').digest('hex'),
       };
-      const stored = JSON.stringify([candidate, ...existing]);
-      if (existing.length >= 240 || Buffer.byteLength(stored, 'utf8') > maxStoredBytes) {
-        return { status: 409, error: 'بلغت مساحة تخزين مراجعات الجرافيك حدّها.' } as const;
-      }
-      db.setMeta(key, stored);
+      db.setMeta(key, JSON.stringify([candidate, ...existing]));
       return { status: 201, candidate, native: !!document } as const;
     });
     if (!('candidate' in result)) return res.status(result.status).json({ error: result.error });

@@ -1,5 +1,6 @@
 import { workspaceDraftStorage, sharedTerminalEnabled } from '../services/sharedTerminal';
 import { ApprovedOgrafPicker } from '../components/bulletins/ApprovedOgrafPicker';
+import { useOgrafInstances } from '../components/bulletins/ografInstanceDraft';
 import { PrivateOgrafRehearsal } from '../components/bulletins/PrivateOgrafRehearsal';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { ApprovedOgrafFields } from '../components/bulletins/ApprovedOgrafFields';
@@ -197,6 +198,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
   const [grafCheck, setGrafCheck] = useState<GraphicCheck>('unknown');
   const [grafDraft, setGrafDraft] = useState<BoundStaticOgrafUsage | null>(newsItem?.approvedOgrafUsage ?? null);
+  const instances = useOgrafInstances(newsItem?.ografInstances);
   const pickGraf = (reference: ApprovedOgrafReference | null) => {
     if (!sameApprovedOgrafReference(reference, grafDraft?.reference)) {
       setGrafDraft(reference ? { mode: 'static', reference, values: [] } : null);
@@ -338,7 +340,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     summary,
     content,
     digitalDraft,
-    ...(studioPilot ? { grafDraft: normalizedGrafDraft } : {}),
+    ...(studioPilot ? { grafDraft: normalizedGrafDraft, ografInstances: instances.saved } : {}),
     ...(!newsItem && rehearsal ? { privateRehearsal: rehearsal } : {}),
     categoryId,
     editorialFlagId,
@@ -429,6 +431,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       const local = privateRehearsalSchema.safeParse(parsed.privateRehearsal);
       if (local.success) setRehearsal(local.data);
     }
+    if (studioPilot) instances.restore(parsed.ografInstances);
     if (studioPilot && parsed.grafDraft !== undefined) {
       if (parsed.grafDraft === null) setGrafDraft(null);
       else {
@@ -529,7 +532,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       summary: item.summary || '',
       content: item.content || '',
       digitalDraft: digitalCopyOf(item.digitalPackage),
-      ...(studioPilot ? { grafDraft: item.approvedOgrafUsage ?? null } : {}),
+      ...(studioPilot ? { grafDraft: item.approvedOgrafUsage ?? null, ografInstances: item.ografInstances ?? [] } : {}),
       categoryId: item.categoryId || '',
       editorialFlagId: item.editorialFlagId || '',
       sourceId: item.sourceId || '',
@@ -556,6 +559,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setContent(fields.content);
     setDigitalDraft(fields.digitalDraft);
     setGrafDraft(item.approvedOgrafUsage ?? null);
+    instances.reset(item.ografInstances);
     setCategoryId(fields.categoryId);
     setEditorialFlagId(fields.editorialFlagId);
     setSourceId(fields.sourceId);
@@ -591,7 +595,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         summary: '',
         content: '',
         digitalDraft: digitalCopyOf(),
-        ...(studioPilot ? { grafDraft: null } : {}),
+        ...(studioPilot ? { grafDraft: null, ografInstances: [] } : {}),
         categoryId: categories.find(row => !row.mergedIntoId)?.id || '',
         editorialFlagId: '',
         sourceId: sources[0]?.id || '',
@@ -614,6 +618,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       setEmbargoUntil('');
       setEmbargoNote('');
       setGrafDraft(null);
+      instances.reset();
       setCategoryId(fields.categoryId);
       setEditorialFlagId(fields.editorialFlagId);
       setSourceId(fields.sourceId);
@@ -650,12 +655,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const canEditContent = editableStory && !lockedByOther && !(workspaceDraftId && saving);
   /** Read-only: every field shows the text without accepting input. */
   const ro = !canEditContent;
-  const canBindDraft = newsItem?.status === 'DRAFT' && !newsItem.stationId && !newsItem.approvedOgrafUsage &&
+  const canBindDraft = newsItem?.status === 'DRAFT' && !newsItem.stationId && !newsItem.approvedOgrafUsage && !newsItem.ografInstances?.length &&
     !newsItem.deskAssignment && !newsItem.breakingRequest && newsItem.authorId === currentUser.id;
   const mayEditNewsGraf = studioPilot && !ro && !isFieldForm && can('media.view') && !!currentUser.stationId &&
     (!newsItem || ((newsItem.status === 'DRAFT' || newsItem.status === 'IN_PROGRESS' || newsItem.status === 'NEEDS_REVISION') &&
      (newsItem.stationId === currentUser.stationId || canBindDraft)));
-  const mayRehearse = mayEditNewsGraf && !newsItem && !grafDraft && supportsLocalDraft && !assignedWorkOnly(can) &&
+  const mayRehearse = mayEditNewsGraf && !newsItem && !grafDraft && (!instances.items.length || !!rehearsal) && supportsLocalDraft && !assignedWorkOnly(can) &&
     !!currentUser.departmentId && can('media.upload') && can('news.view') && can('news.create') &&
     RbacService.canUseModule(currentUser, 'media') && RbacService.canUseModule(currentUser, 'news');
   const reviewBlock = newsItem && newsApprovalBlock(newsItem, currentUser.id, defaults);
@@ -804,7 +809,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       content,
       digitalPackage: hasDigitalCopy(digitalDraft) || newsItem?.digitalPackage ? digitalDraft : undefined,
       ...(studioPilot && (approvedOgrafUsage || newsItem?.approvedOgrafUsage) ? { approvedOgrafUsage } : {}),
-      ...(mayEditNewsGraf && canBindDraft && approvedOgrafUsage ? { stationId: currentUser.stationId } : {}),
+      ...(studioPilot && (instances.saved.length || newsItem?.ografInstances?.length) ? { ografInstances: instances.saved } : {}),
+      ...(mayEditNewsGraf && canBindDraft && (approvedOgrafUsage || instances.items.length) ? { stationId: currentUser.stationId } : {}),
       categoryId,
       categoryName: selectedCat?.nameAr || '',
       editorialFlagId: editorialFlagId || undefined,
@@ -891,7 +897,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       document.querySelector('[data-testid="news-videos"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return null;
     }
-    if (canBindDraft && mayEditNewsGraf && grafDraft && !extra.digitalPackage?.requestApproval) {
+    const graphicsError = studioPilot && instances.error();
+    if (graphicsError && !extra.digitalPackage?.requestApproval) {
+      notify({ type: 'warning', message: graphicsError });
+      return null;
+    }
+    if (canBindDraft && mayEditNewsGraf && (grafDraft || instances.items.length) && !extra.digitalPackage?.requestApproval) {
       const station = stationsOf(apiService.getSettings()).find(s => s.id === currentUser.stationId)?.name ?? currentUser.stationId;
       if (!await confirmDialog({
         title: 'ربط المسودة بالمحطة',
@@ -1860,7 +1871,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             title, summary, content, sourceId, sourceName: sources.find(source => source.id === sourceId)?.name,
             keywords, storyId, priority, isBreaking, locationName, breakingRequest: newsItem?.breakingRequest,
             deskAlertCount: newsItem?.deskAlertCount,
-          }, defaults, studioPilot && grafDraft ? grafCheck : undefined)} />}
+          }, defaults, studioPilot ? instances.readiness(grafDraft ? grafCheck : undefined) : undefined)} />}
           {!activeHandoff && handoffPanel}
           {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
@@ -1979,9 +1990,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             onApprove={() => void saveContent(true, { digitalPackage: { ...digitalDraft, requestApproval: true } })}
           />
 
-          {studioPilot && (mayEditNewsGraf || grafDraft) && <div className="min-w-0 space-y-3">
+          {studioPilot && (mayEditNewsGraf || grafDraft || instances.items.length > 0) && <div className="min-w-0 space-y-3">
             {!rehearsal && <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
-              value={grafDraft?.reference ?? null} onChange={pickGraf} editable={mayEditNewsGraf && !saving} />}
+              value={grafDraft?.reference ?? null} onChange={pickGraf} editable={mayEditNewsGraf && !saving}
+              instances={{ ...instances.props, context: 'news', sources: { title: shortTitle.trim() || title, location: locationName } }} />}
             {mayRehearse && !saving && <PrivateOgrafRehearsal
               key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, workspaceDraftId])}
               value={rehearsal} headline={shortTitle.trim() || title.trim()}

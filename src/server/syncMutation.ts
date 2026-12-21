@@ -38,7 +38,7 @@ import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { supportTrack } from '../shared/trackSupport';
 import { sameApprovedOgrafReference } from '../shared/ografStory';
-import { approvedOgrafReferenceSchema, canAttachApprovedOgraf } from './graphicsStudioDraftsRouter';
+import { approvedOgrafReferenceSchema, canAttachApprovedOgraf, isArchivedOgraf } from './graphicsStudioDraftsRouter';
 import { findShow } from '../shared/bulletins';
 import { bookingScheduleConflict, showBookingConflict } from './bookingSchedule';
 import { alertCoverageFollowers } from './coverageFollowUp';
@@ -66,7 +66,7 @@ import { moduleAllowed, moduleAllowsRecord } from './moduleAccess';
 import { isTaskTrashCollection, isTrashCollection } from '../shared/trash';
 import { canRestoreTrashRecord, hasTrashDependents, trashScope } from './trash';
 import { recordAuditEntry } from './businessAudit';
-import { auditHumanReview, enforceAiReview, enforceEpisodeAiReview, prepareAiReview } from './aiHumanReview';
+import { auditHumanReview, enforceAiReview, enforceEpisodeAiReview, prepareAiReview, requirePolicySupervisor } from './aiHumanReview';
 import { AI_REVIEW_REQUIRED, episodeAiReviewPending } from '../shared/aiHumanReview';
 import { SyncReject, isPlainObject, stampRequest, stampOnAir, stampBulletinStory, stampCue, stamp, stampMessage, stampTaskContextSnapshot, stampCardContextSnapshot } from './syncStampers';
 import { enrollReceiptEscalation } from './receiptEscalation';
@@ -527,6 +527,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             }
           }
         }
+        if ((collection === 'bulletins' || collection === 'programs') && !after.deletedAt) {
+          if (before?.stationId && !Object.hasOwn(after, 'stationId')) after.stationId = before.stationId;
+          if (before?.ownerStationId && !Object.hasOwn(after, 'ownerStationId')) after.ownerStationId = before.ownerStationId;
+        }
         if (collection === 'bulletins' && !after.deletedAt) {
           // The editor's name comes from the directory, never from the client.
           const editor = after.editorId ? context.db.getRow('users', String(after.editorId))?.d : null;
@@ -541,7 +545,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             const introduced = !sameApprovedOgrafReference(before?.approvedOgraf, reference.data) ||
               before?.bulletinId !== after.bulletinId || before?.killed || before?.deletedAt;
             if (introduced) {
-              if (!context.graphicsStudioDrafts || !bulletin || bulletin.deletedAt ||
+              if (!context.graphicsStudioDrafts || !bulletin || bulletin.deletedAt || isArchivedOgraf(context.db, reference.data) ||
                 !canAttachApprovedOgraf(context.db, auth, reference.data, bulletin)) {
                 throw new SyncReject('FORBIDDEN', 'لا يتاح إصدار قالب الجرافيك المعتمد في نطاق هذه النشرة.');
               }
@@ -904,6 +908,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           : collection === 'episodes'
             ? enforceEpisodeAiReview(auth.user, before, after, current?.v, context.lookup('onAir', id)?.status === 'LIVE')
             : undefined;
+        if (aiReceipt && (collection === 'news' || collection === 'bulletinStories' || collection === 'episodes')) {
+          requirePolicySupervisor(context.db, auth, collection, after);
+        }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
         if (aiReceipt) auditHumanReview(context.db, auth.user, collection, id, aiReceipt.version, ip);
         if (collection === 'users' || collection === 'roles' ||

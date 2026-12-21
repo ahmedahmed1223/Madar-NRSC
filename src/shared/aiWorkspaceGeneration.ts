@@ -76,6 +76,7 @@ export interface WorkspaceDisclosureReview {
 export interface AiWorkspaceGenerationAvailability {
   points?: import('./aiPoints').AiPointBalance | null;
   browserSpeech?: boolean;
+  cloudSpeech?: boolean;
   enabled: boolean;
   allowedModels: readonly string[];
   remoteRoutes?: readonly (AiServiceTextRoute & { webSearch?: boolean; providerBilling?: boolean; webSearchUnavailable?: 'budget' | 'tariff' })[];

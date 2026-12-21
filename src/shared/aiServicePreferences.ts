@@ -97,7 +97,7 @@ export const aiServicePreferencesSchema = z.strictObject({
       z.strictObject({ provider: z.literal('gemini'), model: modelIds.gemini.refine(id => /^(models\/)?gemini-/i.test(id)) }),
       z.strictObject({ provider: z.literal('local-whisper'), model: z.literal('whisper-local') }),
     ]).nullable().optional(),
-    speech: z.literal('browser').nullable().optional(),
+    speech: z.enum(['browser', 'gpt-4o-mini-tts']).nullable().optional(),
     newsroom: z.partialRecord(z.enum(aiServiceFeatureModes.newsroom), textRoute.nullable()).optional(),
     programmes: z.partialRecord(z.enum(aiServiceFeatureModes.programmes), textRoute.nullable()).optional(),
   }).default({}),

@@ -20,6 +20,8 @@ import {
 import { AiEditComparison } from './AiEditComparison';
 import { AiBroadcastFormatReview } from './AiBroadcastFormatReview';
 import { FieldCommandPicker, FieldResultCard } from './AiFieldActions';
+import { AiFieldDocument } from './AiFieldDocument';
+import { policyActions, policyKinds, type EditorialRule } from '../../shared/aiEditorialPolicy';
 import { commandsFor, fieldCommands, fieldRequest, fieldSuggestions, type FieldCommand, type FieldContext, type FieldOutput } from '../../shared/aiFieldCommands';
 import type { BulletinTypeSettings } from '../../shared/bulletins';
 import { changedEditorialFacts, editorialParagraphs, replaceEditorialParagraph } from './editorialParagraphReview';
@@ -264,6 +266,7 @@ function OpenCopilot({
   const [localOnly, setLocalOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [notices, setNotices] = useState<EditorialRule[]>([]);
   const [local, setLocal] = useState(false);
   const [fallbackUsed, setFallbackUsed] = useState(false);
   const [lastFeedbackMeta, setLastFeedbackMeta] = useState<{ feature: string; provider: string; model?: string } | null>(null);
@@ -353,6 +356,7 @@ function OpenCopilot({
 
   const clearResult = () => {
     setResult(null);
+    setNotices([]);
     setFieldReview(undefined);
     setFallbackUsed(false);
     setError('');
@@ -413,7 +417,7 @@ function OpenCopilot({
     try {
       const requestBody = { ...payload, workspace, featurePolicyRevision: status?.featurePolicyRevision };
       const streamable = requestMode === 'PROMPTER_POLISH';
-      type Response = { data: Result | FieldOutput; budget?: Budget; fallbackUsed?: boolean };
+      type Response = { data: Result | FieldOutput; budget?: Budget; fallbackUsed?: boolean; editorialNotices?: EditorialRule[] };
       let response: Response;
       if (streamable) {
         try {
@@ -445,6 +449,7 @@ function OpenCopilot({
       }
       const modelName = route?.model ?? status?.providers.find(p => p.id === provider)?.model;
       setFallbackUsed(response.fallbackUsed === true);
+      setNotices(response.editorialNotices ?? []);
       setLastFeedbackMeta({ feature: requestMode, provider: provider || 'unknown', ...(modelName ? { model: modelName } : {}) });
       if (activeCommand) {
         const suggestions = fieldSuggestions(activeCommand, response.data as FieldOutput);
@@ -536,6 +541,7 @@ function OpenCopilot({
     <div className="space-y-4">
       {fields && !selectedParagraph && <FieldCommandPicker options={commands} active={activeCommand} busy={busy}
         onChoose={next => { clearResult(); setCommand(next); }} />}
+      {(fields || workspace) && <AiFieldDocument workspace={workspace ?? (fields?.context === 'question' ? 'programmes' : 'newsroom')} />}
       {!command && !planningOnly && readinessDraftId && <SavedDraftReadiness key={JSON.stringify([readinessDraftId, readinessSavedAt])}
         id={readinessDraftId} savedAt={readinessSavedAt} />}
       {!command && <div className="flex flex-wrap gap-2" role="group" aria-label="خيارات المساعد">
@@ -675,6 +681,10 @@ function OpenCopilot({
         تم التوليد عبر مزوّد احتياطي تلقائيًا بعد تعذّر المزوّد الأساسي.
       </p>}
       {local && result && <p className="text-sm text-amber-800">الناتج محلي ويعتمد على النص الموجود.</p>}
+      {(result || fieldReview) && !!notices.length && <div role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+        <strong>سياسات المحطة في المقترح</strong>
+        {notices.map(rule => <p key={rule.phrase}>{policyKinds[rule.kind]} «<bdi>{rule.phrase}</bdi>» · {policyActions[rule.action]}</p>)}
+      </div>}
       {stale && <p role="status" className="text-sm text-amber-800">تغير النص في المحرر. أعد التوليد لتراجعه مع أحدث نسخة.</p>}
       {fieldReview && fields && activeCommand === fieldReview.command && !scopeChanged && <>
         <p className="text-sm text-slate-700">الاعتماد يغيّر المسودة المحلية فقط. تحقّق من الوقائع واحفظ يدويًا.</p>

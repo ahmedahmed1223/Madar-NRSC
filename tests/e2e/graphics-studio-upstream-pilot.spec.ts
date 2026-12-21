@@ -87,6 +87,22 @@ test('real Studio layers survive saving to Madar and reopening from the library'
       await editor.getByRole('menuitem', { name: 'Save draft to Madar', exact: true }).click({ timeout: 10000 });
     }
     await expect(page.getByRole('button', { name: /مراجعة 2$/ })).toBeVisible();
+    if (site) await test.step('convert both saved layers to a separate editable Madar draft', async () => {
+      await page.getByRole('button', { name: 'تحويل إلى قالب مدار' }).click();
+      const dialog = page.getByRole('alertdialog');
+      await expect(dialog).toContainText('سيُنقل 2 من طبقات المشهد الرئيسي');
+      await dialog.getByRole('button', { name: 'فتح النسخة' }).click();
+      const timeline = page.getByRole('list', { name: 'الطبقات من الأمام إلى الخلف' });
+      await expect(timeline.getByRole('listitem')).toHaveCount(2);
+      await page.getByRole('textbox', { name: 'اسم القالب' }).fill('نسخة محلية');
+      await page.getByRole('button', { name: 'حفظ المسودة', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'نسخة محلية · مراجعة 1' })).toBeVisible();
+      await page.reload();
+      await page.getByRole('button', { name: /مراجعة 2$/ }).click();
+      await expect(editor.getByText(/Layer stack \(2\)/).first()).toBeVisible();
+      await page.getByRole('button', { name: 'نسخة محلية · مراجعة 1' }).click();
+      await expect(timeline.getByRole('listitem')).toHaveCount(2);
+    });
   } finally {
     await close();
   }

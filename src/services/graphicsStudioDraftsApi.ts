@@ -1,13 +1,33 @@
 import { apiFetch } from './http';
+import type { GraphicDefaults } from '../shared/ografDefaults';
 import type { OgrafTemplateDocument } from '../shared/ografTemplateDocument';
 
-export type GraphicsDraftSummary = { id: string; name: string; revision: number; state: 'draft'; updatedAt: string };
+export type GraphicsListQuery = {
+  page: number; pageSize?: number; q?: string; category?: string; favorite?: boolean;
+  folder?: 'active' | 'archive' | 'trash'; status?: 'draft' | 'review' | 'approved' | 'returned';
+};
+type GraphicsItem = { id: string; name: string; revision: number; category?: string; favorite?: boolean; folder?: GraphicsListQuery['folder'] };
+export type GraphicsPage<T> = { items: T[]; total?: number; page?: number; pageSize?: number; categories?: string[] };
+export type GraphicsDraftSummary = GraphicsItem & { state: 'draft'; updatedAt: string; status?: GraphicsListQuery['status'] };
+export type GraphicsChange = { action: 'favorite'; favorite: boolean } | { action: 'categorize'; category: string }
+  | { action: 'archive' | 'restore' | 'trash' | 'duplicate' };
+const search = (query?: GraphicsListQuery) => {
+  if (!query) return '';
+  const values = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value) values.set(key, String(value));
+  return '?' + values.toString();
+};
 export type GraphicsDraft = GraphicsDraftSummary & { source: string };
 const root = '/api/v1/graphics-studio/drafts';
 const pathOf = (id: string) => root + '/' + encodeURIComponent(id);
 
-export const listGraphicsDrafts = (signal?: AbortSignal) =>
-  apiFetch<{ items: GraphicsDraftSummary[]; studioUrl?: string; isolatedCertification?: boolean }>(root, { signal, cache: 'no-store' });
+export const listGraphicsDrafts = (signal?: AbortSignal, query?: GraphicsListQuery) =>
+  apiFetch<GraphicsPage<GraphicsDraftSummary> & { studioUrl?: string; isolatedCertification?: boolean }>(root + search(query), { signal, cache: 'no-store' });
+export const manageGraphicsDraft = (item: GraphicsItem, change: GraphicsChange, signal: AbortSignal) =>
+  apiFetch<GraphicsDraftSummary>(pathOf(item.id) + '/manage', { method: 'POST', json: { revision: item.revision, ...change }, signal });
+export const manageGraphicsApproval = (item: GraphicsItem, change: GraphicsChange, signal: AbortSignal) =>
+  apiFetch<{ ok: true }>(root + '/library/' + encodeURIComponent(item.id) + '/manage',
+    { method: 'POST', json: { revision: item.revision, ...change }, signal });
 export const openGraphicsDraft = (id: string, signal?: AbortSignal) =>
   apiFetch<GraphicsDraft>(pathOf(id), { signal, cache: 'no-store' });
 export const saveGraphicsDraft = (id: string, revision: number, source: string, signal?: AbortSignal) =>
@@ -25,8 +45,8 @@ export type GraphicsCandidateSummary = {
 };
 export type GraphicsReviewItem = Pick<GraphicsCandidateSummary, 'id' | 'revision' | 'name' | 'submittedAt'> &
   { ownerId: string };
-export type GraphicsLibraryItem = Pick<GraphicsCandidateSummary, 'id' | 'revision' | 'name'> &
-  { reviewedByName: string; reviewedAt: string; selfApproved?: boolean };
+export type GraphicsLibraryItem = GraphicsItem & { editorial?: GraphicDefaults } &
+  { reviewedByName: string; reviewedAt: string; selfApproved?: boolean; usageCount?: number; templateId?: string; revisionCount?: number };
 const reviewPath = (ownerId: string, candidateId: string) =>
   root + '/review/' + encodeURIComponent(ownerId) + '/' + encodeURIComponent(candidateId);
 
@@ -49,8 +69,17 @@ export const returnGraphicsReview = (
 ) => apiFetch<GraphicsCandidateSummary>(
   reviewPath(ownerId, id), { method: 'POST', json: { revision, packageSha256, changeRequest }, signal },
 );
-export const listApprovedGraphics = (signal?: AbortSignal) =>
-  apiFetch<{ items: GraphicsLibraryItem[] }>(root + '/library', { signal, cache: 'no-store' });
+export const listApprovedGraphics = (signal?: AbortSignal, query?: GraphicsListQuery) =>
+  apiFetch<GraphicsPage<GraphicsLibraryItem>>(root + '/library' + search(query), { signal, cache: 'no-store' });
+export const saveGraphicDefaults = (item: GraphicsLibraryItem, editorial: GraphicDefaults, signal: AbortSignal) =>
+  apiFetch<GraphicDefaults>(root + '/editorial-defaults', { method: 'PUT',
+    json: { candidateId: item.id, revision: item.revision, editorial }, signal });
+export const listGraphicsRevisions = async (templateId: string, signal: AbortSignal) => {
+  const path = root + '/library?templateId=' + encodeURIComponent(templateId);
+  const pages = await Promise.all(['active', 'archive'].map(folder =>
+    apiFetch<GraphicsPage<GraphicsLibraryItem>>(path + '&folder=' + folder, { signal, cache: 'no-store' })));
+  return pages.flatMap(page => page.items).sort((a, b) => b.revision - a.revision);
+};
 export const approvedGraphicsPackageUrl = (id: string) => root + '/library/' + encodeURIComponent(id) + '/package';
 export const getApprovedGraphicsFields = (id: string, signal?: AbortSignal) =>
   apiFetch<{ revision: number; fields: unknown; document?: OgrafTemplateDocument }>(

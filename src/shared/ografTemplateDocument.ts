@@ -5,13 +5,17 @@ export const ografCanvasSizes = {
 } as const;
 
 type AspectRatio = keyof typeof ografCanvasSizes;
+export type GraphicEntrance = 'fade' | 'slideRight' | 'slideUp' | 'reveal';
 type LayerBase = {
   id: string; x: number; y: number; width: number; height: number;
   startMs: number; endMs: number;
+  entrance?: GraphicEntrance;
+  entranceMs?: number;
 };
 export type OgrafTemplateLayer = LayerBase & (
   | { kind: 'shape'; color: string }
   | { kind: 'image'; mediaId: string }
+  | { kind: 'logo'; png: string }
   | { kind: 'text'; value: string; field?: string; color: string; fontSize: number; alignment: 'left' | 'center' | 'right'; direction: 'ltr' | 'rtl' }
 );
 export type OgrafTemplateDocument = {
@@ -46,22 +50,50 @@ function integer(input: unknown, lo: number, hi: number, label: string): number 
   return input;
 }
 
-const baseKeys = ['kind', 'id', 'x', 'y', 'width', 'height', 'startMs', 'endMs'];
+const baseKeys = ['kind', 'id', 'x', 'y', 'width', 'height', 'startMs', 'endMs', 'entrance', 'entranceMs'];
+
+// A small, local raster only. No URLs, SVG, scripts or remote media identifiers.
+function graphicLogo(input: unknown) {
+  if (typeof input !== 'string' || input.length > 349528 || input.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input)) return invalid('صورة الشعار');
+  const bytes = Uint8Array.from(atob(input), c => c.charCodeAt(0));
+  if (bytes.length < 57 || bytes.length > 262144 || ![137,80,78,71,13,10,26,10].every((v,i) => bytes[i] === v)) return invalid('صورة الشعار');
+  const data = new DataView(bytes.buffer);
+  const width = data.getUint32(16), height = data.getUint32(20);
+  if (!width || !height || width > 1024 || height > 1024 || data.getUint32(8) !== 13 || bytes[24] !== 8 ||
+      ![2,6].includes(bytes[25]) || bytes[26] || bytes[27] || bytes[28]) return invalid('أبعاد الشعار');
+  let pixels = false;
+  for (let i = 8; i + 12 <= bytes.length;) {
+    const type = String.fromCharCode(...bytes.subarray(i + 4, i + 8));
+    const length = data.getUint32(i);
+    if (i === 8 ? type !== 'IHDR' : !['IDAT', 'IEND', 'sRGB', 'pHYs', 'gAMA', 'cHRM'].includes(type)) return invalid('محتوى الشعار');
+    if (type === 'IEND') return pixels && length === 0 && i + 12 === bytes.length ? input : invalid('خاتمة الشعار');
+    if (type === 'IDAT' && length) pixels = true;
+    i += length + 12;
+  }
+  return invalid('بيانات الشعار');
+}
 
 function layer(input: unknown, canvas: { width: number; height: number }): OgrafTemplateLayer {
   const value = record(input);
   const x = integer(value.x, 0, canvas.width - 1, 'الموضع الأفقي');
   const y = integer(value.y, 0, canvas.height - 1, 'الموضع الرأسي');
   const startMs = integer(value.startMs, 0, 86_399_999, 'وقت الظهور');
+  const entrance = value.entrance;
+  if (entrance !== undefined && entrance !== 'fade' && entrance !== 'slideRight' && entrance !== 'slideUp' && entrance !== 'reveal') return invalid('حركة الطبقة');
+  if (entrance === undefined && value.entranceMs !== undefined) return invalid('مدة الحركة');
   const base = {
     id: pattern(value.id, /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, 'معرّف الطبقة'),
     x, y, startMs,
+    ...(entrance && { entrance: entrance as GraphicEntrance, entranceMs: integer(value.entranceMs, 80, 3000, 'مدة الحركة') }),
     width: integer(value.width, 1, canvas.width - x, 'العرض'),
     height: integer(value.height, 1, canvas.height - y, 'الارتفاع'),
     endMs: integer(value.endMs, startMs + 1, 86_400_000, 'وقت الاختفاء'),
   };
   const color = () => pattern(value.color, /^#[0-9a-fA-F]{6}$/, 'اللون');
   switch (value.kind) {
+    case 'logo':
+      keys(value, [...baseKeys, 'png']);
+      return { ...base, kind: value.kind, png: graphicLogo(value.png) };
     case 'shape':
       keys(value, [...baseKeys, 'color']);
       return { ...base, kind: value.kind, color: color() };

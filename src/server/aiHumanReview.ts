@@ -5,6 +5,34 @@ import type { Episode, NewsItem, User } from '../types';
 import { recordAuditEntry } from './businessAudit';
 import type { NewsroomDatabase } from './db';
 import { SyncReject } from './syncStampers';
+import { policyMatches } from '../shared/aiEditorialPolicy';
+import { activeStationPolicy } from './aiStudioGovernanceRouter';
+import type { AuthContext } from './auth';
+
+/** Called for a new server-issued receipt only. Never trust the proposal or a client-supplied policy flag. */
+export function requirePolicySupervisor(db: NewsroomDatabase, actor: AuthContext,
+  collection: 'news' | 'bulletinStories' | 'episodes', row: NewsItem | BulletinStory | Episode) {
+  const news = collection === 'news' ? row as NewsItem : undefined;
+  const story = collection === 'bulletinStories' ? row as BulletinStory : undefined;
+  const episode = collection === 'episodes' ? row as Episode : undefined;
+  const parent = story ? db.getRow('bulletins', story.bulletinId)?.d :
+    episode ? db.getRow('programs', episode.programId)?.d : undefined;
+  const author = news?.authorId || story?.writerId || episode?.producerId;
+  const station = news?.stationId || episode?.stationId || parent?.stationId || parent?.ownerStationId ||
+    (author && db.getRow('users', author)?.d.stationId) || actor.user.stationId;
+  const { rules } = activeStationPolicy(db, station, episode ? 'programmes' : 'news', true);
+  const restricted = rules.filter(item => item.action === 'supervisor');
+  if (!restricted.length) return;
+  const text = news ? [news.title, news.shortTitle, news.content, news.summary, news.keywords, news.sourceName,
+    news.sourceId && db.getRow('sources', news.sourceId)?.d.name] :
+    story ? [story.slug, story.script, story.graphics, story.customFieldValues] : episodeAiText(episode);
+  if (!policyMatches(restricted, text).length) return;
+  const permitted = episode ? actor.can('programs.manage') :
+    story ? actor.can('bulletins.manage') : actor.can('news.review') && actor.can('news.approve');
+  if (!permitted || author === actor.user.id) {
+    throw new SyncReject('FORBIDDEN', 'تتطلب سياسة المحطة مراجعة مشرف مستقل لهذا النص قبل الاعتماد.');
+  }
+}
 
 export function humanReviewReceipt(actor: User, version: number): AiReviewReceipt {
   return { byId: actor.id, byName: actor.fullName, at: new Date().toISOString(), version };

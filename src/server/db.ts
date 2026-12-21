@@ -635,6 +635,15 @@ export class NewsroomDatabase {
       : this.db.prepare(sql).all(...args) as Fact[];
   }
 
+  /** Cursor contains opaque workspace keys only. No chat content leaves this storage boundary. */
+  workspaceThreadKeyPage(after: string, limit: number): string[] {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid thread page');
+    const prefix = 'aiWorkspace:thread:';
+    const rows = this.db.prepare('SELECT key FROM meta WHERE key > ? AND key < ? ORDER BY key ASC LIMIT ?')
+      .all(after.startsWith(prefix) ? after : prefix, 'aiWorkspace:thread;', limit) as { key: string }[];
+    return rows.map(row => row.key);
+  }
+
   listMetadataWithPrefix(prefix: string, limit?: number): { key: string; value: string }[] {
     const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
     const sql = 'SELECT key, value FROM meta WHERE key >= ? AND key < ?' + (limit === undefined ? '' : ' ORDER BY key ASC LIMIT ?');

@@ -1,6 +1,7 @@
 import { MessagePolicySettings } from '../components/settings/MessagePolicySettings';
 import { SettingsPanelTarget, SettingsSectionOverview } from '../components/settings/SettingsSectionOverview';
 import { OgrafStudioSettings } from '../components/settings/OgrafStudioSettings';
+import { OgrafEditorialSettings } from '../components/settings/OgrafEditorialSettings';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 import { SettingsDiscardButton } from '../components/settings/SettingsDiscardButton';
 import { SettingsFormGuardContext, type SettingsFormState } from '../hooks/useSettingsFormGuard';
@@ -892,6 +893,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
       {section === 'ograf' && canManageOgraf && <div className={panelCls}>
         <OgrafStudioSettings key={currentSettingsUser?.id} canChangeReviewPolicy={['ADMIN', 'SUPER_ADMIN'].includes(currentSettingsUser?.role ?? '')} />
+        {import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false' && RbacService.hasPermission(currentSettingsUser, 'media.view') &&
+          <OgrafEditorialSettings key={JSON.stringify([currentSettingsUser?.id, currentSettingsUser?.stationId, currentSettingsUser?.departmentId])} />}
       </div>}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
       {section === 'system' && <SettingsPanelTarget id="security"><section className={panelCls} aria-labelledby="settings-system-title">

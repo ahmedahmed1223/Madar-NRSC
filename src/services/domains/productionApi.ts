@@ -96,6 +96,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
 
     const newPrg: Program = {
       id: newId('prg'),
+      stationId: program.stationId || currentUser.stationId,
       name: program.name || 'برنامج جديد',
       shortName: program.shortName || program.name || '',
       description: program.description || '',
@@ -420,7 +421,8 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const idx = data.id ? all.findIndex((b) => b.id === data.id) : -1;
     const editor = data.editorId ? deps.getUsers().find((u) => u.id === data.editorId) : undefined;
     const next: Bulletin = {
-      ...(idx >= 0 ? all[idx] : { id: data.id || newId('bul'), status: 'PLANNING', anchors: [], createdAt: now }),
+      ...(idx >= 0 ? all[idx] : { id: data.id || newId('bul'), status: 'PLANNING', anchors: [], createdAt: now,
+        stationId: deps.getCurrentUser().stationId }),
       ...data,
       ...(data.editorId !== undefined ? { editorName: editor?.fullName } : {}),
       updatedAt: now,

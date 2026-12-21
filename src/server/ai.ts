@@ -335,7 +335,7 @@ export async function runCopilot(config: AppConfig, input: CopilotInput,
   const targetSeconds = typeof input.targetSeconds === 'number' && Number.isFinite(input.targetSeconds)
     ? Math.max(10, Math.min(300, Math.round(input.targetSeconds)))
     : undefined;
-  const editorialGuidance = boundedText(options?.editorialGuidance, 2200);
+  const editorialGuidance = boundedText(options?.editorialGuidance, 5000);
   const claimLines = input.mode === 'CLAIM_DIFF' && input.claimContext ? [
     'الادعاءات المستخرجة من المسودة:',
     ...input.claimContext.claims.slice(0, 12).map((claim, index) => `(${index + 1}) ${boundedText(claim, 400)}`),

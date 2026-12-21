@@ -6,6 +6,9 @@ import type { NewsroomDatabase } from './db';
 import { approvedEditorialFieldsForTarget, approvedOgrafReferenceSchema, canAttachApprovedOgraf, storedEditorialOgrafEvidence } from './graphicsStudioDraftsRouter';
 import { moduleAllowed } from './moduleAccess';
 import { SyncReject } from './syncStampers';
+import { isArchivedOgraf } from './graphicsStudioDraftsRouter';
+import { normalizeInstances, verifyInstances } from './ografInstances';
+import type { OgrafInstance } from '../shared/ografInstances';
 
 type ScopedEpisode = Episode & { ownerStationId?: string; deletedAt?: string };
 const unavailable = 'لا يتاح إصدار قالب الجرافيك المعتمد في نطاق هذه الحلقة.';
@@ -19,12 +22,28 @@ export function checkEpisodeGraphics(db: NewsroomDatabase, auth: AuthContext, en
   const reviewing = enabled && before?.status !== after.status && reviewStates.has(after.status);
   const check: { ref: ApprovedOgrafReference; usage: OgrafEditorialUsage | null }[] = [];
   let changed = false;
+  const instanceChecks: { previous?: OgrafInstance[]; current: OgrafInstance[] }[] = [];
   for (const key of ['rundown', 'rundownSegments'] as const) {
+    const priorLists = new Map((Array.isArray(before?.[key]) ? before[key] : []).filter(row => row?.ografInstances?.length)
+      .map(row => [row.id, row]));
+    if (priorLists.size && !Object.hasOwn(after, key) && before) after[key] = before[key];
     const prior = new Map((Array.isArray(before?.[key]) ? before[key] : []).filter(row => row?.approvedOgraf != null)
       .map(row => [row.id, row]));
     const current = Array.isArray(after[key]) ? after[key] : [];
     const seen = new Set<string>();
+    const rowIds = new Set<string>();
     for (const row of current) {
+      if (row && (Object.hasOwn(row, 'ografInstances') || priorLists.has(row.id))) {
+        if (typeof row.id !== 'string' || !row.id || rowIds.has(row.id)) throw new SyncReject('INVALID', invalidFields);
+        const old = priorLists.get(row.id);
+        const edited = normalizeInstances(old, row, row.durationSeconds);
+        if (edited || (moving && row.ografInstances?.length)) changed = true;
+        if (row.ografInstances?.length && (edited || moving || reviewing)) {
+          instanceChecks.push({ previous: moving ? undefined : old?.ografInstances, current: row.ografInstances });
+        }
+        priorLists.delete(row.id);
+      }
+      if (row?.id) rowIds.add(row.id);
       if (row?.approvedOgraf == null) {
         if (row?.approvedOgrafUsage != null) throw new SyncReject('INVALID', invalidFields);
         continue;
@@ -36,6 +55,7 @@ export function checkEpisodeGraphics(db: NewsroomDatabase, auth: AuthContext, en
       seen.add(row.id);
       const previous = prior.get(row.id);
       const samePin = sameApprovedOgrafReference(previous?.approvedOgraf, parsed.data);
+      if ((!samePin || moving) && isArchivedOgraf(db, parsed.data)) throw new SyncReject('FORBIDDEN', unavailable);
       if (!Object.hasOwn(row, 'approvedOgrafUsage') && samePin && previous?.approvedOgrafUsage != null) {
         row.approvedOgrafUsage = previous.approvedOgrafUsage;
       }
@@ -58,15 +78,15 @@ export function checkEpisodeGraphics(db: NewsroomDatabase, auth: AuthContext, en
       if (editing || moving || reviewing) check.push({ ref: parsed.data, usage: usage?.success ? usage.data : null });
       prior.delete(row.id);
     }
-    if (prior.size) changed = true;
+    if (prior.size || priorLists.size) changed = true;
   }
-  if (!changed && !check.length) return;
+  if (!changed && !check.length && !instanceChecks.length) return;
   if (changed && before && !auth.can('episodes.edit') && !auth.can('rundown.edit')) throw new SyncReject('FORBIDDEN', unavailable);
   if (changed && ((before && !episodeOgrafIsEditable(before.status)) || !episodeOgrafIsEditable(after.status) ||
     ['LIVE', 'RUNNING', 'PAUSED'].includes(String(db.getRow('onAir', after.id)?.d.status)))) {
     throw new SyncReject('INVALID', 'يمكن تغيير قالب الجرافيك وحقوله في مرحلة إعداد الحلقة فقط.');
   }
-  if (!check.length) return;
+  if (!check.length && !instanceChecks.length) return;
   const program = typeof after.programId === 'string' ? db.getRow('programs', after.programId)?.d : null;
   if (!enabled || !program || program.deletedAt) throw new SyncReject('FORBIDDEN', unavailable);
   // Only the already stored programme may set this scope; an episode payload
@@ -76,6 +96,10 @@ export function checkEpisodeGraphics(db: NewsroomDatabase, auth: AuthContext, en
     .filter(value => value != null && value !== '');
   if (!stationId || bindings.some(value => value !== stationId) || !moduleAllowed(auth, 'programmes', stationId) ||
     auth.moduleScopeAllowed?.('programmes', stationId) === false) throw new SyncReject('FORBIDDEN', unavailable);
+  for (const item of instanceChecks) {
+    verifyInstances(db, auth, { stationId }, item.previous, item.current, reviewing,
+      reviewing && after.status === 'READY_FOR_BROADCAST' && !changed ? 'episodes.edit' : undefined);
+  }
   for (const { ref, usage } of check) {
     const canAttach = canAttachApprovedOgraf(db, auth, ref, { stationId });
     const stored = !canAttach && reviewing && after.status === 'READY_FOR_BROADCAST' && !changed

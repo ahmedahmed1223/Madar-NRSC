@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { listApprovedGraphics, type GraphicsLibraryItem } from '../../services/graphicsStudioDraftsApi';
 import type { ApprovedOgrafReference } from '../../shared/ografStory';
+import { OgrafInstancesEditor, type InstancesProps } from './OgrafInstancesEditor';
 
-export function ApprovedOgrafPicker({ value, onChange, editable }: {
+export function ApprovedOgrafPicker({ value, onChange, editable, instances }: {
   value: ApprovedOgrafReference | null;
   onChange: (ref: ApprovedOgrafReference | null) => void;
   editable: boolean;
+  instances?: InstancesProps;
 }) {
   const [list, setList] = useState<GraphicsLibraryItem[]>();
   const [failed, setFailed] = useState(false);
@@ -22,7 +24,7 @@ export function ApprovedOgrafPicker({ value, onChange, editable }: {
   }, [editable, retry]);
 
   const selected = list?.find(item => item.id === value?.candidateId && item.revision === value.revision);
-  return <fieldset className="min-w-0 space-y-2 rounded-xl border border-slate-200 p-3">
+  return <><fieldset className="min-w-0 space-y-2 rounded-xl border border-slate-200 p-3">
     <legend className="px-1 text-xs font-bold text-slate-700">قوالب استوديو الجرافيك</legend>
     {editable && <label className="block text-xs font-bold text-slate-700">
       قالب من مكتبة الجرافيك المعتمدة
@@ -47,5 +49,8 @@ export function ApprovedOgrafPicker({ value, onChange, editable }: {
     {editable && list?.length === 0 && <p className="text-xs text-slate-600">لا توجد قوالب معتمدة في نطاقك.</p>}
     {!editable && value && <p className="text-xs text-slate-600">قالب مثبت · مراجعة {value.revision}</p>}
     <p className="text-xs text-slate-600">يحفظ الاختيار إصدار القالب ثابتًا ولا يعرضه على الهواء.</p>
-  </fieldset>;
+  </fieldset>
+  {instances && (editable || instances.items.length > 0) &&
+    <OgrafInstancesEditor {...instances} editable={editable} list={list} />}
+  </>;
 }

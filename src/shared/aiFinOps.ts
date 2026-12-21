@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const aiMoneySchema = z.string().regex(/^(0|[1-9][0-9]{0,17})(?:\.[0-9]{1,12})?$/);
 
 export const aiFinOpsPolicySchema = z.strictObject({
+  conversationDays: z.union([z.literal(0), z.int().min(30).max(3650)]).optional(),
   monthlyEstimateUsd: aiMoneySchema.refine(value => /[1-9]/.test(value)).optional(),
   providerManagedWebSearch: z.boolean().optional(),
   retentionDays: z.union([z.literal(0), z.int().min(32).max(3650)]).nullable(),

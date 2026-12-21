@@ -1,5 +1,6 @@
 import { commitAiUsageExport, pruneAiUsageExportFiles } from './aiUsageExportSchedule';
 import { AI_COPILOT_REQUEST_PREFIX } from './aiBudget';
+import { purgeIdleConversations } from './aiWorkspace/retention';
 import { AI_BUDGET_NOTIFICATION_RECEIPT_PREFIX, writeAiBudgetNotifications } from './aiFinOps';
 import { lockSavedAiFinOpsAlertPolicy, lockSavedAiUsageRetentionPolicy } from './aiServicePreferences';
 import { approveDueBulletinMedia } from './bulletinMediaReview';
@@ -81,6 +82,10 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
       });
       break;
     }
+    case 'aiConversationRetention': {
+      result = purgeIdleConversations(db, request.now);
+      break;
+    }
     case 'aiUsageRetention': {
       result = db.transaction(() => {
         const days = lockSavedAiUsageRetentionPolicy(db, request.retentionDays);
@@ -99,7 +104,7 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
 export async function runScheduledWrites(db: NewsroomDatabase, request: ScheduledWork) {
   const output = db.engine === 'postgresql' ? await db.dispatchBusiness(request) : executeScheduledWrites(db, request);
   // Most SQLite helpers publish their own revisions. These jobs publish here after commit.
-  if (output.collections.length && (db.engine === 'postgresql' || request.job === 'bulletinMedia' || request.job === 'aiBudgetAlerts')) {
+  if (output.collections.length && (db.engine === 'postgresql' || request.job === 'bulletinMedia' || request.job === 'aiBudgetAlerts' || request.job === 'aiConversationRetention')) {
     changeBus.emit('rev', output.revision, output.collections);
   }
   return output.result;

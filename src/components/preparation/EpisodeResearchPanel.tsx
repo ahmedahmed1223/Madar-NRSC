@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpLeft, BookOpen, RotateCw } from 'lucide-react';
 import { apiFetch, ApiError } from '../../services/http';
 import { dataStore } from '../../services/dataStore';
+import { AiFieldDocument } from '../editor/AiFieldDocument';
 import { appLocale, formatDay, zoneOptions } from '../../shared/dateFormat';
 import { observeWorkspaceAssistantInvalidation } from '../../services/workspaceAssistant';
 import type { CoverageNewsDate } from '../../shared/coverageSourceDate';
@@ -109,6 +110,7 @@ export function EpisodeResearchPanel({ episodeId, userId, onNavigate, onRead }: 
           {summary ? 'تحديث المصادر' : 'راجع المصادر المرتبطة'}
         </button>
       </div>
+      <AiFieldDocument key={JSON.stringify([episodeId, userId])} workspace="programmes" />
       {loading && <p className="text-sm text-slate-700" role="status">جارٍ التحقق من روابط البحث…</p>}
       {feedback && <p className="text-sm text-slate-700" role="status">{feedback}</p>}
       {summary && <div className="space-y-3">

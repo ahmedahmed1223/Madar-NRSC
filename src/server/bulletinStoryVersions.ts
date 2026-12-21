@@ -7,12 +7,12 @@ import { canRead } from './policy';
 
 const SERVER_FIELDS = new Set(['id', 'updatedAt', 'createdAt', 'writerId', 'writerName', 'approvals', 'approvedById', 'approvedByName', 'approvedAt', 'returnedById', 'returnedByName', 'returnedAt', 'mediaReview']);
 const RESTORE_FIELDS = ['slug', 'type', 'storyKindId', 'anchorName', 'script', 'clipMediaId', 'clipUrl', 'clipSeconds', 'manualSeconds', 'graphics', 'ografCue', 'approvedOgraf', 'approvedOgrafUsage',
-  'directorNotes', 'remoteGuest', 'knowledgeRefs'] as const satisfies readonly (keyof BulletinStory)[];
+  'directorNotes', 'remoteGuest', 'knowledgeRefs', 'ografInstances'] as const satisfies readonly (keyof BulletinStory)[];
 
 /** Changes between the form's starting revision and its submitted content. */
 export function reconcileBulletinStory(base: Record<string, unknown>, current: Record<string, unknown>, incoming: Record<string, unknown>): { data: Record<string, unknown>; rankOnly: boolean } | null {
   const keys = [...new Set([...Object.keys(base), ...Object.keys(incoming)])]
-    .filter(key => !SERVER_FIELDS.has(key) && (!['customFieldValues', 'approvedOgrafUsage'].includes(key) || Object.hasOwn(incoming, key)) && !isDeepStrictEqual(base[key], incoming[key]));
+    .filter(key => !SERVER_FIELDS.has(key) && (!['customFieldValues', 'approvedOgrafUsage', 'ografInstances'].includes(key) || Object.hasOwn(incoming, key)) && !isDeepStrictEqual(base[key], incoming[key]));
   const conflicts = keys.some(key => !isDeepStrictEqual(base[key], current[key]) && !isDeepStrictEqual(incoming[key], current[key]));
   // An editorial decision is about the script and sign-offs the editor actually reviewed.
   const approvalChanged = keys.includes('status') && (storyContentChanged(base, current) ||
@@ -20,7 +20,7 @@ export function reconcileBulletinStory(base: Record<string, unknown>, current: R
   const legacyRebind = keys.includes('approvedOgraf') && !Object.hasOwn(incoming, 'approvedOgrafUsage');
   // A template and its field values share a revision. Never combine fields
   // authored for A with a concurrently selected B, even if the keys match.
-  const graphics = ['approvedOgraf', 'approvedOgrafUsage'];
+  const graphics = ['approvedOgraf', 'approvedOgrafUsage', 'ografInstances'];
   const graphicsConflict = graphics.some(key => keys.includes(key)) &&
     graphics.some(key => !isDeepStrictEqual(base[key] ?? null, current[key] ?? null)) &&
     graphics.some(key => !isDeepStrictEqual(incoming[key] ?? null, current[key] ?? null));
@@ -43,5 +43,8 @@ export function bulletinStoryVersionAccess(db: NewsroomDatabase, auth: AuthConte
 /** Historical material returns through the normal editorial workflow. Keep the live placement and source linkage. */
 export function restoreBulletinStoryDraft(current: BulletinStory, historical: BulletinStory): BulletinStory {
   const source = current.newsId === historical.newsId ? { newsUpdatedAt: historical.newsUpdatedAt, newsSourceSnapshot: historical.newsSourceSnapshot } : {};
-  return { ...current, ...Object.fromEntries(RESTORE_FIELDS.map(key => [key, historical[key]])), customFieldValues: historical.customFieldValues ?? {}, ...source, status: 'DRAFT', returnNote: current.status === 'DRAFT' ? current.returnNote : 'استعادة نسخة سابقة للمراجعة' };
+  return { ...current, ...Object.fromEntries(RESTORE_FIELDS.map(key => [key, historical[key]])),
+    // Restoring a revision without graphics intentionally clears newer appearances.
+    ografInstances: historical.ografInstances ?? [],
+    customFieldValues: historical.customFieldValues ?? {}, ...source, status: 'DRAFT', returnNote: current.status === 'DRAFT' ? current.returnNote : 'استعادة نسخة سابقة للمراجعة' };
 }

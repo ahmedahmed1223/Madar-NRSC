@@ -218,6 +218,7 @@ export type BoundStaticOgrafUsage = import('zod').infer<typeof import('../shared
 
 export interface NewsItem extends AiReviewFields {
   approvedOgrafUsage?: BoundStaticOgrafUsage | null;
+  ografInstances?: import('../shared/ografInstances').OgrafInstance[];
   editorialFlagId?: string;
   messageOrigin?: import('../shared/messageActions').MessageActionOrigin;
   id: string;
@@ -388,6 +389,7 @@ export type RundownSegmentType =
 export interface RundownSegment {
   approvedOgraf?: import('../shared/ografStory').ApprovedOgrafReference | null;
   approvedOgrafUsage?: BoundStaticOgrafUsage | null;
+  ografInstances?: import('../shared/ografInstances').OgrafInstance[];
   id: string;
   episodeId: string;
   editorialFlagId?: string;

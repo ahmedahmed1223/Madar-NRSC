@@ -55,6 +55,7 @@ import { ografEditorialUsageSchema, type OgrafEditorialUsage } from '../../share
 import { parseOgrafTimeMs } from '../../shared/ografTime';
 import { StoryOgrafEditor } from './StoryOgrafEditor';
 import { ApprovedOgrafPicker } from './ApprovedOgrafPicker';
+import { useOgrafInstances } from './ografInstanceDraft';
 import { ografCueError, sameApprovedOgrafReference, type ApprovedOgrafReference, type StoryOgrafCue } from '../../shared/ografStory';
 import { MediaPicker } from '../media/MediaPicker';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
@@ -207,6 +208,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [graphics, setGraphics] = useState<StoryGraphic[]>([]);
   const [ografCue, setOgrafCue] = useState<StoryOgrafCue>();
   const [approvedOgraf, setApprovedOgraf] = useState<ApprovedOgrafReference | null>(null);
+  const instances = useOgrafInstances();
   const [grafDraft, setGrafDraft] = useState<StoryGrafDraft | null>();
   const selectApprovedOgraf = (next: ApprovedOgrafReference | null) => {
     if (!sameApprovedOgrafReference(approvedOgraf, next)) setGrafDraft(null);
@@ -281,6 +283,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     setGraphics(value.graphics || []);
     setOgrafCue(value.ografCue);
     setApprovedOgraf(value.approvedOgraf ?? null);
+    instances.reset(value.ografInstances);
     const usage = value.approvedOgrafUsage;
     setGrafDraft(!usage ? undefined : usage.mode === 'static'
       ? { mode: 'static', values: usage.values, start: '', end: '' }
@@ -332,6 +335,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const canReturn = status !== 'DRAFT' && statusOptions.some(option => option.id === 'DRAFT');
 
   const grafVideoSeconds = clip?.durationSeconds;
+  const guestSource = remoteGuest && (type === 'LIVE' || type === 'PHONE')
+    ? apiService.getGuests().find(person => person.id === remoteGuest.guestId) : undefined;
+  const instanceDuration = meta.clip ? parsedClipSeconds : meta.manual ? Number(manualSeconds) || undefined : undefined;
   const grafTimedUpload = meta.clip && typeof grafVideoSeconds === 'number' && Number.isFinite(grafVideoSeconds) &&
     grafVideoSeconds > 0 ? ografUploadId : undefined;
   const grafLimit = typeof grafVideoSeconds === 'number' ? Math.min(grafVideoSeconds, parsedClipSeconds ?? grafVideoSeconds) * 1000 : 0;
@@ -341,8 +347,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     grafStart === null || grafEnd === null || grafStart >= grafEnd || grafEnd > grafLimit);
   const invalidGraphic = !!ografCueError(outgoingOgraf, parsedClipSeconds, hasOgrafClip) ||
     graphics.some(graphic => graphic.lines.some((line, i) => graphicFieldValueError(graphic.fieldTypes?.[i], line)));
-  const graphicCheck = invalidGraphic || (studioPilot && approvedOgraf && invalidGrafTime) ? 'incomplete'
+  const primaryCheck = invalidGraphic || (studioPilot && approvedOgraf && invalidGrafTime) ? 'incomplete'
     : studioPilot && approvedOgraf ? grafCheck : outgoingOgraf || prepareStoryGraphics(graphics).length ? 'complete' : undefined;
+  const graphicCheck = studioPilot ? instances.readiness(primaryCheck) : primaryCheck;
   const payload = (id?: string, grafUsage?: OgrafEditorialUsage | null): Partial<BulletinStory> & { bulletinId: string } => ({
     id,
     ...(aiAssisted && { aiAssisted: true }),
@@ -365,12 +372,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     manualSeconds: meta.manual && manualSeconds ? Number(manualSeconds) : undefined,
     graphics: prepareStoryGraphics(graphics),
     ografCue: outgoingOgraf,
+    ...(studioPilot && (instances.saved.length || savedStory?.ografInstances?.length) ? { ografInstances: instances.saved } : {}),
     ...(studioPilot ? { approvedOgraf, ...(grafUsage !== undefined ? { approvedOgrafUsage: grafUsage } : {}) } : {}),
     directorNotes: directorNotes.trim() || undefined,
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || (insertBefore ? bulletin.id + ':before:' + insertBefore.id : bulletin.id)}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { aiAssisted, slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, knowledgeRefs, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, manualSeconds, graphics, ografCue: ografCue ?? null, ...(studioPilot ? { approvedOgraf, grafDraft } : {}), directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
+    { aiAssisted, slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, knowledgeRefs, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, manualSeconds, graphics, ografCue: ografCue ?? null, ...(studioPilot ? { approvedOgraf, grafDraft, ografInstances: instances.saved } : {}), directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
       if (value.aiAssisted) setAiAssisted(true);
       setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setKnowledgeRefs(value.knowledgeRefs ?? value.base?.d.knowledgeRefs ?? []); setAnchorName(value.anchorName);
@@ -380,6 +388,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       setClipMediaId(value.clipMediaId || undefined); setClipSeconds(value.clipSeconds); setManualSeconds(value.manualSeconds);
       setClipUrl(value.clipUrl || '');
       if (value.ografCue !== undefined) setOgrafCue(value.ografCue ?? undefined);
+      if (studioPilot) instances.restore(value.ografInstances);
       if (studioPilot && value.approvedOgraf !== undefined) {
         setApprovedOgraf(value.approvedOgraf);
         if (value.grafDraft !== undefined) setGrafDraft(value.grafDraft);
@@ -398,7 +407,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         setPendingId(typeof value.pendingId === 'string' && ENTITY_ID_PATTERN.test(value.pendingId) ? value.pendingId : undefined);
         setBase(null);
       }
-    }, ['base', 'pendingId', 'ografCue', 'approvedOgraf', 'grafDraft', 'aiAssisted']);
+    }, ['base', 'pendingId', 'ografCue', 'approvedOgraf', 'grafDraft', 'ografInstances', 'aiAssisted']);
   const mayExportOgraf = actor.canEdit || actor.canApprove ||
     RbacService.hasPermission(currentUser, 'bulletins.manage') || RbacService.hasPermission(currentUser, 'onair.control');
   const mediaApproved = base?.d.mediaReview?.state === 'APPROVED' && base.d.mediaReview.mediaId === clipMediaId &&
@@ -450,6 +459,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       editorForm.current?.querySelector<HTMLElement>('#story-ograf select')?.focus();
       return;
     }
+    const instanceIssue = studioPilot && instances.error(instanceDuration);
+    if (instanceIssue) { setError(instanceIssue); return; }
     let grafUsage: OgrafEditorialUsage | null | undefined;
     if (studioPilot && grafDraft !== undefined) {
       if (!approvedOgraf || grafDraft === null) grafUsage = null;
@@ -1039,9 +1050,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           {meta.clip && (canEdit || ografCue) && <StoryOgrafEditor designer={ografDesigner} key={storyId ?? 'new'} cue={ografCue} duration={parsedClipSeconds}
             hasClip={hasOgrafClip} mediaUrl={ografMediaUrl} editable={canEdit} disabled={saving}
             onChange={setOgrafCue} onExport={exportOgraf} />}
-          {studioPilot && isOpen && (mayChooseStudio || approvedOgraf) &&
-            <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
-              value={approvedOgraf} onChange={selectApprovedOgraf} editable={mayChooseStudio && !saving} />}
+          {studioPilot && isOpen && (mayChooseStudio || approvedOgraf || instances.items.length > 0) &&
+            <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, storyId])}
+              value={approvedOgraf} onChange={selectApprovedOgraf} editable={mayChooseStudio && !saving}
+              instances={{ ...instances.props, context: 'story', type, duration: instanceDuration,
+                sources: { title: slug, presenter: anchorName, location: news?.locationName,
+                  guest: guestSource?.fullName, jobTitle: guestSource?.jobTitle } }} />}
           {studioPilot && isOpen && approvedOgraf && <ApprovedOgrafFields
             key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, approvedOgraf.candidateId, approvedOgraf.revision])}
             reference={approvedOgraf} onReadiness={setGrafCheck} draft={grafDraft} onChange={setGrafDraft}

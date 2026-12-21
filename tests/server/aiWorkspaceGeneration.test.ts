@@ -74,6 +74,72 @@ function parseEvents(response: request.Response) {
   });
 }
 
+it('holds archivist tool output until every citation is valid and the source set is rechecked', async () => {
+  const server = await createTestServer();
+  const { db, config } = server;
+  try {
+    enableWorkspaceModule(server);
+    stationUser(server, 'usr-1', 'gaza');
+    setPolicy(db, true);
+    config.aiUsage.dailyRequests = 100;
+    config.aiUsage.roleLimits = {};
+    const app = express();
+    app.use(express.json(), sessionMiddleware(db, config));
+    app.use(base, aiWorkspaceThreadsRouter(db));
+    let answer = 'رد بلا مراجع';
+    let calls = 0;
+    let change = false;
+    const write = (id: string, summary: string, stationId = 'gaza') => db.writeRow('news', id,
+      { id, stationId, title: 'تقرير', summary, status: 'PUBLISHED' }, -10, null);
+    app.use(base, aiWorkspaceGenerationRouter(db, config, {
+      cloudDisabled: () => true,
+      transport: () => ({
+        destination: 'http://127.0.0.1:11434/api/chat' as const,
+        checkModel: async () => { throw new Error('Unexpected lookup'); },
+        async *stream(input): AsyncGenerator<LocalChatEvent> {
+          input.beforeChat?.();
+          calls++;
+          yield { type: 'delta', sequence: 0, text: answer };
+          if (change) write('item-a', 'تغيّر مقتطف السدود بعد القراءة.');
+          yield { type: 'usage', promptEvalCount: 12, evalCount: 4, elapsedMs: 1 };
+          yield { type: 'done', finishReason: 'stop' };
+        },
+      }),
+    }));
+    app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (error instanceof BusinessWriteError) { res.status(error.status).json({ code: error.code }); return; }
+      next(error);
+    });
+    const editor = actor(app, await loginCookie(server, 'admin@akhbar.tv'));
+    const thread = await editor.post(base + '/threads').send({ requestId: randomUUID(), title: 'الأرشيف' }).expect(201);
+    const endpoint = base + '/threads/' + thread.body.data.id + '/generate';
+    const send = () => editor.post(endpoint).send({ model, requestKey: requestKey(), text: 'السدود', useTools: true, agent: 'archivist' });
+    write('item-a', 'اكتمال صيانة السدود.');
+    write('item-b', 'السدود في محافظة أخرى.', 'beirut');
+    await send().expect(422, { code: 'AI_ARCHIVE_INSUFFICIENT' });
+    expect(calls).toBe(0);
+    write('item-c', 'مشروع السدود الجديد.');
+    for (const invalid of ['رد بلا مراجع', '[1] [3]', '[1] [1]', 'ادعاء [1] [2]']) {
+      answer = invalid;
+      const events = parseEvents(await send().expect(200));
+      expect(events.at(-1)).toMatchObject({ type: 'interrupted' });
+      expect(events.some(event => event.type === 'delta')).toBe(false);
+    }
+    expect(JSON.stringify(db.listMetadataWithPrefix('aiWorkspace:turn:'))).not.toMatch(/رد بلا مراجع|ادعاء/);
+    answer = '[2] [1]';
+    const events = parseEvents(await send().expect(200));
+    expect(events.at(-1)).toMatchObject({ type: 'complete' });
+    const text = events.find(event => event.type === 'delta')?.text;
+    expect(text).toContain('مشروع السدود الجديد.');
+    expect(text).toContain('اكتمال صيانة السدود.');
+    expect(text).not.toContain('محافظة أخرى');
+    change = true;
+    const stale = parseEvents(await send().expect(200));
+    expect(stale.at(-1)).toMatchObject({ type: 'interrupted' });
+    expect(stale.some(event => event.type === 'delta')).toBe(false);
+  } finally { server.close(); }
+});
+
 async function runScenario(server: Fixture) {
   enableWorkspaceModule(server);
   stationUser(server, 'usr-4', 'gaza');

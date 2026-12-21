@@ -1,4 +1,5 @@
 import { ChevronDown, CircleHelp } from "lucide-react";
+import { StationFacts, StationQuestions } from "./AssistantStationChecks";
 import { useEffect, useId, useRef, useState } from "react";
 import { dataStore } from "../../services/dataStore";
 import { TASK_STATUS_OPTIONS } from "../../services/taskBoard";
@@ -671,6 +672,7 @@ export function WorkspaceAssistant({
 									</button>
 								</div>
 							</form>
+							<StationQuestions busy={working} ask={value => void ask(value)} />
 							<div className="flex flex-wrap gap-2">
 								{showManagementSuggestion && !handoverId && !bulletinId && !taskId && (
 									<button type="button" className={secondary} disabled={working} onClick={() => void ask(managementWaitQuestion)}>
@@ -721,6 +723,7 @@ export function WorkspaceAssistant({
 					)}
 					{answer && (
 						<div className="space-y-2 border-t border-slate-200 pt-3">
+							<StationFacts answer={answer} onNavigate={path => { close(); onNavigate(path); }} />
 							<Facts
 								answer={answer}
 								onChooseTemplate={(id) => {

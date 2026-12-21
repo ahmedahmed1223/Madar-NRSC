@@ -9,6 +9,7 @@ import { ApiError, apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { askWorkspaceAssistant, type WorkspaceAnswer } from '../../services/workspaceAssistant';
+import { StationFacts, StationQuestions } from '../workspace/AssistantStationChecks';
 import { workspacePreferenceSuggestion } from '../../shared/aiWorkspaceMemory';
 import { asksForLiveWeb, declinesWebSearch } from '../../shared/aiWebIntent';
 import type { AiWorkspaceEvidenceReference, WorkspaceWebResult } from '../../shared/aiWorkspaceGeneration';
@@ -194,7 +195,11 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const useMemory = capabilities.personalMemory && !freeMode && !isTemporary && memoryOptions?.scope === memoryScope && memoryOptions.personal;
   const useSharedMemory = capabilities.sharedMemory && !freeMode && !isTemporary && memoryOptions?.scope === memoryScope && memoryOptions.shared;
   useEffect(() => { setMemoryOptions(undefined); }, [memoryScope]);
-  useEffect(() => { setAttachActiveRecord(false); setQuickCheckResult(null); }, [activeRecord?.kind, activeRecord?.id, freeMode, isTemporary, projectOpen, capabilities.evidence]);
+  useEffect(() => {
+    quickCheckAbort.current?.abort();
+    setAttachActiveRecord(false);
+    setQuickCheckResult(null);
+  }, [activeRecord?.kind, activeRecord?.id, userId, databaseId, freeMode, isTemporary, projectOpen, capabilities.evidence]);
   useEffect(() => { setUseTools(false); }, [freeMode, isTemporary, projectOpen, capabilities.agents, capabilities.evidence]);
   const [consent, setConsent] = useState<{ key: string; history: boolean; instructions: boolean } | null>(null);
   const canInclude = !!remote && generation.availability.remoteContext;
@@ -431,6 +436,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     quickCheckAbort.current?.abort();
     const controller = new AbortController();
     quickCheckAbort.current = controller;
+    setQuickCheckResult(null);
     setQuickCheckBusy(true);
     try {
       const answer = await askWorkspaceAssistant(question, ctx, controller.signal);
@@ -481,11 +487,16 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
         </button>
       )}
     </div>
+    {capabilities.evidence && <details>
+      <summary className="cursor-pointer py-1 font-semibold">اسأل أرشيف الأخبار واستعلم عن المحطة</summary>
+      <StationQuestions busy={quickCheckBusy} ask={question => void runQuickCheck(question, question)} />
+    </details>}
     {quickCheckResult && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-800">
       <div className="flex items-center justify-between gap-2 font-semibold">
         <span>{quickCheckResult.label}</span>
         <button type="button" className="text-slate-500 hover:text-slate-800" aria-label="إغلاق الفحص السريع" onClick={() => setQuickCheckResult(null)}>×</button>
       </div>
+      <StationFacts answer={quickCheckResult.answer} onNavigate={path => { onNavigate(path); setPresentation('quick'); }} />
       {quickCheckResult.answer.kind === 'my-tasks-today' && (
         quickCheckResult.answer.tasks.length ? <ul className="mt-1 space-y-1">
           {quickCheckResult.answer.tasks.slice(0, 5).map(t => <li key={t.id}>
@@ -511,7 +522,8 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
           </button>
         </div>
       )}
-      {!['my-tasks-today', 'bulletin-readiness', 'handover-summary'].includes(quickCheckResult.answer.kind) && (
+      {!['my-tasks-today', 'bulletin-readiness', 'handover-summary', 'system-readiness', 'previous-guests',
+        'archive-quotes', 'bulletin-shortfalls', 'station-overdue'].includes(quickCheckResult.answer.kind) && (
         <p className="mt-1 text-slate-600">لا تتوفر بيانات مطابقة في السجل المحدد.</p>
       )}
     </div>}
@@ -895,7 +907,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       onClose={closeAssistant} isBroadcastScreen={screenBlocked} isHidden={hidden || projectOpen}
       selectedThreadId={thread?.id} onSelectThread={setThread}
       messages={!projectOpen ? messages : undefined} temporary={temporary} contextStrip={contextStrip} startPanel={startPanel} composerOptions={composerOptions} localVoice={enabled}
-      browserSpeech={generation.availability.browserSpeech} onVoiceAttempt={generation.refreshUsage}
+      browserSpeech={generation.availability.browserSpeech} cloudSpeech={generation.availability.cloudSpeech} onVoiceAttempt={generation.refreshUsage}
       allowRegeneration={allowRegeneration} formattedAnswers={formattedAnswers}
       onForkMessage={allowBranching && !temporary && thread ? forkMessage : undefined} forking={forking} onUseOutput={useOutput}
       sending={generation.sending} onStop={generation.stop}

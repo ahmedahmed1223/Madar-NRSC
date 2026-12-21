@@ -1,0 +1,206 @@
+import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import JSZip from 'jszip';
+import { openBulletinTools, openSettingsSection, signIn } from './helpers';
+
+test('تكرار عناصر الجرافيك وإعادة ترتيبها وحفظ قيمها المستقلة في القصة', async ({ browser }) => {
+  test.setTimeout(110_000);
+  const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const headers = { 'X-NRCS-Client': 'web' };
+  const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
+  const accounts = ['usr-2', 'usr-3'].map(id => collections.users.find((row: { id: string }) => row.id === id));
+  const update = await admin.page.request.post('/api/v1/data/sync', { headers, data: {
+    ops: accounts.map((row, i) => ({ c: 'users', id: row.id, op: 'upsert', baseV: row.v,
+      d: { ...row.d, stationId: 'gaza', departmentId: 'newsroom', role: 'EDITOR',
+        customPermissions: i ? ['media.view', 'media.graphics_approve'] :
+          ['media.view', 'media.upload', 'bulletins.view', 'bulletins.manage', 'bulletins.edit', 'system.settings',
+            'programs.view', 'episodes.view', 'episodes.edit', 'rundown.view', 'rundown.edit', 'news.create', 'news.view'] } })),
+  } });
+  expect((await update.json()).results).toMatchObject([{ ok: true }, { ok: true }]);
+  const program = collections.programs.find((row: { id: string }) => row.id === 'prg-2');
+  const episode = collections.episodes.find((row: { id: string }) => row.id === 'ep-102');
+  const segment = { id: 'seg-graf', episodeId: episode.id, segmentType: 'INTRO', title: 'مقدمة التجربة',
+    durationSeconds: 20, orderIndex: 0, startTimeOffset: '00:00:00', endTimeOffset: '00:00:20', scriptText: 'افتتاح الحلقة' };
+  const setup = await admin.page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+    { c: 'programs', id: program.id, op: 'upsert', baseV: program.v, d: { ...program.d, stationId: 'gaza' } },
+    { c: 'episodes', id: episode.id, op: 'upsert', baseV: episode.v, d: { ...episode.d, rundown: [segment] } },
+  ] } });
+  expect((await setup.json()).results).toMatchObject([{ ok: true }, { ok: true }]);
+  await admin.close();
+  const author = await signIn(browser, accounts[0].d.email, { serviceWorkers: 'block' });
+  const reviewer = await signIn(browser, accounts[1].d.email, { serviceWorkers: 'block' });
+  const { page } = author;
+  const api = '/api/v1/graphics-studio/drafts';
+  const makeTemplate = async (field: string, name: string) => {
+    const document = { schemaVersion: 1, name, aspectRatio: '16:9',
+      layers: [{ id: 'layer', kind: 'text', field, value: name, color: '#ffffff',
+        alignment: 'right', direction: 'rtl', fontSize: 72, width: 1600, height: 100, x: 100, y: 820, startMs: 0, endMs: 500 }] };
+    const draft = api + '/instances-' + field;
+    const saved = await page.request.put(draft, { headers, data: { revision: 0, source: JSON.stringify(document) } });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+    const staged = await page.request.post(draft + '/certification-candidates', { headers, data: { revision: 1 } });
+    expect(staged.ok(), await staged.text()).toBeTruthy();
+    const { id } = await staged.json();
+    const reviewPath = api + '/review/' + accounts[0].id + '/' + id;
+    const { packageSha256 } = await (await reviewer.page.request.get(reviewPath)).json();
+    const decision = await reviewer.page.request.post(reviewPath, { headers, data: { revision: 1, packageSha256 } });
+    expect(decision.ok(), await decision.text()).toBeTruthy();
+    return id as string;
+  };
+  try {
+    const guest = await makeTemplate('guest', 'اسم ضيف القصة');
+    const title = await makeTemplate('title', 'عنوان الجرافيك');
+    const defaults = { candidateId: guest, revision: 1, editorial: { version: 0, news: true, storyType: 'PKG',
+      segmentType: 'INTRO', programId: program.id, mappings: [{ key: 'guest', source: 'title' }] } };
+    const saveDefaults = (client: typeof author) => client.page.request.put(api + '/editorial-defaults', { headers, data: defaults });
+    expect((await saveDefaults(reviewer)).status()).toBe(403);
+    await page.goto('/settings');
+    await openSettingsSection(page, 'استوديو OGraf');
+    const settings = page.getByRole('region', { name: 'اقتراحات الجرافيك ومصادر الحقول' });
+    await settings.getByLabel('المراجعة المعتمدة').selectOption(guest);
+    await settings.getByLabel('اقتراح القالب في الأخبار').check();
+    await settings.getByLabel('نوع قصة النشرة').selectOption('PKG');
+    await settings.getByLabel('نوع فقرة الحلقة').selectOption('INTRO');
+    await settings.getByRole('combobox', { name: 'البرنامج' }).selectOption(program.id);
+    await settings.getByLabel('مصدر حقل اسم ضيف القصة').selectOption('title');
+    await settings.getByRole('button', { name: 'حفظ اقتراحات القالب' }).click();
+    await expect(settings.getByText(/حُفظت الإعدادات لهذه المراجعة/)).toBeVisible();
+    expect((await saveDefaults(author)).status()).toBe(409);
+    await page.goto('/bulletins');
+    await page.getByRole('tab', { name: 'نشرات اليوم' }).click();
+    await page.getByRole('button', { name: 'نشرة جديدة', exact: true }).click();
+    const form = page.locator('#form-page-root');
+    await form.getByRole('radio', { name: /نشرة فارغة/ }).click();
+    await form.getByLabel('عنوان النشرة', { exact: true }).fill('نشرة اختبار التكرار');
+    await form.getByRole('button', { name: 'إنشاء وفتح الرانداون' }).click();
+    await page.getByRole('button', { name: 'قصة جديدة', exact: true }).click();
+    await page.getByRole('menuitem', { name: /تقرير/ }).first().click();
+    const editor = page.getByTestId('story-editor');
+    const slug = 'المياه في المدينة';
+    await editor.locator('#story-slug').fill(slug);
+    await editor.locator('#story-script').fill('نص القصة لتجربة التكرار وتغيير المواضع.');
+    const primary = editor.getByRole('group', { name: 'حقول القالب وتوقيته' });
+    await editor.getByRole('combobox', { name: 'قالب من مكتبة الجرافيك المعتمدة' }).selectOption(guest);
+    await primary.getByRole('textbox', { name: /اسم ضيف القصة/ }).fill('ضيف أساسي');
+    const group = editor.getByRole('group', { name: /عناصر الجرافيك/ });
+    const picker = group.getByRole('combobox', { name: 'قالب العنصر' });
+    const add = group.getByRole('button', { name: 'إضافة جرافيك' });
+    const value = group.getByRole('textbox', { name: /اسم ضيف القصة/ });
+    await expect(picker.locator('option[value="' + guest + '"]')).toContainText('مقترح');
+    await picker.selectOption(guest);
+    await add.click();
+    await expect(value).toHaveValue(slug);
+    await value.fill('مريم');
+    await group.getByLabel('الدخول بالثواني').fill('1.25');
+    await group.getByLabel('المدّة بالثواني').fill('2');
+    await group.getByRole('button', { name: 'تكرار العنصر' }).click();
+    await expect(group.getByText(/يتداخل عنصران/)).toBeVisible();
+    await value.fill('سالم');
+    await group.getByLabel('الطبقة').fill('2');
+    await expect(group.getByText(/يتداخل عنصران/)).toHaveCount(0);
+    const sequence = group.getByText(/بروفة التتابع خارج الهواء/);
+    await sequence.click();
+    await group.getByRole('button', { name: 'تشغيل التتابع' }).click();
+    await expect(group.getByRole('slider', { name: 'موضع بروفة التتابع' })).not.toHaveValue('0');
+    await group.getByRole('button', { name: 'إعادة التتابع للبداية' }).click();
+    await sequence.click();
+    await group.getByRole('button', { name: 'إخفاء العنصر' }).click();
+    await group.getByRole('button', { name: 'تحريك العنصر لأعلى' }).click();
+    const rows = group.getByRole('listitem');
+    await rows.first().getByRole('button').press('Alt+ArrowDown');
+    await expect(rows.first()).toContainText('مريم');
+    await rows.last().getByTitle('اسحب لترتيب العنصر').dragTo(rows.first());
+    await expect(rows.first()).toContainText('سالم');
+    await picker.selectOption(title);
+    await add.click();
+    const headline = group.getByRole('textbox', { name: /عنوان الجرافيك/ });
+    await expect(headline).toHaveValue(slug);
+    await headline.fill('عنوان يدوي');
+    await group.getByRole('button', { name: /استخدام قيمة المصدر/ }).click();
+    await expect(headline).toHaveValue(slug);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await group.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    await group.screenshot({ path: test.info().outputPath('instances-mobile.png') });
+    await editor.getByRole('button', { name: 'حفظ', exact: true }).click();
+    await expect(editor).toBeHidden();
+    await expect(page.getByText('جرافيك · 4 · مخفي 1')).toBeVisible();
+    const data = (await (await page.request.get('/api/v1/data')).json()).collections;
+    const row = data.bulletinStories.find((story: { d: { slug: string } }) => story.d.slug === slug);
+    const items = row.d.ografInstances;
+    expect(new Set(items.map((item: { id: string }) => item.id)).size).toBe(3);
+    expect(items).toMatchObject([
+      { reference: { candidateId: guest }, values: [{ text: 'سالم' }], layer: 2, hidden: true, startMs: 1250, durationMs: 2000 },
+      { reference: { candidateId: guest }, values: [{ text: 'مريم' }], layer: 1, hidden: false },
+      { reference: { candidateId: title }, values: [{ text: slug }] },
+    ]);
+    await openBulletinTools(page);
+    const packages: string[] = [];
+    page.on('response', response => {
+      if (response.url().includes('/package?revision=1')) packages.push(response.status() + ' ' + response.url());
+    });
+    const download = page.waitForEvent('download', { timeout: 15_000 });
+    await page.getByRole('button', { name: 'حزمة البروفة', exact: true }).click();
+    const artifact = await download;
+    expect(artifact.suggestedFilename()).toBe('madar-rehearsal.zip');
+    const archive = await JSZip.loadAsync(await readFile(await artifact.path()), { checkCRC32: true });
+    const manifest = JSON.parse(await archive.file('rundown.json')!.async('string'));
+    expect(packages).toEqual([expect.stringMatching('^200 .*' + guest), expect.stringMatching('^200 .*' + title)]);
+    expect(Object.keys(archive.files)).toHaveLength(3);
+    expect(manifest.designs).toHaveLength(2);
+    for (const design of manifest.designs) {
+      const bytes = await archive.file(design.file)!.async('nodebuffer');
+      expect(design.file).toBe('designs/' + createHash('sha256').update(bytes).digest('hex') + '.zip');
+    }
+    expect(manifest).toMatchObject({ purpose: 'REHEARSAL_ONLY', rundown: [{ storyId: row.id, cues: [
+      { id: 'primary', reference: { candidateId: guest }, values: [{ text: 'ضيف أساسي' }] },
+      { id: items[1].id, reference: { candidateId: guest }, values: [{ text: 'مريم' }] },
+      { id: items[2].id, reference: { candidateId: title }, values: [{ text: slug }] },
+    ] }] });
+    await page.goto('/bulletins/' + row.d.bulletinId + '?story=' + row.id);
+    await expect(primary.getByRole('textbox', { name: /اسم ضيف القصة/ })).toHaveValue('ضيف أساسي');
+    await expect(value).toHaveValue('سالم');
+    await group.getByRole('button', { name: /مريم/ }).click();
+    await expect(value).toHaveValue('مريم');
+    await picker.selectOption(title);
+    await group.getByRole('button', { name: /تغيير القالب إلى/ }).click();
+    await expect(headline).toHaveValue(slug);
+    for (let i = 0; i < 3; i++) await group.getByRole('button', { name: 'إزالة العنصر' }).click();
+    await editor.getByRole('button', { name: 'حفظ', exact: true }).click();
+    await expect(editor).toBeHidden();
+    const after = (await (await page.request.get('/api/v1/data')).json()).collections;
+    expect(after.bulletinStories.find((story: { id: string }) => story.id === row.id).d).toMatchObject({
+      ografInstances: [], approvedOgraf: { candidateId: guest, revision: 1 },
+      approvedOgrafUsage: { values: [{ text: 'ضيف أساسي' }] },
+    });
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const instances = page.getByRole('group', { name: /عناصر الجرافيك/ });
+    const choose = async () => {
+      await instances.getByRole('combobox', { name: 'قالب العنصر' }).selectOption(guest);
+      await instances.getByRole('button', { name: 'إضافة جرافيك' }).click();
+    };
+    const read = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
+    await page.goto('/episodes/' + episode.id + '?stage=rundown');
+    await page.getByRole('button', { name: 'تعديل الفقرة: ' + segment.title }).click();
+    await expect(instances.locator('option[value="' + guest + '"]')).toContainText('مقترح');
+    await choose();
+    await expect(instances.getByRole('textbox', { name: /اسم ضيف القصة/ })).toHaveValue(segment.title);
+    await form.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'متابعة التحرير' }).click();
+    await form.getByRole('button', { name: 'حفظ التعديلات', exact: true }).click();
+    await expect.poll(async () => (await read()).episodes.find((record: {id:string}) => record.id === episode.id)?.d.rundown[0])
+      .toMatchObject({ ografInstances: [{ reference: { candidateId: guest }, values: [{ text: segment.title }] }] });
+    await page.goto('/news/new');
+    const newsTitle = 'خبر تجربة عناصر الجرافيك';
+    await page.locator('#news-headline-input').fill(newsTitle);
+    await choose();
+    await expect(instances.getByRole('textbox', { name: /اسم ضيف القصة/ })).toHaveValue(newsTitle);
+    await page.locator('#news-headline-input').press('Control+s');
+    await expect.poll(async () => (await read()).news.find((record: {d:{title:string}}) => record.d.title === newsTitle)?.d)
+      .toMatchObject({ stationId: 'gaza', ografInstances: [{ reference: { candidateId: guest }, values: [{ text: newsTitle }] }] });
+    expect(author.errors).toEqual([]);
+  } finally {
+    await author.close();
+    await reviewer.close();
+  }
+});

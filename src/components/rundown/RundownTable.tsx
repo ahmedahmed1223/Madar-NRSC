@@ -1,4 +1,5 @@
 import { editorialDefaults } from '../../shared/editorialDefaults';
+import { OgrafRundownSummary } from '../bulletins/OgrafRundownSummary';
 import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { newId } from '../../shared/ids';
 import { previewWorkspacePage } from '../../services/documents/printPreview';
@@ -523,6 +524,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                           </div>
                         )}
                         <div className="font-bold text-slate-800 text-sm [overflow-wrap:anywhere]">{seg.title}</div>
+                        <OgrafRundownSummary items={seg.ografInstances} primary={!!seg.approvedOgraf} duration={seg.durationSeconds} />
                         {seg.editorialFlagId && <Badge variant="purple" size="sm" className="max-w-full whitespace-normal! wrap-anywhere">{storyFlagName(settings, seg.editorialFlagId)}</Badge>}
                         <TableSizeGrip axis="row" id={seg.id} label={seg.title} />
                         {seg.newsId && RbacService.hasPermission(apiService.getCurrentUser(), 'news.view') && apiService.getNewsCorrections().some(r => r.newsId === seg.newsId) && <a href={`/news/${encodeURIComponent(seg.newsId)}`} className="inline-flex min-h-11 items-center text-xs text-rose-700 underline">تصحيح مسجل</a>}

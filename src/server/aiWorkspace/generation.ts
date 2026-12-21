@@ -21,6 +21,7 @@ import { moduleAllowed } from '../moduleAccess';
 import { BusinessWriteError } from '../postgres/businessCommands';
 import { resolveActiveRecordContext } from './activeRecordContext';
 import { hydrateAgentToolContext } from './agentTools';
+import { archiveSelection, archiveStillVisible, stationArchiveQuotes } from './archiveCitations';
 import { prepareAiAttemptRuntime, prepareLocalAiAttemptRuntime, providerManagedWebSearch, withAiAttemptSettlement } from './attemptGateway';
 import { createLocalChatAdapter } from './localChat';
 import { readWorkspaceProjectMemory } from './projectMemory';
@@ -32,6 +33,7 @@ import { refreshWorkspaceThreadActivity, requireActiveWorkspaceThread, workspace
 import { z } from 'zod';
 import { localStageLease, validateStageLease } from './agentRuns';
 import { workspaceTurnJournal } from './turnJournal';
+import { canOfferWorkspaceSpeech, workspaceSpeech } from './speech';
 
 const feature = 'GENERAL_CHAT';
 const disabled = () => new BusinessWriteError(503, 'المحادثة المحلية غير مفعّلة. راجع إعدادات الذكاء الاصطناعي.');
@@ -89,8 +91,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       const workspaceIdentity = workspaceActorScope(db, req);
       const { actor, projectId } = workspaceIdentity;
       const { policy, service, enabled, capabilities } = readRuntime();
-      const routes = service.generationEnabled
-        ? permittedChatRoutes(db, req, actor, projectId, service.config, policy.remote).map(({ route }) => {
+      const connections = service.generationEnabled
+        ? permittedChatRoutes(db, req, actor, projectId, service.config, policy.remote) : [];
+      const routes = connections.map(({ route }) => {
           if (route.provider !== 'openai' || !webEnabled(policy, route.model, workspaceIdentity)) return route;
           if (providerManagedWebSearch(service.config)) return { ...route, webSearch: true, providerBilling: true };
           const { aiUsage, aiUsageTextTariffs } = service.config;
@@ -99,11 +102,12 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
           const rate = aiUsageTextTariffs.find(item => item.provider === 'openai' && item.modelId === route.model &&
             item.pricedAt <= now && now < item.validUntil);
           return openAiWebSearchCeiling(rate, now) ? { ...route, webSearch: true } : { ...route, webSearchUnavailable: 'tariff' };
-        }) : [];
+        });
       return {
         enabled: enabled || routes.length > 0,
         ...(service.config.aiPersonalUsageSummaryEnabled && { points: createAiBudget(db, service.config.aiUsage).points(actor.user.id) }),
-        browserSpeech: service.featureRoutes.speech !== null,
+        browserSpeech: service.featureRoutes.speech === undefined || service.featureRoutes.speech === 'browser',
+        ...(!projectId && canOfferWorkspaceSpeech(service, policy, connections) && { cloudSpeech: true }),
         ...(routes.length && { remoteRoutes: routes, remoteContext: policy.remote?.allowContext === true }),
         ...(routes.length && policy.remote?.allowHistoryOnly && { remoteHistory: true }),
         allowedModels: enabled ? policy.allowedModels : [], defaultModel: enabled ? policy.defaultModel : null,
@@ -205,11 +209,23 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       if (activeRecordRef && !activeRecord) {
         throw new BusinessWriteError(409, 'السجل المفتوح لم يعد متاحًا أو يخضع لقيد مشاركة أو حظر نشر.');
       }
-      const toolResults = (useTools || agent) && capabilities.evidence
+      const archiveMode = agent?.id === 'archivist' && useTools;
+      const archiveQuery = text.trim().replace(/^(?:اسأل الأرشيف|اسأل الارشيف|أرشيف|ارشيف)\s+/u, '').slice(0, 100);
+      const archive = archiveMode && capabilities.evidence && archiveQuery.length >= 2
+        ? stationArchiveQuotes(db, actor, archiveQuery) : undefined;
+      if (archiveMode && (!archive || archive.quotes.length < archive.minimum)) {
+        throw new BusinessWriteError(422, 'الأدلة المنشورة غير كافية. ابحث بكلمات موضوع محدّدة ضمن أرشيف محطتك.', 'AI_ARCHIVE_INSUFFICIENT');
+      }
+      const toolResults = archive ? [{
+        tool: 'select_archive_quotes', title: 'أرشيف المحطة · اقتباسات موثّقة',
+        text: ['اختر المراجع ذات الصلة. أعد أرقامها فقط بالشكل [1] [2] بلا نص إضافي، بحد أدنى ' + archive.minimum + ' مراجع مختلفة.',
+          ...archive.quotes.map(ref => '[' + ref.number + '] ' + ref.quote)].join('\n'),
+      }] : (useTools || agent) && capabilities.evidence
         ? hydrateAgentToolContext(db, actor, { activeRecord: activeRecordRef, agentId: agent?.id, query: text, useTools })
         : [];
       const journal = threadId ? workspaceTurnJournal(db, scope, threadId) : undefined;
       const options: unknown[] = [useMemory, useSharedMemory, editorialDomain, references, agentId];
+      if (archive) options.push(archive.quotes.map(quote => [quote.source, quote.version]));
       if (activeRecord) options.push({ kind: activeRecord.kind, id: activeRecord.id, hash: activeRecord.revisionHash });
       if (toolResults.length) options.push(toolResults);
       if (regenerateFrom) options.push(regenerateFrom);
@@ -283,7 +299,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       }
       return {
         kind: 'generate' as const, runtime, scope, journal, attempt, contextOptions,
-        context, review, connection, binding, role, stageLease, activeRecord, toolResults,
+        context, review, connection, binding, role, stageLease, activeRecord, toolResults, archive,
         turn: creation?.turn ?? { id: randomUUID(), createdAt: Date.now() },
       };
     });
@@ -318,6 +334,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       if (threadId) requireActiveWorkspaceThread(db, start.scope, threadId, true);
       start.stageLease?.check(fresh.actor);
       if (agentId && !workspaceAgentFor(fresh.actor, agentId, editorialDomain)) throw changed();
+      if (start.archive && !archiveStillVisible(db, fresh.actor, start.archive)) throw changed();
       if (references.length && !resolveWorkspaceEvidence(db, fresh.actor, references)) throw changed();
       if (activeRecordRef) {
         const freshRecord = resolveActiveRecordContext(db, fresh.actor, activeRecordRef);
@@ -329,6 +346,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     });
     const adapter = remote ? undefined : makeAdapter({ enabled: start.runtime.enabled, cloudDisabled: cloudDisabled(), models: start.runtime.policy.allowedModels });
     let output = '';
+    let selection = '';
     let checkpoint = 0;
     let lastAccessCheck = 0;
     let completed = false;
@@ -364,6 +382,11 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
             if (Date.now() - lastAccessCheck > 3000) {
               beforeChat();
               lastAccessCheck = Date.now();
+            }
+            if (start.archive) {
+              if (selection.length + text.length > 24_000) throw new CopilotConnectorError('provider-invalid');
+              selection += text;
+              return;
             }
             if (output.length + text.length > 24_000) throw new CopilotConnectorError('provider-invalid');
             output += text;
@@ -411,15 +434,22 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
           if (requireWebSearch && !webResult?.searched) {
             throw new BusinessWriteError(502, 'لم يؤكد المزوّد إجراء بحث الويب. لا تعتمد على هذا الرد للأخبار الحية. لم تُعَد المحاولة تلقائيًا.');
           }
-          if (!completed || !output.trim() || webSearch && (!webResult || webResult.citations.some(c => c.end > output.length))) {
+          const selected = start.archive && archiveSelection(selection, start.archive);
+          if (start.archive && !selected) throw new BusinessWriteError(422, 'حُجب الملخص لغياب استشهادات صالحة. راجع اقتباسات الأرشيف مباشرة.');
+          if (!completed || !(selected || output.trim()) || webSearch && (!webResult || webResult.citations.some(c => c.end > output.length))) {
             throw new CopilotConnectorError('provider-invalid');
           }
           db.transaction(() => {
             beforeChat();
-            start.stageLease?.settle(output.trim(), stageTokens);
-            start.journal?.write(start.turn.id, output, 'complete', instructions, webResult);
+            const final = selected || output;
+            start.stageLease?.settle(final.trim(), stageTokens);
+            start.journal?.write(start.turn.id, final, 'complete', instructions, webResult);
             if (threadId) refreshWorkspaceThreadActivity(db, start.scope, threadId);
           });
+          if (selected) {
+            output = selected;
+            emit(res, { type: 'delta', text: selected });
+          }
           return output;
         } catch (error) {
           if (error instanceof BusinessWriteError || error instanceof CopilotConnectorError) throw error;
@@ -443,6 +473,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
   }
 
   const limit = options.rateLimiter ? [options.rateLimiter] : [];
+  router.post('/threads/:id/speech', ...limit, workspaceSpeech(db, appConfig));
   router.post('/threads/:id/review', ...limit, generate);
   router.post('/temporary/review', ...limit, generate);
   router.post('/agent-runs/:stageId/review', ...limit, generate);

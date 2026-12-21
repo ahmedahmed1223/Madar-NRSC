@@ -12,6 +12,7 @@ import type { AiFinOpsDashboard } from '../../shared/aiFinOps';
 type QualitySummary = { totals: { applied: number; edited: number; dismissed: number; acceptanceRate: number } };
 
 type Snapshot = {
+  canSetConversationDays?: boolean;
   version: string; values: Preferences; saved: boolean; encryptionConfigured: boolean;
   spend?: AiSpendSnapshot; inheritedTextTariffs?: NonNullable<Preferences['textTariffs']>; finOps?: AiFinOpsDashboard;
 };
@@ -75,7 +76,9 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
     setBusy(true); setError('');
     try {
       const { data } = await apiFetch<{ data: Snapshot }>(url, {
-        method: 'PUT', json: { expectedVersion: snapshot.version, values: result.data },
+        method: 'PUT', json: { expectedVersion: snapshot.version, values: result.data,
+          ...(result.data.finOps.conversationDays && result.data.finOps.conversationDays !== snapshot.values.finOps.conversationDays &&
+            { confirmConversationDays: result.data.finOps.conversationDays }) },
       });
       setSnapshot(data); setDraft(data.values); setReview(false); setNotice('حُفظت إعدادات الخدمة. تُطبّق على الطلبات الجديدة دون إعادة تشغيل.');
       onSaved();
@@ -239,6 +242,14 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
           <AiTextTariffFields value={draft.textTariffs} inherited={snapshot.inheritedTextTariffs}
             onChange={textTariffs => change({ ...draft, textTariffs })} />
           <AiFinOpsFields value={draft.finOps} dashboard={snapshot.finOps} onChange={finOps => change({ ...draft, finOps })} />
+          {snapshot.canSetConversationDays && <div className="space-y-2 text-sm">
+            <label className="grid gap-1 font-bold">مدة الاحتفاظ بالمحادثات في جميع المحطات بالأيام
+              <input className={field} dir="ltr" type="number" min={0} max={3650} step={1} placeholder="0"
+                value={draft.finOps.conversationDays ?? ''} onChange={event => change({ ...draft,
+                  finOps: { ...draft.finOps, conversationDays: Number(event.target.value) } })} />
+            </label>
+            <p>الصفر يوقف الحذف. اختر من 30 إلى 3650 يومًا. يحذف الفحص اليومي المحادثات الخاملة ورسائلها نهائيًا من قاعدة العمل، بما فيها المؤرشفة ومحادثات المشاريع. يستثني المسودات غير الفارغة ولا يمسّ النسخ الاحتياطية.</p>
+          </div>}
           {qualityMetrics && (qualityMetrics.totals.applied + qualityMetrics.totals.edited + qualityMetrics.totals.dismissed) > 0 && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700" aria-label="مؤشرات قبول مخرجات الذكاء الاصطناعي">
               <strong className="block text-slate-900 mb-1">مؤشرات قبول المقترحات التحريرية</strong>
@@ -297,6 +308,8 @@ export function AiServicePreferences({ onSaved, onReadiness }: {
       </fieldset>}
     {snapshot && draft && <FormSaveBar className="px-7 md:px-0" saving={busy} error={error} status={status}>
       {review ? <div role="group" aria-label="تأكيد إعدادات الخدمة" className="flex flex-wrap items-center gap-2">
+        {!!draft.finOps.conversationDays && draft.finOps.conversationDays !== snapshot.values.finOps.conversationDays &&
+          <p role="alert" className="w-full text-sm font-bold text-rose-800">تأكيد الحفظ يُفعّل الحذف النهائي للمحادثات الخاملة منذ {draft.finOps.conversationDays} يومًا في كل المحطات.</p>}
         <p className="w-full text-xs text-slate-700">تُطبّق السياسة بعد الحفظ على الطلبات الجديدة للمستخدمين المخوّلين. يبدأ فحص الاتصال أو التوليد عند طلبه.</p>
         {draft.finOps.monthlyEstimateUsd && <p className="w-full text-xs text-slate-700">التقدير الشهري للتنبيه فقط <bdi>{draft.finOps.monthlyEstimateUsd} USD</bdi>.</p>}
         {draft.finOps.providerManagedWebSearch && <p className="w-full text-xs font-semibold text-amber-900">{webSearchNotice(draft)}</p>}

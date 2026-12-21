@@ -148,9 +148,10 @@ export function createNewsApi(deps: ApiDomainDeps) {
       summary: data.summary || '',
       mainImageUrl: data.mainImageUrl || '',
       digitalPackage: data.digitalPackage,
-      ...(data.approvedOgrafUsage != null || (initialStatus === 'DRAFT' && currentUser.stationId)
+      ...(data.approvedOgrafUsage != null || data.ografInstances?.length || (initialStatus === 'DRAFT' && currentUser.stationId)
         ? { stationId: currentUser.stationId } : {}),
       ...(data.approvedOgrafUsage != null ? { approvedOgrafUsage: data.approvedOgrafUsage } : {}),
+      ...(data.ografInstances?.length ? { ografInstances: data.ografInstances } : {}),
       videoUrl: data.videoUrl,
       videos: data.videos,
       storyId: data.storyId,

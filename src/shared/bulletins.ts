@@ -367,6 +367,8 @@ export type BulletinStatus = (typeof BULLETIN_STATUSES)[number]['id'];
 
 export interface Bulletin {
   id: string;
+  stationId?: string;
+  ownerStationId?: string;
   title: string;
   kind: BulletinKind;
   /** Local air date (YYYY-MM-DD) and time (HH:MM). */
@@ -417,6 +419,7 @@ export interface BulletinStory extends AiReviewFields {
   ografCue?: StoryOgrafCue;
   approvedOgraf?: ApprovedOgrafReference | null;
   approvedOgrafUsage?: import('./ografEditorialFields').OgrafEditorialUsage | null;
+  ografInstances?: import('./ografInstances').OgrafInstance[];
   directorNotes?: string;
   remoteGuest?: BulletinRemoteGuest;
   newsId?: string;

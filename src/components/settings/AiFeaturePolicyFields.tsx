@@ -95,12 +95,17 @@ export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChan
           onChange={event => onChange({ ...routes, transcription: { provider: 'gemini', model: event.target.value } })} />
       </label>}
       <label className="grid min-w-0 gap-1">قراءة ردود المساعد
-        <select className={field} value={speech === null ? 'disabled' : 'browser'}
-          onChange={event => onChange({ ...routes, speech: event.target.value === 'disabled' ? null : 'browser' })}>
+        <select className={field} value={speech === null ? 'disabled' : speech ?? 'browser'}
+          onChange={event => onChange({ ...routes, speech: event.target.value === 'disabled' ? null :
+            event.target.value === 'gpt-4o-mini-tts' ? 'gpt-4o-mini-tts' : 'browser' })}>
           <option value="browser">صوت المتصفح المحلي المجاني</option>
+          <option value="gpt-4o-mini-tts" disabled={!enabledProviders.openai}>OpenAI · gpt-4o-mini-tts</option>
           <option value="disabled">إيقاف القراءة</option>
         </select>
       </label>
+      {speech === 'gpt-4o-mini-tts' && <p className="self-end text-xs leading-relaxed text-slate-700">
+        يتطلب ربط OpenAI من الخزنة للأخبار وإتاحة سياق المحادثات أو سجلها، وميزانية بالدولار وتعرفة سارية بسقف لكل طلب. يراجع المستخدم نص الرد ويوافق قبل كل إرسال.
+      </p>}
     </div>
     {preview && <details className="rounded-lg border p-3 text-sm">
       <summary className="cursor-pointer font-bold">معاينة المسارات والحصص قبل الحفظ</summary>
@@ -109,7 +114,7 @@ export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChan
       <p>النقاط اليومية · {preview.pointLimits?.daily ?? 'دون حدّ إضافي'} · الشهرية · {preview.pointLimits?.monthly ?? 'دون حدّ إضافي'}</p>
       <p>المساعد التشغيلي · <bdi>{assistant === undefined ? 'النماذج المسموحة للمحادثة' : routeExplanation(preview, assistant, Date.now())}</bdi></p>
       <p>تفريغ الصوت · <bdi>{transcription === null ? 'متوقف' : transcription ? transcription.provider + ' / ' + transcription.model : 'اختيار تلقائي'}</bdi></p>
-      <p>قراءة الردود · {speech === null ? 'متوقفة' : 'صوت المتصفح المحلي'}</p>
+      <p>قراءة الردود · {speech === null ? 'متوقفة' : speech === 'gpt-4o-mini-tts' ? 'OpenAI · gpt-4o-mini-tts' : 'صوت المتصفح المحلي'}</p>
       {Object.entries(preview.roleLimits).map(([role, limit]) => <p key={role}><bdi>{role}</bdi> · {limit} طلب يوميًا</p>)}
       {(Object.keys(workspaces) as Workspace[]).map(workspace => <div key={workspace} className="mt-2">
         <strong>معاينة مسارات {workspaces[workspace]}</strong>

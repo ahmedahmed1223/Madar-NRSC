@@ -1,4 +1,6 @@
 import { downloadApprovedOgrafPackage } from '../services/ografPackage';
+import { OgrafRundownSummary } from '../components/bulletins/OgrafRundownSummary';
+import { OgrafBundleExport } from '../components/bulletins/OgrafBundleExport';
 import { AiReviewBadge } from '../components/editor/AiHumanReview';
 import { WireStoryDraftModal } from '../components/news/WireStoryDraftModal';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
@@ -657,6 +659,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
             <button type="button" onClick={() => setPrompter(true)} className="flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">
               <Type className="w-4 h-4" /> الملقن
             </button>
+            <OgrafBundleExport key={bulletinId} stories={air} />
             <ExportMenu
               items={[
                 { id: 'rundown', label: 'رانداون النشرة', hint: 'البداية وBack والمدد والشارات — للمخرج والكنترول', build: () => bulletinRundownDoc(bulletin, all, docContext()) },
@@ -974,6 +977,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                     </div>
                     <div className="flex flex-wrap gap-1 mt-0.5">
                       <AiReviewBadge item={s} />
+                      <OgrafRundownSummary items={s.ografInstances} primary={!!s.approvedOgraf} duration={s.clipSeconds || s.manualSeconds} />
                       <span className="sm:hidden text-xs font-semibold text-blue-700" title={t.code}>{t.name}</span>
                       {!s.floated && !s.killed && <RundownSignals signals={storySignals(s, readinessIssues, signalsContext)} />}
                       {s.floated && <span className="text-2xs font-bold text-slate-500">عائمة (خارج التوقيت)</span>}

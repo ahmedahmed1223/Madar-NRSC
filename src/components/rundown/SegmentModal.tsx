@@ -18,6 +18,9 @@ import { KnowledgeInsert } from '../preparation/KnowledgeInsert';
 import type { KnowledgeLink } from '../../shared/editorialKnowledge';
 import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
 import { ApprovedOgrafPicker } from '../bulletins/ApprovedOgrafPicker';
+import { useOgrafInstances } from '../bulletins/ografInstanceDraft';
+import { sameOgrafInstances } from '../../shared/ografInstances';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { ApprovedOgrafFields, type StoryGrafDraft } from '../bulletins/ApprovedOgrafFields';
 import { ografEditorialUsageSchema } from '../../shared/ografEditorialFields';
 import { episodeOgrafIsEditable, sameApprovedOgrafReference, type ApprovedOgrafReference } from '../../shared/ografStory';
@@ -94,6 +97,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   const [editorialFlagId, setEditorialFlagId] = useState<string>();
   const [approvedOgraf, setApprovedOgraf] = useState<ApprovedOgrafReference | null>(null);
   const [grafDraft, setGrafDraft] = useState<StoryGrafDraft | null>();
+  const instances = useOgrafInstances();
   const selectOgraf = (next: ApprovedOgrafReference | null) => {
     if (!sameApprovedOgrafReference(next, approvedOgraf)) setGrafDraft(null);
     setApprovedOgraf(next);
@@ -138,6 +142,15 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   const episode = studioPilot && episodeId ? apiService.getEpisodeById(episodeId) : undefined;
   const mayChooseStudio = Boolean(episode && episodeOgrafIsEditable(episode.status) && canEditFlag &&
     RbacService.hasPermission(currentUser, 'media.view') && apiService.getOnAir(episode.id)?.status !== 'LIVE');
+  const changedInstances = isOpen && studioPilot && !sameOgrafInstances(segment?.ografInstances, instances.saved);
+  const { confirmDiscard } = useUnsavedChangesGuard(changedInstances, {
+    title: 'تجاهل تعديلات الجرافيك؟', message: 'لم تحفظ تعديلات عناصر الجرافيك في الفقرة.',
+    confirmLabel: 'تجاهل التعديلات', cancelLabel: 'متابعة التحرير',
+  });
+  const cancelEdit = async () => {
+    if (!await confirmDiscard()) return false;
+    onClose();
+  };
 
   /** Attaching an edited package fills in its real length. */
   const handleMediaChange = (ids: string[]) => {
@@ -165,6 +178,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
     setEditorialFlagId(segment?.editorialFlagId);
     setKnowledgeRefs(segment?.knowledgeRefs ?? []);
     setApprovedOgraf(segment?.approvedOgraf ?? null);
+    instances.reset(segment?.ografInstances);
     const usage = segment?.approvedOgrafUsage;
     setGrafDraft(usage ? { mode: 'static', values: usage.values, start: '', end: '' } : undefined);
     if (segment) {
@@ -255,6 +269,8 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
       return;
     }
     let approvedOgrafUsage: RundownSegment['approvedOgrafUsage'];
+    const instanceIssue = studioPilot && instances.error(durationSeconds);
+    if (instanceIssue) { setFormError(instanceIssue); return; }
     if (studioPilot && grafDraft !== undefined) {
       if (!approvedOgraf || !grafDraft) approvedOgrafUsage = null;
       else {
@@ -277,6 +293,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
           editorialFlagId,
           ...(studioPilot && (approvedOgraf != null || segment?.approvedOgraf != null) ? { approvedOgraf } : {}),
           ...(approvedOgrafUsage !== undefined ? { approvedOgrafUsage } : {}),
+          ...(studioPilot && (instances.saved.length || segment?.ografInstances?.length) ? { ografInstances: instances.saved } : {}),
           durationSeconds,
           presenterName,
           topicId: topicId || undefined,
@@ -343,7 +360,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   return (
     <FormPage
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={cancelEdit}
       title={segment ? 'تعديل فقرة الرانداون' : insertBeforeTitle ? 'إدراج فقرة في الرانداون' : 'إضافة فقرة جديدة للرانداون'}
       subtitle={insertBeforeTitle ? 'قبل «' + insertBeforeTitle + '»' : 'جدول التسلسل الزمني للبث التلفزيوني والإذاعي المباشر'}
       maxWidth="xl"
@@ -732,9 +749,12 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
             setKnowledgeRefs(previous => [...previous, link]);
           }} onUnlink={id => setKnowledgeRefs(previous => previous.filter(row => row.id !== id))} />}
 
-        {studioPilot && isOpen && (mayChooseStudio || approvedOgraf) &&
-          <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
-            value={approvedOgraf} onChange={selectOgraf} editable={mayChooseStudio} />}
+        {studioPilot && isOpen && (mayChooseStudio || approvedOgraf || instances.items.length > 0) &&
+          <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, segment?.id])}
+            value={approvedOgraf} onChange={selectOgraf} editable={mayChooseStudio}
+            instances={{ ...instances.props, context: 'segment', type: segmentType, programId: episode?.programId, duration: duration ?? undefined,
+              sources: { title, presenter: presenterName, location: segmentType === 'REPORT' ? report.location : undefined,
+                guest: segGuests[0]?.guestName, jobTitle: guests.find(guest => guest.id === segGuests[0]?.guestId)?.jobTitle } }} />}
         {studioPilot && isOpen && approvedOgraf && <ApprovedOgrafFields
           key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, approvedOgraf.candidateId, approvedOgraf.revision])}
           reference={approvedOgraf} draft={grafDraft} onChange={setGrafDraft} editable={mayChooseStudio} context="segment" />}
@@ -762,7 +782,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
         <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => void cancelEdit()}
             className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
           >
             إلغاء

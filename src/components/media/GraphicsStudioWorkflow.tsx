@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { ApiError } from '../../services/http';
-import { matchesQuery } from '../../shared/search';
+import { formatGraphicsDate, GraphicsActions, GraphicsFilters } from './GraphicsCatalog';
+import { GraphicsRevisionHistory } from './GraphicsRevisionComparison';
 import { type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
 import type { User } from '../../types';
 import { GraphicsPreview } from './GraphicsCanvas';
 import { ApprovedOgrafFields, type StoryGrafDraft } from '../bulletins/ApprovedOgrafFields';
 import {
   approveGraphicsReview, returnGraphicsReview, approvedGraphicsPackageUrl, getGraphicsReview, graphicsReviewPackageUrl,
-  listApprovedGraphics, listGraphicsReviewQueue, stageGraphicsCandidate, listGraphicsCandidates,
+  listApprovedGraphics, listGraphicsReviewQueue, stageGraphicsCandidate, listGraphicsCandidates, manageGraphicsApproval,
+  type GraphicsChange, type GraphicsListQuery,
   type GraphicsDraftSummary, type GraphicsLibraryItem, type GraphicsReviewItem, type GraphicsCandidateSummary,
 } from '../../services/graphicsStudioDraftsApi';
 
@@ -34,18 +36,20 @@ const states: Record<GraphicsCandidateSummary['state'], string> = {
   changes_requested: 'أعاد المراجع القالب للتعديل. احفظ التغييرات ثم أرسل النسخة الجديدة للفحص.',
 };
 
-export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50' }: {
+export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, onRefresh, action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50' }: {
+  onRefresh?: () => void;
   reviewer?: GraphicsReviewer; draft?: GraphicsDraftSummary; action?: string; onDuplicate?: (doc: OgrafTemplateDocument) => void;
 }) {
-  const [items, setItems] = useState<GraphicsLibraryItem[] | null>(null);
+  const [page, setPage] = useState<Awaited<ReturnType<typeof listApprovedGraphics>>>();
   const [pending, setPending] = useState<Awaited<ReturnType<typeof listGraphicsReviewQueue>>>();
   const canSelfApprove = pending?.canSelfApprove === true && (reviewer?.role === 'ADMIN' || reviewer?.role === 'SUPER_ADMIN');
   const queue = pending?.items.filter(item => item.ownerId !== reviewer?.id || canSelfApprove);
   const [selected, setSelected] = useState<Review | null>(null);
   const [preview, setPreview] = useState<string>();
+  const [compare, setCompare] = useState<string>();
   const [candidate, setCandidate] = useState<GraphicsCandidateSummary>();
   const [refreshNumber, setRefreshNumber] = useState(0);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState<GraphicsListQuery>({ page: 1 });
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -55,10 +59,10 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 
   async function refresh(signal: AbortSignal) {
     const id = ++refreshId.current;
     const [library, reviews] = await Promise.all([
-      listApprovedGraphics(signal),
+      listApprovedGraphics(signal, query),
       reviewer ? listGraphicsReviewQueue(signal) : undefined,
     ]);
-    if (!signal.aborted && id === refreshId.current) { setItems(library.items); setPending(reviews); }
+    if (!signal.aborted && id === refreshId.current) { setPage(library); setPending(reviews); setCompare(undefined); }
   }
 
   async function perform(work: (signal: AbortSignal) => Promise<void>, failure: string) {
@@ -82,6 +86,8 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 
 
   useEffect(() => {
     const controller = new AbortController();
+    setPage(undefined);
+    setPreview(undefined);
     setPending(undefined);
     setSelected(null);
     setBusy(false);
@@ -89,7 +95,7 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 
       if (!controller.signal.aborted) setError('تعذر تحميل القوالب. جرّب تحديث القائمة.');
     });
     return () => { controller.abort(); operation.current?.abort(); operation.current = null; };
-  }, [reviewer?.id, reviewer?.role]);
+  }, [reviewer?.id, reviewer?.role, query]);
 
   const revision = candidate?.draftId === draft?.id && candidate?.revision === draft?.revision ? candidate : undefined;
   const reading = useRef<AbortController | null>(null);
@@ -112,6 +118,7 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 
     const request = await stageGraphicsCandidate(draft.id, draft.revision, signal);
     if (signal.aborted) return;
     setCandidate(request);
+    onRefresh?.();
     if (reviewer && request.state === 'verified_evidence') {
       try { await refresh(signal); }
       catch { if (!signal.aborted) setError('نجح التصديق. حدّث قائمة الجرافيك لقراءة المراجعات المتاحة.'); }
@@ -140,6 +147,7 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 
     if (signal.aborted) return;
     setSelected(null);
     if (own) setRefreshNumber(n => n + 1);
+    onRefresh?.();
     setStatus('اعتمدت المراجعة وأصبحت متاحة في المكتبة.');
     try { await refresh(signal); }
     catch { if (!signal.aborted) setError('تمّت الموافقة، لكن القائمة لم تتحدّث بعد. حدّثها يدويًا.'); }
@@ -159,7 +167,12 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 
     catch { if (!signal.aborted) setError('أُعيد القالب. حدّث قائمة المراجعة.'); }
   }, 'تعذّر تأكيد الإعادة. حدّث القائمة قبل المحاولة مجددًا.');
 
-  const shown = items?.filter(item => !query.trim() || matchesQuery(query, item.name, item.reviewedByName));
+  const manage = (item: GraphicsLibraryItem, change: GraphicsChange) => void perform(async signal => {
+    await manageGraphicsApproval(item, change, signal);
+    if (signal.aborted) return;
+    setPreview(undefined);
+    await refresh(signal);
+  }, 'تعذّر تحديث القالب. راجع صلاحيتك وطول التصنيف ثم حدّث القائمة.');
   return <div className="space-y-3">
     <div className="flex flex-wrap gap-2">
       {draft && (!revision || revision.state === 'certification_failed') && <button type="button" className={action} disabled={busy} onClick={submit}>
@@ -168,6 +181,7 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 
         setSelected(null);
         setPreview(undefined);
         setRefreshNumber(n => n + 1);
+        onRefresh?.();
         void perform(refresh, 'تعذر تحديث القائمة. حاول مجددًا.');
       }}>تحديث قائمة الجرافيك</button>
     </div>
@@ -199,18 +213,28 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 
     </section>}
     <section aria-labelledby="graphics-library-heading" className="space-y-2">
       <h3 id="graphics-library-heading" className="text-base font-bold">القوالب المعتمدة</h3>
-      {items && items.length > 0 && <input className="min-h-10 w-full max-w-lg rounded-lg border border-slate-300 px-3 text-sm"
-        type="search" aria-label="البحث في القوالب المعتمدة" placeholder="ابحث باسم القالب أو المعتمد" value={query} onChange={e => setQuery(e.target.value)} />}
-      {items && items.length > 0 && !shown?.length && <p>لا توجد نتائج مطابقة.</p>}
-      {items === null ? <p className="text-sm">قائمة المعتمد غير محمّلة.</p>
-        : items.length === 0 ? <p className="text-sm">لا توجد قوالب معتمدة في نطاقك.</p>
-          : <ul className="space-y-2">{shown?.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2">
-            <span className="text-sm">{item.name} · مراجعة {item.revision} · {item.selfApproved ? 'اعتماد ذاتي' : 'اعتماد'} {item.reviewedByName}</span>
+      <GraphicsFilters page={page} query={query} setQuery={setQuery} action={action} busy={busy} />
+      {!page ? <p className="text-sm">قائمة المعتمد غير محمّلة.</p>
+        : page.items.length === 0 ? <p className="text-sm">{query.q || query.category || query.favorite || query.folder === 'archive'
+          ? 'لا توجد نتائج مطابقة.' : 'لا توجد قوالب معتمدة في نطاقك.'}</p>
+          : <ul className="divide-y divide-slate-200">{page.items.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2 py-2">
+            <div className="min-w-0 flex-auto break-words">
+              <span className="text-sm">{item.name} · مراجعة {item.revision} · {item.selfApproved ? 'اعتماد ذاتي' : 'اعتماد'} {item.reviewedByName}</span>
+              <p className="text-xs text-slate-600">{item.category || 'بلا تصنيف'} · {formatGraphicsDate(item.reviewedAt)}
+                {item.usageCount != null && <span> · عدد الاستخدامات المتاحة لك {item.usageCount}</span>}
+              </p>
+            </div>
+            <GraphicsActions item={item} action={action} busy={busy} canManage={!!reviewer} onChange={change => manage(item, change)} />
             <button type="button" className={action} disabled={busy} aria-expanded={preview === item.id}
-              onClick={() => setPreview(preview === item.id ? undefined : item.id)}>
+              onClick={() => { setCompare(undefined); setPreview(preview === item.id ? undefined : item.id); }}>
               {preview === item.id ? 'إغلاق المعاينة' : 'معاينة'}
             </button>
+            {(item.revisionCount ?? 0) > 1 && <button type="button" className={action} disabled={busy}
+              aria-expanded={compare === item.id} onClick={() => { setPreview(undefined); setCompare(compare === item.id ? undefined : item.id); }}>
+              {compare === item.id ? 'إغلاق المقارنة' : 'مقارنة المراجعات'}
+            </button>}
             <a className={action} href={approvedGraphicsPackageUrl(item.id)} aria-label={'تنزيل حزمة ' + item.name}>تنزيل الحزمة</a>
+            {compare === item.id && <GraphicsRevisionHistory item={item} />}
             {preview === item.id && <LibraryPreview key={item.revision} item={item} onDuplicate={onDuplicate} />}
           </li>)}</ul>}
     </section>

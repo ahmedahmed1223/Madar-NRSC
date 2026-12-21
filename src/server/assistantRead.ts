@@ -5,7 +5,6 @@ import {
 import { taskAssignedTo } from "../shared/assignedWork";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
 import { stationTimeZone } from "../shared/dates";
-import { handoverDate } from "../shared/shiftHandovers";
 import { stationWall } from "../shared/stationTime";
 import { stationsOf } from "../shared/stations";
 import { isTaskClosed, normalizeTaskStatus } from "../shared/taskWorkflow";
@@ -23,6 +22,7 @@ import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
 import { answerHandoverSummary } from "./assistantHandoverSummary";
 import { answerAssistantEpisodePlan } from "./assistantEpisodePlan";
+import { assistantStationQuestion, deadline } from "./assistantStationQuestions";
 import type { SyncService } from "./sync";
 
 type ReadIntent = "my-tasks-today" | "handover-summary" | "bulletin-readiness" | "management-task-wait" | "episode-plan";
@@ -129,26 +129,6 @@ function managementTaskWait(
 					},
 		forecastNote: taskWorkloadForecastNote,
 	};
-}
-
-function deadline(
-	iso: string | undefined,
-	now: number,
-	zone: string,
-	day: string,
-) {
-	if (!iso) return;
-	if (handoverDate(iso)) {
-		if (iso < day) return "overdue";
-		if (iso === day) return "today";
-		return;
-	}
-	// Historical invalid/local-only timestamps are not interpreted in the host time zone.
-	if (!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(iso)) return;
-	const timestamp = Date.parse(iso);
-	if (!Number.isFinite(timestamp)) return;
-	if (timestamp < now) return "overdue";
-	if (stationWall(timestamp, zone).date === day) return "today";
 }
 
 function todayTasks(
@@ -297,6 +277,8 @@ export function answerMadarAssistant(
 		case "episode-plan":
 			return answerAssistantEpisodePlan(db, sync, auth, input.episodeId);
 		default: {
+			const stationAnswer = assistantStationQuestion(db, sync, auth, input.question, now);
+			if (stationAnswer) return stationAnswer;
 			const guideQuery = assistantGuideQuery(input.question);
 			return guideQuery === undefined
 				? { kind: "unsupported" as const }

@@ -6,9 +6,12 @@ import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
 import { GraphicsTemplateEditor, lowerThird } from './GraphicsTemplateEditor';
 import { ApiError } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
-import { listGraphicsDrafts, openGraphicsDraft, saveGraphicsDraft, type GraphicsDraftSummary } from '../../services/graphicsStudioDraftsApi';
+import { listGraphicsDrafts, manageGraphicsDraft, openGraphicsDraft, saveGraphicsDraft, type GraphicsChange,
+  type GraphicsDraftSummary, type GraphicsListQuery } from '../../services/graphicsStudioDraftsApi';
+import { draftStates, formatGraphicsDate, GraphicsActions, GraphicsFilters } from './GraphicsCatalog';
 import { GraphicsStudioWorkflow, type GraphicsReviewer } from './GraphicsStudioWorkflow';
 import { readOgrafStudioArchive } from '../../shared/ografStudioArchiveBridge';
+import { importStudioLayers } from '../../shared/ografStudioImport';
 
 type Session = { id: string; nonce: string; revision: number; source?: string };
 const action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50';
@@ -19,7 +22,14 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
   const [studioUrl, setStudioUrl] = useState(developmentUrl);
   const origin = studioUrl ? new URL(studioUrl).origin : '';
   const [template, setTemplate] = useState<OgrafTemplateDocument>();
-  const [items, setItems] = useState<GraphicsDraftSummary[]>([]);
+  const [page, setPage] = useState<Awaited<ReturnType<typeof listGraphicsDrafts>>>();
+  const [query, setQuery] = useState<GraphicsListQuery>({ page: 1 });
+  const [refresh, setRefresh] = useState(0);
+  const [savedDraft, setSavedDraft] = useState<GraphicsDraftSummary>();
+  function rememberSaved(saved: GraphicsDraftSummary) {
+    setSavedDraft(saved);
+    setQuery({ page: 1 });
+  }
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -51,6 +61,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     frame.current.contentWindow.postMessage({ type: 'madar.ograf.save.v1', nonce: current.nonce }, origin);
   };
   const [studioDirty, setStudioDirty] = useState(false);
+  const latestStudioChange = useRef(0);
   const dirty = !!session && (template ? session.source !== JSON.stringify(template) : studioDirty);
   useUnsavedChangesGuard(dirty || busy);
   useEffect(() => {
@@ -77,19 +88,19 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
 
   useEffect(() => {
     const request = new AbortController();
-    void listGraphicsDrafts(request.signal).then(result => {
+    void listGraphicsDrafts(request.signal, query).then(result => {
       if (!request.signal.aborted) {
         if (result.studioUrl) setStudioUrl(approvedOgrafStudioUrl(result.studioUrl, window.location.origin));
         setIsolatedCertification(!!result.isolatedCertification);
-        setItems(result.items);
+        setPage(result);
         setReady(true);
       }
     }).catch(() => { if (!request.signal.aborted) setError('تعذر تحميل مسودات الجرافيك.'); });
-    return () => {
-      request.abort();
-      operation.current?.abort();
-      active.current = null;
-    };
+    return () => request.abort();
+  }, [query, refresh]);
+  useEffect(() => () => {
+    operation.current?.abort();
+    active.current = null;
   }, []);
 
   function connect() {
@@ -147,9 +158,10 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         active.current = { ...current, revision: saved.revision, source };
         setSession(active.current);
         setError('');
-        setItems(previous => [saved, ...previous.filter(item => item.id !== saved.id)]);
+        rememberSaved(saved);
         reply(true, saved.revision);
         const changed = changeSerial.current !== serial;
+        latestStudioChange.current++;
         setStudioDirty(changed);
         setStatus(changed ? 'حُفظت النسخة المرسلة. لديك تعديلات أحدث.' : 'حُفظت المسودة في مدار.');
       }).catch((failure: unknown) => {
@@ -167,6 +179,24 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     return () => window.removeEventListener('message', receive);
   }, [origin]);
 
+  async function convertSaved() {
+    const project = active.current;
+    const changeAtOpen = latestStudioChange.current;
+    if (!project?.source || studioDirty || busy) return;
+    try {
+      const result = importStudioLayers(project.source);
+      const accepted = await confirmDialog({
+        title: 'نسخة قابلة للتحرير في مدار',
+        confirmLabel: 'فتح النسخة', cancelLabel: 'العودة إلى المشروع',
+        message: 'سيُنقل ' + result.document.layers.length + ' من طبقات المشهد الرئيسي بالحالة الأولى لمدة ١٠ ثوانٍ. راجع الخط والموضع والحقول المطلوبة. لن تنتقل الحركة أو المؤثرات أو الشيفرة.' +
+          (result.omitted.length ? ' الطبقات المستبعدة حسب ترتيب المشروع ' + result.omitted.slice(0, 48).join('، ') + (result.omitted.length > 48 ? '…' : '') : '') +
+          ' سيبقى الأصل محفوظًا. هل تريد فتح النسخة؟',
+      });
+      if (!accepted || active.current !== project) return;
+      if (latestStudioChange.current !== changeAtOpen) { setError('تغيّر المشروع. احفظ آخر تعديل وأعد التحويل.'); return; }
+      await select(undefined, result.document);
+    } catch (e) { setError(e instanceof Error ? e.message : 'تعذّرت قراءة الطبقات.'); }
+  }
   async function select(id?: string, duplicate?: OgrafTemplateDocument, external = false) {
     if (operation.current || switching.current) return;
     switching.current = true;
@@ -194,6 +224,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         setStudioDirty(false);
         const next = { id: saved?.id ?? ('graphics-' + crypto.randomUUID()), nonce: crypto.randomUUID(), revision: saved?.revision ?? 0, source: saved && document ? JSON.stringify(document) : saved?.source };
         active.current = next;
+        setSavedDraft(saved ?? undefined);
         setTemplate(document);
         setSession(next);
       } catch {
@@ -223,7 +254,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
       active.current = next;
       setSession(next);
       setTemplate(checked);
-      setItems(previous => [saved, ...previous.filter(item => item.id !== saved.id)]);
+      rememberSaved(saved);
       setError('');
       setStatus('حُفظت المسودة في مدار.');
     } catch (failure) {
@@ -240,6 +271,39 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     }
   }
 
+  async function manage(item: GraphicsDraftSummary, change: GraphicsChange) {
+    if (operation.current || switching.current) return;
+    const close = session?.id === item.id && (change.action === 'archive' || change.action === 'trash');
+    if (close && dirty) { setError('احفظ تعديلاتك قبل نقل المسودة.'); return; }
+    const request = new AbortController();
+    operation.current = request;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const changed = await manageGraphicsDraft(item, change, request.signal);
+      if (request.signal.aborted) return;
+      if (close) {
+        active.current = null;
+        handshaken.current = false;
+        setSession(null);
+        setTemplate(undefined);
+        setSavedDraft(undefined);
+      }
+      if (change.action === 'duplicate' || change.action === 'restore') setQuery({ page: 1 });
+      setStatus(change.action === 'duplicate' ? 'أُنشئت مسودة مستقلة باسم «' + changed.name + '».' : 'تم تحديث «' + changed.name + '».');
+    } catch (failure) {
+      if (!request.signal.aborted) setError(failure instanceof ApiError && failure.status === 409
+        ? failure.message : 'تعذّر تحديث المسودة. راجع الصلاحية وطول التصنيف.');
+    } finally {
+      if (operation.current === request) {
+        operation.current = null;
+        setBusy(false);
+        setRefresh(value => value + 1);
+      }
+    }
+  }
+
   return <section aria-labelledby="madar-graphics-pilot-title" className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 id="madar-graphics-pilot-title" className="text-lg font-bold">{developmentUrl ? 'استوديو الجرافيك التجريبي' : 'استوديو الجرافيك'}</h2>
@@ -250,17 +314,29 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         {studioUrl && <button type="button" className={action} disabled={busy || !ready} onClick={() => void select(undefined, undefined, true)}>تصميم في OGraf Studio</button>}
       </div>
     </header>
-    {items.length > 0 && <ul aria-label="مسوداتي في الجرافيك" className="flex flex-wrap gap-2">
-      {items.map(item => <li key={item.id}><button type="button" className={action} disabled={busy}
-        onClick={() => void select(item.id)}>{item.name} · مراجعة {item.revision}</button></li>)}
-    </ul>}
+    <section aria-labelledby="graphics-drafts-heading" className="space-y-2">
+      <h3 id="graphics-drafts-heading" className="font-bold">مسوداتي في الجرافيك</h3>
+      <GraphicsFilters drafts page={page} query={query} setQuery={setQuery} action={action} busy={busy} />
+      {page && !page.items.length && <p className="text-sm text-slate-600">لا توجد مسودات تطابق خيارات العرض.</p>}
+      <ul aria-label="مسوداتي في الجرافيك" className="divide-y divide-slate-200">
+        {page?.items.map(item => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+          <div className="min-w-0 space-y-1">
+            <button type="button" className={action + ' max-w-full break-words text-start'}
+              disabled={busy || (item.folder ?? 'active') !== 'active'} onClick={() => void select(item.id)}>{item.name} · مراجعة {item.revision}</button>
+            <p className="break-words text-xs text-slate-600">{draftStates[item.status ?? 'draft']} · {item.category || 'بلا تصنيف'} · {formatGraphicsDate(item.updatedAt)}</p>
+          </div>
+          <GraphicsActions item={item} action={action} busy={busy} canManage onChange={change => void manage(item, change)} />
+        </li>)}
+      </ul>
+    </section>
     {!fullScreen && status && <p role="status" className="text-sm">{status}</p>}
     {!fullScreen && error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
     {session && template && <div ref={editor}><GraphicsTemplateEditor key={session.nonce} doc={template} dirty={dirty} busy={busy}
       onChange={value => { setTemplate(value); setStatus('تعديلات غير محفوظة'); setError(''); }}
       onSave={copy => void saveNative(copy)} /></div>}
     <GraphicsStudioWorkflow action={action} reviewer={reviewer} onDuplicate={busy ? undefined : document => void select(undefined, document)}
-      draft={busy || dirty || (!template && !developmentUrl && !isolatedCertification) ? undefined : items.find(item => item.id === session?.id)} />
+      onRefresh={() => setRefresh(value => value + 1)}
+      draft={busy || dirty || (!template && !developmentUrl && !isolatedCertification) ? undefined : savedDraft} />
     {session && !template && studioUrl && <div ref={editor} className={fullScreen ? "flex h-dvh w-screen flex-col gap-1 bg-white p-2" : "space-y-2"}>
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         {!developmentUrl && <button type="button" className={action + ' gap-2'} disabled={busy || !studioDirty} onClick={requestStudioSave}>
@@ -272,7 +348,10 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         </button>}
         {fullScreen && status && <span role="status">{status}</span>}
         {fullScreen && error && <span role="alert" className="text-rose-700">{error}</span>}
-        {!isolatedCertification && !developmentUrl && <span>الحفظ متاح. يحتاج اعتماد مشروع OGraf إلى تشغيل خدمة الفحص المعزولة.</span>}
+        {session.source && <button type="button" className={action} disabled={busy || studioDirty}
+          title={studioDirty ? 'احفظ المشروع قبل التحويل' : 'إنشاء نسخة من الطبقات المتوافقة دون تغيير الأصل'}
+          onClick={() => void convertSaved()}>تحويل إلى قالب مدار</button>}
+        {!isolatedCertification && !developmentUrl && <span>للاعتماد المدمج، احفظ المشروع ثم حوّل الطبقات المتوافقة إلى قالب مدار. يتطلب اعتماد الأصل فحصًا معزولًا.</span>}
         <a className="underline" href={new URL('/madar-source.tar.gz', studioUrl).href} target="_blank" rel="noopener noreferrer">مصدر OGraf Studio · AGPL-3.0</a>
       </div>
       <iframe key={session.nonce} ref={frame} src={studioUrl} title="محرر OGraf Studio"

@@ -46,7 +46,7 @@ export function storySignals(story: BulletinStory, issues: ReadinessIssue[], con
       : !hasVideo || !((story.clipSeconds ?? 0) > 0) || problems.has('VIDEO') ? (waitingForVideo ? 'pending' : 'missing')
       : problems.has('MEDIA_REVIEW') || (video?.videoStatus && !isVideoReady(video.videoStatus)) ? 'pending' : 'ready',
     graphics: graphics.some(g => !g.lines?.some(line => line.trim())) ? 'missing'
-      : graphics.length || story.ografCue || story.approvedOgraf || story.approvedOgrafUsage ? 'ready' : 'unused',
+      : graphics.length || story.ografCue || story.approvedOgraf || story.approvedOgrafUsage || story.ografInstances?.some(i => !i.hidden) ? 'ready' : 'unused',
     guest: !guest ? 'unused'
       : !guestAvailable || guest.check?.status === 'FAILED' ? 'missing'
       : guest.confirmed ? 'ready' : 'pending',
@@ -64,7 +64,7 @@ export function segmentSignals(segment: RundownSegment, items: ReadinessItem[], 
   return deliveries({
     text: item('text') ?? 'unused',
     video: item('media-rights') ? 'missing' : videoState === 'missing' && hasPendingMontage ? 'pending' : videoState,
-    graphics: segment.approvedOgraf || segment.approvedOgrafUsage ? 'ready' : 'unused',
+    graphics: segment.approvedOgraf || segment.approvedOgrafUsage || segment.ografInstances?.some(i => !i.hidden) ? 'ready' : 'unused',
     guest: item('guest') ?? (segment.segmentType === 'LIVE_INTERVIEW' ? 'missing' : 'unused'),
   }, linked);
 }

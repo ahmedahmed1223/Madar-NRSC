@@ -43,4 +43,18 @@ describe('selective news recovery', () => {
     expect(selectedDraftFields({ grafDraft: next }, draftDifferences({ grafDraft: next }, { grafDraft: null }, false), ['grafDraft']))
       .toEqual({ grafDraft: null });
   });
+
+  it('restores only valid instance lists, distinguishing removal from an older draft', () => {
+    const reference = { candidateId: '134679ab-de12-4334-9777-123456789abc', revision: 2 };
+    const item = { id: '134679ab-de12-4334-9777-123456789abd', reference, layer: 1, hidden: false,
+      values: [{ key: 'guest', text: 'ليلى أمين' }] };
+    const current = { ografInstances: [item], title: 'عنوان' };
+    const next = [{ ...item, hidden: true, durationMs: 5000 }];
+    const fields = draftDifferences(current, { ografInstances: next, title: 'خبر آخر' }, false);
+    expect(selectedDraftFields(current, fields, ['ografInstances'])).toEqual({ ografInstances: next });
+    expect(draftDifferences(current, { ografInstances: [] }, false)).toMatchObject([{ key: 'ografInstances', value: [] }]);
+    for (const value of [undefined, null, [item, item], [{ ...item, layer: 200 }], [{ ...item, source: 'x' }]]) {
+      expect(draftDifferences(current, { ografInstances: value }, false)).toEqual([]);
+    }
+  });
 });

@@ -13,13 +13,17 @@ import { BusinessWriteError } from '../postgres/businessCommands';
 import { readLocalWorkspacePolicy } from './localSettings';
 import { workspaceProjectAccess } from './projects';
 import { workspaceTurnJournal } from './turnJournal';
+import { oversightReasons, supervisionNotice, type OversightThread } from '../../shared/aiWorkspace';
+import { recordAuditEntry } from '../businessAudit';
+import { aiAdminUsageReportScope } from '../aiAdminUsageReports';
+import type { AuthContext } from '../auth';
 
 const listQuery = z.strictObject({
   q: z.string().trim().max(100).optional(),
   state: aiWorkspaceThreadState.default('active'),
   project: aiWorkspaceProjectId.optional(),
 });
-const storedThread = z.strictObject({ thread: aiWorkspaceThreadSchema, initialTitle: aiWorkspaceThreadTitle });
+export const storedThread = z.strictObject({ thread: aiWorkspaceThreadSchema, initialTitle: aiWorkspaceThreadTitle });
 type StoredThread = z.infer<typeof storedThread>;
 
 function parseStoredThread(value: string | null): StoredThread | undefined {
@@ -40,11 +44,20 @@ export function workspaceActorScope(db: NewsroomDatabase, req: Request, write = 
   if (!actor) throw new BusinessWriteError(401, 'انتهت صلاحية الجلسة. سجّل الدخول مجددًا.');
   const allowed = write ? actor.moduleAllowsNewWork?.('aiWorkspace') : actor.moduleAllowed?.('aiWorkspace');
   if (!allowed) throw new BusinessWriteError(403, 'مساحة الذكاء الاصطناعي غير متاحة لهذا الحساب.');
-  const dimensions = [actor.user.id, actor.user.stationId ?? null, actor.user.departmentId ?? null];
-  if (project.data) dimensions.push(project.data);
-  const scope = JSON.stringify(dimensions);
-  return { actor, scope: createHash('sha256').update(scope).digest('hex'), projectId: project.data };
+  return { actor, scope: workspaceScopeKey(actor.user, project.data), projectId: project.data };
 }
+
+export function workspaceScopeKey(user: { id: string; stationId?: string; departmentId?: string }, projectId?: string) {
+  const dimensions = [user.id, user.stationId ?? null, user.departmentId ?? null];
+  if (projectId) dimensions.push(projectId);
+  return createHash('sha256').update(JSON.stringify(dimensions)).digest('hex');
+}
+
+const oversightQuery = z.strictObject({
+  reason: z.enum(['quality', 'incident', 'compliance']),
+  after: z.string().min(1).max(128).optional(),
+  selection: z.strictObject({ id: aiWorkspaceThreadId, ownerId: z.string().min(1).max(128) }).optional(),
+});
 
 const threadPrefix = (scope: string) => 'aiWorkspace:thread:' + scope + ':';
 const threadKey = (scope: string, id: string) => threadPrefix(scope) + id;
@@ -84,8 +97,11 @@ function sortRecent(left: AiWorkspaceThread, right: AiWorkspaceThread) {
 }
 
 /** Bound per-account indexes that participate in the existing SQLite/PostgreSQL backups. */
-export function aiWorkspaceThreadsRouter(db: NewsroomDatabase): Router {
+export function aiWorkspaceThreadsRouter(db: NewsroomDatabase, supervision = false): Router {
   const router = Router();
+  const canReview = (actor: AuthContext) => supervision && actor.user.role === 'SUPER_ADMIN' &&
+    !actor.user.customRoleId && actor.user.stationScopeIds == null && actor.can('system.settings') &&
+    actor.moduleAllowed?.('aiWorkspace', actor.user.stationId) && !!aiAdminUsageReportScope(db, actor);
   router.use(requireAuth, (_req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     next();
@@ -95,11 +111,58 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase): Router {
     const query = listQuery.safeParse(req.query);
     if (!query.success) throw new BusinessWriteError(400, 'خيارات البحث غير صالحة.');
     const { q, state } = query.data;
-    const data = db.transaction(() => db.listMetadataWithPrefix(threadPrefix(ownerScope(db, req)))
-      .flatMap(({ value }) => {
+    const result = db.transaction(() => {
+      const { scope, actor, projectId } = workspaceActorScope(db, req);
+      const data = db.listMetadataWithPrefix(threadPrefix(scope)).flatMap(({ value }) => {
         const thread = parseStoredThread(value)?.thread;
         return thread?.state === state && (!q || matchesSearch(q, thread.title)) ? [thread] : [];
-      }).sort(sortRecent));
+      }).sort(sortRecent);
+      return { data, ...(!projectId && canReview(actor) && { canReview: true }) };
+    });
+    res.json(result);
+  });
+
+  if (supervision) router.post('/oversight', (req, res) => {
+    const input = oversightQuery.safeParse(req.body);
+    if (!input.success || Object.keys(req.query).length || !req.is('application/json')) {
+      throw new BusinessWriteError(400, 'حدّد سبب الاطلاع.');
+    }
+    const { reason, selection, after } = input.data;
+    const data = db.transaction(() => {
+      const { actor } = workspaceActorScope(db, req);
+      if (!canReview(actor) || req.auth!.user.stationId !== actor.user.stationId ||
+        req.auth!.user.departmentId !== actor.user.departmentId) throw new BusinessWriteError(403, 'لا تتوفر صلاحية الإشراف في هذا النطاق.');
+      const eligible = (user: AuthContext['user']) => user.isActive !== false && !user.deletedAt &&
+        user.stationId === actor.user.stationId && user.departmentId === actor.user.departmentId;
+      const logRead = (action: string) => recordAuditEntry(db, actor.user, action, 'aiWorkspace', 'oversight',
+        'INFO', oversightReasons[reason]);
+      if (selection) {
+        const unavailable = () => new BusinessWriteError(404, 'المحادثة غير متاحة للإشراف.');
+        const owner = db.getRow('users', selection.ownerId)?.d;
+        if (!owner || !eligible(owner) || owner.id !== selection.ownerId) throw unavailable();
+        const scope = workspaceScopeKey(owner);
+        const stored = parseStoredThread(db.lockMeta(threadKey(scope, selection.id)))?.thread;
+        if (stored?.id !== selection.id || !stored.supervised || stored.forkedFrom) throw unavailable();
+        const turns = workspaceTurnJournal(db, scope, selection.id).list()
+          .filter(turn => turn.state === 'complete').map(({ input, output, createdAt }) => ({ input, output, createdAt }));
+        logRead('AI_SUPERVISION_READ');
+        return { turns };
+      }
+      const owners = db.listCollection('users').map(row => row.d).filter(user => eligible(user) && (!after || user.id > after))
+        .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      const page = owners.slice(0, 8);
+      const threads: OversightThread[] = [];
+      for (const owner of page) {
+        for (const row of db.listMetadataWithPrefix(threadPrefix(workspaceScopeKey(owner)), aiWorkspaceThreadLimit)) {
+          const thread = parseStoredThread(row.value)?.thread;
+          if (thread?.supervised && !thread.forkedFrom) threads.push({ id: thread.id, ownerId: owner.id,
+            name: owner.fullName, updatedAt: thread.updatedAt });
+        }
+      }
+      logRead('AI_SUPERVISION_LIST');
+      return { threads: threads.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+        ...(owners.length > page.length && { next: page.at(-1)!.id }) };
+    });
     res.json({ data });
   });
 
@@ -108,7 +171,7 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase): Router {
     if (!input.success) throw new BusinessWriteError(400, 'بيانات المحادثة غير صالحة.');
     const { requestId, title } = input.data;
     const result = db.transaction(() => {
-      const scope = ownerScope(db, req, true);
+      const { actor, scope, projectId } = workspaceActorScope(db, req, true);
       const id = 'ai-thread-' + createHash('sha256').update(scope).update(requestId).digest('hex');
       const key = threadKey(scope, id);
       db.lockMeta('aiWorkspace:threadCreation:' + scope, '1');
@@ -121,7 +184,12 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase): Router {
         throw new BusinessWriteError(409, 'بلغت الحد الأقصى للمحادثات المحفوظة.');
       }
       const now = new Date().toISOString();
-      const thread: AiWorkspaceThread = { id, title, state: 'active', version: 1, createdAt: now, updatedAt: now };
+      const supervised = supervision && !projectId && !!actor.user.stationId && !!actor.user.departmentId;
+      if (supervised && !input.data.supervisionAcknowledged) {
+        throw new BusinessWriteError(409, supervisionNotice, 'AI_SUPERVISION_NOTICE');
+      }
+      const thread: AiWorkspaceThread = { id, title, state: 'active', version: 1, createdAt: now, updatedAt: now,
+        ...(supervised && { supervised: true }) };
       db.setMeta(key, JSON.stringify({ thread, initialTitle: title } satisfies StoredThread));
       return { status: 201, data: thread };
     });
@@ -236,6 +304,7 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase): Router {
       if (version !== current.version) throw new BusinessWriteError(409, 'حُفظت مسودة أحدث. افتح نسختها قبل المتابعة.');
       const next: AiWorkspaceDraft = { version: version + 1, text };
       db.setMeta(key, JSON.stringify(next));
+      refreshWorkspaceThreadActivity(db, scope, id.data);
       return next;
     });
     res.json({ data });
