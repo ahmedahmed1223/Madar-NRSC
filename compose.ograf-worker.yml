@@ -48,4 +48,5 @@ services:
       - channel:/channel:ro
 volumes:
   spool:
+    name: ${MADAR_OGRAF_SPOOL_VOLUME:-madar-ograf-worker-spool}
   channel:

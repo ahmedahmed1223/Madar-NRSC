@@ -26,7 +26,7 @@ COPY --from=build /app/dist-server ./dist-server
 COPY --from=build /app/bridge ./bridge
 # tzdata supports scheduled jobs in the station time zone. rclone carries verified external backups.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates rclone tzdata && rm -rf /var/lib/apt/lists/* \
- && mkdir -p /data /backups && chown -R node:node /data /backups
+ && mkdir -p /data /backups /spool/queue && chown -R node:node /data /backups /spool && chmod 0700 /spool/queue
 USER node
 LABEL org.opencontainers.image.title="Madar NRCS" \
       org.opencontainers.image.source="https://github.com/ahmedahmed1223/Madar-NRSC"

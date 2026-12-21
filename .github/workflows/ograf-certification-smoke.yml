@@ -19,6 +19,7 @@ jobs:
     env:
       COMPOSE_FILE: compose.ograf-worker.yml
       COMPOSE_PROJECT_NAME: ograf-smoke
+      MADAR_OGRAF_SPOOL_VOLUME: ograf-acceptance_nrcs-ograf
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,6 +38,9 @@ jobs:
             return 1
           }
           wait_ready
+          docker run --rm --network none --user 1000:1000 --read-only --cap-drop ALL \
+            --mount "type=volume,src=$MADAR_OGRAF_SPOOL_VOLUME,dst=/spool" \
+            node:26.13.1-trixie-slim node -e "const fs=require('fs'); fs.accessSync('/spool/queue',7); if (fs.readFileSync('/spool/queue/.ograf-ready','utf8').length !== 40) process.exit(1)"
           for sample in valid invalid valid; do
             lease=$(cat /proc/sys/kernel/random/uuid)
             before=$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q renderer)")
