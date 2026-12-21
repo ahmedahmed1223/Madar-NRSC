@@ -290,6 +290,50 @@ it.runIf(Boolean(process.env.MADAR_SYNTHETIC_OGRAF_RECEIPT))(
   },
 );
 
+it('requires the isolated external receipt and intact archive even for an exempt administrator', async () => {
+  const { runPendingGraphicsCertification, canAttachApprovedOgraf } = await import('../../src/server/graphicsStudioDraftsRouter');
+  const { buildAuthContext } = await import('../../src/server/auth');
+  const { app, db, dir, close } = await createTestServer({ MADAR_GRAPHICS_STUDIO_DRAFTS: 'true' });
+  try {
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const owner = (await admin.get('/api/v1/auth/me')).body.user.id;
+    const row = db.getRow('users', owner)!;
+    const author = { ...row.d, stationId: 'gaza', departmentId: 'news' };
+    db.writeRow('users', owner, author, row.p, null);
+    const header = 'X-NRCS-Client';
+    await admin.put('/api/v1/graphics-studio/settings').set(header, 'web')
+      .send({ revision: 0, requireIndependentReview: false }).expect(200);
+    const draft = api + '/personal-external';
+    await admin.put(draft).set(header, 'web').send({ revision: 0, source: fixture() }).expect(200);
+    const { id } = (await admin.post(draft + '/certification-candidates').set(header, 'web').send({ revision: 1 }).expect(201)).body;
+    const review = api + '/review/' + owner + '/' + id;
+    const packageBytes = Buffer.from([80, 75, 3, 4, 55]);
+    const packageSha256 = createHash('sha256').update(packageBytes).digest('hex');
+    const approve = () => admin.post(review).set(header, 'web').send({ revision: 1, packageSha256 });
+    await admin.get(review).expect(409);
+    await approve().expect(409);
+    await runPendingGraphicsCertification(db, owner, id, 'a'.repeat(40), async job => ({
+      packageBytes,
+      result: { lease: job.lease, revision: job.revision, build: job.build, candidateId: job.candidateId,
+        sourceSha256: job.sourceSha256, packageSha256,
+        checks: { semantics: 'pass', manifest: 'pass', archive: 'pass', module: 'pass', lifecycle: 'pass' } },
+    }));
+    expect((await admin.get(review).expect(200)).body.packageSha256).toBe(packageSha256);
+    const [candidate] = JSON.parse(db.getMeta('graphicsStudio.candidates.owner:' + owner)!);
+    const file = join(dir, 'graphics-certification-private', candidate.artifactRef + '.zip');
+    await fs.writeFile(file, Buffer.from([80, 75, 3, 4, 56]));
+    await admin.get(review + '/package').expect(409);
+    await approve().expect(409);
+    await admin.get(api + '/library').expect(200, { items: [] });
+    await fs.writeFile(file, packageBytes);
+    await approve().expect(200);
+    const ref = { candidateId: id, revision: 1 };
+    const actor = buildAuthContext(db, author, 'test');
+    expect(canAttachApprovedOgraf(db, actor, ref, { stationId: 'gaza' })).toBe(true);
+    expect(canAttachApprovedOgraf(db, actor, ref, { stationId: 'other' })).toBe(false);
+  } finally { close(); }
+});
+
 it('requires a separate same-station reviewer and the inspected exact package', async () => {
   const { runPendingGraphicsCertification } = await import('../../src/server/graphicsStudioDraftsRouter');
   const author = await loginAgent(server.app, 'admin@akhbar.tv');

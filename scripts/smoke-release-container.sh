@@ -45,7 +45,11 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 9.0.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 9.1.0 ]]; then
+    # Rebuild the exact v9.0.0 source for the disposable compatibility test.
+    pinned_tag="v9.0.0"
+    pinned_commit="5cf43ee6fede2e5600dbbd872b14bb4d204c0158"
+  elif [[ "$RELEASE_VERSION" == 9.0.0 ]]; then
     # Verify downgrade against the exact predecessor on a disposable data copy.
     pinned_tag="v8.9.0"
     pinned_commit="4f79fbbeea8f7fd560e537c238cdb8d08eee4cb5"

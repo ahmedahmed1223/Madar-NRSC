@@ -27,6 +27,8 @@ import { taskAssigneeId } from '../../shared/assignedWork';
 import { isTaskClosed } from '../../shared/taskWorkflow';
 import { RELATED_ENTITY_LABELS, relatedTaskPath } from '../../services/taskBoard';
 import { canOpenWorkTarget } from '../../services/workTargetAccess';
+import { MyAchievementsCard } from './MyAchievementsCard';
+import { NotebookPen } from 'lucide-react';
 
 interface MyWorkPanelProps {
   currentUser: User;
@@ -348,12 +350,13 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
     { key: 'my-plan', title: 'تغطياتي وحجوزاتي', icon: CalendarDays, rows: planRows, empty: 'لا تغطيات أو حجوزات مسندة إليك', more: () => onNavigate(canOpen('diary') ? 'diary' : 'bookings'), enabled: planRows.length > 0 },
     { key: 'my-card-steps', title: 'مهامي في التكليفات', icon: ClipboardList, rows: cardRows, empty: 'لا مهام مفتوحة باسمك في البطاقات', more: () => onNavigate('cards'), enabled: canOpen('cards'), mandatory: cardRows.some(row => row.tone === 'red') },
     { key: 'my-mentions', title: 'إشارات إليّ (7 أيام)', icon: AtSign, rows: mentions, empty: 'لم يُشر إليك أحد مؤخراً', enabled: true },
+    { key: 'my-achievements', title: 'إنجازاتي اليوم', icon: NotebookPen, rows: [], empty: '', enabled: canOpen('work-log') },
   ];
   const ordered = orderWorkSections(sections.filter(section => section.enabled).map(section => section.key), preferences).map(key => sections.find(section => section.key === key)!);
   const visibleCards = ordered.filter(section => section.mandatory || !preferences.hidden.includes(section.key))
     .map(section => ({ ...section, testId: section.key }));
-  const busy = visibleCards.filter(card => card.rows.length > 0);
-  const idle = visibleCards.filter(card => card.rows.length === 0);
+  const busy = visibleCards.filter(card => card.key === 'my-achievements' || card.rows.length > 0);
+  const idle = visibleCards.filter(card => card.key !== 'my-achievements' && card.rows.length === 0);
   return (
     <section aria-labelledby="my-work-title" data-testid="my-work" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -392,7 +395,9 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
       <IncomingHandovers currentUser={currentUser} onNavigate={onNavigate} />
       {busy.length > 0 && (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-x-4 gap-y-3">
-          {busy.map(({ key, ...card }) => <Card key={key} {...card} />)}
+          {busy.map(({ key, ...card }) => key === 'my-achievements'
+            ? <MyAchievementsCard key={key + stationDay} today={stationDay} title={card.title} onNavigate={onNavigate} />
+            : <Card key={key} {...card} />)}
         </div>
       )}
       {idle.length > 0 && <NothingWaiting cards={idle} after={busy.length > 0} />}

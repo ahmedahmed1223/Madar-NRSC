@@ -127,6 +127,9 @@ it('keeps two genuinely separate automatic deliveries linked to a photography fo
     const mine = (await staff.get('/api/v1/work-log/mine').query({ from: day, to: day }).expect(200)).body;
     expect(mine.items.map((item: { id: string }) => item.id).sort()).toEqual(['photo-form', 'repeat-one', 'repeat-two']);
     expect(mine.totals).toMatchObject({ total: 3, counted: 3, recorded: 2, approved: 1 });
+    const summary = await staff.get('/api/v1/work-log/mine').query({ from: day, to: day, totalsOnly: '1' }).expect(200);
+    expect(summary.body).toEqual({ totals: mine.totals });
+    expect(summary.headers['cache-control']).toContain('no-store');
     expect(db.listCollection('workLogCompletions')).toHaveLength(2);
   } finally { server.close(); }
 });

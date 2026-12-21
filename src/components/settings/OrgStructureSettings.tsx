@@ -118,6 +118,7 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
       <div id={viewId} className="min-w-0 space-y-4">
         {view === 'complete' && <OrganizationChart organization={settings.organizationName} stations={stations} groups={groups}
           departments={allDepartments} users={users} canViewEmployees={canViewEmployees}
+          canCheckWorkLog={canEdit && RbacService.hasPermission(actor, 'users.view')}
           onEditStation={canEdit ? id => void changeView('network', { stationId: id }) : undefined}
           onEditDepartment={canEdit ? id => void changeView('departments', { departmentId: id }) : undefined}
           onAddDepartment={canEdit ? id => void changeView('departments', { newDepartmentAt: id }) : undefined}

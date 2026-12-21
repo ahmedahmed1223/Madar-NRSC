@@ -11,11 +11,13 @@ const endpoint = '/api/v1/graphics-studio/settings';
 const snapshot = z.object({
   revision: z.number().int().nonnegative(),
   enabled: z.boolean(), certificationEnabled: z.boolean(), studioUrl: z.string(),
+  requireIndependentReview: z.boolean().default(true),
   allowedOrigins: z.array(z.string()), workerStatus: z.enum(['unconfigured', 'offline', 'ready']),
 });
 type Settings = z.infer<typeof snapshot>;
-type Draft = Pick<Settings, 'enabled' | 'studioUrl' | 'certificationEnabled'>;
-const draftOf = ({ enabled, studioUrl, certificationEnabled }: Settings): Draft => ({ enabled, studioUrl, certificationEnabled });
+type Draft = Pick<Settings, 'enabled' | 'studioUrl' | 'certificationEnabled' | 'requireIndependentReview'>;
+const draftOf = ({ enabled, studioUrl, certificationEnabled, requireIndependentReview }: Settings): Draft =>
+  ({ enabled, studioUrl, certificationEnabled, requireIndependentReview });
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-sm font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50';
 const workers = {
   unconfigured: ['لم تُجهَّز خدمة الفحص', 'اطلب من مسؤول الخادم ربط عامل الفحص المعزول بمدار ثم حدّث الحالة.'],
@@ -35,7 +37,7 @@ export function OgrafWorkerState({ status }: { status: Settings['workerStatus'] 
   </div>;
 }
 
-export function OgrafStudioSettings() {
+export function OgrafStudioSettings({ canChangeReviewPolicy = false }: { canChangeReviewPolicy?: boolean } = {}) {
   const [saved, setSaved] = useState<Settings>();
   const [draft, setDraft] = useState<Draft>();
   const [busy, setBusy] = useState<'loading' | 'saving' | null>('loading');
@@ -43,12 +45,14 @@ export function OgrafStudioSettings() {
   const [message, setMessage] = useState('');
   const [conflict, setConflict] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  const dirty = !!saved && !!draft && (saved.enabled !== draft.enabled ||
+  const editorChanged = !!saved && !!draft && (saved.enabled !== draft.enabled ||
     saved.certificationEnabled !== draft.certificationEnabled || saved.studioUrl !== draft.studioUrl);
+  const policyChanged = canChangeReviewPolicy && saved?.requireIndependentReview !== draft?.requireIndependentReview;
+  const dirty = editorChanged || policyChanged;
   const url = saved && draft && trustedStudioAddress(draft.studioUrl, saved.allowedOrigins, window.location.origin);
   const noOrigin = !saved?.allowedOrigins.length;
   const invalid = !noOrigin && !url;
-  const blocked = noOrigin || invalid || (draft?.certificationEnabled && saved.workerStatus !== 'ready');
+  const blocked = editorChanged && (noOrigin || invalid || (draft?.certificationEnabled && saved.workerStatus !== 'ready'));
   const saving = busy === 'saving';
   const discard = () => {
     if (saved) setDraft(draftOf(saved));
@@ -69,7 +73,11 @@ export function OgrafStudioSettings() {
     try {
       const result = snapshot.parse(await apiFetch(endpoint, {
         signal: controller.signal, cache: 'no-store',
-        ...(save ? { method: 'PUT', json: { ...draft, revision: saved.revision, studioUrl: url ?? '' } } : {}),
+        ...(save ? { method: 'PUT', json: {
+          revision: saved.revision,
+          ...(editorChanged && { enabled: draft.enabled, certificationEnabled: draft.certificationEnabled, studioUrl: url ?? '' }),
+          ...(policyChanged && { requireIndependentReview: draft.requireIndependentReview }),
+        } } : {}),
       }));
       if (controller.signal.aborted) return;
       if (!save && !replace && dirty && saved && result.revision !== saved.revision) {
@@ -90,7 +98,7 @@ export function OgrafStudioSettings() {
       } else if (failure instanceof ApiError && failure.status === 400) {
         setError('راجع عنوان المحرّر والنطاق الموثوق، ثم أعد المحاولة.');
       } else if (failure instanceof ApiError && failure.status === 403) {
-        setError('تحتاج إلى صلاحية إدارة إعدادات النظام.');
+        setError(policyChanged ? 'تغيير سياسة الاعتماد متاح لمدير النظام فقط.' : 'تحتاج إلى صلاحية إدارة إعدادات النظام.');
       } else {
         setError(save ? 'لم يؤكد الخادم حفظ الإعدادات. ما زالت تعديلاتك هنا.' : 'تعذّر تحديث إعدادات الاستوديو. تحقّق من الاتصال وأعد المحاولة.');
       }
@@ -121,6 +129,18 @@ export function OgrafStudioSettings() {
       </button>
     </div>
     {saved && draft && <>
+      {canChangeReviewPolicy && <div className="border-b border-slate-200 pb-3">
+        <label className="flex min-h-11 items-center gap-2 font-bold">
+          <input type="checkbox" checked={draft.requireIndependentReview} disabled={!!busy || conflict}
+            aria-describedby="ograf-review-help" onChange={e => change({ requireIndependentReview: e.target.checked })} />
+          اشتراط مراجع آخر لاعتماد القالب
+        </label>
+        <p id="ograf-review-help" className="text-xs leading-5 text-slate-700">
+          {draft.requireIndependentReview
+            ? 'يتولى شخص آخر لديه صلاحية الاعتماد مراجعة القالب بعد نجاح الفحص وإضافته إلى مكتبة القسم.'
+            : 'يمكن لمدير النظام الذي يملك صلاحية الاعتماد مراجعة قالب صمّمه بنفسه وإضافته إلى مكتبة قسمه بعد نجاح الفحص. يبقى المراجع الآخر مطلوبًا لبقية المصمّمين.'}
+        </p>
+      </div>}
       <fieldset disabled={!!busy || conflict || noOrigin} className="min-w-0 space-y-3">
         <label className="flex min-h-11 items-center gap-2 font-bold">
           <input type="checkbox" checked={draft.enabled}
@@ -148,8 +168,8 @@ export function OgrafStudioSettings() {
               onChange={e => change({ certificationEnabled: e.target.checked })} />
             السماح بإرسال القوالب للفحص المعزول
           </label>
-          {draft.certificationEnabled && saved.workerStatus !== 'ready' &&
-            <p className="text-xs text-amber-800">للحفظ، أوقف طلبات الفحص أو حدّث الحالة بعد عودة الاتصال.</p>}
+          {editorChanged && draft.certificationEnabled && saved.workerStatus !== 'ready' &&
+            <p className="text-xs text-amber-800">لحفظ إعدادات المحرّر، أوقف طلبات الفحص أو حدّث الحالة بعد عودة الاتصال.</p>}
         </div>
       </fieldset>
       <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">

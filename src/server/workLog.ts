@@ -10,12 +10,15 @@ import { readWorkLogWork } from './departmentWork';
 import { DEFAULT_DEPARTMENTS, departmentMemberStation, type Department } from '../shared/departments';
 import { normalizeWorkLogTags, WORK_LOG_LONG_TEXT_MAX, WORK_LOG_MAX_FIELDS, workLogDateError, workLogDurationValue, workLogEntriesError, workLogFieldVisible, workLogReferenceDepartment, type WorkLogFieldValue } from '../shared/workLogBatch';
 import { workLogEntryTitle } from '../shared/workLogEntryTitle';
-import { confirmedDeliveryKeys, filterWorkLogReportEntries, workLogReport, type WorkLogReportEntry, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
+import { confirmedDeliveryKeys, filterWorkLogReportEntries, workLogReport, workLogReportTotals, type WorkLogReportEntry, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
 import { WORK_LOG_EXCEL_DEFAULT_COLUMNS, workLogExcelFields } from '../shared/workLogExcel';
 import { makeWorkLogExport } from './workLogExport';
 import type { CollectionName } from '../shared/collections';
 import { completedTaskWorkLog, completedCardStepWorkLog, pendingCgWorkLog, reviewedStepDelivery, type CompletedWorkLogItem } from '../shared/workLogCompletedWork';
-import { buildAuthContext, currentBusinessActor, type AuthContext } from './auth';
+import { actorContext, buildAuthContext, currentBusinessActor, type AuthContext } from './auth';
+import { canOpenScreen } from '../shared/screens';
+import { findUserRole } from '../shared/rbac';
+import { stationInAccountScope } from './accountStationScope';
 import type { SystemSettings, User } from '../types';
 import { stationGroupsOf, stationPlacementLabel, stationScope, stationsOf } from '../shared/stations';
 import { matchesQuery } from '../shared/search';
@@ -151,6 +154,7 @@ const rowQuery = z.object({ ...datesAndSearch, ...groupFilters, ...paging, sort:
   review: z.literal('1').optional(), entryId: id.optional(),
 }).refine(appliesInOrder);
 const personalQuery = z.object({ ...datesAndSearch, ...paging, source: z.enum(['manual', 'assignments', 'cg']).optional(),
+  totalsOnly: z.literal('1').optional(),
   status: z.enum(['recorded', 'pending', 'approved', 'returned']).optional(), sort: listSort }).refine(appliesInOrder);
 
 type StoredReferenceFields = {
@@ -620,6 +624,64 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       return !key || !represented.has(key);
     });
   };
+  // Settings administrators can diagnose a prospective review without reading anyone's work log.
+  router.get('/scope-check', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const caller = req.auth;
+    if (!caller?.can('system.settings') || !caller.can('users.view') ||
+        !canOpenScreen('users', findUserRole(caller.user, caller.roles), caller.can, caller.user.role === 'SUPER_ADMIN')) {
+      res.status(403).json({ error: 'لا تملك صلاحية فحص نطاق المراجعة.' }); return;
+    }
+    const parsed = z.strictObject({ managerId: id, employeeId: id }).safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'اختر مديرًا وموظفًا للفحص.' }); return;
+    }
+    const visibleUser = (userId: string) => {
+      const user = lookup('users', userId) as User | undefined;
+      return user?.id === userId && user.isActive && !user.deletedAt && canRead(caller, 'users', user, lookup) ? user : undefined;
+    };
+    const manager = visibleUser(parsed.data.managerId);
+    const employee = visibleUser(parsed.data.employeeId);
+    if (!manager || !employee) {
+      res.status(404).json({ error: 'تعذّر فحص الحسابين المحدّدين.' }); return;
+    }
+    const reply = (result: 'review' | 'approved-only' | 'outside' | 'self' | 'no-department' | 'station-mismatch' |
+      'module' | 'restricted' | 'no-access', reason: string) => { res.json({ result, reason }); };
+    if (manager.id === employee.id) return reply('self', 'لا يستطيع المدير مراجعة إنجازه الشخصي.');
+    const settings = settingsForWork();
+    const list = departmentsOf(settings);
+    const department = activeDepartment(employee, list);
+    if (!department) return reply('no-department', 'الموظف غير مرتبط بقسم إداري نشط.');
+    const stationId = departmentMemberStation(employee.stationId, department, list);
+    const stations = departmentStationIds(department, list);
+    if (stations && (!stationId || !stations.includes(stationId))) {
+      return reply('station-mismatch', 'محطة الموظف غير محددة أو لا تتبع نطاق قسمه الإداري.');
+    }
+    const reviewer = actorContext(db, manager, '', caller.roles, settings);
+    if (!reviewer.can('tasks.view')) return reply('no-access', 'المدير لا يملك صلاحية عرض المهام اللازمة لمراجعة الإنجازات.');
+    if (!moduleAllowed(reviewer, 'tasks') || !moduleAllowed(reviewer, 'tasks', stationId)) {
+      return reply('module', 'وحدة المهام غير متاحة للمدير على حسابه أو في محطة الإنجاز.');
+    }
+    if (!stationInAccountScope(manager, stationId, settings)) {
+      return reply('restricted', 'محطة الموظف خارج نطاق الإشراف المحدد لحساب المدير.');
+    }
+    const entry = { employeeId: employee.id, departmentId: department.id, stationId };
+    if (reviewable(reviewer, entry, list)) {
+      return reply('review', 'يستطيع المدير مراجعة إنجاز جديد ينتظر الاعتماد في قسم الموظف ومحطته الحاليين.');
+    }
+    if (sharedChildDepartment(reviewer, entry, list, settings)) {
+      const actions = childWorkActions(reviewer);
+      if (actions.approve || actions.return) {
+        const decision = actions.approve && actions.return ? 'اعتماد الإنجاز أو إعادته' : actions.approve ? 'اعتماد الإنجاز' : 'إعادة الإنجاز للتعديل';
+        return reply('review', 'تسمح صلاحيات القسم الفرعي للمدير بـ' + decision + ' عند انتظار المراجعة.');
+      }
+      if (actions.edit) return reply('restricted', 'يستطيع المدير تعديل الحقول المتاحة في القسم الفرعي دون اعتماد الإنجاز أو إعادته.');
+      return reply('approved-only', 'يستطيع المدير الاطلاع على الإنجازات المعتمدة فقط في هذا القسم الفرعي.');
+    }
+    if (assignedWorkOnly(reviewer.can)) return reply('restricted', 'حساب المدير مقيّد بالعمل المسند إليه ولا يتيح مراجعة هذا الإنجاز.');
+    return reply('outside', 'قسم الموظف ومحطته الحاليان خارج نطاق مراجعة المدير.');
+  });
+
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.auth || !moduleAllowed(req.auth, 'tasks') || !req.auth.can('tasks.view')) {
@@ -943,11 +1005,17 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       if (workLogListMatches(item, filters.data, timeZone, item.title)) items.push(pending);
       }
     }
-    const sorted = items.filter(item => !status || item.status === status)
-      .sort((a, b) => compareWorkLogRows(sort, a, b) || a.id.localeCompare(b.id));
+    const matching = items.filter(item => !status || item.status === status);
     const summaries = new Map(allItems.map(item => [item, {
       ...item, employeeId: auth.user.id, departmentId: '', templateId: item.kind, ...provenance.get(item),
     }] as const));
+    if (filters.data.totalsOnly) {
+      res.set('Cache-Control', 'private, no-store').json({
+        totals: workLogReportTotals(matching.map(item => summaries.get(item)!), [...summaries.values()]),
+      });
+      return;
+    }
+    const sorted = matching.sort((a, b) => compareWorkLogRows(sort, a, b) || a.id.localeCompare(b.id));
     const { totals, days } = workLogReport(sorted.map(item => summaries.get(item)!), {}, [...summaries.values()]);
     const result = page || pageSize ? workLogPage(sorted, page ?? 1, pageSize ?? 25) : { items: sorted };
     res.json({ ...result, totals, days: days.map(({ id, counted }) => ({ id, counted })), cgCount: sorted.filter(item => item.status !== 'pending' && (item.kind === 'cgBulletin' || item.kind === 'cgDaily')).length });

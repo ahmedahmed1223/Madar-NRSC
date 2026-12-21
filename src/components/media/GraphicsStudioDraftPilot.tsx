@@ -7,14 +7,14 @@ import { GraphicsTemplateEditor, lowerThird } from './GraphicsTemplateEditor';
 import { ApiError } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { listGraphicsDrafts, openGraphicsDraft, saveGraphicsDraft, type GraphicsDraftSummary } from '../../services/graphicsStudioDraftsApi';
-import { GraphicsStudioWorkflow } from './GraphicsStudioWorkflow';
+import { GraphicsStudioWorkflow, type GraphicsReviewer } from './GraphicsStudioWorkflow';
 import { readOgrafStudioArchive } from '../../shared/ografStudioArchiveBridge';
 
 type Session = { id: string; nonce: string; revision: number; source?: string };
 const action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50';
 
-export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, canReview = false, graphicsLeave }: {
-  studioUrl?: string; canReview?: boolean; graphicsLeave: RefObject<(() => Promise<boolean>) | null>;
+export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, graphicsLeave }: {
+  studioUrl?: string; reviewer?: GraphicsReviewer; graphicsLeave: RefObject<(() => Promise<boolean>) | null>;
 }) {
   const [studioUrl, setStudioUrl] = useState(developmentUrl);
   const origin = studioUrl ? new URL(studioUrl).origin : '';
@@ -259,7 +259,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, canReview 
     {session && template && <div ref={editor}><GraphicsTemplateEditor key={session.nonce} doc={template} dirty={dirty} busy={busy}
       onChange={value => { setTemplate(value); setStatus('تعديلات غير محفوظة'); setError(''); }}
       onSave={copy => void saveNative(copy)} /></div>}
-    <GraphicsStudioWorkflow action={action} canReview={canReview} onDuplicate={busy ? undefined : document => void select(undefined, document)}
+    <GraphicsStudioWorkflow action={action} reviewer={reviewer} onDuplicate={busy ? undefined : document => void select(undefined, document)}
       draft={busy || dirty || (!template && !developmentUrl && !isolatedCertification) ? undefined : items.find(item => item.id === session?.id)} />
     {session && !template && studioUrl && <div ref={editor} className={fullScreen ? "flex h-dvh w-screen flex-col gap-1 bg-white p-2" : "space-y-2"}>
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">

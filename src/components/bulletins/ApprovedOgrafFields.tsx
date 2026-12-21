@@ -4,6 +4,8 @@ import { approvedGraphicsPosterUrl, getApprovedGraphicsFields } from '../../serv
 import type { GraphicCheck } from '../../shared/editorialReadiness';
 import { ografEditorialFieldsSchema, ografEditorialUsageSchema, ografEditorialValuesMatch, type OgrafEditorialFields, type OgrafEditorialUsage } from '../../shared/ografEditorialFields';
 import type { ApprovedOgrafReference } from '../../shared/ografStory';
+import type { OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
+import { OgrafRehearsalPreview } from './OgrafRehearsalPreview';
 
 export type StoryGrafDraft = {
   mode: 'static' | 'timed';
@@ -20,7 +22,8 @@ type Props = {
   editable: boolean;
   onReadiness?: (value: GraphicCheck) => void;
   uploadId?: string;
-  context?: 'story' | 'segment' | 'news';
+  context?: 'story' | 'segment' | 'news' | 'library';
+  onDuplicate?: (document: OgrafTemplateDocument) => void;
 };
 
 const inputClass = 'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900';
@@ -40,13 +43,15 @@ function ApprovedOgrafStill({ reference }: { reference: ApprovedOgrafReference }
   </div>;
 }
 
-export function ApprovedOgrafFields({ reference, draft, onChange, editable, onReadiness, uploadId, context = 'story' }: Props) {
+export function ApprovedOgrafFields({ reference, draft, onChange, editable, onReadiness, uploadId, context = 'story', onDuplicate }: Props) {
   type Result = { document?: Awaited<ReturnType<typeof getApprovedGraphicsFields>>['document']; key: string; fields: OgrafEditorialFields | null; failed?: boolean };
   const key = JSON.stringify([reference.candidateId, reference.revision]);
   const [result, setResult] = useState<Result>();
   const [attempt, setAttempt] = useState(0);
+  const [rehearsing, setRehearsing] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
+    setRehearsing(false);
     setResult(undefined);
     void getApprovedGraphicsFields(reference.candidateId, controller.signal).then(response => {
       if (controller.signal.aborted) return;
@@ -72,10 +77,13 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, onRe
       <button type="button" className="text-blue-700 underline" onClick={() => setAttempt(n => n + 1)}>إعادة محاولة تحميل الحقول</button>
     </p>}
     {active && !active.failed && !active.fields && <p className="text-xs text-slate-600">حقول هذه المراجعة غير متاحة للتحرير.</p>}
-    {active?.document ? <figure className="w-full max-w-lg">
+    {active?.document ? !rehearsing && <figure className="w-full max-w-lg">
       <GraphicsPreview key={key} document={active.document} values={draft?.values ?? []} />
-      <figcaption className="text-xs text-slate-600">معاينة القالب بالقيم الحالية قبل الحفظ</figcaption>
+      <figcaption className="text-xs text-slate-600">معاينة القالب بالقيم الحالية</figcaption>
     </figure> : <ApprovedOgrafStill key={key} reference={reference} />}
+    {context === 'library' && active?.document && onDuplicate &&
+      <button type="button" className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900"
+        onClick={() => onDuplicate(active.document)}>نسخ إلى مسوداتي</button>}
     {active?.fields && <>
       {active.fields.map(field => <label key={field.key} className="block text-xs font-bold text-slate-700">
         {field.label}{field.required ? ' (مطلوب للمراجعة)' : ''}
@@ -84,6 +92,15 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, onRe
           onChange={event => onChange({ ...current, values: [...current.values.filter(item => item.key !== field.key),
             ...(event.target.value ? [{ key: field.key, text: event.target.value }] : [])] })} />
       </label>)}
+      <button type="button" aria-expanded={rehearsing} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold text-blue-800"
+        onClick={() => setRehearsing(open => !open)}>
+        {rehearsing ? 'إغلاق البروفة' : 'بروفة خارج الهواء'}
+      </button>
+      {rehearsing && <section key={key} aria-label="بروفة القالب خارج الهواء" className="w-full min-w-0 max-w-xl space-y-2 text-sm">
+        <p className="text-xs text-slate-700">بروفة خارج الهواء للمراجعة {reference.revision}. بعد تعديل الحقول اضغط «تحديث النص» لتطبيقها على المعاينة.</p>
+        <OgrafRehearsalPreview candidateId={reference.candidateId} revision={reference.revision}
+          values={current.values.map(({ key, text }) => ({ key, text: text.trim() })).filter(value => value.text)} />
+      </section>}
       {editable && (uploadId || current.mode === 'timed') && <label className="block text-xs font-bold text-slate-700">
         توقيت القالب
         <select className={inputClass} value={current.mode}
@@ -109,7 +126,9 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, onRe
           </label>
         </div>
       </>}
-      <p className="text-xs text-slate-600">تُحفظ القيم مع {context === 'story' ? 'القصة' : context === 'news' ? 'الخبر' : 'الفقرة'}، ولا تغيّر القالب المعتمد أو تشغّله.</p>
+      {context === 'library'
+        ? <p className="text-xs text-slate-600">قيم التجربة مؤقتة. إغلاق المعاينة يمسحها، ونسخ القالب يحتفظ بتصميمه الأصلي.</p>
+        : <p className="text-xs text-slate-600">تُحفظ القيم مع {context === 'story' ? 'القصة' : context === 'news' ? 'الخبر' : 'الفقرة'}، ولا تغيّر القالب المعتمد أو تشغّله.</p>}
     </>}
   </fieldset>;
 }

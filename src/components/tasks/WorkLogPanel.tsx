@@ -75,7 +75,7 @@ function keepReportChoices(previous: Data | null, next: Data, query: string): Da
   return { ...next, reportTemplates: [...templates.values()] };
 }
 
-export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = false, initialEntryId }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; reportOnly?: boolean; initialEntryId?: string | null }) {
+export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = false, initialEntryId: target }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; reportOnly?: boolean; initialEntryId?: string | null }) {
   useLiveData(['users', 'roles', 'settings']);
   const { isClassic } = useUiStyle();
   const account = apiService.getCurrentUser();
@@ -91,7 +91,9 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     (account.role !== 'ADMIN' && account.role !== 'SUPER_ADMIN' && RbacService.leadsDepartment(account)) ||
     (!assignedWorkOnly(can) && settings.taskWorkflow?.allowAssigneeCreateOwn === true && can('tasks.view')));
   const [listingDate, setListingDate] = useState(() => stationWall(Date.now(), zone).date);
-  const [tab, setTab] = useState<WorkLogTab>('primary');
+  const todayReport = !reportOnly && target === 'report-today';
+  const initialEntryId = todayReport ? null : target;
+  const [tab, setTab] = useState<WorkLogTab>(todayReport ? 'report' : 'primary');
   const [showAssignments, setShowAssignments] = useState(false);
   const [data, setData] = useState<Data | null>(null);
   const [delegated, setDelegated] = useState(false);
@@ -610,7 +612,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           ? <DepartmentWorkPanel key={account.id} currentUser={account} view="personal"
             onOpen={({ nav, id }) => open('/' + nav + '/' + encodeURIComponent(id))} />
           : records}
-      </> : <PersonalWorkLogReport />}
+      </> : <PersonalWorkLogReport initialPeriod={todayReport ? 'today' : 'week'} />}
     </WorkLogTabs>}
     {editing && <WorkLogEntryEditor key={editing.id} entry={editing} manage={reportOnly && editing.canCorrect} onClose={() => setEditing(undefined)}
       onSave={async (values, correction) => {
