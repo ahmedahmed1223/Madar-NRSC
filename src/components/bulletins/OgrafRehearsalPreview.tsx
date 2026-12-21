@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../services/http';
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
+import { parseOgrafTemplateDocument, type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
+import { GraphicsPreview } from '../media/GraphicsCanvas';
 import { ografEditorialUsageSchema, ografEditorialValuesMatch, type OgrafEditorialFields } from '../../shared/ografEditorialFields';
 
 type Session = { studioUrl: string; source: string; fields: OgrafEditorialFields; nonce: string };
@@ -13,6 +15,7 @@ export function OgrafRehearsalPreview({ draftId, revision, values }: {
   const frame = useRef<HTMLIFrameElement>(null);
   const pending = useRef<{ action: Action; request: string } | null>(null);
   const [session, setSession] = useState<Session>();
+  const [native, setNative] = useState<{ document: OgrafTemplateDocument; fields: OgrafEditorialFields }>();
   const [last, setLast] = useState<Action>();
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -23,6 +26,7 @@ export function OgrafRehearsalPreview({ draftId, revision, values }: {
   useEffect(() => {
     const controller = new AbortController();
     setSession(undefined);
+    setNative(undefined);
     setFailed(false);
     setBusy(true);
     setLast(undefined);
@@ -30,6 +34,14 @@ export function OgrafRehearsalPreview({ draftId, revision, values }: {
     const url = '/api/v1/graphics-studio/drafts/rehearsal/items/' + encodeURIComponent(draftId) + '/' + revision;
     void apiFetch<Omit<Session, 'nonce'>>(url, { signal: controller.signal, cache: 'no-store' }).then(result => {
       if (controller.signal.aborted) return;
+      if (!result.studioUrl) {
+        // Only the strict, non-executable Madar document may use the local timeline.
+        const document = parseOgrafTemplateDocument(JSON.parse(result.source));
+        if (!document.layers.length || document.layers.some(layer => layer.kind === 'image')) throw Error();
+        setNative({ document, fields: result.fields });
+        setBusy(false);
+        return;
+      }
       const studioUrl = approvedOgrafStudioUrl(result.studioUrl, window.location.origin);
       if (!studioUrl) throw Error();
       const nonce = crypto.randomUUID();
@@ -69,6 +81,9 @@ export function OgrafRehearsalPreview({ draftId, revision, values }: {
   const button = 'min-h-10 rounded-lg border px-4 font-bold disabled:opacity-45';
   if (failed) return <div role="alert">تعذّرت المعاينة. تحقّق من النسخة واتصال الاستوديو.{' '}
     <button type="button" className={button} onClick={() => setAttempt(n => n + 1)}>إعادة المحاولة</button></div>;
+  if (native) return usage.success && ografEditorialValuesMatch(usage.data, native.fields, true)
+    ? <GraphicsPreview document={native.document} values={usage.data.values} />
+    : <p role="status">راجع حقول البنر</p>;
   return <div className="space-y-2">
     {session && <iframe key={session.nonce} className="aspect-video w-full rounded-lg" ref={frame}
       title="بروفة البنر الخاصة" src={session.studioUrl} onLoad={() => send('prepare')}

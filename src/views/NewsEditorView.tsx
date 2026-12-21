@@ -1639,10 +1639,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             </button>
           )}
 
-          {canCreateForReview && (
+          {canCreateForReview && !rehearsal && (
             <button
               type="button"
-              disabled={!!rehearsal || saving}
+              disabled={saving}
               onClick={() => handleTriggerStatusChange('UNDER_REVIEW')}
               title="Ctrl+Enter"
               aria-keyshortcuts="Control+Enter Meta+Enter"
