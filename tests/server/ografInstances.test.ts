@@ -19,6 +19,16 @@ it('imports only data from the actual bilingual Studio fixture and reports unsup
   expect(result.omitted).toEqual([3]);
   expect(JSON.stringify(result.document)).not.toContain('invalid-script');
 });
+it('converts Studio rectangle fills and omits unsupported paint values', () => {
+  const source = JSON.parse(readFileSync('tests/fixtures/ograf-output-rehearsal/arabic-two-items.ogs', 'utf8'));
+  source.compositions[0].layers = ['#3b3f4a', 'transparent'].map(fill => ({
+    element: { type: 'rectangle', fill },
+    keyframes: [{ frame: 0, transform: { x: 860, y: 440, width: 200, height: 200, rotation: 0, opacity: 1 } }],
+  }));
+  const result = importStudioLayers(JSON.stringify(source));
+  expect(result.document.layers).toMatchObject([{ kind: 'shape', color: '#3b3f4a', x: 860, y: 440 }]);
+  expect(result.omitted).toEqual([2]);
+});
 const item = (n = 1) => ({ id: randomUUID(), reference, layer: n, hidden: false, durationMs: 3000, startMs: 0,
   values: [{ key: 'guest', text: 'ضيف ' + n }] });
 

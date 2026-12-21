@@ -35,6 +35,12 @@ pgTest('binds sync notifications to the same revision interval as the committed 
     expect(collections).not.toContain('guests');
     expect(events).toEqual([{revision:through, collections}]);
     expect(db.changedCollectionsSince(before)).toContain('guests');
+    expect(() => db.indexedSyncChanges(before)).toThrow('active indexed sync transaction');
+    db.transaction(locked => {
+      expect(locked).toBe(through);
+      expect(db.indexedSyncChanges(before)).toEqual({ revision: through, collections });
+      expect(db.indexedSyncChanges(through)).toEqual({ revision: through, collections: [] });
+    }, { experimentalTaskSync: true });
   } finally {
     changeBus.off('rev', capture);
     await sql.end();

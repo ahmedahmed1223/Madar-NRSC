@@ -353,7 +353,7 @@ export class NewsroomDatabase {
     if (this.connection instanceof PostgresDatabase || this.connection?.open) this.connection.close();
   }
 
-  transaction<T>(fn: () => T, options?: { experimentalTaskSync?: boolean }): T {
+  transaction<T>(fn: (lockedRevision?: number) => T, options?: { experimentalTaskSync?: boolean }): T {
     const database: TransferStore = this.db;
     const outer = this.transactionDepth === 0;
     // Different apps can share a worker. Only the outer synchronous transaction
@@ -364,14 +364,16 @@ export class NewsroomDatabase {
     let result: T;
     try {
       result = database.transaction(() => {
+        let lockedRevision: number | undefined;
         if (outer && database instanceof PostgresDatabase) {
           // Take the same row locked by the native login and personal-write commands, before
           // reading a policy or entity that any competing writer could change.
-          database.prepare("SELECT value FROM meta WHERE key = 'rev' FOR UPDATE").get();
+          const lock = database.prepare("SELECT value FROM meta WHERE key = 'rev' FOR UPDATE").get() as { value: string } | undefined;
+          if (this.experimentalTaskSync && lock) lockedRevision = Number(lock.value);
           this.referenceRows.clear();
           if (this.mode.businessWorker) this.verifyWriterLease(database, this.mode.businessWorker);
         }
-        const value = fn();
+        const value = lockedRevision === undefined ? fn() : fn(lockedRevision);
         if (outer && database instanceof PostgresDatabase && this.mode.businessWorker) {
           this.verifyWriterLease(database, this.mode.businessWorker);
         }
@@ -1340,6 +1342,23 @@ export class NewsroomDatabase {
     const params = throughRev === undefined ? [revision] : [revision, throughRev];
     return (this.db.prepare(sql).all(...params) as { collection: string }[])
       .map(row => row.collection).filter(isCollectionName);
+  }
+
+  /** Only called under the writer's revision lock. The upper bound matters on
+   * imported databases whose historical rows may have higher revision numbers. */
+  indexedSyncChanges(before: number) {
+    if (!this.experimentalTaskSync || !(this.db instanceof PostgresDatabase) || !this.transactionDepth) {
+      throw new Error('Expected an active indexed sync transaction');
+    }
+    const { rows } = this.db.query<{ rev: string; collection: string | null }>(`
+      WITH head AS MATERIALIZED (SELECT value::bigint AS rev FROM meta WHERE key = 'rev')
+      SELECT head.rev::text AS rev, delta.collection FROM head LEFT JOIN (
+        SELECT DISTINCT collection FROM entities WHERE rev > $1 AND rev <= (SELECT rev FROM head)
+      ) AS delta ON TRUE ORDER BY delta.collection
+    `, [before]);
+    if (!rows.length) throw new Error('Missing database revision');
+    return { revision: Number(rows[0].rev), collections: rows.map(row => row.collection)
+      .filter((value): value is CollectionName => value !== null && isCollectionName(value)) };
   }
 
   collectionChangesSince(collection: CollectionName, sinceRev: number, limit: number): { rev: number; row: EntityRow }[] {

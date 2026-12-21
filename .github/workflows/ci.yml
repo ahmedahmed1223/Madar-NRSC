@@ -60,6 +60,8 @@ jobs:
           tests/server/station-bound-planning.test.ts tests/server/stationHierarchy.test.ts
           tests/server/taskScheduling.test.ts tests/server/taskAssigneeIndex.test.ts
           tests/server/requestRouting.test.ts tests/server/chat.test.ts tests/server/postgresReadPool.test.ts tests/server/mediaProjects.test.ts tests/server/graphicsStudioDrafts.test.ts
+          tests/server/postgresSyncAdmission.test.ts tests/server/graphicsStudioLibrary.test.ts
+          tests/server/aiConversationGovernance.test.ts tests/server/aiStationPolicyAndDocuments.test.ts tests/server/aiWorkspaceSpeech.test.ts
           tests/server/workLog.test.ts tests/server/taskWorkflowAccess.test.ts tests/server/mediaArchiveIntegration.test.ts
           tests/server/bulletinImport.test.ts tests/server/adminSessions.test.ts tests/server/departmentPermissions.test.ts
           tests/server/workflowPublication.test.ts tests/server/bulletins.test.ts

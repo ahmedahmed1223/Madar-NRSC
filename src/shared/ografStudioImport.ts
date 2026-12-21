@@ -21,7 +21,8 @@ export function importStudioLayers(source: string) {
     const transform = record(frame?.transform);
     const bindings = rows(row.bindings);
     const field = fields.get(bindings.find(b => b.targetProperty === 'content')?.fieldId);
-    const layer = { id: 'studio-' + index, startMs: 0, endMs: 10000, color: element.color,
+    const layer = { id: 'studio-' + index, startMs: 0, endMs: 10000,
+      color: element.type === 'rectangle' ? element.fill ?? element.color : element.color,
       x: transform.x, y: transform.y, width: transform.width, height: transform.height };
     const supported = row.isVisible !== false && !row.isGuide && !row.parentId && !row.mask && !row.isMaskOnly &&
       !transform.rotation && transform.opacity === 1 && layers.length < 48 && bindings.length === (field ? 1 : 0);
