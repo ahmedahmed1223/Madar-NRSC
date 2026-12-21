@@ -1,22 +1,13 @@
-import React, { useId, useMemo, useState } from 'react';
-import { Building2, FolderTree, LayoutList, MapPin, Network, Pencil, Plus, Search, Users } from 'lucide-react';
-import { departmentIdOf, departmentLocationLabel, departmentStationIds, type Department } from '../../shared/departments';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { Building2, FolderTree, LayoutList, MapPin, Network, Pencil, Plus, Search, Users, UserSearch } from 'lucide-react';
+import { departmentLocationLabel, departmentStationIds, type Department } from '../../shared/departments';
 import { stationPlacementLabel, type Station, type StationGroup } from '../../shared/stations';
 import { matchesQuery } from '../../shared/search';
 import type { User } from '../../types';
 import { FlowchartCanvas, type FlowchartCanvasEdge, type FlowchartCanvasNode } from '../flowchart/FlowchartCanvas';
 
-type UnitKind = 'institution' | 'station' | 'group' | 'department' | 'shared';
-type Unit = {
-  id: string;
-  entityId: string;
-  label: string;
-  parent?: string;
-  kind: UnitKind;
-  location: string;
-  manager?: string;
-  stationIds?: string[];
-};
+import { AccountInspection } from './AccountInspection';
+import { managerTree, placement, type Unit } from './organizationScope';
 
 interface Props {
   organization: string;
@@ -25,6 +16,7 @@ interface Props {
   departments: Department[];
   users: User[];
   canViewEmployees: boolean;
+  canCheckWorkLog: boolean;
   onEditStation?: (id: string) => void;
   onEditDepartment?: (id: string) => void;
   onAddDepartment?: (stationId: string) => void;
@@ -33,17 +25,17 @@ interface Props {
 
 const ROOT = 'institution';
 const SHARED = 'shared-departments';
-const nodeId = (kind: UnitKind, id: string) => kind + ':' + id;
+const nodeId = (kind: Unit['kind'], id: string) => kind + ':' + id;
 const icons = { institution: Building2, station: MapPin, group: Network, department: FolderTree, shared: FolderTree };
 const action = 'inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50';
 const field = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900';
 const number = new Intl.NumberFormat('ar');
 
-function makeUnits({ organization, stations, groups, departments, users }: Props): Unit[] {
+function makeUnits({ organization, stations, groups, departments, users, canViewEmployees }: Props): Unit[] {
   const stationIds = new Set(stations.map(station => station.id));
   const activeDepartments = departments.filter(department => !department.archived);
   const departmentIds = new Set(activeDepartments.map(department => department.id));
-  const people = new Map(users.map(user => [user.id, user.fullName]));
+  const people = new Map((canViewEmployees ? users : []).map(user => [user.id, user.fullName]));
   const hierarchy: Unit[] = [{ id: ROOT, entityId: '', label: organization || 'المؤسسة', kind: 'institution', location: 'الإدارة المركزية' }];
   for (const station of stations) {
     hierarchy.push({
@@ -83,10 +75,26 @@ export function OrganizationChart(props: Props) {
   const [query, setQuery] = useState('');
   const [showEmployees, setShowEmployees] = useState(false);
   const [employeeQuery, setEmployeeQuery] = useState('');
+  const [inspect, setInspect] = useState(false);
+  const [managerId, setManagerId] = useState('');
+  const [employeeId, setEmployeeId] = useState('');
+  const [descendants, setDescendants] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const inspecting = canViewEmployees && inspect;
+  const manager = inspecting ? users.find(user => user.id === managerId) : undefined;
+  const employee = inspecting ? users.find(user => user.id === employeeId) : undefined;
+  useEffect(() => {
+    if (!inspecting) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 60000);
+    return () => window.clearInterval(timer);
+  }, [inspecting]);
+  const tree = useMemo(() => manager ? managerTree(props, manager, descendants, now) : undefined,
+    [manager, descendants, now, stations, props.groups, departments, users]);
   const heading = useId();
   const peopleId = useId();
   const detailId = useId();
-  const units = useMemo(() => makeUnits(props), [props.organization, stations, props.groups, departments, users]);
+  const units = useMemo(() => tree?.units ?? makeUnits(props), [tree, props.organization, stations, props.groups, departments, users, canViewEmployees]);
   const byId = useMemo(() => new Map(units.map(unit => [unit.id, unit])), [units]);
   const matches = useMemo(() => units.filter(unit => matchesQuery(query, unit.label, unit.location, unit.manager || '')), [units, query]);
   const visible = useMemo(() => {
@@ -101,7 +109,7 @@ export function OrganizationChart(props: Props) {
     return units.filter(unit => included.has(unit.id));
   }, [units, matches, byId]);
   const chartUnits = useMemo(() => {
-    if (mode === 'list' || showAll || query.trim()) return visible;
+    if (mode === 'list' || tree || showAll || query.trim()) return visible;
     return visible.filter(unit => {
       let parent = unit.parent;
       while (parent) {
@@ -110,27 +118,29 @@ export function OrganizationChart(props: Props) {
       }
       return true;
     });
-  }, [mode, showAll, query, visible, expanded, byId]);
+  }, [mode, tree, showAll, query, visible, expanded, byId]);
   const current = chartUnits.find(unit => unit.id === selected) ?? matches[0];
   const parents: Unit[] = [];
   for (let unit = current?.parent ? byId.get(current.parent) : undefined;
     unit && parents.length < byId.size; unit = unit.parent ? byId.get(unit.parent) : undefined) parents.unshift(unit);
   const membersAvailable = canViewEmployees && current?.kind !== 'shared';
+  const placements = useMemo(() => new Map((canViewEmployees ? users : []).map(person => [person.id, placement(person, props)])),
+    [canViewEmployees, users, stations, departments]);
   const people = useMemo(() => {
     if (!membersAvailable || !showEmployees || !current) return [];
     return users.filter(user => {
+      if (current.members) return current.members.has(user.id);
+      const place = placements.get(user.id);
       switch (current.kind) {
         case 'institution': return true;
-        case 'station': return user.stationId === current.entityId;
-        case 'group': return !!user.stationId && current.stationIds?.includes(user.stationId);
-        case 'department': return departmentIdOf(user) === current.entityId;
+        case 'station': return place?.site === current.entityId;
+        case 'group': return !!place?.site && current.stationIds?.includes(place.site);
+        case 'department': return place?.department?.id === current.entityId;
         case 'shared': return false;
       }
     }).sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
-  }, [users, membersAvailable, showEmployees, current]);
-  const departmentNames = useMemo(() => new Map(departments.map(department => [department.id, department.name])), [departments]);
-  const stationNames = useMemo(() => new Map(stations.map(station => [station.id, station.name])), [stations]);
-  const visiblePeople = people.filter(user => matchesQuery(employeeQuery, user.fullName, stationNames.get(user.stationId ?? ''), departmentNames.get(departmentIdOf(user))));
+  }, [users, membersAvailable, showEmployees, current, placements]);
+  const visiblePeople = people.filter(user => matchesQuery(employeeQuery, user.fullName, placements.get(user.id)?.label, user.staffId));
   const geometry = useMemo(() => {
     const childCounts = new Map<string, number>();
     for (const unit of units) if (unit.parent) childCounts.set(unit.parent, (childCounts.get(unit.parent) || 0) + 1);
@@ -169,6 +179,27 @@ export function OrganizationChart(props: Props) {
       detail?.scrollIntoView({ block: 'nearest' });
     });
   };
+  const resetView = (open: boolean) => {
+    setSelected(ROOT);
+    setQuery('');
+    setEmployeeQuery('');
+    setShowEmployees(open);
+  };
+  const locate = () => {
+    if (!employee) return;
+    const target = tree?.locations.get(employee.id);
+    const place = placements.get(employee.id);
+    if (!target) {
+      setManagerId('');
+      setShowAll(true);
+    }
+    setQuery('');
+    const site = stations.find(s => s.id === place?.site);
+    pick(target ?? (place?.department && !place.department.archived ? nodeId('department', place.department.id)
+      : site ? nodeId('station', site.id) : ROOT));
+    setShowEmployees(true);
+    setEmployeeQuery(employee.staffId || employee.fullName);
+  };
   const renderBranch = (parent: string, depth = 0) => branches.get(parent)?.map(unit => {
     const Icon = icons[unit.kind];
     const selectedUnit = current?.id === unit.id;
@@ -188,7 +219,18 @@ export function OrganizationChart(props: Props) {
 
   return <section aria-labelledby={heading} className="@container/org-chart min-w-0 overflow-hidden rounded-xl border border-slate-300 bg-white">
     <header className="grid min-w-0 gap-3 border-b border-slate-200 bg-slate-50 p-3 sm:p-4">
-      <h3 id={heading} className="flex items-center gap-2 font-bold text-slate-900"><Network size={18} aria-hidden /> المخطط التنظيمي الموحّد</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={heading} className="flex items-center gap-2 font-bold text-slate-900"><Network size={18} aria-hidden /> المخطط التنظيمي الموحّد</h3>
+        {canViewEmployees && <button type="button" className={action} aria-expanded={inspecting} onClick={() => {
+          setInspect(!inspecting); setManagerId(''); setEmployeeId(''); setDescendants(false); resetView(false);
+        }}><UserSearch aria-hidden size={17} />{inspecting ? 'إنهاء الفحص' : 'فحص الحسابات والإشراف'}</button>}
+      </div>
+      {inspecting && <AccountInspection directory={props} manager={manager} employee={employee} now={now}
+        selectManager={id => { setManagerId(id); resetView(!!id); }} selectEmployee={id => { setEmployeeId(id); setEmployeeQuery(''); }}
+        descendants={descendants} changeScope={value => { setDescendants(value); resetView(true); }}
+        inTree={!!tree?.locations.has(employeeId)} canCheck={props.canCheckWorkLog} locate={locate} />}
+      {tree && <p className="text-sm text-slate-700" role="status">{tree.units.length === 1 ? 'لا توجد وحدات مسندة ظاهرة لهذا الحساب في هذا العرض.' :
+        'الموظفون ضمن النطاق المعروض · ' + number.format(tree.locations.size)} · العرض لا يمنح صلاحية الاطلاع على الإنجازات.</p>}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <label className="relative min-w-0 flex-1 basis-56">
           <span className="sr-only">البحث في المخطط التنظيمي</span>
@@ -208,7 +250,7 @@ export function OrganizationChart(props: Props) {
         </div>
       </div>
       {query.trim() ? <p role="status" className="text-xs text-slate-700">العناصر المطابقة {number.format(matches.length)}</p>
-        : mode === 'chart' && <button type="button" className="min-h-11 justify-self-start rounded-md px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50"
+        : !tree && mode === 'chart' && <button type="button" className="min-h-11 justify-self-start rounded-md px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50"
           aria-pressed={showAll} onClick={() => {
             if (showAll) { setExpanded(new Set([ROOT])); setSelected(ROOT); }
             setShowAll(open => !open);
@@ -233,23 +275,23 @@ export function OrganizationChart(props: Props) {
           {current.manager && <p className="text-sm text-slate-700">رئيس القسم {current.manager}</p>}
         </div>
         <div className="flex min-w-0 flex-wrap gap-2">
-          {mode === 'chart' && !showAll && !query.trim() && current.id !== ROOT && branches.has(current.id) &&
+          {!tree && mode === 'chart' && !showAll && !query.trim() && current.id !== ROOT && branches.has(current.id) &&
             <button type="button" className={action} aria-expanded={expanded.has(current.id)} onClick={() => setExpanded(previous => {
               const next = new Set(previous);
               if (next.has(current.id)) next.delete(current.id);
               else next.add(current.id);
               return next;
             })}><FolderTree size={16} aria-hidden /> {expanded.has(current.id) ? 'طيّ الفروع التابعة' : 'إظهار الفروع التابعة'}</button>}
-          {current.kind === 'department' && onEditDepartment && <button type="button" className={action} onClick={() => onEditDepartment(current.entityId)}>
+          {!inspecting && current.kind === 'department' && onEditDepartment && <button type="button" className={action} onClick={() => onEditDepartment(current.entityId)}>
             <Pencil size={16} aria-hidden /> تعديل القسم
           </button>}
-          {current.kind === 'station' && onEditStation && <button type="button" className={action} onClick={() => onEditStation(current.entityId)}>
+          {!inspecting && current.kind === 'station' && onEditStation && <button type="button" className={action} onClick={() => onEditStation(current.entityId)}>
             <Pencil size={16} aria-hidden /> إدارة الموقع
           </button>}
-          {current.kind === 'station' && onAddDepartment && <button type="button" className={action} onClick={() => onAddDepartment(current.entityId)}>
+          {!inspecting && current.kind === 'station' && onAddDepartment && <button type="button" className={action} onClick={() => onAddDepartment(current.entityId)}>
             <Plus size={16} aria-hidden /> إضافة قسم للموقع
           </button>}
-          {current.kind === 'group' && onManageStations && <button type="button" className={action} onClick={onManageStations}>
+          {!inspecting && current.kind === 'group' && onManageStations && <button type="button" className={action} onClick={onManageStations}>
             <Network size={16} aria-hidden /> إدارة المحطات والمجموعات
           </button>}
           {membersAvailable && <button type="button" aria-expanded={showEmployees} aria-controls={peopleId} className={action}
@@ -260,12 +302,14 @@ export function OrganizationChart(props: Props) {
       </div>
       {membersAvailable && showEmployees && <section id={peopleId} aria-label={'موظفو ' + current.label} className="space-y-2 rounded-lg border border-slate-200 p-3">
         <h5 className="text-sm font-bold text-slate-900">الموظفون النشطون · <bdi>{number.format(people.length)}</bdi></h5>
-        {people.length > 5 && <input type="search" aria-label="البحث في الموظفين" placeholder="بحث بالاسم أو المحطة أو القسم"
+        {(people.length > 5 || employeeQuery) && <input type="search" aria-label="البحث في الموظفين" placeholder="بحث بالاسم أو المحطة أو القسم"
           className={field + ' sm:max-w-sm'} value={employeeQuery} onChange={event => setEmployeeQuery(event.target.value)} maxLength={140} />}
         {visiblePeople.length ? <ul className="max-h-64 divide-y divide-slate-200 overflow-y-auto">
           {visiblePeople.map(person => <li key={person.id} className="grid min-w-0 gap-1 py-2 text-sm sm:grid-cols-2">
-            <bdi className="font-semibold text-slate-900 [overflow-wrap:anywhere]">{person.fullName}</bdi>
-            <span className="text-xs text-slate-700">{stationNames.get(person.stationId ?? '') ?? 'الإدارة المركزية'} · {departmentNames.get(departmentIdOf(person)) ?? 'بلا قسم إداري'}</span>
+            {inspecting ? <button type="button" className="min-h-10 text-start font-semibold text-blue-800 hover:underline [overflow-wrap:anywhere] aria-pressed:bg-blue-50"
+              aria-pressed={employeeId === person.id} onClick={() => setEmployeeId(person.id)}>{person.fullName}</button>
+              : <bdi className="font-semibold text-slate-900 [overflow-wrap:anywhere]">{person.fullName}</bdi>}
+            <span className="text-xs text-slate-700 [overflow-wrap:anywhere]">{placements.get(person.id)?.label}</span>
           </li>)}
         </ul> : <p className="text-sm text-slate-700">{employeeQuery ? 'لا موظفين يطابقون البحث.' : 'لا موظفين نشطين مسندين إلى هذا العنصر.'}</p>}
       </section>}
