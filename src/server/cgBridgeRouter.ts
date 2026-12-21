@@ -82,7 +82,9 @@ const stateFor = (route: string) => {
 const stateReads = new Set(['/urgent/manual', '/urgent/on-air', '/urgent/playback', '/urgent/timing', '/bulletins', '/ticker/published']);
 const uploadType = /^(multipart\/form-data;|(?:text\/plain|application\/octet-stream)(?:;|$))/i;
 const controlStatus = /^\/bulletins\/[a-zA-Z0-9_-]+\/(playback|schedule)$/;
-const queryFields = new Set(['page', 'search', 'pausedPage', 'id', 'rowId', 'beforeRowId', 'field', 'revision', 'from', 'to', 'actor', 'limit', 'stamp', 'createRow', 'period', 'scope', 'action', 'review']);
+const queryFields = new Set(['page', 'search', 'pausedPage', 'id', 'rowId', 'beforeRowId', 'field', 'revision', 'from', 'to', 'limit', 'stamp', 'createRow', 'period', 'scope', 'action', 'review']);
+// Only the server can identify the operator. Keep template fields inside values/row untouched.
+const reservedCommandField = /^(?:actor|subject|userId|operatorName|operatorDisplayName|integrationOperatorName|integrationExpiresAt|x-newsroom-subject|x-newsroom-operator-name|x-command-expires-at)$/i;
 const linkedIdentityError = { code: 'cg_identity_unavailable', error: 'تعذّر اعتماد حسابك في الجسر. اطلب من مسؤول المحطة مراجعة ربط حساب مدار وصلاحية مفتاح التكامل.' };
 const errorMessages: Record<string, string> = {
   ticker_lock_pending: 'يوجد طلب تسليم قيد الانتظار. راجع حالة المسودة قبل إعادة الطلب.',
@@ -332,7 +334,8 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     const identity = route === '/identity';
     const capture = route.startsWith('/output/captures');
     const access = capabilities(auth);
-    const body: Record<string, unknown> = req.body && !Buffer.isBuffer(req.body) && !Array.isArray(req.body) && typeof req.body === 'object' ? req.body : {};
+    const body: Record<string, unknown> = req.body && !Buffer.isBuffer(req.body) && !Array.isArray(req.body) && typeof req.body === 'object'
+      ? Object.fromEntries(Object.entries(req.body).filter(([key]) => !reservedCommandField.test(key))) : {};
     const command = cgCommandAccess(req.method, route, body);
     const canAccessRoute = access.canView || ((capture || identity) && access.canCapture);
     if (!canAccessRoute || (route.startsWith('/reports/') && !access.canEdit && !access.canConfigure)) {

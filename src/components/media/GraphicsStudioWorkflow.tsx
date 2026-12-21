@@ -5,14 +5,25 @@ import { matchesQuery } from '../../shared/search';
 import { type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
 import type { User } from '../../types';
 import { GraphicsPreview } from './GraphicsCanvas';
+import { ApprovedOgrafFields, type StoryGrafDraft } from '../bulletins/ApprovedOgrafFields';
 import {
   approveGraphicsReview, returnGraphicsReview, approvedGraphicsPackageUrl, getGraphicsReview, graphicsReviewPackageUrl,
-  listApprovedGraphics, listGraphicsReviewQueue, stageGraphicsCandidate, listGraphicsCandidates, getApprovedGraphicsFields,
+  listApprovedGraphics, listGraphicsReviewQueue, stageGraphicsCandidate, listGraphicsCandidates,
   type GraphicsDraftSummary, type GraphicsLibraryItem, type GraphicsReviewItem, type GraphicsCandidateSummary,
 } from '../../services/graphicsStudioDraftsApi';
 
 type Review = Awaited<ReturnType<typeof getGraphicsReview>> & { ownerId: string };
 export type GraphicsReviewer = Pick<User, 'id' | 'role'>;
+
+function LibraryPreview({ item, onDuplicate }: {
+  item: GraphicsLibraryItem; onDuplicate?: (doc: OgrafTemplateDocument) => void;
+}) {
+  const [fields, setFields] = useState<StoryGrafDraft>();
+  return <div className="w-full max-w-xl">
+    <ApprovedOgrafFields context="library" editable reference={{ candidateId: item.id, revision: item.revision }}
+      draft={fields} onChange={setFields} onDuplicate={onDuplicate} />
+  </div>;
+}
 
 const states: Record<GraphicsCandidateSummary['state'], string> = {
   pending_certification: 'بانتظار التصديق',
@@ -31,7 +42,7 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 
   const canSelfApprove = pending?.canSelfApprove === true && (reviewer?.role === 'ADMIN' || reviewer?.role === 'SUPER_ADMIN');
   const queue = pending?.items.filter(item => item.ownerId !== reviewer?.id || canSelfApprove);
   const [selected, setSelected] = useState<Review | null>(null);
-  const [preview, setPreview] = useState<{ id: string; document: OgrafTemplateDocument }>();
+  const [preview, setPreview] = useState<string>();
   const [candidate, setCandidate] = useState<GraphicsCandidateSummary>();
   const [refreshNumber, setRefreshNumber] = useState(0);
   const [query, setQuery] = useState('');
@@ -195,24 +206,12 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, action = 
         : items.length === 0 ? <p className="text-sm">لا توجد قوالب معتمدة في نطاقك.</p>
           : <ul className="space-y-2">{shown?.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2">
             <span className="text-sm">{item.name} · مراجعة {item.revision} · {item.selfApproved ? 'اعتماد ذاتي' : 'اعتماد'} {item.reviewedByName}</span>
-            <button type="button" className={action} disabled={busy} aria-expanded={preview?.id === item.id}
-              onClick={() => {
-                if (preview?.id === item.id) { setPreview(undefined); return; }
-                void perform(async signal => {
-                  const result = await getApprovedGraphicsFields(item.id, signal);
-                  if (signal.aborted) return;
-                  if (!result.document || result.revision !== item.revision) {
-                    setError('لا تتوفر معاينة داخلية لهذه المراجعة. نزّل الحزمة لفحصها.');
-                    return;
-                  }
-                  setPreview({ id: item.id, document: result.document });
-                }, 'تعذّرت معاينة القالب. حدّث قائمة الجرافيك.');
-              }}>معاينة</button>
+            <button type="button" className={action} disabled={busy} aria-expanded={preview === item.id}
+              onClick={() => setPreview(preview === item.id ? undefined : item.id)}>
+              {preview === item.id ? 'إغلاق المعاينة' : 'معاينة'}
+            </button>
             <a className={action} href={approvedGraphicsPackageUrl(item.id)} aria-label={'تنزيل حزمة ' + item.name}>تنزيل الحزمة</a>
-            {preview?.id === item.id && <div className="w-full space-y-2">
-              <GraphicsPreview document={preview.document} />
-              {onDuplicate && <button type="button" className={action} onClick={() => onDuplicate(preview.document)}>نسخ إلى مسوداتي</button>}
-            </div>}
+            {preview === item.id && <LibraryPreview key={item.revision} item={item} onDuplicate={onDuplicate} />}
           </li>)}</ul>}
     </section>
   </div>;

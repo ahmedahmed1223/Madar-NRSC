@@ -65,6 +65,9 @@ describe('release version', () => {
     const latestReleaseLink = /\[ملاحظات الإصدار\s+(\d+\.\d+\.\d+)\]\(docs\/releases\/(\d+\.\d+\.\d+)\.md\)/.exec(readme);
     assertVersionAt('README.md latest release notes link label', latestReleaseLink?.[1] ?? 'missing', pkg.version);
     assertVersionAt('README.md latest release notes link target', latestReleaseLink?.[2] ?? 'missing', pkg.version);
+    const currentNotes = `docs/releases/${pkg.version}.md`;
+    expect(readFileSync('CHANGELOG.md', 'utf8')).toContain(`](${currentNotes})`);
+    expect(readFileSync(currentNotes, 'utf8').split(/\r?\n/)[0]).toContain(RELEASES[0].title);
     expect(pkg.scripts['release:version']).toBe('node scripts/set-release-version.mjs');
     const latest = RELEASES[0];
     const items = latest.sections ? latest.sections.flatMap(section => section.items) : latest.items;

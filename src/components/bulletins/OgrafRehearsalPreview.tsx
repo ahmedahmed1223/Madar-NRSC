@@ -1,44 +1,67 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiFetch } from '../../services/http';
+import { ApiError, apiFetch } from '../../services/http';
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
 import { parseOgrafTemplateDocument, type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
-import { GraphicsPreview } from '../media/GraphicsCanvas';
-import { ografEditorialUsageSchema, ografEditorialValuesMatch, type OgrafEditorialFields } from '../../shared/ografEditorialFields';
+import { GraphicsCanvas, GraphicsPreview } from '../media/GraphicsCanvas';
+import { ografEditorialFieldsSchema, ografEditorialUsageSchema, ografEditorialValuesMatch, type OgrafEditorialFields } from '../../shared/ografEditorialFields';
 
 type Session = { studioUrl: string; source: string; fields: OgrafEditorialFields; nonce: string };
 type Action = 'prepare' | 'in' | 'update' | 'out';
 const labels = { prepare: 'جاهز للدخول', in: 'ظهر البنر في المعاينة', update: 'تحدّث النص في المعاينة', out: 'خرج البنر' };
 
-export function OgrafRehearsalPreview({ draftId, revision, values }: {
-  draftId: string; revision: number; values: { key: string; text: string }[];
-}) {
+type Values = { key: string; text: string }[];
+type Props = ({ draftId: string; candidateId?: never } | { candidateId: string; draftId?: never }) &
+  { revision: number; values: Values };
+
+// Native layers only change at their start/end boundaries. Hold the final frame
+// until Out. Updating field values does not restart the timeline.
+function NativePlayback({ document, values }: { document: OgrafTemplateDocument; values: Values }) {
+  const [time, setTime] = useState(0);
+  useEffect(() => {
+    const boundaries = new Set(document.layers.flatMap(layer => [layer.startMs, layer.endMs]));
+    boundaries.delete(0);
+    boundaries.delete(Math.max(...boundaries));
+    const timers = Array.from(boundaries, ms => window.setTimeout(() => setTime(ms), ms));
+    return () => timers.forEach(timer => window.clearTimeout(timer));
+  }, [document]);
+  return <GraphicsCanvas document={document} values={values} timeMs={time} />;
+}
+
+export function OgrafRehearsalPreview({ draftId, candidateId, revision, values }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const pending = useRef<{ action: Action; request: string } | null>(null);
   const [session, setSession] = useState<Session>();
   const [native, setNative] = useState<{ document: OgrafTemplateDocument; fields: OgrafEditorialFields }>();
+  const [shown, setShown] = useState<Values>([]);
   const [last, setLast] = useState<Action>();
   const [busy, setBusy] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState('');
   const [attempt, setAttempt] = useState(0);
   const usage = ografEditorialUsageSchema.safeParse({ mode: 'static', values });
-  const valid = session && usage.success && ografEditorialValuesMatch(usage.data, session.fields, true);
+  const fields = native?.fields ?? session?.fields;
+  const valid = fields && usage.success && ografEditorialValuesMatch(usage.data, fields, true);
   const playing = last === 'in' || last === 'update';
   useEffect(() => {
     const controller = new AbortController();
     setSession(undefined);
     setNative(undefined);
-    setFailed(false);
+    setFailed('');
+    setShown([]);
     setBusy(true);
     setLast(undefined);
     pending.current = null;
-    const url = '/api/v1/graphics-studio/drafts/rehearsal/items/' + encodeURIComponent(draftId) + '/' + revision;
+    const url = candidateId !== undefined
+      ? '/api/v1/graphics-studio/drafts/library/' + encodeURIComponent(candidateId) + '/rehearsal/' + revision
+      : '/api/v1/graphics-studio/drafts/rehearsal/items/' + encodeURIComponent(draftId) + '/' + revision;
     void apiFetch<Omit<Session, 'nonce'>>(url, { signal: controller.signal, cache: 'no-store' }).then(result => {
       if (controller.signal.aborted) return;
-      if (!result.studioUrl) {
+      const fields = ografEditorialFieldsSchema.parse(result.fields);
+      if (result.studioUrl === '') {
         // Only the strict, non-executable Madar document may use the local timeline.
         const document = parseOgrafTemplateDocument(JSON.parse(result.source));
         if (!document.layers.length || document.layers.some(layer => layer.kind === 'image')) throw Error();
-        setNative({ document, fields: result.fields });
+        setNative({ document, fields });
+        setLast('prepare');
         setBusy(false);
         return;
       }
@@ -53,23 +76,34 @@ export function OgrafRehearsalPreview({ draftId, revision, values }: {
             msg.request !== expected.request || msg.action !== expected.action) return;
         pending.current = null;
         if (msg.ok === true) setLast(expected.action);
-        else setFailed(true);
+        else setFailed('تعذّر تنفيذ الإجراء في المعاينة.');
         setBusy(false);
       }, { signal: controller.signal });
-      setSession({ ...result, studioUrl, nonce });
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+      setSession({ source: result.source, fields, studioUrl, nonce });
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      if (candidateId && error instanceof ApiError && error.code === 'OGRAF_REHEARSAL_POSTER_ONLY') {
+        setFailed(error.message);
+      } else setFailed('تعذّرت المعاينة. تحقّق من النسخة واتصال الاستوديو.');
+    });
     return () => controller.abort();
-  }, [draftId, revision, attempt]);
+  }, [candidateId, draftId, revision, attempt]);
   useEffect(() => {
     if (!busy || failed) return;
-    const id = window.setTimeout(() => setFailed(true), 30000);
+    const id = window.setTimeout(() => setFailed('انتهت مهلة المعاينة. تحقّق من اتصال الاستوديو.'), 30000);
     return () => window.clearTimeout(id);
   }, [busy, failed, attempt]);
   function send(action: Action) {
-    const target = frame.current?.contentWindow;
-    if (!session || !target || pending.current || (action !== 'prepare' && busy)) return;
-    const request = crypto.randomUUID();
+    if (pending.current || (action !== 'prepare' && busy)) return;
     if ((action === 'in' || action === 'update') && !valid) return;
+    if (native) {
+      setShown(action === 'out' || !usage.success ? [] : usage.data.values);
+      setLast(action);
+      return;
+    }
+    const target = frame.current?.contentWindow;
+    if (!session || !target) return;
+    const request = crypto.randomUUID();
     pending.current = { action, request };
     setBusy(true);
     target.postMessage({ type: 'madar.ograf.preview.v1', nonce: session.nonce, action, request,
@@ -79,14 +113,16 @@ export function OgrafRehearsalPreview({ draftId, revision, values }: {
     }, new URL(session.studioUrl).origin);
   }
   const button = 'min-h-10 rounded-lg border px-4 font-bold disabled:opacity-45';
-  if (failed) return <div role="alert">تعذّرت المعاينة. تحقّق من النسخة واتصال الاستوديو.{' '}
+  if (failed) return <div role="alert">{failed}{' '}
     <button type="button" className={button} onClick={() => setAttempt(n => n + 1)}>إعادة المحاولة</button></div>;
-  if (native) return usage.success && ografEditorialValuesMatch(usage.data, native.fields, true)
+  if (native && !candidateId) return valid
     ? <GraphicsPreview document={native.document} values={usage.data.values} />
     : <p role="status">راجع حقول البنر</p>;
   return <div className="space-y-2">
+    {native && (playing ? <NativePlayback document={native.document} values={shown} />
+      : <GraphicsCanvas document={native.document} timeMs={-1} />)}
     {session && <iframe key={session.nonce} className="aspect-video w-full rounded-lg" ref={frame}
-      title="بروفة البنر الخاصة" src={session.studioUrl} onLoad={() => send('prepare')}
+      title={candidateId ? 'بروفة القالب المعتمد' : 'بروفة البنر الخاصة'} src={session.studioUrl} onLoad={() => send('prepare')}
       sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'" />}
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" className={button} disabled={!valid || busy || playing} onClick={() => send('in')}>دخول</button>

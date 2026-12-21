@@ -94,6 +94,9 @@ it('allows a scoped admin to approve only a verified personal revision under cur
       const actor = await loginAgent(restored.app, 'admin@akhbar.tv');
       const approved = api + '/library/' + id;
       expect((await actor.get(approved + '/editorial-fields').expect(200)).body.document).toEqual(template);
+      const rehearsal = (await actor.get(approved + '/rehearsal/1').expect(200)).body;
+      expect(JSON.parse(rehearsal.source)).toEqual(template);
+      expect(rehearsal).toMatchObject({ studioUrl: '', fields: [{ key: 'guest' }] });
       expect((await actor.get(approved + '/package').buffer(true).expect(200)).body).toEqual(bytes);
     } finally { replica.close(); }
   } finally {

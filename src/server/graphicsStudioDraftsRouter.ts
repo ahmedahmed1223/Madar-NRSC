@@ -275,6 +275,13 @@ function previewDocument(candidate: Candidate) {
   return { document: nativeTemplate(candidate.source) };
 }
 
+function libraryRevision(db: NewsroomDatabase, actor: AuthContext, id: string, revision: string) {
+  const scope = approvedIndexScope(actor);
+  if (!scope || !z.uuid().safeParse(id).success || !/^[1-9]\d{0,15}$/.test(revision) ||
+      !Number.isSafeInteger(Number(revision))) return null;
+  return scopedApprovedCandidate(db, scope, id, Number(revision));
+}
+
 export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot = false, studioUrl?: string, workerDirectory?: string) {
   const router = Router();
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
@@ -307,14 +314,52 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       ...previewDocument(approved.candidate) });
   });
 
+  // Library and editorial screens rehearse a frozen approval. No story content,
+  // draft identifier, owner or station supplied by the browser is used here.
+  router.get('/library/:candidate/rehearsal/:revision', async (req, res) => {
+    const { candidate: id, revision } = req.params;
+    const actor = req.auth!;
+    const approved = libraryRevision(db, actor, id, revision);
+    if (!approved) return res.sendStatus(404);
+    const fallback = (status: number, error: string) => res.status(status).json({
+      error, code: 'OGRAF_REHEARSAL_POSTER_ONLY', fallback: 'poster',
+    });
+    const privateSource = 'تجربة المشروع الخارجي تتطلب حساب صاحبه وصلاحية رفع الوسائط. يمكنك عرض صورة القالب المعتمدة.';
+    const { artifactRef, evidence } = approved.candidate;
+    if (evidence.build !== nativeFormat && (approved.indexed.ownerId !== actor.user.id || !actor.can('media.upload'))) {
+      return fallback(403, privateSource);
+    }
+    try {
+      await readGraphicsCertificationArtifact(db.dataDir, artifactRef, evidence.packageSize, evidence.packageSha256);
+    } catch { return fallback(409, 'تعذّر التحقق من سلامة حزمة القالب المعتمدة.'); }
+    const current = currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId });
+    if (!current?.can('media.view') || assignedWorkOnly(current.can) || !moduleAllowed(current, 'media')) return res.sendStatus(403);
+    const latest = libraryRevision(db, current, id, revision);
+    if (!latest) return res.sendStatus(404);
+    const { candidate, indexed } = latest;
+    if (candidate.artifactRef !== artifactRef || candidate.evidence.packageSha256 !== evidence.packageSha256 ||
+        candidate.evidence.sourceSha256 !== evidence.sourceSha256 || candidate.evidence.build !== evidence.build ||
+        indexed.ownerId !== approved.indexed.ownerId) return res.sendStatus(409);
+    const fields = ografEditorialFieldsSchema.safeParse(candidate.evidence.editorialFields);
+    if (!fields.success) return fallback(409, 'لا تتوفر حقول صالحة لتجربة هذه النسخة.');
+    if (evidence.build === nativeFormat) {
+      // Share only the normalized, data-only document already available via editorial-fields.
+      const document = nativeTemplate(candidate.source);
+      if (!document || !nativeFields(document)) return res.sendStatus(409);
+      return res.json({ studioUrl: '', source: JSON.stringify(document), fields: fields.data });
+    }
+    if (indexed.ownerId !== current.user.id || !current.can('media.upload')) return fallback(403, privateSource);
+    const policy = graphicsStudioPolicy(db, studioUrl, workerDirectory);
+    if (!upstreamPilot || !policy.enabled) {
+      return fallback(403, 'الاستوديو الخارجي غير متاح. يمكنك عرض صورة القالب المعتمدة.');
+    }
+    return res.json({ studioUrl: policy.studioUrl, source: candidate.source, fields: fields.data });
+  });
+
   let activePosters = 0;
   router.get('/library/:candidate/poster/:revision', async (req, res) => {
-    const scope = approvedIndexScope(req.auth!);
-    const id = String(req.params.candidate);
-    const rev = String(req.params.revision);
-    if (!scope || !z.uuid().safeParse(id).success || !/^[1-9]\d{0,15}$/.test(rev) ||
-        !Number.isSafeInteger(Number(rev))) return res.sendStatus(404);
-    const approved = scopedApprovedCandidate(db, scope, id, Number(rev));
+    const { candidate: id, revision } = req.params;
+    const approved = libraryRevision(db, req.auth!, id, revision);
     if (!approved) return res.sendStatus(404);
     if (activePosters >= 4) return res.sendStatus(429);
     activePosters++;
@@ -323,7 +368,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       const bytes = await readGraphicsCertificationArtifact(db.dataDir, candidate.artifactRef,
         candidate.evidence.packageSize, candidate.evidence.packageSha256);
       const image = await readApprovedGrafPoster(bytes);
-      if (!image || scopedApprovedCandidate(db, scope, id, Number(rev))?.candidate.artifactRef !== candidate.artifactRef) {
+      if (!image || libraryRevision(db, req.auth!, id, revision)?.candidate.artifactRef !== candidate.artifactRef) {
         return res.sendStatus(404);
       }
       res.set('X-Content-Type-Options', 'nosniff');
