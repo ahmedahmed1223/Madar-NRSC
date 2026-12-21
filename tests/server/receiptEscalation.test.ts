@@ -5,10 +5,19 @@ import { sendDueReceiptEscalations } from '../../src/server/receiptEscalation';
 import { executeScheduledWrites } from '../../src/server/scheduledBusinessWrites';
 import { createTestServer, loginAgent } from '../helpers';
 
+// The same scheduler also checks guests in the next 30 minutes. Keep these
+// fixtures independent of the runner clock, including after reopening the DB.
+function clearSeedGuestBookings(db: NewsroomDatabase) {
+  for (const row of db.listCollection('episodes')) {
+    if (row.d.guests?.length) db.writeRow('episodes', row.id, { ...row.d, guests: [] }, row.p, null);
+  }
+}
+
 it('keeps an actual urgent assignment unqueued when escalation is not configured', async () => {
   vi.stubEnv('MADAR_RECEIPT_ESCALATION', '');
   const server = await createTestServer();
   try {
+    clearSeedGuestBookings(server.db);
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     const assignee = server.db.getRow('users', 'usr-3')!;
     server.db.writeRow('users', assignee.id, { ...assignee.d, stationId: 'gaza', departmentId: 'newsroom' }, assignee.p, null);
@@ -36,6 +45,7 @@ it('escalates only opted-in unacknowledged urgent assignments once to the curren
   const clock = postgres ? Date.now() : Date.parse('2026-10-11T20:58:00.000Z'); // Gaza: 23:58 and crosses midnight.
   if (!postgres) vi.useFakeTimers({ toFake: ['Date'], now: clock });
   try {
+    clearSeedGuestBookings(server.db);
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     const worker = await loginAgent(server.app, 'journalist@akhbar.tv');
     const settings = server.db.getRow('settings', 'singleton')!;
@@ -157,6 +167,7 @@ it('uses a real handover receipt, stops on ambiguous supervisors, and waits for 
   vi.useFakeTimers({ toFake: ['Date'], now: clock });
   vi.stubEnv('MADAR_RECEIPT_ESCALATION', JSON.stringify([{ kind: 'handover', stationId: 'gaza', departmentId: 'newsroom', graceMinutes: 5 }]));
   try {
+    clearSeedGuestBookings(server.db);
     const author = await loginAgent(server.app, 'admin@akhbar.tv');
     const recipient = await loginAgent(server.app, 'journalist@akhbar.tv');
     const settings = server.db.getRow('settings', 'singleton')!;
