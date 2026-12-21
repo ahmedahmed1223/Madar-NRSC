@@ -1,10 +1,48 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 
 // Run only with the pinned, isolated Studio development build implementing the draft protocol.
 // This proves editable drafts, not export, approval or broadcast.
 test.skip(process.env.E2E_GRAPHICS_STUDIO_UPSTREAM !== 'true', 'Requires the isolated upstream Studio fixture');
+
+test('private Studio frame runs an Arabic in, update, out and replay with no playout connection', async ({ page, baseURL }) => {
+  const site = process.env.E2E_OGRAF_SITE;
+  test.skip(!site, 'Requires the compiled Studio adapter for this test origin');
+  const origin = 'https://studio.madar.invalid';
+  const source = await readFile('tests/fixtures/ograf-output-rehearsal/arabic-two-items.ogs', 'utf8');
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin === baseURL && url.pathname === '/') return route.fulfill({
+      contentType: 'text/html',
+      body: '<iframe src="' + origin + '/" sandbox="allow-same-origin allow-scripts"></iframe>',
+    });
+    if (url.origin !== origin || !site) return route.abort();
+    const file = path.resolve(site, url.pathname === '/' ? 'index.html' : '.' + url.pathname);
+    if (!file.startsWith(path.resolve(site) + path.sep)) return route.abort();
+    await route.fulfill({ path: file, headers: { 'Content-Security-Policy': "connect-src 'none'" } });
+  });
+  await page.goto('/');
+  for (const action of ['prepare', 'in', 'update', 'out', 'in', 'out']) {
+    const guest = action === 'update' ? 'غزة' : 'القدس';
+    const ok = await page.evaluate(({ source, action, origin, guest }) => new Promise<boolean>(resolve => {
+      const request = crypto.randomUUID();
+      function receive(event: MessageEvent) {
+        if (event.origin !== origin || event.source !== window.frames[0] || event.data?.request !== request) return;
+        window.removeEventListener('message', receive);
+        resolve(event.data.ok);
+      }
+      window.addEventListener('message', receive);
+      window.frames[0].postMessage({ type: 'madar.ograf.preview.v1', action, request, nonce: 'test',
+        source: action === 'prepare' ? source : undefined, data: { guest, role: 'تجربة' } }, origin);
+    }), { source, action, origin, guest });
+    expect(ok).toBe(true);
+    if (action === 'in' || action === 'update') {
+      await expect(page.frameLocator('iframe').getByText(guest, { exact: true }).first()).toBeAttached();
+    }
+  }
+});
 
 test('real Studio layers survive saving to Madar and reopening from the library', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });

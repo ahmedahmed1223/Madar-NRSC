@@ -13,6 +13,7 @@ git -C "$studio" checkout --detach FETCH_HEAD
 test "$(git -C "$studio" rev-parse HEAD)" = "$build"
 cp -R node_modules/{playwright,playwright-core} "$stage/node_modules/"
 cp "$fixture/run.mjs" "$stage"
+cp tests/fixtures/ograf-output-rehearsal/arabic-two-items.ogs "$stage/probe.ogs"
 cd "$studio"
 npm ci --ignore-scripts --no-audit --no-fund
 npm run build --workspace @ograf-editor/ograf-runtime

@@ -3,7 +3,7 @@ import { Activity, BrainCircuit, Building2, CalendarClock, Cloud, FileText, Hard
 import { matchesRecordQuery } from '../../shared/search';
 import { useUiStyle } from '../../hooks/useUiStyle';
 
-export type SettingsSection = 'cg' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'bulletins' | 'programme-types' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'ai' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
+export type SettingsSection = 'cg' | 'ograf' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'bulletins' | 'programme-types' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'ai' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
 type SectionGroup = 'org' | 'news' | 'system' | 'device';
 
 const GROUPS: { id: SectionGroup; label: string }[] = [
@@ -30,6 +30,7 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'monitor', group: 'system', label: 'مراقبة النظام', hint: 'الجلسات النشطة والتخزين والمهام الدورية وما يحتاج تدخلاً', icon: Activity },
   { id: 'modules', group: 'system', label: 'وحدات النظام', hint: 'إتاحة وحدات العمل والميزات حسب المحطات والأقسام', keywords: 'وضع الهواء قفل البث المباشر', icon: Settings },
   { id: 'cg', group: 'system', label: 'إدارة الجرافيك', hint: 'اتصال محطات الجرافيك ورمز API واختبار الاتصال وإتاحة البث', icon: Tv },
+  { id: 'ograf', group: 'system', label: 'استوديو OGraf', hint: 'محرّر الجرافيك الخارجي وخدمة فحص القوالب المعزولة', keywords: 'الشارات البنر اعتماد القالب التصديق أوغراف OGraf Studio', icon: Layers },
   { id: 'ai', group: 'system', label: 'الذكاء الاصطناعي', hint: 'المزوّدون ومفاتيح API والنماذج وحصص الاستخدام', keywords: 'إعدادات خدمة الذكاء الاصطناعي اتصال مفتاح مفاتيح API OpenAI Gemini OpenRouter ChatGPT', icon: BrainCircuit },
   { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الأمان والنسخ الاحتياطي والمراسلات', keywords: 'تحديث الإصدار نشر النسخة ترقية البرنامج سياسة المراسلات تعديل حذف الرسائل', icon: Settings },
   { id: 'storage', group: 'system', label: 'التخزين', hint: 'Dropbox وGoogle Drive والمجلد المشترك وجسر مدار', keywords: 'دروب بوكس دروببوكس قوقل جوجل درايف NAS تخزين سحابي AQ Tasks ربط اكيو تاسكس الأرشيف MediaDB مشهد', icon: Cloud },
@@ -52,13 +53,14 @@ interface SettingsNavProps {
   counts: Record<string, number>;
   canManageWorkLog?: boolean;
   canManageAi?: boolean;
+  canManageOgraf?: boolean;
   workLogOnly?: boolean;
   query: string;
   onQuery: (query: string) => void;
 }
 
 /** Searchable, responsive navigation for the independent settings areas. */
-export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, counts, query, onQuery, canManageWorkLog = false, canManageAi = false, workLogOnly = false }) => {
+export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, counts, query, onQuery, canManageWorkLog = false, canManageAi = false, canManageOgraf = false, workLogOnly = false }) => {
   const { isClassic } = useUiStyle();
   const searching = Boolean(query.trim());
   const groups = GROUPS.map((group) => ({
@@ -66,6 +68,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
     items: SECTIONS.filter((item) => item.group === group.id &&
       (item.id === 'workLog' ? canManageWorkLog : !workLogOnly) &&
       (item.id !== 'ai' || canManageAi) &&
+      (item.id !== 'ograf' || canManageOgraf) &&
       (!searching || matchesRecordQuery(query, item.id, item.label, item.hint, item.keywords ?? '', group.label))),
   })).filter(({ items }) => items.length);
   const matching = groups.flatMap(group => group.items);

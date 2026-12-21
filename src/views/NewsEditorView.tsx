@@ -1,5 +1,7 @@
 import { workspaceDraftStorage, sharedTerminalEnabled } from '../services/sharedTerminal';
 import { ApprovedOgrafPicker } from '../components/bulletins/ApprovedOgrafPicker';
+import { PrivateOgrafRehearsal } from '../components/bulletins/PrivateOgrafRehearsal';
+import { assignedWorkOnly } from '../shared/assignedWork';
 import { ApprovedOgrafFields } from '../components/bulletins/ApprovedOgrafFields';
 import { boundStaticOgrafSchema } from '../shared/ografEditorialFields';
 import { sameApprovedOgrafReference, type ApprovedOgrafReference } from '../shared/ografStory';
@@ -84,7 +86,7 @@ import { NewsEditorEvidence } from '../components/editor/NewsEditorEvidence';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { FieldTool } from '../components/editor/FieldTool';
 import { WorkspaceAiInsertionReview, workspaceAiInsertionParagraphs, type WorkspaceAiInsertionOriginal, type WorkspaceAiInsertionTarget } from '../components/editor/WorkspaceAiInsertionReview';
-import { draftDifferences, selectedDraftFields, type DraftDifference } from '../shared/newsDraftRecovery';
+import { draftDifferences, selectedDraftFields, privateRehearsalSchema, type PrivateRehearsal, type DraftDifference } from '../shared/newsDraftRecovery';
 import { NewsMetadataPanel } from '../components/editor/NewsMetadataPanel';
 import { NewsStoryFields } from '../components/news/NewsStoryFields';
 import { NewsBroadcastToolsBar } from '../components/editor/NewsBroadcastToolsBar';
@@ -179,7 +181,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const startsInFieldForm = !newsItem && !!initialBreaking && canRequestBreaking(can);
   const [fieldBreaking, setFieldBreaking] = useState(startsInFieldForm);
   const [fieldLine, setFieldLine] = useState('');
-  const isFieldForm = fieldBreaking && !newsItem && canRequestBreaking(can);
+  const [rehearsal, setRehearsal] = useState<PrivateRehearsal | null>(null);
+  const isFieldForm = fieldBreaking && !newsItem && !rehearsal && canRequestBreaking(can);
   const initialLocation = startsInFieldForm
     ? stationsOf(apiService.getSettings()).find(s => s.id === currentUser.stationId)?.name ?? ''
     : 'المقر الرئيسي';
@@ -298,6 +301,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     content,
     digitalDraft,
     ...(studioPilot ? { grafDraft: normalizedGrafDraft } : {}),
+    ...(!newsItem && rehearsal ? { privateRehearsal: rehearsal } : {}),
     categoryId,
     editorialFlagId,
     sourceId,
@@ -338,7 +342,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       if (!raw) throw new Error();
       const draft = JSON.parse(raw);
       const current = formFields();
-      const fields = draftDifferences(current, original ? draft.originalDraft : draft, !newsItem && canRequestBreaking(can));
+      const fields = draftDifferences(current, original ? draft.originalDraft : draft, !newsItem && canRequestBreaking(can), !newsItem);
       setDraftVersionChanged(!!newsItem && draft.baseUpdatedAt !== newsItem.updatedAt);
       setDraftComparison({
         key: draftKey, raw, snapshot: JSON.stringify(current), version: newsItem?.updatedAt, fields,
@@ -383,6 +387,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     if (parsed.summary !== undefined) setSummary(parsed.summary);
     if (parsed.content !== undefined) setContent(parsed.content);
     if (parsed.digitalDraft !== undefined) setDigitalDraft(digitalCopyOf(parsed.digitalDraft));
+    if (!newsItem && parsed.privateRehearsal) {
+      const local = privateRehearsalSchema.safeParse(parsed.privateRehearsal);
+      if (local.success) setRehearsal(local.data);
+    }
     if (studioPilot && parsed.grafDraft !== undefined) {
       if (parsed.grafDraft === null) setGrafDraft(null);
       else {
@@ -428,7 +436,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       const conflict = !!newsItem && draft.baseUpdatedAt !== newsItem.updatedAt;
       if (!comparison && (conflict || draftComparison || draft.originalDraft)) return compareEmergencyDraft();
       const current = formFields();
-      const fields = comparison?.fields ?? draftDifferences(current, draft, !newsItem && canRequestBreaking(can));
+      const fields = comparison?.fields ?? draftDifferences(current, draft, !newsItem && canRequestBreaking(can), !newsItem);
       const keys = comparison?.selected ?? fields.map(field => field.key);
       if (!keys.length) return;
       if (comparison && !(await confirmDialog({
@@ -532,6 +540,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   // Load once per story (the editor is re-mounted per story); later refreshes never wipe typing.
   useEffect(() => {
     if (newsItem) {
+      setRehearsal(null);
       loadFromItem(newsItem);
     } else {
       const fields = {
@@ -604,6 +613,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const mayEditNewsGraf = studioPilot && !ro && !isFieldForm && can('media.view') && !!currentUser.stationId &&
     (!newsItem || ((newsItem.status === 'DRAFT' || newsItem.status === 'IN_PROGRESS' || newsItem.status === 'NEEDS_REVISION') &&
      (newsItem.stationId === currentUser.stationId || canBindDraft)));
+  const mayRehearse = mayEditNewsGraf && !newsItem && !grafDraft && supportsLocalDraft && !assignedWorkOnly(can) &&
+    !!currentUser.departmentId && can('media.upload') && can('news.view') && can('news.create') &&
+    RbacService.canUseModule(currentUser, 'media') && RbacService.canUseModule(currentUser, 'news');
   const reviewBlock = newsItem && newsApprovalBlock(newsItem, currentUser.id, defaults);
   const urgentException = !!(reviewBlock && newsItem && urgentApprovalAllowed(newsItem, defaults));
   const followup = newsItem?.revisionFollowup;
@@ -806,8 +818,13 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     return () => { observer.disconnect(); document.documentElement.style.removeProperty('--editor-actions-height'); };
   }, [isFieldForm]);
   const savingRef = useRef(false);
+  const privateNotice = () => notify({ type: 'warning', message: 'افصل البروفة الخاصة قبل حفظ الخبر على الخادم أو إرساله للمراجعة.' });
   const saveContent = async (stay: boolean, extra: Partial<NewsItem> = {}, quiet = false): Promise<NewsItem | null> => {
     if (savingRef.current) return null;
+    if (rehearsal || formFieldsRef.current().privateRehearsal) {
+      privateNotice();
+      return null;
+    }
     if (embargoUntil && !embargoInstant) {
       notify({ type: 'warning', message: 'وقت حظر النشر غير صالح في المنطقة الزمنية المحددة. اختر وقتًا آخر.' });
       document.getElementById('news-embargo')?.focus();
@@ -839,6 +856,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         confirmLabel: 'ربط وحفظ',
         cancelLabel: 'متابعة التحرير',
       }) || savingRef.current) return null;
+    }
+    // A private template could have been selected while a confirmation was open.
+    if (formFieldsRef.current().privateRehearsal) {
+      privateNotice();
+      return null;
     }
     const snapshot = JSON.stringify(formFields());
     persistDraft();
@@ -895,6 +917,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   };
 
   const handleSaveDraft = () => {
+    if (rehearsal) {
+      const stored = persistDraft();
+      notify({ type: stored ? 'success' : 'warning', message: stored ? 'حُفظت البروفة على هذا الجهاز فقط.' : 'تعذّر حفظ البروفة على هذا الجهاز. أبقِ المحرر مفتوحًا.' });
+      return;
+    }
     saveContent(true);
   };
 
@@ -951,7 +978,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         persistDraft();
         return;
       }
-      if (canEditContent && lock.status !== 'acquiring') void saveContent(true);
+      if (canEditContent && lock.status !== 'acquiring') handleSaveDraft();
+    } else if (rehearsal && e.key === 'Enter') {
+      e.preventDefault();
+      privateNotice();
     } else if (isFieldForm) {
       if (e.key === 'Enter') e.preventDefault();
       return; // The compact form never issues review or approval commands from the hidden full editor.
@@ -1270,7 +1300,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       <Modal isOpen={!!workspaceClose} onClose={() => { if (!savingRef.current) setWorkspaceClose(undefined); }}
         title="إغلاق تبويب الخبر" subtitle="توجد تعديلات غير محفوظة في هذا الخبر." initialFocusRef={stayInWorkspace} maxWidth="sm">
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={!isDirty || hasEmergencyDraft || saving || !canEditContent || lock.status === 'acquiring'}
+          {rehearsal && <p className="w-full text-sm">افصل البروفة قبل حفظ الخبر على الخادم. لتُبقي مسودتك الخاصة، اختر البقاء ثم انتقل إلى تبويب آخر.</p>}
+          <button type="button" disabled={!!rehearsal || !isDirty || hasEmergencyDraft || saving || !canEditContent || lock.status === 'acquiring'}
             className="min-h-11 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white disabled:opacity-50"
             onClick={async () => {
               if (!workspaceClose || !await saveContent(true)) return;
@@ -1597,20 +1628,21 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               className="min-h-11 flex items-center gap-1.5 px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold transition-colors disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
-              {saving ? 'جارٍ الحفظ...' : saveState === 'failed' ? 'إعادة محاولة الحفظ' : newsItem?.id ? 'حفظ التغييرات' : 'حفظ كمسودة'}
+              {rehearsal ? 'حفظ على الجهاز فقط' : saving ? 'جارٍ الحفظ...' : saveState === 'failed' ? 'إعادة محاولة الحفظ' : newsItem?.id ? 'حفظ التغييرات' : 'حفظ كمسودة'}
             </button>
           )}
 
           {canEditContent && (
-             <button type="button" onClick={() => saveContent(false)} disabled={saving || lock.status === 'acquiring'}
+             <button type="button" onClick={() => saveContent(false)} disabled={!!rehearsal || saving || lock.status === 'acquiring'}
               className="hidden sm:flex min-h-11 items-center gap-1.5 px-4 py-2 border border-slate-200 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-50 disabled:opacity-50">
               <Save className="w-4 h-4" /> حفظ وإغلاق
             </button>
           )}
 
-          {canCreateForReview && (
+          {canCreateForReview && !rehearsal && (
             <button
               type="button"
+              disabled={saving}
               onClick={() => handleTriggerStatusChange('UNDER_REVIEW')}
               title="Ctrl+Enter"
               aria-keyshortcuts="Control+Enter Meta+Enter"
@@ -1660,7 +1692,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
       </details>}
 
-      {!newsItem && canEditContent && !saving && canRequestBreaking(can) && (
+      {rehearsal && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1 text-xs text-amber-900">
+        <p>بروفة خاصة على هذا الجهاز. افصل البروفة قبل الحفظ على الخادم أو الإرسال للمراجعة.</p>
+        <button type="button" className="min-h-11 font-bold underline" onClick={() => setRehearsal(null)}>فصل البروفة</button>
+      </div>}
+      {!newsItem && !rehearsal && canEditContent && !saving && canRequestBreaking(can) && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <button type="button" onClick={() => setFieldBreaking(true)}
             className="min-h-11 rounded-lg border border-rose-200 px-3 text-sm font-semibold text-rose-800 focus-visible:outline-2 focus-visible:outline-rose-700">
@@ -1876,15 +1912,19 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             approved={!!newsItem?.digitalPackage?.approval && digitalApprovalStatus(newsItem.status) && !isDirty && !newerVersionAvailable}
             canCopy={!isUnderEmbargo(newsItem)}
             canApprove={!!newsItem?.id && digitalApprovalStatus(newsItem.status) && can('news.approve') && !isDirty && !newerVersionAvailable && !waitingForConnection()}
-            canSave={isDirty && !newerVersionAvailable}
+            canSave={!rehearsal && isDirty && !newerVersionAvailable}
             onChange={setDigitalDraft}
             onSave={() => void saveContent(true)}
             onApprove={() => void saveContent(true, { digitalPackage: { ...digitalDraft, requestApproval: true } })}
           />
 
           {studioPilot && (mayEditNewsGraf || grafDraft) && <div className="min-w-0 space-y-3">
-            <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
-              value={grafDraft?.reference ?? null} onChange={pickGraf} editable={mayEditNewsGraf && !saving} />
+            {!rehearsal && <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
+              value={grafDraft?.reference ?? null} onChange={pickGraf} editable={mayEditNewsGraf && !saving} />}
+            {mayRehearse && !saving && <PrivateOgrafRehearsal
+              key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, workspaceDraftId])}
+              value={rehearsal} headline={shortTitle.trim() || title.trim()}
+              onChange={next => { if (!savingRef.current) setRehearsal(next); }} />}
             {grafDraft && <ApprovedOgrafFields
               key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, grafDraft.reference.candidateId, grafDraft.reference.revision])}
               reference={grafDraft.reference} draft={{ mode: 'static', values: grafDraft.values, start: '', end: '' }}

@@ -1,13 +1,15 @@
-import { graphicsWorkerBuild, graphicsWorkerQueue } from './graphicsWorkerQueue';
+import { graphicsWorkerBuild, graphicsWorkerQueue, graphicsWorkerStatus } from './graphicsWorkerQueue';
+import { graphicsStudioPolicy } from './graphicsStudioSettings';
 import { readApprovedGrafPoster } from './graphicsApprovedPoster';
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
+import { ografEditorialFieldsSchema } from '../shared/ografEditorialFields';
 import type { ApprovedOgrafReference } from '../shared/ografStory';
 import type { User } from '../types';
-import { requireAuth, requirePermission, type AuthContext } from './auth';
+import { currentBusinessActor, requireAuth, requirePermission, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { graphicsCandidateMetaPrefix, discardUncommittedGraphicsArtifact, readGraphicsCertificationArtifact, storeGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
 import { certifyFrozenGraphicsCandidate } from './graphicsCertificationTransfer';
@@ -136,17 +138,17 @@ export async function readVerifiedGraphicsArtifact(db: NewsroomDatabase, owner: 
 
 const missing = 'مسودة الجرافيك غير موجودة.';
 
-function readProjectName(source: string, upstreamPilot: boolean): string | null {
+function readProject(source: string, upstreamPilot: boolean) {
   if (Buffer.byteLength(source, 'utf8') > maxSourceBytes) return null;
   const document = nativeTemplate(source);
-  if (document) return document.name.trim();
+  if (document) return { name: document.name.trim(), native: true };
   if (!upstreamPilot) return null;
   try {
     const result = projectEnvelope.safeParse(JSON.parse(source));
     if (!result.success) return null;
     const { mainCompositionId, compositions, name } = result.data;
     const ids = new Set(compositions.map(({ id }) => id));
-    return ids.size === compositions.length && ids.has(mainCompositionId) ? name : null;
+    return ids.size === compositions.length && ids.has(mainCompositionId) ? { name, native: false } : null;
   } catch { return null; }
 }
 
@@ -191,6 +193,29 @@ function approvedIndexScope(actor: AuthContext) {
 function approvedOriginalAuthorIsInScope(db: NewsroomDatabase, ownerId: string, scope: NonNullable<Candidate['scope']>) {
   const author = db.getRow('users', ownerId)?.d as User | undefined;
   return author ? sameGraphicsScope(author, scope) : false;
+}
+
+// This is an owner's private field rehearsal, never a source of approved pins.
+// Neither the owner nor the candidate set is supplied by the client.
+function rehearsalCandidates(db: NewsroomDatabase, actor: AuthContext) {
+  const scope = approvedIndexScope(actor);
+  if (!scope || assignedWorkOnly(actor.can) || !actor.can('media.view') || !actor.can('media.upload') ||
+      !actor.can('news.create') || !actor.can('news.view') || !moduleAllowed(actor, 'news', scope.stationId) ||
+      actor.moduleScopeAllowed?.('news', scope.stationId) === false) return [];
+  const owner = actor.user.id;
+  const drafts = new Map(parseDrafts(db.getMeta(ownerKey(owner))).map(draft => [draft.id, draft]));
+  return parseCandidates(db.getMeta(candidateKey(owner))).flatMap(candidate => {
+    const { id, revision, draftId, artifactRef, evidence } = candidate;
+    const draft = drafts.get(draftId);
+    if (candidate.state !== 'verified_evidence' || !artifactRef || !evidence ||
+        candidate.scope?.stationId !== scope.stationId || candidate.scope.departmentId !== scope.departmentId ||
+        !draft || draft.revision !== revision || draft.source !== candidate.source ||
+        evidence.candidateId !== id || evidence.revision !== revision || evidence.sourceSha256 !== candidate.sha256 ||
+        createHash('sha256').update(draft.source).digest('hex') !== evidence.sourceSha256) return [];
+    const fields = ografEditorialFieldsSchema.safeParse(evidence.editorialFields);
+    if (!fields.success) return [];
+    return [{ artifactRef, evidence, source: draft.source, item: { id, revision, draftId, name: draft.name, fields: fields.data } }];
+  });
 }
 
 function scopedApprovedCandidate(db: NewsroomDatabase, scope: GraphicsScope, id: string, revision?: number) {
@@ -403,8 +428,40 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
   });
   router.use(requirePermission('media.upload'));
 
-  router.get('/', (req, res) => {
-    res.json({ items: parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).map(summary), studioUrl, ...(workerDirectory ? { isolatedCertification: true } : {}) });
+  router.get(['/rehearsal/items', '/rehearsal/items/:draftId/:revision'],
+    requirePermission('news.create'), requirePermission('news.view'), requireModule('news'), async (req, res) => {
+    const actor = req.auth!;
+    const { draftId, revision } = req.params;
+    const verified = new Map<string, string>();
+    // Verify one private archive at a time. A missing or damaged archive
+    // excludes that revision without disclosing internal storage information.
+    for (const { artifactRef, evidence, item } of rehearsalCandidates(db, actor)) {
+      if (draftId && (item.draftId !== draftId || String(item.revision) !== revision)) continue;
+      try {
+        await readGraphicsCertificationArtifact(db.dataDir, artifactRef, evidence.packageSize, evidence.packageSha256);
+        verified.set(item.id, artifactRef + ':' + evidence.packageSha256);
+      } catch { /* Unavailable for rehearsal. */ }
+    }
+    if (!verified.size) return draftId ? res.sendStatus(404) : res.json({ items: [] });
+    // A reviewer may have decided, the draft may have changed, or the owner
+    // lost scope while the bytes were being checked.
+    const current = currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId });
+    if (!current) return res.sendStatus(403);
+    const matches = rehearsalCandidates(db, current)
+      .filter(entry => verified.get(entry.item.id) === entry.artifactRef + ':' + entry.evidence.packageSha256);
+    if (!draftId) return res.json({ items: matches.map(entry => entry.item) });
+    if (!matches.length) return res.sendStatus(404);
+    const { item, source } = matches[0];
+    const policy = graphicsStudioPolicy(db, studioUrl, workerDirectory);
+    return res.json({ studioUrl: policy.enabled && !nativeTemplate(source) ? policy.studioUrl : '', source, fields: item.fields });
+  });
+
+  router.get('/', async (req, res) => {
+    const ready = workerDirectory && await graphicsWorkerStatus(workerDirectory) === 'ready';
+    const policy = graphicsStudioPolicy(db, studioUrl, workerDirectory);
+    res.json({ items: parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).map(summary),
+      ...(policy.enabled ? { studioUrl: policy.studioUrl } : {}),
+      ...(policy.certificationEnabled && ready ? { isolatedCertification: true } : {}) });
   });
   router.get('/:id', (req, res) => {
     const draft = parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).find(item => item.id === req.params.id);
@@ -413,10 +470,11 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
   router.put('/:id', (req, res) => {
     const id = String(req.params.id);
     const input = saveInput.safeParse(req.body);
-    const name = input.success ? readProjectName(input.data.source, upstreamPilot) : null;
-    if (!ENTITY_ID_PATTERN.test(id) || !input.success || name === null) {
+    const project = input.success ? readProject(input.data.source, upstreamPilot) : null;
+    if (!ENTITY_ID_PATTERN.test(id) || !input.success || !project) {
       return res.status(400).json({ error: 'تحقّق من بنية مسودة الجرافيك وحجمها. الحد الأقصى 1 ميغابايت.' });
     }
+    const { name } = project;
     const { source, revision } = input.data;
     const key = ownerKey(req.auth!.user.id);
     const result = db.transaction(() => {
@@ -425,6 +483,12 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       if (!current && revision !== 0) return { status: 404, error: missing } as const;
       if (current && revision !== current.revision) {
         return { status: 409, error: 'حُفظت مراجعة أحدث. أعد فتح المسودة قبل الحفظ.' } as const;
+      }
+      // An open editor can still flush an existing external draft after disable.
+      // Do not let a stale client create one or convert a native draft.
+      if (!project.native && studioUrl && !graphicsStudioPolicy(db, studioUrl, workerDirectory, true).enabled &&
+          (!current || nativeTemplate(current.source))) {
+        return { status: 403, error: 'عطّل المدير إنشاء مشاريع OGraf الخارجية.' } as const;
       }
       if (!current && existing.length >= maxDrafts) {
         return { status: 409, error: 'بلغت الحد المؤقت لعدد مسودات الجرافيك.' } as const;
@@ -459,6 +523,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     if (!ENTITY_ID_PATTERN.test(id) || !parsed.success) {
       return res.status(400).json({ error: 'حدّد رقم المراجعة المحفوظة فقط.' });
     }
+    const workerReady = workerDirectory && await graphicsWorkerStatus(workerDirectory) === 'ready';
     const result = db.transaction(() => {
       const current = parseDrafts(db.lockMeta(ownerKey(owner))).find(item => item.id === id);
       if (!current) return { status: 404, error: missing } as const;
@@ -471,6 +536,12 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       const document = nativeTemplate(current.source);
       if (!document && (!upstreamPilot || (studioUrl && !workerDirectory))) {
         return { status: 400, error: 'هذا المشروع يحتاج إلى مسار تصديق خارجي معزول.' } as const;
+      }
+      if (!document && studioUrl) {
+        if (!graphicsStudioPolicy(db, studioUrl, workerDirectory, true).certificationEnabled) {
+          return { status: 403, error: 'التصديق الخارجي معطّل في إعدادات الاستوديو.' } as const;
+        }
+        if (!workerReady) return { status: 503, error: 'خدمة الفحص المعزولة غير متصلة. أعد المحاولة عند عودتها.' } as const;
       }
       if ((document || workerDirectory) && !approvedIndexScope(req.auth!)) {
         return { status: 403, error: 'يتطلب طلب التصديق محطة وقسمًا مخوّلين.' } as const;

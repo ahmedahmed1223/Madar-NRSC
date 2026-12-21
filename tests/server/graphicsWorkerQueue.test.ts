@@ -1,17 +1,36 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { graphicsWorkerBuild, graphicsWorkerQueue } from '../../src/server/graphicsWorkerQueue';
+import { graphicsWorkerBuild, graphicsWorkerQueue, graphicsWorkerStatus } from '../../src/server/graphicsWorkerQueue';
 import { certifyFrozenGraphicsCandidate } from '../../src/server/graphicsCertificationTransfer';
 
 let directory: string;
 const sha = (b: string) => createHash('sha256').update(b).digest('hex');
 beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), 'madar-ograf-')); });
 afterEach(() => rm(directory, { recursive: true, force: true }));
+it('requires an active worker with a matching build in a private queue', async () => {
+  const file = join(directory, '.ograf-ready');
+  expect(await graphicsWorkerStatus()).toBe('unconfigured');
+  expect(await graphicsWorkerStatus(directory)).toBe('offline');
+  await writeFile(file, '0'.repeat(40), {mode: 0o600});
+  expect(await graphicsWorkerStatus(directory)).toBe('offline');
+  await writeFile(file, graphicsWorkerBuild);
+  expect(await graphicsWorkerStatus(directory)).toBe('ready');
+  const old = new Date(Date.now() - 60_000);
+  await utimes(file, old, old);
+  expect(await graphicsWorkerStatus(directory)).toBe('offline');
+  await utimes(file, new Date(), new Date(Date.now() + 60_000));
+  expect(await graphicsWorkerStatus(directory)).toBe('offline');
+  if (process.platform !== 'win32') {
+    await writeFile(file, graphicsWorkerBuild);
+    await chmod(directory, 0o755);
+    expect(await graphicsWorkerStatus(directory)).toBe('offline');
+  }
+});
 function request(source: string, lease: string) {
   return certifyFrozenGraphicsCandidate({ id: randomUUID(), source, revision: 4, sha256: sha(source) },
     lease, graphicsWorkerBuild, graphicsWorkerQueue(directory));

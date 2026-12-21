@@ -1,4 +1,5 @@
-import { lstat, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, lstat, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
@@ -13,6 +14,25 @@ const output = z.object({
   manifestSchema: z.object({ schema: z.unknown() }).optional(),
 });
 type Job = ReturnType<typeof prepareGraphicsCertification>;
+
+// Only a consumer that passed its isolated start-up probe writes this heartbeat.
+// A configured path alone is not evidence that the renderer can accept work.
+export async function graphicsWorkerStatus(directory?: string): Promise<'unconfigured' | 'offline' | 'ready'> {
+  if (!directory) return 'unconfigured';
+  try {
+    const dir = await lstat(directory);
+    if (!dir.isDirectory() || (process.platform !== 'win32' &&
+        (dir.uid !== process.getuid?.() || (dir.mode & 0o777) !== 0o700))) return 'offline';
+    await access(directory, constants.R_OK | constants.W_OK | constants.X_OK);
+    const path = join(directory, '.ograf-ready');
+    const stat = await lstat(path);
+    if (!stat.isFile() || stat.size !== graphicsWorkerBuild.length ||
+        (process.platform !== 'win32' && (stat.uid !== dir.uid || (stat.mode & 0o077)))) return 'offline';
+    const age = Date.now() - stat.mtimeMs;
+    return age >= -5000 && age <= 30000 && await readFile(path, 'utf8') === graphicsWorkerBuild
+      ? 'ready' : 'offline';
+  } catch { return 'offline'; }
+}
 
 // A private shared volume is the only transport. The application has no access
 // to Docker, and the disposable browser has no access to the volume or network.

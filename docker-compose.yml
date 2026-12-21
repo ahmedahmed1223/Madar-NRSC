@@ -28,6 +28,8 @@ services:
     volumes:
       - nrcs-data:/data
       - nrcs-backups:/backups
+      # Independent of media, backups and the renderer. Inert without MADAR_OGRAF_WORKER_QUEUE.
+      - nrcs-ograf:/spool
     stop_grace_period: ${MADAR_STOP_GRACE_PERIOD:-70s}
     # One JSON line per API request: keep the log files bounded.
     logging:
@@ -58,4 +60,5 @@ volumes:
   #   driver: local
   #   driver_opts: { type: none, o: bind, device: /mnt/backup-disk/madar }
   nrcs-backups:
+  nrcs-ograf:
   # caddy-data:
