@@ -889,7 +889,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
       {section === 'workLog' && canManageWorkLog && <WorkLogSettings embedded />}
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
-      {section === 'ograf' && canManageOgraf && <div className={panelCls}><OgrafStudioSettings key={currentSettingsUser?.id} /></div>}
+      {section === 'ograf' && canManageOgraf && <div className={panelCls}>
+        <OgrafStudioSettings key={currentSettingsUser?.id} canChangeReviewPolicy={['ADMIN', 'SUPER_ADMIN'].includes(currentSettingsUser?.role ?? '')} />
+      </div>}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
       {section === 'system' && <SettingsPanelTarget id="security"><section className={panelCls} aria-labelledby="settings-system-title">
         <div>

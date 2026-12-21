@@ -20,7 +20,7 @@ it('enforces admin permission, exact trusted HTTPS origin, concurrent edits and 
     await request(app).get(route).expect(401);
     await editor.get(route).expect(403);
     await editor.put(route).set('X-NRCS-Client', 'web').send(options).expect(403);
-    await admin.get(route).expect(200, { ...options, studioUrl: origin + '/', allowedOrigins: [origin], workerStatus: 'unconfigured' });
+    await admin.get(route).expect(200, { ...options, requireIndependentReview: true, studioUrl: origin + '/', allowedOrigins: [origin], workerStatus: 'unconfigured' });
     const save = (data: object) => admin.put(route).set('X-NRCS-Client', 'web').send({ ...options, ...data });
     for (const studioUrl of [origin + '.evil.org', origin + ':4000', origin + '/?secret=hidden', origin + '/#hash',
       'https://user@studio.example.org', 'http://studio.example.org', 'https://news.example.org', '']) {
@@ -31,12 +31,41 @@ it('enforces admin permission, exact trusted HTTPS origin, concurrent edits and 
     const race = await Promise.all([save({}), save({})]);
     expect(race.map(r => r.status).sort()).toEqual([200, 409]);
     const current = (await admin.get(route).expect(200)).body;
-    expect(current).toEqual({ ...options, revision: 1, allowedOrigins: [origin], workerStatus: 'unconfigured', updatedAt: expect.any(String) });
+    expect(current).toEqual({ ...options, revision: 1, requireIndependentReview: true, allowedOrigins: [origin], workerStatus: 'unconfigured', updatedAt: expect.any(String) });
     expect((await editor.get(drafts)).body.studioUrl).toBe(options.studioUrl);
     const audits = db.listCollection('auditLogs').filter(r => r.d.actionType === 'GRAPHICS_STUDIO_SETTINGS_UPDATED');
     expect(audits).toHaveLength(1);
     expect(audits[0].d.userId).toBe((await admin.get('/api/v1/auth/me')).body.user.id);
     expect(JSON.stringify(audits)).not.toContain(origin);
+  } finally { close(); }
+});
+
+it('defaults legacy settings to independent review and restricts policy changes to real admins', async () => {
+  const { app, db, close } = await createTestServer(config);
+  try {
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const editor = await loginAgent(app, 'editor@akhbar.tv');
+    const id = (await editor.get('/api/v1/auth/me')).body.user.id;
+    const row = db.getRow('users', id)!;
+    db.writeRow('users', id, { ...row.d, customPermissions: ['system.settings', 'media.graphics_approve'] }, row.p, null);
+    db.setMeta('graphicsStudio.settings.v1', JSON.stringify({ ...options, revision: 7, updatedAt: new Date().toISOString() }));
+    expect((await editor.get(route).expect(200)).body.requireIndependentReview).toBe(true);
+    const save = (agent: typeof admin, data: object) => agent.put(route).set('X-NRCS-Client', 'web').send(data);
+    const change = { revision: 7, requireIndependentReview: false };
+    await save(editor, change).expect(403);
+    await save(editor, { ...options, ...change }).expect(403);
+    await save(admin, { ...change, requireIndependentReview: 'false' }).expect(400);
+    const updated = (await save(admin, change).expect(200)).body;
+    expect(updated).toMatchObject({ ...options, revision: 8, requireIndependentReview: false });
+    await save(admin, change).expect(409);
+    await save(editor, { ...options, revision: 8, enabled: false }).expect(200);
+    expect((await admin.get(route)).body).toMatchObject({ revision: 9, enabled: false, requireIndependentReview: false });
+    await save(editor, { revision: 9, requireIndependentReview: true }).expect(403);
+    await save(admin, { ...options, revision: 9, requireIndependentReview: true }).expect(200);
+    expect((await admin.get(route)).body.requireIndependentReview).toBe(true);
+    const logs = db.listCollection('auditLogs').filter(r => r.d.actionType === 'GRAPHICS_STUDIO_SETTINGS_UPDATED');
+    expect(logs).toHaveLength(3);
+    expect(logs.some(r => r.d.details.includes('المراجعة المستقلة'))).toBe(true);
   } finally { close(); }
 });
 
@@ -77,5 +106,10 @@ it('keeps native use and recovery saves available, enforces external switches an
     const response = await admin.get(route).expect(200);
     expect(response.body.workerStatus).toBe('offline');
     expect(response.text).not.toContain(directory);
+    const changed = await admin.put(route).set('X-NRCS-Client', 'web')
+      .send({ revision: 3, requireIndependentReview: false }).expect(200);
+    expect(changed.body).toMatchObject({ ...response.body, revision: 4, updatedAt: expect.any(String), requireIndependentReview: false });
+    status.mockResolvedValue('ready');
+    expect((await admin.get(drafts)).body.isolatedCertification).toBe(true);
   } finally { vi.restoreAllMocks(); close(); }
 });

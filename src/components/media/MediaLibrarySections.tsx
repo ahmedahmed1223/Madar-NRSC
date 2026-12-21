@@ -15,7 +15,7 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
   children: ReactNode; focusId?: string | null; user: User; graphicsLeave: RefObject<(() => Promise<boolean>) | null>;
 }) {
   const canUpload = RbacService.hasPermission(user, 'media.upload');
-  const canReview = RbacService.hasPermission(user, 'media.graphics_approve');
+  const reviewer = RbacService.hasPermission(user, 'media.graphics_approve') ? user : undefined;
   const studio = graphicsStudioNavigation(user);
   const showPilot = studio && focusId === 'graphics-studio';
   const uploads = canUpload && focusId === 'field-uploads' && !sharedTerminalEnabled();
@@ -32,10 +32,10 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
       <p role="status" className="text-sm text-slate-700">طابور الرفع المحلي معطّل على هذا الجهاز. استخدم الرفع المباشر من المكتبة.</p>}
     {showPilot
       ? <Suspense fallback={<p role="status">جارٍ فتح الاستوديو…</p>}>{canUpload
-        ? <GraphicsStudioDraftPilot key={JSON.stringify([user.id, user.stationId, user.departmentId])} studioUrl={studio.pilotUrl} canReview={canReview} graphicsLeave={graphicsLeave} />
+        ? <GraphicsStudioDraftPilot key={JSON.stringify([user.id, user.stationId, user.departmentId])} studioUrl={studio.pilotUrl} reviewer={reviewer} graphicsLeave={graphicsLeave} />
         : <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="text-lg font-bold">استوديو الجرافيك</h2>
-          <GraphicsStudioWorkflow key={JSON.stringify([user.id, user.stationId, user.departmentId])} canReview={canReview} />
+          <GraphicsStudioWorkflow key={JSON.stringify([user.id, user.stationId, user.departmentId])} reviewer={reviewer} />
         </section>}</Suspense>
       : <div hidden={uploads}>{children}</div>}
     {uploads && <OfflineMediaQueuePanel key={JSON.stringify([user.id, user.stationId])} userId={user.id} stationId={user.stationId ?? null} contexts={contexts} />}

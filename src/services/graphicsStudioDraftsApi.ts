@@ -26,7 +26,7 @@ export type GraphicsCandidateSummary = {
 export type GraphicsReviewItem = Pick<GraphicsCandidateSummary, 'id' | 'revision' | 'name' | 'submittedAt'> &
   { ownerId: string };
 export type GraphicsLibraryItem = Pick<GraphicsCandidateSummary, 'id' | 'revision' | 'name'> &
-  { reviewedByName: string; reviewedAt: string };
+  { reviewedByName: string; reviewedAt: string; selfApproved?: boolean };
 const reviewPath = (ownerId: string, candidateId: string) =>
   root + '/review/' + encodeURIComponent(ownerId) + '/' + encodeURIComponent(candidateId);
 
@@ -35,7 +35,7 @@ export const listGraphicsCandidates = (id: string, signal?: AbortSignal) =>
 export const stageGraphicsCandidate = (id: string, revision: number, signal?: AbortSignal) =>
   apiFetch<GraphicsCandidateSummary>(pathOf(id) + '/certification-candidates', { method: 'POST', json: { revision }, signal });
 export const listGraphicsReviewQueue = (signal?: AbortSignal) =>
-  apiFetch<{ items: GraphicsReviewItem[] }>(root + '/review-queue', { signal, cache: 'no-store' });
+  apiFetch<{ items: GraphicsReviewItem[]; canSelfApprove?: boolean }>(root + '/review-queue', { signal, cache: 'no-store' });
 export const getGraphicsReview = (ownerId: string, id: string, signal?: AbortSignal) =>
   apiFetch<GraphicsCandidateSummary & { packageSha256: string; document?: OgrafTemplateDocument }>(reviewPath(ownerId, id), { signal, cache: 'no-store' });
 export const approveGraphicsReview = (

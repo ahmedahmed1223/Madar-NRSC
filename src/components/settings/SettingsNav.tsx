@@ -30,7 +30,7 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'monitor', group: 'system', label: 'مراقبة النظام', hint: 'الجلسات النشطة والتخزين والمهام الدورية وما يحتاج تدخلاً', icon: Activity },
   { id: 'modules', group: 'system', label: 'وحدات النظام', hint: 'إتاحة وحدات العمل والميزات حسب المحطات والأقسام', keywords: 'وضع الهواء قفل البث المباشر', icon: Settings },
   { id: 'cg', group: 'system', label: 'إدارة الجرافيك', hint: 'اتصال محطات الجرافيك ورمز API واختبار الاتصال وإتاحة البث', icon: Tv },
-  { id: 'ograf', group: 'system', label: 'استوديو OGraf', hint: 'محرّر الجرافيك الخارجي وخدمة فحص القوالب المعزولة', keywords: 'الشارات البنر اعتماد القالب التصديق أوغراف OGraf Studio', icon: Layers },
+  { id: 'ograf', group: 'system', label: 'استوديو OGraf', hint: 'محرّر الجرافيك وفحص القوالب واعتمادها', keywords: 'الشارات البنر اعتماد القالب التصديق مراجعة مستقلة مراجع آخر اعتماد ذاتي أوغراف OGraf Studio', icon: Layers },
   { id: 'ai', group: 'system', label: 'الذكاء الاصطناعي', hint: 'المزوّدون ومفاتيح API والنماذج وحصص الاستخدام', keywords: 'إعدادات خدمة الذكاء الاصطناعي اتصال مفتاح مفاتيح API OpenAI Gemini OpenRouter ChatGPT', icon: BrainCircuit },
   { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الأمان والنسخ الاحتياطي والمراسلات', keywords: 'تحديث الإصدار نشر النسخة ترقية البرنامج سياسة المراسلات تعديل حذف الرسائل', icon: Settings },
   { id: 'storage', group: 'system', label: 'التخزين', hint: 'Dropbox وGoogle Drive والمجلد المشترك وجسر مدار', keywords: 'دروب بوكس دروببوكس قوقل جوجل درايف NAS تخزين سحابي AQ Tasks ربط اكيو تاسكس الأرشيف MediaDB مشهد', icon: Cloud },

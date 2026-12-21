@@ -1,5 +1,6 @@
 import { graphicsWorkerBuild, graphicsWorkerQueue, graphicsWorkerStatus } from './graphicsWorkerQueue';
-import { graphicsStudioPolicy } from './graphicsStudioSettings';
+import { graphicsStudioPolicy, isGraphicsSystemAdmin } from './graphicsStudioSettings';
+import { recordAuditEntry } from './businessAudit';
 import { readApprovedGrafPoster } from './graphicsApprovedPoster';
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
@@ -38,7 +39,7 @@ type Candidate = {
   state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed' | 'approved' | 'changes_requested';
   changeRequest?: string;
   scope?: { stationId: string; departmentId: string };
-  review?: { by: string; name: string; at: string };
+  review?: { by: string; name: string; at: string; selfApproved?: true };
   lease?: { id: string; expiresAt: number };
   artifactRef?: string;
   evidence?: Awaited<ReturnType<typeof certifyFrozenGraphicsCandidate>>['evidence'];
@@ -127,7 +128,7 @@ async function processFrozenRevision(
 export async function readVerifiedGraphicsArtifact(db: NewsroomDatabase, owner: string, id: string) {
   const verified = parseCandidates(db.getMeta(candidateKey(owner))).find(item =>
     item.id === id && item.state === 'verified_evidence');
-  if (!verified?.artifactRef || !verified.evidence) return null;
+  if (!verified || !hasVerifiedPackage(verified)) return null;
   const { packageSize, packageSha256 } = verified.evidence;
   return {
     evidence: verified.evidence,
@@ -162,9 +163,14 @@ function sameGraphicsScope(user: User, scope: NonNullable<Candidate['scope']>) {
     user.departmentId === scope.departmentId &&
     (!Array.isArray(user.stationScopeIds) || user.stationScopeIds.includes(scope.stationId));
 }
-function scopedReviewCandidate(db: NewsroomDatabase, req: Request, owner: string, id: string) {
+function hasVerifiedPackage(candidate: Candidate): candidate is Candidate & Required<Pick<Candidate, 'artifactRef' | 'evidence'>> {
+  const { evidence, artifactRef, id, revision, sha256, source } = candidate;
+  return !!artifactRef && !!evidence && typeof source === 'string' && evidence.candidateId === id && evidence.revision === revision &&
+    evidence.sourceSha256 === sha256 && createHash('sha256').update(source).digest('hex') === sha256;
+}
+
+function scopedReviewCandidate(db: NewsroomDatabase, actor: AuthContext, owner: string, id: string) {
   if (!ENTITY_ID_PATTERN.test(owner) || !z.uuid().safeParse(id).success) return null;
-  const actor = req.auth!;
   const candidate = parseCandidates(db.getMeta(candidateKey(owner))).find(item => item.id === id);
   const scope = candidate?.scope;
   const author = db.getRow('users', owner)?.d as User | undefined;
@@ -176,7 +182,7 @@ function scopedReviewCandidate(db: NewsroomDatabase, req: Request, owner: string
 
 type ApprovedGraphicsIndexItem = {
   id: string; ownerId: string; revision: number; name: string;
-  reviewedByName: string; reviewedAt: string;
+  reviewedByName: string; reviewedAt: string; selfApproved?: true;
 };
 const approvedIndexKey = (scope: NonNullable<Candidate['scope']>) =>
   'graphicsStudio.approved.scope:' + JSON.stringify([scope.stationId, scope.departmentId]);
@@ -225,7 +231,10 @@ function scopedApprovedCandidate(db: NewsroomDatabase, scope: GraphicsScope, id:
   const candidate = parseCandidates(db.getMeta(candidateKey(indexed.ownerId))).find(item =>
     item.id === id && item.state === 'approved' && item.revision === indexed.revision &&
     item.scope?.stationId === scope.stationId && item.scope?.departmentId === scope.departmentId);
-  return candidate?.artifactRef && candidate.evidence && candidate.review ? { indexed, candidate } : null;
+  if (!candidate?.review || !hasVerifiedPackage(candidate)) return null;
+  // Keep decisions valid after a policy change, but never infer an exception from an owner ID alone.
+  if (candidate.review.by === indexed.ownerId && (!candidate.review.selfApproved || !indexed.selfApproved)) return null;
+  return { indexed, candidate };
 }
 
 export const approvedOgrafReferenceSchema = z.strictObject({
@@ -263,9 +272,6 @@ export function storedEditorialOgrafEvidence(db: NewsroomDatabase, actor: AuthCo
 
 function previewDocument(candidate: Candidate) {
   if (candidate.evidence?.build !== nativeFormat) return {};
-  if (createHash('sha256').update(candidate.source).digest('hex') !== candidate.evidence.sourceSha256) {
-    throw new Error('Frozen graphics source differs from reviewed bytes');
-  }
   return { document: nativeTemplate(candidate.source) };
 }
 
@@ -345,33 +351,52 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     } catch { return res.sendStatus(409); }
   });
 
+  const maySelfApprove = (actor: AuthContext, hold = false) =>
+    isGraphicsSystemAdmin(actor.user) && actor.can('media.graphics_approve') &&
+      !graphicsStudioPolicy(db, studioUrl, workerDirectory, hold).requireIndependentReview;
+
+  // Package verification reads the file asynchronously. Recheck the session, permissions
+  // and policy afterwards, locking the session and policy when recording a decision.
+  const currentReviewer = (req: Request, owner: string, hold = false) => {
+    const { user, sessionId } = req.auth!;
+    const actor = currentBusinessActor(db, { userId: user.id, sessionId }, hold);
+    if (!actor?.can('media.view') || !actor.can('media.graphics_approve') || assignedWorkOnly(actor.can) ||
+        !moduleAllowed(actor, 'media') || (owner === user.id && !maySelfApprove(actor, hold))) return null;
+    return actor;
+  };
+
   router.get('/review-queue', requirePermission('media.graphics_approve'), (req, res) => {
     const scope = approvedIndexScope(req.auth!);
     if (!scope) return res.json({ items: [] });
+    const canSelfApprove = maySelfApprove(req.auth!);
     const items = parseReviewQueue(db.getMeta(reviewQueueKey(scope)))
-      .filter(item => item.ownerId !== req.auth!.user.id && approvedOriginalAuthorIsInScope(db, item.ownerId, scope));
-    return res.json({ items });
+      .filter(item => item.ownerId === req.auth!.user.id ? canSelfApprove : approvedOriginalAuthorIsInScope(db, item.ownerId, scope));
+    return res.json({ items, ...(canSelfApprove && { canSelfApprove }) });
   });
 
   const reviewPath = '/review/:owner/:candidate';
   const requiredReviewer = requirePermission('media.graphics_approve');
   router.get(reviewPath, requiredReviewer, (req, res) => {
     const owner = String(req.params.owner);
-    if (owner === req.auth!.user.id) return res.sendStatus(403);
-    const candidate = scopedReviewCandidate(db, req, owner, String(req.params.candidate));
+    if (owner === req.auth!.user.id && !maySelfApprove(req.auth!)) return res.sendStatus(403);
+    const candidate = scopedReviewCandidate(db, req.auth!, owner, String(req.params.candidate));
     if (!candidate) return res.sendStatus(404);
-    if (candidate.state !== 'verified_evidence' || !candidate.evidence) return res.sendStatus(409);
+    if (candidate.state !== 'verified_evidence' || !hasVerifiedPackage(candidate)) return res.sendStatus(409);
     return res.json({ ...candidateSummary(candidate), packageSha256: candidate.evidence.packageSha256, ...previewDocument(candidate) });
   });
   router.get(reviewPath + '/package', requiredReviewer, async (req, res) => {
     const owner = String(req.params.owner);
-    if (owner === req.auth!.user.id) return res.sendStatus(403);
-    const candidate = scopedReviewCandidate(db, req, owner, String(req.params.candidate));
+    if (owner === req.auth!.user.id && !maySelfApprove(req.auth!)) return res.sendStatus(403);
+    const candidate = scopedReviewCandidate(db, req.auth!, owner, String(req.params.candidate));
     if (!candidate) return res.sendStatus(404);
     try {
       const artifact = await readVerifiedGraphicsArtifact(db, owner, candidate.id);
       if (!artifact) return res.sendStatus(409);
-      if (scopedReviewCandidate(db, req, owner, candidate.id)?.state !== 'verified_evidence') return res.sendStatus(409);
+      const reviewer = currentReviewer(req, owner);
+      if (!reviewer) return res.sendStatus(403);
+      const latest = scopedReviewCandidate(db, reviewer, owner, candidate.id);
+      if (latest?.state !== 'verified_evidence' || latest.artifactRef !== candidate.artifactRef ||
+          latest.evidence?.packageSha256 !== artifact.evidence.packageSha256) return res.sendStatus(409);
       res.set('X-Content-Type-Options', 'nosniff');
       return res.attachment(artifact.evidence.build === nativeFormat ? 'madar-template.zip' : 'graphics-review.ograf.zip')
         .type('application/octet-stream').send(artifact.bytes);
@@ -379,11 +404,12 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
   });
   router.post(reviewPath, requiredReviewer, async (req, res) => {
     const owner = String(req.params.owner);
-    const actor = req.auth!.user;
-    if (owner === actor.id) return res.sendStatus(403);
+    const self = owner === req.auth!.user.id;
+    if (self && !maySelfApprove(req.auth!)) return res.sendStatus(403);
     const input = approvalInput.safeParse(req.body);
     if (!input.success) return res.sendStatus(400);
-    const candidate = scopedReviewCandidate(db, req, owner, String(req.params.candidate));
+    if (self && input.data.changeRequest !== undefined) return res.sendStatus(403);
+    const candidate = scopedReviewCandidate(db, req.auth!, owner, String(req.params.candidate));
     if (!candidate) return res.sendStatus(404);
     if (candidate.revision !== input.data.revision || candidate.evidence?.packageSha256 !== input.data.packageSha256) {
       return res.sendStatus(409);
@@ -392,17 +418,21 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       if (!await readVerifiedGraphicsArtifact(db, owner, candidate.id)) return res.sendStatus(409);
     } catch { return res.sendStatus(409); }
     const result = db.transaction(() => {
+      const reviewer = currentReviewer(req, owner, true);
+      if (!reviewer) return 'forbidden';
+      const actor = reviewer.user;
       const key = candidateKey(owner);
       const entries = parseCandidates(db.lockMeta(key));
       const index = entries.findIndex(item => item.id === candidate.id && item.revision === input.data.revision &&
         item.state === 'verified_evidence' && item.evidence?.packageSha256 === input.data.packageSha256 &&
         item.artifactRef === candidate.artifactRef);
-      if (index < 0 || !scopedReviewCandidate(db, req, owner, candidate.id)) return null;
+      if (index < 0 || !hasVerifiedPackage(entries[index]) || !scopedReviewCandidate(db, reviewer, owner, candidate.id)) return null;
       const scope = entries[index].scope;
       if (!scope) return null;
       const keyForReview = reviewQueueKey(scope);
       const pending = parseReviewQueue(db.lockMeta(keyForReview, '[]'));
-      const review = { by: actor.id, name: actor.fullName, at: new Date().toISOString() };
+      const exception = self ? { selfApproved: true as const } : {};
+      const review = { by: actor.id, name: actor.fullName, at: new Date().toISOString(), ...exception };
       if (input.data.changeRequest !== undefined) {
         const returned: Candidate = { ...entries[index], state: 'changes_requested', review, changeRequest: input.data.changeRequest };
         entries[index] = returned;
@@ -416,14 +446,18 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       const approved: Candidate = { ...entries[index], state: 'approved', review };
       const libraryItem: ApprovedGraphicsIndexItem = {
         id: approved.id, ownerId: owner, revision: approved.revision, name: approved.name,
-        reviewedByName: review.name, reviewedAt: review.at,
+        reviewedByName: review.name, reviewedAt: review.at, ...exception,
       };
       db.setMeta(libraryKey, JSON.stringify([libraryItem, ...indexed]));
       db.setMeta(keyForReview, JSON.stringify(pending.filter(item => item.id !== approved.id)));
       entries[index] = approved;
       db.setMeta(key, JSON.stringify(entries));
-      return { ...candidateSummary(approved), reviewedBy: review.by, reviewedByName: review.name, reviewedAt: review.at };
+      if (self) recordAuditEntry(db, actor, 'GRAPHICS_STUDIO_SELF_APPROVED', 'GRAPHICS_TEMPLATE', approved.id, 'INFO',
+        'اعتماد مدير النظام لقالب من إنشائه · النسخة ' + approved.revision +
+        ' · المحطة ' + scope.stationId + ' · القسم ' + scope.departmentId, req.ip);
+      return { ...candidateSummary(approved), reviewedBy: review.by, reviewedByName: review.name, reviewedAt: review.at, ...exception };
     });
+    if (result === 'forbidden') return res.sendStatus(403);
     return result ? res.json(result) : res.sendStatus(409);
   });
   router.use(requirePermission('media.upload'));
