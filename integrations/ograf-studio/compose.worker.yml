@@ -1,0 +1,51 @@
+# Raw Compose. No proxy, ports, credentials or inherited application networks.
+services:
+  broker:
+    build:
+      context: ../..
+      dockerfile: integrations/ograf-studio/Worker.Dockerfile
+      target: broker
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 64
+    cpus: 1
+    volumes:
+      - spool:/spool
+      - channel:/channel
+    healthcheck:
+      test: ["CMD","node","-e","if(Date.now()-require('fs').statSync('/spool/queue/.ograf-ready').mtimeMs>30000)process.exit(1)"]
+      interval: 10s
+      timeout: 4s
+      start_period: 110s
+      retries: 14
+  renderer:
+    build:
+      context: ../..
+      dockerfile: integrations/ograf-studio/Worker.Dockerfile
+      target: renderer
+    depends_on:
+      broker:
+        condition: service_started
+    network_mode: none
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "65534:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    pids_limit: 256
+    cpus: 2
+    shm_size: 192m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
+    volumes:
+      - channel:/channel:ro
+volumes:
+  spool:
+  channel:

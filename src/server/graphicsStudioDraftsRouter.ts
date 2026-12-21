@@ -1,4 +1,5 @@
-import { graphicsWorkerBuild, graphicsWorkerQueue } from './graphicsWorkerQueue';
+import { graphicsWorkerBuild, graphicsWorkerQueue, graphicsWorkerStatus } from './graphicsWorkerQueue';
+import { graphicsStudioPolicy } from './graphicsStudioSettings';
 import { readApprovedGrafPoster } from './graphicsApprovedPoster';
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
@@ -136,17 +137,17 @@ export async function readVerifiedGraphicsArtifact(db: NewsroomDatabase, owner: 
 
 const missing = 'مسودة الجرافيك غير موجودة.';
 
-function readProjectName(source: string, upstreamPilot: boolean): string | null {
+function readProject(source: string, upstreamPilot: boolean) {
   if (Buffer.byteLength(source, 'utf8') > maxSourceBytes) return null;
   const document = nativeTemplate(source);
-  if (document) return document.name.trim();
+  if (document) return { name: document.name.trim(), native: true };
   if (!upstreamPilot) return null;
   try {
     const result = projectEnvelope.safeParse(JSON.parse(source));
     if (!result.success) return null;
     const { mainCompositionId, compositions, name } = result.data;
     const ids = new Set(compositions.map(({ id }) => id));
-    return ids.size === compositions.length && ids.has(mainCompositionId) ? name : null;
+    return ids.size === compositions.length && ids.has(mainCompositionId) ? { name, native: false } : null;
   } catch { return null; }
 }
 
@@ -403,8 +404,12 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
   });
   router.use(requirePermission('media.upload'));
 
-  router.get('/', (req, res) => {
-    res.json({ items: parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).map(summary), studioUrl, ...(workerDirectory ? { isolatedCertification: true } : {}) });
+  router.get('/', async (req, res) => {
+    const ready = workerDirectory && await graphicsWorkerStatus(workerDirectory) === 'ready';
+    const policy = graphicsStudioPolicy(db, studioUrl, workerDirectory);
+    res.json({ items: parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).map(summary),
+      ...(policy.enabled ? { studioUrl: policy.studioUrl } : {}),
+      ...(policy.certificationEnabled && ready ? { isolatedCertification: true } : {}) });
   });
   router.get('/:id', (req, res) => {
     const draft = parseDrafts(db.getMeta(ownerKey(req.auth!.user.id))).find(item => item.id === req.params.id);
@@ -413,10 +418,11 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
   router.put('/:id', (req, res) => {
     const id = String(req.params.id);
     const input = saveInput.safeParse(req.body);
-    const name = input.success ? readProjectName(input.data.source, upstreamPilot) : null;
-    if (!ENTITY_ID_PATTERN.test(id) || !input.success || name === null) {
+    const project = input.success ? readProject(input.data.source, upstreamPilot) : null;
+    if (!ENTITY_ID_PATTERN.test(id) || !input.success || !project) {
       return res.status(400).json({ error: 'تحقّق من بنية مسودة الجرافيك وحجمها. الحد الأقصى 1 ميغابايت.' });
     }
+    const { name } = project;
     const { source, revision } = input.data;
     const key = ownerKey(req.auth!.user.id);
     const result = db.transaction(() => {
@@ -425,6 +431,12 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       if (!current && revision !== 0) return { status: 404, error: missing } as const;
       if (current && revision !== current.revision) {
         return { status: 409, error: 'حُفظت مراجعة أحدث. أعد فتح المسودة قبل الحفظ.' } as const;
+      }
+      // An open editor can still flush an existing external draft after disable.
+      // Do not let a stale client create one or convert a native draft.
+      if (!project.native && studioUrl && !graphicsStudioPolicy(db, studioUrl, workerDirectory, true).enabled &&
+          (!current || nativeTemplate(current.source))) {
+        return { status: 403, error: 'عطّل المدير إنشاء مشاريع OGraf الخارجية.' } as const;
       }
       if (!current && existing.length >= maxDrafts) {
         return { status: 409, error: 'بلغت الحد المؤقت لعدد مسودات الجرافيك.' } as const;
@@ -459,6 +471,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     if (!ENTITY_ID_PATTERN.test(id) || !parsed.success) {
       return res.status(400).json({ error: 'حدّد رقم المراجعة المحفوظة فقط.' });
     }
+    const workerReady = workerDirectory && await graphicsWorkerStatus(workerDirectory) === 'ready';
     const result = db.transaction(() => {
       const current = parseDrafts(db.lockMeta(ownerKey(owner))).find(item => item.id === id);
       if (!current) return { status: 404, error: missing } as const;
@@ -471,6 +484,12 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       const document = nativeTemplate(current.source);
       if (!document && (!upstreamPilot || (studioUrl && !workerDirectory))) {
         return { status: 400, error: 'هذا المشروع يحتاج إلى مسار تصديق خارجي معزول.' } as const;
+      }
+      if (!document && studioUrl) {
+        if (!graphicsStudioPolicy(db, studioUrl, workerDirectory, true).certificationEnabled) {
+          return { status: 403, error: 'التصديق الخارجي معطّل في إعدادات الاستوديو.' } as const;
+        }
+        if (!workerReady) return { status: 503, error: 'خدمة الفحص المعزولة غير متصلة. أعد المحاولة عند عودتها.' } as const;
       }
       if ((document || workerDirectory) && !approvedIndexScope(req.auth!)) {
         return { status: 403, error: 'يتطلب طلب التصديق محطة وقسمًا مخوّلين.' } as const;

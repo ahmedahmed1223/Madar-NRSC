@@ -1,0 +1,7 @@
+**
+!package.json
+!package-lock.json
+!integrations/ograf-studio/*.mjs
+!integrations/ograf-studio/stage-worker.sh
+!tests/fixtures/ograf-certification/**
+!tests/fixtures/ograf-output-rehearsal/arabic-two-items.ogs

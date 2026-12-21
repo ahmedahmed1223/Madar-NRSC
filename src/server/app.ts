@@ -40,6 +40,7 @@ import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { newsDeliveryRouter } from './newsDelivery';
 import { graphicsStudioDraftsRouter } from './graphicsStudioDraftsRouter';
+import { graphicsStudioSettingsRouter } from './graphicsStudioSettings';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
 import { chatEntriesRouter } from './chatEntriesRouter';
@@ -568,7 +569,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/media-archive', mediaArchiveRouter(db, audit, pilot?.evidenceLocalScorer));
   app.use('/api/v1/aq-tasks/settings', aqTasksAdminRouter(db, sync));
   app.use('/api/v1/media-projects', mediaProjectsRouter(db));
-  if (config.experimentalGraphicsStudioDrafts) app.use('/api/v1/graphics-studio/drafts', graphicsStudioDraftsRouter(db, config.graphicsUpstreamPilot, config.graphicsStudioUrl, config.graphicsWorkerQueue));
+  if (config.experimentalGraphicsStudioDrafts) {
+    app.use('/api/v1/graphics-studio/settings', graphicsStudioSettingsRouter(db, config.graphicsStudioUrl, config.graphicsWorkerQueue,
+      (actor, details, ip) => audit(actor, 'GRAPHICS_STUDIO_SETTINGS_UPDATED', 'settings', SINGLETON_ID, 'INFO', details, ip)));
+    app.use('/api/v1/graphics-studio/drafts', graphicsStudioDraftsRouter(db, config.graphicsUpstreamPilot, config.graphicsStudioUrl, config.graphicsWorkerQueue));
+  }
   app.use('/api/v1/media', mediaTranscriptionRouter(db, config, () => changeBus.emit('rev', db.currentRev())));
 
   app.use('/api/v1/media/resumable', requirePermission('media.upload'), requireModule('media'),

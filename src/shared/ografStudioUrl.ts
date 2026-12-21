@@ -11,3 +11,11 @@ export function approvedOgrafStudioUrl(value: unknown, madarOrigin: string): str
     return;
   }
 }
+
+/** Administration may change the path, never the deployment's origin allowlist. */
+export function trustedStudioAddress(value: string, origins: string[], appOrigin: string) {
+  const clean = value.trim();
+  if (!/^https:\/\//i.test(clean) || /[\s\\?#@]/.test(clean)) return;
+  const url = approvedOgrafStudioUrl(clean, appOrigin);
+  return url && url.length <= 2048 && origins.includes(new URL(url).origin) ? url : undefined;
+}

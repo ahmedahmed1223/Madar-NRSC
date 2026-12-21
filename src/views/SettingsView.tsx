@@ -1,5 +1,6 @@
 import { MessagePolicySettings } from '../components/settings/MessagePolicySettings';
 import { SettingsPanelTarget, SettingsSectionOverview } from '../components/settings/SettingsSectionOverview';
+import { OgrafStudioSettings } from '../components/settings/OgrafStudioSettings';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 import { SettingsDiscardButton } from '../components/settings/SettingsDiscardButton';
 import { SettingsFormGuardContext, type SettingsFormState } from '../hooks/useSettingsFormGuard';
@@ -170,37 +171,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   focusSourceId,
 }) => {
   const currentSettingsUser = apiService.getCurrentUser();
+  const canManageOgraf = !workLogOnly && RbacService.hasPermission(currentSettingsUser, 'system.settings');
   const canManageWorkLog = RbacService.canOpenScreen(currentSettingsUser, 'work-log-settings');
   const canManageAi = RbacService.hasPermission(currentSettingsUser, 'system.settings') &&
     ['ADMIN', 'SUPER_ADMIN'].includes(currentSettingsUser?.role ?? '');
   const [stagedForms] = useState(() => new Map<symbol, SettingsFormState>());
   const [section, setSection] = useState<SettingsSection>(() => {
     if (workLogOnly) return 'workLog';
-    if (isSettingsSection(initialSection) && (initialSection !== 'ai' || canManageAi)) return initialSection;
+    if (isSettingsSection(initialSection) && (initialSection !== 'ai' || canManageAi) && (initialSection !== 'ograf' || canManageOgraf)) return initialSection;
     // Back from a cloud provider's consent page (see StorageSettings).
     if (new URLSearchParams(window.location.search).has('storage') || getStorageTabForHash(window.location.hash)) return 'storage';
     try {
       const saved = localStorage.getItem(SETTINGS_SECTION_KEY);
-      return isSettingsSection(saved) && (saved !== 'workLog' || canManageWorkLog) && (saved !== 'ai' || canManageAi) ? saved : 'system';
+      return isSettingsSection(saved) && (saved !== 'workLog' || canManageWorkLog) && (saved !== 'ai' || canManageAi) && (saved !== 'ograf' || canManageOgraf) ? saved : 'system';
     } catch {
       return 'system';
     }
   });
   // A section asked for by another screen wins over the remembered one, and becomes the remembered one.
   useEffect(() => {
-    if (!isSettingsSection(initialSection) || (initialSection === 'ai' && !canManageAi)) return;
+    if (!isSettingsSection(initialSection) || (initialSection === 'ai' && !canManageAi) || (initialSection === 'ograf' && !canManageOgraf)) return;
     setSection(initialSection);
     try {
       localStorage.setItem(SETTINGS_SECTION_KEY, initialSection);
     } catch {
       // Private mode: the choice lasts for this visit only.
     }
-  }, [initialSection, canManageAi]);
+  }, [initialSection, canManageAi, canManageOgraf]);
   const settingsGrid = useRef<HTMLDivElement>(null);
   const settingsContent = useRef<HTMLDivElement>(null);
   const sectionPrompt = useRef(false);
   const chooseSection = async (next: SettingsSection) => {
-    if (sectionPrompt.current || (workLogOnly && next !== 'workLog') || (next === 'workLog' && !canManageWorkLog) || (next === 'ai' && !canManageAi)) return false;
+    if (sectionPrompt.current || (workLogOnly && next !== 'workLog') || (next === 'workLog' && !canManageWorkLog) || (next === 'ai' && !canManageAi) || (next === 'ograf' && !canManageOgraf)) return false;
     if (next === section) return true;
     const forms = Array.from(stagedForms.values());
     if (saving || forms.some(form => form.saving)) {
@@ -810,6 +812,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }}
         canManageWorkLog={canManageWorkLog}
         canManageAi={canManageAi}
+        canManageOgraf={canManageOgraf}
         workLogOnly={workLogOnly}
         counts={{ categories: categories.length, sources: sources.length }}
         query={settingsSearch}
@@ -886,6 +889,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
       {section === 'workLog' && canManageWorkLog && <WorkLogSettings embedded />}
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
+      {section === 'ograf' && canManageOgraf && <div className={panelCls}><OgrafStudioSettings key={currentSettingsUser?.id} /></div>}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
       {section === 'system' && <SettingsPanelTarget id="security"><section className={panelCls} aria-labelledby="settings-system-title">
         <div>

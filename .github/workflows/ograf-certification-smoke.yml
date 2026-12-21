@@ -12,6 +12,63 @@ on:
 permissions:
   contents: read
 jobs:
+  isolated-compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_FILE: integrations/ograf-studio/compose.worker.yml
+      COMPOSE_PROJECT_NAME: ograf-smoke
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Start networkless worker and verify fresh renderer for each job
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose up --build -d
+          wait_ready() {
+            for attempt in {1..70}; do
+              if docker compose exec -T broker test -f /spool/queue/.ograf-ready; then return; fi
+              sleep 2
+            done
+            docker compose logs --tail=25
+            return 1
+          }
+          wait_ready
+          for sample in valid invalid valid; do
+            lease=$(cat /proc/sys/kernel/random/uuid)
+            before=$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q renderer)")
+            docker compose exec -T broker node --input-type=module - "$lease" "$sample" <<'NODE'
+          import { readFile, writeFile, rename, unlink } from 'node:fs/promises';
+          import { createHash } from 'node:crypto';
+          import { setTimeout as wait } from 'node:timers/promises';
+          import assert from 'node:assert/strict';
+          const [lease,kind] = process.argv.slice(2);
+          const path = '/spool/queue/' + lease;
+          const source = kind === 'valid' ? await readFile('/stage/probe.ogs') : Buffer.from('{}');
+          await writeFile(path+'.new', source, { mode: 0o600 });
+          await rename(path+'.new',path+'.ogs');
+          for (let i=0;i<110;i++) {
+            const raw = await readFile(path+'.result','utf8').catch(()=>null);
+            if (!raw) { await wait(1000); continue; }
+            const result = JSON.parse(raw);
+            assert.equal(result.lease,lease);
+            if (kind === 'valid') {
+              assert.equal(result.projectSha256,createHash('sha256').update(source).digest('hex'));
+              assert.deepEqual(result.checks,['project','manifest','package','module','lifecycle']);
+            } else assert.equal(result.packageBase64,undefined);
+            await unlink(path+'.ogs');
+            await unlink(path+'.result');
+            process.exit(0);
+          }
+          throw Error('No worker receipt');
+          NODE
+            wait_ready
+            test "$before" != "$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q renderer)")"
+          done
+      - if: always()
+        run: docker compose down -v
   synthetic-certification:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
