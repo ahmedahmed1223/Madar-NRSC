@@ -11,6 +11,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Rss, RefreshCw, Search, ExternalLink, FilePlus2, CheckCircle2, AlertTriangle, Settings as SettingsIcon, Zap, Eye, BellRing, Edit2, Check, Send, ClipboardList, Tv, Plus, Trash2, Layers } from 'lucide-react';
 import { isFlashWire, watchWordHits } from '../shared/notifications';
 import { clusterWires } from '../shared/wireClustering';
+import { assistanceFor, wireSuggestion } from '../shared/editorialAssistance';
 import type { NewsItem, NewsSource, User, WireItem } from '../types';
 import { apiService, WireStatusInfo } from '../services/api';
 import { RbacService } from '../services/rbacService';
@@ -57,6 +58,8 @@ function timeAgo(iso: string, now: number): string {
 export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, currentUser, onConvert, onOpenNews, onOpenSettings, onOpenAlerts, focusWireId }) => {
   const { isClassic } = useUiStyle();
   const can = (p: string) => RbacService.hasPermission(currentUser, p);
+  const suggest = RbacService.canUseModule(currentUser, 'editorialAi') &&
+    assistanceFor(apiService.getSettings().editorialAssistance, currentUser.stationId).wireSuggestions;
   const [query, setQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [period, setPeriod] = useState<'ALL' | 'TODAY' | 'WEEK'>('ALL');
@@ -663,6 +666,10 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                       <Eye className="w-3 h-3" /> {h}
                     </span>
                   ))}
+                  {suggest && !isHandledBy(w, currentUser.id) && <span dir="auto"
+                    className="inline-flex max-w-full wrap-anywhere rounded-md bg-sky-50 px-2 py-1 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-100">
+                    مقترح تلقائيًا · {wireSuggestion(!!flash, w.categories, hits)}
+                  </span>}
                   {w.categories.slice(0, 3).map((c) => (
                     <span key={c} className="px-2 py-0.5 rounded-full bg-slate-100">
                       {c}

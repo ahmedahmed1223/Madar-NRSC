@@ -91,6 +91,13 @@ export const aiServicePreferencesSchema = z.strictObject({
     ollama: z.boolean().default(true), custom: z.boolean().default(true),
   }).default({ openai: true, gemini: true, openrouter: true, anthropic: true, deepseek: true, ollama: true, custom: true }),
   featureRoutes: z.strictObject({
+    assistant: textRoute.nullable().optional(),
+    transcription: z.discriminatedUnion('provider', [
+      z.strictObject({ provider: z.literal('openai'), model: z.literal('whisper-1') }),
+      z.strictObject({ provider: z.literal('gemini'), model: modelIds.gemini.refine(id => /^(models\/)?gemini-/i.test(id)) }),
+      z.strictObject({ provider: z.literal('local-whisper'), model: z.literal('whisper-local') }),
+    ]).nullable().optional(),
+    speech: z.enum(['browser', 'gpt-4o-mini-tts']).nullable().optional(),
     newsroom: z.partialRecord(z.enum(aiServiceFeatureModes.newsroom), textRoute.nullable()).optional(),
     programmes: z.partialRecord(z.enum(aiServiceFeatureModes.programmes), textRoute.nullable()).optional(),
   }).default({}),
@@ -100,6 +107,7 @@ export const aiServicePreferencesSchema = z.strictObject({
   textTariffs: aiServiceTextTariffs.nullable().default(null),
   finOps: aiFinOpsPolicySchema.default(defaultAiFinOpsPolicy),
   dailyRequests: count,
+  pointLimits: quotaWindow.optional(),
   roleLimits: z.record(z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/), count)
     .refine(value => Object.keys(value).length <= 128),
   scopedRequestLimits: z.strictObject({

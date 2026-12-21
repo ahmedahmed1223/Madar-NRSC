@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
@@ -97,9 +97,10 @@ it('freezes the exact owner revision once for certification without approving it
   const snapshots = JSON.parse(server.db.getMeta('graphicsStudio.candidates.owner:' + owner)!);
   expect(snapshots[1]).toMatchObject({
     id: first.body.id,
-    source,
     sha256: createHash('sha256').update(source, 'utf8').digest('hex'),
   });
+  expect(snapshots[1]).not.toHaveProperty('source');
+  expect(server.db.listMetadataWithPrefix('graphicsStudio.source:').some(row => row.value === source)).toBe(true);
 });
 
 it('leases the frozen revision once and records evidence without approving the draft', async () => {
@@ -462,7 +463,15 @@ it('pins only a currently approved in-scope Studio revision to a bulletin story'
   expect(await save({ ...ref, revision: 2 })).toMatchObject({ ok: false, code: 'FORBIDDEN' });
   expect(await save({ ...ref, url: 'https://example.invalid/' })).toMatchObject({ ok: false, code: 'INVALID' });
   const beforeParent = server.db.getRow('bulletins', bulletinId)!;
+  const copies = [1,2].map(layer => ({ id: randomUUID(), reference: ref, layer, hidden: false,
+    values: [{ key: 'guest', text: 'اسم الضيف ' + layer }] }));
+  expect(await save(null, { ografInstances: copies })).toMatchObject({ ok: true });
+  expect(current().d.ografInstances).toEqual(copies);
+  expect(await save(null, { ografInstances: copies.map(item => ({...item, reference: {...ref, revision: 99}})) }))
+    .toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  expect(await save(null, { ografInstances: [] })).toMatchObject({ ok: true });
   server.db.writeRow('bulletins', bulletinId, { ...beforeParent.d, stationId: 'other-bureau' }, beforeParent.p, null);
+  expect(await save(null, { ografInstances: copies })).toMatchObject({ ok: false, code: 'FORBIDDEN' });
   expect(await save(ref)).toMatchObject({ ok: false, code: 'FORBIDDEN' });
   server.db.writeRow('bulletins', bulletinId, { ...beforeParent.d, status: 'ON_AIR' }, beforeParent.p, null);
   const beforeAirEdit = current();
@@ -587,6 +596,18 @@ it('pins approved Studio graphics to an episode segment only during preparation 
   server.db.writeRow('programs', programId, { ...prog.d, stationId: undefined, ownerStationId: undefined }, prog.p, null);
   expect(await save(ref, { stationId: 'gaza' })).toMatchObject({ ok: false, code: 'FORBIDDEN' });
   server.db.writeRow('programs', programId, prog.d, prog.p, null);
+  const setInstances = async (items: unknown[]) => {
+    const prev = current();
+    const res = await author.post('/api/v1/data/sync').set(header, 'web').send({
+      ops: [{ c: 'episodes', id, op: 'upsert', baseV: prev.v, d: { ...prev.d, rundown: [{ ...segment, ografInstances: items }] } }],
+    }).expect(200);
+    return res.body.results[0];
+  };
+  const appearances = [1,2].map(layer => ({ id: randomUUID(), reference: ref, layer, hidden: false, values: [] }));
+  expect(await setInstances(appearances)).toMatchObject({ ok: true });
+  expect(current().d.rundown[0].ografInstances).toEqual(appearances);
+  expect(await setInstances([appearances[1], appearances[1]])).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(await setInstances([])).toMatchObject({ ok: true });
   expect(await save(ref)).toMatchObject({ ok: true });
   expect(current().d.rundown[0].approvedOgraf).toEqual(ref);
   await author.put(draft).set(header, 'web').send({ revision: 1, source: fixture('نسخة غير معتمدة') }).expect(200);
@@ -686,7 +707,12 @@ it('pins approved Studio graphics to an episode segment only during preparation 
   expect(await saveNews({ approvedOgrafUsage: secondUsage, stationId: 'other-bureau' }))
     .toMatchObject({ ok: false, code: 'FORBIDDEN' });
   expect(newsRow()).toEqual(baseline);
-  expect(await saveNews({ approvedOgrafUsage: { ...secondUsage, values: [] } })).toMatchObject({ ok: true });
+  const guestCues = [1,2].map(layer => ({ id: randomUUID(), reference: secondUsage.reference, layer, hidden: false,
+    values: [{ key: 'guest', text: 'ضيف ' + layer }] }));
+  expect(await saveNews({ ografInstances: guestCues })).toMatchObject({ ok: true });
+  expect(await saveNews({ ografInstances: undefined })).toMatchObject({ ok: true });
+  expect(newsRow().d.ografInstances).toEqual(guestCues);
+  expect(await saveNews({ ografInstances: [], approvedOgrafUsage: { ...secondUsage, values: [] } })).toMatchObject({ ok: true });
   expect(await saveNews({ status: 'UNDER_REVIEW' })).toMatchObject({ ok: false, code: 'INVALID' });
   expect(await saveNews({ approvedOgrafUsage: secondUsage })).toMatchObject({ ok: true });
   expect(await saveNews({ content: 'نص معدل من محرر متوافق لاختبار حفظ اسم الضيف مع بقاء العنوان والمصدر في النسخة نفسها.' }, true)).toMatchObject({ ok: true });

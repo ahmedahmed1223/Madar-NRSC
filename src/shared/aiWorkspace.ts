@@ -9,6 +9,7 @@ export const aiWorkspaceDraftSchema = z.strictObject({ version: z.int().min(0), 
 export type AiWorkspaceDraft = z.infer<typeof aiWorkspaceDraftSchema>;
 
 export const aiWorkspaceThreadSchema = z.strictObject({
+  supervised: z.literal(true).optional(),
   id: aiWorkspaceThreadId,
   title: aiWorkspaceThreadTitle,
   state: aiWorkspaceThreadState,
@@ -20,9 +21,19 @@ export const aiWorkspaceThreadSchema = z.strictObject({
 export type AiWorkspaceThread = z.infer<typeof aiWorkspaceThreadSchema>;
 
 export const createAiWorkspaceThreadSchema = z.strictObject({
+  supervisionAcknowledged: z.literal('notice-v1').optional(),
   requestId: z.uuid(),
   title: aiWorkspaceThreadTitle.default(aiWorkspaceDefaultThreadTitle),
 });
+
+export const supervisionNotice = 'يستطيع مدير النظام في محطتك وقسمك قراءة رسائلك والردود في هذه المحادثة بعد تسجيل سبب الاطلاع. لا يشمل ذلك المسودات غير المرسلة أو المحادثات المؤقتة.';
+export const oversightReasons = {
+  quality: 'مراجعة جودة الردود',
+  incident: 'التحقق من بلاغ موثّق',
+  compliance: 'التحقق من الالتزام بالسياسة التحريرية',
+};
+export type OversightThread = { id: string; ownerId: string; name: string; updatedAt: string };
+export type OversightRead = { threads?: OversightThread[]; next?: string; turns?: { input: string; output: string; createdAt: number }[] };
 
 export const forkAiWorkspaceThreadSchema = z.strictObject({
   requestId: z.uuid(),

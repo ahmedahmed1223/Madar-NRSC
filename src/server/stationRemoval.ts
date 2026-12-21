@@ -87,6 +87,10 @@ export function removeStation(db: NewsroomDatabase, stationId: string, replaceme
     const remaining = stations.filter((s) => s.id !== stationId).map((s) => (s.linkedIds ? { ...s, linkedIds: s.linkedIds.filter((id) => id !== stationId) } : s));
     const groups = stationGroupsOf(settings).map((g) => ({ ...g, stationIds: g.stationIds.filter((id) => id !== stationId) }));
     const next: any = { ...settings, stations: remaining, stationsArchive: archiveRemovedStations(stations, remaining, stationsArchiveOf(settings)) };
+    if (settings.editorialAssistance) {
+      next.editorialAssistance = { ...settings.editorialAssistance };
+      delete next.editorialAssistance[stationId];
+    }
     if (settings.editorialByStation) {
       next.editorialByStation = { ...settings.editorialByStation };
       delete next.editorialByStation[stationId];

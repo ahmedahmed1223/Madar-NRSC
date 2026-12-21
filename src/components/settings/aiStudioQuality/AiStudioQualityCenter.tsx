@@ -1,4 +1,6 @@
 import { confirmDialog } from '../../../services/dialogs';
+import { EditorialPolicyEditor } from './EditorialPolicyEditor';
+import type { StationPolicy } from '../../../shared/aiEditorialPolicy';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '../../../services/http';
 import { useUnsavedChangesGuard } from '../../../hooks/useUnsavedChangesGuard';
@@ -16,7 +18,7 @@ type Aggregate = { scope: Scope; suppressed: boolean; reviewCount: number; score
 type RunEvaluation = { runLabel:'baseline'|'candidate-1'|'candidate-2'; modelLabel:string; promptKey?:string; promptVersion?:number };
 type ComparisonRun = { evaluation:RunEvaluation; suppressed:boolean; reviewCount:number; scores?:Record<QualityDimension,number> };
 type Comparison = { scope:Scope; sampleCount:number; runs:ComparisonRun[] };
-type Snapshot = { revision: number; scopes: Record<Domain,{stationId:string;departmentId:string}|null>; prompts: Prompt[]; exemplars: Exemplar[]; aggregates:Aggregate[]; comparisons: Comparison[]; permissions: Record<Domain,{manage:boolean;review:boolean}> };
+type Snapshot = { revision: number; policies?: StationPolicy[]; scopes: Record<Domain,{stationId:string;departmentId:string}|null>; prompts: Prompt[]; exemplars: Exemplar[]; aggregates:Aggregate[]; comparisons: Comparison[]; permissions: Record<Domain,{manage:boolean;review:boolean}> };
 const post = (action: object) => apiFetch<{ success: boolean; data?: Snapshot; error?: string }>('/api/v1/ai-studio/governance', { method: 'POST', body: JSON.stringify(action), headers: { 'Content-Type': 'application/json' } });
 const panel = 'min-w-0 rounded-xl border border-slate-200 bg-white p-4';
 const button = 'min-h-11 rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50';
@@ -108,6 +110,9 @@ export function AiStudioQualityCenter({ onDirtyChange, inbox = false }: { inbox?
       <h2 className="text-xl font-bold">{inbox ? 'مراجعة التعليمات التحريرية' : 'التعليمات التحريرية ومركز الجودة'}</h2>
       <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-700">إدارة نسخ التعليمات ومراجعة أمثلة تحريرية مختارة وقياسها بشريًا أو مقارنة استجابات المزوّدين المصرّح بها.</p>
     </header>
+    {!inbox && data?.policies?.map(policy => <EditorialPolicyEditor
+      key={JSON.stringify([policy.stationId, policy.domain, policy.revision])} policy={policy} examples={approved}
+      busy={busy} publish={action => void save(action)} />)}
     {!inbox && <nav className="flex flex-wrap gap-2" aria-label="أقسام مركز الجودة">{([['prompts','التعليمات'],['exemplars','الأمثلة التحريرية'],['quality','مراجعة الجودة'],['compare','مقارنة النماذج']] as const).filter(([id])=>id==='prompts'?data?.permissions.news.manage||data?.permissions.programmes.manage||data?.permissions.news.review||data?.permissions.programmes.review:id==='exemplars'?data?.permissions.news.manage||data?.permissions.programmes.manage||data?.permissions.news.review||data?.permissions.programmes.review:data?.permissions.news.review||data?.permissions.programmes.review).map(([id,label])=><button key={id} type="button" className={tab===id?primary:button} aria-pressed={tab===id} onClick={()=>void selectTab(id)}>{label}</button>)}</nav>}
     {error && <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900">{error} <button className="underline" onClick={()=>void refresh()}>إعادة القراءة</button></div>}
     {!data && !error && <p role="status" className={panel}>جارٍ تحميل بيانات النطاق المصرّح…</p>}

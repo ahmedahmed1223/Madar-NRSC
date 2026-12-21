@@ -66,6 +66,7 @@ export interface AiUsageClassifications {
 
 interface UsageTotals {
   requests: number;
+  points?: number;
   attempts: number;
   outcomes: { success: number; failure: number; unknown: number };
   latency?: AiUsageLatency;

@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ImagePlus } from 'lucide-react';
+import type { GraphicEntrance } from '../../shared/ografTemplateDocument';
 import { ArrowDown, ArrowUp, Grid2X2, Scan, Undo2, Redo2, CopyPlus, AlignCenterHorizontal, AlignCenterVertical, Copy, Save, Square, Trash2, Type } from 'lucide-react';
 import { ografCanvasSizes, type OgrafTemplateDocument, type OgrafTemplateLayer } from '../../shared/ografTemplateDocument';
 import { GraphicsTimeline } from './GraphicsTimeline';
@@ -39,6 +41,15 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
   const [time, setTime] = useState(doc.layers.at(-1)?.startMs ?? 0);
   const [safeArea, setSafeArea] = useState(true);
   const [snap, setSnap] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [imageError, setImageError] = useState('');
+  const picker = useRef<HTMLInputElement>(null);
+  const current = useRef<Doc | null>(doc);
+  useEffect(() => {
+    current.current = busy ? null : doc;
+    return () => { current.current = null; };
+  }, [doc, busy]);
   const past = useRef<Doc[]>([]);
   const future = useRef<Doc[]>([]);
   const interaction = useRef(false);
@@ -79,6 +90,43 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
     setId(fresh.id);
     setTime(0);
   };
+  const addLogo = async (file: File) => {
+    setImageError('');
+    if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+      setImageError('اختر صورة PNG أو JPEG أو WebP حتى ٥ ميغابايت.');
+      return;
+    }
+    setReading(true);
+    try {
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement('canvas');
+      try {
+        const scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error();
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      } finally { bitmap.close(); }
+      const png = canvas.toDataURL('image/png').split(',')[1];
+      if (!png || atob(png).length > 262144) {
+        setImageError('تجاوزت الصورة بعد التحويل ٢٥٦ كيلوبايت. اختر شعارًا بأبعاد أصغر.');
+        return;
+      }
+      if (current.current !== doc) {
+        setImageError('تغيّر القالب أثناء قراءة الصورة. أعد اختيار الشعار.');
+        return;
+      }
+      const ratio = Math.min(1, 280 / Math.max(canvas.width, canvas.height));
+      const logo: Layer = { kind: 'logo', id: 'l' + crypto.randomUUID(), png, x: 80, y: 80,
+        width: Math.max(1, Math.round(canvas.width * ratio)), height: Math.max(1, Math.round(canvas.height * ratio)),
+        startMs: 0, endMs: Math.max(10000, ...doc.layers.map(l => l.endMs)) };
+      onChange({ ...doc, layers: [...doc.layers, logo] });
+      setId(logo.id);
+      setTime(0);
+    } catch { setImageError('تعذّرت قراءة صورة الشعار. جرّب ملفًا آخر.'); }
+    finally { setReading(false); }
+  };
   const reorder = (offset: number) => {
     const layers = [...doc.layers];
     layers.splice(index, 1);
@@ -100,7 +148,7 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
       if (busy || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); restore(e.shiftKey); }
     }}
-    className="min-w-0 space-y-3 border-t border-slate-200 pt-3 text-sm" disabled={busy}>
+    className="min-w-0 space-y-3 border-t border-slate-200 pt-3 text-sm" disabled={busy || reading}>
     <legend className="sr-only">تحرير القالب</legend>
     <div className="flex flex-wrap items-end gap-2">
       <label className="min-w-0 grow basis-48">اسم القالب
@@ -121,15 +169,24 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
           <button type="button" className={action} title="إعادة" aria-label="إعادة" disabled={!future.current.length} onClick={() => restore(true)}><Redo2 size={16}/></button>
           <button className={action} type="button" disabled={doc.layers.length >= 48} onClick={() => add('text')}><Type size={16} />إضافة نص</button>
           <button className={action} type="button" disabled={doc.layers.length >= 48} onClick={() => add('shape')}><Square size={16} />إضافة مستطيل</button>
+          <input type="file" hidden ref={picker} accept="image/png,image/jpeg,image/webp" onChange={e => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void addLogo(file);
+          }} />
+          <button type="button" className={action} disabled={doc.layers.length >= 48} onClick={() => picker.current?.click()}>
+            <ImagePlus size={16}/>{reading ? 'تجهيز الشعار…' : 'إضافة شعار'}
+          </button>
           <button type="button" className={action + ' ms-auto aria-pressed:bg-blue-100 aria-pressed:text-blue-900'} aria-pressed={safeArea} title="إظهار المساحة الآمنة" onClick={() => setSafeArea(!safeArea)}><Scan size={16}/>المساحة الآمنة</button>
           <button type="button" className={action + ' aria-pressed:bg-blue-100 aria-pressed:text-blue-900'} aria-pressed={snap} title="محاذاة مع الشبكة" onClick={() => setSnap(!snap)}><Grid2X2 size={16}/>الشبكة</button>
         </div>
-        <GraphicsCanvas showSafeArea={safeArea} snapToGrid={snap} onResize={(target, box) => update(box, target)} document={doc} timeMs={Math.min(time, duration - 1)} selected={id} onMove={(target, x, y) => {
+        {imageError && <p role="alert" className="text-rose-700 dark:text-rose-300">{imageError}</p>}
+        <GraphicsCanvas animate={playing && !window.matchMedia('(prefers-reduced-motion: reduce)').matches} showSafeArea={safeArea} snapToGrid={snap} onResize={(target, box) => update(box, target)} document={doc} timeMs={Math.min(time, duration - 1)} selected={id} onMove={(target, x, y) => {
           setId(target);
           const original = doc.layers.find(l => l.id === target);
           if (original?.x !== x || original?.y !== y) update({ x, y }, target);
         }} />
-        <GraphicsTimeline doc={doc} time={time} selectedId={id} busy={busy} onChange={onChange} onTime={setTime} onSelect={setId} />
+        <GraphicsTimeline onPlaying={setPlaying} doc={doc} time={time} selectedId={id} busy={busy} onChange={onChange} onTime={setTime} onSelect={setId} />
       </div>
       {layer && layer.kind !== 'image' && <div className="min-w-0 space-y-2 rounded-lg bg-slate-50 p-2">
         <div className="flex flex-wrap items-center justify-between gap-1">
@@ -173,7 +230,17 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
           </div>
         </>}
         <div className="grid grid-cols-2 gap-2">
-          <label>اللون<input type="color" className={control} value={layer.color} onChange={e => update({ color: e.target.value })} /></label>
+          <label>حركة الدخول<select className={control} value={layer.entrance ?? ''} onChange={e => update({
+            entrance: (e.target.value || undefined) as GraphicEntrance | undefined,
+            entranceMs: e.target.value ? layer.entranceMs ?? 320 : undefined,
+          })}>
+            <option value="">دون حركة</option><option value="fade">تلاشي تدريجي</option>
+            <option value="slideRight">من اليمين</option><option value="slideUp">من الأسفل</option>
+            <option value="reveal">كشف تدريجي</option>
+          </select></label>
+          {layer.entrance && <label>المدة (مللي ثانية)<input className={control} type="number" min={80} max={3000}
+            value={layer.entranceMs ?? 320} onChange={e => update({ entranceMs: Number(e.target.value) })}/></label>}
+          {layer.kind !== 'logo' && <label>اللون<input type="color" className={control} value={layer.color} onChange={e => update({ color: e.target.value })} /></label>}
           {layer.kind === 'text' && number('حجم الخط', 'fontSize', 8, 240)}
           {number('من اليسار', 'x', 0, width - layer.width)}{number('من الأعلى', 'y', 0, height - layer.height)}
           {number('العرض', 'width', 1, width - layer.x)}{number('الارتفاع', 'height', 1, height - layer.y)}

@@ -6,6 +6,9 @@ import { ografEditorialFieldsSchema, ografEditorialUsageSchema, ografEditorialVa
 import type { ApprovedOgrafReference } from '../../shared/ografStory';
 import type { OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
 import { OgrafRehearsalPreview } from './OgrafRehearsalPreview';
+import { sourceValue, type GraphicSources } from './ografInstanceDraft';
+
+export type ApprovedDefinition = { fields: OgrafEditorialFields; document?: OgrafTemplateDocument };
 
 export type StoryGrafDraft = {
   mode: 'static' | 'timed';
@@ -24,6 +27,8 @@ type Props = {
   uploadId?: string;
   context?: 'story' | 'segment' | 'news' | 'library';
   onDuplicate?: (document: OgrafTemplateDocument) => void;
+  definition?: ApprovedDefinition;
+  sources?: GraphicSources;
 };
 
 const inputClass = 'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900';
@@ -43,13 +48,14 @@ function ApprovedOgrafStill({ reference }: { reference: ApprovedOgrafReference }
   </div>;
 }
 
-export function ApprovedOgrafFields({ reference, draft, onChange, editable, onReadiness, uploadId, context = 'story', onDuplicate }: Props) {
+export function ApprovedOgrafFields({ reference, draft, onChange, editable, onReadiness, uploadId, context = 'story', onDuplicate, definition, sources }: Props) {
   type Result = { document?: Awaited<ReturnType<typeof getApprovedGraphicsFields>>['document']; key: string; fields: OgrafEditorialFields | null; failed?: boolean };
   const key = JSON.stringify([reference.candidateId, reference.revision]);
   const [result, setResult] = useState<Result>();
   const [attempt, setAttempt] = useState(0);
   const [rehearsing, setRehearsing] = useState(false);
   useEffect(() => {
+    if (definition) return;
     const controller = new AbortController();
     setRehearsing(false);
     setResult(undefined);
@@ -59,8 +65,8 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, onRe
       setResult({ key, document: parsed && parsed.success ? response.document : undefined, fields: parsed && parsed.success ? parsed.data : null });
     }).catch(() => { if (!controller.signal.aborted) setResult({ key, fields: null, failed: true }); });
     return () => controller.abort();
-  }, [attempt, key, reference.candidateId, reference.revision]);
-  const active = result?.key === key ? result : undefined;
+  }, [attempt, key, reference.candidateId, reference.revision, definition]);
+  const active: Result | undefined = definition ? { ...definition, key } : result?.key === key ? result : undefined;
   const current = draft ?? { mode: 'static', start: '', end: '', values: [] };
   useEffect(() => {
     if (!onReadiness) return;
@@ -71,12 +77,13 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, onRe
   }, [active, draft, onReadiness]);
   const exactVideo = uploadId && uploadId === current.uploadId;
   return <fieldset className="min-w-0 space-y-2 rounded-xl border border-slate-200 p-3">
-    <legend className="px-1 text-xs font-bold text-slate-700">{context === 'story' ? 'حقول القالب وتوقيته' : 'حقول القالب'}</legend>
+    <legend className="px-1 text-xs font-bold text-slate-700">{sources ? 'حقول العنصر ومعاينته' : context === 'story' ? 'حقول القالب وتوقيته' : 'حقول القالب'}</legend>
     {!active && <p role="status" className="text-xs text-slate-600">جارٍ تحميل حقول المراجعة المعتمدة…</p>}
     {active?.failed && <p role="alert" className="text-xs text-slate-600">تعذّر جلب تعريف الحقول. لن تُحذف القيم المحفوظة.{' '}
       <button type="button" className="text-blue-700 underline" onClick={() => setAttempt(n => n + 1)}>إعادة محاولة تحميل الحقول</button>
     </p>}
     {active && !active.failed && !active.fields && <p className="text-xs text-slate-600">حقول هذه المراجعة غير متاحة للتحرير.</p>}
+    <div className={sources ? 'grid min-w-0 items-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))]' : 'space-y-2'}>
     {active?.document ? !rehearsing && <figure className="w-full max-w-lg">
       <GraphicsPreview key={key} document={active.document} values={draft?.values ?? []} />
       <figcaption className="text-xs text-slate-600">معاينة القالب بالقيم الحالية</figcaption>
@@ -84,14 +91,26 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, onRe
     {context === 'library' && active?.document && onDuplicate &&
       <button type="button" className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900"
         onClick={() => onDuplicate(active.document)}>نسخ إلى مسوداتي</button>}
-    {active?.fields && <>
-      {active.fields.map(field => <label key={field.key} className="block text-xs font-bold text-slate-700">
+    {active?.fields && <div className="min-w-0 space-y-2">
+      {active.fields.map(field => {
+        const source = sources && sourceValue(field, sources);
+        const value = current.values.find(item => item.key === field.key)?.text ?? '';
+        const setValue = (text: string) => onChange({ ...current, values: [...current.values.filter(item => item.key !== field.key),
+          ...(text ? [{ key: field.key, text }] : [])] });
+        return <div key={field.key}><label className="block text-xs font-bold text-slate-700">
         {field.label}{field.required ? ' (مطلوب للمراجعة)' : ''}
         <input className={inputClass} dir="auto" readOnly={!editable} maxLength={field.maxLength}
-          value={current.values.find(item => item.key === field.key)?.text ?? ''}
-          onChange={event => onChange({ ...current, values: [...current.values.filter(item => item.key !== field.key),
-            ...(event.target.value ? [{ key: field.key, text: event.target.value }] : [])] })} />
-      </label>)}
+          value={value} onChange={event => setValue(event.target.value)} />
+      </label>
+      {sources && <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+        <span>{[...value.trim()].length} من {field.maxLength} حرفًا{field.minLength ? ' · الحد الأدنى ' + field.minLength : ''}</span>
+        {editable && source && source !== value && <button type="button" className="min-h-10 text-blue-800 underline"
+          aria-label={'استخدام قيمة المصدر لحقل ' + field.label} onClick={() => setValue(source)}>استخدام قيمة المصدر</button>}
+      </div>}
+      </div>})}
+    </div>}
+    </div>
+    {active?.fields && <>
       <button type="button" aria-expanded={rehearsing} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold text-blue-800"
         onClick={() => setRehearsing(open => !open)}>
         {rehearsing ? 'إغلاق البروفة' : 'بروفة خارج الهواء'}

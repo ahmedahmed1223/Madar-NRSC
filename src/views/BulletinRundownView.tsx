@@ -1,4 +1,7 @@
 import { downloadApprovedOgrafPackage } from '../services/ografPackage';
+import { OgrafRundownSummary } from '../components/bulletins/OgrafRundownSummary';
+import { OgrafBundleExport } from '../components/bulletins/OgrafBundleExport';
+import { AiReviewBadge } from '../components/editor/AiHumanReview';
 import { WireStoryDraftModal } from '../components/news/WireStoryDraftModal';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
 import { StoryClipLink } from '../components/bulletins/StoryClipLink';
@@ -509,7 +512,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
         await confirmedWrite('bulletinStories', storyId);
         if (approve) {
           const story = apiService.getBulletinStories(bulletin.id).find((x) => x.id === storyId);
-          if (story && isApprover(bulletin, actor, story)) {
+          if (story && !story.aiAssisted && isApprover(bulletin, actor, story)) {
             if (story.status === 'DRAFT' && !(await saveStoryConfirmed(story, { status: 'READY' }))) throw new Error('تعذر إرسال القصة للاعتماد');
             const ready = apiService.getBulletinStories(bulletin.id).find((x) => x.id === storyId) || story;
             if (await saveStoryConfirmed(ready, { status: 'APPROVED' })) signed++;
@@ -656,6 +659,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
             <button type="button" onClick={() => setPrompter(true)} className="flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">
               <Type className="w-4 h-4" /> الملقن
             </button>
+            <OgrafBundleExport key={bulletinId} stories={air} />
             <ExportMenu
               items={[
                 { id: 'rundown', label: 'رانداون النشرة', hint: 'البداية وBack والمدد والشارات — للمخرج والكنترول', build: () => bulletinRundownDoc(bulletin, all, docContext()) },
@@ -972,6 +976,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                     )}
                     </div>
                     <div className="flex flex-wrap gap-1 mt-0.5">
+                      <AiReviewBadge item={s} />
+                      <OgrafRundownSummary items={s.ografInstances} primary={!!s.approvedOgraf} duration={s.clipSeconds || s.manualSeconds} />
                       <span className="sm:hidden text-xs font-semibold text-blue-700" title={t.code}>{t.name}</span>
                       {!s.floated && !s.killed && <RundownSignals signals={storySignals(s, readinessIssues, signalsContext)} />}
                       {s.floated && <span className="text-2xs font-bold text-slate-500">عائمة (خارج التوقيت)</span>}
@@ -1018,6 +1024,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                           title="تغيير حالة القصة"
                           onChange={async (e) => {
                             const to = e.target.value as BulletinStory['status'];
+                            if (to === 'APPROVED' && s.aiAssisted) { setEditing(s); return; }
                             let returnNote: string | undefined;
                             if (to === 'DRAFT' && (approver || s.writerId !== currentUser.id)) {
                               returnNote = (await promptDialog({ title: 'إعادة القصة للتعديل', message: s.slug,
@@ -1086,7 +1093,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                         <button
                           type="button"
                           disabled={batchApproval.busy}
-                          onClick={() => toggle(s, { status: 'APPROVED' }, approvalProgress(bulletin, s).total - approvalProgress(bulletin, s).done > 1 ? `سُجّل اعتمادك لـ«${s.slug}»؛ بانتظار الخطوة التالية` : `اعتُمدت «${s.slug}» للهواء`)}
+                          onClick={() => s.aiAssisted ? setEditing(s) : toggle(s, { status: 'APPROVED' }, approvalProgress(bulletin, s).total - approvalProgress(bulletin, s).done > 1 ? `سُجّل اعتمادك لـ«${s.slug}»؛ بانتظار الخطوة التالية` : `اعتُمدت «${s.slug}» للهواء`)}
                           aria-label={`اعتماد ${s.slug} (${approvalProgress(bulletin, s).nextName})`}
                           title={`اعتماد: ${approvalProgress(bulletin, s).nextName}`}
                           className="inline-flex items-center justify-center min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 rounded-lg text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"

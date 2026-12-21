@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "../../services/http";
+import { confirmDialog } from "../../services/dialogs";
 import {
 	type AiWorkspaceDraft,
 	type AiWorkspaceThread,
@@ -8,7 +9,7 @@ import {
 } from "../../shared/aiWorkspace";
 
 type ThreadState = "active" | "archived";
-type ListResponse = { data: AiWorkspaceThread[] };
+type ListResponse = { data: AiWorkspaceThread[]; canReview?: boolean };
 type ThreadResponse = { data: AiWorkspaceThread };
 type DraftResponse = { data: AiWorkspaceDraft };
 
@@ -52,6 +53,7 @@ function readPending(key: string): { requestId: string; title: string } | null {
 }
 
 export interface UseAiWorkspaceThreadsResult {
+	canReview?: boolean;
 	threads: AiWorkspaceThread[];
 	state: ThreadState;
 	query: string;
@@ -101,6 +103,7 @@ export function useAiWorkspaceThreads(
 	projectId?: string,
 ): UseAiWorkspaceThreadsResult {
 	const [threads, setThreads] = useState<AiWorkspaceThread[]>([]);
+	const [canReview, setCanReview] = useState(false);
 	const [state, setState] = useState<ThreadState>("active");
 	const [query, setQuery] = useState("");
 	const [loading, setLoading] = useState(false);
@@ -154,6 +157,7 @@ export function useAiWorkspaceThreads(
 		async (options?: { state?: ThreadState; query?: string }) => {
 			const current = ++sequence.current;
 			if (!enabled || !userId || !dbScope) {
+				setCanReview(false);
 				setThreads([]);
 				setLoading(false);
 				return [];
@@ -178,8 +182,10 @@ export function useAiWorkspaceThreads(
 						})
 					: [];
 				if (current === sequence.current) setThreads(rows);
+				if (current === sequence.current) setCanReview(response?.canReview === true && !projectId);
 				return rows;
 			} catch (cause) {
+				if (current === sequence.current) setCanReview(false);
 				if (current === sequence.current)
 					setError(
 						cause instanceof Error ? cause.message : "تعذّر تحميل المحادثات.",
@@ -419,10 +425,20 @@ export function useAiWorkspaceThreads(
 			setLoading(true);
 			setError(null);
 			try {
-				const response = await apiFetch<ThreadResponse>(
-					withAiProjectScope("/api/v1/ai-workspace/threads", projectId),
-					{ method: "POST", json: operation },
-				);
+				const path = withAiProjectScope("/api/v1/ai-workspace/threads", projectId);
+				const openingScope = scopeRef.current;
+				let response: ThreadResponse;
+				try {
+					response = await apiFetch<ThreadResponse>(path, { method: "POST", json: operation });
+				} catch (error) {
+					if (!(error instanceof ApiError) || error.code !== "AI_SUPERVISION_NOTICE" || projectId) throw error;
+					const confirmed = await confirmDialog({ title: "المحادثة خاضعة للإشراف", message: error.message,
+						confirmLabel: "فهمت، إنشاء المحادثة", cancelLabel: "إلغاء", focusCancel: true });
+					if (!confirmed || openingScope !== scopeRef.current) return null;
+					response = await apiFetch<ThreadResponse>(path, {
+						method: "POST", json: { ...operation, supervisionAcknowledged: "notice-v1" },
+					});
+				}
 				const thread = aiWorkspaceThreadSchema.parse(response?.data);
 				pendingCreate.current = null;
 				try {
@@ -480,6 +496,7 @@ export function useAiWorkspaceThreads(
 
 	return {
 		threads,
+		canReview,
 		state,
 		query,
 		setState,

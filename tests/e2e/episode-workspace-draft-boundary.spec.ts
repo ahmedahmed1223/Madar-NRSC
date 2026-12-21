@@ -123,7 +123,8 @@ test('script, brief and topic drafts recover only in the verified episode databa
       await expect(restoredScript).toBeEditable();
       await restoredScript.fill(offlineScript);
       const scriptKey = 'madar-form-draft:v1:episode-workspace:' + JSON.stringify([original.dbId, actor.id, id]) + ':script';
-      expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key) || '{}').value, scriptKey)).toBe(offlineScript);
+      expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key) || '{}').value, scriptKey))
+        .toEqual({ introScript: offlineScript, introAiAssisted: false });
     } finally {
       await page.context().setOffline(false);
     }

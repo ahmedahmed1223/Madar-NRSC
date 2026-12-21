@@ -1,4 +1,6 @@
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
+import { AiReviewBadge, AiReviewCheck } from '../components/editor/AiHumanReview';
+import { episodeAiReviewPending, episodeAiText } from '../shared/aiHumanReview';
 import { arabicDate, stationTimeZone } from '../shared/dates';
 import { plannedRundownTiming, rundownTimingSummary } from '../shared/rundown';
 import { countLabel } from '../shared/arabicPlural';
@@ -165,17 +167,40 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   // Script state (follows the server copy unless the user has unsaved edits)
   const [introScript, setIntroScript] = useState(episode.introScript || '');
   const loadedScriptRef = useRef(episode.introScript || '');
-  const scriptDraft = useFormDraft(draftPrefix + ':script', mayEditEpisode, introScript, setIntroScript);
+  const [introAiAssisted, setIntroAiAssisted] = useState(!!episode.introAiAssisted);
+  const scriptDraft = useFormDraft(draftPrefix + ':script', mayEditEpisode, { introScript, introAiAssisted },
+    value => { setIntroScript(value.introScript); setIntroAiAssisted(value.introAiAssisted || !!episode.introAiAssisted); },
+    [], text => ({ introScript: text, introAiAssisted: !!episode.introAiAssisted }));
+  const aiPending = episodeAiReviewPending(episode);
+  const aiText = episodeAiText(episode);
+  const [reviewVersion, setReviewVersion] = useState<number>();
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const canReviewAi = canEditEpisode && lock.status === 'held' && !reviewBusy && !scriptDraft.dirty &&
+    !dataStore.hasPendingWrite('episodes', episode.id);
+  const reviewCurrent = () => entryIsCurrent() && !!reviewVersion && dataStore.confirmedRow('episodes', episode.id)?.v === reviewVersion;
+  useEffect(() => { setReviewVersion(undefined); }, [episode.id, episode.updatedAt, currentUser.id, scriptDraft.dirty]);
+  const confirmAiReview = async () => {
+    if (!canReviewAi || !reviewCurrent()) return;
+    setReviewBusy(true);
+    try {
+      await onSaveEpisode({ id: episode.id, aiReviewVersion: reviewVersion }, reviewCurrent);
+    } finally { setReviewBusy(false); setReviewVersion(undefined); }
+  };
   useUnsavedChangesGuard(mayEditEpisode && scriptDraft.dirty && !scriptDraft.error);
   const [undoScript, setUndoScript] = useState<string | null>(null);
   const changeScript = (next: string) => {
     setUndoScript(introScript);
     setIntroScript(next);
   };
+  const changeAiScript = (next: string) => {
+    setIntroAiAssisted(true);
+    changeScript(next);
+  };
   useEffect(() => {
     const incoming = episode.introScript || '';
     if (incoming !== loadedScriptRef.current && introScript === loadedScriptRef.current) {
       setIntroScript(incoming);
+      setIntroAiAssisted(!!episode.introAiAssisted);
       loadedScriptRef.current = incoming;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -325,7 +350,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
     const savedText = introScript;
     setSavingScript(true);
     try {
-      if (await onSaveEpisode({ id: episode.id, introScript: savedText }, entryIsCurrent)) {
+      if (await onSaveEpisode({ id: episode.id, introScript: savedText, ...(introAiAssisted && { introAiAssisted: true }) }, entryIsCurrent)) {
         loadedScriptRef.current = savedText;
         scriptDraft.clearDraft();
         setScriptSaveState('saved');
@@ -566,7 +591,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
                 className="min-h-11 px-3 border border-slate-300 rounded-lg text-xs font-bold bg-white focus:ring-2 focus:ring-blue-500"
               >
                 {EPISODE_STATUS_INFO.map((s) => (
-                  <option key={s.id} value={s.id}>
+                  <option key={s.id} value={s.id} disabled={aiPending && ['READY_FOR_BROADCAST', 'ON_AIR'].includes(s.id)}>
                     {s.label}
                   </option>
                 ))}
@@ -575,6 +600,22 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
           </div>
         </div>
 
+        {episode.aiAssisted && <AiReviewBadge item={episode} />}
+        {aiPending && <details className="rounded-xl border border-amber-300 p-3 text-sm">
+          <summary className="cursor-pointer font-bold">مراجعة النصوص المحفوظة قبل البث</summary>
+          <div className="mt-3 space-y-3">
+            {aiText.intro && <p dir="auto" className="whitespace-pre-wrap break-words">{aiText.intro}</p>}
+            {aiText.questions.map(q => <div className="break-words" key={q.id}>
+              <strong>{q.topic} {q.guest}</strong><p dir="auto">{q.text}</p>{q.notes && <p dir="auto">{q.notes}</p>}
+            </div>)}
+            {canEditEpisode && <>
+              <AiReviewCheck checked={!!reviewVersion} disabled={!canReviewAi}
+                onChange={checked => setReviewVersion(checked ? dataStore.confirmedRow('episodes', episode.id)?.v : undefined)} />
+              <button type="button" disabled={!canReviewAi || !reviewVersion} onClick={() => void confirmAiReview()}
+                className="min-h-11 rounded-lg bg-blue-700 px-3 font-semibold text-white disabled:opacity-50">تسجيل الإقرار</button>
+            </>}
+          </div>
+        </details>}
         <div className="max-w-lg"><WorkFocusRecordLinks kind="episodes" recordId={episode.id} /></div>
 
         {editingDetails && (
@@ -757,7 +798,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
           {scriptEditor && mayEditEpisode && dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true && (
             <EpisodeScriptInsertion editor={scriptEditor} episode={episode} user={currentUser}
               entryIsCurrent={entryIsCurrent} editable={canChangeScript && lock.status === 'held'}
-              script={introScript} savedScript={loadedScriptRef.current} onChange={changeScript} />
+              script={introScript} savedScript={loadedScriptRef.current} onChange={changeAiScript} />
           )}
           <LongTextField
             id="intro-script-textarea"
@@ -766,7 +807,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
             label="نص مقدمة الحلقة للمذيع"
             fieldTools={<EpisodeScriptTools episode={episode} user={currentUser} entryIsCurrent={entryIsCurrent}
               editable={canChangeScript && lock.status === 'held'} script={introScript}
-              savedScript={loadedScriptRef.current} onChange={changeScript} />}
+              savedScript={loadedScriptRef.current} onChange={changeScript} onAiChange={changeAiScript} />}
             rows={10}
             value={introScript}
             readOnly={!canChangeScript}

@@ -8,6 +8,8 @@ import {
   lockUnmanagedCopilotCredential,
 } from './aiCredentialVault';
 import { buildEditorialStyleGuidance } from './aiEditorialGuidance';
+import { policyPrompt } from '../shared/aiEditorialPolicy';
+import { activeStationPolicy } from './aiStudioGovernanceRouter';
 import { effectiveAiServiceConfig } from './aiServicePreferences';
 import { prepareAiAttemptRuntime, prepareLocalAiAttemptRuntime, withAiAttemptSettlement } from './aiWorkspace/attemptGateway';
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
@@ -237,7 +239,7 @@ export function aiQualityAnalyticsRouter(db: NewsroomDatabase, baseConfig: AppCo
           );
           if (!version) throw new BusinessWriteError(404, 'نسخة التعليمة المنشورة غير متاحة.');
           const scopedText = `${version.title} (الإصدار ${version.number})\n${version.body.slice(0, 1400)}`;
-          return [baseGuidance.styleText ? `دليل الأسلوب المؤسسي\n${baseGuidance.styleText}` : '', scopedText]
+          return [policyPrompt(baseGuidance.policy?.rules ?? []), baseGuidance.styleText ? `دليل الأسلوب المؤسسي\n${baseGuidance.styleText}` : '', scopedText]
             .filter(Boolean)
             .join('\n\n') || undefined;
         };
@@ -269,6 +271,7 @@ export function aiQualityAnalyticsRouter(db: NewsroomDatabase, baseConfig: AppCo
           exemplar,
           active,
           leftGuidance: guidanceForSide(left),
+          policyRevision: baseGuidance.policy?.revision,
           rightGuidance: guidanceForSide(right),
           leftPin,
           rightPin,
@@ -311,7 +314,10 @@ export function aiQualityAnalyticsRouter(db: NewsroomDatabase, baseConfig: AppCo
 
         const authorizeActor = (): AuthContext | undefined => {
           const fresh = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId }, true);
-          return fresh && fresh.user.stationId === prepared.stationId && canCompareDomain(fresh, domain) ? fresh : undefined;
+          if (prepared.policyRevision !== undefined &&
+              activeStationPolicy(db, prepared.stationId, domain, true).revision !== prepared.policyRevision) return;
+          return fresh && fresh.user.stationId === prepared.stationId && fresh.user.departmentId === prepared.departmentId &&
+            canCompareDomain(fresh, domain) ? fresh : undefined;
         };
 
         const startedAt = Date.now();

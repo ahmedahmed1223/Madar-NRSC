@@ -1,4 +1,5 @@
 import { boundStaticOgrafSchema } from './ografEditorialFields';
+import { ografInstancesSchema, sameOgrafInstances, type OgrafInstance } from './ografInstances';
 import { DIGITAL_FIELDS, digitalCopyOf } from './digitalPublishing';
 import { videosOf } from './newsVideos';
 import { wordDiff, type DiffRun } from './textDiff';
@@ -73,6 +74,17 @@ export function draftDifferences(current: Record<string, unknown>, draft: Record
     };
     result.push({ key: 'grafDraft', label: 'قالب الجرافيك وحقوله', value,
       runs: [{ kind: 'del', text: names(current.grafDraft) }, { kind: 'add', text: names(value) }] });
+  }
+  const before = ografInstancesSchema.safeParse(current.ografInstances);
+  const instances = ografInstancesSchema.safeParse(draft.ografInstances);
+  if (before.success && instances.success && !sameOgrafInstances(before.data, instances.data)) {
+    const summary = (items: OgrafInstance[]) => items.map((item, i) => [
+      i + 1, 'مراجعة ' + item.reference.revision, 'طبقة ' + item.layer, item.hidden ? 'مخفي' : '',
+      item.startMs == null ? 'دخول يدوي' : 'دخول ' + item.startMs / 1000 + ' ث',
+      item.durationMs ? 'مدة ' + item.durationMs / 1000 + ' ث' : '', ...item.values.map(field => field.text),
+    ].filter(Boolean).join(' · ')).join('\n') || 'بدون عناصر';
+    result.push({ key: 'ografInstances', label: 'عناصر الجرافيك وترتيبها', value: instances.data,
+      runs: [{ kind: 'del', text: summary(before.data) }, { kind: 'add', text: summary(instances.data) }] });
   }
   const privateDraft = allowPrivateRehearsal && privateRehearsalSchema.safeParse(draft.privateRehearsal);
   if (privateDraft && privateDraft.success && JSON.stringify(privateDraft.data) !== JSON.stringify(current.privateRehearsal)) {

@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { type AiRequestScope, reserveScopedRequests, scopedRequestCounts, stationQuotaNotices } from './aiScopedRequestLimits';
+import { type AiRequestScope, personalAiPoints, reserveScopedRequests, scopedRequestCounts, stationQuotaNotices } from './aiScopedRequestLimits';
 import type { AiStationQuotaNotice } from '../shared/aiStationQuotaNotice';
 import { AiMonetaryLimitError, hasAiMonetaryBudgets, type AiMonetaryBudgets } from './aiMonetaryBudget';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 
-type Store = Pick<NewsroomDatabase, 'getMeta' | 'setMeta' | 'transaction'>;
+type Store = Pick<NewsroomDatabase, 'getMeta' | 'setMeta' | 'transaction'> & Partial<Pick<NewsroomDatabase, 'lockMeta'>>;
 type BudgetStatus = {
   limit: number;
   remaining: number;
@@ -16,7 +16,7 @@ type BudgetStatus = {
 type Reservation = {
   allowed: boolean;
   budget: BudgetStatus;
-  denial?: 'access-changed' | 'request-expired' | 'request-repeated' | 'scope-exhausted' | 'monetary-exhausted';
+  denial?: 'access-changed' | 'request-expired' | 'request-repeated' | 'scope-exhausted' | 'monetary-exhausted' | 'points-exhausted';
   retryAt?: string;
 };
 type ReservationOptions = {
@@ -45,7 +45,9 @@ const validCount = (count: unknown): count is number =>
   typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
 
 /** Count upstream attempts once, across sessions and restarts. Keep the current UTC day and month. */
-export function createAiBudget(store: Store, config: AppConfig['aiUsage'] & { monetaryBudgets?: AiMonetaryBudgets },
+export function createAiBudget(store: Store, config: Omit<AppConfig['aiUsage'], 'pointLimits'> & {
+  pointLimits?: AppConfig['aiUsage']['pointLimits']; monetaryBudgets?: AiMonetaryBudgets;
+},
   hasTrustedCostBound = false,
 ) {
   const requiresMonetaryAdmission = config.requireKnownAttemptCost || hasAiMonetaryBudgets(config.monetaryBudgets);
@@ -57,14 +59,16 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage'] & { mo
   };
   const unverified = (limit: number, resetsAt: string): BudgetStatus =>
     ({ limit, remaining: 0, resetsAt, blocked: 'unverified-ledger' });
-  const read = (userId: string, roleCode: string, now: number):
+  const read = (userId: string, roleCode: string, now: number, hold = false):
     { day: string; counts: Record<string, number>; count: number; budget: BudgetStatus;
       scoped: ReturnType<typeof scopedRequestCounts> } => {
     const { day, limit, resetsAt } = bounds(roleCode, now);
     let counts: Record<string, number> = {};
     let scoped = scopedRequestCounts(undefined, false, false);
     try {
-      const raw = store.getMeta(LEDGER_KEY);
+      const raw = hold && store.lockMeta
+        ? store.lockMeta(LEDGER_KEY, JSON.stringify({ day, counts: {} }))
+        : store.getMeta(LEDGER_KEY);
       if (raw != null) {
         const ledger: unknown = JSON.parse(raw);
         if (!isRecord(ledger) || !validDay(ledger.day) || ledger.day > day ||
@@ -90,6 +94,10 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage'] & { mo
   };
 
   return {
+    points: (userId: string, now = Date.now()) => {
+      const { budget, scoped, day } = read(userId, '', now);
+      return budget.blocked ? null : personalAiPoints(scoped, userId, day, budget.resetsAt, config.pointLimits);
+    },
     status: (userId: string, roleCode: string, now = Date.now(), stationId?: string) => {
       const { budget, scoped, day } = read(userId, roleCode, now);
       if (!budget.blocked && requiresMonetaryAdmission && !hasTrustedCostBound) {
@@ -107,13 +115,13 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage'] & { mo
             const { limit, resetsAt } = bounds(roleCode, now);
             return { allowed: false, budget: { limit, remaining: 0, resetsAt }, denial: 'access-changed' };
           }
-          const { day, counts, count, budget, scoped } = read(userId, currentRole, now);
+          const { day, counts, count, budget, scoped } = read(userId, currentRole, now, true);
           if (budget.blocked) return { allowed: false, budget };
           beforeAdmission = budget;
           if (requiresMonetaryAdmission && (!reserveMonetary || !recordAdmission)) {
             throw new AiMonetaryLimitError('unverified-cost');
           }
-          if (!scope && Object.keys(config.scopedRequestLimits).length) {
+          if (!scope && (Object.keys(config.scopedRequestLimits).length || config.pointLimits)) {
             return { allowed: false, budget: unverified(budget.limit, budget.resetsAt) };
           }
 
@@ -131,16 +139,19 @@ export function createAiBudget(store: Store, config: AppConfig['aiUsage'] & { mo
           }
 
           if (budget.remaining === 0) return { allowed: false, budget };
-          const next = scope && reserveScopedRequests(config.scopedRequestLimits, scoped, scope, userId, currentRole, day, budget.resetsAt);
-          if (next?.retryAt) return { allowed: false, budget, denial: 'scope-exhausted', retryAt: next.retryAt };
+          const next = scope && reserveScopedRequests(config.scopedRequestLimits, scoped, scope, userId, currentRole, day, budget.resetsAt, config.pointLimits);
+          if (next?.retryAt) return { allowed: false, budget,
+            denial: next.pointsExceeded ? 'points-exhausted' : 'scope-exhausted', retryAt: next.retryAt };
           if (requiresMonetaryAdmission) reserveMonetary!();
+          const reserved = next ?? scoped;
           store.setMeta(LEDGER_KEY, JSON.stringify({ day, counts: { ...counts, [userId]: count + 1 },
-            ...(next ? { scoped: { daily: next.daily, monthly: next.monthly } } : {}),
+            ...(next || Object.keys(scoped.monthly).length || Object.keys(scoped.daily).length
+              ? { scoped: { daily: reserved.daily, monthly: reserved.monthly } } : {}),
           }));
           if (receipt) store.setMeta(receipt.key, JSON.stringify({ expiresAt: receipt.expiresAt }));
           recordAdmission?.();
           return { allowed: true, budget: withStationNotices(
-            { ...budget, remaining: budget.remaining - 1 }, next ?? scoped, day,
+            { ...budget, remaining: budget.remaining - 1 }, reserved, day,
             noticeStation === scope?.stationId ? noticeStation : undefined,
           ) };
         });

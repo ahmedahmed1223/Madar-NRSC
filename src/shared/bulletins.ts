@@ -5,6 +5,7 @@ import { bulletinFieldDefinitionsError, bulletinFieldValuesError, type StoryFiel
 import { normalizeArabic } from './search';
 import { anchorScriptWords } from './presenterTiming';
 import type { BulletinMediaReview } from './bulletinMediaReview';
+import type { AiReviewFields } from './aiHumanReview';
 
 /**
  * News bulletins, modelled on how newsroom systems (Octopus, iNEWS) run a newscast:
@@ -366,6 +367,8 @@ export type BulletinStatus = (typeof BULLETIN_STATUSES)[number]['id'];
 
 export interface Bulletin {
   id: string;
+  stationId?: string;
+  ownerStationId?: string;
   title: string;
   kind: BulletinKind;
   /** Local air date (YYYY-MM-DD) and time (HH:MM). */
@@ -389,7 +392,7 @@ export interface Bulletin {
   deletedAt?: string | null;
 }
 
-export interface BulletinStory {
+export interface BulletinStory extends AiReviewFields {
   /** Additional editorial classification, independent of the approval workflow. */
   editorialFlagId?: string;
   customFieldValues?: StoryFieldValues;
@@ -416,6 +419,7 @@ export interface BulletinStory {
   ografCue?: StoryOgrafCue;
   approvedOgraf?: ApprovedOgrafReference | null;
   approvedOgrafUsage?: import('./ografEditorialFields').OgrafEditorialUsage | null;
+  ografInstances?: import('./ografInstances').OgrafInstance[];
   directorNotes?: string;
   remoteGuest?: BulletinRemoteGuest;
   newsId?: string;
@@ -898,14 +902,14 @@ export function bulletinAsShow(b: Bulletin, stories: BulletinStory[], activeStor
       id: s.id,
       episodeId: b.id,
       orderIndex: i + 1,
-      title: s.slug,
+      title: s.aiAssisted && !s.aiReview ? 'قصة بانتظار مراجعة التحرير' : s.slug,
       segmentType: s.type === 'BREAK' ? 'BREAK' : s.type === 'PKG' ? 'REPORT' : 'NEWS_ITEM',
       durationSeconds: storyTiming(s, b.readingWpm).total,
       presenterName: s.anchorName || b.anchors[0] || '',
       // Only approved copy reaches the prompter.
-      scriptText: s.status === 'APPROVED' ? s.script : '⟨القصة بانتظار اعتماد محرر النشرة⟩',
-      graphics: s.graphics || [],
-      notApproved: s.status !== 'APPROVED',
+      scriptText: s.status === 'APPROVED' && (!s.aiAssisted || s.aiReview) ? s.script : '⟨القصة بانتظار اعتماد محرر النشرة⟩',
+      graphics: s.aiAssisted && (!s.aiReview || s.status !== 'APPROVED') ? [] : s.graphics || [],
+      notApproved: s.status !== 'APPROVED' || !!(s.aiAssisted && !s.aiReview),
       notes: s.directorNotes || '',
       storyType: s.type,
       guests: s.remoteGuest?.confirmed ? [{ guestId: s.remoteGuest.guestId, role: 'MAIN' }] : [],

@@ -38,7 +38,7 @@ import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { supportTrack } from '../shared/trackSupport';
 import { sameApprovedOgrafReference } from '../shared/ografStory';
-import { approvedOgrafReferenceSchema, canAttachApprovedOgraf } from './graphicsStudioDraftsRouter';
+import { approvedOgrafReferenceSchema, canAttachApprovedOgraf, isArchivedOgraf } from './graphicsStudioDraftsRouter';
 import { findShow } from '../shared/bulletins';
 import { bookingScheduleConflict, showBookingConflict } from './bookingSchedule';
 import { alertCoverageFollowers } from './coverageFollowUp';
@@ -66,6 +66,8 @@ import { moduleAllowed, moduleAllowsRecord } from './moduleAccess';
 import { isTaskTrashCollection, isTrashCollection } from '../shared/trash';
 import { canRestoreTrashRecord, hasTrashDependents, trashScope } from './trash';
 import { recordAuditEntry } from './businessAudit';
+import { auditHumanReview, enforceAiReview, enforceEpisodeAiReview, prepareAiReview, requirePolicySupervisor } from './aiHumanReview';
+import { AI_REVIEW_REQUIRED, episodeAiReviewPending } from '../shared/aiHumanReview';
 import { SyncReject, isPlainObject, stampRequest, stampOnAir, stampBulletinStory, stampCue, stamp, stampMessage, stampTaskContextSnapshot, stampCardContextSnapshot } from './syncStampers';
 import { enrollReceiptEscalation } from './receiptEscalation';
 import { rehearseCanonicalTaskAuditReceipt } from './taskAutomationCanonicalReceipt';
@@ -361,6 +363,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
 
         let after: any = { ...incoming };
+        const aiReviewRequest = collection === 'news' || collection === 'bulletinStories'
+          ? prepareAiReview(before, after) : undefined;
         if (COLLECTIONS[collection].kind === 'list') after.id = id;
         if (collection === 'productionCards' && !auth.can('media.view')) {
           const attachedIds = Array.isArray(before?.mediaIds) ? before.mediaIds : [];
@@ -512,12 +516,20 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             if (before?.status === 'LIVE' && owner && owner !== auth.user.id) {
               return { ok: false, code: 'CONFLICT', message: 'يتحكم زميل آخر في البث. اطلب تسلّم التحكم أولًا.', current };
             }
-            after = stampOnAir(before, after, auth, findShow(String(after.episodeId), context.listData));
+            const show = findShow(String(after.episodeId), context.listData);
+            if (after.status === 'LIVE' && before?.status !== 'LIVE' && episodeAiReviewPending(show)) {
+              throw new SyncReject('FORBIDDEN', AI_REVIEW_REQUIRED);
+            }
+            after = stampOnAir(before, after, auth, show);
             if (before?.status === 'LIVE' && after.status === 'LIVE') {
               if (request) after.controlRequest = request;
               if (before.transferredAt) after.transferredAt = before.transferredAt;
             }
           }
+        }
+        if ((collection === 'bulletins' || collection === 'programs') && !after.deletedAt) {
+          if (before?.stationId && !Object.hasOwn(after, 'stationId')) after.stationId = before.stationId;
+          if (before?.ownerStationId && !Object.hasOwn(after, 'ownerStationId')) after.ownerStationId = before.ownerStationId;
         }
         if (collection === 'bulletins' && !after.deletedAt) {
           // The editor's name comes from the directory, never from the client.
@@ -533,7 +545,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             const introduced = !sameApprovedOgrafReference(before?.approvedOgraf, reference.data) ||
               before?.bulletinId !== after.bulletinId || before?.killed || before?.deletedAt;
             if (introduced) {
-              if (!context.graphicsStudioDrafts || !bulletin || bulletin.deletedAt ||
+              if (!context.graphicsStudioDrafts || !bulletin || bulletin.deletedAt || isArchivedOgraf(context.db, reference.data) ||
                 !canAttachApprovedOgraf(context.db, auth, reference.data, bulletin)) {
                 throw new SyncReject('FORBIDDEN', 'لا يتاح إصدار قالب الجرافيك المعتمد في نطاق هذه النشرة.');
               }
@@ -567,6 +579,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
               if (!PULLABLE_NEWS.includes(sourceNews.d.status)) {
                 throw new SyncReject('INVALID', 'تغيّرت حالة الخبر. يلزم إرساله للمراجعة قبل إضافته إلى النشرة.');
               }
+              if (sourceNews.d.aiAssisted) after.aiAssisted = true;
             }
             // Check in the same canonical transaction as the upsert. PostgreSQL's outer transaction
             // takes the shared writer lock before policy/entity reads; a stale tab cannot race this check.
@@ -890,7 +903,16 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           stampEditorialReview(context.db, auth, before, after);
           applyDeskHandoff(context.db, auth, before, after);
         }
+        const aiReceipt = collection === 'news' || collection === 'bulletinStories'
+          ? enforceAiReview(auth.user, collection, before, after, current?.v, aiReviewRequest)
+          : collection === 'episodes'
+            ? enforceEpisodeAiReview(auth.user, before, after, current?.v, context.lookup('onAir', id)?.status === 'LIVE')
+            : undefined;
+        if (aiReceipt && (collection === 'news' || collection === 'bulletinStories' || collection === 'episodes')) {
+          requirePolicySupervisor(context.db, auth, collection, after);
+        }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if (aiReceipt) auditHumanReview(context.db, auth.user, collection, id, aiReceipt.version, ip);
         if (collection === 'users' || collection === 'roles' ||
           (collection === 'settings' && JSON.stringify(before?.departments) !== JSON.stringify(after.departments))) {
           const issue = privilegedTotpChangeError(context.db);

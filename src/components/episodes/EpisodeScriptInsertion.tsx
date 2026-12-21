@@ -29,6 +29,7 @@ interface ScriptContext {
   script: string;
   savedScript: string;
   onChange: (text: string) => void;
+  onAiChange?: (text: string) => void;
 }
 
 function scriptVersion({ user, episode, editable, entryIsCurrent, savedScript }: ScriptContext, source: 'workspace' | 'programmes') {
@@ -63,7 +64,7 @@ export function EpisodeScriptTools(context: ScriptContext) {
       getEditorRevision={revision} onClose={() => setOpen(false)} onApplyChanges={patch => {
         if (!revision() || !patch.content) return;
         const next = plainText(patch.content);
-        if (next && next !== script) onChange(next);
+        if (next && next !== script) (context.onAiChange ?? onChange)(next);
       }} />}
   </>;
 }

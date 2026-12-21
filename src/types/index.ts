@@ -4,6 +4,7 @@
 
 import type { BookingStatus, ContactLogEntry, EpisodeBrief, EpisodeTopic, ProgramTemplate, QuestionKind, ReportBrief, SegmentGuest } from '../shared/episodePlan';
 import type { WorkflowDelegations, WorkflowRoles } from '../shared/workflowTracks';
+import type { AiReviewFields } from '../shared/aiHumanReview';
 
 export type UserRole =
   | 'SUPER_ADMIN'
@@ -215,8 +216,9 @@ export interface NewsWorkflowLog {
 
 export type BoundStaticOgrafUsage = import('zod').infer<typeof import('../shared/ografEditorialFields').boundStaticOgrafSchema>;
 
-export interface NewsItem {
+export interface NewsItem extends AiReviewFields {
   approvedOgrafUsage?: BoundStaticOgrafUsage | null;
+  ografInstances?: import('../shared/ografInstances').OgrafInstance[];
   editorialFlagId?: string;
   messageOrigin?: import('../shared/messageActions').MessageActionOrigin;
   id: string;
@@ -387,6 +389,7 @@ export type RundownSegmentType =
 export interface RundownSegment {
   approvedOgraf?: import('../shared/ografStory').ApprovedOgrafReference | null;
   approvedOgrafUsage?: BoundStaticOgrafUsage | null;
+  ografInstances?: import('../shared/ografInstances').OgrafInstance[];
   id: string;
   episodeId: string;
   editorialFlagId?: string;
@@ -420,6 +423,7 @@ export interface RundownSegment {
 }
 
 export interface EpisodeQuestion {
+  aiAssisted?: boolean;
   id: string;
   episodeId: string;
   topicName: string;
@@ -468,7 +472,8 @@ export interface EpisodeGuest {
   phone?: string;
 }
 
-export interface Episode {
+export interface Episode extends AiReviewFields {
+  introAiAssisted?: boolean;
   id: string;
   studioOverride?: { reason: string; userId: string; userName: string; at: string; date: string; startTime: string; studioName: string };
   stationId?: string;
@@ -726,6 +731,7 @@ export interface StationEditorialDefaults extends Partial<Record<import('../shar
 export interface SystemSettings extends StationEditorialDefaults {
   /** Only explicitly overridden values. Missing values follow the organization. */
   editorialByStation?: Record<string, StationEditorialDefaults>;
+  editorialAssistance?: import('../shared/editorialAssistance').EditorialAssistance;
   bulletinKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinKinds'];
   bulletinStoryKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryKinds'];
   bulletinStoryFields?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryFields'];

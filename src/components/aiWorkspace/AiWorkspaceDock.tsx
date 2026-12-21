@@ -30,7 +30,9 @@ import { AiFormattedAnswer } from "./AiFormattedAnswer";
 import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { workspaceWebResultSchema, type WorkspaceWebResult } from "../../shared/aiWorkspaceGeneration";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
+import { AiOversight } from "./AiOversight";
 import { AiWorkspaceVoice } from "./AiWorkspaceVoice";
+import { AiSpeechReview } from "./AiSpeechReview";
 import { WorkspaceTemplates } from "./WorkspaceTemplates";
 import { checkEditorialStyleCompliance } from "../../shared/editorialStyleCheck";
 import type { StylebookRules } from "../../shared/editorialStylebook";
@@ -137,6 +139,9 @@ export interface AiWorkspaceDockProps {
 	startPanel?: React.ReactNode;
 	composerOptions?: React.ReactNode;
 	localVoice?: boolean;
+	browserSpeech?: boolean;
+	cloudSpeech?: boolean;
+	onVoiceAttempt?: () => void;
 	generationNotice?: string;
 	modelHint?: React.ReactNode;
 	temporary?: boolean;
@@ -227,6 +232,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		contextStrip,
 		startPanel,
 		localVoice,
+		browserSpeech,
+		cloudSpeech,
+		onVoiceAttempt,
 		generationNotice,
 		modelHint,
 		temporary = false,
@@ -272,6 +280,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	} | null>(null);
 	const [launcherAnnouncement, setLauncherAnnouncement] = useState("");
 	const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+	const [reviewing, setReviewing] = useState(false);
+	const canReview = !!list.canReview && !temporary && !projectId && !isHidden && presentation !== "quick" && area === "chat";
+	useEffect(() => { setReviewing(false); }, [userId, dbScope, canReview]);
 	const [isMobileViewport, setIsMobileViewport] = useState(false);
 	const [ephemeralDraft, setEphemeralDraft] = useState("");
 	useEffect(() => {
@@ -902,7 +913,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 						))}
 					</nav>
 				)}
-				<div
+				{canReview && reviewing ? <AiOversight key={JSON.stringify([userId, dbScope])} close={() => setReviewing(false)} /> : <div
 					className={`aiw-body${mobileHistoryOpen ? " aiw-history-open" : ""}`}
 				>
 					<section
@@ -911,7 +922,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 						aria-label="المحادثات"
 					>
 						<div className="aiw-history-top">
-							<h2>المحادثات</h2>
+							<h2>{canReview ? "محادثاتي" : "المحادثات"}</h2>
 							<button
 								type="button"
 								onClick={createConversation}
@@ -922,6 +933,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								<MessageSquarePlus size={17} /><span>جديدة</span>
 							</button>
 						</div>
+						{canReview && <button type="button" className="min-h-11 text-sm font-bold underline" disabled={sending}
+							onClick={() => setReviewing(true)}>الكل (للقراءة فقط)</button>}
 						<label className="aiw-search">
 							<Search size={16} aria-hidden="true" />
 							<input
@@ -1061,6 +1074,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 						<div className="aiw-conversation-title">
 							<div>
 								<h1>{area === "chat" ? title : workspaceTitle}</h1>
+								{!temporary && selected?.supervised && <small>محادثة خاضعة للإشراف</small>}
                                 {projectTitle ? <small>{projectTitle}</small> : area === "chat" && context &&
                                   (context.action ? <button className="aiw-context-link" type="button" title={context.label}
                                     onClick={context.action.open}>{context.action.label}</button> : <small>{context.label}</small>)}
@@ -1298,8 +1312,12 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 							</>}
                             {localVoice && canDraft && !sending && (
 								<details className="rounded-lg border border-slate-200 px-2 py-1 text-xs" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
-									<summary className="min-h-8 cursor-pointer font-medium">الصوت على الجهاز</summary>
+									<summary className="min-h-8 cursor-pointer font-medium">{cloudSpeech ? 'القراءة الصوتية والإملاء' : 'الصوت على الجهاز'}</summary>
+									{voiceOpen && cloudSpeech && !temporary && !projectId && selectedThreadId && lastReply && !lastReply.interrupted &&
+										<AiSpeechReview key={selectedThreadId + lastReply.id} threadId={selectedThreadId}
+											outputId={lastReply.id} onAttempt={onVoiceAttempt} />}
 									{voiceOpen && <AiWorkspaceVoice key={temporary ? 'temporary' : selectedThreadId}
+										allowSpeech={browserSpeech} onVoiceAttempt={onVoiceAttempt}
 										text={lastReply?.text}
 										onInsertTranscript={text => {
 											const next = (composerDraft ? composerDraft + '\n' : '') + text;
@@ -1452,7 +1470,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 							</div>
 						</form>}
 					</section>
-				</div>
+				</div>}
 			</aside>
 		</>
 	);

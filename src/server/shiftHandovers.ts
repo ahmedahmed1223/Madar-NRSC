@@ -6,6 +6,8 @@ import { projectDatabaseRoster } from './rosterProjection';
 import { writeNotification } from './notifications';
 import { enrollReceiptEscalation } from './receiptEscalation';
 import { recordAuditEntry } from './businessAudit';
+import { auditHumanReview, humanReviewReceipt } from './aiHumanReview';
+import { AI_REVIEW_REQUIRED } from '../shared/aiHumanReview';
 import type { NewsroomDatabase } from './db';
 import type { EntityRow } from '../shared/collections';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
@@ -222,6 +224,7 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
     checkDraftAuthority(db, auth, row.d);
     checkVersion(db, auth, row, req.body?.baseV);
     if (row.d.state !== 'DRAFT') throw new HandoverError(409, 'هذا التسليم منشور بالفعل');
+    if (row.d.aiAssisted && req.body?.aiReviewVersion !== row.v) throw new HandoverError(400, AI_REVIEW_REQUIRED);
     checkManualRecipient(db, auth, row.d);
     const now = new Date().toISOString();
     const references = snapshotHandoverNews(db, auth, row.d).map(ref => {
@@ -235,7 +238,10 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
     const publicationDigest = createHash('sha256').update(JSON.stringify([row.id, row.v, auth.user.id, now,
       row.d.sourceDate, row.d.sourceShift, row.d.recipientDate, row.d.recipientShift, row.d.departmentId,
       row.d.recipientUserId, row.d.title, row.d.note, references])).digest('hex');
-    const published = db.writeRow('shiftHandovers', row.id, { ...row.d, references, publicationDigest, state: 'PUBLISHED', publishedAt: now, updatedAt: now }, row.p, auth.user.id);
+    const published = db.writeRow('shiftHandovers', row.id, { ...row.d, references, publicationDigest,
+      ...(row.d.aiAssisted && { aiReview: humanReviewReceipt(auth.user, row.v) }),
+      state: 'PUBLISHED', publishedAt: now, updatedAt: now }, row.p, auth.user.id);
+    if (row.d.aiAssisted) auditHumanReview(db, auth.user, 'shiftHandovers', row.id, row.v, req.ip);
     alertHandoverRecipients(db, published.d, 'publication', Date.now(), published);
     recordAuditEntry(db, auth.user, 'SHIFT_HANDOVER_PUBLISH', 'SHIFT_HANDOVER', row.id, 'INFO',
       `نشر تسليم مناوبة: ${row.d.title || row.id} (${row.d.departmentId}) · ${row.d.sourceDate} ← ${row.d.recipientDate} · المراجع ${references.length} · بصمة التسليم ${publicationDigest}`, req.ip);

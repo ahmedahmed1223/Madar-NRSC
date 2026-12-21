@@ -8,6 +8,7 @@ import type { NewsroomDatabase } from './db';
 import { approvedEditorialFieldsForTarget, canAttachApprovedOgraf, storedEditorialOgrafEvidence } from './graphicsStudioDraftsRouter';
 import { canRead } from './policy';
 import { SyncReject } from './syncStampers';
+import { normalizeInstances, verifyInstances } from './ografInstances';
 
 type Target = { id: string; deletedAt?: unknown; stationId?: unknown; ownerStationId?: unknown; status?: unknown };
 const invalid = 'راجع قالب الجرافيك وحقوله وتوقيته قبل حفظ القصة.';
@@ -22,18 +23,23 @@ export function checkBulletinOgrafUsage(db: NewsroomDatabase, auth: AuthContext,
   if (parsed && (!parsed.success || !after.approvedOgraf)) throw new SyncReject('INVALID', invalid);
   if (parsed?.success) after.approvedOgrafUsage = parsed.data;
 
+  normalizeInstances(before, after, after.clipSeconds || after.manualSeconds);
   const changing = !before || ografRevisionChanged(before, after);
   const moving = before?.bulletinId !== after.bulletinId || Boolean(before?.killed || before?.deletedAt);
   const deciding = after.status !== before?.status || after.status === 'APPROVED' && Boolean(before?.approvals?.length);
   // A stale compatible client cannot change a frozen graphic by omitting these values.
   if (!changing && !moving && !deciding) return;
-  if (!after.approvedOgraf && before?.approvedOgrafUsage == null) return;
+  if (!after.approvedOgraf && before?.approvedOgrafUsage == null &&
+      !after.ografInstances?.length && !before?.ografInstances?.length) return;
   if (!enabled || !bulletin || bulletin.deletedAt || bulletin.status !== 'PLANNING' ||
       db.getRow('onAir', bulletin.id)?.d.status === 'LIVE') throw new SyncReject('FORBIDDEN', invalid);
   // A single submit cannot create/change this usage and simultaneously sign it off.
   if (changing && after.status === 'APPROVED' && before?.status !== 'APPROVED') {
     throw new SyncReject('INVALID', 'احفظ تعديل الجرافيك أولًا ثم اعتمد النسخة المحفوظة.');
   }
+  verifyInstances(db, auth, bulletin, before?.bulletinId === after.bulletinId ? before.ografInstances : undefined,
+    after.ografInstances, after.status !== 'DRAFT', !changing && !moving
+      ? (auth.can('bulletins.edit') ? 'bulletins.edit' : 'bulletins.approve') : undefined);
   if (!after.approvedOgraf) return;
   const station = bulletin.stationId ?? bulletin.ownerStationId;
   const allowed = canAttachApprovedOgraf(db, auth, after.approvedOgraf, bulletin);

@@ -11,7 +11,11 @@ import type { NewsroomDatabase } from '../db';
 import { moduleAllowed } from '../moduleAccess';
 import { handoverVisible } from '../shiftHandovers';
 import { searchStudioEvidence } from '../studioEvidenceRouter';
-import { resolveActiveRecordContext, type AiWorkspaceActiveRecordRef } from './activeRecordContext';
+import { flagged, resolveActiveRecordContext, type AiWorkspaceActiveRecordRef } from './activeRecordContext';
+import { canRead, stationBindingVisible } from '../policy';
+import { isUnderEmbargo } from '../../shared/newsWorkflow';
+import { redactEditorialExcerpt } from '../../shared/aiStudioGovernance';
+import { SINGLETON_ID, type CollectionName, type EntityRow } from '../../shared/collections';
 
 export interface HydratedToolResult {
   tool: string;
@@ -37,33 +41,46 @@ export function hydrateAgentToolContext(
   if (!input.useTools && !input.agentId) return [];
   const results: HydratedToolResult[] = [];
   const q = input.query.trim();
+  const settings = db.getRow('settings', SINGLETON_ID)?.d;
+  const lookup = (collection: CollectionName, id: string) =>
+    collection === 'settings' && id === SINGLETON_ID ? settings : db.getRow(collection, id)?.d;
+  const allowed = (collection: CollectionName, row: EntityRow) => !row.deleted && row.d && !row.d.deletedAt &&
+    !flagged(row.d) && !isUnderEmbargo(row.d) && stationBindingVisible(actor, row.d.stationId, settings) &&
+    canRead(actor, collection, row.d, lookup);
 
   // 1. If an active bulletin is attached or supervisor/planner asks about readiness, inspect bulletin readiness.
   if (input.activeRecord?.kind === 'bulletin' && moduleAllowed(actor, 'bulletins') && actor.can('bulletins.view')) {
     const bulletinRow = db.getRow('bulletins', input.activeRecord.id);
-    const bulletin = bulletinRow && !bulletinRow.deleted && !bulletinRow.d?.deletedAt ? (bulletinRow.d as Bulletin) : undefined;
+    const bulletin = bulletinRow && allowed('bulletins', bulletinRow) ? (bulletinRow.d as Bulletin) : undefined;
     if (bulletin) {
-      const stories = db.listCollection('bulletinStories', { limit: 60 })
-        .filter(row => !row.deleted && !row.d?.deletedAt && row.d?.bulletinId === bulletin.id)
+      const relevant = db.listBulletinStories(bulletin.id).filter(row => !row.deleted && !row.d?.deletedAt);
+      const stories = relevant
+        .slice(0, 200)
+        .filter(row => allowed('bulletinStories', row))
         .map(row => row.d as BulletinStory);
-      const news = db.listCollection('news', { limit: 200 })
-        .filter(row => !row.deleted && !row.d?.deletedAt)
-        .map(row => row.d as NewsItem);
-      const media = db.listCollection('media', { limit: 200 })
-        .filter(row => !row.deleted && !row.d?.deletedAt)
-        .map(row => row.d as MediaFile);
-      const settings = db.getRow('settings', 'singleton')?.d;
+      const related = (collection: 'news' | 'media', ids: Set<string>) =>
+        moduleAllowed(actor, collection) ? [...ids].flatMap(id => {
+          const row = db.getRow(collection, id);
+          return row && allowed(collection, row) ? [row.d] : [];
+        }) : [];
+      const newsIds = new Set(stories.flatMap(s => s.newsId ? [s.newsId] : []));
+      const clipIds = new Set(stories.flatMap(s => s.clipMediaId ? [s.clipMediaId] : []));
+      const news = related('news', newsIds) as NewsItem[];
+      const media = related('media', clipIds) as MediaFile[];
+      if (stories.length !== relevant.length || news.length !== newsIds.size || media.length !== clipIds.size) {
+        return [{ tool: 'check_bulletin_readiness', title: 'فحص جاهزية النشرة', text: 'تعذّر التحقق من الجاهزية كاملة. راجع النشرة مباشرة.' }];
+      }
       const tz = stationTimeZone(settings?.defaultTimezone) || 'UTC';
       const issues = evaluateBulletinReadiness(bulletin, stories, news, media, new Date(), tz);
       const issueLines = issues.slice(0, 6).map(issue => `- [${issue.severity === 'blocker' ? 'مانع' : 'تنبيه'}] ${issue.message}`).join('\n');
       const ready = issues.every(issue => issue.severity !== 'blocker');
       results.push({
         tool: 'check_bulletin_readiness',
-        title: `فحص جاهزية النشرة: ${bulletin.title}`,
+        title: `فحص جاهزية النشرة: ${redactEditorialExcerpt(bulletin.title)}`,
         href: `/bulletins/${encodeURIComponent(bulletin.id)}`,
         text: [
           `جاهزية البث: ${ready ? 'جاهزة' : `تحتاج معالجة (${issues.length} ملاحظات)`}`,
-          issueLines,
+          redactEditorialExcerpt(issueLines),
         ].filter(Boolean).join('\n').slice(0, 1200),
       });
     }
@@ -75,11 +92,10 @@ export function hydrateAgentToolContext(
     moduleAllowed(actor, 'tasks') &&
     actor.can('tasks.view')
   ) {
-    const settings = db.getRow('settings', 'singleton')?.d;
     const tz = stationTimeZone(settings?.defaultTimezone) || 'UTC';
     const today = stationWall(Date.now(), tz).date;
     const mine = db.listCollection('tasks', { limit: 200 })
-      .filter(row => !row.deleted && !row.d?.deletedAt && taskAssignedTo(row.d as EditorialTask, actor.user.id))
+      .filter(row => allowed('tasks', row) && taskAssignedTo(row.d as EditorialTask, actor.user.id))
       .map(row => row.d as EditorialTask)
       .filter(task => !isTaskClosed(normalizeTaskStatus(task.status)))
       .slice(0, 8);
@@ -88,7 +104,7 @@ export function hydrateAgentToolContext(
         tool: 'get_my_tasks_today',
         title: `مهامي المفتوحة (${today})`,
         href: '/tasks',
-        text: mine.map(t => `- ${t.title} [${normalizeTaskStatus(t.status)}]${t.dueDate ? ` · استحقاق ${t.dueDate}` : ''}`).join('\n').slice(0, 1200),
+        text: mine.map(t => `- ${redactEditorialExcerpt(t.title)} [${normalizeTaskStatus(t.status)}]${t.dueDate ? ` · استحقاق ${t.dueDate}` : ''}`).join('\n').slice(0, 1200),
       });
     }
   }
@@ -105,11 +121,12 @@ export function hydrateAgentToolContext(
     if (searchQuery.length >= 2) {
       try {
         const hits = searchStudioEvidence(db, actor, workspace, undefined, searchQuery, 4);
-        if (hits.items.length) {
+        const eligible = hits.items.filter(hit => hit.canAttach === true && hit.kind === 'news' && hit.publishedExcerpt);
+        if (eligible.length) {
           results.push({
             tool: 'search_authorized_evidence',
-            title: `مراجع مدار ذات الصلة (${hits.items.length})`,
-            text: hits.items.map(hit => `- [${hit.kind}] ${hit.title}: ${hit.excerpt} (${hit.href})`).join('\n').slice(0, 1400),
+            title: `مراجع مدار المنشورة (${eligible.length})`,
+            text: eligible.map((hit, index) => `[${index + 1}] ${hit.publishedExcerpt!.title}: ${hit.publishedExcerpt!.text.slice(0, 200)} (${hit.href})`).join('\n').slice(0, 1400),
           });
         }
       } catch {

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import express, { Router, type Request, type RequestHandler } from 'express';
 import { z } from 'zod';
+import { aiAttemptPoints } from '../shared/aiPoints';
 import { isCopilotRequestKey } from './aiBudget';
 import {
   dispatchVaultCopilot, getCopilotVaultPin, hasAiVaultSelection,
@@ -83,8 +84,7 @@ function resolveLocalWhisperUrl(): string | null {
   return null;
 }
 
-function resolveVoiceTarget(db: NewsroomDatabase, baseConfig: AppConfig, actor: AuthContext): { target: VoiceTarget | null; reason?: string } {
-  const effective = effectiveAiServiceConfig(db, baseConfig, false);
+function resolveVoiceTarget(db: NewsroomDatabase, effective: ReturnType<typeof effectiveAiServiceConfig>, actor: AuthContext): { target: VoiceTarget | null; reason?: string } {
   if (!effective.generationEnabled) {
     return { target: null, reason: 'أوقف مسؤول النظام التوليد في إعدادات الذكاء الاصطناعي.' };
   }
@@ -93,10 +93,13 @@ function resolveVoiceTarget(db: NewsroomDatabase, baseConfig: AppConfig, actor: 
   }
 
   const candidates: VoiceTarget[] = [];
+  const pinRoute = effective.featureRoutes.transcription;
+  if (pinRoute === null) return { target: null, reason: 'أوقفت الإدارة تفريغ الصوت على الخادم.' };
   const orderedProviders: readonly ('openai' | 'gemini')[] =
     effective.config.defaultAiProvider === 'gemini' ? ['gemini', 'openai'] : ['openai', 'gemini'];
 
   for (const provider of orderedProviders) {
+    if (pinRoute && pinRoute.provider !== provider) continue;
     if (!effective.config.aiProviderEnabled[provider]) continue;
     const configuredProfile = effective.config.aiCopilotVaultProfiles[provider];
     const pin = getCopilotVaultPin(db, provider, configuredProfile, 'newsroom') ??
@@ -104,7 +107,7 @@ function resolveVoiceTarget(db: NewsroomDatabase, baseConfig: AppConfig, actor: 
     const managed = hasAiVaultSelection(db, provider, 'copilot');
     const model = provider === 'openai'
       ? 'whisper-1'
-      : (managedGeminiModelId(effective.config.gemini.model) || 'gemini-2.5-flash');
+      : (managedGeminiModelId(pinRoute?.model ?? effective.config.gemini.model) || 'gemini-2.5-flash');
     if (pin) {
       candidates.push({ provider, model, consentRequired: true, pin, config: effective.config });
     } else if (!managed && !configuredProfile && effective.config[provider].apiKey) {
@@ -112,9 +115,9 @@ function resolveVoiceTarget(db: NewsroomDatabase, baseConfig: AppConfig, actor: 
     }
   }
 
-  if (effective.config.aiProviderEnabled.gemini) {
+  if (effective.config.aiProviderEnabled.gemini && (!pinRoute || pinRoute.provider === 'gemini')) {
     const grant = googleAiGrant(db, effective.config, actor.user.id);
-    if (grant) {
+    if (grant && (!pinRoute || managedGeminiModelId(grant.saved.model) === managedGeminiModelId(pinRoute.model))) {
       candidates.push({
         provider: 'gemini',
         model: managedGeminiModelId(grant.saved.model) || 'gemini-2.5-flash',
@@ -146,14 +149,15 @@ function resolveVoiceTarget(db: NewsroomDatabase, baseConfig: AppConfig, actor: 
   }
 
   const localUrl = resolveLocalWhisperUrl();
-  if (localUrl) {
+  if (localUrl && (!pinRoute || pinRoute.provider === 'local-whisper')) {
     return {
       target: { provider: 'local-whisper', model: 'whisper-local', consentRequired: false, url: localUrl, config: effective.config },
     };
   }
   return {
     target: null,
-    reason: 'لم يُهيّأ مزوّد يدعم الإملاء السحابي (OpenAI أو Gemini أو حساب Google) في إعدادات الذكاء الاصطناعي.',
+    reason: pinRoute ? 'مسار تفريغ الصوت المحدد غير متاح. راجع إعدادات المزوّد والنموذج.'
+      : 'لم يُهيّأ مزوّد يدعم الإملاء السحابي (OpenAI أو Gemini أو حساب Google) في إعدادات الذكاء الاصطناعي.',
   };
 }
 
@@ -305,7 +309,7 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
     const data = db.transaction(() => {
       const actor = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId });
       if (!actor) throw new BusinessWriteError(401, 'الجلسة غير صالحة.');
-      const resolved = resolveVoiceTarget(db, baseConfig, actor);
+      const resolved = resolveVoiceTarget(db, effectiveAiServiceConfig(db, baseConfig), actor);
       return {
         available: resolved.target !== null,
         provider: resolved.target?.provider ?? null,
@@ -340,7 +344,8 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
         const setup = db.transaction(() => {
           const actor = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId }, true);
           if (!actor) throw new BusinessWriteError(401, 'انتهت الجلسة أو تغيّرت الصلاحية.');
-          const resolved = resolveVoiceTarget(db, baseConfig, actor);
+          const service = effectiveAiServiceConfig(db, baseConfig, true);
+          const resolved = resolveVoiceTarget(db, service, actor);
           if (!resolved.target) throw new BusinessWriteError(503, resolved.reason || 'خدمة التفريغ الصوتي غير مفعّلة على الخادم.', 'AI_VOICE_UNAVAILABLE');
           const target = resolved.target;
           if (target.consentRequired && !consentConfirmed) {
@@ -370,18 +375,23 @@ export function aiVoiceRouter(db: NewsroomDatabase, baseConfig: AppConfig, rateL
               throw new BusinessWriteError(409, 'تم استهلاك معرّف الطلب الصوتي مسبقًا. أعد التسجيل.');
             }
             if (count.denial === 'access-changed') throw new BusinessWriteError(409, 'تغيّرت صلاحيات الحساب.');
+            if (count.denial === 'points-exhausted') throw new BusinessWriteError(429,
+              `لا تكفي نقاطك لتفريغ التسجيل. تحتاج إلى ${aiAttemptPoints('VOICE_TRANSCRIBE')} نقاط.`, 'AI_POINTS_BUDGET');
             if (count.budget.blocked === 'unverified-cost' || count.budget.blocked === 'unverified-ledger') {
               throw new BusinessWriteError(503, 'تعذّر التحقق من تكلفة أو رصيد التفريغ الصوتي.');
             }
             throw new BusinessWriteError(429, 'تم بلوغ الحد المسموح لطلبات التفريغ الصوتي.');
           }
-          return { actor, target, attempt };
+          return { actor, target, attempt, revision: service.revision };
         });
         logProvider = setup.target.provider;
 
         const authorizeActor = (): AuthContext | undefined => {
           const fresh = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId }, true);
-          return fresh && fresh.user.stationId === setup.actor.user.stationId && canUseVoice(fresh) ? fresh : undefined;
+          if (effectiveAiServiceConfig(db, baseConfig, true).revision !== setup.revision) return;
+          return fresh && fresh.user.stationId === setup.actor.user.stationId &&
+            fresh.user.departmentId === setup.actor.user.departmentId && fresh.user.role === setup.actor.user.role &&
+            canUseVoice(fresh) ? fresh : undefined;
         };
 
         const controller = new AbortController();

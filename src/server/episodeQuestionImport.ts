@@ -114,7 +114,7 @@ export function applyEpisodeQuestionImport(db: NewsroomDatabase, sync: SyncServi
   if (splitQuestions(existing, input.questions).duplicateQuestions.length) throw reviewExpired();
   const lastPosition = existing.reduce((last, item) => Math.max(last, Number.isSafeInteger(item.orderIndex) ? item.orderIndex : 0), 0);
   const added: EpisodeQuestion[] = input.questions.map((questionText, index) => ({
-    id: 'q-' + randomUUID(), episodeId, segmentId: input.segmentId, guestId: input.guestId, kind: 'MAIN',
+    id: 'q-' + randomUUID(), episodeId, segmentId: input.segmentId, guestId: input.guestId, kind: 'MAIN', aiAssisted: true,
     topicName, assignedToName: guestName || '', questionText, orderIndex: lastPosition + index + 1, isAsked: false,
   }));
   const result = sync.apply(auth, [{ c: 'episodes', id: episodeId, op: 'upsert', baseV: row.v,

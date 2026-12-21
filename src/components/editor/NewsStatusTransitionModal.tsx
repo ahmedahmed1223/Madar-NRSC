@@ -27,6 +27,7 @@ export interface NewsStatusTransitionModalProps {
   statusComment: string;
   onStatusCommentChange: React.Dispatch<React.SetStateAction<string>>;
   needsComment: boolean;
+  reviewPending?: boolean;
   scheduleInvalid: boolean;
   onConfirmStatus: () => void | Promise<void>;
 }
@@ -45,6 +46,7 @@ export const NewsStatusTransitionModal: React.FC<NewsStatusTransitionModalProps>
   statusComment,
   onStatusCommentChange,
   needsComment,
+  reviewPending,
   scheduleInvalid,
   onConfirmStatus,
 }) => {
@@ -108,7 +110,7 @@ export const NewsStatusTransitionModal: React.FC<NewsStatusTransitionModalProps>
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.repeat && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              void onConfirmStatus();
+              if (!reviewPending) void onConfirmStatus();
             }
           }}
           aria-keyshortcuts="Control+Enter Meta+Enter"
@@ -127,7 +129,7 @@ export const NewsStatusTransitionModal: React.FC<NewsStatusTransitionModalProps>
           <button
             type="button"
             onClick={onConfirmStatus}
-            disabled={statusSubmitting || (needsComment && !statusComment.trim()) || scheduleInvalid}
+            disabled={statusSubmitting || reviewPending || (needsComment && !statusComment.trim()) || scheduleInvalid}
             className={`min-h-11 px-4 py-2 text-sm font-semibold text-white rounded-lg shadow-xs disabled:opacity-50 ${pendingStatus === 'REJECTED' ? 'bg-red-700 hover:bg-red-800' : 'bg-blue-600 hover:bg-blue-700'}`}
           >
             {statusSubmitting ? 'جارٍ تأكيد التحديث...' : dialogCopy.confirm}

@@ -4,6 +4,7 @@ import { History, Loader2, RotateCcw, AlertCircle, GitCompare } from 'lucide-rea
 import { EditorialReturnNote } from '../common/EditorialReturnNote';
 import { Modal } from '../common/Modal';
 import { DraftTitleUndo } from './DraftTitleUndo';
+import { AiReviewBadge } from '../editor/AiHumanReview';
 import { apiService, NewsRevision } from '../../services/api';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 import type { NewsItem } from '../../types';
@@ -21,7 +22,7 @@ interface NewsHistoryModalProps {
   draftTitleUndo?: { userId: string; onApplied: (news: NewsItem) => void };
   hasUnsavedChanges: boolean;
   /** The text as it is now (in the editor), listed first and used for the comparison. */
-  current?: Pick<NewsItem, 'title' | 'summary' | 'content' | 'status' | 'updatedAt' | 'revisionFollowup'> & { updatedByName?: string };
+  current?: Pick<NewsItem, 'title' | 'summary' | 'content' | 'status' | 'updatedAt' | 'revisionFollowup' | 'aiAssisted' | 'aiReview'> & { updatedByName?: string };
 }
 
 const WORDS = { one: 'كلمة واحدة', two: 'كلمتان', few: 'كلمات', many: 'كلمة' };
@@ -170,6 +171,7 @@ const OpenNewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onClose
             </div>
             {selected && (
               <div className="md:col-span-2 border border-slate-200 rounded-xl p-4 space-y-3 max-h-[60vh] overflow-y-auto">
+                <AiReviewBadge item={selected.data} />
                 {selected.data.status === 'NEEDS_REVISION' && selected.data.revisionFollowup &&
                   <EditorialReturnNote note={selected.data.revisionFollowup.note} reviewer={selected.data.revisionFollowup.requestedByName} at={selected.data.revisionFollowup.at} />}
                 {!isCurrent && current && (

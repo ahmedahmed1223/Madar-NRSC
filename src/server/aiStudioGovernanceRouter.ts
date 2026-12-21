@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { stationPolicySchema, policyPrompt, type StationPolicy } from '../shared/aiEditorialPolicy';
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
 import { moduleAllowed } from './moduleAccess';
 import { recordAuditEntry } from './businessAudit';
@@ -13,13 +14,14 @@ const MAX_PROMPTS = 80;
 const MAX_VERSIONS_PER_PROMPT = 15;
 const MAX_EXEMPLARS = 500;
 const MAX_REVIEWS = 5_000;
-type Store = { revision: number; prompts: PromptRecord[]; exemplars: EditorialExemplar[]; reviews: QualityReview[] };
+type Store = { revision: number; prompts: PromptRecord[]; exemplars: EditorialExemplar[]; reviews: QualityReview[]; policies?: StationPolicy[] };
 const empty: Store = { revision: 0, prompts: [], exemplars: [], reviews: [] };
 const selectedVersion = {
   key: z.string().min(2).max(64), domain: z.enum(['news','programmes']), scope: studioScopeSchema,
   version: z.number().int().positive(), expectedRevision: z.number().int().positive(),
 };
 const promptAction = z.discriminatedUnion('action', [
+  stationPolicySchema.extend({ action: z.literal('publish-policy') }),
   promptDraftSchema,
   z.strictObject({ action: z.literal('publish'), ...selectedVersion }),
   z.strictObject({ action: z.literal('reject'), ...selectedVersion }),
@@ -31,6 +33,7 @@ const contentSafe = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\
 const readStore = (raw: string | null): Store => {
   if (!raw) return structuredClone(empty);
   const parsed = JSON.parse(raw);
+  if (parsed?.policies !== undefined) parsed.policies = z.array(stationPolicySchema).parse(parsed.policies);
   if (!parsed || !Number.isSafeInteger(parsed.revision) || !Array.isArray(parsed.prompts) || parsed.prompts.length > MAX_PROMPTS ||
       !Array.isArray(parsed.exemplars) || parsed.exemplars.length > MAX_EXEMPLARS || !Array.isArray(parsed.reviews) || parsed.reviews.length > MAX_REVIEWS ||
       parsed.prompts.some((prompt: PromptRecord) => !Array.isArray(prompt.versions) || prompt.versions.length > MAX_VERSIONS_PER_PROMPT)) throw new Error('invalid store');
@@ -47,6 +50,19 @@ const readStore = (raw: string | null): Store => {
 };
 const domainModuleAllowed = (auth: AuthContext, domain: 'news'|'programmes') =>
   moduleAllowed(auth, domain === 'news' ? 'editorialAi' : 'programmeAi', auth.user.stationId);
+const canSetPolicy = (actor: AuthContext, domain: StationPolicy['domain']) => !!actor.user.stationId &&
+  actor.can('system.settings') && ['ADMIN', 'SUPER_ADMIN'].includes(actor.user.role) && domainModuleAllowed(actor, domain);
+
+function stationPolicy(store: Store, stationId: string, domain: StationPolicy['domain']): StationPolicy {
+  return store.policies?.find(item => item.domain === domain && item.stationId === stationId)
+    ?? { domain, stationId, revision: 0, rules: [] };
+}
+
+export function activeStationPolicy(db: NewsroomDatabase, stationId: string | undefined, domain: StationPolicy['domain'], hold = false) {
+  if (!stationId) return stationPolicy(empty, '', domain);
+  const raw = hold ? db.lockMeta(STORE_KEY, JSON.stringify(empty)) : db.getMeta(STORE_KEY);
+  return stationPolicy(readStore(raw), stationId, domain);
+}
 const canManage = (auth: AuthContext, domain: 'news'|'programmes') => domainModuleAllowed(auth, domain) && (domain === 'news'
   ? auth.can('news.edit_any') || auth.can('news.edit_own') || auth.can('news.create')
   : auth.can('programs.manage') || auth.can('episodes.edit'));
@@ -146,7 +162,9 @@ function visibleStore(store: Store, actor: AuthContext) {
     const scope = actorScope(actor, domain); if (!scope || !canReview(actor, domain)) return [];
     return [{ scope, ...summarizeQuality(scopedReviews.filter(review => review.domain === domain && sameScope(review.scope, scope))) }];
   });
-  return { revision: store.revision, scopes: { news: actorScope(actor, 'news'), programmes: actorScope(actor, 'programmes') }, prompts, exemplars, aggregates, comparisons, permissions: {
+  const policies = (['news', 'programmes'] as const).filter(domain => canSetPolicy(actor, domain))
+    .map(domain => stationPolicy(store, actor.user.stationId!, domain));
+  return { revision: store.revision, ...(policies.length && { policies }), scopes: { news: actorScope(actor, 'news'), programmes: actorScope(actor, 'programmes') }, prompts, exemplars, aggregates, comparisons, permissions: {
     news: { manage: canManage(actor, 'news'), review: canReview(actor, 'news') },
     programmes: { manage: canManage(actor, 'programmes'), review: canReview(actor, 'programmes') },
   } };
@@ -164,7 +182,11 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
       const result = db.transaction(() => {
         const actor = resolveActor(db, req.auth!, true);
         if (!actor || !(canManage(actor, domain.data) || canReview(actor, domain.data))) return null;
-        return currentStudioEditorialGuidance(db, actor, domain.data);
+        const current = currentStudioEditorialGuidance(db, actor, domain.data);
+        const policy = activeStationPolicy(db, actor.user.stationId, domain.data);
+        if (policy.rules.length) current.instructions.unshift({ key: 'station-policy', title: 'سياسات المحطة',
+          version: policy.revision, body: policyPrompt(policy.rules) });
+        return current;
       });
       if (!result) return res.status(403).json({ success: false, code: 'AI_STUDIO_FORBIDDEN', error: 'لا تتوفر تعليمة منشورة لهذا النطاق.' });
       return res.json({ success: true, data: { revision: result.revision, instructions: result.instructions } });
@@ -192,7 +214,17 @@ export function aiStudioGovernanceRouter(db: NewsroomDatabase) {
         const store = readStore(db.lockMeta(STORE_KEY, JSON.stringify(empty)));
         const now = new Date().toISOString();
         const command = input.data;
-        if (command.action === 'save-draft') {
+        if (command.action === 'publish-policy') {
+          const { domain, stationId, rules, revision } = command;
+          if (stationId !== actor.user.stationId || !canSetPolicy(actor, domain)) return { kind: 'forbidden' as const };
+          const previous = stationPolicy(store, stationId, domain);
+          if (previous.revision !== revision) return { kind: 'changed' as const };
+          store.policies = [...(store.policies ?? []).filter(item => item !== previous),
+            { stationId, domain, rules, revision: revision + 1 }];
+          store.revision++;
+          recordAuditEntry(db, actor.user, 'AI_EDITORIAL_POLICY_PUBLISHED', 'AI_EDITORIAL_POLICY', stationId, 'INFO',
+            `نشر سياسة ${domain} · نسخة ${revision + 1} · عدد القواعد ${rules.length} · مقيّدة ${rules.filter(rule => rule.action === 'supervisor').length}`, req.ip);
+        } else if (command.action === 'save-draft') {
           const { key, title, domain, scope, body, expectedRevision } = command;
           const ownedScope = actorScope(actor, domain);
           if (!ownedScope || !sameScope(scope, ownedScope) || !canManage(actor, domain)) return { kind: 'forbidden' as const };

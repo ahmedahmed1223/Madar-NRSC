@@ -7,6 +7,7 @@ import { HandoverReferenceStatus } from './HandoverReferenceStatus';
 import { WorkspaceAssistant } from '../workspace/WorkspaceAssistant';
 import { DraftTextInsertion } from '../editor/DraftTextInsertion';
 import { FormSaveBar } from '../common/FormSaveBar';
+import { AiReviewBadge, AiReviewCheck } from '../editor/AiHumanReview';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Plus, Save, Send, Check, RefreshCw, Bell, ExternalLink, Trash2, Square, Sparkles } from 'lucide-react';
@@ -64,7 +65,7 @@ const blank = (user: User): HandoverDraftInput => {
 };
 const editable = (row: HandoverRow): HandoverDraftInput => {
   const { id, schemaVersion, departmentId, sourceDate, sourceShift, recipientDate, recipientShift, title, note, supersedesId } = row.d;
-  return { id, schemaVersion, departmentId, sourceDate, sourceShift, recipientDate, recipientShift, title, note, recipientUserId: row.d.recipientUserId, ...(supersedesId ? { supersedesId } : {}), references: row.d.references.flatMap(ref => ref.available ? [editableReference(ref)] : []) };
+  return { id, schemaVersion, departmentId, sourceDate, sourceShift, recipientDate, recipientShift, title, note, ...(row.d.aiAssisted && { aiAssisted: true }), recipientUserId: row.d.recipientUserId, ...(supersedesId ? { supersedesId } : {}), references: row.d.references.flatMap(ref => ref.available ? [editableReference(ref)] : []) };
 };
 function referenceChoices(user: User): { reference: HandoverReference; title: string }[] {
   const can = (code: string) => RbacService.hasPermission(user, code);
@@ -101,6 +102,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
   const [receivedTasks, setReceivedTasks] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiReviewVersion, setAiReviewVersion] = useState<number>();
   const [aiUndoNote, setAiUndoNote] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [conflict, setConflict] = useState(false);
@@ -160,8 +162,11 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
     if (row.d.state === 'DRAFT') { setBaseV(row.v); session.clearDraft(); }
     else { session.clearDraft(); setDraft(null); }
   };
+  useEffect(() => { setAiReviewVersion(undefined); }, [selected?.id, selected?.v, session.dirty, currentUser.id]);
+  const aiReviewPending = selected?.d.aiAssisted && aiReviewVersion !== selected.v;
   const run = async (action: 'save' | 'publish' | 'ack' | 'delete' | 'remind') => {
     if (pending || !isOnline) return;
+    if (action === 'publish' && (session.dirty || aiReviewPending || aiBusy)) return;
     const id = draft?.id || selected?.id;
     if (!id) return;
     setMessage(''); setPending(true); setConflict(false);
@@ -210,7 +215,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
       else if (action === 'publish' && selected) {
         const recipient = selected.d.recipientUserId ? apiService.getUserById(selected.d.recipientUserId)?.fullName || 'الزميل المحدد' : 'أعضاء الوردية حسب الجدول';
         if (!await confirmDialog({ title: 'نشر تسليم الوردية', message: `يُطلب تأكيد الاستلام من ${recipient}. يظهر التسليم لقسم ${departmentName(selected.d.departmentId)}، ${selected.d.recipientDate}، الوردية ${shiftName(selected.d.recipientShift)}. عدد المراجع: ${selected.d.references.length}. الأخبار المعروضة لقبول مسؤولية التحرير: ${selected.d.references.filter(ref => ref.available && ref.offerNews).length}.`, confirmLabel: 'نشر التسليم' })) return;
-        row = await apiService.publishShiftHandover(id, selected.v, controller.signal); setMessage('نُشر التسليم على الخادم');
+        row = await apiService.publishShiftHandover(id, selected.v, controller.signal, aiReviewVersion); setMessage('نُشر التسليم على الخادم');
       } else if (action === 'ack') { row = await apiService.acknowledgeShiftHandover(id, receiptNote, controller.signal, receivedTasks); setMessage('تأكد استلام الوردية على الخادم'); }
       else if (action === 'remind') { row = await apiService.remindShiftHandover(id, controller.signal); setMessage('تأكد إرسال التذكير للمستلمين المؤهلين'); }
       else if (action === 'delete' && selected) {
@@ -337,7 +342,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
       ].filter(Boolean).join('\n\n').slice(0, 2000);
       if (!formatted) return;
       setAiUndoNote(draft.note);
-      update({ note: formatted });
+      update({ note: formatted, aiAssisted: true });
     } catch (err) {
       if (!controller.signal.aborted) {
         setMessage(err instanceof Error ? err.message : 'تعذّر توليد الملخص الأولي للوردية.');
@@ -468,10 +473,14 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
           {selected.d.state === 'PUBLISHED' && <><h3 className="text-sm font-bold">الاستلام ({selected.receipts.length})</h3>{selected.recipients.map(r => <p key={r.userId} className="text-sm text-slate-600">{r.userName} · {r.received ? 'أكد الاستلام' : 'لم يؤكد الاستلام'}</p>)}{selected.receipts.map(r => <p key={r.id} className="text-sm text-slate-600 break-words">{r.userName} · {new Date(r.createdAt).toLocaleString('ar')} {r.note}</p>)}{receiptState === 'confirmed' && <p className="text-sm font-semibold text-emerald-700">تم تأكيد استلامك.</p>}{receiptState === 'pending' && <p className="text-xs text-slate-600">يُسجَّل تأكيدك في التسليم. تبقى حالة المهام والإنجازات كما هي.</p>}{receiptState === 'pending' && <label className="block text-sm font-semibold">ملاحظة الاستلام<textarea className={control} maxLength={500} value={receiptNote} disabled={pending || !isOnline} onChange={e => setReceiptNote(e.target.value)} /></label>}</>}
         </div>}
         {selected?.d.publicationDigest && <p className="text-xs text-slate-600">بصمة التسليم · <bdi dir="ltr">{selected.d.publicationDigest.slice(0, 12)}</bdi> · يُوثَّق تأكيد الاستلام باسم حسابك ووقته.</p>}
+        {(draft?.aiAssisted || selected?.d.aiAssisted) && <AiReviewBadge item={{ aiAssisted: true, aiReview: selected?.d.aiReview }} />}
+        {selected?.d.aiAssisted && selected.d.state === 'DRAFT' && selected.canPublish && !session.dirty &&
+          <AiReviewCheck checked={!aiReviewPending} disabled={pending || aiBusy}
+            onChange={checked => setAiReviewVersion(checked ? selected.v : undefined)} />}
         <FormSaveBar draft={draft ? session : undefined} saving={pending} status={selected?.d.state === 'DRAFT' ? 'مسودة محفوظة على الخادم' : undefined}>
           {pending ? <button className={button} onClick={() => abortRef.current?.abort()}><Square size={16} />إيقاف الانتظار</button> : <>
             {draft && <button className={button} disabled={!isOnline || !canPublish || !!handoverDraftError(draft) || conflict} onClick={() => run('save')}><Save size={18} />حفظ المسودة</button>}
-            {selected?.d.state === 'DRAFT' && <><button className={button} disabled={!isOnline || !selected.canPublish || session.dirty || conflict} title={session.dirty ? 'احفظ التعديلات أولاً' : !selected.canPublish ? 'لا تتوفر صلاحية أو عضوية الوردية الصادرة' : undefined} onClick={() => run('publish')}><Send size={18} />نشر التسليم</button><button className={button} disabled={!isOnline || conflict} onClick={() => run('delete')}><Trash2 size={18} />حذف المسودة</button></>}
+            {selected?.d.state === 'DRAFT' && <><button className={button} disabled={!isOnline || !selected.canPublish || session.dirty || conflict || aiBusy || aiReviewPending} title={session.dirty ? 'احفظ التعديلات أولاً' : !selected.canPublish ? 'لا تتوفر صلاحية أو عضوية الوردية الصادرة' : undefined} onClick={() => run('publish')}><Send size={18} />نشر التسليم</button><button className={button} disabled={!isOnline || conflict} onClick={() => run('delete')}><Trash2 size={18} />حذف المسودة</button></>}
             {selected && <button type="button" className={button} onClick={(event) => void copySummary([selected], event.currentTarget)}>نسخ ملخص التسليم</button>}
             {selected?.d.state === 'PUBLISHED' && <><button className={receiptState === 'pending' ? 'min-h-11 inline-flex items-center justify-center gap-2 rounded-lg border border-blue-700 bg-blue-700 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50' : button} disabled={!isOnline || receiptState !== 'pending'} onClick={() => run('ack')}><Check size={18} />تأكيد الاستلام</button>{receiptState === null && <span className="text-xs text-slate-600 self-center">الاستلام متاح لأعضاء الوردية المستلمة المؤهلين.</span>}{selected.canRemind && <button className={button} disabled={!isOnline} onClick={() => run('remind')}><Bell size={18} />تذكير المستلمين</button>}{canPublish && (selected.canRemind || selected.d.authorId === currentUser.id) && <button className={button} onClick={async () => {
               if (selected.d.references.some(r => !r.available) && !await confirmDialog({ title: 'مراجع غير متاحة', message: 'إنشاء التصحيح دون نقل المراجع غير المتاحة؟', confirmLabel: 'إنشاء التصحيح' })) return;

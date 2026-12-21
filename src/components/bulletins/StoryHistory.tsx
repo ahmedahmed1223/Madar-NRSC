@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AiReviewBadge } from '../editor/AiHumanReview';
 import { plainText, storyStatusName, type BulletinStory } from '../../shared/bulletins';
 import type { EntityRow } from '../../shared/collections';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
@@ -78,6 +79,7 @@ export function StoryHistory({ bulletinId, storyId, allowRestore, onClose, onRes
         {record.versions.length === 0 && <p className="text-sm text-slate-600">تظهر النسخ السابقة بعد أول تعديل محفوظ.</p>}
         <section className="space-y-2 rounded-lg border border-slate-200 p-3">
           <h3 className="font-semibold break-words">{preview.slug}</h3>
+          <AiReviewBadge item={preview} />
           <p className="text-sm text-slate-600">{stage(preview)} · ترتيب {preview.rank}</p>
           {preview.status === 'DRAFT' && preview.returnNote && <EditorialReturnNote note={preview.returnNote} reviewer={preview.returnedByName} at={preview.returnedAt} />}
           <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words">{plainText(preview.script || '') || 'لا نص في هذه النسخة.'}</p>

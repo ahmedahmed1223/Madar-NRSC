@@ -481,7 +481,24 @@ const episodesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   return [...changedKeys].every((k) => allowed.has(k)) ? null : 'صلاحياتك لا تسمح بتعديل هذه الحلقة';
 };
 
-const bulletinsPolicy: Policy = ({ auth, kind, before, after, list }) => {
+const productionStationPolicy: Policy = ({ auth, before, after, list, collection }) => {
+  if (after && !after.deletedAt) {
+    const station = after.stationId ?? after.ownerStationId;
+    const previous = before?.stationId ?? before?.ownerStationId;
+    if (after.ownerStationId && station !== after.ownerStationId) return STATION_OUT_OF_SCOPE;
+    if (before && previous && station !== previous) return 'لا يمكن تغيير محطة نشرة أو برنامج قائم.';
+    if (station && station !== previous) {
+      if (!auth.can(collection === 'programs' ? 'programs.manage' : 'bulletins.manage')) return STATION_OUT_OF_SCOPE;
+      const error = stationBindingError(auth, previous, station, list?.('settings')[0]);
+      if (error) return error;
+    }
+  }
+  return null;
+};
+const bulletinsPolicy: Policy = input => {
+  const { auth, kind, before, after, list } = input;
+  const stationError = productionStationPolicy(input);
+  if (stationError) return stationError;
   if (kind === 'create' || kind === 'delete' || isSoftDelete(before, after)) {
     return auth.can('bulletins.manage') ? null : 'إنشاء النشرات وحذفها لمسؤولي النشرات';
   }
@@ -946,6 +963,9 @@ const settingsPolicy: Policy = (input) => {
   if (base) return base;
   const { kind, before, after, list } = input;
   if (kind === 'delete') return 'لا يمكن حذف إعدادات النظام';
+  if (changed(before, after, 'editorialAssistance') && !['ADMIN', 'SUPER_ADMIN'].includes(input.auth.user.role)) {
+    return 'تعديل سياسة المساعد يتطلب مدير النظام.';
+  }
   const invalid = settingsError(after, before);
   if (invalid) return invalid;
   const permissionsInvalid = permissionChangeError(input);
@@ -1020,7 +1040,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
   editorialIdeas: () => DENIED,
   programs: input => {
     const { before, after, auth, list } = input;
-    const denied = require('programs.manage')(input);
+    const denied = require('programs.manage')(input) || productionStationPolicy(input);
     if (denied || !after) return denied;
     const invalid = programClassificationError(after) || programAssignmentsError(after);
     if (invalid) return invalid;

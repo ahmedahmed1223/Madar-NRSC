@@ -23,7 +23,9 @@ import { aiWorkspaceSharedMemoryRouter } from './aiWorkspace/sharedMemory';
 import { aiWorkspaceProjectsRouter } from './aiWorkspace/projects';
 import { aiWorkspaceThreadsRouter } from './aiWorkspace/threads';
 import { createAiDispatchGate, prepareAiAttemptRuntime, withAiAttemptSettlement } from './aiWorkspace/attemptGateway';
-import { aiStudioGovernanceRouter } from './aiStudioGovernanceRouter';
+import { aiStudioGovernanceRouter, activeStationPolicy } from './aiStudioGovernanceRouter';
+import { policyMatches } from '../shared/aiEditorialPolicy';
+import { aiFieldDocumentRouter } from './aiFieldDocumentRouter';
 import { aiVoiceRouter } from './aiVoiceRouter';
 import { aiQualityAnalyticsRouter } from './aiQualityAnalytics';
 import { programmeStudioDraftsRouter } from './programmeStudioDrafts';
@@ -785,7 +787,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/episodes', episodeResearchRouter(db));
   const cloudEvidenceIndex = !pilot?.evidenceLocalScorer && !pilot?.evidenceReplay ? createCloudEvidenceIndex(db, config) : undefined;
   app.use('/api/v1/studio', studioEvidenceRouter(db, pilot?.evidenceReplay, pilot?.evidenceLocalScorer, cloudEvidenceIndex));
-  app.use('/api/v1/ai-workspace', aiWorkspaceThreadsRouter(db));
+  app.use('/api/v1/ai-workspace', aiWorkspaceThreadsRouter(db, config.aiWorkspaceSupervisionEnabled));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectsRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectReferencesRouter(db));
   app.use('/api/v1/ai-workspace', aiWorkspaceProjectMemoryRouter(db));
@@ -1462,6 +1464,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       (!permission.startsWith('episodes.') || moduleAllowed(auth, 'programmeAi')));
   const defaultCopilotWorkspace = (auth: NonNullable<Request['auth']>, mode: CopilotMode): CopilotWorkspace =>
     mayUseCopilot(auth, mode, 'programmes') && !mayUseCopilot(auth, mode, 'newsroom') ? 'programmes' : 'newsroom';
+  app.use('/api/v1/ai/document', aiFieldDocumentRouter(db, config, aiLimiter,
+    (actor, workspace) => !!actor.moduleAllowsNewWork?.(workspace === 'programmes' ? 'programmeAi' : 'editorialAi', actor.user.stationId)
+      && COPILOT_MODES.some(mode => mayUseCopilot(actor, mode, workspace)),
+    aiRole));
   const featureRoute = (active: ReturnType<typeof aiService>, workspace: CopilotWorkspace, mode: CopilotMode): AiServiceTextRoute | null | undefined =>
     (active.featureRoutes[workspace] as AiServiceFeatureStatus | undefined)?.[mode];
   app.use(googleAiRouter(
@@ -1642,19 +1648,20 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
         return current && aiRole(current);
       };
       const evidenceChanged = () => new HttpError(409, 'تغيّرت المقتطفات المنشورة أو صلاحية قراءتها. أعد اختيارها ومراجعتها.', 'AI_PUBLISHED_EVIDENCE_CHANGED');
-      const { publishedEvidence, editorialGuidance } = db.transaction(() => {
+      const { publishedEvidence, editorialGuidance, stationPolicy } = db.transaction(() => {
         const current = resolveCurrentActor();
         if (!current) throw accessChanged();
         const resolvedEvidence = evidenceRefs ? resolvePublishedStudioEvidence(db, current, evidenceRefs) : undefined;
         if (evidenceRefs && !resolvedEvidence) throw evidenceChanged();
         const guidanceDomain = scope === 'programmes' ? 'programmes' : 'news';
-        const guidance = buildEditorialStyleGuidance(db, current, guidanceDomain).combined;
-        return { publishedEvidence: resolvedEvidence, editorialGuidance: guidance || undefined };
+        const guidance = buildEditorialStyleGuidance(db, current, guidanceDomain);
+        return { publishedEvidence: resolvedEvidence, editorialGuidance: guidance.combined || undefined, stationPolicy: guidance.policy };
       });
       const evidenceCurrent = (current: NonNullable<Request['auth']>) => !evidenceRefs ||
         JSON.stringify(resolvePublishedStudioEvidence(db, current, evidenceRefs)) === JSON.stringify(publishedEvidence);
       let reservedRole: string | undefined;
-      const policyCurrent = (hold = false) => aiService(hold).revision === active.revision;
+      const policyCurrent = (hold = false) => aiService(hold).revision === active.revision &&
+        (!stationPolicy || activeStationPolicy(db, stationPolicy.stationId, stationPolicy.domain, hold).revision === stationPolicy.revision);
       const requireCurrentAccess = () => {
         if (!policyCurrent()) throw aiPolicyChanged();
         let role: string | undefined;
@@ -1711,9 +1718,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
             res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(retryAt) - Date.now()) / 1000))));
             throw new HttpError(429, 'بلغت خدمة المساعد سقف الإنفاق. ينتهي التقييد عند تجديد السقف.', 'AI_MONETARY_BUDGET');
           }
-          if (denial === 'scope-exhausted' && retryAt) {
+          if ((denial === 'scope-exhausted' || denial === 'points-exhausted') && retryAt) {
             res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(retryAt) - Date.now()) / 1000))));
             const renewal = new Intl.DateTimeFormat('ar', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(Date.parse(retryAt));
+            if (denial === 'points-exhausted') throw new HttpError(429, 'نفد رصيد النقاط. موعد التجديد ' + renewal + ' UTC.', 'AI_POINTS_BUDGET');
             throw new HttpError(429, 'بلغت الحصة المقررة لاستخدام المساعد. موعد التجديد ' + renewal + ' UTC.', 'AI_SCOPED_BUDGET');
           }
           if (budget.blocked === 'unverified-cost') {
@@ -1840,9 +1848,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
         if (!current) throw accessChanged();
         if (!evidenceCurrent(current)) throw evidenceChanged();
       });
+      const notices = policyMatches(stationPolicy?.rules ?? [], outcome.result);
       return {
         success: true as const,
         data: outcome.result,
+        ...(notices.length && { editorialNotices: notices }),
         budget: outcome.budget,
         ...(fallbackUsed ? { fallbackUsed } : {}),
       };

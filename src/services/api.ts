@@ -139,8 +139,8 @@ export class ApiService {
   static async deleteShiftHandover(id: string, baseV: number, signal?: AbortSignal): Promise<void> {
     await handoverRequest(`/api/v1/shift-handovers/${encodeURIComponent(id)}`, { method: 'DELETE', json: { baseV } }, signal);
   }
-  static async publishShiftHandover(id: string, baseV: number, signal?: AbortSignal): Promise<HandoverRow> {
-    return (await handoverRequest<{ row: HandoverRow }>(`/api/v1/shift-handovers/${encodeURIComponent(id)}/publish`, { method: 'POST', json: { baseV } }, signal)).row;
+  static async publishShiftHandover(id: string, baseV: number, signal?: AbortSignal, aiReviewVersion?: number): Promise<HandoverRow> {
+    return (await handoverRequest<{ row: HandoverRow }>(`/api/v1/shift-handovers/${encodeURIComponent(id)}/publish`, { method: 'POST', json: { baseV, aiReviewVersion } }, signal)).row;
   }
   static async acknowledgeShiftHandover(id: string, note: string, signal?: AbortSignal, taskIds?: string[]): Promise<HandoverRow> {
     return (await handoverRequest<{ row: HandoverRow }>(`/api/v1/shift-handovers/${encodeURIComponent(id)}/acknowledge`, { method: 'POST', json: { note, ...(taskIds?.length && { taskIds }) } }, signal)).row;

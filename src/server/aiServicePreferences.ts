@@ -32,7 +32,7 @@ function fromEnvironment(base: AppConfig): AiServicePreferences {
     models: { openai: base.openai.model, gemini: base.gemini.model, openrouter: base.openrouter.model,
       anthropic: base.anthropic.model, deepseek: base.deepseek.model, ollama: base.ollama.model, custom: base.custom.model,
     },
-    dailyRequests: base.aiUsage.dailyRequests, roleLimits: base.aiUsage.roleLimits,
+    dailyRequests: base.aiUsage.dailyRequests, roleLimits: base.aiUsage.roleLimits, pointLimits: base.aiUsage.pointLimits,
     scopedRequestLimits: base.aiUsage.scopedRequestLimits,
     requireKnownAttemptCost: base.aiUsage.requireKnownAttemptCost,
   };
@@ -61,6 +61,10 @@ export function lockSavedAiUsageReportPolicy(db: Pick<NewsroomDatabase, 'lockMet
 export function lockSavedAiUsageRetentionPolicy(db: Pick<NewsroomDatabase, 'lockMeta'>, fallbackDays: number) {
   const saved = parseStoredPreferences(db.lockMeta(preferenceKey, ''));
   return saved?.values.finOps.retentionDays ?? fallbackDays;
+}
+
+export function lockWorkspaceRetentionDays(db: Pick<NewsroomDatabase, 'lockMeta'>) {
+  return parseStoredPreferences(db.lockMeta(preferenceKey))?.values.finOps.conversationDays ?? 0;
 }
 
 export function lockSavedAiFinOpsAlertPolicy(db: Pick<NewsroomDatabase, 'lockMeta'>) {
@@ -95,6 +99,7 @@ export function effectiveAiServiceConfig(db: PreferenceStore & Pick<NewsroomData
     aiProviderManagedWebSearch: value.finOps.providerManagedWebSearch === true,
     aiUsage: {
       ...base.aiUsage, monetaryBudgets: value.monetaryBudgets, dailyRequests: value.dailyRequests, roleLimits: value.roleLimits,
+      pointLimits: value.pointLimits,
       scopedRequestLimits: value.scopedRequestLimits, requireKnownAttemptCost: value.requireKnownAttemptCost,
     },
   };
@@ -102,6 +107,7 @@ export function effectiveAiServiceConfig(db: PreferenceStore & Pick<NewsroomData
 }
 
 const update = z.strictObject({
+  confirmConversationDays: z.int().positive().optional(),
   expectedVersion: z.string().regex(/^[a-f0-9]{64}$/),
   values: aiServicePreferencesSchema,
 });
@@ -120,7 +126,10 @@ export function aiServicePreferencesRouter(db: NewsroomDatabase, base: AppConfig
     return actor;
   };
   const version = (actor: AuthContext, revision: string) => digest(actor.sessionId, actor.user.id, revision);
+  const canSetRetention = (actor: AuthContext) => base.aiWorkspaceRetentionEnabled &&
+    actor.user.role === 'SUPER_ADMIN' && actor.user.stationScopeIds == null;
   const response = (actor: AuthContext, state: ReturnType<typeof readAiServicePreferences>) => ({
+    ...(canSetRetention(actor) && { canSetConversationDays: true }),
     version: version(actor, state.revision), values: state.values, saved: state.saved,
     encryptionConfigured: db.hasStoredSecretsEncryption(),
     inheritedTextTariffs: base.aiUsageTextTariffs.map(({ basis: _basis, pricedAt, validUntil, ...tariff }) => ({
@@ -156,6 +165,13 @@ export function aiServicePreferencesRouter(db: NewsroomDatabase, base: AppConfig
         if (!actor) return { kind: 'forbidden' as const };
         const current = project(db, base, db.lockMeta(preferenceKey, ''));
         if (version(actor, current.revision) !== input.data.expectedVersion) return { kind: 'changed' as const };
+        const oldDays = current.values.finOps.conversationDays ?? 0;
+        const days = input.data.values.finOps.conversationDays ?? 0;
+        if (days !== oldDays) {
+          if (!canSetRetention(actor) || days && input.data.confirmConversationDays !== days) return { kind: 'forbidden' as const };
+          recordAuditEntry(db, actor.user, 'AI_CONVERSATION_RETENTION_CHANGED', 'settings', preferenceKey, 'WARNING',
+            `تغيير أيام الاحتفاظ بالمحادثات من ${oldDays} إلى ${days} · الصفر يوقف الحذف`, req.ip);
+        }
         db.setMeta(preferenceKey, JSON.stringify({ revision: randomUUID(), values: input.data.values }));
         recordAuditEntry(db, actor.user, 'AI_SERVICE_SETTINGS_UPDATED', 'settings', preferenceKey, 'INFO',
           'تحديث إعدادات تشغيل المساعد والمزوّدين والحصص. هدف التنبيه الشهري بالدولار ' +

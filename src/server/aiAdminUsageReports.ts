@@ -13,7 +13,8 @@ export function serviceCosts(rows: AiUsageAttempt[], pending: Set<AiUsageAttempt
   const groups = new Map<string, Map<string, AiUsageAttempt[]>>();
   for (const row of rows) {
     const group = row.feature === 'GENERAL_CHAT' ? 'المحادثة' : row.feature?.startsWith('AGENT_') ? 'الوكلاء'
-      : row.feature === 'WEB_SEARCH' ? 'بحث الويب' : 'خدمات أخرى';
+      : row.feature === 'WEB_SEARCH' ? 'بحث الويب' : row.feature === 'ATTACHMENT' ? 'استخراج المرفقات محليًا'
+      : row.feature === 'VOICE_SPEECH' ? 'قراءة الردود' : 'خدمات أخرى';
     const requests = groups.get(group) ?? new Map<string, AiUsageAttempt[]>();
     groups.set(group, requests);
     const id = JSON.stringify([aiUsageRequestScope(row), row.requestId]);

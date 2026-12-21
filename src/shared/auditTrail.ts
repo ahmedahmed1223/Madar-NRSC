@@ -270,6 +270,7 @@ const SETTING_LABELS: Record<string, string> = {
   cardKinds: 'أنواع الأخبار في التكليفات',
   dateTime: 'التاريخ والوقت', defaultSegmentDurationSeconds: 'مدة الفقرة الافتراضية', defaultNewsPriority: 'أولوية الخبر الافتراضية',
   editorAssistantEnabled: 'مساعد التحرير', editorialByStation: 'تخصيص التحرير للمحطات',
+  editorialAssistance: 'مصادر المساعد وفرز البرقيات حسب المحطة',
   fieldBreakingLineLimit: 'حد أحرف سطر العاجل الميداني',
   wireSourceMinimum: 'الحد الأدنى لمصادر القصة المتصاعدة', wireWindowMinutes: 'فترة رصد القصة المتصاعدة',
   newsReadiness: 'جاهزية الخبر', urgentReadiness: 'جاهزية العاجل', reportReadiness: 'جاهزية التقرير', studioReadiness: 'جاهزية قراءة الاستوديو',

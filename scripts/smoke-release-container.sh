@@ -45,7 +45,10 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 9.1.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 9.2.0 ]]; then
+    pinned_tag="v9.1.0"
+    pinned_commit="0f732d2459f80f05aabdfa6bddb986e7e03a1223"
+  elif [[ "$RELEASE_VERSION" == 9.1.0 ]]; then
     # Rebuild the exact v9.0.0 source for the disposable compatibility test.
     pinned_tag="v9.0.0"
     pinned_commit="5cf43ee6fede2e5600dbbd872b14bb4d204c0158"

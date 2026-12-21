@@ -408,12 +408,12 @@ export function episodeRundownDoc(e: Episode, ctx: DocContext): DocSpec {
 /** The presenter's sheet: intro copy, then each segment's guests, script and questions. */
 export function presenterSheetDoc(e: Episode, ctx: DocContext): DocSpec {
   const blocks: DocBlock[] = [];
-  if (e.introScript) blocks.push({ t: 'heading', text: 'المقدمة' }, { t: 'script', text: e.introScript });
+  if (e.introScript && (!e.introAiAssisted || e.aiReview)) blocks.push({ t: 'heading', text: 'المقدمة' }, { t: 'script', text: e.introScript });
   (e.rundown || [])
     .filter((s) => s.segmentType !== 'BREAK')
     .forEach((s) => {
       const guests = segmentGuests(s);
-      const qs = segmentQuestions(e, s);
+      const qs = segmentQuestions(e, s).filter(q => !q.aiAssisted || e.aiReview);
       blocks.push({ t: 'heading', text: `${s.startTimeOffset || ''} — ${s.title} (${mmssOf(s.durationSeconds)})` });
       if (guests.length) blocks.push({ t: 'paragraph', text: `الضيوف: ${guests.map((g) => `${g.guestName} (${guestRoleName(g.role)})`).join('، ')}`, bold: true });
       const script = plainText(s.scriptText || s.script || '');

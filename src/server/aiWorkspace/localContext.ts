@@ -29,9 +29,9 @@ export function localWorkspaceContext(db: NewsroomDatabase, input: {
 }, hold = false) {
   const editorial = input.editorialInstructions !== false;
   const domain = editorial ? input.editorialDomain : undefined;
-  const { styleText: style, scopedRulesText: scopedRules, guidance } = editorial
+  const { styleText: style, scopedRulesText: scopedRules, guidance, policy } = editorial
     ? buildEditorialStyleGuidance(db, input.actor, domain, hold)
-    : { styleText: '', scopedRulesText: '', guidance: [] };
+    : { styleText: '', scopedRulesText: '', guidance: [], policy: undefined };
   const project = editorial && input.projectId ? readWorkspaceProjectInstructions(db, input.projectId, hold) : undefined;
   const memory = input.useMemory ? readPersonalWorkspaceMemory(db, input.actor.user.id, hold) : undefined;
   const sharedMemory = input.useSharedMemory ? readWorkspaceSharedMemory(db, input.actor, hold).items : [];
@@ -70,6 +70,7 @@ export function localWorkspaceContext(db: NewsroomDatabase, input: {
   const messages: LocalChatMessage[] = [{ role: 'system', content: system }, ...history, { role: 'user', content: input.text }];
   const instructionLabels = [
     'سياسة مؤسسة مدار',
+    ...(policy?.rules.length ? ['سياسات المحطة · ' + policy.revision] : []),
     ...(style ? ['دليل الأسلوب المؤسسي'] : []),
     ...guidance.map(item => item.title + ' · ' + item.version),
     ...(input.agent ? [input.agent.label] : []),
@@ -77,7 +78,7 @@ export function localWorkspaceContext(db: NewsroomDatabase, input: {
     ...(project?.text ? ['تعليمات المشروع · ' + project.version + (project.text.length > 1850 ? ' · استُخدم أول 1850 حرفًا فقط' : '')] : []),
     ...projectMemory.map(item => item.label),
     ...(activeBlock ? [input.activeRecord!.label + ': ' + input.activeRecord!.title] : []),
-    ...(toolBlock ? ['أدوات مدار للقراءة'] : []),
+    ...(toolBlock ? input.toolResults!.map(item => 'أداة القراءة · ' + item.title) : []),
     ...(scopePreferences ? ['ذاكرة العمل المشتركة'] : []),
     ...(preferences ? ['ذاكرتي الشخصية'] : []),
   ];

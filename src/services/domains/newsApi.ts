@@ -1,4 +1,5 @@
 import { editorialDefaults } from '../../shared/editorialDefaults';
+import { AI_REVIEW_REQUIRED } from '../../shared/aiHumanReview';
 import { correctionChoices, newsApprovalBlock, urgentApprovalAllowed, type NewsDecisionOptions } from '../../shared/newsApproval';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import type { NewsArchiveFilters } from '../../shared/newsArchive';
@@ -139,6 +140,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
     const defaults = editorialDefaults(deps.getSettings(), currentUser.stationId);
     const newItem: NewsItem = {
       id: newsId,
+      ...(data.aiAssisted && { aiAssisted: true }),
       title,
       shortTitle: data.shortTitle || title,
       slug: makeNewsSlug(title, newsId),
@@ -146,9 +148,10 @@ export function createNewsApi(deps: ApiDomainDeps) {
       summary: data.summary || '',
       mainImageUrl: data.mainImageUrl || '',
       digitalPackage: data.digitalPackage,
-      ...(data.approvedOgrafUsage != null || (initialStatus === 'DRAFT' && currentUser.stationId)
+      ...(data.approvedOgrafUsage != null || data.ografInstances?.length || (initialStatus === 'DRAFT' && currentUser.stationId)
         ? { stationId: currentUser.stationId } : {}),
       ...(data.approvedOgrafUsage != null ? { approvedOgrafUsage: data.approvedOgrafUsage } : {}),
+      ...(data.ografInstances?.length ? { ografInstances: data.ografInstances } : {}),
       videoUrl: data.videoUrl,
       videos: data.videos,
       storyId: data.storyId,
@@ -279,6 +282,10 @@ export function createNewsApi(deps: ApiDomainDeps) {
     if (toStatus === 'SCHEDULED') updated.scheduledDate = scheduledDate;
     else if (fromStatus === 'SCHEDULED') updated.scheduledDate = undefined; // schedule cancelled or published
     if (toStatus === 'APPROVED' && fromStatus !== 'SCHEDULED') {
+      if (item.aiAssisted) {
+        if (!opts.aiReviewVersion || dataStore.confirmedRow('news', newsId)?.v !== opts.aiReviewVersion) throw new Error(AI_REVIEW_REQUIRED);
+        updated.aiReviewVersion = opts.aiReviewVersion;
+      }
       Object.assign(updated, { approvedById: by.id, approvedByName: by.name, approvedAt: now });
     }
     if (toStatus === 'PUBLISHED') {

@@ -34,7 +34,7 @@ const clean = (value: unknown, max = 2000) =>
     ? redactEditorialExcerpt(value.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max))
     : '';
 
-const flagged = (d: Record<string, unknown>) =>
+export const flagged = (d: Record<string, unknown>) =>
   d.isPrivate === true ||
   d.private === true ||
   d.isSensitive === true ||
@@ -131,8 +131,14 @@ export function resolveActiveRecordContext(
         return null;
       }
       title = clean(d.title, 180) || 'نشرة بدون عنوان';
-      const stories = db.listCollection('bulletinStories', { limit: 60 })
-        .filter(item => !item.deleted && item.d?.bulletinId === ref.id && !item.d?.deletedAt && access.canRead('news', db.getRow('news', String(item.d?.newsId || '')) ?? item))
+      const stories = db.listBulletinStories(ref.id)
+        .filter(item => {
+          if (item.deleted || item.d?.bulletinId !== ref.id || item.d?.deletedAt || flagged(item.d) ||
+              !canRead(actor, 'bulletinStories', item.d, lookup) || !stationBindingVisible(actor, item.d.stationId, settings)) return false;
+          if (!item.d.newsId) return true;
+          const article = db.getRow('news', String(item.d.newsId));
+          return access.canRead('news', article) && !flagged(article.d) && !isUnderEmbargo(article.d);
+        })
         .slice(0, 20);
       lines = [
         d.status ? `الحالة: ${clean(d.status, 40)}` : '',

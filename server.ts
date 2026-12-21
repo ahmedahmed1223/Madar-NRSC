@@ -162,6 +162,13 @@ async function main() {
     job: 'housekeeping', retention: { ...config.retention, wireDays: config.wires.retentionDays },
   });
   timers.push(setInterval(housekeeping, 60 * 60 * 1000));
+  if (config.aiWorkspaceRetentionEnabled) {
+    const name = 'الاحتفاظ بمحادثات المساعد';
+    registerJob(name, 5);
+    const expire = periodicJob('ai-conversation-retention', name, () =>
+      runScheduledWrites(db, { job: 'aiConversationRetention', now: Date.now() }));
+    timers.push(setInterval(expire, 5 * 60_000));
+  }
   {
     registerJob(JOBS.aiUsageRetention, 60);
     const retention = periodicJob('ai-usage-retention', JOBS.aiUsageRetention, () =>

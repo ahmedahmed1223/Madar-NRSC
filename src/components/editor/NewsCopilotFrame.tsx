@@ -37,10 +37,16 @@ export function NewsCopilotFrame({ title, sidePanel, onClose, sources, children 
   }, [wide]);
   useEffect(() => {
     if (!wide) return;
-    // A button disabled after submitting can return focus to the document.
+    // The side panel and editor share a workspace. Escape from its fields
+    // should close the assistant first without dismissing the story.
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && event.target === document.body && !event.defaultPrevented &&
-        !document.querySelector('[aria-modal="true"]')) onClose();
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target.closest('[aria-expanded="true"][role="combobox"], [role="dialog"], [role="alertdialog"]')) return;
+      if (target !== document.body && !panel.current?.closest('.form-page')?.contains(target)) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      onClose();
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);

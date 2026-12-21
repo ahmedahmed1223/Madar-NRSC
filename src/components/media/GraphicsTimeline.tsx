@@ -8,6 +8,7 @@ type Props = {
   selectedId?: string;
   onSelect: (id: string) => void;
   time: number;
+  onPlaying?: (playing: boolean) => void;
   onTime: (ms: number) => void;
   onChange: (doc: OgrafTemplateDocument) => void;
   busy: boolean;
@@ -29,8 +30,9 @@ function edited({ startMs, endMs }: Interval, edit: Edit, delta: number): Interv
   return { startMs: startMs + shift, endMs: endMs + shift };
 }
 
-export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onChange, busy }: Props) {
+export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onChange, busy, onPlaying }: Props) {
   const [playing, setPlaying] = useState(false);
+  useEffect(() => { onPlaying?.(playing && !busy); }, [busy, playing, onPlaying]);
   const [loop, setLoop] = useState(false);
   const [preview, setPreview] = useState<(Interval & { id: string }) | null>(null);
   const drag = useRef<{ layer: OgrafTemplateLayer; edit: Edit; pointer: number; x: number; scale: number; originalTime: number } | null>(null);

@@ -1,5 +1,6 @@
 import { workspaceDraftStorage, sharedTerminalEnabled } from '../services/sharedTerminal';
 import { ApprovedOgrafPicker } from '../components/bulletins/ApprovedOgrafPicker';
+import { useOgrafInstances } from '../components/bulletins/ografInstanceDraft';
 import { PrivateOgrafRehearsal } from '../components/bulletins/PrivateOgrafRehearsal';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { ApprovedOgrafFields } from '../components/bulletins/ApprovedOgrafFields';
@@ -35,7 +36,7 @@ import { PronunciationPanel } from '../components/rundown/PronunciationPanel';
 import { NewsCorrectionsPanel } from '../components/editor/NewsCorrectionsPanel';
 import { matchingPronunciations } from '../shared/pronunciation';
 import { confirmDialog, promptDialog } from '../services/dialogs';
-import { contentDenial, fieldIntake, isBreakingLive, isUnderEmbargo } from '../shared/newsWorkflow';
+import { contentDenial, fieldIntake, isBreakingLive, isUnderEmbargo, plainText } from '../shared/newsWorkflow';
 import { reviewRoute, sameReviewTarget, type ReviewStage } from '../shared/newsReviewQueue';
 import { NewsTimeHint } from '../components/news/NewsTimeHint';
 import { newsTimeLabel } from '../services/newsTime';
@@ -84,6 +85,8 @@ import { editorialDefaults } from '../shared/editorialDefaults';
 import { selectedEditorialParagraph } from '../components/editor/editorialParagraphReview';
 import { NewsEditorEvidence } from '../components/editor/NewsEditorEvidence';
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
+import { FieldUndo } from '../components/editor/AiFieldActions';
+import { fieldKeywords, fieldParagraphs, type FieldCommand } from '../shared/aiFieldCommands';
 import { FieldTool } from '../components/editor/FieldTool';
 import { WorkspaceAiInsertionReview, workspaceAiInsertionParagraphs, type WorkspaceAiInsertionOriginal, type WorkspaceAiInsertionTarget } from '../components/editor/WorkspaceAiInsertionReview';
 import { draftDifferences, selectedDraftFields, privateRehearsalSchema, type PrivateRehearsal, type DraftDifference } from '../shared/newsDraftRecovery';
@@ -91,6 +94,7 @@ import { NewsMetadataPanel } from '../components/editor/NewsMetadataPanel';
 import { NewsStoryFields } from '../components/news/NewsStoryFields';
 import { NewsBroadcastToolsBar } from '../components/editor/NewsBroadcastToolsBar';
 import { NewsStatusTransitionModal } from '../components/editor/NewsStatusTransitionModal';
+import { AiReviewBadge, AiReviewCheck } from '../components/editor/AiHumanReview';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 import { useEditorialArchiveTrigger } from '../components/archive/EditorialArchivePanel';
 
@@ -194,6 +198,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
   const [grafCheck, setGrafCheck] = useState<GraphicCheck>('unknown');
   const [grafDraft, setGrafDraft] = useState<BoundStaticOgrafUsage | null>(newsItem?.approvedOgrafUsage ?? null);
+  const instances = useOgrafInstances(newsItem?.ografInstances);
   const pickGraf = (reference: ApprovedOgrafReference | null) => {
     if (!sameApprovedOgrafReference(reference, grafDraft?.reference)) {
       setGrafDraft(reference ? { mode: 'static', reference, values: [] } : null);
@@ -211,6 +216,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [keywords, setKeywords] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
   const [isBreaking, setIsBreaking] = useState(false);
+  const [aiAssisted, setAiAssisted] = useState(!!newsItem?.aiAssisted);
+  const [aiReviewVersion, setAiReviewVersion] = useState<number>();
   const [internalNotes, setInternalNotes] = useState('');
   // Embargo as a local datetime-local value ('' = none).
   const [embargoUntil, setEmbargoUntil] = useState('');
@@ -224,10 +231,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [decisionItem, setDecisionItem] = useState<NewsItem>();
   const showCommentModal = !!decisionItem;
   const [pendingStatus, setPendingStatus] = useState<NewsStatus | null>(null);
+  const needsAiReview = pendingStatus === 'APPROVED' && decisionItem?.status === 'UNDER_REVIEW' && aiAssisted;
 
   // Broadcast Production State
   const [graphicsSource, setGraphicsSource] = useState<'toolbar' | 'ticker'>();
   const [assistant, setAssistant] = useState<{
+    command?: FieldCommand;
     paragraph?: ReturnType<typeof selectedEditorialParagraph>;
     initialMode?: 'TV_REWRITE' | 'PROMPTER_POLISH' | 'PROOFREAD' | 'HEADLINES' | 'ANCHOR_LEAD';
     headlineTarget?: 'title' | 'shortTitle';
@@ -273,16 +282,46 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     standaloneFieldDraft ? 'standalone-field-breaking:' + (standbyDraftDatabase || '') : workspaceDraftId, recordDatabaseId);
 
   const handleApplyAiChanges = (data: {
+    keywords?: string[];
     title?: string;
     summary?: string;
     content?: string;
     shortTitle?: string;
   }) => {
+    setAiAssisted(true);
     if (data.title) setTitle(data.title);
     if (data.shortTitle) setShortTitle(data.shortTitle);
+    if (data.keywords) setKeywords(data.keywords);
     if (data.summary) setSummary(data.summary);
     if (data.content) setContent(data.content);
     setContentError(previous => previous && data[previous.field] ? null : previous);
+  };
+
+  const [fieldUndo, setFieldUndo] = useState<{ key: string; after: string; restore: () => void }>();
+  const fieldVersion = (patch: Parameters<typeof handleApplyAiChanges>[0] = {}) =>
+    JSON.stringify({ title, shortTitle, summary, content, keywords, ...patch });
+  const previousField = (command: FieldCommand) => {
+    switch (command) {
+      case '/عناوين': return title;
+      case '/عاجل': return shortTitle;
+      case '/كلمات-مفتاحية': return keywords.join('، ');
+      case '/اختصار-للهواء': return plainText(content);
+      case '/كايران': return '';
+      default: return summary;
+    }
+  };
+  const applyField = (command: FieldCommand, value: string) => {
+    const patch = command === '/عناوين' ? { title: value }
+      : command === '/عاجل' ? { shortTitle: value }
+      : command === '/كلمات-مفتاحية' ? { keywords: fieldKeywords(value) }
+      : command === '/كايران' ? { content: content + fieldParagraphs('[CG_TOPIC: ' + value + ']') }
+      : command === '/اختصار-للهواء' ? { content: fieldParagraphs(value) }
+      : { summary: value };
+    setFieldUndo({ key: draftKey, after: fieldVersion(patch), restore: () => {
+      setTitle(title); setShortTitle(shortTitle); setSummary(summary); setContent(content); setKeywords(keywords);
+      setAiAssisted(aiAssisted);
+    } });
+    handleApplyAiChanges(patch);
   };
 
   // One read-time figure (the same function as the body editor's footer): the lead and the body.
@@ -295,12 +334,13 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const normalizedGrafDraft = grafDraft ? { ...grafDraft,
     values: grafDraft.values.map(field => ({ ...field, text: field.text.trim() })).filter(field => field.text) } : null;
   const formFields = () => ({
+    ...(aiAssisted && { aiAssisted: true }),
     title,
     shortTitle,
     summary,
     content,
     digitalDraft,
-    ...(studioPilot ? { grafDraft: normalizedGrafDraft } : {}),
+    ...(studioPilot ? { grafDraft: normalizedGrafDraft, ografInstances: instances.saved } : {}),
     ...(!newsItem && rehearsal ? { privateRehearsal: rehearsal } : {}),
     categoryId,
     editorialFlagId,
@@ -391,6 +431,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       const local = privateRehearsalSchema.safeParse(parsed.privateRehearsal);
       if (local.success) setRehearsal(local.data);
     }
+    if (studioPilot) instances.restore(parsed.ografInstances);
     if (studioPilot && parsed.grafDraft !== undefined) {
       if (parsed.grafDraft === null) setGrafDraft(null);
       else {
@@ -409,6 +450,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     else if (parsed.videoUrl) setVideos(videosOf({ videoUrl: parsed.videoUrl }));
     if (Array.isArray(parsed.keywords)) setKeywords(parsed.keywords);
     if (parsed.isBreaking !== undefined) setIsBreaking(parsed.isBreaking);
+    if (parsed.aiAssisted) setAiAssisted(true);
     if (parsed.internalNotes !== undefined) setInternalNotes(parsed.internalNotes);
     if (parsed.storyId !== undefined) setStoryId(parsed.storyId);
     if (Array.isArray(parsed.mediaIds)) setMediaIds(parsed.mediaIds);
@@ -452,6 +494,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         return;
       }
       if (comparison) preserveOriginal(draft.originalDraft ?? draft);
+      if ((comparison && draft.originalDraft?.aiAssisted) || draft.aiAssisted) setAiAssisted(true);
       restoreDraftFields(selectedDraftFields(current, fields, keys));
       setHasEmergencyDraft(false);
       setDraftComparison(undefined);
@@ -483,12 +526,13 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   /** Loads a server copy into the form and marks it as the clean baseline. */
   const loadFromItem = (item: NewsItem) => {
     const fields = {
+      ...(item.aiAssisted && { aiAssisted: true }),
       title: item.title || '',
       shortTitle: item.shortTitle || '',
       summary: item.summary || '',
       content: item.content || '',
       digitalDraft: digitalCopyOf(item.digitalPackage),
-      ...(studioPilot ? { grafDraft: item.approvedOgrafUsage ?? null } : {}),
+      ...(studioPilot ? { grafDraft: item.approvedOgrafUsage ?? null, ografInstances: item.ografInstances ?? [] } : {}),
       categoryId: item.categoryId || '',
       editorialFlagId: item.editorialFlagId || '',
       sourceId: item.sourceId || '',
@@ -515,6 +559,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setContent(fields.content);
     setDigitalDraft(fields.digitalDraft);
     setGrafDraft(item.approvedOgrafUsage ?? null);
+    instances.reset(item.ografInstances);
     setCategoryId(fields.categoryId);
     setEditorialFlagId(fields.editorialFlagId);
     setSourceId(fields.sourceId);
@@ -525,6 +570,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setVideos(fields.videos);
     setKeywords(fields.keywords);
     setIsBreaking(fields.isBreaking);
+    setAiAssisted(!!item.aiAssisted);
     setInternalNotes(fields.internalNotes);
     setStoryId(fields.storyId);
     setMediaIds(fields.mediaIds);
@@ -549,7 +595,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         summary: '',
         content: '',
         digitalDraft: digitalCopyOf(),
-        ...(studioPilot ? { grafDraft: null } : {}),
+        ...(studioPilot ? { grafDraft: null, ografInstances: [] } : {}),
         categoryId: categories.find(row => !row.mergedIntoId)?.id || '',
         editorialFlagId: '',
         sourceId: sources[0]?.id || '',
@@ -572,6 +618,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       setEmbargoUntil('');
       setEmbargoNote('');
       setGrafDraft(null);
+      instances.reset();
       setCategoryId(fields.categoryId);
       setEditorialFlagId(fields.editorialFlagId);
       setSourceId(fields.sourceId);
@@ -608,12 +655,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const canEditContent = editableStory && !lockedByOther && !(workspaceDraftId && saving);
   /** Read-only: every field shows the text without accepting input. */
   const ro = !canEditContent;
-  const canBindDraft = newsItem?.status === 'DRAFT' && !newsItem.stationId && !newsItem.approvedOgrafUsage &&
+  const canBindDraft = newsItem?.status === 'DRAFT' && !newsItem.stationId && !newsItem.approvedOgrafUsage && !newsItem.ografInstances?.length &&
     !newsItem.deskAssignment && !newsItem.breakingRequest && newsItem.authorId === currentUser.id;
   const mayEditNewsGraf = studioPilot && !ro && !isFieldForm && can('media.view') && !!currentUser.stationId &&
     (!newsItem || ((newsItem.status === 'DRAFT' || newsItem.status === 'IN_PROGRESS' || newsItem.status === 'NEEDS_REVISION') &&
      (newsItem.stationId === currentUser.stationId || canBindDraft)));
-  const mayRehearse = mayEditNewsGraf && !newsItem && !grafDraft && supportsLocalDraft && !assignedWorkOnly(can) &&
+  const mayRehearse = mayEditNewsGraf && !newsItem && !grafDraft && (!instances.items.length || !!rehearsal) && supportsLocalDraft && !assignedWorkOnly(can) &&
     !!currentUser.departmentId && can('media.upload') && can('news.view') && can('news.create') &&
     RbacService.canUseModule(currentUser, 'media') && RbacService.canUseModule(currentUser, 'news');
   const reviewBlock = newsItem && newsApprovalBlock(newsItem, currentUser.id, defaults);
@@ -755,13 +802,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     const selectedSrc = sources.find((src) => src.id === sourceId);
     return {
       id: newsItem?.id,
+      ...(aiAssisted && { aiAssisted: true }),
       title: title || 'خبر جديد بدون عنوان',
       shortTitle: shortTitle || title,
       summary,
       content,
       digitalPackage: hasDigitalCopy(digitalDraft) || newsItem?.digitalPackage ? digitalDraft : undefined,
       ...(studioPilot && (approvedOgrafUsage || newsItem?.approvedOgrafUsage) ? { approvedOgrafUsage } : {}),
-      ...(mayEditNewsGraf && canBindDraft && approvedOgrafUsage ? { stationId: currentUser.stationId } : {}),
+      ...(studioPilot && (instances.saved.length || newsItem?.ografInstances?.length) ? { ografInstances: instances.saved } : {}),
+      ...(mayEditNewsGraf && canBindDraft && (approvedOgrafUsage || instances.items.length) ? { stationId: currentUser.stationId } : {}),
       categoryId,
       categoryName: selectedCat?.nameAr || '',
       editorialFlagId: editorialFlagId || undefined,
@@ -848,7 +897,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       document.querySelector('[data-testid="news-videos"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return null;
     }
-    if (canBindDraft && mayEditNewsGraf && grafDraft && !extra.digitalPackage?.requestApproval) {
+    const graphicsError = studioPilot && instances.error();
+    if (graphicsError && !extra.digitalPackage?.requestApproval) {
+      notify({ type: 'warning', message: graphicsError });
+      return null;
+    }
+    if (canBindDraft && mayEditNewsGraf && (grafDraft || instances.items.length) && !extra.digitalPackage?.requestApproval) {
       const station = stationsOf(apiService.getSettings()).find(s => s.id === currentUser.stationId)?.name ?? currentUser.stationId;
       if (!await confirmDialog({
         title: 'ربط المسودة بالمحطة',
@@ -865,6 +919,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     const snapshot = JSON.stringify(formFields());
     persistDraft();
     savingRef.current = true;
+    setFieldUndo(undefined);
     setSaving(true);
     setSaveState('idle');
     try {
@@ -939,6 +994,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   };
 
   const resetDecision = () => {
+    setAiReviewVersion(undefined);
     setRevisionUserId('');
     setDecisionItem(undefined);
     setPendingStatus(null);
@@ -952,6 +1008,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       return;
     }
     if (blockedByContent(status)) return;
+    if (status === 'APPROVED' && newsItem?.status === 'UNDER_REVIEW' && aiAssisted && isDirty) {
+      notify({ type: 'warning', message: 'احفظ النص أولًا، ثم راجع النسخة المحفوظة للاعتماد.' });
+      return;
+    }
     if (!newsItem?.id) {
       saveContent(false, { status });
       return;
@@ -1079,6 +1139,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   };
   const applyWorkspaceAiInsertion = (target: WorkspaceAiInsertionTarget, expected: WorkspaceAiInsertionOriginal, value: string) => {
     if (!workspaceAiInsertionIsCurrent(expected)) return false;
+    setAiAssisted(true);
     if (target === 'content') setContent(value);
     else setSummary(value);
     setWorkspaceAiInsertion(null);
@@ -1120,6 +1181,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   }
   const handleConfirmStatus = async () => {
     if (!newsItem?.id || !pendingStatus || !decisionItem || statusSubmittingRef.current) return;
+    if (needsAiReview && (!aiReviewVersion || isDirty || dataStore.confirmedRow('news', newsItem.id)?.v !== aiReviewVersion)) {
+      resetDecision();
+      notify({ type: 'warning', message: 'راجع النسخة المحفوظة وأقرّ بصحة المعلومات قبل الاعتماد.' });
+      return;
+    }
     if (needsComment && !statusComment.trim()) return;
     if (scheduleInvalid) return;
     if (!sameReviewTarget(decisionItem, apiService.getNewsById(newsItem.id))) {
@@ -1151,7 +1217,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       }
       // datetime-local is local time; send an absolute instant.
       const accepted = await onUpdateStatus(newsItem.id, pendingStatus, statusComment, pendingStatus === 'SCHEDULED' ? newsWallInstant(scheduleAt) : undefined,
-        pendingStatus === 'NEEDS_REVISION' ? { revisionUserId } : overriding ? { urgentApprovalReason: statusComment.trim() } : undefined);
+        pendingStatus === 'NEEDS_REVISION' ? { revisionUserId } : overriding || needsAiReview ? {
+          ...(overriding && { urgentApprovalReason: statusComment.trim() }), ...(needsAiReview && { aiReviewVersion }),
+        } : undefined);
       if (!accepted) return;
       resetDecision();
       if (accepted === 'queued') return;
@@ -1484,6 +1552,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                   {queuePosition}
                 </span>
               )}
+              {aiAssisted && <AiReviewBadge item={{ aiAssisted, aiReview: !isDirty ? newsItem?.aiReview : undefined }} />}
               {isBreaking && (
                 <Badge variant="danger" size="sm" dot>
                   خبر عاجل
@@ -1772,6 +1841,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       <div ref={editorWorkspace} className={assistantOpen ? 'grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(20rem,30vw,26rem)]'
         : focusedWriting ? 'mx-auto w-full max-w-5xl' : 'grid grid-cols-1 gap-4 xl:gap-6 lg:grid-cols-3'}>
         <div className={focusedWriting || assistantOpen ? 'min-w-0 space-y-4' : 'min-w-0 space-y-4 lg:col-span-2'}>
+          {fieldUndo && fieldUndo.key === draftKey && !saving && !newerVersionAvailable && canEditContent &&
+            fieldVersion() === fieldUndo.after && <FieldUndo undo={() => { fieldUndo.restore(); setFieldUndo(undefined); }} />}
           <NewsStoryFields
             title={title}
             shortTitle={shortTitle}
@@ -1789,6 +1860,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             onApplyProofread={(nextTitle, nextSummary) => { setTitle(nextTitle); setSummary(nextSummary); }}
             onNoteOnHeadline={noteOnHeadline}
             toolsDisabled={saving || statusSubmitting || newerVersionAvailable}
+            onQuick={showFieldTools ? command => setAssistant({ command }) : undefined}
             onSuggest={showFieldTools ? field => setAssistant(field === 'summary'
               ? { initialMode: 'ANCHOR_LEAD' }
               : { initialMode: 'HEADLINES', headlineTarget: field,
@@ -1799,7 +1871,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             title, summary, content, sourceId, sourceName: sources.find(source => source.id === sourceId)?.name,
             keywords, storyId, priority, isBreaking, locationName, breakingRequest: newsItem?.breakingRequest,
             deskAlertCount: newsItem?.deskAlertCount,
-          }, defaults, studioPilot && grafDraft ? grafCheck : undefined)} />}
+          }, defaults, studioPilot ? instances.readiness(grafDraft ? grafCheck : undefined) : undefined)} />}
           {!activeHandoff && handoffPanel}
           {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
@@ -1918,9 +1990,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             onApprove={() => void saveContent(true, { digitalPackage: { ...digitalDraft, requestApproval: true } })}
           />
 
-          {studioPilot && (mayEditNewsGraf || grafDraft) && <div className="min-w-0 space-y-3">
+          {studioPilot && (mayEditNewsGraf || grafDraft || instances.items.length > 0) && <div className="min-w-0 space-y-3">
             {!rehearsal && <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
-              value={grafDraft?.reference ?? null} onChange={pickGraf} editable={mayEditNewsGraf && !saving} />}
+              value={grafDraft?.reference ?? null} onChange={pickGraf} editable={mayEditNewsGraf && !saving}
+              instances={{ ...instances.props, context: 'news', sources: { title: shortTitle.trim() || title, location: locationName } }} />}
             {mayRehearse && !saving && <PrivateOgrafRehearsal
               key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, workspaceDraftId])}
               value={rehearsal} headline={shortTitle.trim() || title.trim()}
@@ -2046,6 +2119,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           onVideosChange={setVideos}
           keywords={keywords}
           onKeywordsChange={setKeywords}
+          onSuggestKeywords={showFieldTools && !saving && !statusSubmitting && !newerVersionAvailable
+            ? () => setAssistant({ command: '/كلمات-مفتاحية' }) : undefined}
           tagInput={tagInput}
           onTagInputChange={setTagInput}
           onAddTag={handleAddTag}
@@ -2055,6 +2130,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         <AiNewsCoPilotModal
           isOpen={assistantOpen}
           sidePanel
+          fields={{ context: 'news', initial: assistant?.command, previous: previousField, apply: applyField, hasStrap: true }}
           sources={RbacService.canOpenScreen(currentUser, 'stories') && <NewsEditorEvidence user={currentUser}
             articleId={newsItem?.id} story={stories.find(story => story.id === storyId)}
             sourceName={sources.find(source => source.id === sourceId)?.name} dirty={isDirty} />}
@@ -2101,9 +2177,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         statusComment={statusComment}
         onStatusCommentChange={setStatusComment}
         needsComment={needsComment}
+        reviewPending={needsAiReview && !aiReviewVersion}
         scheduleInvalid={scheduleInvalid}
         onConfirmStatus={handleConfirmStatus}
       >
+        {needsAiReview && decisionItem && <AiReviewCheck checked={!!aiReviewVersion} disabled={statusSubmitting}
+          onChange={checked => setAiReviewVersion(checked ? dataStore.confirmedRow('news', decisionItem.id)?.v : undefined)} />}
         {pendingStatus === 'NEEDS_REVISION' && decisionItem &&
           <RevisionRecipient item={decisionItem} value={revisionUserId} onChange={setRevisionUserId} disabled={statusSubmitting} />}
       </NewsStatusTransitionModal>
@@ -2124,9 +2203,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 setSaveState('saved');
               },
             } : undefined}
-          current={{ title, summary, content, status: newsItem.status, revisionFollowup: followup, updatedAt: newsItem.updatedAt, updatedByName: undefined }}
+          current={{ title, summary, content, aiAssisted, aiReview: !isDirty ? newsItem.aiReview : undefined,
+            status: newsItem.status, revisionFollowup: followup, updatedAt: newsItem.updatedAt, updatedByName: undefined }}
           onRestore={(data) => {
             // Loaded as unsaved changes on top of the current version.
+            if (data.aiAssisted) setAiAssisted(true);
             setTitle(data.title || '');
             setShortTitle(data.shortTitle || '');
             setSummary(data.summary || '');

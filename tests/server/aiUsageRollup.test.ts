@@ -19,6 +19,15 @@ const attempt = (changes: Partial<AiUsageAttempt> = {}): AiUsageAttempt => ({
 });
 const source = (rows: readonly AiUsageAttempt[]) => ({ complete: true, rows });
 
+it('weights only deduplicated attempts in the authorized scope without repricing unknown costs', () => {
+  const voice = attempt({ feature: 'VOICE_TRANSCRIBE', cost: { kind: 'unknown' } });
+  const rows = [voice, { ...voice }, attempt({ attemptId: 'second', feature: 'BRIEF' }),
+    attempt({ requestId: 'other', attemptId: 'third', actorId: 'staff-2', feature: 'VOICE_TRANSCRIBE' })];
+  expect(rollupAiUsage(source(rows), own, report)).toMatchObject({
+    kind: 'complete', totals: { points: 11, attempts: 2, cost: { unknown: 1 } },
+  });
+});
+
 it('keeps logical requests separate from deduplicated attempts, token coverage, and per-currency certainty', () => {
   const first = attempt();
   const fallback = attempt({

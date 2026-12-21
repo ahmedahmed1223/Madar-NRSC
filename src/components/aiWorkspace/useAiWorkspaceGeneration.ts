@@ -66,6 +66,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
   const [modelStatus, setModelStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [refreshId, setRefreshId] = useState(0);
   const retryModels = () => setRefreshId(id => id + 1);
+  const refreshUsage = useRef<() => void>(() => {});
   const [review, setReview] = useState<{
     target: string; route: AiServiceTextRoute; data: WorkspaceDisclosureReview; canRemember: boolean; decide: (accept: boolean, remember?: boolean) => void;
   } | null>(null);
@@ -110,17 +111,28 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
         });
     };
     refresh();
+    refreshUsage.current = refresh;
     const listener = () => { if (document.visibilityState === 'visible') refresh(); };
     window.addEventListener('focus', listener);
     window.addEventListener('online', listener);
     document.addEventListener('visibilitychange', listener);
     return () => {
+      refreshUsage.current = () => {};
       current?.abort();
       window.removeEventListener('focus', listener);
       window.removeEventListener('online', listener);
       document.removeEventListener('visibilitychange', listener);
     };
   }, [open, projectId, temporary, refreshId]);
+
+  useEffect(() => {
+    const reset = availability.points?.daily.resetsAt;
+    if (!open || !reset) return;
+    const delay = Date.parse(reset) - Date.now();
+    if (delay < 0) return;
+    const timer = window.setTimeout(() => refreshUsage.current(), delay + 1000);
+    return () => window.clearTimeout(timer);
+  }, [open, availability.points?.daily.resetsAt]);
 
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -309,6 +321,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
       if (controller.current === request) {
         controller.current = null;
         setSending(false);
+        refreshUsage.current();
         if (!temporary) onArchiveRefresh();
       }
     }
@@ -316,7 +329,7 @@ export function useAiWorkspaceGeneration(options: Target & { open: boolean; onAr
 
   return {
     sessionApproval, forgetSession: () => rememberScope(null),
-    availability, modelStatus, retryModels, send, sending, stop, resetTemporary, error, review: review?.target === key && open ? review : null,
+    availability, modelStatus, retryModels, refreshUsage: () => refreshUsage.current(), send, sending, stop, resetTemporary, error, review: review?.target === key && open ? review : null,
     messages: ongoing?.target === key ? displayTurn(ongoing.turn, sending) : [],
     temporaryMessages,
   };

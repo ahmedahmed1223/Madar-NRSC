@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -25,7 +25,8 @@ it('detects Windows case variations and nested directories but not sibling prefi
 });
 
 it('supports missing source on restart, without letting cache overlap the upcoming source', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'Madar Graphics launcher - '));
+  // Windows can expose TEMP as an 8.3 alias; the player always returns canonical paths.
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'Madar Graphics launcher - '));
   roots.push(root);
   const ograf = join(root, 'OGraf installed');
   await mkdir(ograf);
@@ -37,7 +38,7 @@ it('supports missing source on restart, without letting cache overlap the upcomi
 });
 
 it('launches the built-in templates directly without a vendor directory', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'Madar builtins - '));
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'Madar builtins - '));
   roots.push(root);
   const cache = join(root, 'cache');
   expect(parseLocalOptions(['--cache', cache, '--cached-only'])).toMatchObject({ cache, ograf: null });

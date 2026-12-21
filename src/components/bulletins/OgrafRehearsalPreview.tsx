@@ -13,18 +13,29 @@ type Values = { key: string; text: string }[];
 type Props = ({ draftId: string; candidateId?: never } | { candidateId: string; draftId?: never }) &
   { revision: number; values: Values };
 
-// Native layers only change at their start/end boundaries. Hold the final frame
-// until Out. Updating field values does not restart the timeline.
+// Sleep between entrances, retain the last frame until Out. Text changes do not restart playback.
 function NativePlayback({ document, values }: { document: OgrafTemplateDocument; values: Values }) {
   const [time, setTime] = useState(0);
   useEffect(() => {
-    const boundaries = new Set(document.layers.flatMap(layer => [layer.startMs, layer.endMs]));
-    boundaries.delete(0);
-    boundaries.delete(Math.max(...boundaries));
-    const timers = Array.from(boundaries, ms => window.setTimeout(() => setTime(ms), ms));
-    return () => timers.forEach(timer => window.clearTimeout(timer));
+    const start = performance.now();
+    const end = Math.max(...document.layers.map(layer => layer.endMs));
+    const boundaries = [...new Set(document.layers.flatMap(layer => [layer.startMs, layer.endMs]))].sort((a,b) => a-b);
+    let frame = 0, timer = 0;
+    const tick = () => {
+      const t = Math.floor(performance.now() - start);
+      setTime(Math.min(t, end - 1));
+      if (t >= end) return;
+      if (document.layers.some(l => l.entrance && l.startMs <= t && t < Math.min(l.endMs, l.startMs + (l.entranceMs ?? 320)))) {
+        frame = requestAnimationFrame(tick);
+      } else {
+        const next = boundaries.find(ms => ms > t && ms < end);
+        if (next) timer = window.setTimeout(tick, next - t);
+      }
+    };
+    tick();
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, [document]);
-  return <GraphicsCanvas document={document} values={values} timeMs={time} />;
+  return <GraphicsCanvas document={document} values={values} timeMs={time} animate={!window.matchMedia('(prefers-reduced-motion: reduce)').matches} />;
 }
 
 export function OgrafRehearsalPreview({ draftId, candidateId, revision, values }: Props) {

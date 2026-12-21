@@ -1,6 +1,7 @@
 import { MessagePolicySettings } from '../components/settings/MessagePolicySettings';
 import { SettingsPanelTarget, SettingsSectionOverview } from '../components/settings/SettingsSectionOverview';
 import { OgrafStudioSettings } from '../components/settings/OgrafStudioSettings';
+import { OgrafEditorialSettings } from '../components/settings/OgrafEditorialSettings';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 import { SettingsDiscardButton } from '../components/settings/SettingsDiscardButton';
 import { SettingsFormGuardContext, type SettingsFormState } from '../hooks/useSettingsFormGuard';
@@ -58,6 +59,7 @@ import { AiProviderAccountCredits } from '../components/settings/AiProviderAccou
 import { AiSetupWizard } from '../components/settings/AiSetupWizard';
 import { AiStudioQualityCenter } from '../components/settings/aiStudioQuality/AiStudioQualityCenter';
 import { GoogleAiSettings } from '../components/settings/GoogleAiSettings';
+import { EditorialAssistanceSettings } from '../components/settings/EditorialAssistanceSettings';
 import { ProviderConnectionCheck } from '../components/settings/ProviderConnectionCheck';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
@@ -891,6 +893,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
       {section === 'ograf' && canManageOgraf && <div className={panelCls}>
         <OgrafStudioSettings key={currentSettingsUser?.id} canChangeReviewPolicy={['ADMIN', 'SUPER_ADMIN'].includes(currentSettingsUser?.role ?? '')} />
+        {import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false' && RbacService.hasPermission(currentSettingsUser, 'media.view') &&
+          <OgrafEditorialSettings key={JSON.stringify([currentSettingsUser?.id, currentSettingsUser?.stationId, currentSettingsUser?.departmentId])} />}
       </div>}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
       {section === 'system' && <SettingsPanelTarget id="security"><section className={panelCls} aria-labelledby="settings-system-title">
@@ -937,6 +941,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {runtime?.aiProviderCatalogAvailable === true && !runtimeError &&
           <SettingsPanelTarget id="ai-providers"><AiProviderCatalog onConfigured={setAiConnectionConfigured} onSaved={() => setRuntimeRevision(value => value + 1)} /></SettingsPanelTarget>}
         <SettingsPanelTarget id="ai-workspace-local"><AiWorkspaceLocalSettings /></SettingsPanelTarget>
+        <EditorialAssistanceSettings />
         <SettingsPanelTarget id="ai-service">
           <AiServicePreferences onReadiness={setAiReadiness} onSaved={() => setRuntimeRevision(value => value + 1)} />
         </SettingsPanelTarget>

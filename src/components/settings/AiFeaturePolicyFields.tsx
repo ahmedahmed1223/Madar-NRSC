@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { aiServiceFeatureModes, aiServiceProviders, type AiServiceFeatureStatus,
   type AiServicePreferences, type AiServiceTextRoute } from '../../shared/aiServicePreferences';
 
@@ -37,6 +38,8 @@ export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChan
   routes: Routes; models: AiServicePreferences['models']; enabledProviders: AiServicePreferences['providerEnabled'];
   onChange: (routes: Routes) => void;
 }) {
+  const routerModels = useId();
+  const { assistant, transcription, speech } = routes;
   const update = (workspace: Workspace, mode: Mode, route: AiServiceTextRoute | null | undefined) => {
     const next: AiServiceFeatureStatus = { ...routes[workspace] };
     if (route === undefined) delete next[mode]; else next[mode] = route;
@@ -47,10 +50,71 @@ export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChan
 
   return <section className="space-y-2 border-t border-slate-200 pt-4" aria-label="المزوّد والنموذج لكل ميزة">
     <h3 className="text-sm font-bold text-slate-900">المزوّد والنموذج لكل ميزة</h3>
+    <datalist id={routerModels}>
+      <option value="openrouter/auto">Auto Router</option>
+      <option value="openrouter/free">Free Router</option>
+    </datalist>
+    <div className="grid min-w-0 gap-2 text-xs font-semibold sm:grid-cols-2">
+      <label className="grid min-w-0 gap-1">المساعد التشغيلي
+        <select className={field} value={assistant === null ? 'disabled' : assistant?.provider ?? 'inherit'}
+          onChange={event => {
+            const value = event.target.value;
+            const provider = value as Provider;
+            onChange({ ...routes, assistant: value === 'disabled' ? null : value === 'inherit' ? undefined
+              : { provider, model: models[provider] } });
+          }}>
+          <option value="inherit">النماذج المسموحة للمحادثة</option>
+          <option value="disabled">إيقاف المساعد</option>
+          {aiServiceProviders.map(id => <option key={id} value={id} disabled={!enabledProviders[id]}>{providerNames[id]}</option>)}
+        </select>
+      </label>
+      {assistant && <label className="grid min-w-0 gap-1">نموذج المساعد
+        <input className={field} dir="ltr" maxLength={120} value={assistant.model}
+          list={assistant.provider === 'openrouter' ? routerModels : undefined}
+          onChange={event => onChange({ ...routes, assistant: { ...assistant, model: event.target.value } })} />
+      </label>}
+      <p className="font-normal leading-relaxed sm:col-span-2">يجب أن يكون النموذج ضمن قائمة المحادثة المسموحة. يتوقف الإرسال إذا لم يكن المسار المحدد متاحًا لحساب المستخدم.</p>
+      <label className="grid min-w-0 gap-1">تفريغ الصوت على الخادم
+        <select className={field} value={transcription === null ? 'disabled' : transcription?.provider ?? 'inherit'}
+          onChange={event => {
+            const value = event.target.value;
+            onChange({ ...routes, transcription: value === 'disabled' ? null
+              : value === 'openai' ? { provider: 'openai', model: 'whisper-1' }
+              : value === 'gemini' ? { provider: 'gemini', model: models.gemini }
+              : value === 'local-whisper' ? { provider: 'local-whisper', model: 'whisper-local' } : undefined });
+          }}>
+          <option value="inherit">اختيار تلقائي</option>
+          <option value="disabled">إيقاف التفريغ على الخادم</option>
+          <option value="local-whisper">Whisper محلي</option>
+          <option value="openai" disabled={!enabledProviders.openai}>OpenAI · whisper-1</option>
+          <option value="gemini" disabled={!enabledProviders.gemini}>Gemini</option>
+        </select>
+      </label>
+      {transcription?.provider === 'gemini' && <label className="grid min-w-0 gap-1">نموذج التفريغ
+        <input className={field} dir="ltr" maxLength={120} value={transcription.model}
+          onChange={event => onChange({ ...routes, transcription: { provider: 'gemini', model: event.target.value } })} />
+      </label>}
+      <label className="grid min-w-0 gap-1">قراءة ردود المساعد
+        <select className={field} value={speech === null ? 'disabled' : speech ?? 'browser'}
+          onChange={event => onChange({ ...routes, speech: event.target.value === 'disabled' ? null :
+            event.target.value === 'gpt-4o-mini-tts' ? 'gpt-4o-mini-tts' : 'browser' })}>
+          <option value="browser">صوت المتصفح المحلي المجاني</option>
+          <option value="gpt-4o-mini-tts" disabled={!enabledProviders.openai}>OpenAI · gpt-4o-mini-tts</option>
+          <option value="disabled">إيقاف القراءة</option>
+        </select>
+      </label>
+      {speech === 'gpt-4o-mini-tts' && <p className="self-end text-xs leading-relaxed text-slate-700">
+        يتطلب ربط OpenAI من الخزنة للأخبار وإتاحة سياق المحادثات أو سجلها، وميزانية بالدولار وتعرفة سارية بسقف لكل طلب. يراجع المستخدم نص الرد ويوافق قبل كل إرسال.
+      </p>}
+    </div>
     {preview && <details className="rounded-lg border p-3 text-sm">
       <summary className="cursor-pointer font-bold">معاينة المسارات والحصص قبل الحفظ</summary>
       <p>تقدير من الإعدادات الحالية دون إرسال طلب. يتحقق الخادم من صلاحية الموظف والاتصال والرصيد عند الاستخدام.</p>
       <p>الحصة اليومية العامة · {preview.dailyRequests}</p>
+      <p>النقاط اليومية · {preview.pointLimits?.daily ?? 'دون حدّ إضافي'} · الشهرية · {preview.pointLimits?.monthly ?? 'دون حدّ إضافي'}</p>
+      <p>المساعد التشغيلي · <bdi>{assistant === undefined ? 'النماذج المسموحة للمحادثة' : routeExplanation(preview, assistant, Date.now())}</bdi></p>
+      <p>تفريغ الصوت · <bdi>{transcription === null ? 'متوقف' : transcription ? transcription.provider + ' / ' + transcription.model : 'اختيار تلقائي'}</bdi></p>
+      <p>قراءة الردود · {speech === null ? 'متوقفة' : speech === 'gpt-4o-mini-tts' ? 'OpenAI · gpt-4o-mini-tts' : 'صوت المتصفح المحلي'}</p>
       {Object.entries(preview.roleLimits).map(([role, limit]) => <p key={role}><bdi>{role}</bdi> · {limit} طلب يوميًا</p>)}
       {(Object.keys(workspaces) as Workspace[]).map(workspace => <div key={workspace} className="mt-2">
         <strong>معاينة مسارات {workspaces[workspace]}</strong>
@@ -91,6 +155,7 @@ export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChan
               </label>
               {route && <label className="grid min-w-0 gap-1 text-xs font-semibold">معرّف النموذج
                 <input className={field} dir="ltr" aria-label={'نموذج ' + label} maxLength={120} value={route.model}
+                  list={route.provider === 'openrouter' ? routerModels : undefined}
                   onChange={event => update(workspace, mode, { ...route, model: event.target.value })} />
               </label>}
             </div>;

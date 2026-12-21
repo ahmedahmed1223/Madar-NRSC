@@ -1,0 +1,60 @@
+name: OGraf Studio compatibility
+on:
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/ograf-version.yml'
+      - '.github/workflows/ograf-certification-smoke.yml'
+      - 'integrations/ograf-studio/**'
+      - 'scripts/ograf-studio-version.mjs'
+      - 'src/server/graphicsWorkerQueue.ts'
+      - 'src/shared/ografStudio*.ts'
+      - 'src/components/media/GraphicsStudioDraftPilot.tsx'
+      - 'tests/e2e/graphics-studio-upstream-pilot.spec.ts'
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: node scripts/ograf-studio-version.mjs --check
+      - if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ograf-studio-version.mjs --latest
+  round-trip:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    needs: version
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Build only the pinned editor and its Madar adapter
+        run: |
+          set -euo pipefail
+          cd integrations/ograf-studio
+          docker build --build-arg MADAR_ORIGIN=http://localhost:4756 -t madar-studio-fixture .
+          id=$(docker create madar-studio-fixture)
+          trap 'docker rm "$id"' EXIT
+          docker cp "$id:/usr/share/nginx/html" "$RUNNER_TEMP/ograf-fixture"
+          test -s "$RUNNER_TEMP/ograf-fixture/madar-source.tar.gz"
+      - run: npm ci && npm run build && npx playwright install --with-deps chromium
+      - name: Old Arabic document, in, update, out, repeat, save and reopen
+        env:
+          E2E_GRAPHICS_STUDIO_UPSTREAM: 'true'
+          E2E_OGRAF_SITE: ${{ runner.temp }}/ograf-fixture
+          MADAR_OGRAF_STUDIO_URL: https://studio.madar.invalid
+          APP_URL: https://madar.invalid
+          E2E_PORT: '4756'
+        run: npx playwright test tests/e2e/graphics-studio-upstream-pilot.spec.ts --workers=1

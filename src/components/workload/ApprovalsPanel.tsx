@@ -138,7 +138,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 	const news =
 		item?.kind === "news" ? data.news.find((n) => n.id === item.id) : undefined;
 	const approveDenied = news
-		? transitionDenial(can, currentUser.id, news, "APPROVED")
+		? news.aiAssisted ? "افتح الخبر لمراجعة النص ومصادره قبل الاعتماد" : transitionDenial(can, currentUser.id, news, "APPROVED")
 		: null;
 	const decide = async (approve: boolean) => {
 		if (busy || !currentItem || !item || apiService.getCurrentUser().id !== currentUser.id)

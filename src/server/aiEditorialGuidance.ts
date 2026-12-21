@@ -1,9 +1,11 @@
 import { editorialPublishingError, type EditorialPublishingSettings } from '../shared/editorialStylebook';
-import { currentStudioEditorialGuidance } from './aiStudioGovernanceRouter';
+import { activeStationPolicy, currentStudioEditorialGuidance } from './aiStudioGovernanceRouter';
+import { policyPrompt, type StationPolicy } from '../shared/aiEditorialPolicy';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 
 export interface EditorialStyleGuidance {
+  policy?: StationPolicy;
   styleText: string;
   scopedRulesText: string;
   guidance: ReturnType<typeof currentStudioEditorialGuidance>['instructions'];
@@ -38,22 +40,28 @@ export function buildEditorialStyleGuidance(
     domain && actor.moduleAllowed?.(mod)
       ? currentStudioEditorialGuidance(db, actor, domain).instructions.slice(0, 3)
       : [];
-  const scopedRulesText = guidance
+  const policy = domain && actor.moduleAllowed?.(mod)
+    ? activeStationPolicy(db, actor.user.stationId, domain, hold) : undefined;
+  const active = policyPrompt(policy?.rules ?? []);
+  const published = guidance
     .map(item => item.title + ' (الإصدار ' + item.version + ')\n' + item.body.slice(0, 420))
     .join('\n\n')
     .slice(0, 1400);
 
+  const scopedRulesText = [active, published].filter(Boolean).join('\n\n');
   const labels = [
+    ...(active ? ['سياسات المحطة · ' + policy!.revision] : []),
     ...(styleText ? ['دليل الأسلوب المؤسسي'] : []),
     ...guidance.map(item => item.title + ' · ' + item.version),
   ];
 
   const combined = [
+    active,
     styleText ? 'دليل الأسلوب المؤسسي\n' + styleText : '',
-    scopedRulesText ? 'تعليمات القسم المعتمدة\n' + scopedRulesText : '',
+    published ? 'تعليمات القسم المعتمدة\n' + published : '',
   ]
     .filter(Boolean)
     .join('\n\n');
 
-  return { styleText, scopedRulesText, guidance, labels, combined };
+  return { styleText, scopedRulesText, guidance, labels, combined, policy };
 }
