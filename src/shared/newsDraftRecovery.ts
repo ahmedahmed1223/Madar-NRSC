@@ -3,6 +3,20 @@ import { DIGITAL_FIELDS, digitalCopyOf } from './digitalPublishing';
 import { videosOf } from './newsVideos';
 import { wordDiff, type DiffRun } from './textDiff';
 import { plainText } from './bulletins';
+import { z } from 'zod';
+
+// Device-only selection. The editor must resolve the exact candidate and revision
+// from the current owner's verified list again before any preview.
+export const privateRehearsalSchema = z.strictObject({
+  candidateId: z.uuid(),
+  revision: z.number().int().positive(),
+  overrides: z.array(z.strictObject({
+    key: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/),
+    text: z.string().max(500),
+  })).max(16),
+  confirmedHeadline: z.string().nullable(),
+});
+export type PrivateRehearsal = z.infer<typeof privateRehearsalSchema>;
 
 const labels = {
   title: 'العنوان', shortTitle: 'عنوان الشريط', summary: 'المقدمة', content: 'النص',
@@ -27,7 +41,7 @@ function display(value: unknown) {
   return JSON.stringify(value);
 }
 
-export function draftDifferences(current: Record<string, unknown>, draft: Record<string, unknown>, allowFieldForm: boolean) {
+export function draftDifferences(current: Record<string, unknown>, draft: Record<string, unknown>, allowFieldForm: boolean, allowPrivateRehearsal = false) {
   const result: DraftDifference[] = [];
   function add(key: string, label: string, before: unknown, value: unknown) {
     if (typeof before !== typeof value || value == null || JSON.stringify(before) === JSON.stringify(value)) return;
@@ -59,6 +73,11 @@ export function draftDifferences(current: Record<string, unknown>, draft: Record
     };
     result.push({ key: 'grafDraft', label: 'قالب الجرافيك وحقوله', value,
       runs: [{ kind: 'del', text: names(current.grafDraft) }, { kind: 'add', text: names(value) }] });
+  }
+  const privateDraft = allowPrivateRehearsal && privateRehearsalSchema.safeParse(draft.privateRehearsal);
+  if (privateDraft && privateDraft.success && JSON.stringify(privateDraft.data) !== JSON.stringify(current.privateRehearsal)) {
+    result.push({ key: 'privateRehearsal', label: 'بروفة الجرافيك الخاصة', value: privateDraft.data,
+      runs: [{ kind: 'add', text: 'مراجعة ' + privateDraft.data.revision + ' · على هذا الجهاز فقط' }] });
   }
   const digital = digitalCopyOf(current.digitalDraft as ReturnType<typeof digitalCopyOf>);
   if (draft.digitalDraft && typeof draft.digitalDraft === 'object') {

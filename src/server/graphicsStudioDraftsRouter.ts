@@ -6,9 +6,10 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
+import { ografEditorialFieldsSchema } from '../shared/ografEditorialFields';
 import type { ApprovedOgrafReference } from '../shared/ografStory';
 import type { User } from '../types';
-import { requireAuth, requirePermission, type AuthContext } from './auth';
+import { currentBusinessActor, requireAuth, requirePermission, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { graphicsCandidateMetaPrefix, discardUncommittedGraphicsArtifact, readGraphicsCertificationArtifact, storeGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
 import { certifyFrozenGraphicsCandidate } from './graphicsCertificationTransfer';
@@ -192,6 +193,29 @@ function approvedIndexScope(actor: AuthContext) {
 function approvedOriginalAuthorIsInScope(db: NewsroomDatabase, ownerId: string, scope: NonNullable<Candidate['scope']>) {
   const author = db.getRow('users', ownerId)?.d as User | undefined;
   return author ? sameGraphicsScope(author, scope) : false;
+}
+
+// This is an owner's private field rehearsal, never a source of approved pins.
+// Neither the owner nor the candidate set is supplied by the client.
+function rehearsalCandidates(db: NewsroomDatabase, actor: AuthContext) {
+  const scope = approvedIndexScope(actor);
+  if (!scope || assignedWorkOnly(actor.can) || !actor.can('media.view') || !actor.can('media.upload') ||
+      !actor.can('news.create') || !actor.can('news.view') || !moduleAllowed(actor, 'news', scope.stationId) ||
+      actor.moduleScopeAllowed?.('news', scope.stationId) === false) return [];
+  const owner = actor.user.id;
+  const drafts = new Map(parseDrafts(db.getMeta(ownerKey(owner))).map(draft => [draft.id, draft]));
+  return parseCandidates(db.getMeta(candidateKey(owner))).flatMap(candidate => {
+    const { id, revision, draftId, artifactRef, evidence } = candidate;
+    const draft = drafts.get(draftId);
+    if (candidate.state !== 'verified_evidence' || !artifactRef || !evidence ||
+        candidate.scope?.stationId !== scope.stationId || candidate.scope.departmentId !== scope.departmentId ||
+        !draft || draft.revision !== revision || draft.source !== candidate.source ||
+        evidence.candidateId !== id || evidence.revision !== revision || evidence.sourceSha256 !== candidate.sha256 ||
+        createHash('sha256').update(draft.source).digest('hex') !== evidence.sourceSha256) return [];
+    const fields = ografEditorialFieldsSchema.safeParse(evidence.editorialFields);
+    if (!fields.success) return [];
+    return [{ artifactRef, evidence, source: draft.source, item: { id, revision, draftId, name: draft.name, fields: fields.data } }];
+  });
 }
 
 function scopedApprovedCandidate(db: NewsroomDatabase, scope: GraphicsScope, id: string, revision?: number) {
@@ -403,6 +427,34 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     return result ? res.json(result) : res.sendStatus(409);
   });
   router.use(requirePermission('media.upload'));
+
+  router.get(['/rehearsal/items', '/rehearsal/items/:draftId/:revision'],
+    requirePermission('news.create'), requirePermission('news.view'), requireModule('news'), async (req, res) => {
+    const actor = req.auth!;
+    const { draftId, revision } = req.params;
+    const verified = new Map<string, string>();
+    // Verify one private archive at a time. A missing or damaged archive
+    // excludes that revision without disclosing internal storage information.
+    for (const { artifactRef, evidence, item } of rehearsalCandidates(db, actor)) {
+      if (draftId && (item.draftId !== draftId || String(item.revision) !== revision)) continue;
+      try {
+        await readGraphicsCertificationArtifact(db.dataDir, artifactRef, evidence.packageSize, evidence.packageSha256);
+        verified.set(item.id, artifactRef + ':' + evidence.packageSha256);
+      } catch { /* Unavailable for rehearsal. */ }
+    }
+    if (!verified.size) return draftId ? res.sendStatus(404) : res.json({ items: [] });
+    // A reviewer may have decided, the draft may have changed, or the owner
+    // lost scope while the bytes were being checked.
+    const current = currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId });
+    if (!current) return res.sendStatus(403);
+    const matches = rehearsalCandidates(db, current)
+      .filter(entry => verified.get(entry.item.id) === entry.artifactRef + ':' + entry.evidence.packageSha256);
+    if (!draftId) return res.json({ items: matches.map(entry => entry.item) });
+    if (!matches.length) return res.sendStatus(404);
+    const { item, source } = matches[0];
+    const policy = graphicsStudioPolicy(db, studioUrl, workerDirectory);
+    return res.json({ studioUrl: policy.enabled && !nativeTemplate(source) ? policy.studioUrl : '', source, fields: item.fields });
+  });
 
   router.get('/', async (req, res) => {
     const ready = workerDirectory && await graphicsWorkerStatus(workerDirectory) === 'ready';

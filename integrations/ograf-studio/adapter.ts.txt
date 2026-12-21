@@ -2,16 +2,78 @@
 import { useProjectStore } from './state/projectStore';
 import { useProjectSetStore } from './state/projectSetStore';
 import { parseProjectSource } from './state/studioDocument';
+import { compileDescriptor } from '@ograf-editor/codegen';
+import { GraphicElement } from '@ograf-editor/ograf-runtime';
 
 const host = __MADAR_ORIGIN__;
 let current: { nonce: string; revision: number } | undefined;
 let reply: ((ok: boolean) => void) | undefined;
+let rehearsal: { nonce: string; graphic: GraphicElement; busy: boolean; playing: boolean } | undefined;
+
+// A dedicated frame runs the pinned local renderer, never an uploaded JS package.
+async function preview(message: { nonce: string; action: string; request: string; source?: string; data?: Record<string,string> }) {
+  const { nonce, action, request } = message;
+  if (!nonce || typeof nonce !== 'string' || typeof request !== 'string' ||
+      (rehearsal && (nonce !== rehearsal.nonce || rehearsal.busy))) return;
+  function report(ok: boolean) {
+    window.parent.postMessage({ type: 'madar.ograf.preview-result.v1', nonce, request, action, ok }, host);
+  }
+  try {
+    if (!rehearsal) {
+      if (action !== 'prepare' || !message.source || message.source.length > 1048576) throw Error();
+      const project = parseProjectSource(message.source);
+      const composition = project.compositions.find(c => c.id === project.mainCompositionId);
+      if (!composition || !(composition.width > 0 && composition.height > 0)) throw Error();
+      class Preview extends GraphicElement { static descriptor = compileDescriptor(composition!); }
+      customElements.define('madar-preview', Preview);
+      const graphic = new Preview();
+      const root = document.getElementById('root')!;
+      root.style.cssText = 'position:absolute;inset:0;background:#192333;overflow:hidden;display:block';
+      const stage = document.createElement('div');
+      stage.style.cssText = 'position:absolute;transform-origin:top left;width:'+composition.width+'px;height:'+composition.height+'px';
+      const fit = () => {
+        const scale = Math.min(innerWidth / composition.width, innerHeight / composition.height);
+        stage.style.transform = 'translate(' + ((innerWidth - composition.width*scale)/2) + 'px,' +
+          ((innerHeight - composition.height*scale)/2) + 'px) scale(' + scale + ')';
+      };
+      stage.append(graphic);
+      root.replaceChildren(stage);
+      fit();
+      window.addEventListener('resize', fit);
+      rehearsal = { nonce, graphic, busy: false, playing: false };
+      return report(true);
+    }
+    const state = rehearsal;
+    state.busy = true;
+    const check = (res?: { statusCode: number }) => { if (res && !(res.statusCode >= 200 && res.statusCode < 300)) throw Error(); };
+    if (action === 'out' && state.playing) {
+      check(await state.graphic.stopAction({ skipAnimation: false }));
+      state.playing = false;
+    } else {
+      const data = message.data;
+      if (!data || !Object.values(data).every(value => typeof value === 'string')) throw Error();
+      if (action === 'in' && !state.playing) {
+        check(await state.graphic.load({ renderType: 'realtime', renderCharacteristics: {}, data }));
+        check(await state.graphic.playAction({ goto: 0, skipAnimation: false }));
+        state.playing = true;
+      } else if (action === 'update' && state.playing) check(await state.graphic.updateAction({ data }));
+      else throw Error();
+    }
+    report(true);
+  } catch { report(false); }
+  finally { if (rehearsal) rehearsal.busy = false; }
+}
 
 export function startMadar(render: () => void) {
   if (window === window.parent) return;
   window.addEventListener('message', event => {
     if (event.source !== window.parent || event.origin !== host) return;
     const message = event.data;
+    if (!current && message?.type === 'madar.ograf.preview.v1') {
+      void preview(message);
+      return;
+    }
+    if (rehearsal) return;
     if (current) {
       if (message?.type === 'madar.ograf.save.v1' && message.nonce === current.nonce && !reply) {
         const nonce = current.nonce;
