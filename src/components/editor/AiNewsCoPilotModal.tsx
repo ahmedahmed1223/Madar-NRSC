@@ -539,11 +539,6 @@ function OpenCopilot({
   return <NewsCopilotFrame sidePanel={sidePanel} sources={sources} onClose={handleClose}
     title={planningOnly ? 'المساعد الذكي لإعداد الحلقة' : scriptOnly ? 'مساعد نص المذيع' : 'المساعد التحريري الذكي لغرفة الأخبار'}>
     <div className="space-y-4">
-      {fields && !selectedParagraph && <FieldCommandPicker options={commands} active={activeCommand} busy={busy}
-        onChoose={next => { clearResult(); setCommand(next); }} />}
-      {(fields || workspace) && <AiFieldDocument workspace={workspace ?? (fields?.context === 'question' ? 'programmes' : 'newsroom')} />}
-      {!command && !planningOnly && readinessDraftId && <SavedDraftReadiness key={JSON.stringify([readinessDraftId, readinessSavedAt])}
-        id={readinessDraftId} savedAt={readinessSavedAt} />}
       {!command && <div className="flex flex-wrap gap-2" role="group" aria-label="خيارات المساعد">
         {modes.map(option =>
           <button key={option.id} type="button" disabled={busy} aria-pressed={mode === option.id} className={mode === option.id ? action : control}
@@ -554,6 +549,11 @@ function OpenCopilot({
           setBroadcastReview({ title: currentTitle, summary: currentSummary, content: currentContent, revision: pinned });
         }}>قوالب الصياغة للبث</button>}
       </div>}
+      {fields && !selectedParagraph && <FieldCommandPicker options={commands} active={activeCommand} busy={busy}
+        onChoose={next => { clearResult(); setCommand(next); }} />}
+      {(fields || workspace) && <AiFieldDocument workspace={workspace ?? (fields?.context === 'question' ? 'programmes' : 'newsroom')} />}
+      {!command && !planningOnly && readinessDraftId && <SavedDraftReadiness key={JSON.stringify([readinessDraftId, readinessSavedAt])}
+        id={readinessDraftId} savedAt={readinessSavedAt} />}
       {!command && !isPlanning(mode) && !localOnly && <CopilotTemplates mode={mode} instruction={instruction} busy={busy}
         onUse={text => { setInstruction(text); clearResult(); }} />}
       {invalidParagraph && <p role="alert" className="text-sm font-semibold text-amber-800">تغيّرت الفقرة. اختر نطاق المراجعة من جديد.</p>}

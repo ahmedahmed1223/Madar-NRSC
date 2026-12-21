@@ -19,7 +19,12 @@ for (const width of [390, 820, 1024, 1366]) {
       await expect(panel).toBeVisible();
       await expect(panel.getByRole('button', { name: 'توليد العناوين والشارات' })).toBeInViewport();
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-      await panel.getByRole('button', { name: 'إغلاق', exact: true }).click();
+      if (width === 1366) {
+        await page.locator('#story-slug').press('Escape');
+        await expect(page.getByTestId('story-editor')).toBeVisible();
+      } else {
+        await panel.getByRole('button', { name: 'إغلاق', exact: true }).click();
+      }
       await expect(panel).toBeHidden();
       const tools = page.getByTestId('story-editor');
       if (width === 820) await page.evaluate(() => document.documentElement.classList.add('dark'));
