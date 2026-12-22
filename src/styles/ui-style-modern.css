@@ -168,7 +168,7 @@
       animation: madar-reveal-dialog 155ms var(--workspace-ease);
     }
 
-    .workspace-mobile-nav [aria-current='page'] > .absolute {
+    .workspace-mobile-nav [aria-current] > .absolute {
       animation: madar-show-destination 165ms var(--workspace-ease);
     }
 

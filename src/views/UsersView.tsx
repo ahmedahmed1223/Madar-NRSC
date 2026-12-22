@@ -394,11 +394,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
           </div>
         </div>
 
-        {activeTab !== 'SESSIONS' && <div className="workspace-actions flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:flex-1 max-sm:[&>button]:justify-center max-sm:[&>button]:px-1">
+        {activeTab !== 'SESSIONS' && <div className="workspace-actions flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:justify-center max-sm:[&>button]:px-1 max-sm:[&_svg]:shrink-0">
           {canManageRoles && can('system.settings') && (
             <button type="button" className={isClassic
-              ? 'inline-flex max-sm:min-w-full min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50'
-              : 'inline-flex max-sm:min-w-full min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/70'}
+              ? 'inline-flex max-sm:basis-full min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50'
+              : 'inline-flex max-sm:basis-full min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/70'}
               onClick={() => setSecurityPolicyOpen(true)}>
               <KeyRound className="size-4" aria-hidden="true" /> سياسة الدخول وكلمات المرور
             </button>
@@ -407,8 +407,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
             type="button"
             onClick={handleExportRoster}
             className={isClassic
-              ? 'min-h-11 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5'
-              : 'min-h-11 px-3.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl shadow-2xs transition-colors flex items-center gap-1.5'}
+              ? 'max-sm:flex-[1_1_9.5rem] min-h-11 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5'
+              : 'max-sm:flex-[1_1_9.5rem] min-h-11 px-3.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl shadow-2xs transition-colors flex items-center gap-1.5'}
           >
             <Download className="w-4 h-4" aria-hidden="true" />
             <span>تصدير القائمة (CSV)</span>
@@ -422,8 +422,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
               setIsUserModalOpen(true);
             }}
             className={isClassic
-              ? 'min-h-11 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-2'
-              : 'min-h-11 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-2xs transition-colors flex items-center gap-2'}
+              ? 'max-sm:flex-[1_1_9.5rem] min-h-11 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-2'
+              : 'max-sm:flex-[1_1_9.5rem] min-h-11 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-2xs transition-colors flex items-center gap-2'}
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
             <span>إضافة مستخدم جديد</span>
@@ -658,7 +658,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
                   </div>
                   {toggle}
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 min-w-0">
+                <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 min-w-0">
                   {selects}
                 </div>
               </div>

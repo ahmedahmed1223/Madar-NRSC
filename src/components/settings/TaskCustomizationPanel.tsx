@@ -488,9 +488,10 @@ export function TaskCustomizationPanel() {
           </div>
 
           {categories.length < MAX_TASK_CATEGORIES && (
-            <form onSubmit={handleAddCategory} className="grid gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 sm:grid-cols-5">
+            <form onSubmit={handleAddCategory} className="grid grid-cols-1 gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 sm:grid-cols-5 [&>*]:min-w-0">
               <input
                 type="text"
+                aria-label="اسم التصنيف الجديد"
                 value={catName}
                 onChange={(e) => setCatName(e.target.value)}
                 placeholder="اسم تصنيف جديد (مثلاً: تصميم)"

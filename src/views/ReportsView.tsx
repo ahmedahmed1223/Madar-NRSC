@@ -364,7 +364,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
       </div>
 
       {/* Filter & Period Toolbar */}
-      <div role="group" aria-label="تصفية التقارير" className="no-print bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-2 lg:grid-cols-4 items-end gap-3 text-xs">
+      <div role="group" aria-label="تصفية التقارير" className="no-print bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 items-end gap-3 text-xs">
         <div className="col-span-full lg:col-span-2 grid gap-1 min-w-0">
           <span id="reports-period-label" className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
             <Calendar className="w-4 h-4 text-slate-500" aria-hidden="true" /> الفترة
