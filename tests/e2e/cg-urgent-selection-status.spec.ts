@@ -19,7 +19,7 @@ test('a failed service air read is not an empty layer and recovers without an ac
         layer: 7, templateKey: 'Urgent', lastReadAt: Date.now(), freshUntil: Date.now() + 30000,
         tracked: { layer: 7, key: 'Urgent', name: 'طبقة الاختبار', at: 1700000000000, hideAt: 0, source: 'bridge', by: '' },
       } }) : route.fulfill({ status: 503, json: { error: 'قراءة الجسر غير متاحة' } });
-      if (path.endsWith('/urgent')) return route.fulfill({ json: { revision: 1, page: 0, pageCount: 1, total: 0, items: [] } });
+      if (path.endsWith('/urgent')) return route.fulfill({ json: { revision: 1, page: 0, pageCount: 1, total: 1, items: [{ id: 'test', title: 'خبر تجريبي', state: 'ready' }] } });
       return route.fulfill({ json: {} });
     });
     await page.goto('/breaking');
@@ -28,10 +28,13 @@ test('a failed service air read is not an empty layer and recovers without an ac
     await expect(page.getByText('تعذّر تحديث الاتصال بالجسر', { exact: true })).toBeVisible();
     const edit = card.getByRole('button', { name: 'تصحيح النص على الهواء' });
     await expect(edit).toBeDisabled();
+    const start = page.getByRole('button', { name: 'مراجعة تشغيل الكل' });
+    await expect(start).toBeDisabled();
     available = true;
     await card.getByRole('button', { name: 'تحديث حالة العرض' }).click();
     await expect(card.getByText('قراءة مؤكّدة من الجسر')).toBeVisible();
     await expect(edit).toBeEnabled();
+    await expect(start).toBeEnabled();
     await expect(card.getByRole('button', { name: 'إخفاء العاجل' })).toBeEnabled();
     await expect(page.getByText('الاتصال بالجسر متاح', { exact: true })).toBeVisible();
     expect(commands).toEqual([]);

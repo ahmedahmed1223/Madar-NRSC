@@ -90,7 +90,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
   }, [liveItemId, liveLayer, liveReview, station.id]);
   const runStateKnown = !playback.pending && !playback.error;
   const statusKnown = runStateKnown && !manual.pending && !manual.error;
-  const startStatusKnown = statusKnown && (!monitoring || airFresh);
+  const startStatusKnown = statusKnown && !onAir.error && !onAir.pending && (!monitoring || airFresh);
   const phaseIdentity = JSON.stringify([liveIdentity(live), tracked ? trackedSceneKey(tracked) : '']);
   const canPreview = canEdit && boardReady && startStatusKnown && !run && !selectionBusy && !command.busy && !hiding;
   const selectionLocked = selectionBusy || command.busy || hiding;
@@ -102,7 +102,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           : statusKnown && run ? 'يتاح تشغيل المحدد بعد انتهاء الدورة الحالية.'
             : boardError ? 'تعذّر تحديث جدول العواجل. اضغط لإعادة المحاولة.'
               : !boardReady ? 'الجدول غير جاهز للمراجعة. اضغط لتحديثه.'
-                : manual.error || playback.error || (monitoring && onAir.error) ? 'تعذّر التحقق من حالة الجسر. اضغط لإعادة المحاولة.'
+                : manual.error || playback.error || onAir.error ? 'تعذّر التحقق من حالة الجسر. اضغط لإعادة المحاولة.'
                   : !startStatusKnown ? 'اضغط لتحديث حالة العرض أولًا، ثم افتح المراجعة.'
                     : 'راجع ترتيب العرض في المعاينة قبل تأكيد البث.';
   const validReview = review && !run && startStatusKnown && mode === review.mode && phaseIdentity === review.liveIdentity

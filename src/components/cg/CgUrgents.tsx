@@ -98,7 +98,8 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const visibleCount = rows.filter(({ item }) => !!item.id && selected.includes(item.id)).length;
   const selectedOnPage = selectableIds.filter(id => selected.includes(id)).length;
   const allOnPage = selectableIds.length > 0 && selectedOnPage === selectableIds.length;
-  const uncertainAir = linked && (!airReadingIsFresh(onAir.data) || Boolean(onAir.data?.tracked && !currentLive?.itemId));
+  const uncertainAir = Boolean(onAir.error || onAir.pending) ||
+    (linked && (!airReadingIsFresh(onAir.data) || Boolean(onAir.data?.tracked && !currentLive?.itemId)));
   const selectionBusy = Boolean(edit || rowTiming || command.busy || airCommand.busy || manualItem);
   const deleteDisabled = Boolean(selectionBusy || board.error || !knownAir || playback.data?.run || uncertainAir);
   const selectedRows = selected.map(id => board.data?.items.find(item => item.id === id) ?? selectionRows.get(id));
