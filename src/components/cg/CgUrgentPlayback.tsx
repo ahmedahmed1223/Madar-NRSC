@@ -90,7 +90,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
   }, [liveItemId, liveLayer, liveReview, station.id]);
   const runStateKnown = !playback.pending && !playback.error;
   const statusKnown = runStateKnown && !manual.pending && !manual.error;
-  const startStatusKnown = statusKnown && (!monitoring || airFresh);
+  const startStatusKnown = statusKnown && !onAir.error && !onAir.pending && (!monitoring || airFresh);
   const phaseIdentity = JSON.stringify([liveIdentity(live), tracked ? trackedSceneKey(tracked) : '']);
   const canPreview = canEdit && boardReady && startStatusKnown && !run && !selectionBusy && !command.busy && !hiding;
   const selectionLocked = selectionBusy || command.busy || hiding;
@@ -102,7 +102,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           : statusKnown && run ? 'يتاح تشغيل المحدد بعد انتهاء الدورة الحالية.'
             : boardError ? 'تعذّر تحديث جدول العواجل. اضغط لإعادة المحاولة.'
               : !boardReady ? 'الجدول غير جاهز للمراجعة. اضغط لتحديثه.'
-                : manual.error || playback.error || (monitoring && onAir.error) ? 'تعذّر التحقق من حالة الجسر. اضغط لإعادة المحاولة.'
+                : manual.error || playback.error || onAir.error ? 'تعذّر التحقق من حالة الجسر. اضغط لإعادة المحاولة.'
                   : !startStatusKnown ? 'اضغط لتحديث حالة العرض أولًا، ثم افتح المراجعة.'
                     : 'راجع ترتيب العرض في المعاينة قبل تأكيد البث.';
   const validReview = review && !run && startStatusKnown && mode === review.mode && phaseIdentity === review.liveIdentity
@@ -149,6 +149,8 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
       : live ? 'عرض يدوي مؤكّد · الطبقة ' + live.layer : 'لا يوجد عرض فردي أو دورة قابلة للتحكم من هذا الحساب';
   const checkedAt = timerTimestamp(onAir.data?.lastReadAt);
   const status = runStateKnown && run ? runStatus
+    : onAir.error && !scene && !live ? 'تعذّرت قراءة طبقة العاجل. حدّث حالة العرض قبل التحكم.'
+    : onAir.pending && !live ? 'جارٍ التحقق…'
     : !monitoring ? legacyStatus : onAir.pending ? 'جارٍ التحقق…'
       : manualFallback && statusKnown ? 'عرض يدوي' : !airFresh ? 'القراءة قديمة' : tracked ? 'على الهواء' : live && !linked ? legacyStatus : 'لا يوجد عاجل مرصود';
   const verification = airFresh ? 'قراءة مؤكّدة من الجسر'
@@ -218,7 +220,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
       {sceneUnavailable && <p className="text-xs text-slate-600">{sceneUnavailable}</p>}
       {run && !runStateKnown && <p className="text-xs text-slate-600">حدّث حالة الدورة قبل إيقافها.</p>}
     </section>
-    <CgError error={(monitoring ? onAir.error : undefined) || playback.error || manual.error} />
+    <CgError error={onAir.error || playback.error || manual.error} />
     {!review && <CgError error={command.error} />}
     {reviewStale && <p role="status" className="text-sm text-amber-800">{invalidReview}</p>}
     {!run && <div className="grid gap-2 border-t border-slate-200 pt-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:items-end">
