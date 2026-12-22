@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { EyeOff, ListPlus, Pencil, Play, RefreshCw, Timer, TimerReset, Trash2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { CgUrgentEditor } from './CgUrgentEditor';
@@ -39,9 +39,15 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const [rowTiming, setRowTiming] = useState<{ item: CgItem; revision: number } | null>(null);
   const [selectionActions, setSelectionActions] = useState<HTMLDivElement | null>(null);
   const [manualItem, setManualItem] = useState<{ item: CgItem; mode: UrgentManualMode; liveReview?: string } | null>(null);
-  const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 3000, linked ? undefined : onConnection);
-  const onAir = useCgQuery<CgUrgentAir>(bridgePath(station.id, '/urgent/on-air'), 2500, linked ? onConnection : undefined);
+  const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 3000);
+  const onAir = useCgQuery<CgUrgentAir>(bridgePath(station.id, '/urgent/on-air'), 2500);
   const playback = useCgQuery<CgUrgentPlaybackState>(bridgePath(station.id, '/urgent/playback'), 4000);
+  // A successful manual read can be empty even when a monitored layer is on air.
+  const checkedAt = onAir.checkedAt;
+  const connectionError = onAir.error || manual.error || playback.error;
+  useEffect(() => {
+    if (checkedAt || connectionError) onConnection?.({ url: bridgePath(station.id, '/urgent/on-air'), checkedAt, error: connectionError });
+  }, [station.id, checkedAt, connectionError, onConnection]);
   const board = useCgQuery<CgPage>(bridgePath(station.id, cgPagePath('/urgent', page, search)), edit || rowTiming ? 0 : 5000);
   const revision = board.data?.revision;
   // Both operations act on the same IDs. Invalidate the entire selection when

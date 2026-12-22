@@ -1,6 +1,43 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('a failed service air read is not an empty layer and recovers without an active manual item', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  let available = false;
+  const commands: string[] = [];
+  try {
+    await page.route(/\/api\/v1\/cg(?:\/|$)/, route => {
+      const path = new URL(route.request().url()).pathname;
+      if (route.request().method() !== 'GET') {
+        const action = route.request().postDataJSON().action;
+        if (action !== 'inspect' && action !== 'inspectExit') commands.push(action);
+        return route.fulfill({ json: { plan: { layer: 7, templateKey: 'Urgent', fields: [] } } });
+      }
+      if (path === '/api/v1/cg') return route.fulfill({ json: { canEdit: true, canAir: true,
+        stations: [{ id: 'gaza', name: 'غزة', configured: true, allowAir: true, modules: ['urgent'] }] } });
+      if (path.endsWith('/urgent/on-air')) return available ? route.fulfill({ json: {
+        layer: 7, templateKey: 'Urgent', lastReadAt: Date.now(), freshUntil: Date.now() + 30000,
+        tracked: { layer: 7, key: 'Urgent', name: 'طبقة الاختبار', at: 1700000000000, hideAt: 0, source: 'bridge', by: '' },
+      } }) : route.fulfill({ status: 503, json: { error: 'قراءة الجسر غير متاحة' } });
+      if (path.endsWith('/urgent')) return route.fulfill({ json: { revision: 1, page: 0, pageCount: 1, total: 0, items: [] } });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto('/breaking');
+    const card = page.getByRole('region', { name: 'حالة العواجل على الهواء' });
+    await expect(card.getByText(/تعذّرت قراءة طبقة العاجل/)).toBeVisible();
+    await expect(page.getByText('تعذّر تحديث الاتصال بالجسر', { exact: true })).toBeVisible();
+    const edit = card.getByRole('button', { name: 'تصحيح النص على الهواء' });
+    await expect(edit).toBeDisabled();
+    available = true;
+    await card.getByRole('button', { name: 'تحديث حالة العرض' }).click();
+    await expect(card.getByText('قراءة مؤكّدة من الجسر')).toBeVisible();
+    await expect(edit).toBeEnabled();
+    await expect(card.getByRole('button', { name: 'إخفاء العاجل' })).toBeEnabled();
+    await expect(page.getByText('الاتصال بالجسر متاح', { exact: true })).toBeVisible();
+    expect(commands).toEqual([]);
+  } finally { await close(); }
+});
+
 test('urgent row highlights are personal and independent of selection and air safety', async ({ browser }, info) => {
   const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
