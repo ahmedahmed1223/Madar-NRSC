@@ -1,3 +1,4 @@
+import { SkeletonRows } from '../common/SkeletonRows';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useLiveData } from '../../hooks/useLiveData';
@@ -160,7 +161,7 @@ function ChildAchievementsList({ canApprove, canEdit, canReturn }: Rights) {
     </p>
     {notice && <p role="status" className="text-sm font-semibold text-emerald-800">{notice}</p>}
     {decisionError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{decisionError}</p>}
-    {!active && <p role="status" className="text-sm text-slate-700">جارٍ تحميل إنجازات الأقسام الفرعية…</p>}
+    {!active && <SkeletonRows showLabel label="جارٍ تحميل إنجازات الأقسام الفرعية…" />}
     {active?.error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-rose-800">
       <span>{active.error}</span>
       <button type="button" className={button} onClick={() => setRefresh(value => value + 1)}>إعادة المحاولة</button>

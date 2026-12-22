@@ -1,3 +1,4 @@
+import { SkeletonRows } from '../common/SkeletonRows';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { confirmDialog } from '../../services/dialogs';
@@ -403,9 +404,11 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
     </SizedTable></div> : current?.error ? <div className="grid justify-items-start gap-2 border-t border-slate-200 px-4 py-5">
       <p role="alert" className="text-sm text-rose-700">{current.error}</p>
       <button type="button" className={button} onClick={() => { setResult(undefined); setRetry(value => value + 1); }}>إعادة المحاولة</button>
-    </div> : !invalidRange && <p role="status" className="border-t border-slate-200 px-4 py-6 text-sm text-slate-700">
-      {!canQuery ? 'اختر موظفًا لعرض سجل إنجازاته.' : current ? initialEntryId ? 'الإنجاز المطلوب غير متاح ضمن نطاق صلاحياتك.' : 'لا توجد أعمال تطابق الفترة أو عوامل التصفية المحددة.' : 'جارٍ تحميل سجل العمل…'}
-    </p>}
+    </div> : !invalidRange && (canQuery && !current
+      ? <SkeletonRows showLabel className="border-t border-slate-200 p-4" label="جارٍ تحميل سجل العمل…" />
+      : <p role="status" className="border-t border-slate-200 px-4 py-6 text-sm text-slate-700">
+        {!canQuery ? 'اختر موظفًا لعرض سجل إنجازاته.' : initialEntryId ? 'الإنجاز المطلوب غير متاح ضمن نطاق صلاحياتك.' : 'لا توجد أعمال تطابق الفترة أو عوامل التصفية المحددة.'}
+      </p>)}
     {pageData && <WorkLogPagination pagination={pageData.pagination} busy={!current} onChange={changePage} />}
   </section>;
 }

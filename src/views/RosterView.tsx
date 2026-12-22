@@ -290,6 +290,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
   const selectCls = isClassic
     ? 'min-h-11 rounded-lg border border-slate-300 bg-white px-3'
     : 'min-h-11 rounded-lg border border-slate-300 bg-white ps-3 pe-8';
+  const filterSelectCls = `${selectCls} min-w-0 w-full truncate`;
 
   return (
     <div className="space-y-5">
@@ -366,19 +367,19 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
       <div className={isClassic
         ? 'grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3'
         : 'grid gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 sm:p-4 shadow-2xs sm:grid-cols-2 lg:grid-cols-3'}>
-        <label className="grid gap-1 text-sm font-semibold">القسم
-          <select className={selectCls} value={departmentId ?? ''} disabled={planning} onChange={event => setDepartmentId(event.target.value)}>
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">القسم
+          <select className={filterSelectCls} value={departmentId ?? ''} disabled={planning} onChange={event => setDepartmentId(event.target.value)}>
             {visibleDepartments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}
           </select>
         </label>
-        <label className="grid gap-1 text-sm font-semibold">الموظف
-          <select className={selectCls} value={employeeId} onChange={event => setEmployeeId(event.target.value)}>
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">الموظف
+          <select className={filterSelectCls} value={employeeId} onChange={event => setEmployeeId(event.target.value)}>
             <option value="">جميع موظفي القسم</option>
             {employeeOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
-        <label className="grid gap-1 text-sm font-semibold">الفترة
-          <select className={selectCls} value={period} onChange={event => {
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">الفترة
+          <select className={filterSelectCls} value={period} onChange={event => {
             const next = event.target.value;
             if (next === 'day' || next === 'week' || next === 'month') setPeriod(next);
             setAdding(null);

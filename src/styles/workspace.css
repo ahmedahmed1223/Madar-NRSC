@@ -210,10 +210,30 @@
 
   .workspace-loading {
     min-block-size: 12rem;
-    display: grid;
-    place-items: center;
-    border-block-start: 1px solid var(--color-slate-200);
-    text-align: center;
+  }
+
+  /* Hide only the decoration on fast loads. The status remains available immediately. */
+  @keyframes madar-loading-preview {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes madar-loading-breathe {
+    50% { opacity: .68; }
+  }
+
+  @media screen and (prefers-reduced-motion: no-preference) {
+    :root:not(.reduce-motion) .loading-preview > [aria-hidden='true'] {
+      animation: madar-loading-preview 140ms ease-out 120ms backwards;
+    }
+
+    :root:not(.reduce-motion) .loading-preview > [aria-hidden='true'] > div {
+      animation: madar-loading-breathe 1.8s ease-in-out 260ms 2;
+    }
+  }
+
+  @media print {
+    .loading-preview { display: none; }
   }
 
   @media (width < 40rem) {

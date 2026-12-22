@@ -11,6 +11,16 @@ const releases: Release[] = [
   { version: '1.0', title: 'البداية', date: '2026-08-01', items: [{ kind: 'improved', text: 'ترتيب الصفوف' }] },
 ];
 
+it('matches version components in either numeral system without matching unrelated digits', () => {
+  const history = ['5.10.0', '5.0.11', '5.0.1'].map(version => ({ ...releases[0], version }));
+  for (const query of ['5.0.1', 'v5.0.1', '٥٫٠٫١']) {
+    const result = filteredReleases(history, query, 'fixed');
+    expect(result.map(row => row.version)).toEqual(['5.0.1']);
+    expect(result[0].items).toHaveLength(2);
+  }
+  expect(filteredReleases(history, '٥.٠', 'all').map(row => row.version)).toEqual(['5.0.11', '5.0.1']);
+});
+
 it('keeps the matching section and change type only, and escapes release text for printing', () => {
   const filtered = filteredReleases(releases, 'النشرات', 'fixed');
   expect(filtered).toHaveLength(1);

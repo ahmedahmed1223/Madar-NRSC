@@ -94,8 +94,15 @@ describe('release version', () => {
     assertVersionAt(`${appBundleLocation} sidebar version`, browserVersion, packageVersion);
 
     const releaseTitle = RELEASES[0].title;
-    const titleIndex = appBundle.indexOf(`title:\`${releaseTitle}\``);
-    const releasePrefix = titleIndex >= 0 ? appBundle.slice(Math.max(0, titleIndex - 180), titleIndex) : '';
+    // Verify the actual lazy chunk referenced by the app, never an orphan from a previous build.
+    const notesFile = /WhatsNewView-[\w-]+\.js/.exec(appBundle)?.[0];
+    expect(notesFile).toBeDefined();
+    const notesLocation = path.join(dist, 'assets', notesFile!);
+    const notesBundle = readFileSync(notesLocation, 'utf8');
+    const marker = `title:\`${releaseTitle}\``;
+    expect(appBundle.includes(marker)).toBe(false);
+    const titleIndex = notesBundle.indexOf(marker);
+    const releasePrefix = titleIndex >= 0 ? notesBundle.slice(Math.max(0, titleIndex - 180), titleIndex) : '';
     const builtNotesVersion = /version:`([^`]+)`,date:`[^`]*`,/.exec(releasePrefix)?.[1] ?? 'missing';
 
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'release-version-smoke-'));
@@ -166,7 +173,7 @@ describe('release version', () => {
       const healthVersion = healthPayload.version ?? 'missing';
       assertVersionAt('dist/index.html application-version vs /api/health', htmlVersion, healthVersion);
       assertVersionAt(`${appBundleLocation} sidebar version vs /api/health`, browserVersion, healthVersion);
-      assertVersionAt(`${appBundleLocation} «ما الجديد» latest release vs /api/health`, builtNotesVersion, healthVersion);
+      assertVersionAt(`${notesLocation} «ما الجديد» latest release vs /api/health`, builtNotesVersion, healthVersion);
       assertVersionAt('src/content/whatsNew.ts CURRENT_VERSION vs /api/health', CURRENT_VERSION, healthVersion);
     } finally {
       if (builtServer.exitCode === null && builtServer.signalCode === null) {

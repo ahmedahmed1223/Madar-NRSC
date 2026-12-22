@@ -94,6 +94,7 @@ test('an authorized parent head can approve, correct and return a direct child a
 
     await manager.page.goto('/whats-new');
     await expect(manager.page.getByRole('heading', { name: 'ما الجديد' })).toBeVisible();
+    await manager.page.getByLabel('بحث في ملاحظات الإصدارات').fill('7.4.0');
     await expect(manager.page.getByText(/عرض إنجازات الأقسام الفرعية المباشرة/)).toBeVisible();
     await expect(manager.page.getByText(/يُطلب سبب الاعتماد/)).toBeVisible();
     await expect(manager.page.getByText(/تعديل إنجازات الأقسام الفرعية المباشرة/)).toBeVisible();

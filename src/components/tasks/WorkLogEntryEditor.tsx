@@ -1,3 +1,4 @@
+import { SkeletonRows } from '../common/SkeletonRows';
 import { useEffect, useState, type FormEvent } from 'react';
 import { patchWorkLogValues, type WorkLogFieldValue } from '../../shared/workLogBatch';
 import { apiFetch } from '../../services/http';
@@ -63,7 +64,7 @@ export function WorkLogEntryEditor({ entry, manage = false, onClose, onSave }: {
         {options && <p className="text-sm text-slate-600">
           القسم المسجّل · <strong>{options.departmentName}</strong>{options.stationName && ' · ' + options.stationName}
         </p>}
-        {!options && !loadingError && <p role="status" className="text-sm text-slate-600">جارٍ تحميل بيانات التصحيح…</p>}
+        {!options && !loadingError && <SkeletonRows showLabel rows={1} label="جارٍ تحميل بيانات التصحيح…" />}
         {loadingError && <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm text-rose-700">{loadingError}</p>
           <button type="button" className="min-h-11 rounded-lg border border-slate-300 px-3"

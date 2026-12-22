@@ -85,7 +85,6 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث عن اختصار أو وظيفة..."
               className="min-h-[44px] w-full ps-9 pe-12 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:bg-white transition-colors text-slate-800 placeholder-slate-500 [&::-webkit-search-cancel-button]:hidden"
-              autoFocus
             />
             {searchQuery && (
               <button

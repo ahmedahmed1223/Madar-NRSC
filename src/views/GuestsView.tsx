@@ -5,6 +5,7 @@ import { availableGuest } from '../shared/guestAvailability';
 import { confirmDialog } from '../services/dialogs';
 import { matchesRecordQuery } from '../shared/search';
 import { FormPage } from '../components/common/FormPage';
+import { FormSaveBar } from '../components/common/FormSaveBar';
 import { ListEmptyState } from '../components/common/ListEmptyState';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { useFieldIssues } from '../hooks/useFieldIssues';
@@ -581,7 +582,18 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
         title={editingGuest ? 'تعديل بيانات الضيف' : 'إضافة ضيف جديد للأرشيف'}
         maxWidth="md"
       >
-        <form onSubmit={handleSubmit} inert={saving} aria-busy={saving} className="space-y-4">
+        <form onSubmit={handleSubmit} inert={saving} aria-busy={saving} className="space-y-4"
+          onFocus={({ target, currentTarget }) => {
+            // WebKit can leave a focused time input under the sticky bar despite scroll-margin.
+            if (!target.matches('input, textarea, select')) return;
+            requestAnimationFrame(() => {
+              if (document.activeElement !== target) return;
+              const bar = currentTarget.querySelector('[data-form-save-bar].sticky');
+              if (bar && target.getBoundingClientRect().bottom > bar.getBoundingClientRect().top) {
+                target.scrollIntoView({ block: 'center', inline: 'nearest' });
+              }
+            });
+          }}>
           <div>
             <div className="flex items-center justify-between mb-1">
               <label htmlFor="guest-fullname-input" className="block text-xs font-bold text-slate-700">الاسم الكامل واللقب العلمي *</label>
@@ -766,8 +778,9 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             <label className="grid min-w-0 max-w-full gap-1">متاح من<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="time" value={availableFrom} {...fields.props('from', 'حدد بداية التوفّر.')} required={!!availableUntil} onChange={e => { setAvailableFrom(e.target.value); if (!e.target.value && !availableUntil) fields.reset(); }} />{fields.hint('from')}</label>
             <label className="grid min-w-0 max-w-full gap-1">متاح إلى<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="time" value={availableUntil} {...fields.props('until', 'حدد نهاية التوفّر.')} required={!!availableFrom} onChange={e => { setAvailableUntil(e.target.value); if (!e.target.value && !availableFrom) fields.reset(); }} />{fields.hint('until')}</label>
           </fieldset>
-          {saveIssue && <p role="alert" className="text-sm font-semibold text-red-700">{saveIssue}</p>}
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+          {/* Offset the drawer's bottom padding so fields cannot peek out under the bar. */}
+          <FormSaveBar saving={saving} error={saveIssue} draft={draft}
+            className="[.form-drawer_&]:-bottom-[max(2rem,env(safe-area-inset-bottom))] [.form-drawer_&]:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
             <button
               type="button"
               onClick={() => void draft.close(closeForm)}
@@ -782,7 +795,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             >
               حفظ في الأرشيف
             </button>
-          </div>
+          </FormSaveBar>
         </form>
       </FormPage>
     </div>
