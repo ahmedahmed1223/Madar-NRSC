@@ -1,4 +1,5 @@
 import { approvedOgrafRevisionChanged } from '../../shared/ografStory';
+import { storyTimelineChanged } from '../../shared/newsMediaTimeline';
 import { programAssignmentFields } from '../../shared/programAssignments';
 import { assignmentScope } from '../../shared/assignmentScope';
 import { COLLECTIONS, type EntityRow } from '../../shared/collections';
@@ -468,7 +469,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const err = storyError(next, deps.getSettings(), before) || storyStatusError(before, next, bulletin, actor) || (!actor.canEdit && !isApprover(bulletin, actor) ? 'صلاحياتك لا تسمح بتعديل قصص النشرة' : null);
     if (err) throw new Error(err);
     let approvals = [...(before?.approvals || [])];
-    if (approvedOgrafRevisionChanged(before, next) || (before && storyContentChanged(before, next) && (next.aiAssisted || !isApprover(bulletin, actor, before)))) {
+    if (storyTimelineChanged(before, next) || approvedOgrafRevisionChanged(before, next) || (before && storyContentChanged(before, next) && (next.aiAssisted || !isApprover(bulletin, actor, before)))) {
       delete next.aiReview;
       approvals = [];
       if (next.status === 'APPROVED') next.status = 'READY';

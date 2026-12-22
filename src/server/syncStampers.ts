@@ -1,4 +1,5 @@
 import { approvedOgrafRevisionChanged } from '../shared/ografStory';
+import { storyTimelineChanged } from '../shared/newsMediaTimeline';
 import { supportTrack } from '../shared/trackSupport';
 import {
   CollectionName,
@@ -356,8 +357,8 @@ export function stampBulletinStory(before: any, after: any, auth: AuthContext, b
   let approvals: StoryApproval[] = [...(before?.approvals || [])].filter((a: StoryApproval) => steps.some((s) => s.id === a.stepId));
   let status: string = before ? after.status : after.status === 'APPROVED' ? 'DRAFT' : after.status || 'DRAFT';
 
-  // A published graphic timing/source change always restarts review, even for an approver.
-  if (approvedOgrafRevisionChanged(before, after) || (before && (before.newsUpdatedAt !== after.newsUpdatedAt ||
+  // Changing an approved graphic or rough cut restarts review, even for an approver.
+  if (storyTimelineChanged(before, after) || approvedOgrafRevisionChanged(before, after) || (before && (before.newsUpdatedAt !== after.newsUpdatedAt ||
       (after.aiAssisted && (!before.aiAssisted || before.newsId !== after.newsId)) ||
       (storyContentChanged(before, after) && (after.aiAssisted || !isApprover(bulletin, actor, before)))))) {
     approvals = [];

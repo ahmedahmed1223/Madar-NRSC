@@ -83,6 +83,7 @@ export interface NewsMetadataPanelProps {
   eventDate: string;
   onEventDateChange: (value: string) => void;
   mediaIds: string[];
+  timelineOnly?: boolean;
   onMediaIdsChange: (ids: string[]) => void;
   onRequestMontage: (draft: RequestDraft) => void;
   mainImageUrl: string;
@@ -125,6 +126,7 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
   eventDate,
   onEventDateChange,
   mediaIds,
+  timelineOnly,
   onMediaIdsChange,
   onRequestMontage,
   mainImageUrl,
@@ -141,7 +143,7 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
   onRemoveTag,
 }) => {
   return (
-    <div className="space-y-5">
+    <div className={timelineOnly ? '[&>:not(#news-media-fields)]:hidden' : 'space-y-5'}>
       {/* Publishing & Category Box */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
         <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider border-b border-slate-100 pb-2">
@@ -396,7 +398,7 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
       )}
 
       {/* Media Links & Presets */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
+      <div id="news-media-fields" className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
         <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider border-b border-slate-100 pb-2">
           الوسائط المرفقة وسيرفرات البث
         </h3>

@@ -40,7 +40,12 @@ export function linkedMediaIds(db: NewsroomDatabase, auth: AuthContext): Readonl
         if (Array.isArray(d.sourceMediaIds)) d.sourceMediaIds.forEach(add);
         add(d.resultMediaId);
       }
-      if (collection === 'bulletinStories') add(d.clipMediaId);
+      if (collection === 'bulletinStories') {
+        add(d.clipMediaId);
+        if (Array.isArray(d.mediaTimeline)) for (const cue of d.mediaTimeline) {
+          if (cue?.sourceId !== 'story-clip') add(cue?.sourceId);
+        }
+      }
       if (collection === 'episodes' && Array.isArray(d.rundown)) {
         for (const segment of d.rundown) if (Array.isArray(segment?.mediaIds)) segment.mediaIds.forEach(add);
       }

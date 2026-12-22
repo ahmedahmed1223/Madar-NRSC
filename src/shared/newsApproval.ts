@@ -1,4 +1,5 @@
 import type { NewsItem, StationEditorialDefaults } from '../types';
+import { sameMediaTimeline } from './newsMediaTimeline';
 import { isQualityPassed } from './newsWorkflow';
 
 export type RevisionFollowup = {
@@ -24,6 +25,7 @@ export const newsApprovalLabels = {
 const reviewedFields = ['title', 'shortTitle', 'summary', 'content', 'sourceId', 'sourceName', 'wireId',
   'mediaIds', 'mainImageUrl', 'videos', 'videoUrl', 'locationName', 'eventDate', 'stationId', 'approvedOgrafUsage', 'ografInstances'] as const;
 export const reviewedContentChanged = (before: Partial<NewsItem>, after: Partial<NewsItem>) =>
+  !sameMediaTimeline(before.mediaTimeline, after.mediaTimeline) ||
   reviewedFields.some(key => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null));
 
 export function newsApprovalBlock(item: Partial<NewsItem>, actorId: string, defaults: StationEditorialDefaults) {

@@ -23,7 +23,7 @@ function capture(row: EntityRow): NonNullable<PublishedRef['snapshot']> {
   const owner = d.deskAssignment ?? d.deskReceipt;
   return { version: row.v, status: d.status, stationId: d.stationId,
     ownerId: owner?.userId ?? d.authorId, ownerName: owner?.userName ?? d.authorName,
-    fingerprints: [[d.title, d.shortTitle], [d.content, d.summary], [d.internalNotes], [d.mediaIds, d.videos], [d.scheduledDate, d.embargoUntil]]
+    fingerprints: [[d.title, d.shortTitle], [d.content, d.summary], [d.internalNotes], [d.mediaIds, d.videos, ...(d.mediaTimeline?.length ? [d.mediaTimeline] : [])], [d.scheduledDate, d.embargoUntil]]
       .map(values => createHash('sha256').update(JSON.stringify(values)).digest('hex')) };
 }
 function canOffer(db: NewsroomDatabase, issuer: AuthContext, row: EntityRow, departmentId: string) {

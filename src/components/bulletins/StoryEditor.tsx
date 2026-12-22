@@ -56,6 +56,10 @@ import { parseOgrafTimeMs } from '../../shared/ografTime';
 import { StoryOgrafEditor } from './StoryOgrafEditor';
 import { ApprovedOgrafPicker } from './ApprovedOgrafPicker';
 import { useOgrafInstances } from './ografInstanceDraft';
+import { FilterTabs } from '../common/FilterTabs';
+import { NewsMediaTimeline } from '../news/NewsMediaTimeline';
+import type { TimelineSource } from '../news/NewsTimelinePreview';
+import { newsMediaTimelineSchema, storyTimelineChanged, storyTimelineError, type NewsMediaCue } from '../../shared/newsMediaTimeline';
 import { ografCueError, sameApprovedOgrafReference, type ApprovedOgrafReference, type StoryOgrafCue } from '../../shared/ografStory';
 import { MediaPicker } from '../media/MediaPicker';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
@@ -171,6 +175,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [script, setScript] = useState('');
   const [clipMediaId, setClipMediaId] = useState<string | undefined>();
   const [clipUrl, setClipUrl] = useState('');
+  const [editorTab, setEditorTab] = useState<'story' | 'montage'>('story');
+  const [mediaTimeline, setMediaTimeline] = useState<NewsMediaCue[]>([]);
+  const montage = editorTab === 'montage';
   const invalidClipUrl = !!clipUrl.trim() && !validClipUrl(clipUrl.trim());
   const [clipSeconds, setClipSeconds] = useState('');
   const clipProbe = useRef<AbortController | null>(null);
@@ -229,6 +236,14 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [saving, setSaving] = useState(false);
   const [initialized, setInitialized] = useState('');
   const editorForm = useRef<HTMLFormElement>(null);
+  const showStoryField = (selector: string) => {
+    setEditorTab('story');
+    requestAnimationFrame(() => {
+      const target = editorForm.current?.querySelector<HTMLElement>(selector);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'center' });
+    });
+  };
   const applySuggestedTitle = (text: string) => {
     const title = text.trim();
     if (!title) return;
@@ -278,6 +293,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     setKnowledgeRefs(value.knowledgeRefs ?? []);
     setClipMediaId(value.clipMediaId);
     setClipUrl(value.clipUrl || '');
+    setMediaTimeline(value.mediaTimeline ?? []);
     setClipSeconds(value.clipSeconds ? String(value.clipSeconds) : '');
     setManualSeconds(value.manualSeconds ? String(value.manualSeconds) : '');
     setGraphics(value.graphics || []);
@@ -297,6 +313,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   };
 
   useEffect(() => {
+    setEditorTab('story');
     setAssistantTool(focusIssue === 'ASSISTANT' ? 'PROOFREAD' : undefined);
     setQuickCommand(undefined);
     setFieldUndo(undefined);
@@ -324,6 +341,29 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const ografMediaUrl = ografUploadId ? '/api/v1/media/files/' + encodeURIComponent(ografUploadId) : undefined;
   const outgoingOgraf = meta.clip && ografCue ? { ...ografCue, title: ografCue.title.trim(), subtitle: ografCue.subtitle.trim() } : undefined;
   const hasOgrafClip = !!(clipMediaId || validClipUrl(clipUrl.trim()));
+  const clipFields = {
+    clipMediaId: meta.clip ? clipMediaId : undefined,
+    clipUrl: meta.clip && !clipMediaId ? clipUrl.trim() || undefined : undefined,
+    clipSeconds: meta.clip ? parsedClipSeconds : undefined,
+  };
+  const cutNeedsSave = !isNew && storyTimelineChanged(savedStory, { ...clipFields, mediaTimeline });
+  const timelineSources = (): TimelineSource[] => {
+    const sources: TimelineSource[] = [];
+    const canReadMedia = RbacService.hasPermission(currentUser, 'media.view');
+    if (meta.clip && hasOgrafClip) {
+      sources.push({
+        sourceId: 'story-clip', kind: 'video', title: 'لقطة القصة',
+        url: clipMediaId ? (canReadMedia && !clip?.deletedAt ? bulletinClipSource(clip) : undefined) : clipUrl.trim(),
+        seconds: parsedClipSeconds,
+      });
+    }
+    if (canReadMedia) for (const item of apiService.getMedia()) {
+      if (item.deletedAt || item.privateMessageMedia || item.id === 'story-clip') continue;
+      const kind = item.mediaType === 'VIDEO' ? 'video' : item.mediaType === 'IMAGE' ? 'image' : item.mediaType === 'AUDIO' ? 'audio' : null;
+      if (kind) sources.push({ sourceId: item.id, kind, title: item.title || item.fileName, url: bulletinClipSource(item), seconds: item.durationSeconds });
+    }
+    return sources;
+  };
   const news = savedStory?.newsId ? apiService.getNews().find((n) => n.id === savedStory.newsId) : undefined;
   const wireId = savedStory?.wireId;
   const wireAvailable = useMemo(() => !!wireId && apiService.getWires().some(wire => wire.id === wireId && !!wire.sourceName),
@@ -366,9 +406,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     anchorName: anchorName.trim() || undefined,
     script,
     ...(knowledgeRefs.length || savedStory?.knowledgeRefs?.length ? { knowledgeRefs } : {}),
-    clipMediaId: meta.clip ? clipMediaId : undefined,
-    clipUrl: meta.clip && !clipMediaId ? clipUrl.trim() || undefined : undefined,
-    clipSeconds: meta.clip ? parsedClipSeconds : undefined,
+    ...clipFields,
+    ...(mediaTimeline.length || savedStory?.mediaTimeline?.length ? { mediaTimeline } : {}),
     manualSeconds: meta.manual && manualSeconds ? Number(manualSeconds) : undefined,
     graphics: prepareStoryGraphics(graphics),
     ografCue: outgoingOgraf,
@@ -378,7 +417,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || (insertBefore ? bulletin.id + ':before:' + insertBefore.id : bulletin.id)}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { aiAssisted, slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, knowledgeRefs, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, manualSeconds, graphics, ografCue: ografCue ?? null, ...(studioPilot ? { approvedOgraf, grafDraft, ografInstances: instances.saved } : {}), directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
+    { aiAssisted, slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, knowledgeRefs, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, mediaTimeline, manualSeconds, graphics, ografCue: ografCue ?? null, ...(studioPilot ? { approvedOgraf, grafDraft, ografInstances: instances.saved } : {}), directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
       if (value.aiAssisted) setAiAssisted(true);
       setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setKnowledgeRefs(value.knowledgeRefs ?? value.base?.d.knowledgeRefs ?? []); setAnchorName(value.anchorName);
@@ -387,6 +426,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       cancelClipDetection();
       setClipMediaId(value.clipMediaId || undefined); setClipSeconds(value.clipSeconds); setManualSeconds(value.manualSeconds);
       setClipUrl(value.clipUrl || '');
+      const draftCut = newsMediaTimelineSchema.safeParse(value.mediaTimeline ?? value.base?.d.mediaTimeline ?? []);
+      if (draftCut.success) setMediaTimeline(draftCut.data);
+      else setError('تعذّرت استعادة توقيتات المسودة. راجع الشريط المحفوظ قبل المتابعة.');
       if (value.ografCue !== undefined) setOgrafCue(value.ografCue ?? undefined);
       if (studioPilot) instances.restore(value.ografInstances);
       if (studioPilot && value.approvedOgraf !== undefined) {
@@ -407,7 +449,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         setPendingId(typeof value.pendingId === 'string' && ENTITY_ID_PATTERN.test(value.pendingId) ? value.pendingId : undefined);
         setBase(null);
       }
-    }, ['base', 'pendingId', 'ografCue', 'approvedOgraf', 'grafDraft', 'ografInstances', 'aiAssisted']);
+    }, ['base', 'pendingId', 'ografCue', 'approvedOgraf', 'grafDraft', 'ografInstances', 'aiAssisted', 'mediaTimeline']);
   const mayExportOgraf = actor.canEdit || actor.canApprove ||
     RbacService.hasPermission(currentUser, 'bulletins.manage') || RbacService.hasPermission(currentUser, 'onair.control');
   const mediaApproved = base?.d.mediaReview?.state === 'APPROVED' && base.d.mediaReview.mediaId === clipMediaId &&
@@ -435,7 +477,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         const control = controls?.[j];
         if (!error && !control?.validity.badInput) continue;
         setError(`الشارة ${i + 1} · ${label} — ${error || 'أكمل إدخال القيمة أو امسحها.'}`);
-        control?.focus();
+        setEditorTab('story');
+        requestAnimationFrame(() => control?.focus());
         return false;
       }
     }
@@ -447,20 +490,23 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const save = async (statusChange?: BulletinStory['status'], extra: Partial<BulletinStory> = {}) => {
     if (saving || !canEdit || !validateGraphics()) return;
     if (statusChange === 'APPROVED' && aiReviewPending) return;
+    if (statusChange === 'APPROVED' && cutNeedsSave) { setError('احفظ المونتاج ثم راجع النسخة المحفوظة لاعتمادها.'); return; }
     if (meta.clip && detectingClip) { setError('انتظر اكتمال كشف مدة اللقطة أو أدخلها يدويًا.'); return; }
     if (meta.clip && invalidClipSeconds) {
       setError('أدخل مدة اللقطة بالثواني أو بصيغة دقائق:ثوانٍ مثل 04:30.');
-      editorForm.current?.querySelector<HTMLInputElement>('#story-clip-seconds')?.focus();
+      showStoryField('#story-clip-seconds');
       return;
     }
+    const timelineIssue = storyTimelineError(mediaTimeline, clipFields);
+    if (timelineIssue) { setEditorTab('montage'); setError(timelineIssue); return; }
     const ografIssue = ografCueError(outgoingOgraf, parsedClipSeconds, hasOgrafClip);
     if (ografIssue) {
       setError(ografIssue);
-      editorForm.current?.querySelector<HTMLElement>('#story-ograf select')?.focus();
+      showStoryField('#story-ograf select');
       return;
     }
     const instanceIssue = studioPilot && instances.error(instanceDuration);
-    if (instanceIssue) { setError(instanceIssue); return; }
+    if (instanceIssue) { setError(instanceIssue); showStoryField('#story-studio-graphics'); return; }
     let grafUsage: OgrafEditorialUsage | null | undefined;
     if (studioPilot && grafDraft !== undefined) {
       if (!approvedOgraf || grafDraft === null) grafUsage = null;
@@ -468,12 +514,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         const values = grafDraft.values.map(item => ({ ...item, text: item.text.trim() })).filter(item => item.text);
         if (invalidGrafTime) {
           setError('راجع توقيت القالب: البداية قبل النهاية وضمن مدة الفيديو الحالي، مثل 00:01 إلى 00:04.');
+          showStoryField('#story-studio-graphics');
           return;
         }
         const parsed = ografEditorialUsageSchema.safeParse(grafDraft.mode === 'static'
           ? { mode: 'static', values }
           : { mode: 'timed', values, uploadId: grafDraft.uploadId, inMs: grafStart, outMs: grafEnd });
-        if (!parsed.success) { setError('راجع قيم حقول قالب الجرافيك.'); return; }
+        if (!parsed.success) { setError('راجع قيم حقول قالب الجرافيك.'); showStoryField('#story-studio-graphics'); return; }
         grafUsage = parsed.data;
       }
     }
@@ -558,7 +605,10 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       const current = id ? dataStore.confirmedRow('bulletinStories', id) : null;
       const draftWasSaved = approveNew && saveBase?.d.status === 'DRAFT' && (!current || current.d.status === 'DRAFT');
       setError(draftWasSaved ? `حُفظت القصة كمسودة. ${message}` : message);
-      if (current && saveBase && current.v !== saveBase.v) setLatest(current);
+      if (current && saveBase && current.v !== saveBase.v) {
+        setLatest(current);
+        setEditorTab('story');
+      }
     } finally { setSaving(false); }
   };
 
@@ -663,7 +713,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   };
   const [focusStory, setFocusStory] = useState(false);
   useEffect(() => { if (!isOpen) setFocusStory(false); }, [isOpen]);
-  const showRundown = !!rundown && !!storyId && !focusStory;
+  const showRundown = !!rundown && !!storyId && !focusStory && !montage;
   const assistantRevision = () => {
     const user = authClient.getSession()?.user;
     const scope = user && dataStore.workspaceEntryScope(user.id);
@@ -730,19 +780,28 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
 
   return (
     <FormPage isOpen={isOpen} onClose={() => { if (saving) return false; onClose(); }} draft={recovery} title={isNew ? (insertBefore ? 'إدراج قصة في النشرة' : 'قصة جديدة في النشرة') : `قصة: ${slug.trim() || story?.slug || ''}`}
-      subtitle={isNew && insertBefore ? bulletin.title + ' · قبل «' + insertBefore.slug + '»' : bulletin.title} maxWidth={showRundown || showAssistant ? "6xl" : "4xl"}>
+      subtitle={isNew && insertBefore ? bulletin.title + ' · قبل «' + insertBefore.slug + '»' : bulletin.title} maxWidth={montage || showRundown || showAssistant ? "6xl" : "4xl"}>
       <div className="@container" data-editorial-focus={focusStory}>
       <div className={'grid min-w-0 items-start gap-4 [--news-assistant-top:var(--workspace-toolbar-height,1rem)] ' +
-        (showAssistant ? (showRundown
+        (showAssistant && !montage ? (showRundown
           ? 'lg:@[38rem]:grid-cols-[minmax(0,1fr)_minmax(18rem,32%)] lg:@[65rem]:grid-cols-[27%_minmax(0,1fr)_30%]'
           : 'lg:@[38rem]:grid-cols-[minmax(0,1fr)_minmax(18rem,34%)]')
           : showRundown ? '@[46rem]:grid-cols-[35%_minmax(0,1fr)]' : '')}>
       {showRundown && <StoryRundownPanel currentId={storyId} rundown={rundown} settings={editorialSettings}
         draftSeconds={timing.total} disabled={saving} assistantOpen={showAssistant} onSelect={next => void switchStory(next)} />}
       <div className="min-w-0">
-      {savedStory?.id && <div className="mb-4 max-w-lg"><WorkFocusRecordLinks key={savedStory.id} kind="bulletinStories" recordId={savedStory.id} /></div>}
+      {savedStory?.id && <div hidden={montage} className="mb-4 max-w-lg"><WorkFocusRecordLinks key={savedStory.id} kind="bulletinStories" recordId={savedStory.id} /></div>}
       {story && (
         <form
+          onInvalidCapture={event => {
+            if (!montage || !(event.target instanceof HTMLElement) || !event.target.closest('#story-fields')) return;
+            event.preventDefault();
+            const first = editorForm.current?.querySelector<HTMLElement>('#story-fields :is(input,select,textarea):invalid');
+            if (first === event.target) {
+              setEditorTab('story');
+              requestAnimationFrame(() => { first.focus(); editorForm.current?.reportValidity(); });
+            }
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             save();
@@ -771,18 +830,21 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           data-testid="story-editor"
         >
           <fieldset disabled={saving} className="min-w-0 space-y-4 [&_button]:min-h-11">
-            {fieldUndo && canEdit && !latest && fieldUndo.after === JSON.stringify([storyId, slug, script, graphics]) &&
+            <FilterTabs<'story' | 'montage'> label="أدوات القصة" visibleOnMobile
+              tabs={[{ id: 'story', label: 'تحرير القصة' }, { id: 'montage', label: 'المونتاج', count: mediaTimeline.length || undefined }]}
+              active={editorTab} onChange={setEditorTab} />
+            {!montage && fieldUndo && canEdit && !latest && fieldUndo.after === JSON.stringify([storyId, slug, script, graphics]) &&
               <FieldUndo undo={fieldUndo.restore} />}
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <button type="button" aria-pressed={focusStory} aria-keyshortcuts="Control+Shift+F Meta+Shift+F"
+            {!montage && <button type="button" aria-pressed={focusStory} aria-keyshortcuts="Control+Shift+F Meta+Shift+F"
               title="وضع التركيز (Ctrl+Shift+F)" onClick={() => setFocusStory(value => !value)}
               className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 aria-pressed:border-blue-300 aria-pressed:bg-blue-50 aria-pressed:text-blue-800">
               وضع التركيز
-            </button>
+            </button>}
             <EditorialStage kind="story" status={status} returned={!!savedStory?.returnNote} killed={savedStory?.killed}
               holder={lock.status === 'held' ? currentUser.fullName : (lock.holder?.revokedAt ? undefined : lock.holder?.userName) || lock.readerSees?.userName} />
           </div>
-          {canAssist && <AssistantEntry />}
+          {!montage && canAssist && <AssistantEntry />}
           {lock.holder?.revokedAt && <EditLeaseNotice lease={lock} />}
           {story.id && <EditAvailableNotice key={story.id} lease={lock} entityId={story.id} collection="bulletinStories"
             dirty={recovery.dirty || saving} onReload={row => loadSavedStory(row.d, row)} />}
@@ -796,6 +858,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
             </div>
           )}
           {lock.readerSees && <p role="status" className="text-sm text-amber-800">القصة قيد التحرير الآن لدى {lock.readerSees.userName}</p>}
+          {montage && <NewsMediaTimeline cues={mediaTimeline} onChange={setMediaTimeline} sources={timelineSources()}
+            graphics={studioPilot ? instances.items : []}
+            onGraphicsChange={studioPilot && mayChooseStudio && !saving ? instances.props.onChange : undefined}
+            readOnly={!canEdit || saving}
+            onEditGraphics={studioPilot && mayChooseStudio ? () => showStoryField('#story-studio-graphics') : undefined}
+            onEditSources={() => showStoryField(meta.clip ? '#story-media' : '#bulletin-story-type')} />}
+          <div id="story-fields" hidden={montage} className="min-w-0 space-y-4">
           {!focusStory && <EditorialReadiness result={storyReadiness({
             slug, script, timing, reads: !!meta.read, clip: !!meta.clip, news, graphic: graphicCheck,
             linkedSource: wireId ? wireAvailable : savedStory?.newsId ? false : undefined,
@@ -1050,12 +1119,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           {meta.clip && (canEdit || ografCue) && <StoryOgrafEditor designer={ografDesigner} key={storyId ?? 'new'} cue={ografCue} duration={parsedClipSeconds}
             hasClip={hasOgrafClip} mediaUrl={ografMediaUrl} editable={canEdit} disabled={saving}
             onChange={setOgrafCue} onExport={exportOgraf} />}
-          {studioPilot && isOpen && (mayChooseStudio || approvedOgraf || instances.items.length > 0) &&
+          {studioPilot && isOpen && (mayChooseStudio || approvedOgraf || instances.items.length > 0) && <div id="story-studio-graphics" tabIndex={-1}>
             <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, storyId])}
               value={approvedOgraf} onChange={selectApprovedOgraf} editable={mayChooseStudio && !saving}
               instances={{ ...instances.props, context: 'story', type, duration: instanceDuration,
                 sources: { title: slug, presenter: anchorName, location: news?.locationName,
-                  guest: guestSource?.fullName, jobTitle: guestSource?.jobTitle } }} />}
+                  guest: guestSource?.fullName, jobTitle: guestSource?.jobTitle } }} /></div>}
           {studioPilot && isOpen && approvedOgraf && <ApprovedOgrafFields
             key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, approvedOgraf.candidateId, approvedOgraf.revision])}
             reference={approvedOgraf} onReadiness={setGrafCheck} draft={grafDraft} onChange={setGrafDraft}
@@ -1107,15 +1176,18 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
               <AiReviewCheck checked={!aiReviewPending} disabled={saving}
                 onChange={checked => setAiReviewVersion(checked ? base?.v : undefined)} />)}
           </div>}
+          </div>
           <FormSaveBar draft={recovery} error={error ?? undefined} saving={saving}>
             <div id="story-approval" tabIndex={-1} className="flex min-w-0 flex-wrap items-center gap-2">
+              {cutNeedsSave && canEdit && (approverNow || !!progress?.done || status === 'APPROVED') &&
+                <span className="text-xs text-amber-800">يتطلب تعديل المونتاج حفظ القصة ثم اعتمادها من جديد.</span>}
               {canSend && (
                 <button type="button" onClick={() => save('READY')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold">
                   <Send className="w-4 h-4" /> حفظ وإرسال للاعتماد
                 </button>
               )}
               {approverNow && !lockedByOther && !savedStory?.killed && (status !== 'APPROVED' || progress?.next) && (
-                <button type="button" disabled={aiReviewPending} onClick={() => save('APPROVED')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50">
+                <button type="button" disabled={aiReviewPending || cutNeedsSave} onClick={() => save('APPROVED')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50">
                   <CheckCircle2 className="w-4 h-4" />
                   {progress && progress.total - progress.done > 1 ? `اعتمادي (${progress.nextName})` : 'حفظ واعتماد للهواء'}
                 </button>
@@ -1175,7 +1247,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         </form>
       )}
       </div>
-      {showAssistant && <AiNewsCoPilotModal key={storyId} isOpen sidePanel scriptOnly workspace="newsroom"
+      {showAssistant && <div className={montage ? 'hidden' : 'contents'}><AiNewsCoPilotModal key={storyId} isOpen sidePanel scriptOnly workspace="newsroom"
         currentTitle={slug} initialMode={assistantTool} initialFullDiacritics={assistantFullDiacritics}
         scriptToolRef={scriptTool}
         fields={{ context: 'story', hasStrap: !!strapKind, wpm: wordsPerMinute, initial: quickCommand,
@@ -1184,7 +1256,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         currentContent={script.split('\n').map(line => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join('')}
         getEditorRevision={assistantRevision}
         onClose={() => { setAssistantTool(undefined); setAssistantFullDiacritics(false); setQuickCommand(undefined); }}
-        onApplyChanges={patch => applySuggestedStory({ title: patch.title, content: patch.content && plainText(patch.content) })} />}
+        onApplyChanges={patch => applySuggestedStory({ title: patch.title, content: patch.content && plainText(patch.content) })} /></div>}
       </div>
       </div>
     </FormPage>

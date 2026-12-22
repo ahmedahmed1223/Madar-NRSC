@@ -12,7 +12,7 @@ const RESTORE_FIELDS = ['slug', 'type', 'storyKindId', 'anchorName', 'script', '
 /** Changes between the form's starting revision and its submitted content. */
 export function reconcileBulletinStory(base: Record<string, unknown>, current: Record<string, unknown>, incoming: Record<string, unknown>): { data: Record<string, unknown>; rankOnly: boolean } | null {
   const keys = [...new Set([...Object.keys(base), ...Object.keys(incoming)])]
-    .filter(key => !SERVER_FIELDS.has(key) && (!['customFieldValues', 'approvedOgrafUsage', 'ografInstances'].includes(key) || Object.hasOwn(incoming, key)) && !isDeepStrictEqual(base[key], incoming[key]));
+    .filter(key => !SERVER_FIELDS.has(key) && (!['customFieldValues', 'approvedOgrafUsage', 'ografInstances', 'mediaTimeline'].includes(key) || Object.hasOwn(incoming, key)) && !isDeepStrictEqual(base[key], incoming[key]));
   const conflicts = keys.some(key => !isDeepStrictEqual(base[key], current[key]) && !isDeepStrictEqual(incoming[key], current[key]));
   // An editorial decision is about the script and sign-offs the editor actually reviewed.
   const approvalChanged = keys.includes('status') && (storyContentChanged(base, current) ||
@@ -24,7 +24,12 @@ export function reconcileBulletinStory(base: Record<string, unknown>, current: R
   const graphicsConflict = graphics.some(key => keys.includes(key)) &&
     graphics.some(key => !isDeepStrictEqual(base[key] ?? null, current[key] ?? null)) &&
     graphics.some(key => !isDeepStrictEqual(incoming[key] ?? null, current[key] ?? null));
-  if (conflicts || approvalChanged || !isDeepStrictEqual(base.deletedAt, current.deletedAt) ||
+  // A clip trimmed by one editor must not silently bind to another editor's replacement source.
+  const sources = ['clipMediaId', 'clipUrl', 'clipSeconds'];
+  const sourceChanged = sources.some(key => !isDeepStrictEqual(base[key], current[key]));
+  const cutChanged = !isDeepStrictEqual(base.mediaTimeline, current.mediaTimeline);
+  const cutConflict = (keys.includes('mediaTimeline') && sourceChanged) || (keys.some(key => sources.includes(key)) && cutChanged);
+  if (conflicts || approvalChanged || cutConflict || !isDeepStrictEqual(base.deletedAt, current.deletedAt) ||
       graphicsConflict) return null;
   const clearOldUsage = legacyRebind && current.approvedOgrafUsage != null ? { approvedOgrafUsage: null } : {};
   return { data: { ...current, ...clearOldUsage, ...Object.fromEntries(keys.map(key => [key, incoming[key]])) }, rankOnly: keys.length === 1 && keys[0] === 'rank' };
@@ -46,5 +51,6 @@ export function restoreBulletinStoryDraft(current: BulletinStory, historical: Bu
   return { ...current, ...Object.fromEntries(RESTORE_FIELDS.map(key => [key, historical[key]])),
     // Restoring a revision without graphics intentionally clears newer appearances.
     ografInstances: historical.ografInstances ?? [],
+    mediaTimeline: historical.mediaTimeline ?? [],
     customFieldValues: historical.customFieldValues ?? {}, ...source, status: 'DRAFT', returnNote: current.status === 'DRAFT' ? current.returnNote : 'استعادة نسخة سابقة للمراجعة' };
 }
