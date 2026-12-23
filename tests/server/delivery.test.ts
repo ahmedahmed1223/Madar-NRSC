@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
+vi.mock('web-push', async original => ({ ...await original<typeof import('web-push')>() }));
 import http from 'http';
 import https from 'https';
 import fs from 'fs';

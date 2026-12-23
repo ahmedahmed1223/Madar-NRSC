@@ -5,7 +5,7 @@ import { chromium, webkit } from '@playwright/test';
 import { Client } from 'pg';
 
 const require = createRequire(import.meta.url);
-const pinned = '1.65.1';
+const pinned = '1.66.1';
 
 export async function verifyBrowserFixture(connectionString) {
   assert.equal(require('../package-lock.json').packages['node_modules/@playwright/test'].version, pinned);
