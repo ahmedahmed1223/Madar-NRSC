@@ -145,7 +145,8 @@
 }
 
 @keyframes madar-reveal-dialog {
-  from { opacity: 0.65; translate: 0 4px; }
+  /* Keep text and its surface opaque, including the first frame over a dark page. */
+  from { translate: 0 4px; }
 }
 
 @keyframes madar-open-drawer {
