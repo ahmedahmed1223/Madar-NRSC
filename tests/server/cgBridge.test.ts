@@ -302,6 +302,95 @@ it('uses linked station identities and isolates capture files and uncertain air 
   }
 });
 
+it('coalesces only opted-in urgent monitoring and bypasses old reads for writes, checks and uncertain sends', async () => {
+  const fixture = await createTestServer();
+  try {
+    const { db } = fixture;
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d, stations: [
+      { id: 'gaza', name: 'غزة', linkedIds: [] }, { id: 'beirut', name: 'بيروت', linkedIds: [] },
+    ] }, settings.p, null);
+    const admin = db.listCollection('users').find(row => row.d.role === 'SUPER_ADMIN')!.d;
+    const viewer = { ...db.getRow('users', 'usr-2')!.d, stationId: 'gaza', customPermissions: ['cg.view'] };
+    const ok = (data: object) => ({ status: 200, contentType: 'application/json', body: Buffer.from(JSON.stringify(data)) });
+    const transport = vi.fn<typeof import('../../src/server/cgBridgeHttp').cgRequest>();
+    let sequence = 0;
+    transport.mockImplementation(async () => ok({ sequence: ++sequence }));
+    const app = express();
+    let seen = 0;
+    app.use(express.json(), (req, _res, next) => {
+      seen++;
+      req.auth = buildAuthContext(db, req.get('X-Viewer') ? viewer : admin, req.get('X-Session') || 'cg-test');
+      if (req.get('X-Denied')) req.auth.can = () => false;
+      next();
+    });
+    app.use('/api/v1/cg', cgBridgeRouter(db, vi.fn(), transport));
+    const client = supertest(app);
+    const base = '/api/v1/cg/gaza';
+    const config = { url: 'https://bridge.example.net', token: 'c'.repeat(64), allowAir: true, modules: ['urgent'] };
+    await client.put(base + '/settings').send(config).expect(200);
+    await client.put('/api/v1/cg/beirut/settings').send(config).expect(200);
+    const poll = (path = '/urgent/on-air') => client.get(base + path).set('X-Madar-Monitor', 'urgent');
+    const first = await poll().expect(200).expect('Cache-Control', 'no-store');
+    await poll().set('X-Viewer', '1').expect(200, first.body);
+    await poll().set('X-Denied', '1').expect(403);
+    expect(transport).toHaveBeenCalledTimes(1);
+    await client.get('/api/v1/cg/beirut/urgent/on-air').set('X-Madar-Monitor', 'urgent').expect(200, { sequence: 2 });
+    await client.get(base + '/urgent/on-air').expect(200, { sequence: 3 });
+    await poll('/urgent?page=0').expect(200, { sequence: 4 });
+    await poll('/urgent?page=0').expect(200, { sequence: 4 });
+    await poll('/urgent?page=0&search=test').expect(200, { sequence: 5 });
+    await client.post(base + '/urgent').set('X-Madar-Monitor', 'urgent').send({ action: 'update' }).expect(200);
+    await poll('/urgent?page=0').expect(200, { sequence: 7 });
+    await poll().expect(200, { sequence: 8 });
+
+    // A monitoring read from before a timed-out command cannot clear the uncertainty guard.
+    transport.mockRejectedValueOnce(new Error('timeout'));
+    const hide = () => client.post(base + '/urgent/manual').send({ action: 'hide', review: 'r' });
+    await hide().expect(502);
+    transport.mockResolvedValueOnce({ status: 429, contentType: 'text/plain', body: Buffer.alloc(0) });
+    const busy = await poll().expect(429);
+    expect(busy.body).toMatchObject({ code: 'cg_busy', error: expect.stringContaining('مشغول') });
+    await hide().expect(409);
+    await poll().expect(200, { sequence: 9 });
+    await hide().expect(200);
+    await poll().expect(200, { sequence: 11 });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1001);
+    try { await poll().expect(200, { sequence: 12 }); }
+    finally { clock.mockRestore(); }
+    const changed = { ...config, token: 'd'.repeat(64), url: 'https://other.example.net' };
+    await client.put(base + '/settings').send(changed).expect(200);
+    transport.mockResolvedValueOnce({ status: 429, contentType: 'text/plain', body: Buffer.alloc(0) });
+    await poll().expect(429);
+    await poll().expect(200, { sequence: 13 });
+    expect(transport.mock.calls.at(-1)?.slice(0, 2)).toEqual([changed.url, changed.token]);
+
+    // Manual reviews and linked accounts are shared only in flight within the very same session.
+    for (const path of ['/urgent/manual', '/urgent/playback', '/urgent/on-air']) {
+      if (path === '/urgent/on-air') await client.put(base + '/settings').send({ ...config, identityMode: 'linked' }).expect(200);
+      const expected = seen + 4;
+      const baseline = transport.mock.calls.length;
+      let release!: () => void;
+      const hold = new Promise<void>(resolve => { release = resolve; });
+      const waitForClients = async () => {
+        const identity = ++sequence;
+        await hold;
+        return ok({ identity });
+      };
+      transport.mockImplementation(waitForClients);
+      const results = Promise.all([poll(path), poll(path), poll(path).set('X-Viewer', '1'), poll(path).set('X-Session', 'another')]);
+      try { await vi.waitFor(() => expect(seen).toBe(expected), { timeout: 5000 }); }
+      finally { release(); }
+      const [a, b, viewerReply, otherSession] = await results;
+      expect(transport.mock.calls.length - baseline).toBe(3);
+      expect(a.body.identity).toEqual(b.body.identity);
+      expect(new Set([a.body.identity, viewerReply.body.identity, otherSession.body.identity]).size).toBe(3);
+      const next = await poll(path).expect(200);
+      expect(next.body.identity).not.toEqual(a.body.identity);
+    }
+  } finally { fixture.close(); }
+});
+
 it('routes urgent text correction through the same linked operator and only records explicit air acceptance', async () => {
   const fixture = await createTestServer();
   try {

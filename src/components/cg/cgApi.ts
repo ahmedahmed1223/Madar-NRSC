@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiFetch } from '../../services/http';
+import { ApiError, apiFetch } from '../../services/http';
 
 export const cgModules = [
   { id: 'urgent', label: 'العواجل' },
@@ -68,30 +68,36 @@ export function cgCommand<T>(stationId: string, path: string, data?: object | Fo
   });
 }
 
-export function useCgQuery<T>(url: string | null, interval = 0, onConnection?: (status: CgConnection) => void) {
+export function useCgQuery<T>(url: string | null, interval = 0, onConnection?: (status: CgConnection) => void, monitor?: 'urgent') {
   const [snapshot, setSnapshot] = useState<{ url: string; data: T; checkedAt: number }>();
   const [problem, setProblem] = useState<{ url: string; message: string }>();
   const request = useRef<AbortController | null>(null);
   const activeUrl = useRef(url);
   useEffect(() => { activeUrl.current = url; }, [url]);
-  const refresh = useCallback(async () => {
+  const read = useCallback(async (poll: boolean) => {
     if (!url || activeUrl.current !== url) return false;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     try {
-      const data = await apiFetch<T>(url, { signal: controller.signal, cache: 'no-store' });
+      const data = await apiFetch<T>(url, { signal: controller.signal, cache: 'no-store',
+        ...(poll && monitor && { headers: { 'X-Madar-Monitor': monitor } }) });
       if (controller.signal.aborted) return false;
       setSnapshot({ url, data, checkedAt: Date.now() });
       setProblem(undefined);
       return true;
     } catch (error) {
-      if (!controller.signal.aborted) setProblem({ url, message: error instanceof Error ? error.message : 'تعذّر الاتصال بالجسر.' });
+      if (!controller.signal.aborted) {
+        if (error instanceof ApiError && [401, 403, 424].includes(error.status)) setSnapshot(undefined);
+        setProblem({ url, message: error instanceof Error ? error.message : 'تعذّر الاتصال بالجسر.' });
+      }
       return false;
     } finally {
       if (request.current === controller) request.current = null;
     }
-  }, [url]);
+  }, [url, monitor]);
+  // A refresh requested by an operator or an action must always go to the bridge.
+  const refresh = useCallback(() => read(false), [read]);
   useEffect(() => {
     if (!url) return;
     let cancelled = false;
@@ -104,7 +110,7 @@ export function useCgQuery<T>(url: string | null, interval = 0, onConnection?: (
     const tick = async () => {
       if (cancelled || document.hidden) return;
       if (request.current) { schedule(); return; }
-      const ok = await refresh();
+      const ok = await read(true);
       retryDelay = ok ? interval : Math.min(retryDelay * 2, 30_000);
       schedule();
     };
@@ -121,7 +127,7 @@ export function useCgQuery<T>(url: string | null, interval = 0, onConnection?: (
       request.current?.abort();
       request.current = null;
     };
-  }, [refresh, interval, url]);
+  }, [read, interval, url]);
   const data = url === snapshot?.url ? snapshot.data : undefined;
   const error = url === problem?.url ? problem.message : undefined;
   const checkedAt = url === snapshot?.url ? snapshot.checkedAt : undefined;

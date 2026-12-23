@@ -30,7 +30,7 @@ export function cgRequest(origin: string, token: string, route: string, query: s
   const target = new URL(origin);
   target.pathname = CG_INTEGRATION_PATH + route;
   target.search = query;
-  return new Promise<{ status: number; contentType: string; body: Buffer }>((resolve, reject) => {
+  return new Promise<{ status: number; contentType: string; body: Buffer; bridgeTimeMs?: number }>((resolve, reject) => {
     const req = request(target, {
       method: options?.method ?? (body ? 'POST' : 'GET'),
       agent: false,
@@ -47,6 +47,10 @@ export function cgRequest(origin: string, token: string, route: string, query: s
         }),
       },
     }, res => {
+      // Only the authenticated bridge knows the clock used by its expiry guard.
+      // HTTP Date can be set by a proxy. Never take the time from the browser.
+      const time = res.headers['x-newsroom-time-ms'];
+      const bridgeTimeMs = typeof time === 'string' && /^\d{13}$/.test(time) ? Number(time) : undefined;
       const chunks: Buffer[] = [];
       let size = 0;
       res.on('data', (chunk: Buffer) => {
@@ -55,7 +59,7 @@ export function cgRequest(origin: string, token: string, route: string, query: s
         else chunks.push(chunk);
       });
       res.once('error', reject);
-      res.once('end', () => resolve({ status: res.statusCode ?? 502,
+      res.once('end', () => resolve({ status: res.statusCode ?? 502, bridgeTimeMs,
         contentType: res.headers['content-type'] ?? '', body: Buffer.concat(chunks) }));
     });
     req.once('error', reject);

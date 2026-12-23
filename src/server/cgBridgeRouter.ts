@@ -6,9 +6,10 @@ import { stationsOf } from '../shared/stations';
 import { cgHistoryCategories, historyPeriod, type CgHistoryItem, type CgHistoryStamp } from '../shared/cgHistory';
 import { stationTimeZone } from '../shared/dates';
 import type { User } from '../types';
-import type { AuthContext } from './auth';
+import { type AuthContext, currentBusinessActor } from './auth';
 import { cgCommandAccess, cgModuleFor, cgUploads, isCgCaptureFile, CG_MODULES } from './cgBridgeContract';
 import { cgOperatorLabel, cgOrigin, cgRequest } from './cgBridgeHttp';
+import { CgBridgeClock } from './cgBridgeClock';
 import { cgWorkReviewRouter } from './cgWorkReview';
 import { SyncService } from './sync';
 import { defaultCgWorkCounting, cgWorkEvidenceInput } from './cgWorkLog';
@@ -80,6 +81,38 @@ const stateFor = (route: string) => {
   return 'ticker';
 };
 const stateReads = new Set(['/urgent/manual', '/urgent/on-air', '/urgent/playback', '/urgent/timing', '/bulletins', '/ticker/published']);
+const urgentMonitorRoutes = new Set(['/urgent', '/urgent/on-air', '/urgent/manual', '/urgent/playback']);
+const monitorWindowMs = 1000;
+type BridgeRead = ReturnType<typeof cgRequest>;
+
+// Polling is opt-in. Only the service account's board and layer metadata can
+// outlive the request. Operator-specific reads are scoped to a single session
+// while in flight so a live review can never be handed to another operator.
+function urgentMonitor() {
+  const reads = new Map<string, { at: number; request: BridgeRead }>();
+  const poll = async (key: string, reusable: boolean, read: () => BridgeRead) => {
+    const at = Date.now();
+    const prior = reads.get(key);
+    if (prior && at >= prior.at && at - prior.at < monitorWindowMs) return prior.request;
+    if (reads.size >= 64) return read();
+    const request = read();
+    reads.set(key, { at, request });
+    const discard = () => {
+      if (reads.get(key)?.request === request) reads.delete(key);
+    };
+    let retain = false;
+    try {
+      const reply = await request;
+      retain = reusable && reply.status === 200 && /application\/json/i.test(reply.contentType)
+        && reply.body.length <= 256 * 1024 && Date.now() - at < monitorWindowMs;
+      return reply;
+    } finally {
+      if (retain) setTimeout(discard, Math.max(0, at + monitorWindowMs - Date.now())).unref();
+      else discard();
+    }
+  };
+  return { poll, invalidate: () => reads.clear() };
+}
 const uploadType = /^(multipart\/form-data;|(?:text\/plain|application\/octet-stream)(?:;|$))/i;
 const controlStatus = /^\/bulletins\/[a-zA-Z0-9_-]+\/(playback|schedule)$/;
 const queryFields = new Set(['page', 'search', 'pausedPage', 'id', 'rowId', 'beforeRowId', 'field', 'revision', 'from', 'to', 'limit', 'stamp', 'createRow', 'period', 'scope', 'action', 'review']);
@@ -121,7 +154,7 @@ const errorMessages: Record<string, string> = {
   capture_bad_input: 'تعذّر قراءة مصدر البث لإجراء الالتقاط.',
   capture_start_failed: 'تعذّر بدء الالتقاط من خرج البث.',
   integration_expired: 'انتهت مهلة أمر البث قبل تنفيذه. حدّث الحالة وأعد المراجعة.',
-  integration_expiry_invalid: 'تعذّر اعتماد مهلة الأمر. تحقق من تزامن وقت الخادمين.',
+  integration_expiry_invalid: 'رفض الجسر توقيت الأمر قبل التنفيذ. حدّث الحالة وأعد المعاينة. إذا تكرر الرفض، راجع مزامنة ساعة الجسر.',
 };
 
 const UNCERTAIN_TTL_MS = 24 * 3600_000;
@@ -129,6 +162,9 @@ const MAX_UNCERTAIN_ENTRIES = 500;
 
 export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = cgRequest, sync = new SyncService(db, db.dataDir)): Router {
   const router = Router();
+  const monitor = urgentMonitor();
+  const clock = new CgBridgeClock();
+  const stationRevisions = new Map<string, symbol>();
   const uncertain = new Map<string, { token: symbol; at: number }>();
   const pending = new Set<string>();
   const readUncertain = (key: string) => {
@@ -220,6 +256,9 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       return next;
     });
     if (!saved) { res.status(400).json({ error: 'أدخل رمز API عند إعداد الاتصال أو تغيير عنوان الجسر.' }); return; }
+    monitor.invalidate();
+    clock.clear(stationId);
+    stationRevisions.set(stationId, Symbol());
     audit(auth.user, 'CG_SETTINGS', 'STATION', stationId, 'SECURITY',
       saved.allowAir ? 'حُفظ اتصال الجسر مع إتاحة أوامر البث' : 'حُفظ اتصال الجسر مع تعطيل أوامر البث', req.ip);
     res.json(presentation(saved));
@@ -350,6 +389,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       res.status(409).json({ code: 'cg_unconfigured', error: 'اتصال هذه الوحدة غير مفعّل للمحطة.' }); return;
     }
     const subject = identityMode(config) === 'linked' ? externalSubject(auth.user) : undefined;
+    const stationRevision = stationRevisions.get(stationId);
     if (identity && !subject) {
       res.status(409).json({ code: 'cg_identity_mode', error: 'تتوفّر هوية المشغّل بعد تفعيل ربط الحسابات في إعدادات المحطة.' }); return;
     }
@@ -423,13 +463,65 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     if (command === 'air') pending.add(pendingKey);
     const sent = command === 'read' || command === 'capture' ? undefined :
       upload ? req.body as Buffer : Buffer.from(JSON.stringify(body));
+    const changesState = command === 'air' || (command === 'edit' && !previewAction.test(auditAction));
+    if (changesState) monitor.invalidate();
     try {
-      const reply = await transport(config.url, config.token, route, query.toString(), sent, upload ? type : undefined,
-        command === 'air' ? Date.now() + 10_000 : undefined, {
+      const confirmedAt = performance.now();
+      let expiresAt = command === 'air' ? clock.deadline(stationId, config.url, confirmedAt) : undefined;
+      if (command === 'air' && expiresAt === undefined) {
+        // A dormant pane may have stopped polling. Only read the same module
+        // as the same operator. The time spent here counts against the deadline.
+        const check = module === 'urgent' ? '/urgent/on-air' : module === 'ticker' ? '/ticker/published' : '/bulletins';
+        try {
+          const sample = await transport(config.url, config.token, check, '', undefined, undefined, undefined, { subject });
+          const actor = currentBusinessActor(db, { userId: auth.user.id, sessionId: auth.sessionId });
+          const current = configs()[stationId];
+          if (!actor?.can('cg.air') || !chosen(actor, stationId) || !moduleAllowed(actor, 'news', stationId)
+            || !current?.allowAir || !module || !current.modules.includes(module) || current.url !== config.url
+            || current.token !== config.token || identityMode(current) !== identityMode(config)
+            || stationRevision !== stationRevisions.get(stationId)) {
+            detail('rejected');
+            res.status(403).json({ code: 'cg_air_disabled', error: 'تغيّر اتصال المحطة أو صلاحية البث. لم يُرسل الأمر.' });
+            return;
+          }
+          const received = performance.now();
+          if (sample.status === 200 && received - confirmedAt <= 3000) {
+            clock.observe(stationId, config.url, sample.bridgeTimeMs, confirmedAt, received);
+            const deadline = clock.deadline(stationId, config.url, received);
+            if (deadline !== undefined) expiresAt = deadline - Math.ceil(received - confirmedAt);
+          }
+        } catch { /* No air request has been made. */ }
+        if (expiresAt === undefined) {
+          detail('rejected');
+          res.status(409).json({ code: 'cg_clock_stale', error: 'لم يُرسل الأمر. حدّث حالة الجسر ثم افتح مراجعة جديدة للتحقق من التوقيت.' });
+          return;
+        }
+      }
+      const send = async () => {
+        const started = performance.now();
+        const response = await transport(config.url, config.token, route, query.toString(), sent, upload ? type : undefined, expiresAt, {
           subject,
           ...(operatorDisplayName && { operatorDisplayName }),
           ...(command === 'capture' && { method: 'POST' }),
         });
+        // Record once per actual network response, never on a shared poll hit.
+        if (response.status >= 200 && response.status < 300 && stationRevision === stationRevisions.get(stationId)) {
+          clock.observe(stationId, config.url, response.bridgeTimeMs, started);
+        }
+        return response;
+      };
+      const polling = command === 'read' && req.get('X-Madar-Monitor') === 'urgent' && urgentMonitorRoutes.has(route)
+        && !uncertaintyBeforeRead && !pending.size
+        && [...query.keys()].every(key => route === '/urgent' && (key === 'page' || key === 'search'));
+      const reusable = !subject && (route === '/urgent' || route === '/urgent/on-air');
+      const reply = polling ? await monitor.poll(createHash('sha256').update(JSON.stringify([
+        stationId, config.url, config.token, subject, route, query.toString(), reusable ? null : [auth.user.id, auth.sessionId],
+      ])).digest('hex'), reusable, send) : await send();
+      if (reply.status === 429) {
+        if (command !== 'read' || file) detail('rejected');
+        res.status(429).json({ code: 'cg_busy', error: 'الجسر مشغول لكثرة الطلبات. انتظر قليلًا ثم حدّث الحالة.' });
+        return;
+      }
       if (subject && reply.status === 401) {
         if (command !== 'read' || file) detail('rejected');
         res.status(424).json(linkedIdentityError); return;
@@ -502,6 +594,12 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         }
         detail(json?.ok === false ? 'rejected' : 'accepted');
       }
+      // The browser may have a third clock. Anchor freshness and countdowns
+      // to this same station without altering scene timestamps or review IDs.
+      if (route === '/urgent/on-air') {
+        res.json({ ...json, bridgeNowMs: clock.time(stationId, config.url) });
+        return;
+      }
       res.json(json);
     } catch {
       if (command === 'air') markUncertain(commandKey);
@@ -509,6 +607,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       res.status(502).json(command === 'read' ? { code: 'cg_unavailable', error: 'تعذّر الاتصال بجسر الجرافيك.' } :
         { code: 'cg_uncertain', outcome: 'uncertain', error: 'النتيجة قيد التحقق. حدّث حالة الجسر قبل المحاولة التالية.' });
     } finally {
+      if (changesState) monitor.invalidate();
       if (command === 'air') pending.delete(pendingKey);
     }
   });

@@ -19,7 +19,8 @@ type Tab = CgModule | 'local' | 'history';
 export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const { isClassic } = useUiStyle();
   const index = useCgQuery<CgIndex>('/api/v1/cg');
-  const [stationId, setStationId] = useState('');
+  const operator = apiService.getCurrentUser();
+  const [stationId, setStationId] = useState(() => operator.stationId ?? '');
   const [section, setSection] = useState<Tab>('urgent');
   const [connection, setConnection] = useState<CgConnection>();
   const station = index.data?.stations.find(item => item.id === stationId && item.configured)
@@ -64,7 +65,6 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const canCapture = !!index.data?.canCapture && !!station.captureEnabled &&
     (!linked || remote?.permissions?.capture === true);
   const panel = { station, canEdit, canAir, onConnection: setConnection };
-  const operator = apiService.getCurrentUser();
   const canMonitor = RbacService.canOpenScreen(operator, 'monitor-room');
   const selectCls = isClassic ? cgInput + ' sm:max-w-48' : 'min-w-0 max-sm:flex-1 min-h-11 sm:min-h-10 sm:max-w-56 rounded-xl border border-slate-200 bg-white ps-3 pe-8 text-sm font-semibold text-slate-900 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-blue-500';
   const btnCls = isClassic ? cgButton : 'min-h-11 sm:min-h-9 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50';

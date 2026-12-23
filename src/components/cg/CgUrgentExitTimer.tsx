@@ -9,10 +9,12 @@ import { type UrgentTimerPlan, type UrgentTimerResult, requireTimerPlan,
 
 interface Props {
   stationId: string;
+  stationName: string;
   layer: number;
   templateKey?: string;
   shownAt?: number;
   fresh?: boolean;
+  clockOffset?: number;
   verifyTarget: (signal?: AbortSignal) => Promise<void>;
   onDeadline?: (scheduled?: number) => void;
   statusKnown: boolean;
@@ -23,10 +25,10 @@ interface Props {
 
 type Review = { seconds: number; token: string };
 
-function TimerCountdown({ hideAt, onElapsed }: { hideAt: number; onElapsed: () => void }) {
+function TimerCountdown({ hideAt, onElapsed, clockOffset }: { hideAt: number; onElapsed: () => void; clockOffset: number }) {
   const [now, setNow] = useState(Date.now);
   const readDeadline = useRef<number>(0);
-  const remaining = Math.max(0, Math.ceil((hideAt - now) / 1000));
+  const remaining = Math.max(0, Math.ceil((hideAt - now - clockOffset) / 1000));
   const elapsed = remaining === 0;
   useEffect(() => {
     if (elapsed) {
@@ -54,7 +56,7 @@ function TimerCountdown({ hideAt, onElapsed }: { hideAt: number; onElapsed: () =
 }
 
 /** Mount once per observed manual scene so a replacement cannot inherit its deadline or review. */
-export function CgUrgentExitTimer({ stationId, layer, templateKey, shownAt, fresh = true, verifyTarget, onDeadline, statusKnown, canAir, blocked, refresh }: Props) {
+export function CgUrgentExitTimer({ stationId, stationName, layer, templateKey, shownAt, fresh = true, clockOffset = 0, verifyTarget, onDeadline, statusKnown, canAir, blocked, refresh }: Props) {
   const path = '/urgent/layers/' + layer + '/exit-timer';
   const [open, setOpen] = useState(false);
   const [seconds, setSeconds] = useState(15);
@@ -107,7 +109,7 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, shownAt, fres
   function handleError(error: unknown) {
     if (!(error instanceof ApiError) || (error.code && [
       'live_timer_stale', 'live_timer_unverified', 'live_timer_exit_capped', 'live_timer_save_failed', 'bridge_busy',
-      'cg_uncertain', 'cg_verify_first', 'integration_expired', 'integration_expiry_invalid',
+      'cg_uncertain', 'cg_verify_first', 'cg_clock_stale', 'integration_expired', 'integration_expiry_invalid',
     ].includes(error.code))) recover();
     throw new Error(timerError(error));
   }
@@ -153,7 +155,7 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, shownAt, fres
 
   return <div className={cgRow}>
     {hideAt && (fresh && statusKnown && !applying
-      ? <TimerCountdown key={hideAt} hideAt={hideAt} onElapsed={refresh} />
+      ? <TimerCountdown key={hideAt} hideAt={hideAt} clockOffset={clockOffset} onElapsed={refresh} />
       : <p role="status">بانتظار التحقق من الخروج · آخر موعد معروف <bdi>{timerClock(hideAt)}</bdi></p>)}
     <CgIconButton icon={Clock3} label="مؤقت خروج العاجل" tooltip="ضبط توقيت خروج العاجل المعروض" tone="signal" disabled={!statusKnown || blocked} onClick={() => {
       command.clearError();
@@ -161,7 +163,7 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, shownAt, fres
       retry(value => value + 1);
       setOpen(true);
     }} />
-    <Modal isOpen={open} title="مؤقت خروج العاجل" subtitle={'الطبقة ' + layer} onClose={() => {
+    <Modal isOpen={open} title="مؤقت خروج العاجل" subtitle={stationName + ' · الطبقة ' + layer} onClose={() => {
       if (!command.busy) { setOpen(false); setReview(undefined); }
     }}>
       <div className="space-y-3 text-sm">
