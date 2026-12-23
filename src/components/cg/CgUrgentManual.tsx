@@ -12,8 +12,8 @@ type ManualOptions = { durations?: number[]; canRehearse?: boolean };
 type ManualResult = { live?: { itemId: string; layer: number; review: string }; sceneConfirmed?: boolean; autoHideFailed?: boolean; rehearsalStarted?: boolean };
 type Review = { requestedSeconds: number; rehearsal: boolean; plan: ManualPreview };
 
-export function CgUrgentManual({ stationId, itemId, title, mode, replacementAvailable, canAir, onClose, refresh, onConfirmed }: {
-  stationId: string; itemId: string; title?: string; mode: UrgentManualMode; replacementAvailable: boolean; canAir: boolean;
+export function CgUrgentManual({ stationId, stationName, itemId, title, mode, replacementAvailable, canAir, onClose, refresh, onConfirmed }: {
+  stationId: string; stationName: string; itemId: string; title?: string; mode: UrgentManualMode; replacementAvailable: boolean; canAir: boolean;
   onConfirmed: (review: string, headline: string) => void;
   onClose: () => void; refresh: () => Promise<void>;
 }) {
@@ -83,6 +83,7 @@ export function CgUrgentManual({ stationId, itemId, title, mode, replacementAvai
   return <Modal isOpen title={replace ? 'مراجعة استبدال الرسم المعروض' : direct ? 'تأكيد عرض العاجل الآن' : 'عرض العاجل بمؤقّت'}
     subtitle={title} onClose={() => { if (!busy) onClose(); }}>
     <div className="space-y-3 text-sm">
+      <p className="font-bold">المحطة المستهدفة · <bdi>{stationName}</bdi></p>
       {notice && <p role="status">{notice}</p>}
       {replace && !notice && <p>حُفظ النص في الجدول. أكّد العرض عندما تكون جاهزًا لاستبدال الرسم.</p>}
       {!replacementAvailable && !notice && <p role="status">تغيّر العرض اليدوي أو تعذّر التحقق منه. أغلق النافذة وأعد قراءة حالة العرض.</p>}

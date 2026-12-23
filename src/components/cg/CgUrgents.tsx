@@ -39,16 +39,16 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const [rowTiming, setRowTiming] = useState<{ item: CgItem; revision: number } | null>(null);
   const [selectionActions, setSelectionActions] = useState<HTMLDivElement | null>(null);
   const [manualItem, setManualItem] = useState<{ item: CgItem; mode: UrgentManualMode; liveReview?: string } | null>(null);
-  const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 3000);
-  const onAir = useCgQuery<CgUrgentAir>(bridgePath(station.id, '/urgent/on-air'), 2500);
-  const playback = useCgQuery<CgUrgentPlaybackState>(bridgePath(station.id, '/urgent/playback'), 4000);
+  const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 5000, undefined, 'urgent');
+  const onAir = useCgQuery<CgUrgentAir>(bridgePath(station.id, '/urgent/on-air'), 2500, undefined, 'urgent');
+  const playback = useCgQuery<CgUrgentPlaybackState>(bridgePath(station.id, '/urgent/playback'), 5000, undefined, 'urgent');
   // A successful manual read can be empty even when a monitored layer is on air.
   const checkedAt = onAir.checkedAt;
   const connectionError = onAir.error || manual.error || playback.error;
   useEffect(() => {
     if (checkedAt || connectionError) onConnection?.({ url: bridgePath(station.id, '/urgent/on-air'), checkedAt, error: connectionError });
   }, [station.id, checkedAt, connectionError, onConnection]);
-  const board = useCgQuery<CgPage>(bridgePath(station.id, cgPagePath('/urgent', page, search)), edit || rowTiming ? 0 : 5000);
+  const board = useCgQuery<CgPage>(bridgePath(station.id, cgPagePath('/urgent', page, search)), edit || rowTiming ? 0 : 10000, undefined, 'urgent');
   const revision = board.data?.revision;
   // Both operations act on the same IDs. Invalidate the entire selection when
   // a fresh revision arrives; never silently retain just the eligible subset.
@@ -75,6 +75,11 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const [lastShow, setLastShow] = useState<{ review: string; headline: string }>();
   const currentLive = manual.data?.live;
   const liveItem = currentLive && board.data?.items.find(item => item.id === currentLive.itemId);
+  // A row title is only a hint on older bridges. Do not infer a target for
+  // controls from a title, a filtered result or a partial page.
+  const marked = !board.error && !search && board.data && board.data.page === 0 && board.data.pageCount === 1
+    && board.data.items.length === (board.data.collectionTotal ?? board.data.total)
+    ? board.data.items.filter(item => item.state === 'on_air') : [];
   const knownAir = !manual.error && !manual.pending && !playback.error && !playback.pending;
   const refreshAir = useCallback(() => Promise.all([manual.refresh(), playback.refresh(), onAir.refresh()]),
     [manual.refresh, playback.refresh, onAir.refresh]);
@@ -99,7 +104,8 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const selectedOnPage = selectableIds.filter(id => selected.includes(id)).length;
   const allOnPage = selectableIds.length > 0 && selectedOnPage === selectableIds.length;
   const uncertainAir = Boolean(onAir.error || onAir.pending) ||
-    (linked && (!airReadingIsFresh(onAir.data) || Boolean(onAir.data?.tracked && !currentLive?.itemId)));
+    (linked && (!airReadingIsFresh(onAir.data, onAir.data?.bridgeNowMs && onAir.checkedAt
+      ? onAir.data.bridgeNowMs + (Date.now() - onAir.checkedAt) : Date.now()) || Boolean(onAir.data?.tracked && !currentLive?.itemId)));
   const selectionBusy = Boolean(edit || rowTiming || command.busy || airCommand.busy || manualItem);
   const deleteDisabled = Boolean(selectionBusy || board.error || !knownAir || playback.data?.run || uncertainAir);
   const selectedRows = selected.map(id => board.data?.items.find(item => item.id === id) ?? selectionRows.get(id));
@@ -226,6 +232,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   </tr>;
   return <div className="min-w-0 space-y-3">
     <CgUrgentPlayback linked={linked} onAir={onAir} refresh={refreshAir} station={station} canEdit={canEdit} canAir={canAir} selected={selected} boardReady={boardReady} selectionActions={selectionActions}
+      markedTitle={marked.length === 1 && !currentLive ? marked[0].title : undefined}
       selectionError={playbackSelectionError} selectionBusy={selectionBusy} boardError={board.error}
       refreshSelection={() => Promise.all([board.refresh(), manual.refresh(), playback.refresh(), onAir.refresh()])}
       manual={manual} playback={playback} hiding={airCommand.busy} onHideLive={target => void hide(target)} liveTitle={board.error ? undefined : liveItem?.title} confirmedTitle={lastShow && lastShow.review === currentLive?.review ? lastShow.headline : undefined}
@@ -403,7 +410,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
         <button className={cgPrimary} disabled={command.busy || !canReplace(edit.liveReview) || edit.revision !== board.data?.revision}>حفظ ومراجعة الاستبدال</button>
       </form>}
     </Modal>
-    {manualItem?.item.id && <CgUrgentManual stationId={station.id} itemId={manualItem.item.id} title={manualItem.liveReview ? undefined : manualItem.item.title}
+    {manualItem?.item.id && <CgUrgentManual stationId={station.id} stationName={station.name} itemId={manualItem.item.id} title={manualItem.liveReview ? undefined : manualItem.item.title}
       onConfirmed={(review, headline) => setLastShow({ review, headline })} mode={manualItem.mode} replacementAvailable={canReplace(manualItem.liveReview)} canAir={canAir && knownAir && !airCommand.busy} onClose={() => setManualItem(null)} refresh={async () => {
         await Promise.all([board.refresh(), refreshAir()]);
       }} />}
