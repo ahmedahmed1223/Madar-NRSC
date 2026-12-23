@@ -166,6 +166,18 @@ test("a targeted rich announcement reaches its station, tracks open and acknowle
 		await expect(report).toContainText("فتح 1");
 		await expect(report).toContainText("أكد الاطلاع");
 		await expectNoAxeViolations(writer.page, "[role=dialog]");
+		// Recheck the first frame even when the runner has already finished the entrance.
+		await report.evaluate((element) => {
+			const dialog = element as HTMLElement;
+			dialog.style.animationName = "none";
+			void dialog.offsetHeight;
+			dialog.style.animationPlayState = "paused";
+			dialog.style.removeProperty("animation-name");
+		});
+		await expectNoAxeViolations(writer.page, "[role=dialog]");
+		await report.evaluate((element) =>
+			(element as HTMLElement).style.removeProperty("animation-play-state"),
+		);
 		const downloadPromise = writer.page.waitForEvent("download");
 		await report.getByRole("button", { name: "تنزيل CSV" }).click();
 		expect((await downloadPromise).suggestedFilename()).toContain(".csv");
