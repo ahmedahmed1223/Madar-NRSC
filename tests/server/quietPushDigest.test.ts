@@ -1,4 +1,5 @@
-import webpush from 'web-push';
+import * as webpush from 'web-push';
+vi.mock('web-push', async original => ({ ...await original<typeof import('web-push')>() }));
 import { expect, it, vi } from 'vitest';
 import { createTestServer } from '../helpers';
 import { deliverPending } from '../../src/server/delivery';

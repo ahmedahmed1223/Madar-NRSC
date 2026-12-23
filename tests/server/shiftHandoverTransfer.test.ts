@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
+vi.mock('web-push', async original => ({ ...await original<typeof import('web-push')>() }));
 import { deliverPending } from '../../src/server/delivery';
 import { sendDueWorkReminders, updateWorkReminders } from '../../src/server/workReminders';
 import { createApp } from '../../src/server/app';

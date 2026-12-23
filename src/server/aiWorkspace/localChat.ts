@@ -40,7 +40,10 @@ const requestLocalOllama: typeof fetch = async (url, init) => {
         resolve(new Response(null, { status }));
         return;
       }
-      resolve(new Response(Readable.toWeb(incoming), { status }));
+      // IncomingMessage has no text encoding here. Node's byte stream is a web
+      // stream at runtime, but Node and DOM declare different BYOB reader types.
+      const stream = Readable.toWeb(incoming) as ReadableStream<Uint8Array>;
+      resolve(new Response(stream, { status }));
     });
     outgoing.once('error', reject);
     outgoing.end(body);

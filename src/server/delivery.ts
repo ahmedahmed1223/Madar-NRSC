@@ -3,7 +3,7 @@
  * colleague's preferences. Runs on a timer: new notification rows since the last run are read
  * from the database, so nothing is lost across restarts and nothing old is re-sent.
  */
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { Agent } from 'node:https';
 import { createHash } from 'node:crypto';
 import { canonicalMessageChannel, parseChannel } from '../shared/chat';
