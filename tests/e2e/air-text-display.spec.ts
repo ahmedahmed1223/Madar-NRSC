@@ -69,7 +69,11 @@ test('text-only bulletin airs and follows saved script with configurable screen 
     await expect(page.getByRole('radio', { name: 'نص المذيع', exact: true })).toBeChecked();
     await page.getByRole('button', { name: 'بدء البث', exact: true }).click();
     const confirmation = page.getByRole('alertdialog');
-    if (await confirmation.isVisible()) await confirmation.getByRole('button', { name: /تأكيد|بث المحتوى السابق/ }).click();
+    await expect(confirmation).toContainText('الاستديو والملقّن');
+    await confirmation.getByRole('button', { name: 'إلغاء' }).click();
+    await expect(page.getByRole('button', { name: 'بدء البث', exact: true })).toBeEnabled();
+    await page.getByRole('button', { name: 'بدء البث', exact: true }).click();
+    await confirmation.getByRole('button', { name: /تأكيد بدء البث|بث المحتوى السابق/ }).click();
     await expect(page.getByRole('region', { name: 'نص المذيع على الهواء' })).toContainText(script);
     await expect(page.getByRole('link', { name: /التقاط صورة من البث/ })).toHaveCount(0);
     await page.getByRole('button', { name: /التقاط صورة من البث/ }).click();

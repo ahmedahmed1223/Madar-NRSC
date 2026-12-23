@@ -18,7 +18,7 @@ import { PrompterCorrectionCue } from '../components/onair/PrompterCorrectionCue
 import { BulletinCorrectionNotices } from '../components/onair/BulletinCorrectionNotices';
 import { useAirConnection } from '../hooks/useAirConnection';
 import { dataStore } from '../services/dataStore';
-import { confirmDialog } from '../services/dialogs';
+import { confirmDialog, promptDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
 import { sendBulletinPlaybackFailure } from '../services/bulletinAirCue';
 import { navigateTo } from '../services/uiEvents';
@@ -31,7 +31,7 @@ import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
 import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
-import { type AirControlAction, canControlOnAir, CUE_PRESETS, Cue, formatClock, liveTiming, PRESENTER_INSTRUCTIONS } from '../shared/onair';
+import { type AirControlAction, airRecoveryWait, recoveryReasonError, canControlOnAir, CUE_PRESETS, Cue, formatClock, liveTiming, PRESENTER_INSTRUCTIONS } from '../shared/onair';
 import { useAirDisplayTiming } from '../components/onair/useAirDisplayTiming';
 import { estimatedSegmentRead, presenterKey, rundownBackTimes } from '../shared/presenterTiming';
 import { clockOf, minutesOfDay, storyTiming, storyTypeOf } from '../shared/bulletins';
@@ -286,39 +286,93 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
 
   const goTo = (index: number) => {
     if (!episode || !live || !canControl || !connected || commandPending || index < 0 || index >= rundown.length) return;
+    const row = dataStore.confirmedRow('onAir', state.id);
+    const scope = dataStore.foregroundScope(currentUser.id);
+    if (!scope || !row || row.d.currentSegmentId !== state.currentSegmentId || row.d.operatorId !== state.operatorId ||
+        row.d.startedAt !== state.startedAt) return setError('تغيّرت حالة الهواء. حدّث الشاشة أولًا.');
     warnOnTake(index);
-    run(() => apiService.setOnAir(episode.id, 'LIVE', rundown[index].id));
+    void run(() => dataStore.sendAirDecision(currentUser.id, scope, row, {
+      action: 'move', showId: episode.id, segmentId: rundown[index].id,
+    })).then(ok => { if (!ok) void dataStore.pull(); });
   };
 
   const handover = async (controlAction: AirControlAction) => {
     if (!live || !authorized || !connected || commandPending) return;
     const row = dataStore.confirmedRow('onAir', state.id);
-    if (!row) return setError('انتظر تأكيد حالة الهواء ثم أعد المحاولة.');
+    const scope = dataStore.foregroundScope(currentUser.id);
+    if (!scope || !row || row.d.operatorId !== state.operatorId || row.d.controlRequest?.at !== state.controlRequest?.at ||
+        row.d.currentSegmentId !== state.currentSegmentId || row.d.startedAt !== state.startedAt)
+      return setError('انتظر تأكيد حالة الهواء ثم أعد المحاولة.');
+    let reason: string | undefined;
+    if (controlAction === 'recover') {
+      const answer = await promptDialog({
+        title: 'استرداد إدارة الهواء',
+        message: 'تأكّد من التنسيق مع المشغّل أولًا. غياب الانتقال لا يعني أنه غادر. سيُحفظ السبب في سجل التدقيق.',
+        label: 'سبب الاسترداد (10 إلى 300 حرف)', required: true, multiline: true, confirmLabel: 'مراجعة الاسترداد',
+      });
+      if (answer === null) return;
+      const invalid = recoveryReasonError(answer);
+      if (invalid) return setError(invalid);
+      reason = answer.trim();
+      if (!await confirmDialog({
+        title: 'تأكيد استرداد التحكم',
+        message: `«${state.episodeTitle}» · سينتقل التحكم من ${state.operatorName || 'المشغّل الحالي'} إليك ويُغلق طلب ${state.controlRequest?.name}. ستبقى الفقرة وتوقيتها كما هما. لن ينتهي البث. السبب: ${reason}`,
+        confirmLabel: 'استرداد التحكم الآن', focusCancel: true, danger: true,
+      })) return;
+    }
     if (controlAction === 'accept' && !await confirmDialog({
       title: 'تسليم التحكم في البث',
       message: 'سينتقل التحكم إلى ' + state.controlRequest?.name + ' مع بقاء الفقرة الحالية ووقتها.',
       confirmLabel: 'تأكيد التسليم', focusCancel: true,
     })) return;
-    await run(() => {
-      if (row.v !== dataStore.confirmedRow('onAir', row.id)?.v) throw new Error('تغيّرت حالة الهواء. راجع طلب التسليم مجددًا.');
-      dataStore.queueVersionedRow({ ...row, d: { ...row.d, controlAction } });
-      return row;
-    });
+    const done = await run(() => dataStore.sendAirDecision(currentUser.id, scope, row, { action: controlAction, recoveryReason: reason }));
+    if (!done) void dataStore.pull();
+    if (done && controlAction === 'recover') {
+      setShortcutsLocked(true);
+      notify({ type: 'success', message: 'أنت المتحكم الآن. بقيت الفقرة كما هي وقُفلت اختصارات التنقل احترازيًا.' });
+    }
   };
+  const finish = async () => {
+    if (!live || !canControl || !connected || commandPending) return;
+    const row = dataStore.confirmedRow('onAir', state.id);
+    const scope = dataStore.foregroundScope(currentUser.id);
+    if (!scope || !row || row.d.currentSegmentId !== state.currentSegmentId || row.d.startedAt !== state.startedAt ||
+        row.d.operatorId !== state.operatorId) return setError('انتظر تأكيد حالة الهواء ثم أعد المحاولة.');
+    if (!await confirmDialog({
+      title: 'إنهاء البث؟', focusCancel: true, danger: true, confirmLabel: 'تأكيد',
+      message: `سيُغلق سجل «${state.episodeTitle}» في مدار ويظهر الانتهاء في الاستديو والملقّن. ستُسجّل ${isBulletin ? 'النشرة' : 'الحلقة'} كمذاعة.${state.controlRequest ? ' سيُغلق طلب تسلّم التحكم المعلّق.' : ''}`,
+    })) return;
+    if (!await run(() => dataStore.sendAirDecision(currentUser.id, scope, row, { action: 'finish' }))) void dataStore.pull();
+  };
+  const wait = live ? airRecoveryWait(state, nowMs) : null;
+  const mayRecover = authorized && currentUser.role === 'SUPER_ADMIN' && !canControl;
   const controlStatus = live && <section aria-label="تسليم التحكم في البث" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-white p-2 text-sm text-slate-800">
     <p>المتحكم الحالي · <strong>{state.operatorName || 'غير محدد'}</strong></p>
     <p>آخر انتقال · <time dateTime={state.segmentStartedAt} dir="ltr">{stationWall(Date.parse(state.segmentStartedAt), stationZone).clock}</time></p>
     {state.transferredAt && <p>آخر تسليم · <time dateTime={state.transferredAt} dir="ltr">{stationWall(Date.parse(state.transferredAt), stationZone).clock}</time></p>}
+    {episode && episode.broadcastDate < today && <p className="rounded-md bg-amber-50 px-2 py-1 text-xs font-bold text-amber-900">
+      موعد سابق · {arabicDate(episode.broadcastDate)} · ما زال سجل الهواء مفتوحًا في مدار
+    </p>}
     {authorized && state.operatorId && <fieldset disabled={!connected || commandPending} className="flex flex-wrap items-center gap-2 disabled:opacity-60">
       {state.controlRequest ? <>
-        <p role="status">طلب تسلّم التحكم · {state.controlRequest.name}</p>
+        <p role="status">طلب تسلّم التحكم · {state.controlRequest.name} · <time dateTime={state.controlRequest.at} dir="ltr">{stationWall(Date.parse(state.controlRequest.at), stationZone).clock}</time></p>
         {canControl ? <>
           <button type="button" className="min-h-11 px-2 font-bold text-blue-700" onClick={() => void handover('accept')}>تسليم التحكم</button>
           <button type="button" className="min-h-11 px-2 font-bold text-slate-700" onClick={() => void handover('decline')}>رفض الطلب</button>
         </> : state.controlRequest.userId === currentUser.id &&
           <button type="button" className="min-h-11 px-2 font-bold text-slate-700" onClick={() => void handover('cancel')}>سحب الطلب</button>}
+        {!canControl && <p className="text-xs leading-5 text-slate-700">
+          {!connected ? 'الاتصال منقطع. لن يُرسل الطلب تلقائيًا عند العودة.' :
+            mayRecover && wait !== null ? wait > 0
+              ? <>بانتظار رد المشغّل. تتاح المراجعة الإدارية بعد <bdi dir="ltr">{formatClock(wait)}</bdi> إذا لم تتغيّر الفقرة.</>
+              : 'لم يصل رد. نسّق مع المشغّل قبل استرداد التحكم.'
+            : 'بانتظار قرار المتحكم الحالي. عند تعذّر التواصل معه راجع مدير النظام.'}
+        </p>}
+        {mayRecover && wait === 0 && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-amber-400 bg-amber-50 px-3 font-bold text-amber-900"
+          onClick={() => void handover('recover')}><Unlock className="size-4" aria-hidden="true" />استرداد التحكم</button>}
       </> : !canControl && <button type="button" className="min-h-11 px-2 font-bold text-blue-700" onClick={() => void handover('request')}>طلب تسلّم التحكم</button>}
     </fieldset>}
+    {!authorized && <p>للمتابعة فقط. يلزم إذن التحكم في الهواء لهذه المحطة.</p>}
   </section>;
 
   // Keyboard: Space/Left = next, Right = previous (RTL), while live.
@@ -353,15 +407,20 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   };
 
   const start = async () => {
-    if (!episode || !rundown.length || !connected || bulletinBlocked) return;
-    if (pastShow && !(await confirmDialog({
-      title: 'حلقة أو نشرة من موعد سابق',
-      message: `موعد «${episode.title}» هو ${arabicDate(episode.broadcastDate)}. هل تريد بث هذا المحتوى السابق؟`,
-      confirmLabel: 'بث المحتوى السابق', cancelLabel: 'إلغاء', danger: true,
-    }))) return;
-    if (readiness && !readiness.ready && !(await confirmDialog(`الحلقة غير مكتملة الجاهزية (النواقص: ${countLabel(readiness.blockers.length, EP_NOUNS.item)}). بدء البث رغم ذلك؟`))) return;
+    if (!episode || !rundown.length || !connected || bulletinBlocked || !canControl || live || commandPending) return;
+    const row = dataStore.confirmedRow('onAir', episode.id);
+    const scope = dataStore.foregroundScope(currentUser.id);
+    if (!scope || state?.status !== row?.d.status) return setError('انتظر تأكيد حالة الهواء ثم أعد المحاولة.');
+    const warning = readiness && !readiness.ready ? ` الحلقة غير مكتملة الجاهزية (النواقص: ${countLabel(readiness.blockers.length, EP_NOUNS.item)}).` : '';
+    if (!await confirmDialog({
+      title: pastShow ? 'حلقة أو نشرة من موعد سابق' : 'بدء البث في مدار؟',
+      message: `«${episode.title}» · ${arabicDate(episode.broadcastDate)} ${episode.startTime || ''}. ستبدأ الفقرة «${rundown[0].title}» وتظهر في الاستديو والملقّن ويُسجّل اسمك كمشغّل.${warning}`,
+      confirmLabel: pastShow ? 'بث المحتوى السابق' : 'تأكيد بدء البث', cancelLabel: 'إلغاء', danger: true, focusCancel: true,
+    })) return;
     warnOnTake(0);
-    if (!await run(() => apiService.setOnAir(episode.id, 'LIVE', rundown[0].id))) {
+    if (!await run(() => dataStore.sendAirDecision(currentUser.id, scope, row, {
+      action: 'start', showId: episode.id, segmentId: rundown[0].id,
+    }))) {
       void dataStore.pull();
     }
   };
@@ -540,7 +599,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                         className="min-h-11 rounded-xl border border-amber-300 px-3 text-sm font-semibold text-amber-100 hover:bg-slate-800">تعذّر تشغيل المادة</button>}
                       <button
                         type="button"
-                        onClick={async () => (await confirmDialog('إنهاء البث؟ ستُسجَّل الحلقة كمذاعة.')) && run(() => apiService.setOnAir(episode.id, 'ENDED', state!.currentSegmentId))}
+                        onClick={finish}
                         className="ms-auto min-h-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-red-200/70 hover:bg-slate-800 text-red-200 font-bold text-sm"
                       >
                         <Square className="w-4 h-4" />
@@ -912,7 +971,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                         className="min-h-11 rounded-xl border border-amber-300 px-3 text-sm font-semibold text-amber-100 hover:bg-slate-800">تعذّر تشغيل المادة</button>}
                       <button
                         type="button"
-                        onClick={async () => (await confirmDialog('إنهاء البث؟ ستُسجَّل الحلقة كمذاعة.')) && run(() => apiService.setOnAir(episode.id, 'ENDED', state!.currentSegmentId))}
+                        onClick={finish}
                         className="ms-auto min-h-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-red-400/60 bg-red-950/30 hover:bg-red-950/60 text-red-200 font-bold text-sm"
                       >
                         <Square className="w-4 h-4" />

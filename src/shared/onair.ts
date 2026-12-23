@@ -30,7 +30,20 @@ export interface OnAirState {
   log: OnAirLogEntry[];
 }
 
-export type AirControlAction = 'request' | 'accept' | 'decline' | 'cancel';
+export type AirControlAction = 'request' | 'accept' | 'decline' | 'cancel' | 'recover';
+
+/** A quiet rundown is not proof that a director has left. Never transfer automatically. */
+export function airRecoveryWait(state: OnAirState, now: number): number | null {
+  if (state.status !== 'LIVE' || !state.controlRequest?.userId || !state.operatorId) return null;
+  const last = Math.max(Date.parse(state.controlRequest.at), Date.parse(state.startedAt),
+    Date.parse(state.segmentStartedAt), state.transferredAt == null ? 0 : Date.parse(state.transferredAt));
+  return Number.isFinite(last) ? Math.max(0, Math.ceil((last + 120_000 - now) / 1000)) : null;
+}
+
+export function recoveryReasonError(reason: unknown): string | null {
+  return typeof reason === 'string' && reason.trim().replace(/\s+/g, ' ').length >= 10 && reason.trim().length <= 300
+    ? null : 'اكتب سبب استرداد التحكم في 10 إلى 300 حرف.';
+}
 
 export function canControlOnAir(user: { id: string } | null | undefined, can: (p: string) => boolean): boolean {
   return !!user && can('onair.control');

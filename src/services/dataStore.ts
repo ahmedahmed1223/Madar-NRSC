@@ -587,9 +587,54 @@ export class DataStore {
   }
 
   bulkTaskReviewScope(userId: string): string | null {
+    return this.foregroundScope(userId);
+  }
+
+  foregroundScope(userId: string): string | null {
     const dbId = this.workspaceDatabase(userId);
     return dbId && this.connectivity.isOnline()
       ? JSON.stringify([userId, dbId, this.lifecycle, this.accessRevision]) : null;
+  }
+
+  /** Live commands require a foreground decision. Never persist or replay them. */
+  async sendAirDecision(userId: string, scope: string, reviewed: EntityRow | null,
+    decision: { action: 'start' | 'move'; showId: string; segmentId: string } |
+      { action: import('../shared/onair').AirControlAction | 'finish'; recoveryReason?: string }) {
+    const dbId = this.workspaceDatabase(userId);
+    const { action } = decision;
+    const id = 'showId' in decision ? decision.showId : reviewed?.id;
+    const d = reviewed?.d;
+    const segment = 'segmentId' in decision ? decision.segmentId : d?.currentSegmentId;
+    if (!dbId || !scope || scope !== this.foregroundScope(userId) || !id || !segment ||
+        (reviewed && (reviewed.c !== 'onAir' || reviewed.id !== id)) ||
+        (action === 'start' ? d && d.status !== 'ENDED' : d?.status !== 'LIVE') ||
+        this.hasPendingWrite('onAir', id) || this.confirmedRow('onAir', id)?.v !== reviewed?.v) {
+      throw new Error('تغيّرت حالة الهواء أو الاتصال. راجع الشاشة مجددًا.');
+    }
+    const finish = action === 'finish';
+    const transfer = action !== 'start' && action !== 'move' && !finish;
+    const op: SyncOp = { c: 'onAir', id, op: 'upsert', baseV: reviewed?.v, d: {
+      id, episodeId: id, status: finish ? 'ENDED' : 'LIVE', currentSegmentId: segment,
+      ...(transfer && { controlAction: action }),
+      ...('recoveryReason' in decision && { recoveryReason: decision.recoveryReason }),
+    } };
+    const uncertain = 'لم يصل تأكيد الخادم. حدّث الشاشة وتحقّق من حالة الهواء قبل أي إجراء.';
+    const reply = await this.request<{ dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
+      method: 'POST', priority: 'high', json: { ops: [op], syncScope: { userId, dbId } },
+      signal: AbortSignal.timeout(10_000), cache: 'no-store',
+    }).catch(() => { throw new Error(uncertain); });
+    if (scope !== this.foregroundScope(userId) || reply.dbId !== dbId || reply.results?.length !== 1) throw new Error(uncertain);
+    const [result] = reply.results;
+    if (result.ok === false) throw new Error(result.message || 'تعذّر تنفيذ الإجراء. حدّث شاشة الهواء.');
+    const row = result.row;
+    const expectedOwner = !transfer || action === 'recover' ? userId : action === 'accept' ? d.controlRequest?.userId : d.operatorId;
+    const expectedRequest = action === 'request' ? userId : action === 'move' ? d.controlRequest?.userId : undefined;
+    if (row?.c !== 'onAir' || row.id !== id || (reviewed ? row.v !== reviewed.v + 1 : !(row.v > 0)) || row.deleted || row.d?.episodeId !== id ||
+        row.d.status !== (finish ? 'ENDED' : 'LIVE') || (action !== 'start' && row.d.startedAt !== d.startedAt) ||
+        row.d.currentSegmentId !== segment || row.d.operatorId !== expectedOwner || row.d.controlRequest?.userId !== expectedRequest)
+      throw new Error(uncertain);
+    const touched = this.mergeCollectionRows([row]);
+    if (touched.length) this.emit({ type: 'data-changed', collections: touched, remote: true });
   }
 
   /** Read without merging so a preview never changes the visible list or accepts cached authority. */
@@ -1668,7 +1713,7 @@ export class DataStore {
     results.forEach((result, i) => {
       if (!result.ok) return;
       const op = ops[i];
-      if (op.c === 'editLocks' || !this.allowsLocalRecord(op.c, op.id, op.d)) return;
+      if (op.c === 'editLocks' || op.c === 'onAir' || !this.allowsLocalRecord(op.c, op.id, op.d)) return;
       const { row } = result as Extract<SyncOpResult, { ok: true }>;
       this.journal.set(keyOf(op.c, op.id), { c: op.c, id: op.id, op: op.op, d: op.op === 'delete' ? undefined : row?.d ?? op.d, p: row?.p ?? op.p, v: row?.v ?? 0, at: now });
     });
@@ -1707,7 +1752,7 @@ export class DataStore {
         const raw = localStorage.getItem(key);
         const saved: PersistedJournal | null = raw ? JSON.parse(raw) : null;
         if (!saved || saved.userId !== this.userId || saved.dbId !== dbId || !Array.isArray(saved.entries)) continue;
-        this.journal = new Map(saved.entries.filter(e => e.c !== 'editLocks').map(e => [keyOf(e.c, e.id), e]));
+        this.journal = new Map(saved.entries.filter(e => e.c !== 'editLocks' && e.c !== 'onAir').map(e => [keyOf(e.c, e.id), e]));
         this.journalRev = saved.rev || 0;
         this.pruneJournal();
         if (key !== target && raw) {
@@ -1840,6 +1885,15 @@ export class DataStore {
     for (const entry of entries) {
       const { token, op, predecessorToken } = entry;
       const key = keyOf(op.c, op.id);
+      // Never turn an interrupted live operation from an older client into a new take.
+      // Offline rehearsals use their own explicit import, not the onAir collection.
+      if (op.c === 'onAir' && op.op === 'upsert') {
+        storage.saved.set(token, entry);
+        storage.acknowledgements.set(token, { c: op.c, id: op.id, ok: false });
+        this.dirty.delete(key);
+        this.settleWaiters(key, { ok: false, message: 'تجاهلنا أمر هواء سابقًا. راجع حالة البث الحالية.' });
+        continue;
+      }
       const active = this.dirty.get(key);
       if (active?.token === token) {
         if (op.baseV !== storage.saved.get(token)?.op.baseV) {

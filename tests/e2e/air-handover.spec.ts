@@ -24,6 +24,9 @@ test('two control screens exchange authority only after acknowledgment, without 
     }
     await expect(next(admin)).toHaveCount(0);
     await panel(admin).getByRole('button', { name: 'طلب تسلّم التحكم' }).click();
+    await expect(panel(admin)).toContainText('تتاح المراجعة الإدارية');
+    await expect(panel(admin).getByRole('button', { name: 'استرداد التحكم' })).toHaveCount(0);
+    await expect(panel(admin).getByRole('button', { name: 'سحب الطلب' })).toBeEnabled();
     await panel(director).getByRole('button', { name: 'تسليم التحكم' }).click();
     await expect(next(admin)).toHaveCount(0);
     await director.page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد التسليم' }).click();

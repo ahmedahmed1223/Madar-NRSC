@@ -98,6 +98,29 @@ async function drain(page: Page) {
   });
 }
 
+test('a legacy interrupted live command never starts a show on reconnect or blocks ordinary edits', async ({ context, page }) => {
+  const sent = await fixture(context);
+  await page.goto(origin);
+  await page.evaluate(key => {
+    localStorage.setItem('nrcs_recent_writes_v1', JSON.stringify({
+      userId: 'editor-a', dbId: 'db-1', rev: 100, entries: [
+        { c: 'onAir', id: 'old-live', op: 'upsert', v: 2, at: Date.now(),
+          d: { id: 'old-live', episodeId: 'old-live', status: 'LIVE', currentSegmentId: 'first' } },
+      ],
+    }));
+    localStorage.setItem(key, JSON.stringify({ userId: 'editor-a', ops: [
+      { c: 'onAir', id: 'old-show', op: 'upsert', d: { id: 'old-show', episodeId: 'old-show', status: 'LIVE', currentSegmentId: 'first' } },
+      { c: 'guests', id: 'guest-safe', op: 'upsert', d: { id: 'guest-safe', fullName: 'مسودة' } },
+    ] }));
+  }, legacyKey);
+  expect(await start(page)).toContainEqual(['guest-safe', 'مسودة']);
+  expect(await page.evaluate(() => (window as any).store.get('nrcs_onair_v1', []))).toEqual([]);
+  await drain(page);
+  await start(page);
+  await drain(page);
+  expect(sent.flatMap(batch => batch.ops).map(op => op.id)).toEqual(['guest-safe']);
+});
+
 test('migrates both owned legacy queues before reload and preserves stale-edit conflict checks', async ({ context, page }) => {
   const sent = await fixture(context);
   await page.goto(origin);

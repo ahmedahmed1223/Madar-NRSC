@@ -22,6 +22,7 @@ import { buildAuthContext, type AuthContext } from './auth';
 import { enqueueBlockedTaskAutomation, taskHasPublishedBlockedAutomation } from './taskAutomationRuntimeWorker';
 import type { NewsroomDatabase } from './db';
 import { canRead, POLICIES, stationBindingVisible, WriteKind } from './policy';
+import { airRecoveryWait, recoveryReasonError, type AirControlAction } from '../shared/onair';
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
 import { preparePersonalTask } from '../shared/personalTasks';
 import { sanitizeWorkSections } from '../shared/workContext';
@@ -484,10 +485,18 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           checkEpisodeKnowledgeLinks(context.db, auth, before, after);
           checkEpisodeGraphics(context.db, auth, context.graphicsStudioDrafts === true, before, after);
         }
+        let handover: AirControlAction | undefined;
+        let recoveryReason = '';
         if (collection === 'onAir') {
           const action = after.controlAction;
           const request = before?.controlRequest;
           const owner = before?.operatorId;
+          const parent = context.lookup('episodes', id) || context.lookup('bulletins', id);
+          const stationId = parent?.stationId || parent?.ownerStationId;
+          const inScope = (actor: AuthContext) => parent && !parent.deletedAt &&
+            moduleAllowed(actor, 'air', stationId) &&
+            stationBindingVisible(actor, stationId, context.lookup('settings', SINGLETON_ID));
+          if (!inScope(auth)) throw new SyncReject('FORBIDDEN', 'هذه المادة خارج نطاق التحكم في محطتك.');
           if (action !== undefined) {
             if (before?.status !== 'LIVE' || !owner || after.status !== 'LIVE' || after.episodeId !== before.episodeId ||
                 after.currentSegmentId !== before.currentSegmentId || !auth.can('onair.control') || !moduleAllowed(auth, 'air')) {
@@ -497,10 +506,20 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             after = { ...before };
             if (action === 'request' && owner !== auth.user.id && !request) {
               after.controlRequest = { userId: auth.user.id, name: auth.user.fullName, at: new Date().toISOString() };
+            } else if (action === 'recover' && owner !== auth.user.id && request) {
+              if (auth.user.role !== 'SUPER_ADMIN') throw new SyncReject('FORBIDDEN', 'استرداد التحكم مخصّص لمدير النظام المخوّل بالبث.');
+              if (airRecoveryWait(before, Date.now()) !== 0) throw new SyncReject('FORBIDDEN', 'انتظر دقيقتين من الطلب أو آخر انتقال أو تسليم، أيّها أحدث.');
+              const error = recoveryReasonError(incoming.recoveryReason);
+              if (error) throw new SyncReject('INVALID', error);
+              recoveryReason = incoming.recoveryReason.trim().replace(/\s+/g, ' ');
+              after.operatorId = auth.user.id;
+              after.operatorName = auth.user.fullName;
+              after.transferredAt = new Date().toISOString();
+              delete after.controlRequest;
             } else if (action === 'accept' && request && owner === auth.user.id) {
               const user = context.db.getRow('users', request.userId)?.d;
               const recipient = user && !user.deletedAt && user.isActive !== false && buildAuthContext(context.db, user, 'air-recipient');
-              if (!recipient || !recipient.can('onair.control') || !moduleAllowed(recipient, 'air') ||
+              if (!recipient || !recipient.can('onair.control') || !inScope(recipient) ||
                   !canRead(recipient, 'onAir', before, context.lookup)) {
                 throw new SyncReject('FORBIDDEN', 'لم يعد المستلم مخوّلًا للتحكم في البث.');
               }
@@ -514,6 +533,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             } else {
               return { ok: false, code: 'CONFLICT', message: 'تغيّر طلب تسليم التحكم. حدّث شاشة الهواء.', current };
             }
+            handover = action;
           } else {
             if (before?.status === 'LIVE' && owner && owner !== auth.user.id) {
               return { ok: false, code: 'CONFLICT', message: 'يتحكم زميل آخر في البث. اطلب تسلّم التحكم أولًا.', current };
@@ -747,7 +767,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         // Compare equivalent representations. Older destination uploads stored
         // both url and fileUrl, while every incoming media write is canonical.
         const policyBefore = collection === 'media' && before ? canonicalMediaAsset(before) : before;
-        const denied = POLICIES[collection]({ auth, collection, kind, before: policyBefore, after: policyAfter, list: context.listData });
+        const denied = POLICIES[collection]({ auth, collection, kind, before: policyBefore, after: policyAfter, list: context.listData, verifiedAirHandover: !!handover });
         if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
 
         if (collection === 'tasks') {
@@ -813,7 +833,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (invalid) return { ok: false, code: 'INVALID', message: invalid, current } as SyncOpResult;
         }
 
-        let position = typeof op.p === 'number' && Number.isFinite(op.p) ? op.p : undefined;
+        let position = !handover && typeof op.p === 'number' && Number.isFinite(op.p) ? op.p : undefined;
         if (position === undefined) {
           if (current) position = current.p;
           else position = context.db.positionBounds(collection).max + 1;
@@ -915,6 +935,17 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           requirePolicySupervisor(context.db, auth, collection, after);
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if (handover) {
+          const labels = { request: 'طلب تسلّم', accept: 'تسليم', decline: 'رفض', cancel: 'سحب', recover: 'استرداد إداري' };
+          recordAuditEntry(context.db, auth.user, handover === 'recover' ? 'ON_AIR_CONTROL_RECOVERED' : 'ON_AIR_CONTROL_' + handover.toUpperCase(),
+            'onAir', id, handover === 'recover' ? 'WARNING' : 'INFO',
+            `${labels[handover]} · المتحكم السابق ${before.operatorId} · مقدّم الطلب ${before.controlRequest?.userId || auth.user.id} · المتحكم الحالي ${after.operatorId}` +
+              (recoveryReason ? ' · السبب ' + recoveryReason : ''), ip);
+        } else if (collection === 'onAir' && (before?.status !== after.status || before?.currentSegmentId !== after.currentSegmentId)) {
+          const action = after.status === 'ENDED' ? 'ON_AIR_ENDED' : before?.status === 'LIVE' ? 'ON_AIR_SEGMENT' : 'ON_AIR_STARTED';
+          recordAuditEntry(context.db, auth.user, action, 'onAir', id, 'INFO',
+            `جلسة مدار · ${after.episodeTitle} · بدء الجلسة ${after.startedAt} · الفقرة ${after.currentSegmentId}`, ip);
+        }
         if (aiReceipt) auditHumanReview(context.db, auth.user, collection, id, aiReceipt.version, ip);
         if (collection === 'users' || collection === 'roles' ||
           (collection === 'settings' && JSON.stringify(before?.departments) !== JSON.stringify(after.departments))) {
