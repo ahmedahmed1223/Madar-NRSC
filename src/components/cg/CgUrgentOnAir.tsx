@@ -7,10 +7,10 @@ import { bridgePath, cgCommand, type CgField, useCgCommand } from './cgApi';
 import { CgUrgentExitTimer } from './CgUrgentExitTimer';
 import { timerClock, timerTimestamp, staleScene } from './cgUrgentTimer';
 
-type Scene = { layer: number; key: string; name: string; at: number; hideAt: number; source: string; by: string };
-export type CgUrgentAir = { layer: number; templateKey: string; tracked: Scene | null; lastReadAt: number; freshUntil: number };
+type Scene = { layer: number; key: string; name: string; at: number; hideAt: number; source: string; by: string; text?: string | null };
+export type CgUrgentAir = { layer: number; templateKey: string; tracked: Scene | null; lastReadAt: number; freshUntil: number; bridgeNowMs?: number };
 
-export const airReadingIsFresh = (data?: CgUrgentAir, now = Date.now()) =>
+export const airReadingIsFresh = (data?: CgUrgentAir, now = data?.bridgeNowMs ?? Date.now()) =>
   Boolean(data && data.lastReadAt > 0 && data.freshUntil > now);
 
 const matchesTemplate = (plan: { layer: number; templateKey: string } | undefined | null, scene: Pick<Scene, 'layer' | 'key'>) =>
@@ -43,7 +43,8 @@ function controlError(error: unknown) {
     if (error.code === 'cg_uncertain') return uncertain;
     if (error.code === 'cg_verify_first') return 'حدّث حالة العرض قبل إصدار مراجعة جديدة.';
     if (error.status === 403) return 'لا يسمح الجسر بهذا الإجراء للمشغّل الحالي أو للطبقة الحالية.';
-    if (error.code === 'integration_expiry_invalid' || error.code === 'integration_expired') return 'انتهت مهلة أمر البث. حدّث الحالة وافتح مراجعة جديدة.';
+    if (error.code === 'cg_clock_stale' || error.code === 'integration_expiry_invalid') return error.message;
+    if (error.code === 'integration_expired') return 'انتهت مهلة أمر البث. حدّث الحالة وافتح مراجعة جديدة.';
     if (error.code === 'live_text_managed') return 'الجسر يدير هذا المشهد ضمن تشغيل آخر. تصحيح النص غير متاح حاليًا.';
     if (error.code === 'live_text_no_fields') return 'لا توجد حقول نصية قابلة للتصحيح في المشهد الحالي.';
     if (error.code?.startsWith('live_text_') && !error.code.endsWith('_unverified')) return error.message;
@@ -62,14 +63,22 @@ const elapsedClock = (milliseconds: number) => {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 };
 
-export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, activeRun, blocked, refresh, textRefresh, verifyManual, fallbackTitle, fallbackLabel }: {
+export function CgUrgentOnAir({ stationId, stationName, scene, fresh, now, clockOffset, canEdit, canAir, activeRun, blocked, refresh, textRefresh, verifyManual, fallbackTitle, fallbackLabel }: {
+  stationName: string;
+  clockOffset: number;
   textRefresh?: number;
   stationId: string; scene: Scene; fresh: boolean; now: number; canEdit: boolean; canAir: boolean;
   fallbackTitle?: string; fallbackLabel?: string;
   verifyManual?: (signal?: AbortSignal) => Promise<void>;
   activeRun: boolean; blocked: boolean; refresh: () => Promise<unknown>;
 }) {
-  const [airFields, setAirFields] = useState<TextField[]>([]);
+  // Only the bridge can associate a screen excerpt with an observed scene.
+  // A correction may change this copy without replacing the layer or its start time.
+  const copy = typeof scene.text === 'string' ? scene.text.trim() : '';
+  const [inspection, setInspection] = useState<{ copy: string; fields: TextField[] }>();
+  const setAirFields = useCallback((fields: TextField[]) => setInspection({ copy, fields }), [copy]);
+  const airFields = canEdit && inspection?.copy === copy ? inspection.fields : [];
+  const [readingText, setReadingText] = useState(false);
   const [textNotice, setTextNotice] = useState('');
   const [action, setAction] = useState<Action>();
   const [fields, setFields] = useState<TextField[]>([]);
@@ -130,22 +139,54 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   const path = '/urgent/layers/' + scene.layer;
 
   useEffect(() => {
-    if (!canEdit || activeRun) return;
+    setInspection(undefined);
+    setReadingText(false);
+    // The public excerpt is already filtered by the bridge. A viewer must
+    // never need the edit-only inspect endpoint to read the current headline.
+    if (!canEdit || activeRun || copy) {
+      setTextNotice('');
+      return;
+    }
     const controller = new AbortController();
     const generation = tokenGeneration.current;
     const expected = { key: scene.key, layer: scene.layer };
-    void apiFetch<TextResult>(bridgePath(stationId, path + '/text'), {
-      method: 'POST', json: { action: 'inspect' }, signal: controller.signal,
-    }).then(result => {
-      const plan = result?.plan;
-      if (!controller.signal.aborted && generation === tokenGeneration.current
-        && matchesTemplate(plan, expected) && plan?.fields.length) {
-        setAirFields(plan.fields);
-        setTextNotice('');
+    const current = () => !controller.signal.aborted && generation === tokenGeneration.current;
+    let retry: number | undefined;
+    let attempts = 0;
+    const inspect = async () => {
+      if (!current()) return;
+      if (document.hidden) {
+        document.addEventListener('visibilitychange', inspect, { once: true });
+        return;
       }
-    }).catch(() => { /* Use the available manual title when the bridge cannot verify the scene text. */ });
-    return () => controller.abort();
-  }, [activeRun, canEdit, path, scene.key, scene.layer, stationId, textRefresh]);
+      setReadingText(true);
+      try {
+        const { plan } = await apiFetch<TextResult>(bridgePath(stationId, path + '/text'), {
+          method: 'POST', json: { action: 'inspect' }, signal: controller.signal,
+        });
+        if (!current() || !matchesTemplate(plan, expected)) return;
+        if (plan?.fields?.some(field => field.lastKnownValue?.trim())) {
+          setAirFields(plan.fields);
+          setTextNotice('');
+          return;
+        }
+      } catch (error) {
+        if (error instanceof ApiError && error.status < 500 && error.status !== 429 &&
+          !['live_text_unverified', 'live_text_busy', 'bridge_busy'].includes(error.code ?? '')) return;
+      } finally {
+        if (!controller.signal.aborted) setReadingText(false);
+      }
+      // Retry this read alone. Never replay a preview, correction, or command.
+      const delay = [5000, 15000, 30000][attempts++];
+      if (current() && delay) retry = window.setTimeout(inspect, delay);
+    };
+    void inspect();
+    return () => {
+      controller.abort();
+      window.clearTimeout(retry);
+      document.removeEventListener('visibilitychange', inspect);
+    };
+  }, [activeRun, canEdit, copy, path, scene.key, scene.layer, stationId, setAirFields, textRefresh]);
 
   function open(next: Action) {
     setAction(next);
@@ -168,7 +209,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
     void request(async current => {
       const result = await cgCommand<RemovalResult>(stationId, path + '/removal', { action: 'preview', operation: next });
       const plan = result?.preview;
-      if (!matchesTemplate(plan, scene) || plan?.operation !== next || !plan.review || plan.expiresAt <= Date.now()) throw staleScene();
+      if (!matchesTemplate(plan, scene) || plan?.operation !== next || !plan.review || plan.expiresAt <= Date.now() + clockOffset) throw staleScene();
       await verify();
       if (current()) setReview({ token: plan.review, expiresAt: plan.expiresAt });
     });
@@ -194,10 +235,10 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   }
 
   function apply() {
-    if (!ready || !canAir || !review || !action || (expiresAt !== undefined && expiresAt <= Date.now())) return;
+    if (!ready || !canAir || !review || !action || (expiresAt !== undefined && expiresAt <= Date.now() + clockOffset)) return;
     setReview(undefined);
     void request(async current => {
-      if (expiresAt !== undefined && expiresAt <= Date.now()) throw staleScene();
+      if (expiresAt !== undefined && expiresAt <= Date.now() + clockOffset) throw staleScene();
       if (action === 'text' && 'values' in review) {
         const result = await cgCommand<TextResult>(stationId, path + '/text', { action: 'apply', values: review.values, review: review.token });
         if (result?.accepted !== true) throw new ApiError(502, uncertain, 'cg_uncertain');
@@ -238,17 +279,22 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
 
   const visibleFields = !activeRun ? airFields.filter(field => field.lastKnownValue?.trim()) : [];
   const reviewTitle = visibleFields.find(field => field.name.toLowerCase() === 'title')?.lastKnownValue
-    || visibleFields[0]?.lastKnownValue || fallbackTitle;
+    || visibleFields[0]?.lastKnownValue || copy || fallbackTitle;
   return <div className="space-y-2">
     {visibleFields.length > 0 ? <dl aria-label="نص العاجل المعروض" className="space-y-1">
       {visibleFields.map(field => <div key={field.name}>
         <dt className="text-xs text-slate-600">{field.label || field.name}</dt>
         <dd dir="auto" className="whitespace-pre-wrap break-words font-semibold">{field.lastKnownValue}</dd>
       </div>)}
-    </dl> : !textNotice && fallbackTitle && <div>
+    </dl> : !activeRun && copy && textNotice !== readbackUnavailable ? <dl aria-label="نص العاجل المعروض">
+      <dt className="text-xs text-slate-600">{fresh ? 'نص العاجل من الجسر' : 'آخر نص رصده الجسر'}</dt>
+      <dd dir="auto" className="whitespace-pre-wrap break-words font-semibold [unicode-bidi:plaintext]">{copy}</dd>
+    </dl> : !textNotice && fallbackTitle ? <div>
       <p className="text-xs text-slate-600">{fallbackLabel}</p>
       <p dir="auto" className="break-words font-semibold">{fallbackTitle}</p>
-    </div>}
+    </div> : !activeRun && !textNotice && <p className="text-sm text-slate-600">
+      {readingText ? 'جارٍ قراءة نص العاجل…' : 'لم يُرجع الجسر نص العاجل. حدّث حالة العرض.'}
+    </p>}
     <dl className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2 border-t border-slate-200 pt-2">
       <div>
         <dt className="text-xs text-slate-600">الطبقة</dt>
@@ -268,7 +314,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         {fresh && <> · <bdi role="timer" aria-label="الوقت المتبقي للعاجل" dir="ltr">{elapsedClock(scheduledAt - now + 999)}</bdi></>}</>}
     </p>}
     {!activeRun && <div className={cgRow} role="group" aria-label="التحكم في العاجل المعروض">
-      {canEdit && <CgUrgentExitTimer stationId={stationId} layer={scene.layer} templateKey={scene.key} shownAt={shownAt} fresh={fresh}
+      {canEdit && <CgUrgentExitTimer stationId={stationId} stationName={stationName} layer={scene.layer} templateKey={scene.key} shownAt={shownAt} fresh={fresh} clockOffset={clockOffset}
         verifyTarget={verify} statusKnown canAir={canAir} blocked={blocked || operation.busy || !!action} refresh={refresh}
         onDeadline={setTimerDeadline} />}
       {actions.map(item => <CgIconButton key={item.id} icon={item.icon} label={item.label}
@@ -285,13 +331,13 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         setReview(undefined);
       }}>
       <div className="space-y-3 text-sm">
-        <p>القالب <bdi>{scene.key}</bdi>
+        <p><strong>المحطة المستهدفة · <bdi>{stationName}</bdi></strong> · القالب <bdi>{scene.key}</bdi>
           {shownAt && <> · بدأ العرض <time dateTime={new Date(shownAt).toISOString()}>{timerClock(shownAt)}</time></>}
           {scheduledAt && <> · موعد الخروج <time dateTime={new Date(scheduledAt).toISOString()}>{timerClock(scheduledAt)}</time>
             {(!fresh || elapsed) && ' · بانتظار التحقق من الخروج'}</>}
         </p>
         {reviewTitle && <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
-          <p className="text-xs text-slate-600">{visibleFields.length ? 'آخر نص أبلغ عنه الجسر' : fallbackLabel || 'العاجل المستهدف'}</p>
+          <p className="text-xs text-slate-600">{visibleFields.length || copy ? 'آخر نص أبلغ عنه الجسر' : fallbackLabel || 'العاجل المستهدف'}</p>
           <p dir="auto" className="wrap-anywhere font-semibold">{reviewTitle}</p>
         </div>}
         {operation.busy && <p role="status">جارٍ التحقق من المشهد…</p>}

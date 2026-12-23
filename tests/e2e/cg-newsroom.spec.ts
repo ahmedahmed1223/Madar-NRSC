@@ -140,6 +140,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await page.goto('/breaking');
     await page.getByRole('button', { name: /^عرض الآن: / }).click();
     const direct = page.getByRole('dialog', { name: 'تأكيد عرض العاجل الآن' });
+    await expect(direct.getByText('المحطة المستهدفة · غزة')).toBeVisible();
     await expect(direct.getByText('الطبقة 7 · 10 ثانية')).toBeVisible();
     await expect(direct.getByText(/يحدّد الجسر مدة الإخفاء التلقائي/)).toBeVisible();
     expect(commandActions).toEqual(['preview']);

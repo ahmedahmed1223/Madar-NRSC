@@ -83,6 +83,7 @@ for (const identityMode of ['linked', 'service'] as const) {
       await air.getByRole('button', { name: 'تصحيح النص على الهواء' }).click();
       const text = page.getByRole('dialog', { name: 'تصحيح النص على الهواء' });
       await expect(text.getByText('الطبقة 7 · قالب البث', { exact: true })).toBeVisible();
+      await expect(text.getByText('المحطة المستهدفة · غزة', { exact: true })).toBeVisible();
       await expect(text.getByRole('paragraph').filter({ hasText: /^نص الجسر الأول$/ })).toBeVisible();
       await expect(text.getByRole('textbox', { name: 'عنوان القالب', exact: true })).toHaveValue('نص الجسر الأول');
       await text.getByRole('textbox', { name: 'عنوان القالب', exact: true }).fill('نص مصحح');
