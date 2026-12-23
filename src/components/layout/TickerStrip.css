@@ -10,9 +10,9 @@
 .follow-strip[data-kind=notice] { --ticker-accent: var(--color-amber-800); }
 .follow-tag, .follow-controls, .follow-control { display:inline-flex; align-items:center; }
 .follow-tag {
-  flex:none; max-inline-size:min(25vw,15rem); gap:.35rem; padding:.2rem .55rem; border-radius:.45rem;
+  flex:none; max-inline-size:min(25vw,15rem); gap:.35rem; padding:.2rem .55rem; border-radius:var(--radius-lg);
   color:var(--ticker-accent); background:color-mix(in srgb, currentColor 9%, transparent);
-  font-size:.8rem; font-weight:700;
+  font-size:.8125rem; font-weight:700;
 }
 .follow-tag svg { flex:none; }
 .follow-tag bdi { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; display:block; }
@@ -28,12 +28,21 @@
 .follow-control:last-child { border-inline-start:1px solid var(--color-slate-200); margin-inline-start:.15rem; }
 @media (pointer:coarse) { .follow-control { min-width:44px; height:44px; } }
 @media (max-width:640px) and (min-height:480px) {
-  .follow-strip { display:grid; grid-template-columns:auto 1fr auto; gap:0 .4rem; }
-  .follow-tag { max-inline-size:min(32vw, calc(100vw - 264px)); padding-inline:.35rem; }
+  .follow-strip { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:0 .4rem; }
+  .follow-tag { min-inline-size:0; max-inline-size:100%; justify-self:start; padding-inline:.35rem; }
   .follow-controls { grid-column:3; grid-row:1; }
   .follow-strip:has(.follow-control:nth-child(6)) .follow-index { display:none; }
   .follow-story { grid-column:1/-1; padding:.1rem 0 .35rem; }
-  .follow-control { min-width:clamp(35px,11vw,44px); height:40px; }
+  .follow-control { min-width:44px; height:44px; }
+}
+@media (max-width:400px) and (min-height:480px) {
+  /* A rotating feed has six controls. Share the second row with the headline. */
+  .follow-strip:has(.follow-control:nth-child(6)) {
+    grid-template-columns:fit-content(32%) minmax(0,1fr);
+    & .follow-controls { grid-column:1/-1; justify-content:space-between; }
+    & .follow-tag { grid-row:2; grid-column:1; max-inline-size:32vw; margin-block-end:.25rem; }
+    & .follow-story { grid-row:2; grid-column:2; }
+  }
 }
 @media (max-height:479px) {
   .follow-strip { gap:.25rem; }

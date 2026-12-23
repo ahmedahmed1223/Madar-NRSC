@@ -232,7 +232,7 @@ export function makeNewsSlug(title: string, id: string): string {
 // Shared by the editor (what to offer) and the server policy (what to accept).
 // ---------------------------------------------------------------------------------------------
 
-/** «اجتازت التدقيق»: who passed which text and when. Valid while the text stays the same. */
+/** «اجتازت التدقيق»: who passed the text and its media cut, and when. */
 export interface NewsQualityCheck {
   byId: string;
   byName: string;
@@ -267,9 +267,12 @@ export const REVIEW_CLOCK_SKEW_MS = 5 * 60_000;
 export const canReviewNews = (can: Can) => can('news.review') || can('news.approve');
 export const canRequestBreaking = (can: Can) => can('news.breaking_request') || can('news.breaking_push');
 
-/** Short stable fingerprint of the reviewed text (headline, lead and body). */
-export function contentSignature(item: Partial<Pick<NewsItem, 'title' | 'summary' | 'content'>> | null | undefined): string {
-  const text = `${String(item?.title || '').trim()}\u0001${String(item?.summary || '').trim()}\u0001${plainText(item?.content)}`;
+/** Short stable fingerprint of the reviewed text and any attached rough cut. */
+export function contentSignature(item: Partial<Pick<NewsItem, 'title' | 'summary' | 'content' | 'mediaTimeline'>> | null | undefined): string {
+  let text = `${String(item?.title || '').trim()}\u0001${String(item?.summary || '').trim()}\u0001${plainText(item?.content)}`;
+  // Keep historical text-only signatures stable and ignore key order after PostgreSQL round trips.
+  if (item?.mediaTimeline?.length) text += '\u0001' + JSON.stringify(item.mediaTimeline.map(cue =>
+    [cue.id, cue.kind, cue.sourceId, cue.startMs, cue.inMs, cue.durationMs, cue.layer ?? 0]));
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < text.length; i++) {

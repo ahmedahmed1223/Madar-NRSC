@@ -65,6 +65,7 @@ const breakable = (name = '') =>
     </React.Fragment>
   ));
 import { Badge } from '../components/common/Badge';
+import { SkeletonRows } from '../components/common/SkeletonRows';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { Modal } from '../components/common/Modal';
 
@@ -777,7 +778,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         {hasMoreMedia && hasDateOrOrder && <p className="text-xs text-slate-700">
           تُحدَّث النتيجة عند تحميل المزيد من المواد.
         </p>}
-        {sourceFilter.loading && <p role="status" className="text-sm text-slate-600">جارٍ التحقق من أماكن التخزين…</p>}
+        {sourceFilter.loading && filteredAssets.length > 0 && <p role="status" className="text-sm text-slate-600">جارٍ التحقق من أماكن التخزين…</p>}
         {sourceFilter.error && <div className="flex items-center gap-2 text-sm"><p role="alert" className="text-rose-800">{sourceFilter.error}</p><button type="button" onClick={sourceFilter.retry} className="min-h-11 rounded-lg px-2 font-bold text-blue-800">إعادة المحاولة</button></div>}
       </div>
 
@@ -992,6 +993,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           </article>
         ))}
 
+        {filteredAssets.length === 0 && sourceFilter.loading && !sourceFilter.error && (
+          <SkeletonRows showLabel className="col-span-full" label="جارٍ التحقق من أماكن التخزين…" variant="cards" />
+        )}
         {filteredAssets.length === 0 && !sourceFilter.loading && !sourceFilter.error && (
           <div className="col-span-full py-16 flex flex-col items-center justify-center text-slate-500 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
             <HardDrive className="w-10 h-10 mb-3 text-slate-400" aria-hidden="true" />

@@ -306,7 +306,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
 
   return <section aria-labelledby="madar-graphics-pilot-title" className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 id="madar-graphics-pilot-title" className="text-lg font-bold">{developmentUrl ? 'استوديو الجرافيك التجريبي' : 'استوديو الجرافيك'}</h2>
+      <div><h1 id="madar-graphics-pilot-title" className="text-lg font-bold">{developmentUrl ? 'استوديو الجرافيك التجريبي' : 'استوديو الجرافيك'}</h1>
         <p className="text-sm text-slate-700">مسودات خاصة. الحفظ لا يعتمد القالب ولا يرسله للبث.</p>
       </div>
       <div className="flex flex-wrap gap-2">

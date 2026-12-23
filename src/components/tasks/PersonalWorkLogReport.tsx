@@ -1,3 +1,4 @@
+import { SkeletonRows } from '../common/SkeletonRows';
 import { useEffect, useState } from 'react';
 import { ClipboardList, FileText, Radio, Video } from 'lucide-react';
 import { arabicDate, stationTimeZone } from '../../shared/dates';
@@ -140,7 +141,7 @@ export function PersonalWorkLogReport({ initialPeriod = 'week' }: { initialPerio
       </div>
     </form>
 
-    {loading && !report && <p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-slate-700">جارٍ تحميل تقرير الإنجاز…</p>}
+    {loading && !report && <SkeletonRows showLabel variant="cards" label="جارٍ تحميل تقرير الإنجاز…" />}
     {state.kind === 'error' && <div className="grid justify-items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-800">
       <p role="alert">{state.message}</p>
       <button type="button" onClick={() => load(applied)} className="min-h-11 rounded-lg border border-rose-200 bg-white px-3 font-semibold text-rose-800 hover:border-rose-400">إعادة المحاولة</button>

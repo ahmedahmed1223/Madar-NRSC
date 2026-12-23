@@ -1,4 +1,4 @@
-import { CURRENT_VERSION } from '../content/whatsNew';
+import { APP_VERSION as CURRENT_VERSION } from '../shared/releaseVersion';
 
 const key = (userId: string) => `nrcs-whatsnew-seen:${userId}`;
 export const WHATS_NEW_SEEN_EVENT = 'nrcs-whatsnew-seen';

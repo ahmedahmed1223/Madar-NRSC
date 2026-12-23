@@ -200,7 +200,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
 
           {/* Top line: what is on, whether it is on air, and the station's wall clock. */}
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4 min-w-0">
+            <div className="flex flex-col items-start gap-2 min-w-0 sm:flex-row sm:items-center sm:gap-4">
               <span className={`shrink-0 px-4 py-2 rounded-xl text-xl xl:text-3xl font-bold ${live ? 'bg-red-600 text-white' : 'bg-slate-700 text-white'}`}>{live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'خارج الهواء'}</span>
               <span className="min-w-0 text-xl sm:text-2xl xl:text-3xl font-bold text-slate-100 break-words">{fullTitle || 'لا يوجد بث'}</span>
             </div>
@@ -329,7 +329,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
 
         {/* Top line: what is on, whether it is on air, and the station's wall clock. */}
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
+          <div className="flex flex-col items-start gap-2 min-w-0 sm:flex-row sm:items-center sm:gap-4">
             <span className={`shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xl xl:text-3xl font-bold ${live ? 'bg-red-600 text-white' : 'bg-air-card border border-slate-700 text-slate-100'}`}>
               {live && <span className="inline-block h-2.5 w-2.5 rounded-full bg-white animate-pulse" aria-hidden="true" />}
               {live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'خارج الهواء'}

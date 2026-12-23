@@ -770,7 +770,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
       {bulletinPreflight}
       {!live && readiness && !readiness.ready && episode && (
         <section aria-label="جاهزية الحلقة" className="rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
+          <div className="flex items-center gap-3 min-w-0 basis-full sm:flex-1">
             <span className="h-9 w-9 shrink-0 rounded-xl border border-amber-200 bg-white grid place-items-center text-amber-700">
               <AlertTriangle className="w-4 h-4" aria-hidden="true" />
             </span>

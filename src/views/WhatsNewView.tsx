@@ -1,11 +1,11 @@
 import { exportDocument } from '../services/documents/exportDoc';
 import { changeLabels, filteredReleases, releaseDate, releaseNotesDocument } from '../services/documents/releaseNotes';
-import React, { useEffect, useState } from 'react';
-import { Bookmark, Printer, Search, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Bookmark, ChevronDown, Printer, Search, Sparkles, X } from 'lucide-react';
 import { navigateTo } from '../services/uiEvents';
 import { dataStore } from '../services/dataStore';
 import type { User } from '../types';
-import { RELEASES, type ReleaseItem } from '../content/whatsNew';
+import { CURRENT_VERSION, RELEASES, type ReleaseItem } from '../content/whatsNew';
 import { markWhatsNewSeen } from '../services/whatsNewSeen';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { RbacService } from '../services/rbacService';
@@ -18,6 +18,7 @@ const KIND = {
 } as const;
 
 type ChangeKind = keyof typeof KIND;
+const PAGE_SIZE = 4;
 
 function ReleaseNotesList({ items, saved, toggle, can }: { items: ReleaseItem[]; saved: Set<string>; toggle: (text: string) => void; can: (screen: string) => boolean }) {
   return (
@@ -46,6 +47,14 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
   const [kindFilter, setKindFilter] = useState<'all' | ChangeKind>('all');
 
   const [view, setView] = useState<'all' | 'role' | 'saved'>('all');
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const firstAdded = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (limit > PAGE_SIZE) {
+      firstAdded.current?.focus({ preventScroll: true });
+      firstAdded.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [limit]);
   const key = JSON.stringify(['release-marks', dataStore.workspaceDatabase(currentUser.id), currentUser.id]);
   const [saved, setSaved] = useState(() => {
     try { return new Set<string>(JSON.parse(localStorage.getItem(key) || '[]')); }
@@ -59,11 +68,14 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
     try { localStorage.setItem(key, JSON.stringify([...next])); } catch { /* available in this session */ }
   };
   const visible = (item: ReleaseItem) => view === 'saved' ? saved.has(item.text) : view === 'all' || !item.screen || can(item.screen);
-  const filtered = filteredReleases(RELEASES, query, kindFilter).map(release => ({
+  // Keep search and print scoped to the full selection. Only paginate the rendered cards.
+  const matches = filteredReleases(RELEASES, query, kindFilter);
+  const filtered = view === 'all' ? matches : matches.map(release => ({
     ...release, items: release.items.filter(visible), sections: release.sections?.map(section => ({
       ...section, items: section.items.filter(visible),
     })).filter(section => section.items.length),
   })).filter(release => release.items.length);
+  const shown = filtered.slice(0, limit);
 
   return (
     <div className={isClassic ? 'space-y-5 max-w-3xl' : 'space-y-5 max-w-4xl'}>
@@ -105,7 +117,7 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
       <div className={isClassic
         ? 'no-print flex flex-wrap items-center gap-2 bg-white border border-slate-200 rounded-xl p-2.5'
         : 'no-print flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs'}>
-        <select aria-label="نطاق المستجدات" className="max-w-full min-w-0 min-h-11 rounded-lg border border-slate-300 px-2 text-sm" value={view} onChange={e => setView(e.target.value as typeof view)}>
+        <select aria-label="نطاق المستجدات" className="max-w-full min-w-0 min-h-11 rounded-lg border border-slate-300 px-2 text-sm" value={view} onChange={e => { setView(e.target.value as typeof view); setLimit(PAGE_SIZE); }}>
           <option value="all">سجل الإصدارات كاملًا</option>
           <option value="role">العام والمتاح لدوري</option>
           <option value="saved">المحفوظ على الجهاز ({saved.size})</option>
@@ -115,15 +127,15 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
           <input
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="بحث في ملاحظات الإصدارات..."
+            onChange={(e) => { setQuery(e.target.value); setLimit(PAGE_SIZE); }}
+            placeholder="ابحث برقم الإصدار أو كلمة"
             aria-label="بحث في ملاحظات الإصدارات"
             className={isClassic
               ? 'w-full min-h-10 ps-9 pe-8 py-1.5 border border-slate-300 rounded-lg text-xs bg-white'
               : 'w-full min-h-11 sm:min-h-10 ps-9 pe-8 py-1.5 border border-slate-200 rounded-xl text-xs bg-slate-50/70 focus:bg-white'}
           />
           {query && (
-            <button type="button" onClick={() => setQuery('')} aria-label="مسح البحث" className="absolute end-1 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800">
+            <button type="button" onClick={() => { setQuery(''); setLimit(PAGE_SIZE); }} aria-label="مسح البحث" className="absolute end-1 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800">
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           )}
@@ -141,7 +153,7 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
               key={id}
               type="button"
               aria-pressed={kindFilter === id}
-              onClick={() => setKindFilter(id)}
+              onClick={() => { setKindFilter(id); setLimit(PAGE_SIZE); }}
               className={isClassic
                 ? `min-h-10 px-3 py-1.5 rounded-lg text-xs font-bold border ${kindFilter === id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`
                 : `min-h-10 flex-auto sm:flex-initial px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${kindFilter === id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`}
@@ -154,11 +166,11 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
       {filtered.length === 0 ? (
         <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-2">
           <p className="text-sm text-slate-600">لا توجد تحديثات مطابقة للبحث أو التصفية.</p>
-          <button type="button" onClick={() => { setQuery(''); setKindFilter('all'); }} className="min-h-11 px-3 text-xs font-bold text-blue-700 hover:underline">
+          <button type="button" onClick={() => { setQuery(''); setKindFilter('all'); setView('all'); setLimit(PAGE_SIZE); }} className="min-h-11 px-3 text-xs font-bold text-blue-700 hover:underline">
             مسح الفلاتر
           </button>
         </div>
-      ) : filtered.map((r, idx) => (
+      ) : shown.map((r, idx) => (
         <article key={r.version} className={isClassic
           ? 'bg-white border border-slate-200 rounded-2xl p-5 space-y-3'
           : 'bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-4'}>
@@ -170,14 +182,15 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
               : 'px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold font-mono tabular-nums'} dir="ltr">
               v{r.version}
             </span>
-            {idx === 0 && !query && kindFilter === 'all' && (
+            {r.version === CURRENT_VERSION && (
               <span className={isClassic
                 ? 'px-2 py-0.5 rounded-md bg-emerald-700 text-white text-2xs font-bold'
                 : 'px-2.5 py-0.5 rounded-full bg-emerald-700 text-white text-2xs font-bold'}>
                 الإصدار الحالي
               </span>
             )}
-            <h2 className={isClassic ? 'text-sm font-bold text-slate-900' : 'text-base font-extrabold text-slate-900'}>{r.title}</h2>
+            <h2 tabIndex={-1} ref={idx === limit - PAGE_SIZE ? firstAdded : undefined}
+              className={isClassic ? 'text-sm font-bold text-slate-900' : 'text-base font-extrabold text-slate-900'}>{r.title}</h2>
             <time className={isClassic ? 'text-2xs text-slate-500 mr-auto' : 'text-xs text-slate-500 ms-auto tabular-nums'} dateTime={r.date}>
               {releaseDate(r.date)}
             </time>
@@ -197,6 +210,17 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
           ) : <ReleaseNotesList items={r.items} saved={saved} toggle={toggle} can={can} />}
         </article>
       ))}
+      {filtered.length > 0 && (
+        <div className="no-print flex flex-wrap items-center justify-center gap-x-5 gap-y-2 pb-4">
+          <span role="status" className="text-xs tabular-nums text-slate-600">المعروض {shown.length} من {filtered.length} إصدارًا</span>
+          {shown.length < filtered.length && (
+            <button type="button" onClick={() => setLimit(n => n + PAGE_SIZE)}
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-blue-700 hover:bg-slate-50 motion-safe:transition-colors">
+              عرض المزيد <ChevronDown size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 };

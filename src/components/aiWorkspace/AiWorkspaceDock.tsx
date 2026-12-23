@@ -650,7 +650,10 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		starting.current = true;
 		try {
 			const thread = await list.create("محادثة جديدة");
-			if (thread) chooseThread(thread);
+			if (thread) {
+				pendingPrompt.current = { id: thread.id, text: "" };
+				chooseThread(thread);
+			}
 		} finally {
 			starting.current = false;
 		}
@@ -1414,7 +1417,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									</button>
 								</div>
 							)}
-							<div className="aiw-composer-footer">
+							<div className="aiw-composer-footer" data-offline-model={!onSend || undefined}>
 							{composerDraft && (
 								<div className="aiw-draft-actions" role="group" aria-label="أدوات الرسالة">
 								{onWebSearch && <button type="button" className="aiw-search-now"

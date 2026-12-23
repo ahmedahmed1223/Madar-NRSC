@@ -28,7 +28,7 @@ const icon = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-
 const keyOf = (ref: ApprovedOgrafReference) => ref.candidateId + ':' + ref.revision;
 
 // Cache only in the current editor and request each revision once, even when many rows share it.
-function useDefinitions(references: ApprovedOgrafReference[]) {
+export function useDefinitions(references: ApprovedOgrafReference[]) {
   const [definitions, setDefinitions] = useState<Record<string, ApprovedDefinition | null>>({});
   const keys = [...new Set(references.map(keyOf))].filter(key => !(key in definitions)).sort().join(',');
   useEffect(() => {

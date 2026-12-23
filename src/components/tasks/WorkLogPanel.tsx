@@ -1,3 +1,4 @@
+import { SkeletonRows } from '../common/SkeletonRows';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { FormSaveBar } from '../common/FormSaveBar';
@@ -458,7 +459,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     )}
     {!isOnline && <p role="status" className="text-xs text-amber-900">يمكنك متابعة المسودة على الجهاز. افتح «سجل العمل دون اتصال» لإدخال إنجاز يُرسل عند عودة الاتصال.</p>}
     {message && <p role="status">{message}</p>}
-    {isOnline && !data && !loadError && <p role="status">جارٍ تحميل سجل العمل…</p>}
+    {isOnline && !data && !loadError && <SkeletonRows showLabel label="جارٍ تحميل سجل العمل…" variant={reportOnly ? 'cards' : 'list'} />}
     {isClassic && reportOnly && !initialEntryId && data?.canReport && account && isOnline && <section className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs sm:p-4">
       <button type="button" className={button + ' min-h-11'} aria-expanded={showAssignments}
         onClick={() => setShowAssignments(previous => !previous)}>{showAssignments ? 'إخفاء أعمال الفريق' : 'عرض مهام وتكليفات الفريق'}</button>

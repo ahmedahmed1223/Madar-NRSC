@@ -34,7 +34,7 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
       ? <Suspense fallback={<p role="status">جارٍ فتح الاستوديو…</p>}>{canUpload
         ? <GraphicsStudioDraftPilot key={JSON.stringify([user.id, user.stationId, user.departmentId])} studioUrl={studio.pilotUrl} reviewer={reviewer} graphicsLeave={graphicsLeave} />
         : <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-          <h2 className="text-lg font-bold">استوديو الجرافيك</h2>
+          <h1 className="text-lg font-bold">استوديو الجرافيك</h1>
           <GraphicsStudioWorkflow key={JSON.stringify([user.id, user.stationId, user.departmentId])} reviewer={reviewer} />
         </section>}</Suspense>
       : <div hidden={uploads}>{children}</div>}

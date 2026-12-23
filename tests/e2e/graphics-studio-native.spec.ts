@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
-test('native graphics editor preserves unsaved edits, waits for saves and supports independent approval', async ({ browser }) => {
+test('native graphics editor preserves unsaved edits, waits for saves and supports independent approval', async ({ browser }, info) => {
   test.setTimeout(100_000);
   const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   let author: Awaited<ReturnType<typeof signIn>> | undefined;
@@ -29,8 +29,11 @@ test('native graphics editor preserves unsaved edits, waits for saves and suppor
     await openNav(page, studioName);
     await expect(page).toHaveURL(/\/media\/graphics-studio$/);
     await expect(studioButton).toHaveAttribute('aria-current', 'page');
+    await expect(page).toHaveTitle(/^استوديو الجرافيك · مكتبة الوسائط · مدار$/);
+    await expect(page.getByRole('heading', { name: studioName, level: 1, exact: true })).toBeVisible();
     await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
     await expect(studioLink).toHaveAttribute('aria-current', 'page');
+    await page.screenshot({ path: info.outputPath('graphics-studio.png'), animations: 'disabled' });
     const title = 'شارة لقاء المراسل';
     const name = page.getByLabel('اسم القالب', { exact: true });
     const back = page.getByRole('link', { name: 'العودة إلى مكتبة الوسائط' });
@@ -69,6 +72,7 @@ test('native graphics editor preserves unsaved edits, waits for saves and suppor
     await expect(page.getByText('حُفظت المسودة في مدار.')).toBeVisible();
     await back.click();
     await expect(page).toHaveURL(/\/media$/);
+    await expect(page).toHaveTitle(/^مكتبة الوسائط · مدار$/);
     await expect(studioButton).not.toHaveAttribute('aria-current', 'page');
     await studioLink.click();
     await expect(page).toHaveURL(/\/media\/graphics-studio$/);
@@ -96,6 +100,7 @@ test('native graphics editor preserves unsaved edits, waits for saves and suppor
     await desk.getByRole('group', { name: 'وضع واجهة الجوال' }).getByRole('button', { name: 'مبسّط' }).click();
     await desk.locator('aside nav').getByRole('button', { name: studioName, exact: true }).click();
     await expect(desk).toHaveURL(/\/media\/graphics-studio$/);
+    await expect(desk.getByRole('heading', { name: studioName, level: 1, exact: true })).toBeVisible();
     await expect(desk.getByRole('link', { name: studioName, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(desk.getByRole('button', { name: 'مسودة جرافيك جديدة' })).toHaveCount(0);
     await desk.getByRole('button', { name: label }).click();

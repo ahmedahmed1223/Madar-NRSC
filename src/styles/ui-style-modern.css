@@ -148,14 +148,51 @@
   from { opacity: 0.65; translate: 0 4px; }
 }
 
+@keyframes madar-open-drawer {
+  from { translate: var(--drawer-entry) 0; }
+}
+
 @keyframes madar-show-destination {
   from { scale: 0.45 1; }
 }
 
+@keyframes madar-tab-arrive {
+  from { translate: 0 2px; opacity: 0.72; }
+}
+
 @media screen and (prefers-reduced-motion: no-preference) {
-  :root[data-ui-style='modern']:not(.reduce-motion, :has(#app-main[data-layout='broadcast'])) {
+  /* Shared surfaces in both styles. Exit immediately so focus and hit targets agree. */
+  :root:is([data-ui-style='modern'], [data-ui-style='classic']):not(.reduce-motion, :has(#app-main[data-layout='broadcast'])) {
     --workspace-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
+    #workspace-records button[aria-current='page'] > svg,
+    #app-main [role='tab'][aria-selected='true'] > svg:not(.animate-spin) {
+      animation: madar-tab-arrive 150ms var(--workspace-ease);
+    }
+
+    .workspace-dialog {
+      animation: madar-reveal-dialog 155ms var(--workspace-ease);
+    }
+
+    @media (width < 64rem) {
+      #workspace-navigation[role='dialog'] {
+        --drawer-entry: 16px;
+        animation: madar-open-drawer 180ms var(--workspace-ease);
+      }
+
+      #workspace-navigation:dir(ltr) {
+        --drawer-entry: -16px;
+      }
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      #workspace-navigation .nav-item:not([aria-current]) {
+        transition: background-color 120ms var(--workspace-ease);
+      }
+    }
+  }
+
+  :root[data-ui-style='modern']:not(.reduce-motion, :has(#app-main[data-layout='broadcast'])) {
     .workspace-nav-mode::before {
       transition: transform 180ms var(--workspace-ease);
     }
@@ -164,11 +201,7 @@
       animation: madar-open-menu 145ms var(--workspace-ease);
     }
 
-    .workspace-dialog {
-      animation: madar-reveal-dialog 155ms var(--workspace-ease);
-    }
-
-    .workspace-mobile-nav [aria-current='page'] > .absolute {
+    .workspace-mobile-nav [aria-current] > .absolute {
       animation: madar-show-destination 165ms var(--workspace-ease);
     }
 

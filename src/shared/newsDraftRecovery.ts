@@ -2,6 +2,7 @@ import { boundStaticOgrafSchema } from './ografEditorialFields';
 import { ografInstancesSchema, sameOgrafInstances, type OgrafInstance } from './ografInstances';
 import { DIGITAL_FIELDS, digitalCopyOf } from './digitalPublishing';
 import { videosOf } from './newsVideos';
+import { newsMediaTimelineSchema, sameMediaTimeline, type NewsMediaCue } from './newsMediaTimeline';
 import { wordDiff, type DiffRun } from './textDiff';
 import { plainText } from './bulletins';
 import { z } from 'zod';
@@ -74,6 +75,17 @@ export function draftDifferences(current: Record<string, unknown>, draft: Record
     };
     result.push({ key: 'grafDraft', label: 'قالب الجرافيك وحقوله', value,
       runs: [{ kind: 'del', text: names(current.grafDraft) }, { kind: 'add', text: names(value) }] });
+  }
+  const originalCut = newsMediaTimelineSchema.safeParse(current.mediaTimeline ?? []);
+  const draftCut = newsMediaTimelineSchema.safeParse(draft.mediaTimeline);
+  if (originalCut.success && draftCut.success && !sameMediaTimeline(originalCut.data, draftCut.data)) {
+    const names = { video: 'فيديو', image: 'صورة', audio: 'صوت', cover: 'غلاف' };
+    const summary = (items: NewsMediaCue[]) => items.map(cue => [
+      names[cue.kind], cue.sourceId, 'طبقة ' + (cue.layer ?? 0), 'بدء ' + cue.startMs / 1000 + ' ث',
+      'دخول ' + cue.inMs / 1000 + ' ث', 'مدة ' + cue.durationMs / 1000 + ' ث',
+    ].join(' · ')).join('\n') || 'بدون مقاطع';
+    result.push({ key: 'mediaTimeline', label: 'مونتاج الوسائط', value: draftCut.data,
+      runs: [{ kind: 'del', text: summary(originalCut.data) }, { kind: 'add', text: summary(draftCut.data) }] });
   }
   const before = ografInstancesSchema.safeParse(current.ografInstances);
   const instances = ografInstancesSchema.safeParse(draft.ografInstances);

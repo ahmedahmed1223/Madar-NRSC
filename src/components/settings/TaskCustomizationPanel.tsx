@@ -470,7 +470,7 @@ export function TaskCustomizationPanel() {
                     aria-label={`قسم التصنيف ${cat.name}`}
                     value={cat.departmentId || ''}
                     onChange={(e) => updateCategoryField(cat.id, 'departmentId', e.target.value || undefined)}
-                    className="min-h-9 rounded-lg border border-slate-200 bg-white px-2 text-slate-700"
+                    className="min-h-9 w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-2 text-slate-700 sm:w-44"
                   >
                     <option value="">كل الأقسام</option>
                     {departments.map((d) => <option key={d.id} value={d.id}>{labelDepartment(d)}</option>)}
@@ -488,9 +488,10 @@ export function TaskCustomizationPanel() {
           </div>
 
           {categories.length < MAX_TASK_CATEGORIES && (
-            <form onSubmit={handleAddCategory} className="grid gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 sm:grid-cols-5">
+            <form onSubmit={handleAddCategory} className="grid grid-cols-1 gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 sm:grid-cols-5 [&>*]:min-w-0">
               <input
                 type="text"
+                aria-label="اسم التصنيف الجديد"
                 value={catName}
                 onChange={(e) => setCatName(e.target.value)}
                 placeholder="اسم تصنيف جديد (مثلاً: تصميم)"
@@ -575,7 +576,7 @@ export function TaskCustomizationPanel() {
                     {Object.entries(TASK_RECURRENCE_LABELS).map(([frequency, label]) => <option key={frequency} value={frequency}>{label}</option>)}
                   </select></label>
                   <label>المهلة بالساعات<input type="number" min={1} aria-label={`مهلة القالب ${tpl.name}`} value={tpl.dueHours ?? ''} onChange={e => editTemplate(tpl.id, { dueHours: e.target.value ? Number(e.target.value) : undefined })} className="min-h-10 w-full rounded-lg border px-2" /></label>
-                  <select aria-label={`قسم القالب ${tpl.name}`} value={tpl.departmentId || ''} onChange={e => editTemplate(tpl.id, { departmentId: e.target.value || undefined })} className="min-h-10 rounded-lg border px-2"><option value="">كل الأقسام</option>{departments.map(d => <option key={d.id} value={d.id}>{labelDepartment(d)}</option>)}</select>
+                  <select aria-label={`قسم القالب ${tpl.name}`} value={tpl.departmentId || ''} onChange={e => editTemplate(tpl.id, { departmentId: e.target.value || undefined })} className="min-h-10 w-full min-w-0 max-w-full rounded-lg border px-2"><option value="">كل الأقسام</option>{departments.map(d => <option key={d.id} value={d.id}>{labelDepartment(d)}</option>)}</select>
                 </div>
                 <button
                   type="button"
@@ -645,7 +646,7 @@ export function TaskCustomizationPanel() {
                     aria-label="قسم القالب"
                     value={tplDepartmentId}
                     onChange={(e) => setTplDepartmentId(e.target.value)}
-                    className="min-h-10 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                    className="min-h-10 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-2 text-xs"
                   >
                     <option value="">كل الأقسام</option>
                     {departments.map((d) => <option key={d.id} value={d.id}>{labelDepartment(d)}</option>)}

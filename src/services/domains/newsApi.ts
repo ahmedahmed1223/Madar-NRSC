@@ -1,4 +1,5 @@
 import { editorialDefaults } from '../../shared/editorialDefaults';
+import { newsTimelineError, sameMediaTimeline } from '../../shared/newsMediaTimeline';
 import { AI_REVIEW_REQUIRED } from '../../shared/aiHumanReview';
 import { correctionChoices, newsApprovalBlock, urgentApprovalAllowed, type NewsDecisionOptions } from '../../shared/newsApproval';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
@@ -118,6 +119,14 @@ export function createNewsApi(deps: ApiDomainDeps) {
         }
         const { status: _ignoredStatus, workflowLogs: _ignoredLogs, authorId: _a, authorName: _n, ...editable } = data;
         const updated: NewsItem = { ...old, ...editable, updatedAt: now };
+        if (data.mediaTimeline === undefined && old.mediaTimeline) updated.mediaTimeline = old.mediaTimeline;
+        const cutIssue = newsTimelineError(updated.mediaTimeline, updated);
+        if (cutIssue) throw new Error(cutIssue);
+        if (!sameMediaTimeline(old.mediaTimeline, updated.mediaTimeline) &&
+            ['APPROVED', 'SCHEDULED', 'PUBLISHED'].includes(updated.status) &&
+            editorialDefaults(deps.getSettings(), updated.stationId ?? currentUser.stationId).newsApprovalPolicy !== 'direct') {
+          throw new Error('أعد الخبر للمراجعة قبل تعديل المونتاج.');
+        }
         if (data.title && data.title !== old.title) updated.slug = makeNewsSlug(data.title, old.id);
         if (updated.isBreaking && !old.isBreaking && !updated.breakingUntil) {
           updated.breakingUntil = new Date(Date.now() + editorialDefaults(deps.getSettings(), updated.stationId ?? currentUser.stationId).breakingDurationHours * 3600_000).toISOString();
@@ -135,6 +144,8 @@ export function createNewsApi(deps: ApiDomainDeps) {
       throw new Error('عذراً، صلاحياتك لا تسمح بإطلاق الأخبار العاجلة.');
     }
 
+    const cutIssue = newsTimelineError(data.mediaTimeline, data);
+    if (cutIssue) throw new Error(cutIssue);
     const newsId = data.id && !all.some((n) => n.id === data.id) ? data.id : newId('nws');
     const title = data.title || 'خبر جديد بدون عنوان';
     const defaults = editorialDefaults(deps.getSettings(), currentUser.stationId);
@@ -154,6 +165,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
       ...(data.ografInstances?.length ? { ografInstances: data.ografInstances } : {}),
       videoUrl: data.videoUrl,
       videos: data.videos,
+      ...(data.mediaTimeline?.length ? { mediaTimeline: data.mediaTimeline } : {}),
       storyId: data.storyId,
       wireId: data.wireId,
       diaryId: data.diaryId,
@@ -221,6 +233,10 @@ export function createNewsApi(deps: ApiDomainDeps) {
     const item = all[idx];
     const fromStatus = item.status;
     if (fromStatus === toStatus) return item;
+    if (['UNDER_REVIEW', 'APPROVED', 'SCHEDULED', 'PUBLISHED'].includes(toStatus)) {
+      const issue = newsTimelineError(item.mediaTimeline, item);
+      if (issue) throw new Error(issue);
+    }
     const defaults = editorialDefaults(deps.getSettings(), item.stationId ?? currentUser.stationId);
     const block = toStatus === 'APPROVED' && newsApprovalBlock(item, currentUser.id, defaults);
     if (block && !(urgentApprovalAllowed(item, defaults) && opts.urgentApprovalReason?.trim())) throw new Error(block);

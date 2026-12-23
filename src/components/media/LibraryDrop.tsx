@@ -70,10 +70,12 @@ export function useLibraryDrop(target: Target) {
   const strip = target.canUpload && !sharedTerminalEnabled() && <>
     <div className={'flex flex-wrap items-center gap-2 rounded-xl border border-dashed p-2 ' +
       (dragging ? 'border-blue-600 bg-blue-50' : 'border-slate-300 bg-slate-50')}>
-      <UploadCloud className="size-5 text-blue-700" aria-hidden="true" />
-      <span role="status" className="min-w-0 flex-1 text-sm font-medium text-slate-700 [overflow-wrap:anywhere]">
-        {reading ? 'جارٍ فحص الملفات…' : 'اسحب ملفات أو مجلدات إلى ' + target.label}
-      </span>
+      <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-2">
+        <UploadCloud className="size-5 shrink-0 text-blue-700" aria-hidden="true" />
+        <span role="status" className="min-w-0 text-sm font-medium text-slate-700 [overflow-wrap:anywhere]">
+          {reading ? 'جارٍ فحص الملفات…' : 'اسحب ملفات أو مجلدات إلى ' + target.label}
+        </span>
+      </div>
       <input hidden type="file" multiple ref={files} aria-label="ملفات المكتبة للرفع" accept={ACCEPTED_UPLOAD_TYPES.join(',')}
         onChange={event => pick(event.currentTarget, false)} />
       <button className={button} type="button" disabled={reading} onClick={() => files.current?.click()}><Files size={16} aria-hidden />اختيار ملفات</button>

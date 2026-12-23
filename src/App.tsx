@@ -68,10 +68,12 @@ import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsMod
 import { isEditingTarget, matchesShortcutKey } from './shared/keyboard';
 import { matchPersonalKeyboard, personalKeyboardLabel } from './shared/personalKeyboard';
 import { usePersonalKeyboard } from './hooks/usePersonalKeyboard';
+import { graphicsStudioNavigation } from './components/media/graphicsStudioNavigation';
 import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle, type EpisodeStage, type EpisodeWorkspaceRoute, type WorkQueue } from './services/router';
 import { MAX_NEWS_WORKSPACE_DRAFTS, readNewsWorkspace, writeNewsWorkspace, type NewsDraftRef } from './services/newsWorkspace';
 import { newId } from './shared/ids';
 import { workspaceLayoutFor } from './shared/workspaceLayout';
+import { SkeletonRows } from './components/common/SkeletonRows';
 import { browserAddress, writeBrowserHistory } from './services/browserHistory';
 import { navigateTo, routeChanged, setupCommand, type SetupCommand } from './services/uiEvents';
 import { TourHost } from './components/help/TourHost';
@@ -1116,7 +1118,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           ? programs.find((p) => p.id === selectedProgramId)?.name
           : activeNav === 'bulletins' && activeBulletinId
             ? apiService.getBulletins().find((b) => b.id === activeBulletinId)?.title
-            : null;
+            : activeNav === 'media' && focusId === 'graphics-studio'
+              ? graphicsStudioNavigation(currentUser)?.label
+              : null;
   useEffect(() => {
     document.title = screenTitle(activeNav, routeItemTitle);
   }, [activeNav, routeItemTitle]);
@@ -1366,6 +1370,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     />
   );
 
+  const layout = workspaceLayoutFor(activeNav, Boolean(activeBulletinId));
+  const loadingLabel = `جارٍ تحميل ${screenTitle(activeNav).split(' · ')[0]}…`;
+  const loadingCards = ['dashboard', 'guests', 'programs', 'episodes', 'media', 'media-projects', 'reports', 'announcements'].includes(activeNav);
   return (
     <div className="app-shell h-dvh overflow-hidden bg-slate-100 flex flex-col font-sans" dir="rtl">
       <a
@@ -1458,13 +1465,15 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             </div>
           )}
           <AssistantEntryContext.Provider value={assistantAvailable && !isAssistantBlocked(activeNav) ? requestAssistant : null}>
-          <main id="app-main" tabIndex={-1} data-layout={workspaceLayoutFor(activeNav, Boolean(activeBulletinId))}
+          <main id="app-main" tabIndex={-1} data-layout={layout}
             style={workspaceStyle}
             className="workspace-content flex-1 w-full mx-auto pb-12">
             {screenAllowed && activeNav === 'dashboard' && <div ref={setTourOfferSlot} className="mb-4 empty:hidden" />}
             <ViewErrorBoundary key={`${activeNav}:${activeBulletinId || ''}:${selectedEpisodeId || ''}`} onHome={() => setActiveNav('dashboard')}>
             <Suspense
-              fallback={<div role="status" className="workspace-loading text-sm font-semibold text-slate-600">جارٍ تحميل {screenTitle(activeNav).split(' · ')[0]}…</div>}
+              fallback={layout === 'broadcast'
+                ? <div role="status" className="workspace-loading text-sm font-semibold text-slate-600">{loadingLabel}</div>
+                : <SkeletonRows className="workspace-loading" showLabel label={loadingLabel} variant={loadingCards ? 'cards' : 'list'} />}
             >
             {!screenAllowed && (
               <div className="max-w-xl mx-auto text-center space-y-3 py-20">

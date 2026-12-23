@@ -1,6 +1,7 @@
 import { ArrowRight, CalendarDays, ChevronLeft, FileSpreadsheet, Pencil, Plus, Search, Tags } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, apiFetch } from '../services/http';
+import { SkeletonRows } from '../components/common/SkeletonRows';
 import { apiService } from '../services/api';
 import { arabicDate, localDateString } from '../shared/dates';
 import { statusLabel } from '../shared/labels';
@@ -103,7 +104,7 @@ export function WorkFocusView({ focusId, onNavigate, canCreateTask, canCreateCar
     </header>
     {catalog.error && <div className="flex flex-wrap items-center gap-3"><p role="alert">{catalog.error}</p>
       <button className={button} type="button" onClick={catalog.reload}>إعادة تحميل المحددات</button></div>}
-    {!catalog.data && !catalog.error && <p role="status">جارٍ تحميل المحددات…</p>}
+    {!catalog.data && !catalog.error && <SkeletonRows showLabel label="جارٍ تحميل المحددات…" />}
     {catalog.data && (focusId === 'categories' ? catalog.data.canManageCategories
       ? <WorkFocusCategories catalog={catalog.data} reload={catalog.reload} />
       : <p role="status">إدارة التصنيفات متاحة لمن يدير المحددات ضمن المحطة أو القسم.</p>

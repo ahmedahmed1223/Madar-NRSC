@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { ListFilter, Search } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { ListFilter, RotateCcw, Search } from 'lucide-react';
 import { useNotificationSnoozes } from '../../hooks/useNotificationSnoozes';
 import { matchesQuery } from '../../shared/search';
 import { useLiveData } from '../../hooks/useLiveData';
@@ -23,6 +23,7 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [category, setCategory] = useState<CategoryFilter>('');
   const [query, setQuery] = useState('');
+  const search = useRef<HTMLInputElement>(null);
   const userId = currentUser.id;
   const { entries, now, update, storageFailed } = useNotificationSnoozes(userId);
   const notices = useMemo(() => apiService.getCurrentUser().id === userId
@@ -57,11 +58,11 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
     onMarkRead={id => { if (apiService.getCurrentUser().id === userId) apiService.markNotificationRead(id); }}
     pathFor={notice => notificationInboxPath(notice.linkUrl, screen => RbacService.canOpenScreen(currentUser, screen))}
     onNavigate={path => { if (apiService.getCurrentUser().id === userId) navigateTo.emit(path); }}
-    filters={<div className="min-w-0 space-y-2 border-b border-slate-200 px-3 py-2.5">
+    filters={<div className="@container/notices min-w-0 space-y-2 border-b border-slate-200 px-3 py-2.5">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <label className="relative block">
         <Search size={16} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
-        <input type="search" aria-label="بحث في الإشعارات" placeholder="بحث في عنوان الإشعار أو محتواه…"
+        <input ref={search} type="search" aria-label="بحث في الإشعارات" placeholder="بحث في عنوان الإشعار أو محتواه…"
           value={query} onChange={event => { setQuery(event.target.value); setLimit(PAGE_SIZE); }}
           className="min-h-11 w-full rounded-lg border border-slate-200 bg-white pe-2 ps-8 text-sm text-slate-900" />
       </label>
@@ -78,7 +79,7 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
         </select>
       </label>
       </div>
-      <div role="group" aria-label="تصفية الإشعارات" className="flex flex-wrap gap-1">
+      <div role="group" aria-label="تصفية الإشعارات" className="grid grid-cols-3 gap-1 @min-[36rem]/notices:flex @min-[36rem]/notices:flex-wrap">
       {FILTERS.map(item => <button
         key={item.id}
         type="button"
@@ -88,8 +89,19 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
           setFilter(item.id);
           setLimit(PAGE_SIZE);
         }}
-        className={`min-h-11 rounded-lg px-3 text-xs font-bold focus-visible:outline-2 ${item.id === filter ? 'bg-blue-100 text-blue-900' : 'text-slate-700 hover:bg-slate-200'}`}
+        className={`min-h-11 rounded-lg px-1 text-xs font-bold focus-visible:outline-2 @min-[36rem]/notices:px-3 ${item.id === filter ? 'bg-blue-100 text-blue-900' : 'text-slate-700 hover:bg-slate-200'}`}
       >{item.label}</button>)}
+      {(filter !== 'all' || category || query) && <button type="button" aria-label="مسح فلاتر الإشعارات"
+        className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg text-xs font-bold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 @min-[36rem]/notices:ms-auto @min-[36rem]/notices:px-3"
+        onClick={() => {
+          setFilter('all');
+          setQuery('');
+          setCategory('');
+          setLimit(PAGE_SIZE);
+          search.current?.focus();
+        }}>
+        <RotateCcw size={14} aria-hidden="true" />مسح الفلاتر
+      </button>}
       </div>
     </div>}
     footer={selected.length > limit && <button

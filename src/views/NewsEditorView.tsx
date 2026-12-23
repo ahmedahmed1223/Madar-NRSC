@@ -91,6 +91,12 @@ import { FieldTool } from '../components/editor/FieldTool';
 import { WorkspaceAiInsertionReview, workspaceAiInsertionParagraphs, type WorkspaceAiInsertionOriginal, type WorkspaceAiInsertionTarget } from '../components/editor/WorkspaceAiInsertionReview';
 import { draftDifferences, selectedDraftFields, privateRehearsalSchema, type PrivateRehearsal, type DraftDifference } from '../shared/newsDraftRecovery';
 import { NewsMetadataPanel } from '../components/editor/NewsMetadataPanel';
+import { newsMediaTimelineSchema, newsTimelineError, type NewsMediaCue } from '../shared/newsMediaTimeline';
+import { bulletinClipSource } from '../shared/bulletinMediaReview';
+import type { TimelineSource } from '../components/news/NewsTimelinePreview';
+import { Clapperboard, FilePenLine } from 'lucide-react';
+
+const NewsMediaTimeline = React.lazy(() => import('../components/news/NewsMediaTimeline').then(m => ({ default: m.NewsMediaTimeline })));
 import { NewsStoryFields } from '../components/news/NewsStoryFields';
 import { NewsBroadcastToolsBar } from '../components/editor/NewsBroadcastToolsBar';
 import { NewsStatusTransitionModal } from '../components/editor/NewsStatusTransitionModal';
@@ -223,6 +229,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [embargoUntil, setEmbargoUntil] = useState('');
   const [embargoNote, setEmbargoNote] = useState('');
   const [mediaIds, setMediaIds] = useState<string[]>([]);
+  const [mediaTimeline, setMediaTimeline] = useState<NewsMediaCue[]>([]);
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const tabKey = React.useId();
   const [requestDraft, setRequestDraft] = useState<RequestDraft | null>(null);
   const [requestNotice, setRequestNotice] = useState<string | null>(null);
 
@@ -355,6 +364,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     internalNotes,
     storyId,
     mediaIds,
+    mediaTimeline,
     embargoUntil,
     embargoNote,
     tagInput,
@@ -454,6 +464,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     if (parsed.internalNotes !== undefined) setInternalNotes(parsed.internalNotes);
     if (parsed.storyId !== undefined) setStoryId(parsed.storyId);
     if (Array.isArray(parsed.mediaIds)) setMediaIds(parsed.mediaIds);
+    const cut = newsMediaTimelineSchema.safeParse(parsed.mediaTimeline);
+    if (cut.success) setMediaTimeline(cut.data);
     if (parsed.embargoUntil !== undefined) setEmbargoUntil(parsed.embargoUntil);
     if (parsed.embargoNote !== undefined) setEmbargoNote(parsed.embargoNote);
     if (parsed.tagInput !== undefined) setTagInput(parsed.tagInput);
@@ -547,6 +559,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       internalNotes: item.internalNotes || '',
       storyId: item.storyId || '',
       mediaIds: item.mediaIds || [],
+      mediaTimeline: item.mediaTimeline ?? [],
       embargoUntil: item.embargoUntil ? toLocalInputValue(item.embargoUntil) : '',
       embargoNote: item.embargoNote || '',
       tagInput: '',
@@ -574,6 +587,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setInternalNotes(fields.internalNotes);
     setStoryId(fields.storyId);
     setMediaIds(fields.mediaIds);
+    setMediaTimeline(fields.mediaTimeline);
     setEmbargoUntil(fields.embargoUntil);
     setEmbargoNote(fields.embargoNote);
     setTagInput('');
@@ -609,6 +623,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         internalNotes: '',
         storyId: defaultStoryId || '',
         mediaIds: [] as string[],
+        mediaTimeline: [] as NewsMediaCue[],
         embargoUntil: '',
         embargoNote: '',
         tagInput: '',
@@ -619,6 +634,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       setEmbargoNote('');
       setGrafDraft(null);
       instances.reset();
+      setMediaTimeline([]);
       setCategoryId(fields.categoryId);
       setEditorialFlagId(fields.editorialFlagId);
       setSourceId(fields.sourceId);
@@ -691,6 +707,29 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const canFocusWriting = !ro && !reviewMode;
   const focusedWriting = canFocusWriting && focusWriting;
   const assistantOpen = !!assistant && canEditContent && canUseEditorialAi && !reviewMode;
+  const timelineActive = timelineOpen && !assistantOpen && !focusedWriting && !isFieldForm;
+  const showGraphics = studioPilot && (mayEditNewsGraf || grafDraft || instances.items.length > 0);
+  const timelineSources = (): TimelineSource[] => {
+    const attached = new Set([...mediaIds, ...videos.map(v => v.mediaId)]);
+    const media = new Map((can('media.view') ? apiService.getMedia() : [])
+      .filter(m => attached.has(m.id) && !m.deletedAt && !m.privateMessageMedia).map(m => [m.id, m]));
+    const sources: TimelineSource[] = [];
+    for (const v of videos) {
+      if (v.kind === 'location') continue;
+      const asset = v.mediaId ? media.get(v.mediaId) : undefined;
+      sources.push({ kind: 'video', sourceId: v.id, title: v.title || asset?.title || 'فيديو',
+        url: v.kind === 'link' ? v.url : bulletinClipSource(asset), seconds: v.seconds ?? asset?.durationSeconds });
+    }
+    if (mainImageUrl) sources.push({ kind: 'cover', sourceId: 'cover', title: 'صورة الغلاف', url: mainImageUrl });
+    for (const id of mediaIds) {
+      const asset = media.get(id);
+      if (asset && (asset.mediaType === 'IMAGE' || asset.mediaType === 'AUDIO')) {
+        sources.push({ sourceId: id, kind: asset.mediaType === 'IMAGE' ? 'image' : 'audio',
+          title: asset.title || asset.fileName, url: bulletinClipSource(asset), seconds: asset.durationSeconds });
+      }
+    }
+    return sources;
+  };
   const showFieldTools = canFocusWriting && canUseEditorialAi && !assistantOpen;
   useEffect(() => {
     setAssistant(null);
@@ -827,6 +866,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       internalNotes,
       storyId: storyId || undefined,
       mediaIds,
+      ...(mediaTimeline.length || newsItem?.mediaTimeline?.length ? { mediaTimeline } : {}),
       wireId: newsItem?.wireId ?? seed?.wireId,
       diaryId: newsItem?.diaryId ?? seed?.diaryId,
       embargoUntil: embargoInstant,
@@ -889,6 +929,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     const packageProblem = digitalPackageError(extra.digitalPackage || digitalDraft);
     if (packageProblem) {
       notify({ type: 'warning', title: 'راجع حزمة النشر', message: packageProblem });
+      return null;
+    }
+    const cutError = newsTimelineError(mediaTimeline, { videos, mainImageUrl, mediaIds });
+    if (cutError) {
+      notify({ type: 'warning', title: 'راجع المونتاج', message: cutError });
+      setTimelineOpen(true);
       return null;
     }
     const badClip = videosError(videos);
@@ -1775,6 +1821,34 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
       )}
 
+      {!focusedWriting && !assistantOpen && <div role="tablist" aria-label="مساحة الخبر" className="flex gap-1 border-b border-slate-200">
+        {[false, true].map(cut => <button key={String(cut)} type="button" role="tab" id={tabKey + String(cut)}
+          aria-controls={tabKey + 'workspace'} aria-selected={timelineActive === cut} tabIndex={timelineActive === cut ? 0 : -1}
+          onClick={() => setTimelineOpen(cut)}
+          onKeyDown={event => {
+            if (!['ArrowRight','ArrowLeft','Home','End'].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === 'End' || (event.key !== 'Home' && !cut);
+            setTimelineOpen(next);
+            document.getElementById(tabKey + String(next))?.focus();
+          }}
+          className={'inline-flex min-h-11 items-center gap-2 border-b-2 px-3 text-sm font-bold ' +
+            (timelineActive === cut ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-600 hover:bg-slate-100')}>
+          {cut ? <><Clapperboard size={17}/>المونتاج{mediaTimeline.length > 0 && <span aria-hidden="true">{mediaTimeline.length}</span>}</>
+            : <><FilePenLine size={17}/>تحرير الخبر</>}
+        </button>)}
+      </div>}
+      <div role={focusedWriting || assistantOpen ? undefined : 'tabpanel'} id={tabKey + 'workspace'}
+        aria-labelledby={focusedWriting || assistantOpen ? undefined : tabKey + String(timelineActive)} className="space-y-4">
+      {timelineActive && <React.Suspense fallback={<div role="status" className="min-h-48 rounded-xl bg-slate-100 p-4 motion-safe:animate-pulse">تحميل المونتاج…</div>}>
+        <NewsMediaTimeline key={draftKey} cues={mediaTimeline} onChange={setMediaTimeline}
+          sources={timelineSources()} graphics={studioPilot ? instances.items : []}
+          onGraphicsChange={mayEditNewsGraf && !saving ? instances.props.onChange : undefined}
+          onEditGraphics={showGraphics ? () => document.getElementById('news-graphics-fields')?.scrollIntoView({ block: 'center' }) : undefined}
+          onEditSources={() => document.getElementById('news-media-fields')?.scrollIntoView({ block: 'center' })}
+          readOnly={ro || saving || newerVersionAvailable} />
+      </React.Suspense>}
+      <div className={timelineActive ? 'hidden' : 'contents'}>
       {/* Broadcast Timing & Production Tools Banner (in review mode the text comes first) */}
       {!reviewMode && (
         <NewsBroadcastToolsBar
@@ -1837,10 +1911,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           </>}
       </div>
 
+      </div>
       {/* Main Grid: Content Area & Metadata Sidebar */}
-      <div ref={editorWorkspace} className={assistantOpen ? 'grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(20rem,30vw,26rem)]'
+      <div ref={editorWorkspace} className={timelineActive ? (showGraphics ? 'grid min-w-0 gap-4 lg:grid-cols-2' : 'min-w-0') : assistantOpen ? 'grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(20rem,30vw,26rem)]'
         : focusedWriting ? 'mx-auto w-full max-w-5xl' : 'grid grid-cols-1 gap-4 xl:gap-6 lg:grid-cols-3'}>
-        <div className={focusedWriting || assistantOpen ? 'min-w-0 space-y-4' : 'min-w-0 space-y-4 lg:col-span-2'}>
+        <div className={timelineActive ? (showGraphics ? 'min-w-0 [&>:not(#news-graphics-fields)]:hidden' : 'hidden') : focusedWriting || assistantOpen ? 'min-w-0 space-y-4' : 'min-w-0 space-y-4 lg:col-span-2'}>
           {fieldUndo && fieldUndo.key === draftKey && !saving && !newerVersionAvailable && canEditContent &&
             fieldVersion() === fieldUndo.after && <FieldUndo undo={() => { fieldUndo.restore(); setFieldUndo(undefined); }} />}
           <NewsStoryFields
@@ -1990,7 +2065,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             onApprove={() => void saveContent(true, { digitalPackage: { ...digitalDraft, requestApproval: true } })}
           />
 
-          {studioPilot && (mayEditNewsGraf || grafDraft || instances.items.length > 0) && <div className="min-w-0 space-y-3">
+          {showGraphics && <div id="news-graphics-fields" className="min-w-0 space-y-3">
             {!rehearsal && <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
               value={grafDraft?.reference ?? null} onChange={pickGraf} editable={mayEditNewsGraf && !saving}
               instances={{ ...instances.props, context: 'news', sources: { title: shortTitle.trim() || title, location: locationName } }} />}
@@ -2085,6 +2160,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         {/* Right 1 Col: Editorial Metadata & Publishing Controls */}
         <div id="news-editor-metadata" className="min-w-0" hidden={focusedWriting || assistantOpen}>
         <NewsMetadataPanel
+          timelineOnly={timelineActive}
           newsItem={newsItem}
           currentUser={currentUser}
           ro={ro}
@@ -2163,6 +2239,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         />
       </div>
 
+      </div>
       {/* Status Transition Comment Modal: returning and rejecting say plainly what each does */}
       <NewsStatusTransitionModal
         isOpen={showCommentModal}
@@ -2216,8 +2293,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             if (data.categoryId) setCategoryId(data.categoryId);
             if (data.sourceId) setSourceId(data.sourceId);
             setLocationName(data.locationName || '');
-            setMainImageUrl(data.mainImageUrl || '');
-            if (data.videoUrl) setVideos(videosOf({ videoUrl: data.videoUrl }));
+            // Historical text snapshots may omit source identities. Keep linked cuts intact.
+            if (!mediaTimeline.some(cue => cue.kind === 'cover')) setMainImageUrl(data.mainImageUrl || '');
+            if (data.videoUrl && !mediaTimeline.some(cue => cue.kind === 'video')) setVideos(videosOf({ videoUrl: data.videoUrl }));
             setInternalNotes(data.internalNotes || '');
           }}
         />

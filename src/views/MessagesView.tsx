@@ -229,7 +229,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
 
       <div className="grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[minmax(16rem,30%)_minmax(0,1fr)] bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden @3xl:h-[calc(100dvh-13rem)] @3xl:min-h-[30rem]">
         <nav aria-label="المحادثات" className={`${active ? 'hidden @3xl:flex' : 'flex'} flex-col min-w-0 min-h-0 @3xl:border-e border-slate-200`}>
-          <div className="space-y-1 border-b border-slate-200 p-2">
+          <div className="@container/chat-pane space-y-1 border-b border-slate-200 p-2">
             <div className="relative min-w-0">
               <input ref={searchInput} type="search" aria-label="بحث في المحادثات" value={query} onChange={e => setQuery(e.target.value)}
                 placeholder="بحث في المحادثات…" className={INPUT + ' min-h-11 [&::-webkit-search-cancel-button]:hidden' + (query ? ' pe-11' : '')} />

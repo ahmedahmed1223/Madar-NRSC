@@ -1,4 +1,5 @@
 import { checkNewsGraphics } from './newsGraphics';
+import { checkMediaTimeline } from './newsMediaTimeline';
 import { BOOKING_CONFLICT_MESSAGE } from '../shared/planning';
 import { cardAccountScopeKey } from './accountStationScope';
 import { PULLABLE_NEWS } from '../shared/newsRundown';
@@ -398,6 +399,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'media') after = canonicalMediaAsset(after);
         if (collection === 'news') {
           after = canonicalNewsItem(after);
+          checkMediaTimeline(context, auth, collection, before, after);
           checkNewsGraphics(context.db, auth, context.graphicsStudioDrafts === true, before, after);
           if (before?.fieldDispatchFingerprint) after.fieldDispatchFingerprint = before.fieldDispatchFingerprint;
           else delete after.fieldDispatchFingerprint;
@@ -537,6 +539,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (after.editorId && (!editor || editor.isActive === false)) throw new SyncReject('INVALID', 'محرر النشرة غير موجود أو موقوف');
           after = { ...after, editorName: editor?.fullName, createdAt: before?.createdAt ?? after.createdAt ?? new Date().toISOString() };
         }
+        if (collection === 'bulletinStories') checkMediaTimeline(context, auth, collection, before, after);
         if (collection === 'bulletinStories' && !after.deletedAt) {
           const bulletin = context.db.getRow('bulletins', String(after.bulletinId))?.d;
           if (after.approvedOgraf != null) {

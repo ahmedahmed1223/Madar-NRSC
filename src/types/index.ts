@@ -235,6 +235,7 @@ export interface NewsItem extends AiReviewFields {
   videoUrl?: string;
   /** Video clips in playout order: links, library items, or written locations. */
   videos?: import('../shared/newsVideos').NewsVideo[];
+  mediaTimeline?: import('../shared/newsMediaTimeline').NewsMediaCue[];
   sourceId: string;
   sourceName?: string;
   /** Agency wire item this story was written from. */

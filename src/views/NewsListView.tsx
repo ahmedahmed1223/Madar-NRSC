@@ -246,6 +246,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   // Filter logic
   const sourceList = newsList || [];
   const [deskFilter, setDeskFilter] = useState<DeskFilter | null>(null);
+  const [showEmptyQueues, setShowEmptyQueues] = useState(false);
   const [deskEditor, setDeskEditor] = useState(savedContext.deskEditor ?? '');
   const [deadlineLimit, setDeadlineLimit] = useState(savedContext.deadlineLimit ?? 5);
   const [loadOpen, setLoadOpen] = useState(savedContext.loadOpen === true);
@@ -271,6 +272,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     onlyMine, authorId, fromDate, toDate, sortKey: sort.key, sortDir: sort.dir };
   const currentSavedView = { ...listDefinition, columns: listPreferences.columns, density: listPreferences.density };
   const applySavedView = (filter: SavedNewsFilterDefinition) => {
+    setReviewStage('ALL');
     setDeskEditor('');
     setDeskFilter(null);
     setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab);
@@ -293,8 +295,13 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   };
   const scheduledDeadlines = allDeadlines.filter(row => row.destination);
   const editorLoad = (canReview || canManageBreaking) && initialTab !== 'BREAKING' ? desk.load.find(row => row.userId === deskEditor) : undefined;
+  // Review shortcuts select a stage. Filtering twice here would also hide the
+  // other stages' counts and keep their stories out of «كل المراجعات».
+  const reviewMode = activeTab === 'UNDER_REVIEW' && canReview;
+  const stageShortcut = reviewMode && (deskFilter === 'quality' || (deskFilter === 'decision' && canApprove));
+  const emptyQueues = Array.from(desk.filters).filter(([key, ids]) => !ids.size && key !== deskFilter).length;
   const filteredNews = sortList(filterNewsList({
-    items: editorLoad ? sourceList.filter(n => editorLoad.ids.has(n.id)) : deskFilter ? sourceList.filter(n => desk.filters.get(deskFilter)?.has(n.id))
+    items: editorLoad ? sourceList.filter(n => editorLoad.ids.has(n.id)) : deskFilter && !stageShortcut ? sourceList.filter(n => desk.filters.get(deskFilter)?.has(n.id))
       : activeTab === 'UNDER_REVIEW' ? sourceList.filter(n => !fieldIntake(n)) : sourceList,
     tab: activeTab,
     categories,
@@ -311,7 +318,6 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   }), sort, newsSortValue);
 
   const [reviewStage, setReviewStage] = useState<ReviewStage>('ALL');
-  const reviewMode = activeTab === 'UNDER_REVIEW' && canReview;
   const reviewBase = reviewMode ? filteredNews.filter(news => canApprove || !isQualityPassed(news)) : [];
   const reviewStages = {
     ALL: reviewBase,
@@ -420,6 +426,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   const activeFilterCount = [authorId !== 'ALL', !!fromDate, !!toDate, selectedCategory !== 'ALL', selectedSource !== 'ALL', selectedPriority !== 'ALL'].filter(Boolean).length;
   const anyFilter = !!editorLoad || !!deskFilter || !!searchQuery || onlyMine || activeFilterCount > 0;
   const resetFilters = () => {
+    setReviewStage('ALL');
     setDeskEditor('');
     setDeskFilter(null);
     setSearchQuery('');
@@ -647,7 +654,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       <FilterTabs<ListTab>
         label="تصفية الأخبار حسب الحالة"
         active={activeTab}
-        onChange={value => { setDeskEditor(''); setDeskFilter(null); setActiveTab(value); }}
+        onChange={value => { setDeskEditor(''); setDeskFilter(null); setReviewStage('ALL'); setActiveTab(value); }}
         tabs={[
           { id: 'ALL', label: 'الكل', count: newsList.length, tone: 'blue' },
           { id: 'DRAFT', label: 'مسودات', count: countBy('DRAFT'), tone: 'slate' },
@@ -666,14 +673,21 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         <div className="flex flex-wrap items-center gap-1 py-1 xl:flex-nowrap xl:overflow-x-auto" role="group" aria-label="فرز المسؤوليات">
           {Array.from(desk.filters, ([key, ids]) => <button key={key} type="button" aria-pressed={deskFilter === key}
             onClick={() => {
-              setActiveTab(key === 'quality' || key === 'decision' ? 'UNDER_REVIEW' : 'ALL');
-              setReviewStage(key === 'quality' ? 'QUALITY' : key === 'decision' ? 'DECISION' : 'ALL');
+              const next = deskFilter === key ? null : key;
+              setActiveTab(next === 'quality' || next === 'decision' ? 'UNDER_REVIEW' : 'ALL');
+              setReviewStage(next === 'quality' ? 'QUALITY' : next === 'decision' ? 'DECISION' : 'ALL');
               setDeskEditor('');
-              setDeskFilter(deskFilter === key ? null : key);
+              setDeskFilter(next);
             }}
-            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 aria-pressed:bg-blue-700 aria-pressed:text-white">
+            className={`${!ids.size && deskFilter !== key && !showEmptyQueues ? 'hidden sm:inline-flex' : 'inline-flex'} min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 aria-pressed:bg-blue-700 aria-pressed:text-white`}>
             {deskLabels[key]} <span className="tabular-nums">{ids.size}</span>
           </button>)}
+          {emptyQueues > 0 && <button type="button" aria-expanded={showEmptyQueues}
+            onClick={() => setShowEmptyQueues(value => !value)}
+            className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 sm:hidden">
+            {showEmptyQueues ? 'إخفاء الفلاتر الفارغة' : 'عرض الفلاتر الفارغة'} ({emptyQueues})
+            <ChevronDown aria-hidden="true" size={15} className={showEmptyQueues ? 'rotate-180' : ''} />
+          </button>}
         </div>
         {(canReview || canManageBreaking) && <details open={loadOpen} onToggle={event => setLoadOpen(event.currentTarget.open)} className="text-xs leading-6 text-slate-700">
           <summary className="cursor-pointer py-1 font-bold">أحمال المحررين ومواعيد البث</summary>
@@ -926,7 +940,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               ] as const).filter(([id]) => id !== 'DECISION' || canApprove).map(([id, label]) => (
                 <button key={id} type="button" aria-pressed={activeReviewStage === id}
                   className="min-h-11 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold hover:bg-slate-100 aria-pressed:border-blue-300 aria-pressed:bg-blue-50 aria-pressed:text-blue-900 sm:min-h-8"
-                  onClick={() => { setReviewStage(id); setPage(0); }}>
+                  onClick={() => { setDeskFilter(null); setReviewStage(id); setPage(0); }}>
                   {label} <span className="ms-1 tabular-nums">{reviewStages[id].length}</span>
                 </button>
               ))}

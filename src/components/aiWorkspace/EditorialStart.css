@@ -132,6 +132,8 @@
     overflow: hidden;
   }
   .aiw-dock .aiw-composer-footer { flex-wrap: wrap; }
+  /* A multi-line setup hint can cover the draft and the template picker. */
+  .aiw-dock .aiw-composer-footer[data-offline-model] { position: static; }
   .aiw-dock .aiw-composer-footer .aiw-draft-actions + small {
     order: 1;
     flex-basis: 100%;

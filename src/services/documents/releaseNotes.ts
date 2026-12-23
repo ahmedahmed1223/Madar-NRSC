@@ -1,6 +1,6 @@
 import type { Release, ReleaseItem } from '../../content/whatsNew';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
-import { matchesQuery } from '../../shared/search';
+import { matchesQuery, normalizeArabic } from '../../shared/search';
 import type { DocBlock, DocSpec } from './model';
 
 export const changeLabels = { new: 'جديد', improved: 'تحسين', fixed: 'إصلاح' };
@@ -10,10 +10,13 @@ export const releaseDate = (date: string) =>
 
 /** The page and the printed sheet share exactly the same selection, including matching sections. */
 export function filteredReleases(releases: Release[], query: string, filter: Filter) {
-  return releases.map(release => {
+  // A dotted version is an identifier. Tokenising 5.0.1 as three words also finds 5.10.0.
+  const version = /^v?(\d+\.\d+(?:\.\d+)?)(?:\.)?$/i.exec(normalizeArabic(query).trim().replaceAll('٫', '.'))?.[1];
+  const selected = version ? releases.filter(r => r.version === version || r.version.startsWith(version + '.')) : releases;
+  return selected.map(release => {
     const matches = (item: ReleaseItem, sectionTitle?: string) =>
       (filter === 'all' || item.kind === filter) &&
-      (!query.trim() || matchesQuery(query, release.version, release.title, sectionTitle, item.text));
+      (!!version || !query.trim() || matchesQuery(query, release.version, release.title, sectionTitle, item.text));
     const sections = release.sections?.map(section => ({
       ...section, items: section.items.filter(item => matches(item, section.title)),
     })).filter(section => section.items.length);
