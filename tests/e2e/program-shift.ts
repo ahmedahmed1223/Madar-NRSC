@@ -106,6 +106,7 @@ export async function airProgram(browser: Browser, control: Page, episodeId: str
     await openNav(control, 'وضع الهواء');
     await control.getByLabel('الحلقة أو النشرة', { exact: true }).selectOption(episodeId);
     await control.getByRole('button', { name: 'بدء البث', exact: true }).click();
+    await control.getByRole('alertdialog').getByRole('button', { name: /تأكيد بدء البث|بث المحتوى السابق/ }).click();
     await expect.poll(async () => (await data(control)).onAir.find((row: any) => row.id === episodeId)?.d.status).toBe('LIVE');
     await Promise.all([presenter, crew].map(async ({ page }) => {
       await openNav(page, 'شاشة الاستديو');

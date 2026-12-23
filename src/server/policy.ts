@@ -73,6 +73,8 @@ import { cardInAccountScope, stationInAccountScope, taskInAccountScope } from '.
 export type WriteKind = 'create' | 'update' | 'delete';
 
 export interface PolicyInput {
+  /** Set only after sync has rebuilt the entire handover from the current server row. */
+  verifiedAirHandover?: boolean;
   auth: AuthContext;
   collection: CollectionName;
   kind: WriteKind;
@@ -1191,13 +1193,16 @@ export const POLICIES: Record<CollectionName, Policy> = {
   bulletins: bulletinsPolicy,
   bulletinStories: bulletinStoriesPolicy,
   bulletinFormats: (input) => require('bulletins.manage')(input) || (input.after && !input.after.deletedAt ? formatError(input.after, input.list?.('settings')[0]) : null),
-  onAir: ({ auth, kind, before, after, list }) => {
+  onAir: ({ auth, kind, before, after, list, verifiedAirHandover }) => {
     if (!moduleAllowed(auth, 'air')) return MODULE_UNAVAILABLE;
     if (!canControlOnAir(auth.user, auth.can)) return 'تشغيل وضع الهواء للمخرج والكنترول فقط';
     if (kind === 'delete') return auth.can('onair.delete_records') ? null : DENIED;
     if (!['LIVE', 'ENDED'].includes(after?.status)) return 'حالة البث غير صالحة';
     const episode = findShow(String(after?.episodeId), (c) => list?.(c) || []);
     if (!episode || after?.id !== episode.id) return 'الحلقة أو النشرة غير موجودة';
+    // Receiving control must remain possible to end a session after rights expire.
+    if (verifiedAirHandover && before?.status === 'LIVE' && after.status === 'LIVE' &&
+        before.episodeId === after.episodeId && before.currentSegmentId === after.currentSegmentId) return null;
     const finishingCurrent = before?.status === 'LIVE' && after.status === 'ENDED' && before.currentSegmentId === after.currentSegmentId;
     if (!finishingCurrent && !(episode.rundown || []).some((seg: any) => seg.id === after.currentSegmentId)) return 'الفقرة ليست ضمن رانداون البث';
     if (after.status === 'LIVE') {

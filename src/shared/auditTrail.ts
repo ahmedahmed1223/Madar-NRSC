@@ -14,6 +14,10 @@ import { WORKFLOW_DELEGATION_LABEL, WORKFLOW_ROLE_LABEL, WORKFLOW_TRACK_LABEL, W
 
 /** Arabic names of every audit action type the server writes (older rows' types included). */
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  ON_AIR_STARTED: 'بدء جلسة الهواء', ON_AIR_SEGMENT: 'انتقال بين الفقرات', ON_AIR_ENDED: 'إنهاء جلسة الهواء',
+  ON_AIR_CONTROL_REQUEST: 'طلب تسلّم التحكم', ON_AIR_CONTROL_ACCEPT: 'تسليم التحكم في الهواء',
+  ON_AIR_CONTROL_CANCEL: 'سحب طلب التحكم', ON_AIR_CONTROL_DECLINE: 'رفض تسليم التحكم',
+  ON_AIR_CONTROL_RECOVERED: 'استرداد إداري للتحكم في الهواء',
   DB_QUERY: 'استعلام قاعدة البيانات', DB_QUERY_FAILED: 'فشل استعلام قاعدة البيانات',
   CREATE: 'إنشاء', UPDATE: 'تعديل', DELETE: 'حذف', RESTORE: 'استعادة', PUBLISH: 'نشر', UNPUBLISH: 'إلغاء نشر',
   STATUS_CHANGE: 'تغيير حالة', LOGIN: 'تسجيل دخول', LOGOUT: 'تسجيل خروج', LOGIN_FAILED: 'محاولة دخول فاشلة',
@@ -115,7 +119,7 @@ export function auditCategory(action: string, entity: string): AuditCategory {
       /^(LOGIN|LOGOUT|ACCOUNT_|PASSWORD_|2FA_|TWO_FACTOR_|SESSIONS_|USER_|ROLE_|PERMISSION|SECURITY_)/.test(action)) return 'access';
   if (action.startsWith('CG_WORK_') || action.startsWith('SHIFT_HANDOVER_')) return 'work';
   if (['NEWS', 'BREAKING_NEWS', 'EPISODE', 'PROGRAM', 'GUEST', 'STORY', 'BROADCAST', 'ANNOUNCEMENT', 'AI_STUDIO_PROMPT', 'AI_STUDIO_EXEMPLAR', 'AI_STUDIO_QUALITY_REVIEW'].includes(target) ||
-      /^(CG_|NEWS_|BROADCAST_|BULLETIN|OFFLINE_AIR|ANNOUNCEMENT_|AI_STUDIO_|AI_COPILOT_|AI_VOICE_|AI_QUALITY_)/.test(action) || target.startsWith('BULLETIN')) return 'editorial';
+      /^(CG_|NEWS_|BROADCAST_|BULLETIN|ON_AIR_|OFFLINE_AIR|ANNOUNCEMENT_|AI_STUDIO_|AI_COPILOT_|AI_VOICE_|AI_QUALITY_)/.test(action) || target.startsWith('BULLETIN')) return 'editorial';
   if (['TASK', 'REQUEST', 'PRODUCTION_CARD', 'WORK_LOG', 'DIARY', 'BOOKING', 'RESOURCE', 'SHIFT_HANDOVER'].includes(target) ||
       /^(WORK_LOG_|TASK_|REQUEST_)/.test(action)) return 'work';
   if (['SETTINGS', 'SYSTEM', 'BACKUP', 'DATABASE', 'STATION', 'AI_WORKSPACE_PROJECT', 'AI_WORKSPACE_MEMORY', 'AIWORKSPACE'].includes(target) ||

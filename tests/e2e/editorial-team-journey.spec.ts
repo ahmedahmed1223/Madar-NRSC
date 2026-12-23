@@ -150,6 +150,8 @@ test('a team prepares a program and a bulletin in parallel, supervises a handoff
     if (isPastBroadcast) {
       await control.page.getByRole('alertdialog', { name: 'حلقة أو نشرة من موعد سابق' })
         .getByRole('button', { name: 'بث المحتوى السابق', exact: true }).click();
+    } else {
+      await control.page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد بدء البث' }).click();
     }
     await expect.poll(async () => (await data(control.page)).collections.onAir.find((r: any) => r.id === bulletinId)?.d.status).toBe('LIVE');
     await control.page.getByRole('button', { name: 'إنهاء البث', exact: true }).click();

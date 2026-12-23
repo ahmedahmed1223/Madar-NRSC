@@ -50,7 +50,7 @@ import type { DeptRequest } from '../shared/production';
 import { type ChatAttachment, type ChatReads, type ChatRef, type Conversation } from '../shared/chat';
 import type { CardActor, CardStep, ProductionCard } from '../shared/productionCards';
 import type { WorkflowTemplate } from '../shared/workflowTemplates';
-import { canControlOnAir, Cue, OnAirState, PRESENTER_INSTRUCTION_MS } from '../shared/onair';
+import { Cue, OnAirState, PRESENTER_INSTRUCTION_MS } from '../shared/onair';
 import type { Bulletin, BulletinFormat, BulletinStory } from '../shared/bulletins';
 import { CommentTarget, commentError, TeamComment } from '../shared/comments';
 import { canDeleteNotification, defaultPrefs, NotificationPrefs, prefsError, requiresNotificationAcknowledgment } from '../shared/notifications';
@@ -541,32 +541,6 @@ export class ApiService {
     return this.getOnAirStates().find((s) => s.episodeId === episodeId) || null;
   }
 
-  /** Starts, moves or ends the live show; the server stamps the times. */
-  static setOnAir(episodeId: string, status: 'LIVE' | 'ENDED', currentSegmentId: string): OnAirState {
-    const me = this.getCurrentUser();
-    if (!canControlOnAir(me, (p) => RbacService.hasPermission(me, p))) throw new Error('تشغيل وضع الهواء للمخرج والكنترول فقط');
-    const episode = this.getAirShows().find((e) => e.id === episodeId);
-    if (!episode) throw new Error('الحلقة أو النشرة غير موجودة');
-    const all = this.getOnAirStates();
-    const before = all.find((s) => s.episodeId === episodeId);
-    const now = new Date().toISOString();
-    const moved = !before || before.currentSegmentId !== currentSegmentId || before.status !== status;
-    const next: OnAirState = {
-      ...(before || { log: [], startedAt: now }),
-      id: episodeId,
-      episodeId,
-      episodeTitle: episode.title,
-      programName: episode.programName,
-      status,
-      currentSegmentId,
-      // Optimistic local timing; replaced by the server's stamp on sync.
-      segmentStartedAt: moved ? now : before!.segmentStartedAt,
-      startedAt: !before || (before.status === 'ENDED' && status === 'LIVE') ? now : before.startedAt,
-      endedAt: status === 'ENDED' ? now : undefined,
-    } as OnAirState;
-    setStored(COLLECTIONS.onAir.storageKey, [...all.filter((s) => s.episodeId !== episodeId), next]);
-    return next;
-  }
 
   // --- ON-AIR ALERTS ---
   static getCues(): Cue[] {
