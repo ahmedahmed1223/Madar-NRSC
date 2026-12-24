@@ -53,6 +53,23 @@ it('limits recurring roster writes by scope and preserves effective schedule his
     expect((await saveManual(head,manual('usr-5','montage',manualDate))).code).toBe('FORBIDDEN');
     expect((await saveManual(outsider,manual('usr-5',departmentId,addDaysIso(manualDate,1)))).code).toBe('FORBIDDEN');
     expect(projectDatabaseRoster(db,manualDate,manualDate).find(row=>row.userId==='usr-5')).toMatchObject({startTime:'22:15',endTime:'03:30'});
+    // Exercise a partial leave on the next civil day of the same custom night shift.
+    const employee = await loginAgent(app, db.getRow('users', 'usr-5')!.d.email);
+    const leaveDay = addDaysIso(manualDate, 1);
+    const period = { from: leaveDay, to: leaveDay, start: '01:00', end: '02:00' };
+    const leaveRoute = '/api/v1/roster-leaves';
+    const leave = (await employee.post(leaveRoute).set('X-NRCS-Client', 'web').send({ ...period, type: 'ANNUAL', reason: 'private overnight test' }).expect(201)).body;
+    const reviewed = (await head.get(leaveRoute).query({ from: leaveDay, to: leaveDay, departmentId }).expect(200)).body.rows;
+    const night = manual('usr-5',departmentId,manualDate);
+    expect(reviewed.find((row: any) => row.id === leave.id).affectedShifts).toEqual(expect.arrayContaining([expect.objectContaining({ id: night.id, start: '22:15', end: '03:30' })]));
+    expect((await outsider.get(leaveRoute).query({ from: leaveDay, to: leaveDay, departmentId }).expect(200)).body.rows).toEqual([]);
+    await outsider.patch(leaveRoute + '/' + leave.id).set('X-NRCS-Client', 'web').send({ action: 'APPROVE' }).expect(404);
+    await head.patch(leaveRoute + '/' + leave.id).set('X-NRCS-Client', 'web').send({ action: 'APPROVE' }).expect(200);
+    expect((await employee.get(leaveRoute).query({ from: leaveDay, to: leaveDay }).expect(200)).body.rows).toEqual(expect.arrayContaining([expect.objectContaining({ id: leave.id, status: 'APPROVED' })]));
+    const availability = (await head.get(leaveRoute + '/availability').query({ from: manualDate, to: leaveDay }).expect(200)).body.rows;
+    expect(availability).toContainEqual({ userId: 'usr-5', ...period });
+    expect(JSON.stringify(availability)).not.toContain('private overnight test');
+    expect(db.getRow('roster', night.id)!.d).toMatchObject({ userId: 'usr-5', startTime: '22:15', endTime: '03:30' });
     const hidden = (await outsider.get('/api/v1/data').expect(200)).body.collections.rosterPlans ?? [];
     expect(hidden).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: shift.id })]));
     const hiddenEdit = await save(outsider, { ...shift, stationId: 'beirut' }, 1);
