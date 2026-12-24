@@ -7,6 +7,7 @@ import type { ScheduledWork } from './src/server/postgres/businessCommands';
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import path from 'path';
+import { once } from 'node:events';
 import { loadConfig } from './src/server/config';
 import { logger, setLogLevel, setErrorJournal } from './src/server/logger';
 import { ErrorJournal } from './src/server/errorJournal';
@@ -322,9 +323,12 @@ async function main() {
     }
   }
 
-  const server = app.listen(config.port, config.host, () => {
-    logger.info('server listening', { url: `http://localhost:${config.port}`, env: config.isProduction ? 'production' : 'development' });
-  });
+  // Express 5 forwards a bind error to its optional listen callback. Await
+  // Node's actual listening event instead; once rejects on error and main's
+  // startup handler reports EADDRINUSE rather than advertising a false ready.
+  const server = app.listen(config.port, config.host);
+  await once(server, 'listening');
+  logger.info('server listening', { url: 'http://localhost:' + config.port, env: config.isProduction ? 'production' : 'development' });
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
 

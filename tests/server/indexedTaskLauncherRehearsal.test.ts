@@ -1,3 +1,4 @@
+import { warmupRounds } from './indexedTaskLauncherSchedule.mjs';
 import { compareIndexWrites, measureSaveIngress, type SaveStamp } from './indexedTaskLauncherMeasurements';
 import { availableParallelism } from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
@@ -29,6 +30,7 @@ type LoadResult = {
   independent: {control: Trial['save']; saves: Trial['save']; firstMiddleLast: Trial['save'][]; search: Trial['search']};
   baseline: Trial; candidate: Trial; control: Trial['save'];
   warmUpMs: number;
+  warmupRounds: number;
   measuredMs: number;
   sample: { firstRare: { id: string }; thirdCommon: unknown[] };
 };
@@ -205,7 +207,13 @@ async function measure(seed: 'legacy' | 'aligned') {
       const expectedSaveIds = ['search-save-prime-0', ...['save-only', 'incumbent', 'indexed'].flatMap(
         phase => Array.from({ length: rounds }, (_, round) => `search-save-${phase}-${round}`),
       )].sort();
-      expect(saved.rows.map(row => row.id).sort()).toEqual(expectedSaveIds);
+      const expectedWarmupIds = ['save-only', 'incumbent', 'indexed'].flatMap(
+        phase => Array.from({ length: warmupRounds }, (_, round) => `search-save-warmup-${phase}-${round}`),
+      ).sort();
+      const warmupIds = saved.rows.map(row => row.id).filter(id => id.startsWith('search-save-warmup-')).sort();
+      expect(warmupIds).toEqual(expectedWarmupIds);
+      expect(saved.rows.map(row => row.id).filter(id => !id.startsWith('search-save-warmup-')).sort()).toEqual(expectedSaveIds);
+      expect(results.warmupRounds).toBe(warmupRounds);
       const gate = candidate.search.p95 < 500 && candidate.search.p99 < 1000 && saveRatio <= 1.1 &&
         candidate.wrong === 0 && candidate.unavailable === 0;
       const phases = ingress.summarize(results.stamps);
@@ -217,10 +225,10 @@ async function measure(seed: 'legacy' | 'aligned') {
       expect(phases.indexed.minReadersAtIngress).toBe(ownerCount);
       expect(phases.indexed.fullBursts).toBe(rounds);
       if (seed === 'aligned') {
-        // All 302 actual HTTP saves must now have advanced past the seed.
+        // All actual HTTP saves, including warmup, must advance past the seed.
         const newer = await sql.query(`SELECT COUNT(*)::int AS count, MAX(rev) AS latest
           FROM entities WHERE collection='tasks' AND deleted=0 AND id LIKE 'search-save-%' AND rev > $1`, [seedRevision]);
-        expect(newer.rows[0].count).toBe(expectedSaveIds.length + expectedDiagnostic.length);
+        expect(newer.rows[0].count).toBe(expectedSaveIds.length + expectedWarmupIds.length + expectedDiagnostic.length);
         expect(Number(newer.rows[0].latest)).toBeLessThanOrEqual(db.currentRev());
       }
       console.log('Independent writer:', JSON.stringify({ seed, ...results.independent }));
@@ -228,7 +236,7 @@ async function measure(seed: 'legacy' | 'aligned') {
         seed, seedRevision, phases,
         actors: actors.length, stations: stations.length, tasks: fixtureSize, indexMs, indexBytes,
         control, baseline, candidate, writeOverhead, warmUpMs, measuredMs, resources, indexPlan,
-        verifiedSavedRows: saved.rowCount, gate,
+        verifiedSavedRows: saved.rowCount, verifiedWarmupRows: warmupIds.length, warmupRounds, gate,
       }));
       expect(baseline).toMatchObject({ matched: ownerCount * rounds, wrong: 0, unavailable: 0 });
       expect(candidate).toMatchObject({ matched: ownerCount * rounds, wrong: 0, unavailable: 0 });

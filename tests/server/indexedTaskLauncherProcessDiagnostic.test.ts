@@ -1,3 +1,4 @@
+import { warmupRounds } from './indexedTaskLauncherSchedule.mjs';
 import { ChildProcess, fork } from 'node:child_process';
 import { once } from 'node:events';
 import { availableParallelism } from 'node:os';
@@ -30,6 +31,7 @@ type Trial = {
 type LoadResult = {
   baseline: Trial; candidate: Trial; control: Trial['save'];
   warmUpMs: number;
+  warmupRounds: number;
   measuredMs: number;
   independent: { control: Trial['save']; saves: Trial['save']; search: Trial['search'] };
   generatorPid?: number;
@@ -195,7 +197,13 @@ it.skipIf(process.env.MADAR_G03_PROCESS_DIAGNOSTIC !== '1')(
       const expectedSaveIds = ['search-save-prime-0', ...['save-only', 'incumbent', 'indexed'].flatMap(
         phase => Array.from({ length: rounds }, (_, round) => `search-save-${phase}-${round}`),
       )].sort();
-      expect(saved.rows.map(row => row.id).sort()).toEqual(expectedSaveIds);
+      const expectedWarmupIds = ['save-only', 'incumbent', 'indexed'].flatMap(
+        phase => Array.from({ length: warmupRounds }, (_, round) => `search-save-warmup-${phase}-${round}`),
+      ).sort();
+      const warmupIds = saved.rows.map(row => row.id).filter(id => id.startsWith('search-save-warmup-')).sort();
+      expect(warmupIds).toEqual(expectedWarmupIds);
+      expect(saved.rows.map(row => row.id).filter(id => !id.startsWith('search-save-warmup-')).sort()).toEqual(expectedSaveIds);
+      expect(results.warmupRounds).toBe(warmupRounds);
       const gate = candidate.search.p95 < 500 && candidate.search.p99 < 1000 && saveRatio <= 1.1 &&
         candidate.wrong === 0 && candidate.unavailable === 0;
       console.log('G03 process separation diagnostic:', JSON.stringify({
@@ -203,7 +211,7 @@ it.skipIf(process.env.MADAR_G03_PROCESS_DIAGNOSTIC !== '1')(
         generatorProcessCpuMs: results.generatorProcessCpuMs,
         actors: actors.length, stations: stations.length, tasks: fixtureSize, indexMs, indexBytes,
         control, baseline, candidate, writeOverhead, warmUpMs, measuredMs, resources, indexPlan,
-        verifiedSavedRows: saved.rowCount, verifiedIndependentRows: independent.rowCount, gate,
+        verifiedSavedRows: saved.rowCount, verifiedWarmupRows: warmupIds.length, warmupRounds, verifiedIndependentRows: independent.rowCount, gate,
       }));
       expect(baseline).toMatchObject({ matched: ownerCount * rounds, wrong: 0, unavailable: 0 });
       expect(candidate).toMatchObject({ matched: ownerCount * rounds, wrong: 0, unavailable: 0 });

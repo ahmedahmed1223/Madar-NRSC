@@ -51,6 +51,110 @@ function createReleaseFixture(root: string, readme: string) {
     .map(file => [file, readFileSync(path.join(root, file), 'utf8')] as const);
 }
 
+
+async function reserveReleasePort() {
+  const probe = createNetServer();
+  await new Promise<void>((resolve, reject) => {
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', resolve);
+  });
+  const address = probe.address();
+  if (!address || typeof address === 'string') throw new Error('Could not reserve a port for the built server');
+  return {
+    port: address.port,
+    release: () => new Promise<void>((resolve, reject) => probe.close(error => error ? reject(error) : resolve())),
+  };
+}
+
+function launchBuiltServer(port: number, dataDir: string) {
+  mkdirSync(dataDir, { recursive: true });
+  const child = spawn(process.execPath, [path.resolve('dist-server/server.cjs')], {
+    env: {
+      PATH: process.env.PATH,
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      DATA_DIR: dataDir,
+      DATABASE_ENGINE: 'sqlite',
+      SEED_DEMO_DATA: 'false',
+      ADMIN_PASSWORD: 'ReleaseSmokeFixture-2026!',
+      BACKUP_INTERVAL_HOURS: '0',
+      NOTIFY_DELIVERY_SECONDS: '0',
+      STORAGE_SYNC_SECONDS: '0',
+      WIRE_POLL_MINUTES: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  let ready = false;
+  let bindCollision = false;
+  let closed = false;
+  let spawnError: Error | undefined;
+  function readLogs(stream: NodeJS.ReadableStream, direction: 'stdout' | 'stderr') {
+    let pending = '';
+    stream.on('data', chunk => {
+      const text = String(chunk);
+      if (direction === 'stdout') stdout = (stdout + text).slice(-4000);
+      else stderr = (stderr + text).slice(-4000);
+      pending += text;
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() ?? '';
+      for (const line of lines) {
+        try {
+          const entry = JSON.parse(line);
+          if (direction === 'stdout' && entry.msg === 'server listening' && entry.url === 'http://localhost:' + port) ready = true;
+          if (direction === 'stderr' && entry.msg === 'failed to start server' && /\bEADDRINUSE\b/.test(String(entry.error))) bindCollision = true;
+        } catch { /* non-JSON process output is diagnostic only */ }
+      }
+    });
+  }
+  readLogs(child.stdout!, 'stdout');
+  readLogs(child.stderr!, 'stderr');
+  child.once('error', error => { spawnError = error; });
+  // 'close' follows 'exit' and guarantees both pipes have been drained.
+  child.once('close', () => { closed = true; });
+
+  const diagnostic = () => 'port=' + port + ' exit=' + child.exitCode + ' signal=' + child.signalCode +
+    '\nstdout:\n' + stdout + '\nstderr:\n' + stderr;
+
+  async function waitForStartup(): Promise<'ready' | 'collision'> {
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      if (spawnError) throw new Error('Could not spawn built server: ' + diagnostic(), { cause: spawnError });
+      if (closed) {
+        if (!ready && bindCollision && child.exitCode === 1) return 'collision';
+        throw new Error('Built server exited during startup: ' + diagnostic());
+      }
+      if (ready) return 'ready';
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error('Built server did not report listening: ' + diagnostic());
+  }
+
+  async function stop() {
+    if (child.exitCode !== null || child.signalCode !== null || closed) return;
+    const exited = once(child, 'exit');
+    child.kill('SIGTERM');
+    let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
+    const forced = new Promise(resolve => {
+      forceKillTimer = setTimeout(() => { child.kill('SIGKILL'); resolve(undefined); }, 5_000);
+    });
+    const result = await Promise.race([exited.then(() => 'exit'), forced.then(() => 'forced')]);
+    if (forceKillTimer) clearTimeout(forceKillTimer);
+    if (result === 'forced') await exited;
+  }
+
+  async function request(route: string) {
+    try {
+      return await fetch('http://127.0.0.1:' + port + route);
+    } catch (error) {
+      throw new Error('Built server request failed: ' + route + '\n' + diagnostic(), { cause: error });
+    }
+  }
+
+  return { waitForStartup, stop, request, diagnostic };
+}
 describe('release version', () => {
   it('keeps package, lockfile, server and release notes in sync', () => {
     const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -106,69 +210,52 @@ describe('release version', () => {
     const builtNotesVersion = /version:`([^`]+)`,date:`[^`]*`,/.exec(releasePrefix)?.[1] ?? 'missing';
 
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'release-version-smoke-'));
-    const portProbe = createNetServer();
-    await new Promise<void>((resolve, reject) => {
-      portProbe.once('error', reject);
-      portProbe.listen(0, '127.0.0.1', () => resolve());
-    });
-    const address = portProbe.address();
-    if (!address || typeof address === 'string') throw new Error('Could not reserve a port for the built server');
-    const port = address.port;
-    await new Promise<void>((resolve, reject) => portProbe.close(error => error ? reject(error) : resolve()));
-
-    expect(readdirSync(dist)).not.toContain('server.cjs');
-    expect(readdirSync(dist)).not.toContain('server.cjs.map');
-    const builtServer = spawn(process.execPath, [path.resolve('dist-server/server.cjs')], {
-      env: {
-        PATH: process.env.PATH,
-        NODE_ENV: 'production',
-        HOST: '127.0.0.1',
-        PORT: String(port),
-        DATA_DIR: dataDir,
-        DATABASE_ENGINE: 'sqlite',
-        SEED_DEMO_DATA: 'false',
-        BACKUP_INTERVAL_HOURS: '0',
-        NOTIFY_DELIVERY_SECONDS: '0',
-        STORAGE_SYNC_SECONDS: '0',
-        WIRE_POLL_MINUTES: '0',
-      },
-      stdio: ['ignore', 'ignore', 'pipe'],
-    });
-    let startupErrors = '';
-    builtServer.stderr?.on('data', chunk => {
-      startupErrors = `${startupErrors}${String(chunk)}`.slice(-4000);
-    });
-
+    let builtServer: ReturnType<typeof launchBuiltServer> | undefined;
     try {
-      const healthUrl = `http://127.0.0.1:${port}/api/health`;
-      let healthResponse: Response | undefined;
-      const deadline = Date.now() + 15_000;
-      while (Date.now() < deadline) {
-        if (builtServer.exitCode !== null) {
-          throw new Error(`Built server exited before /api/health responded: ${startupErrors}`);
-        }
+      expect(readdirSync(dist)).not.toContain('server.cjs');
+      expect(readdirSync(dist)).not.toContain('server.cjs.map');
+
+      // Hold a port while the real built server starts. Express 5 passes
+      // EADDRINUSE to the listen callback; it must never be reported as ready.
+      const occupied = await reserveReleasePort();
+      try {
+        const rejected = launchBuiltServer(occupied.port, path.join(dataDir, 'occupied'));
         try {
-          const response = await fetch(healthUrl);
-          if (response.ok) {
-            healthResponse = response;
-            break;
-          }
-        } catch {
-          // The server may still be starting; retry until the startup deadline.
+          expect(await rejected.waitForStartup(), rejected.diagnostic()).toBe('collision');
+        } finally {
+          await rejected.stop();
         }
-        await new Promise(resolve => setTimeout(resolve, 100));
+      } finally {
+        await occupied.release();
       }
-      if (!healthResponse) throw new Error(`Built server did not answer /api/health: ${startupErrors}`);
+
+      // Another parallel fixture could win the small reservation-to-spawn gap.
+      // Reallocate only on a confirmed pre-listening bind failure, never on an
+      // HTTP failure after this child's own ready event.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const reservation = await reserveReleasePort();
+        await reservation.release();
+        builtServer = launchBuiltServer(reservation.port, path.join(dataDir, 'attempt-' + attempt));
+        if (await builtServer.waitForStartup() === 'ready') break;
+        const collision = builtServer.diagnostic();
+        await builtServer.stop();
+        builtServer = undefined;
+        if (attempt === 2) throw new Error('Built server could not bind after three attempts: ' + collision);
+      }
+      if (!builtServer) throw new Error('Built server did not start');
+
+      const healthResponse = await builtServer.request('/api/health');
+      expect(healthResponse.ok, '/api/health').toBe(true);
       const healthPayload = await healthResponse.json() as { status?: string; version?: string };
-      const origin = new URL(healthUrl).origin;
       for (const asset of ['/server.cjs', '/server.cjs.map', '/assets/example.js.map']) {
-        expect((await fetch(origin + asset)).status, asset).toBe(404);
+        expect((await builtServer.request(asset)).status, asset).toBe(404);
       }
       for (const route of ['/news', '/offline-air.html']) {
-        const response = await fetch(origin + route);
+        const response = await builtServer.request(route);
         expect(response.ok, route).toBe(true);
         expect(response.headers.get('content-type')).toContain('text/html');
       }
+
       expect(healthPayload.status, '/api/health returned an unexpected status payload').toBe('ok');
       const healthVersion = healthPayload.version ?? 'missing';
       assertVersionAt('dist/index.html application-version vs /api/health', htmlVersion, healthVersion);
@@ -176,20 +263,7 @@ describe('release version', () => {
       assertVersionAt(`${notesLocation} «ما الجديد» latest release vs /api/health`, builtNotesVersion, healthVersion);
       assertVersionAt('src/content/whatsNew.ts CURRENT_VERSION vs /api/health', CURRENT_VERSION, healthVersion);
     } finally {
-      if (builtServer.exitCode === null && builtServer.signalCode === null) {
-        const exited = once(builtServer, 'exit');
-        builtServer.kill('SIGTERM');
-        let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
-        const forced = new Promise(resolve => {
-          forceKillTimer = setTimeout(() => {
-            builtServer.kill('SIGKILL');
-            resolve(undefined);
-          }, 5_000);
-        });
-        const result = await Promise.race([exited.then(() => 'exit'), forced.then(() => 'forced')]);
-        if (forceKillTimer) clearTimeout(forceKillTimer);
-        if (result === 'forced') await exited;
-      }
+      await builtServer?.stop();
       rmSync(dataDir, { recursive: true, force: true });
     }
   }, 120_000);
