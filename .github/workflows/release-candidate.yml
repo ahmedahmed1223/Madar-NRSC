@@ -22,29 +22,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify-and-build:
+  validate-source:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    # Leave room for the persistence rehearsal and artifact upload after all browser files.
-    timeout-minutes: 130
+    timeout-minutes: 10
     outputs:
-      artifact_status: ${{ steps.container.outputs.status }}
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.verify.outputs.commit }}
       final_acceptance: ${{ steps.acceptance.outputs.final_acceptance }}
+      release_track: ${{ steps.acceptance.outputs.release_track }}
       deployment_candidate_qualified: ${{ steps.acceptance.outputs.deployment_candidate_qualified }}
-    services:
-      postgres:
-        image: postgres:19.0-trixie
-        env:
-          POSTGRES_DB: madar_compatibility
-          POSTGRES_USER: madar_compatibility
-          POSTGRES_PASSWORD: madar_compatibility
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -U madar_compatibility -d madar_compatibility"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - name: Validate the release tag
         id: release
@@ -65,6 +53,7 @@ jobs:
           node-version: '26.13.1'
           cache: npm
       - name: Verify the exact commit passed main CI, browser suite and database compatibility
+        id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
@@ -95,6 +84,7 @@ jobs:
             test "$conclusion" = success
           done
           echo "Verified tagged commit $sha"
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
       - name: Verify technical acceptance and 7.5 deployment-candidate scope
         id: acceptance
         if: steps.release.outputs.version == '7.5.0'
@@ -126,6 +116,79 @@ jobs:
               exit 1
             fi
           done
+  # Each file runs exactly once using the same deterministic split as main.
+  # A slow multi-account browser journey gets its own runner's full resources.
+  release-browsers:
+    needs: validate-source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    services: &release-services
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_compatibility
+          POSTGRES_USER: madar_compatibility
+          POSTGRES_PASSWORD: madar_compatibility
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_compatibility -d madar_compatibility"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate-source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Complete isolated browser suite
+        env:
+          E2E_FILE_SHARD: ${{ matrix.shard }}/4
+          E2E_FILE_WORKERS: '1'
+          POSTGRES_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+          DATABASE_ENGINE: sqlite
+        run: node tests/e2e/run-isolated.mjs
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: candidate-browser-failure-${{ matrix.shard }}
+          path: test-results/
+          if-no-files-found: ignore
+
+  verify-and-build:
+    needs: [validate-source, release-browsers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    outputs:
+      artifact_status: ${{ steps.container.outputs.status }}
+      final_acceptance: ${{ needs.validate-source.outputs.final_acceptance }}
+      deployment_candidate_qualified: ${{ needs.validate-source.outputs.deployment_candidate_qualified }}
+    services: *release-services
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate-source.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the release tag still points at the tested source
+        env:
+          RELEASE_TAG: ${{ needs.validate-source.outputs.tag }}
+        run: test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
       - run: npm ci
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
@@ -141,12 +204,6 @@ jobs:
           npm run bench:gate
           npm run bench:gate -- --postgres
       - run: npx playwright install --with-deps chromium webkit
-      - name: Complete isolated browser suite
-        env:
-          E2E_FILE_WORKERS: '3'
-          POSTGRES_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
-          DATABASE_ENGINE: sqlite
-        run: node tests/e2e/run-isolated.mjs
       - name: Editor and producer permissions on PostgreSQL 19
         env:
           POSTGRES_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
@@ -166,15 +223,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MADAR_REHEARSE_ROLLBACK: '1'
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_VERSION: ${{ needs.validate-source.outputs.version }}
         run: bash scripts/smoke-release-container.sh
       - name: Save tested container
         id: container
         env:
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
-          FINAL_ACCEPTANCE: ${{ steps.acceptance.outputs.final_acceptance }}
-          RELEASE_TRACK: ${{ steps.acceptance.outputs.release_track }}
-          DEPLOYMENT_CANDIDATE_QUALIFIED: ${{ steps.acceptance.outputs.deployment_candidate_qualified }}
+          RELEASE_VERSION: ${{ needs.validate-source.outputs.version }}
+          FINAL_ACCEPTANCE: ${{ needs.validate-source.outputs.final_acceptance }}
+          RELEASE_TRACK: ${{ needs.validate-source.outputs.release_track }}
+          DEPLOYMENT_CANDIDATE_QUALIFIED: ${{ needs.validate-source.outputs.deployment_candidate_qualified }}
         run: |
           set -o pipefail
           candidate_sha="$(git rev-parse HEAD)"
@@ -204,7 +261,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
-          name: madar-${{ steps.release.outputs.tag }}-${{ steps.container.outputs.artifact_label }}-linux-container
+          name: madar-${{ needs.validate-source.outputs.tag }}-${{ steps.container.outputs.artifact_label }}-linux-container
           path: |
             madar-container.tar.gz
             madar-container.tar.gz.sha256
