@@ -82,6 +82,7 @@ import { SectionTrashLink } from './components/layout/SectionTrashLink';
 import { SetupWizard } from './components/setup/SetupWizard';
 import { configureDateFormat, onDateFormat } from './shared/dateFormat';
 import { applyColorPalette, applyOrganizationUiStyle } from './services/theme';
+import { resolveOrganizationUiStyle } from './shared/uiStyle';
 import { useUiStyle } from './hooks/useUiStyle';
 import { CloudDownload } from 'lucide-react';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
@@ -401,7 +402,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         const settings = apiService.getSettings();
         configureDateFormat(settings);
         applyColorPalette(settings.colorPalette);
-        applyOrganizationUiStyle(settings.uiStyle);
+        applyOrganizationUiStyle(resolveOrganizationUiStyle(settings));
       }
       if (includes('users')) {
         setCurrentUser(apiService.getCurrentUser());

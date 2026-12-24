@@ -13,7 +13,7 @@ import { customCardKindsError, taskCategoriesError, taskCustomFieldsError, taskT
 import { editorialPublishingError } from './editorialStylebook';
 import { moduleAccessError } from './moduleAccess';
 import { isColorPalette } from './appearancePalette';
-import { isUiStyle } from './uiStyle';
+import { isLegacyUiStyle } from './uiStyle';
 import { trashRetentionError } from './trash';
 import { isMessageChangeMinutes } from './chat';
 import { contributorDropLinkSettingsError } from './contributorDropLinkSettings';
@@ -44,7 +44,8 @@ export function settingsError(settings: Partial<SystemSettings>, previous?: Part
     return 'مهلة تعديل وحذف الرسائل عدد صحيح بين 0 و1440 دقيقة';
   }
   if (settings.colorPalette !== undefined && !isColorPalette(settings.colorPalette)) return 'لوحة الألوان غير معروفة';
-  if (settings.uiStyle !== undefined && !isUiStyle(settings.uiStyle)) return 'نمط الواجهة غير معروف';
+  if (settings.uiStyle !== undefined && !isLegacyUiStyle(settings.uiStyle)) return 'نمط الواجهة غير معروف';
+  if (settings.uiStyleExtension !== undefined && settings.uiStyleExtension !== null && settings.uiStyleExtension !== 'midone') return 'نمط الواجهة الإضافي غير معروف';
   const modulesError = moduleAccessError(settings.moduleAccess);
   if (modulesError) return modulesError;
   const editorialError = editorialPublishingError(settings.editorialPublishing);

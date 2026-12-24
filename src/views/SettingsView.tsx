@@ -26,7 +26,7 @@ import { SINGLETON_ID } from '../shared/collections';
 import { settingsError } from '../shared/settings';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { COLOR_PALETTES, resolveColorPalette } from '../shared/appearancePalette';
-import { MIDONE_PALETTES, UI_STYLES, UI_STYLE_OPTIONS, resolveMidonePalettePreference, resolveUiStyle, type UiStylePreference } from '../shared/uiStyle';
+import { MIDONE_PALETTES, UI_STYLES, UI_STYLE_OPTIONS, organizationUiStylePatch, resolveMidonePalettePreference, resolveOrganizationUiStyle, resolveUiStyle, type UiStylePreference } from '../shared/uiStyle';
 import { StationImpactPreview } from '../components/settings/StationImpactPreview';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { editorialDefaults } from '../shared/editorialDefaults';
@@ -252,7 +252,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [settingsSearch, setSettingsSearch] = useState('');
   const [channelName, setChannelName] = useState(initialSettings.primaryChannelName || '');
   const [colorPalette, setColorPalette] = useState(() => resolveColorPalette(initialSettings.colorPalette));
-  const [uiStyle, setUiStyle] = useState(() => resolveUiStyle(initialSettings.uiStyle));
+  const [uiStyle, setUiStyle] = useState(() => resolveOrganizationUiStyle(initialSettings));
   const { style: activeUiStyle, preference: deviceUiStyle, organizationStyle, setPreference: setDeviceUiStyle, isClassic } = useUiStyle();
   const panelCls = isClassic ? settingsPanel : 'midone-work-section min-w-0 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 space-y-4 shadow-2xs';
   const shortcutCls = isClassic ? settingsShortcut : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-bold text-blue-800 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/70 focus-visible:outline-2 focus-visible:outline-blue-600';
@@ -286,8 +286,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setStationName(saved.organizationName); setOrganizationNameEn(saved.organizationNameEn);
     setChannelName(saved.primaryChannelName); setTimezone(saved.defaultTimezone);
     setColorPalette(resolveColorPalette(saved.colorPalette ?? apiService.getSettings().colorPalette));
-    setUiStyle(resolveUiStyle(saved.uiStyle ?? apiService.getSettings().uiStyle));
-    setDefaults(editorialDefaults({ ...baseline, ...saved }));
+    setUiStyle(resolveUiStyle(saved.uiStyle ?? resolveOrganizationUiStyle(apiService.getSettings())));
+    setDefaults(editorialDefaults({ ...baseline, ...saved, ...organizationUiStylePatch(saved.uiStyle) }));
     setOverrides(canonicalOverrides(saved.editorialByStation ?? baseline.editorialByStation, stations));
     setUseStationTime(saved.timeBasis);
   };

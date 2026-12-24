@@ -62,3 +62,18 @@ it('reapplies only changed fields from a recovered draft on top of newer setting
   expect(recovered).toMatchObject({ organizationName: 'مدار الجديد', primaryChannelName: 'قناة', defaultNewsPriority: 'HIGH',
     editorialByStation: { one: { defaultSegmentDurationSeconds: 120, editorAssistantEnabled: false } } });
 });
+
+// The persisted legacy field must still be understood by a pinned 9.4 service.
+it('stores Midone separately, preserves unrelated edits and explicitly clears it for legacy styles', () => {
+  const current = { organizationName: 'مدار', uiStyle: 'classic' as const, stations };
+  const before = generalSettingsValues(current);
+  const patch = generalSettingsPatch(before, { ...before, uiStyle: 'midone' }, current, stations);
+  expect(patch).toEqual({ uiStyle: 'modern', uiStyleExtension: 'midone' });
+  const selected = { ...current, ...patch };
+  const active = generalSettingsValues(selected);
+  expect(active.uiStyle).toBe('midone');
+  expect(generalSettingsPatch(active, { ...active, primaryChannelName: 'قناة' }, selected, stations)).toEqual({ primaryChannelName: 'قناة' });
+  expect(generalSettingsPatch(active, { ...active, uiStyle: 'modern' }, selected, stations)).toEqual({ uiStyle: 'modern', uiStyleExtension: null });
+  expect(generalSettingsPatch(active, { ...active, uiStyle: 'classic' }, selected, stations)).toEqual({ uiStyle: 'classic', uiStyleExtension: null });
+  expect(generalSettingsValues({ ...selected, uiStyle: 'classic' }).uiStyle).toBe('classic');
+});

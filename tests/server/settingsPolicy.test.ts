@@ -9,13 +9,14 @@ const check = (patch: Record<string, unknown>, allowed = true) => POLICIES.setti
 it('accepts valid station and editorial defaults', () => {
   expect(check({ defaultNewsPriority: 'HIGH', breakingDurationHours: 4, colorPalette: 'editorial', uiStyle: 'classic' })).toBeNull();
   expect(check({ uiStyle: 'modern' })).toBeNull();
-  expect(check({ uiStyle: 'midone' })).toBeNull();
+  expect(check({ uiStyle: 'modern', uiStyleExtension: 'midone' })).toBeNull();
+  expect(check({ uiStyle: 'classic', uiStyleExtension: null })).toBeNull();
 });
 it.each([{ organizationName: ' ' }, { defaultTimezone: 'invalid/zone' },
   { defaultSegmentDurationSeconds: 0 }, { breakingDurationHours: 100 },
   { defaultNewsPriority: 'INVALID' }, { enableAuditLog: false },
   { colorPalette: 'unknown' },
-  { uiStyle: 'unknown' },
+  { uiStyle: 'unknown' }, { uiStyle: 'midone' }, { uiStyleExtension: 'unknown' },
   { moduleAccess: { settings: { mode: 'disabled' } } },
   { moduleAccess: { assignments: { mode: 'selected' } } },
   { moduleAccess: { programmes: { mode: 'selected', roleIds: ['invalid id'] } } },
@@ -24,7 +25,7 @@ it.each([{ organizationName: ' ' }, { defaultTimezone: 'invalid/zone' },
 });
 it('requires settings permission and forbids deleting settings', () => {
   expect(check({}, false)).toBeTruthy();
-  expect(check({ uiStyle: 'midone' }, false)).toBeTruthy();
+  expect(check({ uiStyle: 'modern', uiStyleExtension: 'midone' }, false)).toBeTruthy();
   expect(POLICIES.settings({ auth: { can: () => true } as any, collection: 'settings', kind: 'delete', before: INITIAL_SETTINGS, after: null })).toBeTruthy();
 });
 
