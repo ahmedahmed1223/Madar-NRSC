@@ -10,6 +10,8 @@ export interface ExternalFile {
   modifiedAt?: string;
   isFolder?: boolean;
   supported: boolean;
+  downloadable?: boolean;
+  thumbnail?: boolean;
 }
 
 export type ExternalSource = CloudProviderId | 'share';
@@ -36,9 +38,13 @@ export const storageClient = {
   },
   async libraryFiles(root: LibraryRoot, segments: string[], signal?: AbortSignal) {
     const query = new URLSearchParams({ root: root.id, binding: root.binding, segments: JSON.stringify(segments) });
-    return (await apiFetch<{ data: { items: ExternalFile[]; hasMore: boolean } }>(
+    return (await apiFetch<{ data: { items: ExternalFile[]; hasMore: boolean; today?: string[] } }>(
       '/api/v1/storage/library/files?' + query, { signal },
     )).data;
+  },
+  libraryFileUrl(root: LibraryRoot, segments: string[], ref: string, action: 'thumbnail' | 'download') {
+    const query = new URLSearchParams({ root: root.id, ref, segments: JSON.stringify(segments) });
+    return '/api/v1/storage/library/' + action + '?' + query;
   },
   async status(signal?: AbortSignal): Promise<StorageStatus> {
     return (await apiFetch<{ data: StorageStatus }>('/api/v1/storage/status', { signal })).data;

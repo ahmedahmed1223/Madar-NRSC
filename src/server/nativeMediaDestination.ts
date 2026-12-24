@@ -135,6 +135,16 @@ export function readNativeDestination(db: NewsroomDatabase, d: MediaDestination,
   });
 }
 
+export function thumbnailNativeDestination(db: NewsroomDatabase, d: MediaDestination, folder: string, name: string) {
+  return withStorageProvider(async () => {
+    const c = nativeStorageClient(db, d.remote);
+    if (c.provider === 'dropbox') return c.client.thumbnail(pathFor(d, folder, name));
+    const entry = await resolveDriveFile(c.client, await drivePath(c, d, folder), name);
+    if (!entry || entry.isFolder) return null;
+    return c.client.thumbnail(entry.id);
+  });
+}
+
 const driveFolderWrites = new WeakMap<NewsroomDatabase, Map<string, Promise<void>>>();
 
 async function serializeDriveFolders(db: NewsroomDatabase, remote: string, write: () => Promise<void>) {

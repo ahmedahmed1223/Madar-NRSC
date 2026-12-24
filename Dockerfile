@@ -24,8 +24,8 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-server ./dist-server
 # «جسر مدار», downloaded from the storage settings and run on a computer inside the station's network.
 COPY --from=build /app/bridge ./bridge
-# tzdata supports scheduled jobs in the station time zone. rclone carries verified external backups.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates rclone tzdata && rm -rf /var/lib/apt/lists/* \
+# FFmpeg and Poppler render bounded previews locally, without an external service.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates rclone tzdata ffmpeg poppler-utils && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /data /backups /spool/queue && chown -R node:node /data /backups /spool && chmod 0700 /spool/queue
 USER node
 LABEL org.opencontainers.image.title="Madar NRCS" \

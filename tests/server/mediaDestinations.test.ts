@@ -127,6 +127,9 @@ it('keeps a named field destination through retry and reports the confirmed acco
   expect(downloaded.body).toEqual(bytes);
   const other = await loginAgent(server.app, 'reporter@akhbar.tv');
   expect((await other.get(done.body.data.url)).status).toBe(404);
+  await other.get(done.body.data.url + '/thumbnail').expect(404);
+  // A destination with no native preview must not download an entire video to generate one.
+  await operator.get(done.body.data.url + '/thumbnail').expect(204);
   const published = await operator.post('/api/v1/data/sync').set(fieldHeaders).send({ ops: [{ c: 'media', op: 'upsert', id: 'field-' + id,
     d: { id: 'field-' + id, title: 'تغطية ميدانية', mediaType: 'VIDEO', url: done.body.data.url, tags: [] } }] });
   expect(published.body.results[0]).toMatchObject({ ok: true });

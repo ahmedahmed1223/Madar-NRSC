@@ -23,7 +23,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ACCEPTED_UPLOAD_TYPES, UploadedFile, canCorrectUploadFolder, discardMediaUpload, mediaTypeForMime, mediaUploadFolder, readMediaDuration, uploadDestinationFile, uploadMediaFile } from '../services/mediaUpload';
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
-import { MediaFolderBar, useMediaFolders } from '../components/media/MediaFolderBar';
+import { MediaFolderBar, MediaFolderSidebar, useMediaFolders } from '../components/media/MediaFolderBar';
 import { useLibraryDrop } from '../components/media/LibraryDrop';
 import { LibraryStorageFiles } from '../components/media/LibraryStorageFiles';
 import { assignedWorkOnly } from '../shared/assignedWork';
@@ -35,7 +35,12 @@ import { MediaQuoteDialog } from '../components/media/MediaQuoteDialog';
 import { ExternalLinkPanel } from '../components/common/ExternalLinkPanel';
 import { mediaRightsIssue, type MediaTranscriptSegment } from '../shared/mediaEditorial';
 import { MEDIA_STORAGE_SERVICES, TARGET_NAMES, type StorageLocations, type StorageStatus } from '../shared/storage';
-import { UploadCloud, Image as ImageIcon, Video, Music, FileText, Search, SlidersHorizontal, ChevronDown, Tag, Trash2, Eye, X, Copy, Check, Clock, HardDrive, Download, LayoutGrid, List } from 'lucide-react';
+import { MediaThumbnail } from '../components/media/MediaThumbnail';
+import { assetBytes, assetLink, AssetMenu, AssetOptions, byteLabel, CopyMediaLink, explorerAction, MediaInspector, stringList, useExplorerPreference } from '../components/media/MediaExplorer';
+import { stationsOf } from '../shared/stations';
+import { departmentsOf } from '../shared/departments';
+import { sharedTerminalEnabled } from '../services/sharedTerminal';
+import { Columns3, GalleryHorizontal, TableProperties, Star, PanelLeftOpen, Bookmark, UploadCloud, Image as ImageIcon, Video, Music, FileText, Search, SlidersHorizontal, ChevronDown, Tag, Trash2, Eye, X, Copy, Check, Clock, HardDrive, Download, LayoutGrid, List } from 'lucide-react';
 import { MediaAsset, MediaType, User } from '../types';
 
 /** Ask the library endpoint for an attachment. Preview and third-party links retain their original URL. */
@@ -52,9 +57,6 @@ function additionalStorageCopies({ primary, copies }: StorageLocations) {
     copy.target === primary.provider && copy.path === primary.path);
   return receipt < 0 ? copies : copies.filter((_, index) => index !== receipt);
 }
-
-/** «PDF», «MP3»… from a file name, for tiles without a picture. */
-const fileExtension = (name?: string) => (name && /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toUpperCase()) || '';
 
 /** A file name that may wrap after «_», «-» and «.» (long names otherwise break mid-word). */
 const breakable = (name = '') =>
@@ -90,9 +92,11 @@ const MEDIA_FILTERS = [
   { id: 'DOCUMENT', label: 'الوثائق' },
 ] as const;
 type MediaFilter = (typeof MEDIA_FILTERS)[number]['id'];
-type MediaOrder = 'library' | 'newest' | 'oldest' | 'name';
+type MediaOrder = 'library' | 'newest' | 'oldest' | 'name' | 'size' | 'duration';
 
 function mediaOrder(order: Exclude<MediaOrder, 'library'>, a: MediaAsset, b: MediaAsset): number {
+  if (order === 'size') return (assetBytes(b) ?? -1) - (assetBytes(a) ?? -1);
+  if (order === 'duration') return (b.durationSeconds ?? -1) - (a.durationSeconds ?? -1);
   if (order === 'name') return (a.title || a.fileName).localeCompare(b.title || b.fileName, 'ar', { numeric: true });
   return Number(!a.createdAt) - Number(!b.createdAt) ||
     (order === 'oldest' ? 1 : -1) * (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
@@ -118,19 +122,13 @@ const DURATION_PRESETS = [
   { label: '10 دقائق (600ث)', value: 600 },
 ];
 
-/** Thumbnail that shows the type icon while loading, when missing, or when the file fails. */
-const ThumbImage: React.FC<{ src?: string; alt: string; className: string; icon?: React.ReactNode }> = ({ src, alt, className, icon }) => {
-  const [state, setState] = React.useState<'loading' | 'ok' | 'failed'>(src ? 'loading' : 'failed');
-  React.useEffect(() => setState(src ? 'loading' : 'failed'), [src]);
-  return (
-    <>
-      {state !== 'ok' && icon && <span className="absolute inset-0 flex items-center justify-center text-slate-500 [&>svg]:w-10 [&>svg]:h-10">{icon}</span>}
-      {src && state !== 'failed' && (
-        <img src={src} alt={alt || ''} loading="lazy" onLoad={() => setState('ok')} onError={() => setState('failed')} className={`${className} ${state === 'ok' ? '' : 'opacity-0'}`} />
-      )}
-    </>
-  );
-};
+const viewModes = ['grid', 'list', 'details', 'gallery'] as const;
+type ExplorerView = (typeof viewModes)[number];
+const detailFields = { size: 'الحجم', date: 'تاريخ الرفع', person: 'الرافع', duration: 'المدة' };
+type ExtraFilters = { station: string; department: string; person: string; minSize: string; maxSize: string; minDuration: string; maxDuration: string };
+const noExtras: ExtraFilters = { station: '', department: '', person: '', minSize: '', maxSize: '', minDuration: '', maxDuration: '' };
+const inRange = (value: number | undefined, low: string, high: string, scale = 1) =>
+  (!low && !high) || (value != null && (!low || value >= Number(low) * scale) && (!high || value <= Number(high) * scale));
 
 export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   mediaAssets = [],
@@ -170,9 +168,35 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const advancedFiltersId = useId();
   const sourceFilter = useMediaStorageFilter(mediaAssets);
   const hasDateOrOrder = Boolean(uploadedFrom || uploadedTo) || order !== 'library';
-  const advancedFilterCount = Number(sourceFilter.source !== 'all') + Number(order !== 'library') + Number(Boolean(uploadedFrom || uploadedTo));
-  const [presentation, setPresentation] = useQueueFilter<'grid' | 'list'>(currentUser.id, 'media', 'view', 'grid', ['grid', 'list']);
-  const listView = presentation === 'list';
+  const scopeKey = 'madar.media.explorer:' + JSON.stringify([dataStore.workspaceDatabase(currentUser.id), currentUser.id, currentUser.stationId]);
+  const [extras, setExtras] = useState(noExtras);
+  const [favorites, saveFavorites] = useExplorerPreference<string[]>(scopeKey + ':stars', [], stringList);
+  const [queries, saveQueries] = useExplorerPreference<string[]>(scopeKey + ':queries', [], stringList);
+  const [columns, setColumns] = useExplorerPreference<string[]>(scopeKey + ':columns', Object.keys(detailFields), stringList);
+  const [tile, setTile] = useExplorerPreference<number>(scopeKey + ':size', 244,
+    (value): value is number => typeof value === 'number' && value >= 212 && value <= 392);
+  const [onlyStars, setOnlyStars] = useState(false);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; trigger: HTMLElement }>();
+  const closeMenu = React.useCallback(() => setMenu(undefined), []);
+  const [inspectId, inspect] = useState('');
+  const [presentation, setPresentation] = useQueueFilter<ExplorerView>(currentUser.id, 'media', 'view', 'grid', viewModes);
+  const listView = presentation !== 'grid';
+  const details = presentation === 'details';
+  const advancedFilterCount = Number(sourceFilter.source !== 'all') + Number(order !== 'library') + Number(Boolean(uploadedFrom || uploadedTo)) + Object.values(extras).filter(Boolean).length;
+  const favoriteIds = new Set(favorites);
+  const toggleStar = (id: string) => saveFavorites(favoriteIds.has(id) ? favorites.filter(item => item !== id) : [...favorites, id]);
+  const uploaders = new Map(apiService.getUsers().map(person => [person.id, person]));
+  const people = new Map<string, string>();
+  const departments = new Set<string>();
+  const stations = new Set<string>();
+  for (const asset of mediaAssets) {
+    const id = asset.uploadedById || asset.ownerId;
+    if (!id || people.has(id)) continue;
+    const person = uploaders.get(id);
+    people.set(id, asset.uploadedByName || asset.ownerName || person?.fullName || 'غير محدد');
+    if (person?.stationId) stations.add(person.stationId);
+    if (person?.departmentId) departments.add(person.departmentId);
+  }
   const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
   const batch = useLibraryDrop({ user: currentUser, canUpload, canOrganize: folders.canFileByDate,
     folder: folders.folder, label: folders.destinationName(folders.folder?.id ?? null) });
@@ -215,7 +239,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     setPreviewAsset(previous => previous ? mediaAssets.find(asset => asset.id === previous.id) || null : null);
   }, [mediaAssets]);
   const previewPlayer = useRef<HTMLMediaElement | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
+
   const reviewCue = /^review:(\d{1,6}):(.+)$/.exec(focusId || '');
   const reviewSecond = reviewCue && reviewCue[2] === previewAsset?.id ? Number(reviewCue[1]) : undefined;
   const seekReview = (element: HTMLMediaElement) => {
@@ -233,7 +257,18 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       }).catch(() => { if (!cancelled) notify({ type: 'warning', message: 'تعذّر تحميل نسخة التسليم.' }); });
       return () => { cancelled = true; };
     }
-    if (focusId && !focusId.startsWith('folder:')) void dataStore.loadReferences('media', [focusId]).catch(() => undefined);
+    if (!focusId || focusId.startsWith('folder:') || focusId.startsWith('storage/')) return;
+    if (mediaAssets.some(asset => asset.id === focusId)) return;
+    let cancelled = false;
+    void dataStore.loadReferences('media', [focusId]).then(rows => {
+      if (cancelled) return;
+      const item = rows.some(row => row.id === focusId && !row.d.deletedAt) && apiService.getMedia().find(row => row.id === focusId);
+      if (item) setPreviewAsset(item);
+      else notify({ type: 'warning', message: 'المادة غير متاحة أو خارج نطاق صلاحياتك.' });
+    }).catch(() => { if (!cancelled) notify({ type: 'warning', message: 'تعذّر فتح رابط المادة. تحقّق من اتصالك.' }); });
+    return () => { cancelled = true; };
+    // Resolve a linked record once on navigation, even outside the current page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusId]);
   useEffect(() => {
     if (!focusId) return;
@@ -527,25 +562,57 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     }
   };
 
-  const handleCopyUrl = (url: string) => {
-    // A full address colleagues can paste anywhere (the stored one is relative to «مدار»).
-    navigator.clipboard.writeText(url.startsWith('/') ? `${window.location.origin}${url}` : url);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2000);
+  const matchesExtras = (asset: MediaAsset) => {
+    const uploader = asset.uploadedById || asset.ownerId || '';
+    const person = uploaders.get(uploader);
+    return (!extras.station || person?.stationId === extras.station)
+      && (!extras.department || person?.departmentId === extras.department)
+      && (!extras.person || uploader === extras.person)
+      && inRange(assetBytes(asset), extras.minSize, extras.maxSize, 1024 ** 2)
+      && inRange(asset.durationSeconds, extras.minDuration, extras.maxDuration)
+      && (!onlyStars || favoriteIds.has(asset.id));
   };
-
   const filteredAssets = (mediaAssets || []).filter((a) => {
-    if (!inDayRange(a.createdAt, uploadedFrom, uploadedTo) || !folders.accepts(a) || !sourceFilter.accepts(a) || (selectedType !== 'ALL' && mediaFilterType(a) !== selectedType)) return false;
+    if (!matchesExtras(a) || !inDayRange(a.createdAt, uploadedFrom, uploadedTo) || (!onlyStars && !folders.accepts(a)) || !sourceFilter.accepts(a) || (selectedType !== 'ALL' && mediaFilterType(a) !== selectedType)) return false;
     if (searchQuery.trim()) {
       return matchesQuery(searchQuery, a.title, a.fileName, (a as any).originalName, a.description, a.tags || []);
     }
     return true;
   });
   if (order !== 'library') filteredAssets.sort((a, b) => mediaOrder(order, a, b));
-  const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}|${sourceFilter.source}|${folders.folder?.id ?? ''}|${folders.searchEverywhere}|${uploadedFrom}|${uploadedTo}|${order}`);
+  const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}|${sourceFilter.source}|${folders.folder?.id ?? ''}|${folders.searchEverywhere}|${uploadedFrom}|${uploadedTo}|${order}|${onlyStars}|${JSON.stringify(extras)}`);
   const [deletingSelection, setDeletingSelection] = useState(false);
   const [trashResults, setTrashResults] = useState<{ id: string; label: string; result: 'done' | 'blocked' | 'failed' }[]>([]);
-  const visibleSelectable = assetPage.visible.filter(folders.mayMove);
+  const visibleSelectable = assetPage.visible;
+  const picked = filteredAssets.filter(asset => folders.selected.has(asset.id));
+  const validSelection = picked.filter(asset => assetBytes(asset) != null);
+  const target = menu && assetPage.visible.find(asset => asset.id === menu.id);
+  const inspectorIndex = assetPage.visible.findIndex(asset => asset.id === inspectId);
+  const activeIndex = inspectorIndex < 0 && presentation === 'gallery' ? 0 : inspectorIndex;
+  const inspected = assetPage.visible[activeIndex];
+  const moveInspector = (delta: number) => {
+    const next = assetPage.visible[activeIndex + delta];
+    if (next) inspect(next.id);
+  };
+  const hideInspector = () => { inspect(''); if (presentation === 'gallery') setPresentation('list'); };
+  const quickLook = (id: string) => {
+    inspect(id);
+    requestAnimationFrame(() => {
+      const panel = explorerRef.current?.querySelector('aside');
+      if (panel && panel.getBoundingClientRect().top < 0) panel.scrollIntoView({ block: 'nearest' });
+    });
+  };
+  const explorerRef = useRef<HTMLDivElement>(null);
+  const clearFolderQuery = () => { setSearchQuery(''); setOnlyStars(false); inspect(''); };
+  const filterOptions = [
+    ['person', 'رافع الملف', [...people.entries()].map(([id, name]) => ({ id, name }))],
+    ['station', 'محطة الرافع', stationsOf(apiService.getSettings()).filter(x => stations.has(x.id))],
+    ['department', 'قسم الرافع', departmentsOf(apiService.getSettings()).filter(x => departments.has(x.id))],
+  ] as const;
+  const saveQuery = () => {
+    const value = searchQuery.trim();
+    saveQueries(queries.includes(value) ? queries.filter(x => x !== value) : [value, ...queries].slice(0, 20));
+  };
   const visibleSelected = visibleSelectable.filter(asset => folders.selected.has(asset.id)).length;
   const selectedForTrash = filteredAssets.filter(asset => folders.selected.has(asset.id) &&
     !asset.privateMessageMedia && canDeleteAsset(asset) && !usageCount(asset.id));
@@ -587,7 +654,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const typeCounts = { ALL: mediaAssets.length, IMAGE: 0, VIDEO: 0, AUDIO: 0, DOCUMENT: 0 };
   for (const asset of mediaAssets) typeCounts[mediaFilterType(asset)]++;
   const resetFilters = () => {
-    setSearchQuery(''); setSelectedType('ALL'); sourceFilter.setSource('all');
+    setExtras(noExtras); setOnlyStars(false); setSearchQuery(''); setSelectedType('ALL'); sourceFilter.setSource('all');
     setUploadedFrom(''); setUploadedTo(''); setOrder('library');
   };
   const hasMoreMedia = searchQuery.trim()
@@ -645,8 +712,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       </header>
 
       {RbacService.hasPermission(currentUser, 'media.view') && !assignedWorkOnly(p => RbacService.hasPermission(currentUser, p)) &&
-        <LibraryStorageFiles key={dayKey} />}
+        <LibraryStorageFiles key={dayKey} userId={currentUser.id} stationId={currentUser.stationId} />}
 
+      <div className="flex min-w-0 items-start gap-3">
+      <MediaFolderSidebar model={folders} clearSearch={clearFolderQuery} />
+      <div className="min-w-0 flex-1 space-y-3">
       <div role="group" aria-label="تصفية مكتبة الوسائط" className={isClassic
         ? '@container grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4'
         : '@container grid min-w-0 gap-2.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
@@ -756,6 +826,14 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             )}
           </>
         )}
+        {!sharedTerminalEnabled() && (!!searchQuery.trim() || queries.length > 0) && <div className="flex flex-wrap items-center gap-1 text-xs">
+          {searchQuery.trim() && <button type="button" className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 font-bold text-blue-800 hover:bg-blue-50"
+            aria-pressed={queries.includes(searchQuery.trim())} onClick={saveQuery}>
+            <Bookmark size={15} />{queries.includes(searchQuery.trim()) ? 'إزالة البحث المحفوظ' : 'حفظ البحث على الجهاز'}</button>}
+          {queries.length > 0 && <select aria-label="عمليات البحث المحفوظة" className="min-h-10 max-w-full rounded-lg border border-slate-200 bg-white px-2" value="" onChange={e => setSearchQuery(e.target.value)}>
+            <option value="" disabled>عمليات البحث المحفوظة</option>{queries.map(q => <option key={q}>{q}</option>)}
+          </select>}
+        </div>}
         <div id={advancedFiltersId} hidden={!showAdvancedFilters}>
           <div className="grid min-w-0 gap-3 border-t border-slate-200 pt-3 @lg:grid-cols-2 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] @4xl:items-end">
             <MediaSourceFilter value={sourceFilter.source} onChange={sourceFilter.setSource} />
@@ -764,6 +842,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 className={isClassic ? 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm' : 'min-h-11 rounded-xl border border-slate-200 bg-white ps-3 pe-8 text-sm'}>
                 <option value="library">ترتيب المكتبة</option><option value="newest">آخر المرفوعات</option>
                 <option value="oldest">الأقدم رفعًا</option><option value="name">اسم المادة</option>
+                <option value="size">الأكبر حجمًا</option><option value="duration">الأطول مدة</option>
               </select>
             </label>
             <div className="min-w-0 @lg:col-span-full @4xl:col-span-1">
@@ -771,6 +850,21 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 onFrom={setUploadedFrom} onTo={setUploadedTo} />
             </div>
           </div>
+          <div className="mt-3 grid gap-3 text-xs font-semibold text-slate-700 @lg:grid-cols-2 @4xl:grid-cols-3">
+            {filterOptions.map(([id, label, options]) => <label key={id} className="grid min-w-0 gap-1">{label}
+              <select value={extras[id]} onChange={event => setExtras({ ...extras, [id]: event.target.value })}
+                className="min-h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-2">
+                <option value="">الكل</option>{options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+              </select>
+            </label>)}
+            {([['الحجم (MB)', 'minSize', 'maxSize'], ['المدة بالثواني', 'minDuration', 'maxDuration']] as const).map(([label, from, to]) =>
+              <fieldset key={label} className="flex min-w-0 gap-1"><legend className="mb-1">{label}</legend>
+                {[from, to].map(key => <input key={key} type="number" min="0" step="any" value={extras[key]} placeholder={key === from ? 'من' : 'إلى'}
+                  aria-label={label + (key === from ? ' من' : ' إلى')} className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2"
+                  onChange={event => setExtras({ ...extras, [key]: event.target.value })} />)}
+              </fieldset>)}
+          </div>
+          {Object.values(extras).some(Boolean) && <button type="button" className="min-h-11 px-2 text-sm font-semibold text-blue-800" onClick={() => setExtras(noExtras)}>مسح فلاتر الرافع والحجم والمدة</button>}
           {hasDateOrOrder && <button type="button"
             className="mt-2 min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50"
             onClick={() => { setUploadedFrom(''); setUploadedTo(''); setOrder('library'); }}>إعادة ضبط الفترة والترتيب</button>}
@@ -782,7 +876,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         {sourceFilter.error && <div className="flex items-center gap-2 text-sm"><p role="alert" className="text-rose-800">{sourceFilter.error}</p><button type="button" onClick={sourceFilter.retry} className="min-h-11 rounded-lg px-2 font-bold text-blue-800">إعادة المحاولة</button></div>}
       </div>
 
-      <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} selectionBusy={deletingSelection}
+      <MediaFolderBar model={folders} clearSearch={clearFolderQuery} selectionBusy={deletingSelection}
         today={{ path: today, id: todayId, activate: () => {
           if (todayId) { resetFilters(); folders.open(todayId); }
           else handleOpenUpload(undefined, undefined, true);
@@ -798,11 +892,17 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             : 'المواد المطابقة' + (hasMoreMedia ? ' المحمّلة' : '') + ': ' + filteredAssets.length}
           </p>}
         </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {presentation === 'grid' && <input type="range" min={212} max={392} step={4} value={tile} title="حجم المصغرات" aria-label="حجم المصغرات"
+          className="h-10 w-24 accent-blue-700" onChange={e => setTile(e.currentTarget.valueAsNumber)} onDoubleClick={() => setTile(244)} />}
+        <button type="button" className={explorerAction} title="الملفات المفضلة في كل المجلدات" aria-label="الملفات المفضلة" aria-pressed={onlyStars}
+          onClick={() => setOnlyStars(!onlyStars)}><Star size={17} fill={onlyStars ? 'currentColor' : 'none'} /></button>
         <div role="group" aria-label="طريقة عرض المواد" className={isClassic ? 'flex rounded-lg border border-slate-200 bg-white p-0.5' : 'inline-flex gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1'}>
           {([
             ['grid', 'عرض الصور المصغّرة', LayoutGrid], ['list', 'عرض القائمة', List],
+            ['details', 'جدول التفاصيل', TableProperties], ['gallery', 'معرض المعاينة', GalleryHorizontal],
           ] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-label={label} title={label}
-            aria-pressed={presentation === id} onClick={() => setPresentation(id)}
+            aria-pressed={presentation === id} onClick={() => { inspect(''); setPresentation(id); }}
             className={isClassic
               ? 'grid size-11 place-items-center rounded-md text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:bg-blue-100 aria-pressed:text-blue-900'
               : 'grid size-11 sm:size-9 place-items-center rounded-lg text-slate-700 hover:bg-white focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:bg-blue-600 aria-pressed:text-white aria-pressed:shadow-2xs transition-colors'}>
@@ -810,6 +910,14 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           </button>)}
         </div>
       </div>
+      </div>
+      {details && <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700">
+        <span className="inline-flex items-center gap-1 font-bold"><Columns3 size={15} />أعمدة التفاصيل</span>
+        {Object.entries(detailFields).map(([key, label]) => <label key={key} className="inline-flex min-h-10 items-center gap-1">
+          <input type="checkbox" checked={columns.includes(key)} onChange={() => setColumns(columns.includes(key) ? columns.filter(field => field !== key) : [...columns, key])} />{label}</label>)}
+      </div>}
+      {onlyStars && <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-50 px-3 text-sm text-blue-800" onClick={() => setOnlyStars(false)}>
+        المفضلة من كل المجلدات <X size={15} aria-label="مسح الفلتر" /></button>}
       {folders.selecting && <div role="group" aria-label="إجراءات الوسائط المحددة"
         className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1 sm:static">
         <SelectionCheckbox label="تحديد المواد المعروضة" showLabel checked={visibleSelected > 0 && visibleSelected === visibleSelectable.length}
@@ -817,6 +925,12 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           onChange={toggleVisibleSelection} />
         {folders.selected.size > 0 && <button type="button" onClick={() => folders.setSelected(new Set())} disabled={deletingSelection || folders.moving}
           className="min-h-11 rounded-lg px-2 text-sm font-semibold hover:bg-slate-50">إلغاء التحديد</button>}
+        {picked.length > 0 && <>
+          <CopyMediaLink withText label="نسخ روابط المحدد" links={picked.map(asset => assetLink(asset.id))}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-bold text-blue-800 hover:bg-blue-50" />
+          <span className="text-xs tabular-nums">{picked.length} محددة ضمن النتائج {validSelection.length === picked.length &&
+            <bdi>· {byteLabel(picked.reduce((sum, item) => sum + (assetBytes(item) || 0), 0))}</bdi>}</span>
+        </>}
         <button type="button" disabled={deletingSelection || folders.moving || !selectedForTrash.length} onClick={() => void trashSelected()}
           className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
           <Trash2 size={16} aria-hidden /> نقل المحدد إلى السلة{selectedForTrash.length ? ' (' + selectedForTrash.length + ')' : ''}
@@ -832,54 +946,64 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             onClick={() => void trashSelected(row.id)}>إعادة محاولة نقل {row.label}</button>}
         </li>)}</ul>
       </section>}
+      <div ref={explorerRef} className="@container/explorer min-w-0" onKeyDown={event => {
+        if (!inspected || event.altKey || event.ctrlKey || event.metaKey || (event.target as Element).closest('input, select, textarea, video, audio, form, [contenteditable]')) return;
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); moveInspector(event.key === 'ArrowLeft' ? 1 : -1); }
+        if (event.key === 'Escape') hideInspector();
+      }}>
+      <div className={inspected ? 'grid min-w-0 items-start gap-3 @4xl/explorer:grid-cols-[minmax(0,1fr)_minmax(18rem,39%)]' : ''}>
+      {inspected && <div className="min-w-0 @4xl/explorer:sticky @4xl/explorer:top-2 @4xl/explorer:col-start-2 @4xl/explorer:row-start-1">
+        <MediaInspector asset={inspected} index={activeIndex} total={assetPage.visible.length}
+          step={moveInspector} close={hideInspector} open={() => setPreviewAsset(inspected)}>
+          <MediaStorageBadge location={sourceFilter.location(inspected) ?? visibleStorage.location(inspected)}
+            external={!mediaUploadId(inspected) && /^https?:\/\//i.test(inspected.fileUrl || inspected.url || '')} />
+          {usageCount(inspected.id) > 0 && <p className="text-xs text-slate-700">مستخدمة في {usageCount(inspected.id)} من سجلات الإنتاج</p>}
+          {canOpenProjects && (inspected.fileUrl || inspected.url) && ['VIDEO', 'AUDIO'].includes(inspected.mediaType) &&
+            <AddMediaToProject key={inspected.id} source={{ source: 'library', mediaId: inspected.id }} durationSeconds={inspected.durationSeconds} />}
+        </MediaInspector>
+      </div>}
       <div aria-label="مواد مكتبة الوسائط" role="region" data-media-view={presentation}
+        style={listView ? undefined : { gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,' + tile + 'px),1fr))' }}
         className={listView
-          ? (isClassic ? 'divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white' : 'divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs')
-          : 'grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr))] min-[100rem]:[grid-template-columns:repeat(auto-fill,minmax(12rem,1fr))]'}>
+          ? '@container min-w-0 divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white'
+          : 'grid min-w-0 gap-3'}>
+        {details && <div className="hidden items-center gap-2 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 @4xl:flex">
+          <span className="flex-1">المادة</span>
+          {Object.entries(detailFields).filter(([key]) => columns.includes(key)).map(([key, label]) =>
+            <span key={key} className={key === 'date' || key === 'person' ? 'w-24' : 'w-16'}>{label}</span>)}
+          <span className="w-48">الإجراءات</span>
+        </div>}
         {assetPage.visible.map((asset) => (
           <article
             key={asset.id}
+            data-inspected={asset.id === inspected?.id || undefined}
+            onContextMenu={event => {
+              const trigger = event.currentTarget.querySelector<HTMLElement>('[data-asset-options]');
+              if (!trigger || (event.target as HTMLElement).closest('a')) return;
+              event.preventDefault();
+              setMenu({ id: asset.id, x: event.clientX, y: event.clientY, trigger });
+            }}
             draggable={!deletingSelection && folders.mayMove(asset)}
             onDragStart={event => {
               if (!folders.mayMove(asset)) { event.preventDefault(); return; }
-              const ids = folders.selected.has(asset.id) ? Array.from(folders.selected) : [asset.id];
+              const ids = folders.selected.has(asset.id) ? mediaAssets.filter(row => folders.selected.has(row.id) && folders.mayMove(row)).map(row => row.id) : [asset.id];
               event.dataTransfer.setData('application/x-madar-media-ids', JSON.stringify(ids));
               event.dataTransfer.effectAllowed = 'move';
             }}
-            className={listView ? 'grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 px-2 py-2 sm:grid-cols-[6rem_minmax(0,1fr)] sm:items-center sm:px-3'
-              : isClassic
-                ? 'flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white hover:border-blue-300'
-                : 'flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs hover:border-blue-300 hover:shadow-sm transition-all'}
+            className={'data-[inspected=true]:bg-blue-50 data-[inspected=true]:ring-1 data-[inspected=true]:ring-inset data-[inspected=true]:ring-blue-300 ' + (listView
+              ? 'grid min-w-0 grid-cols-[4.25rem_minmax(0,1fr)] items-center gap-x-2 px-2 py-2 @xl:px-3'
+              : 'flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors hover:border-blue-300')}
           >
-               {folders.selecting && folders.mayMove(asset) && <div className="col-span-full flex items-center gap-1 border-b border-slate-200 px-2 text-xs font-semibold">
+            {folders.selecting && <div className="col-span-full flex items-center gap-1 border-b border-slate-200 px-2 text-xs font-semibold">
               <SelectionCheckbox label={'تحديد ' + (asset.title || asset.fileName)} checked={folders.selected.has(asset.id)}
                 onChange={() => folders.toggle(asset.id)} disabled={deletingSelection || folders.moving} />
               <span aria-hidden="true">تحديد</span>
             </div>}
-            {/* Visual Thumbnail */}
-            <div className={'theme-fixed relative flex aspect-video items-center justify-center overflow-hidden bg-slate-900 ' + (listView ? 'mt-1 rounded-md sm:mt-0' : '')}>
-              {asset.mediaType === 'IMAGE' ? (
-                <ThumbImage src={asset.fileUrl || asset.url} alt={asset.title} icon={getMediaIcon('IMAGE')} className="w-full h-full object-cover" />
-              ) : asset.mediaType === 'VIDEO' ? (
-                <div className="w-full h-full relative flex items-center justify-center bg-slate-950">
-                  <ThumbImage src={(asset as any).thumbnailUrl || (asset as any).posterUrl} alt="" className="w-full h-full object-cover opacity-60" />
-                  <div className={'absolute flex items-center justify-center rounded-full bg-blue-600/90 text-white ' + (listView ? 'size-6' : 'size-11')}>
-                    <Video className={listView ? 'size-3.5' : 'size-5'} aria-hidden="true" />
-                  </div>
-                </div>
-              ) : (
-                <div className={'flex flex-col items-center text-center text-slate-500 ' + (listView ? 'gap-0 [&_svg]:size-4' : 'gap-2 p-4')}>
-                  <div className={listView ? 'text-blue-400' : 'rounded-2xl bg-slate-800 p-3 text-blue-400'}>
-                    {getMediaIcon(asset.mediaType)}
-                  </div>
-                  {!listView && fileExtension(asset.fileName) && (
-                    <span className="text-xs font-mono font-bold text-slate-300" dir="ltr">
-                      {fileExtension(asset.fileName)}
-                    </span>
-                  )}
-                </div>
-              )}
-
+            <button type="button" aria-label={'معاينة سريعة · ' + (asset.title || asset.fileName)}
+              title="معاينة سريعة · Space" aria-pressed={asset.id === inspected?.id}
+              onClick={() => asset.id === inspected?.id && presentation !== 'gallery' ? hideInspector() : quickLook(asset.id)}
+              className={'theme-fixed relative flex aspect-video items-center justify-center overflow-hidden bg-slate-900 ' + (listView ? 'rounded-md' : '')}>
+              <MediaThumbnail asset={asset} className="h-full w-full object-cover" icon={getMediaIcon(asset.mediaType)} />
               {!listView && <div className="absolute start-2 top-2">
                 <Badge variant="default" size="sm">
                   {MEDIA_TYPE_NAMES[asset.mediaType] || 'وثيقة'}
@@ -893,11 +1017,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                   {((asset.durationSeconds ?? 0) % 60).toString().padStart(2, '0')}
                 </div>
               )}
-            </div>
+            </button>
 
             {/* Content info */}
-            <div className={listView ? 'grid min-w-0 gap-1 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3' : 'flex flex-1 flex-col justify-between gap-2 p-3'}>
-              <div className="min-w-0">
+            <div className={listView ? 'grid min-w-0 gap-1 @2xl:flex @2xl:items-center @2xl:gap-2' : 'flex flex-1 flex-col justify-between gap-2 p-3'}>
+              <div className="min-w-0 flex-1">
                 <h3 className="text-sm font-bold leading-snug">
                   <button
                     type="button"
@@ -905,6 +1029,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                       event.currentTarget.focus({ preventScroll: true });
                       setPreviewAsset(asset);
                     }}
+                    onKeyDown={event => { if (event.key === ' ') { event.preventDefault(); quickLook(asset.id); } }}
+                    aria-keyshortcuts="Space"
                     aria-label={`معاينة المادة: ${asset.title || asset.fileName}`}
                     title="معاينة المادة"
                     className="w-full min-h-11 flex items-center justify-between gap-2 text-start rounded-lg text-slate-800 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500"
@@ -934,7 +1060,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                     {usageCount(asset.id) > 0 && <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700">مستخدمة في {usageCount(asset.id)}</span>}
                   </div>
                 )}
-                {asset.tags && asset.tags.length > 0 && (
+                {!listView && asset.tags && asset.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1 mt-2">
                     {asset.tags.map((tg) => (
                       <button
@@ -951,18 +1077,28 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 )}
               </div>
 
-              <div className={'flex min-w-0 items-center justify-between gap-1 text-xs text-slate-600 ' + (listView ? '' : 'border-t border-slate-100 pt-1.5')}>
-                <span className="text-2xs truncate max-w-[120px]" title={asset.uploadedByName}>
-                  {asset.uploadedByName || 'النظام'}
-                </span>
-                <div className="flex items-center gap-1">
+              {details && <div className="flex min-w-0 flex-wrap gap-2 text-xs text-slate-600 @4xl:contents">
+                {columns.includes('size') && <bdi className="tabular-nums @4xl:w-16" title="الحجم">{byteLabel(assetBytes(asset))}</bdi>}
+                {columns.includes('date') && <bdi className="@4xl:w-24" title="تاريخ الرفع">{asset.createdAt && Number.isFinite(Date.parse(asset.createdAt)) ? new Date(asset.createdAt).toLocaleDateString('ar-EG', { timeZone: zone }) : '—'}</bdi>}
+                {columns.includes('person') && <span className="truncate @4xl:w-24" title={asset.uploadedByName}>{asset.uploadedByName || asset.ownerName || 'النظام'}</span>}
+                {columns.includes('duration') && <bdi className="tabular-nums @4xl:w-16" title="المدة">{asset.durationSeconds ? Math.floor(asset.durationSeconds / 60) + ':' + Math.floor(asset.durationSeconds % 60).toString().padStart(2, '0') : '—'}</bdi>}
+              </div>}
+              {!details && !listView && <span className="truncate text-xs text-slate-600">{asset.uploadedByName || asset.ownerName || 'النظام'}</span>}
+              <div className={'flex min-w-0 flex-wrap items-center text-xs text-slate-600 ' + (listView ? 'justify-end @4xl:w-48' : 'justify-between border-t border-slate-100 pt-1')}>
+                  <AssetOptions name={asset.title || asset.fileName} favorite={favoriteIds.has(asset.id)} toggle={() => toggleStar(asset.id)}
+                    expanded={menu?.id === asset.id}
+                    open={trigger => {
+                      const rect = trigger.getBoundingClientRect();
+                      setMenu(menu?.id === asset.id ? undefined : { id: asset.id, x: rect.right, y: rect.bottom, trigger });
+                    }} />
+                  <CopyMediaLink label={'نسخ الرابط · ' + (asset.title || asset.fileName)} links={[assetLink(asset.id)]} />
                   {(asset.fileUrl || asset.url) && (
                     <a
                       href={downloadHref(asset.fileUrl || asset.url)}
                       download={asset.originalName || asset.fileName || true}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="size-11 inline-flex items-center justify-center text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded-lg transition-colors"
+                      className={explorerAction}
                       title="تنزيل الملف"
                       aria-label={`تنزيل ${asset.title || asset.fileName}`}
                     >
@@ -980,14 +1116,13 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                       const action = asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات';
                       if (await confirmDialog({ title: action, message, confirmLabel: action, danger: true })) onDeleteMedia(asset.id);
                     }}
-                    className="size-11 inline-flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                    className={explorerAction + " hover:bg-rose-50 hover:text-rose-700"}
                     title={asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات'}
                     aria-label={`${asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات'}: ${asset.title || asset.fileName}`}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
                   )}
-                </div>
               </div>
             </div>
           </article>
@@ -1006,8 +1141,21 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           </div>
         )}
       </div>
+      </div>
+      </div>
+      {menu && target && <AssetMenu anchor={menu} onClose={closeMenu}>
+        <button type="button" onClick={() => { closeMenu(); quickLook(target.id); }}><PanelLeftOpen size={16} />معاينة سريعة</button>
+        <button type="button" onClick={() => { closeMenu(); setPreviewAsset(target); }}><Eye size={16} />التفاصيل والتحرير</button>
+        <button type="button" onClick={() => { toggleStar(target.id); closeMenu(); }}><Star size={16} />{favoriteIds.has(target.id) ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}</button>
+        <CopyMediaLink label="نسخ رابط المادة" links={[assetLink(target.id)]} className="text-start" withText />
+        {(target.fileUrl || target.url) && <a href={downloadHref(target.fileUrl || target.url)} download={target.originalName || target.fileName || true}
+          target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-2 rounded-lg px-3 hover:bg-slate-100"><Download size={16} />تنزيل الملف</a>}
+      </AssetMenu>}
       <ShowMore remaining={assetPage.remaining} onMore={assetPage.showMore} onAll={assetPage.showAll} noun="مادة" />
       <CollectionPager collection="media" query={searchQuery} noun="المواد" />
+
+      </div>
+      </div>
 
       {(destinationsOpen || storageFocus) && <MediaDestinations key={focusId || 'destinations'} initial={storageFocus} userId={currentUser.id} onClose={closeDestinations}
         isAdmin={canConfigureStorage}
@@ -1618,14 +1766,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                   تنزيل الملف
                 </a>
               )}
-              <button
-                type="button"
-                onClick={() => handleCopyUrl(previewAsset.fileUrl || previewAsset.url || '')}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors"
-              >
-                {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
-                {copiedLink ? 'تم نسخ الرابط' : 'نسخ رابط الملف'}
-              </button>
+              <CopyMediaLink links={[assetLink(previewAsset.id)]} label="نسخ رابط الملف" withText
+                className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:bg-slate-100" />
               </div>
 
               <div className="flex flex-wrap items-center gap-2">

@@ -9,7 +9,7 @@ import {
 } from './mediaDestinations';
 import { safeFileName } from '../shared/storage';
 import { nativeStoragePrefix, publicStorageAccounts } from './mediaStorageAccounts';
-import { readNativeDestination } from './nativeMediaDestination';
+import { readNativeDestination, thumbnailNativeDestination } from './nativeMediaDestination';
 import { sha256Of } from './uploadIntegrity';
 import { MEDIA_FILE_URL_PREFIX, UploadError } from './uploads';
 import type { User } from '../types';
@@ -106,6 +106,14 @@ function allowedDestination(db: NewsroomDatabase, req: Request, reference: Media
 export function managedMediaPlace(db: NewsroomDatabase, req: Request, record: UploadRecord, reference = managedMediaReference(db, record)) {
   const destination = reference && allowedDestination(db, req, reference);
   return reference && destination ? mediaDestinationPlace(db, destination, reference.folder, reference.name) : undefined;
+}
+
+/** The same binding and station permissions as opening a managed file. */
+export async function managedMediaThumbnail(db: NewsroomDatabase, req: Request, reference: MediaDestinationReference) {
+  const destination = allowedDestination(db, req, reference);
+  if (!destination) throw new UploadError(404, 'وجهة تخزين الملف غير متاحة لحسابك أو تغيّر إعدادها');
+  if (!destination.remote.startsWith(nativeStoragePrefix)) return null;
+  return thumbnailNativeDestination(db, destination, reference.folder, reference.name).catch(() => null);
 }
 
 export async function commitManagedMedia(db: NewsroomDatabase, destination: MediaDestination, folder: string, localFile: string, record: UploadRecord) {

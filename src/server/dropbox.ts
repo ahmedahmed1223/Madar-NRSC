@@ -501,6 +501,16 @@ export class DropboxClient {
     return this.storageRaw(`${this.hosts.content}/2/files/download`, { headers, signal });
   }
 
+  /** Use the same account namespace and team member as the authorized listing. */
+  async thumbnail(path: string): Promise<Response> {
+    return this.storageRaw(`${this.hosts.content}/2/files/get_thumbnail_v2`, {
+      headers: { 'dropbox-api-arg': headerJson({
+        resource: { '.tag': 'path', path }, format: 'jpeg', size: 'w256h256', mode: 'bestfit',
+      }) },
+      signal: AbortSignal.timeout(10_000),
+    });
+  }
+
   async verifyTeamContentRead(path: string, signal: AbortSignal): Promise<void> {
     const res = await this.storageRaw(`${this.hosts.content}/2/files/download`, {
       headers: { 'dropbox-api-arg': headerJson({ path }), range: 'bytes=0-0' }, signal,
