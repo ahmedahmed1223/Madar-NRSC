@@ -198,6 +198,36 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     if (person?.departmentId) departments.add(person.departmentId);
   }
   const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
+  // A held touch selects a card; a scrolling gesture or a normal tap keeps its usual behavior.
+  const mediaPressRef = React.useRef<{ id: string; pointerId: number; x: number; y: number; timer: number } | null>(null);
+  const suppressMediaClick = React.useRef<{ id: string; until: number } | null>(null);
+  const cancelMediaPress = React.useCallback(() => {
+    if (mediaPressRef.current) window.clearTimeout(mediaPressRef.current.timer);
+    mediaPressRef.current = null;
+  }, []);
+  useEffect(() => cancelMediaPress, [cancelMediaPress]);
+  const startMediaPress = (event: React.PointerEvent<HTMLElement>, id: string) => {
+    suppressMediaClick.current = null;
+    if (event.pointerType !== 'touch' || !event.isPrimary || folders.moving || deletingSelection) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('button, a, input, select, textarea') && !target.closest('[data-media-press-target]')) return;
+    cancelMediaPress();
+    const timer = window.setTimeout(() => {
+      if (!folders.selecting) folders.toggleSelectionMode();
+      folders.setSelected(previous => new Set([...previous, id]));
+      suppressMediaClick.current = { id, until: Infinity };
+      mediaPressRef.current = null;
+    }, 500);
+    mediaPressRef.current = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY, timer };
+  };
+  const finishMediaPress = (id: string) => {
+    cancelMediaPress();
+    if (suppressMediaClick.current?.id === id) suppressMediaClick.current.until = Date.now() + 800;
+  };
+  const moveMediaPress = (event: React.PointerEvent<HTMLElement>) => {
+    const press = mediaPressRef.current;
+    if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelMediaPress();
+  };
   const batch = useLibraryDrop({ user: currentUser, canUpload, canOrganize: folders.canFileByDate,
     folder: folders.folder, label: folders.destinationName(folders.folder?.id ?? null) });
   const dayKey = 'madar.media.day:' + JSON.stringify([dataStore.workspaceDatabase(currentUser.id), currentUser.id, currentUser.stationId]);
@@ -977,7 +1007,19 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           <article
             key={asset.id}
             data-inspected={asset.id === inspected?.id || undefined}
+            onPointerDown={event => startMediaPress(event, asset.id)}
+            onPointerMove={moveMediaPress}
+            onPointerUp={() => finishMediaPress(asset.id)}
+            onPointerCancel={() => finishMediaPress(asset.id)}
+            onPointerLeave={() => finishMediaPress(asset.id)}
+            onClickCapture={event => {
+              const held = suppressMediaClick.current;
+              if (held?.id === asset.id && held.until >= Date.now()) {
+                event.preventDefault(); event.stopPropagation(); suppressMediaClick.current = null;
+              }
+            }}
             onContextMenu={event => {
+              if (mediaPressRef.current?.id === asset.id || (suppressMediaClick.current?.id === asset.id && suppressMediaClick.current.until >= Date.now())) { event.preventDefault(); return; }
               const trigger = event.currentTarget.querySelector<HTMLElement>('[data-asset-options]');
               if (!trigger || (event.target as HTMLElement).closest('a')) return;
               event.preventDefault();
@@ -999,7 +1041,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 onChange={() => folders.toggle(asset.id)} disabled={deletingSelection || folders.moving} />
               <span aria-hidden="true">تحديد</span>
             </div>}
-            <button type="button" aria-label={'معاينة سريعة · ' + (asset.title || asset.fileName)}
+            <button type="button" data-media-press-target aria-label={'معاينة سريعة · ' + (asset.title || asset.fileName)}
               title="معاينة سريعة · Space" aria-pressed={asset.id === inspected?.id}
               onClick={() => asset.id === inspected?.id && presentation !== 'gallery' ? hideInspector() : quickLook(asset.id)}
               className={'theme-fixed relative flex aspect-video items-center justify-center overflow-hidden bg-slate-900 ' + (listView ? 'rounded-md' : '')}>
@@ -1030,6 +1072,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                       setPreviewAsset(asset);
                     }}
                     onKeyDown={event => { if (event.key === ' ') { event.preventDefault(); quickLook(asset.id); } }}
+                    data-media-press-target
                     aria-keyshortcuts="Space"
                     aria-label={`معاينة المادة: ${asset.title || asset.fileName}`}
                     title="معاينة المادة"

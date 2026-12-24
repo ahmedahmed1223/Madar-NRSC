@@ -92,8 +92,9 @@ export function rosterEntryError(e: any, departments?: readonly Department[]): s
   if (!SHIFTS.some((s) => s.id === e.shift)) return 'الوردية غير معروفة';
   if (typeof e.userId !== 'string' || !e.userId) return 'يجب اختيار الموظف';
   if (e.id !== rosterEntryId(e)) return 'معرّف المناوبة غير متطابق';
-  if (['generatedFrom', 'startTime', 'endTime', 'shiftTypeId', 'shiftLabel'].some(key => e[key] !== undefined)) {
-    return 'الساعات المخصصة تُحفظ في خطة الدوام، وليس في سجل الوردية اليدوي.';
+  if (e.generatedFrom !== undefined || e.shiftTypeId !== undefined) return 'لا يمكن إنشاء مناوبة خطة متكررة يدوياً.';
+  if ([e.startTime,e.endTime,e.shiftLabel].some(value=>value!==undefined)) {
+    if (rosterClockMinutes(e.startTime) === null || rosterClockMinutes(e.endTime) === null || !rosterHours(e) || typeof e.shiftLabel !== 'string' || !e.shiftLabel.trim() || e.shiftLabel.length > 80 || shiftAtClock(e.startTime) !== e.shift) return 'اسم المناوبة المخصصة وساعاتها غير صالحة.';
   }
   return null;
 }

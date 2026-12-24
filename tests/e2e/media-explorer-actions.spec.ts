@@ -48,3 +48,35 @@ test('registered media keeps a permission-scoped share link and explorer prefere
     await close();
   }
 });
+test('mobile long press selects a material without opening its quick preview', async ({ browser }) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    const id = 'explorer-touch-pdf';
+    const title = 'وثيقة تحديد باللمس';
+    const write = await page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'media', op: 'upsert', id, d: {
+        id, title, fileName: 'touch-fixture.pdf', mediaType: 'PDF', mimeType: 'application/pdf', url: '/touch-fixture.pdf', tags: [],
+      } }] },
+    });
+    expect((await write.json()).results[0]).toMatchObject({ ok: true });
+    await page.goto('/media');
+    const tile = page.getByRole('button', { name: `معاينة سريعة · ${title}`, exact: true });
+    await expect(tile).toBeVisible();
+    const touch = { pointerType: 'touch', pointerId: 2, isPrimary: true, clientX: 100, clientY: 100, bubbles: true };
+    await tile.dispatchEvent('pointerdown', touch);
+    await tile.dispatchEvent('pointermove', { ...touch, clientY: 145 });
+    await expect(page.getByRole('checkbox', { name: `تحديد ${title}`, exact: true })).toHaveCount(0);
+    await tile.dispatchEvent('pointerup', touch);
+    await tile.dispatchEvent('pointerdown', touch);
+    const selected = page.getByRole('checkbox', { name: `تحديد ${title}`, exact: true });
+    await expect(selected).toBeChecked();
+    await tile.dispatchEvent('pointerup', touch);
+    await tile.dispatchEvent('click');
+    await expect(page.getByRole('complementary', { name: 'المعاينة السريعة' })).toHaveCount(0);
+    await expect(selected).toBeChecked();
+    await expect(page.getByRole('button', { name: 'نسخ روابط المحدد' })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+});

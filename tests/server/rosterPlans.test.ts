@@ -45,6 +45,14 @@ it('limits recurring roster writes by scope and preserves effective schedule his
       employeeId: 'usr-5', startsOn: future, intervalWeeks: 1, slots: [slot] };
     expect((await save(outsider, shift)).code).toBe('FORBIDDEN');
     expect((await save(head, shift)).ok).toBe(true);
+    const manual = (userId:string,dept:string,day:string) => ({id:[day,dept,'NIGHT',userId].join(':'),date:day,departmentId:dept,userId,userName:'test',shift:'NIGHT',startTime:'22:15',endTime:'03:30',shiftLabel:'مناوبة مخصصة'});
+    const saveManual=async(agent:typeof head,row:ReturnType<typeof manual>)=>(await agent.post('/api/v1/data/sync').set('X-NRCS-Client','web').send({ops:[{c:'roster',op:'upsert',id:row.id,d:row}]}).expect(200)).body.results[0];
+    const manualDate=addDaysIso(today,1);
+    expect((await saveManual(head,manual('usr-5',departmentId,manualDate))).ok).toBe(true);
+    expect((await saveManual(head,manual('usr-2',departmentId,manualDate))).code).toBe('FORBIDDEN');
+    expect((await saveManual(head,manual('usr-5','montage',manualDate))).code).toBe('FORBIDDEN');
+    expect((await saveManual(outsider,manual('usr-5',departmentId,addDaysIso(manualDate,1)))).code).toBe('FORBIDDEN');
+    expect(projectDatabaseRoster(db,manualDate,manualDate).find(row=>row.userId==='usr-5')).toMatchObject({startTime:'22:15',endTime:'03:30'});
     const hidden = (await outsider.get('/api/v1/data').expect(200)).body.collections.rosterPlans ?? [];
     expect(hidden).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: shift.id })]));
     const hiddenEdit = await save(outsider, { ...shift, stationId: 'beirut' }, 1);

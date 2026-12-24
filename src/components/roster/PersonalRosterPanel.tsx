@@ -1,3 +1,5 @@
+import { LeaveBadge } from './RosterLeavePanel';
+import { leaveOverlapsShift, type LeavePeriod } from '../../shared/rosterLeaves';
 import { useId, useState } from 'react';
 import { ChevronLeft, ChevronRight, CloudDownload } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
@@ -35,12 +37,13 @@ function CalendarRange({ from, to }: RosterDateRange) {
   </>;
 }
 
-export function PersonalRosterPanel({ calendar, zone, result, retry, embedded }: {
+export function PersonalRosterPanel({ calendar, zone, result, retry, embedded, approvedLeaves = [] }: {
   calendar: ReturnType<typeof useRosterPeriod>;
   zone: string;
   result?: PersonalRosterDisplay;
   retry?: () => void;
   embedded?: boolean;
+  approvedLeaves?: LeavePeriod[];
 }) {
   const titleId = useId();
   const { range, today, period, setPeriod, move, reset } = calendar;
@@ -84,6 +87,7 @@ export function PersonalRosterPanel({ calendar, zone, result, retry, embedded }:
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-2 break-words font-bold text-slate-900">
               <span>{shift.label}{shift.isLead && ' · مسؤول الوردية'}</span>
+              {approvedLeaves.some(leave => leaveOverlapsShift(leave, { date: shift.date, shift: 'MORNING', startTime: shift.start, endTime: shift.end })) && <LeaveBadge />}
               {shift.date === today && <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-2xs font-bold text-blue-800">اليوم</span>}
             </p>
             <p className="mt-0.5 break-words text-xs text-slate-600">{[shift.departmentLabel, shift.stationLabel].filter(Boolean).join(' · ')}</p>

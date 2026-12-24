@@ -38,6 +38,17 @@ describe('tomorrow shift gaps', () => {
     expect(shiftCoverageGaps({ ...input, roster: [...nearby, next] })).toEqual([]);
   });
 
+  it('subtracts partial approved leave from covered minutes and excludes absent replacements',()=>{
+    const input={date,stations:[station],users:[user('editor','newsroom'),user('control','control'),user('helper','control'),user('montage','montage')],bulletins:[{...main,startTime:'17:00',plannedSeconds:3600}],episodes:[],tasks:[],cards:[],roster:[entry('editor','newsroom',date,'EVENING'),entry('control','control',date,'EVENING'),entry('montage','montage',date,'EVENING')]};
+    expect(shiftCoverageGaps(input)).toEqual([]);
+    const approvedLeaves=[{userId:'control',from:date,to:date,start:'17:30',end:'17:45'},{userId:'helper',from:date,to:date}];
+    const gaps=shiftCoverageGaps({...input,approvedLeaves});
+    expect(gaps.map(g=>g.departmentId)).toEqual(['control']);
+    expect(gaps[0].suggestions.map(u=>u.id)).not.toContain('helper');
+    const late=[{...approvedLeaves[0],start:'18:00',end:'19:00'}];
+    expect(shiftCoverageGaps({...input,approvedLeaves:late})).toEqual([]);
+  });
+
   it('notifies the supervisors responsible for the affected station', () => {
     const people = [user('local', 'newsroom', { role: 'STATION_MANAGER' }), user('elsewhere', 'newsroom', { role: 'STATION_MANAGER', stationId: 'other' }),
       user('region', 'newsroom', { role: 'GENERAL_MANAGER', stationId: 'other', managedGroupIds: ['group'] })];
