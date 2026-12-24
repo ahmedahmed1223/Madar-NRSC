@@ -31,7 +31,7 @@ import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
 import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
-import { type AirControlAction, airRecoveryWait, recoveryReasonError, canControlOnAir, CUE_PRESETS, Cue, formatClock, liveTiming, PRESENTER_INSTRUCTIONS } from '../shared/onair';
+import { type AirControlAction, recoveryReasonError, canControlOnAir, CUE_PRESETS, Cue, formatClock, liveTiming, PRESENTER_INSTRUCTIONS } from '../shared/onair';
 import { useAirDisplayTiming } from '../components/onair/useAirDisplayTiming';
 import { estimatedSegmentRead, presenterKey, rundownBackTimes } from '../shared/presenterTiming';
 import { clockOf, minutesOfDay, storyTiming, storyTypeOf } from '../shared/bulletins';
@@ -296,7 +296,8 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
     })).then(ok => { if (!ok) void dataStore.pull(); });
   };
 
-  const handover = async (controlAction: AirControlAction) => {
+  const mayTakeOver = live && authorized && currentUser.role === 'SUPER_ADMIN' && !canControl;
+  const handover = async (controlAction: Exclude<AirControlAction, 'recover'>) => {
     if (!live || !authorized || !connected || commandPending) return;
     const row = dataStore.confirmedRow('onAir', state.id);
     const scope = dataStore.foregroundScope(currentUser.id);
@@ -304,21 +305,18 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
         row.d.currentSegmentId !== state.currentSegmentId || row.d.startedAt !== state.startedAt)
       return setError('انتظر تأكيد حالة الهواء ثم أعد المحاولة.');
     let reason: string | undefined;
-    if (controlAction === 'recover') {
+    if (controlAction === 'takeover') {
+      if (!mayTakeOver) return;
       const answer = await promptDialog({
-        title: 'استرداد إدارة الهواء',
-        message: 'تأكّد من التنسيق مع المشغّل أولًا. غياب الانتقال لا يعني أنه غادر. سيُحفظ السبب في سجل التدقيق.',
-        label: 'سبب الاسترداد (10 إلى 300 حرف)', required: true, multiline: true, confirmLabel: 'مراجعة الاسترداد',
+        title: 'استلام التحكم مباشرة',
+        message: `سينتقل التحكم في «${state.episodeTitle}» من ${state.operatorName || 'المشغّل الحالي'} إليك فور التأكيد، وتبقى الفقرة وتوقيتها كما هما.` +
+          (state.controlRequest ? ` سيُغلق طلب ${state.controlRequest.name}.` : '') + ' سيُحفظ السبب في سجل التدقيق.',
+        label: 'سبب الاستلام (10 إلى 300 حرف)', required: true, multiline: true, confirmLabel: 'تأكيد الاستلام الفوري',
       });
       if (answer === null) return;
       const invalid = recoveryReasonError(answer);
       if (invalid) return setError(invalid);
       reason = answer.trim();
-      if (!await confirmDialog({
-        title: 'تأكيد استرداد التحكم',
-        message: `«${state.episodeTitle}» · سينتقل التحكم من ${state.operatorName || 'المشغّل الحالي'} إليك ويُغلق طلب ${state.controlRequest?.name}. ستبقى الفقرة وتوقيتها كما هما. لن ينتهي البث. السبب: ${reason}`,
-        confirmLabel: 'استرداد التحكم الآن', focusCancel: true, danger: true,
-      })) return;
     }
     if (controlAction === 'accept' && !await confirmDialog({
       title: 'تسليم التحكم في البث',
@@ -327,7 +325,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
     })) return;
     const done = await run(() => dataStore.sendAirDecision(currentUser.id, scope, row, { action: controlAction, recoveryReason: reason }));
     if (!done) void dataStore.pull();
-    if (done && controlAction === 'recover') {
+    if (done && controlAction === 'takeover') {
       setShortcutsLocked(true);
       notify({ type: 'success', message: 'أنت المتحكم الآن. بقيت الفقرة كما هي وقُفلت اختصارات التنقل احترازيًا.' });
     }
@@ -344,8 +342,6 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
     })) return;
     if (!await run(() => dataStore.sendAirDecision(currentUser.id, scope, row, { action: 'finish' }))) void dataStore.pull();
   };
-  const wait = live ? airRecoveryWait(state, nowMs) : null;
-  const mayRecover = authorized && currentUser.role === 'SUPER_ADMIN' && !canControl;
   const controlStatus = live && <section aria-label="تسليم التحكم في البث" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-white p-2 text-sm text-slate-800">
     <p>المتحكم الحالي · <strong>{state.operatorName || 'غير محدد'}</strong></p>
     <p>آخر انتقال · <time dateTime={state.segmentStartedAt} dir="ltr">{stationWall(Date.parse(state.segmentStartedAt), stationZone).clock}</time></p>
@@ -363,14 +359,12 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
           <button type="button" className="min-h-11 px-2 font-bold text-slate-700" onClick={() => void handover('cancel')}>سحب الطلب</button>}
         {!canControl && <p className="text-xs leading-5 text-slate-700">
           {!connected ? 'الاتصال منقطع. لن يُرسل الطلب تلقائيًا عند العودة.' :
-            mayRecover && wait !== null ? wait > 0
-              ? <>بانتظار رد المشغّل. تتاح المراجعة الإدارية بعد <bdi dir="ltr">{formatClock(wait)}</bdi> إذا لم تتغيّر الفقرة.</>
-              : 'لم يصل رد. نسّق مع المشغّل قبل استرداد التحكم.'
+            mayTakeOver ? 'بانتظار قرار المتحكم الحالي. يمكنك الاستلام مباشرة دون انتظار الرد.'
             : 'بانتظار قرار المتحكم الحالي. عند تعذّر التواصل معه راجع مدير النظام.'}
         </p>}
-        {mayRecover && wait === 0 && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-amber-400 bg-amber-50 px-3 font-bold text-amber-900"
-          onClick={() => void handover('recover')}><Unlock className="size-4" aria-hidden="true" />استرداد التحكم</button>}
       </> : !canControl && <button type="button" className="min-h-11 px-2 font-bold text-blue-700" onClick={() => void handover('request')}>طلب تسلّم التحكم</button>}
+      {mayTakeOver && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-amber-400 bg-amber-50 px-3 font-bold text-amber-900"
+        onClick={() => void handover('takeover')}><Unlock className="size-4" aria-hidden="true" />استلام التحكم مباشرة</button>}
     </fieldset>}
     {!authorized && <p>للمتابعة فقط. يلزم إذن التحكم في الهواء لهذه المحطة.</p>}
   </section>;

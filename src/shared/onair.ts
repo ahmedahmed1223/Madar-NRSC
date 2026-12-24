@@ -30,7 +30,7 @@ export interface OnAirState {
   log: OnAirLogEntry[];
 }
 
-export type AirControlAction = 'request' | 'accept' | 'decline' | 'cancel' | 'recover';
+export type AirControlAction = 'request' | 'accept' | 'decline' | 'cancel' | 'recover' | 'takeover';
 
 /** A quiet rundown is not proof that a director has left. Never transfer automatically. */
 export function airRecoveryWait(state: OnAirState, now: number): number | null {
@@ -42,7 +42,7 @@ export function airRecoveryWait(state: OnAirState, now: number): number | null {
 
 export function recoveryReasonError(reason: unknown): string | null {
   return typeof reason === 'string' && reason.trim().replace(/\s+/g, ' ').length >= 10 && reason.trim().length <= 300
-    ? null : 'اكتب سبب استرداد التحكم في 10 إلى 300 حرف.';
+    ? null : 'اكتب سبب استلام التحكم في 10 إلى 300 حرف.';
 }
 
 export function canControlOnAir(user: { id: string } | null | undefined, can: (p: string) => boolean): boolean {

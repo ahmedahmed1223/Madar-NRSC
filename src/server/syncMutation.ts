@@ -506,9 +506,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             after = { ...before };
             if (action === 'request' && owner !== auth.user.id && !request) {
               after.controlRequest = { userId: auth.user.id, name: auth.user.fullName, at: new Date().toISOString() };
-            } else if (action === 'recover' && owner !== auth.user.id && request) {
+            } else if (owner !== auth.user.id && (action === 'takeover' || (action === 'recover' && request))) {
               if (auth.user.role !== 'SUPER_ADMIN') throw new SyncReject('FORBIDDEN', 'استرداد التحكم مخصّص لمدير النظام المخوّل بالبث.');
-              if (airRecoveryWait(before, Date.now()) !== 0) throw new SyncReject('FORBIDDEN', 'انتظر دقيقتين من الطلب أو آخر انتقال أو تسليم، أيّها أحدث.');
+              // Keep the waiting period for recovery requests from older clients.
+              if (action === 'recover' && airRecoveryWait(before, Date.now()) !== 0) throw new SyncReject('FORBIDDEN', 'انتظر دقيقتين من الطلب أو آخر انتقال أو تسليم، أيّها أحدث.');
               const error = recoveryReasonError(incoming.recoveryReason);
               if (error) throw new SyncReject('INVALID', error);
               recoveryReason = incoming.recoveryReason.trim().replace(/\s+/g, ' ');
@@ -936,10 +937,12 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
         if (handover) {
-          const labels = { request: 'طلب تسلّم', accept: 'تسليم', decline: 'رفض', cancel: 'سحب', recover: 'استرداد إداري' };
+          const labels = { request: 'طلب تسلّم', accept: 'تسليم', decline: 'رفض', cancel: 'سحب', recover: 'استرداد إداري', takeover: 'استلام إداري مباشر' };
+          const requester = before.controlRequest?.userId ?? after.controlRequest?.userId;
           recordAuditEntry(context.db, auth.user, handover === 'recover' ? 'ON_AIR_CONTROL_RECOVERED' : 'ON_AIR_CONTROL_' + handover.toUpperCase(),
-            'onAir', id, handover === 'recover' ? 'WARNING' : 'INFO',
-            `${labels[handover]} · المتحكم السابق ${before.operatorId} · مقدّم الطلب ${before.controlRequest?.userId || auth.user.id} · المتحكم الحالي ${after.operatorId}` +
+            'onAir', id, handover === 'recover' || handover === 'takeover' ? 'WARNING' : 'INFO',
+            `${labels[handover]} · المتحكم السابق ${before.operatorId}` +
+              (requester ? ` · مقدّم الطلب ${requester}` : '') + ` · المتحكم الحالي ${after.operatorId}` +
               (recoveryReason ? ' · السبب ' + recoveryReason : ''), ip);
         } else if (collection === 'onAir' && (before?.status !== after.status || before?.currentSegmentId !== after.currentSegmentId)) {
           const action = after.status === 'ENDED' ? 'ON_AIR_ENDED' : before?.status === 'LIVE' ? 'ON_AIR_SEGMENT' : 'ON_AIR_STARTED';

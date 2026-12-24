@@ -627,7 +627,8 @@ export class DataStore {
     const [result] = reply.results;
     if (result.ok === false) throw new Error(result.message || 'تعذّر تنفيذ الإجراء. حدّث شاشة الهواء.');
     const row = result.row;
-    const expectedOwner = !transfer || action === 'recover' ? userId : action === 'accept' ? d.controlRequest?.userId : d.operatorId;
+    const expectedOwner = !transfer || action === 'recover' || action === 'takeover'
+      ? userId : action === 'accept' ? d.controlRequest?.userId : d.operatorId;
     const expectedRequest = action === 'request' ? userId : action === 'move' ? d.controlRequest?.userId : undefined;
     if (row?.c !== 'onAir' || row.id !== id || (reviewed ? row.v !== reviewed.v + 1 : !(row.v > 0)) || row.deleted || row.d?.episodeId !== id ||
         row.d.status !== (finish ? 'ENDED' : 'LIVE') || (action !== 'start' && row.d.startedAt !== d.startedAt) ||
