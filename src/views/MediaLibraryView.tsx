@@ -865,7 +865,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           </select>}
         </div>}
         <div id={advancedFiltersId} hidden={!showAdvancedFilters}>
-          <div className="grid min-w-0 gap-3 border-t border-slate-200 pt-3 @lg:grid-cols-2 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] @4xl:items-end">
+          <div className="grid min-w-0 gap-3 border-t border-slate-200 pt-3 @lg:grid-cols-2 lg:@2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] lg:@2xl:items-end">
             <MediaSourceFilter value={sourceFilter.source} onChange={sourceFilter.setSource} />
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">ترتيب المواد
               <select value={order} onChange={event => setOrder(event.target.value as MediaOrder)}
@@ -875,7 +875,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 <option value="size">الأكبر حجمًا</option><option value="duration">الأطول مدة</option>
               </select>
             </label>
-            <div className="min-w-0 @lg:col-span-full @4xl:col-span-1">
+            <div className="min-w-0 @lg:col-span-full lg:@2xl:col-span-1">
               <QueueDateRange label="تاريخ الرفع" from={uploadedFrom} to={uploadedTo}
                 onFrom={setUploadedFrom} onTo={setUploadedTo} />
             </div>
