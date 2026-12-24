@@ -339,10 +339,10 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
         }
       }}
       aria-label={`محادثة ${thread.name}`}
-      className="flex flex-col min-w-0 min-h-0 h-[var(--chat-pane-height,calc(100dvh-10rem))] @3xl:h-auto"
+      className="midone-chat-thread flex flex-col min-w-0 min-h-0 h-[var(--chat-pane-height,calc(100dvh-10rem))] @3xl:h-auto"
       style={viewport.height !== undefined ? { '--chat-pane-height': viewport.height + 'px' } as React.CSSProperties : undefined}
     >
-      <header className="shrink-0 flex items-center gap-1 px-2 py-1 border-b border-slate-200">
+      <header className="midone-chat-header shrink-0 flex items-center gap-1 px-2 py-1 border-b border-slate-200">
         <button type="button" onClick={onBack} aria-label="العودة إلى المحادثات" className={`${ICON_BTN} @3xl:hidden`}>
           <ArrowRight className="w-4 h-4" />
         </button>
@@ -390,7 +390,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           setAtLatest(latest);
           rememberMessagePosition(me, thread.channel, list, latest);
         }}
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5 space-y-2 bg-slate-50">
+        className="midone-chat-stream flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5 space-y-2 bg-slate-50">
         {shown.length > 0 && olderState !== 'done' && (
           <div className="text-center">
             <button type="button" disabled={olderState === 'loading'} onClick={loadOlder} className="min-h-9 px-3 rounded-lg text-xs font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50">
@@ -526,7 +526,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           e.preventDefault();
           void send();
         }}
-        className="shrink-0 border-t border-slate-200 p-1.5 space-y-1 bg-white"
+        className="midone-chat-composer shrink-0 border-t border-slate-200 p-1.5 space-y-1 bg-white"
       >
         {error && <p role="alert" className="text-xs font-bold text-rose-700">{error}</p>}
         {sendStatus && <p role="status" className={sendStatus === 'أُرسلت الرسالة' ? 'sr-only' : 'text-xs text-slate-600'}>{sendStatus}</p>}
@@ -585,7 +585,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           attachmentMenu.current?.querySelector('summary')?.focus();
           void send(id);
         }} />}
-        <div className="flex items-end gap-0.5 sm:gap-1 rounded-xl border border-slate-300 bg-white sm:p-1 focus-within:border-blue-500">
+        <div className="midone-chat-entry flex items-end gap-0.5 sm:gap-1 rounded-xl border border-slate-300 bg-white sm:p-1 focus-within:border-blue-500">
           <input ref={fileRef} type="file" multiple hidden accept={Object.keys(CHAT_UPLOAD_TYPES).join(',')} onChange={e => addFiles(e.target.files)} />
           <details ref={attachmentMenu} className="relative shrink-0" onKeyDown={event => {
             const menu = event.currentTarget;

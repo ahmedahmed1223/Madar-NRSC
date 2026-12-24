@@ -469,6 +469,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <aside
         ref={asideRef}
         id="workspace-navigation"
+        data-collapsed={isCollapsed}
         aria-label="القائمة الرئيسية"
         {...(isSmallScreen && !isMobileOpen ? { inert: true, 'aria-hidden': true } : {})}
         {...(isSmallScreen && isMobileOpen ? { role: 'dialog', 'aria-modal': true } : {})}
@@ -479,7 +480,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         `}
       >
         {/* Brand Header */}
-        <div className={`shrink-0 border-b border-white/10 flex items-center gap-1 ${isClassic ? 'min-h-16' : 'min-h-[var(--workspace-toolbar-height)]'} ${isCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
+        <div className={`midone-rail-brand shrink-0 border-b border-white/10 flex items-center gap-1 ${isClassic ? 'min-h-16' : 'min-h-[var(--workspace-toolbar-height)]'} ${isCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
           {!isCollapsed && <div className="flex items-center gap-2.5 overflow-hidden">
               <img src={APP_ICON_URL} alt="" width={32} height={32} className="size-8 rounded-md shrink-0" />
               <div className="truncate">
@@ -527,7 +528,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>)}
       </div>}
       {onOpenAssistant && <button type="button" aria-label="مساعد مدار" title="مساعد مدار"
-        className={`mx-2 mt-2 flex min-h-11 shrink-0 items-center gap-3 rounded-lg border border-slate-600 text-sm font-semibold text-slate-100 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-white ${isCollapsed ? 'justify-center' : 'px-3'}`}
+        className={`midone-rail-assistant mx-2 mt-2 flex min-h-11 shrink-0 items-center gap-3 rounded-lg border border-slate-600 text-sm font-semibold text-slate-100 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-white ${isCollapsed ? 'justify-center' : 'px-3'}`}
         onClick={() => { onCloseMobile?.(); onOpenAssistant(); }}>
         <Sparkles className="size-4" aria-hidden />{!isCollapsed && 'مساعد مدار'}
       </button>}
@@ -582,7 +583,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           const categorizedIds = new Set(workSubgroups.flatMap((s) => [...s.ids]));
           const uncategorized = group.id === 'work' ? items.filter((i) => !categorizedIds.has(i.id)) : [];
           return (
-            <div key={group.id} className="pt-2" role="group" aria-label={group.label}>
+            <div key={group.id} className="midone-rail-section pt-2" role="group" aria-label={group.label}>
               {isCollapsed ? (
                 <div className="mx-3 my-1.5 border-t border-slate-800" />
               ) : simpleNavigation ? (
@@ -630,7 +631,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Footer: organisation, build version and live connection state */}
       {!isCollapsed && (
-        <div className={`p-3 border-t ${isClassic ? 'border-white/5' : 'border-white/10'} text-2xs tracking-normal text-slate-400`}>
+        <div className={`midone-rail-footer p-3 border-t ${isClassic ? 'border-white/5' : 'border-white/10'} text-2xs tracking-normal text-slate-400`}>
           <div className="flex items-center justify-between text-slate-400 mb-1">
             <span>الإصدار: v{__APP_VERSION__}</span>
             <span className={`flex items-center gap-1 ${isOnline ? 'text-emerald-400' : 'text-red-400'}`}>

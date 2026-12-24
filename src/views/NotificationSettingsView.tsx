@@ -248,8 +248,8 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
   };
 
   return (
-    <div className="space-y-5 max-w-4xl">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+    <div data-midone-admin="alerts" className="space-y-5 max-w-4xl">
+      <div data-midone-admin-heading className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <BellRing className="w-5 h-5 text-blue-600" />

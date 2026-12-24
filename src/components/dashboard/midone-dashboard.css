@@ -1,0 +1,293 @@
+/* Newsroom home: Midone's separate operational tiles and restrained boxed rows.
+ * The ordinary dashboard and live broadcast chrome retain their original styles.
+ */
+@media screen {
+  :root[data-ui-style='midone'] .midone-dashboard-page {
+    .midone-dashboard-heading {
+      border: 1px solid var(--midone-rule);
+      border-inline-start: 4px solid var(--midone-tab-rule);
+      border-radius: var(--midone-panel-radius);
+      padding: 1.25rem;
+      background: linear-gradient(115deg, var(--midone-surface), var(--midone-section));
+      align-items: center;
+      box-shadow: var(--midone-layer-shadow);
+    }
+
+    .midone-dashboard-tabs [role='tablist'] {
+      gap: 0.25rem;
+      padding: 0.35rem;
+      inline-size: 100%;
+      background: var(--midone-chrome);
+    }
+
+    .midone-dashboard-tabs [role='presentation'] {
+      flex: 1;
+    }
+
+    .midone-dashboard-tabs [role='tab'] {
+      flex: 1 1 auto;
+      justify-content: center;
+      text-align: center;
+      min-block-size: 3rem;
+    }
+
+    /* A quiet, clearly underlined working tab: the filled primary action
+       stays visually stronger than switching between overview sections. */
+    :is(.midone-dashboard-tabs, .midone-dashboard-editorial) [role='tab'][aria-selected='true'] {
+      background: var(--midone-tab-bg);
+      color: var(--midone-tab-text);
+      box-shadow: inset 0 -2px var(--midone-tab-rule);
+    }
+
+    :is(.midone-dashboard-tabs, .midone-dashboard-editorial) [role='tab'][aria-selected='true']:focus-visible {
+      outline: 2px solid var(--midone-tab-rule);
+      outline-offset: -2px;
+    }
+
+    .midone-dashboard-editorial [role='tab'][aria-selected='true'] > span[aria-hidden='true'] {
+      background: var(--midone-tab-rule);
+    }
+
+    .midone-dashboard-editorial [role='tab'][aria-selected='true'] > span:last-child {
+      background: var(--midone-tab-count-bg);
+      color: var(--midone-tab-count-text);
+    }
+
+    /* Preserve the existing count-aware container grid, but make each KPI
+       an independent tile. The labels, notes, tones and destinations are real. */
+    .midone-dashboard-metric-grid {
+      gap: 0.75rem;
+      overflow: visible;
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+      padding-block-end: 0.25rem;
+    }
+
+    .midone-dashboard-metric-tile {
+      display: flex;
+      min-inline-size: 0;
+    }
+
+    .midone-dashboard-metric-cell {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 0.25rem;
+      min-block-size: 6.5rem;
+      padding: 0.875rem;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      box-shadow: var(--midone-layer-shadow);
+      overflow-wrap: anywhere;
+      background: var(--midone-surface);
+    }
+
+    /* An exception is visible as a whole working tile, not just an orange/red
+       figure. The existing metric labels and notes carry the same meaning. */
+    .midone-dashboard-metric-cell:has(.midone-dashboard-metric-value.text-amber-700) {
+      background: color-mix(in oklab, var(--midone-surface) 78%, var(--color-amber-50));
+      border-color: color-mix(in oklab, var(--midone-rule) 45%, var(--color-amber-400));
+    }
+
+    .midone-dashboard-metric-cell:has(.midone-dashboard-metric-value.text-red-700) {
+      background: color-mix(in oklab, var(--midone-surface) 78%, var(--color-red-50));
+      border-color: color-mix(in oklab, var(--midone-rule) 45%, var(--color-red-400));
+    }
+
+    .midone-dashboard-metric-cell:has(.midone-dashboard-metric-value.text-emerald-700) {
+      background: color-mix(in oklab, var(--midone-surface) 78%, var(--color-emerald-50));
+      border-color: color-mix(in oklab, var(--midone-rule) 45%, var(--color-emerald-400));
+    }
+
+    button.midone-dashboard-metric-cell:is(:hover, :focus-visible) {
+      border-color: var(--color-blue-400);
+    }
+
+    .midone-dashboard-metric-label {
+      inline-size: 100%;
+      align-items: center;
+      line-height: 1.45;
+    }
+
+    .midone-dashboard-metric-period {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-weight: 600;
+      color: var(--midone-ink-muted);
+    }
+
+    .midone-dashboard-metric-period > svg {
+      inline-size: 2.5rem;
+      block-size: 2.5rem;
+      padding: 0.625rem;
+      border-radius: var(--midone-control-radius);
+      color: var(--midone-tab-text);
+      background: var(--midone-tab-bg);
+    }
+
+    .midone-dashboard-metric-name {
+      line-height: 1.4;
+      margin-block-end: 0.25rem;
+    }
+
+    .midone-dashboard-metric-value {
+      margin-block-start: 0.125rem;
+      font-size: clamp(1.75rem, 1.5rem + 0.8vw, 2.25rem);
+      line-height: 1.2;
+    }
+
+    .midone-dashboard-metric-note {
+      margin-block-start: auto;
+      padding-block-start: 0.125rem;
+      color: var(--midone-ink-muted);
+      font-size: 0.75rem;
+    }
+
+    .midone-dashboard-work-card {
+      border: 1px solid var(--midone-rule);
+      min-inline-size: 0;
+    }
+
+    .midone-dashboard-work-card > header {
+      background: var(--midone-section);
+      border-start-start-radius: var(--midone-panel-radius);
+      border-start-end-radius: var(--midone-panel-radius);
+    }
+
+    .midone-dashboard-work-card > header h3 {
+      font-size: 0.9375rem;
+      line-height: 1.5;
+    }
+
+    :is(.midone-dashboard-overview, .midone-dashboard-summary, .midone-dashboard-detail, .midone-dashboard-air-preview) {
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+    }
+
+    /* A working dashboard has a primary personal queue and a secondary
+       operational context rail. Group them without moving interactive
+       content out of its logical reading order. */
+    .midone-dashboard-work-layout,
+    .midone-dashboard-work-context,
+    .midone-dashboard-my-work {
+      min-inline-size: 0;
+    }
+
+    .midone-dashboard-my-work {
+      container: midone-personal / inline-size;
+      padding: 1rem;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      background: var(--midone-section);
+    }
+
+    .midone-dashboard-my-work > :first-child {
+      padding-block-end: 0.75rem;
+      border-block-end: 1px solid var(--midone-rule);
+    }
+
+    .midone-dashboard-work-cards {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    }
+
+    @container dashboard (min-width: 70rem) {
+      .midone-dashboard-work-layout:has(> .midone-dashboard-work-context > *) {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+        align-items: start;
+        gap: 1rem;
+      }
+
+      .midone-dashboard-work-layout > * {
+        margin-block: 0;
+      }
+    }
+
+    @container midone-personal (max-width: 35rem) {
+      .midone-dashboard-work-cards { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    .midone-dashboard-columns {
+      align-items: start;
+    }
+
+    .midone-dashboard-detail {
+      padding: 1rem;
+    }
+
+    .midone-dashboard-detail > :first-child {
+      flex-wrap: wrap;
+      gap: 0.375rem 0.75rem;
+      margin-block-end: 0.75rem;
+    }
+
+    :is(.midone-dashboard-detail, .midone-dashboard-editorial) > :first-child > button {
+      min-block-size: 2.75rem;
+    }
+
+    .midone-dashboard-editorial-rows {
+      display: grid;
+      gap: 0.375rem;
+      border: 0;
+    }
+
+    .midone-dashboard-editorial-rows > li {
+      min-inline-size: 0;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+    }
+
+    .midone-dashboard-editorial-row {
+      border-radius: inherit;
+    }
+
+    .midone-dashboard-schedule-row {
+      padding: 0.875rem;
+    }
+
+    .midone-dashboard-schedule-row > :first-child {
+      min-inline-size: 0;
+    }
+
+    .midone-dashboard-schedule-row > :last-child {
+      max-inline-size: 100%;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 0.5rem;
+    }
+
+    .midone-dashboard-task-row {
+      min-block-size: 2.75rem;
+      border-radius: var(--midone-control-radius);
+    }
+
+    .midone-dashboard-air-row > bdi {
+      min-inline-size: 3.5rem;
+      padding: 0.375rem 0.5rem;
+      text-align: center;
+      border-radius: var(--midone-control-radius);
+      background: var(--color-blue-50);
+      color: var(--color-blue-800);
+    }
+
+    @container dashboard (max-width: 34rem) {
+      .midone-dashboard-heading, .midone-dashboard-my-work { padding: 0.75rem; }
+
+      .midone-dashboard-metric-grid {
+        gap: 0.625rem;
+      }
+
+      .midone-dashboard-metric-cell {
+        padding: 0.75rem;
+        min-block-size: 6rem;
+      }
+
+      .midone-dashboard-detail,
+      .midone-dashboard-editorial {
+        padding: 0.875rem;
+      }
+    }
+  }
+}

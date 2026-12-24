@@ -1,5 +1,5 @@
 import { resolveColorPalette } from '../shared/appearancePalette';
-import { resolveUiStyle, isUiStyle, type UiStyle, type UiStylePreference } from '../shared/uiStyle';
+import { resolveMidonePalettePreference, resolveUiStyle, isUiStyle, type MidonePalettePreference, type UiStyle, type UiStylePreference } from '../shared/uiStyle';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -140,13 +140,19 @@ export function setTextScale(scale: TextScale) {
   else document.documentElement.dataset.textScale = scale;
 }
 
-// --- UI style (modern / classic) ----------------------------------------------
+// --- UI style (modern / classic / midone) -------------------------------------
 
 const UI_STYLE_KEY = 'nrcs-ui-style';
 const ORG_UI_STYLE_KEY = 'nrcs-org-ui-style';
 const uiStyleListeners = new Set<(style: UiStyle) => void>();
+// Undefined means storage is authoritative; remember failed writes/removals for this page.
+let volatileUiStylePreference: UiStylePreference | undefined;
+let volatileOrganizationUiStyle: UiStyle | undefined;
 
 function savedUiStylePreference(): UiStyle | null {
+  if (volatileUiStylePreference !== undefined) {
+    return volatileUiStylePreference === 'organization' ? null : volatileUiStylePreference;
+  }
   try {
     const v = localStorage.getItem(UI_STYLE_KEY);
     return isUiStyle(v) ? v : null;
@@ -156,10 +162,11 @@ function savedUiStylePreference(): UiStyle | null {
 }
 
 export function organizationUiStyle(): UiStyle {
+  if (volatileOrganizationUiStyle !== undefined) return volatileOrganizationUiStyle;
   try {
     return resolveUiStyle(localStorage.getItem(ORG_UI_STYLE_KEY));
   } catch {
-    return 'modern';
+    return resolveUiStyle(undefined);
   }
 }
 
@@ -185,8 +192,9 @@ export function setUiStylePreference(pref: UiStylePreference) {
   try {
     if (pref === 'organization') localStorage.removeItem(UI_STYLE_KEY);
     else localStorage.setItem(UI_STYLE_KEY, pref);
+    volatileUiStylePreference = undefined;
   } catch {
-    // storage unavailable: lasts for this page only
+    volatileUiStylePreference = pref;
   }
   const effective = pref === 'organization' ? organizationUiStyle() : pref;
   applyUiStyleDom(effective, true);
@@ -197,8 +205,9 @@ export function applyOrganizationUiStyle(value: unknown) {
   const prevOrg = organizationUiStyle();
   try {
     localStorage.setItem(ORG_UI_STYLE_KEY, orgStyle);
+    volatileOrganizationUiStyle = undefined;
   } catch {
-    // storage unavailable: server still supplies organization uiStyle per session
+    volatileOrganizationUiStyle = orgStyle;
   }
   const effective = savedUiStylePreference() ?? orgStyle;
   const root = document.documentElement;
@@ -214,8 +223,33 @@ export function subscribeUiStyle(listener: (style: UiStyle) => void): () => void
   return () => uiStyleListeners.delete(listener);
 }
 
-if (typeof document !== 'undefined' && !document.documentElement.dataset.uiStyle) {
+// --- Midone palette: a personal appearance preference, not a server setting ---
+const MIDONE_PALETTE_KEY = 'nrcs-midone-palette';
+let volatileMidonePalette: MidonePalettePreference | undefined;
+
+export function midonePalettePreference(): MidonePalettePreference {
+  if (volatileMidonePalette !== undefined) return volatileMidonePalette;
+  try {
+    return resolveMidonePalettePreference(localStorage.getItem(MIDONE_PALETTE_KEY));
+  } catch {
+    return resolveMidonePalettePreference(undefined);
+  }
+}
+
+export function setMidonePalettePreference(value: MidonePalettePreference) {
+  const preference = resolveMidonePalettePreference(value);
+  try {
+    localStorage.setItem(MIDONE_PALETTE_KEY, preference);
+    volatileMidonePalette = undefined;
+  } catch {
+    volatileMidonePalette = preference;
+  }
+  document.documentElement.dataset.midonePalette = preference;
+}
+// Reconcile the runtime with preferences even if an older cached PWA bootstrap set the DOM style.
+if (typeof document !== 'undefined') {
   document.documentElement.dataset.uiStyle = currentUiStyle();
+  document.documentElement.dataset.midonePalette = midonePalettePreference();
 }
 
 // Paper is always printed in the day palette: the night theme would print light text on white.

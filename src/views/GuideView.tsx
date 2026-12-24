@@ -254,8 +254,8 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
   };
 
   return (
-    <div className="guide-screen space-y-3 sm:space-y-5">
-      <div className={isClassic
+    <div data-midone-admin="guide" className="guide-screen space-y-3 sm:space-y-5">
+      <div data-midone-admin-heading className={isClassic
         ? 'flex flex-col md:flex-row md:items-end justify-between gap-3'
         : 'flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs'}>
         {isClassic ? (

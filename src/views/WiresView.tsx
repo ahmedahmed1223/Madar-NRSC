@@ -366,7 +366,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
         </div>
       </details>}
       {manualOpen && canWrite && (
-        <form onSubmit={submitManual} aria-label="رصد يدوي" className={isClassic ? 'bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-3' : 'bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-2xs grid grid-cols-1 sm:grid-cols-2 gap-3'}>
+        <form onSubmit={submitManual} aria-label="رصد يدوي" className={isClassic ? 'bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-3' : 'midone-work-section bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-2xs grid grid-cols-1 sm:grid-cols-2 gap-3'}>
           <p className="sm:col-span-2 text-xs text-slate-700 font-semibold flex items-center gap-1.5">
             <Tv className="w-4 h-4 text-blue-600" />
             ما رأيته على قناة أو منصة: يظهر للديسك مع مواد الوكالات.
@@ -508,7 +508,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
       {wires.length > 0 && (
         <div className={isClassic
           ? 'bg-white p-3 rounded-2xl border border-slate-200 flex flex-col sm:flex-row gap-2'
-          : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-center gap-2'}>
+          : 'midone-toolbar bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-center gap-2'}>
           <div className="relative min-w-0 flex-[1_1_16rem]">
             <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -646,7 +646,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                 id={`wire-${w.id}`}
                 className={isClassic
                   ? `bg-white border rounded-2xl p-4 space-y-2 ${flash ? 'border-red-300 bg-red-50/40' : 'border-slate-200'} ${focusWireId === w.id ? 'ring-2 ring-blue-500' : ''}`
-                  : `bg-white border rounded-2xl p-4 sm:p-5 shadow-2xs transition-colors space-y-3 ${flash ? 'border-red-300/90 bg-red-50/30' : 'border-slate-200/90 hover:border-slate-300'} ${focusWireId === w.id ? 'ring-2 ring-blue-500' : ''}`}
+                  : `midone-work-surface midone-wire-card bg-white border rounded-2xl p-4 sm:p-5 shadow-2xs transition-colors space-y-3 ${flash ? 'border-red-300/90 bg-red-50/30' : 'border-slate-200/90 hover:border-slate-300'} ${focusWireId === w.id ? 'ring-2 ring-blue-500' : ''}`}
               >
                 <div className="flex flex-wrap items-center gap-2 text-2xs text-slate-500">
                   {flash && (

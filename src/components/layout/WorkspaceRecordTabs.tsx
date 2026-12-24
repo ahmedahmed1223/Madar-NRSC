@@ -22,7 +22,7 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
   onNews?: () => void;
   onTasks?: () => void;
 }) {
-  const { isClassic } = useUiStyle();
+  const { isClassic, style } = useUiStyle();
   const [customizing, setCustomizing] = useState(false);
   const dragged = useRef<string | null>(null);
   const nav = useRef<HTMLElement>(null);
@@ -108,7 +108,7 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
         ? ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-300 bg-slate-100 px-3 py-1 sm:h-14 sm:gap-3 sm:px-6'
         : ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-200/90 bg-slate-50/95 px-3 py-0.5 sm:gap-3 sm:px-6')}
       onKeyDown={event => { if (event.key === 'Escape' && mobileOpen && !window.matchMedia('(min-width: 640px) and (min-height: 500px)').matches) onToggleMobile(); }}>
-      <div className={isClassic ? 'flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm' : 'flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-700'}>
+      <div className={isClassic ? 'flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm' : 'midone-record-label flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-700'}>
         <Files className={isClassic ? 'size-4 text-blue-700' : 'size-3.5 text-blue-700'} aria-hidden="true" />
         <span className="sr-only xl:not-sr-only">تبويبات مساحة العمل</span>
       </div>
@@ -195,6 +195,16 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
           </button>}
         </div>
       )}
+      {style === 'midone' && !checking && ordered.length >= 4 && <select
+        aria-label="الانتقال إلى تبويب مفتوح" title="الانتقال إلى تبويب مفتوح"
+        value="" className="min-h-11 w-24 min-w-0 shrink-0 truncate rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 sm:w-32"
+        onChange={event => {
+          const record = ordered.find(item => workspaceRecordKey(item) === event.target.value);
+          if (record) onOpen(record);
+        }}>
+        <option value="">تبويبات ({ordered.length})</option>
+        {ordered.map(record => <option key={workspaceRecordKey(record)} value={workspaceRecordKey(record)}>{record.title}</option>)}
+      </select>}
       <div className="ms-auto flex shrink-0 items-center">
         <button type="button" aria-label={toggleLabel} title={toggleLabel}
           onClick={toggleSize}

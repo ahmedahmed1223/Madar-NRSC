@@ -314,7 +314,7 @@ export function WorkCalendarView({
 		<section
 			className="mx-auto max-w-[96rem] space-y-5 "
 			dir="rtl"
-			aria-label="تقويم العمل"
+			data-midone-daily="work-calendar" aria-label="تقويم العمل"
 		>
 			<CollectionCompletenessNotice
 				state={completeness}
@@ -611,7 +611,7 @@ export function WorkCalendarView({
 				</div>
 			)}
 			<div
-				className={`grid gap-2 ${mode === "day" || mode === "agenda" ? "" : "md:grid-cols-3 xl:grid-cols-7"}`}
+				className={`midone-work-calendar-grid grid gap-2 ${mode === "day" || mode === "agenda" ? "" : "md:grid-cols-3 xl:grid-cols-7"}`}
 			>
 				{days
 					.filter(
@@ -697,7 +697,7 @@ function CalendarDay({
 				event.preventDefault();
 				if (canReschedule) onDrop(day);
 			}}
-			className={`min-w-0 rounded-xl border p-2 ${heat} ${day === today ? "border-blue-400" : "border-slate-200"}`}
+			className={`midone-calendar-day min-w-0 rounded-xl border p-2 ${heat} ${day === today ? "border-blue-400" : "border-slate-200"}`}
 		>
 			<h2 className="mb-2 flex items-center justify-between gap-1 text-sm font-bold xl:text-xs">
 				{canCreate ? (

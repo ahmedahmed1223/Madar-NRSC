@@ -107,8 +107,8 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
 
   if (across?.hidden) return null;
   return createPortal(<Modal isOpen onClose={onClose} title={across ? 'بحث في كل المحادثات' : saved ? "الرسائل المحفوظة" : "البحث والمحتوى المشترك"} subtitle={name || undefined} maxWidth="lg" initialFocusRef={input}>
-    <div dir="rtl" className="space-y-3">
-      <div role="group" aria-label="نوع محتوى المحادثة" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <div dir="rtl" className="midone-chat-search space-y-3">
+      <div role="group" aria-label="نوع محتوى المحادثة" className="midone-communication-tabs grid grid-cols-2 gap-2 sm:grid-cols-4">
         {filters.map(({ key, name, icon: Icon }) => <button key={key} type="button" aria-pressed={kind === key}
           onClick={() => { setKind(key); setQuery(text.trim()); }}
           className={'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' + (kind === key ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>

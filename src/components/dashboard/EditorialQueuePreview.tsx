@@ -44,7 +44,7 @@ export function EditorialQueuePreview({ items, categories, onOpen, onOpenList }:
   const time = new Intl.DateTimeFormat(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' });
 
   return (
-    <section aria-labelledby="dashboard-editorial-queue" className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+    <section aria-labelledby="dashboard-editorial-queue" className="midone-panel midone-dashboard-editorial min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
       <header className="flex flex-wrap items-center justify-between gap-x-3">
         <h3 id="dashboard-editorial-queue" className="text-base font-bold text-slate-900">طوابير سير العمل التحريري</h3>
         <button type="button" onClick={onOpenList} className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-bold text-blue-700 hover:bg-blue-50">
@@ -61,12 +61,12 @@ export function EditorialQueuePreview({ items, categories, onOpen, onOpenList }:
         </select>
       </label>}
 
-      {visible.length ? <ul aria-label="مواد الطابور" className="divide-y divide-slate-200 border-y border-slate-200">
+      {visible.length ? <ul aria-label="مواد الطابور" className="midone-dashboard-editorial-rows divide-y divide-slate-200 border-y border-slate-200">
         {visible.map(item => {
           const updated = Date.parse(item.updatedAt);
           return <li key={item.id}>
             <button type="button" onClick={() => onOpen(item.id)}
-              className="group flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg p-2.5 text-start hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600">
+              className="midone-dashboard-editorial-row group flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg p-2.5 text-start hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600">
               <span className="grid min-w-0 flex-1 gap-1">
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-bold text-slate-900 [overflow-wrap:anywhere] group-hover:text-blue-700">{item.title}</span>

@@ -1,0 +1,253 @@
+/* Reusable operational surfaces. Explicit marker classes opt specific regions
+   into this grammar rather than recoloring every white element or status chip.
+   Never apply these rules to live control, rundown, or theme-fixed surfaces. */
+@media screen {
+  :root[data-ui-style='midone']:has(#app-main:not([data-layout='broadcast'])) {
+    :is(.midone-toolbar, .midone-work-surface, .midone-work-section, .midone-record-list):not(.theme-fixed, .theme-fixed *) {
+      min-inline-size: 0;
+      border-radius: var(--midone-panel-radius);
+    }
+    .midone-toolbar:not(.theme-fixed, .theme-fixed *) {
+      gap: .625rem;
+      background-color: var(--midone-section);
+      border: 1px solid var(--midone-rule);
+      padding: .75rem;
+      box-shadow: none;
+    }
+    .midone-toolbar > :where(div, label, fieldset, input, select) {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+    .midone-work-surface:not(.theme-fixed, .theme-fixed *) {
+      box-shadow: 0 2px 6px color-mix(in oklab, var(--color-slate-900) 7%, transparent);
+    }
+    .midone-work-section:not(.theme-fixed, .theme-fixed *) {
+      box-shadow: none;
+    }
+    .midone-work-section > :where(header, h2, h3):first-child {
+      padding-block-end: .5rem;
+      border-block-end: 1px solid var(--midone-rule);
+    }
+    .midone-work-tabs:not(.theme-fixed, .theme-fixed *) {
+      flex-wrap: wrap;
+      gap: .25rem;
+      border-block-end: 1px solid var(--midone-rule);
+      padding-block-end: .25rem;
+    }
+    .midone-work-tabs [role='tab'][aria-selected='true'] {
+      background-color: var(--midone-tab-bg);
+      color: var(--midone-tab-text);
+      border-color: transparent;
+      border-radius: var(--midone-control-radius);
+      box-shadow: inset 0 -2px 0 var(--midone-tab-rule);
+    }
+    .midone-work-tabs :is([role='tab'], button) {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+      overflow-wrap: anywhere;
+    }
+    .midone-work-tabs [role='tab']:focus-visible {
+      outline: 2px solid var(--midone-tab-rule);
+      outline-offset: -2px;
+    }
+    /* Preserve native form controls and validation. Unify search + select as
+       one visual field; never replace a caller-provided option/value or label. */
+    .midone-field-search:not(.theme-fixed *) {
+      display: grid;
+      gap: .375rem;
+    }
+    .midone-field-search > :is(div:first-child, select) {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+    .midone-field-search > div:first-child:has(input[type='search']) {
+      background: var(--midone-section);
+      border-radius: var(--midone-control-radius);
+    }
+    .midone-field-search input[type='search'] {
+      border-radius: var(--midone-control-radius);
+      background-color: var(--midone-section);
+    }
+    .midone-field-search select {
+      inline-size: 100%;
+    }
+    .midone-field-search:focus-within input[type='search'] {
+      background-color: var(--midone-surface);
+    }
+    .midone-form-page .midone-form-heading:not(.theme-fixed *) {
+      align-items: start;
+      background-color: var(--midone-ground);
+      padding-block: .625rem;
+      border-block-end: 1px solid var(--midone-rule);
+    }
+    .midone-form-page .midone-form-heading h1 {
+      margin: 0;
+      font-size: clamp(1.125rem, 1rem + .35vw, 1.4rem);
+      font-weight: 700;
+      line-height: 1.5;
+    }
+    .midone-form-page .midone-form-body {
+      padding: clamp(.75rem, 2vw, 1.5rem);
+      border-radius: var(--midone-panel-radius);
+      background-color: var(--midone-surface);
+    }
+    .midone-form-save:not(.theme-fixed *) {
+      gap: .5rem .75rem;
+      padding: .75rem .5rem;
+      border-color: var(--midone-rule);
+      background-color: var(--midone-section);
+    }
+    .midone-form-save > p {
+      flex: 1 1 12rem;
+    }
+    .midone-form-actions {
+      justify-content: flex-end;
+      max-inline-size: 100%;
+    }
+    .midone-form-actions > button {
+      overflow-wrap: anywhere;
+    }
+    .midone-list-empty:not(.theme-fixed *) {
+      background-color: var(--midone-section);
+      box-shadow: none;
+      padding-block: clamp(1.5rem, 2vw, 2.5rem);
+      border-radius: var(--midone-panel-radius);
+    }
+    .workspace-dialog .midone-dialog-heading {
+      background-color: var(--midone-section);
+      border-block-end-color: var(--midone-rule);
+    }
+    .workspace-dialog .midone-dialog-content {
+      min-inline-size: 0;
+      padding-inline: clamp(.75rem, 2vw, 1.5rem);
+    }
+    .midone-filter-shell > label {
+      background-color: var(--midone-section);
+      padding: .5rem;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+    }
+    /* The one boxed table variant is only for lists without custom widths.
+       Preserve sticky cells, semantic selection and column-resizing behavior. */
+    @media (min-width: 64rem) and (pointer: fine) {
+      table.midone-dense-table:not([data-custom-widths]) {
+        border-collapse: separate;
+        border-spacing: 0 .25rem;
+      }
+      table.midone-dense-table:not([data-custom-widths]) > tbody > tr:not(:has(> :is(td, th)[colspan])) {
+        outline: 1px solid var(--midone-rule);
+        outline-offset: -1px;
+      }
+    }
+    .midone-record-list {
+      padding: .375rem;
+      background-color: var(--midone-ground);
+    }
+    .midone-record-list > li {
+      min-inline-size: 0;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+      background: var(--midone-surface);
+    }
+    .midone-record-list > li + li {
+      margin-block-start: .375rem;
+    }
+    /* Editorial cards keep their status-specific borders and tint. Separate
+       metadata, body and next action without artificially enlarging each card. */
+    .midone-editorial-card, .midone-wire-card {
+      padding: clamp(.875rem, 1.5vw, 1.25rem);
+    }
+    .midone-wire-card > :first-child {
+      padding-block-end: .5rem;
+      border-block-end: 1px solid var(--midone-rule);
+    }
+    .midone-diary-day > header {
+      padding-block-end: .5rem;
+      border-block-end: 1px solid var(--midone-rule);
+    }
+    .midone-news-editor .midone-editor-heading {
+      padding-inline: .75rem;
+      background-color: var(--midone-surface);
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+    }
+    .midone-news-editor[data-editorial-focus='true'] .midone-editor-heading {
+      padding-inline: .5rem;
+    }
+    @media (width < 40rem) {
+      .midone-toolbar { padding: .5rem; gap: .5rem; }
+      .midone-form-save > p { flex-basis: 100%; }
+      .midone-form-actions { margin-inline-start: 0; }
+      .midone-news-editor .midone-editor-heading { padding-inline: .5rem; }
+    }
+
+    /* AI work is not an on-air control surface. Keep pane/dock geometry and
+       history permissions; provide visually coherent conversation and composer. */
+    .aiw-dock .aiw-history {
+      background: var(--midone-section);
+      border-inline-end-color: var(--midone-rule);
+    }
+    .aiw-dock .aiw-thread {
+      margin-block-end: .25rem;
+      border: 1px solid transparent;
+    }
+    .aiw-dock .aiw-thread.is-selected {
+      background: var(--midone-tab-bg);
+      color: var(--midone-tab-text);
+      border-color: var(--midone-tab-rule);
+    }
+    .aiw-dock .aiw-history-filters {
+      flex-wrap: wrap;
+    }
+    .aiw-dock .aiw-history-filters button[aria-pressed='true'] {
+      background: var(--midone-tab-bg);
+      color: var(--midone-tab-text);
+      border-color: var(--midone-rule);
+    }
+    .aiw-dock .aiw-conversation-title {
+      background-color: var(--midone-section);
+    }
+    .aiw-dock .aiw-composer {
+      background-color: var(--midone-section);
+      border-block-start-color: var(--midone-rule);
+    }
+    .aiw-dock .aiw-composer textarea {
+      background-color: var(--midone-surface);
+      border-color: var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+    }
+    .aiw-dock .aiw-composer-footer {
+      flex-wrap: wrap;
+      background-color: var(--midone-section);
+    }
+  }
+
+  /* Only preparation stages within episode-workspace (which reserves the
+     broadcast shell for layout compatibility). Never change rundown controls,
+     on-air state, prompter, or the encompassing shell's color/geometry. */
+  :root[data-ui-style='midone'] [data-midone-preparation='true'] {
+    nav[aria-label='خطوات إعداد الحلقة'] {
+      background-color: var(--midone-surface);
+      border-color: var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      gap: .375rem;
+    }
+    nav[aria-label='خطوات إعداد الحلقة'] button[aria-pressed='true'] {
+      background-color: var(--midone-tab-bg);
+      color: var(--midone-tab-text);
+      border-color: var(--midone-tab-rule);
+    }
+    :is([data-midone-prep-section], .midone-episode-script, .midone-episode-notes) {
+      padding: clamp(.75rem, 2vw, 1.25rem);
+      border-color: var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      box-shadow: none;
+    }
+    .midone-episode-script > :first-child {
+      padding: .625rem;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+      background: var(--midone-section);
+    }
+  }
+}

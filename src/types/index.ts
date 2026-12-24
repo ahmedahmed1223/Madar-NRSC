@@ -747,7 +747,8 @@ export interface SystemSettings extends StationEditorialDefaults {
   bulletinGraphicArchivedBases?: import('../shared/bulletins').GraphicKind[];
   bulletinGraphicKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinGraphicKinds'];
   colorPalette?: import('../shared/appearancePalette').ColorPalette;
-  uiStyle?: import('../shared/uiStyle').UiStyle;
+  uiStyle?: import('../shared/uiStyle').LegacyUiStyle;
+  uiStyleExtension?: import('../shared/uiStyle').OrganizationUiStyleStorage['uiStyleExtension'];
   moduleAccess?: import('../shared/moduleAccess').ModuleAccessSettings;
   editorialPublishing?: import('../shared/editorialStylebook').EditorialPublishingSettings;
   taskWorkflow?: import('../shared/taskWorkflow').TaskWorkflowRules;

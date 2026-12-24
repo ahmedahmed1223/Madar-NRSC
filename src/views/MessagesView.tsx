@@ -173,7 +173,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
     const count = unread.get(t.channel) || 0;
     return (
       <li key={t.channel}>
-        <button type="button" onClick={() => onChannel(t.channel)} aria-current={t.channel === channel ? 'page' : undefined} className={`w-full min-h-12 text-start flex items-center gap-2.5 px-2.5 py-2 rounded-lg border-s-[3px] focus-visible:outline-2 focus-visible:outline-blue-600 ${t.channel === channel ? 'bg-blue-50 border-s-blue-600' : 'border-s-transparent hover:bg-slate-50'}`}>
+        <button type="button" onClick={() => onChannel(t.channel)} aria-current={t.channel === channel ? 'page' : undefined} className={`midone-chat-thread-row w-full min-h-12 text-start flex items-center gap-2.5 px-2.5 py-2 rounded-lg border-s-[3px] focus-visible:outline-2 focus-visible:outline-blue-600 ${t.channel === channel ? 'bg-blue-50 border-s-blue-600' : 'border-s-transparent hover:bg-slate-50'}`}>
           {t.kind === 'dm' ? (
             <span className="relative inline-flex size-9 shrink-0">
               <Avatar src={t.avatar?.src} name={t.avatar?.name} className="size-9 rounded-full text-xs" />
@@ -212,7 +212,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
   };
 
   return (
-    <div className="@container space-y-3">
+    <div data-midone-communication="messages" className="@container space-y-3">
       {searchMode === 'reading' && <button type="button" className="min-h-11 px-3 text-sm font-bold text-blue-800" onClick={() => setSearchMode('results')}>العودة إلى نتائج البحث</button>}
       <div className={`${active ? 'hidden @3xl:flex' : 'flex'} workspace-heading flex-wrap items-center justify-between gap-2`}>
         <div className="flex-auto">
@@ -227,9 +227,9 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
         </button>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[minmax(16rem,30%)_minmax(0,1fr)] bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden @3xl:h-[calc(100dvh-13rem)] @3xl:min-h-[30rem]">
+      <div className="midone-chat-workspace grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[minmax(16rem,30%)_minmax(0,1fr)] bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden @3xl:h-[calc(100dvh-13rem)] @3xl:min-h-[30rem]">
         <nav aria-label="المحادثات" className={`${active ? 'hidden @3xl:flex' : 'flex'} flex-col min-w-0 min-h-0 @3xl:border-e border-slate-200`}>
-          <div className="@container/chat-pane space-y-1 border-b border-slate-200 p-2">
+          <div className="midone-chat-inbox-toolbar @container/chat-pane space-y-1 border-b border-slate-200 p-2">
             <div className="relative min-w-0">
               <input ref={searchInput} type="search" aria-label="بحث في المحادثات" value={query} onChange={e => setQuery(e.target.value)}
                 placeholder="بحث في المحادثات…" className={INPUT + ' min-h-11 [&::-webkit-search-cancel-button]:hidden' + (query ? ' pe-11' : '')} />
@@ -277,7 +277,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
             </div>
 
           </div>
-          <div className="flex-1 min-h-0 overflow-y-auto p-1.5 pb-4">
+          <div className="midone-chat-inbox-list flex-1 min-h-0 overflow-y-auto p-1.5 pb-4">
             {section('المثبّتة', pinnedChannels)}
             {section('الرسائل المباشرة والمجموعات', unpinned(threads.priv))}
             {section('قنواتي', unpinned(threads.mine))}
@@ -319,7 +319,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
             savedMessages={savedIds} savingInbox={savingInbox} onToggleSaved={toggleSaved}
           />
         ) : (
-          <div className="hidden @3xl:flex flex-col items-center justify-center gap-2 text-center p-8">
+          <div className="midone-chat-empty hidden @3xl:flex flex-col items-center justify-center gap-2 text-center p-8">
             <MessagesSquare className="w-10 h-10 text-slate-300" />
             <p className="text-sm font-bold text-slate-700">{channel ? 'هذه المحادثة غير متاحة لك.' : 'اختر محادثة أو ابدأ رسالة جديدة.'}</p>
             <p className="text-xs text-slate-500 max-w-sm">الرسائل المباشرة يقرؤها طرفاها فقط، ورسائل المجموعة أعضاؤها. القنوات مفتوحة لكل الزملاء.</p>
@@ -371,7 +371,7 @@ const PersonPicker: React.FC<{ isOpen: boolean; onClose: () => void; users: User
   const list = users.filter((u) => matchesQuery(query, u.fullName, u.fullNameEn, u.jobTitle, stationName(stations, u.stationId))).slice(0, 60);
   return (
     <FormPage isOpen={isOpen} onClose={onClose} title="رسالة جديدة" subtitle="اختر الزميل؛ الرسائل المباشرة يقرؤها طرفاها فقط" maxWidth="md">
-      <div className="space-y-3">
+      <div className="midone-chat-picker space-y-3">
         <input type="search" data-autofocus aria-label="بحث عن زميل" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="الاسم، المسمى أو المحطة…" className={INPUT} />
         {list.length === 0 && <p className="text-xs text-slate-500 py-6 text-center">لا زملاء يطابقون البحث.</p>}
         <ul className="space-y-1">
@@ -457,7 +457,7 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
             return true;
           });
         }}
-        className="space-y-4"
+        className="midone-chat-group-form space-y-4"
       >
         {manager ? (
           <div>

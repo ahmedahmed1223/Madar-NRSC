@@ -310,3 +310,17 @@ Corners are harmonized across buttons, filter bars, and working cards (`src/inde
 - **Don't** add heavy or ornate drop shadows on static cards, list rows, or table containers — keep card elevation restrained to crisp rules and subtle `shadow-2xs`.
 - **Don't** use font weights `800` or `900` in working screens, or place dark ink (`bg-slate-900`) buttons on light paper surfaces.
 - **Don't** hand-edit `src/styles/theme-light.css` or `src/styles/theme-dark.css` directly — edit `scripts/palette.mjs` and regenerate via `node scripts/generate-dark-theme.mjs`.
+
+## Optional Midone workspace (9.5)
+
+Retain the existing Modern and Classic worlds as stable options. Midone is an opt-in presentation layer (default remains Modern), using Madar's existing permissions, navigation, state, data and offline behavior. It borrows Midone UI's free component vocabulary of modest layered boxes, calm workspace ground and restrained bordered/boxed rows; it borrows Ant Design's clarity for dense tables, filters, forms, tabs and active states. This is our own implementation using existing Tailwind, React and Lucide, not the licensed Pro template or a second UI dependency. Preserve all four Madar signal palettes, RTL, IBM Plex Arabic, day/night, text scaling and reduced motion. No extra external requests.
+
+- Scope presentation rules to `:root[data-ui-style='midone']`; preserve Modern/Classic and all broadcast layouts. Use `--midone-ground`, `--midone-surface`, `--midone-rule`, `--midone-layer-shadow` and shared `midone-panel` / `midone-boxed-table` opt-ins instead of CSS duplication.
+- Compact dark rail and consistent control radii. Use subtle layered panels only at genuine task boundaries, no heavy nesting or decorative motion. Clear selected-tab styling, accessible focus, per-status counters, stable tab strip and a permission-scoped overflow picker for four or more open records. For data-heavy views, keep existing column widths, filters, search, sorting, actions and permission checks; boxed rows only where they do not conflict with custom widths or timelines.
+- Test native viewport width and text-scale on actual screens with synthetic fixtures. In particular verify switching from each style and back, persisted preference, dark/alternate palette, mobile menu/tabs, long titles, old PWA startup, media/roster/episode filters, and the existing editorial/broadcast behavior unchanged. No production testing of actual on-air commands.
+
+Visual references: https://midone-ui.com/ (free library, MIT per https://midone-ui.com/templates/license/); https://ant.design/components/config-provider/ and component patterns. No commercial source copied.
+
+Midone refinement: use a palette-tinted shell and richer signature rail, tonal chrome/section surfaces, a unified selected-row tint, and semantic dashboard exception cards with the existing amber/red/emerald meaning. Selected mobile navigation uses the same tab roles. Keep IBM Plex Sans Arabic and IBM Plex Mono bundled and unchanged. Typography improves hierarchy by weight and measured size, not by changing the typeface.
+
+Editorial-blue Midone direction (user choice): default local `editorial`, optional follow institution, separate from the organization setting. Use an inset blue rail and connected toolbar/record tabs, status tiles and grouped operational workbenches, with IBM preserved. At desktop widths, keep the toolbar on one row when room permits; both forms of the legacy workspace and broadcast geometry and palette remain independent.

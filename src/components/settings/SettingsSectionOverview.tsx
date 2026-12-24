@@ -1,6 +1,6 @@
 import { ArrowDown } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { SettingsSection } from './SettingsNav';
+import { settingsSectionLabel, type SettingsSection } from './SettingsNav';
 import { useUiStyle } from '../../hooks/useUiStyle';
 
 const context: Record<SettingsSection, string> = {
@@ -53,7 +53,7 @@ const destinations: Partial<Record<SettingsSection, readonly Target[]>> = {
 };
 
 export function SettingsSectionOverview({ section, omit = [], actions }: { section: SettingsSection; omit?: string[]; actions?: ReactNode }) {
-  const { isClassic } = useUiStyle();
+  const { isClassic, style } = useUiStyle();
   const targets = destinations[section]?.filter(([id]) => !omit.includes(id));
   const jump = (id: string) => {
     const target = document.getElementById('settings-panel-' + id);
@@ -74,9 +74,10 @@ export function SettingsSectionOverview({ section, omit = [], actions }: { secti
       </nav>}
     </div>;
   }
-  return <div className="grid min-w-0 gap-2.5 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+  return <div data-midone-settings-overview className="grid min-w-0 gap-2.5 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 flex-[1_1_17rem] space-y-1">
+        {style === 'midone' && <h2 data-midone-current-section className="text-lg font-bold text-slate-900">إعدادات: {settingsSectionLabel(section)}</h2>}
         {scope[section] && (
           <p className="inline-flex max-w-full flex-wrap items-center gap-1.5 text-xs font-medium text-slate-600">
             <span>نطاق الإعداد:</span>

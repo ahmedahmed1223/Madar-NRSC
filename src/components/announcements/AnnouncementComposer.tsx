@@ -228,7 +228,7 @@ export function AnnouncementComposer({
 			subtitle="حدّد المستلمين وطريقة الظهور، وأضف سؤالًا إذا أردت جمع إجاباتهم."
 			draft={draft}
 		>
-			<form onSubmit={publish} className="mx-auto max-w-3xl space-y-5">
+			<form onSubmit={publish} className="midone-announcement-editor mx-auto max-w-3xl space-y-5">
 				<fieldset disabled={saving} className="space-y-5 disabled:opacity-70">
 					<label className="block text-sm font-semibold text-slate-700">
 						العنوان

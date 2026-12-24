@@ -439,7 +439,7 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
   const grouped = PERMISSION_CATEGORIES.map((group) => ({ group, items: visiblePermissions.filter((permission) => permission.category === group.key) })).filter((item) => item.items.length);
 
   return (
-    <section dir="rtl" className="space-y-4 text-right">
+    <section data-midone-admin-permissions dir="rtl" className="space-y-4 text-right">
       <header className="flex flex-col gap-3 rounded-xl border border-slate-300 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-800"><ShieldCheck className="h-5 w-5" /></span>

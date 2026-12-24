@@ -248,7 +248,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
       {/* Tabs & Search Filter */}
       <div className={isClassic
         ? 'flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4'
-        : 'flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
+        : 'midone-toolbar flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
         <FilterTabs<"ARCHIVED" | "ACTIVE" | "RESOLVED">
           label="تصفية التغطيات"
           className="w-full sm:w-auto"
@@ -325,7 +325,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
               key={story.id}
               className={isClassic
                 ? 'bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs hover:shadow-md transition-shadow group flex flex-col'
-                : 'bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:border-blue-300/80 hover:shadow-sm transition-all group flex flex-col'}
+                : 'midone-work-surface midone-editorial-card bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs hover:border-blue-300/80 hover:shadow-sm transition-all group flex flex-col'}
             >
               <div className="flex justify-between items-start gap-2 mb-3">
                 <div className="flex flex-wrap items-center gap-2">

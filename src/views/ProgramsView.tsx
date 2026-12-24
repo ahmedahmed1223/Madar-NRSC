@@ -327,7 +327,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
       {/* Filter Bar */}
       <div className={isClassic
         ? 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-end gap-2.5'
-        : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-2.5'}>
+        : 'midone-toolbar bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-2.5'}>
         <div className={isClassic ? 'relative w-full sm:w-56 xl:w-64' : 'relative w-full min-w-0 lg:flex-[1_1_14rem]'}>
           <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -440,7 +440,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
       />}
       {layout === 'list' && filteredPrograms.length > 0 && <ul aria-label="قائمة البرامج" className={isClassic
         ? 'divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white px-3'
-        : 'divide-y divide-slate-100 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden'}>
+        : 'midone-record-list divide-y divide-slate-100 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden'}>
         {filteredPrograms.map(program => {
           const episode = upcoming.get(program.id);
           if (isClassic) {
@@ -505,7 +505,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
           return (
             <div
               key={prog.id}
-              className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col hover:shadow-md transition-all group"
+              className="midone-work-surface bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col hover:shadow-md transition-all group"
             >
               {/* Cover image & badges */}
               <div className="theme-fixed relative h-44 overflow-hidden bg-slate-900">

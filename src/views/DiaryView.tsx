@@ -179,7 +179,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ trashLink, currentUser, us
 
       <div role="group" aria-label="تصفية أجندة التغطية" className={isClassic
         ? 'bg-white p-3 rounded-xl border border-slate-200 grid grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto] gap-2'
-        : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto] gap-2.5'}>
+        : 'midone-toolbar bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto] gap-2.5'}>
         <div className="relative min-w-0 col-span-full lg:col-span-1">
           <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
           <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setMobileDay('ALL'); }} placeholder="ابحث في أحداث الأسبوع..." aria-label="بحث في الأجندة"
@@ -228,7 +228,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ trashLink, currentUser, us
             <section key={day} aria-label={`${dayName(day)} ${arabicDate(day)}`}
               className={isClassic
                 ? `min-w-0 rounded-xl border p-2.5 space-y-2 md:min-h-[8rem] ${isToday ? 'border-blue-300 bg-blue-50/40' : 'border-slate-200 bg-white'} ${hiddenOnPhone ? 'hidden sm:block' : ''}`
-                : `min-w-0 rounded-2xl border p-3 space-y-2.5 md:min-h-[10rem] ${isToday ? 'border-blue-400/90 bg-blue-50/30 ring-1 ring-blue-200/70 shadow-2xs' : 'border-slate-200/90 bg-white shadow-2xs'} ${hiddenOnPhone ? 'hidden sm:block' : ''}`}>
+                : `midone-diary-day min-w-0 rounded-2xl border p-3 space-y-2.5 md:min-h-[10rem] ${isToday ? 'border-blue-400/90 bg-blue-50/30 ring-1 ring-blue-200/70 shadow-2xs' : 'border-slate-200/90 bg-white shadow-2xs'} ${hiddenOnPhone ? 'hidden sm:block' : ''}`}>
               <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1">
                 <p className="contents text-xs font-bold text-slate-900">
                   <span className="inline-flex flex-wrap items-center gap-1.5 sm:min-h-8">

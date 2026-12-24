@@ -706,7 +706,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   };
 
   return (
-    <div className="space-y-4" {...batch.handlers}>
+    <div data-midone-workspace="media" className="space-y-4" {...batch.handlers}>
       <header className="workspace-heading">
         {isClassic ? (
           <h1 className="text-xl font-bold text-slate-900">مكتبة الوسائط</h1>
@@ -747,9 +747,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       <div className="flex min-w-0 items-start gap-3">
       <MediaFolderSidebar model={folders} clearSearch={clearFolderQuery} />
       <div className="min-w-0 flex-1 space-y-3">
-      <div role="group" aria-label="تصفية مكتبة الوسائط" className={isClassic
+      <div role="group" aria-label="تصفية مكتبة الوسائط" data-midone-media-filter className={isClassic
         ? '@container grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4'
-        : '@container grid min-w-0 gap-2.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
+        : 'midone-panel @container grid min-w-0 gap-2.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
         {isClassic ? (
           <>
             <div className="grid min-w-0 gap-3 @4xl:grid-cols-[minmax(0,1fr)_auto] @4xl:items-center">
@@ -803,7 +803,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           </>
         ) : (
           <>
-            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
+            <div className="midone-media-filter-tools grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
               <div className="relative col-span-full min-w-0 sm:flex-[1_1_15rem]">
                 <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -913,7 +913,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         } }} />
       {batch.strip}
 
-      <div className={isClassic ? 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3' : 'flex flex-wrap items-center justify-between gap-2'}>
+      <div data-midone-media-toolbar className={isClassic ? 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3' : 'flex flex-wrap items-center justify-between gap-2'}>
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h2 className="text-lg font-bold text-slate-900">المواد</h2>
           {filteredAssets.length > 0 && <p className={isClassic ? 'text-sm text-slate-600' : 'text-xs font-medium text-slate-500 tabular-nums'}>
@@ -1657,7 +1657,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               </form>
             )}
 
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
+            <div className="midone-media-meta p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
               {!canUpload && previewAsset.description && (
                 <p className="text-slate-700 pb-2 border-b border-slate-200">{previewAsset.description}</p>
               )}

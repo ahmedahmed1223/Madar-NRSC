@@ -29,6 +29,10 @@ rehearse_pinned_upgrade() {
   read_rollback_probe before-upgrade
   write_rollback_probe after-upgrade
   write_rollback_idea
+  if rehearsal_midone_compatibility; then
+    write_rollback_settings_patch '{"uiStyle":"modern","uiStyleExtension":"midone"}'
+    assert_rollback_ui_style midone
+  fi
   # Exercise the release rollback command. Compare the full schema afterwards,
   # with no exclusions, then prove both generations of files and the new idea survive.
   if release_has_notification_index && [[ "$pinned_tag" == v7.11.0 ]]; then
@@ -38,6 +42,10 @@ rehearse_pinned_upgrade() {
       <scripts/rollback-notification-index.sql
   fi
   if [[ "$(rollback_schema_fingerprint)" != "$fingerprint_before" ]]; then
+    if rehearsal_midone_compatibility; then
+      echo '9.5 appearance compatibility requires an unchanged schema for an image-only rollback.' >&2
+      return 1
+    fi
     rehearse_schema_changed_restore "$previous_id" "$schema" "$fingerprint_before" "$previous_version"
     return
   fi
@@ -49,18 +57,26 @@ rehearse_pinned_upgrade() {
   read_rollback_probe before-upgrade
   read_rollback_probe after-upgrade
   assert_rollback_idea_access
+  if rehearsal_midone_compatibility; then
+    assert_rollback_ui_style modern
+    write_rollback_settings_patch '{"primaryChannelName":"Rollback compatibility marker"}'
+    assert_rollback_ui_style modern 'Rollback compatibility marker'
+  fi
   echo "Verified pinned $pinned_tag rollback against a compatible schema and both uploaded files."
 
   export MADAR_IMAGE="$image"
   start "$RELEASE_VERSION" --force-recreate nrcs
   assert_engine postgresql
   read_rollback_idea
+  if rehearsal_midone_compatibility; then
+    assert_rollback_ui_style midone 'Rollback compatibility marker'
+  fi
   assert_notification_index "$schema"
 }
 
 release_has_notification_index() {
   case "$RELEASE_VERSION" in
-    8.3.0|8.4.0|8.5.0|8.5.1|8.6.0|8.7.0|8.7.1|8.8.0|8.9.0|9.0.0|9.1.0|9.2.0|9.2.1|9.3.0|9.3.1|9.3.2|9.4.0) return 0 ;;
+    8.3.0|8.4.0|8.5.0|8.5.1|8.6.0|8.7.0|8.7.1|8.8.0|8.9.0|9.0.0|9.1.0|9.2.0|9.2.1|9.3.0|9.3.1|9.3.2|9.4.0|9.5.0) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -249,4 +265,48 @@ read_rollback_idea() {
         idea.visibility !== "private") throw new Error("Private idea was lost after rollback rehearsal");
   ' "$id"
   echo 'Verified that the private idea remains available to its owner after switching images.'
+}
+
+# v9.5 stores the extended organization appearance without introducing a value
+# that v9.4 rejects when it validates the entire settings entity.
+rehearsal_midone_compatibility() {
+  [[ "$RELEASE_VERSION" == 9.5.0 && "$pinned_tag" == v9.4.0 ]]
+}
+
+write_rollback_settings_patch() {
+  local patch="$1"
+  local endpoint_data="$endpoint/api/v1/data"
+  curl -fsS -b "$credentials" "$endpoint_data" | node -e '
+    const state = JSON.parse(require("node:fs").readFileSync(0));
+    const row = state.collections.settings.find(item => item.id === "singleton");
+    if (!row || !Number.isSafeInteger(row.v)) throw new Error("No settings revision");
+    const d = { ...row.d, ...JSON.parse(process.argv[1]) };
+    process.stdout.write(JSON.stringify({ ops: [{ c: "settings", op: "upsert", id: row.id, baseV: row.v, d }] }));
+  ' "$patch" >"$fixture/rollback-settings-request.json"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/rollback-settings-request.json" "$endpoint_data/sync" | node -e '
+      const result = JSON.parse(require("node:fs").readFileSync(0));
+      if (result.results?.length !== 1 || result.results[0].ok !== true) throw new Error("Settings write rejected: " + JSON.stringify(result.results));
+    '
+  curl -fsS -b "$credentials" "$endpoint_data" | node -e '
+    const assert = require("node:assert/strict");
+    const expected = JSON.parse(require("node:fs").readFileSync(process.argv[1])).ops[0].d;
+    const actual = JSON.parse(require("node:fs").readFileSync(0)).collections.settings.find(item => item.id === "singleton").d;
+    assert.deepEqual(actual, expected, "Settings patch changed unrelated values");
+  ' "$fixture/rollback-settings-request.json"
+}
+
+assert_rollback_ui_style() {
+  local display="$1" channel="${2:-}"
+  curl -fsS -b "$credentials" "$endpoint/api/v1/data" | node -e '
+    const assert = require("node:assert/strict");
+    const row = JSON.parse(require("node:fs").readFileSync(0)).collections.settings.find(item => item.id === "singleton").d;
+    assert.equal(row.uiStyle, "modern");
+    assert.equal(row.uiStyleExtension, "midone");
+    if (process.argv[1]) assert.equal(row.primaryChannelName, process.argv[1]);
+  ' "$channel"
+  curl -fsS "$endpoint/api/v1/auth/station" | node -e '
+    const actual = JSON.parse(require("node:fs").readFileSync(0)).data.uiStyle;
+    require("node:assert/strict").equal(actual, process.argv[1]);
+  ' "$display"
 }

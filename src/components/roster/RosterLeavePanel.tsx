@@ -101,7 +101,7 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged }: {
     } catch (e) { setError(e instanceof Error ? e.message : 'تعذّر حفظ القرار.'); }
     finally { setBusy(false); }
   };
-  return <section aria-label={manager ? 'إدارة الإجازات' : 'إجازاتي'} className="grid min-w-0 gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+  return <section aria-label={manager ? 'إدارة الإجازات' : 'إجازاتي'} className="midone-panel midone-leave-panel grid min-w-0 gap-3 rounded-2xl border border-slate-200 bg-white p-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900"><CalendarDays size={19} className="text-blue-700" aria-hidden="true" />{manager ? 'إدارة الإجازات' : 'إجازاتي'}</h2>

@@ -235,7 +235,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
   const episodePage = useIncremental(filteredEpisodes, 40, `${selectedProgId}|${selectedStatus}|${searchQuery}|${sort.key}|${sort.dir}`);
 
   return (
-    <div className={isClassic ? 'space-y-6' : 'space-y-4'}>
+    <div data-midone-workspace="episodes" className={isClassic ? 'space-y-6' : 'space-y-4'}>
       {/* Top Header */}
       <div className="workspace-heading">
         <div>
@@ -297,7 +297,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
       {/* Filter Bar */}
       <div role="group" aria-label="تصفية الحلقات" className={isClassic
         ? 'bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-end justify-between gap-3'
-        : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-center gap-3'}>
+        : 'midone-panel bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col lg:flex-row lg:items-center gap-3'}>
         <div className={isClassic ? 'relative w-full min-w-0 lg:max-w-80' : 'relative w-full min-w-0 lg:flex-1'}>
           <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -327,7 +327,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
 
         <div className={isClassic ? 'grid grid-cols-2 gap-2.5 w-full min-w-0 lg:w-auto' : 'grid grid-cols-1 sm:grid-cols-2 lg:flex lg:items-center gap-2.5 shrink-0'}>
           <div className={isClassic ? 'grid gap-1 text-xs text-slate-600 min-w-0 lg:max-w-64' : 'min-w-0 lg:w-52'}>
-            <label htmlFor="episodes-program-filter" className={isClassic ? 'font-semibold' : 'sr-only'}>البرنامج:</label>
+            <label htmlFor="episodes-program-filter" className={isClassic ? 'font-semibold' : 'sr-only midone-field-caption'}>البرنامج:</label>
             <select
               id="episodes-program-filter"
               value={selectedProgId}
@@ -346,7 +346,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
           </div>
 
           <div className={isClassic ? 'grid gap-1 text-xs text-slate-600 min-w-0' : 'min-w-0 lg:w-44'}>
-            <label htmlFor="episodes-status-filter" className={isClassic ? 'font-semibold' : 'sr-only'}>الحالة:</label>
+            <label htmlFor="episodes-status-filter" className={isClassic ? 'font-semibold' : 'sr-only midone-field-caption'}>الحالة:</label>
             <select
               id="episodes-status-filter"
               value={selectedStatus}
@@ -367,9 +367,9 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
       </div>
 
       {/* Episodes Table */}
-      <div className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs' : 'bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs'}>
+      <div className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs' : 'midone-panel bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs'}>
         <div role="region" aria-label="قائمة الحلقات" className="sm:overflow-x-auto">
-          <table role="table" className={isClassic ? 'max-sm:block w-full text-start text-xs' : 'workspace-dense-table max-sm:block w-full text-start text-xs'}>
+          <table role="table" className={isClassic ? 'max-sm:block w-full text-start text-xs' : 'midone-boxed-table workspace-dense-table max-sm:block w-full text-start text-xs'}>
             <thead role="rowgroup" className="max-sm:block">
               <tr role="row" className={isClassic
                 ? 'max-sm:grid max-sm:grid-cols-2 max-sm:[&_button]:min-h-11 bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold'

@@ -122,7 +122,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
   };
 
   return (
-    <div className={(isClassic
+    <div data-midone-settings-nav className={(isClassic
       ? 'grid min-w-0 gap-2 rounded-xl border border-slate-200 bg-white p-2 @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)] @3xl/settings:p-3 '
       : 'grid min-w-0 gap-2.5 rounded-2xl border border-slate-200 bg-white p-2.5 @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)] @3xl/settings:p-3 ') +
       (searching ? '' : '@md/settings:grid-cols-2 @3xl/settings:grid-cols-1')}>
@@ -165,7 +165,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
           {matching.length ? `الأقسام المطابقة (${matching.length.toLocaleString('ar')})` : 'لا توجد إعدادات مطابقة. جرّب اسم القسم أو كلمة من وصفه.'}
         </p>}
         <div ref={listRef} onKeyDown={navigateResults} className={`space-y-3 max-h-[max(12rem,45dvh)] overflow-y-auto overscroll-contain p-0.5 @3xl/settings:max-h-[max(12rem,calc(100dvh-23rem))] ${searching ? '' : 'hidden @3xl/settings:block'}`}>
-          {groups.map((group) => <div key={group.id}>
+          {groups.map((group) => <div key={group.id} data-midone-settings-group>
             <h2 className={isClassic ? 'text-2xs font-bold text-slate-500 px-1 mb-1' : 'text-xs font-bold text-slate-600 px-2 mb-1'}>{group.label}</h2>
             <div className={`grid gap-1 ${searching ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3 @3xl/settings:grid-cols-1'}`}>
               {group.items.map((item) => {

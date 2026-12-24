@@ -213,7 +213,7 @@ export const DatabaseManagerView: React.FC = () => {
   );
 
   return (
-    <div className="space-y-6 pb-12 font-sans" dir="rtl">
+    <div data-midone-admin="database" className="space-y-6 pb-12 font-sans" dir="rtl">
       {operation && <DatabaseOperationConfirmation action={operation.action} fileName={operation.fileName}
         rehearsal={rehearsal?.fileName === operation.fileName ? rehearsal : null}
         totpRequired={stats?.confirmationTotpRequired === true} onClose={endOperation} onComplete={updated => {
@@ -228,7 +228,7 @@ export const DatabaseManagerView: React.FC = () => {
         if (consoleEnabled) void handleRunQuery(QUERY_PRESETS[0].sql);
       }}/>
       }
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+      <div data-midone-admin-heading className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-slate-900">
             <Database className="w-5 h-5" aria-hidden="true" />
@@ -289,7 +289,7 @@ export const DatabaseManagerView: React.FC = () => {
       {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
       {listError && <p role="alert" className="text-sm text-red-700">{listError}</p>}
       {backupHealth?.incidents?.filter(incident => !incident.active && incident.recoveredAt).map(incident => <p key={incident.id} className="text-xs text-emerald-800">تمت معالجة تنبيه {incident.id === 'delivery-failure' ? 'الحزمة الكاملة' : incident.id === 'overdue' ? 'تأخر النسخ' : 'إنشاء النسخة'}: {new Date(incident.recoveredAt!).toLocaleString(appLocale(), zoneOptions())}</p>)}
-      <dl className="grid grid-cols-2 sm:grid-cols-4 gap-px rounded-xl overflow-hidden border border-slate-200 bg-slate-200 text-xs">
+      <dl data-midone-admin-summary className="grid grid-cols-2 sm:grid-cols-4 gap-px rounded-xl overflow-hidden border border-slate-200 bg-slate-200 text-xs">
         {([
           ['موقع التخزين', stats?.filePath || '—', true],
           ['حجم قاعدة البيانات', stats?.fileSizeFormatted || '—', true],
@@ -311,7 +311,7 @@ export const DatabaseManagerView: React.FC = () => {
       )}
 
       {/* Sub-Navigation Tabs */}
-      <div role="tablist" aria-label="أدوات قاعدة البيانات" className="grid grid-cols-2 gap-1 border-b border-slate-200 sm:flex sm:flex-wrap" onKeyDown={event => {
+      <div data-midone-admin-tabs role="tablist" aria-label="أدوات قاعدة البيانات" className="grid grid-cols-2 gap-1 border-b border-slate-200 sm:flex sm:flex-wrap" onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
         const index = tabs.indexOf(event.target as HTMLButtonElement); if (index < 0) return;
@@ -348,7 +348,7 @@ export const DatabaseManagerView: React.FC = () => {
 
       {activeTab === 'console' && (
         /* Main Grid: Tables Explorer on Left, SQL Console on Right */
-        <div role="tabpanel" id="database-console" aria-labelledby="database-tab-console" className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div role="tabpanel" id="database-console" aria-labelledby="database-tab-console" className="grid grid-cols-1 lg:grid-cols-3 gap-6" data-midone-database-console>
           {/* Left Column: Tables Inspector */}
           <div className="lg:col-span-1 space-y-4">
             <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
@@ -635,7 +635,7 @@ export const DatabaseManagerView: React.FC = () => {
 
             {/* Backups Table */}
             <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 focus-visible:outline-2 focus-visible:outline-blue-600" role="region" aria-label="جدول نقاط الاستعادة" tabIndex={0}>
-              <table className="w-full text-start text-xs">
+              <table className="midone-dense-table w-full text-start text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
                     <th className="py-3 px-4 font-bold">اسم ملف النسخة</th>

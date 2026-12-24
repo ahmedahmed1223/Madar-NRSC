@@ -363,7 +363,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   };
 
   const readinessPanel = (
-      <section id="episode-readiness" tabIndex={-1} aria-label="قائمة تحضير الحلقة" className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600">
+      <section id="episode-readiness" data-midone-prep-section tabIndex={-1} aria-label="قائمة تحضير الحلقة" className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600">
         <h2 className="text-sm font-bold text-slate-900 mb-3">قائمة تحضير الحلقة</h2>
         <ul className="divide-y divide-slate-200 text-sm">
         <li className="py-2">
@@ -452,7 +452,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-midone-preparation={activeTab !== 'RUNDOWN' && episode.status !== 'ON_AIR' ? true : undefined}>
       {/* Contextual Navigation Breadcrumbs */}
       <div className="hidden sm:block">
       <Breadcrumbs
@@ -660,7 +660,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         notes={apiService.getComments({ kind: 'episode', id: episode.id }).length} onChange={openPreparationTab} />
 
       {activeTab === 'NOTES' && (
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+        <div className="midone-episode-notes bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
           <CommentThread target={{ kind: 'episode', id: episode.id, title: `${episode.programName} — ${episode.title}` }} currentUser={currentUser} />
         </div>
       )}
@@ -707,7 +707,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
 
       {/* TAB 4: SCRIPT & AUTOCUE */}
       {activeTab === 'SCRIPT' && (
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+        <div className="midone-episode-script bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-3 gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-800">

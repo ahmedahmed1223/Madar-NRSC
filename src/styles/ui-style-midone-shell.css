@@ -1,0 +1,245 @@
+/* Midone's spatial shell. Keep the existing navigation, permissions, sticky
+   offset measurement, touch targets and overlay layering. Only the operational
+   shell receives these surfaces; broadcast retains its incumbent geometry. */
+@media screen {
+  :root[data-ui-style='midone']:has(#app-main:not([data-layout='broadcast'])) {
+    .app-shell #workspace-navigation {
+      --shell-blue: color-mix(in oklab, var(--color-blue-900) 90%, var(--color-blue-950));
+      --shell-blue-deep: color-mix(in oklab, var(--shell-blue) 70%, var(--color-blue-950));
+      --shell-line: color-mix(in oklab, white 20%, transparent);
+      --shell-quiet: color-mix(in oklab, white 80%, var(--shell-blue));
+      background: linear-gradient(160deg, var(--shell-blue), var(--shell-blue-deep));
+      border-color: var(--shell-line);
+      color: var(--shell-quiet);
+    }
+
+    .app-shell #workspace-navigation .midone-rail-brand {
+      min-block-size: 4.5rem;
+      border-block-end: 1px solid var(--shell-line);
+    }
+    .app-shell #workspace-navigation .midone-rail-brand img {
+      inline-size: 2.5rem;
+      block-size: 2.5rem;
+      padding: 3px;
+      background: white;
+      border-radius: .65rem;
+    }
+    .app-shell #workspace-navigation .midone-rail-brand span:first-child {
+      font-size: .95rem;
+      font-weight: 700;
+    }
+    .app-shell #workspace-navigation .midone-rail-brand span:last-child {
+      color: var(--shell-quiet);
+    }
+
+    .app-shell #workspace-navigation .workspace-nav-mode {
+      background: rgb(0 0 0 / .17);
+      border: 1px solid var(--shell-line);
+    }
+    .app-shell #workspace-navigation .workspace-nav-mode::before {
+      background: rgb(255 255 255 / .18);
+      box-shadow: inset 0 0 0 1px var(--shell-line);
+    }
+    .app-shell #workspace-navigation .workspace-nav-mode button {
+      color: var(--shell-quiet);
+    }
+    .app-shell #workspace-navigation .workspace-nav-mode button[aria-pressed='true'] {
+      color: white;
+    }
+    .app-shell #workspace-navigation .midone-rail-assistant {
+      border-color: var(--shell-line);
+      background: rgb(255 255 255 / .08);
+    }
+    .app-shell #workspace-navigation .midone-rail-assistant:hover {
+      background: rgb(255 255 255 / .16);
+    }
+
+    /* Group labels are true controls, not decorative labels. Retain disclosure,
+       counts, ordering, active section and collapsed rail semantics. */
+    .app-shell #workspace-navigation .midone-rail-section {
+      padding-block-start: .75rem;
+      margin-block-start: .5rem;
+      border-block-start: 1px solid var(--shell-line);
+    }
+    .app-shell #workspace-navigation .midone-rail-section > button[aria-expanded] {
+      color: white;
+      font-size: .75rem;
+      min-block-size: 2.25rem;
+      padding-inline: .55rem;
+    }
+    .app-shell #workspace-navigation .midone-rail-section > p,
+    .app-shell #workspace-navigation .midone-rail-section [id^='nav-section-'] p {
+      color: var(--shell-quiet);
+    }
+    .app-shell #workspace-navigation .midone-rail-section > button[aria-expanded='true'] > svg {
+      color: var(--shell-quiet);
+    }
+    .app-shell #workspace-navigation .midone-rail-section:has(.nav-item[aria-current='page']) > button[aria-expanded] {
+      background: rgb(255 255 255 / .09);
+    }
+
+    .app-shell #workspace-navigation .nav-item {
+      color: var(--shell-quiet);
+      border-radius: .65rem;
+      font-size: .785rem;
+    }
+    .app-shell #workspace-navigation .nav-item > svg {
+      color: var(--shell-quiet);
+    }
+    .app-shell #workspace-navigation .nav-item:not([aria-current]):hover {
+      background: rgb(255 255 255 / .12);
+      color: white;
+    }
+    /* A distinct inset plate rather than the old
+       filled-blue strip. Badge colors (including live red) remain independent. */
+    .app-shell #workspace-navigation .nav-item[aria-current='page'] {
+      background: white;
+      color: var(--color-blue-950);
+      border-color: white;
+      box-shadow: 0 3px 8px rgb(0 0 0 / .14);
+    }
+    .app-shell #workspace-navigation .nav-item[aria-current='page'] > svg {
+      color: var(--color-blue-800);
+    }
+    .app-shell #workspace-navigation .nav-item[aria-current='page'] > span.leading-5:not(.bg-red-600, .bg-blue-600) {
+      color: var(--color-blue-950);
+      background-color: var(--color-blue-100);
+    }
+    .app-shell #workspace-navigation .nav-item[aria-current='page']:focus-visible {
+      outline: 2px solid var(--color-blue-700);
+      outline-offset: -4px;
+    }
+    .app-shell #workspace-navigation .midone-rail-footer {
+      background: rgb(0 0 0 / .12);
+      border-block-start-color: var(--shell-line);
+      color: var(--shell-quiet);
+    }
+    .app-shell #workspace-navigation .midone-rail-footer > div:first-child {
+      color: var(--shell-quiet);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* The toolbar and browser-like working-record strip form a single
+       connected surface. Sticky position is still measured by Topbar. */
+    .app-shell .workspace-topbar {
+      background: var(--midone-surface);
+      border-block-end-color: var(--midone-rule);
+      box-shadow: none;
+    }
+    .app-shell .workspace-topbar .midone-toolbar-search {
+      border-radius: .65rem;
+      background: var(--midone-ground);
+      border-color: var(--midone-rule);
+    }
+    .app-shell .workspace-topbar .workspace-clock-status {
+      background: var(--midone-ground);
+      border-color: var(--midone-rule);
+      border-radius: .65rem;
+    }
+    .app-shell .workspace-topbar .midone-toolbar-create {
+      border-radius: .65rem;
+    }
+
+    .app-shell #workspace-records {
+      background: var(--midone-section);
+      border-block-end-color: var(--midone-rule);
+    }
+    .app-shell #workspace-records .midone-record-label {
+      color: var(--midone-tab-text);
+    }
+    .app-shell #workspace-records > ul > li {
+      background: transparent;
+      border-color: transparent;
+      border-radius: .65rem .65rem .2rem .2rem;
+      box-shadow: none;
+    }
+    .app-shell #workspace-records > ul > li:hover {
+      background-color: var(--midone-surface);
+      border-color: var(--midone-rule);
+    }
+    .app-shell #workspace-records > ul > li:has(button[aria-current='page']) {
+      background-color: var(--midone-surface);
+      border-color: var(--midone-rule);
+      box-shadow: inset 0 -3px 0 var(--midone-tab-rule);
+      color: var(--midone-tab-text);
+    }
+    .app-shell #workspace-records > ul > li:has(button[aria-current='page']) > button:first-child:hover {
+      background: var(--midone-tab-bg);
+    }
+
+    /* Keep mobile drawer fixed and safe-area-aware. On larger workstations the
+       rail becomes a separate rounded island; the work surface aligns beside it. */
+    @media (min-width: 64rem) {
+      .app-shell #workspace-navigation {
+        margin-block: .625rem;
+        margin-inline-start: .625rem;
+        border-radius: 1rem;
+        border: 1px solid var(--shell-line);
+        box-shadow: 0 5px 18px rgb(0 0 0 / .16);
+      }
+      .app-shell .app-scroll {
+        margin: .625rem;
+        border: 1px solid var(--midone-rule);
+        border-radius: 1rem;
+        background-color: var(--midone-ground);
+      }
+      .app-shell .workspace-topbar {
+        min-block-size: 4rem;
+        padding-inline: .75rem;
+        column-gap: .375rem;
+        border-start-start-radius: calc(1rem - 1px);
+        border-start-end-radius: calc(1rem - 1px);
+      }
+      .app-shell .workspace-topbar .workspace-toolbar-group {
+        gap: .25rem;
+      }
+      .app-shell .workspace-topbar .workspace-toolbar-group:last-child {
+        margin-inline-start: auto;
+      }
+      .app-shell #workspace-records {
+        padding-block-start: .35rem;
+        padding-block-end: 0;
+      }
+      .app-shell #workspace-records > ul {
+        padding-block-end: 0;
+      }
+    }
+
+    /* Compact icon rail stays centered, without attempting to fit section
+       labels. Touch devices retain the existing 44px controls. */
+    .app-shell #workspace-navigation[data-collapsed='true'] .midone-rail-section {
+      padding-block-start: .15rem;
+      margin-block-start: .25rem;
+      border: 0;
+    }
+    .app-shell #workspace-navigation[data-collapsed='true'] .midone-rail-section > div:first-child:not([id]) {
+      border-color: var(--shell-line);
+    }
+
+    @media (width < 64rem) {
+      .app-shell #workspace-navigation {
+        border-inline-end: 1px solid var(--shell-line);
+      }
+      .app-shell #workspace-navigation .midone-rail-section > button[aria-expanded] {
+        min-block-size: 44px;
+      }
+    }
+
+    @media (width < 48rem) {
+      .app-shell .workspace-mobile-nav {
+        background: var(--midone-surface);
+        border-block-start-color: var(--midone-rule);
+        box-shadow: 0 -2px 8px rgb(0 0 0 / .05);
+      }
+      .app-shell .workspace-mobile-nav button[aria-current] {
+        background: var(--midone-tab-bg);
+        color: var(--midone-tab-text);
+        border-radius: .65rem;
+        box-shadow: inset 0 -2px 0 var(--midone-tab-rule);
+      }
+      .app-shell .workspace-mobile-nav button[aria-current] > span:first-child {
+        background-color: var(--midone-tab-rule);
+      }
+    }
+  }
+}

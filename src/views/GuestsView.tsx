@@ -48,7 +48,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   onDeleteGuest,
   trashLink,
 }) => {
-  const { isClassic } = useUiStyle();
+  const { isClassic, style } = useUiStyle();
   const canManage = RbacService.hasPermission(currentUser, 'guests.manage');
   const canSeeEpisode = RbacService.canOpenScreen(currentUser, 'episode-workspace');
   const canSeeBulletins = RbacService.canOpenScreen(currentUser, 'bulletins');
@@ -222,8 +222,16 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   }
   const ownerNames = new Map(followUps.size ? apiService.getUsers().map(user => [user.id, user.fullName]) : []);
 
+  const availabilityFilters = (
+    <div className="midone-guest-availability flex flex-wrap gap-3 text-xs font-bold text-slate-700">
+        <label className="grid min-w-0 max-w-full gap-1">لغة الضيف<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" value={languageFilter} onChange={e => setLanguageFilter(e.target.value)} /></label>
+        <label className="grid min-w-0 max-w-full gap-1">متاح بتوقيت المحطة ({guestZoneLabel(zone)})<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="datetime-local" value={requiredAt} onChange={e => setRequiredAt(e.target.value)} /></label>
+        {requiredAt && <span className="self-center">يشمل من سُجّلت أوقات توفّرهم فقط.</span>}
+      </div>
+  );
+
   return (
-    <div className={isClassic ? 'space-y-6' : 'space-y-4'}>
+    <div data-midone-communication="guests" className={isClassic ? 'space-y-6' : 'space-y-4'}>
       {/* Header */}
       <div className={isClassic ? 'flex flex-col sm:flex-row sm:items-center justify-between gap-4' : 'workspace-heading'}>
         <div>
@@ -283,7 +291,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
       {/* Filter Bar */}
       <div role="group" aria-label="تصفية دليل الضيوف" className={isClassic
         ? 'bg-white p-3 rounded-xl border border-slate-200 grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-end gap-3'
-        : 'bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-center gap-3'}>
+        : 'midone-guest-filters midone-toolbar bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-center gap-3'}>
         <div className="relative min-w-0">
           <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -319,15 +327,12 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             ))}
           </select>
         </div>
+        {style === 'midone' && availabilityFilters}
       </div>
 
-      {/* Guests Grid */}
-      <div className="flex flex-wrap gap-3 text-xs font-bold text-slate-700">
-        <label className="grid min-w-0 max-w-full gap-1">لغة الضيف<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" value={languageFilter} onChange={e => setLanguageFilter(e.target.value)} /></label>
-        <label className="grid min-w-0 max-w-full gap-1">متاح بتوقيت المحطة ({guestZoneLabel(zone)})<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="datetime-local" value={requiredAt} onChange={e => setRequiredAt(e.target.value)} /></label>
-        {requiredAt && <span className="self-center">يشمل من سُجّلت أوقات توفّرهم فقط.</span>}
-      </div>
-      {canManage && <div role="group" aria-label="تحديد الضيوف للتصدير" className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+      {style !== 'midone' && availabilityFilters}
+
+      {canManage && <div role="group" aria-label="تحديد الضيوف للتصدير" className="midone-guest-selection flex flex-wrap items-center gap-2 text-sm text-slate-700">
         <button type="button" className={transferButton} disabled={!guestPage.visible.length} onClick={() =>
           setSelection(new Set([...selection, ...guestPage.visible.map(item => item.id)]))}>
           تحديد الظاهر ({guestPage.visible.length})
@@ -357,14 +362,15 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
           return (
           <article
             key={guest.id}
+            data-midone-guest-card=""
             className={canManage && selection.has(guest.id)
               ? 'flex min-w-0 flex-col rounded-xl border border-blue-400 bg-blue-50 p-3 ring-1 ring-blue-300 sm:p-4'
               : isClassic
               ? 'min-w-0 bg-white rounded-xl border border-slate-200 p-3 sm:p-4 flex flex-col'
               : 'min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:border-blue-200 transition-colors p-3.5 sm:p-4 flex flex-col wrap-anywhere'}
           >
-            <div className="space-y-3 flex-1 min-w-0">
-              <div className="flex items-start gap-3 min-w-0">
+            <div className="midone-guest-card-content space-y-3 flex-1 min-w-0">
+              <div className="midone-guest-card-heading flex items-start gap-3 min-w-0">
                 <Avatar src={guest.avatarUrl} name={guest.fullName} className={isClassic ? 'size-14 shrink-0 rounded-xl ring-2 ring-slate-100' : 'size-11 shrink-0 rounded-xl'} />
                 <div className="min-w-0 grow [overflow-wrap:anywhere]">
                   <h2 className="font-bold text-slate-900 text-base leading-snug">{guest.fullName}</h2>
@@ -582,7 +588,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
         title={editingGuest ? 'تعديل بيانات الضيف' : 'إضافة ضيف جديد للأرشيف'}
         maxWidth="md"
       >
-        <form onSubmit={handleSubmit} inert={saving} aria-busy={saving} className="space-y-4"
+        <form onSubmit={handleSubmit} inert={saving} aria-busy={saving} className="midone-guest-form space-y-4"
           onFocus={({ target, currentTarget }) => {
             // WebKit can leave a focused time input under the sticky bar despite scroll-margin.
             if (!target.matches('input, textarea, select')) return;
@@ -619,7 +625,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             {fields.hint('name')}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="midone-guest-dual grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="guest-jobtitle-input" className="block text-xs font-bold text-slate-700 mb-1">المسمى الوظيفي</label>
               <input
@@ -650,7 +656,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
           </div>
 
           {/* Quick Organization Presets */}
-          <div className="flex flex-wrap gap-1">
+          <div className="midone-guest-presets flex flex-wrap gap-1">
             <span className="text-2xs text-slate-500 font-bold">مقترحات جهات:</span>
             {ORG_PRESETS.map((org) => (
               <button
@@ -693,7 +699,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="midone-guest-dual grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="guest-phone-input" className="block text-xs font-bold text-slate-700 mb-1">رقم الهاتف والتواصل المباشر</label>
               <input

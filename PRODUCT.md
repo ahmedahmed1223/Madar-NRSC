@@ -40,12 +40,12 @@ Success: every item that airs has a visible chain of who did what; managers can 
 - Messaging: direct, groups, station and department channels with files and references to records.
 - Editorial workspace tools: multi-provider AI Workspace (`aiWorkspace`), Server Credential Vault, monetary/request FinOps budgets, Studio Editorial Governance, CG Bridge, Monitor Room, MediaDB Archive, and Work Log.
 - Workspace customization & navigation controls: role-ordered sidebar with three structured «عملي» work sub-groups (planning/tracking, execution/coordination, notes/announcements), Topbar `غرفة AI` quick-launch pill, pinnable and draggable open-record tabs (`WorkspaceRecordTabs`), custom page width & sidebar collapse (`WorkspaceLayoutDialog`), customizable simplified navigation menu (`SimpleMenuEditor`), mobile bottom navigation bar (`MobileBottomNav`), and personal keyboard shortcuts (`PersonalKeyboardSettings`).
-- Roles with permissions enforced on the server and a per-role list of screens; per-device preferences (theme, UI style Modern/Classic, text size, reduced motion) plus quick switching from the topbar appearance menu.
+- Roles with permissions enforced on the server and a per-role list of screens; per-device preferences (theme, UI style Modern/Classic/Midone, text size, reduced motion) plus quick switching from the topbar appearance menu.
 - Self-hosted Node/Express + SQLite (WAL) or PostgreSQL 19 server (`business-worker.cjs` + BullMQ job queues on PG), React SPA, installable PWA; fonts are bundled, no external font or CDN requests (closed networks).
 
 ## Brand Commitments
 
-- Name «مدار» with a petrol, ivory and amber orbital mark. Institutions can select among four signal palettes (`petrol` default «بترولي مدار», `editorial` «أزرق تحريري», `olive` «أخضر زيتوني», `violet` «بنفسجي حبري») and choose an organization default interface style (`modern` unified design or `classic` original look) without losing contrast, while broadcast red remains reserved strictly for live and urgent states.
+- Name «مدار» with a petrol, ivory and amber orbital mark. Institutions can select among four signal palettes (`petrol` default «بترولي مدار», `editorial` «أزرق تحريري», `olive` «أخضر زيتوني», `violet` «بنفسجي حبري») and choose an organization default interface style (`modern` unified design, `classic` original look, or opt-in `midone` working interface) without losing contrast, while broadcast red remains reserved strictly for live and urgent states.
 - IBM Plex Sans Arabic for the interface, IBM Plex Mono for clocks and timecodes (chosen by the client).
 - Day and night modes plus «حسب الجهاز».
 

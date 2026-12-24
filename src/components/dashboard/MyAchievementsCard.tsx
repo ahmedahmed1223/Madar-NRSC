@@ -26,7 +26,7 @@ export function MyAchievementsCard({ today, title, onNavigate }: {
     };
   }, [today, attempt]);
 
-  return <section data-testid="my-achievements" aria-labelledby="my-achievements-title" className="min-w-0 border-t border-slate-200 bg-white">
+  return <section data-testid="my-achievements" aria-labelledby="my-achievements-title" className="midone-panel midone-dashboard-work-card min-w-0 border-t border-slate-200 bg-white">
     <header className="flex min-h-12 flex-wrap items-center justify-between gap-1 border-b border-slate-200 px-4">
       <h3 id="my-achievements-title" className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-800">
         <NotebookPen aria-hidden className="size-4 text-blue-700" />{title}

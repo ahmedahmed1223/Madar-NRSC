@@ -409,7 +409,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
   const empty = (text: string) => <p className="px-4 py-4 text-center text-sm leading-relaxed text-slate-600 bg-white border border-dashed border-slate-300 rounded-2xl">{text}</p>;
 
   return (
-    <div className="space-y-5">
+    <div data-midone-daily="cards" className="space-y-5">
       <div className="workspace-heading flex flex-col items-stretch md:flex-row md:items-end justify-between gap-3">
         <div className="flex-none md:flex-[1_1_19rem]">
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
@@ -600,7 +600,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
               يُبث اليوم
             </h2>
             {board.airing.length === 0 ? empty('لا تكليفات بموعد بث اليوم.') : (
-              <div role="region" aria-label="جدول ما يُبث اليوم" className="bg-white border border-slate-200 rounded-xl">
+              <div role="region" aria-label="جدول ما يُبث اليوم" className="midone-work-surface bg-white border border-slate-200 rounded-xl">
                 <table role="table" className="max-sm:block w-full text-xs">
                   <thead role="rowgroup" className="max-sm:sr-only">
                     <tr role="row" className="text-right text-slate-600 border-b border-slate-200">
@@ -649,7 +649,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
           {workQueue ? <div role="group" aria-label="نطاق قائمة التكليفات" className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm">
             <strong>{WORK_QUEUE_LABELS[workQueue]}</strong><span className="text-xs text-slate-600">{filtered.length} تكليف</span>
             <button type="button" className="min-h-11 px-2 font-semibold text-blue-800" onClick={onClearQueue}>العودة إلى عرضي المحفوظ</button>
-          </div> : <div role="group" aria-label="تصفية التكليفات" className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
+          </div> : <div role="group" aria-label="تصفية التكليفات" className="midone-toolbar midone-card-filters grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
             <input type="search" aria-label="بحث في التكليفات" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث بالعنوان أو الشخص…" className={`${SELECT} col-span-full w-full sm:w-56`} />
             <select aria-label="الحالة" value={stateFilter} onChange={(e) => setStateFilter(e.target.value as 'ALL' | 'OPEN' | CardState)} className={SELECT}>
               <option value="OPEN">كل الجارية</option>
