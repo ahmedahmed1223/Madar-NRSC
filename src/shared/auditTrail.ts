@@ -18,6 +18,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   ON_AIR_CONTROL_REQUEST: 'طلب تسلّم التحكم', ON_AIR_CONTROL_ACCEPT: 'تسليم التحكم في الهواء',
   ON_AIR_CONTROL_CANCEL: 'سحب طلب التحكم', ON_AIR_CONTROL_DECLINE: 'رفض تسليم التحكم',
   ON_AIR_CONTROL_RECOVERED: 'استرداد إداري للتحكم في الهواء',
+  ON_AIR_CONTROL_TAKEOVER: 'استلام مباشر للتحكم في الهواء',
   DB_QUERY: 'استعلام قاعدة البيانات', DB_QUERY_FAILED: 'فشل استعلام قاعدة البيانات',
   CREATE: 'إنشاء', UPDATE: 'تعديل', DELETE: 'حذف', RESTORE: 'استعادة', PUBLISH: 'نشر', UNPUBLISH: 'إلغاء نشر',
   STATUS_CHANGE: 'تغيير حالة', LOGIN: 'تسجيل دخول', LOGOUT: 'تسجيل خروج', LOGIN_FAILED: 'محاولة دخول فاشلة',
