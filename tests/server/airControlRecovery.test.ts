@@ -159,3 +159,78 @@ describe('manual recovery of live control', () => {
     expect(recoveryEntries(pending.id)).toHaveLength(0);
   });
 });
+
+describe('immediate administrative takeover of live control', () => {
+  const takeoverEntries = (id: string) => server.db.listAuditEntriesForTarget('onAir', id, 20)
+    .filter(row => row.d.actionType === 'ON_AIR_CONTROL_TAKEOVER');
+  const takeover = { controlAction: 'takeover', recoveryReason: reason };
+
+  it('transfers a fresh live session without a request, preserving its rundown and timing', async () => {
+    const { admin, director, current, sync, second, id } = await liveShow('beirut');
+    const before = current();
+    expect(before.d.controlRequest).toBeUndefined();
+    const started = Date.now();
+    const result = await sync(admin, before.v, {
+      ...takeover, recoveryReason: `   ${reason}   `, operatorId: 'ignored', operatorName: 'ignored',
+      startedAt: 'ignored', segmentStartedAt: 'ignored', transferredAt: 'ignored', log: [],
+    });
+    expect(result.ok).toBe(true);
+    const after = current();
+    expect(after.d).toEqual({
+      ...before.d, operatorId: 'usr-1', operatorName: server.db.getRow('users', 'usr-1')!.d.fullName,
+      transferredAt: expect.any(String),
+    });
+    expect(Date.parse(after.d.transferredAt)).toBeGreaterThanOrEqual(started);
+    expect(JSON.stringify(result.row.d)).not.toContain(reason);
+    const entries = takeoverEntries(id);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].d).toMatchObject({ severity: 'WARNING', userId: 'usr-1', details: expect.stringContaining(reason) });
+    expect(entries[0].d.details).toContain(before.d.operatorId);
+    expect(entries[0].d.details).not.toContain(`   ${reason}`);
+    expect(entries[0].d.details).not.toContain(`${reason}   `);
+    expect(recoveryEntries(id)).toHaveLength(0);
+    expect((await sync(director, after.v, { status: 'ENDED' })).code).toBe('CONFLICT');
+    expect((await sync(admin, after.v, { currentSegmentId: second.id })).ok).toBe(true);
+  });
+
+  it('rejects a stale version and clears a fresh third-party request only on successful takeover', async () => {
+    const { admin, current, sync, requestControl, id } = await liveShow();
+    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const stale = current().v;
+    await requestControl(producer);
+    const pending = current();
+    expect((await sync(admin, stale, takeover)).code).toBe('CONFLICT');
+    expect(current().v).toBe(pending.v);
+    expect(takeoverEntries(id)).toHaveLength(0);
+    expect((await sync(admin, pending.v, { ...takeover, recoveryReason: 'س'.repeat(300) })).ok).toBe(true);
+    expect(current().d.operatorId).toBe('usr-1');
+    expect(current().d.controlRequest).toBeUndefined();
+    expect(takeoverEntries(id)[0].d.details).toContain(pending.d.controlRequest.userId);
+  });
+
+  it('requires a super admin and a reason of 10 to 300 characters after trimming', async () => {
+    const { admin, current, sync, id } = await liveShow();
+    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    const version = current().v;
+    expect((await sync(producer, version, takeover)).code).toBe('FORBIDDEN');
+    for (const recoveryReason of [undefined, '  123456789  ', 'ا          ب', 'س'.repeat(301)]) {
+      expect((await sync(admin, version, { ...takeover, recoveryReason })).code).toBe('INVALID');
+    }
+    expect(current().v).toBe(version);
+    expect(takeoverEntries(id)).toHaveLength(0);
+    expect((await sync(admin, version, { ...takeover, recoveryReason: '  1234567890  ' })).ok).toBe(true);
+  });
+
+  it('checks the actual station again when air access is withdrawn', async () => {
+    const { admin, current, sync, id } = await liveShow('beirut');
+    const version = current().v;
+    const settings = server.db.getRow('settings', 'singleton')!;
+    const air = { mode: 'everyone', scopes: [{ stationId: 'beirut', mode: 'disabled' }] };
+    server.db.writeRow('settings', 'singleton', {
+      ...settings.d, moduleAccess: { ...settings.d.moduleAccess, air },
+    }, settings.p, null);
+    expect((await sync(admin, version, { ...takeover, stationId: 'gaza' })).code).toBe('FORBIDDEN');
+    expect(current().v).toBe(version);
+    expect(takeoverEntries(id)).toHaveLength(0);
+  });
+});
