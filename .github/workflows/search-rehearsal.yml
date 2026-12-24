@@ -1,4 +1,4 @@
-name: Search business-tail diagnosis (manual only)
+name: Search WAL-wait diagnosis (manual only)
 on:
   workflow_dispatch:
     inputs:
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tasks: [50000, 500000]
+        tasks: [500000]
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -60,7 +60,7 @@ jobs:
           changed="$(git -C diagnostic diff --name-only 61019f79e80d67d0fc71d7705f1b3f53e4884972 HEAD)"
           while IFS= read -r file; do
             case "$file" in
-              .github/workflows/search-rehearsal.yml|src/server/postgres/businessTrace.ts|src/server/postgres/businessCommands.ts|src/server/postgres/businessDispatcher.ts|src/server/postgres/businessWorker.ts|src/server/postgres/driver.ts|src/server/postgres/worker.ts|tests/server/businessTrace.test.ts|tests/server/indexedTaskLauncherRehearsal.test.ts|tests/server/indexedTaskLauncherMeasurements.ts) ;;
+              .github/workflows/search-rehearsal.yml|src/server/postgres/businessTrace.ts|src/server/postgres/businessCommands.ts|src/server/postgres/businessDispatcher.ts|src/server/postgres/businessWorker.ts|src/server/postgres/driver.ts|src/server/postgres/worker.ts|tests/server/businessTrace.test.ts|tests/server/indexedTaskLauncherRehearsal.test.ts|tests/server/indexedTaskLauncherMeasurements.ts|tests/server/indexedTaskLauncherWaitSampler.mjs) ;;
               *) echo "Unexpected diagnostic change: $file" >&2; exit 1 ;;
             esac
           done <<< "$changed"
@@ -68,7 +68,7 @@ jobs:
           # original revisions. This protects the A/B comparison from masking code changes.
           src=(businessCommands.ts businessDispatcher.ts businessWorker.ts driver.ts worker.ts)
           for file in "${src[@]}"; do cmp "base/src/server/postgres/$file" "candidate/src/server/postgres/$file"; done
-          overlay=(src/server/postgres/businessTrace.ts src/server/postgres/businessCommands.ts src/server/postgres/businessDispatcher.ts src/server/postgres/businessWorker.ts src/server/postgres/driver.ts src/server/postgres/worker.ts tests/server/indexedTaskLauncherRehearsal.test.ts tests/server/indexedTaskLauncherMeasurements.ts tests/server/indexedTaskLauncherLoadDriver.mjs tests/server/indexedTaskLauncherWriter.mjs tests/server/indexedTaskLauncherSchedule.mjs)
+          overlay=(src/server/postgres/businessTrace.ts src/server/postgres/businessCommands.ts src/server/postgres/businessDispatcher.ts src/server/postgres/businessWorker.ts src/server/postgres/driver.ts src/server/postgres/worker.ts tests/server/indexedTaskLauncherRehearsal.test.ts tests/server/indexedTaskLauncherMeasurements.ts tests/server/indexedTaskLauncherLoadDriver.mjs tests/server/indexedTaskLauncherWriter.mjs tests/server/indexedTaskLauncherSchedule.mjs tests/server/indexedTaskLauncherWaitSampler.mjs)
           for file in "${overlay[@]}"; do
             git -C diagnostic show "HEAD:$file" | cmp - "diagnostic/$file"
             cp "diagnostic/$file" "base/$file"
@@ -101,6 +101,9 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
+          # Change timing observability only, on this ephemeral GitHub service.
+          # No production endpoint or durability setting can be used/changed.
+          (cd base && node --input-type=module -e 'import pg from "pg"; import {setTimeout as delay} from "node:timers/promises"; const uri=process.env.POSTGRES_TEST_URL; const u=new URL(uri); if(process.env.GITHUB_ACTIONS!=="true"||u.hostname!=="127.0.0.1"||u.pathname!=="/madar_search")throw Error("Expected disposable GitHub PG"); const connect=async()=>{const c=new pg.Client({connectionString:uri});await c.connect();return c;}; const verify=async(c,timing)=>{const {rows:[r]}=await c.query("SELECT current_database() AS db, current_setting(\x27fsync\x27) AS fsync, current_setting(\x27full_page_writes\x27) AS fpw, current_setting(\x27synchronous_commit\x27) AS commit, current_setting(\x27track_io_timing\x27) AS io, current_setting(\x27track_wal_io_timing\x27) AS wal");if(r.db!=="madar_search"||r.fsync!=="on"||r.fpw!=="on"||r.commit!=="on"||(timing&&(r.io!=="on"||r.wal!=="on")))throw Error("Unexpected timing/durability settings");console.log(JSON.stringify(r));};let c=await connect();try{await verify(c,false);await c.query("ALTER SYSTEM SET track_io_timing TO on");await c.query("ALTER SYSTEM SET track_wal_io_timing TO on");await c.query("SELECT pg_reload_conf()");}finally{await c.end();}await delay(1000);c=await connect();try{await verify(c,true);}finally{await c.end();}') | tee trace-artifacts/timing-settings.txt
           # Fixed A/A calibration, A/B, B/A on this same machine. Every arm
           # runs both seeds and all 300 original samples, even after a failed gate.
           for arm in aa-1:base aa-2:base ab-1:base ab-2:candidate ba-1:candidate ba-2:base; do
@@ -109,16 +112,43 @@ jobs:
             mkdir "trace-artifacts/$name"
             git -C "$ref" rev-parse HEAD > "trace-artifacts/$name/app.sha"
             snapshot() {
-              (cd "$ref" && node --input-type=module -e 'import pg from "pg"; const c=new pg.Client({connectionString:process.env.POSTGRES_TEST_URL}); await c.connect(); try { await c.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); for(const sql of ["SELECT version()", "SHOW synchronous_commit", "SHOW shared_buffers", "SHOW track_io_timing", "SELECT * FROM pg_stat_wal", "SELECT * FROM pg_stat_io", "SELECT * FROM pg_stat_checkpointer"]) { console.log(JSON.stringify({sql,rows:(await c.query(sql)).rows})); } } finally { await c.end(); }')
+              (cd "$ref" && node --input-type=module -e 'import pg from "pg"; const c=new pg.Client({connectionString:process.env.POSTGRES_TEST_URL}); await c.connect(); try { await c.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); for(const sql of ["SELECT version()", "SHOW synchronous_commit", "SHOW shared_buffers", "SHOW track_io_timing", "SHOW track_wal_io_timing", "SHOW fsync", "SHOW full_page_writes", "SELECT * FROM pg_stat_wal", "SELECT * FROM pg_stat_io", "SELECT * FROM pg_stat_checkpointer"]) { console.log(JSON.stringify({sql,rows:(await c.query(sql)).rows})); } } finally { await c.end(); }')
               cat /proc/loadavg /proc/stat
               cat /sys/fs/cgroup/cpu.stat 2>/dev/null || true
             }
             snapshot > "trace-artifacts/$name/before.txt"
+            # The A/A difference is descriptive, confounded by fixed order and
+            # environment drift. A/B and B/A both use identical observer settings.
+            sampler_pid=""
+            if [[ "$name" == aa-1 ]]; then
+              echo "timing enabled, observer disabled (ordered A/A comparator)" > "trace-artifacts/$name/sampler-mode.txt"
+            else
+              echo "timing enabled, observer enabled" > "trace-artifacts/$name/sampler-mode.txt"
+              sample_path="$GITHUB_WORKSPACE/trace-artifacts/$name/wait-samples.json"
+              (cd "$ref" && exec node tests/server/indexedTaskLauncherWaitSampler.mjs "$sample_path") &
+              sampler_pid=$!
+              for attempt in {1..100}; do
+                [[ -f "$sample_path.ready" ]] && break
+                kill -0 "$sampler_pid" 2>/dev/null || break
+                sleep 0.1
+              done
+              if [[ ! -f "$sample_path.ready" ]]; then
+                kill -TERM "$sampler_pid" 2>/dev/null || true
+                wait "$sampler_pid" || true
+                echo "Wait sampler did not start; no valid comparison" >&2
+                exit 1
+              fi
+            fi
             if (cd "$ref" && npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts) 2>&1 | tee "trace-artifacts/$name/run.txt"; then
               echo pass > "trace-artifacts/$name/status"
             else
               echo fail > "trace-artifacts/$name/status"
               failed=1
+            fi
+            if [[ -n "$sampler_pid" ]]; then
+              kill -TERM "$sampler_pid" 2>/dev/null || failed=1
+              wait "$sampler_pid" || failed=1
+              if [[ ! -f "$sample_path" ]]; then echo "Missing wait samples in $name" >&2; failed=1; fi
             fi
             for seed in legacy aligned; do
               path="$ref/trace-results/$seed-business-trace.json"

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 
 export const businessTraceChannel = 'madar.test.business-trace';
-type DbSpan = { operation: string; fingerprint: string; rpcMs: number; pgMs: number };
+export type PgSpanWindow = { backendPid: number; startedEpochMs: number; endedEpochMs: number };
+type DbSpan = { operation: string; fingerprint: string; rpcMs: number; pgMs: number; window?: PgSpanWindow };
 export type BusinessWorkerTrace = { receivedAt: number; completedAt: number; spans: DbSpan[] };
 
 export function businessTraceEnabled(schema: string, connectionString: string) {
@@ -16,12 +17,12 @@ export function businessTraceEnabled(schema: string, connectionString: string) {
 let spans: DbSpan[] | undefined;
 export function beginDbTrace() { spans = []; }
 export function dbTraceActive() { return spans !== undefined; }
-export function recordDbTrace(text: string, rpcMs: number, pgMs: number) {
+export function recordDbTrace(text: string, rpcMs: number, pgMs: number, window?: PgSpanWindow) {
   if (!spans) return;
   const token = text.trim().split(/\s+/, 1)[0]?.toUpperCase();
   const operation = ['BEGIN', 'COMMIT', 'ROLLBACK', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'WITH', 'SAVEPOINT', 'RELEASE'].includes(token)
     ? token : 'OTHER';
-  spans.push({ operation, fingerprint: createHash('sha256').update(text).digest('hex').slice(0, 12), rpcMs, pgMs });
+  spans.push({ operation, fingerprint: createHash('sha256').update(text).digest('hex').slice(0, 12), rpcMs, pgMs, ...(window ? { window } : {}) });
 }
 export function endDbTrace() {
   const result = spans ?? [];

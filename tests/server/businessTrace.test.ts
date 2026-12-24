@@ -30,3 +30,11 @@ it('reports monotonic phase durations and SQL fingerprints without SQL text or v
   expect(JSON.stringify(trace)).not.toContain('fake_table');
   expect(endDbTrace()).toEqual([]);
 });
+
+it('retains an exact synthetic backend and epoch interval for correlation with independent wait samples', () => {
+  beginDbTrace();
+  recordDbTrace('COMMIT', 12, 10, { backendPid: 1234, startedEpochMs: 1000.5, endedEpochMs: 1010.5 });
+  const trace = endDbTrace();
+  expect(trace[0]).toMatchObject({ operation: 'COMMIT', rpcMs: 12, pgMs: 10,
+    window: { backendPid: 1234, startedEpochMs: 1000.5, endedEpochMs: 1010.5 } });
+});

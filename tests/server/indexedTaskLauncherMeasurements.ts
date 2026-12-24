@@ -92,6 +92,11 @@ export function measureSaveIngress(db: NewsroomDatabase) {
         const timing = times[index];
         if (!timing.trace || timing.writer === undefined || timing.written === undefined || timing.end === undefined)
           throw new Error('Missing diagnostic business trace');
+        const commits = timing.trace.spans.filter(span => span.operation === 'COMMIT');
+        const window = commits[0]?.window;
+        if (commits.length !== 1 || !window || !Number.isInteger(window.backendPid) || window.backendPid <= 0 ||
+            !Number.isFinite(window.startedEpochMs) || !Number.isFinite(window.endedEpochMs) ||
+            window.endedEpochMs < window.startedEpochMs) throw new Error('Missing or invalid COMMIT observation window');
         return { index, phase: stamp.phase, clientMs: stamp.end - stamp.start, businessMs: timing.written - timing.writer,
           admissionMs: timing.writer - timing.start, responseMs: timing.end - timing.written, overlappingRead: timing.pendingSearch,
           httpReaders: timing.httpReaders, ...timing.trace };

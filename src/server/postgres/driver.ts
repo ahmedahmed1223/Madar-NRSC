@@ -120,7 +120,7 @@ export class PostgresDatabase {
       throw new PostgresError('CONNECTION_LOST');
     }
     if (traceStartedAt !== undefined && response.traceMs !== undefined && 'text' in request) {
-      recordDbTrace(request.text, performance.now() - traceStartedAt, response.traceMs);
+      recordDbTrace(request.text, performance.now() - traceStartedAt, response.traceMs, response.traceWindow);
     }
     if (response.ok === false) {
       if (response.code === 'CONNECTION_LOST') this.dispose();
