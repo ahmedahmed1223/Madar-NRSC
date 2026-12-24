@@ -1,0 +1,32 @@
+import { expect, it, vi } from 'vitest';
+import { businessTraceEnabled, beginDbTrace, recordDbTrace, endDbTrace, summarizeBusinessTrace } from '../../src/server/postgres/businessTrace';
+
+it('requires explicit opt-in and an isolated test schema on loopback', () => {
+  vi.stubEnv('NODE_ENV', 'test');
+  vi.stubEnv('MADAR_SEARCH_BUSINESS_TRACE', '1');
+  try {
+    expect(businessTraceEnabled('madar_test_abcdef012345', 'postgresql://x@127.0.0.1/db')).toBe(true);
+    expect(businessTraceEnabled('public', 'postgresql://x@127.0.0.1/db')).toBe(false);
+    expect(businessTraceEnabled('madar_test_abcdef012345', 'postgresql://x@external.test/db')).toBe(false);
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(businessTraceEnabled('madar_test_abcdef012345', 'postgresql://x@127.0.0.1/db')).toBe(false);
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('MADAR_SEARCH_BUSINESS_TRACE', '0');
+    expect(businessTraceEnabled('madar_test_abcdef012345', 'postgresql://x@127.0.0.1/db')).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('reports monotonic phase durations and SQL fingerprints without SQL text or values', () => {
+  beginDbTrace();
+  recordDbTrace('SELECT private_fixture_field FROM fake_table WHERE value=$1', 4, 2);
+  recordDbTrace('COMMIT', 3, 2);
+  const spans = endDbTrace();
+  const trace = summarizeBusinessTrace(10, 12, 25, { receivedAt: 13, completedAt: 23, spans });
+  expect(trace).toMatchObject({ queueMs: 2, dispatchMs: 1, executeMs: 10, replyMs: 2, rpcMs: 7, pgMs: 4, commitRpcMs: 3, commitPgMs: 2 });
+  expect(spans.map(span => span.operation)).toEqual(['SELECT', 'COMMIT']);
+  expect(JSON.stringify(trace)).not.toContain('private_fixture_field');
+  expect(JSON.stringify(trace)).not.toContain('fake_table');
+  expect(endDbTrace()).toEqual([]);
+});

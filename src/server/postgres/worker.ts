@@ -25,9 +25,9 @@ export type PostgresResult<T = Record<string, unknown>> = {
   fields: { name: string; dataTypeID: number }[];
 };
 
-export type PostgresResponse =
+export type PostgresResponse = (
   | { ok: true; result?: PostgresResult }
-  | { ok: false; code: string };
+  | { ok: false; code: string }) & { traceMs?: number };
 
 // This function is the entire worker entry point. Keeping its dependencies
 // inside the function allows the same entry point in tsx and the CJS bundle.
@@ -37,6 +37,9 @@ function runPostgresWorker() {
   const options: WorkerOptions = load('node:worker_threads').workerData;
   const signal = new Int32Array(options.signal);
   const { port } = options;
+  // This self-contained eval worker must enforce the same disposable-only gate.
+  const traceEnabled = process.env.NODE_ENV === 'test' && process.env.MADAR_SEARCH_BUSINESS_TRACE === '1' &&
+    /^madar_test_[a-f0-9]{12}$/.test(options.schema) && new URL(options.connectionString).hostname === '127.0.0.1';
   let client: PgClient | undefined;
   let connected = false;
 
@@ -78,6 +81,7 @@ function runPostgresWorker() {
   }
 
   port.on('message', async (request: PostgresRequest) => {
+    const traceStartedAt = traceEnabled ? performance.now() : undefined;
     let response: PostgresResponse;
     try {
       if (request.kind === 'connect') {
@@ -109,6 +113,7 @@ function runPostgresWorker() {
         : request.kind === 'connect' ? 'CONNECT_FAILED' : 'CONNECTION_LOST';
       response = { ok: false, code };
     }
+    if (traceStartedAt !== undefined) response.traceMs = performance.now() - traceStartedAt;
     port.postMessage(response);
     Atomics.store(signal, 0, 1);
     Atomics.notify(signal, 0);

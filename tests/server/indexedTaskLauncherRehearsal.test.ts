@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { warmupRounds } from './indexedTaskLauncherSchedule.mjs';
 import { compareIndexWrites, measureSaveIngress, type SaveStamp } from './indexedTaskLauncherMeasurements';
 import { availableParallelism } from 'node:os';
@@ -217,6 +218,14 @@ async function measure(seed: 'legacy' | 'aligned') {
       const gate = candidate.search.p95 < 500 && candidate.search.p99 < 1000 && saveRatio <= 1.1 &&
         candidate.wrong === 0 && candidate.unavailable === 0;
       const phases = ingress.summarize(results.stamps);
+      const trace = ingress.traceReport(results.stamps);
+      if (trace) {
+        mkdirSync('trace-results', { recursive: true });
+        writeFileSync(`trace-results/${seed}-business-trace.json`, JSON.stringify(trace));
+        console.log('Business trace recorded:', JSON.stringify({ seed, records: trace.records.length,
+          tail: Object.fromEntries(Object.entries(trace.tail).map(([phase, records]) =>
+            [phase, records.map(({ spans, ...timing }) => timing)])) }));
+      }
       console.log('Search HTTP transport:', process.env.MADAR_SEARCH_SHARED_FETCH === '1' ? 'shared fetch' : 'per-account keep-alive');
       expect(candidate.search.n).toBe(ownerCount * rounds);
       expect(candidate.save.n).toBe(rounds);
