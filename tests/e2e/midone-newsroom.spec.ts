@@ -20,8 +20,8 @@ test('Midone newsroom preserves dashboard tabs, live metric semantics, sortable 
     const work = tabs.getByRole('tab', { name: 'عملي الآن' });
     const air = tabs.getByRole('tab', { name: 'البث والنشرات اليوم' });
     await expect(work).toHaveAttribute('aria-selected', 'true');
-    // The existing day-theme solid-button rule must not leave white ink on the tinted tab.
-    expect(await work.evaluate(node => {
+    // The selected ink must equal the theme token after the existing 150ms color transition.
+    await expect.poll(() => work.evaluate(node => {
       const probe = document.createElement('span');
       probe.style.color = 'var(--midone-tab-text)';
       document.body.appendChild(probe);
@@ -54,8 +54,8 @@ test('Midone newsroom preserves dashboard tabs, live metric semantics, sortable 
     await expect(page.getByRole('region', { name: 'نشرات اليوم', exact: true })).toBeVisible();
     await air.press('ArrowRight');
     await expect(work).toHaveAttribute('aria-selected', 'true');
-    // The existing day-theme solid-button rule must not leave white ink on the tinted tab.
-    expect(await work.evaluate(node => {
+    // The selected ink must equal the theme token after the existing 150ms color transition.
+    await expect.poll(() => work.evaluate(node => {
       const probe = document.createElement('span');
       probe.style.color = 'var(--midone-tab-text)';
       document.body.appendChild(probe);
