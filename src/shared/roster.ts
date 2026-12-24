@@ -28,11 +28,13 @@ export interface RosterEntry {
   shiftLabel?: string;
   shiftTypeId?: string;
   generatedFrom?: string;
+  /** Stable suffix permits several custom shifts in the same operational bucket. */
+  assignmentId?: string;
   stationId?: string;
 }
 
-export const rosterEntryId = (e: Pick<RosterEntry, 'date' | 'departmentId' | 'shift' | 'userId'>) =>
-  [e.date, e.departmentId, e.shift, e.userId].join(':');
+export const rosterEntryId = (e: Pick<RosterEntry, 'date' | 'departmentId' | 'shift' | 'userId' | 'assignmentId'>) =>
+  [e.date, e.departmentId, e.shift, e.userId, ...(e.assignmentId ? [e.assignmentId] : [])].join(':');
 
 export const shiftName = (id: string) => SHIFTS.find((s) => s.id === id)?.name || id;
 
@@ -91,7 +93,8 @@ export function rosterEntryError(e: any, departments?: readonly Department[]): s
   if (!isDepartmentId(e.departmentId, departments)) return 'القسم غير معروف';
   if (!SHIFTS.some((s) => s.id === e.shift)) return 'الوردية غير معروفة';
   if (typeof e.userId !== 'string' || !e.userId) return 'يجب اختيار الموظف';
-  if (e.id !== rosterEntryId(e)) return 'معرّف المناوبة غير متطابق';
+  if (e.assignmentId !== undefined && (typeof e.assignmentId !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(e.assignmentId) || e.startTime === undefined || !e.stationId)) return 'معرّف المناوبة المخصصة غير صالح';
+  if (e.id !== rosterEntryId(e) || e.id.length > 128) return 'معرّف المناوبة غير متطابق';
   if (e.generatedFrom !== undefined || e.shiftTypeId !== undefined) return 'لا يمكن إنشاء مناوبة خطة متكررة يدوياً.';
   if ([e.startTime,e.endTime,e.shiftLabel].some(value=>value!==undefined)) {
     if (rosterClockMinutes(e.startTime) === null || rosterClockMinutes(e.endTime) === null || !rosterHours(e) || typeof e.shiftLabel !== 'string' || !e.shiftLabel.trim() || e.shiftLabel.length > 80 || shiftAtClock(e.startTime) !== e.shift) return 'اسم المناوبة المخصصة وساعاتها غير صالحة.';

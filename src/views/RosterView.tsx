@@ -1,5 +1,6 @@
 import { LeaveBadge, RosterLeavePanel, useRosterLeaves, useRosterAvailability } from '../components/roster/RosterLeavePanel';
 import { leaveOverlapsShift, leaveActiveAt } from '../shared/rosterLeaves';
+import { confirmUnsavedDiscard } from '../hooks/useUnsavedChangesGuard';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { shiftDates } from '../shared/settingsImpact';
 import { createDepartmentLabeler } from '../services/departmentLabels';
@@ -17,6 +18,7 @@ import { addDaysIso, arabicDate, stationTimeZone } from '../shared/dates';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { ShiftHandovers } from '../components/roster/ShiftHandovers';
 import { stationsOf, stationScope, stationGroupsOf } from '../shared/stations';
+import { RosterCenterPanel } from '../components/roster/RosterCenterPanel';
 import { RosterPlanningPanel } from '../components/roster/RosterPlanningPanel';
 import { ShiftGapPanel } from '../components/roster/ShiftGapPanel';
 import { stationWall } from '../shared/stationTime';
@@ -60,12 +62,13 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
   const exactId = focusId?.startsWith('handover/') ? focusId.slice('handover/'.length) : undefined;
   const handoverId = exactId && ENTITY_ID_PATTERN.test(exactId) ? exactId : undefined;
   const focusHandover = focusId === 'handover' || !!handoverId;
-  const [tab, setTab] = useState<'roster' | 'handover'>(() => focusHandover || new URLSearchParams(window.location.search).get('tab') === 'handover' ? 'handover' : 'roster');
+  const [tab, setTab] = useState<'roster' | 'handover' | 'center'>(() => focusHandover || new URLSearchParams(window.location.search).get('tab') === 'handover' ? 'handover' : 'roster');
   useEffect(() => { setTab(focusHandover || new URLSearchParams(window.location.search).get('tab') === 'handover' ? 'handover' : 'roster'); }, [focusId, focusHandover]);
-  const changeTab = (next: 'roster' | 'handover') => {
-    if (next === tab) return;
+  const [centerDirty, setCenterDirty] = useState(false);
+  const changeTab = async (next: 'roster' | 'handover' | 'center') => {
+    if (next === tab || (tab === 'center' && !await confirmUnsavedDiscard(centerDirty))) return;
     setTab(next);
-    onNavigate(next === 'handover' ? '/roster/handover' : '/roster');
+    if (next !== 'center') onNavigate(next === 'handover' ? '/roster/handover' : '/roster');
   };
   useLiveData(['settings', 'roles', 'roster', 'rosterPlans']);
   const settings = apiService.getSettings();
@@ -284,6 +287,15 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
     }, 'print');
   };
 
+  const rosterTabs: { id: 'roster' | 'handover' | 'center'; label: string }[] = [{ id: 'roster', label: 'جدول الدوام' }, ...(canManage && planningStations.length ? [{ id: 'center', label: 'مركز الدوام' } as const] : []), { id: 'handover', label: 'تسليم الوردية' }];
+  if (tab === 'center' && department && canManage && planningStations.length) {
+    return <div className="min-w-0 space-y-4">
+      <FilterTabs label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[...rosterTabs]} />
+      <label className="grid min-w-0 max-w-md gap-1 text-sm font-semibold">القسم<select className="min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-3" value={departmentId ?? ''} onChange={async event => { const id = event.target.value; if (await confirmUnsavedDiscard(centerDirty)) setDepartmentId(id); }}>{managed.map(item => <option key={item.id} value={item.id}>{labelDepartment(item)}</option>)}</select></label>
+      <RosterCenterPanel key={department.id} departmentId={department.id} departmentName={labelDepartment(department)} stations={planningStations} preferredStationId={currentUser.stationId} zone={zone} viewerId={currentUser.id} onDirtyChange={setCenterDirty} onOpenRecurring={() => { setTab('roster'); setPlanning(true); }} />
+    </div>;
+  }
+
   if (tab === 'handover') {
     return (
       <div className="space-y-4">
@@ -291,7 +303,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           <CalendarClock className="w-5 h-5 text-blue-600" />
           جدول الدوام وتسليم الوردية
         </h1>
-        <FilterTabs<'roster' | 'handover'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول الدوام' }, { id: 'handover', label: 'تسليم الوردية' }]} />
+        <FilterTabs<'roster' | 'handover' | 'center'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[...rosterTabs]} />
         <ShiftHandovers currentUser={currentUser} onNavigate={onNavigate} focusId={handoverId} />
       </div>
     );
@@ -307,7 +319,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
 
   return (
     <div className="space-y-5">
-      <FilterTabs<'roster' | 'handover'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول الدوام' }, { id: 'handover', label: 'تسليم الوردية' }]} />
+      <FilterTabs<'roster' | 'handover' | 'center'> label="عرض جدول الدوام" active={tab === 'center' ? 'roster' : tab} onChange={changeTab} tabs={[...rosterTabs]} />
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">

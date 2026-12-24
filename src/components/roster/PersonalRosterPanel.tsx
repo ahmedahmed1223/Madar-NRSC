@@ -28,7 +28,7 @@ export function useRosterPeriod(zone: string) {
   const range = workLogPeriodBounds(date, period) ?? { from: date, to: date };
   const move = (step: -1 | 1) => setDate(current => period === 'month'
     ? moveWorkLogMonth(current, step) : addDaysIso(current, (period === 'week' ? 7 : 1) * step));
-  return { range, today, period, setPeriod, move, reset: () => setDate(today) };
+  return { range, today, period, setPeriod, setDate, move, reset: () => setDate(today) };
 }
 
 function CalendarRange({ from, to }: RosterDateRange) {
