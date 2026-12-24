@@ -652,6 +652,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       )}
 
       {/* Status tabs, in workflow order; archive and trash after a divider. */}
+      <div className="midone-news-workbench space-y-3 sm:space-y-4">
       <FilterTabs<ListTab> className="midone-news-status-tabs"
         label="تصفية الأخبار حسب الحالة"
         active={activeTab}
@@ -847,6 +848,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         </div>
       </div>
 
+      </div>
       {/* Bulk Action Bar (when selected) */}
       {bulkResult && (
         <section aria-label="نتيجة الإجراء الجماعي" className="border-y border-slate-200 py-3 space-y-2">

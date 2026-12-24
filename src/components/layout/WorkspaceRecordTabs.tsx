@@ -108,7 +108,7 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
         ? ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-300 bg-slate-100 px-3 py-1 sm:h-14 sm:gap-3 sm:px-6'
         : ' min-w-0 shrink-0 items-center gap-2 border-b border-slate-200/90 bg-slate-50/95 px-3 py-0.5 sm:gap-3 sm:px-6')}
       onKeyDown={event => { if (event.key === 'Escape' && mobileOpen && !window.matchMedia('(min-width: 640px) and (min-height: 500px)').matches) onToggleMobile(); }}>
-      <div className={isClassic ? 'flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm' : 'flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-700'}>
+      <div className={isClassic ? 'flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm' : 'midone-record-label flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-700'}>
         <Files className={isClassic ? 'size-4 text-blue-700' : 'size-3.5 text-blue-700'} aria-hidden="true" />
         <span className="sr-only xl:not-sr-only">تبويبات مساحة العمل</span>
       </div>

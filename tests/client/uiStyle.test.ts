@@ -178,6 +178,52 @@ describe('UI style contract and preference state', () => {
     expect(doc.dataset.uiStyle).toBe('midone');
   });
 
+  it('defaults Midone to editorial blue while keeping the institution palette independent', async () => {
+    storage.setItem('nrcs-color-palette', 'olive');
+    const theme = await import('../../src/services/theme');
+    theme.applyColorPalette('olive');
+    expect(theme.midonePalettePreference()).toBe('editorial');
+    expect(doc.dataset.midonePalette).toBe('editorial');
+    theme.setUiStylePreference('midone');
+    theme.setMidonePalettePreference('organization');
+    expect(doc.dataset.midonePalette).toBe('organization');
+    expect(doc.dataset.colorPalette).toBe('olive');
+    expect(storage.getItem('nrcs-color-palette')).toBe('olive');
+    theme.applyColorPalette('violet');
+    expect(doc.dataset.colorPalette).toBe('violet');
+    expect(theme.midonePalettePreference()).toBe('organization');
+    theme.setMidonePalettePreference('editorial');
+    expect(doc.dataset.midonePalette).toBe('editorial');
+    expect(doc.dataset.colorPalette).toBe('violet');
+    expect(storage.getItem('nrcs-color-palette')).toBe('violet');
+    theme.setUiStylePreference('classic');
+    expect(theme.midonePalettePreference()).toBe('editorial');
+  });
+
+  it('restores Midone organization colors after reload, even with an obsolete bootstrap attribute', async () => {
+    const theme = await import('../../src/services/theme');
+    theme.setMidonePalettePreference('organization');
+    expect(storage.getItem('nrcs-midone-palette')).toBe('organization');
+    vi.resetModules();
+    doc = createDocumentMock();
+    doc.dataset.midonePalette = 'editorial';
+    vi.stubGlobal('document', doc.documentMock);
+    const reloaded = await import('../../src/services/theme');
+    expect(reloaded.midonePalettePreference()).toBe('organization');
+    expect(doc.dataset.midonePalette).toBe('organization');
+    storage.setItem('nrcs-midone-palette', 'invalid');
+    expect(reloaded.midonePalettePreference()).toBe('editorial');
+  });
+
+  it('retains the selected Midone colors for the current page when browser storage denies writes', async () => {
+    storage.setItem('nrcs-midone-palette', 'editorial');
+    const unavailable = () => { throw new Error('storage unavailable'); };
+    vi.stubGlobal('localStorage', { ...storage, setItem: unavailable });
+    const theme = await import('../../src/services/theme');
+    theme.setMidonePalettePreference('organization');
+    expect(theme.midonePalettePreference()).toBe('organization');
+    expect(doc.dataset.midonePalette).toBe('organization');
+  });
   const bootstrap = () => readFileSync(new URL('../../public/theme-init.js', import.meta.url), 'utf8');
   it.each([
     [null, null, 'modern'],
@@ -199,6 +245,18 @@ describe('UI style contract and preference state', () => {
     expect(attributes['data-ui-style']).toBe(expected);
   });
 
+  it.each([[null, 'editorial'], ['organization', 'organization'], ['unknown', 'editorial']])('sets the Midone palette before React loads (%s)', (preference, expected) => {
+    if (preference) storage.setItem('nrcs-midone-palette', preference);
+    storage.setItem('nrcs-color-palette', 'olive');
+    const attributes: Record<string, string> = {};
+    runInNewContext(bootstrap(), {
+      localStorage: storage,
+      window: { matchMedia: () => ({ matches: false }) },
+      document: { documentElement: { classList: { add: vi.fn() }, setAttribute: (name: string, value: string) => { attributes[name] = value; } } },
+    });
+    expect(attributes['data-midone-palette']).toBe(expected);
+    expect(attributes['data-color-palette']).toBe('olive');
+  });
   it('uses the safe default in the bootstrap when localStorage is denied', () => {
     const attributes: Record<string, string> = {};
     runInNewContext(bootstrap(), {
@@ -206,5 +264,6 @@ describe('UI style contract and preference state', () => {
       document: { documentElement: { setAttribute: (name: string, value: string) => { attributes[name] = value; } } },
     });
     expect(attributes['data-ui-style']).toBe('modern');
+    expect(attributes['data-midone-palette']).toBe('editorial');
   });
 });

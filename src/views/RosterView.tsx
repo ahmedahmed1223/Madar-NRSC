@@ -377,7 +377,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
 
       <ShiftGapPanel currentUser={currentUser} users={users} roster={liveEntries} availability={liveAvailability} canManage={canManage} canManageDepartment={scope.canManageDepartment} />
 
-      <div className={isClassic
+      <div data-midone-roster-filter className={isClassic
         ? 'grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3'
         : 'midone-panel grid gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 sm:p-4 shadow-2xs sm:grid-cols-2 lg:grid-cols-3'}>
         <label className="grid min-w-0 gap-1 text-sm font-semibold">القسم

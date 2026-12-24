@@ -1,4 +1,4 @@
-import { ArrowUpLeft } from 'lucide-react';
+import { ArrowUpLeft, ChartNoAxesColumn } from 'lucide-react';
 import { useUiStyle } from '../../hooks/useUiStyle';
 
 interface DashboardMetric {
@@ -12,7 +12,7 @@ interface DashboardMetric {
 
 /** A ruled overview whose columns fit the available workspace, including a collapsed rail. */
 export function DashboardMetrics({ label, metrics }: { label: string; metrics: DashboardMetric[] }) {
-  const { isClassic } = useUiStyle();
+  const { isClassic, style } = useUiStyle();
   if (!metrics.length) return null;
   const columns = metrics.length === 3
     ? '@[21rem]/metrics:grid-cols-2 @[33rem]/metrics:grid-cols-3'
@@ -32,12 +32,13 @@ export function DashboardMetrics({ label, metrics }: { label: string; metrics: D
                   : `midone-dashboard-metric-cell print-text h-full w-full min-w-0 dashboard-metric bg-white px-3 py-2.5 text-start transition-colors sm:px-4 sm:py-3 ${metric.onSelect ? 'hover:bg-blue-50 focus-visible:bg-blue-50 focus-visible:outline-offset-[-2px]' : ''}`}
               >
                 <span className="midone-dashboard-metric-label flex items-start justify-between gap-2">
-                  <span className="min-w-0 text-xs font-semibold text-slate-800">
+                  {style === 'midone' ? <span className="midone-dashboard-metric-period"><ChartNoAxesColumn className="size-5" aria-hidden="true" /><span>{metric.period}</span></span> : <span className="min-w-0 text-xs font-semibold text-slate-800">
                     {metric.label} <span className="font-normal text-slate-600">({metric.period})</span>
-                  </span>
+                  </span>}
                   {metric.onSelect && <ArrowUpLeft className="mt-0.5 size-3.5 shrink-0 text-blue-700" aria-hidden="true" />}
                 </span>
                 <span className={`midone-dashboard-metric-value mt-1 block font-mono text-2xl ${isClassic ? 'font-semibold' : 'font-bold'} tabular-nums leading-tight ${metric.tone}`}>{metric.value}</span>
+                {style === 'midone' && <span className="midone-dashboard-metric-name text-sm font-bold text-slate-800">{metric.label}</span>}
                 <span className="midone-dashboard-metric-note mt-1 block text-2xs leading-relaxed text-slate-600">{metric.note}</span>
               </Cell>
             </li>

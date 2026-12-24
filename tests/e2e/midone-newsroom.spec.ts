@@ -33,6 +33,17 @@ test('Midone newsroom preserves dashboard tabs, live metric semantics, sortable 
     await expect(metrics.getByRole('listitem')).toHaveCount(4);
     expect(await metrics.locator('ul').evaluate(node => parseFloat(getComputedStyle(node).columnGap))).toBeGreaterThan(1);
     expect(await metrics.getByRole('listitem').first().locator('.midone-dashboard-metric-cell').evaluate(node => getComputedStyle(node).boxShadow)).not.toBe('none');
+    const workLayout = page.locator('.midone-dashboard-work-layout');
+    // The wide Midone home is a real two-column workstation (personal work
+    // beside its operational context), not just recolored flat cards.
+    await expect(workLayout.locator('.midone-dashboard-work-context')).toBeVisible();
+    expect(await workLayout.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length)).toBe(2);
+    expect(await metrics.locator('.midone-dashboard-metric-period svg').count()).toBe(4);
+    const [personalRect, contextRect] = await Promise.all([
+      workLayout.getByTestId('my-work').boundingBox(),
+      workLayout.locator('.midone-dashboard-work-context').boundingBox(),
+    ]);
+    expect(personalRect && contextRect && personalRect.x > contextRect.x && Math.abs(personalRect.y - contextRect.y) < 3).toBe(true);
     await assertNoOverflow();
     await page.screenshot({ path: info.outputPath('midone-home-work.png') });
 
@@ -57,12 +68,22 @@ test('Midone newsroom preserves dashboard tabs, live metric semantics, sortable 
     await assertNoOverflow();
     await expect(tabs).toBeVisible();
     await expect(metrics).toBeVisible();
+    expect(await workLayout.evaluate(node => getComputedStyle(node).display)).not.toBe('grid');
     await page.screenshot({ path: info.outputPath('midone-home-mobile.png') });
 
     await page.setViewportSize({ width: 1920, height: 1080 });
     await openNav(page, 'الأخبار');
     const list = page.locator('[data-news-list]');
     await expect(list).toBeVisible();
+    const flow = page.getByRole('tablist', { name: 'تصفية الأخبار حسب الحالة' });
+    await expect(flow.getByRole('tab')).toHaveCount(9);
+    expect(await flow.evaluate(node => getComputedStyle(node).display)).toBe('grid');
+    expect(await flow.getByRole('tab', { selected: true }).evaluate(node => getComputedStyle(node).display)).toBe('grid');
+    const search = page.getByRole('textbox', { name: 'البحث في الأخبار' }).or(page.getByRole('searchbox', { name: 'البحث في الأخبار' }));
+    await expect(search).toBeVisible();
+    await page.locator('button[aria-controls="news-advanced-filters"]').click();
+    expect(await page.locator('#news-advanced-filters').evaluate(node => getComputedStyle(node).display)).toBe('grid');
+    await page.locator('button[aria-controls="news-advanced-filters"]').click();
     const style = () => list.evaluate(node => getComputedStyle(node).borderCollapse);
     await expect.poll(style).toBe('separate');
     const titleHeader = list.getByRole('columnheader', { name: 'عنوان الخبر والموضوع', exact: true });

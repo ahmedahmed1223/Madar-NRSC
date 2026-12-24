@@ -17,3 +17,6 @@
 
 ## User refinement 17:06 Gaza
 Experience must be comprehensive and modern, not colors only: use Ant Design's interaction conventions for tab clarity, filter organization and data-heavy actions, while Midone determines the look. Add the scoped quick jump among four or more open workspace record tabs, retaining authorization checks and all existing open-record workflows. Do not install an additional UI stack.
+
+## User refinement 17:32 Gaza
+The user selected **editorial blue** and found the initial Midone polish insufficiently differentiated from the incumbent. Make the selected world visibly different through an inset navigation rail, connected workspace header/record tabs and practical regrouping of the newsroom, dashboard, media, duty and programme work surfaces. Use the editorial-blue Midone appearance by default per device, retaining the organization's palette as an explicit device option and leaving Modern/Classic and broadcast unchanged. All typography remains the current locally bundled IBM Plex Arabic/Mono. Compare actual Modern and Midone screenshots on identical fixture records; prove that the same navigation and story IDs survive the switch and that broadcast geometry and institutional accent remain unchanged. No additional dependencies or production changes.

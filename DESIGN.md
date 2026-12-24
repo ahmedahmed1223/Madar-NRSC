@@ -322,3 +322,5 @@ Retain the existing Modern and Classic worlds as stable options. Midone is an op
 Visual references: https://midone-ui.com/ (free library, MIT per https://midone-ui.com/templates/license/); https://ant.design/components/config-provider/ and component patterns. No commercial source copied.
 
 Midone refinement: use a palette-tinted shell and richer signature rail, tonal chrome/section surfaces, a unified selected-row tint, and semantic dashboard exception cards with the existing amber/red/emerald meaning. Selected mobile navigation uses the same tab roles. Keep IBM Plex Sans Arabic and IBM Plex Mono bundled and unchanged. Typography improves hierarchy by weight and measured size, not by changing the typeface.
+
+Editorial-blue Midone direction (user choice): default local `editorial`, optional follow institution, separate from the organization setting. Use an inset blue rail and connected toolbar/record tabs, status tiles and grouped operational workbenches, with IBM preserved. At desktop widths, keep the toolbar on one row when room permits; both forms of the legacy workspace and broadcast geometry and palette remain independent.

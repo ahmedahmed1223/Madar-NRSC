@@ -12,7 +12,7 @@ export const UI_STYLES = {
   midone: {
     label: 'واجهة Midone (الجديدة)',
     shortLabel: 'Midone',
-    description: 'مساحة عمل منظمة ببطاقات متناسقة وجداول واضحة، مع ألوان المؤسسة وهوية مدار.',
+    description: 'مساحة عمل منظمة ببطاقات متناسقة وجداول واضحة، بأزرق تحريري أو ألوان المؤسسة.',
   },
 } as const;
 
@@ -23,3 +23,11 @@ export const DEFAULT_UI_STYLE: UiStyle = 'modern';
 
 export const isUiStyle = (value: unknown): value is UiStyle => typeof value === 'string' && Object.hasOwn(UI_STYLES, value);
 export const resolveUiStyle = (value: unknown): UiStyle => (isUiStyle(value) ? value : DEFAULT_UI_STYLE);
+
+/** A device-only choice: retain the institutional palette for every other style and broadcast. */
+export const MIDONE_PALETTES = {
+  editorial: 'أزرق تحريري',
+  organization: 'ألوان المؤسسة',
+} as const;
+export type MidonePalettePreference = keyof typeof MIDONE_PALETTES;
+export const resolveMidonePalettePreference = (value: unknown): MidonePalettePreference => value === 'organization' ? 'organization' : 'editorial';

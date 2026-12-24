@@ -16,3 +16,11 @@
   --madar-signal-hue-offset: 82;
   --madar-login-backdrop: #251b36;
 }
+
+/* Midone defaults to editorial blue in the interactive workspace only.
+ * The institutional data attribute and broadcast colors remain untouched. */
+@media screen {
+  :root[data-ui-style='midone']:not([data-midone-palette='organization']):has(#app-main:not([data-layout='broadcast'])) {
+    --madar-signal-hue-offset: 44;
+  }
+}

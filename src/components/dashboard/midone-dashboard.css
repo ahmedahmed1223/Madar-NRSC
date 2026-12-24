@@ -4,13 +4,31 @@
 @media screen {
   :root[data-ui-style='midone'] .midone-dashboard-page {
     .midone-dashboard-heading {
-      border-block-end-color: var(--midone-rule);
-      padding-block-end: 0.75rem;
+      border: 1px solid var(--midone-rule);
+      border-inline-start: 4px solid var(--midone-tab-rule);
+      border-radius: var(--midone-panel-radius);
+      padding: 1.25rem;
+      background: linear-gradient(115deg, var(--midone-surface), var(--midone-section));
+      align-items: center;
+      box-shadow: var(--midone-layer-shadow);
     }
 
     .midone-dashboard-tabs [role='tablist'] {
       gap: 0.25rem;
-      padding: 0.25rem;
+      padding: 0.35rem;
+      inline-size: 100%;
+      background: var(--midone-chrome);
+    }
+
+    .midone-dashboard-tabs [role='presentation'] {
+      flex: 1;
+    }
+
+    .midone-dashboard-tabs [role='tab'] {
+      flex: 1 1 auto;
+      justify-content: center;
+      text-align: center;
+      min-block-size: 3rem;
     }
 
     /* A quiet, clearly underlined working tab: the filled primary action
@@ -92,13 +110,31 @@
       line-height: 1.45;
     }
 
-    .midone-dashboard-metric-label > span {
-      font-size: 0.875rem;
+    .midone-dashboard-metric-period {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-weight: 600;
+      color: var(--midone-ink-muted);
+    }
+
+    .midone-dashboard-metric-period > svg {
+      inline-size: 2.5rem;
+      block-size: 2.5rem;
+      padding: 0.625rem;
+      border-radius: var(--midone-control-radius);
+      color: var(--midone-tab-text);
+      background: var(--midone-tab-bg);
+    }
+
+    .midone-dashboard-metric-name {
+      line-height: 1.4;
+      margin-block-end: 0.25rem;
     }
 
     .midone-dashboard-metric-value {
       margin-block-start: 0.125rem;
-      font-size: clamp(1.5rem, 1.25rem + 0.6vw, 1.875rem);
+      font-size: clamp(1.75rem, 1.5rem + 0.8vw, 2.25rem);
       line-height: 1.2;
     }
 
@@ -130,25 +166,47 @@
       overflow-wrap: anywhere;
     }
 
-    /* The links and actions stay in DOM order. The descriptive summary can
-       share a wide row with the overview rather than each taking a full page. */
-    @container dashboard (min-width: 64rem) {
-      .midone-dashboard-section:has(> .midone-dashboard-overview):has(> #approved-material-summary) {
+    /* A working dashboard has a primary personal queue and a secondary
+       operational context rail. Group them without moving interactive
+       content out of its logical reading order. */
+    .midone-dashboard-work-layout,
+    .midone-dashboard-work-context,
+    .midone-dashboard-my-work {
+      min-inline-size: 0;
+    }
+
+    .midone-dashboard-my-work {
+      container: midone-personal / inline-size;
+      padding: 1rem;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      background: var(--midone-section);
+    }
+
+    .midone-dashboard-my-work > :first-child {
+      padding-block-end: 0.75rem;
+      border-block-end: 1px solid var(--midone-rule);
+    }
+
+    .midone-dashboard-work-cards {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    }
+
+    @container dashboard (min-width: 70rem) {
+      .midone-dashboard-work-layout:has(> .midone-dashboard-work-context > *) {
         display: grid;
-        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
         align-items: start;
         gap: 1rem;
       }
 
-      .midone-dashboard-section:has(> .midone-dashboard-overview):has(> #approved-material-summary) > * {
-        grid-column: 1 / -1;
-        min-inline-size: 0;
+      .midone-dashboard-work-layout > * {
         margin-block: 0;
       }
+    }
 
-      .midone-dashboard-section:has(> .midone-dashboard-overview):has(> #approved-material-summary) > :is(.midone-dashboard-overview, #approved-material-summary) {
-        grid-column: auto;
-      }
+    @container midone-personal (max-width: 35rem) {
+      .midone-dashboard-work-cards { grid-template-columns: minmax(0, 1fr); }
     }
 
     .midone-dashboard-columns {
@@ -215,6 +273,8 @@
     }
 
     @container dashboard (max-width: 34rem) {
+      .midone-dashboard-heading, .midone-dashboard-my-work { padding: 0.75rem; }
+
       .midone-dashboard-metric-grid {
         gap: 0.625rem;
       }

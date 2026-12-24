@@ -441,7 +441,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         />
       )}
 
-      {work && <MyWorkPanel
+      {work && <div className="midone-dashboard-work-layout space-y-3 sm:space-y-4">
+      <MyWorkPanel
         referenceTime={referenceTime}
         currentUser={currentUser}
         newsList={newsList}
@@ -451,13 +452,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onOpenEpisode={onSelectEpisode}
         onNavigate={(v) => onNavigate(v as AppView)}
         onOpenBulletin={onOpenBulletin}
-      />}
-
-      {work && <OperationalOverview key={'overview-' + currentUser.id} sections={overview} today={todayKey}
-        canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />}
+      />
+      <div className="midone-dashboard-work-context space-y-3 sm:space-y-4">
+      <OperationalOverview key={'overview-' + currentUser.id} sections={overview} today={todayKey}
+        canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />
+      {canShowApprovedMaterial(can, canOpen) && <ApprovedMaterialSummary key={'approved-' + currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} />}
+      </div>
+      </div>}
 
       {management && adminAccess && <AdminExceptionSummary key={'exceptions-' + currentUser.id} onOpenMonitor={() => onNavigate('/settings/monitor')} />}
-      {work && canShowApprovedMaterial(can, canOpen) && <ApprovedMaterialSummary key={'approved-' + currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} />}
 
       {/* Main Two-Column Operational Layout */}
       {!management && <div className={`midone-dashboard-columns grid grid-cols-1 gap-4 ${sideOnly || (!showTasks && !showGuests) ? '' : '@4xl/dashboard:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'}`}>

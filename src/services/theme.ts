@@ -1,5 +1,5 @@
 import { resolveColorPalette } from '../shared/appearancePalette';
-import { resolveUiStyle, isUiStyle, type UiStyle, type UiStylePreference } from '../shared/uiStyle';
+import { resolveMidonePalettePreference, resolveUiStyle, isUiStyle, type MidonePalettePreference, type UiStyle, type UiStylePreference } from '../shared/uiStyle';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -223,9 +223,33 @@ export function subscribeUiStyle(listener: (style: UiStyle) => void): () => void
   return () => uiStyleListeners.delete(listener);
 }
 
+// --- Midone palette: a personal appearance preference, not a server setting ---
+const MIDONE_PALETTE_KEY = 'nrcs-midone-palette';
+let volatileMidonePalette: MidonePalettePreference | undefined;
+
+export function midonePalettePreference(): MidonePalettePreference {
+  if (volatileMidonePalette !== undefined) return volatileMidonePalette;
+  try {
+    return resolveMidonePalettePreference(localStorage.getItem(MIDONE_PALETTE_KEY));
+  } catch {
+    return resolveMidonePalettePreference(undefined);
+  }
+}
+
+export function setMidonePalettePreference(value: MidonePalettePreference) {
+  const preference = resolveMidonePalettePreference(value);
+  try {
+    localStorage.setItem(MIDONE_PALETTE_KEY, preference);
+    volatileMidonePalette = undefined;
+  } catch {
+    volatileMidonePalette = preference;
+  }
+  document.documentElement.dataset.midonePalette = preference;
+}
 // Reconcile the runtime with preferences even if an older cached PWA bootstrap set the DOM style.
 if (typeof document !== 'undefined') {
   document.documentElement.dataset.uiStyle = currentUiStyle();
+  document.documentElement.dataset.midonePalette = midonePalettePreference();
 }
 
 // Paper is always printed in the day palette: the night theme would print light text on white.

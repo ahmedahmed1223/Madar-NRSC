@@ -26,7 +26,7 @@ import { SINGLETON_ID } from '../shared/collections';
 import { settingsError } from '../shared/settings';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { COLOR_PALETTES, resolveColorPalette } from '../shared/appearancePalette';
-import { UI_STYLES, UI_STYLE_OPTIONS, resolveUiStyle, type UiStylePreference } from '../shared/uiStyle';
+import { MIDONE_PALETTES, UI_STYLES, UI_STYLE_OPTIONS, resolveMidonePalettePreference, resolveUiStyle, type UiStylePreference } from '../shared/uiStyle';
 import { StationImpactPreview } from '../components/settings/StationImpactPreview';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { editorialDefaults } from '../shared/editorialDefaults';
@@ -37,7 +37,7 @@ import { generalSettingsPatch, generalSettingsValues, recoveredGeneralSettings }
 import { canonicalOverrides, displayEditorialValue, editorialKeys, editorialLabels, scopeReview, stationChanges, updateOverride } from '../components/settings/editorialScope';
 import { CATEGORY_HAS_CHILDREN, categoryBranchIds, categoryTree } from '../shared/newsCategories';
 import { EditorialPublishingSettings } from '../components/settings/EditorialPublishingSettings';
-import { themePreference, setThemePreference, reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type TextScale } from '../services/theme';
+import { midonePalettePreference, setMidonePalettePreference, themePreference, setThemePreference, reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type TextScale } from '../services/theme';
 import { apiFetch } from '../services/http';
 import { useFormDraft } from '../hooks/useFormDraft';
 
@@ -253,11 +253,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [channelName, setChannelName] = useState(initialSettings.primaryChannelName || '');
   const [colorPalette, setColorPalette] = useState(() => resolveColorPalette(initialSettings.colorPalette));
   const [uiStyle, setUiStyle] = useState(() => resolveUiStyle(initialSettings.uiStyle));
-  const { preference: deviceUiStyle, organizationStyle, setPreference: setDeviceUiStyle, isClassic } = useUiStyle();
+  const { style: activeUiStyle, preference: deviceUiStyle, organizationStyle, setPreference: setDeviceUiStyle, isClassic } = useUiStyle();
   const panelCls = isClassic ? settingsPanel : 'min-w-0 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 space-y-4 shadow-2xs';
   const shortcutCls = isClassic ? settingsShortcut : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-bold text-blue-800 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/70 focus-visible:outline-2 focus-visible:outline-blue-600';
   const [organizationNameEn, setOrganizationNameEn] = useState(initialSettings.organizationNameEn || '');
   const [appearance, setAppearance] = useState(themePreference());
+  const [midonePalette, setMidonePalette] = useState(midonePalettePreference);
   const [lessMotion, setLessMotion] = useState(reducedMotion());
   const [textSize, setTextSize] = useState<TextScale>(textScale());
   const [profile, setProfile] = useState<'reading' | 'desk' | 'default'>('reading');
@@ -844,7 +845,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <h2 id="settings-preferences-title" className="text-base font-bold text-slate-900">تفضيلات هذا الجهاز</h2>
           <p className="text-xs text-slate-600 mt-0.5">تُطبّق هذه التفضيلات فورًا وتُحفظ في هذا المتصفح فقط.</p>
         </div>
-        <div className="grid gap-4 @4xl/settings:grid-cols-3 max-w-3xl">
+        <div className={`grid gap-4 max-w-3xl ${activeUiStyle === 'midone' ? '@4xl/settings:grid-cols-2' : '@4xl/settings:grid-cols-3'}`}>
           <div><label htmlFor="settings-appearance" className="block text-sm font-bold text-slate-700 mb-1">المظهر</label><select id="settings-appearance" value={appearance} onChange={e => { const value = e.target.value as typeof appearance; setAppearance(value); setThemePreference(value); }} className={isClassic ? 'block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900' : 'block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white'}><option value="system">حسب الجهاز</option><option value="light">نهاري</option><option value="dark">ليلي</option></select></div>
           <div>
             <label htmlFor="settings-ui-style" className="block text-sm font-bold text-slate-700 mb-1">نمط الواجهة</label>
@@ -860,6 +861,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </select>
             <p id="settings-ui-style-hint" className="text-xs text-slate-600 mt-1">تبديل فوري بين واجهة Midone والواجهتين الحديثة والكلاسيكية.</p>
           </div>
+          {activeUiStyle === 'midone' && <div>
+            <label htmlFor="settings-midone-palette" className="block text-sm font-bold text-slate-700 mb-1">ألوان Midone</label>
+            <select
+              id="settings-midone-palette"
+              aria-describedby="settings-midone-palette-hint"
+              value={midonePalette}
+              onChange={e => { const value = resolveMidonePalettePreference(e.target.value); setMidonePalette(value); setMidonePalettePreference(value); }}
+              className="block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white"
+            >
+              {Object.entries(MIDONE_PALETTES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+            <p id="settings-midone-palette-hint" className="text-xs text-slate-600 mt-1">هذا الجهاز فقط. لا يغيّر ألوان المؤسسة أو شاشات الهواء والواجهات الأخرى.</p>
+          </div>}
           <div><label htmlFor="settings-text-scale" className="block text-sm font-bold text-slate-700 mb-1">حجم الخط</label><select id="settings-text-scale" aria-describedby="settings-text-scale-hint" value={textSize} onChange={e => { const value = e.target.value as TextScale; setTextSize(value); setTextScale(value); }} className={isClassic ? 'block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900' : 'block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white'}>{TEXT_SCALES.map(option => <option key={option.id} value={option.id}>{option.name}: {option.hint}</option>)}</select><p id="settings-text-scale-hint" className="text-xs text-slate-600 mt-1">يكبّر النص والأزرار والمسافات معاً.</p></div>
         </div>
         <label className="flex items-center gap-2 min-h-11 text-sm font-bold text-slate-700"><input type="checkbox" checked={lessMotion} onChange={e => { setLessMotion(e.target.checked); setReducedMotion(e.target.checked); }} />تقليل الحركة</label>

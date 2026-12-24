@@ -327,7 +327,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
 
         <div className={isClassic ? 'grid grid-cols-2 gap-2.5 w-full min-w-0 lg:w-auto' : 'grid grid-cols-1 sm:grid-cols-2 lg:flex lg:items-center gap-2.5 shrink-0'}>
           <div className={isClassic ? 'grid gap-1 text-xs text-slate-600 min-w-0 lg:max-w-64' : 'min-w-0 lg:w-52'}>
-            <label htmlFor="episodes-program-filter" className={isClassic ? 'font-semibold' : 'sr-only'}>البرنامج:</label>
+            <label htmlFor="episodes-program-filter" className={isClassic ? 'font-semibold' : 'sr-only midone-field-caption'}>البرنامج:</label>
             <select
               id="episodes-program-filter"
               value={selectedProgId}
@@ -346,7 +346,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
           </div>
 
           <div className={isClassic ? 'grid gap-1 text-xs text-slate-600 min-w-0' : 'min-w-0 lg:w-44'}>
-            <label htmlFor="episodes-status-filter" className={isClassic ? 'font-semibold' : 'sr-only'}>الحالة:</label>
+            <label htmlFor="episodes-status-filter" className={isClassic ? 'font-semibold' : 'sr-only midone-field-caption'}>الحالة:</label>
             <select
               id="episodes-status-filter"
               value={selectedStatus}

@@ -358,7 +358,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
   const busy = visibleCards.filter(card => card.key === 'my-achievements' || card.rows.length > 0);
   const idle = visibleCards.filter(card => card.key !== 'my-achievements' && card.rows.length === 0);
   return (
-    <section aria-labelledby="my-work-title" data-testid="my-work" className="space-y-3">
+    <section aria-labelledby="my-work-title" data-testid="my-work" className="midone-dashboard-my-work space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 id="my-work-title" className="text-base font-bold text-slate-900">عملي</h2>
@@ -394,7 +394,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
       </div>
       <IncomingHandovers currentUser={currentUser} onNavigate={onNavigate} />
       {busy.length > 0 && (
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-x-4 gap-y-3">
+        <div className="midone-dashboard-work-cards grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-x-4 gap-y-3">
           {busy.map(({ key, ...card }) => key === 'my-achievements'
             ? <MyAchievementsCard key={key + stationDay} today={stationDay} title={card.title} onNavigate={onNavigate} />
             : <Card key={key} {...card} />)}
