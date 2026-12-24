@@ -101,7 +101,7 @@ export function MediaFolderSidebar({ model, clearSearch }: Props) {
   if (model.hidden) return null;
   const width = dragWidth ?? model.width;
   return (
-    <aside aria-label="مجلدات المكتبة" className="relative hidden max-w-[34%] shrink-0 rounded-xl border border-slate-200 bg-white lg:block"
+    <aside aria-label="مجلدات المكتبة" className="midone-panel relative hidden max-w-[34%] shrink-0 rounded-xl border border-slate-200 bg-white lg:block"
       style={{ width }}>
       <div className="max-h-[70dvh] overflow-y-auto overscroll-contain p-1.5">
         <FolderTreeList key={model.key} model={model} clearSearch={clearSearch} />
@@ -173,7 +173,7 @@ export function MediaFolderPath({ model, clearSearch }: Props) {
         onClick={() => model.togglePin(model.folder!.id)}>
         <Star className={'size-4 ' + (pinned ? 'fill-amber-300 text-amber-800' : '')} aria-hidden="true" />
       </button>}
-      <nav ref={path} aria-label="مسار المجلد" className="flex min-w-0 flex-[1_1_10rem] items-center overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 text-sm">
+      <nav ref={path} aria-label="مسار المجلد" className="midone-media-path flex min-w-0 flex-[1_1_10rem] items-center overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 text-sm">
         <button type="button" {...folderDropHandlers(model, null)} onClick={() => open(null)} aria-current={!breadcrumbs.length ? 'page' : undefined}
           className="min-h-11 shrink-0 rounded-md px-2 font-bold text-blue-800 hover:bg-blue-50 lg:pointer-fine:min-h-9">المكتبة</button>
         {breadcrumbs.map((folder, index) => (

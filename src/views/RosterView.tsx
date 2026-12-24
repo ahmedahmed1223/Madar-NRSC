@@ -306,9 +306,9 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
   const filterSelectCls = `${selectCls} min-w-0 w-full truncate`;
 
   return (
-    <div className="space-y-5">
+    <div data-midone-workspace="roster" className="space-y-5">
       <FilterTabs<'roster' | 'handover'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول الدوام' }, { id: 'handover', label: 'تسليم الوردية' }]} />
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+      <div className="midone-roster-heading flex flex-col md:flex-row md:items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <CalendarClock className="w-5 h-5 text-blue-600" />
@@ -379,7 +379,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
 
       <div className={isClassic
         ? 'grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3'
-        : 'grid gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 sm:p-4 shadow-2xs sm:grid-cols-2 lg:grid-cols-3'}>
+        : 'midone-panel grid gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 sm:p-4 shadow-2xs sm:grid-cols-2 lg:grid-cols-3'}>
         <label className="grid min-w-0 gap-1 text-sm font-semibold">القسم
           <select className={filterSelectCls} value={departmentId ?? ''} disabled={planning} onChange={event => setDepartmentId(event.target.value)}>
             {visibleDepartments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}
@@ -402,7 +402,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
         </label>
       </div>
 
-      {canManage && !planning && <section aria-label="مناوبة مخصصة" className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+      {canManage && !planning && <section aria-label="مناوبة مخصصة" className="midone-panel space-y-3 rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-bold">مناوبة مخصصة لمرة واحدة</h2><button type="button" className={selectCls} onClick={()=>setCustom(custom?undefined:{userId:employeeId||'',date:period==='day'?rosterDate:period==='week'?selectedDay:monthBegin,label:'',start:'11:30',end:'17:45'})}>{custom?'إلغاء':'إضافة مناوبة مخصصة'}</button></div>
         {custom && <form className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3" onSubmit={async event=>{event.preventDefault(); if(!departmentId || customSaving)return; const row={date:custom.date,departmentId,shift:shiftAtClock(custom.start),userId:custom.userId,startTime:custom.start,endTime:custom.end,shiftLabel:custom.label.trim()};const id=rosterEntryId(row); const existing=apiService.getRoster(addDays(row.date,-1),addDays(row.date,1)); const window=rosterEntryWindow(row,zone); if(existing.some(entry=>entry.userId===row.userId && (entry.id===id || entry.generatedFrom && entry.departmentId===departmentId && entry.date===row.date || (()=>{const other=rosterEntryWindow(entry,zone);return !!window && !!other && other.start<window.end && window.start<other.end;})()))){setMessage({ok:false,text:'تتعارض المناوبة مع جدول الموظف الحالي.'});return;} setCustomSaving(true); try {apiService.addRosterEntry(row); if(await confirmSaved('roster',id,'أضيفت المناوبة المخصصة'))setCustom(undefined); else setMessage({ok:false,text:'لم يؤكد الخادم الحفظ بعد؛ احتُفظ بالمدخلات.'});}catch(err){setMessage({ok:false,text:err instanceof Error?err.message:'تعذر الحفظ'});}finally{setCustomSaving(false);}}}>
           <label className="grid min-w-0 gap-1 text-sm">الموظف<select required className={filterSelectCls} value={custom.userId} onChange={ev=>setCustom({...custom,userId:ev.target.value})}><option value="">اختر الموظف</option>{selectable.map(user=><option key={user.id} value={user.id}>{user.fullName}</option>)}</select></label>
@@ -437,7 +437,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
             </select>
           </label>
         )}
-        <div className={isClassic ? 'rounded-xl border border-slate-200 bg-white divide-y divide-slate-200' : 'rounded-2xl border border-slate-200/90 bg-white shadow-2xs divide-y divide-slate-200'}>
+        <div className={isClassic ? 'rounded-xl border border-slate-200 bg-white divide-y divide-slate-200' : 'midone-panel rounded-2xl border border-slate-200/90 bg-white shadow-2xs divide-y divide-slate-200'}>
           {SHIFTS.map((s) => (
             <section key={s.id} aria-label={s.name} className="space-y-2 p-3">
               <h2 className="flex flex-wrap items-baseline justify-between gap-1 text-sm font-semibold text-slate-900">
@@ -449,7 +449,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           ))}
         </div>
       </section>}
-      {period === 'month' && <section className={isClassic ? 'grid gap-4 rounded-xl border border-slate-200 bg-white p-4' : 'grid gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs'} aria-label="مناوبات الشهر">
+      {period === 'month' && <section className={isClassic ? 'grid gap-4 rounded-xl border border-slate-200 bg-white p-4' : 'midone-panel grid gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs'} aria-label="مناوبات الشهر">
         <label className="grid max-w-xs gap-1 text-sm font-semibold">الشهر
           <input className="min-h-11 rounded-lg border border-slate-300 px-3" type="month" value={month}
             onChange={event => { if (event.target.value) setMonth(event.target.value); }} />
@@ -501,7 +501,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           </div>
         </section>
       ) : (
-        <section className="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 shadow-2xs space-y-3" aria-label="المناوبون الآن">
+        <section className="midone-panel bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 shadow-2xs space-y-3" aria-label="المناوبون الآن">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <UserCheck className="w-4 h-4 text-emerald-700" />
@@ -574,7 +574,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
       )}
 
       {/* Week grid for the department */}
-      {period === 'week' && <div role="region" aria-label="جدول الدوام الأسبوعي" tabIndex={0} className={isClassic ? 'hidden lg:block bg-white border border-slate-200 rounded-2xl overflow-x-auto' : 'hidden lg:block bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-x-auto'}>
+      {period === 'week' && <div role="region" aria-label="جدول الدوام الأسبوعي" tabIndex={0} className={isClassic ? 'hidden lg:block bg-white border border-slate-200 rounded-2xl overflow-x-auto' : 'midone-panel hidden lg:block bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-x-auto'}>
         <table className={isClassic ? 'w-full min-w-[860px] text-xs' : 'w-full table-fixed min-w-[760px] text-xs'}>
           <caption className="sr-only">مناوبات {departmentName(departmentId, departments)} للأسبوع {weekLabel}</caption>
           <thead>

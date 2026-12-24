@@ -290,14 +290,14 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
   );
   const visible = (id: 'queue' | 'record') => activePanel === id ? ''
     : id === 'record' && (activePanel === 'assistant' || activePanel === 'sources') ? 'hidden xl:block' : 'hidden lg:block';
-  const panelCls = isClassic ? panel : 'min-w-0 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs';
+  const panelCls = isClassic ? panel : 'midone-panel min-w-0 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs';
   const inputCls = isClassic ? input : 'min-h-11 sm:min-h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500';
   const selectCls = isClassic ? input : 'min-h-11 sm:min-h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 ps-3 pe-8 text-sm text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500';
   const buttonCls = isClassic ? button : 'inline-flex min-h-11 sm:min-h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 whitespace-nowrap';
   const primaryButtonCls = isClassic ? button : 'inline-flex min-h-11 sm:min-h-10 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-blue-700 whitespace-nowrap';
 
   return (
-    <div dir="rtl" className="min-w-0 space-y-4">
+    <div dir="rtl" data-midone-workspace="preparation" className="min-w-0 space-y-4">
       <header className="workspace-heading flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -319,7 +319,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
           {opens(newsroom ? 'news' : 'episodes') && link(primaryPath, newsroom ? 'فتح الأخبار' : 'فتح الحلقات', primaryButtonCls)}
         </div>
       </header>
-      <nav aria-label="أجزاء مساحة الإعداد" className={`grid ${canStartConversation ? 'grid-cols-5' : 'grid-cols-4'} gap-1 rounded-2xl border border-slate-200/90 bg-white p-1 shadow-2xs`}>
+      <nav aria-label="أجزاء مساحة الإعداد" className={`midone-panel grid ${canStartConversation ? 'grid-cols-5' : 'grid-cols-4'} gap-1 rounded-2xl border border-slate-200/90 bg-white p-1 shadow-2xs`}>
         {panels.filter(item => item.id !== 'assistant' || canStartConversation).map(({ icon: Icon, ...item }) => <button key={item.id} type="button" aria-pressed={item.id === activePanel}
           data-preparation-tool={item.id}
           onClick={() => openPanel(item.id, item.target)}
@@ -359,7 +359,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
               return (
                 <button key={item.id} type="button" aria-pressed={shortcut === item.id}
                   onClick={() => { setShortcut(shortcut === item.id ? '' : item.id); setQuery(''); setStatus(''); setTodayOnly(false); setPage(0); openPanel('queue'); }}
-                  className="flex min-h-16 min-w-0 items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-2 text-start shadow-2xs transition-colors hover:border-blue-300 aria-pressed:border-blue-600 aria-pressed:bg-blue-50/60 aria-pressed:ring-1 aria-pressed:ring-blue-600/30 sm:min-h-20 sm:p-4">
+                  className="midone-panel flex min-h-16 min-w-0 items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-2 text-start shadow-2xs transition-colors hover:border-blue-300 aria-pressed:border-blue-600 aria-pressed:bg-blue-50/60 aria-pressed:ring-1 aria-pressed:ring-blue-600/30 sm:min-h-20 sm:p-4">
                   <span className="flex min-w-0 flex-1 flex-col gap-1 self-stretch">
                     <span className="block wrap-anywhere text-xs font-semibold text-slate-600">{item.label}</span>
                     <span className={`mt-auto block font-mono text-lg font-bold tabular-nums sm:text-2xl ${countTone}`}>{atStation.filter(item.test).length}</span>
@@ -424,7 +424,7 @@ function Studio({ kind, resumeKey, user, news, stories, wires, episodes, program
               </label>
             </div>
           </div>
-          {filtered.length ? <ul className={isClassic ? 'divide-y divide-slate-200' : 'divide-y divide-slate-100'}>
+          {filtered.length ? <ul className={isClassic ? 'divide-y divide-slate-200' : 'midone-prep-queue divide-y divide-slate-100'}>
             {filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(item => (
               <li key={item.id}>
                 <button type="button" aria-pressed={item.id === selected?.id} onClick={() => select(item)}

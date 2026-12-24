@@ -1,0 +1,260 @@
+/* Midone is an optional presentation layer, not another workspace.
+ * The tokens follow the active Madar palette; neither the day/night ramps nor
+ * the broadcast surfaces are redefined. The existing modern layout/motion
+ * rules supply the same responsive and interaction behavior.
+ */
+@media screen {
+  :root[data-ui-style='midone'] {
+    --midone-ground: color-mix(in oklab, var(--color-slate-100) 78%, var(--color-slate-200));
+    --midone-surface: var(--color-white);
+    --midone-thumbnail-ground: var(--color-slate-100);
+    --midone-rule: var(--color-slate-200);
+    /* Capture the appearance ramp here. Existing solid signal buttons keep
+       their day tokens in dark mode, but a tinted tab needs the dark ramp. */
+    --midone-tab-bg: var(--color-blue-50);
+    --midone-tab-text: var(--color-blue-900);
+    --midone-tab-rule: var(--color-blue-600);
+    --midone-tab-count-bg: var(--color-blue-100);
+    --midone-tab-count-text: var(--color-blue-800);
+    --midone-control-radius: 0.5rem;
+    --midone-panel-radius: 0.75rem;
+    --midone-layer-shadow:
+      0 2px 6px color-mix(in oklab, var(--color-slate-900) 7%, transparent),
+      0 6px 1px -3px var(--midone-ground),
+      0 7px 1px -3px var(--midone-rule);
+  }
+
+  :root[data-ui-style='midone'].dark {
+    --midone-thumbnail-ground: var(--color-slate-100);
+    --midone-ground: color-mix(in oklab, var(--color-slate-50) 74%, var(--color-slate-100));
+    --midone-layer-shadow:
+      0 2px 6px rgb(0 0 0 / 0.22),
+      0 6px 1px -3px var(--midone-ground),
+      0 7px 1px -3px var(--midone-rule);
+  }
+
+  /* Thumbnail frames use their own fixed palette for media. In dark workspaces,
+     pending/failed thumbnails must not flash a day-mode panel. Real images are untouched. */
+  :root[data-ui-style='midone'].dark [data-midone-workspace='media'] [data-media-thumbnail-placeholder] {
+    background-color: var(--midone-thumbnail-ground);
+  }
+  /* The incumbent app's day-mode rule forces solid blue button text white.
+     Midone working tabs are intentionally tinted rather than solid, so their
+     label must take the signal ink while other primary buttons remain white. */
+  :root[data-ui-style='midone']:not(.dark) #app-main:not([data-layout='broadcast'])
+    :is(.workspace-filters, .midone-dashboard-tabs, .midone-dashboard-editorial, .midone-news-status-tabs)
+    [role='tab'][aria-selected='true']:not(.theme-fixed *) {
+      color: var(--midone-tab-text);
+    }
+  /* In the operational shell only. In particular, a bulletin rundown, monitor
+     room, studio or wallboard keeps its own dark broadcast control surface. */
+  :root[data-ui-style='midone']:has(#app-main:not([data-layout='broadcast'])) {
+    .app-shell {
+      background-color: var(--midone-ground);
+    }
+
+    /* .theme-fixed supplies the day tokens in both appearances. Define the
+       rail mix locally so night palette remapping never lightens this chrome. */
+    #workspace-navigation {
+      --midone-rail: color-mix(in oklab, var(--color-slate-900) 76%, var(--color-blue-900));
+      background: var(--midone-rail);
+      border-inline-start-color: color-mix(in oklab, var(--color-slate-400) 26%, transparent);
+    }
+
+    #workspace-navigation .nav-item {
+      border: 1px solid transparent;
+      border-radius: var(--midone-control-radius);
+    }
+
+    #workspace-navigation .nav-item[aria-current='page'] {
+      background: color-mix(in oklab, var(--color-blue-600) 62%, var(--midone-rail));
+      border-color: color-mix(in oklab, var(--color-blue-400) 36%, transparent);
+      box-shadow: none;
+      color: white;
+    }
+
+    #workspace-navigation .nav-item:not([aria-current]):hover {
+      background: color-mix(in oklab, white 7%, var(--midone-rail));
+    }
+
+    #workspace-navigation nav {
+      scrollbar-color: color-mix(in oklab, var(--color-slate-400) 50%, var(--midone-rail)) transparent;
+    }
+
+    #workspace-navigation .workspace-nav-mode {
+      background-color: color-mix(in oklab, var(--midone-rail) 62%, var(--color-slate-800));
+    }
+
+    .workspace-topbar {
+      border-block-end-color: var(--midone-rule);
+      box-shadow: 0 1px 3px rgb(15 23 42 / 0.05);
+    }
+
+    #workspace-records {
+      background-color: var(--midone-ground);
+      border-block-end-color: var(--midone-rule);
+    }
+
+    #workspace-records > ul > li {
+      border-radius: var(--midone-control-radius);
+    }
+
+    #workspace-records > ul > li:has(button[aria-current='page']) {
+      border-color: var(--color-blue-500);
+      box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-blue-500) 22%, transparent);
+    }
+
+    /* Standard working headings use type and whitespace rather than a second
+       decorative strap. Explicit .strap and .no-strap headings are untouched. */
+    #app-main h1:not(.no-strap):not(.strap):not(.theme-fixed *) {
+      font-size: clamp(1.375rem, 1.25rem + 0.45vw, 1.7rem);
+      line-height: 1.45;
+      padding-inline-start: 0;
+      box-shadow: none;
+    }
+
+    .workspace-heading {
+      row-gap: 0.75rem;
+    }
+
+    .workspace-actions > :is(button, a):not(.workspace-trash),
+    .workspace-icon-button,
+    .workspace-theme > button:first-child {
+      border-radius: var(--midone-control-radius);
+    }
+
+    .workspace-filters {
+      border-color: var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      background-color: var(--midone-surface);
+      box-shadow: none;
+    }
+
+    .workspace-filters [role='presentation'] {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+
+    .workspace-filters [role='tab'] {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+      border-radius: var(--midone-control-radius);
+    }
+
+    /* Ant-style selection cue using Madar's single signal color. Reuse the
+       existing tab, count, dot, keyboard navigation and small-screen native
+       select. Capture tokens from the root so dark mode cannot inherit a
+       solid button's forced day palette. */
+    .workspace-filters [role='tab'][data-tab][aria-selected='true']:not(
+      .midone-dashboard-tabs *, .midone-dashboard-editorial *, .midone-news-status-tabs *, .theme-fixed *
+    ) {
+      background-color: var(--midone-tab-bg);
+      color: var(--midone-tab-text);
+      box-shadow: inset 0 -2px 0 var(--midone-tab-rule);
+
+      > span[aria-hidden] {
+        background-color: var(--midone-tab-rule);
+      }
+
+      > span.rounded-full:not([aria-hidden]) {
+        background-color: var(--midone-tab-count-bg);
+        color: var(--midone-tab-count-text);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--midone-tab-rule);
+        outline-offset: -3px;
+      }
+    }
+
+    :where(.workspace-filters, .workspace-actions, #workspace-records)
+      :is(button:disabled, button[aria-disabled='true'], a[aria-disabled='true']) {
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+
+    /* Existing components opt in only on their outer panel. Selected,
+       pressed, and focused controls retain their existing background,
+       border, and ring semantics rather than inheriting a decoration. */
+    .midone-panel:not(.theme-fixed, .theme-fixed *, .midone-panel *) {
+      border-radius: var(--midone-panel-radius);
+    }
+
+    .midone-panel:not(
+      .theme-fixed, .theme-fixed *, .midone-panel *,
+      [aria-pressed='true'], [aria-selected='true'], [aria-current]:not([aria-current='false']),
+      :disabled, [aria-disabled='true'], :focus-visible
+    ) {
+      box-shadow: var(--midone-layer-shadow);
+    }
+
+    .workspace-popover {
+      border-color: var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+    }
+
+    /* Preserve semantic input borders, disabled/loading styles and the
+       existing signal-colored focus rings. Compact controls stay touch-safe. */
+    @layer components {
+      :where(.workspace-content, .workspace-dialog)
+        :where(
+          input:not([type]),
+          input:is([type='text'], [type='search'], [type='email'], [type='url'], [type='password'], [type='tel'], [type='number'], [type='date'], [type='time'], [type='datetime-local']),
+          select,
+          textarea
+        ):not(.input-bare, .theme-fixed *) {
+        border-radius: var(--midone-control-radius);
+      }
+    }
+
+    @media (min-width: 40rem) {
+      .workspace-dialog {
+        border-radius: var(--midone-panel-radius);
+        box-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+      }
+    }
+
+    /* Opt-in for simple, non-rundown tables only. No fixed cell widths,
+       sticky positioning changes or alterations to resized columns. The
+       outline does not consume layout space. Selected/hover utilities remain
+       the source of each row's background, and colspan rows stay untouched. */
+    @media (min-width: 64rem) and (pointer: fine) {
+      @layer components {
+        table.midone-boxed-table:not([data-custom-widths]) {
+          border-collapse: separate;
+          border-spacing: 0 0.3125rem;
+        }
+
+        table.midone-boxed-table:not([data-custom-widths])
+          > tbody > tr:not(:has(> :is(td, th)[colspan])) {
+          outline: 1px solid var(--midone-rule);
+          outline-offset: -1px;
+          border-radius: var(--midone-control-radius);
+          background-color: var(--midone-surface);
+        }
+      }
+
+      table.midone-boxed-table:not([data-custom-widths])
+        > tbody > tr:not(:has(> :is(td, th)[colspan])):is(
+          :focus-within, [aria-selected='true'], [aria-current='true']
+        ) {
+        outline-color: var(--color-blue-600);
+      }
+    }
+
+    @media (forced-colors: active) {
+      .midone-panel {
+        box-shadow: none;
+      }
+
+      #workspace-navigation .nav-item[aria-current='page'] {
+        border-color: Highlight;
+      }
+
+      #workspace-records > ul > li:has(button[aria-current='page']) {
+        border-color: Highlight;
+        box-shadow: none;
+      }
+    }
+  }
+}

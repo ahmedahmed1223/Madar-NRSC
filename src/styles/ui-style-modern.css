@@ -1,5 +1,5 @@
 /* The rail stays dark in both modes. Move only the selection, never its labels. */
-:root[data-ui-style='modern'] {
+:root:is([data-ui-style='modern'], [data-ui-style='midone']) {
   #workspace-navigation {
     background: color-mix(in oklab, var(--color-slate-950) 68%, var(--color-slate-900));
   }
@@ -163,7 +163,7 @@
 
 @media screen and (prefers-reduced-motion: no-preference) {
   /* Shared surfaces in both styles. Exit immediately so focus and hit targets agree. */
-  :root:is([data-ui-style='modern'], [data-ui-style='classic']):not(.reduce-motion, :has(#app-main[data-layout='broadcast'])) {
+  :root:is([data-ui-style='modern'], [data-ui-style='classic'], [data-ui-style='midone']):not(.reduce-motion, :has(#app-main[data-layout='broadcast'])) {
     --workspace-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
     #workspace-records button[aria-current='page'] > svg,
@@ -193,7 +193,7 @@
     }
   }
 
-  :root[data-ui-style='modern']:not(.reduce-motion, :has(#app-main[data-layout='broadcast'])) {
+  :root:is([data-ui-style='modern'], [data-ui-style='midone']):not(.reduce-motion, :has(#app-main[data-layout='broadcast'])) {
     .workspace-nav-mode::before {
       transition: transform 180ms var(--workspace-ease);
     }

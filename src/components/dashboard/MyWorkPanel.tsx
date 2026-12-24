@@ -68,7 +68,7 @@ const Card: React.FC<CardProps> = ({ icon: Icon, title, rows, more, testId }) =>
   const [expanded, setExpanded] = React.useState(false);
   const visible = expanded ? rows : rows.slice(0, 5);
   return (
-    <section data-testid={testId} aria-labelledby={`work-title-${testId}`} className="flex min-w-0 flex-col border-t border-slate-200 bg-white">
+    <section data-testid={testId} aria-labelledby={`work-title-${testId}`} className="midone-panel midone-dashboard-work-card flex min-w-0 flex-col border-t border-slate-200 bg-white">
       <header className="flex min-h-12 flex-wrap items-center justify-between gap-x-2 gap-y-0 border-b border-slate-200 px-4">
         <h3 id={`work-title-${testId}`} className="flex min-w-0 flex-wrap items-center gap-1.5 py-2 text-sm font-bold text-slate-800">
           <Icon className="size-4 shrink-0 text-blue-700" aria-hidden="true" />

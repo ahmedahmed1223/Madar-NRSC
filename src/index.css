@@ -7,6 +7,8 @@
 @import "./styles/table-sizing.css";
 @import "./styles/ui-style-classic.css";
 @import "./styles/ui-style-modern.css";
+@import "./styles/ui-style-midone.css";
+@import "./views/midone-workspaces.css";
 @import "./styles/tracker89.css";
 
 /* Keep the send action clear even when the previous submission's receipt is visible. */

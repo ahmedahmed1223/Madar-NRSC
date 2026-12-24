@@ -59,7 +59,7 @@ export function PersonalRosterPanel({ calendar, zone, result, retry, embedded, a
         <p className="mt-1 text-xs text-slate-600">وردياتي ومواعيدها حسب توقيت المحطة</p>
       </div>
     </header>
-    <div className="grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
+    <div className="midone-panel midone-personal-roster grid min-w-0 gap-3 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
       <div className="grid gap-3 px-4 pt-4 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
         <FilterTabs<Period> tabs={tabs} label="فترة جدول دوامي" active={period} onChange={setPeriod} />
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1.5 sm:flex sm:flex-wrap" role="group" aria-label="التنقل بين فترات الدوام">

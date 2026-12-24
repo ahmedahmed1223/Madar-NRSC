@@ -26,7 +26,7 @@ import { SINGLETON_ID } from '../shared/collections';
 import { settingsError } from '../shared/settings';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { COLOR_PALETTES, resolveColorPalette } from '../shared/appearancePalette';
-import { UI_STYLES, resolveUiStyle, type UiStylePreference } from '../shared/uiStyle';
+import { UI_STYLES, UI_STYLE_OPTIONS, resolveUiStyle, type UiStylePreference } from '../shared/uiStyle';
 import { StationImpactPreview } from '../components/settings/StationImpactPreview';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { editorialDefaults } from '../shared/editorialDefaults';
@@ -856,10 +856,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className={isClassic ? 'block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900' : 'block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white'}
             >
               <option value="organization">حسب إعداد المؤسسة ({UI_STYLES[organizationStyle].shortLabel})</option>
-              <option value="modern">الواجهة الحديثة (التصميم الجديد)</option>
-              <option value="classic">الواجهة الكلاسيكية (الأصلية)</option>
+              {UI_STYLE_OPTIONS.map(([id, style]) => <option key={id} value={id}>{style.label}</option>)}
             </select>
-            <p id="settings-ui-style-hint" className="text-xs text-slate-600 mt-1">تبديل فوري بين التصميم الجديد والواجهة الكلاسيكية الأصلية.</p>
+            <p id="settings-ui-style-hint" className="text-xs text-slate-600 mt-1">تبديل فوري بين واجهة Midone والواجهتين الحديثة والكلاسيكية.</p>
           </div>
           <div><label htmlFor="settings-text-scale" className="block text-sm font-bold text-slate-700 mb-1">حجم الخط</label><select id="settings-text-scale" aria-describedby="settings-text-scale-hint" value={textSize} onChange={e => { const value = e.target.value as TextScale; setTextSize(value); setTextScale(value); }} className={isClassic ? 'block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900' : 'block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white'}>{TEXT_SCALES.map(option => <option key={option.id} value={option.id}>{option.name}: {option.hint}</option>)}</select><p id="settings-text-scale-hint" className="text-xs text-slate-600 mt-1">يكبّر النص والأزرار والمسافات معاً.</p></div>
         </div>

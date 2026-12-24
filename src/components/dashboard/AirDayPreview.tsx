@@ -17,7 +17,7 @@ export function AirDayPreview({ bulletins, breaking, onOpen, onNavigate }: {
   const upcoming = bulletins?.filter(item => item.status !== 'DONE')
     .sort((a, b) => Number(b.status === 'ON_AIR') - Number(a.status === 'ON_AIR') || a.startTime.localeCompare(b.startTime));
   return <>
-    {upcoming && <section aria-label="نشرات اليوم" className="rounded-xl border border-slate-200 bg-white px-4 py-2">
+    {upcoming && <section aria-label="نشرات اليوم" className="midone-panel midone-dashboard-air-preview rounded-xl border border-slate-200 bg-white px-4 py-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 font-bold text-slate-900"><Radio aria-hidden className="size-4 text-blue-700" />نشرات اليوم</h2>
         <button type="button" onClick={() => onNavigate('bulletins')} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">كل النشرات</button>
@@ -27,7 +27,7 @@ export function AirDayPreview({ bulletins, breaking, onOpen, onNavigate }: {
         const blockers = evaluateBulletinReadiness(item, stories.filter(story => story.bulletinId === item.id), news, media, new Date(), zone)
           .filter(issue => issue.severity === 'blocker').length;
         return <button type="button" key={item.id} onClick={() => onOpen ? onOpen(item.id) : onNavigate('bulletins')}
-          className="flex min-h-12 w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-200 py-2 text-start text-sm hover:bg-slate-50">
+          className="midone-dashboard-air-row flex min-h-12 w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-200 py-2 text-start text-sm hover:bg-slate-50">
           <bdi dir="ltr" className="font-mono tabular-nums">{item.startTime}</bdi>
           <strong className="min-w-0 flex-1 wrap-anywhere">{item.title}</strong>
           {item.status === 'ON_AIR' && <span className="text-xs font-bold text-red-700">على الهواء</span>}
@@ -37,7 +37,7 @@ export function AirDayPreview({ bulletins, breaking, onOpen, onNavigate }: {
         </button>;
       })}
     </section>}
-    {breaking && <section aria-label="العواجل النشطة" className="rounded-xl border border-slate-200 bg-white px-4 py-2">
+    {breaking && <section aria-label="العواجل النشطة" className="midone-panel midone-dashboard-air-preview rounded-xl border border-slate-200 bg-white px-4 py-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold text-slate-900">العواجل النشطة</h2>
         <button type="button" onClick={() => onNavigate('breaking')} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">فتح العواجل</button>

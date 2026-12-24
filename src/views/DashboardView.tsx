@@ -1,3 +1,4 @@
+import '../components/dashboard/midone-dashboard.css';
 import { countLabel } from '../shared/labels';
 import { FieldModeDashboard } from '../components/dashboard/FieldModeDashboard';
 import { StationClock } from '../components/common/StationClock';
@@ -343,7 +344,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   return (
-    <div className="@container/dashboard min-w-0 space-y-3 sm:space-y-4 max-sm:[&>[data-field-active=true]~*]:hidden">
+    <div className="midone-dashboard-page @container/dashboard min-w-0 space-y-3 sm:space-y-4 max-sm:[&>[data-field-active=true]~*]:hidden">
       <FieldModeDashboard key={fieldScope} scope={fieldScope} today={todayKey} zone={stationZone}
         tasks={canOpen('tasks') ? myOpenTasks : undefined}
         breaking={canOpen('breaking') ? activeBreaking : undefined}
@@ -352,7 +353,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         bulletins={canOpen('bulletins') ? dailyBulletins : undefined}
         report={canOpen('news') && canRequestBreaking(can)} upload={canOpen('media') && can('media.upload')}
         navigate={onNavigate} openEpisode={canOpen('episode-workspace') ? onSelectEpisode : undefined} />
-      <header className="workspace-heading flex flex-col items-stretch justify-between gap-2.5 border-b border-slate-200/90 pb-3.5 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
+      <header className="midone-dashboard-heading workspace-heading flex flex-col items-stretch justify-between gap-2.5 border-b border-slate-200/90 pb-3.5 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
         <div className="min-w-0 flex-none space-y-1 @2xl/dashboard:flex-[1_1_19rem]">
           <h1 className="text-xl font-bold leading-relaxed sm:text-2xl">{greeting}، <bdi>{currentUser.fullName}</bdi></h1>
           {(stationName || departmentName) && <p className="text-sm font-medium text-slate-700">{[stationName, departmentName].filter(Boolean).join(' · ')}</p>}
@@ -384,8 +385,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </header>
 
       {tabs.length > 1 && <FilterTabs label="أقسام الرئيسية" tabs={tabs} active={selected.id} onChange={select}
-        visibleOnMobile className="max-sm:[&_[role=tablist]]:w-full max-sm:[&_[role=presentation]]:w-full max-sm:[&_[role=presentation]]:flex-nowrap max-sm:[&_[role=tab]]:min-w-0 max-sm:[&_[role=tab]]:flex-1 max-sm:[&_[role=tab]]:justify-center max-sm:[&_[role=tab]]:px-1 max-sm:[&_[role=tab]]:text-center" />}
-      <div role={tabs.length > 1 ? 'tabpanel' : undefined} aria-label={tabs.length > 1 ? selected.label : undefined} className="min-w-0 space-y-3 sm:space-y-4">
+        visibleOnMobile className="midone-dashboard-tabs max-sm:[&_[role=tablist]]:w-full max-sm:[&_[role=presentation]]:w-full max-sm:[&_[role=presentation]]:flex-nowrap max-sm:[&_[role=tab]]:min-w-0 max-sm:[&_[role=tab]]:flex-1 max-sm:[&_[role=tab]]:justify-center max-sm:[&_[role=tab]]:px-1 max-sm:[&_[role=tab]]:text-center" />}
+      <div role={tabs.length > 1 ? 'tabpanel' : undefined} aria-label={tabs.length > 1 ? selected.label : undefined} className="midone-dashboard-section min-w-0 space-y-3 sm:space-y-4">
       {work && <DashboardMetrics label="مؤشرات غرفة الأخبار اليوم" metrics={metrics} />}
       {air && <DashboardMetrics label="مؤشرات البث اليوم" metrics={airMetrics} />}
 
@@ -459,14 +460,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {work && canShowApprovedMaterial(can, canOpen) && <ApprovedMaterialSummary key={'approved-' + currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} />}
 
       {/* Main Two-Column Operational Layout */}
-      {!management && <div className={`grid grid-cols-1 gap-4 ${sideOnly || (!showTasks && !showGuests) ? '' : '@4xl/dashboard:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'}`}>
+      {!management && <div className={`midone-dashboard-columns grid grid-cols-1 gap-4 ${sideOnly || (!showTasks && !showGuests) ? '' : '@4xl/dashboard:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'}`}>
         {/* Left Column (2 Cols in Arabic RTL): Upcoming Broadcast Schedule & News Flow */}
         {!sideOnly && <div className="min-w-0 space-y-4">
           {showBroadcast && <AirDayPreview bulletins={canOpen('bulletins') ? dailyBulletins : undefined}
             breaking={canOpen('breaking') ? activeBreaking : undefined} onOpen={onOpenBulletin} onNavigate={onNavigate} />}
           {/* Upcoming Episodes / Playout */}
           {showSchedule && (
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="midone-panel midone-dashboard-detail bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <CalendarIcon className="w-5 h-5 text-blue-600" />
@@ -489,7 +490,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   key={ep.id}
                   type="button"
                   onClick={() => canOpen('episode-workspace') ? onSelectEpisode(ep.id) : onNavigate('episodes')}
-                  className="w-full text-start p-4 rounded-xl border border-slate-200/80 hover:border-blue-300 hover:bg-blue-50/20 focus-visible:ring-2 focus-visible:ring-blue-500 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="midone-dashboard-schedule-row w-full text-start p-4 rounded-xl border border-slate-200/80 hover:border-blue-300 hover:bg-blue-50/20 focus-visible:ring-2 focus-visible:ring-blue-500 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <span className="block space-y-1">
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -530,7 +531,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Right Column: Editorial Tasks & Guest Directory Preview (side by side when they are all there is) */}
         {(showTasks || showGuests) && <div className={sideOnly ? `grid grid-cols-1 gap-4 items-start ${showGuests && showTasks ? 'lg:grid-cols-2' : ''}` : 'space-y-6'}>
           {/* Urgent Editorial Tasks */}
-          {showTasks && <div className="bg-white border border-slate-200 rounded-xl p-5">
+          {showTasks && <div className="midone-panel midone-dashboard-detail bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <CheckSquare className="w-5 h-5 text-amber-700" />
@@ -560,7 +561,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   type="button"
                   key={task.id}
                   onClick={() => onNavigate(`/tasks/${encodeURIComponent(task.id)}`)}
-                  className="w-full text-right p-3 rounded-xl bg-slate-50/70 hover:bg-slate-100/80 border border-slate-200/60 space-y-1.5 transition-colors"
+                  className="midone-dashboard-task-row w-full text-right p-3 rounded-xl bg-slate-50/70 hover:bg-slate-100/80 border border-slate-200/60 space-y-1.5 transition-colors"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-xs font-bold text-slate-800 leading-snug">
@@ -592,7 +593,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {/* Quick Guests Directory Access */}
           {showGuests && (
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="midone-panel midone-dashboard-detail bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <Users className="w-5 h-5 text-purple-600" />

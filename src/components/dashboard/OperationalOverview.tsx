@@ -55,7 +55,7 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
   const max = Math.max(1, ...rows.map(row => row.count));
   const active = rows.find(row => row.label === highlight);
   const activePath = active?.path;
-  return <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="operational-overview-title">
+  return <section className="midone-panel midone-dashboard-overview space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="operational-overview-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="operational-overview-title" className="flex items-center gap-2 font-bold text-slate-900">
         <BarChart3 className="size-4 text-blue-700" aria-hidden /> نظرة على العمل

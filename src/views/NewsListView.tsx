@@ -38,6 +38,7 @@ import { NEWS_STATUS_LABELS } from '../shared/newsWorkflow';
 import { stationName, stationsOf } from '../shared/stations';
 import { NewsPreview } from '../components/news/NewsPreview';
 import { NewsArchiveModal } from '../components/news/NewsArchiveModal';
+import '../components/news/midone-news-list.css';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen, Sparkles, ChevronDown, MoreHorizontal } from 'lucide-react';
@@ -570,9 +571,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   }, [rowMenu, pagedNews]);
 
   return (
-    <div className="space-y-3 sm:space-y-4">
+    <div className="midone-news-page space-y-3 sm:space-y-4">
       {/* Top Header */}
-      <div className="workspace-heading flex min-w-0 flex-wrap items-center gap-2">
+      <div className="midone-news-heading workspace-heading flex min-w-0 flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
@@ -651,7 +652,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       )}
 
       {/* Status tabs, in workflow order; archive and trash after a divider. */}
-      <FilterTabs<ListTab>
+      <FilterTabs<ListTab> className="midone-news-status-tabs"
         label="تصفية الأخبار حسب الحالة"
         active={activeTab}
         onChange={value => { setDeskEditor(''); setDeskFilter(null); setReviewStage('ALL'); setActiveTab(value); }}
@@ -669,7 +670,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       />
 
 
-      {initialTab !== 'BREAKING' && <section aria-label="متابعة الديسك" className="min-w-0 border-b border-slate-200 pb-1">
+      {initialTab !== 'BREAKING' && <section aria-label="متابعة الديسك" className="midone-news-desk min-w-0 border-b border-slate-200 pb-1">
         <div className="flex flex-wrap items-center gap-1 py-1 xl:flex-nowrap xl:overflow-x-auto" role="group" aria-label="فرز المسؤوليات">
           {Array.from(desk.filters, ([key, ids]) => <button key={key} type="button" aria-pressed={deskFilter === key}
             onClick={() => {
@@ -709,7 +710,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         {editorLoad && <button type="button" className="min-h-11 px-2 text-sm" onClick={() => setDeskEditor('')}>أخبار {editorLoad.name} ×</button>}
       </section>}
       {/* Filter Toolbar */}
-      <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs sm:gap-2.5">
+      <div className="midone-panel midone-news-toolbar flex min-w-0 flex-wrap items-center gap-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs sm:gap-2.5">
         {/* Search */}
         <div
           ref={searchBoxRef}
@@ -928,10 +929,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       {/* News Table */}
       <div className={splitPreview ? 'grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(19rem,32%)]' : undefined}>
       <div className={isClassic
-        ? 'min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white'
-        : 'min-w-0 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs'}>
+        ? 'midone-news-list-panel min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white'
+        : 'midone-panel midone-news-list-panel min-w-0 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs'}>
         {reviewMode ? (
-          <section aria-label="طابور مراجعة الأخبار" className="p-3 sm:p-4 space-y-1">
+          <section aria-label="طابور مراجعة الأخبار" className="midone-news-review p-3 sm:p-4 space-y-1">
             <h2 className="text-sm font-bold text-slate-800">طابور المراجعة: {countLabel(reviewQueue.length, { ...AR.news, zero: 'لا أخبار' })}</h2>
             <p className="text-xs text-slate-600">أقرب موعد للبث أولاً، ثم الأولوية ومدة الانتظار. افتح الخبر للمراجعة، وينتقل الاعتماد إلى الخبر التالي.</p>
             <div role="group" aria-label="مرحلة مراجعة الخبر" className="flex flex-wrap gap-1.5 py-2">
@@ -989,7 +990,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             )}
           </section>
         ) : (
-        <div className="overflow-x-auto">
+        <div className="midone-news-table-wrap overflow-x-auto">
           <SizedTable preference="news" data-news-list data-density={listPreferences.density} className="workspace-dense-table max-sm:border-separate max-sm:border-spacing-y-2 max-sm:[&_tbody_tr]:outline max-sm:[&_tbody_tr]:outline-slate-200 max-sm:[&_tbody_tr]:-outline-offset-1 max-sm:[&_tbody_tr]:rounded-lg w-full table-fixed text-right text-xs sm:table-auto">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
@@ -1273,7 +1274,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         </div>
         )}
         {pageCount > 1 && (
-          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 text-xs">
+          <div className="midone-news-pagination flex items-center justify-between px-4 py-3 border-t border-slate-100 text-xs">
             <span className="text-slate-500 tabular-nums">
               {currentPage * PAGE_SIZE + 1}–{Math.min((currentPage + 1) * PAGE_SIZE, listRows.length)} من {listRows.length}
             </span>

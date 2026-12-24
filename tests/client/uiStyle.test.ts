@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isUiStyle, resolveUiStyle } from '../../src/shared/uiStyle';
 
@@ -65,10 +67,12 @@ describe('UI style contract and preference state', () => {
   it('validates and resolves uiStyle defaults safely', () => {
     expect(isUiStyle('modern')).toBe(true);
     expect(isUiStyle('classic')).toBe(true);
+    expect(isUiStyle('midone')).toBe(true);
     expect(isUiStyle('toString')).toBe(false);
     expect(isUiStyle('unknown')).toBe(false);
     expect(resolveUiStyle(undefined)).toBe('modern');
     expect(resolveUiStyle('classic')).toBe('classic');
+    expect(resolveUiStyle('midone')).toBe('midone');
     expect(resolveUiStyle('invalid')).toBe('modern');
   });
 
@@ -108,5 +112,99 @@ describe('UI style contract and preference state', () => {
     expect(seen).toEqual(['classic', 'modern', 'classic']);
 
     unsubscribe();
+  });
+
+  it('restores the saved Midone device preference on a fresh page and can return to organization', async () => {
+    const theme = await import('../../src/services/theme');
+    theme.applyOrganizationUiStyle('classic');
+    theme.setUiStylePreference('midone');
+    expect(storage.getItem('nrcs-ui-style')).toBe('midone');
+    expect(doc.dataset.uiStyle).toBe('midone');
+
+    vi.resetModules();
+    doc = createDocumentMock();
+    vi.stubGlobal('document', doc.documentMock);
+    const reloaded = await import('../../src/services/theme');
+    expect(reloaded.currentUiStyle()).toBe('midone');
+    expect(reloaded.uiStylePreference()).toBe('midone');
+    expect(doc.dataset.uiStyle).toBe('midone');
+    reloaded.setUiStylePreference('organization');
+    expect(doc.dataset.uiStyle).toBe('classic');
+    reloaded.applyOrganizationUiStyle('midone');
+    expect(doc.dataset.uiStyle).toBe('midone');
+    expect(storage.getItem('nrcs-org-ui-style')).toBe('midone');
+  });
+
+  it('corrects an older cached bootstrap result to the persisted effective style', async () => {
+    storage.setItem('nrcs-ui-style', 'midone');
+    doc.dataset.uiStyle = 'modern';
+    const theme = await import('../../src/services/theme');
+    expect(theme.currentUiStyle()).toBe('midone');
+    expect(doc.dataset.uiStyle).toBe('midone');
+  });
+  it('keeps the organization and device preferences coherent when storage cannot be accessed', async () => {
+    const unavailable = () => { throw new Error('storage unavailable'); };
+    vi.stubGlobal('localStorage', { getItem: unavailable, setItem: unavailable, removeItem: unavailable });
+    const theme = await import('../../src/services/theme');
+    expect(theme.currentUiStyle()).toBe('modern');
+    theme.applyOrganizationUiStyle('midone');
+    expect(theme.organizationUiStyle()).toBe('midone');
+    expect(theme.currentUiStyle()).toBe('midone');
+    expect(doc.dataset.uiStyle).toBe('midone');
+    theme.setUiStylePreference('classic');
+    expect(theme.uiStylePreference()).toBe('classic');
+    theme.applyOrganizationUiStyle('modern');
+    expect(theme.currentUiStyle()).toBe('classic');
+    expect(doc.dataset.uiStyle).toBe('classic');
+    theme.setUiStylePreference('organization');
+    expect(theme.currentUiStyle()).toBe('modern');
+    expect(doc.dataset.uiStyle).toBe('modern');
+  });
+
+  it('does not resurrect stale persisted preferences when writes or removal fail', async () => {
+    storage.setItem('nrcs-ui-style', 'classic');
+    storage.setItem('nrcs-org-ui-style', 'modern');
+    const unavailable = () => { throw new Error('storage full'); };
+    vi.stubGlobal('localStorage', { ...storage, setItem: unavailable, removeItem: unavailable });
+    const theme = await import('../../src/services/theme');
+    expect(theme.currentUiStyle()).toBe('classic');
+    theme.setUiStylePreference('modern');
+    expect(theme.currentUiStyle()).toBe('modern');
+    theme.applyOrganizationUiStyle('midone');
+    expect(theme.currentUiStyle()).toBe('modern');
+    theme.setUiStylePreference('organization');
+    expect(theme.uiStylePreference()).toBe('organization');
+    expect(theme.currentUiStyle()).toBe('midone');
+    expect(doc.dataset.uiStyle).toBe('midone');
+  });
+
+  const bootstrap = () => readFileSync(new URL('../../public/theme-init.js', import.meta.url), 'utf8');
+  it.each([
+    [null, null, 'modern'],
+    ['modern', 'midone', 'modern'],
+    ['classic', 'midone', 'classic'],
+    ['midone', 'classic', 'midone'],
+    [null, 'midone', 'midone'],
+    ['old-invalid-style', 'midone', 'midone'],
+    ['unknown', 'unknown', 'modern'],
+  ])('sets the correct UI style before React loads (%s / %s)', (device, organization, expected) => {
+    if (device) storage.setItem('nrcs-ui-style', device);
+    if (organization) storage.setItem('nrcs-org-ui-style', organization);
+    const attributes: Record<string, string> = {};
+    runInNewContext(bootstrap(), {
+      localStorage: storage,
+      window: { matchMedia: () => ({ matches: false }) },
+      document: { documentElement: { classList: { add: vi.fn() }, setAttribute: (name: string, value: string) => { attributes[name] = value; } } },
+    });
+    expect(attributes['data-ui-style']).toBe(expected);
+  });
+
+  it('uses the safe default in the bootstrap when localStorage is denied', () => {
+    const attributes: Record<string, string> = {};
+    runInNewContext(bootstrap(), {
+      localStorage: { getItem: () => { throw new Error('storage unavailable'); } },
+      document: { documentElement: { setAttribute: (name: string, value: string) => { attributes[name] = value; } } },
+    });
+    expect(attributes['data-ui-style']).toBe('modern');
   });
 });

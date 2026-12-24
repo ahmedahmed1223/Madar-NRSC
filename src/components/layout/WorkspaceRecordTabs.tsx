@@ -22,7 +22,7 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
   onNews?: () => void;
   onTasks?: () => void;
 }) {
-  const { isClassic } = useUiStyle();
+  const { isClassic, style } = useUiStyle();
   const [customizing, setCustomizing] = useState(false);
   const dragged = useRef<string | null>(null);
   const nav = useRef<HTMLElement>(null);
@@ -195,6 +195,16 @@ export function WorkspaceRecordTabs({ records, preferences, active, checking, mo
           </button>}
         </div>
       )}
+      {style === 'midone' && !checking && ordered.length >= 4 && <select
+        aria-label="الانتقال إلى تبويب مفتوح" title="الانتقال إلى تبويب مفتوح"
+        value="" className="min-h-11 w-24 min-w-0 shrink-0 truncate rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 sm:w-32"
+        onChange={event => {
+          const record = ordered.find(item => workspaceRecordKey(item) === event.target.value);
+          if (record) onOpen(record);
+        }}>
+        <option value="">تبويبات ({ordered.length})</option>
+        {ordered.map(record => <option key={workspaceRecordKey(record)} value={workspaceRecordKey(record)}>{record.title}</option>)}
+      </select>}
       <div className="ms-auto flex shrink-0 items-center">
         <button type="button" aria-label={toggleLabel} title={toggleLabel}
           onClick={toggleSize}

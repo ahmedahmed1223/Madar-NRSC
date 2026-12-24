@@ -124,7 +124,7 @@ export function MediaInspector({ asset, index, total, step, close, open, childre
   const url = asset.fileUrl || asset.url;
   const [failed, setFailed] = useState('');
   const surface = 'w-full max-h-[42dvh] object-contain';
-  return <aside aria-label="المعاينة السريعة" className="min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-sm @4xl:sticky @4xl:top-2 @4xl:max-h-[85dvh] @4xl:overflow-auto">
+  return <aside aria-label="المعاينة السريعة" className="midone-panel min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-sm @4xl:sticky @4xl:top-2 @4xl:max-h-[85dvh] @4xl:overflow-auto">
     <div className="flex items-center justify-between gap-1">
       <button type="button" className={explorerAction} aria-label="المادة السابقة" disabled={!index} onClick={() => step(-1)}><ChevronRight size={18}/></button>
       <span className="tabular-nums text-slate-600" aria-live="polite">{index + 1} من {total}</span>

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Monitor, Moon, Sun, Waves } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
 import { useUiStyle } from '../../hooks/useUiStyle';
-import { UI_STYLES } from '../../shared/uiStyle';
+import { UI_STYLES, UI_STYLE_OPTIONS } from '../../shared/uiStyle';
 import { reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type ThemePreference } from '../../services/theme';
 
 const OPTIONS: { id: ThemePreference; label: string; hint: string; icon: typeof Sun }[] = [
@@ -118,10 +118,9 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
           </div>
           <div className="border-t border-slate-100 mt-1 pt-2 px-2 pb-1" role="group" aria-label="نمط الواجهة">
             <span className="block text-xs font-bold text-slate-700 mb-1.5">نمط الواجهة</span>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-2 gap-1">
               {([
-                { id: 'modern', name: 'الحديثة', hint: 'التصميم الجديد الموحّد' },
-                { id: 'classic', name: 'الكلاسيكية', hint: 'الواجهة الأصلية العادية' },
+                ...UI_STYLE_OPTIONS.map(([id, style]) => ({ id, name: style.shortLabel, hint: style.description })),
                 { id: 'organization', name: 'المؤسسة', hint: `حسب إعداد المؤسسة (${UI_STYLES[organizationStyle].shortLabel})` },
               ] as const).map((option) => (
                 <button

@@ -1,0 +1,229 @@
+/* Midone news list presentation. Keep SizedTable's resize, sticky actions,
+ * workflow state, keyboard focus and mobile metadata intact. */
+@media screen {
+  :root[data-ui-style='midone'] .midone-news-page {
+    container: midone-news / inline-size;
+    min-inline-size: 0;
+
+    .midone-news-heading {
+      padding-block-end: 0.125rem;
+    }
+
+    .midone-news-status-tabs [role='tablist'] {
+      inline-size: 100%;
+    }
+
+    /* All workflow statuses keep their existing order, label, count and
+       semantic dot. The selected status is an Ant-style tinted underline. */
+    .midone-news-status-tabs [role='tab'][aria-selected='true'] {
+      background: var(--midone-tab-bg);
+      color: var(--midone-tab-text);
+      box-shadow: inset 0 -2px var(--midone-tab-rule);
+    }
+
+    .midone-news-status-tabs [role='tab'][aria-selected='true']:focus-visible {
+      outline: 2px solid var(--midone-tab-rule);
+      outline-offset: -2px;
+    }
+
+    .midone-news-status-tabs [role='tab'][aria-selected='true'] > span[aria-hidden='true'] {
+      background: var(--midone-tab-rule);
+    }
+
+    .midone-news-status-tabs [role='tab'][aria-selected='true'] > span:last-child {
+      background: var(--midone-tab-count-bg);
+      color: var(--midone-tab-count-text);
+    }
+
+    .midone-news-desk {
+      min-inline-size: 0;
+      padding: 0.5rem 0.625rem;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      background: var(--midone-surface);
+    }
+
+    .midone-news-desk details[open] {
+      border-block-start: 1px solid var(--midone-rule);
+      padding-block-start: 0.375rem;
+      margin-block-start: 0.25rem;
+      overflow-wrap: anywhere;
+    }
+
+    .midone-news-desk details > summary {
+      min-block-size: 2.75rem;
+      padding-block: 0.625rem;
+    }
+
+    .midone-news-toolbar {
+      align-items: center;
+      gap: 0.625rem;
+    }
+
+    .midone-news-toolbar > [role='status'] {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    #news-advanced-filters {
+      border-color: var(--midone-rule);
+      background: color-mix(in oklab, var(--midone-ground) 45%, var(--midone-surface));
+      min-inline-size: 0;
+    }
+
+    #news-advanced-filters select {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+
+    .midone-news-list-panel {
+      min-inline-size: 0;
+    }
+
+    .midone-news-review > ul {
+      display: grid;
+      gap: 0.5rem;
+    }
+
+    .midone-news-review > ul > li {
+      min-inline-size: 0;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+      padding: 0.5rem 0.75rem;
+      overflow-wrap: anywhere;
+    }
+
+    .midone-news-review > ul > li > button:first-child {
+      min-inline-size: min(100%, 12rem);
+    }
+
+    .midone-news-pagination {
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .midone-news-pagination > div {
+      flex-wrap: wrap;
+      min-inline-size: 0;
+    }
+
+    .midone-news-pagination button {
+      border-radius: var(--midone-control-radius);
+    }
+
+    /* Sorting remains native to the current SortTh: make the actual sort
+       direction and column visually obvious without introducing a new state. */
+    [data-news-list] > thead th:is([aria-sort='ascending'], [aria-sort='descending']) > button {
+      background: var(--color-blue-50);
+      color: var(--color-blue-800);
+      font-weight: 700;
+    }
+
+    [data-news-list] > thead th[aria-sort='none'] > button > svg {
+      opacity: 0.7;
+    }
+
+    /* Match row and pinned action cell in every state. An opaque surface is
+       required even when the narrow table scrolls underneath its sticky end. */
+    [data-news-list] > tbody > tr {
+      --midone-news-row: var(--midone-surface);
+      background: var(--midone-news-row);
+      transition-property: none;
+    }
+
+    [data-news-list] > tbody > tr:hover {
+      --midone-news-row: var(--color-slate-50);
+    }
+
+    [data-news-list] > tbody > tr:has([role='checkbox'][aria-checked='true'], [data-testid='news-preview-title'][aria-expanded='true']) {
+      --midone-news-row: var(--color-blue-50);
+    }
+
+    [data-news-list] > tbody > tr > td:last-child {
+      background: var(--midone-news-row);
+      transition-property: none;
+    }
+
+    [data-news-list] [data-testid='news-preview-title'] {
+      line-height: 1.5;
+    }
+
+    /* Only the automatic desktop sizing adopts the boxed-row treatment.
+       Custom widths use a separate ResizeObserver contract; don't change their
+       spacing. Narrow tables continue using existing touch layouts. */
+    @container midone-news (min-width: 58rem) {
+      .midone-news-table-wrap:has(> [data-news-list]:not([data-custom-widths])) {
+        background: var(--midone-ground);
+        padding-inline: 0.5rem;
+      }
+
+      [data-news-list]:not([data-custom-widths]) {
+        border-collapse: separate;
+        border-spacing: 0 0.375rem;
+      }
+
+      [data-news-list]:not([data-custom-widths])[data-density='compact'] {
+        border-spacing: 0 0.25rem;
+      }
+
+      [data-news-list]:not([data-custom-widths]) > thead > tr {
+        background: transparent;
+        border: 0;
+      }
+
+      [data-news-list]:not([data-custom-widths]) > :is(thead, tbody) > tr {
+        border-block: 0;
+      }
+
+      [data-news-list]:not([data-custom-widths]) > tbody > tr > td {
+        background: var(--midone-news-row);
+        border-block: 1px solid var(--midone-rule);
+      }
+
+      [data-news-list]:not([data-custom-widths]) > tbody > tr > td:first-child {
+        border-inline-start: 1px solid var(--midone-rule);
+        border-start-start-radius: var(--midone-control-radius);
+        border-end-start-radius: var(--midone-control-radius);
+      }
+
+      [data-news-list]:not([data-custom-widths]) > tbody > tr > td:last-child {
+        border-inline-end: 1px solid var(--midone-rule);
+        border-start-end-radius: var(--midone-control-radius);
+        border-end-end-radius: var(--midone-control-radius);
+      }
+
+      [data-news-list]:not([data-custom-widths]) > tbody > tr:has(:focus-visible) > td {
+        border-color: var(--color-blue-400);
+      }
+
+      [data-news-list] [data-testid='news-preview-title'] {
+        font-size: 0.875rem;
+      }
+    }
+
+    @container midone-news (max-width: 34rem) {
+      /* Dates, selects and filters retain the same controls and labels but
+         stack below one another, including long real category/author names. */
+      #news-advanced-filters > :is(label, div) {
+        flex-basis: 100%;
+        min-inline-size: 0;
+        flex-wrap: wrap;
+      }
+
+      #news-advanced-filters > label > :is(input[type='date'], select),
+      #news-advanced-filters > div > select {
+        flex: 1 1 100%;
+        inline-size: 100%;
+        max-inline-size: 100%;
+      }
+
+      .midone-news-review > ul > li > button:first-child {
+        flex-basis: 100%;
+      }
+
+      .midone-news-pagination {
+        justify-content: center;
+      }
+    }
+  }
+}

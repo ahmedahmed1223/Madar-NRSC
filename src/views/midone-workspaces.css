@@ -1,0 +1,287 @@
+/* Midone workspaces: specialized grouping and narrow-container fixes only.
+   Shared elevation, palette, common actions and boxed tables live in the theme. */
+@media screen {
+  :root[data-ui-style='midone'] {
+    [data-midone-workspace] {
+      min-inline-size: 0;
+    }
+
+    /* The explorer stays one work area; separate results, not every thumbnail. */
+    [data-midone-workspace='media'] {
+      [data-midone-media-filter] {
+        container-name: midone-media-filter;
+        container-type: inline-size;
+      }
+
+      [data-midone-media-toolbar] {
+        padding-block: 0.25rem;
+        row-gap: 0.75rem;
+      }
+
+      [data-midone-media-toolbar] > div:last-child {
+        max-inline-size: 100%;
+      }
+
+      [data-media-view]:is([data-media-view='list'], [data-media-view='details']) {
+        display: grid;
+        gap: 0.375rem;
+        padding: 0.375rem;
+        background-color: var(--midone-ground);
+        border-color: var(--midone-rule);
+      }
+
+      [data-media-view]:is([data-media-view='list'], [data-media-view='details']) > article {
+        border: 1px solid var(--midone-rule);
+        border-radius: var(--midone-control-radius);
+        background-color: var(--midone-surface);
+      }
+
+      [data-media-view]:is([data-media-view='list'], [data-media-view='details']) > article[data-inspected='true'] {
+        background-color: var(--color-blue-50);
+        border-color: var(--color-blue-400);
+      }
+
+      [data-media-view]:is([data-media-view='grid'], [data-media-view='gallery']) > article {
+        border-color: var(--midone-rule);
+        border-radius: var(--midone-panel-radius);
+      }
+
+      [data-media-view] article a, [data-media-view] article button {
+        max-inline-size: 100%;
+      }
+    }
+
+    @container midone-media-filter (max-width: 35rem) {
+      .midone-media-filter-tools {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        align-items: stretch;
+      }
+
+      .midone-media-filter-tools > button {
+        justify-self: start;
+        max-inline-size: 100%;
+        white-space: normal;
+      }
+    }
+
+    /* Preview metadata is also used in a dialog portal. Long provider paths
+       or filenames must wrap without making that dialog wider than the screen. */
+    .midone-media-meta > .flex.justify-between {
+      gap: 0.5rem;
+      align-items: baseline;
+      flex-wrap: wrap;
+    }
+
+    .midone-media-meta > .flex.justify-between > :last-child {
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+    }
+
+    [data-midone-workspace='roster'] {
+      .midone-roster-heading {
+        flex-wrap: wrap;
+        align-items: center;
+      }
+
+      @media (min-width: 64rem) {
+        .midone-roster-heading {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) max-content max-content;
+          gap: 0.75rem;
+          align-items: start;
+        }
+      }
+      .midone-roster-heading > :first-child {
+        min-inline-size: 0;
+      }
+
+      .midone-roster-heading > [role='group'] {
+        flex: 0 1 auto;
+        max-inline-size: 100%;
+      }
+
+      .midone-roster-heading > button {
+        white-space: normal;
+        align-self: center;
+      }
+
+      [aria-label='المناوبون الآن'] button {
+        max-inline-size: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+
+      [aria-label='المناوبون الآن'] button > span {
+        min-inline-size: 0;
+        overflow-wrap: anywhere;
+      }
+
+      [aria-label='جدول الدوام الأسبوعي'] {
+        max-inline-size: 100%;
+        overscroll-behavior-inline: contain;
+      }
+    }
+
+    .midone-leave-panel > ul {
+      display: grid;
+      gap: 0.5rem;
+    }
+
+    .midone-leave-panel > ul > li {
+      min-inline-size: 0;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+      padding: 0.75rem;
+      overflow-wrap: anywhere;
+    }
+
+    .midone-leave-panel > header > div:last-child {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+
+    .midone-leave-panel :is(input[type='time'], input[type='date'], select) {
+      max-inline-size: 100%;
+    }
+
+    .midone-personal-roster > ul {
+      display: grid;
+      gap: 0.375rem;
+      padding: 0.5rem;
+      background-color: var(--midone-ground);
+    }
+
+    .midone-personal-roster > ul > li {
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+      background-color: var(--midone-surface);
+    }
+
+    .midone-personal-roster > ul > li:has(time[datetime]) > div {
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .midone-personal-roster > ul > li.bg-blue-50\/40 {
+      background-color: var(--color-blue-50);
+      border-color: var(--color-blue-200);
+    }
+
+    [data-midone-workspace='episodes'] [aria-label='تصفية الحلقات'] {
+      flex-wrap: wrap;
+    }
+
+    [data-midone-workspace='episodes'] [aria-label='تصفية الحلقات'] > :first-child {
+      min-inline-size: min(100%, 15rem);
+    }
+
+    [data-midone-workspace='episodes'] [aria-label='تصفية الحلقات'] > :last-child {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+
+    [data-midone-workspace='episodes'] [aria-label='قائمة الحلقات'] {
+      max-inline-size: 100%;
+      overscroll-behavior-inline: contain;
+    }
+
+    /* The work queue is comparable at a glance. Flat rows retain the same
+       focus, selection, click and status logic rather than nesting cards. */
+    .midone-prep-queue {
+      display: grid;
+      gap: 0.375rem;
+      padding: 0.5rem;
+      background-color: var(--midone-ground);
+    }
+
+    .midone-prep-queue > li {
+      min-inline-size: 0;
+      border: 0;
+    }
+
+    .midone-prep-queue > li > button {
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+      background-color: var(--midone-surface);
+      overflow-wrap: anywhere;
+    }
+
+    .midone-prep-queue > li > button[aria-pressed='true'] {
+      border-color: var(--color-blue-400);
+      background-color: var(--color-blue-50);
+    }
+
+    .midone-prep-queue > li > button:not([aria-pressed='true']):hover {
+      border-color: var(--color-slate-300);
+      background-color: var(--color-slate-50);
+    }
+
+    /* Compact, clearly bounded segmented controls. Keep the existing active
+       signal and hit area; add visual separation for unselected choices. */
+    [data-midone-workspace='media'] [aria-label='طريقة عرض المواد'] {
+      border-color: var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+      background-color: var(--midone-surface);
+      flex-wrap: wrap;
+    }
+
+    [data-midone-workspace='media'] [aria-label='طريقة عرض المواد'] > button,
+    [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] > button {
+      border: 1px solid transparent;
+    }
+
+    [data-midone-workspace='media'] [aria-label='طريقة عرض المواد'] > button:not([aria-pressed='true']),
+    [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] > button:not([aria-pressed='true']) {
+      border-color: var(--midone-rule);
+    }
+
+    [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] > button {
+      overflow-wrap: anywhere;
+      border-radius: var(--midone-control-radius);
+    }
+
+    @media (width < 48rem) {
+      .midone-roster-heading > :is(button, [role='group']) {
+        align-self: stretch;
+        inline-size: 100%;
+      }
+
+      /* Roster and preparation screen widths include the workspace chrome.
+         Keep every tab and action at its existing touch-safe height. */
+      [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] {
+        display: flex;
+        flex-wrap: wrap;
+      }
+
+      /* Compact, clearly bounded segmented controls. Keep the existing active
+       signal and hit area; add visual separation for unselected choices. */
+    [data-midone-workspace='media'] [aria-label='طريقة عرض المواد'] {
+      border-color: var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+      background-color: var(--midone-surface);
+      flex-wrap: wrap;
+    }
+
+    [data-midone-workspace='media'] [aria-label='طريقة عرض المواد'] > button,
+    [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] > button {
+      border: 1px solid transparent;
+    }
+
+    [data-midone-workspace='media'] [aria-label='طريقة عرض المواد'] > button:not([aria-pressed='true']),
+    [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] > button:not([aria-pressed='true']) {
+      border-color: var(--midone-rule);
+    }
+
+    [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] > button {
+        flex: 1 1 max(30%, 6.25rem);
+      }
+    }
+
+    @media (width < 40rem) {
+      .midone-media-path {
+        flex-basis: 100%;
+      }
+    }
+  }
+}

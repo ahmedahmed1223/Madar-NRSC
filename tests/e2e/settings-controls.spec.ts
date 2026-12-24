@@ -109,14 +109,15 @@ test('an administrator can save one of the organization palettes and keep night 
   } finally { await close(); }
 });
 
-test('an administrator and device user can switch between Modern and Classic UI styles across day and night modes', async ({ browser }) => {
+test('an administrator and device user can switch between Modern, Classic and Midone UI styles across day and night modes', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv');
   try {
     await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'modern');
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'المؤسسة والفريق');
     const uiStyles = page.getByRole('group', { name: 'نمط الواجهة' });
-    await expect(uiStyles.getByRole('radio')).toHaveCount(2);
+    await expect(uiStyles.getByRole('radio')).toHaveCount(3);
+    await expect(uiStyles.getByRole('radio', { name: /واجهة Midone/ })).toBeVisible();
     await expect(uiStyles.getByRole('radio', { name: /الواجهة الحديثة/ })).toBeChecked();
     await uiStyles.getByRole('radio', { name: /الواجهة الكلاسيكية/ }).check();
     await page.getByRole('button', { name: 'حفظ الإعدادات العامة', exact: true }).click();
@@ -131,6 +132,8 @@ test('an administrator and device user can switch between Modern and Classic UI 
     const uiStyleSelect = page.getByLabel('نمط الواجهة', { exact: true });
     await uiStyleSelect.selectOption('modern');
     await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'modern');
+    await uiStyleSelect.selectOption('midone');
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'midone');
     await uiStyleSelect.selectOption('organization');
     await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'classic');
 
@@ -143,6 +146,8 @@ test('an administrator and device user can switch between Modern and Classic UI 
 
     await page.getByRole('button', { name: /^المظهر:/ }).click();
     const menu = page.getByRole('menu', { name: 'المظهر' });
+    await menu.getByRole('group', { name: 'نمط الواجهة' }).getByRole('menuitemradio', { name: 'Midone', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'midone');
     await menu.getByRole('group', { name: 'نمط الواجهة' }).getByRole('menuitemradio', { name: 'الحديثة', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'modern');
   } finally { await close(); }

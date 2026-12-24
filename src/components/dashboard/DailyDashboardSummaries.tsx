@@ -6,7 +6,7 @@ import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { approvedMaterialSummary, summarizeAdminExceptions } from '../../shared/dailyDashboardSummaries';
 import { apiFetch } from '../../services/http';
 
-const panelClass = 'space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5';
+const panelClass = 'midone-panel midone-dashboard-summary space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5';
 const actionClass = 'inline-flex min-h-10 items-center gap-1 rounded-md px-2 text-xs font-bold text-blue-700 hover:bg-blue-50 focus-visible:outline-2';
 
 export function AdminExceptionSummary({ onOpenMonitor }: { onOpenMonitor: () => void }) {

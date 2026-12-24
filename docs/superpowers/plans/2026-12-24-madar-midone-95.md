@@ -1,0 +1,19 @@
+# Madar 9.5 — Midone-inspired optional working interface
+
+> REQUIRED: superpowers:subagent-driven-development or executing-plans; use Impeccable layout, polish, adapt and audit guidance, and inspect real rendered screens.
+
+**Goal:** Add an optional Midone-style appearance to the full Arabic Media NRCS without replacing the existing Modern or Classic options. No change to workflows, permissions, data, bridge or on-air functionality.
+
+**Architecture:** Use the existing UI style preference system with `midone` as a third enumerated value; keep default `modern`. Scope new CSS and any screen-specific styling to `:root[data-ui-style='midone']`. Reuse existing React components and Tailwind utilities; no unlicensed template, new paid dependencies, CDN, remote fonts or duplicate application shell. Favor selective native components/tokens inspired by the approved screenshot and Midone official free components. Preserve all institutional color palettes, existing dark mode, RTL and reduced motion. Operate mode: compact but readable, meaningful grouping, subtle stacked cards without ornate shadow, accurate states. Preserve an uninterrupted broadcast surface and offline PWA.
+
+**Scope and milestones:**
+- [ ] A — additive preference: extend shared selector, device/org settings, topbar, bootstrap, validation and persisted reload. Unit tests for default modern, explicit midone, classic, invalid old preference, org override, storage unavailable, and server policy. Existing defaults unchanged.
+- [ ] B — common theme: dedicated `src/styles/ui-style-midone.css`, imported from `src/index.css`; use shared tokens for subdued layered panels, consistent navigation, header, data grids, inputs, dialogs, chips/status, states, CSS logical properties. Reuse modern structural behavior where appropriate, exclude broadcast layout from overrides and protect dark/light/text size/motion. No broad global changes.
+- [ ] C — newsroom and home: audit DashboardView/DashboardMetrics and NewsListView only, improve visual hierarchy and responsive groupings in Midone only. Preserve every control, route, permission and role-specific data; no synthetic user content in production, no duplicated widgets. Shared CSS coordinated with B; avoid editing A or B files.
+- [ ] D — media, roster, and programme workspaces: read-only gap map and targeted, scoped improvements to their existing views only; avoid changing state machines or editors, especially on-air. Inspect phone portrait and tablet. All styles must be conditional on midone, with no new shell.
+- [ ] E — integration verification: unit/typecheck/build/bundle budget and isolated browser journeys, compare the same actual data in Modern/Classic/Midone, desktop at 1366/1920 and 390/768 widths, dark/light and alternate palette; switch/reload/return to existing styles, navigation, tables, editor and media/roster, text scaling/reduced motion. Verify on-air unchanged visually and no live site writes. Document what passed and remains. Do not merge or publish 9.5 until 9.4 is released and user elects to release the new work.
+
+**Review focus:** Any CSS selector leaking into default or broadcast mode; root boot flash; device override across login and reload; Arabic RTL logical padding; dark/alternate palette contrast and mobile overflow; screen-reader/keyboard behavior is retained, but visual functionality is the main priority; no external requests or changes to data permissions.
+
+## User refinement 17:06 Gaza
+Experience must be comprehensive and modern, not colors only: use Ant Design's interaction conventions for tab clarity, filter organization and data-heavy actions, while Midone determines the look. Add the scoped quick jump among four or more open workspace record tabs, retaining authorization checks and all existing open-record workflows. Do not install an additional UI stack.
