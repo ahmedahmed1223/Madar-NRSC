@@ -9,6 +9,7 @@ import { bulletinSlot, episodeSlot, episodeWindow, scheduledBulletinSlot } from 
 import type { Station, StationGroup } from './stations';
 import { taskAssigneeId } from './assignedWork';
 import { isTaskClosed } from './taskWorkflow';
+import { leaveWindow, type ApprovedLeave } from './rosterLeaves';
 
 const CRITICAL_DEPARTMENTS = ['newsroom', 'control', 'montage'] as const;
 const MINUTES_PER_DAY = 24 * 60;
@@ -48,6 +49,7 @@ interface GapInput {
   bulletins: Bulletin[];
   bulletinFormats?: BulletinFormat[];
   roster: RosterEntry[];
+  approvedLeaves?: ApprovedLeave[];
   tasks: (EditorialTask & { deletedAt?: string | null })[];
   cards: ProductionCard[];
 }
@@ -68,7 +70,7 @@ export function shiftGapSupervisors(stationId: string | undefined, users: User[]
   return available.filter(user => ['ADMIN', 'SUPER_ADMIN'].includes(user.role) && (!user.stationId || user.stationId === stationId || user.stationId === main));
 }
 
-export function shiftCoverageGaps({ date, stations, departments, users, episodes, bulletins, bulletinFormats = [], roster, tasks, cards }: GapInput): ShiftCoverageGap[] {
+export function shiftCoverageGaps({ date, stations, departments, users, episodes, bulletins, bulletinFormats = [], roster, tasks, cards, approvedLeaves = [] }: GapInput): ShiftCoverageGap[] {
   const people = new Map(users.map(user => [user.id, user]));
   const staff = new Map(users.filter(active).map(user => [user.id, user]));
   const stationIds = new Set(stations.map(station => station.id));
@@ -97,6 +99,7 @@ export function shiftCoverageGaps({ date, stations, departments, users, episodes
     const end = minutesOfDay(shift.end);
     return { date: addDaysIso(date, offset), shift: shift.id, start: start + offset * MINUTES_PER_DAY, end: end + (offset + Number(end <= start)) * MINUTES_PER_DAY };
   }));
+  const absences = approvedLeaves.map(leave => ({userId:leave.userId,start:leaveWindow(leave).start-midnight,end:leaveWindow(leave).end-midnight}));
   const duty: { entry: RosterEntry; start: number; end: number }[] = [];
   const nearbyShifts = new Map<string, number>();
   const workload = new Map<string, number>();
@@ -110,7 +113,11 @@ export function shiftCoverageGaps({ date, stations, departments, users, episodes
       const offset = Date.parse(entry.date + 'T00:00:00Z') / 60_000 - midnight;
       const start = minutesOfDay(hours.start);
       const end = minutesOfDay(hours.end);
-      duty.push({ entry, start: offset + start, end: offset + end + (end <= start ? MINUTES_PER_DAY : 0) });
+      let segments = [{ start: offset + start, end: offset + end + (end <= start ? MINUTES_PER_DAY : 0) }];
+      for (const leave of absences.filter(row=>row.userId===entry.userId)) {
+        segments = segments.flatMap(segment=>leave.start>=segment.end || leave.end<=segment.start ? [segment] : [{start:segment.start,end:Math.min(segment.end,leave.start)},{start:Math.max(segment.start,leave.end),end:segment.end}].filter(part=>part.start<part.end));
+      }
+      duty.push(...segments.map(segment=>({entry,...segment})));
     }
     if (weekStart <= entry.date && entry.date <= weekEnd) tally(nearbyShifts, entry.userId);
   }
@@ -146,7 +153,7 @@ export function shiftCoverageGaps({ date, stations, departments, users, episodes
         const existing = gaps.get(id);
         if (existing) { existing.shows.push(show); continue; }
         const booked = new Set(entries.map(({ entry }) => entry.userId));
-        const suggestions = [...staff.values()].filter(user => inStation(user.id) && departmentIdOf(user) === departmentId && !booked.has(user.id))
+        const suggestions = [...staff.values()].filter(user => inStation(user.id) && departmentIdOf(user) === departmentId && !booked.has(user.id) && !absences.some(leave=>leave.userId===user.id && leave.start<to && leave.end>from))
           .map(user => ({ id: user.id, name: user.fullName, openWork: workload.get(user.id) || 0, nearbyShifts: nearbyShifts.get(user.id) || 0 }))
           .sort((a, b) => a.openWork - b.openWork || a.nearbyShifts - b.nearbyShifts || a.name.localeCompare(b.name, 'ar'))
           .slice(0, 3);

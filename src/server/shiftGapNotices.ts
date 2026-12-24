@@ -9,6 +9,7 @@ import type { NewsroomDatabase } from './db';
 import { projectDatabaseRoster } from './rosterProjection';
 import { writeNotification } from './notifications';
 import { changeBus } from './sync';
+import { approvedRosterLeaves } from './rosterLeaves';
 
 /** Notify each responsible supervisor once per station, shift and missing department. */
 export function sendShiftGapNotices(db: NewsroomDatabase, now = new Date()): number {
@@ -21,6 +22,7 @@ export function sendShiftGapNotices(db: NewsroomDatabase, now = new Date()): num
     const users = db.listCollection('users').map(row => row.d);
     const gaps = shiftCoverageGaps({
       date, stations, departments, users,
+      approvedLeaves: approvedRosterLeaves(db, users.map(user=>user.id),addDaysIso(date,-1),addDaysIso(date,2)),
       episodes: db.listCollection('episodes').map(row => row.d),
       bulletins: db.listCollection('bulletins').map(row => row.d),
       bulletinFormats: db.listCollection('bulletinFormats').map(row => row.d),

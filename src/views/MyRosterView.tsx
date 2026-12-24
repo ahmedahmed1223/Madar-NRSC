@@ -1,3 +1,4 @@
+import { RosterLeavePanel, useRosterLeaves, useRosterAvailability } from '../components/roster/RosterLeavePanel';
 import { useEffect, useState } from 'react';
 import { PersonalRosterPanel, useRosterPeriod, type PersonalRosterDisplay } from '../components/roster/PersonalRosterPanel';
 import { useLiveData } from '../hooks/useLiveData';
@@ -7,7 +8,7 @@ import { dataStore } from '../services/dataStore';
 import { ApiError, apiFetch } from '../services/http';
 import { hasVaultSession, offlineWorkLogProtection, unlockOfflineWorkLog, type OfflineWorkLogVault } from '../services/offlineWorkLog';
 import { fetchMyRoster, readSavedMyRoster, refreshSavedMyRoster } from '../services/personalRosterCache';
-import { stationTimeZone } from '../shared/dates';
+import { addDaysIso, stationTimeZone } from '../shared/dates';
 import type { RosterDateRange, RosterReview } from '../shared/personalRosterCache';
 import type { User } from '../types';
 
@@ -46,6 +47,8 @@ export function MyRosterView({ currentUser }: { currentUser: User }) {
   const { from, to } = calendar.range;
   const { isOnline } = useOnlineStatus();
   const userId = currentUser.id;
+  const leaveQuery = useRosterLeaves(userId, from, to, undefined, isOnline);
+  const availability = useRosterAvailability(userId,from,addDaysIso(to,1),isOnline);
   const [snapshot, setSnapshot] = useState<ScopedRoster>();
   const [boundVault, setVault] = useState<OfflineWorkLogVault>();
   const [saving, setSaving] = useState(false);
@@ -125,7 +128,8 @@ export function MyRosterView({ currentUser }: { currentUser: User }) {
       }}>اطّلعت على تغييرات الدوام</button>
       {error && <p role="alert">{error} <button type="button" onClick={() => { setError(''); setRefresh(value => value + 1); }}>تحديث الجدول</button></p>}
     </section>}
-    <PersonalRosterPanel calendar={calendar} zone={zone} result={current}
+    <PersonalRosterPanel calendar={calendar} zone={zone} result={current} approvedLeaves={availability.rows.filter(row=>row.userId===userId)}
       retry={isOnline ? () => { setSnapshot(undefined); setRefresh(value => value + 1); } : undefined} />
+    <RosterLeavePanel query={leaveQuery} today={calendar.today} onChanged={availability.refresh} />
   </>;
 }

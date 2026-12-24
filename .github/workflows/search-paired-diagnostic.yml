@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tasks: [50000, 100000, 500000]
+        tasks: [10000, 50000, 100000, 500000]
         order: [base, candidate]
     services:
       postgres:
@@ -46,15 +46,32 @@ jobs:
           set -euo pipefail
           (cd base && npm ci)
           (cd candidate && npm ci)
-          for file in indexedTaskLauncherRehearsal.test.ts indexedTaskLauncherLoadDriver.mjs indexedTaskLauncherWriter.mjs indexedTaskLauncherMeasurements.ts; do
-            cmp "base/tests/server/$file" "candidate/tests/server/$file"
+          # Compare the two application revisions with the exact same, predeclared
+          # candidate measurement harness. The base checkout is disposable; never
+          # replace any production source, configuration or package metadata.
+          echo "Base application SHA: $(git -C base rev-parse HEAD)"
+          echo "Candidate application and harness SHA: $(git -C candidate rev-parse HEAD)"
+          harness=(indexedTaskLauncherRehearsal.test.ts indexedTaskLauncherLoadDriver.mjs indexedTaskLauncherWriter.mjs indexedTaskLauncherMeasurements.ts indexedTaskLauncherSchedule.mjs)
+          for file in "${harness[@]}"; do
+            path="tests/server/$file"
+            git -C candidate show "HEAD:$path" | cmp - "candidate/$path"
+            cp "candidate/$path" "base/$path"
+            cmp "base/$path" "candidate/$path"
+            sha256sum "base/$path" "candidate/$path"
           done
-      - name: Run both original gates on the same machine
+          git -C base diff --quiet HEAD -- src
+          while IFS= read -r path; do
+            case "$path" in
+              tests/server/indexedTaskLauncherRehearsal.test.ts|tests/server/indexedTaskLauncherLoadDriver.mjs|tests/server/indexedTaskLauncherWriter.mjs|tests/server/indexedTaskLauncherMeasurements.ts|tests/server/indexedTaskLauncherSchedule.mjs) ;;
+              *) echo "Unexpected base checkout difference: $path" >&2; exit 1 ;;
+            esac
+          done < <(git -C base diff --name-only HEAD; git -C base ls-files --others --exclude-standard)
+      - name: Run identical budget gates on the same machine
         env:
           FIRST: ${{ matrix.order }}
           MADAR_SEARCH_REHEARSAL: '1'
           MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
-          MADAR_SEARCH_REHEARSAL_ROUNDS: '60'
+          MADAR_SEARCH_REHEARSAL_ROUNDS: '300'
           MADAR_SEARCH_ENFORCE_BUDGET: '1'
           MADAR_SEARCH_COMPARE_REVISIONS: '1'
           POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search

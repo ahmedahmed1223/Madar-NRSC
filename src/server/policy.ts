@@ -27,8 +27,10 @@ import { departmentIdOf, departmentHead, departmentsAtStation, departmentsError,
 import { DEFAULT_ROLE_DEFINITIONS, findUserRole } from '../shared/rbac';
 import { canControlOnAir, isCueForUser, isPresenterAccount, PRESENTER_INSTRUCTION_MS } from '../shared/onair';
 import { bulletinError, findShow, formatError, isApprover, nextApprovalStep, canActOnStep, approvalStepName, plainText, storyError, storyStatusError } from '../shared/bulletins';
-import { rosterEntryError } from '../shared/roster';
+import { rosterEntryError, rosterEntryWindow } from '../shared/roster';
 import { rosterScope } from '../shared/rosterScope';
+import { projectRoster } from '../shared/rosterPlans';
+import { addDaysIso as addRosterDays } from '../shared/dates';
 import { canReadRosterPlan, rosterPlanPolicy } from './rosterPlanPolicy';
 import type { CollectionName } from '../shared/collections';
 import { messageWorkMediaIds, type PrivateMessageMedia } from '../shared/messageActions';
@@ -1347,6 +1349,14 @@ export const POLICIES: Record<CollectionName, Policy> = {
     const error = rosterEntryError(after, departmentsOf(settings));
     if (error) return error;
     if (!allowed(after, true)) return 'صلاحياتك لا تسمح بإدارة مناوبات هذا الموظف في القسم';
+    if (before && (before.startTime !== after.startTime || before.endTime !== after.endTime || before.shiftLabel !== after.shiftLabel)) return 'لا تُستبدل ساعات مناوبة قائمة؛ أنشئ مناوبة جديدة بعد مراجعة الجدول.';
+    if (after.startTime !== undefined && !before) {
+      const member = users.find(user=>user.id===after.userId);
+      if (after.stationId && member?.stationId !== after.stationId) return 'المحطة غير متطابقة مع الموظف';
+      const window = rosterEntryWindow(after);
+      const existing = projectRoster(list?.('roster') ?? [], list?.('rosterPlans') ?? [], users, addRosterDays(after.date,-1),addRosterDays(after.date,1),departmentsOf(settings));
+      if (existing.some(entry=>entry.id!==after.id && entry.userId===after.userId && ((entry.generatedFrom && entry.date===after.date && entry.departmentId===after.departmentId) || (()=>{const other=rosterEntryWindow(entry);return !!window && !!other && other.start<window.end && window.start<other.end;})()))) return 'المناوبة المخصصة تتعارض مع جدول الموظف الحالي؛ راجع الدوام قبل الإضافة.';
+    }
     return null;
   },
   // Agency items come from the feeds; the desk adds manual observations and marks what it followed up.

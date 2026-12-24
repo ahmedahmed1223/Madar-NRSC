@@ -78,3 +78,64 @@ for (const route of ['/requests', '/cards', '/media', '/trash/news']) {
     }
   });
 }
+
+test('/media aligns the date range across the actual three-column filter container breakpoint', async ({ browser }) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', {
+    viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
+  });
+  try {
+    await page.goto('/media');
+    await page.getByRole('button', { name: /الفلاتر والترتيب/ }).click();
+    const panel = page.getByRole('group', { name: 'تصفية مكتبة الوسائط' });
+    const from = page.getByLabel('من تاريخ', { exact: true });
+    const to = page.getByLabel('إلى تاريخ', { exact: true });
+    const order = page.getByRole('combobox', { name: 'ترتيب المواد', exact: true });
+    const source = page.getByRole('combobox', { name: 'مصدر التخزين', exact: true });
+    await expect(from).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const geometry = () => panel.evaluate(node => {
+      const style = getComputedStyle(node);
+      return {
+        contentWidth: node.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth),
+        overflow: node.scrollWidth - node.clientWidth,
+        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+    await from.fill('2030-01-01');
+    await to.fill('2030-01-03');
+    for (const target of [768, 800, 848, 895]) {
+      // The workspace changes its padding at viewport breakpoints, so tune
+      // against the measured content box until the desired container is reached.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const current = await geometry();
+        if (current.contentWidth >= target && current.contentWidth < target + 1) break;
+        await page.setViewportSize({
+          width: Math.ceil(page.viewportSize()!.width + target - current.contentWidth),
+          height: 900,
+        });
+      }
+      const measured = await geometry();
+      expect(measured.contentWidth).toBeGreaterThanOrEqual(target);
+      expect(measured.contentWidth).toBeLessThan(target + 1);
+      expect(measured.overflow).toBeLessThanOrEqual(1);
+      expect(measured.pageOverflow).toBeLessThanOrEqual(1);
+      for (const valid of [true, false]) {
+        await from.fill(valid ? '2030-01-01' : '2030-01-04');
+        if (!valid) await expect(from).toHaveAttribute('aria-invalid', 'true');
+        const [a, b, c, d] = await Promise.all([edge(from), edge(to), edge(order), edge(source)]);
+        expect(Math.abs(a.bottom - b.bottom)).toBeLessThanOrEqual(1);
+        expect(Math.abs(a.bottom - c.bottom)).toBeLessThanOrEqual(1);
+        expect(Math.abs(a.bottom - d.bottom)).toBeLessThanOrEqual(1);
+        expect(Math.min(a.right - a.left, b.right - b.left)).toBeGreaterThanOrEqual(144);
+        expect(a.left).toBeGreaterThanOrEqual(b.right);
+        expect((await geometry()).overflow).toBeLessThanOrEqual(1);
+        expect((await geometry()).pageOverflow).toBeLessThanOrEqual(1);
+      }
+      console.log('media filter actual content width:', measured.contentWidth, 'px; valid and invalid aligned');
+      await from.fill('2030-01-01');
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+});

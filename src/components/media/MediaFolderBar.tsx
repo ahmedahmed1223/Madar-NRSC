@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { ArrowUp, CalendarDays, ChevronLeft, Folder, FolderInput, FolderPlus, ListChecks, Move, Pencil, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { CalendarDays, Folder, FolderInput, FolderPlus, ListChecks, Move, Pencil, Star, Trash2 } from 'lucide-react';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { confirmSaved } from '../../services/confirmSave';
@@ -10,37 +10,70 @@ import { RbacService } from '../../services/rbacService';
 import { COLLECTIONS } from '../../shared/collections';
 import { assignedWorkOnly } from '../../shared/assignedWork';
 import { newId } from '../../shared/ids';
-import { mayChangeMediaFolder, mediaFolderNameError, type MediaFolder } from '../../shared/mediaFolders';
+import { mayChangeMediaFolder, mediaFolderNameError, mediaFolderNameKey, type MediaFolder } from '../../shared/mediaFolders';
 import { matchesQuery } from '../../shared/search';
-import { stationGroupsOf, stationScope, stationsOf } from '../../shared/stations';
+import { stationGroupsOf, stationName, stationScope, stationsOf } from '../../shared/stations';
 import type { MediaAsset, User } from '../../types';
 import { Modal } from '../common/Modal';
 
-import { MEDIA_DRAG_TYPE, resolveMediaDrop } from './mediaFolderDrop';
+import { resolveMediaDrop } from './mediaFolderDrop';
+import { folderHistoryTarget, folderPreferencesKey, navigateFolders, readFolderPreferences, treeWidth, type FolderTrail } from './mediaFolderNavigation';
+import { folderDropHandlers, MediaFolderPath } from './MediaFolderTree';
+import { MediaThumbnail } from './MediaThumbnail';
+import { mediaUploadId } from './MediaStorageControls';
+export { MediaFolderSidebar } from './MediaFolderTree';
 
-const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
-const iconButton = 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-slate-700 hover:bg-slate-100 disabled:opacity-50';
+const button = 'inline-flex min-h-11 lg:pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
+const iconButton = 'inline-flex size-11 lg:pointer-fine:size-9 shrink-0 items-center justify-center rounded-md text-slate-700 hover:bg-slate-100 disabled:opacity-50';
+
+function loadNavigation(key: string | null) {
+  let raw = null;
+  try { if (key) raw = localStorage.getItem(key); } catch { /* Session only. */ }
+  const { current, ...preferences } = readFolderPreferences(raw);
+  const trail: FolderTrail = { entries: [current], index: 0 };
+  return { ...preferences, key, trail };
+}
+
+const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(() => notify());
 
 export function useMediaFolders(user: User, media: MediaAsset[], canUpload: boolean, query: string) {
   useLiveData(['mediaFolders']);
   const records = dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, []);
   const folders = records.filter(folder => !folder.deletedAt).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
   const byId = new Map(folders.map(folder => [folder.id, folder]));
-  const [folderId, setFolderId] = useState<string | null>(null);
+  const db = useSyncExternalStore(subscribeWorkspace, () => dataStore.workspaceDatabase(user.id), () => null);
+  const key = folderPreferencesKey(db, user.id, user.stationId);
+  const [saved, setSaved] = useState(() => loadNavigation(key));
+  const navigation = saved.key === key ? saved : loadNavigation(key);
+  const { trail, pins, width, hidden } = navigation;
+  const folderId = trail.entries[trail.index];
   const [searchEverywhere, setSearchEverywhere] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [moving, setMoving] = useState(false);
   const [movingFolder, setMovingFolder] = useState(false);
+  if (saved !== navigation) {
+    setSaved(navigation);
+    setSelecting(false);
+    setSelected(new Set());
+    setSearchEverywhere(false);
+  }
+  useEffect(() => {
+    if (!key || dataStore.workspaceDatabase(user.id) !== db) return;
+    // Store only opaque folder IDs. Resolve labels and visibility from the active collection.
+    try { localStorage.setItem(key, JSON.stringify({ current: folderId, pins, width, hidden })); }
+    catch { /* Storage may be disabled. Navigation still works in memory. */ }
+  }, [key, user.id, db, folderId, pins, width, hidden]);
   const pendingDrop = useRef(false);
   const ownStations = new Map(apiService.getUsers().map(person => [person.id, person.stationId]));
   const isManager = RbacService.hasPermission(user, 'media.delete');
   const assignedOnly = assignedWorkOnly((permission) => RbacService.hasPermission(user, permission));
   const settings = apiService.getSettings();
-  const scope = stationScope(stationsOf(settings), user, stationGroupsOf(settings));
+  const stations = stationsOf(settings);
+  const scope = stationScope(stations, user, stationGroupsOf(settings));
   const mayChangeFolder = (target: MediaFolder) =>
     !assignedOnly && mayChangeMediaFolder(target, user.id, scope, canUpload, isManager);
-  const mayMove = (asset: MediaAsset) => canUpload && !asset.privateMessageMedia &&
+  const mayMove = (asset: MediaAsset) => canUpload && !assignedOnly && !asset.privateMessageMedia &&
     (isManager || asset.ownerId === user.id || asset.uploadedById === user.id);
   const folder = folderId ? byId.get(folderId) : undefined;
   const path = (id: string | null | undefined) => {
@@ -52,15 +85,36 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     }
     return chain;
   };
-  const destinationName = (id: string | null) => path(id).map(row => row.name).join(' / ') || 'جذر المكتبة';
-  const open = (id: string | null) => {
-    setFolderId(id);
+  // Several stations may have a "2026" folder at the same level. Keep the
+  // distinction visible through navigation and move confirmation.
+  const labels = new Map<string, number>();
+  const labelKey = (item: MediaFolder) => (item.parentId ?? '') + '/' + mediaFolderNameKey(item.name);
+  for (const item of folders) {
+    const key = labelKey(item);
+    labels.set(key, (labels.get(key) ?? 0) + 1);
+  }
+  const label = (item: MediaFolder) => (labels.get(labelKey(item)) ?? 0) > 1
+    ? item.name + ' · ' + stationName(stations, item.stationId) : item.name;
+  const destinationName = (id: string | null) => path(id).map(label).join(' / ') || 'جذر المكتبة';
+  const visit = (next: FolderTrail) => {
+    setSaved(current => current.key === key ? { ...current, trail: next } : current);
     setSearchEverywhere(false);
     setSelected(new Set());
   };
+  const open = (id: string | null) => visit(navigateFolders(trail, id));
+  const history = (step: -1 | 1) => {
+    const index = folderHistoryTarget(trail, byId, step);
+    return index === undefined ? undefined : () => visit({ ...trail, index });
+  };
+  const togglePin = (id: string) => {
+    if (!byId.has(id)) return;
+    setSaved(current => current.key !== key ? current : {
+      ...current, pins: current.pins.includes(id) ? current.pins.filter(pin => pin !== id) : [id, ...current.pins],
+    });
+  };
   useEffect(() => {
     if (folderId && !folder && records.length) {
-      setFolderId(null);
+      setSaved(current => ({ ...current, trail: navigateFolders(current.trail, null) }));
       setSelected(new Set());
     }
   }, [folderId, folder, records.length]);
@@ -213,7 +267,8 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
           return { id: asset.id, ok: false };
         }
       }));
-      setSelected(new Set(results.filter(result => !result.ok).map(result => result.id)));
+      const moved = new Set(results.filter(result => result.ok).map(result => result.id));
+      setSelected(current => new Set([...current].filter(id => !moved.has(id))));
       const count = results.filter(result => result.ok).length;
       if (count === results.length) {
         notify({ type: 'success', message: 'نُقلت الملفات إلى «' + destinationName(targetId) + '»' });
@@ -246,8 +301,24 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
   const recursive = searchEverywhere && !!query.trim();
   const visible = folders.filter(row => (recursive || (row.parentId || null) === (folder?.id ?? null)) &&
     (!query.trim() || matchesQuery(query, row.name)));
+  const directMedia = new Map<string, { count: number; sample?: MediaAsset }>();
+  for (const asset of media) {
+    if (!asset.folderId) continue;
+    const group = directMedia.get(asset.folderId) ?? { count: 0 };
+    group.count++;
+    if (!group.sample && (asset.mediaType === 'IMAGE' || asset.mediaType === 'VIDEO') && mediaUploadId(asset)) group.sample = asset;
+    directMedia.set(asset.folderId, group);
+  }
+  const children = new Map<string | null, MediaFolder[]>();
+  for (const row of folders) {
+    const parent = row.parentId && byId.has(row.parentId) ? row.parentId : null;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent)!.push(row);
+  }
   return {
-    counts: (id: string) => ({ media: media.filter(asset => asset.folderId === id).length, folders: folders.filter(row => row.parentId === id).length }),
+    children, directMedia, label, back: history(-1), forward: history(1), togglePin, pins, width, hidden, key,
+    setWidth: (value: number) => setSaved(current => ({ ...current, width: treeWidth(value) })),
+    toggleTree: () => setSaved(current => ({ ...current, hidden: !current.hidden })),
     drop, destinationName, describeSelectionMove: (targetId: string | null) => describeMove(pickable, targetId),
     selectionMoveCount: (targetId: string | null) => movingAssets(pickable, targetId).length,
     folder, path, visible, targets, open, create, rename, removeFolder, mayChangeFolder, validFolderDestinations, moveFolder, movingFolder,
@@ -265,44 +336,18 @@ export function MediaFolderBar({ model, clearSearch, selectionBusy, today }: {
   const [destination, setDestination] = useState('');
   const [folderToMove, setFolderToMove] = useState<MediaFolder | null>(null);
   const [folderDestination, setFolderDestination] = useState('');
-  const breadcrumbs = model.path(model.folder?.id);
   const open = (id: string | null) => { model.open(id); clearSearch(); };
   const openMoveFolder = (target: MediaFolder) => {
     setFolderToMove(target);
     setFolderDestination(target.parentId || '');
   };
-  const dropHandlers = (id: string | null) => ({
-    onDragOver: (event: DragEvent) => { if (event.dataTransfer.types.includes(MEDIA_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } },
-    onDrop: (event: DragEvent) => { if (!event.dataTransfer.types.includes(MEDIA_DRAG_TYPE)) return; event.preventDefault(); void model.drop(event.dataTransfer.getData(MEDIA_DRAG_TYPE), id); },
-  });
   const folderDestinations = folderToMove ? model.validFolderDestinations(folderToMove) : [];
 
   return (
     <section aria-label="مجلدات الوسائط" className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {model.folder && (
-            <button
-              type="button"
-              onClick={() => open(model.folder?.parentId ?? null)}
-              className={button}
-            >
-              <ArrowUp className="size-4" aria-hidden="true" />
-              المجلد الأعلى
-            </button>
-          )}
-          <nav aria-label="مسار المجلد" className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
-            <button type="button" {...dropHandlers(null)} onClick={() => open(null)} aria-current={!breadcrumbs.length ? 'page' : undefined} className="min-h-11 rounded-lg px-2 font-bold text-blue-800 hover:bg-blue-50">المكتبة</button>
-            {breadcrumbs.map((folder, index) => (
-              <span key={folder.id} className="inline-flex min-w-0 items-center gap-1">
-                <ChevronLeft className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
-                <button type="button" {...dropHandlers(folder.id)} onClick={() => open(folder.id)} aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined}
-                  className="min-h-11 min-w-0 rounded-lg px-2 text-start font-semibold text-slate-800 [overflow-wrap:anywhere] hover:bg-slate-100">{folder.name}</button>
-              </span>
-            ))}
-          </nav>
-        </div>
-        <div className="flex flex-wrap gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
+        <MediaFolderPath model={model} clearSearch={clearSearch} />
+        <div className="flex flex-wrap items-center gap-1.5">
           {today && (today.id || model.canFileByDate) && (
             <button type="button" className={button} onClick={today.activate}
               title={today.path} disabled={selectionBusy || model.moving || model.movingFolder}>
@@ -312,39 +357,41 @@ export function MediaFolderBar({ model, clearSearch, selectionBusy, today }: {
           )}
           {model.folder && model.mayChangeFolder(model.folder) && (
             <>
-              <button type="button" className={button} onClick={() => void model.rename(model.folder!)}>
+              <button type="button" className={iconButton} title="إعادة تسمية" aria-label="إعادة تسمية" onClick={() => void model.rename(model.folder!)}>
                 <Pencil className="size-4" aria-hidden="true" />
-                إعادة تسمية
               </button>
-              <button type="button" className={button} onClick={() => openMoveFolder(model.folder!)}>
+              <button type="button" className={iconButton} title="نقل المجلد" aria-label="نقل المجلد" onClick={() => openMoveFolder(model.folder!)}>
                 <FolderInput className="size-4" aria-hidden="true" />
-                نقل المجلد
               </button>
-              <button type="button" className={button + ' text-rose-700'} onClick={() => void model.removeFolder(model.folder!)}>
+              <button type="button" className={iconButton + ' text-rose-700'} title="حذف المجلد" aria-label="حذف المجلد" onClick={() => void model.removeFolder(model.folder!)}>
                 <Trash2 className="size-4" aria-hidden="true" />
-                حذف المجلد
               </button>
             </>
           )}
-          {model.canUpload && (
-            <>
-              <button type="button" className={button} onClick={() => void model.create()}><FolderPlus className="size-4" aria-hidden="true" />مجلد جديد</button>
-              <button type="button" aria-pressed={model.selecting} className={button} disabled={selectionBusy} onClick={model.toggleSelectionMode}><ListChecks className="size-4" aria-hidden="true" />{model.selecting ? 'إنهاء التحديد' : 'تحديد الملفات'}</button>
-            </>
-          )}
+          {model.canFileByDate && <button type="button" className={button} onClick={() => void model.create()}><FolderPlus className="size-4" aria-hidden="true" />مجلد جديد</button>}
+          <button type="button" aria-pressed={model.selecting} className={button} disabled={selectionBusy} onClick={model.toggleSelectionMode}><ListChecks className="size-4" aria-hidden="true" />{model.selecting ? 'إنهاء التحديد' : 'تحديد الملفات'}</button>
         </div>
       </div>
-      {!!model.visible.length && <ul className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(min(100%,19rem),1fr))]" aria-label="المجلدات">
+      {!!model.visible.length && <ul className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(min(100%,21rem),1fr))]" aria-label="المجلدات">
         {model.visible.map(folder => {
           const canEdit = model.mayChangeFolder(folder);
+          const media = model.directMedia.get(folder.id);
+          const pinned = model.pins.includes(folder.id);
           return (
             <li key={folder.id} className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1">
-              <button type="button" aria-label={folder.name} {...dropHandlers(folder.id)} onClick={() => open(folder.id)} className="flex min-h-11 min-w-0 flex-[1_1_10rem] items-center gap-2 rounded-md px-2 py-1 text-start text-sm font-semibold text-slate-800 hover:bg-slate-50">
-                <Folder className="size-4 shrink-0 text-amber-700" aria-hidden="true" />
-                <span className="min-w-0 [overflow-wrap:anywhere]">{folder.name}<span className="block text-xs font-normal text-slate-500">{model.counts(folder.id).media} ملف · {model.counts(folder.id).folders} مجلد فرعي</span></span>
+              <button type="button" aria-label={model.label(folder)} {...folderDropHandlers(model, folder.id)} onClick={() => open(folder.id)} className="flex min-h-11 min-w-0 flex-[1_1_10rem] items-center gap-2 rounded-md px-2 py-1 text-start text-sm font-semibold text-slate-800 hover:bg-slate-50">
+                {media?.sample ? <span className="relative flex h-8 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-slate-100" aria-hidden="true">
+                  <MediaThumbnail asset={media.sample} className="size-full object-cover" icon={<Folder className="size-4 text-amber-700" />} />
+                  <Folder className="absolute bottom-0 end-0 size-4 fill-amber-300 text-amber-900" />
+                </span> : <Folder className="size-5 shrink-0 text-amber-700" aria-hidden="true" />}
+                <span className="min-w-0 [overflow-wrap:anywhere]">{model.label(folder)}<span className="block text-xs font-normal text-slate-600">{media?.count ?? 0} ملف · {model.children.get(folder.id)?.length ?? 0} مجلد فرعي</span></span>
               </button>
-              {canEdit && (
-                <div role="group" aria-label={`إجراءات المجلد ${folder.name}`} className="ms-auto flex shrink-0 items-center gap-0.5">
+              <div role="group" aria-label={`إجراءات المجلد ${folder.name}`} className="ms-auto flex shrink-0 items-center gap-0.5">
+                <button type="button" aria-label={'تفضيل المجلد ' + folder.name} aria-pressed={pinned} title={pinned ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+                  className={iconButton} onClick={() => model.togglePin(folder.id)}>
+                  <Star className={'size-4 ' + (pinned ? 'fill-amber-300 text-amber-800' : '')} aria-hidden="true" />
+                </button>
+                {canEdit && <>
                   <button
                     type="button"
                     aria-label={`إعادة تسمية ${folder.name}`}
@@ -372,22 +419,22 @@ export function MediaFolderBar({ model, clearSearch, selectionBusy, today }: {
                   >
                     <Trash2 className="size-4" aria-hidden="true" />
                   </button>
-                </div>
-              )}
+                </>}
+              </div>
             </li>
           );
         })}
       </ul>}
       {model.selecting && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
-        <span role="status" className="text-sm font-semibold text-slate-800">{model.selectionCount} محدد</span>
-        <button type="button" className={button} disabled={!model.selectionCount || selectionBusy} onClick={() => { setDestination(''); setDialog(true); }}><Move className="size-4" aria-hidden="true" />نقل المحدد</button>
+        <span role="status" className="text-sm font-semibold text-slate-800">{model.selected.size} محدد</span>
+        {model.selectionCount > 0 && <button type="button" className={button} disabled={selectionBusy} onClick={() => { setDestination(''); setDialog(true); }}><Move className="size-4" aria-hidden="true" />نقل المحدد{model.selected.size !== model.selectionCount && ' (' + model.selectionCount + ')'}</button>}
       </div>}
       <Modal isOpen={dialog} onClose={() => { if (!model.moving) setDialog(false); }} title="نقل ملفات الوسائط">
         <label className="block space-y-1 text-sm font-semibold text-slate-800">
           المجلد الوجهة
           <select value={destination} onChange={event => setDestination(event.target.value)} disabled={model.moving} className="block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
             <option value="">جذر المكتبة</option>
-            {model.targets.map(folder => <option key={folder.id} value={folder.id}>{model.path(folder.id).map(row => row.name).join(' / ')}</option>)}
+            {model.targets.map(folder => <option key={folder.id} value={folder.id}>{model.destinationName(folder.id)}</option>)}
           </select>
         </label>
         <p className="mt-3 break-words text-sm text-slate-700" aria-live="polite">{model.selectionMoveCount(destination || null)
@@ -408,7 +455,7 @@ export function MediaFolderBar({ model, clearSearch, selectionBusy, today }: {
             <option value="">جذر المكتبة</option>
             {folderDestinations.map(dest => (
               <option key={dest.id} value={dest.id}>
-                {model.path(dest.id).map(row => row.name).join(' / ')}
+                {model.destinationName(dest.id)}
               </option>
             ))}
           </select>

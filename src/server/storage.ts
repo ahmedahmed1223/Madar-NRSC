@@ -1,9 +1,11 @@
 import { isNasBackupPath } from './primaryBackupStorage';
 import { cloudTarget, observeStorage } from './integrationHealth';
 import { requireModule } from './moduleAccess';
-import { libraryFolders, readLibraryFolder } from './libraryFolders';
+import { libraryFolders, readLibraryFolder, resolveLibraryFile } from './libraryFolders';
+import { destinationAuditEntity, streamDestination } from './mediaDestinations';
 import { downloadableMediaUpload } from './linkedMedia';
-import { accessManagedMedia, managedMediaPlace, managedMediaReference } from './managedMediaDestination';
+import { accessManagedMedia, managedMediaPlace, managedMediaReference, managedMediaThumbnail } from './managedMediaDestination';
+import { thumbnailFromFile, thumbnailFromResponse, thumbnailInputLimit } from './mediaThumbnail';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -583,6 +585,14 @@ async function pipeRemote(upstream: globalThis.Response, res: Response, record: 
   });
 }
 
+async function mountedCopyFile(remotePath: string) {
+  const root = await mountedShareRoot();
+  const candidate = path.resolve(root, remotePath);
+  if (!withinDirectory(root, candidate)) return null;
+  const resolved = await fs.promises.realpath(candidate);
+  return withinDirectory(root, resolved) && (await fs.promises.stat(resolved)).isFile() ? resolved : null;
+}
+
 /** Opens the stored bytes of an upload already authorized by the caller. */
 export async function openStoredUpload(db: NewsroomDatabase, config: Pick<AppConfig, 'dataDir'>, record: UploadRecord, range?: string): Promise<
   { kind: 'file'; path: string } | { kind: 'stream'; response: globalThis.Response } | null
@@ -601,19 +611,44 @@ export async function openStoredUpload(db: NewsroomDatabase, config: Pick<AppCon
         const response = await downloadDriveCopy(db, copy.remotePath!, range);
         if (response) return { kind: 'stream', response };
       } else if (process.env.SHARE_DIRECTORY) {
-        const root = await mountedShareRoot();
-        const candidate = path.resolve(root, copy.remotePath!);
-        if (!withinDirectory(root, candidate)) continue;
-        const resolved = await fs.promises.realpath(candidate);
-        if (withinDirectory(root, resolved) && (await fs.promises.stat(resolved)).isFile()) {
-          return { kind: 'file', path: resolved };
-        }
+        const resolved = await mountedCopyFile(copy.remotePath!);
+        if (resolved) return { kind: 'file', path: resolved };
       }
     } catch (err) {
       logger.warn('reading a storage copy failed', { target: copy.target, upload: record.id, error: String(err) });
     }
   }
   return null;
+}
+
+/** Do not fetch entire remote videos (or ask a bridge to restore a file) just to fill a grid. */
+async function renderUploadPreview(db: NewsroomDatabase, config: AppConfig, req: Request, record: UploadRecord) {
+  if (!ALLOWED_UPLOAD_TYPES[record.mimeType]) return null;
+  const smallImage = record.mimeType.startsWith('image/') && record.sizeBytes > 0 && record.sizeBytes <= thumbnailInputLimit;
+  const managed = managedMediaReference(db, record);
+  if (managed) {
+    const response = await managedMediaThumbnail(db, req, managed);
+    if (response) return thumbnailFromResponse(response);
+    return smallImage ? thumbnailFromResponse(await accessManagedMedia(db, record, managed, undefined, req), record.mimeType) : null;
+  }
+  if (record.storedName && path.basename(record.storedName) !== record.storedName) return null;
+  const local = localPathOf(config, record);
+  if (local) return thumbnailFromFile(local, record.mimeType, config.mediaTranscription?.ffmpeg);
+  for (const copy of db.copiesOf(record.id)) {
+    if (copy.state !== 'DONE' || !copy.remotePath) continue;
+    if (copy.target === 'share' && process.env.SHARE_DIRECTORY) {
+      const file = await mountedCopyFile(copy.remotePath).catch(() => null);
+      if (file) return thumbnailFromFile(file, record.mimeType, config.mediaTranscription?.ffmpeg);
+    }
+    const provider = copy.target === 'dropbox' ? dropboxClient(db) : copy.target === 'gdrive' ? driveClient(db) : null;
+    const response = await provider?.thumbnail(copy.remotePath).catch(() => null);
+    if (response) return thumbnailFromResponse(response);
+  }
+  if (!smallImage) return null;
+  const source = await openStoredUpload(db, config, record);
+  if (!source) return null;
+  return source.kind === 'stream' ? thumbnailFromResponse(source.response, record.mimeType)
+    : thumbnailFromFile(source.path, record.mimeType, config.mediaTranscription?.ffmpeg);
 }
 
 /** Sends an uploaded file or asks a legacy bridge to fetch it and the browser to retry. */
@@ -720,6 +755,19 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
   const { db, config, HttpError, wrap, audit } = deps;
   const admin = requirePermission('system.settings');
   const str = (v: unknown, max = 500) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+  app.get('/api/v1/media/files/:id/thumbnail', requirePermission('media.view'), wrap(async (req: Request, res: Response) => {
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox" });
+    const record = downloadableMediaUpload(db, req.auth!, req.params.id);
+    if (!record) throw new HttpError(404, 'الملف غير موجود');
+    const bytes = await renderUploadPreview(db, config, req, record).catch(error => {
+      if (error instanceof UploadError && error.status === 404) throw new HttpError(404, 'الملف غير موجود');
+      return null;
+    });
+    if (!bytes) return res.status(204).end();
+    res.type('image/jpeg').send(bytes);
+  }));
 
   app.get('/api/v1/storage/status', (req, res) => {
     if (!req.auth) throw new HttpError(401, 'يجب تسجيل الدخول أولاً', 'UNAUTHENTICATED');
@@ -976,6 +1024,33 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
         cloudError(error);
       }
     }));
+
+  for (const action of ['thumbnail', 'download']) {
+    app.get('/api/v1/storage/library/' + action, requirePermission('media.view'), requireModule('media'),
+      wrap(async (req: Request, res: Response) => {
+        res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+        try {
+          const { entry, destination, folder, response, sourceId } = await resolveLibraryFile(db, req.auth!, req.query,
+            { dropboxClient, driveClient }, action === 'thumbnail');
+          if (action === 'thumbnail') {
+            const jpeg = response && await thumbnailFromResponse(response);
+            if (!jpeg) return res.status(204).end();
+            return res.type('image/jpeg').send(jpeg);
+          }
+          const stream = destination
+            ? streamDestination(destination, folder, { name: entry.name, folder: false, size: entry.size, modifiedAt: entry.modifiedAt || '' }, db)
+            : Readable.fromWeb(response!.body! as Parameters<typeof Readable.fromWeb>[0]);
+          res.attachment(entry.name).type('application/octet-stream');
+          await pipeline(stream, res);
+          if (req.method === 'GET') audit(req.auth!.user, 'STORAGE_FILE_DOWNLOAD', destinationAuditEntity, sourceId, 'INFO',
+            [folder, entry.name].filter(Boolean).join('/'), req.ip);
+        } catch (error) {
+          if (res.headersSent || res.destroyed) return;
+          if (error instanceof UploadError) throw new HttpError(error.status, error.message);
+          cloudError(error);
+        }
+      }));
+  }
 
   async function searchDrive(query: string) {
     const client = driveClient(db)!;

@@ -324,6 +324,18 @@ export class DriveClient {
     return this.request(`${this.hosts.api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers, signal });
   }
 
+  /** Keep Drive's expiring thumbnailLink off the wire to browsers and out of logs. */
+  async thumbnail(id: string): Promise<Response | null> {
+    const signal = AbortSignal.timeout(10_000);
+    const file = await this.json(`${this.hosts.api}/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=thumbnailLink,trashed`, { signal });
+    if (file.trashed || typeof file.thumbnailLink !== 'string') return null;
+    const url = new URL(file.thumbnailLink);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+        !/^lh\d+\.googleusercontent\.com$/.test(url.hostname)) return null;
+    // Never send a bearer token to an arbitrary origin or follow a redirect.
+    return this.request(url.href, { signal, redirect: 'error' });
+  }
+
   async get(id: string, signal = AbortSignal.timeout(10_000)): Promise<DriveEntry> {
     return toEntry(await this.json(`${this.hosts.api}/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=${FILE_FIELDS}`, { signal }));
   }

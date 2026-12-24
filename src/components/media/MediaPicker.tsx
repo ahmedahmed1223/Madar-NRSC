@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { matchesQuery } from '../../shared/search';
 import { Check, FileText, Film, Image as ImageIcon, Loader2, Music, RotateCcw, Search, Upload, X } from 'lucide-react';
+import { MediaThumbnail } from './MediaThumbnail';
 import { Modal } from '../common/Modal';
 import { apiService } from '../../services/api';
 import { ACCEPTED_UPLOAD_TYPES, mediaTypeForMime, uploadMediaFile, type UploadedFile } from '../../services/mediaUpload';
@@ -68,7 +69,7 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
       .getMedia()
       .filter((m: any) => !m.deletedAt)
       .filter(m => !montageSource || m.mediaType === 'VIDEO' || m.mediaType === 'AUDIO')
-      .filter((m) => type === 'ALL' || m.mediaType === type)
+      .filter((m) => type === 'ALL' || m.mediaType === type || (type === 'DOCUMENT' && m.mediaType === 'PDF'))
       .filter((m) => !q || matchesQuery(q, m.title, m.fileName, m.tags || []));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, type, version, montageSource]);
@@ -274,12 +275,8 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
                 disabled={!!(forBroadcast && rightsIssue && !on)}
                 className={`relative text-start rounded-xl border overflow-hidden transition-all ${on ? 'border-blue-500 ring-2 ring-blue-400/50' : 'border-slate-200 hover:border-slate-300'}`}
               >
-                <div className="theme-fixed h-24 bg-slate-900 flex items-center justify-center overflow-hidden">
-                  {m.mediaType === 'IMAGE' && (m.url || m.fileUrl) ? (
-                    <img src={m.url || m.fileUrl} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <Icon className="w-8 h-8 text-slate-500" />
-                  )}
+                <div className="theme-fixed relative h-24 bg-slate-900 flex items-center justify-center overflow-hidden">
+                  <MediaThumbnail asset={m} icon={<Icon className="size-8 text-slate-400" />} className="h-full w-full object-cover" />
                 </div>
                 <div className="p-2 space-y-0.5">
                   <span className="block text-xs font-bold text-slate-800 truncate" dir="auto">{m.title || m.fileName}</span>

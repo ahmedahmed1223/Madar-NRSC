@@ -63,6 +63,7 @@ describe('duty roster', () => {
 
   it('validates entries', () => {
     expect(rosterEntryError(entry('2026-09-26', 'MORNING'))).toBeNull();
+    expect(rosterEntryError({...entry('2026-09-26','MORNING'),shiftLabel:'label'})).not.toBeNull();
     expect(rosterEntryError({ ...entry('2026-09-26', 'MORNING'), departmentId: 'marketing' })).toMatch(/القسم/);
     expect(rosterEntryError({ ...entry('2026-09-26', 'MORNING'), id: 'x' })).toMatch(/معرّف/);
   });

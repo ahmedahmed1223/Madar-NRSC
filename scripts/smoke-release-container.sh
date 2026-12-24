@@ -45,7 +45,12 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 9.3.2 ]]; then
+  if [[ "$RELEASE_VERSION" == 9.4.0 ]]; then
+    # v9.3.2 has no public container asset; pin its reviewed source for the
+    # disposable upgrade/rollback rehearsal rather than treating it as production backup.
+    pinned_tag="v9.3.2"
+    pinned_commit="53ecb7ca5a7430e2490eb69454ed9ad9bd28e0bd"
+  elif [[ "$RELEASE_VERSION" == 9.3.2 ]]; then
     pinned_tag="v9.3.1"
     pinned_commit="7ca13c20583f0c9828be155c4e91a09e5a5539d4"
   elif [[ "$RELEASE_VERSION" == 9.3.0 || "$RELEASE_VERSION" == 9.3.1 ]]; then

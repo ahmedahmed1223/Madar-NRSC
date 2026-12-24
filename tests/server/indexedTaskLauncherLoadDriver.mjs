@@ -1,4 +1,5 @@
 import { timedSave } from './indexedTaskLauncherWriter.mjs';
+import { buildRehearsalSchedule, warmupRounds } from './indexedTaskLauncherSchedule.mjs';
 import { once } from 'node:events';
 import { Agent, request } from 'node:http';
 import assert from 'node:assert/strict';
@@ -90,15 +91,12 @@ await Promise.all(actors.map(async (actor, index) => {
   assert.deepEqual(prime.hits, references[1][index]);
 }));
 await save('prime', 0);
-const measuredStart = performance.now();
-
 const saveOnly = [];
 const trial = () => ({ reads: [], writes: [], dispatch: [], matched: 0, wrong: 0, unavailable: 0 });
 const baseline = trial();
 const candidate = trial();
 
-async function mixedRound(sample, phase, url, round) {
-  const queryIndex = round % queries.length;
+async function mixedRound(sample, phase, url, round, queryIndex) {
   // Writer-last means *sent*, not waiting in another actor's socket queue.
   // Fire the save synchronously on the last HTTP upload, without waiting for
   // any response. The server independently verifies concurrent HTTP readers.
@@ -122,20 +120,32 @@ async function mixedRound(sample, phase, url, round) {
   ]);
 }
 
-// Interleave controls and alternate load order to account for thermal, CPU and
-// background-task drift during the same fixture run.
-for (let round = 0; round < rounds; round++) {
-  saveOnly.push(await save('save-only', round));
-  const compareBaseline = () => mixedRound(baseline, 'incumbent', baselineUrl, round);
-  const compareCandidate = () => mixedRound(candidate, 'indexed', candidateUrl, round);
-  if (round % 2 === 0) {
-    await compareBaseline();
-    await compareCandidate();
-  } else {
-    await compareCandidate();
-    await compareBaseline();
+// Predeclared warmup and measurement arms share identical workloads. All
+// measured writes are retained; warmup records remain in stamps for validation.
+const warmup = { controls: [], incumbent: trial(), indexed: trial() };
+const measured = { controls: saveOnly, incumbent: baseline, indexed: candidate };
+assert.equal(queries.length, 3, 'Expected three query kinds for the balanced schedule');
+const schedule = buildRehearsalSchedule(rounds);
+async function runRound(entry, samples) {
+  const prefix = entry.warmup ? 'warmup-' : '';
+  for (const phase of entry.order) {
+    if (phase === 'save-only') {
+      samples.controls.push(await save(prefix + phase, entry.id));
+    } else {
+      const url = phase === 'incumbent' ? baselineUrl : candidateUrl;
+      await mixedRound(samples[phase], prefix + phase, url, entry.id, entry.queryIndex);
+    }
   }
 }
+for (const entry of schedule.filter(entry => entry.warmup)) await runRound(entry, warmup);
+for (const arm of [warmup.incumbent, warmup.indexed]) {
+  assert.equal(arm.matched, actors.length * warmupRounds);
+  assert.equal(arm.wrong, 0);
+  assert.equal(arm.unavailable, 0);
+}
+assert.equal(warmup.controls.length, warmupRounds);
+const measuredStart = performance.now();
+for (const entry of schedule.filter(entry => !entry.warmup)) await runRound(entry, measured);
 function summarize({ reads, writes, dispatch, ...counts }) {
   return { search: distribution(reads), save: distribution(writes), burstDispatch: distribution(dispatch), ...counts };
 }
@@ -192,6 +202,7 @@ parentPort.postMessage({
   candidate: summarize(candidate),
   control: distribution(saveOnly),
   warmUpMs: Math.round(measuredStart - warmUpStart),
+  warmupRounds,
   measuredMs,
   sample: { firstRare: references[1][0][0], thirdCommon: references[0][2] },
 });

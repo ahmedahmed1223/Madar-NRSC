@@ -103,6 +103,12 @@ function fakeCloud() {
     dropbox.set(a.commit.path, Buffer.concat(parts));
     res.json(entry(a.commit.path));
   });
+  app.post('/2/files/get_thumbnail_v2', (req, res) => {
+    const { resource, format, size } = arg(req);
+    if (resource?.['.tag'] !== 'path' || format !== 'jpeg' || size !== 'w256h256' || !dropbox.has(resource.path))
+      return res.status(409).json({ error_summary: 'path/not_found/' });
+    res.type('image/jpeg').send(Buffer.from('ffd8ffeeffd9', 'hex'));
+  });
   app.post('/2/files/download', (req, res) => {
     const data = dropbox.get(arg(req).path);
     if (!data) return res.status(409).json({ error_summary: 'path/not_found/' });
@@ -184,6 +190,7 @@ function fakeCloud() {
       return res.status(404).json({ error: { message: 'File not found' } });
     }
     if (req.query.alt === 'media') return res.send(f.data);
+    if (req.query.fields === 'thumbnailLink,trashed') return res.json({ thumbnailLink: 'https://untrusted.example/item' });
     res.json({ id: req.params.id, name: f.name, size: String(f.data?.length || 0), parents: f.parents, driveId: f.driveId, capabilities: { canAddChildren: !!f.folder }, mimeType: f.folder ? 'application/vnd.google-apps.folder' : 'video/mp4' });
   });
   app.post('/upload/drive/v3/files', express.json(), (req, res) => {
@@ -743,6 +750,34 @@ describe('read-only media library folders', () => {
       const items = await list(viewer, target, 'النشرات').expect(200);
       expect(items.body.data).toMatchObject({ hasMore: false, items: [{ name: 'جديد.mp4', path: 'النشرات/جديد.mp4', supported: true }] });
       expect(items.text).not.toContain(root);
+      const file = items.body.data.items[0];
+      expect(file).toMatchObject({ thumbnail: true, downloadable: true });
+      expect(items.body.data.today[0]).toBe('gaza');
+      const link = { root: target.id, segments: JSON.stringify(['النشرات']), ref: file.ref };
+      const image = await viewer.get(base + '/thumbnail').query(link).expect(200);
+      expect(image.headers['content-type']).toContain('image/jpeg');
+      expect(image.body).toEqual(Buffer.from('ffd8ffeeffd9', 'hex'));
+      const download = await viewer.get(base + '/download').query(link).expect(200);
+      expect(download.body).toEqual(cloud.dropbox.get(external));
+      // Authorized colleagues can use the same internal URL despite different
+      // station scopes. The URL cannot extend a recipient's own station scope.
+      expect((await admin.get(base + '/download').query(link).expect(200)).body).toEqual(download.body);
+      const restricted = root + '/beirut/editor.mp4';
+      cloud.dropbox.set(restricted, mp4Fixture('local-only'));
+      const adminRoot = (await admin.get(base + '/roots').expect(200)).body.data[0];
+      const local = (await list(admin, adminRoot, 'beirut').expect(200)).body.data.items[0];
+      const restrictedURL = { root: target.id, segments: '["beirut"]', ref: local.ref };
+      await admin.get(base + '/download').query(restrictedURL).expect(200);
+      await viewer.get(base + '/download').query(restrictedURL).expect(403);
+      await viewer.get(base + '/thumbnail').query(restrictedURL).expect(403);
+      expect(download.headers['cache-control']).toContain('no-store');
+      expect(download.headers['content-disposition']).toContain('attachment');
+      await viewer.get(base + '/download').query({ ...link, ref: copied }).expect(404);
+      await viewer.get(base + '/thumbnail').query({ ...link, segments: '["beirut"]' }).expect(403);
+      await viewer.get(base + '/download').query({ ...link, segments: '[".."]' }).expect(400);
+      cloud.dropbox.set(external, mp4Fixture('changed-size'));
+      await viewer.get(base + '/download').query(link).expect(404);
+      cloud.dropbox.set(external, mp4Fixture('external'));
       expect(env.db.uploadsSummary()).toEqual(before);
       await list(viewer, target, 'beirut').expect(403);
       await list(viewer, target, 'بيروت').expect(403);
@@ -752,11 +787,13 @@ describe('read-only media library folders', () => {
       await list(viewer, { ...target, binding: '' }).expect(404);
       await saveSettings(admin, s => ({ ...s, storage: { dropbox: { enabled: true, rootPath: '/مكان-جديد' } } }));
       await list(viewer, target, 'النشرات').expect(404);
+      await viewer.get(base + '/download').query(link).expect(404);
       const changed = await viewer.get(base + '/roots').expect(200);
       expect(changed.body.data[0].binding).not.toEqual(target.binding);
     } finally {
       cloud.dropboxFolders.delete(folder);
       cloud.dropboxFolders.delete(root + '/beirut');
+      cloud.dropbox.delete(root + '/beirut/editor.mp4');
       cloud.dropbox.delete(copied);
       cloud.dropbox.delete(external);
       env.close();
@@ -788,10 +825,15 @@ describe('read-only media library folders', () => {
       const page = await list(editor, target, 'اليوم').expect(200);
       expect(page.body.data.items).toMatchObject([{ name: 'لقطة.mp4', isFolder: false }]);
       expect(page.text).not.toMatch(/library-fresh|service-token|PRIVATE KEY/);
+      const link = { root: target.id, segments: JSON.stringify(['اليوم']), ref: page.body.data.items[0].ref };
+      expect((await editor.get(base + '/download').query(link).expect(200)).body).toEqual(cloud.drive.get('library-fresh')!.data);
+      await editor.get(base + '/thumbnail').query(link).expect(404);
+      await editor.get(base + '/download').query({ ...link, ref: 'library-unrelated' }).expect(404);
       await list(editor, target, 'غدًا').expect(404);
       expect(cloud.driveWrites).toHaveLength(initial);
       await policy(false);
       await list(editor, target, 'اليوم').expect(404);
+      await editor.get(base + '/download').query(link).expect(404);
     } finally {
       for (const key of ['library-root', 'library-day', 'library-managed', 'library-fresh', 'library-unrelated']) cloud.drive.delete(key);
       vi.unstubAllEnvs();
@@ -1053,7 +1095,12 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
     const day = ['main', ...datePath.split('/')];
     const mediaCount = server.db.listCollection('media').length;
     expect((await files(desk, []).expect(200)).body.data.items).toMatchObject([{ name: 'main', isFolder: true }]);
-    expect((await files(desk, day).expect(200)).body.data.items).toMatchObject([{ name: 'من-التحرير.mp4' }]);
+    const external = (await files(desk, day).expect(200)).body.data;
+    expect(external.items).toMatchObject([{ name: 'من-التحرير.mp4', downloadable: true }]);
+    expect(external.today).toEqual(day);
+    const download = { root: desk.id, segments: JSON.stringify(day), ref: external.items[0].ref };
+    expect((await editor.get(library + '/download').query(download).expect(200)).body).toEqual(bytes);
+    await editor.get(library + '/download').query({ ...download, root: archive.id }).expect(404);
     expect((await files(archive, day).expect(200)).body.data.items).toMatchObject([{ name: 'من-الأرشيف.mp4' }]);
     expect((await files(edit, []).expect(200)).text).not.toContain('خارج-المونتاج');
     expect((await files(edit, dropboxDay).expect(200)).body.data.items).toMatchObject([{ name: 'من-المونتاج.mp4' }]);
