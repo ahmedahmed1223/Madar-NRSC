@@ -5,7 +5,11 @@
  */
 @media screen {
   :root[data-ui-style='midone'] {
-    --midone-ground: color-mix(in oklab, var(--color-slate-100) 78%, var(--color-slate-200));
+    --midone-ground: color-mix(in oklab, var(--color-slate-100) 90%, var(--color-blue-100));
+    --midone-chrome: color-mix(in oklab, var(--color-white) 94%, var(--color-blue-100));
+    --midone-section: color-mix(in oklab, var(--color-white) 89%, var(--color-blue-100));
+    --midone-selection: color-mix(in oklab, var(--color-blue-100) 70%, var(--color-white));
+    --midone-ink-muted: var(--color-slate-700);
     --midone-surface: var(--color-white);
     --midone-thumbnail-ground: var(--color-slate-100);
     --midone-rule: var(--color-slate-200);
@@ -26,7 +30,10 @@
 
   :root[data-ui-style='midone'].dark {
     --midone-thumbnail-ground: var(--color-slate-100);
-    --midone-ground: color-mix(in oklab, var(--color-slate-50) 74%, var(--color-slate-100));
+    --midone-ground: color-mix(in oklab, var(--color-slate-50) 88%, var(--color-blue-50));
+    --midone-chrome: color-mix(in oklab, var(--color-white) 91%, var(--color-blue-100));
+    --midone-section: color-mix(in oklab, var(--color-white) 86%, var(--color-blue-100));
+    --midone-selection: color-mix(in oklab, var(--color-blue-100) 65%, var(--color-white));
     --midone-layer-shadow:
       0 2px 6px rgb(0 0 0 / 0.22),
       0 6px 1px -3px var(--midone-ground),
@@ -56,7 +63,8 @@
     /* .theme-fixed supplies the day tokens in both appearances. Define the
        rail mix locally so night palette remapping never lightens this chrome. */
     #workspace-navigation {
-      --midone-rail: color-mix(in oklab, var(--color-slate-900) 76%, var(--color-blue-900));
+      --midone-rail: color-mix(in oklab, var(--color-slate-950) 42%, var(--color-blue-900));
+      --midone-rail-active: color-mix(in oklab, var(--color-blue-600) 83%, var(--midone-rail));
       background: var(--midone-rail);
       border-inline-start-color: color-mix(in oklab, var(--color-slate-400) 26%, transparent);
     }
@@ -67,8 +75,8 @@
     }
 
     #workspace-navigation .nav-item[aria-current='page'] {
-      background: color-mix(in oklab, var(--color-blue-600) 62%, var(--midone-rail));
-      border-color: color-mix(in oklab, var(--color-blue-400) 36%, transparent);
+      background: var(--midone-rail-active);
+      border-color: color-mix(in oklab, var(--color-blue-300) 58%, var(--midone-rail-active));
       box-shadow: none;
       color: white;
     }
@@ -86,12 +94,13 @@
     }
 
     .workspace-topbar {
+      background-color: var(--midone-chrome);
       border-block-end-color: var(--midone-rule);
       box-shadow: 0 1px 3px rgb(15 23 42 / 0.05);
     }
 
     #workspace-records {
-      background-color: var(--midone-ground);
+      background-color: var(--midone-section);
       border-block-end-color: var(--midone-rule);
     }
 
@@ -102,6 +111,23 @@
     #workspace-records > ul > li:has(button[aria-current='page']) {
       border-color: var(--color-blue-500);
       box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-blue-500) 22%, transparent);
+    }
+
+    /* Use one selection treatment in all working navigation. Keep the label,
+       indicator and badges meaningful, even when the palette changes. */
+    .workspace-mobile-nav {
+      background-color: var(--midone-chrome);
+      border-block-start-color: var(--midone-rule);
+    }
+
+    .workspace-mobile-nav button[aria-current] {
+      background-color: var(--midone-tab-bg);
+      color: var(--midone-tab-text);
+    }
+
+    .workspace-content ::selection {
+      background: var(--midone-selection);
+      color: var(--color-slate-900);
     }
 
     /* Standard working headings use type and whitespace rather than a second

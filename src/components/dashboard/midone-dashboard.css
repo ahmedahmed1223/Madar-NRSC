@@ -62,6 +62,24 @@
       border-radius: var(--midone-panel-radius);
       box-shadow: var(--midone-layer-shadow);
       overflow-wrap: anywhere;
+      background: var(--midone-surface);
+    }
+
+    /* An exception is visible as a whole working tile, not just an orange/red
+       figure. The existing metric labels and notes carry the same meaning. */
+    .midone-dashboard-metric-cell:has(.midone-dashboard-metric-value.text-amber-700) {
+      background: color-mix(in oklab, var(--midone-surface) 78%, var(--color-amber-50));
+      border-color: color-mix(in oklab, var(--midone-rule) 45%, var(--color-amber-400));
+    }
+
+    .midone-dashboard-metric-cell:has(.midone-dashboard-metric-value.text-red-700) {
+      background: color-mix(in oklab, var(--midone-surface) 78%, var(--color-red-50));
+      border-color: color-mix(in oklab, var(--midone-rule) 45%, var(--color-red-400));
+    }
+
+    .midone-dashboard-metric-cell:has(.midone-dashboard-metric-value.text-emerald-700) {
+      background: color-mix(in oklab, var(--midone-surface) 78%, var(--color-emerald-50));
+      border-color: color-mix(in oklab, var(--midone-rule) 45%, var(--color-emerald-400));
     }
 
     button.midone-dashboard-metric-cell:is(:hover, :focus-visible) {
@@ -71,7 +89,11 @@
     .midone-dashboard-metric-label {
       inline-size: 100%;
       align-items: center;
-      line-height: 1.4;
+      line-height: 1.45;
+    }
+
+    .midone-dashboard-metric-label > span {
+      font-size: 0.875rem;
     }
 
     .midone-dashboard-metric-value {
@@ -83,11 +105,24 @@
     .midone-dashboard-metric-note {
       margin-block-start: auto;
       padding-block-start: 0.125rem;
+      color: var(--midone-ink-muted);
+      font-size: 0.75rem;
     }
 
     .midone-dashboard-work-card {
       border: 1px solid var(--midone-rule);
       min-inline-size: 0;
+    }
+
+    .midone-dashboard-work-card > header {
+      background: var(--midone-section);
+      border-start-start-radius: var(--midone-panel-radius);
+      border-start-end-radius: var(--midone-panel-radius);
+    }
+
+    .midone-dashboard-work-card > header h3 {
+      font-size: 0.9375rem;
+      line-height: 1.5;
     }
 
     :is(.midone-dashboard-overview, .midone-dashboard-summary, .midone-dashboard-detail, .midone-dashboard-air-preview) {

@@ -43,6 +43,10 @@
       background: var(--midone-surface);
     }
 
+    .midone-news-desk details > summary:hover {
+      color: var(--color-blue-800);
+    }
+
     .midone-news-desk details[open] {
       border-block-start: 1px solid var(--midone-rule);
       padding-block-start: 0.375rem;
@@ -114,8 +118,8 @@
     /* Sorting remains native to the current SortTh: make the actual sort
        direction and column visually obvious without introducing a new state. */
     [data-news-list] > thead th:is([aria-sort='ascending'], [aria-sort='descending']) > button {
-      background: var(--color-blue-50);
-      color: var(--color-blue-800);
+      background: var(--midone-tab-bg);
+      color: var(--midone-tab-text);
       font-weight: 700;
     }
 
@@ -136,7 +140,7 @@
     }
 
     [data-news-list] > tbody > tr:has([role='checkbox'][aria-checked='true'], [data-testid='news-preview-title'][aria-expanded='true']) {
-      --midone-news-row: var(--color-blue-50);
+      --midone-news-row: var(--midone-selection);
     }
 
     [data-news-list] > tbody > tr > td:last-child {

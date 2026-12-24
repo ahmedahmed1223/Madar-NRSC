@@ -320,3 +320,5 @@ Retain the existing Modern and Classic worlds as stable options. Midone is an op
 - Test native viewport width and text-scale on actual screens with synthetic fixtures. In particular verify switching from each style and back, persisted preference, dark/alternate palette, mobile menu/tabs, long titles, old PWA startup, media/roster/episode filters, and the existing editorial/broadcast behavior unchanged. No production testing of actual on-air commands.
 
 Visual references: https://midone-ui.com/ (free library, MIT per https://midone-ui.com/templates/license/); https://ant.design/components/config-provider/ and component patterns. No commercial source copied.
+
+Midone refinement: use a palette-tinted shell and richer signature rail, tonal chrome/section surfaces, a unified selected-row tint, and semantic dashboard exception cards with the existing amber/red/emerald meaning. Selected mobile navigation uses the same tab roles. Keep IBM Plex Sans Arabic and IBM Plex Mono bundled and unchanged. Typography improves hierarchy by weight and measured size, not by changing the typeface.

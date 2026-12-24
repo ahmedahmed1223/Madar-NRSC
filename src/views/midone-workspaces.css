@@ -37,7 +37,7 @@
       }
 
       [data-media-view]:is([data-media-view='list'], [data-media-view='details']) > article[data-inspected='true'] {
-        background-color: var(--color-blue-50);
+        background-color: var(--midone-selection);
         border-color: var(--color-blue-400);
       }
 
@@ -164,7 +164,7 @@
     }
 
     .midone-personal-roster > ul > li.bg-blue-50\/40 {
-      background-color: var(--color-blue-50);
+      background-color: var(--midone-selection);
       border-color: var(--color-blue-200);
     }
 
@@ -209,7 +209,7 @@
 
     .midone-prep-queue > li > button[aria-pressed='true'] {
       border-color: var(--color-blue-400);
-      background-color: var(--color-blue-50);
+      background-color: var(--midone-selection);
     }
 
     .midone-prep-queue > li > button:not([aria-pressed='true']):hover {
@@ -254,26 +254,7 @@
         flex-wrap: wrap;
       }
 
-      /* Compact, clearly bounded segmented controls. Keep the existing active
-       signal and hit area; add visual separation for unselected choices. */
-    [data-midone-workspace='media'] [aria-label='طريقة عرض المواد'] {
-      border-color: var(--midone-rule);
-      border-radius: var(--midone-control-radius);
-      background-color: var(--midone-surface);
-      flex-wrap: wrap;
-    }
-
-    [data-midone-workspace='media'] [aria-label='طريقة عرض المواد'] > button,
-    [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] > button {
-      border: 1px solid transparent;
-    }
-
-    [data-midone-workspace='media'] [aria-label='طريقة عرض المواد'] > button:not([aria-pressed='true']),
-    [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] > button:not([aria-pressed='true']) {
-      border-color: var(--midone-rule);
-    }
-
-    [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] > button {
+      [data-midone-workspace='preparation'] [aria-label='أجزاء مساحة الإعداد'] > button {
         flex: 1 1 max(30%, 6.25rem);
       }
     }
