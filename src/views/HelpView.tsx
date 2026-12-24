@@ -48,8 +48,8 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
   const active = articles.find((a) => a.id === activeId) || articles[0];
 
   return (
-    <div className="space-y-5">
-      <div className={isClassic
+    <div data-midone-admin="help" className="space-y-5">
+      <div data-midone-admin-heading className={isClassic
         ? 'flex flex-col md:flex-row md:items-end justify-between gap-3'
         : 'flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs'}>
         {isClassic ? (

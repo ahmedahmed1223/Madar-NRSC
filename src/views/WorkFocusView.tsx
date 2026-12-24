@@ -94,7 +94,7 @@ type ViewProps = { focusId?: string | null; onNavigate: Navigate; canCreateTask?
 
 export function WorkFocusView({ focusId, onNavigate, canCreateTask, canCreateCard }: ViewProps) {
   const catalog = useFocusRead<WorkFocusList>(endpoint);
-  return <section dir="rtl" aria-labelledby="work-focus-title" className="mx-auto min-w-0 max-w-6xl space-y-4">
+  return <section data-midone-daily="focus" dir="rtl" aria-labelledby="work-focus-title" className="mx-auto min-w-0 max-w-6xl space-y-4">
     <header className="workspace-heading flex flex-wrap items-start justify-between gap-3">
       <div className="space-y-1">
         <h1 id="work-focus-title" className="text-2xl font-bold text-slate-900">المحددات</h1>
@@ -141,9 +141,9 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
     }} />
   </section>;
   return <>
-    <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs space-y-3">
+    <div className="midone-toolbar rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="حالة المحددات" className="flex w-full flex-wrap items-center gap-1 rounded-2xl sm:w-auto border border-slate-200/80 bg-slate-100/80 p-1">
+        <div role="group" aria-label="حالة المحددات" className="midone-work-tabs flex w-full flex-wrap items-center gap-1 rounded-2xl sm:w-auto border border-slate-200/80 bg-slate-100/80 p-1">
           {(Object.keys(buckets) as Bucket[]).map(key => <button key={key} type="button" aria-pressed={bucket === key}
             className={`inline-flex flex-1 items-center justify-center gap-1 min-h-11 lg:pointer-fine:min-h-9 rounded-xl px-1 sm:px-3 text-xs font-bold transition-colors ${bucket === key ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`} onClick={() => setBucket(key)}>
             {buckets[key]}<span aria-hidden="true" className="text-2xs tabular-nums">({groups[key].length})</span>
@@ -174,7 +174,7 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
       <span role="status">{visible.length} نتائج</span>
       <button className={button} onClick={() => { setQuery(''); setStation(''); setDepartment(''); setCategory(''); }}>مسح عوامل التصفية</button>
     </div>}
-    {visible.length ? <ul className="space-y-2.5" aria-label={buckets[bucket]}>
+    {visible.length ? <ul className="midone-focus-list space-y-2.5" aria-label={buckets[bucket]}>
       {visible.map(item => <li key={item.id} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs transition-colors hover:border-slate-300">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <InternalLink path={location(item.id)} navigate={navigate} className="inline-flex min-h-11 min-w-0 items-center gap-1.5 text-base font-bold text-slate-900 hover:text-blue-700">

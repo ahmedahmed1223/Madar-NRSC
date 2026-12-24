@@ -185,7 +185,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
     setPage(1);
   };
 
-  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-labelledby="work-log-entries-title" aria-busy={canQuery && !invalidRange && !current}>
+  return <section className="midone-work-surface midone-log-entries min-w-0 rounded-xl border border-slate-200 bg-white" aria-labelledby="work-log-entries-title" aria-busy={canQuery && !invalidRange && !current}>
     <header className="grid gap-3 px-3 py-4 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="work-log-entries-title" className="text-base font-bold">

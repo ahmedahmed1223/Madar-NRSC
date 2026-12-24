@@ -4,6 +4,8 @@ import { airingSummary, type BroadcastArchiveItem, type BroadcastWithArchive } f
 import { departmentName, departmentsOf } from '../../shared/departments';
 import { stationName, stationsOf } from '../../shared/stations';
 import { ReportBarChart } from './ReportBarChart';
+import { DistributionChart, type DistributionRow } from './AnalyticCharts';
+import { useUiStyle } from '../../hooks/useUiStyle';
 
 type AiringGroup = ReturnType<typeof airingSummary>[number];
 
@@ -23,6 +25,7 @@ function airedBy(
 }
 
 export function AiringOutcomes({ accepts }: { accepts: (state: BroadcastWithArchive, item: BroadcastArchiveItem) => boolean }) {
+  const { style: uiStyle } = useUiStyle();
   useLiveData(['onAir', 'settings'], 30_000);
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
@@ -38,6 +41,12 @@ export function AiringOutcomes({ accepts }: { accepts: (state: BroadcastWithArch
     killed: total.killed + row.killed,
     notAired: total.notAired + row.prepared - row.aired - row.deferred - row.killed,
   }), { aired: 0, deferred: 0, killed: 0, notAired: 0 });
+  const outcomeRows: DistributionRow[] = [
+    { id: 'aired', label: 'أُذيعت', value: totals.aired, tone: 'emerald' },
+    { id: 'deferred', label: 'مؤجلة', value: totals.deferred, tone: 'amber' },
+    { id: 'killed', label: 'مسقطة', value: totals.killed, tone: 'rose' },
+    { id: 'not-aired', label: 'لم تُذع', value: totals.notAired, tone: 'slate' },
+  ];
   return (
     <section aria-label="المُعدّ والمذاع فعليًا" className="rounded-xl border border-slate-200 bg-white p-4">
       <h2 className="text-sm font-bold text-slate-900">المُعدّ والمذاع فعليًا</h2>
@@ -45,12 +54,10 @@ export function AiringOutcomes({ accepts }: { accepts: (state: BroadcastWithArch
       {groups.length === 0 ? <p className="mt-3 text-sm text-slate-600">لا توجد سجلات بث موثقة ضمن نطاق العرض.</p> : (
         <>
           <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <ReportBarChart title="نتائج الفقرات المُعدّة" rows={[
-              { id: 'aired', label: 'أُذيعت', value: totals.aired },
-              { id: 'deferred', label: 'مؤجلة', value: totals.deferred },
-              { id: 'killed', label: 'مسقطة', value: totals.killed },
-              { id: 'not-aired', label: 'لم تُذع', value: totals.notAired },
-            ]} />
+            <div className="min-w-0">
+              {uiStyle === 'midone' && <div className="no-print"><DistributionChart title="نتائج الفقرات المُعدّة" unit="عدد الفقرات" rows={outcomeRows} /></div>}
+              <div className={uiStyle === 'midone' ? 'hidden print:block' : undefined}><ReportBarChart title="نتائج الفقرات المُعدّة" rows={outcomeRows} /></div>
+            </div>
             <ReportBarChart title="عدد الفقرات المذاعة حسب المحطة" rows={airedBy(groups, 'stationId', stationLabel)} />
             <ReportBarChart title="عدد الفقرات المذاعة حسب القسم" rows={airedBy(groups, 'departmentId', departmentLabel)} />
           </div>

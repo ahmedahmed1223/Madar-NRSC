@@ -240,7 +240,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
   const inboxCount = requests.filter(r => (supportTrack(r.type) ? handlesSupport(r, currentUser) : r.departmentId === myDept) && (pendingIds.has(r.id) || !isRequestClosed(r.status))).length;
 
   return (
-    <div className="space-y-5">
+    <div data-midone-daily="requests" className="space-y-5">
       {referenceError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><span>{referenceError}</span><button type="button" onClick={() => setReferenceAttempt(value => value + 1)} className="min-h-11 rounded-lg border border-amber-400 bg-white px-3 font-semibold">إعادة المحاولة</button></div>}
       {focusId && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700"><span>{focusedRequest ? 'الطلب المحدد' : 'العنصر المطلوب غير متاح؛ يمكنك متابعة العمل من القائمة.'}</span><button type="button" onClick={onClearFocus} className="min-h-11 px-3 inline-flex items-center gap-2 text-blue-700"><X className="w-4 h-4" />عرض جميع الطلبات</button></div>}
       {focusSegmentId && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
@@ -272,7 +272,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
         </div>
       )}
 
-      <div className="@container/requests space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3 sm:p-4 shadow-2xs">
+      <div className="midone-toolbar midone-request-filters @container/requests space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3 sm:p-4 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <FilterTabs<RequestTab> className="max-sm:w-full"
             label="الطلبات"
@@ -389,7 +389,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           const nextOwner = r.status === 'OPEN' ? r.addressedToName || departmentName(r.departmentId, departments) :
             r.proposedDueAt ? r.requesterName : r.assigneeName || departmentName(r.departmentId, departments);
           return (
-            <article key={r.id} className={`bg-white border rounded-2xl p-4 space-y-2 shadow-2xs transition-colors ${r.priority === 'URGENT' && !isRequestClosed(r.status) ? 'border-red-300' : 'border-slate-200/90 hover:border-slate-300'}`}>
+            <article key={r.id} className={`midone-request-card bg-white border rounded-2xl p-4 space-y-2 shadow-2xs transition-colors ${r.priority === 'URGENT' && !isRequestClosed(r.status) ? 'border-red-300' : 'border-slate-200/90 hover:border-slate-300'}`}>
               <div className="flex flex-wrap items-center gap-2 text-2xs">
                 <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 font-bold">{type?.name}</span>
                 <span className="text-slate-500">إلى: {departmentName(r.departmentId, departments)}</span>

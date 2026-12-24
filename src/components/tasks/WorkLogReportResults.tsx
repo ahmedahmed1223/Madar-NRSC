@@ -3,6 +3,8 @@ import { Download, Printer } from 'lucide-react';
 import { downloadCsv } from '../../services/csvExport';
 import { previewWorkspacePage } from '../../services/documents/printPreview';
 import { ReportBarChart, type ReportChartRow } from '../reports/ReportBarChart';
+import { DistributionChart } from '../reports/AnalyticCharts';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import type { WorkLogReportTemplate, workLogReport } from '../../shared/workLogReport';
 import { workLogStatusChartRows } from '../../shared/workLogStatusChart';
 import { WorkLogExcelExport } from './WorkLogExcelExport';
@@ -25,6 +27,7 @@ const count = new Intl.NumberFormat('ar', { maximumFractionDigits: 2 });
 const action = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 font-semibold text-blue-800 hover:bg-blue-50';
 
 export function WorkLogReportResults({ report, departments, templates, employees, stations, applied }: Props) {
+  const { style: uiStyle } = useUiStyle();
   const [selection, setSelection] = useState('days');
   const [numericMetric, setNumericMetric] = useState<'sum' | 'average'>('sum');
   const printable = useRef<HTMLElement>(null);
@@ -145,7 +148,8 @@ export function WorkLogReportResults({ report, departments, templates, employees
         {numeric && ' · المجموع ' + count.format(numeric.sum) + ' · المتوسط ' + count.format(numeric.average)}</p>}
       <div className="grid min-w-0 items-start gap-3 lg:grid-cols-2">
         <div className="min-w-0 space-y-2">
-          <ReportBarChart title="سجلات العمل حسب الحالة" unit="عدد السجلات" rows={workLogStatusChartRows(report.totals)} />
+          {uiStyle === 'midone' && <div className="no-print"><DistributionChart title="سجلات العمل حسب الحالة" unit="عدد السجلات" rows={workLogStatusChartRows(report.totals)} /></div>}
+          <div className={uiStyle === 'midone' ? 'hidden print:block' : undefined}><ReportBarChart title="سجلات العمل حسب الحالة" unit="عدد السجلات" rows={workLogStatusChartRows(report.totals)} /></div>
           {report.totals.total > 0 && <p className="px-1 text-xs leading-6 text-slate-700">
             السجلات المطابقة: <strong className="tabular-nums">{count.format(report.totals.total)}</strong>.
             {' '}قد يتكرر التسليم في أكثر من سجل. إذا ثبت أنها للتسليم نفسه، يظهر مرة واحدة في «الإنجازات المحتسبة».

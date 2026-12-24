@@ -223,9 +223,9 @@ export const FormPage: React.FC<FormPageProps> = ({
     ? ' sticky z-20 bg-slate-100 py-2 ' + (scopedRootId ? 'top-0' : 'top-[var(--workspace-toolbar-height,0px)]')
     : '';
   const page = (
-    <section ref={pageRef} tabIndex={-1} className={`form-page w-full ${width} mx-auto space-y-4`} aria-label={title}>
+    <section ref={pageRef} tabIndex={-1} className={`form-page midone-form-page w-full ${width} mx-auto space-y-4`} aria-label={title}>
       {/* A form page is a screen: its title is the strap, like every screen title (DESIGN.md). */}
-      <div className={'flex min-w-0 items-start gap-2 sm:gap-3' + headerPosition}>
+      <div className={'midone-form-heading flex min-w-0 items-start gap-2 sm:gap-3' + headerPosition}>
         <button
           type="button"
           onClick={requestClose}
@@ -240,7 +240,7 @@ export const FormPage: React.FC<FormPageProps> = ({
           {subtitle && <p className="max-w-prose text-sm leading-relaxed text-slate-600 mt-1">{subtitle}</p>}
         </div>
       </div>
-      <div ref={bodyRef} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
+      <div ref={bodyRef} className="midone-form-body min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
         {draft && <DraftStatus draft={draft} disabled={closeDisabled} />}
         {children}
       </div>

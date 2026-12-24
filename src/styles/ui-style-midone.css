@@ -4,6 +4,7 @@
  * rules supply the same responsive and interaction behavior.
  */
 @import './ui-style-midone-shell.css';
+@import './ui-style-midone-primitives.css';
 @media screen {
   :root[data-ui-style='midone'] {
     --midone-ground: color-mix(in oklab, var(--color-slate-100) 90%, var(--color-blue-100));

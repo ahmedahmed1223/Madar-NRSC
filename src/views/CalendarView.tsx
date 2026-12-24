@@ -277,7 +277,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div data-midone-daily="broadcast-schedule" className="space-y-6">
       {/* Top Header */}
       {isClassic ? (
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -426,7 +426,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 </button>
               </div>
 
-              <div role="group" aria-label="عرض جدول البث" className="inline-flex flex-wrap gap-1 max-sm:w-full max-sm:[&>button]:grow rounded-xl border border-slate-200/80 bg-slate-100/90 p-1 text-xs">
+              <div role="group" aria-label="عرض جدول البث" className="midone-work-tabs inline-flex flex-wrap gap-1 max-sm:w-full max-sm:[&>button]:grow rounded-xl border border-slate-200/80 bg-slate-100/90 p-1 text-xs">
                 {([
                   ['DAY', 'يومي'], ['WEEK', 'أسبوعي'], ['MONTH', 'شهري'], ['STUDIO', 'الاستوديوهات'],
                 ] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={viewMode === mode}
@@ -447,7 +447,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2.5">
+          <div className="midone-toolbar bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2.5">
             <div className="relative min-w-0">
               <label htmlFor="calendar-search-input" className="sr-only">بحث في جدول البث</label>
               <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -596,7 +596,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
       {/* WEEK VIEW */}
       {viewMode === 'WEEK' && (
-        <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
+        <div className="midone-calendar-week grid grid-cols-1 md:grid-cols-7 gap-3">
           {currentWeekDays.map((day) => {
             const daySlots = filteredSlots.filter((s) => s.broadcastDate === day.date);
             return (

@@ -24,3 +24,22 @@ it('preserves a frozen rundown and distinguishes actual, deferred and killed mat
   expect(files['corrections.csv']).toContain('تصحيح مرتبط');
   expect(files['corrections.csv']).not.toContain('تصحيح منفصل');
 });
+
+it('partitions six countable frozen-rundown entries for a 50 percent airing distribution', () => {
+  const fixturePlan = [item, { ...item, id: 'second' }, { ...item, id: 'third' },
+    { ...item, id: 'deferred', disposition: 'DEFERRED' as const },
+    { ...item, id: 'killed', disposition: 'KILLED' as const },
+    { ...item, id: 'not-aired' }, { ...item, id: 'break', countsForOutput: false }];
+  const fixture: BroadcastWithArchive = {
+    ...ended, archivedPlan: fixturePlan,
+    log: fixturePlan.slice(0, 3).map(segment => ({
+      segmentId: segment.id, title: segment.title, startedAt: start, endedAt: end,
+    })),
+  };
+  const [summary] = airingSummary([fixture], (_state, segment) => segment.stationId === 'gaza');
+  expect(summary).toMatchObject({ prepared: 6, aired: 3, deferred: 1, killed: 1 });
+  expect(summary.prepared - summary.aired - summary.deferred - summary.killed).toBe(1);
+  expect(summary.aired / summary.prepared).toBe(0.5);
+  expect(airingSummary([fixture], (_state, segment) => segment.stationId === 'other')).toEqual([]);
+  expect(airingSummary([{ ...fixture, status: 'LIVE' }], () => true)).toEqual([]);
+});

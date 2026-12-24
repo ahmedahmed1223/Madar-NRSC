@@ -80,7 +80,7 @@ export function FilterTabs<K extends string>({
   };
 
   return (
-    <div className={'min-w-0 max-w-full ' + className}>
+    <div className={'midone-filter-shell min-w-0 max-w-full ' + className}>
       {!visibleOnMobile && <label className="grid min-w-0 gap-1 sm:hidden">
         <span className="text-xs font-semibold text-slate-600">{label}</span>
         <select aria-label={label} value={active} onChange={(e) => onChange(e.target.value as K)} className="block w-full min-w-0 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-base font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-500">

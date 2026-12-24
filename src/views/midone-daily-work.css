@@ -1,0 +1,260 @@
+/* Daily work surfaces: layout and hierarchy only. Shared Midone tokens,
+   dialog/control/tab treatments and semantic color ramps remain authoritative. */
+@media screen {
+  :root[data-ui-style='midone'] {
+    [data-midone-daily] {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+
+    [data-midone-daily] .workspace-heading {
+      min-inline-size: 0;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    [data-midone-daily] .workspace-heading .workspace-actions {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+      gap: 0.5rem;
+    }
+
+    [data-midone-daily] .workspace-heading p {
+      max-inline-size: 64ch;
+      overflow-wrap: anywhere;
+    }
+
+    /* A single clearly separated KPI band retains the same figures/clicks.
+       Each metric can shrink without clipping Arabic labels on narrow screens. */
+    [data-midone-daily] :is(.midone-daily-kpis, [data-midone-kpis]) {
+      background-color: var(--midone-ground);
+      padding: 0.375rem;
+      border-radius: var(--midone-panel-radius);
+      border: 1px solid var(--midone-rule);
+      gap: 0.375rem;
+    }
+
+    [data-midone-daily] :is(.midone-daily-kpis, [data-midone-kpis]) > div {
+      min-inline-size: 0;
+      padding: 0.75rem;
+      background-color: var(--midone-surface);
+      border-radius: var(--midone-control-radius);
+      box-shadow: none;
+      border-block-start-width: 3px;
+      border-block-start-color: var(--midone-tab-rule);
+      overflow-wrap: anywhere;
+    }
+
+    [data-midone-daily] :is(.midone-daily-kpis, [data-midone-kpis]) :is(dt, h2, dd) {
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+
+    [data-midone-daily='tasks'] .midone-daily-kpis > div:nth-child(3) {
+      border-block-start-color: var(--color-amber-500);
+    }
+
+    [data-midone-daily='tasks'] .midone-daily-kpis > div:nth-child(4),
+    [data-midone-daily='tasks'] .midone-daily-kpis > div:nth-child(5) {
+      border-block-start-color: var(--color-rose-500);
+    }
+
+    [data-midone-daily='tasks'] .midone-task-view-strip {
+      background-color: var(--midone-chrome);
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      padding: 0.5rem;
+    }
+
+    [data-midone-daily='tasks'] .midone-task-filter {
+      padding: 0.875rem;
+      gap: 0.75rem;
+    }
+
+    [data-midone-daily='tasks'] .midone-task-filter .task-quick-filters > :first-child {
+      flex-grow: 2;
+    }
+
+    [data-midone-daily='tasks'] .midone-task-filter-details:not([hidden]) {
+      background-color: var(--midone-chrome);
+      border-color: var(--midone-rule);
+      padding: 0.875rem;
+    }
+
+    [data-midone-daily='tasks'] .midone-task-filter-details:not([hidden]) > :last-child {
+      border-block-start: 1px solid var(--midone-rule);
+      padding-block-start: 0.75rem;
+    }
+
+    [data-midone-daily='personal-tasks'] .midone-daily-list {
+      padding: 0.5rem;
+      display: grid;
+      gap: 0.375rem;
+      background-color: var(--midone-ground);
+    }
+
+    [data-midone-daily='personal-tasks'] .midone-daily-list > li {
+      min-inline-size: 0;
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-control-radius);
+      background-color: var(--midone-surface);
+      overflow-wrap: anywhere;
+    }
+
+    [data-midone-daily='cards'] .midone-card-filters {
+      min-inline-size: 0;
+      background-color: var(--midone-surface);
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      padding: 0.75rem;
+    }
+
+    [data-midone-daily='cards'] .midone-card-filters > * {
+      max-inline-size: 100%;
+      min-inline-size: 0;
+    }
+
+    /* Request dates intentionally keep the existing responsive grids and
+       invalid-range alignment. Only section grouping and result hierarchy change. */
+    [data-midone-daily='requests'] .midone-request-filters > :first-child {
+      border-block-end: 1px solid var(--midone-rule);
+      padding-block-end: 0.75rem;
+    }
+
+    [data-midone-daily='requests'] .midone-request-card {
+      min-inline-size: 0;
+      padding: 0.875rem;
+      border-radius: var(--midone-panel-radius);
+      box-shadow: var(--midone-layer-shadow);
+      overflow-wrap: anywhere;
+    }
+
+    [data-midone-daily='requests'] .midone-request-card > :first-child {
+      background-color: var(--midone-chrome);
+      border-radius: var(--midone-control-radius);
+      padding: 0.5rem;
+    }
+
+    [data-midone-daily='requests'] .midone-request-card > h2 {
+      font-size: 1rem;
+      line-height: 1.5;
+    }
+
+    [data-midone-daily='focus'] .midone-focus-list > li {
+      border-inline-start: 3px solid var(--midone-tab-rule);
+      border-radius: var(--midone-panel-radius);
+      padding: 0.875rem;
+    }
+
+    [data-midone-daily='focus'] .midone-focus-list > li > :first-child {
+      border-block-end: 1px solid var(--midone-rule);
+      padding-block-end: 0.5rem;
+      margin-block-end: 0.5rem;
+    }
+
+    [data-midone-daily='work-log'] .midone-log-entry {
+      background-color: var(--midone-surface);
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      padding: 0.875rem;
+    }
+
+    [data-midone-daily='work-log'] .midone-log-entry > h2:not(.sr-only) {
+      padding-inline-start: 0.625rem;
+      border-inline-start: 3px solid var(--midone-tab-rule);
+    }
+
+    .midone-log-entries > header {
+      background-color: var(--midone-chrome);
+      border-radius: var(--midone-panel-radius) var(--midone-panel-radius) 0 0;
+      border-block-end: 1px solid var(--midone-rule);
+      padding: 0.875rem;
+    }
+
+    .midone-log-entries > header > :first-child {
+      padding-block-end: 0.75rem;
+      border-block-end: 1px solid var(--midone-rule);
+    }
+
+    .midone-log-entries > [aria-label='تحديد إنجازات الصفحة'] {
+      background-color: var(--midone-selection);
+      border-block-end: 1px solid var(--midone-rule);
+    }
+
+    [data-midone-daily='work-calendar'] .midone-work-calendar-grid {
+      min-inline-size: 0;
+      padding: 0.375rem;
+      border: 1px solid var(--midone-rule);
+      background-color: var(--midone-ground);
+      border-radius: var(--midone-panel-radius);
+      align-items: stretch;
+    }
+
+    [data-midone-daily='work-calendar'] .midone-calendar-day {
+      padding: 0.625rem;
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+    }
+
+    [data-midone-daily='work-calendar'] .midone-calendar-day > h2 {
+      margin-block-end: 0.75rem;
+      padding-block-end: 0.5rem;
+      border-block-end: 1px solid var(--midone-rule);
+    }
+
+    [data-midone-daily='broadcast-schedule'] .midone-calendar-week {
+      align-items: stretch;
+      min-inline-size: 0;
+      background-color: var(--midone-ground);
+      padding: 0.375rem;
+      gap: 0.5rem;
+      border-radius: var(--midone-panel-radius);
+    }
+
+    [data-midone-daily='broadcast-schedule'] .midone-calendar-week > div {
+      min-inline-size: 0;
+      border-radius: var(--midone-control-radius);
+    }
+
+    /* Calendar density follows the workspace width, not the outer viewport
+       alone; seven columns are only used where their controls can fit. */
+    @media (48rem <= width < 80rem) {
+      [data-midone-daily='broadcast-schedule'] .midone-calendar-week {
+        grid-template-columns: repeat(3, minmax(0,1fr));
+      }
+    }
+
+    [data-midone-daily='reports'] :is([aria-label='تصفية التقارير']),
+    [data-midone-daily='workload'] .midone-toolbar {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+
+    [data-midone-daily='workload'] .midone-toolbar > :is(select, input) {
+      max-inline-size: 100%;
+    }
+
+    [data-midone-daily='workload'] :is(table, [role='table']) {
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+
+    [data-midone-daily='workload'] :is(table, [role='table']) thead th {
+      background-color: var(--midone-chrome);
+      border-block-end: 1px solid var(--midone-rule);
+    }
+
+    @media (width < 40rem) {
+      [data-midone-daily] :is(.midone-daily-kpis, [data-midone-kpis]) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      [data-midone-daily] :is(.midone-daily-kpis, [data-midone-kpis]) > div:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+      }
+      [data-midone-daily='work-calendar'] .midone-work-calendar-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+  }
+}

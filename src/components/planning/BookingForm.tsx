@@ -7,6 +7,8 @@ import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { notify } from '../../services/notify';
 import { FormPage } from '../common/FormPage';
+import { FormSaveBar } from '../common/FormSaveBar';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { fromLocalInputValue, stationTimeZone, toLocalInputValue } from '../../shared/dates';
 import { broadcastInterval, reporterBusy, reporterConflict, studioConflict } from '../../shared/bookingSchedule';
 import { stationWall } from '../../shared/stationTime';
@@ -31,6 +33,7 @@ interface BookingFormProps {
 
 /** Book a studio, camera, live unit, edit suite or crew; clashes are shown before saving. */
 export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, currentUser, users, booking, onSaved, confirmOnSave, reconfirmOnReschedule, resourceKind }) => {
+  const { style } = useUiStyle();
   const version = useLiveData(['bookings', 'resources', 'episodes', 'bulletins', 'users', 'settings']);
   const resources = apiService.getResources(false).filter(resource => !resourceKind || resource.kind === resourceKind);
   const initialStart = booking?.start ? new Date(booking.start) : (() => {
@@ -176,12 +179,24 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
   const stations = stationsOf(settings);
   const stationArchive = stationsArchiveOf(settings);
 
+  const bookingActions = (
+    <>
+            <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">
+              إلغاء
+            </button>
+            <button type="submit" disabled={blocked} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-bold">
+              <CalendarPlus className="w-4 h-4" />
+              {saving ? 'بانتظار تأكيد الخادم…' : booking?.id ? 'حفظ الحجز' : 'احجز'}
+            </button>
+    </>
+  );
+
   return (
     <FormPage isOpen={isOpen} onClose={() => { if (savingRef.current) return false; onClose(); }} title={booking?.id ? 'تعديل حجز' : resourceKind === 'STUDIO' ? 'حجز استوديو' : 'حجز مورد'} subtitle={link ? `مرتبط بـ: ${link.title}` : 'استوديو، كاميرا، وحدة بث، غرفة مونتاج أو طاقم'}>
       {resources.length === 0 ? (
         <p className="text-sm text-slate-600 p-6 text-center">{resourceKind === 'STUDIO' ? 'لا توجد استوديوهات قابلة للحجز.' : 'لا توجد موارد قابلة للحجز بعد.'} يضيفها مسؤول الحجوزات من شاشة «حجز الموارد».</p>
       ) : (
-        <form onSubmit={save}>
+        <form className="midone-booking-form" onSubmit={save}>
           <fieldset disabled={saving} className="space-y-4 min-w-0">
           {!booking?.link && <details className="rounded-xl border border-slate-200 p-3 text-xs">
             <summary className="cursor-pointer font-bold text-blue-800">{link ? 'مرتبط بالبث · ' + link.title : 'ربط بموعد حلقة أو نشرة'}</summary>
@@ -309,15 +324,9 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
           )}
           {chosen && <p role="status" className="text-xs">تم ملء الوقت المقترح فقط. لن يُحجز إلا بالحفظ وموافقة الخادم.</p>}
 
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">
-              إلغاء
-            </button>
-            <button type="submit" disabled={blocked} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-bold">
-              <CalendarPlus className="w-4 h-4" />
-              {saving ? 'بانتظار تأكيد الخادم…' : booking?.id ? 'حفظ الحجز' : 'احجز'}
-            </button>
-          </div>
+          {style === 'midone'
+            ? <FormSaveBar>{bookingActions}</FormSaveBar>
+            : <div className="flex justify-end gap-2">{bookingActions}</div>}
           </fieldset>
           {saveMessage && <p role="status" className="mt-3 text-sm text-amber-800">{saveMessage}</p>}
         </form>

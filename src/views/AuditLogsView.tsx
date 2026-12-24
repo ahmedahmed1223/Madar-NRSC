@@ -217,9 +217,9 @@ export const AuditLogsView: React.FC = () => {
   const selectField = isClassic ? FIELD : FIELD_MENU;
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div data-midone-admin="audit" className="space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div data-midone-admin-heading className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className={isClassic ? 'text-xl font-bold text-slate-900' : 'text-xl font-bold text-slate-900 flex items-center gap-2'}>
@@ -323,7 +323,7 @@ export const AuditLogsView: React.FC = () => {
       )}
 
       {/* Filter Bar */}
-      <div className={isClassic ? 'bg-white p-4 rounded-2xl border border-slate-200 space-y-3' : 'bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3'}>
+      <div data-midone-admin-filter className={isClassic ? 'bg-white p-4 rounded-2xl border border-slate-200 space-y-3' : 'bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3'}>
         <div className="flex flex-col sm:flex-row sm:items-end flex-wrap gap-3">
           {tab === 'AUDIT' && <div className="flex flex-wrap items-end gap-2 text-xs">
             <label className="grid gap-1">معرّف العنصر
@@ -470,7 +470,7 @@ export const AuditLogsView: React.FC = () => {
       {tab === 'AUDIT' ? (
       <div className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden' : 'bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden'}>
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="جدول سجل التدقيق (يمكن تمريره أفقياً)">
-          <table className="w-full text-start text-xs">
+          <table className="midone-dense-table w-full text-start text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="py-3 px-4">التاريخ والوقت</th>
@@ -556,7 +556,7 @@ export const AuditLogsView: React.FC = () => {
       ) : (
       <div className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs' : 'bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs'}>
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="جدول سجل النشاط (يمكن تمريره أفقياً)">
-          <table className="w-full text-start text-xs">
+          <table className="midone-dense-table w-full text-start text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="py-3 px-4">التاريخ والوقت</th>

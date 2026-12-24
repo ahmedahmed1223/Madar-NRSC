@@ -45,7 +45,7 @@ export function PersonalNoteEditor({ draft, onChange, save, close, busy, pending
         event.preventDefault();
         if (!busy && !pending && !conflict) event.currentTarget.requestSubmit();
       }
-    }} className="mx-auto max-w-[44rem] space-y-4">
+    }} className="midone-note-editor mx-auto max-w-[44rem] space-y-4">
       {localStatus}
       {conflict && (
         <section aria-label="مراجعة تعارض الملاحظة" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3">
@@ -125,7 +125,7 @@ export function PersonalNoteEditor({ draft, onChange, save, close, busy, pending
             onChange={event => onChange({ ...draft, pinned: event.target.checked })} />
           إظهار الملاحظة في الملصقات
         </label>
-        <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white py-2">
+        <div className="midone-note-editor-footer sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white py-2">
           <button type="button" onClick={close} className={noteSecondary}>إغلاق</button>
           <button type="submit" disabled={busy || pending || !!conflict || !draft.title.trim() || checklist.some(item => !item.text.trim())} className={notePrimary}>
             <Save className="size-4" aria-hidden="true" /> {busy || pending ? 'بانتظار التأكيد' : 'حفظ الملاحظة'}

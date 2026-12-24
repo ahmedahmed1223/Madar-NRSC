@@ -254,7 +254,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [colorPalette, setColorPalette] = useState(() => resolveColorPalette(initialSettings.colorPalette));
   const [uiStyle, setUiStyle] = useState(() => resolveUiStyle(initialSettings.uiStyle));
   const { style: activeUiStyle, preference: deviceUiStyle, organizationStyle, setPreference: setDeviceUiStyle, isClassic } = useUiStyle();
-  const panelCls = isClassic ? settingsPanel : 'min-w-0 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 space-y-4 shadow-2xs';
+  const panelCls = isClassic ? settingsPanel : 'midone-work-section min-w-0 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 space-y-4 shadow-2xs';
   const shortcutCls = isClassic ? settingsShortcut : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-bold text-blue-800 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/70 focus-visible:outline-2 focus-visible:outline-blue-600';
   const [organizationNameEn, setOrganizationNameEn] = useState(initialSettings.organizationNameEn || '');
   const [appearance, setAppearance] = useState(themePreference());
@@ -767,8 +767,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   ) : null;
 
   return (
-    <div className={`@container/settings min-w-0 pb-4 ${isClassic ? 'space-y-3' : 'space-y-4'}`}>
-      <header className="workspace-heading items-center">
+    <div data-midone-admin="settings" className={`@container/settings min-w-0 pb-4 ${isClassic ? 'space-y-3' : 'space-y-4'}`}>
+      <header data-midone-admin-heading className="workspace-heading items-center">
         {isClassic ? (
           <div className="min-w-0">
             <h1 className="text-xl font-bold text-slate-900">
@@ -795,7 +795,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {sectionTabs && <div className="min-w-0 w-full @3xl/settings:w-auto">{sectionTabs}</div>}
       </header>
 
-      <div ref={settingsGrid} className={`grid min-w-0 items-start ${isClassic ? 'gap-3 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]' : 'gap-4 @3xl/settings:grid-cols-[minmax(14rem,0.32fr)_minmax(0,1fr)]'}`}>
+      <div ref={settingsGrid} data-midone-settings-grid className={`grid min-w-0 items-start ${isClassic ? 'gap-3 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]' : 'gap-4 @3xl/settings:grid-cols-[minmax(14rem,0.32fr)_minmax(0,1fr)]'}`}>
       <SettingsNav
         section={section}
         onChange={async (next, focusContent) => {
@@ -822,7 +822,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onQuery={setSettingsSearch}
       />
       <SettingsFormGuardContext.Provider value={stagedForms}>
-      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className={`min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 ${isClassic ? 'space-y-3' : 'space-y-4'}`}>
+      <div ref={settingsContent} data-midone-settings-content tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className={`min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 ${isClassic ? 'space-y-3' : 'space-y-4'}`}>
       {isSaved && !dirty && (section === 'station' || section === 'editorial') && (
         <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />

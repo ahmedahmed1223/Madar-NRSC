@@ -1,0 +1,325 @@
+/* Midone communications: explicit per-module hooks, the same operational
+ * palette and hierarchy. No rules for the other styles or live-air surfaces. */
+@media screen {
+  :root[data-ui-style='midone']:has(#app-main:not([data-layout='broadcast'])) {
+    /* These are pressed filters, not ARIA tabs; retain that semantic contract.
+       The primary action remains solid while the working filter is tinted. */
+    .midone-communication-tabs > button {
+      min-inline-size: 0;
+      border-radius: var(--midone-control-radius);
+      white-space: normal;
+    }
+
+    #app-main .midone-communication-tabs > button[aria-pressed='true'],
+    .midone-chat-search .midone-communication-tabs > button[aria-pressed='true'] {
+      background-color: var(--midone-tab-bg);
+      border-color: var(--midone-tab-rule);
+      color: var(--midone-tab-text);
+      box-shadow: none;
+    }
+
+    .midone-communication-tabs > button[aria-pressed='false'] {
+      background-color: var(--midone-surface);
+      border-color: var(--midone-rule);
+    }
+
+    .midone-communication-tabs > button[aria-pressed='false']:hover {
+      background-color: var(--midone-section);
+    }
+
+    .midone-chat-workspace {
+      min-inline-size: 0;
+      border-radius: var(--midone-panel-radius);
+      border-color: var(--midone-rule);
+      box-shadow: 0 2px 6px color-mix(in oklab, var(--color-slate-900) 7%, transparent);
+    }
+
+    :is(.midone-chat-inbox-toolbar, .midone-chat-header) {
+      background-color: var(--midone-section);
+      border-color: var(--midone-rule);
+    }
+
+    .midone-chat-inbox-toolbar {
+      padding: .625rem;
+    }
+
+    .midone-chat-inbox-list {
+      background-color: var(--midone-surface);
+      padding-inline: .5rem;
+    }
+
+    .midone-chat-inbox-list h2 {
+      color: var(--midone-ink-muted);
+    }
+
+    .midone-chat-thread-row {
+      border: 1px solid transparent;
+      border-radius: var(--midone-control-radius);
+    }
+
+    .midone-chat-thread-row[aria-current='page'] {
+      border-color: var(--midone-tab-rule);
+      background-color: var(--midone-selection);
+    }
+
+    .midone-chat-thread-row:not([aria-current='page']):hover {
+      border-color: var(--midone-rule);
+      background-color: var(--midone-section);
+    }
+
+    :is(.midone-chat-empty, .midone-chat-stream, [data-intercom-drawer] [role='log']) {
+      background-color: var(--midone-ground);
+    }
+
+    .midone-chat-empty > svg {
+      color: var(--midone-tab-text);
+    }
+
+    .midone-chat-empty > p:first-of-type {
+      font-size: 1rem;
+      font-weight: 700;
+    }
+
+    .midone-chat-header h2 {
+      font-size: .9375rem;
+      line-height: 1.45;
+    }
+
+    .midone-chat-stream [data-chat-message],
+    [data-intercom-drawer] [data-chat-message] {
+      border-radius: var(--midone-panel-radius);
+      overflow-wrap: anywhere;
+    }
+
+    .midone-chat-stream [data-chat-message] img {
+      max-inline-size: 100%;
+      object-fit: contain;
+    }
+
+    .midone-chat-composer {
+      background-color: var(--midone-section);
+      border-color: var(--midone-rule);
+    }
+
+    .midone-chat-entry {
+      background-color: var(--midone-surface);
+      border-radius: var(--midone-panel-radius);
+    }
+
+    :is(.midone-chat-picker, .midone-chat-group-form) ul > li {
+      min-inline-size: 0;
+    }
+
+    .midone-chat-search [aria-label='نتائج المحادثة'] {
+      background-color: var(--midone-surface);
+      border-color: var(--midone-rule);
+    }
+
+    .midone-chat-search [aria-label='نتائج المحادثة'] > li {
+      overflow-wrap: anywhere;
+    }
+
+    [data-intercom-drawer] > div:has(> label > select) {
+      background-color: var(--midone-section);
+      border-color: var(--midone-rule);
+    }
+
+    /* Personal notes retain a readable list rather than a second card grid. */
+    .midone-notes-tabs {
+      background-color: var(--midone-surface);
+      border-color: var(--midone-rule);
+    }
+
+    .midone-notes-tabs button[aria-pressed='true'] .midone-note-counter {
+      background-color: var(--midone-tab-count-bg);
+      color: var(--midone-tab-count-text);
+    }
+
+    .midone-notes-list {
+      border-color: var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
+      box-shadow: none;
+    }
+
+    .midone-notes-list > li {
+      min-inline-size: 0;
+      padding-block: .875rem;
+    }
+
+    .midone-notes-list > li:hover {
+      background-color: var(--midone-section);
+    }
+
+    .midone-note-actions {
+      border-radius: var(--midone-control-radius);
+      gap: .375rem;
+    }
+
+    .midone-note-editor [aria-label='بنود التحقق'] > li {
+      min-inline-size: 0;
+    }
+
+    .midone-note-editor-footer {
+      background-color: var(--midone-section);
+      border-color: var(--midone-rule);
+      padding-inline: .375rem;
+    }
+
+    /* An official announcement's reading surface and next action are distinct
+       from the author/audience and engagement metadata. */
+    .midone-announcement-record {
+      padding: clamp(.875rem, 1.4vw, 1.25rem);
+    }
+
+    .midone-announcement-summary {
+      padding-block-end: .625rem;
+      border-block-end: 1px solid var(--midone-rule);
+    }
+
+    .midone-announcement-summary > div:last-child > span {
+      max-inline-size: 100%;
+      overflow-wrap: anywhere;
+    }
+
+    .midone-announcement-preview,
+    .midone-announcement-detail {
+      overflow-wrap: anywhere;
+    }
+
+    .midone-announcement-actions > button:first-child {
+      color: var(--midone-tab-text);
+      border-color: var(--midone-tab-rule);
+      background-color: var(--midone-tab-bg);
+    }
+
+    .midone-announcement-empty {
+      border-color: var(--midone-rule);
+      background-color: var(--midone-surface);
+      border-radius: var(--midone-panel-radius);
+    }
+
+    .midone-announcement-editor fieldset {
+      min-inline-size: 0;
+    }
+
+    /* Guests: advanced availability belongs to the same filter bar;
+       directory cards keep ownership, selection, contact and status rules. */
+    .midone-guest-availability {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: end;
+      gap: .625rem;
+      border-block-start: 1px solid var(--midone-rule);
+      padding-block-start: .625rem;
+    }
+
+    .midone-guest-availability > span {
+      grid-column: 1 / -1;
+    }
+
+    .midone-guest-availability input {
+      background-color: var(--midone-surface);
+      min-inline-size: 0;
+      font-weight: 400;
+    }
+
+    .midone-guest-selection {
+      font-size: .8125rem;
+    }
+
+    [data-midone-guest-card] {
+      border-radius: var(--midone-panel-radius);
+    }
+
+    [data-midone-guest-card]:has(input[type='checkbox']:checked) {
+      background-color: var(--midone-selection);
+      border-color: var(--midone-tab-rule);
+    }
+
+    .midone-guest-card-heading {
+      align-items: center;
+    }
+
+    .midone-guest-card-content > [aria-label='متابعة الظهور'] {
+      border: 1px solid var(--midone-rule);
+      background-color: var(--midone-section);
+      border-radius: var(--midone-control-radius);
+      padding: .625rem;
+    }
+
+    .midone-guest-form :is(input, select, textarea) {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+
+    .midone-guest-presets > span {
+      align-self: center;
+    }
+
+    /* Booking grid is a timeline, not a boxed-row data table. Keep every
+       time slot, sticky resource and semantic booking color in place. */
+    .midone-booking-schedule-heading {
+      background-color: var(--midone-surface);
+    }
+
+    :is(.midone-booking-hours, .midone-booking-resource-title) {
+      background-color: var(--midone-section);
+      color: var(--midone-ink-muted);
+    }
+
+    .midone-booking-resource {
+      background-color: var(--midone-surface);
+      overflow-wrap: anywhere;
+    }
+
+    .midone-booking-mobile-list:has(> ul) {
+      padding-block: .375rem .75rem;
+    }
+
+    .midone-booking-detail dl > div {
+      overflow-wrap: anywhere;
+    }
+
+    .midone-booking-form :is(input, select, textarea) {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+
+    @media (max-width: 39.99rem) {
+      .midone-guest-availability {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .midone-note-actions {
+        border-block-start: 1px solid var(--midone-rule);
+        padding-block-start: .5rem;
+      }
+
+      .midone-announcement-toolbar > div {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .midone-announcement-toolbar > div > :first-child {
+        grid-column: 1 / -1;
+      }
+
+      .midone-announcement-actions > button {
+        white-space: normal;
+      }
+    }
+
+    @media (max-width: 22.5rem) {
+      .midone-guest-dual {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    @media (pointer: coarse) {
+      .midone-guest-presets > button {
+        min-block-size: 2.75rem;
+      }
+    }
+  }
+}

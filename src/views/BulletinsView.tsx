@@ -444,7 +444,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               </div>
             </>
           ) : (
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-2.5 sm:p-3 shadow-2xs flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:gap-3">
+            <div className="midone-toolbar rounded-2xl border border-slate-200/90 bg-white p-2.5 sm:p-3 shadow-2xs flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:gap-3">
               <div role="group" aria-label="تاريخ عرض النشرات" className="flex min-w-0 max-w-full max-sm:w-full flex-wrap items-center gap-2">
                 <div className="inline-flex min-w-0 max-w-full max-sm:grow items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 lg:pointer-fine:p-0.5">
                   <button type="button" onClick={() => setDate(addDays(date, -1))} aria-label="اليوم السابق" className="min-h-11 min-w-11 lg:pointer-fine:min-h-9 lg:pointer-fine:min-w-9 inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-white">
@@ -541,7 +541,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                 return (
                   <article key={b.id} className={isClassic
                     ? 'min-w-0 rounded-xl border border-slate-200 bg-white'
-                    : `min-w-0 flex flex-col rounded-2xl border bg-white shadow-2xs transition-colors ${status === 'ON_AIR' ? 'border-red-300/90 ring-1 ring-red-200/60' : 'border-slate-200/90 hover:border-blue-300/80'}`}>
+                    : `midone-work-surface min-w-0 flex flex-col rounded-2xl border bg-white shadow-2xs transition-colors ${status === 'ON_AIR' ? 'border-red-300/90 ring-1 ring-red-200/60' : 'border-slate-200/90 hover:border-blue-300/80'}`}>
                   <button
                     type="button"
                     onClick={() => openRundown(b.id)}
@@ -643,7 +643,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
             {formats.map((f) => (
               <article key={f.id} className={isClassic
                 ? 'bg-white p-4 rounded-2xl border border-slate-200 space-y-2'
-                : 'bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-2.5'}>
+                : 'midone-work-section bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-2.5'}>
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900">{f.name}</h3>

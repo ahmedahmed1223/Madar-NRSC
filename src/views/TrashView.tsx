@@ -41,7 +41,7 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
   if (section && available.has(section)) return <SectionTrashView key={section} section={section} onOpen={onOpen} canPurge={user.role === 'SUPER_ADMIN'} />;
   if (isClassic) {
     return (
-      <section aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
+      <section data-midone-admin="trash" aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
         <h1 id="trash-title" className="text-2xl font-bold text-slate-900">سلة المحذوفات</h1>
         {focusId && <p role="alert" className="text-sm text-slate-700">سلة هذا القسم غير متاحة لحسابك.</p>}
         {available.size === 0 ? (
@@ -61,8 +61,8 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
     );
   }
   return (
-    <section aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:gap-4 sm:p-6">
+    <section data-midone-admin="trash" aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
+      <div data-midone-admin-heading className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:gap-4 sm:p-6">
         <div className="flex min-w-0 items-start gap-3.5">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-blue-200/80 bg-blue-50 text-blue-700" aria-hidden="true">
             <Trash2 className="size-5" />
@@ -175,8 +175,8 @@ function SectionTrashView({ section, onOpen, canPurge }: { section: TrashScreen;
   const btnCls = isClassic ? filterButton : 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-800 shadow-2xs hover:bg-slate-50 disabled:opacity-50';
 
   return (
-    <section aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
-      <div className={isClassic
+    <section data-midone-admin="trash" aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
+      <div data-midone-admin-heading className={isClassic
         ? 'flex flex-wrap items-center justify-between gap-3'
         : 'flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:p-6'}>
         <div className="min-w-0">

@@ -19,6 +19,9 @@ import { MyWorkPanel } from '../components/dashboard/MyWorkPanel';
 import { PWAMobilePrompt } from '../components/common/PWAMobilePrompt';
 import { TodayStatusPanel } from '../components/dashboard/TodayStatusPanel';
 import { OperationalOverview, type OverviewSection } from '../components/dashboard/OperationalOverview';
+import { dashboardNewsAnalytics } from '../components/dashboard/dashboardChartData';
+import { DistributionChart, TrendChart } from '../components/reports/AnalyticCharts';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { DashboardMetrics } from '../components/dashboard/DashboardMetrics';
 import { useDashboardSections } from '../components/dashboard/dashboardSections';
 import { AirDayPreview } from '../components/dashboard/AirDayPreview';
@@ -81,6 +84,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onCreateTask,
   onOpenBulletin,
 }) => {
+  const { style: uiStyle } = useUiStyle();
   useLiveData(['settings', 'roles', 'productionCards', 'requests', 'bulletins', 'media'], 60_000);
   const referenceTime = Date.now();
   const stationZone = apiService.getSettings().defaultTimezone;
@@ -116,6 +120,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const stationDate = new Intl.DateTimeFormat('en-CA', { timeZone: validZone(stationZone), year: 'numeric', month: '2-digit', day: '2-digit' });
   const dayOf = (iso?: string) => (iso && Number.isFinite(Date.parse(iso)) ? stationDate.format(new Date(iso)) : '');
   const newsToday = (newsList || []).filter((n) => dayOf(n.createdAt) === todayKey).length;
+  const newsAnalytics = uiStyle === 'midone' && canOpen('news') ? dashboardNewsAnalytics(newsList, todayKey, dayOf) : undefined;
   const publishedToday = (newsList || []).filter((n) => n.status === 'PUBLISHED' && dayOf(n.publishDate || n.updatedAt) === todayKey).length;
 
   // CRITICAL Priority News
@@ -267,7 +272,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           : null,
       ].filter((m): m is NonNullable<typeof m> => m !== null)
     : [
-        { screen: 'news', label: 'أخبار', period: 'اليوم', value: newsToday, note: `${publishedToday} نُشر اليوم · ${underReviewCount} قيد المراجعة الآن`, tone: 'text-slate-900' },
+        { screen: 'news', label: 'أخبار', period: 'اليوم', value: newsToday, trend: newsAnalytics?.trend.map(point => point.values[0]), trendLabel: 'الأخبار المضافة حسب اليوم خلال آخر 7 أيام', note: `${publishedToday} نُشر اليوم · ${underReviewCount} قيد المراجعة الآن`, tone: 'text-slate-900' },
         { screen: 'breaking', label: 'العاجل على الشريط', period: 'الآن', value: activeBreakingCount, note: `من ${breakingNews.length} عاجل مسجل`, tone: activeBreakingCount ? 'text-red-700' : 'text-slate-900' },
         { screen: 'episodes', label: 'حلقات', period: 'اليوم', value: todayEpisodes.length, note: `${countLabel(upcomingEpisodes.length, { zero: 'لا حلقات قادمة', one: 'حلقة قادمة واحدة', two: 'حلقتان قادمتان', few: 'حلقات قادمة', many: 'حلقة قادمة' })} · ${countLabel(programs.length, { zero: 'لا برامج', one: 'برنامج واحد', two: 'برنامجان', few: 'برامج', many: 'برنامجاً' })}`, tone: 'text-slate-900' },
         { screen: 'tasks', label: 'مهام مفتوحة', period: 'الآن', value: openTasks.length, note: `${overdueTasks} متأخرة · من ${visibleTasks.length} في كل الفترات`, tone: overdueTasks ? 'text-amber-700' : 'text-slate-900' },
@@ -457,6 +462,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <OperationalOverview key={'overview-' + currentUser.id} sections={overview} today={todayKey}
         canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />
       {canShowApprovedMaterial(can, canOpen) && <ApprovedMaterialSummary key={'approved-' + currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} />}
+      {newsAnalytics && <>
+        <TrendChart title="التدفق التحريري · آخر 7 أيام" description="من المواد المتاحة لنطاق عملك، حسب توقيت المحطة. المنشورة هنا هي المواد المنشورة حالياً بتاريخ نشر مسجل." points={newsAnalytics.trend} series={[{ id:'created', label:'أخبار مضافة',tone:'blue' }, { id:'published', label:'أخبار منشورة حالياً',tone:'emerald' }]} unit="مادة" area />
+        <DistributionChart title="حالات الأخبار المتاحة" description="الحالة الحالية لكل مادة، دون تكرار." rows={newsAnalytics.distribution} unit="مادة" />
+      </>}
       </div>
       </div>}
 

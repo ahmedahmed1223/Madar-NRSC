@@ -296,7 +296,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
     onBack={() => setShowFocusUsage(false)} canExport={RbacService.hasPermission(currentUser, 'reports.export')} />;
   if (showWorkLog) return <WorkLogPanel reportOnly onClose={() => setShowWorkLog(false)} />;
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div data-midone-daily="reports" className="space-y-4 sm:space-y-6">
       <CollectionCompletenessNotice state={completeness} label="الحلقات والضيوف والتكليفات" />
       {/* Header with Actions (on paper the sheet heading below replaces it) */}
       <div className="no-print workspace-heading">
@@ -365,7 +365,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
       </div>
 
       {/* Filter & Period Toolbar */}
-      <div role="group" aria-label="تصفية التقارير" className="no-print bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 items-end gap-3 text-xs">
+      <div role="group" aria-label="تصفية التقارير" className="midone-toolbar no-print bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 items-end gap-3 text-xs">
         <div className="col-span-full lg:col-span-2 grid gap-1 min-w-0">
           <span id="reports-period-label" className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
             <Calendar className="w-4 h-4 text-slate-500" aria-hidden="true" /> الفترة
@@ -551,7 +551,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
         );
         return <>
       {/* Top Metric Cards */}
-      <div className={isClassic ? 'grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4' : 'grid grid-cols-2 lg:grid-cols-4 gap-3'}>
+      <div data-midone-kpis className={isClassic ? 'grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4' : 'grid grid-cols-2 lg:grid-cols-4 gap-3'}>
         <Metric
           modern={!isClassic}
           label="معدل نشر الأخبار"
