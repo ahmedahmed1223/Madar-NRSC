@@ -171,8 +171,27 @@ A concrete event-order bug was identified independently: in Node HTTP, the respo
 
 The original browser benchmark blocks the Service Worker **and** uses Playwright request routing, which disables HTTP cache. Its repeat timings mean same-session SPA navigation, not HTTP-cache-enabled returning visits. A supplemental local cache-probe/task workflow is separate, not an official gate. The historical PWA 9.5→9.6 manifest ratio is not actual 9.6→9.7 transfer savings.
 
+## Stable-scope supplemental cache-enabled read-only journeys
+
+Exact published 9.6 versus stable 9.7 build, no Playwright routing, local counter proxy and external-deny proxy, Service Worker blocked. Two independent run orders × two arms × two viewports × three samples = 24 journeys. Each proved the same-origin immutable cache probe caused one server request for two browser fetches; across all cache-enabled reopens, zero hashed asset requests reached the server (77 on every cold login). The independent UI-save experiment was not a valid benchmark because the baseline proxy/fixture had no sync response; ordinary functional save acceptance remains separate. The following values are read-only journey medians, not physical-device or field latency, and do not claim universal improvement.
+
+| Order / CSS width | cold login ms | reopen tasks ms | transfer bytes warm | filter ms | open ms |
+|---|---:|---:|---:|---:|---:|
+| first / 390 | 1206.6 → 1242.9 | 1401.9 → 1592.3 | 36331.0 → 36334.0 | 36.2 → 40.1 | 152.7 → 165.1 |
+| first / 1440 | 1235.0 → 1166.3 | 1102.5 → 1582.9 | 36786.0 → 36779.0 | 42.6 → 46.8 | 178.8 → 160.2 |
+| reverse / 390 | 1243.8 → 1315.6 | 1112.0 → 1136.8 | 36341.0 → 36339.0 | 38.1 → 39.4 | 145.4 → 152.4 |
+| reverse / 1440 | 1276.3 → 1230.1 | 1453.9 → 1156.4 | 36784.0 → 36778.0 | 42.8 → 43.7 | 164.7 → 166.3 |
+
+Mobile cold login/filter/open were slightly slower in both orders, desktop warm reopen varied, and transfer bytes were essentially unchanged. The specific client synchronization/list algorithms and PostgreSQL batch improvements are independently measured; this realistic cache-enabled supplemental run does not establish an overall user latency improvement.
+
+Stable conventional index optional maintenance test first measured +17.07% P95 index-present versus absent in a synthetic 480-write run. A separate declared pair of exact 9.6 and stable 9.7 both passed the existing ≤10% maintenance condition; stdout was suppressed for passing runs, so exact paired values are not available. This is variable lab evidence, not a reason to remove the already active production index. Conventional HTTP search across four sizes and two seeds returned 120,000 correct responses (max P95 248.35 ms/P99 263.59 ms) in the stable official inherited rehearsal 51848657034. The only failed lane was the nonproduction experimental 100k candidate; both seeds exceeded the save budget. Keep that failure visible and defer the advanced serving research.
+
 ## Release scope decision (2026-12-25, 23:09 Gaza)
 
 The owner approved splitting the unsettled advanced indexed serving and compact-sync experiment into a later release. This stable 9.7 candidate starts from the exact published 9.6 source and adds the independently verified UI, synchronization, PWA, audit, folder restoration, and scope fixes. Conventional assigned-task indexing remains as in 9.6, including its existing tests and workflow. The advanced branch and all original eight strict gates remain preserved separately; neither advanced code nor production configuration is enabled by this release. No current production search index is removed or recreated.
 
 Historical measurements above relate to the combined experimental candidate and established isolated modules; the stable-scope exact head requires its own full applicable release tests, canonical search test, version/build/container rollback and field verification. Both local diagnostic 10k experimental arms passed before/after the response-flush correction (legacy +8.4%→+7.3%, aligned +1.1%→−0.3%); a3 production/experimental tests still varied, so do not interpret diagnostic pass as acceptance. The notification-delivery fixture failed at 23:59 station time in a previous official run because its quiet window excludes precisely the end minute. Freeze Date only to an eligible minute within one minute of current time, retaining expiry and all real I/O; the boundary remains explicitly tested, no production logic changed. Targeted SQLite and PostgreSQL: 23/23 each.
+
+### Final stable browser fixture correction
+
+Official stable 93e238 CI, PostgreSQL, container, Academy and graphics succeeded. The complete browser workflow had one failed diary-to-booking test (three shards succeeded). Its fixture used the device calendar date at 21:21 UTC while the application correctly displayed the station’s next day. The same fail reproduced with browser timezone UTC. The fixture now derives the date from station settings, fixes browser Date at 00:30 station time (explicitly a different device calendar date), uses unique repeat IDs, and preserves both existing 45- and 300-minute end-time and explicit-assignee assertions. Three repeat runs passed. No application booking logic or bundle changed; full exact-head official verification is still required.
