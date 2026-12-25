@@ -1091,7 +1091,7 @@ export class NewsroomDatabase {
     // Keep the ordinary archive/report read pool available during search bursts.
     return this.indexedTaskPool ??= new PostgresReadPool(
       this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency,
-      { reuseSql: true, batchSetup: true, prepare: taskLauncherIdentityStatements },
+      { reuseSql: true, batchSetup: true, prepare: taskLauncherIdentityStatements, diagnosticIndexed: true },
     );
   }
 
@@ -1104,6 +1104,12 @@ export class NewsroomDatabase {
       sessionId, userId, databaseId, isCurrentGeneration,
     }), 1_200, admit);
     return admitted && isCurrentGeneration() ? { ...admitted, generation } : null;
+  }
+
+  /** Diagnostic only; never creates a pool or changes the measured request path. */
+  flushIndexedDiagnosticReadStats(): Promise<number[]> {
+    if (!this.indexedTaskPool) throw new Error('No indexed diagnostic readers');
+    return this.indexedTaskPool.flushDiagnosticReadStats();
   }
 
   indexedTaskLauncherSource(): NativeTaskLauncherFixture | undefined {

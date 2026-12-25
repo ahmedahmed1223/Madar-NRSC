@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { compareReadBoundaries } from './indexedTaskLauncherReadIoEvidence.mjs';
 import { warmupRounds } from './indexedTaskLauncherSchedule.mjs';
 import { compareIndexWrites, measureSaveIngress, type SaveStamp } from './indexedTaskLauncherMeasurements';
 import { availableParallelism } from 'node:os';
@@ -33,6 +35,10 @@ type LoadResult = {
   warmupRounds: number;
   measuredMs: number;
   sample: { firstRare: { id: string }; thirdCommon: unknown[] };
+  phaseWindows?: {phase:string;round:number;startedEpochMs:number;endedEpochMs:number}[];
+  driverStartedEpochMs?: number;
+  driverEndedEpochMs?: number;
+  diagnosticReferences?: unknown[][];
 };
 
 // Keep the original, including its budget gate, as a required independent
@@ -217,6 +223,14 @@ async function measure(seed: 'legacy' | 'aligned') {
       const gate = candidate.search.p95 < 500 && candidate.search.p99 < 1000 && saveRatio <= 1.1 &&
         candidate.wrong === 0 && candidate.unavailable === 0;
       const phases = ingress.summarize(results.stamps);
+      const trace = ingress.traceReport(results.stamps);
+      if (trace) {
+        mkdirSync('trace-results', { recursive: true });
+        writeFileSync(`trace-results/${seed}-business-trace.json`, JSON.stringify({...trace,schema,phaseWindows:results.phaseWindows,driverStartedEpochMs:results.driverStartedEpochMs,driverEndedEpochMs:results.driverEndedEpochMs}));
+        console.log('Business trace recorded:', JSON.stringify({ seed, records: trace.records.length,
+          tail: Object.fromEntries(Object.entries(trace.tail).map(([phase, records]) =>
+            [phase, records.map(({ spans, ...timing }) => timing)])) }));
+      }
       console.log('Search HTTP transport:', process.env.MADAR_SEARCH_SHARED_FETCH === '1' ? 'shared fetch' : 'per-account keep-alive');
       expect(candidate.search.n).toBe(ownerCount * rounds);
       expect(candidate.save.n).toBe(rounds);
@@ -240,6 +254,77 @@ async function measure(seed: 'legacy' | 'aligned') {
       }));
       expect(baseline).toMatchObject({ matched: ownerCount * rounds, wrong: 0, unavailable: 0 });
       expect(candidate).toMatchObject({ matched: ownerCount * rounds, wrong: 0, unavailable: 0 });
+      // Supplemental read-only probe, after the original gate measurement. No new
+      // task writes, no fit of the budget or samples; original comparisons remain mandatory.
+      let readerProbeComplete = true;
+      if (process.env.MADAR_SEARCH_READ_IO_TRACE === '1') {
+        const reportPath = `trace-results/${seed}-reader-io.json`;
+        const epoch = () => performance.timeOrigin + performance.now();
+        const appName = 'madar-nrcs-indexed:' + schema;
+        const boundary = async () => {
+          const pids = await db.flushIndexedDiagnosticReadStats();
+          const startedEpochMs = epoch();
+          const { rows } = await sql.query(`
+            SELECT a.pid,a.application_name,a.backend_start::text AS backend_start,a.state,
+              to_jsonb(w) AS wal, (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.object,i.context)
+                FROM pg_stat_get_backend_io(a.pid) i) AS io
+            FROM pg_stat_activity a CROSS JOIN LATERAL pg_stat_get_backend_wal(a.pid) w
+            WHERE a.datname=current_database() AND a.application_name=$1
+            ORDER BY a.pid`,[appName]);
+          return {pids,rows,startedEpochMs,endedEpochMs:epoch()};
+        };
+        try {
+          if (process.env.GITHUB_ACTIONS !== 'true' || new URL(connectionString).pathname !== '/madar_search' ||
+              !results.diagnosticReferences || !results.phaseWindows ||
+              results.phaseWindows.filter(window=>window.phase==='indexed').length !== rounds ||
+              results.phaseWindows.filter(window=>window.phase==='incumbent').length !== rounds ||
+              results.phaseWindows.filter(window=>window.phase==='save-only').length !== rounds)
+            throw new Error('Invalid isolated read diagnostic workload');
+          const activity = async () => (await sql.query(`SELECT
+            md5(COALESCE(string_agg(id || ':' || last_seen_at, ',' ORDER BY id),'')) AS sessions,
+            (SELECT value FROM meta WHERE key='rev') AS rev FROM sessions`)).rows[0];
+          // Renew the same synthetic users' sessions before the diagnostic boundary,
+          // not during measured rounds. Avoid a five-minute presence touch in this probe.
+          for (const actor of actors) actor.cookie=await login(actor.email);
+          const primed=await Promise.all(actors.map(actor=>search(indexed.baseUrl,actor,queries[1])));
+          if(primed.some((response,i)=>response.status!==200||JSON.stringify(response.hits)!==JSON.stringify(results.diagnosticReferences![1][i])))
+            throw new Error('Reader priming unavailable');
+          const earlier = await activity();
+          const before = await boundary();
+          const probeStartedEpochMs = epoch();
+          let matched=0, wrong=0, unavailable=0, businessDispatches=0;
+          const refs=results.diagnosticReferences;
+          const dispatch=db.dispatchBusiness;
+          db.dispatchBusiness=async request=>{businessDispatches++;return dispatch.call(db,request);};
+          try {
+            for (let round=0;round<rounds;round++) {
+              const kind=round%queries.length;
+              const responses=await Promise.all(actors.map(actor=>search(indexed.baseUrl,actor,queries[kind])));
+              responses.forEach((response,i)=>{
+                if(response.status!==200) unavailable++;
+                else if(JSON.stringify(response.hits)!==JSON.stringify(refs[kind][i])) wrong++;
+                else matched++;
+              });
+            }
+          } finally { db.dispatchBusiness=dispatch; }
+          const probeEndedEpochMs = epoch();
+          const after=await boundary();
+          const later=await activity();
+          const sessionChanged=earlier.sessions!==later.sessions, revisionChanged=earlier.rev!==later.rev;
+          const comparison=compareReadBoundaries(before,after,appName);
+          readerProbeComplete=comparison.complete&&matched===ownerCount*rounds&&wrong===0&&unavailable===0&&
+            !sessionChanged&&!revisionChanged&&businessDispatches===0;
+          writeFileSync(reportPath,JSON.stringify({schema,seed,tasks:fixtureSize,rounds,matched,wrong,unavailable,
+            probeStartedEpochMs,probeEndedEpochMs,before,after,comparison,sessionChanged,revisionChanged,businessDispatches,complete:readerProbeComplete}));
+          console.log('Supplemental reader-only I/O probe:',JSON.stringify({seed,rounds,matched,wrong,unavailable,
+            pids:before.pids.length,sessionChanged,revisionChanged,businessDispatches,complete:readerProbeComplete,comparison}));
+        } catch {
+          // Never log arbitrary errors or payloads; preserve other required checks.
+          readerProbeComplete=false;
+          writeFileSync(reportPath,JSON.stringify({schema,seed,complete:false,reason:'probe or boundary failed'}));
+          console.log('Supplemental reader-only I/O probe incomplete:',seed);
+        }
+      }
       // Keep an attested version present throughout the rebuild and rollover.
       const verifyWhileChangingIndex = async (statement: string) => {
         const [, results] = await Promise.all([
@@ -279,6 +364,7 @@ async function measure(seed: 'legacy' | 'aligned') {
         expect([60, 300]).toContain(rounds);
         expect(gate).toBe(true);
       }
+      expect(readerProbeComplete).toBe(true);
     } finally {
       await Promise.all(listeners.map(server => server.close()));
       fixture.close();

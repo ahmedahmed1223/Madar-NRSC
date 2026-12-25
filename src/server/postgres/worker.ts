@@ -25,9 +25,9 @@ export type PostgresResult<T = Record<string, unknown>> = {
   fields: { name: string; dataTypeID: number }[];
 };
 
-export type PostgresResponse =
+export type PostgresResponse = (
   | { ok: true; result?: PostgresResult }
-  | { ok: false; code: string };
+  | { ok: false; code: string }) & { traceMs?: number; traceWindow?: { backendPid: number; startedEpochMs: number; endedEpochMs: number } };
 
 // This function is the entire worker entry point. Keeping its dependencies
 // inside the function allows the same entry point in tsx and the CJS bundle.
@@ -37,7 +37,11 @@ function runPostgresWorker() {
   const options: WorkerOptions = load('node:worker_threads').workerData;
   const signal = new Int32Array(options.signal);
   const { port } = options;
+  // This self-contained eval worker must enforce the same disposable-only gate.
+  const traceEnabled = process.env.NODE_ENV === 'test' && process.env.MADAR_SEARCH_BUSINESS_TRACE === '1' &&
+    /^madar_test_[a-f0-9]{12}$/.test(options.schema) && new URL(options.connectionString).hostname === '127.0.0.1';
   let client: PgClient | undefined;
+  let traceBackendPid: number | undefined;
   let connected = false;
 
   async function connect() {
@@ -61,6 +65,10 @@ function runPostgresWorker() {
     client.on('error', disconnected);
     client.on('end', disconnected);
     await client.connect();
+    if (traceEnabled && /^madar-nrcs-business:madar_test_[a-f0-9]{12}$/.test(options.applicationName)) {
+      // One PID lookup at connection startup, before measured writes. No query or user data is exported.
+      traceBackendPid = Number((await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+    }
     await client.query(`SELECT
       pg_catalog.set_config('statement_timeout', $1, false),
       pg_catalog.set_config('lock_timeout', $2, false),
@@ -78,6 +86,7 @@ function runPostgresWorker() {
   }
 
   port.on('message', async (request: PostgresRequest) => {
+    const traceStartedAt = traceEnabled ? performance.now() : undefined;
     let response: PostgresResponse;
     try {
       if (request.kind === 'connect') {
@@ -108,6 +117,14 @@ function runPostgresWorker() {
         ? rawCode
         : request.kind === 'connect' ? 'CONNECT_FAILED' : 'CONNECTION_LOST';
       response = { ok: false, code };
+    }
+    if (traceStartedAt !== undefined) {
+      const traceEndedAt = performance.now();
+      response.traceMs = traceEndedAt - traceStartedAt;
+      if (traceBackendPid !== undefined && request.kind === 'query' && request.text === 'COMMIT') {
+        response.traceWindow = { backendPid: traceBackendPid, startedEpochMs: performance.timeOrigin + traceStartedAt,
+          endedEpochMs: performance.timeOrigin + traceEndedAt };
+      }
     }
     port.postMessage(response);
     Atomics.store(signal, 0, 1);

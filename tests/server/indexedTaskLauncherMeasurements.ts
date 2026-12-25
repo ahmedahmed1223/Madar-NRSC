@@ -1,4 +1,5 @@
 import { channel } from 'node:diagnostics_channel';
+import { businessTraceChannel, type BusinessTrace } from '../../src/server/postgres/businessTrace';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Client } from 'pg';
 import type { NewsroomDatabase } from '../../src/server/db';
@@ -10,7 +11,7 @@ const p95 = (samples: number[]) => samples.slice().sort((a,b) => a-b)[Math.ceil(
 // One outstanding write per phase in the isolated driver. Use the process-wide
 // monotonic clock, never payloads, cookies or account identifiers.
 export function measureSaveIngress(db: NewsroomDatabase) {
-  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean; httpReaders: number};
+  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean; httpReaders: number; trace?: BusinessTrace};
   let httpReaders = 0;
   const times: Phase[] = [];
   // This fixture has a single outstanding writer, separately from the
@@ -68,12 +69,42 @@ export function measureSaveIngress(db: NewsroomDatabase) {
     response.once('finish', () => { times[slot].end = performance.now(); });
   };
   events.subscribe(onStart);
+  const traceEnabled = process.env.NODE_ENV === 'test' && process.env.MADAR_SEARCH_BUSINESS_TRACE === '1';
+  const traceEvents = channel(businessTraceChannel);
+  const onTrace = (event: unknown) => {
+    const current = times.at(-1);
+    if (!current || current.writer === undefined || current.trace) throw new Error('Unpaired business trace');
+    current.trace = event as BusinessTrace;
+  };
+  if (traceEnabled) traceEvents.subscribe(onTrace);
   return {
     stop: () => {
       events.unsubscribe(onStart);
+      if (traceEnabled) traceEvents.unsubscribe(onTrace);
       db.dispatchBusiness = dispatch;
       db.authenticateIndexedTaskSearch = authenticate;
       db.indexedTaskLauncherSource = source;
+    },
+    traceReport(stamps: SaveStamp[]) {
+      if (!traceEnabled) return undefined;
+      if (stamps.length !== times.length) throw new Error('Unpaired diagnostic trace');
+      const records = stamps.map((stamp, index) => {
+        const timing = times[index];
+        if (!timing.trace || timing.writer === undefined || timing.written === undefined || timing.end === undefined)
+          throw new Error('Missing diagnostic business trace');
+        const commits = timing.trace.spans.filter(span => span.operation === 'COMMIT');
+        const window = commits[0]?.window;
+        if (commits.length !== 1 || !window || !Number.isInteger(window.backendPid) || window.backendPid <= 0 ||
+            !Number.isFinite(window.startedEpochMs) || !Number.isFinite(window.endedEpochMs) ||
+            window.endedEpochMs < window.startedEpochMs) throw new Error('Missing or invalid COMMIT observation window');
+        return { index, phase: stamp.phase, clientMs: stamp.end - stamp.start, businessMs: timing.written - timing.writer,
+          admissionMs: timing.writer - timing.start, responseMs: timing.end - timing.written, overlappingRead: timing.pendingSearch,
+          httpReaders: timing.httpReaders, ...timing.trace };
+      });
+      // Retain every sample, including warmup/independent, and tag the tail without excluding it.
+      const tail = Object.fromEntries(['save-only', 'indexed', 'incumbent', 'separate-control', 'separate-mixed'].map(phase =>
+        [phase, records.filter(record => record.phase === phase).sort((a, b) => b.clientMs - a.clientMs).slice(0, 16)]));
+      return { records, tail };
     },
     summarize(stamps: SaveStamp[]) {
       if (!readAttempts) throw new Error('Indexed reads were not observed');

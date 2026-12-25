@@ -1,45 +1,23 @@
-name: Search load rehearsal
-
+name: Search read-I/O diagnosis (manual only)
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/search-rehearsal.yml'
-      - 'src/server/app.ts'
-      - 'src/server/auth.ts'
-      - 'src/server/dataRead.ts'
-      - 'src/server/db.ts'
-      - 'src/server/indexedTaskLauncherReader.ts'
-      - 'src/server/moduleAccess.ts'
-      - 'src/server/postgres/**'
-      - 'src/server/sync.ts'
-      - 'src/server/taskLauncherReadFence.ts'
-      - 'src/shared/arabicSearch.ts'
-      - 'src/shared/taskLauncherSearch.ts'
-      - 'tests/server/indexedTaskLauncher*.mjs'
-      - 'tests/server/indexedTaskLauncher*.ts'
   workflow_dispatch:
     inputs:
       extended:
-        description: '300-round stability trial for manual runs (all PR gates use 300)'
+        description: 'Explicit opt-in for read-I/O diagnostic on the exact candidate'
         type: boolean
         default: false
-
 permissions:
   contents: read
-
-concurrency:
-  group: search-rehearsal-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  measure:
-    name: PostgreSQL 19 search load (${{ matrix.tasks }} tasks)
+  diagnose:
+    if: inputs.extended
+    name: Role-labelled read I/O (${{ matrix.tasks }} tasks)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        tasks: [10000, 50000, 100000, 500000]
+        tasks: [10000, 500000]
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -51,37 +29,86 @@ jobs:
           - 5432/tcp
         options: >-
           --health-cmd "pg_isready -U madar_search -d madar_search"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
           cache: npm
+      - name: Verify exact candidate base and diagnostic overlay
+        run: |
+          set -euo pipefail
+          BASE=4626fa372703643c94502f6c60e5181450b769b7
+          mkdir trace-artifacts
+          git rev-parse HEAD | tee trace-artifacts/diagnostic-commit.txt
+          git merge-base --is-ancestor "$BASE" HEAD
+          echo "$BASE" > trace-artifacts/candidate-base.txt
+          changed="$(git diff --name-only "$BASE" HEAD)"
+          while IFS= read -r file; do
+            case "$file" in
+              .github/workflows/search-rehearsal.yml|src/server/db.ts|src/server/postgres/businessTrace.ts|src/server/postgres/businessCommands.ts|src/server/postgres/businessDispatcher.ts|src/server/postgres/businessWorker.ts|src/server/postgres/driver.ts|src/server/postgres/worker.ts|src/server/postgres/readPool.ts|tests/server/businessTrace.test.ts|tests/server/indexedTaskLauncherRehearsal.test.ts|tests/server/indexedTaskLauncherMeasurements.ts|tests/server/indexedTaskLauncherLoadDriver.mjs|tests/server/indexedTaskLauncherWaitSampler.mjs|tests/server/indexedTaskLauncherReadIoEvidence.mjs|tests/server/indexedTaskLauncherReadIoEvidence.test.mjs) ;;
+              *) echo "Unexpected diagnostic change: $file" >&2; exit 1 ;;
+            esac
+          done <<< "$changed"
+          git diff "$BASE" HEAD > trace-artifacts/diagnostic-overlay.patch
+          test -z "$(git status --porcelain --untracked-files=no)"
+          { uname -a; node --version; lscpu; free -m; df -h .; cat /proc/loadavg /proc/stat;
+            cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.max 2>/dev/null || true; } > trace-artifacts/environment.txt
       - run: npm ci
-      - name: Measure 50 accounts and verify the save budget
+      - name: Verify diagnostic helpers
+        run: |
+          node --test tests/server/indexedTaskLauncherReadIoEvidence.test.mjs
+          npm test -- tests/server/businessTrace.test.ts
+      - name: Measure original gate and separate read-only attribution probe
         env:
           MADAR_SEARCH_REHEARSAL: '1'
           MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
-          MADAR_SEARCH_REHEARSAL_ROUNDS: ${{ (github.event_name == 'pull_request' || inputs.extended) && '300' || '60' }}
+          MADAR_SEARCH_REHEARSAL_ROUNDS: '300'
           MADAR_SEARCH_ENFORCE_BUDGET: '1'
           MADAR_SEARCH_COMPARE_REVISIONS: '1'
+          MADAR_SEARCH_BUSINESS_TRACE: '1'
+          MADAR_SEARCH_READ_IO_TRACE: '1'
           POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
         run: |
           set -euo pipefail
-          git rev-parse HEAD | tee tested-commit.txt
-          node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
-          npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts | tee search-rehearsal.txt
+          # Disposable service only; enable timing observability, never weaken durability.
+          node --input-type=module -e 'import pg from "pg"; import {setTimeout as delay} from "node:timers/promises"; const uri=process.env.POSTGRES_TEST_URL,u=new URL(uri); if(process.env.GITHUB_ACTIONS!=="true"||u.hostname!=="127.0.0.1"||u.pathname!=="/madar_search")throw Error("Expected disposable service"); const connect=async()=>{const c=new pg.Client({connectionString:uri});await c.connect();return c;}; const verify=async(c,timing)=>{const {rows:[r]}=await c.query("SELECT current_database() AS db,current_setting(\x27server_version_num\x27)::int/10000 AS major,current_setting(\x27fsync\x27) AS fsync,current_setting(\x27full_page_writes\x27) AS fpw,current_setting(\x27synchronous_commit\x27) AS commit,current_setting(\x27track_io_timing\x27) AS io,current_setting(\x27track_wal_io_timing\x27) AS wal,current_setting(\x27data_checksums\x27) AS checksums,current_setting(\x27wal_compression\x27) AS compression,current_setting(\x27wal_sync_method\x27) AS sync_method,to_regprocedure(\x27pg_stat_force_next_flush()\x27) IS NOT NULL AS flush_fn");if(r.db!=="madar_search"||r.major!==19||!r.flush_fn||r.fsync!=="on"||r.fpw!=="on"||r.commit!=="on"||(timing&&(r.io!=="on"||r.wal!=="on")))throw Error("Unexpected settings");console.log(JSON.stringify(r));};let c=await connect();try{await verify(c,false);await c.query("CREATE EXTENSION IF NOT EXISTS pg_trgm");await c.query("ALTER SYSTEM SET track_io_timing TO on");await c.query("ALTER SYSTEM SET track_wal_io_timing TO on");await c.query("SELECT pg_reload_conf()");}finally{await c.end();}await delay(1000);c=await connect();try{await verify(c,true);}finally{await c.end();}' | tee trace-artifacts/timing-settings.txt
+          sample_path="$GITHUB_WORKSPACE/trace-artifacts/wait-samples.json"
+          node tests/server/indexedTaskLauncherWaitSampler.mjs "$sample_path" &
+          sampler_pid=$!
+          trap 'kill -TERM "$sampler_pid" 2>/dev/null || true; wait "$sampler_pid" || true' EXIT
+          for attempt in {1..100}; do
+            [[ -f "$sample_path.ready" ]] && break
+            kill -0 "$sampler_pid" 2>/dev/null || break
+            sleep 0.1
+          done
+          [[ -f "$sample_path.ready" ]] || { echo "Sampler did not start"; exit 1; }
+          failed=0
+          if npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts 2>&1 | tee trace-artifacts/run.txt; then
+            echo pass > trace-artifacts/status
+          else
+            echo fail > trace-artifacts/status
+            failed=1
+          fi
+          kill -TERM "$sampler_pid" 2>/dev/null || failed=1
+          wait "$sampler_pid" || failed=1
+          trap - EXIT
+          for seed in legacy aligned; do
+            for suffix in business-trace reader-io; do
+              p="trace-results/$seed-$suffix.json"
+              if [[ -f "$p" ]]; then cp "$p" trace-artifacts/; else echo "Missing $p"; failed=1; fi
+            done
+          done
+          [[ -f "$sample_path" ]] || failed=1
+          exit "$failed"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: search-load-${{ matrix.tasks }}-${{ github.event.pull_request.head.sha || github.sha }}
-          path: |
-            tested-commit.txt
-            search-rehearsal.txt
-          retention-days: 14
+          name: search-role-io-${{ matrix.tasks }}-${{ github.sha }}
+          path: trace-artifacts
+          retention-days: 7

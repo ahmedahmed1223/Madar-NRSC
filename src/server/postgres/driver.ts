@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from 'node:worker_threads';
 import { compilePostgresStatement } from './statements';
+import { dbTraceActive, recordDbTrace } from './businessTrace';
 import { postgresWorkerSource, type PostgresRequest, type PostgresResponse, type PostgresResult, type WorkerOptions } from './worker';
 
 type PostgresOptions = { schema?: string; acquireAppLock?: boolean; timeoutMs?: number; applicationName?: string };
@@ -97,6 +98,7 @@ export class PostgresDatabase {
 
   private request(request: PostgresRequest): PostgresResult | undefined {
     if (!this.open) throw new PostgresError('CONNECTION_LOST');
+    const traceStartedAt = dbTraceActive() ? performance.now() : undefined;
     Atomics.store(this.signal, 0, 0);
     this.port.postMessage(request);
     const deadline = performance.now() + (this.startupMigration ? 120_000 : this.timeoutMs);
@@ -116,6 +118,9 @@ export class PostgresDatabase {
     if (!response) {
       this.dispose();
       throw new PostgresError('CONNECTION_LOST');
+    }
+    if (traceStartedAt !== undefined && response.traceMs !== undefined && 'text' in request) {
+      recordDbTrace(request.text, performance.now() - traceStartedAt, response.traceMs, response.traceWindow);
     }
     if (response.ok === false) {
       if (response.code === 'CONNECTION_LOST') this.dispose();

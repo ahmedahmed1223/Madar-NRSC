@@ -66,6 +66,10 @@ async function search(url, actor, query, dispatched) {
 }
 
 const stamps = [];
+const phaseWindows = [];
+const epoch = () => performance.timeOrigin + performance.now();
+const traceWindows = process.env.MADAR_SEARCH_READ_IO_TRACE === '1';
+const driverStartedEpochMs = epoch();
 async function save(phase, index, url = candidateUrl) {
   const stamp = await timedSave(url, writer, phase, index);
   stamps.push(stamp);
@@ -129,12 +133,14 @@ const schedule = buildRehearsalSchedule(rounds);
 async function runRound(entry, samples) {
   const prefix = entry.warmup ? 'warmup-' : '';
   for (const phase of entry.order) {
+    const startedEpochMs = epoch();
     if (phase === 'save-only') {
       samples.controls.push(await save(prefix + phase, entry.id));
     } else {
       const url = phase === 'incumbent' ? baselineUrl : candidateUrl;
       await mixedRound(samples[phase], prefix + phase, url, entry.id, entry.queryIndex);
     }
+    if (traceWindows) phaseWindows.push({phase: prefix + phase, round:entry.id, startedEpochMs, endedEpochMs:epoch()});
   }
 }
 for (const entry of schedule.filter(entry => entry.warmup)) await runRound(entry, warmup);
@@ -171,8 +177,9 @@ async function separateWriter() {
     for (let round = 0; round < rounds; round++) {
       const position = round % 3;
       const kind = Math.floor(round / 3) % queries.length;
-      const control = async () => controls.push(await write('separate-control', round));
+      const control = async () => {const startedEpochMs=epoch();controls.push(await write('separate-control',round));if(traceWindows)phaseWindows.push({phase:'separate-control',round,startedEpochMs,endedEpochMs:epoch()});};
       if (round % 2 === 0) await control();
+      const startedEpochMs = epoch();
       const pending = [];
       for (let i = 0; i <= actors.length; i++) {
         if (i === position * actors.length / 2) {
@@ -185,6 +192,7 @@ async function separateWriter() {
         }));
       }
       await Promise.all(pending);
+      if (traceWindows) phaseWindows.push({phase:"separate-mixed",round,startedEpochMs,endedEpochMs:epoch()});
       if (round % 2 !== 0) await control();
     }
     return {control: distribution(controls), saves: distribution(byPosition.flat()),
@@ -205,4 +213,5 @@ parentPort.postMessage({
   warmupRounds,
   measuredMs,
   sample: { firstRare: references[1][0][0], thirdCommon: references[0][2] },
+  ...(traceWindows ? {phaseWindows,driverStartedEpochMs,driverEndedEpochMs:epoch(),diagnosticReferences:references} : {}),
 });

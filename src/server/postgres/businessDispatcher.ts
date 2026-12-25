@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { channel } from 'node:diagnostics_channel';
+import { businessTraceChannel, businessTraceEnabled, summarizeBusinessTrace } from './businessTrace';
 import { Worker } from 'node:worker_threads';
 import type { Operations } from './businessOperations';
 import { DatabaseMaintenanceBusy } from '../databaseMaintenance';
@@ -31,7 +33,8 @@ export class PostgresBusinessDispatcher {
   dispatch<K extends keyof Operations>(request: PostgresWork<K>) {
     if (this.closed || this.pending >= 96) throw new DatabaseMaintenanceBusy('PostgreSQL business writer is busy');
     this.pending++;
-    const work = this.queue.then(() => this.run(request));
+    const queuedAt = businessTraceEnabled(this.options.schema, this.options.connectionString) ? performance.now() : undefined;
+    const work = this.queue.then(() => this.run(request, queuedAt));
     this.queue = work.then(() => {}, () => {});
     return work.finally(() => { this.pending--; });
   }
@@ -54,7 +57,7 @@ export class PostgresBusinessDispatcher {
     return worker;
   }
 
-  private async run<K extends keyof Operations>(request: PostgresWork<K>): Promise<BusinessOutput> {
+  private async run<K extends keyof Operations>(request: PostgresWork<K>, queuedAt?: number): Promise<BusinessOutput> {
     if (this.closed) throw new DatabaseMaintenanceBusy('PostgreSQL business writer is closed');
     const worker = this.worker ?? await this.start();
     // A killed worker cannot prove whether PostgreSQL received COMMIT. No transport retry is safe.
@@ -72,7 +75,13 @@ export class PostgresBusinessDispatcher {
         else if (result?.ok === false && result.status && result.message) reject(new BusinessWriteError(result.status, result.message, result.code));
         else reject(unknown());
       };
-      const onMessage = (response: BusinessResponse) => finish(response);
+      let sentAt = 0;
+      const onMessage = (response: BusinessResponse) => {
+        if (queuedAt !== undefined && response.trace) {
+          channel(businessTraceChannel).publish(summarizeBusinessTrace(queuedAt, sentAt, performance.now(), response.trace));
+        }
+        finish(response);
+      };
       const onLost = () => {
         if (this.worker === worker) this.worker = undefined;
         finish(undefined, unknown());
@@ -85,7 +94,10 @@ export class PostgresBusinessDispatcher {
       worker.once('message', onMessage);
       worker.once('error', onLost);
       worker.once('exit', onLost);
-      try { worker.postMessage(request); }
+      try {
+        if (queuedAt !== undefined) sentAt = performance.now();
+        worker.postMessage(request);
+      }
       catch { onLost(); }
     });
   }
