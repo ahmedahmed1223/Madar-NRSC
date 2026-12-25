@@ -1,9 +1,10 @@
+import { createIndexedTaskSearchMetrics, type ProductionTaskSearch } from './indexedTaskServing';
 import { createDatabaseAssignedTaskShadowPilot } from './assignedTaskShadowPilot';
 import { rosterCenterRouter } from './rosterCenter';
 import { rosterLeavesRouter } from './rosterLeaves';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
+import { readAssignedTaskSnapshot, readFreshAssignedTaskAuthority, topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
 import { readDepartmentTaskLauncherSnapshot, readFreshDepartmentTaskLauncherAuthority } from './postgres/departmentTaskLauncherSearch';
 import { createIndexedTaskLauncherReader, createSearchIngress, createTaskSearchSaveGate, queueIndexedTaskLauncherReads, createSearchPrechecks } from './indexedTaskLauncherReader';
 import { bookingSuggestion } from './bookingSuggestion';
@@ -227,15 +228,22 @@ function securityHeaders(config: AppConfig) {
 export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   taskLauncherTestReader?: TaskLauncherTestReader;
   nativeTaskLauncherFixture?: NativeTaskLauncherFixture;
+  productionTaskSearch?: ProductionTaskSearch;
   evidenceReplay?: EvidenceReplay;
   evidenceLocalScorer?: EvidenceLocalScorer;
 }) {
   const app = express();
   initializeTrashRetention(db);
-  const indexedSearch = !config.isProduction && config.experimentalAssignedTaskSearch && db.engine === 'postgresql';
+  const experimentalIndexedSearch = !config.isProduction && config.experimentalAssignedTaskSearch && db.engine === 'postgresql';
+  const productionTaskSearch = config.isProduction && config.indexedTaskSearchServing.mode !== 'off' &&
+    db.engine === 'postgresql' && options?.productionTaskSearch?.enabled() ? options.productionTaskSearch : undefined;
+  const indexedSearch = experimentalIndexedSearch || !!productionTaskSearch;
+  const searchEnabled = () => experimentalIndexedSearch || productionTaskSearch?.enabled() === true;
+  const searchMetrics = productionTaskSearch && createIndexedTaskSearchMetrics();
+  if (searchMetrics) app.locals.indexedTaskSearchMetrics = searchMetrics.snapshot;
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
     config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined,
-    config.experimentalTaskBlockedLedger, indexedSearch, config.experimentalGraphicsStudioDrafts);
+    config.experimentalTaskBlockedLedger, experimentalIndexedSearch, config.experimentalGraphicsStudioDrafts);
   const updates = createAppUpdates(config.updates, db);
   const broadcastActive = () => db.listCollection('onAir').some(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(String(row.d?.status)));
   let draining = false;
@@ -250,7 +258,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   const searchSaveGate = indexedSearch
     ? createTaskSearchSaveGate() : undefined;
   const prechecks = searchSaveGate && createSearchPrechecks();
-  if (searchSaveGate && !options?.nativeTaskLauncherFixture) {
+  // Canary admissions begin only after parsing the account hint. Do not
+  // change the raw HTTP scheduling/queue of unrelated newsroom accounts.
+  const wholePathIngress = experimentalIndexedSearch ||
+    (!!productionTaskSearch && config.indexedTaskSearchServing.mode === 'eligible');
+  if (wholePathIngress && searchSaveGate && !options?.nativeTaskLauncherFixture) {
     const ingress = createSearchIngress(searchSaveGate, TASK_LAUNCHER_BUDGET_MS);
     // Keep the Express listener and its error handling. Route only the
     // experimental HTTP listener through admission before Express setup.
@@ -258,11 +270,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     app.listen = (...args: unknown[]) => {
       const server: import('node:http').Server = Reflect.apply(listen, app, args);
       server.off('request', app);
-      server.on('request', (req, res) => ingress.schedule(req, res, () => app(req, res)));
+      server.on('request', (req, res) => searchEnabled() ? ingress.schedule(req, res, () => app(req, res)) : app(req, res));
       return server;
     };
     app.post('/api/v1/data/task-launcher-search', (req, res, next) => {
       const arrival = ingress.take(req);
+      if (!searchEnabled()) return next();
       if (arrival) {
         res.locals.searchDeadline = arrival.deadline;
         res.locals.searchBusy = arrival.busy;
@@ -342,8 +355,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   });
   app.use('/api', createRateLimiter({ windowMs: 60_000, max: config.rateLimitPerMinute * 10,
     key: req => req.ip || 'unknown', message: 'عدد كبير من الطلبات من هذه الشبكة، حاول لاحقاً' }));
-  if (searchSaveGate) app.post('/api/v1/data/task-launcher-search', (_req, res, next) => {
-    if (!res.locals.searchBusy) return next();
+  if (wholePathIngress && searchSaveGate) app.post('/api/v1/data/task-launcher-search', (_req, res, next) => {
+    if (!res.locals.searchBusy || !searchEnabled()) return next();
+    searchMetrics?.record('nativeUnavailable');
     res.setHeader('Cache-Control', 'no-store').status(503)
       .json({ success: false, code: 'TASK_LAUNCHER_SEARCH_UNAVAILABLE' });
   });
@@ -373,7 +387,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   };
   if (searchSaveGate) app.post('/api/v1/data/sync', (req, _res, next) => {
     const ops = req.body?.ops;
-    if (!Array.isArray(ops) || !ops.length || ops.length > MAX_OPS_PER_REQUEST) return next();
+    if (!searchEnabled() || !Array.isArray(ops) || !ops.length || ops.length > MAX_OPS_PER_REQUEST) return next();
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return next();
     // Provisional priority covers synchronous authentication and validation.
@@ -384,22 +398,26 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   let indexedAdmissions = 0;
   app.use('/api', async (req, res, next) => {
     const token = req.method === 'POST' && req.path === '/v1/data/task-launcher-search' &&
-      indexedSearch && !options?.nativeTaskLauncherFixture
+      searchEnabled() && !options?.nativeTaskLauncherFixture
       ? parseCookies(req.headers.cookie)[SESSION_COOKIE] : undefined;
     const userId = req.body?.scope?.userId;
     const databaseId = req.body?.scope?.dbId;
     if (!token || typeof userId !== 'string' || !ENTITY_ID_PATTERN.test(userId) ||
-        typeof databaseId !== 'string' || !databaseId || databaseId.length > 128) {
+        typeof databaseId !== 'string' || !databaseId || databaseId.length > 128 ||
+        (productionTaskSearch && !productionTaskSearch.matchesHint(userId, databaseId))) {
       return authenticate(req, res, next);
     }
-    const unavailable = () => res.setHeader('Cache-Control', 'no-store').status(503)
-      .json({ success: false, code: 'TASK_LAUNCHER_SEARCH_UNAVAILABLE' });
+    const unavailable = () => {
+      searchMetrics?.record('nativeUnavailable');
+      return res.setHeader('Cache-Control', 'no-store').status(503)
+        .json({ success: false, code: 'TASK_LAUNCHER_SEARCH_UNAVAILABLE' });
+    };
     if (indexedAdmissions >= 50) return unavailable();
     indexedAdmissions++;
     try {
       const admissionDeadline = res.locals.searchDeadline ?? performance.now() + TASK_LAUNCHER_BUDGET_MS;
       const admit = async () => {
-        if (req.aborted || res.destroyed || performance.now() >= admissionDeadline) return false;
+        if (req.aborted || res.destroyed || !searchEnabled() || performance.now() >= admissionDeadline) return false;
         return !searchSaveGate || await searchSaveGate.waitUntilIdle(admissionDeadline);
       };
       const release = await prechecks?.acquire(admissionDeadline, res);
@@ -411,11 +429,18 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
         try {
           if (!await admit()) return undefined;
           // Pool checkout may finish after another foreground writer arrived.
-          return await db.authenticateIndexedTaskSearch(sessionIdFromToken(token), userId, databaseId, admit);
+          return await db.authenticateIndexedTaskSearch(sessionIdFromToken(token), userId, databaseId, admit, !!productionTaskSearch);
         } finally { release(); }
       })();
       if (req.aborted || res.destroyed) return;
       if (admitted === undefined || performance.now() >= admissionDeadline) return unavailable();
+      if (productionTaskSearch) {
+        // A positive native precheck must never fall back with its old principal.
+        if (!searchEnabled() || (admitted && admitted.generation !== db.generation)) return unavailable();
+        // Unknown topology/session, or account moved out of the canary station:
+        // ordinary authentication is performed afresh before the canonical path.
+        if (admitted && !productionTaskSearch.matchesAuth(admitted.auth, admitted.databaseId)) return authenticate(req, res, next);
+      }
       if (!admitted || admitted.generation !== db.generation) return authenticate(req, res, next);
       // This identity belongs to this request and database generation. The
       // indexed route still re-establishes authorization before release.
@@ -766,15 +791,33 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     ? createIndexedTaskLauncherReader(() => nativeFixture)
     : undefined;
   const indexedReader = indexedSearch && !nativeTestReader && !testReader ? (() => {
-    const source = () => db.indexedTaskLauncherSource();
-    const assignedSearch = createIndexedTaskLauncherReader(source, searchSaveGate);
+    const source = (): NativeTaskLauncherFixture | undefined => {
+      const native = searchEnabled() ? db.indexedTaskLauncherSource() : undefined;
+      if (!native || !productionTaskSearch) return native;
+      return { ...native, isCurrent: () => native.isCurrent() && productionTaskSearch.enabled(),
+        readBefore: (read, deadline, admit) => native.readBefore(read, deadline, async () =>
+          productionTaskSearch.enabled() && (!admit || await admit()) && productionTaskSearch.enabled()) };
+    };
+    const assignedSearch = createIndexedTaskLauncherReader(source, searchSaveGate, productionTaskSearch ? {
+      snapshot: (session, bound, query) => readAssignedTaskSnapshot(session, bound, query, false, true),
+      authority: (pool, bound, deadline) => readFreshAssignedTaskAuthority(pool, bound, deadline, false, true),
+    } : undefined);
     const departmentSearch = createIndexedTaskLauncherReader(source, searchSaveGate, {
       snapshot: readDepartmentTaskLauncherSnapshot, authority: readFreshDepartmentTaskLauncherAuthority,
     });
     return {
       verifiedDatabaseId: verifiedIndexedDatabaseId,
-      appliesTo: (auth: AuthContext) => !!verifiedIndexedDatabaseId(auth) || topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
-      departmentAppliesTo: (auth: AuthContext) => auth.moduleAllowed?.('tasks') === true && !!auth.departmentTaskMembers?.(),
+      appliesTo: (auth: AuthContext) => productionTaskSearch ? !!verifiedIndexedDatabaseId(auth) :
+        !!verifiedIndexedDatabaseId(auth) || topologySupportsAssignedSearch(db.getRow('settings', SINGLETON_ID)?.d ?? null, auth.user),
+      departmentAppliesTo: (auth: AuthContext) => experimentalIndexedSearch && auth.moduleAllowed?.('tasks') === true && !!auth.departmentTaskMembers?.(),
+      ...(productionTaskSearch ? {
+        wasAdmitted: (auth: AuthContext) => indexedAuth.has(auth),
+        canRelease: (auth: AuthContext) => {
+          const databaseId = verifiedIndexedDatabaseId(auth);
+          return !!databaseId && productionTaskSearch.matchesAuth(auth, databaseId);
+        },
+        record: searchMetrics?.record,
+      } : {}),
       search: queueIndexedTaskLauncherReads(input => input.departmentScoped ? departmentSearch(input) : assignedSearch(input)),
     };
   })() : undefined;
@@ -917,7 +960,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     const finish = searchSaveGate?.startWrite();
     try {
       const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
-      const markers = indexedSearch ? db.syncResponseMetadata() : { rev: db.currentRev(), dbId: db.dbId };
+      const markers = experimentalIndexedSearch ? db.syncResponseMetadata() : { rev: db.currentRev(), dbId: db.dbId };
       res.json({ success: true, ...markers, results });
     } finally {
       // Give the write response a turn to flush before waking a burst of

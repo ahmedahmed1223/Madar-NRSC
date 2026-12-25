@@ -1,3 +1,5 @@
+import type { AppConfig } from './config';
+import { createProductionTaskSearch, productionTaskSearchStopped, type ProductionTaskSearch } from './indexedTaskServing';
 import type { ChatMessage, ChatPin } from '../shared/chat';
 import { ADMIN_SESSION_ACTIONS, type AdminSessionAction } from '../shared/adminSessions';
 import { CHAT_PRESENCE_HEARTBEAT_MS, CHAT_PRESENCE_ONLINE_MS, type ChatPresence } from '../shared/chatPresence';
@@ -10,7 +12,7 @@ import { PostgresBusinessDispatcher } from './postgres/businessDispatcher';
 import { DatabaseMaintenance, DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
 import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
-import { indexedTaskLauncherConcurrency, readIndexedTaskLauncherAuth, taskLauncherIdentityStatements } from './postgres/assignedTaskSearchCandidate';
+import { assignedTaskSearchIndexFingerprint, assignedTaskSearchIndexName, postgres19IndexDefinitionSha256, indexedTaskLauncherConcurrency, readIndexedTaskLauncherAuth, taskLauncherIdentityStatements } from './postgres/assignedTaskSearchCandidate';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
 import type { AuditLog, User, EditorialTask } from '../types';
 import crypto from 'crypto';
@@ -1095,14 +1097,40 @@ export class NewsroomDatabase {
     );
   }
 
-  async authenticateIndexedTaskSearch(sessionId: string, userId: string, databaseId: string, admit?: () => Promise<boolean>) {
+  async attestProductionTaskSearch(config: AppConfig): Promise<ProductionTaskSearch | undefined> {
+    const mode = config.indexedTaskSearchServing;
+    const schema = this.postgresSchema;
+    const reader = this.readPool;
+    if (!config.isProduction || mode.mode === 'off' || this.engine !== 'postgresql' || !schema || !reader ||
+        this.maintenance.paused || productionTaskSearchStopped(config.dataDir)) return;
+    const generation = this.generation;
+    const current = () => this.engine === 'postgresql' && this.postgresSchema === schema &&
+      this.generation === generation && this.readPool === reader && !this.maintenance.paused;
+    try {
+      const rows = await this.readSnapshot(session => session.all<{
+        schema: string; db_id: string; definition: string; relation: string;
+      }>(`SELECT current_schema() AS schema,(SELECT value FROM meta WHERE key='db_id') AS db_id,
+          pg_get_indexdef(i.indexrelid) AS definition, format('%I.%I', ns.nspname, t.relname) AS relation
+        FROM pg_index i JOIN pg_class n ON n.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid
+        JOIN pg_namespace ns ON ns.oid=t.relnamespace
+        WHERE i.indrelid='entities'::regclass AND ns.nspname=current_schema() AND n.relname=?
+          AND i.indisready AND i.indisvalid AND i.indislive AND NOT pg_is_in_recovery()
+          AND current_setting('server_version_num')::integer / 10000=19`, assignedTaskSearchIndexName), 1200);
+      const evidence = rows.length === 1 ? rows[0] : undefined;
+      if (!evidence || evidence.schema !== schema || !evidence.db_id || !current() ||
+          assignedTaskSearchIndexFingerprint(evidence.definition, evidence.relation) !== postgres19IndexDefinitionSha256) return;
+      return createProductionTaskSearch(mode, evidence.db_id, generation, current, config.dataDir);
+    } catch { return; } // No DDL or startup failure; retain the canonical service.
+  }
+
+  async authenticateIndexedTaskSearch(sessionId: string, userId: string, databaseId: string, admit?: () => Promise<boolean>, productionServing = false) {
     const pool = this.indexedTaskSearchPool();
     if (!pool) return null;
     const generation = this.generation;
     const isCurrentGeneration = () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused;
     const admitted = await pool.read(session => readIndexedTaskLauncherAuth(session, {
       sessionId, userId, databaseId, isCurrentGeneration,
-    }), 1_200, admit);
+    }, productionServing), 1_200, admit);
     return admitted && isCurrentGeneration() ? { ...admitted, generation } : null;
   }
 

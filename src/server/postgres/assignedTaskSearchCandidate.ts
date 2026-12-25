@@ -63,6 +63,8 @@ type PrincipalRow = {
   index_relation?: string | null; primary_definition?: string | null; replacement_definition?: string | null;
 };
 const ROW_BUDGET = 256;
+export const assignedTaskSearchEligibilitySQL = `SELECT 1 AS excess FROM entities
+  WHERE ${live} AND ${owner}=? ORDER BY position,id OFFSET ${ROW_BUDGET} LIMIT 1`;
 // Read the bounded candidate set in one seek for most owners. An owner with
 // exactly ROW_BUDGET rows still needs a one-row cursor probe for completeness.
 export const assignedTaskSearchPageSize = ROW_BUDGET;
@@ -102,6 +104,7 @@ const indexEvidenceSql = `CROSS JOIN (
   JOIN pg_namespace ns ON ns.oid=t.relnamespace
   WHERE i.indrelid='entities'::regclass AND n.relname IN ('${assignedTaskSearchIndexName}', '${assignedTaskSearchReplacementIndexName}')
     AND i.indisready AND i.indisvalid AND i.indislive
+    AND NOT pg_is_in_recovery()
     AND current_setting('server_version_num')::integer / 10000 = 19
 ) AS evidence`;
 
@@ -164,15 +167,24 @@ async function principal(s: AsyncReadSession, b: TaskLauncherBinding, withIndex 
 /** A positive precheck can use asynchronous request authentication for this narrow route.
  * Unsupported roles and sessions due for presence updates use normal authentication. */
 export async function readIndexedTaskLauncherAuth(
-  session: AsyncReadSession, bound: TaskLauncherBinding,
+  session: AsyncReadSession, bound: TaskLauncherBinding, productionServing = false,
 ): Promise<{ auth: AuthContext; databaseId: string } | null> {
-  const current = await principal(session, bound);
+  const current = await principal(session, bound, productionServing);
   const row = current?.row;
   const expiresAt = Date.parse(row?.expires_at ?? '');
   if (!current?.stationConfigured || !row || !Number.isFinite(expiresAt) ||
       current.auth.user.isActive !== true || !row.credential_present ||
       row.must_change_password !== 0 || expiresAt <= row.now_ms ||
       !(row.now_ms - Date.parse(row.last_seen_at) < SESSION_TOUCH_INTERVAL_MS)) return null;
+  if (productionServing) {
+    // Resolve the known oversized portfolio before any native answer proof.
+    // No result/authority is reused by the canonical fallback. An unknown or
+    // missing index after boot fails closed, rather than broadening the scan.
+    if (!attestedIndex(row, true) || !bound.isCurrentGeneration()) throw new Error('Indexed search preflight unavailable');
+    const excess = await session.all<{ excess: number }>(assignedTaskSearchEligibilitySQL, bound.userId);
+    if (!bound.isCurrentGeneration()) throw new Error('Indexed search preflight unavailable');
+    if (excess.length) return null;
+  }
   return { auth: current.auth, databaseId: row.db_id };
 }
 
@@ -194,10 +206,10 @@ export function planUsesPrimaryAssignedTaskIndex(raw: unknown): boolean {
     return Array.isArray(parsed) && parsed.length === 1 && inspect(parsed[0]?.Plan) && matched;
   } catch { return false; }
 }
-async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,known?:{auth:AuthContext;row:PrincipalRow},shadowPilot=false):Promise<Result> {
+async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,known?:{auth:AuthContext;row:PrincipalRow},shadowPilot=false,primaryOnly=false):Promise<Result> {
   const actor=known ?? await principal(s,b,true);
   if(!actor)return unsupported;
-  if(!attestedIndex(actor.row, shadowPilot))return unavailable;
+  if(!attestedIndex(actor.row, shadowPilot || primaryOnly))return unavailable;
   const {auth}=actor;
   let seek:Row|undefined;
   const hits:TaskLauncherHit[]=[];
@@ -268,25 +280,26 @@ async function readStampedPrincipal(s: AsyncReadSession, bound: TaskLauncherSnap
  * caller's existing, already attested pool. No prior stamp, hit query, or row
  * lock is used. Consumers must honor both result and admission drain. */
 export function readFreshAssignedTaskAuthority(
-  pool: Pick<PostgresReadPool, 'readBefore'>, bound: TaskLauncherSnapshotBinding, deadlineAt: number, shadowPilot = false,
+  pool: Pick<PostgresReadPool, 'readBefore'>, bound: TaskLauncherSnapshotBinding, deadlineAt: number, shadowPilot = false, primaryOnly = false,
 ): { result: Promise<LauncherStamp | undefined>; drained: Promise<void> } {
   return pool.readBefore(async session => {
-    const established = await readStampedPrincipal(session, bound, shadowPilot, shadowPilot);
-    if (!established || (shadowPilot && !attestedIndex(established.row, true))) return undefined;
+    const requirePrimary = shadowPilot || primaryOnly;
+    const established = await readStampedPrincipal(session, bound, requirePrimary, shadowPilot);
+    if (!established || (requirePrimary && !attestedIndex(established.row, true))) return undefined;
     return established.stamp;
   }, deadlineAt, shadowPilot ? async () => bound.isCurrentGeneration() : undefined);
 }
 
 /** Capture the matched actor and candidate rows in the caller's same RR transaction.
  * This is in-process evidence only; it does not authorize a response or accept a client stamp. */
-export async function readAssignedTaskSnapshot(s: AsyncReadSession, bound: TaskLauncherSnapshotBinding, query: string, shadowPilot = false): Promise<LauncherSnapshot> {
+export async function readAssignedTaskSnapshot(s: AsyncReadSession, bound: TaskLauncherSnapshotBinding, query: string, shadowPilot = false, primaryOnly = false): Promise<LauncherSnapshot> {
   if (!validSnapshotBinding(bound) ||
       typeof query !== 'string' || query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH ||
       query !== query.trim()) return unavailable;
   try {
     const established = await readStampedPrincipal(s, bound, true, shadowPilot);
     if (!established) return unavailable;
-    const result = await readOnce(s, bound, query, established, shadowPilot);
+    const result = await readOnce(s, bound, query, established, shadowPilot, primaryOnly);
     if (result.kind !== 'complete' || !bound.isCurrentGeneration()) return unavailable;
     return { kind: 'complete', hits: result.hits, stamp: established.stamp };
   } catch {

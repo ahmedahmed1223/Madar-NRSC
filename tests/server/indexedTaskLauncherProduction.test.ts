@@ -1,0 +1,149 @@
+import { Client } from 'pg';
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, it, vi } from 'vitest';
+import type { NativeTaskLauncherFixture } from '../../src/server/db';
+import { createApp } from '../../src/server/app';
+import { loadConfig } from '../../src/server/config';
+import { assignedTaskSearchCandidateDDL, assignedTaskSearchReplacementIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
+import { createTestServer, DEMO_PASSWORD, loginAgent, listen } from '../helpers';
+import { hashPassword } from '../../src/server/auth';
+
+it.skipIf(process.env.TEST_DATABASE_ENGINE !== 'postgresql')('serves real production native answers only after exact index attestation and canary binding, and stops on kill or restart', async () => {
+  const fixture = await createTestServer();
+  const { db, dir } = fixture;
+  const sql = new Client({ connectionString: process.env.POSTGRES_TEST_URL });
+  await sql.connect();
+  try {
+    expect(db.postgresSchema).toMatch(/^madar_test_[a-f0-9]{12}$/);
+    await sql.query(`SET search_path TO "${db.postgresSchema}"`);
+    const reporter = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+    const password = await hashPassword(DEMO_PASSWORD);
+    const users = ['serving-account-one','serving-account-two'].map(id => {
+      const data = { ...reporter.d, id, email: `${id}@example.test`, stationId:'gaza', isActive:true,
+        customPermissions: ['work.assigned_only', 'tasks.view', '!tasks.create_assign', '!cards.manage'] };
+      db.writeRow('users', id, data, 0, null);
+      db.setPassword(id, data.email, password, false);
+      return db.getRow('users',id)!;
+    });
+    const [user, other] = users;
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d, stations: [{id:'gaza',name:'غزة',linkedIds:[]}], moduleAccess: {} }, settings.p, null);
+    db.writeRow('tasks', 'serving-fixture', {id:'serving-fixture', title:'اختبار البحث المفهرس', status:'TODO', stationId:'gaza', assigneeId:user.id},0,null);
+    const env = { NODE_ENV:'production', DATA_DIR:dir, DATABASE_ENGINE:'postgresql', POSTGRES_URL:process.env.POSTGRES_TEST_URL,
+      POSTGRES_SCHEMA:db.postgresSchema, ALLOW_DEMO_IN_PRODUCTION:'true', COOKIE_SECURE:'false', RATE_LIMIT_PER_MINUTE:'100000' };
+    const config = loadConfig({...env,INDEXED_TASK_SEARCH_SERVING:'canary',INDEXED_TASK_SEARCH_CANARY:JSON.stringify({userId:user.id,dbId:db.dbId,stationId:'gaza',expiresAt:new Date(Date.now()+15*60_000).toISOString()})});
+    const boot = async (cfg=config) => createApp(db, cfg, { productionTaskSearch: await db.attestProductionTaskSearch(cfg) }).app;
+    const query = (agent:Awaited<ReturnType<typeof loginAgent>>, userId=user.id, query='اختبار البحث المفهرس') => agent.post('/api/v1/data/task-launcher-search').set('X-NRCS-Client','web').send({scope:{userId,dbId:db.dbId},query});
+    // Missing, wrong definition, and explicitly OFF must be canonical.
+    let app = await boot();
+    let actor = await loginAgent(app,user.d.email);
+    expect((await query(actor).expect(200)).body.hits).toMatchObject([{id:'serving-fixture'}]);
+    expect(app.locals.indexedTaskSearchMetrics).toBeUndefined();
+    await sql.query('CREATE INDEX idx_g03_assigned_task_seek ON entities (id)');
+    expect(await db.attestProductionTaskSearch(config)).toBeUndefined();
+    await sql.query('DROP INDEX idx_g03_assigned_task_seek');
+    await sql.query(assignedTaskSearchCandidateDDL(false));
+    const inactive = await boot(loadConfig(env));
+    expect(inactive.locals.indexedTaskSearchMetrics).toBeUndefined();
+    app = await boot();
+    expect(app.listen).toBe(inactive.listen); // No global raw listener wrapper in canary.
+    actor = await loginAgent(app,user.d.email);
+    expect((await query(actor).expect(200)).body.hits).toMatchObject([{id:'serving-fixture'}]);
+    expect((await query(actor,user.id,'بلا نتائج').expect(200)).body.hits).toEqual([]);
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(2);
+    const admin = db.listCollection('users').find(row=>row.d.email==='admin@akhbar.tv')!;
+    const administrator = await loginAgent(app,admin.d.email);
+    await query(administrator,admin.id).expect(200);
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(2);
+    await query(actor,'foreign-id').expect(409);
+    const canaryHttp = await listen(app);
+    try {
+      const headers = {'Content-Type':'application/json','X-NRCS-Client':'web'};
+      const login = await fetch(canaryHttp.baseUrl+'/api/v1/auth/login',{method:'POST',headers,
+        body:JSON.stringify({email:other.d.email,password:DEMO_PASSWORD})});
+      expect(login.status).toBe(200);
+      await login.text();
+      const cookie = login.headers.getSetCookie().map(value=>value.split(';',1)[0]).join('; ');
+      const payload = JSON.stringify({scope:{userId:other.id,dbId:db.dbId},query:'اختبار البحث المفهرس'});
+      const unrelated = await Promise.all(Array.from({length:55},async()=>{
+        const response = await fetch(canaryHttp.baseUrl+'/api/v1/data/task-launcher-search',{
+          method:'POST',headers:{...headers,Cookie:cookie},body:payload});
+        expect(response.status).toBe(200);
+        return await response.json();
+      }));
+      expect(unrelated.every(result=>Array.isArray(result.hits) && result.hits.length===0)).toBe(true);
+    } finally { await canaryHttp.close(); }
+    expect(app.locals.indexedTaskSearchMetrics()).toMatchObject({nativeServed:2,nativeUnavailable:0,canonical:56});
+    // Exact 256 owner candidates still use native. Above the bound even rare
+    // and empty queries use fresh canonical authentication, never partial hits.
+    const insert = (from:number,to:number) => sql.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
+      SELECT 'tasks',id,jsonb_build_object('id',id,'title',CASE WHEN n=256 THEN 'عنصر نادر أخير' ELSE 'متابعة مادة' END,
+        'status','TODO','assigneeId',$1::text,'stationId','gaza'), n,($4::int+n),0,'fixture','fixture'
+      FROM generate_series($2::int,$3::int) n CROSS JOIN LATERAL (SELECT 'serving-bound-' || n AS id) names`,
+      [user.id,from,to,db.currentRev()]);
+    await insert(1,255);
+    expect((await query(actor,user.id,'بلا نتائج').expect(200)).body.hits).toEqual([]);
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(3);
+    await insert(256,256);
+    expect((await query(actor,user.id,'عنصر نادر أخير').expect(200)).body.hits).toMatchObject([{id:'serving-bound-256'}]);
+    expect((await query(actor,user.id,'بلا نتائج').expect(200)).body.hits).toEqual([]);
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(3);
+    const eligible = await boot(loadConfig({...env,INDEXED_TASK_SEARCH_SERVING:'eligible'}));
+    expect(eligible.listen).not.toBe(inactive.listen); // Full measured mode uses raw ingress.
+    const eligibleOther = await loginAgent(eligible,other.d.email);
+    expect((await query(eligibleOther,other.id).expect(200)).body.hits).toEqual([]);
+    expect(eligible.locals.indexedTaskSearchMetrics().nativeServed).toBe(1);
+    const large = await loginAgent(eligible,user.d.email);
+    expect((await query(large,user.id,'عنصر نادر أخير').expect(200)).body.hits).toMatchObject([{id:'serving-bound-256'}]);
+    expect(eligible.locals.indexedTaskSearchMetrics().nativeServed).toBe(1);
+    await sql.query("DELETE FROM entities WHERE collection='tasks' AND id LIKE 'serving-bound-%'");
+    // Losing the exact index after startup is an unavailable native response,
+    // not a successful fallback masquerading as native.
+    await sql.query(assignedTaskSearchCandidateDDL(false,assignedTaskSearchReplacementIndexName));
+    await sql.query('DROP INDEX idx_g03_assigned_task_seek');
+    await query(actor).expect(503);
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(3);
+    await sql.query(assignedTaskSearchCandidateDDL(false));
+    await sql.query('DROP INDEX '+assignedTaskSearchReplacementIndexName);
+    const stopFile = path.join(dir,'indexed-task-search.stop');
+    // Kill when the first real snapshot completes. No completed native result
+    // may pass the response fence, even with valid credentials and index.
+    const currentSource = db.indexedTaskLauncherSource.bind(db);
+    const kill = vi.spyOn(db,'indexedTaskLauncherSource').mockImplementationOnce(() => {
+      const source = currentSource()!;
+      const wrapped: NativeTaskLauncherFixture = { ...source, readBefore: (read, deadline, admit) => {
+        const work = source.readBefore(read,deadline,admit);
+        return { ...work, result: work.result.then(value => { fs.writeFileSync(stopFile,'stop'); return value; }) };
+      } };
+      return wrapped;
+    });
+    expect((await query(actor).expect(503)).body).not.toHaveProperty('hits');
+    kill.mockRestore();
+    // Operator kill is latched for this process. A reboot without the file re-attests.
+    await query(actor).expect(200);
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(3);
+    expect(await db.attestProductionTaskSearch(config)).toBeUndefined();
+    fs.unlinkSync(stopFile);
+    await query(actor).expect(200);
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(3);
+    app=await boot(); actor=await loginAgent(app,user.d.email);
+    await query(actor).expect(200);
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(1);
+    // Revocation after a valid asynchronous precheck must fail closed.
+    const authenticate = db.authenticateIndexedTaskSearch.bind(db);
+    const revoke = vi.spyOn(db,'authenticateIndexedTaskSearch').mockImplementationOnce(async (...args) => {
+      const admitted = await authenticate(...args);
+      expect(admitted).toBeTruthy();
+      db.deleteSession(admitted!.auth.sessionId);
+      return admitted;
+    });
+    expect((await query(actor).expect(503)).body).not.toHaveProperty('hits');
+    revoke.mockRestore();
+    await query(actor).expect(401);
+    actor = await loginAgent(app,user.d.email);
+    db.generation++;
+    await query(actor).expect(200);
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(1);
+  } finally { await sql.end(); fixture.close(); }
+});
