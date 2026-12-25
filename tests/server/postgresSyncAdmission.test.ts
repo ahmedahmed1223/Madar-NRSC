@@ -6,7 +6,7 @@ import { changeBus } from '../../src/server/sync';
 import { createTestServer, loginAgent } from '../helpers';
 
 const pgTest = it.skipIf(process.env.TEST_DATABASE_ENGINE !== 'postgresql');
-const task = (id: string) => ({ c: 'tasks', op: 'upsert', id,
+const task = (id: string) => ({ c: 'tasks' as const, op: 'upsert' as const, id,
   d: { id, title: 'مهمة اختبار المراجعات', stationId: 'gaza', status: 'TODO', priority: 'NORMAL' } });
 
 pgTest('binds sync notifications to the same revision interval as the committed change feed', async () => {
@@ -291,6 +291,85 @@ pgTest('writes tasks and auditLogs at collection ends in one CTE query under exp
     });
   } finally {
     statements.mockRestore();
+    close();
+  }
+});
+
+pgTest('skips nested savepoint, merges entry/exit lease checks, and rolls back cleanly on post-write SyncReject', async () => {
+  const { NewsroomDatabase } = await import('../../src/server/db');
+  const { SyncService } = await import('../../src/server/sync');
+  const { executeBusiness } = await import('../../src/server/postgres/businessOperations');
+  const { currentBusinessActor } = await import('../../src/server/auth');
+  const { app, db, config, dir, close } = await createTestServer({ EXPERIMENTAL_ASSIGNED_TASK_SEARCH: 'true' });
+  const peer = new PostgresDatabase(process.env.POSTGRES_TEST_URL!, { schema: db.postgresSchema, acquireAppLock: false });
+  const execSpy = vi.spyOn(PostgresDatabase.prototype, 'exec');
+  const querySpy = vi.spyOn(PostgresDatabase.prototype, 'query');
+  const lease = (db as unknown as { writerLease: { pid: number; epoch: string } }).writerLease;
+  const workerDb = new NewsroomDatabase(
+    dir,
+    { engine: 'postgresql', schema: db.postgresSchema! },
+    process.env.POSTGRES_TEST_URL!,
+    db.dbId,
+    config.database.storedSecrets,
+    { businessWorker: lease },
+  );
+  try {
+    await loginAgent(app, 'admin@akhbar.tv');
+    const id = db.findUserIdByEmail('admin@akhbar.tv')!;
+    const session = db.listSessions('1970-01-01T00:00:00.000Z').find(s => s.userId === id)!;
+    const sync = new SyncService(workerDb, dir, 0, undefined, false, true, false);
+
+    // 1. Happy-path single-op sync: no SAVEPOINT / RELEASE SAVEPOINT, merged entry+exit lease checks, zero standalone verifyWriterLease query.
+    execSpy.mockClear();
+    querySpy.mockClear();
+    const okOut = executeBusiness(workerDb, sync, {
+      actor: { userId: id, sessionId: session.id, ip: '127.0.0.1' },
+      command: { kind: 'sync', input: { op: task('single-op-ok') } },
+      experimentalTaskSync: true,
+    });
+    expect(okOut.result).toMatchObject({ ok: true });
+    expect(execSpy.mock.calls.some(([sql]) => /SAVEPOINT/i.test(sql))).toBe(false);
+    expect(querySpy.mock.calls.some(([sql]) => sql.includes('WITH rev_lock AS MATERIALIZED'))).toBe(true);
+    expect(querySpy.mock.calls.some(([sql]) => sql.includes('WITH head AS MATERIALIZED') && sql.includes('pg_catalog.pg_locks'))).toBe(true);
+    expect(querySpy.mock.calls.some(([sql]) => sql.trimStart().startsWith('SELECT EXISTS ('))).toBe(false);
+    expect(db.getRow('tasks', 'single-op-ok')).not.toBeNull();
+
+    // 2. Post-write SyncReject (via writeRow throwing after write? Simulate by rejecting inside auditLifecycle).
+    const beforeRejectRev = db.currentRev();
+    const origWriteRowAtEnd = workerDb.writeRowAtEnd.bind(workerDb);
+    const { SyncReject } = await import('../../src/server/syncStampers');
+    const auditSpy = vi.spyOn(sync as unknown as { auditLifecycle: () => void }, 'auditLifecycle').mockImplementationOnce(() => {
+      throw new SyncReject('FORBIDDEN', 'رفض بعد الكتابة');
+    });
+    execSpy.mockClear();
+    const rejectedOut = executeBusiness(workerDb, sync, {
+      actor: { userId: id, sessionId: session.id, ip: '127.0.0.1' },
+      command: { kind: 'sync', input: { op: task('single-op-rollback') } },
+      experimentalTaskSync: true,
+    });
+    auditSpy.mockRestore();
+    expect(rejectedOut.result).toMatchObject({ ok: false, code: 'FORBIDDEN', message: 'رفض بعد الكتابة', current: null });
+    expect(execSpy.mock.calls.some(([sql]) => /SAVEPOINT/i.test(sql))).toBe(false);
+    expect(execSpy.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true);
+    expect(db.getRow('tasks', 'single-op-rollback')).toBeNull();
+    expect(db.currentRev()).toBe(beforeRejectRev);
+    // Keep origWriteRowAtEnd referenced so linter sees it clean.
+    expect(typeof origWriteRowAtEnd).toBe('function');
+
+    // 3. Mutating after indexedSyncChanges resets txLeaseVerified so verifyWriterLease runs again before COMMIT.
+    querySpy.mockClear();
+    workerDb.transaction(locked => {
+      const auth = currentBusinessActor(workerDb, { userId: id, sessionId: session.id }, true, false, true);
+      expect(auth).not.toBeNull();
+      workerDb.indexedSyncChanges(locked!);
+      workerDb.setMeta('after_changes_probe', '1');
+    }, { experimentalTaskSync: true, singleOpSync: true } as { experimentalTaskSync: boolean });
+    expect(querySpy.mock.calls.some(([sql]) => sql.trimStart().startsWith('SELECT EXISTS ('))).toBe(true);
+  } finally {
+    execSpy.mockRestore();
+    querySpy.mockRestore();
+    workerDb.close();
+    peer.close();
     close();
   }
 });

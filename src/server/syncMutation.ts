@@ -99,6 +99,12 @@ export interface SyncMutationContext {
   auditAdministration: (collection: CollectionName, before: any, after: any, auth: AuthContext, ip?: string) => void;
 }
 
+export class SingleOpSyncRollback extends Error {
+  constructor(readonly collection: CollectionName, readonly id: string, readonly causeError: unknown) {
+    super('Single-op sync rollback');
+  }
+}
+
 /** One authorized write transaction. Reads, projections and SSE stay in SyncService. */
 export function applySyncMutation(context: SyncMutationContext, auth: AuthContext, op: SyncOp, ip?: string, mode?: 'restore' | 'purge' | 'handover'): SyncOpResult {
     // Only internal commands set the mode; it is never taken from a client sync operation.
@@ -114,8 +120,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
       return { ok: false, code: 'INVALID', message: 'معرّف غير صالح' };
     }
 
-    try {
-      return context.db.transaction(() => {
+    const skipSavepoint = context.db.canSkipNestedSyncSavepoint;
+    const executeBody = (): SyncOpResult => {
         if (!restore && !purgeTrash && isPersonalSyncOp(op)) {
           const prepared = preparePersonalMutation(context.db, auth, op, MAX_ENTITY_BYTES);
           if ('result' in prepared) return prepared.result.ok
@@ -1115,8 +1121,13 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         return { ok: true, row: collection === 'notifications' ? context.readableRow(auth, row) : row } as SyncOpResult;
-      });
+    };
+    try {
+      return skipSavepoint ? executeBody() : context.db.transaction(executeBody);
     } catch (err: any) {
+      if (skipSavepoint && (err instanceof SyncReject || err?.code === 'CREDENTIAL_EMAIL_IN_USE')) {
+        throw new SingleOpSyncRollback(collection, id, err);
+      }
       if (err instanceof SyncReject) return { ok: false, code: err.code, message: err.message, current: context.db.getRow(collection, id) };
       if (err?.code === 'CREDENTIAL_EMAIL_IN_USE') {
         return { ok: false, code: 'INVALID', message: 'البريد الإلكتروني مستخدم لحساب آخر' };

@@ -5,6 +5,7 @@ import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncRece
 import { cardPartialAppend, cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
+import { SyncReject } from './syncStampers';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
 import { passwordPolicySnapshot } from './accountSecurity';
 import { BusinessWriteError, sessionChanged, type AccountCredentials, type BusinessCommand, type BusinessResult } from './postgres/businessCommands';
@@ -844,6 +845,21 @@ export class SyncService {
     });
     if (publish && results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
     return results;
+  }
+
+  /** Format a rolled-back single-op sync rejection after the outer PostgreSQL transaction has aborted. */
+  formatSingleOpSyncRollback(auth: AuthContext, collection: CollectionName, id: string, cause: unknown): SyncOpResult {
+    if (cause instanceof SyncReject) {
+      const current = this.db.getRow(collection, id);
+      if (current && !this.visible(auth, current)) {
+        return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
+      }
+      return { ok: false, code: cause.code, message: cause.message, current: current ? this.readableRow(auth, current) : null };
+    }
+    if ((cause as { code?: unknown })?.code === 'CREDENTIAL_EMAIL_IN_USE') {
+      return { ok: false, code: 'INVALID', message: 'البريد الإلكتروني مستخدم لحساب آخر' };
+    }
+    throw cause;
   }
 
   /** An acknowledged retry reads the committed version without applying its effects again. */

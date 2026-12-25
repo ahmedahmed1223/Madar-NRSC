@@ -343,6 +343,68 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
       finally { db.close(); }
     }
   });
+
+  it('pipelines BEGIN and the entry query in one RPC and recovers cleanly on rollback or entry error', async () => {
+    const { PostgresDatabase } = await import('../../src/server/postgres/driver');
+    const { initializePostgresSchema } = await import('../../src/server/postgres/schema');
+    const schema = 'madar_driver_test_' + randomBytes(8).toString('hex');
+    const db = new PostgresDatabase(testUrl!, { schema });
+    try {
+      initializePostgresSchema(db);
+      const reqSpy = (db as unknown as { request: (req: unknown) => unknown });
+      const origRequest = reqSpy.request.bind(db);
+      const requests: Array<{ kind: string; begin?: boolean; text?: string }> = [];
+      reqSpy.request = (req: unknown) => {
+        requests.push(req as { kind: string; begin?: boolean; text?: string });
+        return origRequest(req);
+      };
+
+      // Success: BEGIN + entry query share a single worker RPC, then commit.
+      requests.length = 0;
+      const rev = db.transactionWithBegin<{ value: string }, string>(
+        { text: "SELECT value FROM meta WHERE key = 'rev' FOR UPDATE" },
+        beginResult => {
+          expect(requests).toHaveLength(1);
+          expect(requests[0]).toMatchObject({ kind: 'query', begin: true });
+          db.query("INSERT INTO meta (key, value) VALUES ('pipe_ok', '1')");
+          return beginResult.rows[0].value;
+        },
+      )();
+      expect(typeof rev).toBe('string');
+      expect(db.query<{ value: string }>("SELECT value FROM meta WHERE key = 'pipe_ok'").rows).toEqual([{ value: '1' }]);
+
+      // Callback throw rolls back cleanly.
+      expect(() => db.transactionWithBegin(
+        { text: "SELECT value FROM meta WHERE key = 'rev' FOR UPDATE" },
+        () => {
+          db.query("INSERT INTO meta (key, value) VALUES ('pipe_rb', '1')");
+          throw new Error('pipe-rollback');
+        },
+      )()).toThrow('pipe-rollback');
+      expect(db.query("SELECT value FROM meta WHERE key = 'pipe_rb'").rows).toEqual([]);
+
+      // SQL error in entry query after BEGIN rolls back so session remains usable.
+      expect(() => db.transactionWithBegin(
+        { text: 'SELECT 1 / 0 AS bad' },
+        () => { throw new Error('should-not-run'); },
+      )()).toThrow(/22012/);
+      expect(db.query<{ ok: number }>('SELECT 1 AS ok').rows).toEqual([{ ok: 1 }]);
+
+      // Nested call inside an existing transaction uses SAVEPOINT instead of BEGIN.
+      requests.length = 0;
+      db.transaction(() => {
+        const inner = db.transactionWithBegin<{ ok: number }, number>(
+          { text: 'SELECT 42 AS ok' },
+          r => r.rows[0].ok,
+        )();
+        expect(inner).toBe(42);
+      })();
+      expect(requests.some(r => r.begin === true)).toBe(false);
+    } finally {
+      try { db.exec(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); }
+      finally { db.close(); }
+    }
+  });
 });
 
 it('casts JSONB candidate text searches without relying on textual JSON key spacing', async () => {

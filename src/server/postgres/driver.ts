@@ -146,8 +146,15 @@ export class PostgresDatabase {
 
   exec(text: string) { this.request({ kind: 'exec', text }); }
 
-  query<T = Record<string, unknown>>(text: string, values: unknown[] = [], rowMode?: 'array'): PostgresResult<T> {
-    const result = this.request({ kind: 'query', text, values, rowMode, prepare: !this.startupMigration })!;
+  query<T = Record<string, unknown>>(text: string, values: unknown[] = [], rowMode?: 'array', begin?: boolean): PostgresResult<T> {
+    const result = this.request({
+      kind: 'query',
+      text,
+      values,
+      rowMode,
+      prepare: !this.startupMigration,
+      ...(begin && { begin: true }),
+    })!;
     // MessagePort structured cloning turns Buffers into Uint8Arrays.
     for (const [index, field] of result.fields.entries()) {
       if (field.dataTypeID !== 17) continue; // bytea
@@ -200,6 +207,37 @@ export class PostgresDatabase {
       this.transactionDepth = depth + 1;
       try {
         const result = fn();
+        if (result && typeof (result as { then?: unknown }).then === 'function') {
+          throw new Error('PostgreSQL transaction callbacks must be synchronous');
+        }
+        if (depth) {
+          this.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        } else if (this.query('COMMIT').command !== 'COMMIT') {
+          throw new Error('PostgreSQL rolled back the transaction');
+        }
+        return result;
+      } catch (error) {
+        try { this.exec(depth ? `ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}` : 'ROLLBACK'); }
+        catch { /* Preserve the original error, including an ambiguous commit. */ }
+        throw error;
+      } finally {
+        this.transactionDepth = depth;
+      }
+    };
+  }
+
+  transactionWithBegin<R = Record<string, unknown>, T = void>(
+    beginQuery: { text: string; values?: unknown[] },
+    fn: (beginResult: PostgresResult<R>) => T,
+  ): () => T {
+    return (): T => {
+      const depth = this.transactionDepth;
+      const savepoint = `madar_nested_${depth}`;
+      if (depth) this.exec(`SAVEPOINT ${savepoint}`);
+      this.transactionDepth = depth + 1;
+      try {
+        const beginResult = this.query<R>(beginQuery.text, beginQuery.values ?? [], undefined, !depth);
+        const result = fn(beginResult);
         if (result && typeof (result as { then?: unknown }).then === 'function') {
           throw new Error('PostgreSQL transaction callbacks must be synchronous');
         }

@@ -216,6 +216,11 @@ export class NewsroomDatabase {
   private referenceRows = new Map<CollectionName, Map<string, any>>();
   private txSettingsRaw: RawEntityRow | null | undefined = undefined;
   private txRolesRaw: RawEntityRow[] | undefined = undefined;
+  private txLeaseVerified = false;
+  private txSingleOpSync = false;
+  get canSkipNestedSyncSavepoint(): boolean {
+    return this.transactionDepth === 1 && this.experimentalTaskSync && this.txSingleOpSync;
+  }
   private decodeEntityRow = (raw: RawEntityRow): EntityRow => {
     const row = toEntityRow(raw);
     if (!row.deleted && REFERENCE_FIELDS[row.c]) row.d = this.resolveCurrentNames(row.c, row.d);
@@ -358,45 +363,85 @@ export class NewsroomDatabase {
     if (this.connection instanceof PostgresDatabase || this.connection?.open) this.connection.close();
   }
 
-  transaction<T>(fn: (lockedRevision?: number) => T, options?: { experimentalTaskSync?: boolean }): T {
+  transaction<T>(fn: (lockedRevision?: number) => T, options?: { experimentalTaskSync?: boolean; singleOpSync?: boolean }): T {
     const database: TransferStore = this.db;
     const outer = this.transactionDepth === 0;
     // Different apps can share a worker. Only the outer synchronous transaction
     // can opt in, and nested savepoints inherit its choice until commit or rollback.
-    if (outer) this.experimentalTaskSync = options?.experimentalTaskSync === true;
+    if (outer) {
+      this.experimentalTaskSync = options?.experimentalTaskSync === true;
+      this.txSingleOpSync = options?.singleOpSync === true;
+      this.txLeaseVerified = false;
+    }
     const effectsStart = this.afterCommitCallbacks.length;
     this.transactionDepth++;
     let result: T;
     try {
-      result = database.transaction(() => {
+      const execute = (entry?: { value: string | null; valid?: boolean }) => {
         let lockedRevision: number | undefined;
         if (outer && database instanceof PostgresDatabase) {
-          // Take the same row locked by the native login and personal-write commands, before
-          // reading a policy or entity that any competing writer could change.
-          const lock = database.prepare("SELECT value FROM meta WHERE key = 'rev' FOR UPDATE").get() as { value: string } | undefined;
-          if (this.experimentalTaskSync && lock) lockedRevision = Number(lock.value);
+          if (this.mode.businessWorker && !entry?.valid) {
+            throw new BusinessWriteError(503, 'فقد الخادم ملكية الكتابة. حدّث حالة النظام قبل الحفظ.', 'DATABASE_LEASE_LOST');
+          }
+          if (this.experimentalTaskSync && entry?.value != null) lockedRevision = Number(entry.value);
           this.referenceRows.clear();
           this.txSettingsRaw = undefined;
           this.txRolesRaw = undefined;
-          if (this.mode.businessWorker) this.verifyWriterLease(database, this.mode.businessWorker);
+          this.txLeaseVerified = false;
         }
         const value = lockedRevision === undefined ? fn() : fn(lockedRevision);
-        if (outer && database instanceof PostgresDatabase && this.mode.businessWorker) {
+        if (outer && database instanceof PostgresDatabase && this.mode.businessWorker && !this.txLeaseVerified) {
           this.verifyWriterLease(database, this.mode.businessWorker);
         }
         return value;
-      })();
+      };
+      if (outer && database instanceof PostgresDatabase) {
+        const lease = this.mode.businessWorker;
+        const beginQuery = lease
+          ? {
+            text: `
+              WITH rev_lock AS MATERIALIZED (
+                SELECT value FROM meta WHERE key = 'rev' FOR UPDATE
+              )
+              SELECT
+                rev_lock.value AS value,
+                (
+                  EXISTS (SELECT 1 FROM meta WHERE key = 'postgres.writer-epoch' AND value = $1)
+                  AND EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_locks
+                    WHERE pid = $2 AND locktype = 'advisory' AND granted AND objsubid = 2 AND mode = 'ExclusiveLock'
+                      AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database())
+                      AND classid = (pg_catalog.hashtext(pg_catalog.current_database())::bigint & 4294967295)::oid
+                      AND objid = (pg_catalog.hashtext('madar-writer:' || $3::text)::bigint & 4294967295)::oid
+                  )
+                ) AS valid
+              FROM (SELECT 1) AS anchor
+              LEFT JOIN rev_lock ON TRUE
+            `,
+            values: [lease.epoch, lease.pid, database.schema],
+          }
+          : { text: "SELECT value FROM meta WHERE key = 'rev' FOR UPDATE" };
+        result = database.transactionWithBegin<{ value: string | null; valid?: boolean }, T>(
+          beginQuery,
+          beginResult => execute(beginResult.rows[0]),
+        )();
+      } else {
+        result = database.transaction(() => execute())();
+      }
     } catch (error) {
       this.afterCommitCallbacks.length = effectsStart;
       this.txSettingsRaw = undefined;
       this.txRolesRaw = undefined;
+      this.txLeaseVerified = false;
       throw error;
     } finally {
       this.transactionDepth--;
       if (outer) {
         this.experimentalTaskSync = false;
+        this.txSingleOpSync = false;
         this.txSettingsRaw = undefined;
         this.txRolesRaw = undefined;
+        this.txLeaseVerified = false;
       }
       this.referenceRows.clear();
     }
@@ -510,6 +555,7 @@ export class NewsroomDatabase {
 
   /** Removes every row of a collection that is no longer part of the product. */
   dropRetiredCollection(collection: string) {
+    this.txLeaseVerified = false;
     if (collection === 'settings') this.txSettingsRaw = undefined;
     else if (collection === 'roles') this.txRolesRaw = undefined;
     return this.db.prepare('DELETE FROM entities WHERE collection = ?').run(collection).changes;
@@ -689,6 +735,7 @@ export class NewsroomDatabase {
   }
 
   setMeta(key: string, value: string) {
+    this.txLeaseVerified = false;
     this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
       .run(key, this.storedSecrets.encodeMeta(key, value));
   }
@@ -1521,6 +1568,37 @@ export class NewsroomDatabase {
     if (!this.experimentalTaskSync || !(this.db instanceof PostgresDatabase) || !this.transactionDepth) {
       throw new Error('Expected an active indexed sync transaction');
     }
+    const lease = this.mode.businessWorker;
+    if (lease) {
+      const { rows } = this.db.query<{ rev: string; valid: boolean; collection: string | null }>(`
+        WITH head AS MATERIALIZED (
+          SELECT
+            value::bigint AS rev,
+            (
+              EXISTS (SELECT 1 FROM meta WHERE key = 'postgres.writer-epoch' AND value = $2)
+              AND EXISTS (
+                SELECT 1 FROM pg_catalog.pg_locks
+                WHERE pid = $3 AND locktype = 'advisory' AND granted AND objsubid = 2 AND mode = 'ExclusiveLock'
+                  AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database())
+                  AND classid = (pg_catalog.hashtext(pg_catalog.current_database())::bigint & 4294967295)::oid
+                  AND objid = (pg_catalog.hashtext('madar-writer:' || $4::text)::bigint & 4294967295)::oid
+              )
+            ) AS valid
+          FROM meta WHERE key = 'rev'
+        )
+        SELECT head.rev::text AS rev, head.valid AS valid, delta.collection
+        FROM head
+        LEFT JOIN (
+          SELECT DISTINCT collection FROM entities WHERE rev > $1 AND rev <= (SELECT rev FROM head)
+        ) AS delta ON TRUE
+        ORDER BY delta.collection
+      `, [before, lease.epoch, lease.pid, this.db.schema]);
+      if (!rows.length) throw new Error('Missing database revision');
+      if (!rows[0].valid) throw new BusinessWriteError(503, 'فقد الخادم ملكية الكتابة. حدّث حالة النظام قبل الحفظ.', 'DATABASE_LEASE_LOST');
+      this.txLeaseVerified = true;
+      return { revision: Number(rows[0].rev), collections: rows.map(row => row.collection)
+        .filter((value): value is CollectionName => value !== null && isCollectionName(value)) };
+    }
     const { rows } = this.db.query<{ rev: string; collection: string | null }>(`
       WITH head AS MATERIALIZED (SELECT value::bigint AS rev FROM meta WHERE key = 'rev')
       SELECT head.rev::text AS rev, delta.collection FROM head LEFT JOIN (
@@ -1646,6 +1724,7 @@ export class NewsroomDatabase {
   /** Insert or replace a row, bumping its version. Caller handles concurrency checks. */
   writeRow(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
     this.referenceRows.delete(collection);
+    this.txLeaseVerified = false;
     if (collection === 'settings') this.txSettingsRaw = undefined;
     else if (collection === 'roles') this.txRolesRaw = undefined;
     if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
@@ -1660,6 +1739,7 @@ export class NewsroomDatabase {
   /** Insert or replace a row at either collection end, merging position lookup into one CTE under compact sync. */
   writeRowAtEnd(collection: CollectionName, id: string, data: unknown, end: 'min' | 'max', userId: string | null): EntityRow {
     this.referenceRows.delete(collection);
+    this.txLeaseVerified = false;
     if (collection === 'settings') this.txSettingsRaw = undefined;
     else if (collection === 'roles') this.txRolesRaw = undefined;
     if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
@@ -1915,6 +1995,7 @@ export class NewsroomDatabase {
 
   deleteRow(collection: CollectionName, id: string, userId: string | null): EntityRow | null {
     this.referenceRows.delete(collection);
+    this.txLeaseVerified = false;
     if (collection === 'settings') this.txSettingsRaw = undefined;
     else if (collection === 'roles') this.txRolesRaw = undefined;
     if (this.engine === 'postgresql' && !this.transactionDepth) {
@@ -1955,6 +2036,7 @@ export class NewsroomDatabase {
 
   deleteCollections(collections: CollectionName[]) {
     this.referenceRows.clear();
+    this.txLeaseVerified = false;
     this.txSettingsRaw = undefined;
     this.txRolesRaw = undefined;
     const stmt = this.db.prepare('DELETE FROM entities WHERE collection = ?');

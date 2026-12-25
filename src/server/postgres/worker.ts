@@ -16,7 +16,7 @@ export type WorkerOptions = {
 export type PostgresRequest =
   | { kind: 'connect' }
   | { kind: 'close' }
-  | { kind: 'query'; text: string; values: unknown[]; rowMode?: 'array'; prepare?: boolean }
+  | { kind: 'query'; text: string; values: unknown[]; rowMode?: 'array'; prepare?: boolean; begin?: boolean }
   | { kind: 'exec'; text: string };
 
 export type PostgresResult<T = Record<string, unknown>> = {
@@ -63,7 +63,8 @@ function runPostgresWorker() {
       sql === 'SELECT slot, kind FROM work_reminders WHERE collection = $1 AND entity_id = $2' ||
       (sql.startsWith('SELECT EXISTS (') && sql.includes('pg_catalog.pg_locks')) ||
       (sql.startsWith('WITH revision AS (') && sql.includes('INSERT INTO entities AS stored')) ||
-      sql.startsWith("WITH head AS MATERIALIZED (SELECT value::bigint AS rev FROM meta WHERE key = 'rev')") ||
+      sql.startsWith('WITH rev_lock AS MATERIALIZED (') ||
+      (sql.startsWith('WITH head AS MATERIALIZED (') && sql.includes("FROM meta WHERE key = 'rev'")) ||
       sql.startsWith('WITH locked_session AS MATERIALIZED (') ||
       (sql.startsWith('SELECT collection, id, data, position, version, rev, deleted,') && sql.includes('AS access_rows'))
     );
@@ -175,7 +176,21 @@ function runPostgresWorker() {
           }
           if (name) query.name = name;
         }
-        const { command, rows, rowCount, fields } = await client.query(query);
+        let result;
+        if (request.begin) {
+          const beginPromise = client.query('BEGIN');
+          const queryPromise = client.query(query);
+          try {
+            await beginPromise;
+            result = await queryPromise;
+          } catch (error) {
+            void queryPromise.catch(() => {});
+            throw error;
+          }
+        } else {
+          result = await client.query(query);
+        }
+        const { command, rows, rowCount, fields } = result;
         response = {
           ok: true,
           result: {
