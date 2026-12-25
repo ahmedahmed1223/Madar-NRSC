@@ -198,15 +198,15 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
   const removeFolder = async (target: MediaFolder) => {
     if (!mayChangeFolder(target)) return false;
     const hasSubfolders = folders.some(row => row.parentId === target.id);
-    const hasMedia = media.some(asset => asset.folderId === target.id);
+    const hasMedia = media.some(asset => !asset.deletedAt && asset.folderId === target.id);
     if (hasSubfolders || hasMedia) {
       notify({ type: 'error', message: 'انقل وسائط المجلد ومجلداته الفرعية قبل حذفه' });
       return false;
     }
     const confirmed = await confirmDialog({
       title: 'حذف المجلد',
-      message: `حذف المجلد الفارغ «${target.name}»؟`,
-      confirmLabel: 'حذف',
+      message: `نقل المجلد الفارغ «${target.name}» إلى سلة المحذوفات؟ يمكنك استعادته لاحقًا من محذوفات مكتبة الوسائط.`,
+      confirmLabel: 'نقل إلى السلة',
       danger: true,
     });
     if (!confirmed) return false;
@@ -215,7 +215,7 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
       COLLECTIONS.mediaFolders.storageKey,
       latest.filter(row => row.id !== target.id),
     );
-    const ok = await confirmSaved('mediaFolders', target.id, 'حُذف المجلد');
+    const ok = await confirmSaved('mediaFolders', target.id, 'نُقل المجلد إلى سلة المحذوفات');
     if (ok && folderId === target.id) {
       open(target.parentId ?? null);
     }

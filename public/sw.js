@@ -25,6 +25,9 @@ const OFFLINE_CONTROL = 'madar-offline-control';
 const NAVIGATION_TIMEOUT_MS = 4000;
 const MAX_APP_ASSETS = 400;
 const APP_ASSET_RE = /^\/assets\/[A-Za-z0-9_.-]+\.(js|css|woff2?|png|svg|jpg|webp)$/;
+// Vite emits eight-character content hashes for the JS/CSS/WOFF2 paths in
+// app-assets.json. The broader asset allowlist is not an immutability promise.
+const IMMUTABLE_APP_ASSET_RE = /^\/assets\/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.(js|css|woff2)$/;
 
 async function cachePointer(controlName, key) {
   const control = await caches.open(controlName);
@@ -50,7 +53,40 @@ let precaching = null;
 let preparingAppCache = null;
 let lastManifestCheck = 0;
 
-/** Downloads every file of the current build once, then makes that build's cache the active one. */
+/** Confirm a donor's marker and complete keyset against its manifest version.
+ *  That version is the truncated SHA-256 of the sorted build paths, see
+ *  appAssetsManifest.ts. Missing/legacy cumulative/unknown caches are not donors. */
+async function completeAppDonor(name, target, existingNames) {
+  if (!name || name === target || !/^madar-app-[a-f0-9]{24}$/.test(name) || !existingNames.has(name)) return null;
+  try {
+    const donor = await caches.open(name);
+    const marker = await donor.match('/app-complete');
+    const version = name.slice(APP_PREFIX.length);
+    if (!marker?.ok || await marker.text() !== version) return null;
+    const requests = await donor.keys();
+    if (requests.length > MAX_APP_ASSETS + 3) return null;
+    const paths = new Set();
+    for (const request of requests) {
+      const url = new URL(request.url);
+      if (url.origin !== self.location.origin || url.search || url.hash || paths.has(url.pathname)) return null;
+      paths.add(url.pathname);
+    }
+    for (const required of [SHELL_KEY, THEME_KEY, '/app-complete']) {
+      if (!paths.delete(required)) return null;
+    }
+    if ([...paths].some(path => !APP_ASSET_RE.test(path))) return null;
+    const encoded = new TextEncoder().encode([...paths].sort().join('\n'));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoded));
+    const fingerprint = Array.from(digest, value => value.toString(16).padStart(2, '0')).join('').slice(0, 24);
+    return fingerprint === version ? { cache: donor, paths } : null;
+  } catch {
+    // Cache storage may be evicted, unreadable, or lack WebCrypto; download instead.
+    return null;
+  }
+}
+
+/** Downloads new files of the current build once and reuses verified immutable files,
+ *  then makes that build's cache the active one. */
 function precacheApp() {
   precaching ??= (async () => {
     lastManifestCheck = Date.now();
@@ -61,16 +97,33 @@ function precacheApp() {
     if (manifest.assets.some((url) => typeof url !== 'string' || !APP_ASSET_RE.test(url))) return;
     const name = APP_PREFIX + manifest.version;
     const cache = await caches.open(name);
-    if (name === await activeAppCacheName() && await cache.match('/app-complete') && await cache.match(THEME_KEY)) return;
+    const activeName = await activeAppCacheName();
+    if (name === activeName && await cache.match('/app-complete') && await cache.match(THEME_KEY)) return;
     preparingAppCache = cache;
     const runtime = await caches.open(APP_RUNTIME);
+    const existingNames = new Set(await caches.keys());
+    const donorNames = [...new Set([activeName, await cachePointer(APP_CONTROL, '/previous-app')])];
+    const donors = (await Promise.all(donorNames.map(candidate => completeAppDonor(candidate, name, existingNames)))).filter(Boolean);
+    // Preserve the existing first-boot runtime fast path, separate from validated
+    // historical builds; no un-hashed runtime paths are borrowed.
+    const sources = [...donors, { cache: runtime, paths: null }];
     const queue = [...manifest.assets];
     // A few at a time, so a phone on a weak link is not flooded.
     const worker = async () => {
       for (let url = queue.shift(); url; url = queue.shift()) {
         if (await cache.match(url)) continue;
-        const known = await runtime.match(url);
-        if (known) { await cache.put(url, known); continue; }
+        if (IMMUTABLE_APP_ASSET_RE.test(url)) {
+          let known = null;
+          // Do not look in arbitrary caches or in an incomplete old build.
+          for (const source of sources) {
+            if (source.paths && !source.paths.has(url)) continue;
+            try {
+              const hit = await source.cache.match(url);
+              if (hit?.status === 200 && !hit.redirected) { known = hit; break; }
+            } catch { /* a donor miss must never prevent a download */ }
+          }
+          if (known) { await cache.put(url, known); continue; }
+        }
         const asset = await fetch(url, { credentials: 'omit', redirect: 'error', priority: 'low' });
         if (!asset.ok) throw new Error('asset ' + url);
         await cache.put(url, asset);

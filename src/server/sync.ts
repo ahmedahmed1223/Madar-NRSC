@@ -189,7 +189,7 @@ export class SyncService {
   }
 
   private visible(auth: AuthContext, row: EntityRow, includeTaskTrash = false): boolean {
-    if (!includeTaskTrash && isTaskTrashCollection(row.c) && row.d?.deletedAt) return false;
+    if (!includeTaskTrash && (isTaskTrashCollection(row.c) || row.c === 'mediaFolders') && row.d?.deletedAt) return false;
     if (row.c === 'media' && !moduleAllowed(auth, 'media')) {
       return row.deleted ? auth.can('media.view') && linkedMediaIds(this.db, auth).has(row.id) : !!linkedMediaAsset(this.db, auth, row.id);
     }
@@ -262,7 +262,7 @@ export class SyncService {
       const { recipientIds, ...announcement } = row.d;
       return { ...row, d: { ...announcement, isRecipient: !Array.isArray(recipientIds) || recipientIds.includes(auth.user.id) } };
     }
-    if (isTaskTrashCollection(row.c) && row.d?.deletedAt) {
+    if ((isTaskTrashCollection(row.c) || row.c === 'mediaFolders') && row.d?.deletedAt) {
       return { c: row.c, id: row.id, v: row.v, p: row.p, deleted: true };
     }
     if (row.c === 'settings' && row.d && !auth.can('system.settings')) {
@@ -400,7 +400,7 @@ export class SyncService {
     }
     const NAMES: Partial<Record<CollectionName, string>> = {
       news: 'NEWS', stories: 'STORY', programs: 'PROGRAM', episodes: 'EPISODE', bulletins: 'BULLETIN', guests: 'GUEST',
-        media: 'MEDIA', tasks: 'TASK', diary: 'DIARY', bookings: 'BOOKING', resources: 'RESOURCE', requests: 'REQUEST', productionCards: 'PRODUCTION_CARD', bulletinFormats: 'BULLETIN_FORMAT',
+        media: 'MEDIA', mediaFolders: 'MEDIA_FOLDER', tasks: 'TASK', diary: 'DIARY', bookings: 'BOOKING', resources: 'RESOURCE', requests: 'REQUEST', productionCards: 'PRODUCTION_CARD', bulletinFormats: 'BULLETIN_FORMAT',
     };
     const entity = NAMES[collection];
     if (!entity || !after) return;
@@ -446,9 +446,13 @@ export class SyncService {
    * each with a readable «before ← after». Written after the change was accepted, in the same transaction.
    */
   private auditAdministration(collection: CollectionName, before: any, after: any, auth: AuthContext, ip?: string) {
-    const settings = this.db.getRow('settings', SINGLETON_ID)?.d;
-    const ctx = () => ({ roles: this.listData('roles') as RoleDefinition[], stations: stationsOf(settings), groups: stationGroupsOf(settings) });
-    if (collection === 'users') this.writeAudit(userAuditEntries(before, after, ctx()), auth, ip);
+    // Only account audit entries resolve role and station labels. Avoid a
+    // settings read/decode on every unrelated write, without caching authority.
+    if (collection === 'users') {
+      const settings = this.db.getRow('settings', SINGLETON_ID)?.d;
+      const context = { roles: this.listData('roles') as RoleDefinition[], stations: stationsOf(settings), groups: stationGroupsOf(settings) };
+      this.writeAudit(userAuditEntries(before, after, context), auth, ip);
+    }
     else if (collection === 'roles') this.writeAudit(roleAuditEntries(before, after), auth, ip);
     else if (collection === 'tasks' && before && after && !after.deletedAt) {
       const fields = taskEditedFields(before, after);

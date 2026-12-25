@@ -33,22 +33,24 @@
     }
 
     &.dark .app-shell #workspace-navigation {
-      --shell-surface: color-mix(in oklab, var(--color-slate-800) 60%, var(--color-blue-800));
+      /* Night work: neutral charcoal recedes behind content; reserve
+         the institution signal color for selection, icons and focus. */
+      --shell-surface: #101217;
       --shell-ink: var(--color-slate-50);
       --shell-quiet: var(--color-slate-200);
-      --shell-line: color-mix(in oklab, var(--color-slate-600) 75%, var(--color-blue-500));
+      --shell-line: #41454f;
       --shell-divider: color-mix(in oklab, var(--shell-line) 84%, var(--shell-surface));
       --shell-group-caption: var(--color-slate-300);
-      --shell-hover: color-mix(in oklab, var(--color-slate-700) 60%, var(--color-blue-700));
-      --shell-active: color-mix(in oklab, var(--color-blue-600) 37%, var(--color-slate-800));
+      --shell-hover: #262a33;
+      --shell-active: color-mix(in oklab, var(--color-blue-600) 50%, #242832);
       --shell-active-ink: var(--color-blue-50);
       --shell-active-icon: var(--color-blue-200);
       --shell-active-rule: var(--color-blue-300);
-      --shell-mode: color-mix(in oklab, var(--color-slate-900) 70%, var(--color-blue-900));
+      --shell-mode: #1b1e25;
       --shell-mode-plate: var(--shell-hover);
-      --shell-badge: var(--color-slate-700);
+      --shell-badge: #30343e;
       --shell-badge-ink: var(--color-blue-100);
-      --shell-footer: color-mix(in oklab, var(--color-slate-900) 58%, var(--color-blue-900));
+      --shell-footer: #171a21;
       --shell-focus: var(--color-blue-200);
       --shell-ok: var(--color-emerald-300);
       --shell-error: var(--color-red-300);

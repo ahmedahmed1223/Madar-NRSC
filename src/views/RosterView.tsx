@@ -17,7 +17,7 @@ import { onDutyAt, SHIFTS, ShiftId, RosterEntry, shiftAtClock, rosterEntryId, ro
 import { addDaysIso, arabicDate, stationTimeZone } from '../shared/dates';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { ShiftHandovers } from '../components/roster/ShiftHandovers';
-import { stationsOf, stationScope, stationGroupsOf } from '../shared/stations';
+import { hasStationScopeRestriction, stationsOf, stationScope, stationGroupsOf } from '../shared/stations';
 import { RosterCenterPanel } from '../components/roster/RosterCenterPanel';
 import { RosterPlanningPanel } from '../components/roster/RosterPlanningPanel';
 import { ShiftGapPanel } from '../components/roster/ShiftGapPanel';
@@ -153,8 +153,11 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
   const stationNameFor = (entry: RosterEntry) => stationList.find(station => station.id === (entry.stationId ?? memberById.get(entry.userId)?.stationId))?.name;
   const stationIds = stationScope(stationList, currentUser, stationGroupsOf(settings));
   const departmentStations = department ? departmentStationIds(department, departments) : undefined;
+  // Match the server's station-binding ceiling even for an account with settings access.
+  // A restricted station manager may never broaden their explicitly assigned station scope.
+  const unrestrictedPlanning = !hasStationScopeRestriction(currentUser) && (currentUser.role === 'SUPER_ADMIN' || can('system.settings'));
   const planningStations = stationList.filter(station => (!departmentStations || departmentStations.includes(station.id)) &&
-    (currentUser.role === 'SUPER_ADMIN' || can('system.settings') || stationIds.has(station.id)));
+    (unrestrictedPlanning || stationIds.has(station.id)));
   const planningStationId = planningStations.find(item => item.id === planningStationChoice)?.id
     ?? planningStations.find(item => item.id === currentUser.stationId)?.id ?? planningStations[0]?.id;
   const selectPlanningStation = (id: string) => { if (planningStations.some(item => item.id === id)) setPlanningStationChoice(id); };

@@ -27,6 +27,29 @@ export type ReviewedBulkTask = {
   requestId: string;
 };
 
+// Only used within one synchronous remote batch; never survives a pull or account switch.
+interface RemoteBatchList {
+  items: any[];
+  accepted: number;
+  indices?: Map<string, number> | null;
+}
+type RemoteBatch = Map<CollectionName, RemoteBatchList>;
+const REMOTE_BATCH_MIN = 16;
+
+function firstRowIndices(items: any[]): Map<string, number> | null {
+  const indices = new Map<string, number>();
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    // A malformed row or accessor must not make an otherwise short-circuiting
+    // linear lookup fail earlier. Only index ordinary IDs in the snapshot.
+    if (!item || typeof item !== 'object') return null;
+    const field = Object.getOwnPropertyDescriptor(item, 'id');
+    if (!field || !('value' in field) || typeof field.value !== 'string') return null;
+    if (!indices.has(field.value)) indices.set(field.value, i);
+  }
+  return indices;
+}
+
 interface RowMeta {
   /** Server version; 0 while a locally created row awaits its first acknowledgement. */
   v: number;
@@ -213,6 +236,9 @@ export class DataStore {
   private random: () => number;
 
   private data = new Map<CollectionName, any>();
+  // An array shared with getSnapshot must never be reused for another write,
+  // even when a caller observes it inside a synchronous remote batch.
+  private readonly mutableRemoteLists = new WeakSet<any[]>();
   private meta = new Map<CollectionName, Map<string, RowMeta>>();
   private collectionWindows = new Map<CollectionName, CollectionWindow>();
   // A page of stories spans multiple bulletins. Only an explicit rundown load
@@ -820,6 +846,7 @@ export class DataStore {
 
   private mergeCollectionRows(rows: EntityRow[]): CollectionName[] {
     const changed = new Set<CollectionName>();
+    const batch: RemoteBatch | undefined = rows.length >= REMOTE_BATCH_MIN ? new Map() : undefined;
     for (const row of rows) {
       const key = keyOf(row.c, row.id);
       if (this.dirty.has(key) || this.inFlight.has(key)) continue;
@@ -829,7 +856,7 @@ export class DataStore {
       // Keep referenced reads quiet when the server returns the same canonical row again.
       if (prior && prior.v === row.v && prior.p === row.p && prior.json === json) continue;
       const before = prior && { v: prior.v, p: prior.p, json: prior.json };
-      this.replaceLocal(row.c, row, true);
+      this.replaceLocal(row.c, row, true, batch);
       const after = this.meta.get(row.c)?.get(row.id);
       if (after && (!before || before.v !== after.v || before.p !== after.p || before.json !== after.json)) changed.add(row.c);
     }
@@ -1122,6 +1149,7 @@ export class DataStore {
     if (value === undefined || value === null) {
       return COLLECTIONS[c].kind === 'list' ? (EMPTY_LIST as unknown as T) : fallback;
     }
+    if (Array.isArray(value)) this.mutableRemoteLists.delete(value);
     return value as T;
   }
 
@@ -1640,7 +1668,9 @@ export class DataStore {
         return res.dbId === this.dbId && this.rev >= res.rev ? this.rev : undefined;
       }
       const touched = new Set<CollectionName>();
-      for (const row of res.changes || []) {
+      const rows = res.changes || [];
+      const batch: RemoteBatch | undefined = rows.length >= REMOTE_BATCH_MIN ? new Map() : undefined;
+      for (const row of rows) {
         if (!this.meta.has(row.c)) continue;
         const k = keyOf(row.c, row.id);
         // Local unsent edits win locally; the server will report a conflict on push.
@@ -1648,7 +1678,7 @@ export class DataStore {
         const known = this.meta.get(row.c)!.get(row.id);
         if (known && known.v >= row.v && !row.deleted) continue;
         if (row.deleted) this.removeLocal(row.c, row.id);
-        else this.replaceLocal(row.c, row, true);
+        else this.replaceLocal(row.c, row, true, batch);
         touched.add(row.c);
       }
       this.rev = res.rev;
@@ -1666,24 +1696,57 @@ export class DataStore {
     }
   }
 
-  private replaceLocal(c: CollectionName, row: EntityRow, fromServer = false) {
+  private replaceLocal(c: CollectionName, row: EntityRow, fromServer = false, batch?: RemoteBatch) {
     // The server may send media that is explicitly attached to still-visible work.
     if (!(fromServer && c === 'media') && !this.allowsLocalRecord(c, row.id, row.d)) return;
+    const metadata = { v: row.v, p: row.p, json: JSON.stringify(row.d) };
+    // A supplied object may execute a getter during serialization/cloning.
+    // Do it before selecting a reusable array, so any snapshot it observes
+    // loses its mutable marker before the next write chooses its working copy.
+    const replacement = clone(row.d);
     const metaMap = this.meta.get(c)!;
-    metaMap.set(row.id, { v: row.v, p: row.p, json: JSON.stringify(row.d) });
     if (COLLECTIONS[c].kind === 'singleton') {
-      this.data.set(c, clone(row.d));
+      metaMap.set(row.id, metadata);
+      this.data.set(c, replacement);
       return;
     }
     const prev: any[] = this.data.get(c) || [];
-    const next = prev.slice();
-    const idx = next.findIndex((it) => it.id === row.id);
+    // The first write copies the immutable snapshot. A deletion replaces the
+    // array; getSnapshot invalidates its mutable marker. No normal remote
+    // notifications occur until the batch ends.
+    let working = batch?.get(c);
+    if (batch && (!working || working.items !== prev || !this.mutableRemoteLists.has(prev))) {
+      working = { items: prev.slice(), accepted: 0 };
+      batch.set(c, working);
+      this.mutableRemoteLists.add(working.items);
+    }
+    let next = working?.items ?? prev.slice();
+    // Avoid building an O(n) map for a collection touched only once, even if
+    // the whole transport batch is large. Preserve first-match behavior.
+    if (working && ++working.accepted >= 3 && next.length >= 64 && working.indices === undefined) {
+      working.indices = firstRowIndices(next);
+    }
+    const idx = working?.indices ? (working.indices.get(row.id) ?? -1) : next.findIndex((it) => it.id === row.id);
+    // A fallback lookup on an unusual object can itself observe the array.
+    const keepSnapshotImmutable = () => {
+      if (working && !this.mutableRemoteLists.has(next)) {
+        next = next.slice();
+        working.items = next;
+        this.mutableRemoteLists.add(next);
+      }
+    };
     if (idx !== -1) {
-      next[idx] = clone(row.d);
+      keepSnapshotImmutable();
+      next[idx] = replacement;
+      if (working && replacement?.id !== row.id) {
+        working.indices = undefined;
+        working.accepted = 0;
+      }
+      metaMap.set(row.id, metadata);
       this.data.set(c, next);
       return;
     }
-    // Insert by position.
+    // Insert by position, preserving the previous list order.
     let at = next.length;
     for (let i = 0; i < next.length; i++) {
       const p = metaMap.get(next[i].id)?.p ?? 0;
@@ -1692,7 +1755,17 @@ export class DataStore {
         break;
       }
     }
-    next.splice(at, 0, clone(row.d));
+    keepSnapshotImmutable();
+    next.splice(at, 0, replacement);
+    if (working) {
+      // Ordered appends are cheap; non-tail insertion shifts lookup offsets.
+      if (at === next.length - 1 && replacement?.id === row.id) working.indices?.set(row.id, at);
+      else {
+        working.indices = undefined;
+        working.accepted = 0;
+      }
+    }
+    metaMap.set(row.id, metadata);
     this.data.set(c, next);
   }
 

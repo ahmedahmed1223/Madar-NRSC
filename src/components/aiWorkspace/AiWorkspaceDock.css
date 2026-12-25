@@ -374,7 +374,11 @@
 	color: var(--color-blue-950);
 }
 .aiw-message-assistant {
-	align-self: flex-end;
+	/* Structured answers need the reading column, not a narrow chat bubble.
+	   Keep a comfortable measure in full-screen mode and the whole panel on phones. */
+	inline-size: min(100%, 740px);
+	max-inline-size: 100%;
+	align-self: center;
 	background: var(--color-slate-50);
 	color: var(--color-slate-900);
 }
@@ -412,7 +416,7 @@
 	max-height: 100%;
 	flex: 0 1 auto;
 	overflow-y: auto;
-	padding: 13px 16px;
+	padding: 10px 16px;
 	border-top: 1px solid var(--color-slate-200);
 }
 .aiw-composer > label {
@@ -813,4 +817,42 @@ body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-in
 			opacity: 1;
 		}
 	}
+}
+
+/* Keep the reading pane useful after a reply. The optional controls remain
+   mounted, and the model/search consent and draft actions remain outside. */
+.aiw-composer-disclosure { min-inline-size: 0; }
+.aiw-dock .aiw-tools-toggle {
+  justify-content: flex-start;
+  gap: .5rem;
+  min-block-size: 44px;
+  padding-inline: .5rem;
+  color: var(--color-slate-700);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+.aiw-dock .aiw-tools-toggle[aria-expanded="true"] { color: var(--color-blue-800); }
+.aiw-composer-tools-content:not([hidden]) {
+  display: grid;
+  min-inline-size: 0;
+  gap: .5rem;
+  padding-block: .25rem;
+}
+.aiw-composer-tools-content[hidden] { display: none; }
+
+/* One toolbar row in wide workspaces when the only model control is the
+   per-turn web-search checkbox. Never condense a review, warning or options
+   fieldset; those retain their own full-width rows. */
+@container aiw-dock (min-width: 700px) {
+  .aiw-composer:has(.aiw-composer-options > label:only-child):has(.aiw-tools-toggle[aria-expanded="false"]):not(:has(.aiw-generation-notice, .aiw-temporary-indicator)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .aiw-composer:has(.aiw-composer-options > label:only-child):has(.aiw-tools-toggle[aria-expanded="false"]):not(:has(.aiw-generation-notice, .aiw-temporary-indicator)) > * { grid-column: 1 / -1; }
+  .aiw-composer:has(.aiw-composer-options > label:only-child):has(.aiw-tools-toggle[aria-expanded="false"]):not(:has(.aiw-generation-notice, .aiw-temporary-indicator)) > .aiw-composer-options { grid-column: 1; }
+  .aiw-composer:has(.aiw-composer-options > label:only-child):has(.aiw-tools-toggle[aria-expanded="false"]):not(:has(.aiw-generation-notice, .aiw-temporary-indicator)) > .aiw-composer-disclosure { grid-column: 2; }
+}
+
+@media (max-height: 540px) {
+  .aiw-dock .aiw-conversation:has(#aiw-draft:focus) .aiw-messages { min-block-size: 0; }
 }

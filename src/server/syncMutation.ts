@@ -67,7 +67,7 @@ import { removeUnreferencedWorkUpload, stampWorkDeliverables, workUploadIdsFromE
 import { prepareDigitalPackage } from '../shared/digitalPublishing';
 import { moduleForRecord, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
 import { moduleAllowed, moduleAllowsRecord } from './moduleAccess';
-import { isTaskTrashCollection, isTrashCollection } from '../shared/trash';
+import { canPurgeTrashCollection, isTaskTrashCollection, isTrashCollection } from '../shared/trash';
 import { canRestoreTrashRecord, hasTrashDependents, trashScope } from './trash';
 import { recordAuditEntry } from './businessAudit';
 import { auditHumanReview, enforceAiReview, enforceEpisodeAiReview, prepareAiReview, requirePolicySupervisor } from './aiHumanReview';
@@ -180,12 +180,13 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           return { ok: false, code: 'NOT_FOUND', message: 'لم يعد التنبيه متاحاً' } as SyncOpResult;
         }
         const taskTrash = isTaskTrashCollection(collection);
-        if (collection === 'media' && before?.deletedAt && !restore && op.op === 'upsert') {
+        const folderTrash = collection === 'mediaFolders';
+        if ((collection === 'media' || folderTrash) && before?.deletedAt && !restore && op.op === 'upsert') {
           return { ok: false, code: 'FORBIDDEN', message: 'استعد المادة من سلة المحذوفات قبل تعديلها' } as SyncOpResult;
         }
         if (restore || purgeTrash) {
-          if ((purgeTrash && (auth.user.role !== 'SUPER_ADMIN' || op.op !== 'delete')) ||
-              !isTrashCollection(collection) || !trashScope(auth).includes(collection)) {
+          if (!isTrashCollection(collection) || (purgeTrash && (auth.user.role !== 'SUPER_ADMIN' || op.op !== 'delete' || !canPurgeTrashCollection(collection))) ||
+              !trashScope(auth).includes(collection)) {
             return { ok: false, code: 'FORBIDDEN', message: 'لا تملك صلاحية هذه العملية في سلة المحذوفات' } as SyncOpResult;
           }
           if (!current || !before?.deletedAt || !canRestoreTrashRecord(auth, collection, before, context.lookup, context.listData)) {
@@ -203,7 +204,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
               return { ok: false, code: 'CONFLICT', message: 'لا يمكن حذف السجل نهائيًا ما دامت سجلات أخرى مرتبطة به.' } as SyncOpResult;
             }
           } else op = { ...op, d: { ...before, deletedAt: null } };
-        } else if (!taskTrash && isTrashCollection(collection) && before?.deletedAt && op.op === 'delete') {
+        } else if (!taskTrash && !folderTrash && isTrashCollection(collection) && before?.deletedAt && op.op === 'delete') {
           return { ok: false, code: 'FORBIDDEN', message: 'استخدم الحذف النهائي من سلة المحذوفات' } as SyncOpResult;
         } else if (!current && op.op === 'upsert' && typeof op.baseV === 'number' && op.baseV > 0 && isTrashCollection(collection)) {
           // A stale edit must not re-create a purged record.
@@ -286,8 +287,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (collection === 'rosterPlans' && (typeof op.baseV !== 'number' || op.baseV !== current.v)) {
             return { ok: false, code: 'CONFLICT', message: 'تغيّر سجل الدوام؛ حدّثه قبل الحذف', current } as SyncOpResult;
           }
-          if (taskTrash && !purgeTrash) {
-            if (!before.deletedAt && op.baseV !== undefined && op.baseV !== current.v) {
+          if ((taskTrash || folderTrash) && !purgeTrash) {
+            if (!before.deletedAt && (folderTrash || op.baseV !== undefined) && op.baseV !== current.v) {
               return { ok: false, code: 'CONFLICT', message: 'تغيّر السجل؛ راجع النسخة الحالية قبل حذفه', current } as SyncOpResult;
             }
             if (before.deletedAt) return { ok: true, row: context.readableRow(auth, current) } as SyncOpResult;
@@ -421,7 +422,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             if (!Object.hasOwn(after, field) && Object.hasOwn(before, field)) after[field] = before[field];
           }
         }
-        if (collection === 'media' && before && after.deletedAt) after.deletedAt = new Date().toISOString();
+        if ((collection === 'media' || folderTrash) && before && after.deletedAt) after.deletedAt = new Date().toISOString();
         const target = collection === 'productionCards' ? after.target : null;
         if (target && (target.kind === 'episode' || target.kind === 'bulletin') &&
             (target.kind !== before?.target?.kind || target.id !== before?.target?.id)) {

@@ -296,3 +296,48 @@ describe("AiWorkspaceDock independent presentation", () => {
 		);
 	});
 });
+
+describe("verified reference formatting", () => {
+  const text = "# خطة اليوم\r\n\r\nمعلومة 🌍 موثّقة. ثم https://unverified.example\r\n\r\n| البند | Status |\r\n| --- | --- |\r\n| خبر | Ready |\r\n\r\n```js\r\nconst x = '<img src=evil>';\r\n```";
+  const sources = [
+    { title: "مرجع أول", url: "https://news.example/story", start: text.indexOf("معلومة"), end: text.indexOf(" ثم") },
+    { title: "مرجع ثان", url: "https://data.example/story", start: text.indexOf("| خبر"), end: text.indexOf("| Ready") + "| Ready".length },
+  ];
+  const reply = (formattedAnswers: boolean, citations = sources) =>
+    renderToStaticMarkup(React.createElement(AiWorkspaceDock, {
+      ...base, formattedAnswers, selectedThreadId: "thread-a",
+      messages: [{ id: "reply", role: "assistant", text, webResult: { searched: true, citations } }],
+    }));
+
+  it("formats cited answers while keeping only verified links and literal code", () => {
+    const html = reply(true);
+    expect(html).toContain('<h2 dir="auto">خطة اليوم</h2>');
+    expect(html).toContain('<table');
+    expect(html).toContain('Ready</td>');
+    expect(html).toContain('نسخ الكود');
+    expect(html).toContain('&lt;img src=evil&gt;');
+    expect(html).not.toMatch(/<img[ >]/);
+    expect(html.match(/<a[ >]/g)).toHaveLength(2);
+    expect(html).toContain('href="https://news.example/story"');
+    expect(html).toContain('href="https://data.example/story"');
+    expect(html).toContain('rel="noreferrer noopener"');
+    expect(html).not.toContain('href="https://unverified.example"');
+    expect(html).toContain('تحقق من المصادر');
+    expect(html.indexOf('href="https://news.example/story"')).toBeLessThan(html.indexOf('ثم https://unverified.example'));
+  });
+
+  it("keeps plain text and verified links when formatting is prohibited", () => {
+    const html = reply(false);
+    expect(html).toContain('# خطة اليوم');
+    expect(html).not.toContain('<table');
+    expect(html).not.toContain('نسخ الكود');
+    expect(html.match(/<a[ >]/g)).toHaveLength(2);
+  });
+
+  it("rejects hostile URL metadata without losing legitimate formatting", () => {
+    const html = reply(true, [{ ...sources[0], url: 'https://news.example/?token=secret' }]);
+    expect(html).toContain('<h2 dir="auto">خطة اليوم</h2>');
+    expect(html).not.toMatch(/<a[ >]/);
+    expect(html).toContain('تعذّر التحقق من مصادر الويب.');
+  });
+});

@@ -7,7 +7,7 @@ import { authClient } from '../../services/authClient';
 import { dataStore } from '../../services/dataStore';
 import { confirmDialog } from '../../services/dialogs';
 import { SINGLETON_ID } from '../../shared/collections';
-import { DEFAULT_TRASH_RETENTION_DAYS, MAX_TRASH_RETENTION_DAYS, TRASH_COLLECTIONS, TRASH_SECTIONS, trashRetentionError, type TrashCollection, type TrashRetentionDays } from '../../shared/trash';
+import { canPurgeTrashCollection, DEFAULT_TRASH_RETENTION_DAYS, MAX_TRASH_RETENTION_DAYS, TRASH_COLLECTIONS, TRASH_SECTIONS, trashRetentionError, type TrashCollection, type TrashRetentionDays } from '../../shared/trash';
 
 type Draft = Partial<Record<TrashCollection, string>>;
 const retentionOf = () => apiService.getSettings().trashRetentionDays ?? {};
@@ -75,7 +75,7 @@ export function TrashRetentionSettings() {
         تحدد المدة بالأيام لكل نوع. اترك الحقل فارغًا لاستخدام {fallback ? `افتراضي الخادم البالغ ${fallback} يومًا` : 'افتراضي الخادم للاحتفاظ الدائم'}. اختر 0 للاحتفاظ دون حد زمني.
       </p>
       <fieldset disabled={busy} aria-describedby="trash-retention-help" className="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
-        {TRASH_COLLECTIONS.map(collection => (
+        {TRASH_COLLECTIONS.map(collection => !canPurgeTrashCollection(collection) ? <div key={collection} className="flex min-w-0 items-center justify-between gap-3 text-sm font-medium text-slate-800"><span>{TRASH_SECTIONS[collection].label}</span><span>احتفاظ دائم</span></div> : (
           <label key={collection} className="flex min-w-0 items-center justify-between gap-3 text-sm font-medium text-slate-800">
             <span>{TRASH_SECTIONS[collection].label}</span>
             <input

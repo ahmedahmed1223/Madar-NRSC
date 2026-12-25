@@ -25,10 +25,11 @@ async function inspectRail(page: Page) {
       if (rgba(paint)[3] < 0.99 && element.parentElement && element !== rail) return background(element.parentElement);
       return paint;
     };
-    const contrast = (text: Element, surface?: string) => {
-      const colors = [luminance(getComputedStyle(text).color), luminance(surface ?? background(text))].sort((a, b) => b - a);
+    const colorContrast = (foreground: string, surface: string) => {
+      const colors = [luminance(foreground), luminance(surface)].sort((a, b) => b - a);
       return (colors[0] + .05) / (colors[1] + .05);
     };
+    const contrast = (text: Element, surface?: string) => colorContrast(getComputedStyle(text).color, surface ?? background(text));
     const samples: [string, Element | null, string?][] = [];
     const active = rail.querySelector('.nav-item[aria-current="page"]')!;
     const inactive = rail.querySelector('.nav-item:not([aria-current])')!;
@@ -46,11 +47,17 @@ async function inspectRail(page: Page) {
       ['mode active', control.querySelector('button[aria-pressed=true]'), getComputedStyle(control, '::before').backgroundColor],
       ['mode inactive', control.querySelector('button[aria-pressed=false]')],
     );
-    const backgroundColor = getComputedStyle(rail).backgroundColor;
+    const railStyle = getComputedStyle(rail);
+    const backgroundColor = railStyle.backgroundColor;
+    const hoverColor = railStyle.getPropertyValue('--shell-hover').trim();
+    const focusColor = railStyle.getPropertyValue('--shell-focus').trim();
     return {
       railColor: backgroundColor + '|' + getComputedStyle(rail).backgroundImage,
       railAlpha: rgba(backgroundColor)[3],
       railLuminance: luminance(backgroundColor),
+      hoverTextContrast: contrast(inactive, hoverColor),
+      focusContrast: Math.min(colorContrast(focusColor, backgroundColor), colorContrast(focusColor, background(active)), colorContrast(focusColor, hoverColor)),
+      railChroma: Math.max(...rgba(backgroundColor).slice(0, 3)) - Math.min(...rgba(backgroundColor).slice(0, 3)),
       railBorderLuminance: luminance(getComputedStyle(rail).borderColor),
       activeLuminance: luminance(background(active)),
       activeBorder: getComputedStyle(active).borderColor,
@@ -84,7 +91,7 @@ for (const mode of ['light', 'dark'] as const) {
       else await expect(html).not.toHaveClass(/dark/);
       const rail = page.locator('#workspace-navigation');
       const reports: { width: number; palette: string; snapshot: Awaited<ReturnType<typeof inspectRail>> }[] = [];
-      for (const width of [1440, 768, 390]) {
+      for (const width of [1440, 768, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
         if (width < 1024) {
           await page.getByRole('button', { name: 'فتح القائمة الرئيسية', exact: true }).click();
@@ -146,10 +153,13 @@ for (const mode of ['light', 'dark'] as const) {
           expect(snapshot.activeLuminance, cell).toBeLessThan(.90);
         }
         else {
-          expect(snapshot.railLuminance, cell).toBeGreaterThan(.025);
-          expect(snapshot.railLuminance, cell).toBeLessThan(.17);
+          expect(snapshot.railLuminance, cell).toBeGreaterThan(.003);
+          expect(snapshot.railLuminance, cell).toBeLessThan(.012);
+          expect(snapshot.railChroma, cell).toBeLessThanOrEqual(12 / 255);
         }
         expect(snapshot.activeBackground, cell).not.toBe(snapshot.railColor.split('|')[0]);
+        expect(snapshot.hoverTextContrast, `${cell} hovered label`).toBeGreaterThanOrEqual(4.5);
+        expect(snapshot.focusContrast, `${cell} focus ring`).toBeGreaterThanOrEqual(3);
         expect(snapshot.font, cell).toContain('IBM Plex Sans Arabic');
         expect(snapshot.fontSize, cell).toBeGreaterThanOrEqual(14);
         expect(snapshot.navHeight, cell).toBeGreaterThanOrEqual(width < 1024 ? 44 : 36);

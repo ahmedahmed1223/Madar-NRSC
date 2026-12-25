@@ -1,0 +1,15 @@
+# Madar 9.7 build precache reuse
+
+**Goal:** prevent needless repeated downloads of immutable, content-hashed assets when upgrading a PWA build, without altering active/previous pointer promotion, new shell and theme freshness, auth/API behavior or offline-air cache isolation.
+
+**Approach:** verify only active and previous application build caches once per precache operation. A donor must have a valid build name and matching completion marker, shell/theme present, and the SHA-256 version derived from the complete sorted asset keyset (matching `src/build/appAssetsManifest.ts`). Unknown, malformed, partial or unreferenced donors are skipped. Copy only requested Vite-hashed JS/CSS/WOFF2 assets with usable responses; otherwise use the pre-existing download path. Reuse verified path membership to avoid CacheStorage probes for known misses. Keep two-worker queue and cleanup unchanged. Never copy shell/theme from another build.
+
+- [x] Add failing deterministic VM tests for active/previous reuse and partial/unverified donor rejection, mutable/old-only file exclusion, exact body, cache retention, promotion and download priority.
+- [x] Implement bounded validated donor lookup scoped to `precacheApp`.
+- [x] Run VM regressions and real isolated browser upgrade/offline journeys. Measure verified filename/byte overlap of the actual 9.5/9.6 build fixtures; distinguish potential raw body bytes avoided from measured network transfer.
+
+## Evidence
+
+- Baseline VM regression: expected a verified old cached body, received the freshly fetched body. A second deterministic red/green regression verifies that validated donor keysets prevent unnecessary CacheStorage matches for changed paths (one candidate lookup per actual donor hit). All negative donor cases already fell back normally. Baseline Chromium regression: the service worker issued requests for each of three actual production-generated shared assets (JS, CSS, WOFF2). Their combined raw size is 58,623 bytes. With the change, zero requests for those shared assets; SHA-256 body parity, all manifest assets present, fresh shell/theme, previous-only asset excluded, and positive network request for a new asset were verified.
+- Current tests: 12/12 VM service worker/precache/push cases, 3/3 upgrade browser cases, offline-air encrypted shell/reload and durable controls, mobile PWA intro, mobile offline task queue exactly-once server receipt (6/6 browser cases), build exit 0.
+- Actual local 9.5 (`3b367b16f2fdaa98099474a5`, 259 files) to 9.6 (`66d617a886d0dc56294cf3be`, 262 files) build manifests share 61 Vite-hashed filenames and all 61 corresponding files match SHA-256. Those files account for 651,800 of 8,661,045 uncompressed 9.6 manifest bytes (7.53%). Independently gzipping each asset would put the comparable shared body at 412,199 of 2,685,181 bytes. These are potential payload savings where CacheStorage holds a complete donor, not measurements of transferred bytes on a real connection: the HTTP cache may independently satisfy a fetch. No change to server/static HTTP cache policy, API caching, production data, or offline-air cache names.

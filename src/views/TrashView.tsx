@@ -9,7 +9,7 @@ import { QueueDateRange } from '../components/common/QueueDateRange';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { TrashLink } from '../components/layout/SectionTrashLink';
 import { appLocale, formatDay, zoneOptions } from '../shared/dateFormat';
-import { isTrashCollection, isTrashScreen, TRASH_SCREEN_LABELS, TRASH_SECTIONS, type TrashFilters, type TrashItem, type TrashPage, type TrashScreen } from '../shared/trash';
+import { canPurgeTrashCollection, isTrashCollection, isTrashScreen, TRASH_SCREEN_LABELS, TRASH_SECTIONS, type TrashFilters, type TrashItem, type TrashPage, type TrashScreen } from '../shared/trash';
 import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
 import { listTrash, purgeTrashItem, restoreTrashItem } from '../services/trashClient';
@@ -148,7 +148,7 @@ function SectionTrashView({ section, onOpen, canPurge }: { section: TrashScreen;
     setFeedback(null);
     try {
       if (action === 'purge') {
-        if (!canPurge || !await confirmDialog({
+        if (!canPurge || !canPurgeTrashCollection(item.collection) || !await confirmDialog({
           title: 'تأكيد الحذف النهائي',
           message: `سيُحذف «${item.title}» من سلة ${TRASH_SECTIONS[item.collection].label}. لن تتمكن من استعادته من السلة.`,
           confirmLabel: 'حذف نهائي', cancelLabel: 'إلغاء', danger: true, focusCancel: true,
@@ -287,13 +287,13 @@ function SectionTrashView({ section, onOpen, canPurge }: { section: TrashScreen;
                         : 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 text-sm font-bold text-blue-800 transition-colors hover:bg-blue-100/80 disabled:opacity-60'}>
                       <ArchiveRestore className="size-4" aria-hidden="true" /> {restoring === 'restore:' + key ? 'جارٍ الاستعادة…' : 'استعادة'}
                     </button>
-                    {canPurge && <button type="button" disabled={loading || !!restoring} onClick={() => void changeItem(item, 'purge')}
+                    {canPurge && canPurgeTrashCollection(item.collection) && <button type="button" disabled={loading || !!restoring} onClick={() => void changeItem(item, 'purge')}
                       aria-label={`حذف نهائي ${item.title}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-rose-200 px-3 text-sm font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-60">
                       <Trash2 className="size-4" aria-hidden="true" /> {restoring === 'purge:' + key ? 'بانتظار التأكيد…' : 'حذف نهائي'}
                     </button>}
                   </div>
                   {!!item.dependencies?.length && <div className="sm:col-span-3 space-y-1 text-sm">
-                    <strong>تُستعاد هذه المادة وحدها. استعادة المرفقات والسجلات المحذوفة مستقلة.</strong>
+                    <strong>{(item.collection === 'mediaFolders' || item.collection === 'media') && item.dependencies.some(link => link.unavailable && (link.label === 'المجلد الأعلى' || link.label === 'مجلد الوسائط الأصلي')) ? 'استعد المجلد الأصلي أو الأعلى أولًا، ثم استعد هذا السجل. لا تُنقل الملفات تلقائيًا.' : 'تُستعاد هذه المادة وحدها. استعادة المرفقات والسجلات المحذوفة مستقلة.'}</strong>
                     {item.dependencies.map(link => <p key={link.label} className={link.unavailable ? 'text-amber-900' : 'text-slate-700'}>
                       {link.label} · {link.total} {link.unavailable ? ' · روابط تحتاج مراجعة أو إصلاح ' + link.unavailable : ' · متاحة'}
                     </p>)}
