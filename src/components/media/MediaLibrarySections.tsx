@@ -9,6 +9,7 @@ import { MediaNavigation } from './MediaNavigation';
 import type { User } from '../../types';
 import { OfflineMediaQueuePanel } from './OfflineMediaQueuePanel';
 import { sharedTerminalEnabled } from '../../services/sharedTerminal';
+import { MidoneCgPreviewStage } from './MidoneCgPreviewStage';
 
 const GraphicsStudioWorkflow = lazy(() => import('./GraphicsStudioWorkflow').then(module => ({ default: module.GraphicsStudioWorkflow })));
 const GraphicsStudioDraftPilot = lazy(() => import('./GraphicsStudioDraftPilot').then(module => ({ default: module.GraphicsStudioDraftPilot })));
@@ -42,6 +43,7 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
             <h1 className="text-lg font-bold">استوديو الجرافيك</h1>
             {canOpenBreaking && <button type="button" className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50" onClick={() => navigateTo.emit('/breaking')}>إدارة العواجل وشريط الجرافيك</button>}
           </div>
+          {isMidone && <MidoneCgPreviewStage />}
           <GraphicsStudioWorkflow key={JSON.stringify([user.id, user.stationId, user.departmentId])} reviewer={reviewer} />
         </section>}</Suspense>
       : <div hidden={uploads}>{children}</div>}

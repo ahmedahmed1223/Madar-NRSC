@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CalendarClock, CheckSquare, CloudUpload, Radio, Smartphone, Zap } from 'lucide-react';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { stationWorkDay, stationWorkTime } from '../../shared/myWork';
 import { NEWS_STATUS_LABELS } from '../../shared/newsWorkflow';
 import { TASK_STATUS_LABELS, EPISODE_STATUS_LABELS } from '../../shared/labels';
@@ -25,6 +26,7 @@ type Item = { key: string; title: string; detail: string; open: () => void };
 
 /** Uses the dashboard's already scoped lists. Only the presentation preference persists. */
 export function FieldModeDashboard(props: Props) {
+  const { isMidone } = useUiStyle();
   const key = 'madar-field-mode:' + props.scope;
   const [active, setActive] = useState(() => {
     try { return localStorage.getItem(key) === 'on'; } catch { return false; }
@@ -69,7 +71,9 @@ export function FieldModeDashboard(props: Props) {
       ].sort((a, b) => (a.start || '').localeCompare(b.start || '')) });
   }
   const current = groups.find(g => g.id === selected);
-  const action = 'flex min-h-16 min-w-0 items-center justify-center gap-2 rounded-xl border border-slate-200 px-2 text-sm font-bold text-slate-800 aria-expanded:border-blue-300 aria-expanded:bg-blue-50 aria-expanded:text-blue-800';
+  const action = isMidone
+    ? 'flex min-h-16 min-w-0 items-center justify-center gap-2 rounded-xl border border-slate-200 border-s-4 border-s-blue-600 bg-white px-2 text-sm font-bold text-slate-800 shadow-2xs aria-expanded:border-blue-400 aria-expanded:bg-blue-50 aria-expanded:text-blue-900'
+    : 'flex min-h-16 min-w-0 items-center justify-center gap-2 rounded-xl border border-slate-200 px-2 text-sm font-bold text-slate-800 aria-expanded:border-blue-300 aria-expanded:bg-blue-50 aria-expanded:text-blue-800';
   return <section aria-label="الميدان السريع" className="sm:hidden" data-field-active={active}>
     <button type="button" aria-pressed={active} onClick={() => {
       try { localStorage.setItem(key, active ? 'off' : 'on'); } catch { /* session only */ }
@@ -86,7 +90,9 @@ export function FieldModeDashboard(props: Props) {
           <Icon size={18} className="shrink-0" aria-hidden="true" />{label} <span className="tabular-nums">{items.length}</span>
         </button>)}
         <button type="button" onClick={() => navigate(report ? '/news/new?breaking=1' : '/media/field-uploads')}
-          className="flex min-h-16 items-center justify-center gap-2 rounded-xl bg-blue-700 px-2 text-sm font-bold text-white">
+          className={isMidone
+            ? 'flex min-h-16 items-center justify-center gap-2 rounded-xl bg-blue-600 px-2 text-sm font-bold text-white shadow-2xs hover:bg-blue-700'
+            : 'flex min-h-16 items-center justify-center gap-2 rounded-xl bg-blue-700 px-2 text-sm font-bold text-white'}>
           {report ? <><Zap size={18} aria-hidden="true" />خبر سريع</> : <><CloudUpload size={18} aria-hidden="true" />رفع ميداني</>}
         </button>
       </div>
@@ -94,7 +100,9 @@ export function FieldModeDashboard(props: Props) {
         <h2 className="text-sm font-bold">{current.label}</h2>
         {!current.items.length && <p role="status" className="text-sm text-slate-600">لا توجد عناصر لعرضها الآن.</p>}
         {current.items.map(item => <button type="button" key={item.key} onClick={item.open}
-          className="block min-h-11 w-full space-y-1 rounded-xl border border-slate-200 bg-white p-3 text-start">
+          className={isMidone
+            ? 'block min-h-11 w-full space-y-1 rounded-xl border border-slate-200 border-s-4 border-s-blue-600 bg-white p-3 text-start shadow-2xs'
+            : 'block min-h-11 w-full space-y-1 rounded-xl border border-slate-200 bg-white p-3 text-start'}>
           <bdi className="block wrap-anywhere text-sm font-bold">{item.title}</bdi>
           <span className="block text-xs tabular-nums text-slate-600">{item.detail}</span>
         </button>)}

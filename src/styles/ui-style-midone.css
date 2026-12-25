@@ -7,9 +7,9 @@
 @import './ui-style-midone-primitives.css';
 @media screen {
   :root[data-ui-style='midone'] {
-    --midone-ground: color-mix(in oklab, var(--color-slate-100) 90%, var(--color-blue-100));
-    --midone-chrome: color-mix(in oklab, var(--color-white) 94%, var(--color-blue-100));
-    --midone-section: color-mix(in oklab, var(--color-white) 89%, var(--color-blue-100));
+    --midone-ground: color-mix(in oklab, var(--color-slate-50) 90%, var(--color-blue-50));
+    --midone-chrome: color-mix(in oklab, var(--color-white) 96%, var(--color-blue-50));
+    --midone-section: color-mix(in oklab, var(--color-slate-100) 88%, var(--color-blue-50));
     --midone-selection: color-mix(in oklab, var(--color-blue-100) 70%, var(--color-white));
     --midone-ink-muted: var(--color-slate-700);
     --midone-surface: var(--color-white);
@@ -25,20 +25,18 @@
     --midone-control-radius: 0.5rem;
     --midone-panel-radius: 0.75rem;
     --midone-layer-shadow:
-      0 1px 3px color-mix(in oklab, var(--color-slate-900) 7%, transparent),
-      0 1px 2px color-mix(in oklab, var(--color-slate-900) 4%, transparent);
+      0 1px 2px color-mix(in oklab, var(--color-slate-900) 6%, transparent);
   }
 
   :root[data-ui-style='midone'].dark {
     --midone-thumbnail-ground: var(--color-slate-100);
-    --midone-ground: color-mix(in oklab, var(--color-slate-50) 88%, var(--color-blue-50));
-    --midone-chrome: color-mix(in oklab, var(--color-white) 91%, var(--color-blue-100));
-    --midone-section: color-mix(in oklab, var(--color-white) 86%, var(--color-blue-100));
+    --midone-ground: color-mix(in oklab, var(--color-slate-50) 92%, var(--color-blue-50));
+    --midone-chrome: color-mix(in oklab, var(--color-white) 94%, var(--color-blue-50));
+    --midone-section: color-mix(in oklab, var(--color-white) 84%, var(--color-blue-100));
     --midone-selection: color-mix(in oklab, var(--color-blue-100) 65%, var(--color-white));
-    --midone-rule: color-mix(in oklab, var(--color-slate-200) 68%, transparent);
+    --midone-rule: color-mix(in oklab, var(--color-slate-200) 58%, transparent);
     --midone-layer-shadow:
-      0 1px 3px rgb(0 0 0 / 0.24),
-      0 1px 2px rgb(0 0 0 / 0.14);
+      0 1px 2px rgb(0 0 0 / 0.22);
   }
 
   /* Thumbnail frames use their own fixed palette for media. In dark workspaces,
@@ -131,13 +129,18 @@
       color: var(--color-slate-900);
     }
 
-    /* Standard working headings use type and whitespace rather than a second
-       decorative strap. Explicit .strap and .no-strap headings are untouched. */
+    /* Stitch Broadcast Focus: calm standalone headings use a 4px start-edge
+       signal bar; bordered mastheads carry the bar on their outer frame. */
     #app-main h1:not(.no-strap):not(.strap):not(.theme-fixed *) {
       font-size: clamp(1.375rem, 1.25rem + 0.45vw, 1.7rem);
       line-height: 1.45;
       padding-inline-start: 0;
       box-shadow: none;
+    }
+
+    #app-main h1:not(.no-strap):not(.strap):not(.theme-fixed *):not(.midone-dashboard-heading *):not(.midone-news-heading *):not([data-midone-admin-heading] *):not([data-midone-daily] .workspace-heading *) {
+      border-inline-start: 4px solid var(--midone-tab-rule);
+      padding-inline-start: 0.75rem;
     }
 
     .workspace-heading {

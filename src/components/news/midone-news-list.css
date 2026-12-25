@@ -10,7 +10,7 @@
       border: 1px solid var(--midone-rule);
       border-inline-start: 4px solid var(--midone-tab-rule);
       border-radius: var(--midone-panel-radius);
-      background: linear-gradient(115deg, var(--midone-surface), var(--midone-section));
+      background: var(--midone-surface);
       box-shadow: var(--midone-layer-shadow);
     }
 
@@ -18,10 +18,10 @@
        controls grouped immediately below. The results table keeps full width. */
     .midone-news-workbench {
       display: grid;
-      gap: 0.5rem;
+      gap: 0.625rem;
       min-inline-size: 0;
-      padding: 0.625rem;
-      background: var(--midone-section);
+      padding: 0.75rem;
+      background: var(--midone-surface);
       border: 1px solid var(--midone-rule);
       border-radius: var(--midone-panel-radius);
       box-shadow: var(--midone-layer-shadow);
@@ -121,8 +121,12 @@
       overflow: visible;
     }
 
-    @container midone-news (max-width: 63rem) {
-      .midone-news-queue-toggle { display: flex; }
+    @container midone-news (max-width: 78rem) {
+      .midone-news-queue-toggle {
+        display: flex;
+        border: 1px solid var(--midone-rule);
+        background: var(--midone-section);
+      }
       .midone-news-desk[data-queues-expanded='false'] > [role='group'] { display: none; }
     }
 
@@ -279,6 +283,23 @@
       [data-news-list]:not([data-custom-widths]) > thead > tr {
         background: transparent;
         border: 0;
+      }
+
+      [data-news-list]:not([data-custom-widths]) > thead > tr > th {
+        background: var(--midone-section);
+        border-block: 1px solid var(--midone-rule);
+      }
+
+      [data-news-list]:not([data-custom-widths]) > thead > tr > th:first-child {
+        border-inline-start: 1px solid var(--midone-rule);
+        border-start-start-radius: var(--midone-control-radius);
+        border-end-start-radius: var(--midone-control-radius);
+      }
+
+      [data-news-list]:not([data-custom-widths]) > thead > tr > th:last-child {
+        border-inline-end: 1px solid var(--midone-rule);
+        border-start-end-radius: var(--midone-control-radius);
+        border-end-end-radius: var(--midone-control-radius);
       }
 
       [data-news-list]:not([data-custom-widths]) > :is(thead, tbody) > tr {

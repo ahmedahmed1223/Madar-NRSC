@@ -11,6 +11,12 @@
       min-inline-size: 0;
       align-items: center;
       gap: 0.75rem;
+      padding: 0.75rem 1rem;
+      border: 1px solid var(--midone-rule);
+      border-inline-start: 4px solid var(--midone-tab-rule);
+      border-radius: var(--midone-panel-radius);
+      background: var(--midone-surface);
+      box-shadow: var(--midone-layer-shadow);
     }
 
     [data-midone-daily] .workspace-heading .workspace-actions {
@@ -123,6 +129,11 @@
     [data-midone-daily='cards'] .midone-card-filters > * {
       max-inline-size: 100%;
       min-inline-size: 0;
+    }
+
+    [data-midone-daily='cards'] ul > li > button {
+      border-inline-start-width: 3px;
+      box-shadow: var(--midone-layer-shadow);
     }
 
     /* Request dates intentionally keep the existing responsive grids and
