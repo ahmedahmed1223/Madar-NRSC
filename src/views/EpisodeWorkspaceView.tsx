@@ -1,4 +1,5 @@
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { AiReviewBadge, AiReviewCheck } from '../components/editor/AiHumanReview';
 import { episodeAiReviewPending, episodeAiText } from '../shared/aiHumanReview';
 import { arabicDate, stationTimeZone } from '../shared/dates';
@@ -148,6 +149,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   activeTab,
   setActiveTab,
 }) => {
+  const { isMidone } = useUiStyle();
 
   // What this user may change (mirrors the server's episodesPolicy).
   const can = (perm: string) => RbacService.hasPermission(currentUser, perm);
@@ -370,7 +372,9 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-800">
-              جاهزية مواد الفقرات: {readiness.readySegments} من {countLabel(readiness.total, EP_NOUNS.segment)} جاهزة
+              {isMidone && readiness.total === 0
+                ? 'جاهزية مواد الفقرات: لا فقرات مضافة بعد'
+                : `جاهزية مواد الفقرات: ${readiness.readySegments} من ${countLabel(readiness.total, EP_NOUNS.segment)} جاهزة`}
             </h3>
             <p className="text-2xs text-slate-500 mt-0.5">
               {readiness.ready

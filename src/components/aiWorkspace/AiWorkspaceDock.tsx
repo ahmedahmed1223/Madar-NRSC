@@ -19,7 +19,7 @@ import {
 	Send,
 	X,
 } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "../../services/clipboard";
 import { notify } from "../../services/notify";
 import { QuickSuggestions } from "./QuickSuggestions";
@@ -195,11 +195,19 @@ export function clampLauncherPosition(
 	height: number,
 	viewportWidth: number,
 	viewportHeight: number,
+	bottomInset = 0,
 ) {
+	const safeBottom = Math.max(0, bottomInset);
 	return {
 		x: Math.min(Math.max(0, x), Math.max(0, viewportWidth - width)),
-		y: Math.min(Math.max(0, y), Math.max(0, viewportHeight - height)),
+		y: Math.min(Math.max(0, y), Math.max(0, viewportHeight - height - safeBottom)),
 	};
+}
+
+function launcherBottomInset() {
+	if (typeof window === "undefined" || typeof document === "undefined") return 0;
+	const isMidone = document.documentElement.dataset.uiStyle === "midone";
+	return isMidone && window.innerWidth < 768 ? 72 : 0;
 }
 
 export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
@@ -407,6 +415,23 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			setLauncherPosition(null);
 		}
 	}, [userId, preferenceStorageScope]);
+	const [launcherSlot, setLauncherSlot] = useState<HTMLElement | null>(() =>
+		typeof document === "undefined"
+			? null
+			: document.getElementById("workspace-ai-entry"),
+	);
+	useLayoutEffect(() => {
+		if (typeof document === "undefined" || isBroadcastScreen || isHidden || presentation !== "quick") return;
+		const resolveSlot = () => {
+			const next = document.getElementById("workspace-ai-entry");
+			setLauncherSlot((prev) => (prev === next ? prev : next));
+		};
+		resolveSlot();
+		if (typeof MutationObserver === "undefined") return;
+		const observer = new MutationObserver(resolveSlot);
+		observer.observe(document.body, { childList: true, subtree: true });
+		return () => observer.disconnect();
+	}, [isBroadcastScreen, isHidden, presentation]);
 	const positionedLauncher = Boolean(launcherPosition);
 	useEffect(() => {
 		const button = launcherRef.current;
@@ -419,7 +444,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			setLauncherPosition((current) => {
 				if (!current) return current;
 				const next = clampLauncherPosition(current.x, current.y, rect.width, rect.height,
-					launcherAreaWidth(), window.innerHeight);
+					launcherAreaWidth(), window.innerHeight, launcherBottomInset());
 				return current.x === next.x && current.y === next.y ? current : next;
 			});
 		};
@@ -454,6 +479,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			rect?.height ?? 52,
 			launcherAreaWidth(),
 			window.innerHeight,
+			launcherBottomInset(),
 		);
 		saveLauncherPosition(next);
 		if (announce)
@@ -507,6 +533,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 				rect.height,
 				launcherAreaWidth(),
 				window.innerHeight,
+				launcherBottomInset(),
 			);
 			saveLauncherPosition(next);
 			suppressLauncherClick.current = true;
@@ -795,8 +822,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 				</span>
 			</>
 		);
-        const slot = typeof document === 'undefined' ? null : document.getElementById('workspace-ai-entry');
-        return slot ? createPortal(launcher, slot) : launcher;
+        return launcherSlot ? createPortal(launcher, launcherSlot) : launcher;
     }
     return (
         <>

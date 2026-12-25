@@ -245,6 +245,21 @@
       border-block-end: 1px solid var(--midone-rule);
     }
 
+    /* Broadcast Focus (v9.6): remove distracting dotted underline under KPI figures
+       and keep task view-switcher pills single-line on narrow viewports. */
+    [data-midone-daily='workload'] button.decoration-dotted {
+      text-decoration: none;
+    }
+
+    [data-midone-daily='workload'] button.decoration-dotted:is(:hover, :focus-visible) {
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    [data-midone-daily='tasks'] [role='tablist'] [role='tab'] {
+      white-space: nowrap;
+    }
+
     @media (width < 40rem) {
       [data-midone-daily] :is(.midone-daily-kpis, [data-midone-kpis]) {
         grid-template-columns: repeat(2, minmax(0, 1fr));

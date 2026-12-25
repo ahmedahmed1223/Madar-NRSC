@@ -17,7 +17,7 @@ import { useUiStyle } from '../hooks/useUiStyle';
 type Tab = CgModule | 'local' | 'history';
 
 export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
-  const { isClassic } = useUiStyle();
+  const { isClassic, isMidone } = useUiStyle();
   const index = useCgQuery<CgIndex>('/api/v1/cg');
   const operator = apiService.getCurrentUser();
   const [stationId, setStationId] = useState(() => operator.stationId ?? '');
@@ -97,6 +97,10 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
           {linked && identity.pending && <span role="status">جارٍ التحقق من صلاحيات مشغّل الجسر…</span>}
         </div>
         <div className={cgRow}>
+          {isMidone && <button type="button" className={btnCls + ' inline-flex items-center gap-1.5 whitespace-normal'}
+            onClick={() => navigateTo.emit('/media/graphics-studio')}>
+            استوديو القوالب (OGraf)
+          </button>}
           {canMonitor && <button type="button" className={btnCls + ' inline-flex items-center gap-1.5 whitespace-normal'}
             aria-label="فتح مراقبة المحطة" onClick={() => navigateTo.emit('/monitor-room/' + encodeURIComponent(station.id))}>
             <Tv size={16} aria-hidden="true" /><span><span className="hidden sm:inline">فتح </span>مراقبة المحطة</span>

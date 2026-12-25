@@ -25,9 +25,8 @@
     --midone-control-radius: 0.5rem;
     --midone-panel-radius: 0.75rem;
     --midone-layer-shadow:
-      0 2px 6px color-mix(in oklab, var(--color-slate-900) 7%, transparent),
-      0 6px 1px -3px var(--midone-ground),
-      0 7px 1px -3px var(--midone-rule);
+      0 1px 3px color-mix(in oklab, var(--color-slate-900) 7%, transparent),
+      0 1px 2px color-mix(in oklab, var(--color-slate-900) 4%, transparent);
   }
 
   :root[data-ui-style='midone'].dark {
@@ -36,10 +35,10 @@
     --midone-chrome: color-mix(in oklab, var(--color-white) 91%, var(--color-blue-100));
     --midone-section: color-mix(in oklab, var(--color-white) 86%, var(--color-blue-100));
     --midone-selection: color-mix(in oklab, var(--color-blue-100) 65%, var(--color-white));
+    --midone-rule: color-mix(in oklab, var(--color-slate-200) 68%, transparent);
     --midone-layer-shadow:
-      0 2px 6px rgb(0 0 0 / 0.22),
-      0 6px 1px -3px var(--midone-ground),
-      0 7px 1px -3px var(--midone-rule);
+      0 1px 3px rgb(0 0 0 / 0.24),
+      0 1px 2px rgb(0 0 0 / 0.14);
   }
 
   /* Thumbnail frames use their own fixed palette for media. In dark workspaces,
@@ -283,6 +282,88 @@
         border-color: Highlight;
         box-shadow: none;
       }
+    }
+  }
+
+  /* Broadcast Focus (v9.6): single-line aligned selects with consistent chevron
+     in Midone only (prevents wrapped ▼ carets on /settings and inward carets on pe-8 selects). */
+  :root[data-ui-style='midone'] :where(#app-main, .workspace-dialog) select:not([multiple]):not([size]) {
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23435066' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-size: 1rem 1rem;
+    background-position: left 0.65rem center;
+    padding-inline-start: 0.75rem;
+    padding-inline-end: 2.25rem;
+    line-height: 1.35;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  :root[data-ui-style='midone'] :where(#app-main, .workspace-dialog) select:not([multiple]):not([size]):dir(ltr) {
+    background-position: right 0.65rem center;
+  }
+
+  :root[data-ui-style='midone'].dark :where(#app-main, .workspace-dialog) select:not([multiple]):not([size]) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+
+  :root[data-ui-style='midone'] :is(.midone-studio-controls, .theme-fixed) select:not([multiple]):not([size]) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+
+  /* Broadcast Focus (v9.6): compact single-row follow ticker & >=44px touch targets on mobile in Midone only. */
+  @media (max-width: 639px) and (min-height: 480px) {
+    :root[data-ui-style='midone'] .follow-strip {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      min-block-size: 2.75rem;
+      padding-block: 0.125rem;
+    }
+
+    :root[data-ui-style='midone'] .follow-strip .follow-tag {
+      max-inline-size: 24vw;
+      flex: none;
+    }
+
+    :root[data-ui-style='midone'] .follow-strip .follow-index {
+      display: none;
+    }
+
+    :root[data-ui-style='midone'] .follow-strip .follow-story {
+      min-block-size: 2.75rem;
+      padding-block: 0.25rem;
+      display: flex;
+      align-items: center;
+      overflow: hidden;
+    }
+
+    :root[data-ui-style='midone'] .follow-strip .follow-window > span {
+      inline-size: auto;
+      max-inline-size: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    :root[data-ui-style='midone'] .follow-strip .follow-controls {
+      flex: none;
+    }
+
+    :root[data-ui-style='midone'] .follow-strip .follow-control:not(:last-child):not(:nth-last-child(2)) {
+      display: none;
+    }
+  }
+
+  @media (max-width: 767px), (pointer: coarse) {
+    :root[data-ui-style='midone'] #app-main label:has(> input[type='checkbox'], > input[type='radio']) {
+      min-block-size: 2.75rem;
+      align-items: center;
+    }
+
+    :root[data-ui-style='midone'] .aiw-launcher.aiw-launcher-positioned {
+      max-inline-size: 46px;
     }
   }
 }
