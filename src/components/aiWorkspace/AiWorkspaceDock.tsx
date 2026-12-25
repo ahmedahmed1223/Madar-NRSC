@@ -75,19 +75,24 @@ function Answer({ text, result, formatted }: { text: string; result?: WorkspaceW
 		.sort((a, b) => a.end - b.end) : [];
 	let offset = 0;
 	const { origins, repeatedTitles } = webOrigins(citations);
-	const parts = citations.map(({ title, url, end }, index) => {
-		const excerpt = text.slice(offset, end);
-		offset = end;
+	const references = citations.map(({ title, url, end }, index) => {
 		const host = new URL(url).hostname;
-		return <React.Fragment key={index}>{excerpt}<a
+		return { end, badge: <a
+			key={index}
 			className="mx-1 inline-block max-w-full rounded border border-blue-300 bg-blue-50 px-1.5 text-xs font-semibold leading-6 text-blue-900 underline"
 			href={url} target="_blank" rel="noreferrer noopener" title={title}
 			aria-label={`المصدر ${index + 1}، ${title}، ${host}`}>
 			<bdi dir="ltr">{index + 1} · {host}</bdi>
-		</a></React.Fragment>;
+		</a> };
 	});
+	const parts = !formatted ? references.map(({ end, badge }, index) => {
+		const excerpt = text.slice(offset, end);
+		offset = end;
+		return <React.Fragment key={index}>{excerpt}{badge}</React.Fragment>;
+	}) : [];
 	return <>
-		{citations.length > 0 ? <p><bdi dir="auto">{parts}{text.slice(offset)}</bdi></p> : content}
+		{formatted ? <AiFormattedAnswer text={text} references={references} />
+			: citations.length > 0 ? <p><bdi dir="auto">{parts}{text.slice(offset)}</bdi></p> : content}
 		{origins.size > 0 && <details className="mt-1 text-xs">
 			<summary className="cursor-pointer py-2">تحقق من المصادر · {origins.size} روابط فريدة من {citations.length} إحالات</summary>
 			<ul>{Array.from(origins, ([url, source]) => <li key={url}>
@@ -301,10 +306,35 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	}, [temporary]);
 	const [copyAnnouncement, setCopyAnnouncement] = useState("");
 	const [voiceOpen, setVoiceOpen] = useState(false);
+	const [composerToolsChoice, setComposerToolsChoice] = useState<boolean>();
+	const composerToolsId = React.useId();
+	useEffect(() => { setComposerToolsChoice(undefined); }, [userId, dbScope, selectedThreadId, temporary, projectId]);
 	const launcherRef = useRef<HTMLButtonElement>(null);
 	const copySequence = useRef(0);
 	const dockRef = useRef<HTMLElement>(null);
 	const closeButtonRef = useRef<HTMLButtonElement>(null);
+	// When the on-screen keyboard reduces visible space, keep a focused
+	// composer reachable above its sticky send controls without stealing focus.
+	useEffect(() => {
+		if (presentation === "quick" || isHidden) return;
+		let frame = 0;
+		const keepComposerVisible = () => {
+			if ((window.visualViewport?.height ?? window.innerHeight) > 540) return;
+			window.cancelAnimationFrame(frame);
+			frame = window.requestAnimationFrame(() => {
+				const input = dockRef.current?.querySelector<HTMLTextAreaElement>("#aiw-draft");
+				if (input && document.activeElement === input) input.scrollIntoView({ block: "nearest", inline: "nearest" });
+			});
+		};
+		window.addEventListener("resize", keepComposerVisible);
+		window.visualViewport?.addEventListener("resize", keepComposerVisible);
+		return () => {
+			window.cancelAnimationFrame(frame);
+			window.removeEventListener("resize", keepComposerVisible);
+			window.visualViewport?.removeEventListener("resize", keepComposerVisible);
+		};
+	}, [presentation, isHidden]);
+
 	const previousPresentation = useRef(presentation);
 	const dragRef = useRef<{
 		pointerId: number;
@@ -332,6 +362,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const title = selected?.title ?? "محادثة جديدة";
 	const composerDraft = temporary ? ephemeralDraft : list.draft;
 	const lastReply = [...messages].reverse().find(message => message.role === 'assistant' && !message.streaming);
+	const composerToolsExpanded = composerToolsChoice ?? (!lastReply && !composerDraft.trim() && !sending);
 	const isModalDialog = presentation === "full" || (isMobileViewport && presentation !== "quick");
 	const canDraft = areaAvailable && (temporary || Boolean(
 		selected && list.draftThreadId === selected.id && !list.draftLoading && !list.draftFailed && selected.state !== 'archived',
@@ -1317,7 +1348,6 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								submit();
 							}}
 						>
-							{quickChecks}
 							{composerOptions && (
 								<div className="aiw-composer-options">{composerOptions}</div>
 							)}
@@ -1331,6 +1361,16 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									مؤقتة · لن تُحفظ في سجل المحادثة
 								</span>
 							)}
+							{(quickChecks || (!sending && (canDraft || !selectedThreadId))) && (
+								<div className="aiw-composer-disclosure">
+									<button className="aiw-tools-toggle" type="button" aria-expanded={composerToolsExpanded}
+										aria-controls={composerToolsId}
+										onClick={() => setComposerToolsChoice(!composerToolsExpanded)}>
+										{composerToolsExpanded ? <ChevronUp size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
+										<span>أدوات ومقترحات المحادثة</span>
+									</button>
+									<div id={composerToolsId} className="aiw-composer-tools-content" hidden={!composerToolsExpanded}>
+										{quickChecks}
 							{proactive && !sending && (canDraft || !selectedThreadId) && (
                                 <NextStep key={selectedThreadId ?? 'new'} disabled={list.loading}
                                   context={{ ...proactive, domain: suggestionDomain, draft: composerDraft, answer: lastReply?.text }}
@@ -1354,6 +1394,29 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 										dockRef.current?.querySelector("textarea")?.focus();
 									}} />}
 							</div>
+                            {localVoice && canDraft && !sending && (
+								<details className="rounded-lg border border-slate-200 px-2 py-1 text-xs" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
+									<summary className="min-h-8 cursor-pointer font-medium">{cloudSpeech ? 'القراءة الصوتية والإملاء' : 'الصوت على الجهاز'}</summary>
+									{voiceOpen && cloudSpeech && !temporary && !projectId && selectedThreadId && lastReply && !lastReply.interrupted &&
+										<AiSpeechReview key={selectedThreadId + lastReply.id} threadId={selectedThreadId}
+											outputId={lastReply.id} onAttempt={onVoiceAttempt} />}
+									{voiceOpen && <AiWorkspaceVoice key={temporary ? 'temporary' : selectedThreadId}
+										allowSpeech={browserSpeech} onVoiceAttempt={onVoiceAttempt}
+										text={lastReply?.text}
+										onInsertTranscript={text => {
+											const next = (composerDraft ? composerDraft + '\n' : '') + text;
+											if (next.length > 12_000) {
+												notify({ type: 'warning', message: 'بلغت المسودة حدها ولا تتسع للنص المملى.' });
+												return;
+											}
+											changeComposerDraft(next);
+										}} />}
+								</details>
+							)}
+									</div>
+								</div>
+							)}
+
 							{(selectedThreadId || temporary) && <>
                             <label className="sr-only" htmlFor="aiw-draft">
 								{temporary ? "اكتب رسالة مؤقتة" : "اكتب رسالتك"}
@@ -1382,25 +1445,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								disabled={!canDraft}
 							/>
 							</>}
-                            {localVoice && canDraft && !sending && (
-								<details className="rounded-lg border border-slate-200 px-2 py-1 text-xs" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
-									<summary className="min-h-8 cursor-pointer font-medium">{cloudSpeech ? 'القراءة الصوتية والإملاء' : 'الصوت على الجهاز'}</summary>
-									{voiceOpen && cloudSpeech && !temporary && !projectId && selectedThreadId && lastReply && !lastReply.interrupted &&
-										<AiSpeechReview key={selectedThreadId + lastReply.id} threadId={selectedThreadId}
-											outputId={lastReply.id} onAttempt={onVoiceAttempt} />}
-									{voiceOpen && <AiWorkspaceVoice key={temporary ? 'temporary' : selectedThreadId}
-										allowSpeech={browserSpeech} onVoiceAttempt={onVoiceAttempt}
-										text={lastReply?.text}
-										onInsertTranscript={text => {
-											const next = (composerDraft ? composerDraft + '\n' : '') + text;
-											if (next.length > 12_000) {
-												notify({ type: 'warning', message: 'بلغت المسودة حدها ولا تتسع للنص المملى.' });
-												return;
-											}
-											changeComposerDraft(next);
-										}} />}
-								</details>
-							)}
+
 							{!temporary && list.draftLoading && (
 								<span className="aiw-draft-status" role="status">
 									جارٍ تحميل المسودة…

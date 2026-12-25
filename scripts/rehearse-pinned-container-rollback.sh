@@ -41,6 +41,11 @@ rehearse_pinned_upgrade() {
     assert_rollback_roster_metadata
     assert_rollback_roster_rows split
   fi
+  if rehearsal_media_folder_compatibility; then
+    write_rollback_media_folder_fixture
+    assert_rollback_media_folder_trash
+    capture_rollback_media_folder_storage "$schema" "$fixture/folder-trash-before.json"
+  fi
   # Exercise the release rollback command. Compare the full schema afterwards,
   # with no exclusions, then prove both generations of files and the new idea survive.
   if release_has_notification_index && [[ "$pinned_tag" == v7.11.0 ]]; then
@@ -50,6 +55,10 @@ rehearse_pinned_upgrade() {
       <scripts/rollback-notification-index.sql
   fi
   if [[ "$(rollback_schema_fingerprint)" != "$fingerprint_before" ]]; then
+    if rehearsal_media_folder_compatibility; then
+      echo "9.7 folder trash preservation requires unchanged schema for an image-only rollback; do not automatically restore a pre-upgrade snapshot over new writes." >&2
+      return 1
+    fi
     if rehearsal_roster_compatibility; then
       echo "9.6 roster preservation requires unchanged schema for image-only switching; do not automatically restore over new staffing data." >&2
       return 1
@@ -79,6 +88,10 @@ rehearse_pinned_upgrade() {
     exercise_legacy_roster_writes
     assert_rollback_roster_rows all
   fi
+  if rehearsal_media_folder_compatibility; then
+    assert_rollback_media_folder_legacy_readonly
+    assert_rollback_media_folder_storage "$schema" legacy
+  fi
   echo "Verified pinned $pinned_tag rollback against a compatible schema and both uploaded files."
 
   export MADAR_IMAGE="$image"
@@ -94,12 +107,18 @@ rehearse_pinned_upgrade() {
     repair_rollback_roster_copy
     assert_rollback_roster_rows all
   fi
+  if rehearsal_media_folder_compatibility; then
+    assert_rollback_image "$candidate_id"
+    assert_rollback_media_folder_trash
+    assert_rollback_media_folder_storage "$schema" forward
+    restore_rollback_media_folder_fixture
+  fi
   assert_notification_index "$schema"
 }
 
 release_has_notification_index() {
   case "$RELEASE_VERSION" in
-    8.3.0|8.4.0|8.5.0|8.5.1|8.6.0|8.7.0|8.7.1|8.8.0|8.9.0|9.0.0|9.1.0|9.2.0|9.2.1|9.3.0|9.3.1|9.3.2|9.4.0|9.5.0|9.6.0) return 0 ;;
+    8.3.0|8.4.0|8.5.0|8.5.1|8.6.0|8.7.0|8.7.1|8.8.0|8.9.0|9.0.0|9.1.0|9.2.0|9.2.1|9.3.0|9.3.1|9.3.2|9.4.0|9.5.0|9.6.0|9.7.0) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -552,4 +571,192 @@ repair_rollback_roster_copy() {
     ' "$fixture/roster-legacy-copy-saved.json" >"$fixture/roster-legacy-copy-repaired.json"
   mv "$fixture/roster-legacy-copy-repaired.json" "$fixture/roster-legacy-copy-saved.json"
   echo 'Verified authorized forward edit repairs only the legacy copied row; no assignment id rewrite.'
+}
+
+# 9.6 can read the retained folder row, but it does not understand the new folder
+# trash type. This is an explicitly read-only downgrade for media, folders and trash.
+rehearsal_media_folder_compatibility() {
+  [[ "$RELEASE_VERSION" == 9.7.0 && "$pinned_tag" == v9.6.0 ]]
+}
+
+write_rollback_media_folder_fixture() {
+  local endpoint_data="$endpoint/api/v1/data"
+  # A tiny original fixture image, not a provider asset; no remote-storage destination.
+  node -e 'process.stdout.write(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Ff6kAAAAASUVORK5CYII=", "base64"))' >"$fixture/folder-trash-image.png"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: image/png' \
+    -H 'X-File-Name: rollback-folder-image.png' --data-binary "@$fixture/folder-trash-image.png" "$endpoint/api/v1/media/upload" | node -e '
+      const assert = require("node:assert/strict"), fs = require("node:fs");
+      const { id, url } = JSON.parse(fs.readFileSync(0)).data;
+      assert.match(id, /^upl-[A-Za-z0-9_-]+$/);
+      assert.equal(url, "/api/v1/media/files/" + id);
+      fs.writeFileSync(process.argv[1] + "/folder-trash-upload-id", id);
+      fs.writeFileSync(process.argv[1] + "/folder-trash-url", url);
+    ' "$fixture"
+  curl -fsS -b "$credentials" "$endpoint/api/v1/auth/me" | node -e '
+    const fs = require("node:fs"), assert = require("node:assert/strict");
+    const { user } = JSON.parse(fs.readFileSync(0));
+    assert.ok(user?.id);
+    const folder = { id: "rollback-folder-probe", name: "Rollback folder fixture", parentId: null, ownerId: user.id, stationId: user.stationId || null };
+    const media = { id: "rollback-folder-media", title: "Rollback folder file", fileName: "rollback-folder-image.png", mediaType: "IMAGE",
+      url: fs.readFileSync(process.argv[1] + "/folder-trash-url", "utf8"), folderId: folder.id, ownerId: user.id, uploadedById: user.id, tags: [] };
+    process.stdout.write(JSON.stringify({ ops: [
+      { c: "mediaFolders", op: "upsert", id: folder.id, d: folder },
+      { c: "media", op: "upsert", id: media.id, d: media }
+    ] }));
+  ' "$fixture" >"$fixture/folder-trash-create.json"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/folder-trash-create.json" "$endpoint_data/sync" | node -e '
+      const fs = require("node:fs"), assert = require("node:assert/strict");
+      const { results } = JSON.parse(fs.readFileSync(0));
+      assert.equal(results.length, 2);
+      assert.ok(results.every(result => result.ok), JSON.stringify(results));
+      const [folder, media] = results.map(result => result.row);
+      assert.equal(folder.id, "rollback-folder-probe");
+      assert.equal(media.id, "rollback-folder-media");
+      assert.equal(media.d.folderId, folder.id);
+      fs.writeFileSync(process.argv[1] + "/folder-active.json", JSON.stringify(folder));
+      fs.writeFileSync(process.argv[1] + "/folder-media-active.json", JSON.stringify(media));
+      process.stdout.write(JSON.stringify({ ops: [{ c: "media", op: "upsert", id: media.id, baseV: media.v,
+        d: { ...media.d, deletedAt: new Date().toISOString() } }] }));
+    ' "$fixture" >"$fixture/folder-media-delete.json"
+  curl -fsS -b "$credentials" "$endpoint$(cat "$fixture/folder-trash-url")" -o "$fixture/folder-active-download.png"
+  cmp "$fixture/folder-trash-image.png" "$fixture/folder-active-download.png"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/folder-media-delete.json" "$endpoint_data/sync" | node -e '
+      const fs = require("node:fs"), assert = require("node:assert/strict");
+      const { results } = JSON.parse(fs.readFileSync(0));
+      assert.equal(results.length, 1); assert.ok(results[0].ok, JSON.stringify(results));
+      const row = results[0].row;
+      assert.ok(Number.isFinite(Date.parse(row.d.deletedAt)));
+      assert.equal(row.d.folderId, "rollback-folder-probe");
+      fs.writeFileSync(process.argv[1] + "/folder-media-trash.json", JSON.stringify(row));
+      const folder = JSON.parse(fs.readFileSync(process.argv[1] + "/folder-active.json"));
+      process.stdout.write(JSON.stringify({ ops: [{ c: "mediaFolders", op: "delete", id: folder.id, baseV: folder.v }] }));
+    ' "$fixture" >"$fixture/folder-delete.json"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/folder-delete.json" "$endpoint_data/sync" | node -e '
+      const fs = require("node:fs"), assert = require("node:assert/strict");
+      const { results } = JSON.parse(fs.readFileSync(0));
+      assert.equal(results.length, 1); assert.ok(results[0].ok, JSON.stringify(results));
+      const row = results[0].row;
+      assert.equal(row.id, "rollback-folder-probe");
+      assert.ok(Number.isSafeInteger(row.v) && row.v > 1);
+      fs.writeFileSync(process.argv[1] + "/folder-trash-version", String(row.v));
+    ' "$fixture"
+}
+
+# Direct HTTP must not bypass the media trash. Bytes are checked from the private
+# mounted data path below without using an HTTP route that makes trashed media live.
+assert_rollback_media_folder_file_hidden() {
+  local code
+  code="$(curl -sS -b "$credentials" -o /dev/null -w '%{http_code}' "$endpoint$(cat "$fixture/folder-trash-url")")"
+  test "$code" = 404
+}
+
+assert_rollback_media_folder_trash() {
+  curl -fsS -b "$credentials" "$endpoint/api/v1/trash?section=media" | node -e '
+    const fs = require("node:fs"), assert = require("node:assert/strict");
+    const { data } = JSON.parse(fs.readFileSync(0));
+    const folder = data.items.find(item => item.collection === "mediaFolders" && item.id === "rollback-folder-probe");
+    const media = data.items.find(item => item.collection === "media" && item.id === "rollback-folder-media");
+    const expectedMedia = JSON.parse(fs.readFileSync(process.argv[1] + "/folder-media-trash.json"));
+    assert.ok(folder && media, "Both original records must remain in trash");
+    assert.equal(folder.version, Number(fs.readFileSync(process.argv[1] + "/folder-trash-version", "utf8")));
+    assert.equal(folder.title, "Rollback folder fixture");
+    assert.equal(folder.retentionDays, 0, "Folders must not be scheduled for permanent removal");
+    assert.equal(media.version, expectedMedia.v);
+    assert.equal(media.deletedAt, expectedMedia.d.deletedAt);
+    assert.ok(media.dependencies?.some(link => link.label === "مجلد الوسائط الأصلي" && link.unavailable === 1));
+  ' "$fixture"
+  assert_rollback_media_folder_file_hidden
+}
+
+# Inspect only the two synthetic entity rows and their registered upload. Full
+# row metadata (versions, soft-delete timestamps, links) and bytes must agree.
+# No data is written by these psql/node reads; IDs are constants or validated.
+capture_rollback_media_folder_storage() {
+  local schema="$1" output="$2" upload_id stored_name
+  [[ "$schema" =~ ^[a-z][a-z0-9_]{0,59}$ ]]
+  upload_id="$(cat "$fixture/folder-trash-upload-id")"
+  [[ "$upload_id" =~ ^upl-[A-Za-z0-9_-]+$ ]]
+  compose exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U postgres -d madar -Atc \
+    "SELECT json_build_object('entities', (SELECT json_agg(row_to_json(e) ORDER BY e.collection,e.id) FROM \"$schema\".entities e WHERE (e.collection='mediaFolders' AND e.id='rollback-folder-probe') OR (e.collection='media' AND e.id='rollback-folder-media')), 'upload', (SELECT row_to_json(u) FROM \"$schema\".uploads u WHERE u.id='$upload_id'))" >"$output"
+  stored_name="$(node -e '
+    const fs = require("node:fs"), assert = require("node:assert/strict");
+    const [snapshot, fixture, id] = process.argv.slice(1);
+    const { entities, upload } = JSON.parse(fs.readFileSync(snapshot));
+    assert.equal(entities.length, 2);
+    const folder = entities.find(row => row.collection === "mediaFolders");
+    const media = entities.find(row => row.collection === "media");
+    assert.equal(folder.id, "rollback-folder-probe"); assert.equal(media.id, "rollback-folder-media");
+    assert.equal(Number(folder.deleted), 0); assert.equal(Number(media.deleted), 0);
+    const f = JSON.parse(folder.data), m = JSON.parse(media.data);
+    assert.ok(Number.isFinite(Date.parse(f.deletedAt))); assert.ok(Number.isFinite(Date.parse(m.deletedAt)));
+    assert.equal(m.folderId, f.id); assert.equal(m.url, "/api/v1/media/files/" + id);
+    assert.equal(Number(folder.version), Number(fs.readFileSync(fixture + "/folder-trash-version", "utf8")));
+    assert.equal(Number(media.version), JSON.parse(fs.readFileSync(fixture + "/folder-media-trash.json")).v);
+    assert.equal(upload.id, id); assert.equal(upload.stored_name, id + ".png");
+    assert.equal(Number(upload.size_bytes), fs.statSync(fixture + "/folder-trash-image.png").size);
+    assert.equal(Number(upload.local_evicted), 0);
+    process.stdout.write(upload.stored_name);
+  ' "$output" "$fixture" "$upload_id")"
+  [[ "$stored_name" == "$upload_id.png" ]]
+  compose exec -T nrcs node -e 'process.stdout.write(require("node:fs").readFileSync("/data/uploads/" + process.argv[1]))' "$stored_name" >"$fixture/folder-trash-disk-image.png"
+  cmp "$fixture/folder-trash-image.png" "$fixture/folder-trash-disk-image.png"
+}
+
+assert_rollback_media_folder_storage() {
+  local schema="$1" stage="$2"
+  [[ "$stage" == legacy || "$stage" == forward ]]
+  capture_rollback_media_folder_storage "$schema" "$fixture/folder-trash-$stage.json"
+  node -e '
+    const fs = require("node:fs"), assert = require("node:assert/strict");
+    const read = file => JSON.parse(fs.readFileSync(file));
+    assert.deepEqual(read(process.argv[1]), read(process.argv[2]), "Folder/media/upload metadata changed after image switch");
+  ' "$fixture/folder-trash-before.json" "$fixture/folder-trash-$stage.json"
+}
+
+assert_rollback_media_folder_legacy_readonly() {
+  # Never send a sync, restore, purge or other media/folder mutation to the old image.
+  curl -fsS -b "$credentials" "$endpoint/api/v1/data" | node -e '
+    const assert = require("node:assert/strict");
+    const { collections } = JSON.parse(require("node:fs").readFileSync(0));
+    assert.ok(!collections.mediaFolders.some(row => row.id === "rollback-folder-probe" && !row.d?.deletedAt && !row.deleted));
+    assert.ok(!collections.media.some(row => row.id === "rollback-folder-media" && !row.d?.deletedAt && !row.deleted));
+  '
+  assert_rollback_media_folder_file_hidden
+  echo 'Pinned 9.6 read only: no writes to folders, assets or trash.'
+}
+
+restore_rollback_media_folder_fixture() {
+  local folder_version media_version
+  folder_version="$(cat "$fixture/folder-trash-version")"
+  media_version="$(node -e 'process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(process.argv[1])).v))' "$fixture/folder-media-trash.json")"
+  [[ "$folder_version" =~ ^[1-9][0-9]*$ && "$media_version" =~ ^[1-9][0-9]*$ ]]
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    -d "{\"baseV\":$folder_version}" "$endpoint/api/v1/trash/mediaFolders/rollback-folder-probe/restore" | node -e 'require("node:assert/strict").equal(JSON.parse(require("node:fs").readFileSync(0)).success, true)'
+  # Restoring a folder does not implicitly restore a file or change its version.
+  curl -fsS -b "$credentials" "$endpoint/api/v1/trash?section=media" | node -e '
+    const { data } = JSON.parse(require("node:fs").readFileSync(0)); const assert = require("node:assert/strict");
+    assert.ok(!data.items.some(item => item.id === "rollback-folder-probe"));
+    assert.equal(data.items.find(item => item.id === "rollback-folder-media")?.version, Number(process.argv[1]));
+  ' "$media_version"
+  assert_rollback_media_folder_file_hidden
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    -d "{\"baseV\":$media_version}" "$endpoint/api/v1/trash/media/rollback-folder-media/restore" | node -e 'require("node:assert/strict").equal(JSON.parse(require("node:fs").readFileSync(0)).success, true)'
+  curl -fsS -b "$credentials" "$endpoint/api/v1/data" | node -e '
+    const fs = require("node:fs"), assert = require("node:assert/strict"); const { collections } = JSON.parse(fs.readFileSync(0));
+    const folder = collections.mediaFolders.find(row => row.id === "rollback-folder-probe");
+    const media = collections.media.find(row => row.id === "rollback-folder-media");
+    const originals = [JSON.parse(fs.readFileSync(process.argv[1] + "/folder-active.json")), JSON.parse(fs.readFileSync(process.argv[1] + "/folder-media-active.json"))];
+    for (const [i, row] of [folder, media].entries()) {
+      assert.ok(row && !row.deleted && !row.d.deletedAt, "Original record was not restored");
+      assert.equal(row.id, originals[i].id);
+      assert.deepEqual(row.d, { ...originals[i].d, deletedAt: null });
+    }
+    assert.equal(media.d.folderId, folder.id);
+  ' "$fixture"
+  curl -fsS -b "$credentials" "$endpoint$(cat "$fixture/folder-trash-url")" -o "$fixture/folder-restored-download.png"
+  cmp "$fixture/folder-trash-image.png" "$fixture/folder-restored-download.png"
+  echo 'Verified 9.6→9.7→9.6 (read-only media)→9.7; retained same folder, file, link, upload metadata and bytes. No purge.'
 }

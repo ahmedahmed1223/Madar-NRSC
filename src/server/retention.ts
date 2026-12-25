@@ -1,6 +1,6 @@
 import type { NewsroomDatabase } from './db';
 import { SINGLETON_ID, type CollectionName } from '../shared/collections';
-import { isTaskTrashCollection, TRASH_COLLECTIONS, trashRetentionError, type TrashCollection } from '../shared/trash';
+import { canPurgeTrashCollection, isTaskTrashCollection, TRASH_COLLECTIONS, trashRetentionError, type TrashCollection } from '../shared/trash';
 import { logger } from './logger';
 import { changeBus } from './sync';
 import { removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
@@ -39,6 +39,7 @@ export function readTrashRetention(db: NewsroomDatabase, defaultDays: number): T
   const startedAt = db.getMeta(TRASH_RETENTION_START) || now;
   const taskStartedAt = db.getMeta(TASK_TRASH_RETENTION_START) || now;
   const byCollection = Object.fromEntries(TRASH_COLLECTIONS.map(collection => {
+    if (!canPurgeTrashCollection(collection)) return [collection, { days: 0 }];
     const override: unknown = overrides?.[collection];
     if (typeof override === 'number' && !trashRetentionError({ [collection]: override })) return [collection, { days: override }];
     if (previouslyTimed.includes(collection)) return [collection, { days: defaultDays }];
@@ -83,6 +84,7 @@ export function runRetention(db: NewsroomDatabase, dataDir: string, cfg: Retenti
 
   db.transaction(() => initializeTrashRetention(db));
   for (const collection of TRASH_COLLECTIONS) {
+    if (!canPurgeTrashCollection(collection)) continue;
     purge(collection, size => {
       const { days, activeSince } = readTrashRetention(db, cfg.trashDays).byCollection[collection];
       return days > 0 ? db.retentionCandidates(collection, 'trashed', cutoff(days), size, activeSince) : [];

@@ -84,6 +84,8 @@ test('reviews or rejects an explicit preference without saving it from a tempora
     await dock.getByText('محادثة عامة', { exact: true }).last().click();
     await expect(input).toBeEnabled();
     await input.fill('مسودتي الأصلية');
+    const tools = dock.getByRole('button', { name: 'أدوات ومقترحات المحادثة', exact: true });
+    if (await tools.getAttribute('aria-expanded') === 'false') await tools.click();
     await dock.getByText('قوالب الطلبات', { exact: true }).click();
     await dock.getByLabel('اختر قالب طلب').selectOption({ label: 'صيغة تقرير' });
     await dock.getByRole('button', { name: 'إضافة إلى الرسالة' }).click();

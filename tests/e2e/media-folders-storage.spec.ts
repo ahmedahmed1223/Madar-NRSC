@@ -87,7 +87,7 @@ test('creates nested folders, selects media and moves them without changing the 
     await create('مجلد مؤقت للحذف');
     await folders.getByRole('button', { name: 'حذف مجلد مؤقت للحذف', exact: true }).click();
     const deleteConfirm = page.getByRole('alertdialog').or(page.getByRole('dialog')).last();
-    await deleteConfirm.getByRole('button', { name: 'حذف', exact: true }).click();
+    await deleteConfirm.getByRole('button', { name: 'نقل إلى السلة', exact: true }).click();
     await expect(folders.getByRole('button', { name: 'مجلد مؤقت للحذف', exact: true })).toHaveCount(0);
   } finally {
     await close();

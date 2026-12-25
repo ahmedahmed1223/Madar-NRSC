@@ -11,6 +11,7 @@ import type { AuthContext } from './auth';
 import type { NewsroomDatabase, TrashPagePosition } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { canRead, POLICIES, type PolicyInput } from './policy';
+import { mayManageMediaFolderRecord } from './mediaFolders';
 import type { TrashRetentionPolicy } from './retention';
 
 export const trashFiltersSchema = z.object({
@@ -75,6 +76,12 @@ export function trashScope(auth: AuthContext): TrashCollection[] {
 export function canRestoreTrashRecord(auth: AuthContext, collection: TrashCollection, data: PolicyInput['before'],
   lookup: (collection: CollectionName, id: string) => unknown, list: NonNullable<PolicyInput['list']>): boolean {
   if (collection === 'media' && data?.privateMessageMedia) return false;
+  if (collection === 'mediaFolders') {
+    // A deleted parent or name conflict is a recoverable restore obstacle, not a reason
+    // to hide the folder from its authorized owner's trash. Revalidate on the actual restore.
+    return !!data && canRead(auth, collection, data, lookup) &&
+      mayManageMediaFolderRecord({ auth, collection, kind: 'delete', before: data, after: null, list }, data);
+  }
   return canRead(auth, collection, data, lookup) &&
     !POLICIES[collection]({ auth, collection, kind: 'delete', before: data, after: null, list });
 }
@@ -136,6 +143,8 @@ export function readTrashPage(db: NewsroomDatabase, auth: AuthContext, scope: { 
       if (row.c === 'episodes') check('programs', 'البرنامج', [row.d.programId]);
       if (row.c === 'bulletinStories') check('bulletins', 'النشرة', [row.d.bulletinId]);
       if (row.c === 'bookings') check('resources', 'المورد', [row.d.resourceId]);
+      if (row.c === 'mediaFolders') check('mediaFolders', 'المجلد الأعلى', [row.d.parentId]);
+      if (row.c === 'media') check('mediaFolders', 'مجلد الوسائط الأصلي', [row.d.folderId]);
       items.push({ collection: row.c, id: row.id, title: title?.trim() || row.id,
         deletedAt, version: row.v, retentionDays, ...(dependencies.length ? { dependencies } : {}) });
       if (items.length > limit) break;

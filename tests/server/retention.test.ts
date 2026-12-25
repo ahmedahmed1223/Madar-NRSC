@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
-import { runRetention } from '../../src/server/retention';
+import { readTrashRetention, runRetention } from '../../src/server/retention';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
 beforeAll(async () => {
@@ -94,4 +94,16 @@ describe('data retention', () => {
       db.writeRow('settings', settings.id, settings.d, settings.p, null);
     }
   });
+});
+
+it('never expires deleted library folders even when default or corrupted stored override is positive', () => {
+  const {db, config}=server; const settings=db.getRow('settings','singleton')!;
+  const now=Date.now(); const id='qa-retention-library-folder';
+  db.writeRow('mediaFolders',id,{id,name:'مجلد احتفاظ',ownerId:'usr-1',deletedAt:new Date(now-365*DAY).toISOString()},0,null);
+  try {
+    db.writeRow('settings',settings.id,{...settings.d,trashRetentionDays:{mediaFolders:1}},settings.p,null);
+    expect(readTrashRetention(db,30).byCollection.mediaFolders.days).toBe(0);
+    runRetention(db,config.dataDir,{...config.retention,trashDays:1},now+DAY);
+    expect(db.getRow('mediaFolders',id)?.d.deletedAt).toEqual(expect.any(String));
+  } finally {db.writeRow('settings',settings.id,settings.d,settings.p,null);}
 });

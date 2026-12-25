@@ -1,4 +1,5 @@
 import { browserBuildDir } from './buildDir';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -187,4 +188,64 @@ test('refreshes the release when an open app visits another page after a build c
   expect(result.completionMarker).toBe(newManifest.version);
   expect(result.missingFiles, `New release files missing: ${result.missingFiles.join(', ')}`).toEqual([]);
   expect(result.oldCacheStillExists, 'An already-open previous release keeps its own cache').toBe(true);
+});
+
+
+test('borrows shared immutable chunks from a verified completed build without another asset request', async ({ page }) => {
+  const manifest = JSON.parse(await readFile(path.join(browserBuildDir, 'app-assets.json'), 'utf8')) as { version: string; assets: string[] };
+  // Actual production-generated hashed asset names and bytes, not fake content under a hash.
+  const shared = ['.js', '.css', '.woff2'].map(ext => manifest.assets.find(url => url.endsWith(ext))!);
+  expect(shared.every(Boolean)).toBe(true);
+  const fresh = manifest.assets.find(url => !shared.includes(url))!;
+  const oldOnly = '/assets/Previous-Abc12345.js';
+  const donorAssets = [...shared, oldOnly].sort();
+  const oldVersion = createHash('sha256').update(donorAssets.join('\n')).digest('hex').slice(0, 24);
+  const donorName = `madar-app-${oldVersion}`;
+  await page.goto('/icon.svg');
+  await page.evaluate(async ({ shared, oldOnly, oldVersion, donorName }) => {
+    const donor = await caches.open(donorName);
+    for (const url of shared) {
+      // Populate CacheStorage but avoid warming the separate HTTP cache.
+      const response = await fetch(url, { cache: 'no-store', credentials: 'omit' });
+      if (!response.ok) throw new Error(`Unable to seed asset ${url}`);
+      await donor.put(url, response);
+    }
+    await donor.put(oldOnly, new Response('previous build only'));
+    await donor.put('/index.html', new Response('previous shell'));
+    await donor.put('/theme-init.js', new Response('previous theme'));
+    await donor.put('/app-complete', new Response(oldVersion));
+    await (await caches.open('madar-control-app')).put('/active-app', new Response(donorName));
+  }, { shared, oldOnly, oldVersion, donorName });
+
+  const requests: string[] = [];
+  page.context().on('request', request => {
+    if (request.serviceWorker()) requests.push(new URL(request.url()).pathname);
+  });
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    await navigator.serviceWorker.ready;
+    registration.active?.postMessage({ type: 'precache-app' });
+  });
+  const targetName = `madar-app-${manifest.version}`;
+  await expect.poll(() => page.evaluate(async () => {
+    const control = await caches.open('madar-control-app');
+    return (await control.match('/active-app'))?.text();
+  }), { timeout: 25_000 }).toBe(targetName);
+
+  const copied = await page.evaluate(async ({ targetName, donorName, shared, oldOnly, assets }) => {
+    const target = await caches.open(targetName), donor = await caches.open(donorName);
+    const digest = async (response: Response) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await response.arrayBuffer()))).join(',');
+    return {
+      bodyParity: await Promise.all(shared.map(async url => (await digest((await target.match(url))!)) === (await digest((await donor.match(url))!)))),
+      missing: (await Promise.all(assets.map(async url => await target.match(url) ? null : url))).filter(Boolean),
+      oldOnly: !!await target.match(oldOnly),
+      freshShell: (await (await target.match('/index.html'))?.text())?.includes('application-version'),
+      freshTheme: (await (await target.match('/theme-init.js'))?.text()) !== 'previous theme',
+    };
+  }, { targetName, donorName, shared, oldOnly, assets: manifest.assets });
+  expect(copied).toEqual({ bodyParity: [true, true, true], missing: [], oldOnly: false, freshShell: true, freshTheme: true });
+  expect(requests).toContain(fresh); // The browser observed real SW-created network requests.
+  expect(requests).toContain('/index.html');
+  expect(requests).toContain('/theme-init.js');
+  expect(requests.filter(url => shared.includes(url))).toEqual([]);
 });

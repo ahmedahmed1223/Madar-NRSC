@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - '.github/workflows/search-rehearsal.yml'
+      - 'server.ts'
+      - 'src/server/config.ts'
+      - 'src/server/indexedTaskServing.ts'
       - 'src/server/app.ts'
       - 'src/server/auth.ts'
       - 'src/server/dataRead.ts'
@@ -33,13 +36,14 @@ concurrency:
 
 jobs:
   measure:
-    name: PostgreSQL 19 search load (${{ matrix.tasks }} tasks)
+    name: PostgreSQL 19 ${{ matrix.mode == 'production' && 'production serving' || 'search load' }} (${{ matrix.tasks }} tasks)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         tasks: [10000, 50000, 100000, 500000]
+        mode: [experimental, production]
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -67,6 +71,7 @@ jobs:
       - name: Measure 50 accounts and verify the save budget
         env:
           MADAR_SEARCH_REHEARSAL: '1'
+          MADAR_SEARCH_REHEARSAL_PRODUCTION_SERVING: ${{ matrix.mode == 'production' && '1' || '0' }}
           MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
           MADAR_SEARCH_REHEARSAL_ROUNDS: ${{ (github.event_name == 'pull_request' || inputs.extended) && '300' || '60' }}
           MADAR_SEARCH_ENFORCE_BUDGET: '1'
@@ -80,7 +85,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: search-load-${{ matrix.tasks }}-${{ github.event.pull_request.head.sha || github.sha }}
+          name: ${{ matrix.mode == 'production' && 'production-serving' || 'search-load' }}-${{ matrix.tasks }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             tested-commit.txt
             search-rehearsal.txt

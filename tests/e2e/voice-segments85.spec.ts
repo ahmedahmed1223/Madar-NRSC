@@ -26,6 +26,8 @@ test('M086 mobile records 60 + 15 seconds with a manual restart and no real micr
     await page.getByRole('button',{name:/^فتح مساحة الذكاء الاصطناعي/}).click();
     const dock = page.locator('.aiw-dock[aria-label="مساحة مساعد مدار"]');
     await dock.getByRole('button',{name:'بدء محادثة',exact:true}).click();
+    const tools = dock.getByRole('button', { name: 'أدوات ومقترحات المحادثة', exact: true });
+    if (await tools.getAttribute('aria-expanded') === 'false') await tools.click();
     await dock.getByText('الصوت على الجهاز',{exact:true}).click();
     const record = dock.locator('button[aria-label="إملاء سحابي"]');
     await expect(record).toBeVisible();

@@ -53,7 +53,7 @@ import { permissionTargetRestriction } from '../shared/permissionsWorkspace';
 import { canReadMessage, chatReadsError, conversationChangeError, parseChannel, sendError, splitMessageFocus } from '../shared/chat';
 import { hasStationScopeRestriction, stationsOf, stationGroupsOf, stationScope, stationScopeRestrictionError } from '../shared/stations';
 import { mediaFolderInScope } from '../shared/mediaFolders';
-import { mediaFolderChangeError, mediaPlacementError } from './mediaFolders';
+import { mediaFolderChangeError, mediaPlacementError, mediaRestoreFolderError } from './mediaFolders';
 import { canAssignDesk, canEditNewsContent, canReceiveDesk, contentDenial, embargoDenial, isUnderEmbargo, reviewBookkeepingDenial, transitionDenial } from '../shared/newsWorkflow';
 import { newsApprovalBlock, reviewedContentChanged, urgentApprovalAllowed } from '../shared/newsApproval';
 import { editorialDefaults, fieldBreakingLineError } from '../shared/editorialDefaults';
@@ -788,7 +788,8 @@ const mediaPolicy: Policy = (input) => {
       return 'لا يمكن تغيير بيانات المادة أو نقل مرفق رسالة إلى سلة المحذوفات بهذه العملية';
     }
     const isOwner = [before?.ownerId, before?.uploadedById].includes(auth.user.id);
-    return auth.can('media.delete') || (isOwner && auth.can('media.upload')) ? null : 'صلاحياتك لا تسمح بحذف الوسائط';
+    if (!(auth.can('media.delete') || (isOwner && auth.can('media.upload')))) return 'صلاحياتك لا تسمح بحذف الوسائط';
+    return isRestore(before, after) ? mediaRestoreFolderError(input) : null;
   }
   if (!auth.can('media.upload')) return 'صلاحياتك لا تسمح برفع الوسائط';
   // Approving a video for air (or withdrawing that approval) is an editorial decision.

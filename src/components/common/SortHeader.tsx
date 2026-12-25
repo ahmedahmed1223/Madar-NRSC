@@ -34,13 +34,17 @@ export function usePersistentSort<K extends string>(storageKey: string, initial:
   return [sort, toggle] as const;
 }
 
+// A fixed Arabic collation is shared by the lists. Construct it once instead of
+// initializing locale/options for every comparison in a large sort.
+const listCollator = new Intl.Collator('ar', { numeric: true, sensitivity: 'base' });
+
 /** Compares two values for sorting (text in Arabic order, numbers, ISO dates). */
 export function compareValues(a: unknown, b: unknown): number {
   if (a == null && b == null) return 0;
   if (a == null) return 1;
   if (b == null) return -1;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
-  return String(a).localeCompare(String(b), 'ar', { numeric: true, sensitivity: 'base' });
+  return listCollator.compare(String(a), String(b));
 }
 
 export function sortList<T, K extends string>(list: T[], sort: SortState<K>, value: (item: T, key: K) => unknown): T[] {

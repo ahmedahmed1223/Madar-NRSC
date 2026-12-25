@@ -1,3 +1,4 @@
+import { CSRF_HEADER, parseCookies, SESSION_COOKIE } from './auth';
 import { indexedTaskLauncherConcurrency, readAssignedTaskSnapshot, readFreshAssignedTaskAuthority } from './postgres/assignedTaskSearchCandidate';
 import { classifyTaskLauncherSearch } from './taskLauncherReadFence';
 import type { NativeTaskLauncherFixture } from './db';
@@ -51,17 +52,46 @@ export function createTaskSearchSaveGate() {
   let notifyIdle = () => {};
   let priorityTimer: ReturnType<typeof setTimeout> | undefined;
   let admissionWindow: Promise<void> | undefined;
+  let idleAdmissionWindow: Promise<void> | undefined;
+  let idleAdmissionTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleAdmissionDeadline = 0;
+  let writesSinceIdleWindow = 0;
+  let resolveIdleAdmission: (() => void) | undefined;
   let burst: Promise<boolean> | undefined;
+  function releaseIdleAdmissionWindow() {
+    clearTimeout(idleAdmissionTimer);
+    idleAdmissionTimer = undefined;
+    idleAdmissionDeadline = 0;
+    writesSinceIdleWindow = 0;
+    idleAdmissionWindow = undefined;
+    const resolve = resolveIdleAdmission;
+    resolveIdleAdmission = undefined;
+    resolve?.();
+  }
   function endPriority() {
     clearTimeout(priorityTimer);
     priorityTimer = undefined;
     if (!idle) return;
     idle = undefined;
     notifyIdle();
+    if (idleAdmissionWindow) {
+      const remaining = writesSinceIdleWindow === 0 ? idleAdmissionDeadline - performance.now() : 0;
+      if (remaining > 1) {
+        clearTimeout(idleAdmissionTimer);
+        idleAdmissionTimer = setTimeout(releaseIdleAdmissionWindow, remaining);
+      } else {
+        releaseIdleAdmissionWindow();
+      }
+    }
   }
   function startWrite() {
+    if (idleAdmissionWindow) writesSinceIdleWindow++;
     if (pendingWrites++ === 0) {
       idle = new Promise(resolve => { notifyIdle = resolve; });
+      if (idleAdmissionTimer) {
+        clearTimeout(idleAdmissionTimer);
+        idleAdmissionTimer = undefined;
+      }
       // Priority is a scheduling hint, never a lock or an authorization proof.
       // Reserve at most 100 ms of the 500 ms search target for one continuous
       // writer wave. A stalled commit must not expire all 50 waiting readers.
@@ -87,6 +117,20 @@ export function createTaskSearchSaveGate() {
         }, 16);
       });
       return admissionWindow;
+    },
+    // Coalesce ingress bursts while suppressing the 24ms wakeup during active writes.
+    yieldAdmissionWhenIdle() {
+      if (!idleAdmissionWindow) {
+        idleAdmissionDeadline = performance.now() + 24;
+        writesSinceIdleWindow = 0;
+        idleAdmissionWindow = new Promise<void>(resolve => {
+          resolveIdleAdmission = resolve;
+        });
+        if (!idle) {
+          idleAdmissionTimer = setTimeout(releaseIdleAdmissionWindow, 24);
+        }
+      }
+      return idleAdmissionWindow;
     },
     // A single waiter for the burst, before any of its JSON parsing. Late
     // arrivals after the window closes start a fresh window. No identity,
@@ -125,35 +169,77 @@ export function createTaskSearchSaveGate() {
 }
 
 // Keep a burst of search sockets off the Express stack until a simultaneous
-// save can enter. No body, cookie, or authorization data is read at this layer.
+// save can enter. No body or authorization decision is performed at this layer;
+// sync arrivals inspect cookie/header syntax only for a non-renewable, bounded provisional priority hint.
 // The original arrival time remains the start of the route's absolute budget.
-export function createSearchIngress(gate: ReturnType<typeof createTaskSearchSaveGate>, budgetMs: number) {
-  type Arrival = { method?: string; url?: string; aborted: boolean };
-  type Entry = { req: Arrival; res: {destroyed: boolean}; deadline: number; dispatch: () => void };
+export function createSearchIngress(
+  gate: ReturnType<typeof createTaskSearchSaveGate>,
+  budgetMs: number,
+  isEnabled: () => boolean = () => true,
+) {
+  type Arrival = { method?: string; url?: string; aborted: boolean; headers?: { cookie?: string; [CSRF_HEADER]?: string | string[] } };
+  type ResponseHandle = {
+    destroyed: boolean;
+    once?: (event: 'finish' | 'close', listener: () => void) => void;
+    off?: (event: 'finish' | 'close', listener: () => void) => void;
+  };
+  type Entry = { req: Arrival; res: ResponseHandle; deadline: number; dispatch: () => void };
   const arrivals = new WeakMap<Arrival, {deadline: number; busy: boolean}>();
+  const syncLeases = new WeakMap<Arrival, () => void>();
   const waiting: Entry[] = [];
   let ready = 0;
   let collecting = false;
   let scheduled = false;
-  function scheduleNext() {
-    if (scheduled || !ready) return;
-    scheduled = true;
-    setImmediate(dispatchNext);
-  }
-  function admitBurst() {
+  let dispatchGeneration = 0;
+  // A raw cookie is not authentication. A single provisional lease may be
+  // used once for an outstanding reader wave; only authorized admission can
+  // acquire additional priority. Never let a stopped feature renew this hint.
+  let provisional: (() => void) | undefined;
+  let provisionalSpent = false;
+  function drainDisabled() {
+    dispatchGeneration++;
     collecting = false;
+    ready = 0;
+    scheduled = false;
+    const drained = waiting.splice(0);
+    provisional?.();
+    provisionalSpent = false;
+    for (const entry of drained) {
+      if (!entry.req.aborted && !entry.res.destroyed) entry.dispatch();
+    }
+  }
+  function scheduleNext() {
+    if (scheduled || !ready || !waiting.length) return;
+    const generation = dispatchGeneration;
+    scheduled = true;
+    setImmediate(() => dispatchNext(generation));
+  }
+  function admitBurst(generation: number) {
+    if (generation !== dispatchGeneration) return;
+    collecting = false;
+    if (!isEnabled()) {
+      drainDisabled();
+      return;
+    }
     ready = waiting.length;
     scheduleNext();
   }
-  function dispatchNext() {
+  function dispatchNext(generation: number) {
+    if (generation !== dispatchGeneration) return;
+    if (!ready || !waiting.length) {
+      scheduled = false;
+      ready = 0;
+      return;
+    }
     const { req, res, deadline, dispatch } = waiting[0];
     // Recheck synchronously on every turn. A new writer can acquire priority
     // between the previous writer resolving its waiters and the next poll.
     if (gate.writerHasPriority && !req.aborted && !res.destroyed && performance.now() < deadline) {
-      void gate.waitUntilIdle(deadline).then(() => setImmediate(dispatchNext));
+      void gate.waitUntilIdle(deadline).then(() => setImmediate(() => dispatchNext(generation)));
       return;
     }
     waiting.shift();
+    if (!waiting.length) provisionalSpent = false;
     ready--;
     scheduled = false;
     // Admit one Express stack per turn so a save arriving during the burst
@@ -164,24 +250,77 @@ export function createSearchIngress(gate: ReturnType<typeof createTaskSearchSave
     dispatch();
   }
   return {
-    schedule(req: Arrival, res: {destroyed: boolean}, dispatch: () => void) {
+    schedule(req: Arrival, res: ResponseHandle, dispatch: () => void) {
+      if (req.method === 'POST' && /^\/api\/v1\/data\/sync\/?(?:\?|$)/i.test(req.url ?? '')) {
+        const token = parseCookies(req.headers?.cookie)[SESSION_COOKIE];
+        if (token && /^[A-Za-z0-9_-]{43}$/.test(token) && req.headers?.[CSRF_HEADER] === 'web') {
+          if (!isEnabled()) {
+            drainDisabled();
+            dispatch();
+            return;
+          }
+          if (provisional || provisionalSpent) {
+            dispatch();
+            return;
+          }
+          if (waiting.length) provisionalSpent = true;
+          const release = gate.startWrite();
+          let released = false;
+          let cap: ReturnType<typeof setTimeout> | undefined;
+          const cleanup = () => {
+            if (released) return;
+            released = true;
+            clearTimeout(cap);
+            syncLeases.delete(req);
+            if (provisional === cleanup) provisional = undefined;
+            res.off?.('finish', cleanup);
+            res.off?.('close', cleanup);
+            release();
+          };
+          provisional = cleanup;
+          cap = setTimeout(cleanup, 25);
+          cap.unref?.();
+          syncLeases.set(req, cleanup);
+          res.once?.('finish', cleanup);
+          res.once?.('close', cleanup);
+        }
+        dispatch();
+        return;
+      }
       if (req.method !== 'POST' || !/^\/api\/v1\/data\/task-launcher-search\/?(?:\?|$)/i.test(req.url ?? '')) {
+        dispatch();
+        return;
+      }
+      if (!collecting && !isEnabled()) {
+        if (waiting.length) drainDisabled();
         dispatch();
         return;
       }
       const deadline = performance.now() + budgetMs;
       if (waiting.length >= 50) {
+        if (!isEnabled()) {
+          drainDisabled();
+          dispatch();
+          return;
+        }
         arrivals.set(req, {deadline, busy: true});
         dispatch();
         return;
       }
+      if (!waiting.length && provisional) provisionalSpent = true;
       waiting.push({ req, res, deadline, dispatch });
       // One Promise reaction for the entire arrival window. Avoid waking
       // every waiting request on the foreground writer's response turn.
       if (!collecting) {
         collecting = true;
-        void gate.yieldAdmission().then(admitBurst);
+        const generation = dispatchGeneration;
+        void gate.yieldAdmissionWhenIdle().then(() => admitBurst(generation));
       }
+    },
+    handoffSync(req: Arrival) {
+      const cleanup = syncLeases.get(req);
+      syncLeases.delete(req);
+      return cleanup;
     },
     take(req: Arrival) {
       const state = arrivals.get(req);

@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { buildAuthContext, SESSION_TOUCH_INTERVAL_MS, type AuthContext } from '../auth';
 import { canRead } from '../policy';
 import { assignedWorkOnly } from '../../shared/assignedWork';
+import { ENTITY_ID_PATTERN } from '../../shared/collections';
 import { matchesQuery } from '../../shared/search';
-import { MAX_STATIONS, stationScope, type Station } from '../../shared/stations';
+import { MAX_STATIONS, stationScope, stationsError, stationGroupsError, type Station } from '../../shared/stations';
 import type { SystemSettings, User } from '../../types';
 import type { RoleDefinition } from '../../shared/rbac';
 import { TASK_LAUNCHER_LIMIT,TASK_LAUNCHER_QUERY_LENGTH, taskLauncherHit,type TaskLauncherHit } from '../../shared/taskLauncherSearch';
@@ -63,6 +64,8 @@ type PrincipalRow = {
   index_relation?: string | null; primary_definition?: string | null; replacement_definition?: string | null;
 };
 const ROW_BUDGET = 256;
+export const assignedTaskSearchEligibilitySQL = `SELECT 1 AS excess FROM entities
+  WHERE ${live} AND ${owner}=? ORDER BY position,id OFFSET ${ROW_BUDGET} LIMIT 1`;
 // Read the bounded candidate set in one seek for most owners. An owner with
 // exactly ROW_BUDGET rows still needs a one-row cursor probe for completeness.
 export const assignedTaskSearchPageSize = ROW_BUDGET;
@@ -91,6 +94,24 @@ export function topologySupportsAssignedSearch(settings:SystemSettings|null,user
   return scope.size===1&&scope.has(user.stationId);
 }
 
+/** Production owns a strictly narrower permission domain than station-wide
+ * search: canonical canRead checks assignedWorkOnly + tasks.view + the owner
+ * after moduleAllowsRecord. With no task module station scopes, no lookup of
+ * another station or user can change that result. Valid station hierarchies
+ * therefore do not widen this owner-only domain. Explicit account/manager
+ * scope and malformed settings still stay canonical. The separate shadow and
+ * experimental proof domains intentionally retain their conservative guard. */
+export function topologySupportsProductionOwnedTaskSearch(settings: SystemSettings | null, user: User): boolean {
+  const empty = (items: unknown) => items === undefined || (Array.isArray(items) && items.length === 0);
+  if (user.stationScopeIds != null || !empty(user.managedStationIds) || !empty(user.managedGroupIds) ||
+      typeof user.stationId !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(user.stationId)) return false;
+  if (topologySupportsAssignedSearch(settings, user)) return true;
+  const stations = settings?.stations;
+  const groups = settings?.stationGroups ?? [];
+  if (!Array.isArray(stations) || !stations.length || stationsError(stations) || stationGroupsError(groups, stations)) return false;
+  return stations.some(site => site.id === user.stationId);
+}
+
 // Fetch catalog evidence with the actor, before the first task seek. The
 // aggregate emits one row even if both indexes are absent or in rollover.
 // Neither the actor nor the catalog evidence is reused across snapshots.
@@ -102,14 +123,15 @@ const indexEvidenceSql = `CROSS JOIN (
   JOIN pg_namespace ns ON ns.oid=t.relnamespace
   WHERE i.indrelid='entities'::regclass AND n.relname IN ('${assignedTaskSearchIndexName}', '${assignedTaskSearchReplacementIndexName}')
     AND i.indisready AND i.indisvalid AND i.indislive
+    AND NOT pg_is_in_recovery()
     AND current_setting('server_version_num')::integer / 10000 = 19
 ) AS evidence`;
 
-function attestedIndex(row: PrincipalRow) {
+function attestedIndex(row: PrincipalRow, primaryOnly = false) {
   if (!row.index_relation) return false;
   return (row.primary_definition && assignedTaskSearchIndexFingerprint(row.primary_definition, row.index_relation)
     === postgres19IndexDefinitionSha256) ||
-    (row.replacement_definition && assignedTaskSearchIndexFingerprint(row.replacement_definition, row.index_relation,
+    (!primaryOnly && row.replacement_definition && assignedTaskSearchIndexFingerprint(row.replacement_definition, row.index_relation,
       assignedTaskSearchReplacementIndexName) === postgres19IndexDefinitionSha256);
 }
 
@@ -145,36 +167,119 @@ export async function readTaskLauncherIdentity(s: AsyncReadSession, b: TaskLaunc
   return { row, user, settings, roles };
 }
 
-async function principal(s: AsyncReadSession, b: TaskLauncherBinding, withIndex = false) {
+async function principal(s: AsyncReadSession, b: TaskLauncherBinding, withIndex = false, shadowPilot = false, productionServing = false) {
   const identity = await readTaskLauncherIdentity(s, b, withIndex);
   if (!identity) return null;
   const { row, user, settings, roles } = identity;
-  if (!topologySupportsAssignedSearch(settings, user)) return null;
+  const topology = productionServing && !shadowPilot ? topologySupportsProductionOwnedTaskSearch : topologySupportsAssignedSearch;
+  if (!topology(settings, user)) return null;
+  // The field pilot is narrower than the experimental reader. Even a single
+  // station must not inherit a manager/group/hierarchy permission topology.
+  if (shadowPilot && ((settings?.stationGroups?.length ?? 0) !== 0 ||
+      (user.managedStationIds?.length ?? 0) !== 0 || (user.managedGroupIds?.length ?? 0) !== 0 ||
+      settings?.stations?.some(site => !!site.parentStationId || !!site.linkedIds?.length))) return null;
   const auth = buildAuthContext({ getRow: () => ({ d: settings }), listCollection: () => roles } as never, user, b.sessionId);
   // With no per-station module conditions, canonical assigned-only task reads
   // are determined by ownership, not site assignment. The owner expression
   // must not omit an authorized assigned task merely because its site differs.
   return assignedWorkOnly(auth.can)&&auth.can('tasks.view')&&auth.moduleAllowed?.('tasks')===true&&auth.moduleHasStationLimits?.('tasks')===false?{auth,row,stationConfigured:settings?.stations?.some(site=>site.id===user.stationId)===true}:null;
 }
+/** Use the same app clock and strict > threshold as ordinary sessionMiddleware.
+ * A stale/invalid timestamp is not proof of native authority. */
+export function indexedProductionPresenceState(lastSeenAt: string, now = Date.now()): 'current'|'due'|'invalid' {
+  const age = now - Date.parse(lastSeenAt);
+  return !Number.isFinite(age) ? 'invalid' : age > SESSION_TOUCH_INTERVAL_MS ? 'due' : 'current';
+}
+type IndexedAuthPrecheck = { auth: AuthContext; databaseId: string; presenceDue?: false } |
+  { auth?: never; databaseId: string; presenceDue: true };
 /** A positive precheck can use asynchronous request authentication for this narrow route.
- * Unsupported roles and sessions due for presence updates use normal authentication. */
+ * In production, a due presence update carries NO reusable authority; the
+ * HTTP caller must perform ordinary authentication then a new full precheck. */
 export async function readIndexedTaskLauncherAuth(
-  session: AsyncReadSession, bound: TaskLauncherBinding,
-): Promise<{ auth: AuthContext; databaseId: string } | null> {
-  const current = await principal(session, bound);
+  session: AsyncReadSession, bound: TaskLauncherBinding, productionServing = false,
+): Promise<IndexedAuthPrecheck | null> {
+  const current = await principal(session, bound, productionServing, false, productionServing);
   const row = current?.row;
   const expiresAt = Date.parse(row?.expires_at ?? '');
   if (!current?.stationConfigured || !row || !Number.isFinite(expiresAt) ||
       current.auth.user.isActive !== true || !row.credential_present ||
-      row.must_change_password !== 0 || expiresAt <= row.now_ms ||
-      !(row.now_ms - Date.parse(row.last_seen_at) < SESSION_TOUCH_INTERVAL_MS)) return null;
+      row.must_change_password !== 0 || expiresAt <= row.now_ms) return null;
+  if (productionServing) {
+    // Before signaling presence, attest the existing exact primary index and
+    // source. The retry must obtain its own authorization and catalog proof.
+    if (!attestedIndex(row, true) || !bound.isCurrentGeneration()) throw new Error('Indexed search preflight unavailable');
+    const presence = indexedProductionPresenceState(row.last_seen_at);
+    if (presence === 'invalid') return null;
+    if (presence === 'due') return { presenceDue: true, databaseId: row.db_id };
+    if (!await probeProductionAssignedEligibility(session, bound.userId, bound.isCurrentGeneration)) return null;
+  } else if (!(row.now_ms - Date.parse(row.last_seen_at) < SESSION_TOUCH_INTERVAL_MS)) return null;
   return { auth: current.auth, databaseId: row.db_id };
 }
 
-async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,known?:{auth:AuthContext;row:PrincipalRow}):Promise<Result> {
+// EXPLAIN without ANALYZE adds no extra task execution. A plan that does not
+// choose the attested primary index is inconclusive, never a pilot success.
+export function planUsesPrimaryAssignedTaskIndex(raw: unknown): boolean {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    let matched = false;
+    function inspect(node: unknown): boolean {
+      if (!node || typeof node !== 'object') return false;
+      const plan = node as Record<string, unknown>;
+      if (plan['Relation Name'] === 'entities') {
+        if (!['Index Scan', 'Index Only Scan'].includes(String(plan['Node Type'])) || plan['Index Name'] !== assignedTaskSearchIndexName) return false;
+        matched = true;
+      }
+      return !plan.Plans || Array.isArray(plan.Plans) && plan.Plans.every(inspect);
+    }
+    return Array.isArray(parsed) && parsed.length === 1 && inspect(parsed[0]?.Plan) && matched;
+  } catch { return false; }
+}
+/** The OFFSET lookahead is bounded only when PostgreSQL can walk the exact owner
+ * index in order; a bitmap+sort can enumerate every owner tuple before LIMIT. */
+export function planUsesOrderedPrimaryAssignedTaskIndex(raw: unknown, userId: string): boolean {
+  if (!ENTITY_ID_PATTERN.test(userId)) return false;
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(parsed) || parsed.length !== 1) return false;
+    const root = parsed[0]?.Plan;
+    if (root?.['Node Type'] !== 'Limit' || root['Parallel Aware'] === true || root.Filter !== undefined ||
+        !Array.isArray(root.Plans) || root.Plans.length !== 1) return false;
+    const scan = root.Plans[0];
+    const condition = scan?.['Index Cond'];
+    return ['Index Scan', 'Index Only Scan'].includes(scan?.['Node Type']) &&
+      scan['Scan Direction'] === 'Forward' && scan['Relation Name'] === 'entities' &&
+      scan['Index Name'] === assignedTaskSearchIndexName && scan['Parallel Aware'] !== true &&
+      scan.Filter === undefined && scan.Plans === undefined && typeof condition === 'string' &&
+      condition.includes("'assigneeId'") && condition.includes("'assignedToId'") &&
+      condition.endsWith(` = '${userId}'::text)`);
+  } catch { return false; }
+}
+
+/** Call exclusively within the dedicated RR READ ONLY authentication transaction.
+ * The local setting is restored automatically at COMMIT/ROLLBACK. Never alter
+ * the normal reader/writer or force other planner methods. */
+export async function probeProductionAssignedEligibility(session: AsyncReadSession, userId: string,
+  isCurrent: () => boolean): Promise<boolean> {
+  const verify = () => {
+    session.checkpoint?.();
+    if (!isCurrent()) throw new Error('Indexed search preflight unavailable');
+  };
+  verify();
+  const setting = await session.all<{ bitmap: string }>('SELECT set_config(?, ?, true) AS bitmap', 'enable_bitmapscan', 'off');
+  verify();
+  if (setting.length !== 1 || setting[0].bitmap !== 'off') throw new Error('Indexed search preflight unavailable');
+  const evidence = await session.all<{ 'QUERY PLAN': unknown }>('EXPLAIN (FORMAT JSON) ' + assignedTaskSearchEligibilitySQL, userId);
+  verify();
+  if (evidence.length !== 1 || !planUsesOrderedPrimaryAssignedTaskIndex(evidence[0]['QUERY PLAN'], userId)) return false;
+  const excess = await session.all<{ excess: number }>(assignedTaskSearchEligibilitySQL, userId);
+  verify();
+  return excess.length === 0;
+}
+
+async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,known?:{auth:AuthContext;row:PrincipalRow},shadowPilot=false,primaryOnly=false):Promise<Result> {
   const actor=known ?? await principal(s,b,true);
   if(!actor)return unsupported;
-  if(!attestedIndex(actor.row))return unavailable;
+  if(!attestedIndex(actor.row, shadowPilot || primaryOnly))return unavailable;
   const {auth}=actor;
   let seek:Row|undefined;
   const hits:TaskLauncherHit[]=[];
@@ -182,7 +287,14 @@ async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,kn
     s.checkpoint?.();
     // The extra row distinguishes a full last page from unexamined valid candidates.
     const limit = Math.min(assignedTaskSearchPageSize, ROW_BUDGET + 1 - n);
-    const page:Row[]=await s.all<Row>(assignedTaskSearchPageSQL(!!seek),...seek?[b.userId,seek.position,seek.id,limit]:[b.userId,limit]);
+    const sql = assignedTaskSearchPageSQL(!!seek);
+    const args = seek ? [b.userId, seek.position, seek.id, limit] : [b.userId, limit];
+    if (shadowPilot) {
+      if (!b.isCurrentGeneration()) return unavailable;
+      const plan = await s.all<{ 'QUERY PLAN': unknown }>('EXPLAIN (FORMAT JSON) ' + sql, ...args);
+      if (!planUsesPrimaryAssignedTaskIndex(plan[0]?.['QUERY PLAN']) || !b.isCurrentGeneration()) return unavailable;
+    }
+    const page:Row[]=await s.all<Row>(sql,...args);
     for(const r of page){
       if(++n>ROW_BUDGET||!Number.isFinite(r.position))return unavailable;
       // Only the same ten projected JSON values cross the wire. Keep scalar
@@ -226,9 +338,9 @@ export function stampTaskLauncherIdentity(row: PrincipalRow, user: User, bound: 
   };
 }
 
-async function readStampedPrincipal(s: AsyncReadSession, bound: TaskLauncherSnapshotBinding, withIndex = false) {
+async function readStampedPrincipal(s: AsyncReadSession, bound: TaskLauncherSnapshotBinding, withIndex = false, shadowPilot = false, productionServing = false) {
   if (!validSnapshotBinding(bound)) return undefined;
-  const established = await principal(s, bound, withIndex);
+  const established = await principal(s, bound, withIndex, shadowPilot, productionServing);
   if (!established?.stationConfigured) return undefined;
   const stamp = stampTaskLauncherIdentity(established.row, established.auth.user, bound);
   return stamp ? { auth: established.auth, row: established.row, stamp } : undefined;
@@ -238,21 +350,26 @@ async function readStampedPrincipal(s: AsyncReadSession, bound: TaskLauncherSnap
  * caller's existing, already attested pool. No prior stamp, hit query, or row
  * lock is used. Consumers must honor both result and admission drain. */
 export function readFreshAssignedTaskAuthority(
-  pool: Pick<PostgresReadPool, 'readBefore'>, bound: TaskLauncherSnapshotBinding, deadlineAt: number,
+  pool: Pick<PostgresReadPool, 'readBefore'>, bound: TaskLauncherSnapshotBinding, deadlineAt: number, shadowPilot = false, primaryOnly = false,
 ): { result: Promise<LauncherStamp | undefined>; drained: Promise<void> } {
-  return pool.readBefore(async session => (await readStampedPrincipal(session, bound))?.stamp, deadlineAt);
+  return pool.readBefore(async session => {
+    const requirePrimary = shadowPilot || primaryOnly;
+    const established = await readStampedPrincipal(session, bound, requirePrimary, shadowPilot, primaryOnly);
+    if (!established || (requirePrimary && !attestedIndex(established.row, true))) return undefined;
+    return established.stamp;
+  }, deadlineAt, shadowPilot ? async () => bound.isCurrentGeneration() : undefined);
 }
 
 /** Capture the matched actor and candidate rows in the caller's same RR transaction.
  * This is in-process evidence only; it does not authorize a response or accept a client stamp. */
-export async function readAssignedTaskSnapshot(s: AsyncReadSession, bound: TaskLauncherSnapshotBinding, query: string): Promise<LauncherSnapshot> {
+export async function readAssignedTaskSnapshot(s: AsyncReadSession, bound: TaskLauncherSnapshotBinding, query: string, shadowPilot = false, primaryOnly = false): Promise<LauncherSnapshot> {
   if (!validSnapshotBinding(bound) ||
       typeof query !== 'string' || query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH ||
       query !== query.trim()) return unavailable;
   try {
-    const established = await readStampedPrincipal(s, bound, true);
+    const established = await readStampedPrincipal(s, bound, true, shadowPilot, primaryOnly);
     if (!established) return unavailable;
-    const result = await readOnce(s, bound, query, established);
+    const result = await readOnce(s, bound, query, established, shadowPilot, primaryOnly);
     if (result.kind !== 'complete' || !bound.isCurrentGeneration()) return unavailable;
     return { kind: 'complete', hits: result.hits, stamp: established.stamp };
   } catch {

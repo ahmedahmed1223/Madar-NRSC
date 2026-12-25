@@ -9,7 +9,7 @@ import { createApp } from '../../src/server/app';
 import { hashPassword } from '../../src/server/auth';
 import { loadConfig } from '../../src/server/config';
 import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName, assignedTaskSearchPageSQL,
-  assignedTaskSearchPageSize, assignedTaskSearchReplacementIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
+  assignedTaskSearchPageSize, probeProductionAssignedEligibility, assignedTaskSearchReplacementIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
 import { compilePostgresStatement } from '../../src/server/postgres/statements';
 import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
 
@@ -19,6 +19,7 @@ const queries = ['متابعة الخبر', 'علامة نادرة', 'عبارة
 const ownerCount = 50;
 const fixtureSize = Number(process.env.MADAR_SEARCH_REHEARSAL_TASKS ?? '10000');
 const rounds = Number(process.env.MADAR_SEARCH_REHEARSAL_ROUNDS ?? '12');
+const productionServing = process.env.MADAR_SEARCH_REHEARSAL_PRODUCTION_SERVING === '1';
 
 type Trial = {
   search: { n: number; p50: number; p95: number; p99: number };
@@ -131,10 +132,40 @@ async function measure(seed: 'legacy' | 'aligned') {
       };
       const indexPlan = { firstPage: await candidatePlan(false), cursorPage: await candidatePlan(true) };
       expect(indexPlan).toEqual({ firstPage: true, cursorPage: true });
+      if (productionServing) {
+        // Same physical precheck and transaction-local planner configuration as
+        // actual serving; the unmodified experimental plan gate remains above.
+        const initial = (await sql.query("SELECT current_setting('enable_bitmapscan') AS bitmap")).rows[0];
+        await sql.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        try {
+          expect(await probeProductionAssignedEligibility({ async all<T>(query: string, ...args: unknown[]) {
+            const compiled = compilePostgresStatement(query);
+            return (await sql.query(compiled.text,compiled.bind(args))).rows as T[];
+          } },people[0].id,()=>true)).toBe(true);
+        } finally { await sql.query('ROLLBACK'); }
+        expect((await sql.query("SELECT current_setting('enable_bitmapscan') AS bitmap")).rows[0]).toEqual(initial);
+      }
 
-      const canonical = await listen(fixture.app);
+      // Keep the original experimental arm intact. The separate production job
+      // uses actual production config, the normal writer, and startup attestation.
+      const productionEnv = { NODE_ENV:'production', DATA_DIR:config.dataDir,
+        DATABASE_ENGINE:'postgresql', POSTGRES_URL:connectionString, POSTGRES_SCHEMA:schema,
+        ALLOW_DEMO_IN_PRODUCTION:'true', COOKIE_SECURE:'false', RATE_LIMIT_PER_MINUTE:'100000',
+        LOGIN_RATE_LIMIT_PER_15MIN:'1000', BACKUP_INTERVAL_HOURS:'0' };
+      const incumbent = productionServing ? createApp(db, loadConfig(productionEnv)).app : fixture.app;
+      const canonical = await listen(incumbent);
       listeners.push(canonical);
-      const configured = createApp(db, { ...config, experimentalAssignedTaskSearch: true }).app;
+      const serving = productionServing ? loadConfig({ ...productionEnv, INDEXED_TASK_SEARCH_SERVING:'eligible' }) : undefined;
+      // The deployed DB already has its persistent identity. Initialize this
+      // disposable fixture explicitly before read-only serving attestation.
+      if (serving) expect(db.dbId).toBeTruthy();
+      const capability = serving ? await db.attestProductionTaskSearch(serving) : undefined;
+      if (productionServing) {
+        expect(serving?.experimentalAssignedTaskSearch).toBe(false);
+        expect(capability).toBeDefined();
+      }
+      const configured = serving ? createApp(db, serving, { productionTaskSearch:capability }).app
+        : createApp(db, { ...config, experimentalAssignedTaskSearch: true }).app;
       const indexed = await listen(configured);
       listeners.push(indexed);
       expect(loadConfig({ NODE_ENV: 'production', EXPERIMENTAL_ASSIGNED_TASK_SEARCH: 'true',
@@ -184,6 +215,13 @@ async function measure(seed: 'legacy' | 'aligned') {
         await driver.terminate();
       }
       const { baseline, candidate, control, sample, warmUpMs, measuredMs } = results;
+      const servingProof = productionServing ? configured.locals.indexedTaskSearchMetrics() : undefined;
+      if (productionServing) {
+        // Every indexed request must actually use native answers, including
+        // priming, warmup, the original gate and independent writer trial.
+        expect(servingProof).toEqual({ nativeServed: ownerCount * (1 + warmupRounds + 2 * rounds),
+          nativeUnavailable:0, canonical:0 });
+      }
       const cpu = process.cpuUsage(cpuStart);
       const resources = {
         node: process.version, platform: process.platform, arch: process.arch,
@@ -233,7 +271,7 @@ async function measure(seed: 'legacy' | 'aligned') {
       }
       console.log('Independent writer:', JSON.stringify({ seed, ...results.independent }));
       console.log('Indexed search rehearsal:', JSON.stringify({
-        seed, seedRevision, phases,
+        seed, seedRevision, phases, servingMode: productionServing ? 'production' : 'experimental', servingProof,
         actors: actors.length, stations: stations.length, tasks: fixtureSize, indexMs, indexBytes,
         control, baseline, candidate, writeOverhead, warmUpMs, measuredMs, resources, indexPlan,
         verifiedSavedRows: saved.rowCount, verifiedWarmupRows: warmupIds.length, warmupRounds, gate,
@@ -249,7 +287,13 @@ async function measure(seed: 'legacy' | 'aligned') {
         for (const result of results) expect(result).toMatchObject({ status: 200, hits: [sample.firstRare] });
       };
       await verifyWhileChangingIndex(assignedTaskSearchCandidateDDL(true, assignedTaskSearchReplacementIndexName));
-      await verifyWhileChangingIndex('DROP INDEX CONCURRENTLY ' + assignedTaskSearchIndexName);
+      if (productionServing) {
+        // Production requires the exact primary index even with a valid
+        // replacement present. Maintenance must stop serving before rollover.
+        await sql.query('DROP INDEX CONCURRENTLY ' + assignedTaskSearchIndexName);
+        expect(await search(indexed.baseUrl, actors[0], queries[1])).toMatchObject({status:503,hits:undefined});
+        await sql.query(assignedTaskSearchCandidateDDL(true));
+      } else await verifyWhileChangingIndex('DROP INDEX CONCURRENTLY ' + assignedTaskSearchIndexName);
       expect(await search(indexed.baseUrl, actors[0], queries[1])).toMatchObject({
         status: 200, hits: [sample.firstRare],
       });
@@ -269,6 +313,7 @@ async function measure(seed: 'legacy' | 'aligned') {
 
       // A missing index is an explicit unavailable result, never a silent scan.
       await sql.query('DROP INDEX ' + assignedTaskSearchReplacementIndexName);
+      if (productionServing) await sql.query('DROP INDEX ' + assignedTaskSearchIndexName);
       expect(await search(indexed.baseUrl, actors[2], queries[0])).toMatchObject({ status: 503, hits: undefined });
       expect((await search(canonical.baseUrl, actors[2], queries[0])).hits).toEqual(sample.thirdCommon);
       // The main trial keeps the index present for all arms. Isolate maintenance
