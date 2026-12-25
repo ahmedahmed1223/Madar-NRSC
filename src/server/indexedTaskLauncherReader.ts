@@ -1,3 +1,4 @@
+import { businessTraceEnabled, recordSearchStage } from './postgres/businessTrace';
 import { indexedTaskLauncherConcurrency, readAssignedTaskSnapshot, readFreshAssignedTaskAuthority } from './postgres/assignedTaskSearchCandidate';
 import { classifyTaskLauncherSearch } from './taskLauncherReadFence';
 import type { NativeTaskLauncherFixture } from './db';
@@ -199,6 +200,11 @@ export function createIndexedTaskLauncherReader(
   return async ({ userId, sessionId, dbId, stationId, query, deadlineAt, signal }) => {
     const source = currentSource();
     if (!source) return;
+    const traceRead=businessTraceEnabled(source.schema,process.env.POSTGRES_TEST_URL??'');
+    const timed=async <T>(stage:string, work:()=>Promise<T>)=>{
+      if(!traceRead)return work();
+      const start=performance.now();try{return await work();}finally{recordSearchStage(stage,performance.now()-start);}
+    };
     const isCurrentGeneration = () => source.isCurrent() && !signal.aborted && performance.now() < deadlineAt;
     const bound = {
       userId, sessionId, databaseId: dbId, stationId, schema: source.schema,
@@ -218,12 +224,12 @@ export function createIndexedTaskLauncherReader(
     let minimumRevision: string | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!isCurrentGeneration()) return;
-      const first = await scan();
+      const first = await timed('first-native-snapshot',scan);
       if (first?.kind !== 'complete' || !isCurrentGeneration()) return;
-      const second = await scan();
+      const second = await timed('second-native-snapshot',scan);
       if (second?.kind !== 'complete' || !isCurrentGeneration()) return;
       if (!await waitUntilIdle()) return;
-      const final = await afterDrain(readers.authority({ readBefore }, bound, deadlineAt));
+      const final = await timed('final-native-authority',()=>afterDrain(readers.authority({ readBefore }, bound, deadlineAt)));
       const proof = classifyTaskLauncherSearch(bound, first, second, final, Date.now(), isCurrentGeneration(), minimumRevision);
       if (proof.kind === 'complete') return proof.hits;
       if (proof.kind !== 'retry-revision') return;

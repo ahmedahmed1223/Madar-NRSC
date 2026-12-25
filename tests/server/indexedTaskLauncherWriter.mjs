@@ -37,5 +37,5 @@ export async function timedSave(url, writer, phase, index) {
   assert.equal(body.results[0].ok, true);
   const end = performance.now();
   assert.ok(sentAt >= start && sentAt <= end, 'Expected a matching save dispatch');
-  return { phase, start, sentAt, end };
+  return { phase, round:index, start, sentAt, end };
 }

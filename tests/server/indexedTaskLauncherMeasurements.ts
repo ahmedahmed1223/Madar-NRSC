@@ -1,16 +1,17 @@
 import { channel } from 'node:diagnostics_channel';
+import { businessTraceChannel, businessTraceEnabled, recordSearchStage, type BusinessTrace } from '../../src/server/postgres/businessTrace';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Client } from 'pg';
 import type { NewsroomDatabase } from '../../src/server/db';
 import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
 
-export type SaveStamp = { phase: string; start: number; sentAt: number; end: number };
+export type SaveStamp = { phase: string; round:number; start: number; sentAt: number; end: number };
 const p95 = (samples: number[]) => samples.slice().sort((a,b) => a-b)[Math.ceil(samples.length * .95)-1];
 
 // One outstanding write per phase in the isolated driver. Use the process-wide
 // monotonic clock, never payloads, cookies or account identifiers.
 export function measureSaveIngress(db: NewsroomDatabase) {
-  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean; httpReaders: number};
+  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean; httpReaders: number; trace?: BusinessTrace};
   let httpReaders = 0;
   const times: Phase[] = [];
   // This fixture has a single outstanding writer, separately from the
@@ -26,11 +27,14 @@ export function measureSaveIngress(db: NewsroomDatabase) {
     if (last && last.end === undefined) last.pendingSearch = true;
   };
   const endRead = () => { pending--; };
+  const traceEnabled=businessTraceEnabled(db.postgresSchema??'',process.env.POSTGRES_TEST_URL??'');
   const authenticate = db.authenticateIndexedTaskSearch;
   db.authenticateIndexedTaskSearch = (...args) => {
     begin();
+    const started=traceEnabled?performance.now():undefined;
     const result = authenticate.apply(db,args);
-    void result.then(endRead,endRead);
+    const finish=()=>{endRead();if(started!==undefined)recordSearchStage('precheck-total',performance.now()-started);};
+    void result.then(finish,finish);
     return result;
   };
   const source = db.indexedTaskLauncherSource;
@@ -68,12 +72,47 @@ export function measureSaveIngress(db: NewsroomDatabase) {
     response.once('finish', () => { times[slot].end = performance.now(); });
   };
   events.subscribe(onStart);
+  const traceEvents = channel(businessTraceChannel);
+  const onTrace = (event: unknown) => {
+    const current = times.at(-1);
+    if (!current || current.writer === undefined || current.trace) throw new Error('Unpaired business trace');
+    current.trace = event as BusinessTrace;
+  };
+  if (traceEnabled) traceEvents.subscribe(onTrace);
   return {
     stop: () => {
       events.unsubscribe(onStart);
+      if (traceEnabled) traceEvents.unsubscribe(onTrace);
       db.dispatchBusiness = dispatch;
       db.authenticateIndexedTaskSearch = authenticate;
       db.indexedTaskLauncherSource = source;
+    },
+    traceReport(stamps: SaveStamp[]) {
+      if (!traceEnabled) return undefined;
+      if (stamps.length !== times.length) throw new Error('Unpaired diagnostic trace');
+      const records = stamps.map((stamp, index) => {
+        const timing = times[index];
+        if (!timing.trace || timing.writer === undefined || timing.written === undefined || timing.end === undefined)
+          throw new Error('Missing diagnostic business trace');
+        const commits = timing.trace.spans.filter(span => span.operation === 'COMMIT');
+        const window = commits[0]?.window;
+        if (commits.length !== 1 || !window || !Number.isInteger(window.backendPid) || window.backendPid <= 0 || !Number.isFinite(window.backendStartEpochMs) ||
+            !Number.isFinite(window.startedEpochMs) || !Number.isFinite(window.endedEpochMs) ||
+            window.endedEpochMs < window.startedEpochMs) throw new Error('Missing or invalid COMMIT observation window');
+        if (!Number.isInteger(stamp.round)) throw new Error('Missing exact measured round');
+        return { index, round:stamp.round, phase: stamp.phase, clientMs: stamp.end - stamp.start,
+          startedEpochMs:performance.timeOrigin+stamp.start, sentEpochMs:performance.timeOrigin+stamp.sentAt,
+          ingressEpochMs:performance.timeOrigin+timing.start, finishEpochMs:performance.timeOrigin+timing.end,
+          beforeRequestMs:timing.start-stamp.start, dispatchToIngressMs:timing.start-stamp.sentAt,
+          serverMs:timing.end-timing.start, clientEndMinusFinishMs:stamp.end-timing.end,
+          businessMs: timing.written - timing.writer, admissionMs: timing.writer - timing.start,
+          responseMs: timing.end - timing.written, overlappingRead: timing.pendingSearch,
+          httpReaders: timing.httpReaders, ...timing.trace };
+      });
+      // Retain every sample, including warmup/independent, and tag the tail without excluding it.
+      const tail = Object.fromEntries(['save-only', 'indexed', 'incumbent', 'separate-control', 'separate-mixed'].map(phase =>
+        [phase, records.filter(record => record.phase === phase).sort((a, b) => b.clientMs - a.clientMs).slice(0, 16)]));
+      return { records, tail };
     },
     summarize(stamps: SaveStamp[]) {
       if (!readAttempts) throw new Error('Indexed reads were not observed');

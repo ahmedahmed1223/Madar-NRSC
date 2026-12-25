@@ -1093,7 +1093,7 @@ export class NewsroomDatabase {
     // Keep the ordinary archive/report read pool available during search bursts.
     return this.indexedTaskPool ??= new PostgresReadPool(
       this.postgresUrl, schema, indexedTaskLauncherConcurrency + 1, indexedTaskLauncherConcurrency,
-      { reuseSql: true, batchSetup: true, prepare: taskLauncherIdentityStatements },
+      { reuseSql: true, batchSetup: true, prepare: taskLauncherIdentityStatements, diagnosticIndexed: true },
     );
   }
 

@@ -1,49 +1,19 @@
-name: Search load rehearsal
-
+name: Search write-tail attribution (manual only)
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/search-rehearsal.yml'
-      - 'server.ts'
-      - 'src/server/config.ts'
-      - 'src/server/indexedTaskServing.ts'
-      - 'src/server/app.ts'
-      - 'src/server/auth.ts'
-      - 'src/server/dataRead.ts'
-      - 'src/server/db.ts'
-      - 'src/server/indexedTaskLauncherReader.ts'
-      - 'src/server/moduleAccess.ts'
-      - 'src/server/postgres/**'
-      - 'src/server/sync.ts'
-      - 'src/server/taskLauncherReadFence.ts'
-      - 'src/shared/arabicSearch.ts'
-      - 'src/shared/taskLauncherSearch.ts'
-      - 'tests/server/indexedTaskLauncher*.mjs'
-      - 'tests/server/indexedTaskLauncher*.ts'
   workflow_dispatch:
     inputs:
       extended:
-        description: '300-round stability trial for manual runs (all PR gates use 300)'
+        description: Explicit opt-in for aligned 500k production and experimental write-tail attribution
         type: boolean
         default: false
-
 permissions:
   contents: read
-
-concurrency:
-  group: search-rehearsal-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  measure:
-    name: PostgreSQL 19 ${{ matrix.mode == 'production' && 'production serving' || 'search load' }} (${{ matrix.tasks }} tasks)
+  diagnose:
+    if: inputs.extended
+    name: Exact aligned 500k both modes on one PG19 runner
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        tasks: [10000, 50000, 100000, 500000]
-        mode: [experimental, production]
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -61,32 +31,77 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
           cache: npm
+      - name: Verify exact candidate parent, save diagnostic source patch
+        run: |
+          set -euo pipefail
+          mkdir trace-artifacts
+          test "$(git rev-parse HEAD^)" = 0a26ceb674d8b31f80bb88e37636b944ab841102
+          git rev-parse HEAD | tee trace-artifacts/diagnostic-commit.txt
+          git rev-parse HEAD^ | tee trace-artifacts/candidate-base.txt
+          git diff HEAD^ HEAD > trace-artifacts/diagnostic-overlay.patch
+          { uname -a; lscpu; free -m; df -h .; cat /proc/loadavg /proc/stat;
+            cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.max /proc/pressure/cpu /proc/pressure/io 2>/dev/null || true; } > trace-artifacts/environment.txt
       - run: npm ci
-      - name: Measure 50 accounts and verify the save budget
+      - name: Verify trace helper tests
+        run: |
+          npm test -- tests/server/businessTrace.test.ts
+          node --test tests/server/indexedTaskLauncherTailAttribution.test.mjs
+      - name: Measure the unchanged aligned 500k gate in both modes and correlate write tails
         env:
           MADAR_SEARCH_REHEARSAL: '1'
-          MADAR_SEARCH_REHEARSAL_PRODUCTION_SERVING: ${{ matrix.mode == 'production' && '1' || '0' }}
-          MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
-          MADAR_SEARCH_REHEARSAL_ROUNDS: ${{ (github.event_name == 'pull_request' || inputs.extended) && '300' || '60' }}
+          MADAR_SEARCH_REHEARSAL_TASKS: '500000'
+          MADAR_SEARCH_REHEARSAL_ROUNDS: '300'
           MADAR_SEARCH_ENFORCE_BUDGET: '1'
-          MADAR_SEARCH_COMPARE_REVISIONS: '1'
+          MADAR_SEARCH_DIAGNOSTIC_ALIGNED_ONLY: '1'
+          MADAR_SEARCH_BUSINESS_TRACE: '1'
+          MADAR_SEARCH_READ_IO_TRACE: '1'
           POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
         run: |
           set -euo pipefail
-          git rev-parse HEAD | tee tested-commit.txt
-          node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
-          npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts | tee search-rehearsal.txt
+          # Only on this disposable GitHub service. Observe timing, never weaken durability.
+          node --input-type=module -e 'import pg from "pg"; import {setTimeout as delay} from "node:timers/promises"; const uri=process.env.POSTGRES_TEST_URL,u=new URL(uri); if(process.env.GITHUB_ACTIONS!=="true"||u.hostname!=="127.0.0.1"||u.pathname!=="/madar_search")throw Error("Expected disposable service"); const connect=async()=>{const c=new pg.Client({connectionString:uri});await c.connect();return c;}; const verify=async(c,timing)=>{const {rows:[r]}=await c.query("SELECT current_database() AS db,current_setting(\x27server_version_num\x27)::int/10000 AS major,current_setting(\x27fsync\x27) AS fsync,current_setting(\x27full_page_writes\x27) AS fpw,current_setting(\x27synchronous_commit\x27) AS commit,current_setting(\x27track_io_timing\x27) AS io,current_setting(\x27track_wal_io_timing\x27) AS wal,current_setting(\x27data_checksums\x27) AS checksums,current_setting(\x27wal_compression\x27) AS compression,current_setting(\x27wal_sync_method\x27) AS sync_method");if(r.db!=="madar_search"||r.major!==19||r.fsync!=="on"||r.fpw!=="on"||r.commit!=="on"||(timing&&(r.io!=="on"||r.wal!=="on")))throw Error("Unexpected settings");console.log(JSON.stringify(r));};let c=await connect();try{await verify(c,false);await c.query("CREATE EXTENSION IF NOT EXISTS pg_trgm");await c.query("ALTER SYSTEM SET track_io_timing TO on");await c.query("ALTER SYSTEM SET track_wal_io_timing TO on");await c.query("SELECT pg_reload_conf()");}finally{await c.end();}await delay(1000);c=await connect();try{await verify(c,true);}finally{await c.end();}' | tee trace-artifacts/timing-settings.txt
+          failed=0
+          for mode in production experimental; do
+            out="trace-artifacts/$mode"; mkdir "$out"
+            { cat /proc/loadavg /proc/pressure/cpu /proc/pressure/io; cat /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.max 2>/dev/null || true; } > "$out/host-before.txt"
+            sample_path="$GITHUB_WORKSPACE/$out/wait-samples.json"
+            node tests/server/indexedTaskLauncherWaitSampler.mjs "$sample_path" &
+            sampler_pid=$!
+            trap 'kill -TERM "$sampler_pid" 2>/dev/null || true; wait "$sampler_pid" || true' EXIT
+            for attempt in {1..100}; do
+              [[ -f "$sample_path.ready" ]] && break
+              kill -0 "$sampler_pid" 2>/dev/null || break
+              sleep 0.1
+            done
+            [[ -f "$sample_path.ready" ]] || { echo "Sampler did not start"; exit 1; }
+            flag=0; if [[ "$mode" == production ]]; then flag=1; fi
+            if MADAR_SEARCH_REHEARSAL_PRODUCTION_SERVING="$flag" npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts 2>&1 | tee "$out/run.txt"; then
+              echo pass > "$out/status"
+            else
+              echo fail > "$out/status"; failed=1
+            fi
+            kill -TERM "$sampler_pid" 2>/dev/null || failed=1
+            wait "$sampler_pid" || failed=1
+            trap - EXIT
+            { cat /proc/loadavg /proc/pressure/cpu /proc/pressure/io; cat /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.max 2>/dev/null || true; } > "$out/host-after.txt"
+            trace="trace-results/$mode-aligned-business-trace.json"
+            if [[ -f "$trace" && -f "$sample_path" ]]; then
+              cp "$trace" "$out/business-trace.json"
+              node tests/server/indexedTaskLauncherTailAttribution.mjs "$out/business-trace.json" "$sample_path" > "$out/attribution.json" || failed=1
+              gzip -1 "$out/business-trace.json" "$sample_path"
+            else echo "Missing raw diagnostic evidence for $mode"; failed=1; fi
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ${{ matrix.mode == 'production' && 'production-serving' || 'search-load' }}-${{ matrix.tasks }}-${{ github.event.pull_request.head.sha || github.sha }}
-          path: |
-            tested-commit.txt
-            search-rehearsal.txt
-          retention-days: 14
+          name: search-write-tail-${{ github.sha }}
+          path: trace-artifacts
+          retention-days: 7

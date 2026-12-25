@@ -1,7 +1,9 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resetSearchStages, summarizeSearchStages } from '../../src/server/postgres/businessTrace';
 import { warmupRounds } from './indexedTaskLauncherSchedule.mjs';
 import { compareIndexWrites, measureSaveIngress, type SaveStamp } from './indexedTaskLauncherMeasurements';
 import { availableParallelism } from 'node:os';
-import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { monitorEventLoopDelay, PerformanceObserver } from 'node:perf_hooks';
 import { Worker } from 'node:worker_threads';
 import { Client } from 'pg';
 import { expect, it } from 'vitest';
@@ -28,6 +30,8 @@ type Trial = {
 };
 type LoadResult = {
   stamps: SaveStamp[];
+  phaseWindows?: {phase:string;round:number;startedEpochMs:number;endedEpochMs:number}[];
+  driverStartedEpochMs?: number; driverEndedEpochMs?:number;
   independent: {control: Trial['save']; saves: Trial['save']; firstMiddleLast: Trial['save'][]; search: Trial['search']};
   baseline: Trial; candidate: Trial; control: Trial['save'];
   warmUpMs: number;
@@ -40,9 +44,10 @@ type LoadResult = {
 // run. The additional comparison creates a new app, schema and load driver.
 const timeout = Math.min(900_000, Math.max(360_000, fixtureSize / 10_000 * rounds * 9_000));
 const rehearsal = it.skipIf(process.env.MADAR_SEARCH_REHEARSAL !== '1');
-rehearsal('compares PostgreSQL indexed HTTP search for 50 distinct accounts with canonical search and concurrent saves',
+const alignedDiagnostic = process.env.GITHUB_ACTIONS==='true' && process.env.MADAR_SEARCH_BUSINESS_TRACE==='1' && process.env.MADAR_SEARCH_DIAGNOSTIC_ALIGNED_ONLY==='1';
+if (!alignedDiagnostic) rehearsal('compares PostgreSQL indexed HTTP search for 50 distinct accounts with canonical search and concurrent saves',
   () => measure('legacy'), timeout);
-if (process.env.MADAR_SEARCH_COMPARE_REVISIONS === '1') {
+if (alignedDiagnostic || process.env.MADAR_SEARCH_COMPARE_REVISIONS === '1') {
   rehearsal('repeats the full search and save budget with the seed revision aligned to imported rows',
     () => measure('aligned'), timeout);
 }
@@ -196,6 +201,12 @@ async function measure(seed: 'legacy' | 'aligned') {
       const cpuStart = process.cpuUsage();
       eventLoop.enable();
       const ingress = measureSaveIngress(db);
+      resetSearchStages();
+      const gcEvents:{startedEpochMs:number;durationMs:number}[]=[];
+      const gcObserver = alignedDiagnostic ? new PerformanceObserver(list=>{
+        for (const entry of list.getEntries()) gcEvents.push({startedEpochMs:performance.timeOrigin+entry.startTime,durationMs:entry.duration});
+      }) : undefined;
+      gcObserver?.observe({entryTypes:['gc']});
       const driver = new Worker(new URL('./indexedTaskLauncherLoadDriver.mjs', import.meta.url), {
         workerData: {
           baselineUrl: canonical.baseUrl, candidateUrl: indexed.baseUrl, scopeId: db.dbId,
@@ -212,10 +223,20 @@ async function measure(seed: 'legacy' | 'aligned') {
       } finally {
         ingress.stop();
         eventLoop.disable();
+        gcObserver?.disconnect();
         await driver.terminate();
       }
       const { baseline, candidate, control, sample, warmUpMs, measuredMs } = results;
       const servingProof = productionServing ? configured.locals.indexedTaskSearchMetrics() : undefined;
+      const trace=ingress.traceReport(results.stamps);
+      if(trace) {
+        const label=productionServing?'production':'experimental';
+        mkdirSync('trace-results',{recursive:true});
+        writeFileSync(`trace-results/${label}-${seed}-business-trace.json`,JSON.stringify({...trace,schema,label,seed,
+          servingProof,phaseWindows:results.phaseWindows,driverStartedEpochMs:results.driverStartedEpochMs,driverEndedEpochMs:results.driverEndedEpochMs,
+          gcEvents,readStageSummary:summarizeSearchStages()}));
+        console.log('Business trace captured:',JSON.stringify({label,seed,records:trace.records.length,readStageSummary:summarizeSearchStages()}));
+      }
       if (productionServing) {
         // Every indexed request must actually use native answers, including
         // priming, warmup, the original gate and independent writer trial.

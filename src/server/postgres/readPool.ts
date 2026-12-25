@@ -2,6 +2,7 @@ import { Pool, types, type PoolClient } from "pg";
 import { PostgresCommandTimeout, withPostgresDeadline } from "./deadline";
 import { compilePostgresStatement } from "./statements";
 import { acquireTaskLauncherConnection } from "./taskLauncherAcquisition";
+import { indexedReadDiagnosticName, recordSearchStage } from "./businessTrace";
 
 class ReadPoolDrainError extends Error {}
 
@@ -19,6 +20,7 @@ export interface AsyncReadSession {
 /** Dedicated, bounded read connections; never used inside synchronous write transactions. */
 export class PostgresReadPool {
 	private readonly pool: Pool;
+	private readonly diagnosticName?: string;
 	private readonly setupBatch?: string;
 	private absoluteReadsPending = 0;
 	private readonly statements?: Map<string, ReturnType<typeof compilePostgresStatement>>;
@@ -28,7 +30,7 @@ export class PostgresReadPool {
 		private readonly schema: string,
 		max = 4,
 		private readonly maxAbsoluteReads = 1,
-		options?: { reuseSql: boolean; batchSetup?: boolean; prepare?: readonly string[] },
+		options?: { reuseSql: boolean; batchSetup?: boolean; prepare?: readonly string[]; diagnosticIndexed?: boolean },
 	) {
 		if (
 			!/^[a-z_][a-z0-9_]{0,62}$/.test(schema) ||
@@ -46,13 +48,14 @@ export class PostgresReadPool {
 		// stays bound separately in the read statements following setup.
 		if (options?.batchSetup)
 			this.setupBatch = `${BEGIN_READ}; ${CONFIGURE_READ.replace("$1", `'${schema}'`)}`;
+		this.diagnosticName = indexedReadDiagnosticName(schema, connectionString, options?.diagnosticIndexed === true);
 		this.pool = new Pool({
 			connectionString,
 			max,
 			connectionTimeoutMillis: 5000,
 			idleTimeoutMillis: 30000,
 			allowExitOnIdle: true,
-			application_name: "madar-nrcs-read",
+			application_name: this.diagnosticName ?? "madar-nrcs-read",
 			types: {
 				getTypeParser: (oid, format) => {
 					if ([20, 1700].includes(oid))
@@ -198,8 +201,17 @@ export class PostgresReadPool {
 				}
 				const name = this.prepared?.get(sql);
 				const values = statement.bind(args);
-				return (await run(() => name ? client.query({ name, text: statement.text, values }) : client.query(statement.text, values)))
-					.rows as T[];
+				const started = this.diagnosticName ? performance.now() : undefined;
+				try {
+					return (await run(() => name ? client.query({ name, text: statement.text, values }) : client.query(statement.text, values))).rows as T[];
+				} finally {
+					if (started !== undefined) {
+						const stage = sql.startsWith('EXPLAIN') ? 'precheck-plan' : sql.startsWith('SELECT set_config') ? 'precheck-local-setting' :
+							sql.startsWith('SELECT 1 AS excess') ? 'precheck-lookahead' : sql.includes(' AS task') ? 'native-page' :
+							sql.includes('FROM sessions') ? (sql.includes('pg_get_indexdef') ? 'principal-catalog' : 'principal-only') : 'other-read';
+						recordSearchStage(stage, performance.now()-started);
+					}
+				}
 			},
 		};
 	}

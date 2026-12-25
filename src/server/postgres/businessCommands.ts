@@ -3,6 +3,7 @@ import type { PasswordPolicyProof } from '../accountSecurity';
 import type { CollectionName, SyncOpResult } from '../../shared/collections';
 import type { RetentionConfig } from '../retention';
 import type { Operations } from './businessOperations';
+import type { BusinessWorkerTrace } from './businessTrace';
 import type { StoredSecretsOptions } from '../storedSecrets';
 
 export type BusinessActor = { userId: string; sessionId: string; ip?: string };
@@ -32,9 +33,9 @@ export type ScheduledWork = { job: 'publishNews' | 'bulletins' | 'workReminders'
   | { job: 'aiBudgetAlerts'; now: number }
   | { job: 'aiUsageExport'; input: AiUsageExportCommit };
 export type PostgresWork<K extends keyof Operations = keyof Operations> = BusinessRequest<K> | ScheduledWork;
-export type BusinessResponse =
+export type BusinessResponse = (
   | { ok: true; output: BusinessOutput }
-  | { ok: false; unavailable?: boolean; status?: number; message?: string; code?: string };
+  | { ok: false; unavailable?: boolean; status?: number; message?: string; code?: string }) & { trace?: BusinessWorkerTrace };
 
 export class BusinessWriteError extends Error {
   constructor(readonly status: number, message: string, readonly code?: string) {
