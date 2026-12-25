@@ -34,7 +34,6 @@ import { changeCoverageFollowUp } from '../coverageFollowUp';
 import { confirmCoverageRelation } from '../coverageRelations';
 import { changeEditorialIdeaBank } from '../editorialIdeaBank';
 import { acceptWireEditorialIdea } from '../wireEditorialIdea';
-import { SingleOpSyncRollback } from '../syncMutation';
 import type { SyncService } from '../sync';
 import { BusinessWriteError, sessionChanged, type AccountCredentials, type BusinessCommand, type BusinessRequest, type BusinessResult } from './businessCommands';
 
@@ -201,39 +200,18 @@ function execute<K extends keyof Operations>(command: BusinessCommand<K>, contex
 
 export function executeBusiness<K extends keyof Operations>(db: NewsroomDatabase, sync: SyncService, request: BusinessRequest<K>) {
   const experimentalTaskSync = request.experimentalTaskSync === true && request.command.kind === 'sync' && db.engine === 'postgresql';
-  let rollbackAuth: AuthContext | undefined;
-  let rollbackBefore = 0;
-  try {
-    return db.transaction(lockedRevision => {
-      const before = lockedRevision ?? db.currentRev();
-      rollbackBefore = before;
-      const auth = currentBusinessActor(db, request.actor, true, request.command.kind === 'changeOwnPassword', experimentalTaskSync);
-      if (!auth) {
-        if (request.command.kind === 'sync' || request.command.kind === 'restore' || request.command.kind === 'purgeTrash' || request.command.kind === 'createAccount') {
-          return { result: sessionChanged as BusinessResult<K>, revision: before, collections: [] as CollectionName[] };
-        }
-        throw new BusinessWriteError(401, 'انتهت صلاحية الجلسة', 'SYNC_SESSION_CHANGED');
+  return db.transaction(lockedRevision => {
+    const before = lockedRevision ?? db.currentRev();
+    const auth = currentBusinessActor(db, request.actor, true, request.command.kind === 'changeOwnPassword', experimentalTaskSync);
+    if (!auth) {
+      if (request.command.kind === 'sync' || request.command.kind === 'restore' || request.command.kind === 'purgeTrash' || request.command.kind === 'createAccount') {
+        return { result: sessionChanged as BusinessResult<K>, revision: before, collections: [] as CollectionName[] };
       }
-      rollbackAuth = auth;
-      const result = execute(request.command, { db, sync, auth, ip: request.actor.ip });
-      if (experimentalTaskSync && lockedRevision !== undefined) {
-        return { result, ...db.indexedSyncChanges(before, { includeDbId: true, commit: true }) };
-      }
-      const revision = db.currentRev();
-      return { result, revision, collections: revision > before ? db.changedCollectionsSince(before, revision) : [] };
-    }, {
-      experimentalTaskSync,
-      singleOpSync: experimentalTaskSync,
-      preloadActor: experimentalTaskSync ? { sessionId: request.actor.sessionId, userId: request.actor.userId } : undefined,
-    });
-  } catch (error) {
-    if (error instanceof SingleOpSyncRollback && rollbackAuth) {
-      return {
-        result: sync.formatSingleOpSyncRollback(rollbackAuth, error.collection, error.id, error.causeError) as BusinessResult<K>,
-        revision: rollbackBefore,
-        collections: [] as CollectionName[],
-      };
+      throw new BusinessWriteError(401, 'انتهت صلاحية الجلسة', 'SYNC_SESSION_CHANGED');
     }
-    throw error;
-  }
+    const result = execute(request.command, { db, sync, auth, ip: request.actor.ip });
+    if (experimentalTaskSync && lockedRevision !== undefined) return { result, ...db.indexedSyncChanges(before) };
+    const revision = db.currentRev();
+    return { result, revision, collections: revision > before ? db.changedCollectionsSince(before, revision) : [] };
+  }, { experimentalTaskSync });
 }

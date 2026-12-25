@@ -1,9 +1,6 @@
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { TASK_LAUNCHER_LIMIT, sameTaskLauncherHit, type TaskLauncherHit } from '../shared/taskLauncherSearch';
 
-export type TaskLauncherCanonicalWitness = { schema: string; generation: number; revision: string; dbId: string };
-export type TaskLauncherWitnessSink = (witness: TaskLauncherCanonicalWitness) => void;
-
 type LauncherBinding = { schema: string; databaseId: string; generation: number; userId: string; sessionId: string; stationId: string };
 export type LauncherStamp = LauncherBinding & {
   revision: string;

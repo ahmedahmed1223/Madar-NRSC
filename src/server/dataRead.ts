@@ -1,4 +1,3 @@
-import type { AssignedTaskShadowPilot } from "./assignedTaskShadowPilot";
 import { assignedWorkOnly } from "../shared/assignedWork";
 import { isExtendedLauncherSource, LAUNCHER_CATALOG_SOURCES, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { Router, type RequestHandler } from "express";
@@ -11,7 +10,7 @@ import {
 	isCollectionName,
 } from "../shared/collections";
 
-import { releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp, type TaskLauncherWitnessSink } from "./taskLauncherReadFence";
+import { releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from "./taskLauncherReadFence";
 
 type TaskLauncherInput = Readonly<{ userId: string; dbId: string; sessionId: string; query: string }>;
 export type TaskLauncherTestReader = (input: TaskLauncherInput & Readonly<{
@@ -30,9 +29,6 @@ type IndexedTaskLauncherReader = {
   departmentAppliesTo(auth: AuthContext): boolean;
   verifiedDatabaseId(auth: AuthContext): string | undefined;
   search: NativeTaskLauncherTestReader;
-  wasAdmitted?(auth: AuthContext): boolean;
-  canRelease?(auth: AuthContext): boolean;
-  record?(outcome: 'nativeServed' | 'nativeUnavailable' | 'canonical'): void;
 };
 export const TASK_LAUNCHER_BUDGET_MS = 1200;
 
@@ -47,7 +43,6 @@ export function dataReadRouter(
 	taskLauncherTestAuthority?: TaskLauncherTestAuthority,
 	nativeTestReader?: NativeTaskLauncherTestReader,
 	indexedReader?: IndexedTaskLauncherReader,
-	shadowPilot?: AssignedTaskShadowPilot,
 ) {
 	const router = Router();
 	let testReaderOccupied = false;
@@ -110,13 +105,6 @@ export function dataReadRouter(
 	router.post("/task-launcher-search", requireAuth, async (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		const auth = req.auth!;
-		const unavailable = () => {
-			if (!req.aborted && !res.destroyed) {
-				indexedReader?.record?.('nativeUnavailable');
-				res.status(503).json({ success: false, code: "TASK_LAUNCHER_SEARCH_UNAVAILABLE" });
-			}
-		};
-		if (indexedReader?.wasAdmitted?.(auth) && !indexedReader.canRelease?.(auth)) return unavailable();
 		const scope = { userId: auth.user.id,
 			dbId: indexedReader?.verifiedDatabaseId(auth) ?? (typeof databaseId === "function" ? databaseId() : databaseId) };
 		if (req.body?.scope?.userId !== scope.userId || req.body?.scope?.dbId !== scope.dbId)
@@ -130,6 +118,10 @@ export function dataReadRouter(
 		const departmentScoped = auth.user.stationScopeIds == null && !nativeTestReader && !taskLauncherTestReader &&
 			!assignedWorkOnly(auth.can) && indexedReader?.departmentAppliesTo(auth) === true;
 		if (assignedMode || departmentScoped) {
+			const unavailable = () => {
+				if (!req.aborted && !res.destroyed)
+					res.status(503).json({ success: false, code: "TASK_LAUNCHER_SEARCH_UNAVAILABLE" });
+			};
 			const nativeReader = nativeTestReader ?? indexedReader?.search;
 			const isolatedTest = !!(nativeTestReader || taskLauncherTestReader);
 			if (isolatedTest && testReaderOccupied) return unavailable();
@@ -155,8 +147,7 @@ export function dataReadRouter(
 						}),
 					]);
 					if (hits === undefined || controller.signal.aborted || req.aborted || res.destroyed ||
-						performance.now() >= deadlineAt || (indexedReader?.canRelease && !indexedReader.canRelease(auth))) return unavailable();
-					if (indexedReader?.record) res.once('finish', () => indexedReader.record?.('nativeServed'));
+						performance.now() >= deadlineAt) return unavailable();
 					return res.json({ success: true, scope, query, hits });
 				}
 				const initial = taskLauncherTestAuthority?.(input);
@@ -193,10 +184,8 @@ export function dataReadRouter(
 				res.off("close", disconnect);
 			}
 		}
-		const canonical = (witness?: TaskLauncherWitnessSink) => witness ? sync.searchTaskLauncher(auth, query, witness) : sync.searchTaskLauncher(auth, query);
-		const hits = shadowPilot ? shadowPilot.observe(auth, scope, query, canonical, res) : canonical();
+		const hits = sync.searchTaskLauncher(auth, query);
 		if (!hits) throw error(403, "سياق البحث غير متاح");
-		if (indexedReader?.record) res.once('finish', () => indexedReader.record?.('canonical'));
 		res.json({ success: true, scope, query, hits });
 	});
 	router.post("/launcher-catalog-search", requireAuth, (req, res) => {

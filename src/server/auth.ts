@@ -118,22 +118,12 @@ export function buildAuthContext(db: NewsroomDatabase, user: User, sessionId: st
   return actorContext(db, user, sessionId, loadRoles(db), db.getRow('settings', 'singleton')?.d);
 }
 
-const syncPasswordChange = new WeakMap<AuthContext, boolean>();
-
 function sessionProfile(db: NewsroomDatabase, userId: string, sessionId: string, sync: boolean) {
   if (sync && db.engine === 'postgresql') {
-    const { user, roles, settings, mustChangePassword } = db.syncAccessRows(userId);
-    return {
-      user,
-      mustChangePassword,
-      authorize: (u: User) => actorContext(db, u, sessionId, roles.length ? roles : DEFAULT_ROLE_DEFINITIONS, settings),
-    };
+    const { user, roles, settings } = db.syncAccessRows(userId);
+    return { user, authorize: (u: User) => actorContext(db, u, sessionId, roles.length ? roles : DEFAULT_ROLE_DEFINITIONS, settings) };
   }
-  return {
-    user: db.getRow('users', userId)?.d,
-    mustChangePassword: undefined,
-    authorize: (u: User) => buildAuthContext(db, u, sessionId),
-  };
+  return { user: db.getRow('users', userId)?.d, authorize: (u: User) => buildAuthContext(db, u, sessionId) };
 }
 
 /** Reuse a transaction's role/settings snapshot when evaluating a whole audience. */
@@ -193,16 +183,10 @@ export function actorContext(db: NewsroomDatabase, user: User, sessionId: string
 
 /** Resolve a fresh principal inside the transaction that will use its permissions. */
 export function currentBusinessActor(db: NewsroomDatabase, actor: { userId: string; sessionId: string }, holdSession = false, allowTemporaryPassword = false, experimentalTaskSync = false): AuthContext | null {
-  if (experimentalTaskSync && holdSession && db.engine === 'postgresql') {
-    const loaded = db.readBusinessSyncActor(actor.sessionId, actor.userId);
-    if (!loaded.session || loaded.session.userId !== actor.userId || Date.parse(loaded.session.expiresAt) <= Date.now()) return null;
-    if (!loaded.user || loaded.user.isActive === false || loaded.user.deletedAt || (!allowTemporaryPassword && loaded.mustChangePassword)) return null;
-    return actorContext(db, loaded.user, loaded.session.id, loaded.roles.length ? loaded.roles : DEFAULT_ROLE_DEFINITIONS, loaded.settings);
-  }
   const session = db.getSession(actor.sessionId, holdSession);
   if (!session || session.userId !== actor.userId || Date.parse(session.expiresAt) <= Date.now()) return null;
-  const { user, mustChangePassword, authorize } = sessionProfile(db, actor.userId, session.id, experimentalTaskSync);
-  if (!user || user.isActive === false || user.deletedAt || (!allowTemporaryPassword && (mustChangePassword ?? db.getCredentials(user.id)?.mustChangePassword))) return null;
+  const { user, authorize } = sessionProfile(db, actor.userId, session.id, experimentalTaskSync);
+  if (!user || user.isActive === false || user.deletedAt || (!allowTemporaryPassword && db.getCredentials(user.id)?.mustChangePassword)) return null;
   return authorize(user);
 }
 
@@ -245,40 +229,28 @@ export function refreshOfflineWorkLogSessionCookie(req: Request, res: Response, 
 export const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 
 /** Resolves the session cookie into req.auth (does not reject anonymous requests). */
-export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig, options?: { compactSync?: boolean | (() => boolean) }) {
+export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
   return (req: Request, _res: Response, next: NextFunction) => {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     if (!token) return next();
     const sessionId = sessionIdFromToken(token);
-    const compact = options?.compactSync ?? (!config.isProduction && config.experimentalAssignedTaskSearch);
-    const sync = req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/sync' &&
-      (typeof compact === 'function' ? compact() : compact);
-    const usePrefetch = sync && db.engine === 'postgresql';
-    try {
-      const session = usePrefetch ? db.prefetchSyncSession(sessionId) : db.getSession(sessionId);
-      if (session) {
-        if (new Date(session.expiresAt).getTime() < Date.now()) {
-          if (usePrefetch) db.clearPrefetchedSyncSession();
-          db.deleteSession(sessionId);
-        } else {
-          const { user, mustChangePassword, authorize } = sessionProfile(db, session.userId, sessionId, sync);
-          if (!user || user.isActive === false || user.deletedAt) {
-            db.deleteSession(sessionId);
-          } else {
-            if (Date.now() - new Date(session.lastSeenAt).getTime() > SESSION_TOUCH_INTERVAL_MS) {
-              db.touchSession(sessionId);
-            }
-            const auth = authorize(user);
-            if (sync && db.engine === 'postgresql' && mustChangePassword !== undefined) {
-              syncPasswordChange.set(auth, mustChangePassword);
-            }
-            req.auth = auth;
-          }
-        }
-      }
-    } finally {
-      if (usePrefetch) db.clearPrefetchedSyncSession();
+    const session = db.getSession(sessionId);
+    if (!session) return next();
+    if (new Date(session.expiresAt).getTime() < Date.now()) {
+      db.deleteSession(sessionId);
+      return next();
     }
+    const sync = !config.isProduction && config.experimentalAssignedTaskSearch &&
+      req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/sync';
+    const { user, authorize } = sessionProfile(db, session.userId, sessionId, sync);
+    if (!user || user.isActive === false || user.deletedAt) {
+      db.deleteSession(sessionId);
+      return next();
+    }
+    if (Date.now() - new Date(session.lastSeenAt).getTime() > SESSION_TOUCH_INTERVAL_MS) {
+      db.touchSession(sessionId);
+    }
+    req.auth = authorize(user);
     next();
   };
 }
@@ -344,9 +316,8 @@ const OPEN_WHILE_PASSWORD_CHANGE = new Set(['/api/v1/auth/me', '/api/v1/auth/log
 export function passwordChangeGuard(db: NewsroomDatabase) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (!req.auth) return next();
-    const mustChange = syncPasswordChange.get(req.auth);
-    if (mustChange === false) return next();
-    if (mustChange === undefined && !db.getCredentials(req.auth.user.id)?.mustChangePassword) return next();
+    const cred = db.getCredentials(req.auth.user.id);
+    if (!cred?.mustChangePassword) return next();
     if (temporaryPasswordExpired(db, req.auth.user.id)) {
       db.deleteUserSessions(req.auth.user.id);
       return res.status(401).json({ success: false, error: 'انتهت صلاحية كلمة المرور المؤقتة؛ اطلب من مدير النظام إصدار كلمة جديدة', code: 'TEMP_PASSWORD_EXPIRED' });
