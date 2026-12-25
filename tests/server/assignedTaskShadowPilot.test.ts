@@ -576,7 +576,7 @@ it.skipIf(process.env.TEST_DATABASE_ENGINE !== "postgresql")(
 			if (major !== 19) return;
 			// Only this isolated DB gets a fabricated large foreign candidate population; no load or DDL in production.
 			await sql.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
-      SELECT 'tasks','pilot-foreign-'||g,jsonb_build_object('id','pilot-foreign-'||g,'assigneeId','different-fixture','title','unrelated')::text,g,10000+g,0,'fixture','fixture' FROM generate_series(1,30000) g`);
+      SELECT 'tasks','pilot-foreign-'||g,jsonb_build_object('id','pilot-foreign-'||g,'assigneeId','different-fixture','title','unrelated'),g,10000+g,0,'fixture','fixture' FROM generate_series(1,30000) g`);
 			await sql.query(assignedTaskSearchCandidateDDL(false));
 			await sql.query("ANALYZE entities");
 			const app = arm();
