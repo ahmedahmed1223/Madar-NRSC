@@ -1,4 +1,4 @@
-name: Search eligibility plan diagnosis (manual only)
+name: Search eligibility local planner diagnosis (manual only)
 on:
   workflow_dispatch:
     inputs:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   diagnose:
     if: inputs.extended
-    name: Eligibility EXPLAIN (${{ matrix.tasks }} tasks)
+    name: Eligibility local plan (${{ matrix.tasks }} tasks)
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -48,11 +48,11 @@ jobs:
           MADAR_SEARCH_REHEARSAL: '1'
           MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
           MADAR_SEARCH_REHEARSAL_ROUNDS: '12'
-          MADAR_SEARCH_PLAN_DIAGNOSTIC: '1'
+          MADAR_SEARCH_LOCAL_PLAN_DIAGNOSTIC: '1'
           POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 7dcb729f27242d5c5ccb4cb43ccb9330f2cd3d66
+          test "$(git rev-parse HEAD^)" = 1fa0f56a2e5b85755fa388a5a9308d3fbce98f45
           git rev-parse HEAD | tee diagnostic-commit.txt
           git rev-parse HEAD^ | tee candidate-base.txt
           node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
@@ -60,7 +60,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: eligibility-plans-${{ matrix.tasks }}-${{ github.sha }}
+          name: eligibility-local-plans-${{ matrix.tasks }}-${{ github.sha }}
           path: |
             candidate-base.txt
             diagnostic-commit.txt

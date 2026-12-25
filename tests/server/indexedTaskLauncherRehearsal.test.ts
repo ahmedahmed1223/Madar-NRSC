@@ -120,59 +120,56 @@ async function measure(seed: 'legacy' | 'aligned') {
       const indexMs = Math.round(performance.now() - indexStart);
       const indexBytes = Number((await sql.query('SELECT pg_relation_size($1::regclass) AS size', [assignedTaskSearchIndexName])).rows[0].size);
       await sql.query('ANALYZE entities');
-      if (process.env.MADAR_SEARCH_PLAN_DIAGNOSTIC === '1') {
+      if (process.env.MADAR_SEARCH_LOCAL_PLAN_DIAGNOSTIC === '1') {
         expect(seed).toBe('legacy');
-        const head = `FROM entities WHERE ${live} AND ${owner}=? ORDER BY position,id`;
-        const variants = [
-          {name:'current-offset', sql:assignedTaskSearchEligibilitySQL,args:[people[0].id]},
-          {name:'bounded-key-page-257',sql:`SELECT position,id ${head} LIMIT 257`,args:[people[0].id]},
-          {name:'bounded-count-257',sql:`SELECT count(*) FROM (SELECT position,id ${head} LIMIT 257) page`,args:[people[0].id]},
-          {name:'bounded-projection-page-257',sql:`SELECT id,position,data ${head} LIMIT 257`,args:[people[0].id]},
-          {name:'materialized-inner-257',sql:`WITH bounded AS MATERIALIZED (SELECT id,position,data ${head} LIMIT 257) SELECT count(*) AS n FROM bounded`,args:[people[0].id]},
-          {name:'materialized-exact-first-257',sql:`WITH bounded AS MATERIALIZED (${assignedTaskSearchPageSQL(false)}) SELECT count(*) AS n FROM bounded`,args:[people[0].id,257]},
-          {name:'materialized-exact-first-256',sql:`WITH bounded AS MATERIALIZED (${assignedTaskSearchPageSQL(false)}) SELECT count(*) AS n FROM bounded`,args:[people[0].id,256]},
-          {name:'materialized-exact-cursor-1',sql:`WITH bounded AS MATERIALIZED (${assignedTaskSearchPageSQL(true)}) SELECT count(*) AS n FROM bounded`,args:[people[0].id,0,'search-load-1',1]},
-          {name:'existing-first-256',sql:assignedTaskSearchPageSQL(false),args:[people[0].id,256]},
-          {name:'existing-first-257',sql:assignedTaskSearchPageSQL(false),args:[people[0].id,257]},
-          {name:'existing-cursor-1',sql:assignedTaskSearchPageSQL(true),args:[people[0].id,0,'search-load-1',1]},
-          {name:'bounded-key-page-256',sql:`SELECT position,id ${head} LIMIT 256`,args:[people[0].id]},
-          {name:'bounded-count-first-256',sql:`SELECT count(*) FROM (SELECT position,id ${head} LIMIT 256) page`,args:[people[0].id]},
-          {name:'bounded-cursor-one',sql:`SELECT 1 FROM entities WHERE ${live} AND ${owner}=? AND (position,id)>(?,?) ORDER BY position,id LIMIT 1`,args:[people[0].id,0,'search-load-1']},
-        ];
-        function minimize(node: any): any {
-          if (!node) return null;
-          return Object.fromEntries([...['Node Type','Relation Name','Index Name','Plan Rows','Startup Cost','Total Cost','Heap Fetches'].filter(key=>node[key]!==undefined).map(key=>[key,node[key]]),
-            ['Owner condition',typeof node['Index Cond']==='string' && node['Index Cond'].includes(people[0].id)],
-            ['Sort keys',node['Sort Key']??null],['Plans',(node.Plans??[]).map(minimize)]]);
-        }
-        for (const variant of variants) {
-          const statement=compilePostgresStatement(variant.sql);
-          const [result]=(await sql.query('EXPLAIN (FORMAT JSON) '+statement.text,statement.bind(variant.args))).rows;
-          const raw = typeof result['QUERY PLAN']==='string' ? JSON.parse(result['QUERY PLAN']) : result['QUERY PLAN'];
-          console.log('Eligibility plan:',JSON.stringify({size:fixtureSize,name:variant.name,strict:planUsesPrimaryAssignedTaskIndex(result['QUERY PLAN']),plan:minimize(raw[0]?.Plan)}));
-          console.log('Eligibility plan full:',JSON.stringify({size:fixtureSize,name:variant.name,raw}));
-        }
-        // Separate synthetic semantic boundary check AFTER original plan capture.
-        for (const count of [256,257]) await sql.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
-          SELECT 'tasks',id,jsonb_build_object('id',id,'title','eligibility boundary','status','TODO','stationId','gaza','assigneeId',$1::text),n,n,0,'fixture','fixture'
-          FROM generate_series(1,$2::int) n CROSS JOIN LATERAL (SELECT $1::text || '-' || n AS id) names`, ['plan-bound-'+count,count]);
-        for (const count of [0,256,257]) {
-          const bound = 'plan-bound-'+count;
-          const check = async (source:string,args:unknown[]) => {
-            const st=compilePostgresStatement(source);
-            return (await sql.query(st.text,st.bind(args))).rows;
-          };
-          const offset = await check(assignedTaskSearchEligibilitySQL,[bound]);
-          const keys = await check(`SELECT id,position ${head} LIMIT 257`,[bound]);
-          const material = await check(`WITH bounded AS MATERIALIZED (SELECT id,position,data ${head} LIMIT 257) SELECT count(*) AS n FROM bounded`,[bound]);
-          const exact = await check(`WITH bounded AS MATERIALIZED (${assignedTaskSearchPageSQL(false)}) SELECT count(*) AS n FROM bounded`,[bound,257]);
-          const cursor = await check(`WITH bounded AS MATERIALIZED (${assignedTaskSearchPageSQL(true)}) SELECT count(*) AS n FROM bounded`,[bound,256,bound+'-256',1]);
-          expect(offset.length).toBe(count > 256 ? 1 : 0);
-          expect(keys.length).toBe(count);
-          expect(Number(material[0].n)).toBe(count);
-          expect(Number(exact[0].n)).toBe(count);
-          expect(Number(cursor[0].n)).toBe(count > 256 ? 1 : 0);
-          console.log('Eligibility boundaries:',JSON.stringify({size:fixtureSize,count,offset:offset.length,keys:keys.length,material:Number(material[0].n),exact:Number(exact[0].n),cursor:Number(cursor[0].n)}));
+        const initialSettings = (await sql.query("SELECT current_setting('enable_bitmapscan') AS bitmap,current_setting('enable_seqscan') AS seq")).rows[0];
+        expect(initialSettings).toEqual({bitmap:'on',seq:'on'});
+        type LocalMode = 'default'|'bitmap-off'|'bitmap-and-seq-off';
+        const variants: LocalMode[]=['default','bitmap-off','bitmap-and-seq-off'];
+        const selected = `FROM entities WHERE ${live} AND ${owner}=?`;
+        const keyPage = `SELECT id,position ${selected} ORDER BY position,id LIMIT ?`;
+        const cursorPage = `SELECT id,position ${selected} AND (position,id)>(?,?) ORDER BY position,id LIMIT ?`;
+        const summarize = (node:any):any => !node ? null : Object.fromEntries([
+          ...['Node Type','Relation Name','Index Name','Plan Rows','Startup Cost','Total Cost','Actual Rows','Actual Loops','Rows Removed by Filter','Rows Removed by Index Recheck','Heap Fetches','Shared Hit Blocks','Shared Read Blocks'].filter(k=>node[k]!==undefined).map(k=>[k,node[k]]),
+          ['Owner condition',typeof node['Index Cond']==='string' && (node['Index Cond'].includes('search-rehearsal-') || node['Index Cond'].includes('plan-local-') || node['Index Cond'].includes('other-fixture-user'))],
+          ['Plans',(node.Plans??[]).map(summarize)]]);
+        const trial = async (label:string, population:number, mode:LocalMode, statementSql:string, args:unknown[]) => {
+          const statement=compilePostgresStatement(statementSql);
+          await sql.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+          try {
+            if (mode !== 'default') await sql.query("SELECT set_config('enable_bitmapscan','off',true)");
+            if (mode === 'bitmap-and-seq-off') await sql.query("SELECT set_config('enable_seqscan','off',true)");
+            const settings = (await sql.query("SELECT current_setting('enable_bitmapscan') AS bitmap,current_setting('enable_seqscan') AS seq,current_setting('transaction_read_only') AS read_only,current_setting('transaction_isolation') AS isolation")).rows[0];
+            expect(settings.read_only).toBe('on'); expect(settings.isolation).toBe('repeatable read');
+            const [result]=(await sql.query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '+statement.text,statement.bind(args))).rows;
+            const raw = typeof result['QUERY PLAN']==='string' ? JSON.parse(result['QUERY PLAN']) : result['QUERY PLAN'];
+            const strict=planUsesPrimaryAssignedTaskIndex(result['QUERY PLAN']);
+            console.log('Local eligibility plan:',JSON.stringify({size:fixtureSize,population,label,mode,settings,strict,plan:summarize(raw[0]?.Plan),executionMs:raw[0]?.['Execution Time']}));
+            console.log('Local eligibility plan full:',JSON.stringify({size:fixtureSize,population,label,mode,raw}));
+          } finally { await sql.query('ROLLBACK'); }
+          expect((await sql.query("SELECT current_setting('enable_bitmapscan') AS bitmap,current_setting('enable_seqscan') AS seq")).rows[0]).toEqual(initialSettings);
+        };
+        // Before any extra rows, use the exact original seed/distribution and default stats.
+        for(const mode of variants) await trial('original-offset',200,mode,assignedTaskSearchEligibilitySQL,[people[0].id]);
+        // Independently check boundary and oversized portfolios. Extra fixtures
+        // are added only after the exact-original-seed plan has been captured.
+        for (const count of [256,257,...(fixtureSize===10000?[10000]:[])]) await sql.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
+          SELECT 'tasks',id,jsonb_build_object('id',id,'title','eligibility diagnostic boundary','status','TODO','stationId','gaza','assigneeId',$1::text),n,n,0,'fixture','fixture'
+          FROM generate_series(1,$2::int) n CROSS JOIN LATERAL (SELECT $1::text || '-' || n AS id) names`,[count===10000?'other-fixture-user':'plan-local-'+count,count]);
+        await sql.query('ANALYZE entities');
+        for(const [population,person] of [[0,'plan-local-0'],[200,people[0].id],[256,'plan-local-256'],[257,'plan-local-257'],[fixtureSize===10000?10000:fixtureSize-10000,'other-fixture-user']] as const) {
+          const countSql=compilePostgresStatement(`SELECT count(*)::int AS n ${selected}`);
+          const count = (await sql.query(countSql.text,countSql.bind([person]))).rows[0].n;
+          expect(count).toBe(population);
+          for(const mode of variants) await trial('offset',population,mode,assignedTaskSearchEligibilitySQL,[person]);
+          const first = compilePostgresStatement(keyPage);
+          const anchorRow=(await sql.query(first.text,first.bind([person,1]))).rows[0];
+          for(const limit of [8,16,32]) {
+            await trial('first-'+limit,population,'default',keyPage,[person,limit]);
+            if(anchorRow) await trial('cursor-'+limit,population,'default',cursorPage,[person,anchorRow.position,anchorRow.id,limit]);
+          }
+          const check=compilePostgresStatement(assignedTaskSearchEligibilitySQL);
+          expect((await sql.query(check.text,check.bind([person]))).rowCount).toBe(population>256?1:0);
         }
         return;
       }
