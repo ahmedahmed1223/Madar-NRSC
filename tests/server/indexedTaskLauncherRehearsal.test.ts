@@ -1,3 +1,4 @@
+import { resetSearchPresence, summarizeSearchPresence, type PresenceWindow } from '../../src/server/searchPresenceDiagnostic';
 import { warmupRounds } from './indexedTaskLauncherSchedule.mjs';
 import { compareIndexWrites, measureSaveIngress, type SaveStamp } from './indexedTaskLauncherMeasurements';
 import { availableParallelism } from 'node:os';
@@ -28,6 +29,7 @@ type Trial = {
 };
 type LoadResult = {
   stamps: SaveStamp[];
+  presenceWindows: PresenceWindow[];
   independent: {control: Trial['save']; saves: Trial['save']; firstMiddleLast: Trial['save'][]; search: Trial['search']};
   baseline: Trial; candidate: Trial; control: Trial['save'];
   warmUpMs: number;
@@ -190,12 +192,55 @@ async function measure(seed: 'legacy' | 'aligned') {
         const body = await res.json();
         return { status: res.status, hits: body.hits, ms: performance.now() - start };
       }
+      if(process.env.MADAR_SEARCH_PRESENCE_DIRECT==='1') {
+        expect(productionServing).toBe(true);
+        const ids=actors.map(actor=>actor.id);
+        const readSeen=async()=>new Map((await sql.query<{user_id:string,last_seen_at:string}>(
+          'SELECT user_id,last_seen_at FROM sessions WHERE user_id=ANY($1::text[])',[ids])).rows.map(row=>[row.user_id,row.last_seen_at]));
+        const mark=async(selected:string[], ageMs:number)=>{
+          const seen=new Date(Date.now()-ageMs).toISOString();
+          const changed=await sql.query('UPDATE sessions SET last_seen_at=$1 WHERE user_id=ANY($2::text[])',[seen,selected]);
+          expect(changed.rowCount).toBe(selected.length);
+          return seen;
+        };
+        const burst=async()=>{
+          const actual=await Promise.all(actors.map(actor=>search(indexed.baseUrl,actor,queries[1])));
+          for(const [i,result] of actual.entries()) expect(result).toMatchObject({status:200,hits:[expect.objectContaining({id:'search-load-'+(i+1)})]});
+        };
+        resetSearchPresence();
+        const windows:PresenceWindow[]=[];
+        await mark([actors[0].id],298000);
+        let start=performance.now();
+        expect((await search(indexed.baseUrl,actors[0],queries[1])).status).toBe(200);
+        windows.push({name:'below-300s',start,end:performance.now()});
+        expect(configured.locals.indexedTaskSearchMetrics()).toEqual({nativeServed:1,nativeUnavailable:0,canonical:0});
+        const stale=await mark(ids,301000);
+        const before=await readSeen();
+        expect(before.size).toBe(ownerCount);
+        expect([...before.values()].every(value=>value===stale)).toBe(true);
+        start=performance.now();
+        await burst();
+        windows.push({name:'above-300s-fifty',start,end:performance.now()});
+        expect(configured.locals.indexedTaskSearchMetrics()).toEqual({nativeServed:1,nativeUnavailable:0,canonical:50});
+        const after=await readSeen();
+        expect(after.size).toBe(ownerCount);
+        expect([...after.values()].every(value=>Date.parse(value)>Date.parse(stale))).toBe(true);
+        start=performance.now();
+        await burst();
+        windows.push({name:'next-fifty',start,end:performance.now()});
+        expect(configured.locals.indexedTaskSearchMetrics()).toEqual({nativeServed:51,nativeUnavailable:0,canonical:50});
+        const evidence=summarizeSearchPresence(windows);
+        expect(evidence.total.counts).toEqual({nativeEligible:51,presenceDue:50,touchCandidate:50});
+        console.log('Presence direct diagnosis:',JSON.stringify({tasks:fixtureSize,seed,servingProof:configured.locals.indexedTaskSearchMetrics(),sessionsAdvanced:after.size,...evidence}));
+        return;
+      }
       // Generate the traffic in an independent event loop. Both HTTP paths
       // run in the same application fixture and use the same database/accounts.
       const eventLoop = monitorEventLoopDelay({ resolution: 10 });
       const cpuStart = process.cpuUsage();
       eventLoop.enable();
       const ingress = measureSaveIngress(db);
+      resetSearchPresence();
       const driver = new Worker(new URL('./indexedTaskLauncherLoadDriver.mjs', import.meta.url), {
         workerData: {
           baselineUrl: canonical.baseUrl, candidateUrl: indexed.baseUrl, scopeId: db.dbId,
@@ -216,6 +261,7 @@ async function measure(seed: 'legacy' | 'aligned') {
       }
       const { baseline, candidate, control, sample, warmUpMs, measuredMs } = results;
       const servingProof = productionServing ? configured.locals.indexedTaskSearchMetrics() : undefined;
+      if (productionServing && process.env.MADAR_SEARCH_PRESENCE_DIAGNOSTIC==='1') console.log('Presence diagnosis:',JSON.stringify({seed,servingProof,...summarizeSearchPresence(results.presenceWindows)}));
       if (productionServing) {
         // Every indexed request must actually use native answers, including
         // priming, warmup, the original gate and independent writer trial.

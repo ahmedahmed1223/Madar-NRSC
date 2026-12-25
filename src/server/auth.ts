@@ -1,3 +1,4 @@
+import { recordSearchPresence } from './searchPresenceDiagnostic';
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type { SystemSettings, User } from '../types/index';
@@ -249,6 +250,8 @@ export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
     }
     if (Date.now() - new Date(session.lastSeenAt).getTime() > SESSION_TOUCH_INTERVAL_MS) {
       db.touchSession(sessionId);
+      if (req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/task-launcher-search')
+        recordSearchPresence(config.indexedTaskSearchServing.mode==='off'?'touchIncumbent':'touchCandidate');
     }
     req.auth = authorize(user);
     next();

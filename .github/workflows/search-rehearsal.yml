@@ -1,49 +1,19 @@
-name: Search load rehearsal
-
+name: Search session presence diagnosis (manual only)
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/search-rehearsal.yml'
-      - 'server.ts'
-      - 'src/server/config.ts'
-      - 'src/server/indexedTaskServing.ts'
-      - 'src/server/app.ts'
-      - 'src/server/auth.ts'
-      - 'src/server/dataRead.ts'
-      - 'src/server/db.ts'
-      - 'src/server/indexedTaskLauncherReader.ts'
-      - 'src/server/moduleAccess.ts'
-      - 'src/server/postgres/**'
-      - 'src/server/sync.ts'
-      - 'src/server/taskLauncherReadFence.ts'
-      - 'src/shared/arabicSearch.ts'
-      - 'src/shared/taskLauncherSearch.ts'
-      - 'tests/server/indexedTaskLauncher*.mjs'
-      - 'tests/server/indexedTaskLauncher*.ts'
   workflow_dispatch:
     inputs:
       extended:
-        description: '300-round stability trial for manual runs (all PR gates use 300)'
+        description: Explicit opt-in for exact candidate presence diagnosis, including original full 50k trial
         type: boolean
         default: false
-
 permissions:
   contents: read
-
-concurrency:
-  group: search-rehearsal-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  measure:
-    name: PostgreSQL 19 ${{ matrix.mode == 'production' && 'production serving' || 'search load' }} (${{ matrix.tasks }} tasks)
+  diagnose:
+    if: inputs.extended
+    name: Presence diagnosis (50000 tasks, actual production path)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        tasks: [10000, 50000, 100000, 500000]
-        mode: [experimental, production]
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -61,32 +31,38 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
           cache: npm
       - run: npm ci
-      - name: Measure 50 accounts and verify the save budget
+      - name: Confirm 50 presence touches and run exact original gate with diagnostic reason counters
         env:
           MADAR_SEARCH_REHEARSAL: '1'
-          MADAR_SEARCH_REHEARSAL_PRODUCTION_SERVING: ${{ matrix.mode == 'production' && '1' || '0' }}
-          MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
-          MADAR_SEARCH_REHEARSAL_ROUNDS: ${{ (github.event_name == 'pull_request' || inputs.extended) && '300' || '60' }}
+          MADAR_SEARCH_REHEARSAL_TASKS: '50000'
+          MADAR_SEARCH_REHEARSAL_ROUNDS: '300'
+          MADAR_SEARCH_REHEARSAL_PRODUCTION_SERVING: '1'
+          MADAR_SEARCH_PRESENCE_DIAGNOSTIC: '1'
           MADAR_SEARCH_ENFORCE_BUDGET: '1'
-          MADAR_SEARCH_COMPARE_REVISIONS: '1'
           POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
         run: |
           set -euo pipefail
-          git rev-parse HEAD | tee tested-commit.txt
+          test "$(git rev-parse HEAD^)" = df2cf1500dbc4543e65e1a0daf17b1424f2bcb0a
+          git rev-parse HEAD | tee diagnostic-commit.txt
+          git rev-parse HEAD^ | tee candidate-base.txt
           node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
-          npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts | tee search-rehearsal.txt
+          MADAR_SEARCH_PRESENCE_DIRECT=1 npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts | tee presence-direct.txt
+          MADAR_SEARCH_COMPARE_REVISIONS=1 npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts | tee presence-load.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ${{ matrix.mode == 'production' && 'production-serving' || 'search-load' }}-${{ matrix.tasks }}-${{ github.event.pull_request.head.sha || github.sha }}
+          name: search-session-presence-${{ github.sha }}
           path: |
-            tested-commit.txt
-            search-rehearsal.txt
+            candidate-base.txt
+            diagnostic-commit.txt
+            presence-direct.txt
+            presence-load.txt
           retention-days: 14

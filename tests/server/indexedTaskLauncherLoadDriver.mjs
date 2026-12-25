@@ -73,6 +73,7 @@ async function save(phase, index, url = candidateUrl) {
 }
 
 const warmUpStart = performance.now();
+const presenceWindows=[];
 const references = await Promise.all(queries.map(async (query, kind) => {
   const results = [];
   for (const actor of actors) {
@@ -91,6 +92,8 @@ await Promise.all(actors.map(async (actor, index) => {
   assert.deepEqual(prime.hits, references[1][index]);
 }));
 await save('prime', 0);
+const presencePrimeEnd=performance.now();
+presenceWindows.push({name:'references-and-prime',start:warmUpStart,end:presencePrimeEnd});
 const saveOnly = [];
 const trial = () => ({ reads: [], writes: [], dispatch: [], matched: 0, wrong: 0, unavailable: 0 });
 const baseline = trial();
@@ -145,11 +148,14 @@ for (const arm of [warmup.incumbent, warmup.indexed]) {
 }
 assert.equal(warmup.controls.length, warmupRounds);
 const measuredStart = performance.now();
+presenceWindows.push({name:'warmup',start:presencePrimeEnd,end:measuredStart});
 for (const entry of schedule.filter(entry => !entry.warmup)) await runRound(entry, measured);
 function summarize({ reads, writes, dispatch, ...counts }) {
   return { search: distribution(reads), save: distribution(writes), burstDispatch: distribution(dispatch), ...counts };
 }
-const measuredMs = Math.round(performance.now() - measuredStart);
+const measuredEnd=performance.now();
+const measuredMs = Math.round(measuredEnd - measuredStart);
+presenceWindows.push({name:'measured',start:measuredStart,end:measuredEnd});
 // Diagnostic only. Keep all 60 original writer-last rounds and their strict
 // thresholds. Alternate controls and rotate the independent writer's arrival.
 async function separateWriter() {
@@ -193,10 +199,13 @@ async function separateWriter() {
     await client.terminate();
   }
 }
+const independentStart=performance.now();
 const independent = await separateWriter();
+presenceWindows.push({name:'independent-writer',start:independentStart,end:performance.now()});
 for (const transport of transports.values()) transport.destroy();
 parentPort.postMessage({
   independent,
+  presenceWindows,
   stamps,
   baseline: summarize(baseline),
   candidate: summarize(candidate),

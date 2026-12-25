@@ -1,3 +1,4 @@
+import { recordSearchPresence } from '../searchPresenceDiagnostic';
 import { createHash } from 'node:crypto';
 import { buildAuthContext, SESSION_TOUCH_INTERVAL_MS, type AuthContext } from '../auth';
 import { canRead } from '../policy';
@@ -175,14 +176,22 @@ export async function readIndexedTaskLauncherAuth(
   const expiresAt = Date.parse(row?.expires_at ?? '');
   if (!current?.stationConfigured || !row || !Number.isFinite(expiresAt) ||
       current.auth.user.isActive !== true || !row.credential_present ||
-      row.must_change_password !== 0 || expiresAt <= row.now_ms ||
-      !(row.now_ms - Date.parse(row.last_seen_at) < SESSION_TOUCH_INTERVAL_MS)) return null;
+      row.must_change_password !== 0 || expiresAt <= row.now_ms) {
+    if(productionServing) recordSearchPresence('invalidAuthority');
+    return null;
+  }
+  const age = row.now_ms - Date.parse(row.last_seen_at);
+  if (!(age < SESSION_TOUCH_INTERVAL_MS)) {
+    if(productionServing) recordSearchPresence(Number.isFinite(age)?'presenceDue':'invalidAge',age);
+    return null;
+  }
   if (productionServing) {
     // Resolve the known oversized portfolio before any native answer proof.
     // No result/authority is reused by the canonical fallback. An unknown or
     // missing index after boot fails closed, rather than broadening the scan.
     if (!attestedIndex(row, true) || !bound.isCurrentGeneration()) throw new Error('Indexed search preflight unavailable');
     if (!await probeProductionAssignedEligibility(session, bound.userId, bound.isCurrentGeneration)) return null;
+    recordSearchPresence('nativeEligible');
   }
   return { auth: current.auth, databaseId: row.db_id };
 }
@@ -241,9 +250,10 @@ export async function probeProductionAssignedEligibility(session: AsyncReadSessi
   if (setting.length !== 1 || setting[0].bitmap !== 'off') throw new Error('Indexed search preflight unavailable');
   const evidence = await session.all<{ 'QUERY PLAN': unknown }>('EXPLAIN (FORMAT JSON) ' + assignedTaskSearchEligibilitySQL, userId);
   verify();
-  if (evidence.length !== 1 || !planUsesOrderedPrimaryAssignedTaskIndex(evidence[0]['QUERY PLAN'], userId)) return false;
+  if (evidence.length !== 1 || !planUsesOrderedPrimaryAssignedTaskIndex(evidence[0]['QUERY PLAN'], userId)) {recordSearchPresence('planUnsupported'); return false;}
   const excess = await session.all<{ excess: number }>(assignedTaskSearchEligibilitySQL, userId);
   verify();
+  if (excess.length) recordSearchPresence('oversized');
   return excess.length === 0;
 }
 
