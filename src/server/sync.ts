@@ -419,11 +419,11 @@ export class SyncService {
     } else return;
     const id = newId('aud');
     const stationId = after.stationId ?? before?.stationId;
-    this.db.writeRow(
+    this.db.writeRowAtEnd(
       'auditLogs',
       id,
       { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, actionType: action, targetEntity: entity, targetId: after.id, severity, details, ...(typeof stationId === 'string' && stationId && { stationId }), ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
-      this.db.positionMin('auditLogs') - 1,
+      'min',
       null
     );
   }
@@ -431,11 +431,11 @@ export class SyncService {
   private writeAudit(entries: AuditEntryDraft[], auth: AuthContext, ip?: string) {
     for (const entry of entries) {
       const id = newId('aud');
-      this.db.writeRow(
+      this.db.writeRowAtEnd(
         'auditLogs',
         id,
         { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, ...entry, ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
-        this.db.positionMin('auditLogs') - 1,
+        'min',
         null
       );
     }

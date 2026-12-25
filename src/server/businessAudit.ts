@@ -11,5 +11,5 @@ export function recordAuditEntry(db: NewsroomDatabase, actor: Pick<User, 'id' | 
     ipAddress: ip || 'unknown', timestamp: new Date().toISOString(),
     ...(cgHistory && { stationId: cgHistory.stationId, cgHistory }),
   };
-  db.writeRow('auditLogs', entry.id, entry, db.positionMin('auditLogs') - 1, actor?.id ?? null);
+  db.writeRowAtEnd('auditLogs', entry.id, entry, 'min', actor?.id ?? null);
 }

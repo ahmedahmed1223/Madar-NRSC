@@ -107,9 +107,14 @@ export class PostgresDatabase {
     this.port.postMessage(request);
     const deadline = performance.now() + (this.startupMigration ? 120_000 : this.timeoutMs);
     // An expired operation can have reached COMMIT, so never reconnect or replay here.
-    if (Atomics.wait(this.signal, 0, 0, Math.max(0, deadline - performance.now())) === 'timed-out') {
-      this.dispose();
-      throw new PostgresError('WORKER_TIMEOUT');
+    // Loop until signal[0] actually transitions: a delayed notify from the prior RPC
+    // can wake Atomics.wait while signal[0] is still 0 and signal[2] is -1.
+    while (Atomics.load(this.signal, 0) === 0) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0 || (Atomics.wait(this.signal, 0, 0, remaining) === 'timed-out' && Atomics.load(this.signal, 0) === 0)) {
+        this.dispose();
+        throw new PostgresError('WORKER_TIMEOUT');
+      }
     }
     const inlineLen = Atomics.load(this.signal, 2);
     let response: PostgresResponse | undefined;

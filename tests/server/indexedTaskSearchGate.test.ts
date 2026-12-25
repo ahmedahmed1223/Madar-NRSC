@@ -51,7 +51,7 @@ describe('createSearchIngress and createTaskSearchSaveGate', () => {
     expect(isEnabled).toHaveBeenCalledTimes(1);
     expect(dispatched).toHaveLength(0);
 
-    await vi.advanceTimersByTimeAsync(16);
+    await vi.advanceTimersByTimeAsync(24);
     expect(isEnabled).toHaveBeenCalledTimes(2);
     await vi.runOnlyPendingTimersAsync();
     expect(dispatched.length).toBeGreaterThanOrEqual(1);
@@ -91,7 +91,7 @@ describe('createSearchIngress and createTaskSearchSaveGate', () => {
     expect(dispatched).toHaveLength(0);
 
     enabled = false;
-    await vi.advanceTimersByTimeAsync(16);
+    await vi.advanceTimersByTimeAsync(24);
     expect(dispatched).toEqual([0, 1, 2]);
     reqs.forEach(req => expect(ingress.take(req)).toBeUndefined());
   });
@@ -159,7 +159,7 @@ describe('createSearchIngress and createTaskSearchSaveGate', () => {
     expect(gate.writerHasPriority).toBe(false);
   });
 
-  it('cancels the 16ms admission timer when a write starts and resolves right after write completion', async () => {
+  it('cancels the 24ms admission timer when a write starts and resolves right after write completion', async () => {
     vi.useFakeTimers();
     const gate = createTaskSearchSaveGate();
 
@@ -169,18 +169,18 @@ describe('createSearchIngress and createTaskSearchSaveGate', () => {
     expect(resolved).toBe(false);
 
     const releaseWrite = gate.startWrite();
-    await vi.advanceTimersByTimeAsync(25);
+    await vi.advanceTimersByTimeAsync(35);
     expect(resolved).toBe(false);
 
     releaseWrite();
     await Promise.resolve();
     expect(resolved).toBe(true);
 
-    // Calling yieldAdmissionWhenIdle while writerHasPriority is already true waits for endPriority without a 16ms timer.
+    // Calling yieldAdmissionWhenIdle while writerHasPriority is already true waits for endPriority without a 24ms timer.
     const releaseWrite2 = gate.startWrite();
     let resolved2 = false;
     void gate.yieldAdmissionWhenIdle().then(() => { resolved2 = true; });
-    await vi.advanceTimersByTimeAsync(20);
+    await vi.advanceTimersByTimeAsync(30);
     expect(resolved2).toBe(false);
     releaseWrite2();
     await Promise.resolve();

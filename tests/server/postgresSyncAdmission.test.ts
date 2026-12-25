@@ -243,3 +243,54 @@ pgTest('matches positionBounds with positionMin and positionMax on empty and pop
     expect({ min: db.positionMin('personalNotes'), max: db.positionMax('personalNotes') }).toEqual(db.positionBounds('personalNotes'));
   } finally { close(); }
 });
+
+pgTest('writes tasks and auditLogs at collection ends in one CTE query under experimentalTaskSync', async () => {
+  const { db, close } = await createTestServer();
+  const statements = vi.spyOn(PostgresDatabase.prototype, 'query');
+  try {
+    // Ensure a clean starting check for empty/existing bounds.
+    const baseTaskMax = db.positionMax('tasks');
+    const baseAuditMin = db.positionMin('auditLogs');
+
+    const pilot = { experimentalTaskSync: true };
+    const createdTask = db.transaction(() => {
+      statements.mockClear();
+      const row = db.writeRowAtEnd('tasks', 'end-task-1', { id: 'end-task-1', title: 'مهمة' }, 'max', 'writer');
+      expect(statements).toHaveBeenCalledTimes(1);
+      return row;
+    }, pilot);
+    expect(createdTask.p).toBe(baseTaskMax + 1);
+    expect(db.getRow('tasks', 'end-task-1')).toEqual(createdTask);
+
+    const createdAudit = db.transaction(() => {
+      statements.mockClear();
+      const row = db.writeRowAtEnd('auditLogs', 'end-audit-1', { id: 'end-audit-1' }, 'min', 'writer');
+      expect(statements).toHaveBeenCalledTimes(1);
+      return row;
+    }, pilot);
+    expect(createdAudit.p).toBe(baseAuditMin - 1);
+    expect(db.getRow('auditLogs', 'end-audit-1')).toEqual(createdAudit);
+
+    // Reviving a deleted row updates version and moves to the new end in one statement.
+    db.deleteRow('tasks', 'end-task-1', 'writer');
+    const revivedTask = db.transaction(() => {
+      statements.mockClear();
+      const row = db.writeRowAtEnd('tasks', 'end-task-1', { id: 'end-task-1', title: 'مهمة معادة' }, 'max', 'writer');
+      expect(statements).toHaveBeenCalledTimes(1);
+      return row;
+    }, pilot);
+    expect(revivedTask.v).toBe(3);
+    expect(revivedTask.p).toBe(baseTaskMax + 1);
+
+    // Outside experimentalTaskSync, writeRowAtEnd must not emit WITH revision AS.
+    db.transaction(() => {
+      statements.mockClear();
+      const row = db.writeRowAtEnd('tasks', 'end-task-2', { id: 'end-task-2', title: 'مهمة عادية' }, 'max', null);
+      expect(statements.mock.calls.some(([sql]) => sql.includes('WITH revision AS'))).toBe(false);
+      expect(row.p).toBe(baseTaskMax + 2);
+    });
+  } finally {
+    statements.mockRestore();
+    close();
+  }
+});

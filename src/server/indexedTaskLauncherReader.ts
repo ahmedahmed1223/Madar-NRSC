@@ -105,14 +105,14 @@ export function createTaskSearchSaveGate() {
       });
       return admissionWindow;
     },
-    // Coalesce ingress bursts while suppressing the 16ms wakeup during active writes.
+    // Coalesce ingress bursts while suppressing the 24ms wakeup during active writes.
     yieldAdmissionWhenIdle() {
       if (!idleAdmissionWindow) {
         idleAdmissionWindow = new Promise<void>(resolve => {
           resolveIdleAdmission = resolve;
         });
         if (!idle) {
-          idleAdmissionTimer = setTimeout(releaseIdleAdmissionWindow, 16);
+          idleAdmissionTimer = setTimeout(releaseIdleAdmissionWindow, 24);
         }
       }
       return idleAdmissionWindow;

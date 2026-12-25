@@ -847,13 +847,14 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
 
         let position = !handover && typeof op.p === 'number' && Number.isFinite(op.p) ? op.p : undefined;
+        let positionEnd: 'max' | 'min' | undefined;
         if (position === undefined) {
           if (current) position = current.p;
-          else position = context.db.positionMax(collection) + 1;
+          else positionEnd = 'max';
         }
         if (APPEND_ONLY_COLLECTIONS.has(collection) && !current) {
           // Newest entries first regardless of what the client asked for.
-          position = context.db.positionMin(collection) - 1;
+          positionEnd = 'min';
         }
 
         if (current && collection === 'settings' && JSON.stringify(before.moduleAccess) !== JSON.stringify(after.moduleAccess)) {
@@ -947,7 +948,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (aiReceipt && (collection === 'news' || collection === 'bulletinStories' || collection === 'episodes')) {
           requirePolicySupervisor(context.db, auth, collection, after);
         }
-        const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        const row = positionEnd
+          ? context.db.writeRowAtEnd(collection, id, after, positionEnd, auth.user.id)
+          : context.db.writeRow(collection, id, after, position!, auth.user.id);
         if (handover) {
           const labels = { request: 'طلب تسلّم', accept: 'تسليم', decline: 'رفض', cancel: 'سحب', recover: 'استرداد إداري', takeover: 'استلام إداري مباشر' };
           const requester = before.controlRequest?.userId ?? after.controlRequest?.userId;

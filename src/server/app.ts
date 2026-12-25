@@ -1021,8 +1021,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
           res.off('close', release);
           finish();
         };
-        const onFinish = () => setImmediate(release);
-        fallback = setTimeout(release, 4);
+        const onFinish = () => {
+          clearTimeout(fallback);
+          fallback = setTimeout(release, 2);
+          fallback.unref?.();
+        };
+        fallback = setTimeout(release, 6);
         fallback.unref?.();
         res.once('finish', onFinish);
         res.once('close', release);

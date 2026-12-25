@@ -1657,6 +1657,44 @@ export class NewsroomDatabase {
     return this.writeEntity(collection, id, data, position, userId);
   }
 
+  /** Insert or replace a row at either collection end, merging position lookup into one CTE under compact sync. */
+  writeRowAtEnd(collection: CollectionName, id: string, data: unknown, end: 'min' | 'max', userId: string | null): EntityRow {
+    this.referenceRows.delete(collection);
+    if (collection === 'settings') this.txSettingsRaw = undefined;
+    else if (collection === 'roles') this.txRolesRaw = undefined;
+    if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
+      data = canonicalTaskPayload(data as Partial<EditorialTask>);
+    }
+    const database = this.db;
+    if (this.experimentalTaskSync && database instanceof PostgresDatabase && (collection === 'tasks' || collection === 'auditLogs')) {
+      const execute = () => {
+        const now = new Date().toISOString();
+        const order = end === 'max' ? 'DESC' : 'ASC';
+        const delta = end === 'max' ? '+ 1' : '- 1';
+        const { rows } = database.query<RawEntityRow>(`
+          WITH revision AS (
+            UPDATE meta SET value = (value::bigint + 1)::text WHERE key = 'rev'
+            RETURNING value::bigint AS rev
+          ),
+          pos AS (
+            SELECT COALESCE((SELECT position FROM entities WHERE collection = $1 AND deleted = 0 ORDER BY position ${order} LIMIT 1), 0) ${delta} AS position
+          )
+          INSERT INTO entities AS stored (collection, id, data, position, version, rev, deleted, created_at, updated_at, updated_by)
+            SELECT $1, $2, $3, pos.position, 1, revision.rev, 0, $4, $4, $5 FROM revision CROSS JOIN pos
+            ON CONFLICT (collection, id) DO UPDATE SET
+              data = excluded.data, position = excluded.position, version = stored.version + 1,
+              rev = excluded.rev, deleted = 0, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+            RETURNING collection, id, data, position, version, rev, deleted
+        `, [collection, id, JSON.stringify(data), now, userId]);
+        if (!rows[0]) throw new Error('Missing database revision');
+        return this.decodeEntityRow(rows[0]);
+      };
+      return this.transactionDepth ? execute() : this.transaction(execute);
+    }
+    const position = end === 'max' ? this.positionMax(collection) + 1 : this.positionMin(collection) - 1;
+    return this.writeRow(collection, id, data, position, userId);
+  }
+
   private writeEntity(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
     const now = new Date().toISOString();
     // The outer transaction already holds the revision row lock. Allocate the
