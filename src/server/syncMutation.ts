@@ -271,7 +271,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
 
-        const liveLocked = !!context.db.getRow('broadcastState', SINGLETON_ID)?.d?.liveLock;
+        const liveLocked = (collection === 'episodes' || collection === 'programs') &&
+          !!context.db.getRow('broadcastState', SINGLETON_ID)?.d?.liveLock;
         const lockBlocks = (after: any) =>
           liveLocked && (collection === 'episodes' || collection === 'programs') && (op.op === 'delete' || (after?.deletedAt && !current?.d?.deletedAt));
         if (lockBlocks(op.d)) {
@@ -848,11 +849,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         let position = !handover && typeof op.p === 'number' && Number.isFinite(op.p) ? op.p : undefined;
         if (position === undefined) {
           if (current) position = current.p;
-          else position = context.db.positionBounds(collection).max + 1;
+          else position = context.db.positionMax(collection) + 1;
         }
         if (APPEND_ONLY_COLLECTIONS.has(collection) && !current) {
           // Newest entries first regardless of what the client asked for.
-          position = context.db.positionBounds(collection).min - 1;
+          position = context.db.positionMin(collection) - 1;
         }
 
         if (current && collection === 'settings' && JSON.stringify(before.moduleAccess) !== JSON.stringify(after.moduleAccess)) {

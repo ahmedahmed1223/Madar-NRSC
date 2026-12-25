@@ -15,3 +15,51 @@
 - Create `DATA_DIR/indexed-task-search.stop` using authorized operator access; this latches the serving capability off until process restart. Subsequent requests use canonical authentication/search. In-flight native admission and result release recheck the capability; invalid source generation, lost authority, kill or mid-proof index loss never releases an old/native partial result. An already dispatched SQL command is bounded by existing reader deadlines and its slot drains before reuse. Leave the stop file in place if uncertain; remove it only for an explicitly approved restart after assurance. Database switch/maintenance invalidates the capability until restart and new attestation.
 - Set `INDEXED_TASK_SEARCH_SERVING=off` and restart to remove admission wrappers as well. Keep database and durable settings unchanged. This action neither creates nor drops an index. Revert to 9.5 only with the documented roster-write freeze and separate backup/restore/forward migration decision; 9.5 ignores the new environment values. Do not overwrite data modified since deployment. Index removal is a distinct authorized maintenance procedure (it can change canonical plans).
 - Never disable fsync/full_page_writes/synchronous_commit, lower performance or correctness gates, or claim all-user/all-module search is indexed.
+
+## Write-tail stability root causes and fix (9.6)
+
+### Root causes established from official traces (`51762779975`, `51766492279`, `51779654356`)
+
+All three prior runs kept 100% result parity (`wrong: 0`, `unavailable: 0`), while save P95 overhead breached the 10% ceiling on 2–3 of 16 cases (`+10.6%` to `+13.9%`). Attribution traces proved `COMMIT` / `WalSync` was **not** the primary cause (`commitPgMs` p95 `0.52ms` save-only vs `0.52–0.66ms` indexed). Four server/driver defects drove the excess overhead:
+
+1. **Synchronous `fs.lstatSync` burst storm on HTTP ingress (`production`)**: `server.on('request')` invoked `productionTaskSearch.enabled()` on every arriving socket (`50` search requests in ~1.2ms plus `/api/v1/data/sync`), lifting `dispatchToIngressP95` from `0.22ms` to `0.85–0.94ms` in `production` (vs `0.18ms -> 0.16ms` in `experimental`).
+2. **Ingress/save-gate priority gap, mid-save 16ms timer, and pre-flush release**: `POST /api/v1/data/sync` did not acquire writer priority until after `express.json()`, allowing jitter to overlap readers and saves (`overlappingSaves = 1..2` in failing runs); the 16ms burst timer fired mid-save during active priority; and `setImmediate(finish)` could wake 50 queued searches before the save response finished flushing (`finish` event).
+3. **`PostgresDatabase` 1ms blind `Atomics.wait` race and unprepared queries**: When `receiveMessageOnPort()` lagged behind the worker futex wakeup, `driver.ts` fell into a 1ms blind sleep (doubling `rpcMs - pgMs` spikes of 3.3–9.0ms under concurrency). `worker.ts` also sent all queries unnamed, forcing PostgreSQL 19 to re-parse and re-plan every hot statement.
+4. **Asymmetric compact sync path and redundant sync RPCs**: Production `eligible` serving did not use the compact PostgreSQL sync path (`syncAccessRows`, locked revision, single-CTE `writeEntity`, `indexedSyncChanges`, `syncResponseMetadata`) already used by `experimental`. Additionally, both paths performed redundant synchronous `Atomics.wait()` round-trips (`passwordChangeGuard` `getCredentials`, 5-query `currentBusinessActor`, unconditional `broadcastState` lookup outside `episodes`/`programs`, repeated `settings`/`roles` reads inside the locked transaction, and two-bound `positionBounds` scans instead of `ORDER BY position LIMIT 1`).
+
+### Changes implemented (zero durability or gate relaxation)
+
+`fsync=on`, `synchronous_commit=on`, `full_page_writes=on`, all budget thresholds (`search P95 < 500ms`, `P99 < 1000ms`, `save P95 overhead <= 10%`, `wrong = 0`, `unavailable = 0`), default `INDEXED_TASK_SEARCH_SERVING=off`, and `canary` isolation remain strictly unchanged:
+
+1. **Ingress `isEnabled` burst discipline** ([`indexedTaskLauncherReader.ts`](../../src/server/indexedTaskLauncherReader.ts), [`app.ts`](../../src/server/app.ts)): `createSearchIngress` skips `isEnabled` on non-search requests, checks once when starting burst collection and once on admission, and dispatches immediately when disabled. All synchronous admission, precheck, snapshot, and response-fence checks remain intact.
+2. **Provisional sync priority handoff, write-aware burst timer, and finish-gated release** ([`indexedTaskLauncherReader.ts`](../../src/server/indexedTaskLauncherReader.ts), [`app.ts`](../../src/server/app.ts)): `createSearchIngress` takes a bounded (25ms cap, `finish`/`close` cleanup) provisional priority lease for `POST /api/v1/data/sync` requests carrying a syntactically valid 43-char session cookie and transfers it without a gap via `handoffSync(req)`. `createTaskSearchSaveGate` keeps `yieldAdmission()` unchanged for existing callers and adds `yieldAdmissionWhenIdle()`, which cancels the 16ms timer during active writes and wakes queued ingress bursts immediately when priority ends. Sync handler release waits for `res.once('finish', () => setImmediate(release))` with `close` and a 4ms `unref` fallback.
+3. **Inline `SharedArrayBuffer` reply path and vetted prepared statement cache** ([`driver.ts`](../../src/server/postgres/driver.ts), [`worker.ts`](../../src/server/postgres/worker.ts)): Added a 64 KiB `SharedArrayBuffer` inline JSON reply for safe scalar OIDs (falling back via `signal[2] = -1` + `MessagePort` for >64 KiB, non-inline OIDs such as `bytea`/`timestamptz`, non-finite floats, and mock workers), memoized `compilePostgresStatement` (256-entry bound), and enabled bounded (64-entry) named prepared statements (`madar_w_0..63`) only for vetted fixed-plan single-statement queries outside `migrateSchema`.
+4. **Unified compact sync path for `eligible` and query consolidation** ([`app.ts`](../../src/server/app.ts), [`auth.ts`](../../src/server/auth.ts), [`db.ts`](../../src/server/db.ts), [`sync.ts`](../../src/server/sync.ts), [`syncMutation.ts`](../../src/server/syncMutation.ts), [`businessAudit.ts`](../../src/server/businessAudit.ts)): Enabled `compactTaskSync` for production `eligible` (keeping `off` and `canary` untouched and `experimentalAssignedTaskSearch=false`). Extended `syncAccessRows` to return `mustChangePassword` (eliminating redundant `getCredentials` in `passwordChangeGuard` via `WeakMap`); added single-query `FOR SHARE` `readBusinessSyncActor` with transaction-scoped `settings`/`roles` caching (invalidated on entry, write, delete, drop, rollback, and exit); guarded `broadcastState` reads to `episodes`/`programs`; and added `positionMin`/`positionMax` (`ORDER BY position LIMIT 1`) for sync and audit append positions.
+
+### Before-fix baseline (official 300-round matrix, Run `51762779975`, `0a26ceb6`, Node `26.13.1`)
+
+| Mode | Tasks | Legacy overhead | Aligned overhead | Notable baseline evidence |
+|---|---:|---:|---:|---|
+| Production | 10,000 | +7.1% | -2.5% | `14/16` overall passed in Run `51762779975` |
+| Production | 50,000 | +2.0% | +1.7% | `ovl=1` on aligned |
+| Production | 100,000 | +1.1% | +4.8% | — |
+| Production | 500,000 | +4.0% | **+12.1% (FAIL)** | `d2i: 0.22ms -> 0.94ms`, `biz: 16.27ms -> 17.29ms` |
+| Experimental | 10,000 | +0.0% | -1.7% | — |
+| Experimental | 50,000 | +8.6% | -7.4% | — |
+| Experimental | 100,000 | +1.2% | +0.8% | — |
+| Experimental | 500,000 | -17.0% | **+10.9% (FAIL)** | `ovl=1`, `biz: 12.17ms -> 13.92ms` |
+
+Prior diagnostic Run `51766492279` (`5a983327`) failed 500k exp aligned at `+10.6%`; `max_wal_size=4GB` experiment Run `51779654356` failed 3/16 (`500k exp legacy +13.9%`, `500k exp aligned +11.4%`, `10k prod legacy +11.0%`).
+
+### Local verification summary
+
+- TDD suites added/extended and green: `indexedTaskSearchGate.test.ts` (5/5), `postgresDriver.test.ts` (14/14 on PG19), `postgresSyncAdmission.test.ts` (7/7 on PG19), `indexedTaskLauncherProduction.test.ts` (1/1 on PG19, verifying `off`/`canary`/`eligible`).
+- Existing regressions green: `postgresDriverHandoff.test.ts`, `taskLauncherReadFence.test.ts`, `indexedTaskLauncherServingConfig.test.ts`, `indexedTaskSnapshotAdmission.test.ts`, `postgresSearchReadSetup.test.ts`, `assignedTaskShadowPilot.test.ts`, `postgresBusinessMutations.test.ts`.
+- Full SQLite suite passed after the two fixes (`630/632` initially before fixing `signal[2]=-1` and `yieldAdmissionWhenIdle`, both verified green afterward).
+- `npm run lint`, `npm run build`, and `npm run check:bundles` passed (`237 chunks; total gzip 2243.7 KiB; largest chunk 148.8 KiB gzip`).
+- Local PG19 60-round sanity check (10k prod, Node `22.23.5`, 4 vCPU Docker): `legacy` overhead `+3.7%` (`biz 25.22 -> 23.92ms`, `ovl=0`, `wrong=0`, `unavailable=0`, `nativeServed=6950`, `canonical=0`); `aligned` overhead `-15.3%` (`biz 20.91 -> 21.21ms`, `ovl=0`, `wrong=0`, `unavailable=0`, `nativeServed=6950`, `canonical=0`).
+
+### After-fix official GitHub Actions qualification (300-round matrix, 50 accounts, Node `26.13.1`)
+
+_Pending PR CI run URLs and full 16/16 metrics table._
+

@@ -214,6 +214,8 @@ export class NewsroomDatabase {
     return this.connection;
   }
   private referenceRows = new Map<CollectionName, Map<string, any>>();
+  private txSettingsRaw: RawEntityRow | null | undefined = undefined;
+  private txRolesRaw: RawEntityRow[] | undefined = undefined;
   private decodeEntityRow = (raw: RawEntityRow): EntityRow => {
     const row = toEntityRow(raw);
     if (!row.deleted && REFERENCE_FIELDS[row.c]) row.d = this.resolveCurrentNames(row.c, row.d);
@@ -374,6 +376,8 @@ export class NewsroomDatabase {
           const lock = database.prepare("SELECT value FROM meta WHERE key = 'rev' FOR UPDATE").get() as { value: string } | undefined;
           if (this.experimentalTaskSync && lock) lockedRevision = Number(lock.value);
           this.referenceRows.clear();
+          this.txSettingsRaw = undefined;
+          this.txRolesRaw = undefined;
           if (this.mode.businessWorker) this.verifyWriterLease(database, this.mode.businessWorker);
         }
         const value = lockedRevision === undefined ? fn() : fn(lockedRevision);
@@ -384,10 +388,16 @@ export class NewsroomDatabase {
       })();
     } catch (error) {
       this.afterCommitCallbacks.length = effectsStart;
+      this.txSettingsRaw = undefined;
+      this.txRolesRaw = undefined;
       throw error;
     } finally {
       this.transactionDepth--;
-      if (outer) this.experimentalTaskSync = false;
+      if (outer) {
+        this.experimentalTaskSync = false;
+        this.txSettingsRaw = undefined;
+        this.txRolesRaw = undefined;
+      }
       this.referenceRows.clear();
     }
     if (outer) {
@@ -500,6 +510,8 @@ export class NewsroomDatabase {
 
   /** Removes every row of a collection that is no longer part of the product. */
   dropRetiredCollection(collection: string) {
+    if (collection === 'settings') this.txSettingsRaw = undefined;
+    else if (collection === 'roles') this.txRolesRaw = undefined;
     return this.db.prepare('DELETE FROM entities WHERE collection = ?').run(collection).changes;
   }
 
@@ -713,6 +725,10 @@ export class NewsroomDatabase {
   // --- Entities ------------------------------------------------------------
 
   getRow(collection: CollectionName, id: string, includeDeleted = false): EntityRow | null {
+    if (this.transactionDepth > 0 && this.experimentalTaskSync && !includeDeleted &&
+        collection === 'settings' && id === 'singleton' && this.txSettingsRaw !== undefined) {
+      return this.txSettingsRaw ? this.decodeEntityRow(this.txSettingsRaw) : null;
+    }
     const raw = this.db.prepare('SELECT * FROM entities WHERE collection = ? AND id = ?').get(collection, id) as RawEntityRow | undefined;
     if (!raw || (raw.deleted && !includeDeleted)) return null;
     return this.decodeEntityRow(raw);
@@ -721,19 +737,116 @@ export class NewsroomDatabase {
   /** One snapshot per check. The writer takes its own after acquiring the session lock. */
   syncAccessRows(userId: string) {
     const raw = this.db.prepare(`
-      SELECT * FROM entities WHERE collection = 'users' AND id = ? AND deleted = 0
-      UNION ALL SELECT * FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
-      UNION ALL SELECT * FROM entities WHERE collection = 'roles' AND deleted = 0
-      ORDER BY position, id`).all(userId) as RawEntityRow[];
+      SELECT collection, id, data, position, version, rev, deleted,
+        (SELECT must_change_password FROM user_credentials WHERE user_id = ?) AS must_change_password
+      FROM (
+        SELECT collection, id, data, position, version, rev, deleted FROM entities WHERE collection = 'users' AND id = ? AND deleted = 0
+        UNION ALL SELECT collection, id, data, position, version, rev, deleted FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
+        UNION ALL SELECT collection, id, data, position, version, rev, deleted FROM entities WHERE collection = 'roles' AND deleted = 0
+      ) AS access_rows
+      ORDER BY position, id`).all(userId, userId) as (RawEntityRow & { must_change_password: number | null })[];
     const rows = raw.map(this.decodeEntityRow);
     return {
       user: rows.find(row => row.c === 'users')?.d,
       settings: rows.find(row => row.c === 'settings')?.d,
       roles: rows.filter(row => row.c === 'roles').map(row => row.d),
+      mustChangePassword: Boolean(raw[0]?.must_change_password),
+    };
+  }
+
+  /** Lock the session row FOR SHARE and load credentials flag, user, settings, and roles in one PostgreSQL round trip. */
+  readBusinessSyncActor(sessionId: string, userId: string) {
+    if (!(this.db instanceof PostgresDatabase)) {
+      throw new Error('readBusinessSyncActor requires PostgreSQL');
+    }
+    const { rows } = this.db.query<{
+      session_id: string;
+      session_user_id: string;
+      session_created_at: string;
+      session_expires_at: string;
+      session_last_seen_at: string;
+      must_change_password: number | null;
+      collection: string | null;
+      id: string | null;
+      data: string | null;
+      position: number | null;
+      version: number | null;
+      rev: number | null;
+      deleted: number | null;
+    }>(`
+      WITH locked_session AS MATERIALIZED (
+        SELECT id, user_id, created_at, expires_at, last_seen_at
+        FROM sessions WHERE id = $1 FOR SHARE
+      ),
+      cred AS (
+        SELECT must_change_password FROM user_credentials WHERE user_id = $2
+      ),
+      profile AS (
+        SELECT collection, id, data, position, version, rev, deleted
+        FROM entities WHERE collection = 'users' AND id = $2 AND deleted = 0
+        UNION ALL
+        SELECT collection, id, data, position, version, rev, deleted
+        FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
+        UNION ALL
+        SELECT collection, id, data, position, version, rev, deleted
+        FROM entities WHERE collection = 'roles' AND deleted = 0
+      )
+      SELECT
+        s.id AS session_id, s.user_id AS session_user_id, s.created_at AS session_created_at,
+        s.expires_at AS session_expires_at, s.last_seen_at AS session_last_seen_at,
+        (SELECT must_change_password FROM cred) AS must_change_password,
+        p.collection, p.id, p.data, p.position, p.version, p.rev, p.deleted
+      FROM locked_session s
+      LEFT JOIN profile p ON TRUE
+      ORDER BY p.position ASC, p.id ASC
+    `, [sessionId, userId]);
+    if (!rows.length) {
+      return { session: null, mustChangePassword: false, user: undefined, settings: undefined, roles: [] as any[] };
+    }
+    const first = rows[0];
+    const session: SessionRecord = {
+      id: first.session_id,
+      userId: first.session_user_id,
+      createdAt: first.session_created_at,
+      expiresAt: first.session_expires_at,
+      lastSeenAt: first.session_last_seen_at,
+    };
+    let userRaw: RawEntityRow | undefined;
+    let settingsRaw: RawEntityRow | undefined;
+    const rolesRaw: RawEntityRow[] = [];
+    for (const row of rows) {
+      if (row.collection === null) continue;
+      const entityRaw: RawEntityRow = {
+        collection: row.collection,
+        id: row.id!,
+        data: row.data!,
+        position: row.position!,
+        version: row.version!,
+        rev: row.rev!,
+        deleted: row.deleted!,
+      };
+      if (row.collection === 'users') userRaw = entityRaw;
+      else if (row.collection === 'settings') settingsRaw = entityRaw;
+      else if (row.collection === 'roles') rolesRaw.push(entityRaw);
+    }
+    if (this.transactionDepth > 0 && this.experimentalTaskSync) {
+      this.txSettingsRaw = settingsRaw ?? null;
+      this.txRolesRaw = rolesRaw;
+    }
+    return {
+      session,
+      mustChangePassword: Boolean(first.must_change_password),
+      user: userRaw ? this.decodeEntityRow(userRaw).d : undefined,
+      settings: settingsRaw ? this.decodeEntityRow(settingsRaw).d : undefined,
+      roles: rolesRaw.map(raw => this.decodeEntityRow(raw).d),
     };
   }
 
   listCollection(collection: CollectionName, opts: { limit?: number } = {}): EntityRow[] {
+    if (this.transactionDepth > 0 && this.experimentalTaskSync && collection === 'roles' && this.txRolesRaw !== undefined) {
+      const slice = opts.limit ? this.txRolesRaw.slice(0, opts.limit) : this.txRolesRaw;
+      return slice.map(this.decodeEntityRow);
+    }
     const sql = `SELECT * FROM entities WHERE collection = ? AND deleted = 0 ORDER BY position ASC, id ASC${opts.limit ? ' LIMIT ?' : ''}`;
     const stmt = this.db.prepare(sql);
     const rows = (opts.limit ? stmt.all(collection, opts.limit) : stmt.all(collection)) as RawEntityRow[];
@@ -1356,6 +1469,20 @@ export class NewsroomDatabase {
     return { min: r.min ?? 0, max: r.max ?? 0 };
   }
 
+  positionMin(collection: CollectionName): number {
+    const r = this.db
+      .prepare('SELECT position FROM entities WHERE collection = ? AND deleted = 0 ORDER BY position ASC LIMIT 1')
+      .get(collection) as { position: number } | undefined;
+    return r?.position ?? 0;
+  }
+
+  positionMax(collection: CollectionName): number {
+    const r = this.db
+      .prepare('SELECT position FROM entities WHERE collection = ? AND deleted = 0 ORDER BY position DESC LIMIT 1')
+      .get(collection) as { position: number } | undefined;
+    return r?.position ?? 0;
+  }
+
   changesSince(sinceRev: number, limit: number, throughRev = Number.MAX_SAFE_INTEGER): { rows: EntityRow[]; truncated: boolean } {
     const raws = this.db
       .prepare('SELECT * FROM entities WHERE rev > ? AND rev <= ? ORDER BY rev ASC LIMIT ?')
@@ -1519,6 +1646,8 @@ export class NewsroomDatabase {
   /** Insert or replace a row, bumping its version. Caller handles concurrency checks. */
   writeRow(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
     this.referenceRows.delete(collection);
+    if (collection === 'settings') this.txSettingsRaw = undefined;
+    else if (collection === 'roles') this.txRolesRaw = undefined;
     if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
       data = canonicalTaskPayload(data as Partial<EditorialTask>);
     }
@@ -1748,6 +1877,8 @@ export class NewsroomDatabase {
 
   deleteRow(collection: CollectionName, id: string, userId: string | null): EntityRow | null {
     this.referenceRows.delete(collection);
+    if (collection === 'settings') this.txSettingsRaw = undefined;
+    else if (collection === 'roles') this.txRolesRaw = undefined;
     if (this.engine === 'postgresql' && !this.transactionDepth) {
       return this.transaction(() => this.tombstoneEntity(collection, id, userId));
     }
@@ -1786,6 +1917,8 @@ export class NewsroomDatabase {
 
   deleteCollections(collections: CollectionName[]) {
     this.referenceRows.clear();
+    this.txSettingsRaw = undefined;
+    this.txRolesRaw = undefined;
     const stmt = this.db.prepare('DELETE FROM entities WHERE collection = ?');
     this.transaction(() => {
       collections.forEach((c) => stmt.run(c));

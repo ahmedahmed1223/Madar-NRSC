@@ -179,6 +179,92 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
     const reopened = new PostgresDatabase(testUrl!, { schema });
     reopened.close();
   });
+
+  it('round-trips inline SharedArrayBuffer replies and falls back to MessagePort for large and typed results', async () => {
+    const { PostgresDatabase } = await import('../../src/server/postgres/driver');
+    const schema = 'madar_driver_test_' + randomBytes(8).toString('hex');
+    const db = new PostgresDatabase(testUrl!, { schema });
+    try {
+      const row = db.query(
+        `SELECT $1::text AS ar, NULL::text AS empty, $2::int4 AS n, $3::bigint AS big, $4::float8 AS flt, $5::boolean AS flag, $6::jsonb AS payload, $7::float8 AS inf`,
+        ['أخبار عاجلة — مدار', 42, '9007199254740990', 3.5, true, '{"ok":true}', Infinity],
+      ).rows[0];
+      expect(row).toEqual({
+        ar: 'أخبار عاجلة — مدار',
+        empty: null,
+        n: 42,
+        big: 9007199254740990,
+        flt: 3.5,
+        flag: true,
+        payload: '{"ok": true}',
+        inf: Infinity,
+      });
+
+      const large = db.query<{ big: string }>("SELECT repeat('أ', 30000) AS big").rows[0].big;
+      expect(large.length).toBe(30_000);
+      expect(large).toBe('أ'.repeat(30_000));
+
+      const ts = db.query<{ ts: unknown }>('SELECT NOW() AS ts').rows[0].ts;
+      expect(ts).toBeInstanceOf(Date);
+    } finally {
+      try { db.exec(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); }
+      finally { db.close(); }
+    }
+  });
+
+  it('prepares allowlisted hot queries once and preserves them across rollbacks and savepoint errors', async () => {
+    const { PostgresDatabase } = await import('../../src/server/postgres/driver');
+    const { initializePostgresSchema } = await import('../../src/server/postgres/schema');
+    const schema = 'madar_driver_test_' + randomBytes(8).toString('hex');
+    const db = new PostgresDatabase(testUrl!, { schema });
+    try {
+      initializePostgresSchema(db);
+
+      // Queries executed during migrateSchema must not create madar_w_* prepared statements.
+      db.migrateSchema(() => {
+        db.query('SELECT value FROM meta WHERE key = $1', ['rev']);
+      });
+      const afterMigrate = db.query<{ name: string }>(
+        "SELECT name FROM pg_catalog.pg_prepared_statements WHERE name LIKE 'madar_w_%'",
+      ).rows;
+      expect(afterMigrate).toEqual([]);
+
+      // Unallowlisted ad-hoc query must not create a prepared statement.
+      db.query('SELECT $1::text AS adhoc', ['sample']);
+      expect(db.query<{ name: string }>(
+        "SELECT name FROM pg_catalog.pg_prepared_statements WHERE name LIKE 'madar_w_%'",
+      ).rows).toEqual([]);
+
+      // Allowlisted hot queries executed twice register madar_w_* entries.
+      expect(db.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', ['rev']).rows).toHaveLength(1);
+      expect(db.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', ['rev']).rows).toHaveLength(1);
+      db.query('SELECT * FROM entities WHERE collection = $1 AND id = $2', ['tasks', 'missing']);
+      db.query('SELECT * FROM entities WHERE collection = $1 AND id = $2', ['tasks', 'missing']);
+      const prepared = db.query<{ name: string; statement: string }>(
+        "SELECT name, statement FROM pg_catalog.pg_prepared_statements WHERE name LIKE 'madar_w_%' ORDER BY name",
+      ).rows;
+      expect(prepared.length).toBe(2);
+      expect(prepared.some(p => p.statement.includes('FROM meta WHERE key = $1'))).toBe(true);
+      expect(prepared.some(p => p.statement.includes('FROM entities WHERE collection = $1 AND id = $2'))).toBe(true);
+
+      // Rollback and savepoint constraint errors must not break subsequent executions.
+      expect(() => db.transaction(() => {
+        db.query('SELECT value FROM meta WHERE key = $1', ['rev']);
+        throw new Error('rollback check');
+      })()).toThrow('rollback check');
+      db.transaction(() => {
+        db.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value = excluded.value', ['dup_key', 'v1']);
+        expect(() => db.transaction(() => {
+          db.query('INSERT INTO meta (key, value) VALUES ($1, $2)', ['dup_key', 'v2']);
+        })()).toThrow(/23505/);
+        expect(db.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', ['dup_key']).rows[0].value).toBe('v1');
+      })();
+      expect(db.query('SELECT * FROM entities WHERE collection = $1 AND id = $2', ['tasks', 'missing']).rows).toEqual([]);
+    } finally {
+      try { db.exec(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); }
+      finally { db.close(); }
+    }
+  });
 });
 
 it('casts JSONB candidate text searches without relying on textual JSON key spacing', async () => {

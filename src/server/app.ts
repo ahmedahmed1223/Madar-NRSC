@@ -241,9 +241,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   const searchEnabled = () => experimentalIndexedSearch || productionTaskSearch?.enabled() === true;
   const searchMetrics = productionTaskSearch && createIndexedTaskSearchMetrics();
   if (searchMetrics) app.locals.indexedTaskSearchMetrics = searchMetrics.snapshot;
+  const compactTaskSync = experimentalIndexedSearch ||
+    (!!productionTaskSearch && config.indexedTaskSearchServing.mode === 'eligible');
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
     config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined,
-    config.experimentalTaskBlockedLedger, experimentalIndexedSearch, config.experimentalGraphicsStudioDrafts);
+    config.experimentalTaskBlockedLedger, compactTaskSync, config.experimentalGraphicsStudioDrafts);
   const updates = createAppUpdates(config.updates, db);
   const broadcastActive = () => db.listCollection('onAir').some(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(String(row.d?.status)));
   let draining = false;
@@ -260,21 +262,22 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   const prechecks = searchSaveGate && createSearchPrechecks();
   // Canary admissions begin only after parsing the account hint. Do not
   // change the raw HTTP scheduling/queue of unrelated newsroom accounts.
-  const wholePathIngress = experimentalIndexedSearch ||
-    (!!productionTaskSearch && config.indexedTaskSearchServing.mode === 'eligible');
+  const wholePathIngress = compactTaskSync;
+  let ingress: ReturnType<typeof createSearchIngress> | undefined;
   if (wholePathIngress && searchSaveGate && !options?.nativeTaskLauncherFixture) {
-    const ingress = createSearchIngress(searchSaveGate, TASK_LAUNCHER_BUDGET_MS);
+    const searchIngress = createSearchIngress(searchSaveGate, TASK_LAUNCHER_BUDGET_MS, searchEnabled);
+    ingress = searchIngress;
     // Keep the Express listener and its error handling. Route only the
     // experimental HTTP listener through admission before Express setup.
     const listen = app.listen;
     app.listen = (...args: unknown[]) => {
       const server: import('node:http').Server = Reflect.apply(listen, app, args);
       server.off('request', app);
-      server.on('request', (req, res) => searchEnabled() ? ingress.schedule(req, res, () => app(req, res)) : app(req, res));
+      server.on('request', (req, res) => searchIngress.schedule(req, res, () => app(req, res)));
       return server;
     };
     app.post('/api/v1/data/task-launcher-search', (req, res, next) => {
-      const arrival = ingress.take(req);
+      const arrival = searchIngress.take(req);
       if (!searchEnabled()) return next();
       if (arrival) {
         res.locals.searchDeadline = arrival.deadline;
@@ -282,8 +285,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
         return next();
       }
       // Direct dispatch, e.g. the same app mounted behind another router.
-      ingress.schedule(req, res, () => {
-        const state = ingress.take(req);
+      searchIngress.schedule(req, res, () => {
+        const state = searchIngress.take(req);
         res.locals.searchDeadline = state?.deadline ?? performance.now() + TASK_LAUNCHER_BUDGET_MS;
         res.locals.searchBusy = state?.busy;
         next();
@@ -378,7 +381,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     });
   });
   app.use('/api', csrfGuard);
-  const authenticate = sessionMiddleware(db, config);
+  const authenticate = sessionMiddleware(db, config, { compactSync: compactTaskSync });
   const checkPasswordChange = passwordChangeGuard(db);
   const indexedAuth = new WeakMap<AuthContext, { databaseId: string; generation: number }>();
   const verifiedIndexedDatabaseId = (auth: AuthContext) => {
@@ -386,14 +389,24 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     return admitted?.generation === db.generation ? admitted.databaseId : undefined;
   };
   if (searchSaveGate) app.post('/api/v1/data/sync', (req, _res, next) => {
+    const releaseIngress = ingress?.handoffSync(req);
     const ops = req.body?.ops;
-    if (!searchEnabled() || !Array.isArray(ops) || !ops.length || ops.length > MAX_OPS_PER_REQUEST) return next();
+    if (!searchEnabled() || !Array.isArray(ops) || !ops.length || ops.length > MAX_OPS_PER_REQUEST) {
+      releaseIngress?.();
+      return next();
+    }
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
-    if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return next();
+    if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      releaseIngress?.();
+      return next();
+    }
     // Provisional priority covers synchronous authentication and validation.
     // Rejection cannot hold it through delivery of an error response. The accepted
     // operation obtains its own lease before awaiting the write.
-    searchSaveGate.duringWriteAdmission(next);
+    searchSaveGate.duringWriteAdmission(() => {
+      releaseIngress?.();
+      next();
+    });
   });
   let indexedAdmissions = 0;
   app.use('/api', async (req, res, next) => {
@@ -993,14 +1006,33 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       }
     }
     const finish = searchSaveGate?.startWrite();
+    let responded = false;
     try {
       const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
-      const markers = experimentalIndexedSearch ? db.syncResponseMetadata() : { rev: db.currentRev(), dbId: db.dbId };
+      const markers = compactTaskSync ? db.syncResponseMetadata() : { rev: db.currentRev(), dbId: db.dbId };
+      if (finish) {
+        let released = false;
+        let fallback: ReturnType<typeof setTimeout> | undefined;
+        const release = () => {
+          if (released) return;
+          released = true;
+          clearTimeout(fallback);
+          res.off('finish', onFinish);
+          res.off('close', release);
+          finish();
+        };
+        const onFinish = () => setImmediate(release);
+        fallback = setTimeout(release, 4);
+        fallback.unref?.();
+        res.once('finish', onFinish);
+        res.once('close', release);
+        responded = true;
+      }
       res.json({ success: true, ...markers, results });
     } finally {
       // Give the write response a turn to flush before waking a burst of
       // search handlers. Never rely on a slow client to release this lease.
-      if (finish) setImmediate(finish);
+      if (finish && !responded) setImmediate(finish);
     }
   });
 

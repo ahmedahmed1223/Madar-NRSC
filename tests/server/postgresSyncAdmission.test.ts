@@ -139,3 +139,107 @@ pgTest('keeps ordinary sync out of the search experiment even when both apps sha
     }
   } finally { close(); }
 });
+
+pgTest('returns mustChangePassword in syncAccessRows and skips getCredentials when false while enforcing 403/401 when true', async () => {
+  const { app, db, close } = await createTestServer({ EXPERIMENTAL_ASSIGNED_TASK_SEARCH: 'true' });
+  try {
+    const agent = await loginAgent(app, 'admin@akhbar.tv');
+    const id = db.findUserIdByEmail('admin@akhbar.tv')!;
+    expect(db.syncAccessRows(id).mustChangePassword).toBe(false);
+
+    const credSpy = vi.spyOn(db, 'getCredentials');
+    const okReply = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')
+      .send({ ops: [task('sync-no-pw-rpc')] }).expect(200);
+    expect(okReply.body.results[0].ok).toBe(true);
+    expect(credSpy).not.toHaveBeenCalledWith(id);
+    credSpy.mockRestore();
+
+    const cred = db.getCredentials(id)!;
+    db.setPassword(id, cred.email, cred.passwordHash, true);
+    expect(db.syncAccessRows(id).mustChangePassword).toBe(true);
+    const blocked = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')
+      .send({ ops: [task('sync-pw-change')] }).expect(403);
+    expect(blocked.body.code).toBe('PASSWORD_CHANGE_REQUIRED');
+
+    db.setMeta(`temp_password_expires:${id}`, new Date(Date.now() - 60_000).toISOString());
+    const expired = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')
+      .send({ ops: [task('sync-pw-expired')] }).expect(401);
+    expect(expired.body.code).toBe('TEMP_PASSWORD_EXPIRED');
+  } finally { close(); }
+});
+
+pgTest('reads locked session and profile together in one FOR SHARE query and caches settings/roles per transaction', async () => {
+  const { app, db, close } = await createTestServer({ EXPERIMENTAL_ASSIGNED_TASK_SEARCH: 'true' });
+  const peer = new PostgresDatabase(process.env.POSTGRES_TEST_URL!, { schema: db.postgresSchema, acquireAppLock: false });
+  const statements = vi.spyOn(PostgresDatabase.prototype, 'query');
+  try {
+    await loginAgent(app, 'admin@akhbar.tv');
+    const id = db.findUserIdByEmail('admin@akhbar.tv')!;
+    const session = db.listSessions('1970-01-01T00:00:00.000Z').find(s => s.userId === id)!;
+    expect(db.readBusinessSyncActor('missing-session', id).session).toBeNull();
+
+    const expectedUser = db.getRow('users', id)?.d;
+    const expectedSettings = db.getRow('settings', 'singleton')!;
+    const expectedRoles = db.listCollection('roles').map(r => r.d);
+
+    db.transaction(() => {
+      statements.mockClear();
+      const actor = db.readBusinessSyncActor(session.id, id);
+      expect(statements).toHaveBeenCalledTimes(1);
+      expect(actor.session?.id).toBe(session.id);
+      expect(actor.mustChangePassword).toBe(false);
+      expect(actor.user).toEqual(expectedUser);
+      expect(actor.settings).toEqual(expectedSettings.d);
+      expect(actor.roles).toEqual(expectedRoles);
+
+      // Verify FOR SHARE lock is actively held on the session row.
+      let lockError: { code?: string } | undefined;
+      try {
+        peer.query('SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE NOWAIT', [session.id]);
+      } catch (error) {
+        lockError = error as { code?: string };
+      }
+      expect(lockError?.code).toBe('55P03');
+
+      // Cached settings and roles require zero additional SQL queries.
+      statements.mockClear();
+      expect(db.getRow('settings', 'singleton')?.d).toEqual(expectedSettings.d);
+      expect(db.listCollection('roles').map(r => r.d)).toEqual(expectedRoles);
+      expect(statements).toHaveBeenCalledTimes(0);
+
+      // Mutating settings invalidates cache immediately.
+      const updatedSettings = { ...expectedSettings.d, siteName: 'تحديث اختبار' };
+      db.writeRow('settings', 'singleton', updatedSettings, expectedSettings.p, id);
+      expect(db.getRow('settings', 'singleton')?.d).toEqual(updatedSettings);
+
+      // Savepoint rollback invalidates roles cache cleanly.
+      const roleRow = db.listCollection('roles')[0];
+      expect(() => db.transaction(() => {
+        db.writeRow('roles', roleRow.id, { ...roleRow.d, name: 'مؤقت' }, roleRow.p, id);
+        expect(db.listCollection('roles').find(r => r.id === roleRow.id)?.d.name).toBe('مؤقت');
+        throw new Error('rollback-roles');
+      })).toThrow('rollback-roles');
+      expect(db.listCollection('roles').find(r => r.id === roleRow.id)?.d.name).toBe(roleRow.d.name);
+    }, { experimentalTaskSync: true });
+  } finally {
+    statements.mockRestore();
+    peer.close();
+    close();
+  }
+});
+
+pgTest('matches positionBounds with positionMin and positionMax on empty and populated collections', async () => {
+  const { db, close } = await createTestServer();
+  try {
+    expect(db.positionMin('personalNotes')).toBe(0);
+    expect(db.positionMax('personalNotes')).toBe(0);
+    expect(db.positionBounds('personalNotes')).toEqual({ min: 0, max: 0 });
+
+    db.writeRow('personalNotes', 'n-neg', { id: 'n-neg' }, -15, null);
+    db.writeRow('personalNotes', 'n-zero', { id: 'n-zero' }, 0, null);
+    db.writeRow('personalNotes', 'n-pos', { id: 'n-pos' }, 42, null);
+    expect(db.positionMin('personalNotes')).toBe(-15);
+    expect(db.positionMax('personalNotes')).toBe(42);
+    expect({ min: db.positionMin('personalNotes'), max: db.positionMax('personalNotes') }).toEqual(db.positionBounds('personalNotes'));
+  } finally { close(); }
+});
