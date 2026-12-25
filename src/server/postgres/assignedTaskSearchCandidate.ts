@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { buildAuthContext, SESSION_TOUCH_INTERVAL_MS, type AuthContext } from '../auth';
 import { canRead } from '../policy';
 import { assignedWorkOnly } from '../../shared/assignedWork';
+import { ENTITY_ID_PATTERN } from '../../shared/collections';
 import { matchesQuery } from '../../shared/search';
 import { MAX_STATIONS, stationScope, type Station } from '../../shared/stations';
 import type { SystemSettings, User } from '../../types';
@@ -181,9 +182,7 @@ export async function readIndexedTaskLauncherAuth(
     // No result/authority is reused by the canonical fallback. An unknown or
     // missing index after boot fails closed, rather than broadening the scan.
     if (!attestedIndex(row, true) || !bound.isCurrentGeneration()) throw new Error('Indexed search preflight unavailable');
-    const excess = await session.all<{ excess: number }>(assignedTaskSearchEligibilitySQL, bound.userId);
-    if (!bound.isCurrentGeneration()) throw new Error('Indexed search preflight unavailable');
-    if (excess.length) return null;
+    if (!await probeProductionAssignedEligibility(session, bound.userId, bound.isCurrentGeneration)) return null;
   }
   return { auth: current.auth, databaseId: row.db_id };
 }
@@ -206,6 +205,48 @@ export function planUsesPrimaryAssignedTaskIndex(raw: unknown): boolean {
     return Array.isArray(parsed) && parsed.length === 1 && inspect(parsed[0]?.Plan) && matched;
   } catch { return false; }
 }
+/** The OFFSET lookahead is bounded only when PostgreSQL can walk the exact owner
+ * index in order; a bitmap+sort can enumerate every owner tuple before LIMIT. */
+export function planUsesOrderedPrimaryAssignedTaskIndex(raw: unknown, userId: string): boolean {
+  if (!ENTITY_ID_PATTERN.test(userId)) return false;
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(parsed) || parsed.length !== 1) return false;
+    const root = parsed[0]?.Plan;
+    if (root?.['Node Type'] !== 'Limit' || root['Parallel Aware'] === true || root.Filter !== undefined ||
+        !Array.isArray(root.Plans) || root.Plans.length !== 1) return false;
+    const scan = root.Plans[0];
+    const condition = scan?.['Index Cond'];
+    return ['Index Scan', 'Index Only Scan'].includes(scan?.['Node Type']) &&
+      scan['Scan Direction'] === 'Forward' && scan['Relation Name'] === 'entities' &&
+      scan['Index Name'] === assignedTaskSearchIndexName && scan['Parallel Aware'] !== true &&
+      scan.Filter === undefined && scan.Plans === undefined && typeof condition === 'string' &&
+      condition.includes("'assigneeId'") && condition.includes("'assignedToId'") &&
+      condition.endsWith(` = '${userId}'::text)`);
+  } catch { return false; }
+}
+
+/** Call exclusively within the dedicated RR READ ONLY authentication transaction.
+ * The local setting is restored automatically at COMMIT/ROLLBACK. Never alter
+ * the normal reader/writer or force other planner methods. */
+export async function probeProductionAssignedEligibility(session: AsyncReadSession, userId: string,
+  isCurrent: () => boolean): Promise<boolean> {
+  const verify = () => {
+    session.checkpoint?.();
+    if (!isCurrent()) throw new Error('Indexed search preflight unavailable');
+  };
+  verify();
+  const setting = await session.all<{ bitmap: string }>('SELECT set_config(?, ?, true) AS bitmap', 'enable_bitmapscan', 'off');
+  verify();
+  if (setting.length !== 1 || setting[0].bitmap !== 'off') throw new Error('Indexed search preflight unavailable');
+  const evidence = await session.all<{ 'QUERY PLAN': unknown }>('EXPLAIN (FORMAT JSON) ' + assignedTaskSearchEligibilitySQL, userId);
+  verify();
+  if (evidence.length !== 1 || !planUsesOrderedPrimaryAssignedTaskIndex(evidence[0]['QUERY PLAN'], userId)) return false;
+  const excess = await session.all<{ excess: number }>(assignedTaskSearchEligibilitySQL, userId);
+  verify();
+  return excess.length === 0;
+}
+
 async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,known?:{auth:AuthContext;row:PrincipalRow},shadowPilot=false,primaryOnly=false):Promise<Result> {
   const actor=known ?? await principal(s,b,true);
   if(!actor)return unsupported;

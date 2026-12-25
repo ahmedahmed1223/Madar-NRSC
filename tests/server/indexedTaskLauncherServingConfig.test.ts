@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createProductionTaskSearch } from '../../src/server/indexedTaskServing';
 import { loadConfig } from '../../src/server/config';
-import { taskLauncherIdentityStatements } from '../../src/server/postgres/assignedTaskSearchCandidate';
+import { taskLauncherIdentityStatements, assignedTaskSearchIndexName, assignedTaskSearchEligibilitySQL, planUsesOrderedPrimaryAssignedTaskIndex, probeProductionAssignedEligibility } from '../../src/server/postgres/assignedTaskSearchCandidate';
 
 const base = { NODE_ENV: 'production', DATABASE_ENGINE: 'postgresql',
   POSTGRES_URL: 'postgresql://fixture@127.0.0.1:5432/madar_search', COOKIE_SECURE: 'false' };
@@ -75,4 +75,51 @@ it('refuses missing, expired, malformed, or overlong canary expiry and latches a
 it('requires primary database evidence in the shared catalog-bearing identity query', () => {
   expect(taskLauncherIdentityStatements[1]).toContain('AND NOT pg_is_in_recovery()');
   expect(taskLauncherIdentityStatements[0]).not.toContain('pg_is_in_recovery()');
+});
+
+const ownerId = 'owner-1';
+const ownerCondition = `((CASE WHEN data::jsonb ->> 'assigneeId' = '' THEN data::jsonb ->> 'assignedToId' ELSE data::jsonb ->> 'assigneeId' END) = '${ownerId}'::text)`;
+const orderedScan = { 'Node Type':'Index Scan', 'Scan Direction':'Forward', 'Relation Name':'entities',
+  'Index Name':assignedTaskSearchIndexName, 'Index Cond':ownerCondition };
+const plan = (child:Record<string,unknown> = orderedScan) => [{Plan:{'Node Type':'Limit',Plans:[child]}}];
+
+it('accepts only a forward ordered LIMIT with an exact owner-constrained primary seek', () => {
+  expect(planUsesOrderedPrimaryAssignedTaskIndex(plan(),ownerId)).toBe(true);
+  expect(planUsesOrderedPrimaryAssignedTaskIndex(JSON.stringify(plan({...orderedScan,'Node Type':'Index Only Scan'})),ownerId)).toBe(true);
+  for(const bad of [plan({...orderedScan,'Index Cond':undefined}),plan({...orderedScan,'Index Cond':ownerCondition.replace(ownerId,'another-owner')}),
+    plan({...orderedScan,Filter:'true'}),plan({...orderedScan,'Index Name':'other-index'}),plan({...orderedScan,'Scan Direction':'Backward'}),
+    plan({'Node Type':'Sort',Plans:[orderedScan]}),plan({...orderedScan,'Node Type':'Bitmap Heap Scan'}),
+    [{Plan:{'Node Type':'Limit',Plans:[orderedScan,orderedScan]}}],plan({...orderedScan,Plans:[orderedScan]})])
+    expect(planUsesOrderedPrimaryAssignedTaskIndex(bad,ownerId)).toBe(false);
+  expect(planUsesOrderedPrimaryAssignedTaskIndex(plan(),"owner'1")).toBe(false);
+});
+
+it('requires a transaction-local planner setting and never runs eligibility on an unproved plan', async () => {
+  const run = async (explain:unknown, excess:{excess:number}[]=[], invalidate=false) => {
+    const calls:{sql:string,args:unknown[]}[]=[];
+    let current=true;
+    const session={async all<T>(sql:string,...args:unknown[]):Promise<T[]> {
+      calls.push({sql,args});
+      if(sql.includes('set_config')) return [{bitmap:'off'}] as T[];
+      if(sql.startsWith('EXPLAIN')) { if(invalidate)current=false; return [{'QUERY PLAN':explain}] as T[]; }
+      return excess as T[];
+    }};
+    const result=probeProductionAssignedEligibility(session,ownerId,()=>current);
+    return {calls,result};
+  };
+  const accepted=await run(plan());
+  expect(await accepted.result).toBe(true);
+  expect(accepted.calls).toEqual([
+    {sql:'SELECT set_config(?, ?, true) AS bitmap',args:['enable_bitmapscan','off']},
+    {sql:'EXPLAIN (FORMAT JSON) '+assignedTaskSearchEligibilitySQL,args:[ownerId]},
+    {sql:assignedTaskSearchEligibilitySQL,args:[ownerId]},
+  ]);
+  const wrong=await run(plan({...orderedScan,Filter:'true'}));
+  expect(await wrong.result).toBe(false);
+  expect(wrong.calls).toHaveLength(2);
+  const oversized=await run(plan(),[{excess:1}]);
+  expect(await oversized.result).toBe(false);
+  const stale=await run(plan(),[],true);
+  await expect(stale.result).rejects.toThrow('Indexed search preflight unavailable');
+  expect(stale.calls).toHaveLength(2);
 });

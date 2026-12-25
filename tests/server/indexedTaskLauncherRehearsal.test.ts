@@ -9,7 +9,7 @@ import { createApp } from '../../src/server/app';
 import { hashPassword } from '../../src/server/auth';
 import { loadConfig } from '../../src/server/config';
 import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName, assignedTaskSearchPageSQL,
-  assignedTaskSearchPageSize, assignedTaskSearchEligibilitySQL, planUsesPrimaryAssignedTaskIndex, assignedTaskSearchReplacementIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
+  assignedTaskSearchPageSize, probeProductionAssignedEligibility, assignedTaskSearchReplacementIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
 import { compilePostgresStatement } from '../../src/server/postgres/statements';
 import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
 
@@ -133,9 +133,17 @@ async function measure(seed: 'legacy' | 'aligned') {
       const indexPlan = { firstPage: await candidatePlan(false), cursorPage: await candidatePlan(true) };
       expect(indexPlan).toEqual({ firstPage: true, cursorPage: true });
       if (productionServing) {
-        const statement = compilePostgresStatement(assignedTaskSearchEligibilitySQL);
-        const [result] = (await sql.query('EXPLAIN (FORMAT JSON) ' + statement.text, statement.bind([people[0].id]))).rows;
-        expect(planUsesPrimaryAssignedTaskIndex(result?.['QUERY PLAN'])).toBe(true);
+        // Same physical precheck and transaction-local planner configuration as
+        // actual serving; the unmodified experimental plan gate remains above.
+        const initial = (await sql.query("SELECT current_setting('enable_bitmapscan') AS bitmap")).rows[0];
+        await sql.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        try {
+          expect(await probeProductionAssignedEligibility({ async all<T>(query: string, ...args: unknown[]) {
+            const compiled = compilePostgresStatement(query);
+            return (await sql.query(compiled.text,compiled.bind(args))).rows as T[];
+          } },people[0].id,()=>true)).toBe(true);
+        } finally { await sql.query('ROLLBACK'); }
+        expect((await sql.query("SELECT current_setting('enable_bitmapscan') AS bitmap")).rows[0]).toEqual(initial);
       }
 
       // Keep the original experimental arm intact. The separate production job

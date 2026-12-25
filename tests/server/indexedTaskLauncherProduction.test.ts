@@ -5,7 +5,8 @@ import { expect, it, vi } from 'vitest';
 import type { NativeTaskLauncherFixture } from '../../src/server/db';
 import { createApp } from '../../src/server/app';
 import { loadConfig } from '../../src/server/config';
-import { assignedTaskSearchCandidateDDL, assignedTaskSearchReplacementIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
+import { assignedTaskSearchCandidateDDL, assignedTaskSearchReplacementIndexName, probeProductionAssignedEligibility } from '../../src/server/postgres/assignedTaskSearchCandidate';
+import { PostgresReadPool } from '../../src/server/postgres/readPool';
 import { createTestServer, DEMO_PASSWORD, loginAgent, listen } from '../helpers';
 import { hashPassword } from '../../src/server/auth';
 
@@ -44,6 +45,21 @@ it.skipIf(process.env.TEST_DATABASE_ENGINE !== 'postgresql')('serves real produc
     expect(await db.attestProductionTaskSearch(config)).toBeUndefined();
     await sql.query('DROP INDEX idx_g03_assigned_task_seek');
     await sql.query(assignedTaskSearchCandidateDDL(false));
+    // Use representative table cardinality and real planner stats; a tiny
+    // disposable seed can legitimately choose a sequential scan and fall back.
+    await sql.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
+      SELECT 'tasks',id,jsonb_build_object('id',id,'title','other eligibility material','status','TODO',
+        'assigneeId','serving-filler-owner-' || (n % 50),'stationId','gaza'),n,n,0,'fixture','fixture'
+      FROM generate_series(1,10000) n CROSS JOIN LATERAL (SELECT 'serving-filler-' || n AS id) names`);
+    await sql.query('ANALYZE entities');
+    const pool = new PostgresReadPool(process.env.POSTGRES_TEST_URL!,db.postgresSchema!,1,1);
+    try {
+      const bitmap = (await pool.read(session=>session.all<{bitmap:string}>("SELECT current_setting('enable_bitmapscan') AS bitmap")))[0].bitmap;
+      expect(await pool.read(session=>probeProductionAssignedEligibility(session,user.id,()=>true))).toBe(true);
+      expect((await pool.read(session=>session.all<{bitmap:string}>("SELECT current_setting('enable_bitmapscan') AS bitmap")))[0].bitmap).toBe(bitmap);
+      await expect(pool.read(async session=>{ await probeProductionAssignedEligibility(session,user.id,()=>true); throw new Error('test rollback'); })).rejects.toThrow('test rollback');
+      expect((await pool.read(session=>session.all<{bitmap:string}>("SELECT current_setting('enable_bitmapscan') AS bitmap")))[0].bitmap).toBe(bitmap);
+    } finally { await pool.close(); }
     const inactive = await boot(loadConfig(env));
     expect(inactive.locals.indexedTaskSearchMetrics).toBeUndefined();
     app = await boot();
