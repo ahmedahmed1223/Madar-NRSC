@@ -41,10 +41,59 @@ describe('Madar 9.6 Midone Broadcast Focus expansion', () => {
     expect(hookSrc).toContain("isMidone: style === 'midone'");
   });
 
-  it('observes #workspace-ai-entry reliably so the launcher docks into the topbar', () => {
+  it('observes #workspace-ai-entry reliably and offers a Midone dock-reset button', () => {
     const dockSrc = readRepoFile('src/components/aiWorkspace/AiWorkspaceDock.tsx');
     expect(dockSrc).toContain('MutationObserver');
     expect(dockSrc).toContain('useLayoutEffect');
     expect(dockSrc).toContain('createPortal(launcher, launcherSlot)');
+    expect(dockSrc).toContain('aiw-launcher-dock-reset');
+    expect(dockSrc).toContain('Math.hypot(dx, dy) < 10');
+    expect(dockSrc).toContain('إرساء في الشريط');
+
+    const midoneCss = readRepoFile('src/styles/ui-style-midone.css');
+    expect(midoneCss).toContain(":root[data-ui-style='midone'] .aiw-launcher-dock-reset");
+  });
+
+  it('avoids aborting the fire-and-forget chat presence heartbeat on cleanup', () => {
+    const hookSrc = readRepoFile('src/hooks/useChatPresence.ts');
+    expect(hookSrc).toContain('window.setTimeout(send, 250)');
+    expect(hookSrc).toContain('disposed = true');
+    const heartbeatSection = hookSrc.slice(0, hookSrc.indexOf('export function usePeerChatPresence'));
+    expect(heartbeatSection).not.toContain('controller?.abort()');
+  });
+
+  it('completes remaining Midone editorial, monitor, workload, cards, and graphics refinements', () => {
+    const toolsBar = readRepoFile('src/components/editor/NewsBroadcastToolsBar.tsx');
+    expect(toolsBar).toContain('!isMidone && <AssistantEntry />');
+    expect(toolsBar).toContain('isMidone && openAssistantMode');
+
+    const overview = readRepoFile('src/components/dashboard/OperationalOverview.tsx');
+    expect(overview).toContain("activeDetail ? ` · ${activeDetail}` : ''");
+
+    const newsFilters = readRepoFile('src/components/news/NewsListFilterControls.tsx');
+    expect(newsFilters).toContain('يوم/شهر/سنة');
+
+    const guests = readRepoFile('src/views/GuestsView.tsx');
+    expect(guests).toContain('يوم/شهر/سنة — ساعة:دقيقة');
+
+    const newsList = readRepoFile('src/views/NewsListView.tsx');
+    expect(newsList).toContain("isMidone ? 'hidden' : 'hidden sm:inline-flex'");
+
+    const monitor = readRepoFile('src/views/MonitorRoomView.tsx');
+    expect(monitor).toContain('العودة إلى النظام');
+    expect(monitor).toContain('midone-studio-controls theme-fixed');
+
+    const workload = readRepoFile('src/views/WorkloadView.tsx');
+    expect(workload).toContain('headerActions?: React.ReactNode');
+    expect(workload).toContain('headerActions={isMidone ? switcherBar : undefined}');
+
+    const cards = readRepoFile('src/views/ProductionCardsView.tsx');
+    expect(cards).toContain('trashLink?: React.ReactNode');
+
+    const mediaSections = readRepoFile('src/components/media/MediaLibrarySections.tsx');
+    expect(mediaSections).toContain('إدارة العواجل وشريط الجرافيك');
+
+    const dashCss = readRepoFile('src/components/dashboard/midone-dashboard.css');
+    expect(dashCss).toContain(":root[data-ui-style='midone'] .midone-offline-bar");
   });
 });

@@ -37,6 +37,7 @@ import { WorkspaceTemplates } from "./WorkspaceTemplates";
 import { checkEditorialStyleCompliance } from "../../shared/editorialStyleCheck";
 import type { StylebookRules } from "../../shared/editorialStylebook";
 import { trapTab } from "../../shared/focus";
+import { useUiStyle } from "../../hooks/useUiStyle";
 import "./AiWorkspaceDock.css";
 
 export type AiWorkspacePresentation = "quick" | "compact" | "panel" | "full";
@@ -262,6 +263,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		bridgePrompt,
 		onBridgePromptApplied,
 	} = props;
+	const { isMidone } = useUiStyle();
 	const hasStyleRules = useMemo(() => !!stylebook && Object.values(stylebook).some(v => Array.isArray(v) ? v.length > 0 : v === true), [stylebook]);
 	const preferenceStorageScope = preferenceScope ?? dbScope;
 	const list = useAiWorkspaceThreads(
@@ -470,6 +472,17 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			/* position preference is optional */
 		}
 	};
+	const resetLauncherPosition = () => {
+		setLauncherPosition(null);
+		try {
+			localStorage.removeItem(
+				launcherPositionKey(userId, preferenceStorageScope),
+			);
+		} catch {
+			/* The header position still applies for this session. */
+		}
+		setLauncherAnnouncement("عاد زر مساعد مدار إلى شريط الأدوات.");
+	};
 	const moveLauncher = (x: number, y: number, announce = false) => {
 		const rect = launcherRef.current?.getBoundingClientRect();
 		const next = clampLauncherPosition(
@@ -509,7 +522,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		if (!drag || drag.pointerId !== event.pointerId) return;
 		const dx = event.clientX - drag.startX;
 		const dy = event.clientY - drag.startY;
-		if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+		if (!drag.moved && Math.hypot(dx, dy) < 10) return;
 		drag.moved = true;
 		const next = clampLauncherPosition(
 			drag.x + dx,
@@ -518,6 +531,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			event.currentTarget.offsetHeight,
 			launcherAreaWidth(),
 			window.innerHeight,
+			launcherBottomInset(),
 		);
 		setLauncherPosition(next);
 	};
@@ -548,10 +562,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	) => {
 		if (event.altKey && event.key === "Home") {
 			event.preventDefault();
-			setLauncherPosition(null);
-			try { localStorage.removeItem(launcherPositionKey(userId, preferenceStorageScope)); }
-			catch { /* The header position still applies for this session. */ }
-			setLauncherAnnouncement("عاد زر مساعد مدار إلى شريط الأدوات.");
+			resetLauncherPosition();
 			return;
 		}
 		if (
@@ -787,6 +798,15 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	};
 	if (isBroadcastScreen || isHidden) return null;
 	if (presentation === "quick") {
+		const bottomInset = launcherBottomInset();
+		const resetTop = launcherPosition && typeof window !== "undefined"
+			? (launcherPosition.y + 92 > window.innerHeight - bottomInset
+				? Math.max(8, launcherPosition.y - 36)
+				: launcherPosition.y + 52)
+			: 0;
+		const resetLeft = launcherPosition && typeof window !== "undefined"
+			? Math.min(Math.max(8, launcherPosition.x), Math.max(8, window.innerWidth - 132))
+			: 0;
 		const launcher = (
 			<>
 				<button
@@ -817,6 +837,19 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					<MessageSquarePlus aria-hidden="true" size={21} />
 					<span>مساعد مدار</span>
 				</button>
+				{isMidone && launcherPosition && (
+					<button
+						type="button"
+						className="aiw-launcher-dock-reset"
+						style={{ left: resetLeft, top: resetTop }}
+						aria-label="إرساء مساعد مدار في الشريط"
+						title="إعادة زر مساعد مدار إلى الشريط العلوي"
+						onClick={resetLauncherPosition}
+					>
+						<RotateCcw aria-hidden="true" size={13} />
+						<span>إرساء في الشريط</span>
+					</button>
+				)}
 				<span className="aiw-sr-only" aria-live="polite">
 					{launcherAnnouncement}
 				</span>

@@ -365,5 +365,37 @@
     :root[data-ui-style='midone'] .aiw-launcher.aiw-launcher-positioned {
       max-inline-size: 46px;
     }
+
+    :root[data-ui-style='midone'] .aiw-launcher-dock-reset {
+      min-block-size: 2.75rem;
+    }
+  }
+
+  :root[data-ui-style='midone'] .aiw-launcher-dock-reset {
+    position: fixed;
+    z-index: 48;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-block-size: 2rem;
+    padding: 0.25rem 0.625rem;
+    border: 1px solid var(--midone-rule);
+    border-radius: 9999px;
+    background: var(--midone-surface);
+    color: var(--midone-ink);
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+    box-shadow: var(--midone-layer-shadow);
+    cursor: pointer;
+  }
+
+  :root[data-ui-style='midone'] .aiw-launcher-dock-reset:hover {
+    border-color: var(--midone-tab-rule);
+    color: var(--midone-tab-text);
+  }
+
+  :root[data-ui-style='midone'] body:has([aria-modal='true']:not([hidden]), #workspace-account-actions, [data-intercom-drawer], #notification-history, #notification-inbox, [data-rundown-assistant]) .aiw-launcher-dock-reset {
+    display: none;
   }
 }

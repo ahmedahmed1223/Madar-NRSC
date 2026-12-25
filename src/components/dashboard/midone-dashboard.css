@@ -2,6 +2,28 @@
  * The ordinary dashboard and live broadcast chrome retain their original styles.
  */
 @media screen {
+  :root[data-ui-style='midone'] .midone-offline-bar {
+    padding-block: 0.125rem 0.375rem;
+    opacity: 0.85;
+  }
+
+  :root[data-ui-style='midone'] .midone-offline-bar:is(:hover, :focus-within) {
+    opacity: 1;
+  }
+
+  :root[data-ui-style='midone'] .midone-offline-bar > button {
+    min-block-size: 2rem;
+    padding-inline: 0.625rem;
+    font-size: 0.75rem;
+    box-shadow: none;
+  }
+
+  @media (max-width: 767px), (pointer: coarse) {
+    :root[data-ui-style='midone'] .midone-offline-bar > button {
+      min-block-size: 2.75rem;
+    }
+  }
+
   :root[data-ui-style='midone'] .midone-dashboard-page {
     .midone-dashboard-heading {
       border: 1px solid var(--midone-rule);
@@ -177,6 +199,10 @@
     .midone-dashboard-work-context,
     .midone-dashboard-my-work {
       min-inline-size: 0;
+    }
+
+    .midone-dashboard-work-context figure[data-analytic-chart] {
+      padding: 0.75rem 0.875rem;
     }
 
     .midone-dashboard-my-work {

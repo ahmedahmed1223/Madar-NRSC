@@ -109,7 +109,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   onReviewNews: openReview,
   initialTab = 'ALL',
 }) => {
-  const { isClassic } = useUiStyle();
+  const { isClassic, isMidone } = useUiStyle();
   useLiveData(['bulletins', 'bulletinStories', 'episodes', 'settings'], 60_000);
   const [listPreferences, saveListPreferences] = useNewsListPreferences(currentUser.id);
   const [selectedSavedView, setSelectedSavedView] = useState('');
@@ -681,12 +681,12 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               setDeskEditor('');
               setDeskFilter(next);
             }}
-            className={`${!ids.size && deskFilter !== key && !showEmptyQueues ? 'hidden sm:inline-flex' : 'inline-flex'} min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 aria-pressed:bg-blue-700 aria-pressed:text-white`}>
+            className={`${!ids.size && deskFilter !== key && !showEmptyQueues ? (isMidone ? 'hidden' : 'hidden sm:inline-flex') : 'inline-flex'} min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 aria-pressed:bg-blue-700 aria-pressed:text-white`}>
             {deskLabels[key]} <span className="tabular-nums">{ids.size}</span>
           </button>)}
           {emptyQueues > 0 && <button type="button" aria-expanded={showEmptyQueues}
             onClick={() => setShowEmptyQueues(value => !value)}
-            className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 sm:hidden">
+            className={`inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 ${isMidone ? 'hover:bg-blue-50' : 'sm:hidden'}`}>
             {showEmptyQueues ? 'إخفاء الفلاتر الفارغة' : 'عرض الفلاتر الفارغة'} ({emptyQueues})
             <ChevronDown aria-hidden="true" size={15} className={showEmptyQueues ? 'rotate-180' : ''} />
           </button>}

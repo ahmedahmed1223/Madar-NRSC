@@ -225,7 +225,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   const availabilityFilters = (
     <div className="midone-guest-availability flex flex-wrap gap-3 text-xs font-bold text-slate-700">
         <label className="grid min-w-0 max-w-full gap-1">لغة الضيف<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" placeholder={style === 'midone' ? 'مثال: العربية، الإنجليزية' : undefined} value={languageFilter} onChange={e => setLanguageFilter(e.target.value)} /></label>
-        <label className="grid min-w-0 max-w-full gap-1">متاح بتوقيت المحطة ({guestZoneLabel(zone)})<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="datetime-local" value={requiredAt} onChange={e => setRequiredAt(e.target.value)} /></label>
+        <label className="grid min-w-0 max-w-full gap-1">متاح بتوقيت المحطة ({guestZoneLabel(zone)})<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="datetime-local" title={style === 'midone' ? 'يوم/شهر/سنة الساعة:الدقيقة' : undefined} value={requiredAt} onChange={e => setRequiredAt(e.target.value)} />{style === 'midone' && <small className="text-2xs font-normal text-slate-500">يوم/شهر/سنة — ساعة:دقيقة</small>}</label>
         {requiredAt && <span className="self-center">يشمل من سُجّلت أوقات توفّرهم فقط.</span>}
       </div>
   );

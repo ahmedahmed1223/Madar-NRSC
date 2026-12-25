@@ -11,22 +11,23 @@ export function useChatPresenceHeartbeat(userId: string | undefined, allowed: bo
   const { isOnline } = useOnlineStatus();
   useEffect(() => {
     if (!userId || !allowed || !sharesPresence || !isOnline) return;
+    let disposed = false;
     let lastRequest = 0;
-    let controller: AbortController | undefined;
+    let inflight = false;
     const send = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - lastRequest < CHAT_PRESENCE_HEARTBEAT_MS / 2) return;
+      if (disposed || document.visibilityState !== 'visible' || Date.now() - lastRequest < CHAT_PRESENCE_HEARTBEAT_MS / 2) return;
       lastRequest = Date.now();
-      if (controller) return;
-      controller = new AbortController();
+      if (inflight) return;
+      inflight = true;
       void apiFetch('/api/v1/chat/presence/heartbeat', {
-        method: 'POST', json: {}, signal: controller.signal,
-      }).catch(() => {}).finally(() => { controller = undefined; });
+        method: 'POST', json: {},
+      }).catch(() => {}).finally(() => { inflight = false; });
     };
-    const initial = window.setTimeout(send, 80);
+    const initial = window.setTimeout(send, 250);
     const timer = window.setInterval(send, CHAT_PRESENCE_HEARTBEAT_MS);
     document.addEventListener('visibilitychange', send);
     return () => {
-      controller?.abort();
+      disposed = true;
       window.clearTimeout(initial);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', send);

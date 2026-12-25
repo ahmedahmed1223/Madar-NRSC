@@ -54,6 +54,7 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
   ] : section.rows;
   const max = Math.max(1, ...rows.map(row => row.count));
   const active = rows.find(row => row.label === highlight);
+  const activeDetail = active?.detail?.trim().replace(/^[·.\s]+/, '').trim();
   const activePath = active?.path;
   return <section className="midone-panel midone-dashboard-overview space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="operational-overview-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
@@ -99,7 +100,7 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
       </li>)}
     </ul>}
     <p id="operational-overview-detail" role="status" aria-label="تفصيل المؤشر" className={active ? 'rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900' : 'sr-only'}>
-      {active && <><strong>{active.label}</strong> · {active.detail}</>}
+      {active && <><strong>{active.label}</strong>{activeDetail ? ` · ${activeDetail}` : ''}</>}
     </p>
     <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-2">
       {activePath && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded bg-blue-50 px-3 text-sm font-bold text-blue-800 hover:bg-blue-100"

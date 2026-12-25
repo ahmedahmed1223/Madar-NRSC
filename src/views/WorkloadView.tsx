@@ -105,7 +105,7 @@ const Count: React.FC<{ value: number; tone?: string; label: string; onOpen: () 
 export function WorkloadView(props: WorkloadViewProps) {
   const { currentUser, onOpen } = props;
   useLiveData(['settings', 'roles']);
-  const { isClassic } = useUiStyle();
+  const { isClassic, isMidone } = useUiStyle();
   const leadsDepartment = RbacService.leadsDepartment(currentUser);
   const canViewReport = RbacService.canOpenScreen(currentUser, 'workload', false);
   const [view, setView] = useState<'DEPARTMENT' | 'REPORT' | 'APPROVALS'>('DEPARTMENT');
@@ -113,17 +113,11 @@ export function WorkloadView(props: WorkloadViewProps) {
     `inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3.5 rounded-xl text-xs font-bold transition-colors ${
       active ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-700 hover:bg-white'
     }`;
-  return <div className="space-y-4">
-    {isClassic ? <>
-      {RbacService.canOpenScreen(currentUser, 'work-log-reports') &&
-        <button type="button" className={TOOL} onClick={() => navigateTo.emit('/work-log-reports')}>متابعة سجل العمل وتقاريره</button>}
-      <button type="button" className={TOOL} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
-      {leadsDepartment && canViewReport && <div className="flex flex-wrap gap-2" role="group" aria-label="نطاق المتابعة">
-        <button type="button" className={TOOL} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
-        <button type="button" className={TOOL} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
-      </div>}
-    </> : (
-      <div className="workspace-actions no-print flex flex-wrap items-stretch justify-between gap-2 sm:items-center">
+  const showingReport = view !== 'APPROVALS' && !(leadsDepartment && (view === 'DEPARTMENT' || !canViewReport)) && canViewReport;
+  const switcherBar = (
+      <div className={isMidone && showingReport
+        ? 'workspace-actions no-print flex flex-wrap items-center justify-end gap-2'
+        : 'workspace-actions no-print flex flex-wrap items-stretch justify-between gap-2 sm:items-center'}>
         <div className={leadsDepartment && canViewReport
           ? 'workspace-actions grid w-full grid-cols-2 gap-1 rounded-xl border border-slate-200/90 bg-slate-100/80 p-1 sm:w-auto sm:flex sm:flex-wrap max-sm:[&>button]:col-span-full'
           : 'workspace-actions flex flex-1 sm:flex-none'}>
@@ -141,13 +135,23 @@ export function WorkloadView(props: WorkloadViewProps) {
           </button>
         )}
       </div>
-    )}
+  );
+  return <div className="space-y-4">
+    {isClassic ? <>
+      {RbacService.canOpenScreen(currentUser, 'work-log-reports') &&
+        <button type="button" className={TOOL} onClick={() => navigateTo.emit('/work-log-reports')}>متابعة سجل العمل وتقاريره</button>}
+      <button type="button" className={TOOL} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
+      {leadsDepartment && canViewReport && <div className="flex flex-wrap gap-2" role="group" aria-label="نطاق المتابعة">
+        <button type="button" className={TOOL} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
+        <button type="button" className={TOOL} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
+      </div>}
+    </> : (!isMidone || !showingReport) && switcherBar}
     {view === 'APPROVALS' ? <ApprovalsPanel key={currentUser.id} currentUser={currentUser} /> : leadsDepartment && (view === 'DEPARTMENT' || !canViewReport) ? <DepartmentWorkPanel key={currentUser.id} currentUser={currentUser} onOpen={onOpen} />
-      : canViewReport ? <WorkloadReport key={currentUser.id} {...props} /> : null}
+      : canViewReport ? <WorkloadReport key={currentUser.id} {...props} headerActions={isMidone ? switcherBar : undefined} /> : null}
   </div>;
 }
 
-const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpen }) => {
+const WorkloadReport: React.FC<WorkloadViewProps & { headerActions?: React.ReactNode }> = ({ currentUser, users, onOpen, headerActions }) => {
   const { isClassic, style: uiStyle } = useUiStyle();
   const canViewStation = RbacService.hasPermission(currentUser, 'workload.view');
   const canViewDept = RbacService.hasPermission(currentUser, 'workload.view_department');
@@ -609,7 +613,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
     <div data-midone-daily="workload" className="space-y-5">
       <CollectionCompletenessNotice state={completeness} label="بيانات تقرير الأعباء" />
       {/* On paper each tab prints its own heading (organisation, sheet, filters), so the screen title stays off the sheet. */}
-      <div className="workspace-heading no-print">
+      <div className="workspace-heading no-print flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Scale className="w-5 h-5 text-blue-600" />
@@ -617,6 +621,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           </h1>
           <p className="text-xs text-slate-500 mt-1">من يحمل ماذا الآن، وما المتأخر والمتعطل ومن يناوب بلا أعمال مفتوحة، وما أنجزه كل فرد وكل محطة، محسوباً من العمل الموثّق في المنصة.</p>
         </div>
+        {headerActions}
       </div>
 
       <FilterTabs<Tab>
