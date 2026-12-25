@@ -100,6 +100,12 @@ export interface SyncMutationContext {
   auditAdministration: (collection: CollectionName, before: any, after: any, auth: AuthContext, ip?: string) => void;
 }
 
+export class SingleOpSyncRollback extends Error {
+  constructor(readonly collection: CollectionName, readonly id: string, readonly causeError: unknown) {
+    super('Single-op sync rollback');
+  }
+}
+
 /** One authorized write transaction. Reads, projections and SSE stay in SyncService. */
 export function applySyncMutation(context: SyncMutationContext, auth: AuthContext, op: SyncOp, ip?: string, mode?: 'restore' | 'purge' | 'handover'): SyncOpResult {
     // Only internal commands set the mode; it is never taken from a client sync operation.
@@ -115,8 +121,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
       return { ok: false, code: 'INVALID', message: 'معرّف غير صالح' };
     }
 
-    try {
-      return context.db.transaction(() => {
+    const skipSavepoint = context.db.canSkipNestedSyncSavepoint;
+    const executeBody = (): SyncOpResult => {
         if (!restore && !purgeTrash && isPersonalSyncOp(op)) {
           const prepared = preparePersonalMutation(context.db, auth, op, MAX_ENTITY_BYTES);
           if ('result' in prepared) return prepared.result.ok
@@ -130,10 +136,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (assignedWorkOnly(auth.can) && !SUPPORT_WRITES.has(collection)) {
           return { ok: false, code: 'FORBIDDEN', message: 'يقتصر هذا الحساب على العمل المسند له' } as SyncOpResult;
         }
-        if (collection === 'editLocks' || LOCKABLE_COLLECTIONS.has(collection)) {
-          context.db.serializeEditLock(collection === 'editLocks' ? id : lockIdFor(collection, id));
-        }
-        const current = context.db.getRow(collection, id);
+        const lockTargetId = collection === 'editLocks' ? id : LOCKABLE_COLLECTIONS.has(collection) ? lockIdFor(collection, id) : undefined;
+        const { current, editLock: prefetchedEditLock } = lockTargetId
+          ? context.db.lockAndReadSyncTarget(collection, id, lockTargetId)
+          : { current: context.db.getRow(collection, id), editLock: undefined };
         if (collection === 'editLocks') {
           const target = parseEditLockId(id);
           const row = target && context.db.getRow(target.collection, target.entityId);
@@ -254,7 +260,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         const rankOnly = !!bulletinEdit?.rankOnly && (op.p === undefined || current?.p === op.p);
         // A move in the running order is independent of the current copy editor's lock.
         if (LOCKABLE_COLLECTIONS.has(collection) && current && !rankOnly) {
-          const lock = context.db.getRow('editLocks', lockIdFor(collection, id))?.d;
+          const lock = (prefetchedEditLock !== undefined ? prefetchedEditLock : context.db.getRow('editLocks', lockIdFor(collection, id)))?.d;
           if (op.op === 'upsert' && lock?.revokedAt && lock.userId === auth.user.id && Date.now() - Date.parse(lock.revokedAt) < 120_000) {
             return { ok: false, code: 'CONFLICT', message: 'حررت الإدارة القفل. راجع أحدث نسخة واطلب التحرير مجددًا', current };
           }
@@ -272,7 +278,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
 
-        const liveLocked = !!context.db.getRow('broadcastState', SINGLETON_ID)?.d?.liveLock;
+        const liveLocked = (collection === 'episodes' || collection === 'programs') &&
+          !!context.db.getRow('broadcastState', SINGLETON_ID)?.d?.liveLock;
         const lockBlocks = (after: any) =>
           liveLocked && (collection === 'episodes' || collection === 'programs') && (op.op === 'delete' || (after?.deletedAt && !current?.d?.deletedAt));
         if (lockBlocks(op.d)) {
@@ -849,13 +856,14 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
 
         let position = !handover && typeof op.p === 'number' && Number.isFinite(op.p) ? op.p : undefined;
+        let positionEnd: 'max' | 'min' | undefined;
         if (position === undefined) {
           if (current) position = current.p;
-          else position = context.db.positionBounds(collection).max + 1;
+          else positionEnd = 'max';
         }
         if (APPEND_ONLY_COLLECTIONS.has(collection) && !current) {
           // Newest entries first regardless of what the client asked for.
-          position = context.db.positionBounds(collection).min - 1;
+          positionEnd = 'min';
         }
 
         if (current && collection === 'settings' && JSON.stringify(before.moduleAccess) !== JSON.stringify(after.moduleAccess)) {
@@ -949,7 +957,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (aiReceipt && (collection === 'news' || collection === 'bulletinStories' || collection === 'episodes')) {
           requirePolicySupervisor(context.db, auth, collection, after);
         }
-        const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        const row = positionEnd
+          ? context.db.writeRowAtEnd(collection, id, after, positionEnd, auth.user.id)
+          : context.db.writeRow(collection, id, after, position!, auth.user.id);
         if (handover) {
           const labels = { request: 'طلب تسلّم', accept: 'تسليم', decline: 'رفض', cancel: 'سحب', recover: 'استرداد إداري', takeover: 'استلام إداري مباشر' };
           const requester = before.controlRequest?.userId ?? after.controlRequest?.userId;
@@ -1114,8 +1124,13 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         return { ok: true, row: collection === 'notifications' ? context.readableRow(auth, row) : row } as SyncOpResult;
-      });
+    };
+    try {
+      return skipSavepoint ? executeBody() : context.db.transaction(executeBody);
     } catch (err: any) {
+      if (skipSavepoint && (err instanceof SyncReject || err?.code === 'CREDENTIAL_EMAIL_IN_USE')) {
+        throw new SingleOpSyncRollback(collection, id, err);
+      }
       if (err instanceof SyncReject) return { ok: false, code: err.code, message: err.message, current: context.db.getRow(collection, id) };
       if (err?.code === 'CREDENTIAL_EMAIL_IN_USE') {
         return { ok: false, code: 'INVALID', message: 'البريد الإلكتروني مستخدم لحساب آخر' };

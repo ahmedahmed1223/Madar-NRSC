@@ -11,7 +11,7 @@ export type BusinessCommand<K extends keyof Operations = keyof Operations> = {
   [Kind in K]: { kind: Kind; input: Parameters<Operations[Kind]>[1] }
 }[K];
 export type BusinessResult<K extends keyof Operations> = ReturnType<Operations[K]>;
-export type BusinessOutput<T = unknown> = { result: T; revision: number; collections: CollectionName[] };
+export type BusinessOutput<T = unknown> = { result: T; revision: number; collections: CollectionName[]; dbId?: string };
 
 export type PostgresWriterLease = { epoch: string; pid: number };
 

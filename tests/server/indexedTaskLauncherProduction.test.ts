@@ -113,6 +113,36 @@ it.skipIf(process.env.TEST_DATABASE_ENGINE !== 'postgresql')('serves real produc
     const large = await loginAgent(eligible,user.d.email);
     expect((await query(large,user.id,'عنصر نادر أخير').expect(200)).body.hits).toMatchObject([{id:'serving-bound-256'}]);
     expect(eligible.locals.indexedTaskSearchMetrics().nativeServed).toBe(1);
+    // Eligible production mode uses the compact sync path (while keeping experimentalAssignedTaskSearch false);
+    // canary and off modes stay on the ordinary sync path.
+    const eligibleConfig = loadConfig({...env,INDEXED_TASK_SEARCH_SERVING:'eligible'});
+    expect(eligibleConfig.experimentalAssignedTaskSearch).toBe(false);
+    const adminSyncOff = await loginAgent(inactive,admin.d.email);
+    const adminSyncCanary = await loginAgent(app,admin.d.email);
+    const adminSyncEligible = await loginAgent(eligible,admin.d.email);
+    const syncAccess = vi.spyOn(db,'syncAccessRows');
+    const syncMeta = vi.spyOn(db,'syncResponseMetadata');
+    const syncDispatch = vi.spyOn(db,'dispatchBusiness');
+    for (const [label, agent, expected] of [
+      ['off', adminSyncOff, false],
+      ['canary', adminSyncCanary, false],
+      ['eligible', adminSyncEligible, true],
+    ] as const) {
+      syncAccess.mockClear();
+      syncMeta.mockClear();
+      syncDispatch.mockClear();
+      const id = 'mode-sync-' + label;
+      const reply = await agent.post('/api/v1/data/sync').set('X-NRCS-Client','web')
+        .send({ops:[{c:'tasks',op:'upsert',id,d:{id,title:'اختبار وضع '+label,stationId:'gaza',status:'TODO',priority:'NORMAL'}}]}).expect(200);
+      expect(reply.body.results[0].ok).toBe(true);
+      expect(syncAccess).toHaveBeenCalledTimes(Number(expected));
+      expect(syncMeta).toHaveBeenCalledTimes(Number(expected));
+      const [req] = syncDispatch.mock.calls[0];
+      expect('job' in req ? undefined : !!req.experimentalTaskSync).toBe(expected);
+    }
+    syncAccess.mockRestore();
+    syncMeta.mockRestore();
+    syncDispatch.mockRestore();
     await sql.query("DELETE FROM entities WHERE collection='tasks' AND id LIKE 'serving-bound-%'");
     // Losing the exact index after startup is an unavailable native response,
     // not a successful fallback masquerading as native.
@@ -140,7 +170,24 @@ it.skipIf(process.env.TEST_DATABASE_ENGINE !== 'postgresql')('serves real produc
     await query(actor).expect(200);
     expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(3);
     expect(await db.attestProductionTaskSearch(config)).toBeUndefined();
+    const stoppedEligibleAccess = vi.spyOn(db, 'syncAccessRows');
+    const stoppedEligibleMeta = vi.spyOn(db, 'syncResponseMetadata');
+    const stoppedEligibleDispatch = vi.spyOn(db, 'dispatchBusiness');
+    const stoppedWriter = async (id: string) => {
+      stoppedEligibleAccess.mockClear(); stoppedEligibleMeta.mockClear(); stoppedEligibleDispatch.mockClear();
+      const result = await adminSyncEligible.post('/api/v1/data/sync').set('X-NRCS-Client','web')
+        .send({ops:[{c:'tasks',op:'upsert',id,d:{id,title:'اختبار الإيقاف الآمن',stationId:'gaza',status:'TODO',priority:'NORMAL'}}]}).expect(200);
+      expect(result.body.results[0].ok).toBe(true);
+      expect(result.body.rev).toBe(db.currentRev());
+      expect(stoppedEligibleAccess).not.toHaveBeenCalled();
+      expect(stoppedEligibleMeta).not.toHaveBeenCalled();
+      const [request] = stoppedEligibleDispatch.mock.calls[0];
+      expect('job' in request ? undefined : !!request.experimentalTaskSync).toBe(false);
+    };
+    await stoppedWriter('stop-eligible-1');
     fs.unlinkSync(stopFile);
+    await stoppedWriter('stop-eligible-2');
+    stoppedEligibleAccess.mockRestore(); stoppedEligibleMeta.mockRestore(); stoppedEligibleDispatch.mockRestore();
     await query(actor).expect(200);
     expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(3);
     app=await boot(); actor=await loginAgent(app,user.d.email);
