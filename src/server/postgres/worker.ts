@@ -37,10 +37,9 @@ function runPostgresWorker() {
   const load: NodeRequire = require;
   const options: WorkerOptions = load('node:worker_threads').workerData;
   const signal = new Int32Array(options.signal);
-  const replyBytes = new Uint8Array(options.replyBuffer);
   const replyBuf = Buffer.from(options.replyBuffer);
   const { port } = options;
-  const INLINE_OIDS = new Set([16, 19, 20, 21, 23, 25, 26, 114, 700, 701, 1042, 1043, 1700, 3802]);
+  const INLINE_OIDS = new Set([16, 19, 20, 21, 23, 25, 26, 700, 701, 1042, 1043, 1700, 3802]);
   const preparedNames = new Map<string, string>();
   let nextPreparedId = 0;
   let client: PgClient | undefined;
@@ -70,17 +69,37 @@ function runPostgresWorker() {
     );
   }
 
+  function isInlineValue(value: unknown): boolean {
+    if (value === null || typeof value === 'boolean' || typeof value === 'string') return true;
+    if (typeof value === 'number') return Number.isFinite(value) && !Object.is(value, -0);
+    return false;
+  }
+
   function canInline(response: PostgresResponse, isArrayMode: boolean) {
     if (!response.ok || !response.result) return true;
-    const { fields, rows } = response.result;
+    const { command, rowCount, fields, rows } = response.result;
+    if ((typeof command !== 'string' && command !== null) || typeof rowCount !== 'number' || !Number.isFinite(rowCount) || Object.is(rowCount, -0)) {
+      return false;
+    }
+    if (rows.length > 256) return false;
     for (let i = 0; i < fields.length; i++) {
       const field = fields[i];
       if (!INLINE_OIDS.has(field.dataTypeID)) return false;
-      if (field.dataTypeID === 700 || field.dataTypeID === 701) {
-        const key = isArrayMode ? i : field.name;
-        for (let r = 0; r < rows.length; r++) {
-          const value = rows[r][key];
-          if (typeof value === 'number' && !Number.isFinite(value)) return false;
+      if (typeof field.name !== 'string' || field.name === '__proto__') return false;
+    }
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      if (isArrayMode) {
+        if (!Array.isArray(row) || row.length !== fields.length) return false;
+        for (let i = 0; i < row.length; i++) {
+          if (!isInlineValue(row[i])) return false;
+        }
+      } else {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+        const keys = Object.keys(row);
+        for (let i = 0; i < keys.length; i++) {
+          const key = keys[i];
+          if (key === '__proto__' || !isInlineValue(row[key])) return false;
         }
       }
     }
@@ -177,11 +196,16 @@ function runPostgresWorker() {
     }
     let inlineLen = -1;
     if (canInline(response, isArrayMode)) {
-      const json = JSON.stringify(response);
-      const byteLen = Buffer.byteLength(json, 'utf8');
-      if (byteLen <= replyBytes.byteLength) {
-        replyBuf.write(json, 0, 'utf8');
-        inlineLen = byteLen;
+      try {
+        const json = JSON.stringify(response);
+        if (typeof json === 'string') {
+          const byteLen = Buffer.byteLength(json, 'utf8');
+          if (byteLen > 0 && byteLen <= replyBuf.byteLength && replyBuf.write(json, 0, 'utf8') === byteLen) {
+            inlineLen = byteLen;
+          }
+        }
+      } catch {
+        inlineLen = -1;
       }
     }
     Atomics.store(signal, 2, inlineLen);

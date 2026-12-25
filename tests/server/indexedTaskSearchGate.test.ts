@@ -197,4 +197,183 @@ describe('createSearchIngress and createTaskSearchSaveGate', () => {
     expect(gate.writerHasPriority).toBe(false);
     expect(resolved3).toBe(true);
   });
+
+  it('does not crash or double-dispatch when disabled while dispatchNext is scheduled', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const immediates: Array<() => void> = [];
+    const immSpy = vi.spyOn(globalThis, 'setImmediate').mockImplementation(((fn: () => void) => {
+      immediates.push(fn);
+      return {} as ReturnType<typeof setImmediate>;
+    }) as typeof setImmediate);
+    try {
+      const gate = createTaskSearchSaveGate();
+      let enabled = true;
+      const isEnabled = vi.fn(() => enabled);
+      const ingress = createSearchIngress(gate, 500, isEnabled);
+
+      const burst1Reqs = Array.from({ length: 3 }, () => mockReq('POST', '/api/v1/data/task-launcher-search'));
+      const burst2Req = mockReq('POST', '/api/v1/data/task-launcher-search');
+      const counts = new Map<object, number>();
+      const track = (req: object) => () => { counts.set(req, (counts.get(req) ?? 0) + 1); };
+
+      burst1Reqs.forEach(req => ingress.schedule(req, mockRes(), track(req)));
+      // Trigger admitBurst() for burst 1 (queues dispatchNext into immediates).
+      await vi.advanceTimersByTimeAsync(24);
+      expect(immediates).toHaveLength(1);
+      expect(burst1Reqs.every(req => (counts.get(req) ?? 0) === 0)).toBe(true);
+
+      // Queue burst 2 while burst 1's dispatchNext is still pending, then flip stop flag before burst 2 admits.
+      ingress.schedule(burst2Req, mockRes(), track(burst2Req));
+      enabled = false;
+      await vi.advanceTimersByTimeAsync(24);
+
+      // Flush the stale dispatchNext that was queued before admitBurst() emptied waiting.
+      while (immediates.length) immediates.shift()!();
+
+      for (const req of [...burst1Reqs, burst2Req]) {
+        expect(counts.get(req)).toBe(1);
+        expect(ingress.take(req)).toBeUndefined();
+      }
+    } finally {
+      immSpy.mockRestore();
+    }
+  });
+
+  it('does not crash or double-dispatch when disabled while dispatchNext awaits waitUntilIdle', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const immediates: Array<() => void> = [];
+    const immSpy = vi.spyOn(globalThis, 'setImmediate').mockImplementation(((fn: () => void) => {
+      immediates.push(fn);
+      return {} as ReturnType<typeof setImmediate>;
+    }) as typeof setImmediate);
+    try {
+      const gate = createTaskSearchSaveGate();
+      let enabled = true;
+      const isEnabled = vi.fn(() => enabled);
+      const ingress = createSearchIngress(gate, 500, isEnabled);
+
+      const burst1Reqs = Array.from({ length: 2 }, () => mockReq('POST', '/api/v1/data/task-launcher-search'));
+      const burst2Req = mockReq('POST', '/api/v1/data/task-launcher-search');
+      const counts = new Map<object, number>();
+      const track = (req: object) => () => { counts.set(req, (counts.get(req) ?? 0) + 1); };
+
+      burst1Reqs.forEach(req => ingress.schedule(req, mockRes(), track(req)));
+      await vi.advanceTimersByTimeAsync(24);
+      expect(immediates).toHaveLength(1);
+
+      // Start a write before dispatchNext runs so dispatchNext suspends on gate.waitUntilIdle().
+      const releaseWrite = gate.startWrite();
+      immediates.shift()!();
+      expect(counts.size).toBe(0);
+
+      // Queue burst 2 during the active write, disable search, then release the write so both promises resolve.
+      ingress.schedule(burst2Req, mockRes(), track(burst2Req));
+      enabled = false;
+      releaseWrite();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Flush any stale dispatchNext scheduled by waitUntilIdle continuation.
+      while (immediates.length) immediates.shift()!();
+
+      for (const req of [...burst1Reqs, burst2Req]) {
+        expect(counts.get(req)).toBe(1);
+        expect(ingress.take(req)).toBeUndefined();
+      }
+    } finally {
+      immSpy.mockRestore();
+    }
+  });
+
+  it('ignores stale dispatchNext after re-enabling search following a disabled drain', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const immediates: Array<() => void> = [];
+    const immSpy = vi.spyOn(globalThis, 'setImmediate').mockImplementation(((fn: () => void) => {
+      immediates.push(fn);
+      return {} as ReturnType<typeof setImmediate>;
+    }) as typeof setImmediate);
+    try {
+      const gate = createTaskSearchSaveGate();
+      let enabled = true;
+      const isEnabled = vi.fn(() => enabled);
+      const ingress = createSearchIngress(gate, 500, isEnabled);
+
+      const burst1Reqs = Array.from({ length: 2 }, () => mockReq('POST', '/api/v1/data/task-launcher-search'));
+      const burst2Req = mockReq('POST', '/api/v1/data/task-launcher-search');
+      const burst3Req = mockReq('POST', '/api/v1/data/task-launcher-search');
+      const counts = new Map<object, number>();
+      const track = (req: object) => () => { counts.set(req, (counts.get(req) ?? 0) + 1); };
+
+      burst1Reqs.forEach(req => ingress.schedule(req, mockRes(), track(req)));
+      await vi.advanceTimersByTimeAsync(24);
+      expect(immediates).toHaveLength(1);
+      ingress.schedule(burst2Req, mockRes(), track(burst2Req));
+      enabled = false;
+      await vi.advanceTimersByTimeAsync(24);
+
+      // Re-enable before the stale immediate from burst 1 runs and enqueue burst 3.
+      enabled = true;
+      ingress.schedule(burst3Req, mockRes(), track(burst3Req));
+      while (immediates.length) immediates.shift()!();
+      expect(counts.get(burst3Req) ?? 0).toBe(0);
+
+      await vi.advanceTimersByTimeAsync(24);
+      while (immediates.length) immediates.shift()!();
+      expect(counts.get(burst3Req)).toBe(1);
+      expect(ingress.take(burst3Req)).toMatchObject({ busy: false });
+    } finally {
+      immSpy.mockRestore();
+    }
+  });
+
+  it('flushes queued requests when a disabled request arrives during drain or at saturation', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const immediates: Array<() => void> = [];
+    const immSpy = vi.spyOn(globalThis, 'setImmediate').mockImplementation(((fn: () => void) => {
+      immediates.push(fn);
+      return {} as ReturnType<typeof setImmediate>;
+    }) as typeof setImmediate);
+    try {
+      const gate = createTaskSearchSaveGate();
+      let enabled = true;
+      const isEnabled = vi.fn(() => enabled);
+      const ingress = createSearchIngress(gate, 500, isEnabled);
+
+      // Case 1: !collecting && !isEnabled() while an earlier burst is draining.
+      const burst1Reqs = Array.from({ length: 3 }, () => mockReq('POST', '/api/v1/data/task-launcher-search'));
+      const disabledReq = mockReq('POST', '/api/v1/data/task-launcher-search');
+      const counts = new Map<object, number>();
+      const track = (req: object) => () => { counts.set(req, (counts.get(req) ?? 0) + 1); };
+
+      burst1Reqs.forEach(req => ingress.schedule(req, mockRes(), track(req)));
+      await vi.advanceTimersByTimeAsync(24);
+      enabled = false;
+      ingress.schedule(disabledReq, mockRes(), track(disabledReq));
+      while (immediates.length) immediates.shift()!();
+
+      for (const req of [...burst1Reqs, disabledReq]) {
+        expect(counts.get(req)).toBe(1);
+        expect(ingress.take(req)).toBeUndefined();
+      }
+
+      // Case 2: waiting.length >= 50 && !isEnabled() while draining.
+      enabled = true;
+      const fullReqs = Array.from({ length: 50 }, () => mockReq('POST', '/api/v1/data/task-launcher-search'));
+      const overflowReq = mockReq('POST', '/api/v1/data/task-launcher-search');
+      fullReqs.forEach(req => ingress.schedule(req, mockRes(), track(req)));
+      await vi.advanceTimersByTimeAsync(24);
+      enabled = false;
+      ingress.schedule(overflowReq, mockRes(), track(overflowReq));
+      while (immediates.length) immediates.shift()!();
+
+      for (const req of [...fullReqs, overflowReq]) {
+        expect(counts.get(req)).toBe(1);
+        expect(ingress.take(req)).toBeUndefined();
+      }
+    } finally {
+      immSpy.mockRestore();
+    }
+  });
 });

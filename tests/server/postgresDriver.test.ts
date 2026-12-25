@@ -212,6 +212,84 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
     }
   });
 
+  it('enforces strict inline JSON fidelity and falls back to MessagePort for lossy or unsupported replies', async () => {
+    const { PostgresDatabase } = await import('../../src/server/postgres/driver');
+    const schema = 'madar_driver_test_' + randomBytes(8).toString('hex');
+    const db = new PostgresDatabase(testUrl!, { schema });
+    const inlineLen = () => Atomics.load((db as unknown as { signal: Int32Array }).signal, 2);
+    try {
+      // Safe scalar replies in both object mode and array mode take the inline SharedArrayBuffer path.
+      const objRes = db.query(
+        `SELECT $1::text AS ar, NULL::text AS empty, $2::int4 AS n, $3::bigint AS big, $4::float8 AS flt, $5::boolean AS flag, $6::jsonb AS payload`,
+        ['خبر عاجل', 7, '9007199254740990', 2.25, false, '{"k":1}'],
+      );
+      expect(inlineLen()).toBeGreaterThan(0);
+      expect(objRes.rows[0]).toEqual({
+        ar: 'خبر عاجل',
+        empty: null,
+        n: 7,
+        big: 9007199254740990,
+        flt: 2.25,
+        flag: false,
+        payload: '{"k": 1}',
+      });
+
+      const arrRes = db.query<unknown[]>(
+        `SELECT $1::text AS ar, NULL::text AS empty, $2::int4 AS n, $3::float8 AS flt, $4::boolean AS flag, $5::jsonb AS payload`,
+        ['مدار', 9, 0, true, '{"ok":true}'],
+        'array',
+      );
+      expect(inlineLen()).toBeGreaterThan(0);
+      expect(Object.is(arrRes.rows[0][2], 9)).toBe(true);
+      expect(Object.is(arrRes.rows[0][3], 0)).toBe(true);
+      expect(arrRes.rows[0]).toEqual(['مدار', null, 9, 0, true, '{"ok": true}']);
+
+      // Negative zero must fall back to MessagePort because JSON.stringify(-0) turns it into 0.
+      const negZeroObj = db.query<{ nz: number }>(`SELECT '-0.0'::float8 AS nz`);
+      expect(inlineLen()).toBe(-1);
+      expect(Object.is(negZeroObj.rows[0].nz, -0)).toBe(true);
+
+      const negZeroArr = db.query<[number]>(`SELECT '-0.0'::float4 AS nz`, [], 'array');
+      expect(inlineLen()).toBe(-1);
+      expect(Object.is(negZeroArr.rows[0][0], -0)).toBe(true);
+
+      // Non-finite floats must fall back to MessagePort.
+      const nonFinite = db.query<{ nan: number; ninf: number; pinf: number }>(
+        `SELECT 'NaN'::float8 AS nan, '-Infinity'::float8 AS ninf, 'Infinity'::float8 AS pinf`,
+      );
+      expect(inlineLen()).toBe(-1);
+      expect(Number.isNaN(nonFinite.rows[0].nan)).toBe(true);
+      expect(nonFinite.rows[0].ninf).toBe(-Infinity);
+      expect(nonFinite.rows[0].pinf).toBe(Infinity);
+
+      // PostgreSQL json (OID 114) is parsed by pg into JS values and must fall back to MessagePort.
+      const jsonCol = db.query<{ j: unknown }>(`SELECT '{"a":1,"nested":[true,null]}'::json AS j`);
+      expect(inlineLen()).toBe(-1);
+      expect(jsonCol.rows[0].j).toEqual({ a: 1, nested: [true, null] });
+
+      // __proto__ column names must fall back to MessagePort in both modes.
+      const protoObj = db.query(`SELECT 1 AS "__proto__"`);
+      expect(inlineLen()).toBe(-1);
+      expect(protoObj.fields[0].name).toBe('__proto__');
+
+      const protoArr = db.query<[number]>(`SELECT 1 AS "__proto__"`, [], 'array');
+      expect(inlineLen()).toBe(-1);
+      expect(protoArr.fields[0].name).toBe('__proto__');
+      expect(protoArr.rows[0]).toEqual([1]);
+
+      // Result sets over 256 rows skip inline scanning/JSON serialization and fall back cleanly.
+      const many = db.query<{ n: number }>(`SELECT generate_series(1, 257) AS n`);
+      expect(inlineLen()).toBe(-1);
+      expect(many.rows).toHaveLength(257);
+      expect(many.rows[0].n).toBe(1);
+      expect(many.rows[256].n).toBe(257);
+    } finally {
+      try { db.exec(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); }
+      finally { db.close(); }
+    }
+  });
+
+
   it('prepares allowlisted hot queries once and preserves them across rollbacks and savepoint errors', async () => {
     const { PostgresDatabase } = await import('../../src/server/postgres/driver');
     const { initializePostgresSchema } = await import('../../src/server/postgres/schema');

@@ -118,9 +118,13 @@ export class PostgresDatabase {
     }
     const inlineLen = Atomics.load(this.signal, 2);
     let response: PostgresResponse | undefined;
-    if (inlineLen > 0) {
-      response = JSON.parse(this.replyView.toString('utf8', 0, inlineLen)) as PostgresResponse;
-    } else {
+    if (inlineLen > 0 && inlineLen <= PostgresDatabase.INLINE_REPLY_BYTES) {
+      try {
+        response = JSON.parse(this.replyView.toString('utf8', 0, inlineLen)) as PostgresResponse;
+      } catch {
+        response = undefined;
+      }
+    } else if (inlineLen <= 0) {
       // Fallback MessagePort replies can become visible slightly after the futex notification.
       while (performance.now() < deadline) {
         response = receiveMessageOnPort(this.port)?.message as PostgresResponse | undefined;

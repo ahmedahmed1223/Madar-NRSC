@@ -175,29 +175,42 @@ export function createSearchIngress(
   let ready = 0;
   let collecting = false;
   let scheduled = false;
+  let dispatchGeneration = 0;
+  function drainDisabled() {
+    dispatchGeneration++;
+    ready = 0;
+    scheduled = false;
+    for (const entry of waiting.splice(0)) {
+      if (!entry.req.aborted && !entry.res.destroyed) entry.dispatch();
+    }
+  }
   function scheduleNext() {
-    if (scheduled || !ready) return;
+    if (scheduled || !ready || !waiting.length) return;
+    const generation = dispatchGeneration;
     scheduled = true;
-    setImmediate(dispatchNext);
+    setImmediate(() => dispatchNext(generation));
   }
   function admitBurst() {
     collecting = false;
     if (!isEnabled()) {
-      ready = 0;
-      for (const entry of waiting.splice(0)) {
-        if (!entry.req.aborted && !entry.res.destroyed) entry.dispatch();
-      }
+      drainDisabled();
       return;
     }
     ready = waiting.length;
     scheduleNext();
   }
-  function dispatchNext() {
+  function dispatchNext(generation: number) {
+    if (generation !== dispatchGeneration) return;
+    if (!ready || !waiting.length) {
+      scheduled = false;
+      ready = 0;
+      return;
+    }
     const { req, res, deadline, dispatch } = waiting[0];
     // Recheck synchronously on every turn. A new writer can acquire priority
     // between the previous writer resolving its waiters and the next poll.
     if (gate.writerHasPriority && !req.aborted && !res.destroyed && performance.now() < deadline) {
-      void gate.waitUntilIdle(deadline).then(() => setImmediate(dispatchNext));
+      void gate.waitUntilIdle(deadline).then(() => setImmediate(() => dispatchNext(generation)));
       return;
     }
     waiting.shift();
@@ -241,12 +254,14 @@ export function createSearchIngress(
         return;
       }
       if (!collecting && !isEnabled()) {
+        if (waiting.length) drainDisabled();
         dispatch();
         return;
       }
       const deadline = performance.now() + budgetMs;
       if (waiting.length >= 50) {
         if (!isEnabled()) {
+          drainDisabled();
           dispatch();
           return;
         }
