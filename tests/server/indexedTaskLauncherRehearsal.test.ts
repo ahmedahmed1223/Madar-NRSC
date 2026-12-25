@@ -10,6 +10,7 @@ import { hashPassword } from '../../src/server/auth';
 import { loadConfig } from '../../src/server/config';
 import { assignedTaskSearchCandidateDDL, assignedTaskSearchIndexName, assignedTaskSearchPageSQL,
   assignedTaskSearchPageSize, assignedTaskSearchEligibilitySQL, planUsesPrimaryAssignedTaskIndex, assignedTaskSearchReplacementIndexName } from '../../src/server/postgres/assignedTaskSearchCandidate';
+import { assignedTaskOwnerSql as owner, activeTaskSql as live } from '../../src/server/postgres/taskAssignmentSql';
 import { compilePostgresStatement } from '../../src/server/postgres/statements';
 import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
 
@@ -119,6 +120,62 @@ async function measure(seed: 'legacy' | 'aligned') {
       const indexMs = Math.round(performance.now() - indexStart);
       const indexBytes = Number((await sql.query('SELECT pg_relation_size($1::regclass) AS size', [assignedTaskSearchIndexName])).rows[0].size);
       await sql.query('ANALYZE entities');
+      if (process.env.MADAR_SEARCH_PLAN_DIAGNOSTIC === '1') {
+        expect(seed).toBe('legacy');
+        const head = `FROM entities WHERE ${live} AND ${owner}=? ORDER BY position,id`;
+        const variants = [
+          {name:'current-offset', sql:assignedTaskSearchEligibilitySQL,args:[people[0].id]},
+          {name:'bounded-key-page-257',sql:`SELECT position,id ${head} LIMIT 257`,args:[people[0].id]},
+          {name:'bounded-count-257',sql:`SELECT count(*) FROM (SELECT position,id ${head} LIMIT 257) page`,args:[people[0].id]},
+          {name:'bounded-projection-page-257',sql:`SELECT id,position,data ${head} LIMIT 257`,args:[people[0].id]},
+          {name:'materialized-inner-257',sql:`WITH bounded AS MATERIALIZED (SELECT id,position,data ${head} LIMIT 257) SELECT count(*) AS n FROM bounded`,args:[people[0].id]},
+          {name:'materialized-exact-first-257',sql:`WITH bounded AS MATERIALIZED (${assignedTaskSearchPageSQL(false)}) SELECT count(*) AS n FROM bounded`,args:[people[0].id,257]},
+          {name:'materialized-exact-first-256',sql:`WITH bounded AS MATERIALIZED (${assignedTaskSearchPageSQL(false)}) SELECT count(*) AS n FROM bounded`,args:[people[0].id,256]},
+          {name:'materialized-exact-cursor-1',sql:`WITH bounded AS MATERIALIZED (${assignedTaskSearchPageSQL(true)}) SELECT count(*) AS n FROM bounded`,args:[people[0].id,0,'search-load-1',1]},
+          {name:'existing-first-256',sql:assignedTaskSearchPageSQL(false),args:[people[0].id,256]},
+          {name:'existing-first-257',sql:assignedTaskSearchPageSQL(false),args:[people[0].id,257]},
+          {name:'existing-cursor-1',sql:assignedTaskSearchPageSQL(true),args:[people[0].id,0,'search-load-1',1]},
+          {name:'bounded-key-page-256',sql:`SELECT position,id ${head} LIMIT 256`,args:[people[0].id]},
+          {name:'bounded-count-first-256',sql:`SELECT count(*) FROM (SELECT position,id ${head} LIMIT 256) page`,args:[people[0].id]},
+          {name:'bounded-cursor-one',sql:`SELECT 1 FROM entities WHERE ${live} AND ${owner}=? AND (position,id)>(?,?) ORDER BY position,id LIMIT 1`,args:[people[0].id,0,'search-load-1']},
+        ];
+        function minimize(node: any): any {
+          if (!node) return null;
+          return Object.fromEntries([...['Node Type','Relation Name','Index Name','Plan Rows','Startup Cost','Total Cost','Heap Fetches'].filter(key=>node[key]!==undefined).map(key=>[key,node[key]]),
+            ['Owner condition',typeof node['Index Cond']==='string' && node['Index Cond'].includes(people[0].id)],
+            ['Sort keys',node['Sort Key']??null],['Plans',(node.Plans??[]).map(minimize)]]);
+        }
+        for (const variant of variants) {
+          const statement=compilePostgresStatement(variant.sql);
+          const [result]=(await sql.query('EXPLAIN (FORMAT JSON) '+statement.text,statement.bind(variant.args))).rows;
+          const raw = typeof result['QUERY PLAN']==='string' ? JSON.parse(result['QUERY PLAN']) : result['QUERY PLAN'];
+          console.log('Eligibility plan:',JSON.stringify({size:fixtureSize,name:variant.name,strict:planUsesPrimaryAssignedTaskIndex(result['QUERY PLAN']),plan:minimize(raw[0]?.Plan)}));
+          console.log('Eligibility plan full:',JSON.stringify({size:fixtureSize,name:variant.name,raw}));
+        }
+        // Separate synthetic semantic boundary check AFTER original plan capture.
+        for (const count of [256,257]) await sql.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
+          SELECT 'tasks',id,jsonb_build_object('id',id,'title','eligibility boundary','status','TODO','stationId','gaza','assigneeId',$1::text),n,n,0,'fixture','fixture'
+          FROM generate_series(1,$2::int) n CROSS JOIN LATERAL (SELECT $1::text || '-' || n AS id) names`, ['plan-bound-'+count,count]);
+        for (const count of [0,256,257]) {
+          const bound = 'plan-bound-'+count;
+          const check = async (source:string,args:unknown[]) => {
+            const st=compilePostgresStatement(source);
+            return (await sql.query(st.text,st.bind(args))).rows;
+          };
+          const offset = await check(assignedTaskSearchEligibilitySQL,[bound]);
+          const keys = await check(`SELECT id,position ${head} LIMIT 257`,[bound]);
+          const material = await check(`WITH bounded AS MATERIALIZED (SELECT id,position,data ${head} LIMIT 257) SELECT count(*) AS n FROM bounded`,[bound]);
+          const exact = await check(`WITH bounded AS MATERIALIZED (${assignedTaskSearchPageSQL(false)}) SELECT count(*) AS n FROM bounded`,[bound,257]);
+          const cursor = await check(`WITH bounded AS MATERIALIZED (${assignedTaskSearchPageSQL(true)}) SELECT count(*) AS n FROM bounded`,[bound,256,bound+'-256',1]);
+          expect(offset.length).toBe(count > 256 ? 1 : 0);
+          expect(keys.length).toBe(count);
+          expect(Number(material[0].n)).toBe(count);
+          expect(Number(exact[0].n)).toBe(count);
+          expect(Number(cursor[0].n)).toBe(count > 256 ? 1 : 0);
+          console.log('Eligibility boundaries:',JSON.stringify({size:fixtureSize,count,offset:offset.length,keys:keys.length,material:Number(material[0].n),exact:Number(exact[0].n),cursor:Number(cursor[0].n)}));
+        }
+        return;
+      }
       const candidatePlan = async (seek: boolean) => {
         const statement = compilePostgresStatement(assignedTaskSearchPageSQL(seek));
         const parameters = seek
