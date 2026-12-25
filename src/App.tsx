@@ -107,7 +107,7 @@ interface AppProps {
 
 
 export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, offlineReadiness }: AppProps) {
-  const { isClassic } = useUiStyle();
+  const { isClassic, isMidone } = useUiStyle();
   const [activeNav, setActiveNavState] = useState('dashboard');
   const mediaProjectSession = useRef<MediaProjectDraftSession | undefined>(undefined);
   const activeNavRef = useRef(activeNav);
@@ -1488,7 +1488,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               </div>
             )}
             {screenAllowed && (<>
-             {!['news', 'tasks', ...(!isClassic ? ['stories', 'diary', 'programs', 'episodes', 'guests', 'media', 'bookings', ...(!activeBulletinId ? ['bulletins'] : [])] : [])].includes(activeNav) && (
+             {!['news', 'tasks', ...(!isClassic ? ['stories', 'diary', 'programs', 'episodes', 'guests', 'media', 'bookings', ...(isMidone ? ['cards'] : []), ...(!activeBulletinId ? ['bulletins'] : [])] : [])].includes(activeNav) && (
                <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
              )}
             {activeNav === 'dashboard' &&
@@ -1527,7 +1527,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                   </button>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pb-2.5 sm:justify-end">
+                <div className={`${isMidone ? 'midone-offline-bar ' : ''}flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pb-2.5 sm:justify-end`}>
                   <span role="status" className="min-w-0 flex-[1_1_8rem] text-2xs leading-snug text-slate-600 sm:flex-initial">
                     {offlineReadinessLabel(offlineReadiness)}
                   </span>
@@ -1982,7 +1982,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'messages' && <MessagesView currentUser={currentUser} users={allUsers} channel={focusId} onChannel={setFocusId} onOpenLink={openLink} />}
 
             {activeNav === 'cards' && (
-              <ProductionCardsView workQueue={workQueue} onClearQueue={clearWorkQueue} currentUser={currentUser} users={allUsers} focusId={focusId} onFocus={setFocusId} onOpenNews={handleEditNewsClick} onOpenEpisode={handleSelectEpisode} openNewRequest={createTarget === 'cards'} onOpenNewHandled={clearCreateTarget} />
+              <ProductionCardsView trashLink={isMidone ? inlineTrash : undefined} workQueue={workQueue} onClearQueue={clearWorkQueue} currentUser={currentUser} users={allUsers} focusId={focusId} onFocus={setFocusId} onOpenNews={handleEditNewsClick} onOpenEpisode={handleSelectEpisode} openNewRequest={createTarget === 'cards'} onOpenNewHandled={clearCreateTarget} />
             )}
 
             {activeNav === 'workload' && (

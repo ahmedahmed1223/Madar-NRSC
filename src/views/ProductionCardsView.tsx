@@ -62,6 +62,7 @@ import { assignedWorkOnly } from '../shared/assignedWork';
 import { CARD_WORK_PERIODS, matchesCardWorkPeriod, type CardWorkPeriod } from '../shared/cardWorkPeriod';
 
 interface ProductionCardsViewProps {
+  trashLink?: React.ReactNode;
   workQueue?: WorkQueue;
   onClearQueue?: () => void;
   openNewRequest?: boolean;
@@ -86,7 +87,7 @@ const isWithinPeriod = (period: CardWorkPeriod, today: string, dates: (string | 
  * Assignments («التكليفات», stored as production cards) shared between stations: my steps, the
  * board for today, every assignment, the workflow templates they are created from, and reports.
  */
-export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQueue, onClearQueue, currentUser, users, focusId, onFocus, onOpenNews, onOpenEpisode, openNewRequest, onOpenNewHandled }) => {
+export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ trashLink, workQueue, onClearQueue, currentUser, users, focusId, onFocus, onOpenNews, onOpenEpisode, openNewRequest, onOpenNewHandled }) => {
   const assignedOnly = assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission));
   const canManage = apiService.cardActor(undefined, false).canManage;
   const canCreate = canManage && RbacService.acceptsNewAssignments(currentUser);
@@ -418,12 +419,13 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
           </h1>
           <p className="text-xs text-slate-600 mt-1">{assignedOnly ? 'افتح تكليفاتك لمعرفة المطلوب ومواعيد التسليم وتحديث خطواتك.' : 'التكليف يجمع خطوات متعددة لإنجاز مادة واحدة وتسليمها بين الأقسام والمحطات.'}</p>
         </div>
-        {canManage && (
+        {(canManage || trashLink) && (
           <div className="workspace-actions grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:self-center">
-            {canCreate && <button type="button" onClick={() => { setCreationFocus(null); setWizardOpen(true); }}
+            {canManage && canCreate && <button type="button" onClick={() => { setCreationFocus(null); setWizardOpen(true); }}
               className="col-span-full inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white px-4 py-2 text-xs font-bold text-blue-800 shadow-2xs transition-colors hover:bg-blue-50">
               <ListChecks className="size-4" aria-hidden="true" /> معالج التكليف
             </button>}
+            {canManage && <>
             <button
               type="button"
               data-tour="card-create"
@@ -444,6 +446,8 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
               <Plus className="w-4 h-4" />
               تكليف حر
             </button>
+            </>}
+            {trashLink}
           </div>
         )}
       </div>

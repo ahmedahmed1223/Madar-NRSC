@@ -1,9 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { DEMO_PASSWORD, signIn } from './helpers';
 
-for (const width of [1440, 390]) {
-  test(`W02 archive preserves the news draft and filters at ${width}px`, async ({ browser }) => {
-    const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 }, serviceWorkers: 'block' });
+for (const { width, style } of [{ width: 1440, style: 'modern' }, { width: 390, style: 'modern' }, { width: 390, style: 'midone' }]) {
+  test(`W02 archive preserves the news draft and filters at ${width}px in ${style}`, async ({ browser }) => {
+    const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width, height: 900 }, serviceWorkers: 'block', beforeNavigate: async page => {
+      await page.addInitScript(value => localStorage.setItem('nrcs-ui-style', value), style);
+    } });
+    await expect(session.page.locator('html')).toHaveAttribute('data-ui-style', style);
     const { page } = session;
     const name = 'مادة أرشيف اصطناعية للمراجعة';
     const headline = 'عنوان خبر لم يُحفظ بعد';

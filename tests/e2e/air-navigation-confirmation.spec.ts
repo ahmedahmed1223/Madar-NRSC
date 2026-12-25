@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test';
 import { clickNav, signIn } from './helpers';
 
-test('air workspace entry, internal navigation and return do not operate the shared lock or start a show', async ({ browser }) => {
+for (const style of ['modern', 'midone'] as const) test(`air workspace entry, internal navigation and return do not operate the shared lock or start a show in ${style}`, async ({ browser }) => {
   const writes: string[] = [];
   const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block',
     beforeNavigate: async page => {
+      await page.addInitScript(value => localStorage.setItem('nrcs-ui-style', value), style);
       await page.route('**/api/v1/data/sync', route => {
         const air = route.request().postDataJSON().ops.find((op: { c: string }) => ['onAir', 'broadcastState'].includes(op.c));
         if (!air) return route.continue();
@@ -14,7 +15,12 @@ test('air workspace entry, internal navigation and return do not operate the sha
     },
   });
   try {
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', style);
     const dialog = page.getByRole('alertdialog');
+    const returnToApp = async () => {
+      if (style === 'midone') await page.getByRole('button', { name: 'العودة إلى النظام', exact: true }).click();
+      else await clickNav(page, 'الرئيسية');
+    };
     const start = page.url();
     await clickNav(page, 'وضع الهواء');
     await expect(dialog).toContainText('لن يبدأ البث');
@@ -28,11 +34,11 @@ test('air workspace entry, internal navigation and return do not operate the sha
     await page.reload();
     await expect(page.getByRole('heading', { name: 'وضع الهواء', exact: true })).toBeVisible();
     await expect(dialog).toHaveCount(0);
-    await clickNav(page, 'الرئيسية');
+    await returnToApp();
     await expect(dialog).toContainText('يستمر أي بث قائم');
     await page.keyboard.press('Escape');
     await expect(page).toHaveURL(/\/on-air/);
-    await clickNav(page, 'الرئيسية');
+    await returnToApp();
     await dialog.getByRole('button', { name: 'العودة إلى التطبيق' }).click();
     await expect(page).toHaveURL(start);
     expect(writes).toEqual([]);

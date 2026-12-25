@@ -281,3 +281,46 @@ test('direct conversations show the peer status, and the peer can hide it', asyn
     await peer.page.context().close();
   }
 });
+
+test('disabling presence sharing cancels an in-flight heartbeat and preserves messaging', async ({ browser }) => {
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  let requests = 0;
+  let canceled = false;
+  let finished = false;
+  const account = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block',
+    beforeNavigate: async page => {
+      page.on('requestfailed', request => {
+        if (new URL(request.url()).pathname.endsWith('/chat/presence/heartbeat')) canceled = true;
+      });
+      await page.route('**/api/v1/chat/presence/heartbeat', async route => {
+        if (++requests > 1) return route.fulfill({ json: { ok: true } });
+        await hold;
+        try { await route.fulfill({ status: 401, json: { error: 'late heartbeat response' } }); }
+        catch { /* No response is needed for an aborted browser request. */ }
+        finally { finished = true; }
+      });
+    },
+  });
+  const { page } = account;
+  try {
+    await expect.poll(() => requests).toBe(1);
+    await openNav(page, 'المراسلات');
+    await page.getByRole('button', { name: 'خصوصية حالة الاتصال' }).click();
+    const privacy = page.getByRole('dialog', { name: 'خصوصية حالة الاتصال' });
+    const toggle = privacy.getByRole('switch', { name: 'إظهار حالة الاتصال وآخر ظهور للزملاء' });
+    await expect(toggle).toBeChecked();
+    await toggle.uncheck();
+    await expect(toggle).not.toBeChecked();
+    await expect.poll(() => canceled).toBe(true);
+    release();
+    await expect.poll(() => finished).toBe(true);
+    await expect(privacy).toBeVisible();
+    await expect(page.locator('#login-email')).toHaveCount(0);
+    expect((await page.request.get('/api/v1/auth/me')).ok()).toBe(true);
+    await toggle.check();
+    await expect.poll(() => requests).toBe(2);
+    await page.keyboard.press('Escape');
+    expect(account.errors).toEqual([]);
+  } finally { release(); await account.close(); }
+});

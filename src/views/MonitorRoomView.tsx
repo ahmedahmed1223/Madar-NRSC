@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ExternalLink, FilePlus2, Grid2X2, Maximize2, Pause, Play, Rss, Settings2, Tv, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, ExternalLink, FilePlus2, Grid2X2, Maximize2, Pause, Play, Rss, Settings2, Tv, Volume2, VolumeX } from 'lucide-react';
 import { MonitorPlayer } from '../components/monitorRoom/MonitorPlayer';
 import { MonitorRoomSettings } from '../components/monitorRoom/MonitorRoomSettings';
 import { action, control, primary, stage, surface } from '../components/monitorRoom/styles';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { apiFetch } from '../services/http';
+import { navigateTo } from '../services/uiEvents';
 import { countLabel } from '../shared/arabicPlural';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { MONITOR_SLOTS, monitorChannelIds, monitorSourceUrl, type MonitorConfig, type MonitorLayout, type MonitorStation } from '../shared/monitorRoom';
@@ -271,7 +272,7 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
 }
 
 export function MonitorRoomView(props: Props) {
-  const { isClassic } = useUiStyle();
+  const { isClassic, isMidone } = useUiStyle();
   const { user, sources, onSources } = props;
   const [stations, setStations] = useState<MonitorStation[]>();
   const [stationId, setStationId] = useState(props.initialStationId ?? user.stationId ?? '');
@@ -289,26 +290,45 @@ export function MonitorRoomView(props: Props) {
 
   const station = stations?.find(item => item.id === stationId) ?? stations?.[0];
   const surfaceCls = isClassic ? surface : 'rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xs';
-  const selectCls = isClassic ? control : 'min-h-11 sm:min-h-10 min-w-0 w-full rounded-xl border border-slate-200 bg-white ps-3 pe-8 py-1.5 text-sm font-semibold text-slate-900 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-blue-500';
+  const selectCls = isMidone
+    ? 'min-h-11 sm:min-h-10 min-w-0 w-full rounded-xl border border-slate-700 bg-air-card ps-3 pe-8 py-1.5 text-sm font-semibold text-slate-100 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-blue-500'
+    : isClassic ? control : 'min-h-11 sm:min-h-10 min-w-0 w-full rounded-xl border border-slate-200 bg-white ps-3 pe-8 py-1.5 text-sm font-semibold text-slate-900 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-blue-500';
   const actionCls = isClassic
     ? action
     : 'min-h-11 sm:min-h-10 rounded-xl inline-flex items-center justify-center gap-2 border border-slate-200/90 bg-white px-3.5 py-1.5 text-xs sm:text-sm font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500';
+  const headerActionCls = isMidone
+    ? 'min-h-11 sm:min-h-10 rounded-xl inline-flex items-center justify-center gap-2 border border-slate-700 bg-air-card px-3.5 py-1.5 text-xs sm:text-sm font-bold text-slate-100 transition-colors hover:bg-slate-800 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500'
+    : actionCls;
 
   return <section aria-labelledby="monitor-room-title" dir="rtl" className="min-w-0 space-y-4">
-    <header className="workspace-heading flex flex-wrap items-end justify-between gap-3">
-      <div className="min-w-0">
-        <h1 id="monitor-room-title" className="text-xl sm:text-2xl font-bold text-slate-900">غرفة المراقبة</h1>
-        <p className="mt-1 text-xs sm:text-sm text-slate-600">بث القنوات وخلاصات الأخبار حسب المحطة.</p>
+    <header className={isMidone
+      ? 'midone-studio-controls theme-fixed workspace-heading flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/90 bg-air-panel px-4 py-3 text-slate-100 shadow-md'
+      : 'workspace-heading flex flex-wrap items-end justify-between gap-3'}>
+      <div className={isMidone ? "min-w-0 flex flex-wrap items-center gap-3" : "min-w-0"}>
+        {isMidone && (
+          <button
+            type="button"
+            onClick={() => navigateTo.emit('/')}
+            className={headerActionCls}
+          >
+            <ArrowRight size={16} aria-hidden="true" />
+            العودة إلى النظام
+          </button>
+        )}
+        <div className="min-w-0">
+          <h1 id="monitor-room-title" className={isMidone ? 'text-xl sm:text-2xl font-bold text-white' : 'text-xl sm:text-2xl font-bold text-slate-900'}>غرفة المراقبة</h1>
+          <p className={isMidone ? 'mt-0.5 text-xs sm:text-sm text-slate-300' : 'mt-1 text-xs sm:text-sm text-slate-600'}>بث القنوات وخلاصات الأخبار حسب المحطة.</p>
+        </div>
       </div>
       {station && <div className="flex flex-wrap items-end sm:items-center gap-2">
-        <label className={isClassic ? 'grid gap-1 text-sm font-semibold text-slate-900' : 'flex items-center gap-2 text-xs font-semibold text-slate-700'}>
+        <label className={isMidone ? 'flex items-center gap-2 text-xs font-semibold text-slate-200' : isClassic ? 'grid gap-1 text-sm font-semibold text-slate-900' : 'flex items-center gap-2 text-xs font-semibold text-slate-700'}>
           <span className="shrink-0">المحطة</span>
           <select className={selectCls} value={station.id} disabled={settings}
             onChange={event => setStationId(event.target.value)}>
             {stations?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
-        {station.canEdit && !settings && <button type="button" className={actionCls} onClick={() => setSettings(true)}>
+        {station.canEdit && !settings && <button type="button" className={headerActionCls} onClick={() => setSettings(true)}>
           <Settings2 size={17} /> إعدادات المراقبة
         </button>}
       </div>}

@@ -180,3 +180,47 @@ test('authorized management edits the account policy and unlocks a colleague on 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally { await close(); }
 });
+
+test('a late old-account presence heartbeat cannot expire the next session', async ({ page }) => {
+  let releaseOld!: () => void;
+  const holdOld = new Promise<void>(resolve => { releaseOld = resolve; });
+  let first = true;
+  let started = false;
+  let finished = false;
+  let canceled = false;
+  page.on('requestfailed', request => {
+    if (new URL(request.url()).pathname.endsWith('/chat/presence/heartbeat')) canceled = true;
+  });
+  await page.route('**/api/v1/chat/presence/heartbeat', async route => {
+    if (!first) return route.fulfill({ json: { ok: true } });
+    first = false;
+    started = true;
+    await holdOld;
+    try { await route.fulfill({ status: 401, json: { error: 'old session expired' } }); }
+    catch { /* Aborted browser requests need no response. */ }
+    finally { finished = true; }
+  });
+  try {
+    await page.goto('/');
+    await page.locator('#login-email').fill('admin@akhbar.tv');
+    await page.locator('#login-password').fill(DEMO_PASSWORD);
+    await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
+    await enterWorkspace(page);
+    await expect.poll(() => started).toBe(true);
+    await page.getByRole('button', { name: /^الحساب / }).click();
+    await page.getByRole('button', { name: 'تسجيل الخروج', exact: true }).click();
+    await expect(page.locator('#login-email')).toBeVisible();
+    await page.locator('#login-email').fill('editor@akhbar.tv');
+    await page.locator('#login-password').fill(DEMO_PASSWORD);
+    await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
+    await enterWorkspace(page);
+    releaseOld();
+    await expect.poll(() => finished).toBe(true);
+    await expect.poll(() => canceled, { timeout: 2500 }).toBe(true);
+    await expect(page.locator('main')).toBeVisible();
+    await expect(page.locator('#login-email')).toHaveCount(0);
+    const me = await page.request.get('/api/v1/auth/me');
+    expect(me.ok()).toBe(true);
+    expect((await me.json()).user.email).toBe('editor@akhbar.tv');
+  } finally { releaseOld(); }
+});

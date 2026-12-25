@@ -13,11 +13,12 @@ import { CgOperationHistory } from '../components/cg/CgOperationHistory';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { useUiStyle } from '../hooks/useUiStyle';
+import { GRAPHICS_STUDIO_NAV, graphicsStudioNavigation } from '../components/media/graphicsStudioNavigation';
 
 type Tab = CgModule | 'local' | 'history';
 
 export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
-  const { isClassic } = useUiStyle();
+  const { isClassic, isMidone } = useUiStyle();
   const index = useCgQuery<CgIndex>('/api/v1/cg');
   const operator = apiService.getCurrentUser();
   const [stationId, setStationId] = useState(() => operator.stationId ?? '');
@@ -66,6 +67,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
     (!linked || remote?.permissions?.capture === true);
   const panel = { station, canEdit, canAir, onConnection: setConnection };
   const canMonitor = RbacService.canOpenScreen(operator, 'monitor-room');
+  const studio = isMidone && graphicsStudioNavigation(operator);
   const selectCls = isClassic ? cgInput + ' sm:max-w-48' : 'min-w-0 max-sm:flex-1 min-h-11 sm:min-h-10 sm:max-w-56 rounded-xl border border-slate-200 bg-white ps-3 pe-8 text-sm font-semibold text-slate-900 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-blue-500';
   const btnCls = isClassic ? cgButton : 'min-h-11 sm:min-h-9 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50';
   return <section className="@container min-w-0 space-y-4">
@@ -97,6 +99,10 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
           {linked && identity.pending && <span role="status">جارٍ التحقق من صلاحيات مشغّل الجسر…</span>}
         </div>
         <div className={cgRow}>
+          {studio && <button type="button" className={btnCls + ' inline-flex items-center gap-1.5 whitespace-normal'}
+            onClick={() => navigateTo.emit('/' + GRAPHICS_STUDIO_NAV)}>
+            استوديو القوالب (OGraf)
+          </button>}
           {canMonitor && <button type="button" className={btnCls + ' inline-flex items-center gap-1.5 whitespace-normal'}
             aria-label="فتح مراقبة المحطة" onClick={() => navigateTo.emit('/monitor-room/' + encodeURIComponent(station.id))}>
             <Tv size={16} aria-hidden="true" /><span><span className="hidden sm:inline">فتح </span>مراقبة المحطة</span>

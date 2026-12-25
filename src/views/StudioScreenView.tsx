@@ -3,7 +3,7 @@ import { airDisplayDefault, DEFAULT_AIR_TEXT_SIZE, type AirDisplayMode } from '.
 import { AirDisplayControls } from '../components/onair/AirDisplayControls';
 import { AirScriptPanel } from '../components/onair/AirScriptPanel';
 import React, { useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2, Radio } from 'lucide-react';
+import { ArrowRight, Maximize2, Minimize2, Radio } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { useLiveData } from '../hooks/useLiveData';
@@ -17,6 +17,7 @@ import { useAirConnection } from '../hooks/useAirConnection';
 import { useAirDisplayTiming } from '../components/onair/useAirDisplayTiming';
 import { displayProtocols, STUDIO_DISPLAY_PROFILES, useStudioDisplayProfile } from '../hooks/useStudioDisplayProfile';
 import { useUiStyle } from '../hooks/useUiStyle';
+import { navigateTo } from '../services/uiEvents';
 
 interface StudioScreenViewProps {
   currentUser: User;
@@ -28,7 +29,7 @@ const lowerThirdsFromStory = (seg: any): string[] => (seg?.graphics || []).flatM
 
 /** Big, glanceable display for the studio floor and presenters. */
 export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser, selectedShowId, onSelectShow }) => {
-  const { isClassic } = useUiStyle();
+  const { isClassic, isMidone } = useUiStyle();
   useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'cues', 'requests', 'settings']);
   const connected = useAirConnection();
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -62,7 +63,9 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
   const effectiveId = episode?.id ?? '';
   const liveShows = available.filter(show => liveStates.some(state => state.episodeId === show.id));
   const anotherShowLive = liveShows.length === 1 && liveShows[0].id !== effectiveId;
-  const studioPicker = <select aria-label="الاستديو" className="min-h-11 max-w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+  const studioPicker = <select aria-label="الاستديو" className={isMidone
+    ? 'min-h-11 max-w-full rounded-xl border border-slate-700 bg-air-card px-3 text-sm text-slate-100'
+    : 'min-h-11 max-w-full rounded-xl border border-slate-300 bg-white px-3 text-sm'}
     value={studio} onChange={event => {
       setStudio(event.target.value);
       if (episode && event.target.value && studioOf(episode) !== event.target.value) onSelectShow('');
@@ -259,10 +262,24 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
 
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs flex flex-wrap items-end justify-between gap-3 sm:items-center">
+      <div className={isMidone
+        ? 'midone-studio-controls theme-fixed rounded-2xl border border-slate-800/90 bg-air-panel text-slate-100 p-3 shadow-md flex flex-wrap items-end justify-between gap-3 sm:items-center'
+        : 'rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs flex flex-wrap items-end justify-between gap-3 sm:items-center'}>
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
+          {isMidone && (
+            <button
+              type="button"
+              onClick={() => navigateTo.emit('/')}
+              className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-700 bg-air-card hover:bg-slate-800 text-slate-100 text-xs font-bold transition-colors whitespace-nowrap"
+            >
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              العودة إلى النظام
+            </button>
+          )}
           {studioPicker}
-          <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle} className="min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold bg-white">
+          <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle} className={isMidone
+            ? 'min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-700 rounded-xl text-xs font-semibold bg-air-card text-slate-100'
+            : 'min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold bg-white'}>
             <option value="">اختر العرض</option>
             {available
               .map((e) => (
@@ -283,15 +300,21 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
             </button>
           )}
         </div>
-        <label className="grid min-w-0 max-w-full flex-1 gap-1 text-xs font-semibold text-slate-700 sm:flex sm:flex-none sm:items-center sm:gap-2 sm:text-sm">
+        <label className={isMidone
+          ? 'grid min-w-0 max-w-full flex-1 gap-1 text-xs font-semibold text-slate-200 sm:flex sm:flex-none sm:items-center sm:gap-2 sm:text-sm'
+          : 'grid min-w-0 max-w-full flex-1 gap-1 text-xs font-semibold text-slate-700 sm:flex sm:flex-none sm:items-center sm:gap-2 sm:text-sm'}>
           ملف عرض هذه النافذة
           <select value={profile.id} disabled={!profile.available} onChange={event => profile.select(event.target.value)}
-            className="min-h-11 w-full min-w-0 max-w-full rounded-xl border border-slate-300 bg-white px-3 text-base focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 sm:w-auto sm:text-sm">
+            className={isMidone
+              ? 'min-h-11 w-full min-w-0 max-w-full rounded-xl border border-slate-700 bg-air-card text-slate-100 px-3 text-base focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 sm:w-auto sm:text-sm'
+              : 'min-h-11 w-full min-w-0 max-w-full rounded-xl border border-slate-300 bg-white px-3 text-base focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 sm:w-auto sm:text-sm'}>
             <option value="">بلا ملف · عرض مؤقت</option>
             {STUDIO_DISPLAY_PROFILES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
-        <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-blue-700 text-xs font-bold transition-colors">
+        <button type="button" onClick={toggleFullscreen} className={isMidone
+          ? 'min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-700 bg-air-card hover:bg-slate-800 text-slate-100 text-xs font-bold transition-colors'
+          : 'min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-blue-700 text-xs font-bold transition-colors'}>
           {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
           {isFullscreen ? 'خروج من ملء الشاشة' : 'ملء الشاشة'}
         </button>

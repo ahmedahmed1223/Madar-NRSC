@@ -1,11 +1,13 @@
 import React from 'react';
-import { AssistantEntry } from '../aiWorkspace/AssistantEntry';
+import { AssistantEntry, AssistantEntryContext } from '../aiWorkspace/AssistantEntry';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import {
   ArrowLeftRight,
   Bot,
   CheckCircle,
   Clock,
   Copy,
+  MessagesSquare,
   Settings2,
   Sparkles,
   Wand2,
@@ -76,6 +78,8 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
   copiedPrompter,
   onCopyPrompterText,
 }) => {
+  const { isMidone } = useUiStyle();
+  const openAssistantMode = React.useContext(AssistantEntryContext);
   const aiToolsRef = React.useRef<HTMLDetailsElement>(null);
   const [aiToolsOpen, setAiToolsOpen] = React.useState(false);
 
@@ -138,7 +142,7 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
 
       {/* Broadcast Helper Tools */}
       <div className="flex flex-wrap items-start gap-2">
-      {canUseEditorialAi && <AssistantEntry />}
+      {canUseEditorialAi && !isMidone && <AssistantEntry />}
       {canUseEditorialAi && (
         <button type="button" aria-expanded={assistantOpen} onClick={onOpenAiCopilot} disabled={!canEditContent || saving}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-800 hover:border-blue-400 aria-expanded:bg-blue-700 aria-expanded:text-white disabled:opacity-40"
@@ -146,13 +150,29 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
           <Bot className="size-4" aria-hidden="true" />المساعد الذكي
         </button>
       )}
-      {canUseEditorialAi && onOpenAiTool && (
+      {canUseEditorialAi && (onOpenAiTool || (isMidone && openAssistantMode)) && (
         <details ref={aiToolsRef} onToggle={(event) => setAiToolsOpen(event.currentTarget.open)} className="relative min-w-0" data-ai-tools>
           <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
             <Wand2 className="size-4 text-blue-700" aria-hidden="true" /> أدوات الذكاء الاصطناعي
           </summary>
           <ul className="absolute start-0 z-20 mt-1 w-72 max-w-[calc(100vw-2rem)] space-y-0.5 rounded-lg border border-slate-200 bg-white p-1 shadow-lg" aria-label="أدوات الذكاء الاصطناعي">
-            {AI_TOOLS.map(tool => <li key={tool.label}>
+            {isMidone && openAssistantMode && <>
+              <li>
+                <button type="button" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); openAssistantMode('free'); }}
+                  className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-1.5 text-start hover:bg-blue-50 focus-visible:ring-2">
+                  <MessagesSquare className="size-4 shrink-0 text-slate-600" aria-hidden="true" />
+                  <span><span className="block text-sm font-semibold text-slate-900">الوضع الحر</span><span className="block text-2xs text-slate-600">محادثة مفتوحة مع مساعد مدار</span></span>
+                </button>
+              </li>
+              <li className="border-b border-slate-100 pb-0.5">
+                <button type="button" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); openAssistantMode('proactive'); }}
+                  className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-1.5 text-start hover:bg-blue-50 focus-visible:ring-2">
+                  <Sparkles className="size-4 shrink-0 text-blue-700" aria-hidden="true" />
+                  <span><span className="block text-sm font-semibold text-slate-900">الوضع الاستباقي</span><span className="block text-2xs text-slate-600">اقتراحات ذكية مبنية على هذا الخبر</span></span>
+                </button>
+              </li>
+            </>}
+            {onOpenAiTool && AI_TOOLS.map(tool => <li key={tool.label}>
               <button type="button" disabled={!canEditContent || saving}
                 onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); onOpenAiTool(tool.mode, tool.full); }}
                 className="block min-h-11 w-full rounded-md px-3 py-1.5 text-start hover:bg-blue-50 focus-visible:ring-2 disabled:opacity-40">
