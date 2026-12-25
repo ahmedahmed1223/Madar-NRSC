@@ -1,3 +1,9 @@
+import { RosterCenterPanel } from '../components/roster/RosterCenterPanel';
+import type { RosterCenterResponse } from '../shared/rosterCenter';
+import { departmentIdOf, departmentsOf } from '../shared/departments';
+import { stationsOf } from '../shared/stations';
+import { confirmUnsavedDiscard } from '../hooks/useUnsavedChangesGuard';
+import { PersonalRosterSwapPanel } from '../components/roster/RosterSwapPanel';
 import { RosterLeavePanel, useRosterLeaves, useRosterAvailability } from '../components/roster/RosterLeavePanel';
 import { useEffect, useState } from 'react';
 import { PersonalRosterPanel, useRosterPeriod, type PersonalRosterDisplay } from '../components/roster/PersonalRosterPanel';
@@ -38,6 +44,31 @@ export function OfflineMyRosterView({ vault, revision }: { vault: OfflineWorkLog
 
   const result = hasVaultSession(vault) && snapshot?.key === scope ? snapshot.result : undefined;
   return <PersonalRosterPanel calendar={calendar} zone={zone} result={result} embedded />;
+}
+
+/** Only a server-confirmed department delegate sees this extra entry point. */
+function DelegateRosterCenter({ currentUser, zone, today, online }: { currentUser: User; zone: string; today: string; online: boolean }) {
+  const settings = apiService.getSettings();
+  const departments = departmentsOf(settings);
+  const department = departments.find(item => item.id === departmentIdOf(currentUser, departments));
+  const station = stationsOf(settings).find(item => item.id === currentUser.stationId);
+  const [scope, setScope] = useState('');
+  const [open, setOpen] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const key = `${currentUser.id}:${department?.id}:${station?.id}`;
+  useEffect(() => {
+    if (!online || !department || !station) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ stationId: station.id, departmentId: department.id, from: today, to: today });
+    void apiFetch<RosterCenterResponse>('/api/v1/roster-center?' + query, { signal: controller.signal }).then(result => {
+      if (!controller.signal.aborted) setScope(!result.canManagePolicy && result.policy.delegateUserIds.includes(currentUser.id) ? key : '');
+    }).catch(() => { if (!controller.signal.aborted) setScope(''); });
+    return () => controller.abort();
+  }, [key, department?.id, station?.id, today, online, currentUser.id]);
+  return scope === key && department && station ? <section className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-label="تفويض مركز الدوام">
+    <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-bold">تفويض تخطيط دوام القسم</h2><p className="text-sm text-slate-600">يمكن إعداد المسودات ضمن التفويض، والنشر بيد المدير.</p></div><button className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold" type="button" aria-expanded={open} onClick={async () => { if (!open || await confirmUnsavedDiscard(dirty)) setOpen(!open); }}>{open ? 'إغلاق المركز' : 'فتح مركز الدوام'}</button></div>
+    {open && <RosterCenterPanel key={key} departmentId={department.id} departmentName={department.name} stations={[station]} preferredStationId={station.id} zone={zone} viewerId={currentUser.id} onDirtyChange={setDirty} />}
+  </section> : null;
 }
 
 export function MyRosterView({ currentUser }: { currentUser: User }) {
@@ -130,6 +161,8 @@ export function MyRosterView({ currentUser }: { currentUser: User }) {
     </section>}
     <PersonalRosterPanel calendar={calendar} zone={zone} result={current} approvedLeaves={availability.rows.filter(row=>row.userId===userId)}
       retry={isOnline ? () => { setSnapshot(undefined); setRefresh(value => value + 1); } : undefined} />
+    <DelegateRosterCenter currentUser={currentUser} zone={zone} today={calendar.today} online={isOnline} />
+    <PersonalRosterSwapPanel userId={userId} from={from} to={to} online={isOnline} onChanged={() => setRefresh(value => value + 1)} />
     <RosterLeavePanel query={leaveQuery} today={calendar.today} onChanged={availability.refresh} />
   </>;
 }

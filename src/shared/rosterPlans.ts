@@ -9,6 +9,9 @@ export const MAX_ROSTER_INTERVAL_WEEKS = 52;
 export const MAX_ROSTER_PLAN_SLOTS = 40;
 export const MAX_ROSTER_SHIFT_LABEL = 80;
 
+export const ROSTER_SHIFT_CATEGORIES = { standard:'عادية', night:'ليلية', emergency:'طارئة', remote:'عن بُعد' } as const;
+export type RosterShiftCategory = keyof typeof ROSTER_SHIFT_CATEGORIES;
+
 export interface RosterShiftType {
   kind: 'shift';
   id: string;
@@ -17,6 +20,7 @@ export interface RosterShiftType {
   label: string;
   start: string;
   end: string;
+  category?: RosterShiftCategory;
   archived?: boolean;
 }
 
@@ -69,6 +73,7 @@ export function rosterPlanRecordError(value: unknown): string | null {
     return 'معرّف الوردية أو القسم أو المحطة غير صالح.';
   }
   if (value.kind === 'shift') {
+    if (value.category !== undefined && (typeof value.category !== 'string' || !Object.hasOwn(ROSTER_SHIFT_CATEGORIES, value.category))) return 'تصنيف الوردية غير صالح.';
     if (value.archived !== undefined && typeof value.archived !== 'boolean') return 'حالة أرشفة الوردية غير صالحة.';
     return hoursError(value);
   }

@@ -1,3 +1,6 @@
+import { CustomReportsView, canBuildCustomReports } from '../components/reports/CustomReportsView';
+import { QualityReportsView, canOpenQualityReports } from '../components/reports/QualityReportsView';
+import { HrReportsView, canOpenHrReports } from '../components/reports/HrReportsView';
 import { WorkLogPanel } from '../components/tasks/WorkLogPanel';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { WorkFocusUsageReportView } from '../components/reports/WorkFocusUsageReportView';
@@ -9,6 +12,8 @@ import { AR, countLabel as countOf } from '../shared/arabicPlural';
 import { downloadCsv } from '../services/csvExport';
 import { previewWorkspacePage } from '../services/documents/printPreview';
 import { navigateTo } from '../services/uiEvents';
+import { isReportSection, REPORT_SECTION_LABELS, type ReportSection } from '../services/router';
+import { Breadcrumbs } from '../components/layout/Breadcrumbs';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { stationName, stationsOf } from '../shared/stations';
@@ -24,12 +29,12 @@ import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { useCompleteCollections, CollectionCompletenessNotice } from '../hooks/useCompleteCollections';
 import type { NewsReport } from '../shared/newsReport';
-import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download, Scale, NotebookPen, Target, Bot } from 'lucide-react';
+import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download, Scale, NotebookPen, Target, Bot, ShieldCheck } from 'lucide-react';
 import { Episode, Guest, Category } from '../types';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
 import { ReportBarChart } from '../components/reports/ReportBarChart';
 
-const REPORT_LINK = 'inline-flex min-w-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 sm:px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 motion-safe:transition-colors max-sm:last:odd:col-span-full';
+
 const PERIODS = [
   { id: 'today', name: 'اليوم' },
   { id: 'week', name: 'آخر 7 أيام' },
@@ -73,17 +78,18 @@ interface ReportsViewProps {
   guests: Guest[];
   categories: Category[];
   onOpenNews: (id: string) => void;
+  reportSection?: string | null;
 }
 
 export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   const currentUser = apiService.getCurrentUser();
+  const { isClassic } = useUiStyle();
   const refresh = useLiveData(['users', 'roles', 'settings']);
   const canRead = RbacService.canViewAiUsageReport(currentUser);
   const canExport = RbacService.hasPermission(currentUser, 'reports.export');
   const scope = JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId]);
   const check = scope + ':' + refresh;
   const [availability, setAvailability] = useState<{ check: string; available: boolean }>();
-  const [openedScope, setOpenedScope] = useState<string>();
   useEffect(() => {
     if (!canRead) return;
     const controller = new AbortController();
@@ -98,32 +104,74 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   }, [canRead, check]);
 
   const available = canRead && availability?.check === check && availability.available;
-  const aiOnly = !canExport || (openedScope === scope && available);
-  if (aiOnly) return <div className="space-y-4">
-    <div className="workspace-heading">
+  const requested = isReportSection(props.reportSection) ? props.reportSection : null;
+  const go = (section?: ReportSection) => navigateTo.emit(section ? '/reports/' + section : '/reports');
+  const back = () => go();
+  const options: { id: ReportSection | 'overview'; label: string; icon: React.ElementType; show: boolean }[] = [
+    { id: 'overview', label: 'نظرة عامة', icon: BarChart3, show: canExport },
+    { id: 'custom', label: REPORT_SECTION_LABELS.custom, icon: BarChart3, show: canExport && canBuildCustomReports(currentUser) },
+    { id: 'quality', label: REPORT_SECTION_LABELS.quality, icon: ShieldCheck, show: canExport && canOpenQualityReports(currentUser) },
+    { id: 'hr', label: REPORT_SECTION_LABELS.hr, icon: Users, show: canExport && canOpenHrReports(currentUser) },
+    { id: 'work-log', label: REPORT_SECTION_LABELS['work-log'], icon: NotebookPen, show: canExport && RbacService.canOpenScreen(currentUser, 'work-log-reports') },
+    { id: 'work-focus', label: REPORT_SECTION_LABELS['work-focus'], icon: Target, show: canExport },
+    { id: 'ai', label: REPORT_SECTION_LABELS.ai, icon: Bot, show: available },
+  ];
+  const visible = options.filter(option => option.show);
+  const active = requested ?? (canExport ? 'overview' : 'ai');
+  const permitted = visible.some(option => option.id === active);
+  const activeOption = options.find(option => option.id === active);
+  const buttonClass = 'inline-flex min-h-11 min-w-0 items-center justify-start gap-2 rounded-lg border px-3 py-2 text-xs sm:text-sm font-semibold leading-snug motion-safe:transition-colors';
+  let content: React.ReactNode;
+  if (active === 'ai' && canRead && (!canExport || requested === 'ai')) {
+    content = <div className="space-y-4">
+      <div className="workspace-heading">
+        <h1 className="text-xl font-bold text-slate-900">التقارير</h1>
+        {canExport && <button type="button" className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50" onClick={back}>العودة إلى التقارير</button>}
+      </div>
+      {available ? <AiAdminUsageReport key={check} /> : <p role="status" className="text-sm text-slate-700">
+        {availability?.check !== check ? 'جارٍ التحقق من إتاحة تقرير استخدام المساعد…' : 'تقرير استخدام المساعد غير متاح لحسابك حاليًا.'}
+      </p>}
+    </div>;
+  } else if (!permitted) {
+    content = <div className="rounded-xl border border-slate-200 bg-white p-4">
       <h1 className="text-xl font-bold text-slate-900">التقارير</h1>
-      {canExport && <button type="button"
-        className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
-        onClick={() => setOpenedScope(undefined)}>العودة إلى التقارير</button>}
-    </div>
-    {available ? <AiAdminUsageReport key={check} /> : <p role="status" className="text-sm text-slate-700">
-      {canRead && availability?.check !== check ? 'جارٍ التحقق من إتاحة تقرير استخدام المساعد…' : 'تقرير استخدام المساعد غير متاح لحسابك حاليًا.'}
-    </p>}
-  </div>;
+      <p role="status" className="mt-2 text-sm text-slate-700">هذا التقرير غير متاح لحسابك حاليًا. اختر تقريرًا مسموحًا من أقسام التقارير.</p>
+    </div>;
+  } else if (active === 'custom') content = <CustomReportsView key={scope} categories={props.categories || []} onBack={back} />;
+  else if (active === 'quality') content = <QualityReportsView key={check} onBack={back} />;
+  else if (active === 'hr') content = <HrReportsView key={check} onBack={back} />;
+  else if (active === 'work-log') content = <WorkLogPanel reportOnly onClose={back} />;
+  else if (active === 'work-focus') content = <WorkFocusUsageReportView key={scope} onBack={back} canExport={canExport} />;
+  else content = <NewsroomReportsView {...props} />;
 
-  return <NewsroomReportsView {...props} onOpenAiUsage={available ? () => setOpenedScope(scope) : undefined} />;
+  return <div className="min-w-0 space-y-4">
+    <div className="no-print min-w-0">
+      <Breadcrumbs items={requested && permitted && activeOption
+        ? [{ label: 'التقارير', onClick: back }, { label: activeOption.label }]
+        : [{ label: 'التقارير' }]} />
+      {visible.length > 0 && <nav aria-label="أقسام التقارير" className="workspace-actions flex min-w-0 flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-2">
+        {visible.map(({ id, label, icon: Icon }) => <button type="button" key={id}
+          className={buttonClass + (id === active ? ' border-blue-300 bg-blue-50 text-blue-800' : ' border-transparent text-slate-700 hover:border-slate-200 hover:bg-slate-50')}
+          aria-current={id === active ? 'page' : undefined} onClick={() => go(id === 'overview' ? undefined : id)}>
+          <Icon size={16} className="shrink-0" aria-hidden="true" /><span className="min-w-0">{label}</span>
+        </button>)}
+      </nav>}
+      {canExport && <div role="group" aria-label="تقارير مرتبطة" className="mt-2 flex flex-wrap gap-1.5">
+        {RbacService.canOpenScreen(currentUser, 'roster') && <button type="button" className={buttonClass + ' border-slate-200 bg-white text-slate-700 hover:bg-slate-50'} onClick={() => navigateTo.emit('/roster')}><Calendar size={16} className="shrink-0" aria-hidden="true"/>جدول الدوام والتغطية</button>}
+        {!isClassic && RbacService.canOpenScreen(currentUser, 'workload') && <button type="button" className={buttonClass + ' border-slate-200 bg-white text-slate-700 hover:bg-slate-50'} onClick={() => navigateTo.emit('/workload')}><Scale size={16} className="shrink-0" aria-hidden="true"/>أعباء العمل والأداء</button>}
+      </div>}
+    </div>
+    {content}
+  </div>;
 };
 
-const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => void }> = ({
+const NewsroomReportsView: React.FC<ReportsViewProps> = ({
   episodes = [],
   guests = [],
   categories = [],
   onOpenNews,
-  onOpenAiUsage,
 }) => {
   const { isClassic } = useUiStyle();
-  const [showWorkLog, setShowWorkLog] = useState(false);
-  const [showFocusUsage, setShowFocusUsage] = useState(false);
   const [selectedPeriod, setSelectedPeriod] = useState<'today' | 'week' | 'month' | 'all'>('all');
   const completeness = useCompleteCollections(["productionCards", "episodes", "guests"]);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -292,9 +340,6 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
     downloadCsv(`nrcs_performance_report_${selectedPeriod}_${categorySlug}_${selectedStation === 'ALL' ? 'all' : selectedStation.replace(':', '-')}_${localDateString()}.csv`, csvRows);
   };
 
-  if (showFocusUsage) return <WorkFocusUsageReportView key={currentUser.id}
-    onBack={() => setShowFocusUsage(false)} canExport={RbacService.hasPermission(currentUser, 'reports.export')} />;
-  if (showWorkLog) return <WorkLogPanel reportOnly onClose={() => setShowWorkLog(false)} />;
   return (
     <div data-midone-daily="reports" className="space-y-4 sm:space-y-6">
       <CollectionCompletenessNotice state={completeness} label="الحلقات والضيوف والتكليفات" />
@@ -316,21 +361,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
           <p className="max-sm:sr-only text-xs text-slate-600 mt-1">
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>
-          <div role="group" aria-label="تقارير أخرى" className="workspace-actions mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-            {!isClassic && RbacService.canOpenScreen(currentUser, 'workload') && (
-              <button type="button" className={REPORT_LINK}
-                onClick={() => navigateTo.emit('/workload')}><Scale size={16} aria-hidden="true" />أعباء العمل والأداء</button>
-            )}
-            {RbacService.canOpenScreen(currentUser, 'work-log-reports') && (
-              <button type="button" className={REPORT_LINK}
-                onClick={() => setShowWorkLog(true)}><NotebookPen size={16} aria-hidden="true" />تقارير سجل العمل</button>
-            )}
-            <button type="button" className={REPORT_LINK}
-              onClick={() => setShowFocusUsage(true)}><Target size={16} aria-hidden="true" />تقرير استخدام المحددات</button>
-            {onOpenAiUsage && <button type="button"
-              className={REPORT_LINK}
-              onClick={onOpenAiUsage}><Bot size={16} aria-hidden="true" />استخدام المساعد</button>}
-          </div>
+
         </div>
 
         <div role="group" aria-label="تصدير وطباعة التقرير" className="workspace-actions grid w-full grid-cols-2 gap-2 sm:w-auto sm:flex sm:flex-wrap [&>button]:justify-center max-sm:[&>button]:px-2">

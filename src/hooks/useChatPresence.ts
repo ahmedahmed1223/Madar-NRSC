@@ -11,10 +11,11 @@ export function useChatPresenceHeartbeat(userId: string | undefined, allowed: bo
   const { isOnline } = useOnlineStatus();
   useEffect(() => {
     if (!userId || !allowed || !sharesPresence || !isOnline) return;
+    let disposed = false;
     let lastRequest = 0;
     let controller: AbortController | undefined;
     const send = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - lastRequest < CHAT_PRESENCE_HEARTBEAT_MS / 2) return;
+      if (disposed || document.visibilityState !== 'visible' || Date.now() - lastRequest < CHAT_PRESENCE_HEARTBEAT_MS / 2) return;
       lastRequest = Date.now();
       if (controller) return;
       controller = new AbortController();
@@ -22,10 +23,12 @@ export function useChatPresenceHeartbeat(userId: string | undefined, allowed: bo
         method: 'POST', json: {}, signal: controller.signal,
       }).catch(() => {}).finally(() => { controller = undefined; });
     };
-    const initial = window.setTimeout(send, 80);
+    const initial = window.setTimeout(send, 250);
     const timer = window.setInterval(send, CHAT_PRESENCE_HEARTBEAT_MS);
     document.addEventListener('visibilitychange', send);
     return () => {
+      disposed = true;
+      // Prevent a late 401/403 from a prior account from affecting the next session.
       controller?.abort();
       window.clearTimeout(initial);
       window.clearInterval(timer);

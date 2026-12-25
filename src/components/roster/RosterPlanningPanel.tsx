@@ -7,7 +7,7 @@ import { confirmDialog, confirmNamedChanges } from '../../services/dialogs';
 import { addDaysIso, arabicDate } from '../../shared/dates';
 import { newId } from '../../shared/ids';
 import { SHIFTS } from '../../shared/roster';
-import type { RosterPlan, RosterShiftType } from '../../shared/rosterPlans';
+import { ROSTER_SHIFT_CATEGORIES, type RosterPlan, type RosterShiftCategory, type RosterShiftType } from '../../shared/rosterPlans';
 import type { Station } from '../../shared/stations';
 import { FilterTabs } from '../common/FilterTabs';
 import { rosterButton, rosterEndNote, rosterInput, rosterLabel, rosterPanel, rosterPrimary, RosterPlanEditor } from './RosterPlanEditor';
@@ -16,8 +16,8 @@ type Tab = 'plans' | 'shifts';
 type PlanDraft = { value: RosterPlan; mode: 'create' | 'edit' | 'revision'; versionOf?: RosterPlan };
 const TABS = [{ id: 'plans', label: 'خطط التكرار' }, { id: 'shifts', label: 'ساعات الورديات' }] as const;
 
-export function RosterPlanningPanel({ departmentId, departmentName, stations, preferredStationId, users, today }: {
-  departmentId: string; departmentName: string; stations: Station[]; preferredStationId?: string; users: User[]; today: string;
+export function RosterPlanningPanel({ departmentId, departmentName, stations, preferredStationId, onStationChange, users, today }: {
+  departmentId: string; departmentName: string; stations: Station[]; preferredStationId?: string; onStationChange?: (id: string) => void; users: User[]; today: string;
 }) {
   const [tab, setTab] = useState<Tab>('plans');
   const [stationChoice, setStationChoice] = useState(preferredStationId ?? '');
@@ -25,7 +25,7 @@ export function RosterPlanningPanel({ departmentId, departmentName, stations, pr
   const [shiftDraft, setShiftDraft] = useState<RosterShiftType | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const station = stations.find(item => item.id === stationChoice) ?? stations[0];
+  const station = stations.find(item => item.id === (onStationChange ? preferredStationId : stationChoice)) ?? stations[0];
   if (!station) return <p role="status" className={rosterPanel}>لا توجد محطة متاحة لإعداد الدوام لهذا القسم.</p>;
   const stationId = station.id;
   const records = apiService.getRosterPlans().filter(item => item.departmentId === departmentId && item.stationId === stationId);
@@ -87,6 +87,7 @@ export function RosterPlanningPanel({ departmentId, departmentName, stations, pr
     if (old) {
       const changes = [];
       if (old.label !== value.label) changes.push('إعادة تسمية «' + old.label + '» إلى «' + value.label + '».');
+      if ((old.category ?? 'standard') !== (value.category ?? 'standard')) changes.push('تغيير نوع الوردية إلى ' + ROSTER_SHIFT_CATEGORIES[value.category ?? 'standard'] + '.');
       if (old.start !== value.start || old.end !== value.end) changes.push('تغيير ساعات «' + value.label + '» إلى ' + value.start + ' – ' + value.end + '.');
       if (changes.length && !await confirmNamedChanges(changes)) return;
     }
@@ -103,7 +104,7 @@ export function RosterPlanningPanel({ departmentId, departmentName, stations, pr
         <div><h2 id="recurring-roster-heading" className="text-lg font-bold">إعدادات الدوام المتكرر</h2>
           <p className="mt-1 text-sm text-slate-600">{departmentName}</p></div>
         <label className={rosterLabel + ' min-w-36'}>محطة الخطة<select className={rosterInput} value={stationId} disabled={busy || Boolean(selected || shiftDraft)} onChange={event => {
-          setStationChoice(event.target.value); setError('');
+          const id = event.target.value; if (onStationChange) onStationChange(id); else setStationChoice(id); setError('');
         }}>{stations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       </header>
       <FilterTabs<Tab> label="إعدادات الدوام" active={tab} tabs={[...TABS]} onChange={next => { setTab(next); setError(''); }} />
@@ -145,7 +146,7 @@ export function RosterPlanningPanel({ departmentId, departmentName, stations, pr
       {!shifts.length && <p className="text-sm text-slate-600">عرّف أوقات ورديات القسم لتستخدمها في الخطط.</p>}
       <ul className="divide-y divide-slate-200">{shifts.map(shift => <li key={shift.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
         <div className="min-w-0 break-words"><strong>{shift.label}</strong> · <bdi className="tabular-nums">{shift.start} – {shift.end}</bdi>
-          <span className="ms-2 text-xs text-slate-600">{[rosterEndNote(shift.start, shift.end), shift.archived && 'مؤرشفة'].filter(Boolean).join(' · ')}</span>
+          <span className="ms-2 text-xs text-slate-600">{[ROSTER_SHIFT_CATEGORIES[shift.category ?? 'standard'], rosterEndNote(shift.start, shift.end), shift.archived && 'مؤرشفة'].filter(Boolean).join(' · ')}</span>
         </div>
         <div className="flex flex-wrap gap-2">
           {!shift.archived && <button type="button" className={rosterButton} disabled={busy || Boolean(shiftDraft)} onClick={() => { setError(''); setShiftDraft(shift); }}>تعديل الساعات</button>}
@@ -154,6 +155,7 @@ export function RosterPlanningPanel({ departmentId, departmentName, stations, pr
       </li>)}</ul>
       {shiftDraft && <form className="space-y-3 border-t border-slate-200 pt-3" onSubmit={event => { event.preventDefault(); void changeShift(shiftDraft); }}>
         <fieldset disabled={busy} className="grid min-w-0 gap-2 sm:grid-cols-3">
+          <label className={rosterLabel}>نوع الوردية<select className={rosterInput} value={shiftDraft.category ?? 'standard'} onChange={event => setShiftDraft({ ...shiftDraft, category: event.target.value as RosterShiftCategory })}>{Object.entries(ROSTER_SHIFT_CATEGORIES).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
           <label className={rosterLabel}>اسم الوردية<input className={rosterInput} required maxLength={80} value={shiftDraft.label} onChange={event => setShiftDraft({ ...shiftDraft, label: event.target.value })} /></label>
           <label className={rosterLabel}>وقت البداية<input className={rosterInput} dir="ltr" type="time" required value={shiftDraft.start} onChange={event => setShiftDraft({ ...shiftDraft, start: event.target.value })} /></label>
           <label className={rosterLabel}>وقت النهاية<input className={rosterInput} dir="ltr" type="time" required value={shiftDraft.end} onChange={event => setShiftDraft({ ...shiftDraft, end: event.target.value })} /></label>

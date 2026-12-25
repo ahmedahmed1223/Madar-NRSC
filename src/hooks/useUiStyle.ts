@@ -26,6 +26,7 @@ export function useUiStyle() {
   return {
     style,
     isClassic: style === 'classic',
+    isMidone: style === 'midone',
     preference,
     organizationStyle,
     setPreference: setUiStylePreference,

@@ -1,6 +1,7 @@
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { arabicDate, fromLocalInputValue, stationTimeZone } from '../shared/dates';
 import { GuestLocalTime, guestZoneLabel } from '../components/episodes/GuestLocalTime';
+import { GregorianDateReadback } from '../components/common/GregorianDateReadback';
 import { availableGuest } from '../shared/guestAvailability';
 import { confirmDialog } from '../services/dialogs';
 import { matchesRecordQuery } from '../shared/search';
@@ -224,8 +225,8 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
 
   const availabilityFilters = (
     <div className="midone-guest-availability flex flex-wrap gap-3 text-xs font-bold text-slate-700">
-        <label className="grid min-w-0 max-w-full gap-1">لغة الضيف<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" value={languageFilter} onChange={e => setLanguageFilter(e.target.value)} /></label>
-        <label className="grid min-w-0 max-w-full gap-1">متاح بتوقيت المحطة ({guestZoneLabel(zone)})<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="datetime-local" value={requiredAt} onChange={e => setRequiredAt(e.target.value)} /></label>
+        <label className="grid min-w-0 max-w-full gap-1">لغة الضيف<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" placeholder={style === 'midone' ? 'مثال: العربية، الإنجليزية' : undefined} value={languageFilter} onChange={e => setLanguageFilter(e.target.value)} /></label>
+        <label className="grid min-w-0 max-w-full gap-1">متاح بتوقيت المحطة ({guestZoneLabel(zone)})<input className="min-h-11 w-full min-w-0 max-w-full rounded-lg border px-2" type="datetime-local" aria-describedby="guest-availability-date-readback" value={requiredAt} onChange={e => setRequiredAt(e.target.value)} /><GregorianDateReadback id="guest-availability-date-readback" value={requiredAt} withTime /></label>
         {requiredAt && <span className="self-center">يشمل من سُجّلت أوقات توفّرهم فقط.</span>}
       </div>
   );

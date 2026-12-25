@@ -19,7 +19,7 @@ import {
 	Send,
 	X,
 } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "../../services/clipboard";
 import { notify } from "../../services/notify";
 import { QuickSuggestions } from "./QuickSuggestions";
@@ -37,6 +37,8 @@ import { WorkspaceTemplates } from "./WorkspaceTemplates";
 import { checkEditorialStyleCompliance } from "../../shared/editorialStyleCheck";
 import type { StylebookRules } from "../../shared/editorialStylebook";
 import { trapTab } from "../../shared/focus";
+import { useUiStyle } from "../../hooks/useUiStyle";
+import { otherWorkspaceDocks, placeWorkspaceDock, workspaceFloatingArea } from "../layout/workspaceFloatingGeometry";
 import "./AiWorkspaceDock.css";
 
 export type AiWorkspacePresentation = "quick" | "compact" | "panel" | "full";
@@ -195,11 +197,19 @@ export function clampLauncherPosition(
 	height: number,
 	viewportWidth: number,
 	viewportHeight: number,
+	bottomInset = 0,
 ) {
+	const safeBottom = Math.max(0, bottomInset);
 	return {
 		x: Math.min(Math.max(0, x), Math.max(0, viewportWidth - width)),
-		y: Math.min(Math.max(0, y), Math.max(0, viewportHeight - height)),
+		y: Math.min(Math.max(0, y), Math.max(0, viewportHeight - height - safeBottom)),
 	};
+}
+
+function launcherBottomInset() {
+	if (typeof window === "undefined" || typeof document === "undefined") return 0;
+	const isMidone = document.documentElement.dataset.uiStyle === "midone";
+	return isMidone && window.innerWidth < 768 ? 72 : 0;
 }
 
 export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
@@ -254,6 +264,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		bridgePrompt,
 		onBridgePromptApplied,
 	} = props;
+	const { isMidone } = useUiStyle();
 	const hasStyleRules = useMemo(() => !!stylebook && Object.values(stylebook).some(v => Array.isArray(v) ? v.length > 0 : v === true), [stylebook]);
 	const preferenceStorageScope = preferenceScope ?? dbScope;
 	const list = useAiWorkspaceThreads(
@@ -407,6 +418,41 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			setLauncherPosition(null);
 		}
 	}, [userId, preferenceStorageScope]);
+	const [launcherSlot, setLauncherSlot] = useState<HTMLElement | null>(() =>
+		typeof document === "undefined"
+			? null
+			: document.getElementById("workspace-ai-entry"),
+	);
+	useLayoutEffect(() => {
+		if (typeof document === "undefined" || isBroadcastScreen || isHidden || presentation !== "quick") return;
+		const scroll = document.querySelector(".app-scroll");
+		let header: Element | null = null;
+		const resolveSlot = () => {
+			const next = document.getElementById("workspace-ai-entry");
+			setLauncherSlot((prev) => (prev === next ? prev : next));
+		};
+		resolveSlot();
+		if (!scroll || typeof MutationObserver === "undefined") return;
+		// Observe direct shell children for header replacement, and only the
+		// header subtree for its slot. Live workspace DOM updates are unrelated.
+		const observer = new MutationObserver(() => {
+			const nextHeader = scroll.querySelector(".workspace-topbar");
+			if (nextHeader !== header) observeHeader();
+			resolveSlot();
+		});
+		const observeHeader = () => {
+			observer.disconnect();
+			header = scroll.querySelector(".workspace-topbar");
+			observer.observe(scroll, { childList: true });
+			if (header) observer.observe(header, { childList: true, subtree: true });
+		};
+		observeHeader();
+		return () => observer.disconnect();
+	}, [isBroadcastScreen, isHidden, presentation]);
+	// A custom position may not cover the fixed workspace toolbar, bottom navigation or notes dock.
+	const constrainLauncher = (x: number, y: number, width: number, height: number) =>
+		isMidone ? placeWorkspaceDock({ x, y, width, height }, workspaceFloatingArea(), otherWorkspaceDocks('assistant'))
+			: clampLauncherPosition(x, y, width, height, launcherAreaWidth(), window.innerHeight, launcherBottomInset());
 	const positionedLauncher = Boolean(launcherPosition);
 	useEffect(() => {
 		const button = launcherRef.current;
@@ -418,8 +464,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			if (!rect.width || !rect.height) return;
 			setLauncherPosition((current) => {
 				if (!current) return current;
-				const next = clampLauncherPosition(current.x, current.y, rect.width, rect.height,
-					launcherAreaWidth(), window.innerHeight);
+				const next = constrainLauncher(current.x, current.y, rect.width, rect.height);
 				return current.x === next.x && current.y === next.y ? current : next;
 			});
 		};
@@ -428,12 +473,13 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		observer?.observe(button);
 		const rail = document.getElementById("workspace-navigation");
 		if (rail) observer?.observe(rail);
+		if (isMidone) for (const node of document.querySelectorAll(".workspace-topbar, .workspace-mobile-nav, .app-scroll")) observer?.observe(node);
 		window.addEventListener("resize", keepOnScreen);
 		return () => {
 			observer?.disconnect();
 			window.removeEventListener("resize", keepOnScreen);
 		};
-	}, [positionedLauncher, presentation, isHidden, isBroadcastScreen]);
+	}, [positionedLauncher, presentation, isHidden, isBroadcastScreen, isMidone]);
 	const saveLauncherPosition = (next: { x: number; y: number }) => {
 		setLauncherPosition(next);
 		try {
@@ -445,15 +491,24 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			/* position preference is optional */
 		}
 	};
+	const resetLauncherPosition = () => {
+		setLauncherPosition(null);
+		try {
+			localStorage.removeItem(
+				launcherPositionKey(userId, preferenceStorageScope),
+			);
+		} catch {
+			/* The header position still applies for this session. */
+		}
+		setLauncherAnnouncement("عاد زر مساعد مدار إلى شريط الأدوات.");
+	};
 	const moveLauncher = (x: number, y: number, announce = false) => {
 		const rect = launcherRef.current?.getBoundingClientRect();
-		const next = clampLauncherPosition(
+		const next = constrainLauncher(
 			x,
 			y,
 			rect?.width ?? 168,
 			rect?.height ?? 52,
-			launcherAreaWidth(),
-			window.innerHeight,
 		);
 		saveLauncherPosition(next);
 		if (announce)
@@ -483,15 +538,13 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		if (!drag || drag.pointerId !== event.pointerId) return;
 		const dx = event.clientX - drag.startX;
 		const dy = event.clientY - drag.startY;
-		if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+		if (!drag.moved && Math.hypot(dx, dy) < (isMidone ? 10 : 5)) return;
 		drag.moved = true;
-		const next = clampLauncherPosition(
+		const next = constrainLauncher(
 			drag.x + dx,
 			drag.y + dy,
 			event.currentTarget.offsetWidth,
 			event.currentTarget.offsetHeight,
-			launcherAreaWidth(),
-			window.innerHeight,
 		);
 		setLauncherPosition(next);
 	};
@@ -500,13 +553,11 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		if (!drag || drag.pointerId !== event.pointerId) return;
 		if (drag.moved) {
 			const rect = event.currentTarget.getBoundingClientRect();
-			const next = clampLauncherPosition(
+			const next = constrainLauncher(
 				drag.x + event.clientX - drag.startX,
 				drag.y + event.clientY - drag.startY,
 				rect.width,
 				rect.height,
-				launcherAreaWidth(),
-				window.innerHeight,
 			);
 			saveLauncherPosition(next);
 			suppressLauncherClick.current = true;
@@ -521,10 +572,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	) => {
 		if (event.altKey && event.key === "Home") {
 			event.preventDefault();
-			setLauncherPosition(null);
-			try { localStorage.removeItem(launcherPositionKey(userId, preferenceStorageScope)); }
-			catch { /* The header position still applies for this session. */ }
-			setLauncherAnnouncement("عاد زر مساعد مدار إلى شريط الأدوات.");
+			resetLauncherPosition();
 			return;
 		}
 		if (
@@ -760,6 +808,15 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	};
 	if (isBroadcastScreen || isHidden) return null;
 	if (presentation === "quick") {
+		const resetPosition = launcherPosition && typeof window !== "undefined" && isMidone
+			? (() => {
+				const area = workspaceFloatingArea();
+				const launcher = launcherRef.current?.getBoundingClientRect();
+				const h = launcher?.height || 44, w = launcher?.width || 46;
+				return placeWorkspaceDock({ x: launcherPosition.x, y: launcherPosition.y+h+4, width: 132, height: 44 }, area,
+					[...otherWorkspaceDocks('assistant'), { ...launcherPosition, width:w, height:h }]);
+			})()
+			: { x: 0, y: 0 };
 		const launcher = (
 			<>
 				<button
@@ -790,13 +847,25 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					<MessageSquarePlus aria-hidden="true" size={21} />
 					<span>مساعد مدار</span>
 				</button>
+				{isMidone && launcherPosition && (
+					<button
+						type="button"
+						className="aiw-launcher-dock-reset"
+						style={{ left: resetPosition.x, top: resetPosition.y }}
+						aria-label="إرساء مساعد مدار في الشريط"
+						title="إعادة زر مساعد مدار إلى الشريط العلوي"
+						onClick={resetLauncherPosition}
+					>
+						<RotateCcw aria-hidden="true" size={13} />
+						<span>إرساء في الشريط</span>
+					</button>
+				)}
 				<span className="aiw-sr-only" aria-live="polite">
 					{launcherAnnouncement}
 				</span>
 			</>
 		);
-        const slot = typeof document === 'undefined' ? null : document.getElementById('workspace-ai-entry');
-        return slot ? createPortal(launcher, slot) : launcher;
+        return launcherSlot ? createPortal(launcher, launcherSlot) : launcher;
     }
     return (
         <>

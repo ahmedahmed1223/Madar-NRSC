@@ -21,9 +21,9 @@ export const NAV_SECTIONS: Record<NavSectionId, NavSection> = {
   programs: { id: 'programs', label: 'البرامج', items: ['programmes-preparation', 'episodes', 'programs', 'calendar', 'guests'] },
   air: { id: 'air', label: 'الهواء والاستديو', items: ['on-air', 'studio-screen', 'wallboard'] },
   resources: { id: 'resources', label: 'الوسائط والموارد', items: ['media', 'media-storage', 'media-archive', 'media-projects', 'bookings'] },
-  admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['work-log-reports', 'workload', 'roster', 'reports', 'audit', 'tests'] },
+  admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['work-log-reports', 'workload', 'roster', 'reports'] },
   archive: { id: 'archive', label: 'الاستعادة', items: ['trash'] },
-  system: { id: 'system', label: 'إدارة النظام', items: ['settings', 'work-log-settings', 'users'] },
+  system: { id: 'system', label: 'إدارة النظام', items: ['settings', 'work-log-settings', 'users', 'audit', 'tests'] },
   help: { id: 'help', label: 'المساعدة', items: ['help', 'guide', 'whats-new'] },
 };
 

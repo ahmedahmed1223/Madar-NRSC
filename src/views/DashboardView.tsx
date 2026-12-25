@@ -24,6 +24,9 @@ import { DistributionChart, TrendChart } from '../components/reports/AnalyticCha
 import { useUiStyle } from '../hooks/useUiStyle';
 import { DashboardMetrics } from '../components/dashboard/DashboardMetrics';
 import { useDashboardSections } from '../components/dashboard/dashboardSections';
+import { DashboardPreferencesDrawer, dashboardPreferencesId, type DashboardPanelGroup } from '../components/dashboard/DashboardPreferencesDrawer';
+import type { DashboardPanel } from '../shared/dashboardPreferences';
+import { SlidersHorizontal } from 'lucide-react';
 import { AirDayPreview } from '../components/dashboard/AirDayPreview';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { isManagerRole, issuesInScope, managerScope, reviewableNews, stationGroupsOf } from '../shared/managerToday';
@@ -124,7 +127,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const publishedToday = (newsList || []).filter((n) => n.status === 'PUBLISHED' && dayOf(n.publishDate || n.updatedAt) === todayKey).length;
 
   // CRITICAL Priority News
-  const criticalNews = (newsList || []).filter((n) => n.priority === 'CRITICAL' && n.status !== 'ARCHIVED' && n.status !== 'UNPUBLISHED');
+  const criticalNews = (newsList || []).filter((n) => n.priority === 'CRITICAL' && n.status !== 'ARCHIVED' && n.status !== 'UNPUBLISHED'
+    && !(canOpen('breaking') && activeBreaking.some(item => item.newsId === n.id)));
 
   const getStatusLabel = (status: string) => {
     switch (status) {
@@ -217,15 +221,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               : null;
   const airAccess = canOpen('episodes') || canOpen('bulletins') || canOpen('breaking');
   const adminAccess = canShowAdminExceptions(can, canOpen);
-  const { tabs, selected, select } = useDashboardSections(currentUser.id, airAccess, isManager || adminAccess);
+  const { tabs, authorized, selected, select, preferences, save, scope, status } = useDashboardSections(currentUser.id, airAccess, isManager || adminAccess);
+  const [customizingScope, setCustomizingScope] = React.useState<string | null>(null);
+  const customizing = !!scope && customizingScope === scope;
   const work = selected.id === 'work';
   const air = selected.id === 'air';
   const management = selected.id === 'management';
-  const showQueues = work && canOpen('news') && (can('news.create') || canReview);
-  const showSchedule = air && canOpen('episodes');
-  const showGuests = (air || (!airAccess && work)) && canOpen('guests') && (domain === 'programs' || domain === 'admin' || can('guests.manage'));
-  const showTasks = work && canOpen('tasks');
-  const showBroadcast = air && (canOpen('bulletins') || canOpen('breaking'));
+  const panelVisible = (key: DashboardPanel) => !preferences.hiddenPanels.includes(key);
+  const canSeeQueues = canOpen('news') && (can('news.create') || canReview);
+  const canSeeGuests = canOpen('guests') && (domain === 'programs' || domain === 'admin' || can('guests.manage'));
+  const airPanelKeys: DashboardPanel[] = ['air-metrics', ...(canOpen('bulletins') || canOpen('breaking') ? ['air-preview' as const] : []), ...(canOpen('episodes') ? ['air-schedule' as const] : []), ...(canSeeGuests ? ['air-guests' as const] : [])];
+  const forceAirMetrics = airPanelKeys.every(key => !panelVisible(key));
+  const showQueues = work && canSeeQueues && panelVisible('work-queue');
+  const showSchedule = air && canOpen('episodes') && panelVisible('air-schedule');
+  const showGuests = (air || (!airAccess && work)) && canSeeGuests && panelVisible(air ? 'air-guests' : 'work-guests');
+  const showTasks = work && canOpen('tasks') && panelVisible('work-tasks');
+  const showBroadcast = air && (canOpen('bulletins') || canOpen('breaking')) && panelVisible('air-preview');
   const readiness = showSchedule ? { media: apiService.getMedia(), requests: apiService.getRequests(), timeZone: stationZone } : undefined;
   const setup = useSetupReminder(currentUser);
   const sideOnly = !showSchedule && !showQueues && !showBroadcast;
@@ -348,6 +359,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return true;
   };
 
+  const liveBulletins = dailyBulletins.filter(item => item.status === 'ON_AIR');
+  const criticalAir = (canOpen('breaking') && activeBreaking.length > 0) || (canOpen('bulletins') && liveBulletins.length > 0);
+  const availableGroups: DashboardPanelGroup[] = [
+    { tab: 'work', title: 'المؤشرات', sections: metrics.length ? [{ key: 'work-metrics', title: 'مؤشرات غرفة الأخبار اليوم' }] : [] },
+    { tab: 'work', title: 'الإعداد', sections: canSetup && setup.pending ? [{ key: 'setup', title: 'الإعداد السريع' }] : [] },
+    { tab: 'work', title: 'الملخصات والرسوم', sections: [
+      ...(overview.length ? [{ key: 'work-overview' as const, title: 'نظرة تشغيلية' }] : []),
+      ...(canShowApprovedMaterial(can, canOpen) ? [{ key: 'work-approved' as const, title: 'المواد المعتمدة والمنشورة' }] : []),
+      ...(newsAnalytics ? [{ key: 'work-trend' as const, title: 'التدفق التحريري · آخر 7 أيام' }, { key: 'work-distribution' as const, title: 'حالات الأخبار المتاحة' }] : []),
+    ] },
+    { tab: 'work', title: 'طوابير التحرير', sections: canSeeQueues ? [{ key: 'work-queue', title: 'طوابير التحرير' }] : [] },
+    { tab: 'work', title: 'متابعة المهام والضيوف', sections: [
+      ...(canOpen('tasks') ? [{ key: 'work-tasks' as const, title: 'المهام المفتوحة' }] : []),
+      ...(!airAccess && canSeeGuests ? [{ key: 'work-guests' as const, title: 'بنك الضيوف والخبراء' }] : []),
+    ] },
+    { tab: 'air', title: 'مؤشرات البث', sections: [{ key: 'air-metrics', title: 'مؤشرات البث اليوم', mandatory: forceAirMetrics, mandatoryReason: 'يجب إبقاء بطاقة واحدة على الأقل في هذا التبويب.' }] },
+    { tab: 'air', title: 'متابعة البث', sections: [
+      ...(canOpen('bulletins') || canOpen('breaking') ? [{ key: 'air-preview' as const, title: 'نشرات اليوم والعواجل' }] : []),
+      ...(canOpen('episodes') ? [{ key: 'air-schedule' as const, title: 'جدول البث والحلقات القادمة' }] : []),
+    ] },
+    { tab: 'air', title: 'الضيوف', sections: canSeeGuests ? [{ key: 'air-guests', title: 'بنك الضيوف والخبراء' }] : [] },
+    { tab: 'management', title: 'متابعة الإدارة', sections: [
+      ...(isManager ? [{ key: 'management-today' as const, title: 'حالة العمل اليوم', mandatory: !adminAccess, mandatoryReason: 'يجب إبقاء بطاقة متاحة في مؤشرات الإدارة.' }] : []),
+      ...(adminAccess ? [{ key: 'management-exceptions' as const, title: 'استثناءات النظام', mandatory: true, mandatoryReason: 'تظل حالة الاستثناءات التشغيلية متاحة.' }] : []),
+    ] },
+  ];
+  const panelGroups = availableGroups.filter(group => authorized.some(tab => tab.id === group.tab));
+  const orderedPanels = (keys: readonly DashboardPanel[]) => preferences.panelOrder.filter(key => keys.includes(key));
+
   return (
     <div className="midone-dashboard-page @container/dashboard min-w-0 space-y-3 sm:space-y-4 max-sm:[&>[data-field-active=true]~*]:hidden">
       <FieldModeDashboard key={fieldScope} scope={fieldScope} today={todayKey} zone={stationZone}
@@ -389,13 +429,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </header>
 
-      {tabs.length > 1 && <FilterTabs label="أقسام الرئيسية" tabs={tabs} active={selected.id} onChange={select}
-        visibleOnMobile className="midone-dashboard-tabs max-sm:[&_[role=tablist]]:w-full max-sm:[&_[role=presentation]]:w-full max-sm:[&_[role=presentation]]:flex-nowrap max-sm:[&_[role=tab]]:min-w-0 max-sm:[&_[role=tab]]:flex-1 max-sm:[&_[role=tab]]:justify-center max-sm:[&_[role=tab]]:px-1 max-sm:[&_[role=tab]]:text-center" />}
+      <div className="flex min-w-0 items-center gap-2">
+        {tabs.length > 1 && <FilterTabs label="أقسام الرئيسية" tabs={tabs} active={selected.id} onChange={select}
+          visibleOnMobile className="midone-dashboard-tabs min-w-0 grow basis-0 max-sm:[&_[role=tablist]]:w-full max-sm:[&_[role=presentation]]:w-full max-sm:[&_[role=presentation]]:flex-nowrap max-sm:[&_[role=tab]]:min-w-0 max-sm:[&_[role=tab]]:flex-1 max-sm:[&_[role=tab]]:justify-center max-sm:[&_[role=tab]]:px-1 max-sm:[&_[role=tab]]:text-center" />}
+        <button type="button" aria-controls={dashboardPreferencesId} aria-expanded={customizing} aria-label="تخصيص الرئيسية" title="تخصيص الرئيسية"
+          disabled={!scope} onClick={() => setCustomizingScope(scope)}
+          className="min-h-11 min-w-11 inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
+          <SlidersHorizontal size={16} aria-hidden="true" /><span className={tabs.length > 1 ? "hidden sm:inline" : undefined}>تخصيص الرئيسية</span>
+        </button>
+      </div>
       <div role={tabs.length > 1 ? 'tabpanel' : undefined} aria-label={tabs.length > 1 ? selected.label : undefined} className="midone-dashboard-section min-w-0 space-y-3 sm:space-y-4">
-      {work && <DashboardMetrics label="مؤشرات غرفة الأخبار اليوم" metrics={metrics} />}
-      {air && <DashboardMetrics label="مؤشرات البث اليوم" metrics={airMetrics} />}
+      {work && panelVisible('work-metrics') && <DashboardMetrics label="مؤشرات غرفة الأخبار اليوم" metrics={metrics} />}
+      {air && (panelVisible('air-metrics') || forceAirMetrics) && <DashboardMetrics label="مؤشرات البث اليوم" metrics={airMetrics} />}
 
-      {work && canOpen('news') && criticalNews.length > 0 && (
+      {canOpen('news') && criticalNews.length > 0 && (
         <section aria-labelledby="dashboard-critical-title" className="rounded-2xl border border-red-200 bg-red-50 shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-2">
             <h2 id="dashboard-critical-title" className="flex items-center gap-2 text-sm font-bold text-red-800">
@@ -421,7 +468,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      {work && canSetup && setup.pending && (
+      {criticalAir && !showBroadcast && <div aria-label="تنبيهات البث النشطة" className="space-y-2">
+        <AirDayPreview bulletins={canOpen('bulletins') && liveBulletins.length ? liveBulletins : undefined}
+          breaking={canOpen('breaking') && activeBreaking.length ? activeBreaking : undefined} onOpen={onOpenBulletin} onNavigate={onNavigate} />
+      </div>}
+
+      {work && canSetup && setup.pending && panelVisible('setup') && (
         <section data-tour="setup-wizard" aria-label="الإعداد السريع" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl border border-blue-200 bg-blue-50/90 px-4 py-2.5 shadow-2xs">
           <div className="flex-1 min-w-0">
             <h2 className="text-sm font-bold text-slate-900">أكمل إعداد «مدار» لفريقك</h2>
@@ -436,15 +488,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      {management && isManager && (
-        <TodayStatusPanel
-          currentUser={currentUser}
-          episodes={episodes}
-          onOpenEpisode={onSelectEpisode}
-          onOpenBulletin={onOpenBulletin}
-          onNavigate={(v) => onNavigate(v as AppView)}
-        />
-      )}
+      {management && orderedPanels(['management-today', 'management-exceptions']).map(key => key === 'management-today'
+        ? isManager && (panelVisible(key) || !adminAccess) && <TodayStatusPanel key={key}
+            currentUser={currentUser} episodes={episodes} onOpenEpisode={onSelectEpisode}
+            onOpenBulletin={onOpenBulletin} onNavigate={(v) => onNavigate(v as AppView)} />
+        : adminAccess && <AdminExceptionSummary key={key + '-' + currentUser.id} onOpenMonitor={() => onNavigate('/settings/monitor')} />)}
+      {!management && adminAccess && !tabs.some(tab => tab.id === 'management') && <AdminExceptionSummary key={'exceptions-' + currentUser.id} onOpenMonitor={() => onNavigate('/settings/monitor')} />}
+
+      {!work && !tabs.some(tab => tab.id === 'work') && <MyWorkPanel alertsOnly
+        referenceTime={referenceTime} currentUser={currentUser} newsList={newsList} episodes={episodes} tasks={tasks}
+        onOpenNews={onSelectNews} onOpenEpisode={onSelectEpisode} onNavigate={(v) => onNavigate(v as AppView)} onOpenBulletin={onOpenBulletin} />}
 
       {work && <div className="midone-dashboard-work-layout space-y-3 sm:space-y-4">
       <MyWorkPanel
@@ -459,27 +512,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onOpenBulletin={onOpenBulletin}
       />
       <div className="midone-dashboard-work-context space-y-3 sm:space-y-4">
-      <OperationalOverview key={'overview-' + currentUser.id} sections={overview} today={todayKey}
-        canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />
-      {canShowApprovedMaterial(can, canOpen) && <ApprovedMaterialSummary key={'approved-' + currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} />}
-      {newsAnalytics && <>
-        <TrendChart title="التدفق التحريري · آخر 7 أيام" description="من المواد المتاحة لنطاق عملك، حسب توقيت المحطة. المنشورة هنا هي المواد المنشورة حالياً بتاريخ نشر مسجل." points={newsAnalytics.trend} series={[{ id:'created', label:'أخبار مضافة',tone:'blue' }, { id:'published', label:'أخبار منشورة حالياً',tone:'emerald' }]} unit="مادة" area />
-        <DistributionChart title="حالات الأخبار المتاحة" description="الحالة الحالية لكل مادة، دون تكرار." rows={newsAnalytics.distribution} unit="مادة" />
-      </>}
+      {orderedPanels(['work-overview', 'work-approved', 'work-trend', 'work-distribution']).filter(panelVisible).map(key => {
+        if (key === 'work-overview') return <OperationalOverview key={key + currentUser.id} sections={overview} today={todayKey}
+          canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />;
+        if (key === 'work-approved') return canShowApprovedMaterial(can, canOpen) ? <ApprovedMaterialSummary key={key + currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} /> : null;
+        if (!newsAnalytics) return null;
+        if (key === 'work-trend') return <TrendChart key={key} title="التدفق التحريري · آخر 7 أيام" description="من المواد المتاحة لنطاق عملك، حسب توقيت المحطة. المنشورة هنا هي المواد المنشورة حالياً بتاريخ نشر مسجل." points={newsAnalytics.trend} series={[{ id:'created', label:'أخبار مضافة',tone:'blue' }, { id:'published', label:'أخبار منشورة حالياً',tone:'emerald' }]} unit="مادة" area />;
+        return <DistributionChart key={key} title="حالات الأخبار المتاحة" description="الحالة الحالية لكل مادة، دون تكرار." rows={newsAnalytics.distribution} unit="مادة" />;
+      })}
       </div>
       </div>}
 
-      {management && adminAccess && <AdminExceptionSummary key={'exceptions-' + currentUser.id} onOpenMonitor={() => onNavigate('/settings/monitor')} />}
 
       {/* Main Two-Column Operational Layout */}
       {!management && <div className={`midone-dashboard-columns grid grid-cols-1 gap-4 ${sideOnly || (!showTasks && !showGuests) ? '' : '@4xl/dashboard:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'}`}>
         {/* Left Column (2 Cols in Arabic RTL): Upcoming Broadcast Schedule & News Flow */}
         {!sideOnly && <div className="min-w-0 space-y-4">
-          {showBroadcast && <AirDayPreview bulletins={canOpen('bulletins') ? dailyBulletins : undefined}
-            breaking={canOpen('breaking') ? activeBreaking : undefined} onOpen={onOpenBulletin} onNavigate={onNavigate} />}
-          {/* Upcoming Episodes / Playout */}
-          {showSchedule && (
-          <div className="midone-panel midone-dashboard-detail bg-white border border-slate-200 rounded-xl p-5">
+          {orderedPanels(['air-preview', 'air-schedule']).map(key => key === 'air-preview'
+            ? showBroadcast && <AirDayPreview key={key} bulletins={canOpen('bulletins') ? dailyBulletins : undefined}
+                breaking={canOpen('breaking') ? activeBreaking : undefined} onOpen={onOpenBulletin} onNavigate={onNavigate} />
+            : showSchedule && (
+          <div key={key} className="midone-panel midone-dashboard-detail bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <CalendarIcon className="w-5 h-5 text-blue-600" />
@@ -534,7 +587,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ))}
             </div>
           </div>
-          )}
+          ))}
 
           {showQueues && <EditorialQueuePreview items={newsList} categories={categories}
             onOpen={onSelectNews} onOpenList={() => onNavigate('NEWS_LIST')} />}
@@ -542,8 +595,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         {/* Right Column: Editorial Tasks & Guest Directory Preview (side by side when they are all there is) */}
         {(showTasks || showGuests) && <div className={sideOnly ? `grid grid-cols-1 gap-4 items-start ${showGuests && showTasks ? 'lg:grid-cols-2' : ''}` : 'space-y-6'}>
-          {/* Urgent Editorial Tasks */}
-          {showTasks && <div className="midone-panel midone-dashboard-detail bg-white border border-slate-200 rounded-xl p-5">
+          {orderedPanels(air ? ['air-guests'] : ['work-tasks', 'work-guests']).map(key => key === 'work-tasks'
+          ? showTasks && <div key={key} className="midone-panel midone-dashboard-detail bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <CheckSquare className="w-5 h-5 text-amber-700" />
@@ -601,11 +654,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </button>
               ))}
             </div>
-          </div>}
-
-          {/* Quick Guests Directory Access */}
-          {showGuests && (
-          <div className="midone-panel midone-dashboard-detail bg-white border border-slate-200 rounded-xl p-5">
+          </div>
+          : showGuests && (
+          <div key={key} className="midone-panel midone-dashboard-detail bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <Users className="w-5 h-5 text-purple-600" />
@@ -643,10 +694,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ))}
             </div>
           </div>
-          )}
+          ))}
         </div>}
       </div>}
       </div>
+      <DashboardPreferencesDrawer open={customizing} onClose={() => setCustomizingScope(null)}
+        authorized={authorized} groups={panelGroups} preferences={preferences} save={save} status={status} />
       <PWAMobilePrompt key={'pwa-' + currentUser.id} userId={currentUser.id} />
     </div>
   );

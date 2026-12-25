@@ -7,9 +7,9 @@
 @import './ui-style-midone-primitives.css';
 @media screen {
   :root[data-ui-style='midone'] {
-    --midone-ground: color-mix(in oklab, var(--color-slate-100) 90%, var(--color-blue-100));
-    --midone-chrome: color-mix(in oklab, var(--color-white) 94%, var(--color-blue-100));
-    --midone-section: color-mix(in oklab, var(--color-white) 89%, var(--color-blue-100));
+    --midone-ground: color-mix(in oklab, var(--color-slate-50) 90%, var(--color-blue-50));
+    --midone-chrome: color-mix(in oklab, var(--color-white) 96%, var(--color-blue-50));
+    --midone-section: color-mix(in oklab, var(--color-slate-100) 88%, var(--color-blue-50));
     --midone-selection: color-mix(in oklab, var(--color-blue-100) 70%, var(--color-white));
     --midone-ink-muted: var(--color-slate-700);
     --midone-surface: var(--color-white);
@@ -25,21 +25,18 @@
     --midone-control-radius: 0.5rem;
     --midone-panel-radius: 0.75rem;
     --midone-layer-shadow:
-      0 2px 6px color-mix(in oklab, var(--color-slate-900) 7%, transparent),
-      0 6px 1px -3px var(--midone-ground),
-      0 7px 1px -3px var(--midone-rule);
+      0 1px 2px color-mix(in oklab, var(--color-slate-900) 6%, transparent);
   }
 
   :root[data-ui-style='midone'].dark {
     --midone-thumbnail-ground: var(--color-slate-100);
-    --midone-ground: color-mix(in oklab, var(--color-slate-50) 88%, var(--color-blue-50));
-    --midone-chrome: color-mix(in oklab, var(--color-white) 91%, var(--color-blue-100));
-    --midone-section: color-mix(in oklab, var(--color-white) 86%, var(--color-blue-100));
+    --midone-ground: color-mix(in oklab, var(--color-slate-50) 92%, var(--color-blue-50));
+    --midone-chrome: color-mix(in oklab, var(--color-white) 94%, var(--color-blue-50));
+    --midone-section: color-mix(in oklab, var(--color-white) 84%, var(--color-blue-100));
     --midone-selection: color-mix(in oklab, var(--color-blue-100) 65%, var(--color-white));
+    --midone-rule: color-mix(in oklab, var(--color-slate-200) 58%, transparent);
     --midone-layer-shadow:
-      0 2px 6px rgb(0 0 0 / 0.22),
-      0 6px 1px -3px var(--midone-ground),
-      0 7px 1px -3px var(--midone-rule);
+      0 1px 2px rgb(0 0 0 / 0.22);
   }
 
   /* Thumbnail frames use their own fixed palette for media. In dark workspaces,
@@ -132,13 +129,18 @@
       color: var(--color-slate-900);
     }
 
-    /* Standard working headings use type and whitespace rather than a second
-       decorative strap. Explicit .strap and .no-strap headings are untouched. */
+    /* Stitch Broadcast Focus: calm standalone headings use a 4px start-edge
+       signal bar; bordered mastheads carry the bar on their outer frame. */
     #app-main h1:not(.no-strap):not(.strap):not(.theme-fixed *) {
       font-size: clamp(1.375rem, 1.25rem + 0.45vw, 1.7rem);
       line-height: 1.45;
       padding-inline-start: 0;
       box-shadow: none;
+    }
+
+    #app-main h1:not(.no-strap):not(.strap):not(.theme-fixed *):not(.midone-dashboard-heading *):not(.midone-news-heading *):not([data-midone-admin-heading] *):not([data-midone-daily] .workspace-heading *) {
+      border-inline-start: 4px solid var(--midone-tab-rule);
+      padding-inline-start: 0.75rem;
     }
 
     .workspace-heading {
@@ -284,5 +286,85 @@
         box-shadow: none;
       }
     }
+  }
+
+  /* Broadcast Focus (v9.6): single-line aligned selects with consistent chevron
+     in Midone only (prevents wrapped ▼ carets on /settings and inward carets on pe-8 selects). */
+  :root[data-ui-style='midone'] :where(#app-main, .workspace-dialog) select:not([multiple]):not([size]) {
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23435066' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-size: 1rem 1rem;
+    background-position: left 0.65rem center;
+    padding-inline-start: 0.75rem;
+    padding-inline-end: 2.25rem;
+    line-height: 1.35;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  :root[data-ui-style='midone'] :where(#app-main, .workspace-dialog) select:not([multiple]):not([size]):dir(ltr) {
+    background-position: right 0.65rem center;
+  }
+
+  :root[data-ui-style='midone'].dark :where(#app-main, .workspace-dialog) select:not([multiple]):not([size]) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+
+  :root[data-ui-style='midone'] :is(.midone-studio-controls, .theme-fixed) select:not([multiple]):not([size]) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+
+  /* Preserve TickerStrip's responsive grid and intrinsic scrolling headline.
+   * Six controls need their own row on narrow phones; do not remove actions to
+   * achieve a one-row layout. */
+  @media (max-width: 639px) and (min-height: 480px) {
+    :root[data-ui-style='midone'] .follow-strip {
+      min-block-size: 2.75rem;
+    }
+  }
+
+  @media (max-width: 767px), (pointer: coarse) {
+    :root[data-ui-style='midone'] #app-main label:has(> input[type='checkbox'], > input[type='radio']) {
+      min-block-size: 2.75rem;
+      align-items: center;
+    }
+
+    :root[data-ui-style='midone'] .aiw-launcher.aiw-launcher-positioned {
+      max-inline-size: 46px;
+    }
+
+    :root[data-ui-style='midone'] .aiw-launcher-dock-reset {
+      min-block-size: 2.75rem;
+    }
+  }
+
+  :root[data-ui-style='midone'] .aiw-launcher-dock-reset {
+    position: fixed;
+    z-index: 48;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-block-size: 2rem;
+    padding: 0.25rem 0.625rem;
+    border: 1px solid var(--midone-rule);
+    border-radius: 9999px;
+    background: var(--midone-surface);
+    color: var(--midone-ink);
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+    box-shadow: var(--midone-layer-shadow);
+    cursor: pointer;
+  }
+
+  :root[data-ui-style='midone'] .aiw-launcher-dock-reset:hover {
+    border-color: var(--midone-tab-rule);
+    color: var(--midone-tab-text);
+  }
+
+  :root[data-ui-style='midone'] body:has([aria-modal='true']:not([hidden]), #workspace-account-actions, [data-intercom-drawer], #notification-history, #notification-inbox, [data-rundown-assistant]) .aiw-launcher-dock-reset {
+    display: none;
   }
 }

@@ -45,7 +45,11 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 9.5.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 9.6.0 ]]; then
+    # Rebuild the exact published 9.5 source in the disposable compatibility project.
+    pinned_tag="v9.5.0"
+    pinned_commit="285e793b09c55ec9d46a5ede9b0b8c4158746450"
+  elif [[ "$RELEASE_VERSION" == 9.5.0 ]]; then
     # Rehearse against the exact tagged 9.4 source, not a mutable branch or production backup.
     pinned_tag="v9.4.0"
     pinned_commit="3e3f775b40cc94572249c5be58b5fd59cea90499"

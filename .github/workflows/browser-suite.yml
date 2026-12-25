@@ -15,7 +15,9 @@ concurrency:
 jobs:
   browser-shard:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # Shard 1 includes the full SQLite suite, PostgreSQL editorial subset, and WebKit.
+    # Keep all cases and test-level limits unchanged; allow runner/setup variance.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

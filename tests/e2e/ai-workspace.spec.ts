@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { expectTextContrast } from './theme-contrast';
-import { openNav, signIn } from './helpers';
+import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('keeps private drafts through presentation changes and navigation while leaving the air screen clear', async ({ browser }, info) => {
   const admin = await signIn(browser, 'admin@akhbar.tv');
@@ -251,5 +251,43 @@ test('only explicit hiding removes the mobile launcher and the menu can restore 
     await page.keyboard.press('Escape');
     await expect(drawer).not.toBeVisible();
     await expect(launcher).toBeInViewport({ ratio: 1 });
+  } finally { await close(); }
+});
+
+test('Midone launcher stays docked or safely movable across navigation and style changes', async ({ browser }) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', {
+    viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
+    beforeNavigate: async page => { await page.addInitScript(() => localStorage.setItem('nrcs-ui-style', 'midone')); },
+  });
+  const button = page.getByRole('button', { name: /^فتح مساحة الذكاء الاصطناعي/ });
+  const reset = page.getByRole('button', { name: 'إرساء مساعد مدار في الشريط' });
+  const docked = page.locator('.workspace-topbar #workspace-ai-entry .aiw-launcher:not(.aiw-launcher-positioned)');
+  try {
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'midone');
+    await expect(docked).toBeVisible();
+    await button.focus();
+    await button.press('Alt+ArrowDown');
+    await expect(button).toHaveClass(/aiw-launcher-positioned/);
+    await expect(reset).toBeVisible();
+    for (let step = 0; step < 20; step++) await button.press('Alt+ArrowDown');
+    const box = (await button.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(844 - 72 + 1);
+    await reset.click();
+    await expect(docked).toBeVisible();
+    await expect(reset).toHaveCount(0);
+    await openNav(page, 'الأخبار');
+    await expect(docked).toBeVisible();
+    await openNav(page, 'الإعدادات');
+    await openSettingsSection(page, 'تفضيلات هذا الجهاز');
+    const style = page.getByLabel('نمط الواجهة', { exact: true });
+    await style.selectOption('modern');
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'modern');
+    await expect(docked).toBeVisible();
+    await style.selectOption('midone');
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'midone');
+    await expect(docked).toBeVisible();
+    await page.setViewportSize({ width: 768, height: 700 });
+    await expect(docked).toBeInViewport({ ratio: 1 });
+    expect(errors).toEqual([]);
   } finally { await close(); }
 });

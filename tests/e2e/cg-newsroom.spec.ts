@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { DEMO_PASSWORD, signIn } from './helpers';
 
 test('configured CG newsroom renders all three desks on mobile with playout disabled', async ({ browser }) => {
   const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
@@ -416,4 +416,54 @@ test('an authorized manager can choose an administrative graphics status in the 
     expect((await request).postDataJSON()).toEqual({ version, reason: 'مراجعة السجل التجريبي' });
     await expect(page.getByText('أُعيد إنجاز الجرافيك للمراجعة.', { exact: true })).toBeVisible();
   } finally { await close(); }
+});
+
+test('Midone CG studio link follows the real media permission of the operator', async ({ browser, request }) => {
+  const headers = { 'X-NRCS-Client': 'web' };
+  const endpoint = '/api/v1/admin/permissions';
+  expect((await request.post('/api/v1/auth/login', { headers, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD } })).ok()).toBe(true);
+  const read = async () => {
+    const response = await request.get(endpoint);
+    expect(response.ok()).toBe(true);
+    return (await response.json()).data as { version: string; users: { id: string; email: string; customPermissions?: string[] }[] };
+  };
+  let actorId = '';
+  const original = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block',
+    beforeNavigate: async page => { await page.addInitScript(() => localStorage.setItem('nrcs-ui-style', 'midone')); },
+  });
+  const configure = async (page: typeof original.page) => {
+    await page.route(/\/api\/v1\/cg(?:\/|$)/, route => route.fulfill({ json: {
+      canConfigure: false, canEdit: false, canAir: false,
+      stations: [{ id: 'gaza', name: 'غزة', configured: true, allowAir: false, modules: [] }],
+    } }));
+    await page.goto('/breaking');
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'midone');
+    await expect(page.getByRole('heading', { name: 'إدارة الجرافيك', exact: true })).toBeVisible();
+  };
+  try {
+    actorId = (await (await original.page.request.get('/api/v1/auth/me')).json()).user.id;
+    await configure(original.page);
+    const studio = original.page.getByRole('button', { name: 'استوديو القوالب (OGraf)', exact: true });
+    await expect(studio).toBeVisible();
+    await studio.click();
+    await expect(original.page).toHaveURL('/media/graphics-studio');
+  } finally { await original.page.context().close(); }
+  const actor = (await read()).users.find(user => user.id === actorId);
+  if (!actor) throw new Error('Missing isolated editor fixture');
+  const permissions = actor.customPermissions ?? [];
+  const save = async (codes: string[]) => {
+    const response = await request.put(endpoint, { headers, data: { version: (await read()).version, kind: 'user', id: actorId, permissions: codes } });
+    expect(response.ok()).toBe(true);
+  };
+  await save([...permissions.filter(code => code !== 'media.view' && code !== '!media.view'), '!media.view']);
+  try {
+    const denied = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block',
+      beforeNavigate: async page => { await page.addInitScript(() => localStorage.setItem('nrcs-ui-style', 'midone')); },
+    });
+    try {
+      await configure(denied.page);
+      await expect(denied.page.getByRole('button', { name: 'استوديو القوالب (OGraf)', exact: true })).toHaveCount(0, { timeout: 2500 });
+      expect(denied.errors).toEqual([]);
+    } finally { await denied.page.context().close(); }
+  } finally { await save(permissions); }
 });

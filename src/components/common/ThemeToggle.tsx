@@ -27,7 +27,7 @@ function focusMenuItem(item: HTMLButtonElement | undefined | null, menu: HTMLDiv
 
 /** Day, night, or follow the device (remembered on this device). */
 export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = ({ className = '', onDark = false }) => {
-  const { mode, preference, setPreference } = useTheme();
+  const { mode, preference, broadcast, setPreference } = useTheme();
   const { preference: uiStylePref, organizationStyle, setPreference: setUiStylePref } = useUiStyle();
   const [open, setOpen] = useState(false);
   const [calm, setCalm] = useState(reducedMotion);
@@ -46,7 +46,7 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
 
-  const label = `المظهر: ${OPTIONS.find((o) => o.id === preference)?.label}`;
+  const label = `المظهر: ${OPTIONS.find((o) => o.id === preference)?.label}${broadcast ? ' · غرفة البث داكنة مؤقتًا' : ''}`;
   return (
     <div ref={ref} className={`relative ${className}`} onBlur={event => {
       // WebKit can blur a focused option before clicking another menu button.
@@ -84,6 +84,7 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
           event.preventDefault();
           focusMenuItem(items[next], menu.current);
         }}>
+          {broadcast && <p role="note" className="px-2 py-1 text-xs text-slate-600">تبقى غرفة البث داكنة؛ يظهر تفضيلك عند العودة إلى النظام.</p>}
           {OPTIONS.map((o) => {
             const Icon = o.icon;
             const active = preference === o.id;

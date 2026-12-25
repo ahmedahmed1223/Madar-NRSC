@@ -11,6 +11,9 @@ rehearse_pinned_upgrade() {
   assert_engine postgresql
   write_rollback_probe before-upgrade
   capture_rollback_revision
+  if rehearsal_roster_compatibility; then
+    create_rollback_roster_worker
+  fi
   schema="$(compose exec -T nrcs node -e 'process.stdout.write(require("/data/database-engine.json").active.schema)')"
   [[ "$schema" =~ ^[a-z][a-z0-9_]{0,59}$ ]]
   previous_version="$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d madar -Atc "SELECT max(version) FROM \"$schema\".schema_migrations")"
@@ -33,6 +36,11 @@ rehearse_pinned_upgrade() {
     write_rollback_settings_patch '{"uiStyle":"modern","uiStyleExtension":"midone"}'
     assert_rollback_ui_style midone
   fi
+  if rehearsal_roster_compatibility; then
+    write_rollback_roster_fixture
+    assert_rollback_roster_metadata
+    assert_rollback_roster_rows split
+  fi
   # Exercise the release rollback command. Compare the full schema afterwards,
   # with no exclusions, then prove both generations of files and the new idea survive.
   if release_has_notification_index && [[ "$pinned_tag" == v7.11.0 ]]; then
@@ -42,6 +50,10 @@ rehearse_pinned_upgrade() {
       <scripts/rollback-notification-index.sql
   fi
   if [[ "$(rollback_schema_fingerprint)" != "$fingerprint_before" ]]; then
+    if rehearsal_roster_compatibility; then
+      echo "9.6 roster preservation requires unchanged schema for image-only switching; do not automatically restore over new staffing data." >&2
+      return 1
+    fi
     if rehearsal_midone_compatibility; then
       echo '9.5 appearance compatibility requires an unchanged schema for an image-only rollback.' >&2
       return 1
@@ -62,6 +74,11 @@ rehearse_pinned_upgrade() {
     write_rollback_settings_patch '{"primaryChannelName":"Rollback compatibility marker"}'
     assert_rollback_ui_style modern 'Rollback compatibility marker'
   fi
+  if rehearsal_roster_compatibility; then
+    assert_rollback_roster_rows split
+    exercise_legacy_roster_writes
+    assert_rollback_roster_rows all
+  fi
   echo "Verified pinned $pinned_tag rollback against a compatible schema and both uploaded files."
 
   export MADAR_IMAGE="$image"
@@ -71,12 +88,18 @@ rehearse_pinned_upgrade() {
   if rehearsal_midone_compatibility; then
     assert_rollback_ui_style midone 'Rollback compatibility marker'
   fi
+  if rehearsal_roster_compatibility; then
+    assert_rollback_roster_metadata
+    assert_rollback_roster_rows all
+    repair_rollback_roster_copy
+    assert_rollback_roster_rows all
+  fi
   assert_notification_index "$schema"
 }
 
 release_has_notification_index() {
   case "$RELEASE_VERSION" in
-    8.3.0|8.4.0|8.5.0|8.5.1|8.6.0|8.7.0|8.7.1|8.8.0|8.9.0|9.0.0|9.1.0|9.2.0|9.2.1|9.3.0|9.3.1|9.3.2|9.4.0|9.5.0) return 0 ;;
+    8.3.0|8.4.0|8.5.0|8.5.1|8.6.0|8.7.0|8.7.1|8.8.0|8.9.0|9.0.0|9.1.0|9.2.0|9.2.1|9.3.0|9.3.1|9.3.2|9.4.0|9.5.0|9.6.0) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -309,4 +332,224 @@ assert_rollback_ui_style() {
     const actual = JSON.parse(require("node:fs").readFileSync(0)).data.uiStyle;
     require("node:assert/strict").equal(actual, process.argv[1]);
   ' "$display"
+}
+
+# 9.6 stores drafts and policy in metadata. Published split shifts use the
+# existing roster collection with suffixed ids. The pinned 9.5 image may read
+# them but its legacy UI is not safe for editing these shifts; this test proves
+# preservation through image switching, not unrestricted operational rollback.
+rehearsal_roster_compatibility() {
+  [[ "$RELEASE_VERSION" == 9.6.0 && "$pinned_tag" == v9.5.0 ]]
+}
+
+create_rollback_roster_worker() {
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    -d '{"user":{"fullName":"Roster compatibility fixture","email":"roster-rehearsal@example.invalid","role":"JOURNALIST","stationId":"gaza","departmentId":"newsroom"},"password":"RehearsalWorker2026"}' \
+    "$endpoint/api/v1/users" | node -e '
+      const { row } = JSON.parse(require("node:fs").readFileSync(0));
+      const assert = require("node:assert/strict");
+      assert.equal(row.d.email, "roster-rehearsal@example.invalid");
+      assert.equal(row.d.stationId, "gaza");
+      assert.equal(row.d.departmentId, "newsroom");
+      process.stdout.write(row.id);
+    ' >"$fixture/roster-worker-id"
+  curl -fsS -c "$fixture/roster-worker-cookies" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    -d '{"email":"roster-rehearsal@example.invalid","password":"RehearsalWorker2026"}' "$endpoint/api/v1/auth/login" >/dev/null
+  curl -fsS -b "$fixture/roster-worker-cookies" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    -d '{"currentPassword":"RehearsalWorker2026","newPassword":"RotatedWorker2026"}' "$endpoint/api/v1/auth/change-password" >/dev/null
+}
+
+write_rollback_roster_fixture() {
+  local center="$endpoint/api/v1/roster-center"
+  local scope='stationId=gaza&departmentId=newsroom'
+  local published="$scope&from=2099-01-05&to=2099-01-05"
+  local pending="$scope&from=2099-01-06&to=2099-01-06"
+  # Deterministic dates keep this test independent of runner/station midnight.
+  node -e '
+    const fs = require("node:fs");
+    const [dir, userId] = process.argv.slice(1);
+    const scope = { stationId: "gaza", departmentId: "newsroom" };
+    const window = date => ({ ...scope, from: date, to: date });
+    const shift = (date, assignmentId, startTime, endTime) => ({
+      ...scope, date, shift: "MORNING", userId, userName: "Roster compatibility fixture",
+      assignmentId, startTime, endTime, shiftLabel: "Split rehearsal shift",
+      id: [date, scope.departmentId, "MORNING", userId, assignmentId].join(":")
+    });
+    const policy = { mode: "flex", workingDays: [0,1,2,3,4], restDays: [5,6], minCoverage: 2, delegateUserIds: [] };
+    const published = { ...window("2099-01-05"), revision: 0, entries: [
+      shift("2099-01-05", "early", "06:00", "08:00"), shift("2099-01-05", "later", "09:00", "11:00")
+    ], eventName: "Published compatibility fixture" };
+    const pending = { ...window("2099-01-06"), revision: 0,
+      entries: [shift("2099-01-06", "pending", "06:00", "08:00")], eventName: "Unpublished compatibility fixture" };
+    for (const [name, value] of Object.entries({
+      policy: { ...scope, policy },
+      published, pending, publish: { ...window("2099-01-05"), revision: 1 }
+    })) fs.writeFileSync(dir + "/roster-" + name + "-request.json", JSON.stringify(value));
+  ' "$fixture" "$(cat "$fixture/roster-worker-id")"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    -X PUT --data-binary "@$fixture/roster-policy-request.json" "$center/policy" >/dev/null
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    -X PUT --data-binary "@$fixture/roster-published-request.json" "$center/draft" | node -e '
+      const result = JSON.parse(require("node:fs").readFileSync(0));
+      require("node:assert/strict").equal(result.status, "DRAFT");
+      require("node:assert/strict").equal(result.revision, 1);
+    '
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/roster-publish-request.json" "$center/publish" | node -e '
+      const result = JSON.parse(require("node:fs").readFileSync(0));
+      require("node:assert/strict").equal(result.status, "PUBLISHED");
+      require("node:assert/strict").equal(result.revision, 2);
+    '
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    -X PUT --data-binary "@$fixture/roster-pending-request.json" "$center/draft" | node -e '
+      const result = JSON.parse(require("node:fs").readFileSync(0));
+      require("node:assert/strict").equal(result.status, "DRAFT");
+    '
+  curl -fsS -b "$credentials" "$center?$published" >"$fixture/roster-published-before.json"
+  curl -fsS -b "$credentials" "$center?$pending" >"$fixture/roster-pending-before.json"
+  curl -fsS -b "$credentials" "$endpoint/api/v1/data" | node -e '
+    const fs = require("node:fs"), assert = require("node:assert/strict");
+    const expected = JSON.parse(fs.readFileSync(process.argv[1])).entries;
+    const roster = JSON.parse(fs.readFileSync(0)).collections.roster;
+    const rows = expected.map(entry => roster.find(row => row.id === entry.id));
+    for (let i = 0; i < rows.length; i++) {
+      assert.ok(rows[i], "Published split row missing");
+      for (const [key, value] of Object.entries(expected[i])) assert.equal(rows[i].d[key], value);
+      assert.equal(rows[i].d.deletedAt, undefined);
+    }
+    process.stdout.write(JSON.stringify(rows));
+  ' "$fixture/roster-published-request.json" >"$fixture/roster-split-before.json"
+}
+
+assert_rollback_roster_metadata() {
+  local center="$endpoint/api/v1/roster-center"
+  local scope='stationId=gaza&departmentId=newsroom'
+  local key date
+  for key in published pending; do
+    if [[ "$key" == published ]]; then date=2099-01-05; else date=2099-01-06; fi
+    curl -fsS -b "$credentials" "$center?$scope&from=$date&to=$date" | node -e '
+      const fs = require("node:fs"), assert = require("node:assert/strict");
+      const expected = JSON.parse(fs.readFileSync(process.argv[1]));
+      const actual = JSON.parse(fs.readFileSync(0));
+      const request = JSON.parse(fs.readFileSync(process.argv[2]));
+      const policy = JSON.parse(fs.readFileSync(process.argv[3])).policy;
+      assert.deepEqual(actual.policy, policy);
+      assert.deepEqual(actual.draft, expected.draft, "Roster draft metadata changed");
+      assert.equal(actual.draft.status, process.argv[4]);
+      assert.equal(actual.draft.eventName, request.eventName);
+      assert.equal(actual.draft.entries.length, request.entries.length);
+      assert.deepEqual(actual.draft.entries.map(row => row.id), request.entries.map(row => row.id));
+    ' "$fixture/roster-$key-before.json" "$fixture/roster-$key-request.json" \
+      "$fixture/roster-policy-request.json" "$(if [[ "$key" == published ]]; then echo PUBLISHED; else echo DRAFT; fi)"
+  done
+}
+
+assert_rollback_roster_rows() {
+  local stage="$1"
+  curl -fsS -b "$credentials" "$endpoint/api/v1/data" | node -e '
+    const fs = require("node:fs"), assert = require("node:assert/strict");
+    const [dir, stage] = process.argv.slice(1);
+    const expected = JSON.parse(fs.readFileSync(dir + "/roster-split-before.json"));
+    if (stage === "all") expected.push(JSON.parse(fs.readFileSync(dir + "/roster-legacy-saved.json")), JSON.parse(fs.readFileSync(dir + "/roster-legacy-copy-saved.json")));
+    const pending = JSON.parse(fs.readFileSync(dir + "/roster-pending-request.json")).entries[0];
+    const roster = JSON.parse(fs.readFileSync(0)).collections.roster;
+    for (const row of expected) {
+      const actual = roster.find(r => r.id === row.id);
+      assert.ok(actual, "A published roster assignment disappeared");
+      assert.equal(actual.v, row.v, "A published row revision changed");
+      assert.deepEqual(actual.d, row.d, "A published roster assignment was modified");
+    }
+    assert.ok(!roster.some(row => row.id === pending.id), "Unpublished roster row leaked into sync");
+  ' "$fixture" "$stage"
+  curl -fsS -c "$fixture/roster-worker-cookies" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    -d '{"email":"roster-rehearsal@example.invalid","password":"RotatedWorker2026"}' "$endpoint/api/v1/auth/login" >/dev/null
+  curl -fsS -b "$fixture/roster-worker-cookies" "$endpoint/api/v1/my-roster?from=2099-01-05&to=2099-01-12" | node -e '
+    const fs = require("node:fs"), assert = require("node:assert/strict");
+    const [dir, stage] = process.argv.slice(1);
+    const expected = JSON.parse(fs.readFileSync(dir + "/roster-split-before.json"));
+    if (stage === "all") expected.push(JSON.parse(fs.readFileSync(dir + "/roster-legacy-saved.json")), JSON.parse(fs.readFileSync(dir + "/roster-legacy-copy-saved.json")));
+    const { shifts, userId } = JSON.parse(fs.readFileSync(0));
+    assert.equal(userId, fs.readFileSync(dir + "/roster-worker-id", "utf8"));
+    assert.equal(shifts.length, expected.length, "Employee roster omitted or exposed shifts");
+    for (const { d } of expected) {
+      const shift = shifts.find(s => s.id === d.id);
+      assert.ok(shift, "Published shift unavailable to employee");
+      assert.equal(shift.date, d.date);
+      assert.equal(shift.start, d.startTime);
+      assert.equal(shift.end, d.endTime);
+      assert.equal(shift.label, d.shiftLabel);
+    }
+  ' "$fixture" "$stage"
+}
+
+exercise_legacy_roster_writes() {
+  # A legitimate unrelated legacy insert must preserve both new ids. An
+  # in-place update of a 9.6 split id is rejected by the old validator.
+  node -e '
+    const fs = require("node:fs");
+    const dir = process.argv[1];
+    const [row] = JSON.parse(fs.readFileSync(dir + "/roster-split-before.json"));
+    const { assignmentId, createdBy, ...old } = row.d;
+    const legacy = { ...old, date: "2099-01-07", startTime: "07:00", endTime: "08:00", shiftLabel: "Legacy compatibility fixture" };
+    legacy.id = [legacy.date, legacy.departmentId, legacy.shift, legacy.userId].join(":");
+    fs.writeFileSync(dir + "/roster-legacy-insert.json", JSON.stringify({ ops: [{ c: "roster", id: legacy.id, op: "upsert", d: legacy }] }));
+    // Reproduce the precise old previewRosterCopy shape: it carries assignmentId but computes the old base id.
+    const { createdBy: _actor, ...original } = row.d;
+    const copied = { ...original, date: "2099-01-12" };
+    copied.id = [copied.date, copied.departmentId, copied.shift, copied.userId].join(":");
+    fs.writeFileSync(dir + "/roster-legacy-copy.json", JSON.stringify({ ops: [{ c: "roster", id: copied.id, op: "upsert", d: copied }] }));
+    fs.writeFileSync(dir + "/roster-legacy-edit.json", JSON.stringify({ ops: [{ c: "roster", id: row.id, op: "upsert", baseV: row.v, d: { ...row.d, notes: "Unsafe old edit" } }] }));
+  ' "$fixture"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/roster-legacy-edit.json" "$endpoint/api/v1/data/sync" | node -e '
+      const { results } = JSON.parse(require("node:fs").readFileSync(0));
+      const assert = require("node:assert/strict");
+      assert.equal(results.length, 1);
+      assert.equal(results[0].ok, false, "Old release must not silently overwrite a split id");
+      assert.match(results[0].message, /معرّف المناوبة غير متطابق/);
+    '
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/roster-legacy-insert.json" "$endpoint/api/v1/data/sync" | node -e '
+      const { results } = JSON.parse(require("node:fs").readFileSync(0));
+      const assert = require("node:assert/strict");
+      assert.equal(results.length, 1);
+      assert.equal(results[0].ok, true, JSON.stringify(results));
+      process.stdout.write(JSON.stringify(results[0].row));
+    ' >"$fixture/roster-legacy-saved.json"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/roster-legacy-copy.json" "$endpoint/api/v1/data/sync" | node -e '
+      const { results } = JSON.parse(require("node:fs").readFileSync(0));
+      const assert = require("node:assert/strict");
+      assert.equal(results.length, 1);
+      assert.equal(results[0].ok, true, JSON.stringify(results));
+      assert.equal(results[0].row.d.assignmentId, "early", "Old copy shape no longer reproduced");
+      process.stdout.write(JSON.stringify(results[0].row));
+    ' >"$fixture/roster-legacy-copy-saved.json"
+  echo 'Verified legacy read and independent write preserve both split shifts; old split edit rejected and legacy copy shape reproduced in fixture.'
+}
+
+repair_rollback_roster_copy() {
+  # No startup mutation: after forward upgrade, an authorized explicit edit
+  # repairs only a persisted base-id row carrying an inherited suffix.
+  node -e '
+    const fs = require("node:fs");
+    const row = JSON.parse(fs.readFileSync(process.argv[1]));
+    process.stdout.write(JSON.stringify({ ops: [{ c: "roster", id: row.id, op: "upsert", baseV: row.v, d: { ...row.d, notes: "Reviewed after upgrade" } }] }));
+  ' "$fixture/roster-legacy-copy-saved.json" >"$fixture/roster-copy-repair.json"
+  curl -fsS -b "$credentials" -H 'X-NRCS-Client: web' -H 'Content-Type: application/json' \
+    --data-binary "@$fixture/roster-copy-repair.json" "$endpoint/api/v1/data/sync" | node -e '
+      const fs = require("node:fs"), assert = require("node:assert/strict");
+      const old = JSON.parse(fs.readFileSync(process.argv[1]));
+      const { results } = JSON.parse(fs.readFileSync(0));
+      assert.equal(results.length, 1);
+      assert.equal(results[0].ok, true, JSON.stringify(results));
+      const actual = results[0].row;
+      const { assignmentId: _, ...expected } = old.d;
+      assert.equal(actual.id, old.id, "Legacy copy identity changed");
+      assert.deepEqual(actual.d, { ...expected, notes: "Reviewed after upgrade" });
+      assert.ok(actual.v > old.v);
+      process.stdout.write(JSON.stringify(actual));
+    ' "$fixture/roster-legacy-copy-saved.json" >"$fixture/roster-legacy-copy-repaired.json"
+  mv "$fixture/roster-legacy-copy-repaired.json" "$fixture/roster-legacy-copy-saved.json"
+  echo 'Verified authorized forward edit repairs only the legacy copied row; no assignment id rewrite.'
 }

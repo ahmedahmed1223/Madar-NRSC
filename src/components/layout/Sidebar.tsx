@@ -153,7 +153,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   badgeCounts,
 }) => {
   useLiveData([...SIDEBAR_BADGE_COLLECTIONS]);
-  const { isClassic } = useUiStyle();
+  const { isClassic, isMidone } = useUiStyle();
   const [internalCollapsed, setInternalCollapsed] = React.useState(false);
   const toggleCollapse = controlledToggle || (() => setInternalCollapsed(!internalCollapsed));
 
@@ -284,7 +284,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     news: { id: 'news', label: 'الأخبار', icon: Newspaper, badge: newsBadgeText, badgeColor: WAITING, count: newsBadge },
     'monitor-room': { id: 'monitor-room', label: 'غرفة المراقبة', icon: Tv, badge: null },
     wires: { id: 'wires', label: 'المصادر', icon: Rss, badge: null },
-    breaking: { id: 'breaking', label: 'إدارة الجرافيك', icon: Flame, badge: breakingCount > 0 ? `${breakingCount}` : null, badgeColor: ON_AIR, count: breakingCount },
+    breaking: { id: 'breaking', label: isMidone ? 'شريط العاجل والجرافيك' : 'إدارة الجرافيك', icon: Flame, badge: breakingCount > 0 ? `${breakingCount}` : null, badgeColor: ON_AIR, count: breakingCount },
     bulletins: { id: 'bulletins', label: 'النشرات', icon: ListVideo, badge: toApprove > 0 ? `${toApprove} اعتماد` : null, badgeColor: WAITING, count: toApprove },
     stories: { id: 'stories', label: 'التغطيات', icon: FolderGit2, badge: null },
     diary: { id: 'diary', label: 'أجندة التغطية', icon: CalendarDays, badge: diaryBadge > 0 ? `${diaryBadge}` : null, badgeColor: WAITING, count: diaryBadge },
@@ -364,7 +364,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     ...NAV_SECTIONS[id],
     label: id === 'programs' && programmesHidden ? 'جدول البث والضيوف' : NAV_SECTIONS[id].label,
     entries: NAV_SECTIONS[id].items.flatMap<NavItem>(item => item === 'media' && studio
-      ? [ITEMS[item], { id: GRAPHICS_STUDIO_NAV, label: studio.label, icon: Shapes, badge: null }]
+      ? [ITEMS[item], { id: GRAPHICS_STUDIO_NAV, label: isMidone ? 'استوديو القوالب (OGraf)' : studio.label, icon: Shapes, badge: null }]
       : [ITEMS[item]]).filter(Boolean),
   }));
 
@@ -583,7 +583,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           const categorizedIds = new Set(workSubgroups.flatMap((s) => [...s.ids]));
           const uncategorized = group.id === 'work' ? items.filter((i) => !categorizedIds.has(i.id)) : [];
           return (
-            <div key={group.id} className="midone-rail-section pt-2" role="group" aria-label={group.label}>
+            <div key={group.id} className="midone-rail-section pt-2" data-nav-section={group.id} role="group" aria-label={group.label}>
               {isCollapsed ? (
                 <div className="mx-3 my-1.5 border-t border-slate-800" />
               ) : simpleNavigation ? (
@@ -597,8 +597,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   aria-controls={listId}
                   className="w-full flex items-center gap-2 px-3 min-h-8 rounded-lg text-2xs font-bold tracking-normal text-slate-400 hover:text-slate-100 hover:bg-white/5"
                 >
-                  <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${open ? '' : 'rotate-90'}`} aria-hidden="true" />
+                  {isMidone && group.id === 'work' ? <ClipboardList className="midone-work-group-icon size-4 shrink-0" aria-hidden="true" /> :
+                    <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${open ? '' : 'rotate-90'}`} aria-hidden="true" />}
                   <span className="flex-1 text-start">{group.label}</span>
+                  {isMidone && group.id === 'work' && <ChevronDown className={`size-3.5 shrink-0 transition-transform ${open ? '' : 'rotate-90'}`} aria-hidden="true" />}
                   {!open && waiting > 0 && (
                     <span className="min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-3xs font-bold tabular-nums leading-5">{waiting > 99 ? '99+' : waiting}</span>
                   )}

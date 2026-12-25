@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SETTINGS_SECTIONS } from '../../src/shared/settingsNavigation';
 import { splitMessageFocus } from '../../src/shared/chat';
 import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle } from '../../src/services/router';
 
@@ -26,6 +27,29 @@ describe('screen ⇄ address mapping', () => {
     // Focus ids only belong in the address of screens that highlight them.
     expect(routeToPath({ nav: 'tasks', focusId: 't1' })).toBe('/tasks/t1');
     expect(routeToPath({ nav: 'requests', focusId: 'r1' })).toBe('/requests/r1');
+  });
+
+  it('round-trips every settings section and preserves the existing work-log address', () => {
+    for (const section of SETTINGS_SECTIONS) {
+      const path = routeToPath({ nav: 'settings', focusId: section });
+      expect(path).toBe('/settings/' + (section === 'workLog' ? 'work-log' : section));
+      expect(parsePath(path)).toEqual(section === 'workLog'
+        ? { view: 'work-log-settings', id: null } : { view: 'settings', id: section });
+    }
+    expect(parsePath('/settings/station/unknown')).toEqual({ view: 'settings', id: null });
+    expect(routeToPath({ nav: 'settings', focusId: 'unknown' })).toBe('/settings');
+  });
+
+  it('round-trips report sections and rejects unsupported or malformed nested report routes', () => {
+    for (const section of ['custom', 'quality', 'hr', 'work-log', 'work-focus', 'ai']) {
+      const path = '/reports/' + section;
+      expect(routeToPath({ nav: 'reports', focusId: section })).toBe(path);
+      expect(parsePath(path)).toEqual({ view: 'reports', id: section });
+      expect(sameScreenAddress('/reports', path)).toBe(false);
+    }
+    expect(routeToPath({ nav: 'reports', focusId: 'unknown' })).toBe('/reports');
+    expect(parsePath('/reports/hr/unexpected')).toEqual({ view: 'reports', id: null });
+    expect(parsePath('/reports/unknown')).toEqual({ view: 'reports', id: null });
   });
 
   it('reads addresses back, round-tripping ids', () => {

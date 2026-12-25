@@ -39,7 +39,7 @@ import { stationName, stationsOf } from '../shared/stations';
 import { NewsPreview } from '../components/news/NewsPreview';
 import { NewsArchiveModal } from '../components/news/NewsArchiveModal';
 import '../components/news/midone-news-list.css';
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen, Sparkles, ChevronDown, MoreHorizontal } from 'lucide-react';
 import { NewsItem, NewsStatus, NewsPriority, User, Category, NewsSource } from '../types';
@@ -109,7 +109,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   onReviewNews: openReview,
   initialTab = 'ALL',
 }) => {
-  const { isClassic } = useUiStyle();
+  const { isClassic, isMidone } = useUiStyle();
   useLiveData(['bulletins', 'bulletinStories', 'episodes', 'settings'], 60_000);
   const [listPreferences, saveListPreferences] = useNewsListPreferences(currentUser.id);
   const [selectedSavedView, setSelectedSavedView] = useState('');
@@ -248,6 +248,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   const sourceList = newsList || [];
   const [deskFilter, setDeskFilter] = useState<DeskFilter | null>(null);
   const [showEmptyQueues, setShowEmptyQueues] = useState(false);
+  const [deskQueuesOpen, setDeskQueuesOpen] = useState(false);
+  const deskQueuesId = useId();
   const [deskEditor, setDeskEditor] = useState(savedContext.deskEditor ?? '');
   const [deadlineLimit, setDeadlineLimit] = useState(savedContext.deadlineLimit ?? 5);
   const [loadOpen, setLoadOpen] = useState(savedContext.loadOpen === true);
@@ -579,7 +581,11 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
               {initialTab === 'BREAKING' ? 'العاجل' : 'الأخبار'}
             </h1>
-            {!isClassic && (
+            {isMidone ? (
+              <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-2xs font-semibold tabular-nums text-slate-600">
+                {initialTab === 'BREAKING' ? newsList.filter((n) => isBreakingLive(n)).length : newsList.length} مادة في غرفة التحرير
+              </span>
+            ) : !isClassic && (
               <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums text-slate-700 shadow-2xs">
                 {initialTab === 'BREAKING' ? newsList.filter((n) => isBreakingLive(n)).length : newsList.length}
               </span>
@@ -671,8 +677,16 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       />
 
 
-      {initialTab !== 'BREAKING' && <section aria-label="متابعة الديسك" className="midone-news-desk min-w-0 border-b border-slate-200 pb-1">
-        <div className="flex flex-wrap items-center gap-1 py-1 xl:flex-nowrap xl:overflow-x-auto" role="group" aria-label="فرز المسؤوليات">
+      {initialTab !== 'BREAKING' && <section aria-label="متابعة الديسك" className="midone-news-desk min-w-0 border-b border-slate-200 pb-1" data-queues-expanded={deskQueuesOpen}>
+        {isMidone && <button type="button" className="midone-news-queue-toggle hidden min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2 text-start text-sm font-semibold text-slate-800 hover:bg-slate-50"
+          aria-expanded={deskQueuesOpen} aria-controls={deskQueuesId} onClick={() => setDeskQueuesOpen(open => !open)}>
+          <span className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
+            طوابير سير العمل <span className="rounded-md bg-slate-100 px-1.5 text-xs tabular-nums">{desk.filters.size}</span>
+            {deskFilter && <span className="rounded-md bg-blue-50 px-2 text-xs font-bold text-blue-700">{deskLabels[deskFilter]}</span>}
+          </span>
+          <ChevronDown size={16} aria-hidden="true" className={`shrink-0 ${deskQueuesOpen ? 'rotate-180' : ''}`} />
+        </button>}
+        <div id={deskQueuesId} className="flex flex-wrap items-center gap-1 py-1 xl:flex-nowrap xl:overflow-x-auto" role="group" aria-label="فرز المسؤوليات">
           {Array.from(desk.filters, ([key, ids]) => <button key={key} type="button" aria-pressed={deskFilter === key}
             onClick={() => {
               const next = deskFilter === key ? null : key;
@@ -681,12 +695,12 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               setDeskEditor('');
               setDeskFilter(next);
             }}
-            className={`${!ids.size && deskFilter !== key && !showEmptyQueues ? 'hidden sm:inline-flex' : 'inline-flex'} min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 aria-pressed:bg-blue-700 aria-pressed:text-white`}>
+            className={`${!ids.size && deskFilter !== key && !showEmptyQueues ? (isMidone ? 'hidden' : 'hidden sm:inline-flex') : 'inline-flex'} min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 aria-pressed:bg-blue-700 aria-pressed:text-white`}>
             {deskLabels[key]} <span className="tabular-nums">{ids.size}</span>
           </button>)}
           {emptyQueues > 0 && <button type="button" aria-expanded={showEmptyQueues}
             onClick={() => setShowEmptyQueues(value => !value)}
-            className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 sm:hidden">
+            className={`inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 ${isMidone ? 'hover:bg-blue-50' : 'sm:hidden'}`}>
             {showEmptyQueues ? 'إخفاء الفلاتر الفارغة' : 'عرض الفلاتر الفارغة'} ({emptyQueues})
             <ChevronDown aria-hidden="true" size={15} className={showEmptyQueues ? 'rotate-180' : ''} />
           </button>}

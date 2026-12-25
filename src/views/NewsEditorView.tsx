@@ -103,6 +103,7 @@ import { NewsStatusTransitionModal } from '../components/editor/NewsStatusTransi
 import { AiReviewBadge, AiReviewCheck } from '../components/editor/AiHumanReview';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 import { useEditorialArchiveTrigger } from '../components/archive/EditorialArchivePanel';
+import { useUiStyle } from '../hooks/useUiStyle';
 
 export type WorkspaceNewsSaveOutcome = { state: 'saved'; item: NewsItem } | { state: 'queued' } | { state: 'failed' };
 
@@ -1361,6 +1362,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const transitionClass = (t: NewsStatus) =>
     t === primaryTransition ? PRIMARY_BUTTON : t === 'REJECTED' ? 'bg-white hover:bg-red-50 text-red-700 border border-red-200' : QUIET_BUTTON;
 
+  const { isMidone } = useUiStyle();
   const archiveTrigger = useEditorialArchiveTrigger();
   const activeHandoff = !!(newsItem?.breakingRequest || newsItem?.deskAssignment || newsItem?.deskReceipt);
   const handoffPanel = newsItem && <NewsDeskHandoff key={'desk:' + newsItem.id} item={newsItem} actorId={currentUser.id} can={can}
@@ -1557,7 +1559,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         return notes.length > 0 ? <PronunciationPanel notes={notes} /> : null;
       })()}
       {/* Top Header & Actions Bar: one back control, the status once, then the decisions */}
-      <div className="midone-editor-heading sm:sticky sm:top-[var(--workspace-toolbar-height,4rem)] z-20 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div className={isMidone
+        ? 'midone-editor-heading sm:sticky sm:top-[var(--workspace-toolbar-height,4rem)] z-20 bg-white border-b border-slate-200 py-2.5 flex flex-wrap items-center justify-between gap-3'
+        : 'midone-editor-heading sm:sticky sm:top-[var(--workspace-toolbar-height,4rem)] z-20 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2'}>
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"

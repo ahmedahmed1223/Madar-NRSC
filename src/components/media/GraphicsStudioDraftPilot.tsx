@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Maximize2, Minimize2, Save } from 'lucide-react';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { useUiStyle } from '../../hooks/useUiStyle';
+import { MidoneCgPreviewStage } from './MidoneCgPreviewStage';
 import { parseOgrafTemplateDocument, type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
 import { GraphicsTemplateEditor, lowerThird } from './GraphicsTemplateEditor';
@@ -16,9 +18,10 @@ import { importStudioLayers } from '../../shared/ografStudioImport';
 type Session = { id: string; nonce: string; revision: number; source?: string };
 const action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50';
 
-export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, graphicsLeave }: {
-  studioUrl?: string; reviewer?: GraphicsReviewer; graphicsLeave: RefObject<(() => Promise<boolean>) | null>;
+export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, graphicsLeave, onOpenBreaking }: {
+  studioUrl?: string; reviewer?: GraphicsReviewer; graphicsLeave: RefObject<(() => Promise<boolean>) | null>; onOpenBreaking?: () => void;
 }) {
+  const { isMidone } = useUiStyle();
   const [studioUrl, setStudioUrl] = useState(developmentUrl);
   const origin = studioUrl ? new URL(studioUrl).origin : '';
   const [template, setTemplate] = useState<OgrafTemplateDocument>();
@@ -310,10 +313,12 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         <p className="text-sm text-slate-700">مسودات خاصة. الحفظ لا يعتمد القالب ولا يرسله للبث.</p>
       </div>
       <div className="flex flex-wrap gap-2">
+        {onOpenBreaking && <button type="button" className={action} onClick={onOpenBreaking}>إدارة العواجل وشريط الجرافيك</button>}
         <button type="button" className={action} disabled={busy || !ready} onClick={() => void select(undefined, undefined, !!developmentUrl)}>مسودة جرافيك جديدة</button>
         {studioUrl && <button type="button" className={action} disabled={busy || !ready} onClick={() => void select(undefined, undefined, true)}>تصميم في OGraf Studio</button>}
       </div>
     </header>
+    {isMidone && <MidoneCgPreviewStage template={template} />}
     <section aria-labelledby="graphics-drafts-heading" className="space-y-2">
       <h3 id="graphics-drafts-heading" className="font-bold">مسوداتي في الجرافيك</h3>
       <GraphicsFilters drafts page={page} query={query} setQuery={setQuery} action={action} busy={busy} />

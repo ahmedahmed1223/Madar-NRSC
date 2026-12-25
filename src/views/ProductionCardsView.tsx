@@ -1,6 +1,7 @@
 import { WORK_QUEUE_LABELS, type WorkQueue } from '../services/router';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQueueFilter } from '../hooks/useQueueFilter';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
 import { AlertTriangle, ClipboardList, LayoutTemplate, ListChecks, Plus, Radio } from 'lucide-react';
 import type { User } from '../types';
@@ -62,6 +63,7 @@ import { assignedWorkOnly } from '../shared/assignedWork';
 import { CARD_WORK_PERIODS, matchesCardWorkPeriod, type CardWorkPeriod } from '../shared/cardWorkPeriod';
 
 interface ProductionCardsViewProps {
+  trashLink?: React.ReactNode;
   workQueue?: WorkQueue;
   onClearQueue?: () => void;
   openNewRequest?: boolean;
@@ -86,7 +88,8 @@ const isWithinPeriod = (period: CardWorkPeriod, today: string, dates: (string | 
  * Assignments («التكليفات», stored as production cards) shared between stations: my steps, the
  * board for today, every assignment, the workflow templates they are created from, and reports.
  */
-export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQueue, onClearQueue, currentUser, users, focusId, onFocus, onOpenNews, onOpenEpisode, openNewRequest, onOpenNewHandled }) => {
+export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ trashLink, workQueue, onClearQueue, currentUser, users, focusId, onFocus, onOpenNews, onOpenEpisode, openNewRequest, onOpenNewHandled }) => {
+  const { isMidone } = useUiStyle();
   const assignedOnly = assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission));
   const canManage = apiService.cardActor(undefined, false).canManage;
   const canCreate = canManage && RbacService.acceptsNewAssignments(currentUser);
@@ -224,6 +227,22 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
     const late = openCards.filter((c) => isCardLate(c, now)).length;
     return { airing, needDecision, ready: count('READY'), late, blocked: count('BLOCKED'), working: count('IN_PROGRESS') + count('NEW') };
   }, [openCards, today, now]);
+
+  const stationLoads = useMemo(() => {
+    if (!isMidone || !openCards.length) return [];
+    const counts = new Map<string, number>();
+    for (const card of openCards) {
+      const id = card.ownerStationId || card.steps.find((s) => s.stationId)?.stationId;
+      if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    const rows = stations
+      .map((s) => ({ id: s.id, name: s.name, count: counts.get(s.id) ?? 0 }))
+      .filter((r) => r.count > 0)
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ar'))
+      .slice(0, 3);
+    return rows;
+  }, [isMidone, openCards, stations]);
+  const maxStationLoad = Math.max(1, ...stationLoads.map((r) => r.count));
 
   const filtered = useMemo(() => {
     const dueDates = (card: ProductionCard) => [card.dueAt, ...card.steps
@@ -418,12 +437,13 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
           </h1>
           <p className="text-xs text-slate-600 mt-1">{assignedOnly ? 'افتح تكليفاتك لمعرفة المطلوب ومواعيد التسليم وتحديث خطواتك.' : 'التكليف يجمع خطوات متعددة لإنجاز مادة واحدة وتسليمها بين الأقسام والمحطات.'}</p>
         </div>
-        {canManage && (
+        {(canManage || trashLink) && (
           <div className="workspace-actions grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:self-center">
-            {canCreate && <button type="button" onClick={() => { setCreationFocus(null); setWizardOpen(true); }}
+            {canManage && canCreate && <button type="button" onClick={() => { setCreationFocus(null); setWizardOpen(true); }}
               className="col-span-full inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white px-4 py-2 text-xs font-bold text-blue-800 shadow-2xs transition-colors hover:bg-blue-50">
               <ListChecks className="size-4" aria-hidden="true" /> معالج التكليف
             </button>}
+            {canManage && <>
             <button
               type="button"
               data-tour="card-create"
@@ -444,6 +464,8 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
               <Plus className="w-4 h-4" />
               تكليف حر
             </button>
+            </>}
+            {trashLink}
           </div>
         )}
       </div>
@@ -483,6 +505,30 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQu
           {period === 'CUSTOM' && <div className="w-full sm:w-[22rem]"><QueueDateRange from={periodFrom} to={periodTo} onFrom={setPeriodFrom} onTo={setPeriodTo} /></div>}
         </div>}
       </div>
+
+      {isMidone && !assignedOnly && !workQueue && (tab === 'TODAY' || tab === 'ALL') && stationLoads.length > 0 && (
+        <section aria-label="أعباء المحطات" className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="sm:col-span-3">
+            <h2 className="text-sm font-bold text-slate-900">التكليفات المفتوحة حسب المحطة</h2>
+            <p className="text-xs text-slate-600">أبرز ثلاث محطات من السجلات المحمّلة حاليًا، قبل تصفية الجدول؛ ليست إجمالي الأعباء.</p>
+          </div>
+          {stationLoads.map((item, idx) => {
+            const barTone = idx === 0 ? 'bg-blue-600' : idx === 1 ? 'bg-slate-600' : 'bg-emerald-600';
+            const textTone = idx === 0 ? 'text-blue-700' : idx === 1 ? 'text-slate-800' : 'text-emerald-700';
+            return (
+              <article key={item.id} className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="truncate text-xs font-bold text-slate-900">{item.name}</span>
+                  <span className={`shrink-0 text-xs font-bold tabular-nums ${textTone}`}>{item.count} مفتوحة</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                  <div className={`h-full rounded-full ${barTone}`} style={{ width: `${Math.max(8, Math.round((item.count / maxStationLoad) * 100))}%` }} />
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
 
       {tab === 'MINE' && (
         <section className="space-y-2.5" aria-label="مهامي">

@@ -6,11 +6,11 @@
     min-inline-size: 0;
 
     .midone-news-heading {
-      padding: 1rem;
+      padding: 0.75rem 1rem;
       border: 1px solid var(--midone-rule);
       border-inline-start: 4px solid var(--midone-tab-rule);
       border-radius: var(--midone-panel-radius);
-      background: linear-gradient(115deg, var(--midone-surface), var(--midone-section));
+      background: var(--midone-surface);
       box-shadow: var(--midone-layer-shadow);
     }
 
@@ -18,10 +18,10 @@
        controls grouped immediately below. The results table keeps full width. */
     .midone-news-workbench {
       display: grid;
-      gap: 0.75rem;
+      gap: 0.625rem;
       min-inline-size: 0;
       padding: 0.75rem;
-      background: var(--midone-section);
+      background: var(--midone-surface);
       border: 1px solid var(--midone-rule);
       border-radius: var(--midone-panel-radius);
       box-shadow: var(--midone-layer-shadow);
@@ -55,8 +55,8 @@
         display: grid;
         grid-template-columns: auto minmax(0, 1fr);
         align-content: center;
-        min-block-size: 5.25rem;
-        padding: 0.625rem;
+        min-block-size: 3.85rem;
+        padding: 0.5rem 0.625rem;
         background: var(--midone-surface);
         border: 1px solid var(--midone-rule);
         border-radius: var(--midone-control-radius);
@@ -72,6 +72,8 @@
         font-size: 1.375rem;
         line-height: 1.2;
       }
+
+
     }
 
     /* All workflow statuses keep their existing order, label, count and
@@ -96,6 +98,15 @@
       color: var(--midone-tab-count-text);
     }
 
+    /* Desktop counts span two columns. A tinted badge would paint the
+       entire count row, obscuring the card's single selection cue. */
+    @container midone-news (min-width: 48rem) {
+      .midone-news-status-tabs [role='tab'][aria-selected='true'] > span:last-child {
+        background: transparent;
+        color: var(--midone-tab-text);
+      }
+    }
+
     .midone-news-desk {
       min-inline-size: 0;
       padding: 0.5rem 0.625rem;
@@ -108,6 +119,15 @@
       gap: 0.375rem;
       flex-wrap: wrap;
       overflow: visible;
+    }
+
+    @container midone-news (max-width: 78rem) {
+      .midone-news-queue-toggle {
+        display: flex;
+        border: 1px solid var(--midone-rule);
+        background: var(--midone-section);
+      }
+      .midone-news-desk[data-queues-expanded='false'] > [role='group'] { display: none; }
     }
 
     .midone-news-desk > [role='group'] > button:not([aria-expanded]) {
@@ -263,6 +283,23 @@
       [data-news-list]:not([data-custom-widths]) > thead > tr {
         background: transparent;
         border: 0;
+      }
+
+      [data-news-list]:not([data-custom-widths]) > thead > tr > th {
+        background: var(--midone-section);
+        border-block: 1px solid var(--midone-rule);
+      }
+
+      [data-news-list]:not([data-custom-widths]) > thead > tr > th:first-child {
+        border-inline-start: 1px solid var(--midone-rule);
+        border-start-start-radius: var(--midone-control-radius);
+        border-end-start-radius: var(--midone-control-radius);
+      }
+
+      [data-news-list]:not([data-custom-widths]) > thead > tr > th:last-child {
+        border-inline-end: 1px solid var(--midone-rule);
+        border-start-end-radius: var(--midone-control-radius);
+        border-end-end-radius: var(--midone-control-radius);
       }
 
       [data-news-list]:not([data-custom-widths]) > :is(thead, tbody) > tr {

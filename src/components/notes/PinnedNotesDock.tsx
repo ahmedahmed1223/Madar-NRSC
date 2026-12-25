@@ -9,6 +9,7 @@ import { dataStore } from '../../services/dataStore';
 import { notify } from '../../services/notify';
 import { navigateTo } from '../../services/uiEvents';
 import { useNotesDrag } from './useNotesDrag';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import type { PersonalNotesModel } from './personalNotesModel';
 
 type DockModel = Pick<PersonalNotesModel, 'notes' | 'save' | 'pending'> & {
@@ -64,7 +65,8 @@ function NotesDock({ model, toolbarSlot }: DockSlots & { model: DockModel }) {
   });
   const trigger = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
-  const drag = useNotesDrag(positionKey + '.free', () => setExpanded(false));
+  const { isMidone } = useUiStyle();
+  const drag = useNotesDrag(positionKey + '.free', () => setExpanded(false), isMidone && !!toolbarSlot, trigger);
   const mobileNavVisible = useSyncExternalStore(watchMobileNav, matchesMobileNav);
   const defaultSlot = toolbarSlot;
   // Keep the same portal until the drag finishes so pointer capture is not lost.
@@ -115,10 +117,15 @@ function NotesDock({ model, toolbarSlot }: DockSlots & { model: DockModel }) {
     : 'relative';
   const panelPosition = !activeSlot ? 'w-full'
     : 'absolute end-0 top-full z-10 mt-2 w-[min(34rem,calc(100vw-1.5rem))]';
+  const cornerStyle = !activeSlot && !drag.position && drag.safeArea ? {
+    maxWidth: drag.safeArea.right-drag.safeArea.left,
+    ...(corner.startsWith('top') ? { top: drag.safeArea.top } : { bottom: innerHeight-drag.safeArea.bottom }),
+    ...(corner.endsWith('Start') ? { right: innerWidth-drag.safeArea.right } : { left: drag.safeArea.left }),
+  } : undefined;
   const dock = (
     <aside aria-label="ملصقاتي" data-mobile-auto={!activeSlot && mobileNavVisible && corner === 'auto' && !drag.position ? true : undefined}
       onKeyDown={event => { if (event.key === 'Escape' && expanded) { event.stopPropagation(); dismiss(); } }}
-      className={'pinned-notes-dock ' + dockClass}>
+      className={'pinned-notes-dock ' + dockClass} style={cornerStyle}>
       <button type="button" ref={trigger} aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
         {...drag.handlers}
         onPointerDown={event => {

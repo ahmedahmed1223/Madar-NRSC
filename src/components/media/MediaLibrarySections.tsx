@@ -1,12 +1,15 @@
 import { lazy, Suspense, type ReactNode, type RefObject } from 'react';
 import { GRAPHICS_STUDIO_NAV, graphicsStudioNavigation } from './graphicsStudioNavigation';
 import { useLiveData } from '../../hooks/useLiveData';
+import { useUiStyle } from '../../hooks/useUiStyle';
 import { apiService } from '../../services/api';
+import { navigateTo } from '../../services/uiEvents';
 import { RbacService } from '../../services/rbacService';
 import { MediaNavigation } from './MediaNavigation';
 import type { User } from '../../types';
 import { OfflineMediaQueuePanel } from './OfflineMediaQueuePanel';
 import { sharedTerminalEnabled } from '../../services/sharedTerminal';
+import { MidoneCgPreviewStage } from './MidoneCgPreviewStage';
 
 const GraphicsStudioWorkflow = lazy(() => import('./GraphicsStudioWorkflow').then(module => ({ default: module.GraphicsStudioWorkflow })));
 const GraphicsStudioDraftPilot = lazy(() => import('./GraphicsStudioDraftPilot').then(module => ({ default: module.GraphicsStudioDraftPilot })));
@@ -14,7 +17,9 @@ const GraphicsStudioDraftPilot = lazy(() => import('./GraphicsStudioDraftPilot')
 export function MediaLibrarySections({ children, focusId, user, graphicsLeave }: {
   children: ReactNode; focusId?: string | null; user: User; graphicsLeave: RefObject<(() => Promise<boolean>) | null>;
 }) {
+  const { isMidone } = useUiStyle();
   const canUpload = RbacService.hasPermission(user, 'media.upload');
+  const canOpenBreaking = isMidone && RbacService.canOpenScreen(user, 'breaking');
   const reviewer = RbacService.hasPermission(user, 'media.graphics_approve') ? user : undefined;
   const studio = graphicsStudioNavigation(user);
   const showPilot = studio && focusId === 'graphics-studio';
@@ -32,9 +37,13 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
       <p role="status" className="text-sm text-slate-700">طابور الرفع المحلي معطّل على هذا الجهاز. استخدم الرفع المباشر من المكتبة.</p>}
     {showPilot
       ? <Suspense fallback={<p role="status">جارٍ فتح الاستوديو…</p>}>{canUpload
-        ? <GraphicsStudioDraftPilot key={JSON.stringify([user.id, user.stationId, user.departmentId])} studioUrl={studio.pilotUrl} reviewer={reviewer} graphicsLeave={graphicsLeave} />
+        ? <GraphicsStudioDraftPilot key={JSON.stringify([user.id, user.stationId, user.departmentId])} studioUrl={studio.pilotUrl} reviewer={reviewer} graphicsLeave={graphicsLeave} onOpenBreaking={canOpenBreaking ? () => navigateTo.emit('/breaking') : undefined} />
         : <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-          <h1 className="text-lg font-bold">استوديو الجرافيك</h1>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-lg font-bold">استوديو الجرافيك</h1>
+            {canOpenBreaking && <button type="button" className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50" onClick={() => navigateTo.emit('/breaking')}>إدارة العواجل وشريط الجرافيك</button>}
+          </div>
+          {isMidone && <MidoneCgPreviewStage />}
           <GraphicsStudioWorkflow key={JSON.stringify([user.id, user.stationId, user.departmentId])} reviewer={reviewer} />
         </section>}</Suspense>
       : <div hidden={uploads}>{children}</div>}

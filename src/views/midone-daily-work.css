@@ -11,6 +11,12 @@
       min-inline-size: 0;
       align-items: center;
       gap: 0.75rem;
+      padding: 0.75rem 1rem;
+      border: 1px solid var(--midone-rule);
+      border-inline-start: 4px solid var(--midone-tab-rule);
+      border-radius: var(--midone-panel-radius);
+      background: var(--midone-surface);
+      box-shadow: var(--midone-layer-shadow);
     }
 
     [data-midone-daily] .workspace-heading .workspace-actions {
@@ -51,6 +57,10 @@
       white-space: normal;
     }
 
+    [data-midone-daily='tasks'] .task-metrics > div {
+      padding: 0.375rem 0.5rem;
+    }
+
     [data-midone-daily='tasks'] .midone-daily-kpis > div:nth-child(3) {
       border-block-start-color: var(--color-amber-500);
     }
@@ -74,6 +84,12 @@
 
     [data-midone-daily='tasks'] .midone-task-filter .task-quick-filters > :first-child {
       flex-grow: 2;
+    }
+
+    /* The sort field has a leading icon in addition to its native/custom
+       chevron. Reserve its own text space instead of sharing the default. */
+    [data-midone-daily='tasks'] .task-quick-filters select {
+      padding-inline-start: 2.25rem;
     }
 
     [data-midone-daily='tasks'] .midone-task-filter-details:not([hidden]) {
@@ -113,6 +129,11 @@
     [data-midone-daily='cards'] .midone-card-filters > * {
       max-inline-size: 100%;
       min-inline-size: 0;
+    }
+
+    [data-midone-daily='cards'] ul > li > button {
+      border-inline-start-width: 3px;
+      box-shadow: var(--midone-layer-shadow);
     }
 
     /* Request dates intentionally keep the existing responsive grids and
@@ -245,12 +266,64 @@
       border-block-end: 1px solid var(--midone-rule);
     }
 
+    /* Broadcast Focus (v9.6): remove distracting dotted underline under KPI figures
+       and keep task view-switcher pills single-line on narrow viewports. */
+    [data-midone-daily='workload'] button.decoration-dotted {
+      text-decoration: none;
+    }
+
+    [data-midone-daily='workload'] button.decoration-dotted:is(:hover, :focus-visible) {
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    [data-midone-daily='tasks'] [role='tablist'] [role='tab'] {
+      white-space: nowrap;
+    }
+
     @media (width < 40rem) {
       [data-midone-daily] :is(.midone-daily-kpis, [data-midone-kpis]) {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
       [data-midone-daily] :is(.midone-daily-kpis, [data-midone-kpis]) > div:last-child:nth-child(odd) {
         grid-column: 1 / -1;
+      }
+      /* Keep the task list within reach at 320px: the padded Midone header
+         leaves less room than Modern's bare header for the 8.5rem actions.
+         Retain 44px action targets, labels and the independent trash control. */
+      [data-midone-daily='tasks'] .workspace-heading {
+        padding: 0.5rem 0.625rem;
+        gap: 0.5rem;
+      }
+      [data-midone-daily='tasks'] .workspace-heading .workspace-actions {
+        gap: 0.375rem;
+      }
+      [data-midone-daily='tasks'] .workspace-heading .workspace-actions > button:not(.workspace-trash) {
+        flex-basis: 7.5rem;
+        min-inline-size: 0;
+      }
+      [data-midone-daily='tasks'] .midone-task-view-strip {
+        padding: 0.375rem;
+      }
+      [data-midone-daily='tasks'] .midone-task-filter {
+        padding: 0.625rem;
+        gap: 0.5rem;
+      }
+
+      /* Five task counters in two balanced, compact rows; no hidden KPI. */
+      [data-midone-daily='tasks'] .task-metrics {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+      }
+      [data-midone-daily='tasks'] .task-metrics > div {
+        grid-column: span 2;
+        padding-block: 0.25rem;
+      }
+      [data-midone-daily='tasks'] .task-metrics :is(dt, dd) {
+        line-height: 1.25;
+      }
+      [data-midone-daily='tasks'] .task-metrics > div:nth-last-child(-n+2),
+      [data-midone-daily='tasks'] .task-metrics > div:last-child:nth-child(odd) {
+        grid-column: span 3;
       }
       [data-midone-daily='work-calendar'] .midone-work-calendar-grid {
         grid-template-columns: minmax(0, 1fr);

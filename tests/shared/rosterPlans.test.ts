@@ -105,3 +105,12 @@ describe('custom roster hours', () => {
     expect(rosterPlanRecordError(plan({ slots: wrap, intervalWeeks: 2 }))).toBeNull();
   });
 });
+
+describe('roster shift categories', () => {
+  it('accepts existing shift records and named emergency/remote/night categories; refuses arbitrary categories', () => {
+    const base={kind:'shift',id:'custom',departmentId:'newsroom',stationId:'gaza',label:'مخصصة',start:'22:00',end:'06:00'};
+    expect(rosterPlanRecordError(base)).toBeNull();
+    for(const category of ['standard','night','emergency','remote'])expect(rosterPlanRecordError({...base,category})).toBeNull();
+    expect(rosterPlanRecordError({...base,category:'arbitrary'})).toBeTruthy();
+  });
+});

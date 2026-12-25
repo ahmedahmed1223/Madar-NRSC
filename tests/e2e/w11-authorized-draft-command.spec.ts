@@ -16,6 +16,7 @@ for (const [email, width, mayCreate] of [
   test(`W11 Arabic draft command respects the signed-in role at ${width}px`, async ({ browser }) => {
     const { page, errors } = await signIn(browser, email, {
       viewport: { width, height: width === 390 ? 844 : 900 }, serviceWorkers: 'block',
+      beforeNavigate: async page => { await page.clock.install(); },
     });
     try {
       const original = page.url();
@@ -29,10 +30,18 @@ for (const [email, width, mayCreate] of [
       };
       const before = await versions();
       const forbidden: string[] = [];
+      let isolatedHeartbeats = 0;
       await page.route('**/*', async route => {
         const request = route.request();
         const { origin: target, pathname } = new URL(request.url());
         const method = request.method();
+        // The existing workspace presence timer is unrelated to the draft command.
+        // Intercept only its real empty POST contract; never send this write to the server.
+        if (target === origin && pathname === '/api/v1/chat/presence/heartbeat' && method === 'POST' &&
+            request.postData() === '{}') {
+          isolatedHeartbeats++;
+          return route.fulfill({ status: 204 });
+        }
         const outside = target !== origin && ['fetch', 'xhr'].includes(request.resourceType());
         const mutation = target === origin && pathname.startsWith('/api/') &&
           !['GET', 'HEAD', 'OPTIONS'].includes(method) && !(method === 'POST' && readOnlyPosts.has(pathname));
@@ -42,6 +51,8 @@ for (const [email, width, mayCreate] of [
         } else await route.continue();
       });
 
+      // Deterministically run the ordinary workspace heartbeat within the protected interval.
+      await page.clock.fastForward(61_000);
       await page.keyboard.press('Control+k');
       const launcher = page.getByRole('dialog', { name: 'البحث الموحد', exact: true });
       const query = launcher.getByRole('combobox', { name: /بحث في الأخبار/ });
@@ -76,6 +87,7 @@ for (const [email, width, mayCreate] of [
       }
 
       expect(await versions()).toEqual(before);
+      expect(isolatedHeartbeats).toBeGreaterThan(0);
       expect(forbidden).toEqual([]);
       expect(errors).toEqual([]);
     } finally { await page.context().close(); }

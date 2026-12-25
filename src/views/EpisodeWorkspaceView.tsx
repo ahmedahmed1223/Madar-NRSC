@@ -1,8 +1,10 @@
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
+import { useUiStyle } from '../hooks/useUiStyle';
 import { AiReviewBadge, AiReviewCheck } from '../components/editor/AiHumanReview';
 import { episodeAiReviewPending, episodeAiText } from '../shared/aiHumanReview';
 import { arabicDate, stationTimeZone } from '../shared/dates';
 import { plannedRundownTiming, rundownTimingSummary } from '../shared/rundown';
+import { minutesOf } from '../shared/durations';
 import { countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
@@ -148,6 +150,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
   activeTab,
   setActiveTab,
 }) => {
+  const { isMidone } = useUiStyle();
 
   // What this user may change (mirrors the server's episodesPolicy).
   const can = (perm: string) => RbacService.hasPermission(currentUser, perm);
@@ -370,7 +373,9 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-800">
-              جاهزية مواد الفقرات: {readiness.readySegments} من {countLabel(readiness.total, EP_NOUNS.segment)} جاهزة
+              {readiness.total === 0
+                ? 'جاهزية مواد الفقرات: لا فقرات مضافة بعد'
+                : `جاهزية مواد الفقرات: ${readiness.readySegments} من ${countLabel(readiness.total, EP_NOUNS.segment)} جاهزة`}
             </h3>
             <p className="text-2xs text-slate-500 mt-0.5">
               {readiness.ready
@@ -406,8 +411,20 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         </li>
         <EpisodeEditorialReview episode={episode} onOpen={openPreparationTab} />
         <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
-          <div>
+          <div className={isMidone ? "min-w-0 flex-1" : undefined}>
             <h3 className="font-bold text-slate-800">خطة الوقت</h3>
+            {isMidone && !!timing.slotSeconds && timing.knownSeconds > 0 && <div className="mt-1.5 space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs">
+                <span className="text-slate-600">المدد المدخلة من مدة الحلقة</span>
+                <span className="font-semibold tabular-nums text-slate-800">{minutesOf(timing.knownSeconds, timing.slotSeconds)}</span>
+              </div>
+              <div role="meter" aria-label="المدد المدخلة من مدة الحلقة" aria-valuemin={0} aria-valuemax={timing.slotSeconds}
+                aria-valuenow={Math.min(timing.knownSeconds, timing.slotSeconds)} aria-valuetext={rundownTimingSummary(timing)}
+                className="flex h-2 min-w-0 overflow-hidden rounded-full bg-slate-200">
+                <div aria-hidden="true" className={timing.knownSeconds > timing.slotSeconds || timing.missing ? 'bg-amber-500' : 'bg-blue-600'}
+                  style={{ width: `${Math.min(100, timing.knownSeconds / timing.slotSeconds * 100)}%` }} />
+              </div>
+            </div>}
             <p className="text-xs text-slate-600">{rundownTimingSummary(timing)}</p>
           </div>
           <button type="button" onClick={() => openPreparationTab('RUNDOWN')} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">مراجعة الرانداون</button>
@@ -498,7 +515,9 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
       )}
 
       {/* Top Episode Banner */}
-      <div className="border-b border-slate-200 pb-4 space-y-4">
+      <div className={isMidone
+        ? 'rounded-xl border border-slate-200 border-s-4 border-s-blue-600 bg-white p-4 shadow-2xs space-y-4'
+        : 'border-b border-slate-200 pb-4 space-y-4'}>
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <button
@@ -658,6 +677,34 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
       {initialSegmentId && !linkedSegment && <p role="status" className="text-sm text-slate-600">الفقرة المطلوبة غير متاحة؛ يمكنك متابعة العمل من الحلقة.</p>}
       <EpisodePreparationNav active={activeTab} episode={episode} guests={guestCount}
         notes={apiService.getComments({ kind: 'episode', id: episode.id }).length} onChange={openPreparationTab} />
+
+      {isMidone && !!timing.slotSeconds && (() => {
+        const deltaSeconds = timing.slotSeconds - timing.knownSeconds;
+        const absDelta = Math.abs(deltaSeconds);
+        const deltaLabel = `${deltaSeconds >= 0 ? '+' : '-'}${String(Math.floor(absDelta / 60)).padStart(2, '0')}:${String(absDelta % 60).padStart(2, '0')}`;
+        const fillPct = Math.min(100, Math.round((timing.knownSeconds / timing.slotSeconds) * 100));
+        const overOrMissing = timing.knownSeconds > timing.slotSeconds || !timing.gap;
+        return (
+          <section aria-label="ميزانية زمن الحلقة" className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs">
+            <div className="flex items-center gap-2 shrink-0">
+              <Clock className="size-4 text-blue-700" aria-hidden="true" />
+              <span className="text-xs font-bold text-slate-800">ميزانية زمن الحلقة</span>
+            </div>
+            <div role="meter" aria-label="تقدّم زمن فقرات الحلقة" aria-valuemin={0} aria-valuemax={timing.slotSeconds}
+              aria-valuenow={Math.min(timing.knownSeconds, timing.slotSeconds)} aria-valuetext={rundownTimingSummary(timing)}
+              className="h-2.5 min-w-24 flex-1 overflow-hidden rounded-full bg-slate-100">
+              <div aria-hidden="true" className={`h-full rounded-full transition-all ${overOrMissing ? 'bg-amber-500' : 'bg-blue-600'}`}
+                style={{ width: `${fillPct}%` }} />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span className="font-mono text-xs font-semibold tabular-nums text-slate-800">{minutesOf(timing.knownSeconds, timing.slotSeconds)}</span>
+              <span className={`rounded-md border px-2 py-0.5 font-mono text-2xs font-bold tabular-nums ${overOrMissing ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
+                {timing.gap ? <span>{deltaSeconds === 0 ? 'مطابق للمدة' : deltaSeconds > 0 ? 'المتبقي' : 'التجاوز'} <bdi dir="ltr">{deltaLabel}</bdi></span> : <span>الفرق غير محسوم</span>}
+              </span>
+            </div>
+          </section>
+        );
+      })()}
 
       {activeTab === 'NOTES' && (
         <div className="midone-episode-notes bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
