@@ -15,6 +15,7 @@ import { ApprovalsPanel } from '../components/workload/ApprovalsPanel';
 import { DepartmentWorkPanel } from '../components/workload/DepartmentWorkPanel';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
 import { ReportBarChart } from '../components/reports/ReportBarChart';
+import { TrendChart } from '../components/reports/AnalyticCharts';
 import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { useCompleteCollections, CollectionCompletenessNotice, type CompleteCollectionsState } from '../hooks/useCompleteCollections';
@@ -65,7 +66,7 @@ type DrillKind = 'open' | 'late' | 'blocked';
 const SELECT = 'min-w-0 max-w-full min-h-11 sm:min-h-9 px-3 border border-slate-300 rounded-lg text-sm sm:text-xs bg-white';
 const SELECT_MENU = 'min-w-0 max-w-full min-h-11 sm:min-h-9 ps-3 pe-8 border border-slate-300 rounded-lg text-sm sm:text-xs bg-white';
 const TOOL = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed motion-safe:transition-colors';
-const FILTER_BAR = 'grid grid-cols-1 min-[360px]:grid-cols-2 items-center gap-2 no-print sm:flex sm:flex-wrap';
+const FILTER_BAR = 'midone-toolbar grid grid-cols-1 min-[360px]:grid-cols-2 items-center gap-2 no-print sm:flex sm:flex-wrap';
 const EXPORT_TOOLS = 'workspace-actions col-span-full grid grid-cols-[3fr_2fr] gap-2 sm:flex sm:flex-wrap sm:ms-auto';
 const TH = 'p-3 font-bold text-start whitespace-nowrap';
 const TD = 'p-3 tabular-nums';
@@ -147,7 +148,7 @@ export function WorkloadView(props: WorkloadViewProps) {
 }
 
 const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpen }) => {
-  const { isClassic } = useUiStyle();
+  const { isClassic, style: uiStyle } = useUiStyle();
   const canViewStation = RbacService.hasPermission(currentUser, 'workload.view');
   const canViewDept = RbacService.hasPermission(currentUser, 'workload.view_department');
   const canView = canViewStation || canViewDept;
@@ -561,7 +562,11 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           {points(comparison.donePoints)} · {changeText}
         </p>
       </div>
-      <div className={isClassic ? 'bg-white border border-slate-200 rounded-xl p-4' : 'bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs'}>
+      {uiStyle === 'midone' && trend.length > 1 && <div className="no-print">
+        <TrendChart title="اتجاه المهام المنجزة" unit="عدد المهام" series={[{ id: 'done', label: 'مهام منجزة', tone: 'blue' }]}
+          points={trend.map(day => ({ id: day.date, label: formatDay(day.date), values: [day.done] }))} area />
+      </div>}
+      <div className={(isClassic ? 'bg-white border border-slate-200 rounded-xl p-4' : 'bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs') + (uiStyle === 'midone' && trend.length > 1 ? ' hidden print:block' : '')}>
         {trend.length <= 1 ? (
           <p className="text-xs text-slate-600">
             اليوم: {countLabel(trend[0]?.done || 0, { ...AR.task, zero: 'لا مهام منجزة' })}{trend[0]?.done ? ' منجزة' : ''}. اختر «آخر 7 أيام» أو «آخر 30 يوماً» لرؤية الاتجاه.
@@ -601,7 +606,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   );
 
   return (
-    <div className="space-y-5">
+    <div data-midone-daily="workload" className="space-y-5">
       <CollectionCompletenessNotice state={completeness} label="بيانات تقرير الأعباء" />
       {/* On paper each tab prints its own heading (organisation, sheet, filters), so the screen title stays off the sheet. */}
       <div className="workspace-heading no-print">
@@ -666,7 +671,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           </div>
 
           {/* Current workload: each opens the items behind it. */}
-          <dl className={isClassic
+          <dl data-midone-kpis className={isClassic
             ? 'grid grid-cols-2 lg:grid-cols-6 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 divide-x divide-x-reverse divide-slate-200 overflow-hidden'
             : 'grid grid-cols-2 lg:grid-cols-6 gap-3'}>
             {[
@@ -903,7 +908,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
               </span>
             </div>
           </div>
-          <dl className={isClassic
+          <dl data-midone-kpis className={isClassic
             ? 'grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 divide-x divide-x-reverse divide-slate-200 overflow-hidden'
             : 'grid grid-cols-2 lg:grid-cols-4 gap-3'}>
             <div className={isClassic ? 'p-4' : 'rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs min-w-0'}>
@@ -1000,7 +1005,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             </p>
           </div>
 
-          <dl className={isClassic ? 'grid grid-cols-2 lg:grid-cols-5 gap-2' : 'grid grid-cols-2 lg:grid-cols-5 gap-3'}>
+          <dl data-midone-kpis className={isClassic ? 'grid grid-cols-2 lg:grid-cols-5 gap-2' : 'grid grid-cols-2 lg:grid-cols-5 gap-3'}>
             {[
               { label: `مواد أنجزها (${periodLabel})`, value: file.totals.done },
               { label: 'نقاط الإنجاز', value: file.totals.donePoints },

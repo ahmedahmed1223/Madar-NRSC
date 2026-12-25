@@ -200,6 +200,7 @@ export function AnnouncementsView({
 	return (
 		<section
 			aria-label="التعاميم والإعلانات"
+			data-midone-communication="announcements"
 			className="mx-auto max-w-5xl space-y-5"
 			dir="rtl"
 		>
@@ -261,7 +262,7 @@ export function AnnouncementsView({
 				</div>
 			)}
 			<section aria-label="سجل التعاميم" className="space-y-3">
-				<div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
+				<div className="midone-announcement-toolbar midone-toolbar flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
 					<h2 className="text-base font-bold text-slate-900">سجل التعاميم</h2>
 					<div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
 						<div className="relative min-w-0 flex-[1_1_8rem] sm:flex-none">
@@ -299,16 +300,16 @@ export function AnnouncementsView({
 				</div>
 				{loading && <SkeletonRows label="جارٍ تحميل التعاميم…" rows={3} variant="cards" />}
 				{!loading && !error && visibleRows.length === 0 && (
-					<p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600">
+					<p className="midone-announcement-empty rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600">
 						{query ? "لا توجد نتائج تطابق البحث." : "لا توجد تعاميم محفوظة."}
 					</p>
 				)}
 				{visibleRows.map((row) => (
 					<article
 						key={row.id}
-						className="space-y-3 rounded-lg border border-slate-200 bg-white p-4"
+						className="midone-announcement-record midone-panel space-y-3 rounded-lg border border-slate-200 bg-white p-4"
 					>
-						<div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,45%)] lg:items-start">
+						<div className="midone-announcement-summary grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,45%)] lg:items-start">
 							<div className="min-w-0 flex-1">
 								<h3 className="text-base font-bold leading-relaxed text-slate-900 wrap-anywhere">
 									{row.title}
@@ -366,9 +367,9 @@ export function AnnouncementsView({
 						</div>
 						<AnnouncementBody
 							announcement={row}
-							className="line-clamp-4 text-sm leading-6 text-slate-800"
+							className="midone-announcement-preview line-clamp-4 text-sm leading-6 text-slate-800"
 						/>
-						<div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+						<div className="midone-announcement-actions flex flex-wrap gap-2 border-t border-slate-100 pt-3">
 							<button
 								type="button"
 								onClick={() => void openRecord(row)}
@@ -437,7 +438,7 @@ export function AnnouncementsView({
 				maxWidth="4xl"
 			>
 				{detail && (
-					<div className="space-y-5">
+					<div className="midone-announcement-detail space-y-5">
 						{detailError && (
 							<p
 								role="alert"

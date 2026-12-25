@@ -109,14 +109,15 @@ test('an administrator can save one of the organization palettes and keep night 
   } finally { await close(); }
 });
 
-test('an administrator and device user can switch between Modern and Classic UI styles across day and night modes', async ({ browser }) => {
+test('an administrator and device user can switch between Modern, Classic and Midone UI styles across day and night modes', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv');
   try {
     await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'modern');
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'المؤسسة والفريق');
     const uiStyles = page.getByRole('group', { name: 'نمط الواجهة' });
-    await expect(uiStyles.getByRole('radio')).toHaveCount(2);
+    await expect(uiStyles.getByRole('radio')).toHaveCount(3);
+    await expect(uiStyles.getByRole('radio', { name: /واجهة Midone/ })).toBeVisible();
     await expect(uiStyles.getByRole('radio', { name: /الواجهة الحديثة/ })).toBeChecked();
     await uiStyles.getByRole('radio', { name: /الواجهة الكلاسيكية/ }).check();
     await page.getByRole('button', { name: 'حفظ الإعدادات العامة', exact: true }).click();
@@ -131,6 +132,8 @@ test('an administrator and device user can switch between Modern and Classic UI 
     const uiStyleSelect = page.getByLabel('نمط الواجهة', { exact: true });
     await uiStyleSelect.selectOption('modern');
     await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'modern');
+    await uiStyleSelect.selectOption('midone');
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'midone');
     await uiStyleSelect.selectOption('organization');
     await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'classic');
 
@@ -143,6 +146,8 @@ test('an administrator and device user can switch between Modern and Classic UI 
 
     await page.getByRole('button', { name: /^المظهر:/ }).click();
     const menu = page.getByRole('menu', { name: 'المظهر' });
+    await menu.getByRole('group', { name: 'نمط الواجهة' }).getByRole('menuitemradio', { name: 'Midone', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'midone');
     await menu.getByRole('group', { name: 'نمط الواجهة' }).getByRole('menuitemradio', { name: 'الحديثة', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'modern');
   } finally { await close(); }
@@ -297,5 +302,50 @@ test('cancelling a new category or source clears the input without creating a re
       const { collections } = await (await page.request.get('/api/v1/data')).json();
       expect(collections[item.collection].every((row: { d: { nameAr?: string; name?: string } }) => (row.d.nameAr ?? row.d.name) !== label)).toBe(true);
     }
+  } finally { await close(); }
+});
+
+
+test('organization Midone keeps the pinned 9.4 settings enum compatible across unrelated writes and reload', async ({ browser }) => {
+  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv');
+  try {
+    await openNav(page, 'الإعدادات');
+    await openSettingsSection(page, 'المؤسسة والفريق');
+    const styles = page.getByRole('group', { name: 'نمط الواجهة' });
+    const save = page.getByRole('button', { name: 'حفظ الإعدادات العامة', exact: true });
+    const channel = page.getByLabel('اسم قناة البث', { exact: true });
+    const originalChannel = await channel.inputValue();
+    const raw = async () => page.evaluate(async () => {
+      const response = await fetch('/api/v1/data');
+      if (!response.ok) throw new Error('Settings readback failed');
+      const data = await response.json();
+      return data.collections.settings.find((row: { id: string }) => row.id === 'singleton').d;
+    });
+    const saved = async () => {
+      await save.click();
+      await expect(page.getByText('تم حفظ إعدادات النظام وتطبيقها بنجاح على غرفة الأخبار ولوحة التحكم.', { exact: true })).toBeVisible();
+    };
+    await styles.getByRole('radio', { name: /واجهة Midone/ }).check();
+    await saved();
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'midone');
+    expect(await raw()).toMatchObject({ uiStyle: 'modern', uiStyleExtension: 'midone' });
+    await page.reload();
+    await expect(styles.getByRole('radio', { name: /واجهة Midone/ })).toBeChecked();
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'midone');
+    await channel.fill('QA release compatibility channel');
+    await saved();
+    expect(await raw()).toMatchObject({ primaryChannelName: 'QA release compatibility channel', uiStyle: 'modern', uiStyleExtension: 'midone' });
+    await styles.getByRole('radio', { name: /الواجهة الكلاسيكية/ }).check();
+    await channel.fill(originalChannel);
+    await saved();
+    expect(await raw()).toMatchObject({ primaryChannelName: originalChannel, uiStyle: 'classic', uiStyleExtension: null });
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'classic');
+    await styles.getByRole('radio', { name: /الواجهة الحديثة/ }).check();
+    await saved();
+    expect(await raw()).toMatchObject({ uiStyle: 'modern', uiStyleExtension: null });
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'modern');
+    expect(errors).toEqual([]);
   } finally { await close(); }
 });

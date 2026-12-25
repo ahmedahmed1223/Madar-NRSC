@@ -366,7 +366,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
   const withoutTwoFactor = users.filter((u) => !u.twoFactorEnabled).length;
 
   return (
-    <div className="space-y-3 sm:space-y-4 text-start font-sans max-w-7xl mx-auto" dir="rtl">
+    <div data-midone-admin="users" className="space-y-3 sm:space-y-4 text-start font-sans max-w-7xl mx-auto" dir="rtl">
       {awaitingAccount && <p role="status" className="text-sm font-semibold">بانتظار تأكيد الخادم لتغيير حساب {awaitingAccount}…</p>}
       {/* Toast Notification */}
       {toastMessage && (
@@ -377,7 +377,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
       )}
 
       {/* Header & Main Actions */}
-      <div className={isClassic
+      <div data-midone-admin-heading className={isClassic
         ? 'workspace-heading'
         : 'workspace-heading items-center rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5'}>
         <div className="min-w-0">
@@ -435,7 +435,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
       {/* Account summary: each count filters the directory. */}
       {activeTab !== 'SESSIONS' && <div className={isClassic
         ? 'flex flex-wrap items-center gap-2 text-xs'
-        : 'flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white p-2.5 text-xs shadow-2xs'} aria-label="ملخص الحسابات" role="group">
+        : 'flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white p-2.5 text-xs shadow-2xs'} data-midone-admin-summary aria-label="ملخص الحسابات" role="group">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
         {([
           { label: 'نشطة', count: activeCount, apply: () => { clearFilters(); setSelectedStatusFilter('ACTIVE'); }, on: selectedStatusFilter === 'ACTIVE', warn: false },
@@ -460,7 +460,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
       </div>}
 
       {/* Tabs Navigation */}
-      <div role="tablist" aria-label="المستخدمون والأدوار" className={isClassic
+      <div data-midone-admin-tabs role="tablist" aria-label="المستخدمون والأدوار" className={isClassic
         ? 'flex flex-wrap items-center gap-1 border-b border-slate-200 max-sm:[&>button]:flex-auto max-sm:[&>button]:justify-center max-sm:[&>button]:px-1 max-sm:[&>button]:text-xs'
         : 'inline-flex w-full sm:w-auto max-w-full min-w-0 flex-wrap gap-1 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs max-sm:[&>button]:px-1'}>
         {([
@@ -847,7 +847,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
             /* TABLE VIEW */
             <div className={isClassic ? 'bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden' : 'bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden'}>
               <div className="overflow-x-auto">
-                <table className="w-full text-start border-collapse">
+                <table className="midone-dense-table w-full text-start border-collapse">
                   <thead>
                     <tr className={isClassic ? 'bg-slate-50 text-2xs font-bold text-slate-500 border-b border-slate-200' : 'bg-slate-50/80 text-2xs font-extrabold text-slate-600 border-b border-slate-200/90'}>
                       <SortTh className="p-3.5" label="المستخدم والبيانات" sortKey="name" sort={sort} onSort={toggleSort} />

@@ -836,7 +836,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   };
 
   return (
-    <div className="space-y-3">
+    <div data-midone-daily="tasks" className="space-y-3">
       {contextualFocus && <p role="status" className="text-sm text-slate-600">جارٍ فتح التكليف المرتبط…</p>}
       {focusId && !contextualFocus && !requestedFocus && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
         <span>{focusedTask ? 'المهمة المحددة' : 'العنصر المطلوب غير متاح؛ يمكنك متابعة العمل من القائمة.'}</span>
@@ -919,9 +919,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
         onOpen={item => void restoreTaskContext(item, true)}
         onClose={id => { cancelResume(); updatePin(contextKey, id); }}
       />}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="midone-task-view-strip flex flex-wrap items-center justify-between gap-2">
         {taskSections}
-        <div role="group" aria-label="طريقة العرض" className="workspace-actions grid w-full min-w-0 grid-cols-4 sm:w-auto gap-1 rounded-2xl border border-slate-200/90 bg-white p-1 shadow-2xs sm:inline-grid">
+        <div role="group" aria-label="طريقة العرض" className="midone-work-tabs workspace-actions grid w-full min-w-0 grid-cols-4 sm:w-auto gap-1 rounded-2xl border border-slate-200/90 bg-white p-1 shadow-2xs sm:inline-grid">
           {TASK_VIEWS.map(view => {
             const { label, accessible, icon: Icon } = viewLabels[view];
             return <button key={view} type="button" aria-label={accessible} aria-pressed={activeTab === view} onClick={() => { onClearQueue?.(); setActiveTab(view); }}
@@ -1002,7 +1002,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </select>
         </label>}
       </TaskFilterToolbar>}
-      {!unified && <dl aria-label="مؤشرات المهام" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+      {!unified && <dl aria-label="مؤشرات المهام" className="midone-daily-kpis grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[
           { label: 'النتائج المطابقة', value: taskCounts.visible },
           { label: 'مفتوحة', value: taskCounts.open },

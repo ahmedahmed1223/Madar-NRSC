@@ -26,7 +26,7 @@ export function ShiftGapPanel({ currentUser, users, roster, availability, canMan
   }).filter(gap => isCentral || (canManageDepartment(gap.departmentId) && currentUser.stationId === gap.stationId) ||
     shiftGapSupervisors(gap.stationId, users, stations, groups).some(user => user.id === currentUser.id));
 
-  return <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="roster-shift-gaps">
+  return <section className="midone-panel space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="roster-shift-gaps">
     <h2 id="roster-shift-gaps" className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-900">
       <TriangleAlert aria-hidden="true" className="size-4 text-amber-700" /> نواقص مناوبات بث الغد
       <span className="text-xs font-normal text-slate-600">{arabicDate(date)}</span>

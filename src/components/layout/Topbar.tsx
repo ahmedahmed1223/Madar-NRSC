@@ -445,7 +445,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           onClick={handleSearchClick}
           aria-label="البحث السريع (Ctrl + K)"
           title="البحث السريع (Ctrl + K)"
-          className={`hidden xl:flex min-h-9 shrink-0 items-center gap-2.5 px-3 bg-slate-100/90 hover:bg-slate-100 text-slate-700 ${isClassic ? 'rounded-lg border-slate-200/80' : 'rounded-xl border-slate-200/90'} text-xs transition-colors border`}
+          className={`midone-toolbar-search hidden xl:flex min-h-9 shrink-0 items-center gap-2.5 px-3 bg-slate-100/90 hover:bg-slate-100 text-slate-700 ${isClassic ? 'rounded-lg border-slate-200/80' : 'rounded-xl border-slate-200/90'} text-xs transition-colors border`}
         >
           <Search className="w-3.5 h-3.5 text-slate-500" />
           <span className="2xl:hidden">بحث…</span>
@@ -490,7 +490,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             aria-label="إنشاء جديد"
             aria-expanded={isCreateMenuOpen}
             aria-controls={isCreateMenuOpen ? 'workspace-create-actions' : undefined}
-            className={`flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] sm:px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors whitespace-nowrap ${isClassic ? 'rounded-lg' : 'sm:min-h-9 rounded-xl shadow-2xs'}`}
+            className={`midone-toolbar-create flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] sm:px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors whitespace-nowrap ${isClassic ? 'rounded-lg' : 'sm:min-h-9 rounded-xl shadow-2xs'}`}
           >
             <Plus className="w-4 h-4" />
             <span className="hidden 2xl:inline">إنشاء جديد</span>

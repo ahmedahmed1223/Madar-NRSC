@@ -276,8 +276,8 @@ export const TestingView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5 text-right" dir="rtl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div data-midone-admin="tests" className="space-y-5 text-right" dir="rtl">
+      <div data-midone-admin-heading className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">

@@ -78,8 +78,8 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
   const shown = filtered.slice(0, limit);
 
   return (
-    <div className={isClassic ? 'space-y-5 max-w-3xl' : 'space-y-5 max-w-4xl'}>
-      <div className={isClassic
+    <div data-midone-admin="updates" className={isClassic ? 'space-y-5 max-w-3xl' : 'space-y-5 max-w-4xl'}>
+      <div data-midone-admin-heading className={isClassic
         ? 'flex flex-wrap items-end justify-between gap-3'
         : 'flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs'}>
         {isClassic ? (

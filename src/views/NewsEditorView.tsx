@@ -1405,7 +1405,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   }
 
   return (
-    <div className="space-y-2 sm:space-y-6" data-editorial-focus={focusedWriting}>
+    <div className="midone-news-editor space-y-2 sm:space-y-6" data-editorial-focus={focusedWriting}>
       {draftStorageFailed && (
         <p role="alert" className="bg-red-50 border border-red-200 p-3 text-sm text-red-800 rounded-lg">
           تعذر حفظ النسخة المحلية. احفظ تغييراتك قبل تحديث الصفحة أو إغلاقها.
@@ -1557,7 +1557,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         return notes.length > 0 ? <PronunciationPanel notes={notes} /> : null;
       })()}
       {/* Top Header & Actions Bar: one back control, the status once, then the decisions */}
-      <div className="sm:sticky sm:top-[var(--workspace-toolbar-height,4rem)] z-20 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="midone-editor-heading sm:sticky sm:top-[var(--workspace-toolbar-height,4rem)] z-20 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -1821,7 +1821,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
       )}
 
-      {!focusedWriting && !assistantOpen && <div role="tablist" aria-label="مساحة الخبر" className="flex gap-1 border-b border-slate-200">
+      {!focusedWriting && !assistantOpen && <div role="tablist" aria-label="مساحة الخبر" className="midone-work-tabs flex gap-1 border-b border-slate-200">
         {[false, true].map(cut => <button key={String(cut)} type="button" role="tab" id={tabKey + String(cut)}
           aria-controls={tabKey + 'workspace'} aria-selected={timelineActive === cut} tabIndex={timelineActive === cut ? 0 : -1}
           onClick={() => setTimelineOpen(cut)}
@@ -1951,7 +1951,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
           {/* Full Rich Text Editor */}
-          <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-5">
+          <div className="midone-work-surface space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-5">
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1">
                 <span className="text-xs font-bold text-slate-700">محتوى التقرير الصحفي الكامل *</span>

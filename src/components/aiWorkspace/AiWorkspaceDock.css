@@ -667,7 +667,7 @@ body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-in
 		bottom: max(calc(4.5rem + env(safe-area-inset-bottom, 0px)), var(--editor-actions-height, 0px));
 	}
 	/* The classic mobile notes toggle floats above the navigation bar. */
-	:root:not([data-ui-style="modern"]):has(.pinned-notes-dock[data-mobile-auto]) .aiw-launcher:not(.aiw-launcher-positioned) {
+	:root:not([data-ui-style="modern"], [data-ui-style="midone"]):has(.pinned-notes-dock[data-mobile-auto]) .aiw-launcher:not(.aiw-launcher-positioned) {
 		bottom: max(calc(8rem + env(safe-area-inset-bottom, 0px)), var(--editor-actions-height, 0px));
 	}
 }

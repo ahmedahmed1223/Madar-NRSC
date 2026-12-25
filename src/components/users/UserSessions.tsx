@@ -119,7 +119,7 @@ export function UserSessions({ currentUser, users, stations }: UserSessionsProps
   }
 
   const offsets = panel === 'active' ? { value: activeOffset, change: setActiveOffset } : { value: historyOffset, change: setHistoryOffset };
-  return <section className="min-w-0 space-y-4" aria-labelledby={panelId + '-heading'} dir="rtl">
+  return <section data-midone-admin-session className="min-w-0 space-y-4" aria-labelledby={panelId + '-heading'} dir="rtl">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 id={panelId + '-heading'} className="text-lg font-bold text-slate-900">جلسات المستخدمين</h2>
@@ -130,7 +130,7 @@ export function UserSessions({ currentUser, users, stations }: UserSessionsProps
       </button>
     </header>
 
-    {data && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+    {data && <dl data-midone-admin-summary className="grid grid-cols-2 gap-2 sm:grid-cols-3">
       {([
         ['نشطون الآن', data.activeNowCount],
         ['مسجّلون الدخول', data.signedInCount],
@@ -141,7 +141,7 @@ export function UserSessions({ currentUser, users, stations }: UserSessionsProps
     </dl>}
 
     <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
-      <div role="tablist" aria-label="عرض الجلسات" className="flex flex-wrap gap-1 border-b border-slate-200">
+      <div data-midone-admin-tabs role="tablist" aria-label="عرض الجلسات" className="flex flex-wrap gap-1 border-b border-slate-200">
         {tabs.map(([id, label], index) => <button key={id} id={tabId + id} type="button" role="tab"
           aria-selected={panel === id} aria-controls={panelId + id} tabIndex={panel === id ? 0 : -1}
           className={'-mb-px min-h-11 rounded-t-lg border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' +

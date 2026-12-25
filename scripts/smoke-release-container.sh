@@ -45,7 +45,11 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 9.4.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 9.5.0 ]]; then
+    # Rehearse against the exact tagged 9.4 source, not a mutable branch or production backup.
+    pinned_tag="v9.4.0"
+    pinned_commit="3e3f775b40cc94572249c5be58b5fd59cea90499"
+  elif [[ "$RELEASE_VERSION" == 9.4.0 ]]; then
     # v9.3.2 has no public container asset; pin its reviewed source for the
     # disposable upgrade/rollback rehearsal rather than treating it as production backup.
     pinned_tag="v9.3.2"

@@ -187,7 +187,7 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
   };
 
   return (
-    <div className="space-y-4">
+    <div data-midone-daily="personal-tasks" className="space-y-4">
       <header className="workspace-heading flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1>مهامي الشخصية</h1>
@@ -206,7 +206,7 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
 
       {focusId
         ? <button type="button" className={secondary} onClick={onClearFocus}>عرض كل مهامي</button>
-        : <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+        : <div className="midone-toolbar space-y-2 rounded-xl border border-slate-200 bg-white p-3">
           <FilterTabs<Filter> label="تصفية المهام الشخصية" tabs={filters.map(item => ({ ...item, count: tabCounts[item.id] }))} active={filter} onChange={changeFilter} />
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-0 flex-1 sm:max-w-md">
@@ -242,7 +242,7 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
           } } : undefined}
         />
       ) : (
-        <ul aria-label="قائمة المهام الشخصية" className="divide-y divide-slate-200/80 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
+        <ul aria-label="قائمة المهام الشخصية" className="midone-work-surface midone-daily-list divide-y divide-slate-200/80 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
           {visible.map(task => (
             <li key={task.id} className="flex flex-col gap-2 p-3.5 transition-colors hover:bg-slate-50/70 sm:flex-row sm:items-start">
               <div className="min-w-0 flex-1">

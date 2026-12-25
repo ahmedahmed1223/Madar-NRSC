@@ -119,7 +119,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
   };
 
   return (
-    <div className="space-y-5">
+    <div data-midone-communication="bookings" className="space-y-5">
       {focusState === 'loading' && <p role="status">جارٍ تحميل الحجز…</p>}
       {focusState === 'failed' && <p role="alert">تعذّر فتح الحجز المطلوب. <button type="button" className="min-h-11 font-bold text-blue-700" onClick={() => setFocusRetry(value => value + 1)}>إعادة المحاولة</button></p>}
       <div className="workspace-heading">
@@ -194,7 +194,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
       </div>
 
       {mine.length > 0 && (
-        <section className={isClassic ? 'bg-white border border-slate-200 rounded-2xl p-4' : 'bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs'} aria-label="حجوزاتي القادمة">
+        <section className={isClassic ? 'bg-white border border-slate-200 rounded-2xl p-4' : 'midone-panel bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs'} aria-label="حجوزاتي القادمة">
           <h2 className="text-sm font-bold text-slate-800 mb-2">حجوزاتي القادمة</h2>
           <ul className="grid sm:grid-cols-2 gap-2">
             {mine.map((b) => (
@@ -211,7 +211,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
         </section>
       )}
 
-      <div className={isClassic ? 'flex flex-wrap gap-1.5' : 'rounded-2xl border border-slate-200/90 bg-white p-2.5 shadow-2xs flex flex-wrap items-center gap-1.5'} role="group" aria-label="نوع المورد">
+      <div className={isClassic ? 'flex flex-wrap gap-1.5' : 'midone-communication-tabs midone-toolbar rounded-2xl border border-slate-200/90 bg-white p-2.5 shadow-2xs flex flex-wrap items-center gap-1.5'} role="group" aria-label="نوع المورد">
         {[{ id: 'ALL', name: 'الكل' }, ...RESOURCE_KINDS.filter((k) => resources.some((r) => r.kind === k.id))].map((k) => (
           <button
             key={k.id}
@@ -227,11 +227,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
         ))}
       </div>
 
-      <section className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden' : 'bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden'} aria-label={`جدول ${arabicDate(day)}`}>
+      <section className={isClassic ? 'bg-white border border-slate-200 rounded-2xl overflow-hidden' : 'midone-booking-schedule midone-panel bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden'} aria-label={`جدول ${arabicDate(day)}`}>
         {isClassic ? (
           <div className="p-3 border-b border-slate-100 text-sm font-bold text-slate-800">{arabicDate(day)}</div>
         ) : (
-          <div className="px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+          <div className="midone-booking-schedule-heading px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold text-slate-900">{arabicDate(day)}</span>
               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-bold bg-slate-100 text-slate-700 border border-slate-200/80 tabular-nums">{visible.length} موارد</span>
@@ -247,8 +247,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
         ) : (
           <div role="region" aria-label="جدول الموارد" tabIndex={0} className="lg:isolate lg:overflow-x-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600">
             <div className="lg:min-w-[900px]">
-              <div className={isClassic ? 'hidden lg:flex border-b border-slate-200 text-2xs text-slate-600' : 'hidden lg:flex border-b border-slate-200 bg-slate-50/70 text-2xs text-slate-600'}>
-                <div className="sticky start-0 z-30 w-44 xl:w-48 shrink-0 px-2 py-1 border-e border-slate-200 bg-slate-50 font-semibold">المورد</div>
+              <div className={isClassic ? 'hidden lg:flex border-b border-slate-200 text-2xs text-slate-600' : 'midone-booking-hours hidden lg:flex border-b border-slate-200 bg-slate-50/70 text-2xs text-slate-600'}>
+                <div className="midone-booking-resource-title sticky start-0 z-30 w-44 xl:w-48 shrink-0 px-2 py-1 border-e border-slate-200 bg-slate-50 font-semibold">المورد</div>
                 <div className="flex-1 grid" style={{ gridTemplateColumns: columns }}>
                   {slots.map(slot => (
                     <span key={slot.start} title={slot.clock + ' ' + slot.offset} className="py-1 text-center border-s border-slate-100 font-mono">
@@ -262,7 +262,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                 const rows = todays.filter((b) => b.resourceId === r.id);
                 return (
                   <div key={r.id} className="lg:flex border-b border-slate-200 last:border-0">
-                    <div className="flex items-center justify-between gap-2 p-3 lg:sticky lg:start-0 lg:z-30 lg:w-44 lg:shrink-0 lg:border-e lg:border-slate-200 lg:bg-white lg:p-2 xl:w-48 text-xs">
+                    <div className="midone-booking-resource flex items-center justify-between gap-2 p-3 lg:sticky lg:start-0 lg:z-30 lg:w-44 lg:shrink-0 lg:border-e lg:border-slate-200 lg:bg-white lg:p-2 xl:w-48 text-xs">
                       <div className="min-w-0">
                         <p className="font-bold text-slate-800 max-lg:text-sm [overflow-wrap:anywhere] lg:truncate" title={r.name}>{r.name}</p>
                         <p className="text-2xs text-slate-600">
@@ -278,7 +278,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                         </button>
                       )}
                     </div>
-                    <div className="lg:hidden px-3 pb-3">
+                    <div className="midone-booking-mobile-list lg:hidden px-3 pb-3">
                       {rows.length === 0 ? <p className="text-xs text-slate-600">لا حجوزات في هذا اليوم.</p> : (
                         <ul className="space-y-1">
                           {rows.map((b) => (
@@ -347,7 +347,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
       {/* Booking details */}
       {viewing && (
         <Modal isOpen onClose={() => setViewing(null)} title={viewing.title} subtitle={resName(viewing.resourceId)} maxWidth="md">
-          <div className="space-y-3 text-sm">
+          <div className="midone-booking-detail space-y-3 text-sm">
             <dl className="text-xs space-y-1.5 text-slate-700">
               <div>
                 <dt className="inline font-bold">الموعد: </dt>

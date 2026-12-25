@@ -241,7 +241,7 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
   </button>;
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div data-midone-communication="notes" className="min-w-0 space-y-4">
       <header className="workspace-heading flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h1>ملاحظاتي</h1>
@@ -260,15 +260,15 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
         </div>
       </div>)}
 
-      {!firstNote && <div className="flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="عرض حالة الملاحظات" className="inline-flex w-full flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-auto">
+      {!firstNote && <div className="midone-notes-toolbar midone-toolbar flex flex-wrap items-center gap-3">
+        <div role="group" aria-label="عرض حالة الملاحظات" className="midone-communication-tabs midone-notes-tabs inline-flex w-full flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-auto">
           {([
             { id: 'active', label: 'الحالية', count: active },
             { id: 'archived', label: 'الأرشيف', count: records.length - active },
           ] as const).map(tab => (
             <button key={tab.id} type="button" aria-pressed={section === tab.id} onClick={() => setSection(tab.id)}
               className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors sm:flex-auto pointer-fine:min-h-9 ${section === tab.id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}`}>
-              {tab.label} <span className={`min-w-5 px-1.5 py-px rounded-full text-2xs tabular-nums text-center ${section === tab.id ? 'bg-black/20 text-white' : 'bg-slate-200/80 text-slate-700'}`}>{tab.count}</span>
+              {tab.label} <span className={`midone-note-counter min-w-5 px-1.5 py-px rounded-full text-2xs tabular-nums text-center ${section === tab.id ? 'bg-black/20 text-white' : 'bg-slate-200/80 text-slate-700'}`}>{tab.count}</span>
             </button>
           ))}
         </div>
@@ -295,7 +295,7 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
 
       {!draft && status}
       {!draft && draftStorage === 'error' && <p role="alert" className="text-sm text-rose-800">تعذّر الوصول إلى المسودة المحلية على هذا الجهاز.</p>}
-      {notes.length ? <ul aria-label={section === 'archived' ? 'الملاحظات المؤرشفة' : 'قائمة الملاحظات'} className="divide-y divide-slate-200/80 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
+      {notes.length ? <ul aria-label={section === 'archived' ? 'الملاحظات المؤرشفة' : 'قائمة الملاحظات'} className="midone-notes-list divide-y divide-slate-200/80 rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
         {notes.map(note => {
           const waiting = pending(note.id);
           const controls = busy || waiting;
@@ -318,7 +318,7 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
                   : <span>{model.syncStatus?.(note.id) || 'آخر نسخة من الخادم'}</span>}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 max-sm:justify-end sm:max-w-[45%]">
+            <div className="midone-note-actions flex flex-wrap items-center gap-1.5 max-sm:justify-end sm:max-w-[45%]">
               {!note.archived && <button type="button" disabled={controls} onClick={() => void run(note.id,
                 () => model.save({ ...content(note), id: note.id, pinned: !note.pinned }), note.pinned ? 'أُلغي تثبيت الملاحظة.' : 'ثُبّتت الملاحظة.')} className={noteSecondary}>
                 {note.pinned ? <PinOff className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
@@ -335,7 +335,7 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
             </div>
           </li>;
         })}
-      </ul> : firstNote ? <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-10 text-center sm:py-14">
+      </ul> : firstNote ? <section className="midone-panel flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-10 text-center sm:py-14">
         <StickyNote className="size-9 text-blue-700" strokeWidth={1.5} aria-hidden="true" />
         <h2 className="text-base font-bold text-slate-900">دوّن ملاحظتك الأولى</h2>
         <p className="max-w-sm text-sm leading-6 text-slate-600">اكتب فكرة أو أنشئ قائمة تحقق لمناوبتك. ثبّت الملاحظة لتفتحها من زر «ملاحظاتي» في أي صفحة.</p>

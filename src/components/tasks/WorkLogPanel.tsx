@@ -422,7 +422,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
             setEntries(items => [...items, { key, templateId: templates[0].id, values: {} }]);
             requestAnimationFrame(() => document.getElementById('work-log-entry-' + key)?.focus());
           }}><Plus size={17} aria-hidden="true" />إضافة إنجاز</button>;
-  return <section dir="rtl" className="grid min-w-0 gap-3 text-sm" aria-labelledby="work-log-title">
+  return <section data-midone-daily="work-log" dir="rtl" className="grid min-w-0 gap-3 text-sm" aria-labelledby="work-log-title">
     <header className="workspace-heading workspace-actions flex min-w-0 flex-wrap items-center gap-2">
       <h1 id="work-log-title" className="me-auto text-xl font-bold text-slate-900">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
       {!isClassic && reportOnly && !initialEntryId && data?.canReport && account && isOnline && (
@@ -477,7 +477,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {isOnline && loadedQuery !== dataQuery && !loadError && <p className="text-sm text-slate-600">جارٍ تحديث ملخص الفترة…</p>}
     </>}
     {reportOnly && !initialEntryId && data?.canReport && data.report && isOnline && !loadError && loadedQuery === dataQuery && (
-      <dl aria-label="ملخص متابعة سجل العمل" className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4 max-sm:[&_dt>span[aria-hidden]]:hidden max-sm:[&>div]:p-2.5">
+      <dl aria-label="ملخص متابعة سجل العمل" className="midone-daily-kpis grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4 max-sm:[&_dt>span[aria-hidden]]:hidden max-sm:[&>div]:p-2.5">
         <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
           <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
             <span className="truncate">إجمالي الإنجازات</span>
@@ -538,7 +538,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         </div>
       </div>
     )}
-    {(canDelegate || configuration) && <form aria-labelledby="record-achievement" onSubmit={submit} className="grid min-w-0 gap-3">
+    {(canDelegate || configuration) && <form aria-labelledby="record-achievement" onSubmit={submit} className="midone-work-section midone-log-entry grid min-w-0 gap-3">
       <h2 id="record-achievement" className={entries.length ? 'text-base font-bold' : 'sr-only'}>تسجيل إنجاز جديد</h2>
       <div className="workspace-actions flex min-w-0 flex-wrap items-end gap-x-4 gap-y-3 rounded-xl border border-slate-200/90 bg-white p-3 sm:p-4">
         {canDelegate && <section aria-label="صاحب الإنجاز" className="grid w-full min-w-0 gap-1 sm:w-auto">

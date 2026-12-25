@@ -68,7 +68,7 @@ const Card: React.FC<CardProps> = ({ icon: Icon, title, rows, more, testId }) =>
   const [expanded, setExpanded] = React.useState(false);
   const visible = expanded ? rows : rows.slice(0, 5);
   return (
-    <section data-testid={testId} aria-labelledby={`work-title-${testId}`} className="flex min-w-0 flex-col border-t border-slate-200 bg-white">
+    <section data-testid={testId} aria-labelledby={`work-title-${testId}`} className="midone-panel midone-dashboard-work-card flex min-w-0 flex-col border-t border-slate-200 bg-white">
       <header className="flex min-h-12 flex-wrap items-center justify-between gap-x-2 gap-y-0 border-b border-slate-200 px-4">
         <h3 id={`work-title-${testId}`} className="flex min-w-0 flex-wrap items-center gap-1.5 py-2 text-sm font-bold text-slate-800">
           <Icon className="size-4 shrink-0 text-blue-700" aria-hidden="true" />
@@ -358,7 +358,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
   const busy = visibleCards.filter(card => card.key === 'my-achievements' || card.rows.length > 0);
   const idle = visibleCards.filter(card => card.key !== 'my-achievements' && card.rows.length === 0);
   return (
-    <section aria-labelledby="my-work-title" data-testid="my-work" className="space-y-3">
+    <section aria-labelledby="my-work-title" data-testid="my-work" className="midone-dashboard-my-work space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 id="my-work-title" className="text-base font-bold text-slate-900">عملي</h2>
@@ -394,7 +394,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
       </div>
       <IncomingHandovers currentUser={currentUser} onNavigate={onNavigate} />
       {busy.length > 0 && (
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-x-4 gap-y-3">
+        <div className="midone-dashboard-work-cards grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-x-4 gap-y-3">
           {busy.map(({ key, ...card }) => key === 'my-achievements'
             ? <MyAchievementsCard key={key + stationDay} today={stationDay} title={card.title} onNavigate={onNavigate} />
             : <Card key={key} {...card} />)}

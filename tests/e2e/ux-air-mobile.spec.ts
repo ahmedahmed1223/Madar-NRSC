@@ -1,6 +1,8 @@
 import { visitScreen } from './ux-navigation';
-import { expect, test, type Locator } from '@playwright/test';
-import { signIn } from './helpers';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { addDaysIso, stationTimeZone, zoneOffsetMinutes } from '../../src/shared/dates';
+import { stationWall } from '../../src/shared/stationTime';
+import { signIn, stationDay } from './helpers';
 
 async function measure(locator: Locator) {
   await expect(locator).toBeVisible();
@@ -9,6 +11,22 @@ async function measure(locator: Locator) {
     const { top, bottom, height, width } = element.getBoundingClientRect();
     return { top, bottom, height, width, lines: Math.round(height / parseFloat(getComputedStyle(element).lineHeight)) };
   });
+}
+
+/** The demo seed follows the server calendar, not necessarily the station's operational date. */
+async function schedulePreparingEpisode(page: Page, date: string) {
+  const response = await page.request.get('/api/v1/data');
+  expect(response.ok()).toBe(true);
+  const { collections } = await response.json();
+  const episode = collections.episodes.find((row: { id: string }) => row.id === 'ep-102');
+  expect(episode?.d.status).toBe('PREPARING');
+  expect(episode?.d.rundown).toHaveLength(0);
+  const saved = await page.request.post('/api/v1/data/sync', {
+    headers: { 'X-NRCS-Client': 'web' },
+    data: { ops: [{ c: 'episodes', id: episode.id, op: 'upsert', baseV: episode.v, d: { ...episode.d, recordingDate: date, broadcastDate: date } }] },
+  });
+  expect(saved.ok()).toBe(true);
+  expect((await saved.json()).results).toMatchObject([{ ok: true }]);
 }
 
 for (const theme of ['light', 'dark'] as const) {
@@ -22,10 +40,16 @@ for (const theme of ['light', 'dark'] as const) {
       },
     });
     try {
+      // Tomorrow in the station calendar stays eligible even if midnight falls during this test.
+      await schedulePreparingEpisode(page, addDaysIso(await stationDay(page), 1));
       const main = page.locator('#app-main');
       for (const route of ['on-air', 'studio-screen']) {
         await visitScreen(page, '/' + route);
-        if (route === 'on-air') await main.locator('#onair-show').selectOption('ep-102');
+        if (route === 'on-air') {
+          const select = main.locator('#onair-show');
+          await expect(select.locator('option[value="ep-102"]')).toHaveCount(1);
+          await select.selectOption('ep-102');
+        }
         for (const [width, height] of [[320, 700], [390, 844], [1366, 768]]) {
           await page.setViewportSize({ width, height });
           if (route === 'on-air') {
@@ -52,3 +76,33 @@ for (const theme of ['light', 'dark'] as const) {
     } finally { await close(); }
   });
 }
+
+
+test('preparing episode remains eligible today but not after station midnight', async ({ browser }) => {
+  const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block', locale: 'ar', timezoneId: 'Asia/Gaza' });
+  try {
+    const response = await page.request.get('/api/v1/auth/station');
+    expect(response.ok()).toBe(true);
+    const zone = stationTimeZone((await response.json()).data.defaultTimezone);
+    expect(zone).toBeTruthy();
+    const day = await stationDay(page);
+    await schedulePreparingEpisode(page, day);
+    const wallMidnight = Date.parse(addDaysIso(day, 1) + 'T00:00:00Z');
+    const boundary = wallMidnight - zoneOffsetMinutes(zone!, new Date(wallMidnight)) * 60_000;
+    const before = new Date(boundary - 30_000);
+    const after = new Date(boundary + 30_000);
+    expect(stationWall(before, zone).date).toBe(day);
+    expect(stationWall(after, zone).date).toBe(addDaysIso(day, 1));
+    await page.clock.setFixedTime(before);
+    await visitScreen(page, '/on-air');
+    const select = page.locator('#app-main #onair-show');
+    await expect(select.locator('option[value="ep-102"]')).toHaveCount(1);
+    await select.selectOption('ep-102');
+    await expect(page.getByRole('region', { name: 'جاهزية الحلقة' }).getByText('أضف فقرة إلى الرانداون.')).toBeVisible();
+    await page.clock.setFixedTime(after);
+    await visitScreen(page, '/on-air');
+    await expect(select).toBeVisible();
+    await expect(select.locator('option[value="ep-102"]')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});

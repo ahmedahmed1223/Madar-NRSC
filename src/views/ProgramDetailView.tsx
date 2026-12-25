@@ -237,7 +237,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
           {/* Main Column */}
           <div className="lg:col-span-2 space-y-6">
             {/* Identity Card */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+            <div className="midone-work-section bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
               <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
                 <Tv className="w-5 h-5 text-blue-600" />
                 <span>الرؤية التحريرية وأهداف البرنامج</span>
@@ -286,7 +286,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
             </div>
 
             {/* Production Specifications */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+            <div className="midone-work-section bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
               <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
                 <Sliders className="w-5 h-5 text-slate-500" aria-hidden />
                 <span>المواصفات الفنية ومحددات البث</span>
@@ -319,7 +319,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
           {/* Side Column: Crew & Latest Episodes */}
           <div className="space-y-6">
             {/* Key Personnel Card */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+            <div className="midone-work-section bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
               <h3 className="text-sm font-bold text-slate-800 flex items-center justify-between">
                 <span>قيادة البرنامج</span>
                 <Badge variant="primary" size="sm">فريق القيادة</Badge>
@@ -448,7 +448,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
               {programEpisodes.map((ep) => (
                 <div
                   key={ep.id}
-                  className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between space-y-4 group"
+                  className="midone-work-surface bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between space-y-4 group"
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -517,7 +517,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
 
       {/* TAB CONTENT: 4. RUNDOWN TEMPLATE SPEC */}
       {activeTab === 'template' && (
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-6">
+        <div className="midone-work-section bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-800">
@@ -599,7 +599,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
           ].filter((m) => !!m.name).map((member, idx) => (
             <div
               key={idx}
-              className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-4"
+              className="midone-work-surface bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-4"
             >
               <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-base shrink-0">
                 <UserIcon className="w-6 h-6" />

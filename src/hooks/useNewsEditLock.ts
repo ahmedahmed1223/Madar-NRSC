@@ -84,6 +84,16 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
         try {
           await previous;
           if (disposed || !inOrigin()) return;
+          // A timed-out/offline release may still be queued. Never replace that
+          // delete with an upsert lacking the acknowledged server version.
+          if (dataStore.hasPendingWrite('editLocks', lockId)) {
+            const outcome = await dataStore.awaitWrite('editLocks', lockId);
+            if (disposed || !inOrigin()) return;
+            if (outcome.pending || dataStore.hasPendingWrite('editLocks', lockId)) {
+              setStatus('none');
+              return;
+            }
+          }
           setStatus('acquiring');
           rememberLock(); // the server can grant it before the browser gets the reply
           const lock = await apiService.acquireEditLock(collection, newsId, explicit);
@@ -181,11 +191,15 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
       if (!mayHoldLock || !inOrigin()) return;
       // Queue the release even if acquisition is still in flight. Keep the reload
       // recovery record until the same workspace confirms the lease is gone.
-      void apiService.releaseEditLock(collection, newsId, scope).then((released) => {
+      const previous = pendingRef.current;
+      const release = apiService.releaseEditLock(collection, newsId, scope).then((released) => {
         if (!released || !inOrigin() || dataStore.hasPendingWrite('editLocks', lockId)) return;
         const current = apiService.getEditLocks().find(l => l.id === lockId);
         if (!isOwnLock(current, me)) forgetHeldLock(lockId, scope);
       }).catch(() => undefined);
+      // Keep both acquisition and the actual release in the lifecycle fence.
+      // A quick close/reopen must not let the next acquire replace an unsent delete.
+      pendingRef.current = Promise.allSettled([previous, release]).then(() => undefined);
     };
   }, [collection, newsId, entry, me, scopeIsCurrent]);
 

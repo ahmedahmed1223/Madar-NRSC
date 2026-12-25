@@ -11,7 +11,7 @@ export function ListEmptyState({ message, action }: Props) {
   return (
     <div className={isClassic
       ? 'col-span-full flex flex-col items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-8 text-center'
-      : 'col-span-full flex flex-col items-center gap-3 rounded-2xl border border-dashed border-slate-300/80 bg-white px-4 py-6 text-center shadow-2xs sm:py-8'}>
+      : 'midone-list-empty col-span-full flex flex-col items-center gap-3 rounded-2xl border border-dashed border-slate-300/80 bg-white px-4 py-6 text-center shadow-2xs sm:py-8'}>
       <p role="status" className="max-w-prose text-sm font-semibold leading-relaxed text-slate-700 [overflow-wrap:anywhere]">{message}</p>
       {action && (
         <button

@@ -10,6 +10,7 @@ import { savedFilterRequest } from '../savedNewsFilterTransport';
 import type { SyncOpResult } from '../../shared/collections';
 import { COLLECTIONS } from '../../shared/collections';
 import { INITIAL_SETTINGS, settingsError } from '../../shared/settings';
+import { organizationUiStylePatch } from '../../shared/uiStyle';
 import { applyDepartmentSettings } from '../../shared/departments';
 import { rememberStationSettings } from '../../shared/stations';
 import { Booking, bookingConflicts, bookingError, DiaryEntry, diaryError, Resource } from '../../shared/planning';
@@ -396,7 +397,10 @@ export function createReferenceApi(deps: ApiDomainDeps) {
 
   // --- SETTINGS ---
   function getSettings(): SystemSettings {
-    const settings = getSnapshot<SystemSettings>(STORAGE_KEYS.SETTINGS, INITIAL_SETTINGS);
+    const stored = getSnapshot<SystemSettings>(STORAGE_KEYS.SETTINGS, INITIAL_SETTINGS);
+    // An unpublished preview may have written uiStyle='midone'. Normalize its
+    // copy for the next explicit settings save, never mutate on read.
+    const settings = (stored.uiStyle as unknown) === 'midone' ? { ...stored, ...organizationUiStylePatch('midone') } : stored;
     // Department names, station groups and removed stations' names follow the shared settings everywhere.
     applyDepartmentSettings(settings);
     rememberStationSettings(settings);

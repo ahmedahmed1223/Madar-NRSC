@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Monitor, Moon, Sun, Waves } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
 import { useUiStyle } from '../../hooks/useUiStyle';
-import { UI_STYLES } from '../../shared/uiStyle';
+import { UI_STYLES, UI_STYLE_OPTIONS } from '../../shared/uiStyle';
 import { reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type ThemePreference } from '../../services/theme';
 
 const OPTIONS: { id: ThemePreference; label: string; hint: string; icon: typeof Sun }[] = [
@@ -10,6 +10,20 @@ const OPTIONS: { id: ThemePreference; label: string; hint: string; icon: typeof 
   { id: 'dark', label: 'ليلي', hint: 'مريح في الاستوديو والمناوبات الليلية', icon: Moon },
   { id: 'system', label: 'حسب الجهاز', hint: 'يتبع إعداد النظام تلقائياً', icon: Monitor },
 ];
+
+/** Move focus without scrolling the active editor. If a compact menu needs
+ * to scroll, keep that movement inside the menu/account popover only. */
+function focusMenuItem(item: HTMLButtonElement | undefined | null, menu: HTMLDivElement | null) {
+  if (!item) return;
+  item.focus({ preventScroll: true });
+  for (const viewport of [menu, menu?.closest<HTMLElement>('.workspace-popover')]) {
+    if (!viewport || viewport.scrollHeight <= viewport.clientHeight) continue;
+    const target = item.getBoundingClientRect();
+    const bounds = viewport.getBoundingClientRect();
+    if (target.top < bounds.top) viewport.scrollTop += target.top - bounds.top;
+    else if (target.bottom > bounds.bottom) viewport.scrollTop += target.bottom - bounds.bottom;
+  }
+}
 
 /** Day, night, or follow the device (remembered on this device). */
 export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = ({ className = '', onDark = false }) => {
@@ -24,7 +38,7 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
 
   useEffect(() => {
     if (!open) return;
-    menu.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"]')?.focus();
+    focusMenuItem(menu.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"]'), menu.current);
     const close = (event: MouseEvent) => {
       if (!ref.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -59,7 +73,7 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
             event.preventDefault();
             event.stopPropagation();
             setOpen(false);
-            button.current?.focus();
+            button.current?.focus({ preventScroll: true });
             return;
           }
           if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -68,7 +82,7 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
           const step = event.key === 'ArrowUp' ? -1 : 1;
           const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + step + items.length) % items.length;
           event.preventDefault();
-          items[next]?.focus();
+          focusMenuItem(items[next], menu.current);
         }}>
           {OPTIONS.map((o) => {
             const Icon = o.icon;
@@ -83,7 +97,7 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
                 onClick={() => {
                   setPreference(o.id);
                   setOpen(false);
-                  button.current?.focus();
+                  button.current?.focus({ preventScroll: true });
                 }}
                 className={`w-full min-h-[44px] flex items-center gap-2.5 p-2 rounded-xl text-right ${active ? 'bg-blue-50' : 'hover:bg-slate-50'}`}
               >
@@ -118,10 +132,9 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
           </div>
           <div className="border-t border-slate-100 mt-1 pt-2 px-2 pb-1" role="group" aria-label="نمط الواجهة">
             <span className="block text-xs font-bold text-slate-700 mb-1.5">نمط الواجهة</span>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-2 gap-1">
               {([
-                { id: 'modern', name: 'الحديثة', hint: 'التصميم الجديد الموحّد' },
-                { id: 'classic', name: 'الكلاسيكية', hint: 'الواجهة الأصلية العادية' },
+                ...UI_STYLE_OPTIONS.map(([id, style]) => ({ id, name: style.shortLabel, hint: style.description })),
                 { id: 'organization', name: 'المؤسسة', hint: `حسب إعداد المؤسسة (${UI_STYLES[organizationStyle].shortLabel})` },
               ] as const).map((option) => (
                 <button

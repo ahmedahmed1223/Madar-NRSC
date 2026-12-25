@@ -29,7 +29,7 @@ function Frame({ src, fallback, className, icon, alt, Icon }: Omit<Props, 'asset
   const [url, setUrl] = useState(src);
   const [ready, setReady] = useState(false);
   return <>
-    {!ready && <span aria-hidden="true" className={`absolute inset-0 flex items-center justify-center text-slate-500 dark:text-slate-300 ${url ? 'motion-safe:animate-pulse bg-slate-100 dark:bg-slate-800' : ''}`}>
+    {!ready && <span data-media-thumbnail-placeholder aria-hidden="true" className={`absolute inset-0 flex items-center justify-center text-slate-500 dark:text-slate-300 ${url ? 'motion-safe:animate-pulse bg-slate-100 dark:bg-slate-800' : ''}`}>
       {icon ?? <Icon className="size-1/2 max-h-10 max-w-10" />}
     </span>}
     {url && <img src={url} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer"

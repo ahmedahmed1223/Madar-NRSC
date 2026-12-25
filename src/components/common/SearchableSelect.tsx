@@ -41,7 +41,7 @@ export function SearchableSelect({ options, label, searchLabel, searchPlaceholde
   const selectedId = id ?? generatedId;
   const { options: visible, hasMatchingChoice } = search ? { options, hasMatchingChoice: true } : filterSelectOptions(options, disabled ? '' : query, value);
 
-  return <div className="min-w-0 space-y-1.5">
+  return <div className="midone-field-search min-w-0 space-y-1.5">
     {!disabled && <div className="relative">
       <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-600" aria-hidden />
       <input
