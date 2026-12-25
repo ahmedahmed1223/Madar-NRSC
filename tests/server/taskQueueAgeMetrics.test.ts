@@ -34,6 +34,15 @@ function task(
 }
 
 describe("grounded open task queue ages", () => {
+	it("separates a documented zero-second current-stage age from an unknown completed duration", () => {
+		const row = task("just-entered", "TODO", [status("TODO", asOf)]);
+		const result = taskQueueAges([row], asOf);
+		expect(result.byStage.TODO).toMatchObject({ total: 1, known: 1, unknown: 0, p50Seconds: 0, p95Seconds: 0 });
+		const report = summarizeOperationalTasks([row], { asOf, timeZone: "Asia/Gaza", from: "2026-12-01", to: "2026-12-08", complete: true });
+		expect(report.completedTiming.sampleSize).toBe(0);
+		expect(report.completedTiming.activeSeconds).toMatchObject({p50:null,p95:null});
+	});
+
 	it("uses median and nearest-rank p95 for documented current-stage ages only", () => {
 		const waiting = Array.from({ length: 20 }, (_, index) =>
 			task("waiting-" + index, "TODO", [status("TODO", time(index * 60))]),

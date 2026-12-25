@@ -62,8 +62,9 @@
        current work and actions in the same reading order. */
     .midone-dashboard-heading {
       border: 1px solid var(--midone-rule);
+      border-inline-start: 4px solid var(--midone-tab-rule);
       border-radius: var(--midone-panel-radius);
-      padding: 0.625rem 0.875rem;
+      padding: 0.625rem 1rem;
       background: var(--midone-surface);
       align-items: stretch;
       gap: 0.375rem 0.75rem;
@@ -110,9 +111,11 @@
 
     .midone-dashboard-tabs [role='tablist'] {
       gap: 0.25rem;
-      padding: 0.1875rem;
+      padding: 0.25rem;
       inline-size: 100%;
-      background: var(--midone-chrome);
+      background: var(--midone-section);
+      border: 1px solid var(--midone-rule);
+      border-radius: var(--midone-panel-radius);
     }
 
     .midone-dashboard-tabs [role='presentation'] {
@@ -126,12 +129,12 @@
       min-block-size: 44px;
     }
 
-    /* A quiet, clearly underlined working tab: the filled primary action
+    /* Stitch segmented pill + quiet signal underline: the filled primary action
        stays visually stronger than switching between overview sections. */
     :is(.midone-dashboard-tabs, .midone-dashboard-editorial) [role='tab'][aria-selected='true'] {
-      background: var(--midone-tab-bg);
+      background: var(--midone-surface);
       color: var(--midone-tab-text);
-      box-shadow: inset 0 -2px var(--midone-tab-rule);
+      box-shadow: inset 0 -2px var(--midone-tab-rule), 0 1px 2px color-mix(in oklab, var(--color-slate-900) 6%, transparent);
     }
 
     :is(.midone-dashboard-tabs, .midone-dashboard-editorial) [role='tab'][aria-selected='true']:focus-visible {
@@ -217,9 +220,9 @@
     }
 
     .midone-dashboard-metric-period > svg {
-      inline-size: 1.75rem;
-      block-size: 1.75rem;
-      padding: 0.375rem;
+      inline-size: 2rem;
+      block-size: 2rem;
+      padding: 0.425rem;
       border-radius: var(--midone-control-radius);
       color: var(--midone-tab-text);
       background: var(--midone-tab-bg);
@@ -321,7 +324,19 @@
       padding: 1rem;
       border: 1px solid var(--midone-rule);
       border-radius: var(--midone-panel-radius);
-      background: var(--midone-section);
+      background: var(--midone-surface);
+      box-shadow: var(--midone-layer-shadow);
+    }
+
+    .midone-dashboard-work-card > ul > li,
+    .midone-dashboard-editorial-rows > li {
+      border-inline-start: 3px solid transparent;
+      transition: border-color 140ms ease;
+    }
+
+    .midone-dashboard-work-card > ul > li:is(:hover, :focus-within),
+    .midone-dashboard-editorial-rows > li:is(:hover, :focus-within) {
+      border-inline-start-color: var(--midone-tab-rule);
     }
 
     .midone-dashboard-my-work > :first-child {

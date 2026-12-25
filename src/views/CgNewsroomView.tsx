@@ -68,26 +68,38 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const panel = { station, canEdit, canAir, onConnection: setConnection };
   const canMonitor = RbacService.canOpenScreen(operator, 'monitor-room');
   const studio = isMidone && graphicsStudioNavigation(operator);
-  const selectCls = isClassic ? cgInput + ' sm:max-w-48' : 'min-w-0 max-sm:flex-1 min-h-11 sm:min-h-10 sm:max-w-56 rounded-xl border border-slate-200 bg-white ps-3 pe-8 text-sm font-semibold text-slate-900 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-blue-500';
-  const btnCls = isClassic ? cgButton : 'min-h-11 sm:min-h-9 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50';
+  const selectCls = isMidone
+    ? 'min-w-0 max-sm:flex-1 min-h-11 sm:min-h-10 sm:max-w-56 rounded-xl border border-slate-700 bg-air-card ps-3 pe-8 text-sm font-semibold text-slate-100 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-blue-500'
+    : isClassic ? cgInput + ' sm:max-w-48' : 'min-w-0 max-sm:flex-1 min-h-11 sm:min-h-10 sm:max-w-56 rounded-xl border border-slate-200 bg-white ps-3 pe-8 text-sm font-semibold text-slate-900 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-blue-500';
+  const btnCls = isMidone
+    ? 'min-h-11 sm:min-h-9 rounded-xl border border-slate-700 bg-air-card px-3 py-1.5 text-xs font-bold text-slate-100 transition-colors hover:bg-slate-800 disabled:opacity-50'
+    : isClassic ? cgButton : 'min-h-11 sm:min-h-9 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50';
   return <section className="@container min-w-0 space-y-4">
-    <header className="space-y-3">
+    <header className={isMidone
+      ? 'midone-studio-controls theme-fixed space-y-3 rounded-2xl border border-slate-800 bg-air-panel px-4 py-3 text-slate-100 shadow-md'
+      : 'space-y-3'}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">إدارة الجرافيك</h1>
-          {!isClassic && <p className="mt-0.5 text-xs text-slate-600">إدارة الأخبار العاجلة، شريط الأخبار، وموجز الجرافيك على الهواء.</p>}
+          <h1 className={isMidone ? 'no-strap text-xl sm:text-2xl font-bold text-white' : 'text-xl sm:text-2xl font-bold text-slate-900'}>إدارة الجرافيك</h1>
+          {!isClassic && <p className={isMidone ? 'mt-0.5 text-xs text-slate-300' : 'mt-0.5 text-xs text-slate-600'}>إدارة الأخبار العاجلة، شريط الأخبار، وموجز الجرافيك على الهواء.</p>}
         </div>
-        <label className="flex min-w-0 max-w-full max-sm:w-full items-center gap-2 text-xs font-semibold text-slate-700">
+        <label className={isMidone
+          ? 'flex min-w-0 max-w-full max-sm:w-full items-center gap-2 text-xs font-semibold text-slate-200'
+          : 'flex min-w-0 max-w-full max-sm:w-full items-center gap-2 text-xs font-semibold text-slate-700'}>
           <span className="shrink-0">المحطة</span>
           <select className={selectCls} value={station.id} onChange={event => { setConnection(undefined); setStationId(event.target.value); }}>
             {index.data?.stations.filter(item => item.configured).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
       </div>
-      <div className={isClassic
+      <div className={isMidone
+        ? 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2'
+        : isClassic
         ? 'flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1'
         : 'flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2.5 shadow-2xs'}>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700">
+        <div className={isMidone
+          ? 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-200'
+          : 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700'}>
           {active && active !== 'local' && active !== 'history' && <span role="status" className="inline-flex items-center gap-1.5 font-semibold">
             <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' + (status?.error ? 'bg-amber-600' : status?.checkedAt ? 'bg-emerald-600' : 'bg-slate-400')} />
             {status?.error ? 'تعذّر تحديث الاتصال بالجسر' : status?.checkedAt ? 'الاتصال بالجسر متاح' : 'جارٍ التحقق من الاتصال بالجسر…'}

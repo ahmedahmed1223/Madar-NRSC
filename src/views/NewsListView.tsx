@@ -581,7 +581,11 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
               {initialTab === 'BREAKING' ? 'العاجل' : 'الأخبار'}
             </h1>
-            {!isClassic && (
+            {isMidone ? (
+              <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-2xs font-semibold tabular-nums text-slate-600">
+                {initialTab === 'BREAKING' ? newsList.filter((n) => isBreakingLive(n)).length : newsList.length} مادة في غرفة التحرير
+              </span>
+            ) : !isClassic && (
               <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums text-slate-700 shadow-2xs">
                 {initialTab === 'BREAKING' ? newsList.filter((n) => isBreakingLive(n)).length : newsList.length}
               </span>

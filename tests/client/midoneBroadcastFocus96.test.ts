@@ -100,4 +100,42 @@ describe('Madar 9.6 Midone Broadcast Focus expansion', () => {
     const dashCss = readRepoFile('src/components/dashboard/midone-dashboard.css');
     expect(dashCss).toContain(":root[data-ui-style='midone'] .midone-offline-bar");
   });
+
+  it('implements all 8 Stitch Broadcast Focus UI surfaces strictly scoped to Midone', () => {
+    const midoneCss = readRepoFile('src/styles/ui-style-midone.css');
+    expect(midoneCss).toContain("border-inline-start: 4px solid var(--midone-tab-rule);");
+
+    const dashCss = readRepoFile('src/components/dashboard/midone-dashboard.css');
+    expect(dashCss).toContain('background: var(--midone-surface);');
+    expect(dashCss).toContain('border-inline-start: 4px solid var(--midone-tab-rule);');
+
+    const newsCss = readRepoFile('src/components/news/midone-news-list.css');
+    expect(newsCss).toContain('@container midone-news (max-width: 78rem)');
+    expect(newsCss).toContain('[data-news-list]:not([data-custom-widths]) > thead > tr > th');
+
+    const newsView = readRepoFile('src/views/NewsListView.tsx');
+    expect(newsView).toContain('مادة في غرفة التحرير');
+
+    const episodeView = readRepoFile('src/views/EpisodeWorkspaceView.tsx');
+    expect(episodeView).toContain('ميزانية زمن الحلقة');
+
+    const cardsView = readRepoFile('src/views/ProductionCardsView.tsx');
+    expect(cardsView).toContain('أعباء المحطات');
+
+    const onAirView = readRepoFile('src/views/OnAirView.tsx');
+    expect(onAirView).toContain('midone-studio-controls theme-fixed');
+
+    const cgStage = readRepoFile('src/components/media/MidoneCgPreviewStage.tsx');
+    expect(cgStage).toContain('منصة المعاينة الآمنة (16:9)');
+    expect(cgStage).toContain('معاينة محلية فقط — لا تُرسل إلى الهواء');
+
+    const cgPilot = readRepoFile('src/components/media/GraphicsStudioDraftPilot.tsx');
+    expect(cgPilot).toContain('isMidone && <MidoneCgPreviewStage template={template} />');
+
+    const cgView = readRepoFile('src/views/CgNewsroomView.tsx');
+    expect(cgView).toContain('midone-studio-controls theme-fixed space-y-3');
+
+    const fieldMode = readRepoFile('src/components/dashboard/FieldModeDashboard.tsx');
+    expect(fieldMode).toContain('border-s-4 border-s-blue-600');
+  });
 });

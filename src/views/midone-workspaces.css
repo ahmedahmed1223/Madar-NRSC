@@ -44,6 +44,17 @@
       [data-media-view]:is([data-media-view='grid'], [data-media-view='gallery']) > article {
         border-color: var(--midone-rule);
         border-radius: var(--midone-panel-radius);
+        background-color: var(--midone-surface);
+        box-shadow: var(--midone-layer-shadow);
+        transition: border-color 140ms ease;
+      }
+
+      [data-media-view]:is([data-media-view='grid'], [data-media-view='gallery']) > article:is(:hover, :focus-within) {
+        border-color: var(--midone-tab-rule);
+      }
+
+      [data-media-view] article :is(time, .tabular-nums) {
+        font-variant-numeric: tabular-nums;
       }
 
       [data-media-view] article a, [data-media-view] article button {

@@ -116,26 +116,30 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className={isMidone
+        ? 'midone-studio-controls theme-fixed flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-air-panel px-4 py-3 text-slate-100 shadow-md'
+        : 'flex flex-wrap items-center justify-between gap-3'}>
         <div className={isMidone ? "flex flex-wrap items-center gap-3" : undefined}>
           {isMidone && (
             <button
               type="button"
               onClick={() => navigateTo.emit('/')}
-              className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs transition-colors whitespace-nowrap"
+              className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-700 bg-air-card hover:bg-slate-800 text-slate-100 text-xs font-bold transition-colors whitespace-nowrap"
             >
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
               العودة إلى النظام
             </button>
           )}
           <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">وضع الهواء</h1>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            <h1 className={isMidone ? 'no-strap text-xl sm:text-2xl font-bold text-white tracking-tight' : 'text-xl sm:text-2xl font-bold text-slate-900 tracking-tight'}>وضع الهواء</h1>
+            <p className={isMidone ? 'text-xs sm:text-sm text-slate-300 mt-0.5' : 'text-xs sm:text-sm text-slate-500 mt-1'}>
               {canControl ? 'يظهر الانتقال بين الفقرات لدى الاستديو والملقن وكل الأقسام.' : 'متابعة مباشرة لما على الهواء (التحكم للمخرج والكنترول).'}
             </p>
           </div>
         </div>
-        <div role="tablist" aria-label="وضع الهواء" className="inline-flex flex-wrap gap-1 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs text-xs font-bold">
+        <div role="tablist" aria-label="وضع الهواء" className={isMidone
+          ? 'inline-flex flex-wrap gap-1 rounded-2xl border border-slate-700 bg-slate-950/70 p-1 text-xs font-bold'
+          : 'inline-flex flex-wrap gap-1 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs text-xs font-bold'}>
           {tabDefs.map(([id, label], index) => (
             <button
               key={id}
@@ -146,7 +150,7 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
               tabIndex={tab === id ? 0 : -1}
               onClick={() => setTab(id)}
               onKeyDown={(event) => handleTabKeyDown(event, index)}
-              className={`min-h-11 px-4 py-2 rounded-xl transition-colors ${tab === id ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
+              className={`min-h-11 px-4 py-2 rounded-xl transition-colors ${tab === id ? 'bg-blue-600 text-white shadow-2xs' : isMidone ? 'text-slate-200 hover:bg-slate-800 hover:text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
             >
               {label}
             </button>

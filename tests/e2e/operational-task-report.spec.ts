@@ -71,7 +71,10 @@ test(`shows exact-station task exceptions and no fabricated durations on mobile 
 		await expect(
 			panel.getByText("لا توجد مدة موثقة تُحتسب لهذه الفترة."),
 		).toBeVisible();
-		await expect(panel.getByText("٠ ثانية", { exact: true })).toHaveCount(0);
+		const completedTiming = panel.getByRole("region", { name: "مدد المهام المكتملة" });
+		await expect(completedTiming.getByText("لا توجد مدة موثقة تُحتسب لهذه الفترة.")).toBeVisible();
+		await expect(completedTiming.getByText("٠ ثانية", { exact: true })).toHaveCount(0);
+		await expect(completedTiming.getByRole("table")).toHaveCount(0);
 		await expect(panel.getByText("آخر تحديث:", { exact: false })).toBeVisible();
 		expect(
 			await panel.evaluate((node) => node.scrollWidth <= node.clientWidth),
