@@ -80,7 +80,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
       : 'space-y-3'}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <div>
-          <h1 className={isMidone ? 'text-xl sm:text-2xl font-bold text-white' : 'text-xl sm:text-2xl font-bold text-slate-900'}>إدارة الجرافيك</h1>
+          <h1 className={isMidone ? 'no-strap text-xl sm:text-2xl font-bold text-white' : 'text-xl sm:text-2xl font-bold text-slate-900'}>إدارة الجرافيك</h1>
           {!isClassic && <p className={isMidone ? 'mt-0.5 text-xs text-slate-300' : 'mt-0.5 text-xs text-slate-600'}>إدارة الأخبار العاجلة، شريط الأخبار، وموجز الجرافيك على الهواء.</p>}
         </div>
         <label className={isMidone

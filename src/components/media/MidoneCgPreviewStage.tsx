@@ -18,8 +18,8 @@ const PRESETS: Preset[] = [
     hint: 'سطران · تبويب بترولي',
     accent: '#0093a7',
     tag: 'ضيف الحلقة',
-    defaultTitle: 'د. محمود العلي',
-    defaultSubtitle: 'محلل سياسي · استوديو غزة',
+    defaultTitle: 'اسم ضيف تجريبي',
+    defaultSubtitle: 'الصفة · اسم الاستوديو',
   },
   {
     id: 'urgent',
@@ -27,8 +27,8 @@ const PRESETS: Preset[] = [
     hint: 'شريط أحمر للبث الحي',
     accent: '#e7000b',
     tag: 'عاجل',
-    defaultTitle: 'وصول قافلة الإمدادات الطبية إلى المجمع الرئيسي',
-    defaultSubtitle: 'تغطية مباشرة · غرفة الأخبار',
+    defaultTitle: 'نص عاجل تجريبي',
+    defaultSubtitle: 'مثال لعنوان فرعي',
   },
   {
     id: 'report',
@@ -36,8 +36,8 @@ const PRESETS: Preset[] = [
     hint: 'شارة ملف وموقع',
     accent: '#3b65a0',
     tag: 'تقرير خاص',
-    defaultTitle: 'بدائل الطاقة الشمسية في المرافق الحيوية',
-    defaultSubtitle: 'إعداد: قسم التقارير · 03:20',
+    defaultTitle: 'عنوان تقرير تجريبي',
+    defaultSubtitle: 'اسم القسم · مدة التقرير',
   },
   {
     id: 'stat',
@@ -45,8 +45,8 @@ const PRESETS: Preset[] = [
     hint: 'أرقام جدولية جانبية',
     accent: '#537026',
     tag: 'بيانات',
-    defaultTitle: '48,200 مستفيد خلال الربع الأخير',
-    defaultSubtitle: 'المصدر: التقرير الميداني المعتمد',
+    defaultTitle: 'قيمة إحصائية تجريبية',
+    defaultSubtitle: 'اسم مصدر البيانات',
   },
 ];
 
@@ -69,7 +69,12 @@ export function MidoneCgPreviewStage({ template }: { template?: OgrafTemplateDoc
 
   useEffect(() => {
     const lines = extractTemplateLines(template);
-    if (!lines) return;
+    if (!lines) {
+      setPresetId('guest');
+      setHeadline(PRESETS[0].defaultTitle);
+      setSubtitle(PRESETS[0].defaultSubtitle);
+      return;
+    }
     setHeadline(lines.title);
     setSubtitle(lines.subtitle);
   }, [template]);
@@ -100,6 +105,7 @@ export function MidoneCgPreviewStage({ template }: { template?: OgrafTemplateDoc
             معاينة محلية فقط — لا تُرسل إلى الهواء
           </span>
         </div>
+        <p className="text-xs text-slate-300">{template ? 'محاكاة نصوص القالب فقط — استخدم محرر OGraf للمعاينة الدقيقة' : 'مثال توضيحي — لا يمثل بيانات حقيقية'}</p>
 
         <div className="relative flex aspect-video w-full min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-3 sm:p-5">
           <div
@@ -132,7 +138,8 @@ export function MidoneCgPreviewStage({ template }: { template?: OgrafTemplateDoc
       </div>
 
       <aside className="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 lg:col-span-4">
-        <h2 className="text-sm font-bold text-white">قوالب الشارات القياسية</h2>
+        <h2 className="text-sm font-bold text-white">نماذج الشارات للمعاينة</h2>
+        <p className="text-xs text-slate-300">التعديلات هنا محلية، ولا تغيّر قالب الجرافيك المحفوظ.</p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1" role="group" aria-label="اختيار قالب المعاينة">
           {PRESETS.map((item) => {
             const active = item.id === preset.id;

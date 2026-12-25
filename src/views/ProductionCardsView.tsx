@@ -508,6 +508,10 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ trashL
 
       {isMidone && !assignedOnly && !workQueue && (tab === 'TODAY' || tab === 'ALL') && stationLoads.length > 0 && (
         <section aria-label="أعباء المحطات" className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="sm:col-span-3">
+            <h2 className="text-sm font-bold text-slate-900">التكليفات المفتوحة حسب المحطة</h2>
+            <p className="text-xs text-slate-600">أبرز ثلاث محطات من السجلات المحمّلة حاليًا، قبل تصفية الجدول؛ ليست إجمالي الأعباء.</p>
+          </div>
           {stationLoads.map((item, idx) => {
             const barTone = idx === 0 ? 'bg-blue-600' : idx === 1 ? 'bg-slate-600' : 'bg-emerald-600';
             const textTone = idx === 0 ? 'text-blue-700' : idx === 1 ? 'text-slate-800' : 'text-emerald-700';

@@ -683,7 +683,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         const absDelta = Math.abs(deltaSeconds);
         const deltaLabel = `${deltaSeconds >= 0 ? '+' : '-'}${String(Math.floor(absDelta / 60)).padStart(2, '0')}:${String(absDelta % 60).padStart(2, '0')}`;
         const fillPct = Math.min(100, Math.round((timing.knownSeconds / timing.slotSeconds) * 100));
-        const overOrMissing = timing.knownSeconds > timing.slotSeconds || timing.missing > 0;
+        const overOrMissing = timing.knownSeconds > timing.slotSeconds || !timing.gap;
         return (
           <section aria-label="ميزانية زمن الحلقة" className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs">
             <div className="flex items-center gap-2 shrink-0">
@@ -699,7 +699,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <span className="font-mono text-xs font-semibold tabular-nums text-slate-800">{minutesOf(timing.knownSeconds, timing.slotSeconds)}</span>
               <span className={`rounded-md border px-2 py-0.5 font-mono text-2xs font-bold tabular-nums ${overOrMissing ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
-                <bdi dir="ltr">{deltaLabel}</bdi>
+                {timing.gap ? <span>{deltaSeconds === 0 ? 'مطابق للمدة' : deltaSeconds > 0 ? 'المتبقي' : 'التجاوز'} <bdi dir="ltr">{deltaLabel}</bdi></span> : <span>الفرق غير محسوم</span>}
               </span>
             </div>
           </section>

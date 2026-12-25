@@ -131,7 +131,7 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
             </button>
           )}
           <div>
-            <h1 className={isMidone ? 'text-xl sm:text-2xl font-bold text-white tracking-tight' : 'text-xl sm:text-2xl font-bold text-slate-900 tracking-tight'}>وضع الهواء</h1>
+            <h1 className={isMidone ? 'no-strap text-xl sm:text-2xl font-bold text-white tracking-tight' : 'text-xl sm:text-2xl font-bold text-slate-900 tracking-tight'}>وضع الهواء</h1>
             <p className={isMidone ? 'text-xs sm:text-sm text-slate-300 mt-0.5' : 'text-xs sm:text-sm text-slate-500 mt-1'}>
               {canControl ? 'يظهر الانتقال بين الفقرات لدى الاستديو والملقن وكل الأقسام.' : 'متابعة مباشرة لما على الهواء (التحكم للمخرج والكنترول).'}
             </p>
