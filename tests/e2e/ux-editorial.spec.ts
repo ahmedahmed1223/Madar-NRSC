@@ -55,3 +55,46 @@ test('changing the review stage clears the previous desk shortcut and keeps the 
     expect(errors).toEqual([]);
   } finally { await close(); }
 });
+
+
+test('Midone keeps the newsroom queues compact on phones and tablets without losing the active filter', async ({ browser }, info) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', {
+    viewport: { width: 768, height: 1024 }, serviceWorkers: 'block',
+    beforeNavigate: async page => { await page.addInitScript(() => localStorage.setItem('nrcs-ui-style', 'midone')); },
+  });
+  try {
+    await expect(page.locator('html')).toHaveAttribute('data-ui-style', 'midone');
+    await visitScreen(page, '/news');
+    const toggle = page.getByRole('button', { name: /طوابير سير العمل/ });
+    const group = page.getByRole('group', { name: 'فرز المسؤوليات', includeHidden: true });
+    const queue = group.getByRole('button', { name: /غير مسند/ });
+    for (const width of [768, 1024, 390, 320]) {
+      await page.setViewportSize({ width, height: width <= 390 ? 844 : 1024 });
+      await expect(toggle).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(group).toBeHidden();
+      const compact = await page.locator('.midone-news-desk').boundingBox();
+      await toggle.click();
+      await expect(group).toBeVisible();
+      await expect(queue).toBeVisible();
+      const open = await page.locator('.midone-news-desk').boundingBox();
+      expect(open!.height).toBeGreaterThan(compact!.height + 30);
+      await queue.click();
+      await expect(queue).toHaveAttribute('aria-pressed', 'true');
+      await toggle.click();
+      await expect(toggle).toContainText('غير مسند');
+      await expect(group).toBeHidden();
+      await toggle.click();
+      await expect(queue).toHaveAttribute('aria-pressed', 'true');
+      await queue.click();
+      await toggle.click();
+      await expect(toggle).not.toContainText('غير مسند');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(2);
+      if (width === 768) await page.screenshot({ path: info.outputPath('midone-compact-tablet.png') });
+    }
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await expect(toggle).toBeHidden();
+    await expect(group).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});

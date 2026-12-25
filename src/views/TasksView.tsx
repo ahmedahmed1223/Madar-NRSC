@@ -1002,16 +1002,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </select>
         </label>}
       </TaskFilterToolbar>}
-      {!unified && <dl aria-label="مؤشرات المهام" className="midone-daily-kpis grid grid-cols-2 gap-2 sm:grid-cols-5">
+      {!unified && <dl aria-label="مؤشرات المهام" className="midone-daily-kpis task-metrics grid grid-cols-6 gap-1.5 sm:grid-cols-5">
         {[
           { label: 'النتائج المطابقة', value: taskCounts.visible },
           { label: 'مفتوحة', value: taskCounts.open },
           { label: 'متأخرة', value: taskCounts.overdue },
           { label: 'متعطلة', value: taskCounts.blocked },
           { label: 'عاجلة', value: taskCounts.urgent },
-        ].map(item => <div key={item.label} className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+        ].map(item => <div key={item.label} className="col-span-2 min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 [&:nth-last-child(-n+2)]:col-span-3 sm:col-span-1 sm:[&:nth-last-child(-n+2)]:col-span-1">
           <dt className="text-xs text-slate-600">{item.label}</dt>
-          <dd className="font-mono text-xl font-bold tabular-nums text-slate-900">{item.value}</dd>
+          <dd className="font-mono text-base font-bold tabular-nums text-slate-900">{item.value}</dd>
         </div>)}
       </dl>}
 

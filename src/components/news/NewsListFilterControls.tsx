@@ -1,6 +1,6 @@
 import React from 'react';
 import { Filter, RotateCcw } from 'lucide-react';
-import { useUiStyle } from '../../hooks/useUiStyle';
+import { GregorianDateReadback } from '../common/GregorianDateReadback';
 import type { Category, NewsSource } from '../../types';
 import { NEWS_COLUMNS, isNewsListDensity, type NewsColumn, type NewsListDensity, type NewsListPreferences } from '../../shared/newsListPreferences';
 
@@ -52,7 +52,6 @@ export const NewsListFilterControls: React.FC<NewsListFilterControlsProps> = ({
   selectedPriority, onPriorityChange, preferences, onPageSizeChange,
   onColumnChange, onDensityChange, onResetPreferences,
 }) => {
-  const { isMidone } = useUiStyle();
   return (
   <>
     <button type="button" aria-expanded={expanded} aria-controls="news-advanced-filters" onClick={() => onExpandedChange(!expanded)} className={`min-h-11 px-2 sm:px-3 inline-flex items-center gap-1.5 border rounded-lg text-xs font-semibold ${expanded || activeFilterCount ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700'}`}><Filter className="w-4 h-4" aria-hidden="true" />الفلاتر{activeFilterCount ? <span className="min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-2xs font-bold tabular-nums leading-5">{activeFilterCount}</span> : null}</button>
@@ -63,13 +62,19 @@ export const NewsListFilterControls: React.FC<NewsListFilterControlsProps> = ({
           {authors.map(author => <option key={author.id} value={author.id}>{author.name}</option>)}
         </select>
       </label>
-      <label className="min-h-11 flex items-center gap-2 text-xs text-slate-700">من تاريخ:
-        <input aria-label="من تاريخ:" type="date" title={isMidone ? 'يوم/شهر/سنة' : undefined} value={fromDate} max={toDate || undefined} onChange={e => onFromDateChange(e.target.value)} className="min-h-11 min-w-0 w-36 px-2 border border-slate-300 rounded-lg bg-white" />
-        {isMidone && <small className="text-2xs font-normal text-slate-500">يوم/شهر/سنة</small>}
+      <label className="min-h-11 flex max-w-full min-w-0 items-start gap-2 text-xs text-slate-700">
+        <span className="min-h-11 inline-flex items-center shrink-0">من تاريخ:</span>
+        <span className="grid min-w-0 gap-1">
+          <input aria-label="من تاريخ:" aria-describedby="news-from-date-readback" type="date" value={fromDate} max={toDate || undefined} onChange={e => onFromDateChange(e.target.value)} className="min-h-11 min-w-0 w-36 max-w-full px-2 border border-slate-300 rounded-lg bg-white" />
+          <GregorianDateReadback id="news-from-date-readback" value={fromDate} />
+        </span>
       </label>
-      <label className="min-h-11 flex items-center gap-2 text-xs text-slate-700">إلى تاريخ:
-        <input aria-label="إلى تاريخ:" type="date" title={isMidone ? 'يوم/شهر/سنة' : undefined} value={toDate} min={fromDate || undefined} onChange={e => onToDateChange(e.target.value)} className="min-h-11 min-w-0 w-36 px-2 border border-slate-300 rounded-lg bg-white" />
-        {isMidone && <small className="text-2xs font-normal text-slate-500">يوم/شهر/سنة</small>}
+      <label className="min-h-11 flex max-w-full min-w-0 items-start gap-2 text-xs text-slate-700">
+        <span className="min-h-11 inline-flex items-center shrink-0">إلى تاريخ:</span>
+        <span className="grid min-w-0 gap-1">
+          <input aria-label="إلى تاريخ:" aria-describedby="news-to-date-readback" type="date" value={toDate} min={fromDate || undefined} onChange={e => onToDateChange(e.target.value)} className="min-h-11 min-w-0 w-36 max-w-full px-2 border border-slate-300 rounded-lg bg-white" />
+          <GregorianDateReadback id="news-to-date-readback" value={toDate} />
+        </span>
       </label>
       <div className="flex items-center gap-1.5 text-xs text-slate-600">
         <Filter className="w-3.5 h-3.5 text-slate-500" />

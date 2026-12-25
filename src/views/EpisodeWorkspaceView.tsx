@@ -4,6 +4,7 @@ import { AiReviewBadge, AiReviewCheck } from '../components/editor/AiHumanReview
 import { episodeAiReviewPending, episodeAiText } from '../shared/aiHumanReview';
 import { arabicDate, stationTimeZone } from '../shared/dates';
 import { plannedRundownTiming, rundownTimingSummary } from '../shared/rundown';
+import { minutesOf } from '../shared/durations';
 import { countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
@@ -372,7 +373,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-800">
-              {isMidone && readiness.total === 0
+              {readiness.total === 0
                 ? 'جاهزية مواد الفقرات: لا فقرات مضافة بعد'
                 : `جاهزية مواد الفقرات: ${readiness.readySegments} من ${countLabel(readiness.total, EP_NOUNS.segment)} جاهزة`}
             </h3>
@@ -410,8 +411,20 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
         </li>
         <EpisodeEditorialReview episode={episode} onOpen={openPreparationTab} />
         <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
-          <div>
+          <div className={isMidone ? "min-w-0 flex-1" : undefined}>
             <h3 className="font-bold text-slate-800">خطة الوقت</h3>
+            {isMidone && !!timing.slotSeconds && timing.knownSeconds > 0 && <div className="mt-1.5 space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs">
+                <span className="text-slate-600">المدد المدخلة من مدة الحلقة</span>
+                <span className="font-semibold tabular-nums text-slate-800">{minutesOf(timing.knownSeconds, timing.slotSeconds)}</span>
+              </div>
+              <div role="meter" aria-label="المدد المدخلة من مدة الحلقة" aria-valuemin={0} aria-valuemax={timing.slotSeconds}
+                aria-valuenow={Math.min(timing.knownSeconds, timing.slotSeconds)} aria-valuetext={rundownTimingSummary(timing)}
+                className="flex h-2 min-w-0 overflow-hidden rounded-full bg-slate-200">
+                <div aria-hidden="true" className={timing.knownSeconds > timing.slotSeconds || timing.missing ? 'bg-amber-500' : 'bg-blue-600'}
+                  style={{ width: `${Math.min(100, timing.knownSeconds / timing.slotSeconds * 100)}%` }} />
+              </div>
+            </div>}
             <p className="text-xs text-slate-600">{rundownTimingSummary(timing)}</p>
           </div>
           <button type="button" onClick={() => openPreparationTab('RUNDOWN')} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">مراجعة الرانداون</button>

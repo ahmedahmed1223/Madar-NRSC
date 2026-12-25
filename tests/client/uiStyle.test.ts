@@ -64,6 +64,45 @@ describe('UI style contract and preference state', () => {
     vi.unstubAllGlobals();
   });
 
+  it('temporarily renders broadcast dark without persisting or losing a day preference', async () => {
+    storage.setItem('nrcs-theme', 'light');
+    const theme = await import('../../src/services/theme');
+    theme.setBroadcastAppearance(true);
+    expect(theme.currentTheme()).toBe('dark');
+    expect(theme.themePreference()).toBe('light');
+    expect(storage.getItem('nrcs-theme')).toBe('light');
+    expect(doc.dataset.broadcastAppearance).toBe('dark');
+    theme.setBroadcastAppearance(false);
+    expect(theme.currentTheme()).toBe('light');
+    expect(doc.dataset.broadcastAppearance).toBeUndefined();
+    expect(storage.getItem('nrcs-theme')).toBe('light');
+  });
+
+  it('keeps a chosen dark preference and respects a new selection made while broadcasting', async () => {
+    storage.setItem('nrcs-theme', 'dark');
+    doc.classes.add('dark');
+    const theme = await import('../../src/services/theme');
+    theme.setBroadcastAppearance(true);
+    theme.setBroadcastAppearance(false);
+    expect(theme.currentTheme()).toBe('dark');
+    theme.setBroadcastAppearance(true);
+    theme.setTheme('light');
+    expect(theme.currentTheme()).toBe('dark');
+    expect(storage.getItem('nrcs-theme')).toBe('light');
+    theme.setBroadcastAppearance(false);
+    expect(theme.currentTheme()).toBe('light');
+  });
+
+  it('restores the original rendered preference when storage is unavailable', async () => {
+    const unavailable = () => { throw new Error('storage unavailable'); };
+    vi.stubGlobal('localStorage', { getItem: unavailable, setItem: unavailable, removeItem: unavailable });
+    const theme = await import('../../src/services/theme');
+    theme.setBroadcastAppearance(true);
+    expect(theme.currentTheme()).toBe('dark');
+    theme.setBroadcastAppearance(false);
+    expect(theme.currentTheme()).toBe('light');
+  });
+
   it('validates and resolves uiStyle defaults safely', () => {
     expect(isUiStyle('modern')).toBe(true);
     expect(isUiStyle('classic')).toBe(true);

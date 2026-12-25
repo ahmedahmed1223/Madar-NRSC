@@ -164,3 +164,36 @@ test('episode review flags text repetitions without changing readiness or saving
     await admin.page.context().close();
   }
 });
+
+test('Midone shows the episode time budget from known durations without pretending missing time is complete', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', {
+    viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
+    beforeNavigate: async page => { await page.addInitScript(() => localStorage.setItem('nrcs-ui-style', 'midone')); },
+  });
+  try {
+    const readEpisode = async () => (await (await page.request.get('/api/v1/data')).json()).collections.episodes.find((row: { id: string }) => row.id === 'ep-101');
+    const original = await readEpisode();
+    const setDurations = async (seconds: number[]) => {
+      const latest = await readEpisode();
+      const result = await page.request.post('/api/v1/data/sync', { headers: webHeaders, data: { ops: [{
+        c: 'episodes', id: latest.id, op: 'upsert', baseV: latest.v,
+        d: { ...latest.d, status: 'PLANNING', durationMinutes: 45,
+          rundown: seconds.map((durationSeconds, index) => ({ ...original.d.rundown[0], id: `mdr-budget-${index}`, title: `فقرة اختبار ${index + 1}`, orderIndex: index + 1, durationSeconds })) },
+      }] } });
+      expect((await result.json()).results[0]).toMatchObject({ ok: true });
+    };
+    await setDurations([1800, 0, 900]);
+    await page.goto(episodePath);
+    const budget = page.getByRole('meter', { name: 'المدد المدخلة من مدة الحلقة' });
+    await expect(budget).toBeVisible();
+    await expect(budget).toHaveAttribute('aria-valuemax', '2700');
+    await expect(budget).toHaveAttribute('aria-valuenow', '2700');
+    await expect(budget).toHaveAttribute('aria-valuetext', /الفقرات بلا مدة: 1/);
+    await expect(budget).not.toHaveAttribute('aria-valuetext', /مطابق للمدة/);
+    await setDurations([1800, 300, 900]);
+    await page.reload();
+    await expect(budget).toHaveAttribute('aria-valuetext', /يزيد 5 د/);
+    await expect(budget).toHaveAttribute('aria-valuenow', '2700');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(2);
+  } finally { await close(); }
+});

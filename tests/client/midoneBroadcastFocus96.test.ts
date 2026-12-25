@@ -71,10 +71,14 @@ describe('Madar 9.6 Midone Broadcast Focus expansion', () => {
     expect(overview).toContain("activeDetail ? ` · ${activeDetail}` : ''");
 
     const newsFilters = readRepoFile('src/components/news/NewsListFilterControls.tsx');
-    expect(newsFilters).toContain('يوم/شهر/سنة');
+    expect(newsFilters).toContain('GregorianDateReadback');
+    expect(newsFilters).toContain('aria-describedby="news-from-date-readback"');
 
     const guests = readRepoFile('src/views/GuestsView.tsx');
-    expect(guests).toContain('يوم/شهر/سنة — ساعة:دقيقة');
+    expect(guests).toContain('GregorianDateReadback');
+    expect(guests).toContain('withTime');
+    const dateReadback = readRepoFile('src/components/common/GregorianDateReadback.tsx');
+    expect(dateReadback).toContain('يوم/شهر/سنة — ساعة:دقيقة');
 
     const newsList = readRepoFile('src/views/NewsListView.tsx');
     expect(newsList).toContain("isMidone ? 'hidden' : 'hidden sm:inline-flex'");

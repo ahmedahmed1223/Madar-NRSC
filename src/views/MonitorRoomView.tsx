@@ -316,7 +316,7 @@ export function MonitorRoomView(props: Props) {
           </button>
         )}
         <div className="min-w-0">
-          <h1 id="monitor-room-title" className={isMidone ? 'text-xl sm:text-2xl font-bold text-white' : 'text-xl sm:text-2xl font-bold text-slate-900'}>غرفة المراقبة</h1>
+          <h1 id="monitor-room-title" className={isMidone ? 'no-strap text-xl sm:text-2xl font-bold text-white' : 'text-xl sm:text-2xl font-bold text-slate-900'}>غرفة المراقبة</h1>
           <p className={isMidone ? 'mt-0.5 text-xs sm:text-sm text-slate-300' : 'mt-1 text-xs sm:text-sm text-slate-600'}>بث القنوات وخلاصات الأخبار حسب المحطة.</p>
         </div>
       </div>

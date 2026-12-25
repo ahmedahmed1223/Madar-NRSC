@@ -27,6 +27,7 @@ import { airRecoveryWait, recoveryReasonError, type AirControlAction } from '../
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
 import { preparePersonalTask } from '../shared/personalTasks';
 import { sanitizeWorkSections } from '../shared/workContext';
+import { sanitizeDashboardPreferences } from '../shared/dashboardPreferences';
 import { isPersonalSyncOp, preparePersonalMutation } from './personalSyncMutation';
 import { stampTaskTimeline, TASK_HISTORY_REASON_LIMIT } from '../shared/taskTimeline';
 import { normalizeTaskStatus, stampTaskWorkflow } from '../shared/taskWorkflow';
@@ -440,9 +441,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'workspacePrefs') {
           const chatInbox = after.chatInbox ?? before?.chatInbox;
+          const dashboardSections = after.dashboardSections ?? before?.dashboardSections;
           after = {
-            id, ownerId: auth.user.id, workSections: sanitizeWorkSections(after.workSections),
+            id, ownerId: auth.user.id, workSections: sanitizeWorkSections(after.workSections ?? before?.workSections),
             ...(chatInbox ? { chatInbox: sanitizeChatInbox(chatInbox, departmentsOf(context.db.getRow('settings', 'singleton')?.d)) } : {}),
+            ...(dashboardSections ? { dashboardSections: sanitizeDashboardPreferences(dashboardSections) } : {}),
             updatedAt: new Date().toISOString(),
           };
         }

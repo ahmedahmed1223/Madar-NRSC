@@ -6,6 +6,7 @@ import { CATEGORY_HAS_CHILDREN, categoryParentError } from '../../shared/newsCat
 import { preparePersonalNote, type PersonalNote, type PersonalNoteContent, type WorkspacePreferences } from '../../shared/personalWorkspace';
 import { preparePersonalTask, type PersonalTask, type PersonalTaskInput } from '../../shared/personalTasks';
 import { sanitizeWorkSections, type WorkSectionPreferences } from '../../shared/workContext';
+import { sanitizeDashboardPreferences, type DashboardPreferences } from '../../shared/dashboardPreferences';
 import { savedFilterRequest } from '../savedNewsFilterTransport';
 import type { SyncOpResult } from '../../shared/collections';
 import { COLLECTIONS } from '../../shared/collections';
@@ -194,7 +195,7 @@ export function createReferenceApi(deps: ApiDomainDeps) {
     return getStored<WorkspacePreferences[]>(COLLECTIONS.workspacePrefs.storageKey, []).find(({ id }) => id === deps.getCurrentUser().id);
   }
 
-  function saveWorkspacePreferences(change: Partial<Pick<WorkspacePreferences, 'workSections' | 'chatInbox'>>): void {
+  function saveWorkspacePreferences(change: Partial<Pick<WorkspacePreferences, 'workSections' | 'chatInbox' | 'dashboardSections'>>): void {
     const userId = deps.getCurrentUser().id;
     const previous = workspacePreferences();
     setStored<WorkspacePreferences[]>(COLLECTIONS.workspacePrefs.storageKey, [{
@@ -209,6 +210,8 @@ export function createReferenceApi(deps: ApiDomainDeps) {
 
   const getWorkspaceWorkSections = () => workspacePreferences()?.workSections;
   const saveWorkspaceWorkSections = (sections: WorkSectionPreferences) => saveWorkspacePreferences({ workSections: sanitizeWorkSections(sections) });
+  const getWorkspaceDashboardSections = () => workspacePreferences()?.dashboardSections;
+  const saveWorkspaceDashboardSections = (sections: DashboardPreferences) => saveWorkspacePreferences({ dashboardSections: sanitizeDashboardPreferences(sections) });
   const getWorkspaceChatInbox = () => workspacePreferences()?.chatInbox;
   const saveWorkspaceChatInbox = (chatInbox: ChatInboxPreferences) => saveWorkspacePreferences({ chatInbox });
 
@@ -443,6 +446,8 @@ export function createReferenceApi(deps: ApiDomainDeps) {
     deleteSavedNewsFilter,
     getWorkspaceWorkSections,
     saveWorkspaceWorkSections,
+    getWorkspaceDashboardSections,
+    saveWorkspaceDashboardSections,
     getWorkspaceChatInbox,
     saveWorkspaceChatInbox,
     getPersonalNotes,

@@ -30,8 +30,10 @@ for (const { width, style } of [{ width: 1440, style: 'modern' }, { width: 390, 
       await page.goto('/news/new');
       const title = page.getByPlaceholder('اكتب عنواناً جذاباً ودقيقاً يصف جوهر الحدث...');
       const body = page.locator('#news-body-editor').getByRole('textbox');
-      const toggle = page.getByRole('button', { name: 'أرشيف الخبر', exact: true });
-      const panel = page.getByRole('region', { name: 'أرشيف الخبر', exact: true });
+      const archiveLabel = style === 'midone' ? 'بحث في الأرشيف' : 'أرشيف الخبر';
+      const toggle = page.getByRole('button', { name: archiveLabel, exact: true });
+      const panel = page.getByRole('region', { name: archiveLabel, exact: true });
+      if (style === 'midone') await expect(page.getByRole('button', { name: 'أرشيف الخبر', exact: true })).toHaveCount(0);
       await title.fill(headline);
       await body.fill(text);
       expect(requests).toBe(0);
