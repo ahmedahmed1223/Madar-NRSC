@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createProductionTaskSearch } from '../../src/server/indexedTaskServing';
 import { loadConfig } from '../../src/server/config';
-import { taskLauncherIdentityStatements, assignedTaskSearchIndexName, assignedTaskSearchEligibilitySQL, planUsesOrderedPrimaryAssignedTaskIndex, probeProductionAssignedEligibility } from '../../src/server/postgres/assignedTaskSearchCandidate';
+import { taskLauncherIdentityStatements, assignedTaskSearchIndexName, assignedTaskSearchEligibilitySQL, planUsesOrderedPrimaryAssignedTaskIndex, probeProductionAssignedEligibility, indexedProductionPresenceState } from '../../src/server/postgres/assignedTaskSearchCandidate';
 
 const base = { NODE_ENV: 'production', DATABASE_ENGINE: 'postgresql',
   POSTGRES_URL: 'postgresql://fixture@127.0.0.1:5432/madar_search', COOKIE_SECURE: 'false' };
@@ -122,4 +122,13 @@ it('requires a transaction-local planner setting and never runs eligibility on a
   const stale=await run(plan(),[],true);
   await expect(stale.result).rejects.toThrow('Indexed search preflight unavailable');
   expect(stale.calls).toHaveLength(2);
+});
+
+it('uses the ordinary application-clock presence boundary, not an early extra touch', () => {
+  const now=Date.parse('2026-12-25T10:00:00.000Z');
+  const seen=(age:number)=>new Date(now-age).toISOString();
+  expect(indexedProductionPresenceState(seen(299999),now)).toBe('current');
+  expect(indexedProductionPresenceState(seen(300000),now)).toBe('current');
+  expect(indexedProductionPresenceState(seen(300001),now)).toBe('due');
+  expect(indexedProductionPresenceState('invalid',now)).toBe('invalid');
 });

@@ -165,25 +165,35 @@ async function principal(s: AsyncReadSession, b: TaskLauncherBinding, withIndex 
   // must not omit an authorized assigned task merely because its site differs.
   return assignedWorkOnly(auth.can)&&auth.can('tasks.view')&&auth.moduleAllowed?.('tasks')===true&&auth.moduleHasStationLimits?.('tasks')===false?{auth,row,stationConfigured:settings?.stations?.some(site=>site.id===user.stationId)===true}:null;
 }
+/** Use the same app clock and strict > threshold as ordinary sessionMiddleware.
+ * A stale/invalid timestamp is not proof of native authority. */
+export function indexedProductionPresenceState(lastSeenAt: string, now = Date.now()): 'current'|'due'|'invalid' {
+  const age = now - Date.parse(lastSeenAt);
+  return !Number.isFinite(age) ? 'invalid' : age > SESSION_TOUCH_INTERVAL_MS ? 'due' : 'current';
+}
+type IndexedAuthPrecheck = { auth: AuthContext; databaseId: string; presenceDue?: false } |
+  { auth?: never; databaseId: string; presenceDue: true };
 /** A positive precheck can use asynchronous request authentication for this narrow route.
- * Unsupported roles and sessions due for presence updates use normal authentication. */
+ * In production, a due presence update carries NO reusable authority; the
+ * HTTP caller must perform ordinary authentication then a new full precheck. */
 export async function readIndexedTaskLauncherAuth(
   session: AsyncReadSession, bound: TaskLauncherBinding, productionServing = false,
-): Promise<{ auth: AuthContext; databaseId: string } | null> {
+): Promise<IndexedAuthPrecheck | null> {
   const current = await principal(session, bound, productionServing);
   const row = current?.row;
   const expiresAt = Date.parse(row?.expires_at ?? '');
   if (!current?.stationConfigured || !row || !Number.isFinite(expiresAt) ||
       current.auth.user.isActive !== true || !row.credential_present ||
-      row.must_change_password !== 0 || expiresAt <= row.now_ms ||
-      !(row.now_ms - Date.parse(row.last_seen_at) < SESSION_TOUCH_INTERVAL_MS)) return null;
+      row.must_change_password !== 0 || expiresAt <= row.now_ms) return null;
   if (productionServing) {
-    // Resolve the known oversized portfolio before any native answer proof.
-    // No result/authority is reused by the canonical fallback. An unknown or
-    // missing index after boot fails closed, rather than broadening the scan.
+    // Before signaling presence, attest the existing exact primary index and
+    // source. The retry must obtain its own authorization and catalog proof.
     if (!attestedIndex(row, true) || !bound.isCurrentGeneration()) throw new Error('Indexed search preflight unavailable');
+    const presence = indexedProductionPresenceState(row.last_seen_at);
+    if (presence === 'invalid') return null;
+    if (presence === 'due') return { presenceDue: true, databaseId: row.db_id };
     if (!await probeProductionAssignedEligibility(session, bound.userId, bound.isCurrentGeneration)) return null;
-  }
+  } else if (!(row.now_ms - Date.parse(row.last_seen_at) < SESSION_TOUCH_INTERVAL_MS)) return null;
   return { auth: current.auth, databaseId: row.db_id };
 }
 

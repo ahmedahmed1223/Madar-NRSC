@@ -416,32 +416,67 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     indexedAdmissions++;
     try {
       const admissionDeadline = res.locals.searchDeadline ?? performance.now() + TASK_LAUNCHER_BUDGET_MS;
+      // Canary also shares one absolute budget from parsed admission through
+      // the final native answer; a presence refresh never starts a new clock.
+      if (productionTaskSearch) res.locals.searchDeadline = admissionDeadline;
+      const sessionId = sessionIdFromToken(token);
       const admit = async () => {
         if (req.aborted || res.destroyed || !searchEnabled() || performance.now() >= admissionDeadline) return false;
         return !searchSaveGate || await searchSaveGate.waitUntilIdle(admissionDeadline);
       };
-      const release = await prechecks?.acquire(admissionDeadline, res);
-      if (!release) {
-        if (!req.aborted && !res.destroyed) return unavailable();
-        return;
-      }
-      const admitted = await (async () => {
+      const precheck = async () => {
+        const release = await prechecks?.acquire(admissionDeadline, res);
+        if (!release) return undefined;
         try {
           if (!await admit()) return undefined;
           // Pool checkout may finish after another foreground writer arrived.
-          return await db.authenticateIndexedTaskSearch(sessionIdFromToken(token), userId, databaseId, admit, !!productionTaskSearch);
+          return await db.authenticateIndexedTaskSearch(sessionId, userId, databaseId, admit, !!productionTaskSearch);
         } finally { release(); }
-      })();
+      };
+      let admitted = await precheck();
       if (req.aborted || res.destroyed) return;
       if (admitted === undefined || performance.now() >= admissionDeadline) return unavailable();
       if (productionTaskSearch) {
         // A positive native precheck must never fall back with its old principal.
         if (!searchEnabled() || (admitted && admitted.generation !== db.generation)) return unavailable();
+        if (admitted?.presenceDue) {
+          const admittedGeneration = admitted.generation;
+          // This variant contains no auth. Ordinary authentication is the sole
+          // authority allowed to refresh presence; never perform an extra touch
+          // directly or run the canonical search as part of this retry.
+          if (admitted.databaseId !== databaseId) return unavailable();
+          req.auth = undefined;
+          let ordinaryDone = false;
+          authenticate(req, res, () => { ordinaryDone = true; });
+          if (!ordinaryDone || req.aborted || res.destroyed) return;
+          if (!searchEnabled() || admittedGeneration !== db.generation || performance.now() >= admissionDeadline) return unavailable();
+          const refreshed = req.auth as AuthContext | undefined;
+          // Anonymous ordinary auth follows the usual 401. A positive
+          // identity outside the due binding cannot be reused even for a
+          // canonical answer: sessionMiddleware reads the user before touching.
+          if (!refreshed) return next();
+          if (refreshed.user.id !== userId || refreshed.sessionId !== sessionId ||
+              !productionTaskSearch.matchesAuth(refreshed, databaseId)) {
+            req.auth = undefined;
+            return unavailable();
+          }
+          // Ordinary authentication may have read the account before touching
+          // its session. Do not reuse that principal if anything drifted during
+          // the touch. Re-enter the bounded fresh async proof exactly once.
+          req.auth = undefined;
+          admitted = await precheck();
+          if (req.aborted || res.destroyed) return;
+          if (!admitted || admitted.presenceDue || !searchEnabled() || admitted.generation !== admittedGeneration ||
+              admitted.generation !== db.generation || performance.now() >= admissionDeadline || admitted.databaseId !== databaseId ||
+              admitted.auth.user.id !== userId || admitted.auth.sessionId !== sessionId ||
+              !productionTaskSearch.matchesAuth(admitted.auth, databaseId)) return unavailable();
+        }
         // Unknown topology/session, or account moved out of the canary station:
         // ordinary authentication is performed afresh before the canonical path.
         if (admitted && !productionTaskSearch.matchesAuth(admitted.auth, admitted.databaseId)) return authenticate(req, res, next);
       }
       if (!admitted || admitted.generation !== db.generation) return authenticate(req, res, next);
+      if (admitted.presenceDue) return unavailable();
       // This identity belongs to this request and database generation. The
       // indexed route still re-establishes authorization before release.
       indexedAuth.set(admitted.auth, { databaseId: admitted.databaseId, generation: admitted.generation });

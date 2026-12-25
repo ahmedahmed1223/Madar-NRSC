@@ -146,6 +146,85 @@ it.skipIf(process.env.TEST_DATABASE_ENGINE !== 'postgresql')('serves real produc
     app=await boot(); actor=await loginAgent(app,user.d.email);
     await query(actor).expect(200);
     expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(1);
+    // A genuinely stale session performs the ordinary touch once and then
+    // completes this very request through a new native authority proof.
+    const markStale = async () => {
+      const stale=new Date(Date.now()-301000).toISOString();
+      const changed=await sql.query('UPDATE sessions SET last_seen_at=$1 WHERE user_id=$2',[stale,user.id]);
+      expect(changed.rowCount).toBeGreaterThan(0);
+      return stale;
+    };
+    const priorTouch=db.touchSession.bind(db);
+    let stale=await markStale();
+    const touch=vi.spyOn(db,'touchSession');
+    expect((await query(actor).expect(200)).body.hits).toMatchObject([{id:'serving-fixture'}]);
+    expect(touch).toHaveBeenCalledTimes(1);
+    expect(Date.parse(db.getSession(touch.mock.calls[0][0])!.lastSeenAt)).toBeGreaterThan(Date.parse(stale));
+    expect(app.locals.indexedTaskSearchMetrics()).toMatchObject({nativeServed:2,canonical:0});
+    await query(actor).expect(200);
+    expect(touch).toHaveBeenCalledTimes(1);
+    expect(app.locals.indexedTaskSearchMetrics()).toMatchObject({nativeServed:3,canonical:0});
+    touch.mockRestore();
+    // Station changes after the due precheck, before ordinary authentication.
+    // That one transition must fail closed; the next request may authenticate
+    // in its new station and use the canonical path rather than stale authority.
+    await markStale();
+    const userBeforeMove=db.getRow('users',user.id)!;
+    const settingsBeforeMove=db.getRow('settings','singleton')!;
+    const checkBeforeMove=db.authenticateIndexedTaskSearch.bind(db);
+    const move=vi.spyOn(db,'authenticateIndexedTaskSearch').mockImplementationOnce(async (...args)=>{
+      const due=await checkBeforeMove(...args);
+      expect(due?.presenceDue).toBe(true);
+      db.writeRow('settings',settingsBeforeMove.id,{...settingsBeforeMove.d,stations:[...settingsBeforeMove.d.stations,{id:'beirut',name:'بيروت',linkedIds:[]}]},settingsBeforeMove.p,null);
+      db.writeRow('users',userBeforeMove.id,{...userBeforeMove.d,stationId:'beirut'},userBeforeMove.p,null);
+      return due;
+    });
+    expect((await query(actor).expect(503)).body).not.toHaveProperty('hits');
+    move.mockRestore();
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(3);
+    expect((await query(actor).expect(200)).body.hits).toMatchObject([{id:'serving-fixture'}]);
+    expect(app.locals.indexedTaskSearchMetrics()).toMatchObject({nativeServed:3,canonical:1});
+    db.writeRow('users',userBeforeMove.id,userBeforeMove.d,userBeforeMove.p,null);
+    db.writeRow('settings',settingsBeforeMove.id,settingsBeforeMove.d,settingsBeforeMove.p,null);
+    await markStale();
+    const revokeOnTouch=vi.spyOn(db,'touchSession').mockImplementationOnce(id=>{priorTouch(id);db.deleteSession(id);});
+    expect((await query(actor).expect(503)).body).not.toHaveProperty('hits');
+    expect(revokeOnTouch).toHaveBeenCalledTimes(1); revokeOnTouch.mockRestore();
+    await query(actor).expect(401);
+    actor=await loginAgent(app,user.d.email);
+    await markStale();
+    const passwordOnTouch=vi.spyOn(db,'touchSession').mockImplementationOnce(id=>{priorTouch(id);db.setPassword(user.id,user.d.email,password,true);});
+    expect((await query(actor).expect(503)).body).not.toHaveProperty('hits');
+    expect(passwordOnTouch).toHaveBeenCalledTimes(1);passwordOnTouch.mockRestore();
+    expect((await query(actor).expect(403)).body).not.toHaveProperty('hits');
+    db.setPassword(user.id,user.d.email,password,false);
+    actor=await loginAgent(app,user.d.email);
+    await markStale();
+    const killOnTouch=vi.spyOn(db,'touchSession').mockImplementationOnce(id=>{priorTouch(id);fs.writeFileSync(stopFile,'stop');});
+    expect((await query(actor).expect(503)).body).not.toHaveProperty('hits');
+    expect(killOnTouch).toHaveBeenCalledTimes(1);killOnTouch.mockRestore();
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(3);
+    fs.unlinkSync(stopFile);
+    app=await boot();actor=await loginAgent(app,user.d.email);
+    await markStale();
+    const changeOnTouch=vi.spyOn(db,'touchSession').mockImplementationOnce(id=>{priorTouch(id);db.generation++;});
+    expect((await query(actor).expect(503)).body).not.toHaveProperty('hits');
+    expect(changeOnTouch).toHaveBeenCalledTimes(1);changeOnTouch.mockRestore();
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(0);
+    app=await boot();actor=await loginAgent(app,user.d.email);
+    await markStale();
+    const precheck=db.authenticateIndexedTaskSearch.bind(db);
+    let attempts=0;
+    const delayed=vi.spyOn(db,'authenticateIndexedTaskSearch').mockImplementation(async (...args)=>{
+      if(++attempts===2) await new Promise(resolve=>setTimeout(resolve,1250));
+      return precheck(...args);
+    });
+    expect((await query(actor).expect(503)).body).not.toHaveProperty('hits');
+    expect(attempts).toBe(2);delayed.mockRestore();
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(0);
+    // Recover with a fresh request and retain the prior native proof fence assertions.
+    await query(actor).expect(200);
+    expect(app.locals.indexedTaskSearchMetrics().nativeServed).toBe(1);
     // Revocation after a valid asynchronous precheck must fail closed.
     const authenticate = db.authenticateIndexedTaskSearch.bind(db);
     const revoke = vi.spyOn(db,'authenticateIndexedTaskSearch').mockImplementationOnce(async (...args) => {
