@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CSRF_HEADER, SESSION_COOKIE } from '../../src/server/auth';
-import { createSearchIngress, createTaskSearchSaveGate } from '../../src/server/indexedTaskLauncherReader';
+import { bindTaskSearchWriteResponse, createSearchIngress, createTaskSearchSaveGate } from '../../src/server/indexedTaskLauncherReader';
 
 const VALID_TOKEN = 'A'.repeat(43);
 
@@ -22,6 +22,54 @@ function mockRes() {
 describe('createSearchIngress and createTaskSearchSaveGate', () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+
+  it('preserves the response flush grace on normal finish then close, as emitted by Node HTTP', async () => {
+    vi.useFakeTimers();
+    const gate = createTaskSearchSaveGate();
+    const res = Object.assign(new EventEmitter(), { writableFinished: false });
+    const release = vi.fn(gate.startWrite());
+    bindTaskSearchWriteResponse(res, release);
+    res.writableFinished = true;
+    res.emit('finish');
+    res.emit('close');
+    expect(gate.writerHasPriority).toBe(true);
+    expect(release).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(gate.writerHasPriority).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(gate.writerHasPriority).toBe(false);
+    expect(release).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases once on premature response close without waiting for the grace', async () => {
+    vi.useFakeTimers();
+    const gate = createTaskSearchSaveGate();
+    const res = Object.assign(new EventEmitter(), { writableFinished: false });
+    const release = vi.fn(gate.startWrite());
+    bindTaskSearchWriteResponse(res, release);
+    res.emit('close');
+    expect(gate.writerHasPriority).toBe(false);
+    res.emit('finish');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds the response lease when neither finish nor close is emitted', async () => {
+    vi.useFakeTimers();
+    const gate = createTaskSearchSaveGate();
+    const res = Object.assign(new EventEmitter(), { writableFinished: false });
+    const release = vi.fn(gate.startWrite());
+    bindTaskSearchWriteResponse(res, release);
+    await vi.advanceTimersByTimeAsync(6);
+    expect(gate.writerHasPriority).toBe(false);
+    res.emit('finish');
+    res.emit('close');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it('skips isEnabled for non-search requests and checks once per burst for search requests', async () => {

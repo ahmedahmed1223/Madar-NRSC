@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { readAssignedTaskSnapshot, readFreshAssignedTaskAuthority, topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
 import { readDepartmentTaskLauncherSnapshot, readFreshDepartmentTaskLauncherAuthority } from './postgres/departmentTaskLauncherSearch';
-import { createIndexedTaskLauncherReader, createSearchIngress, createTaskSearchSaveGate, queueIndexedTaskLauncherReads, createSearchPrechecks } from './indexedTaskLauncherReader';
+import { createIndexedTaskLauncherReader, createSearchIngress, createTaskSearchSaveGate, queueIndexedTaskLauncherReads, createSearchPrechecks, bindTaskSearchWriteResponse } from './indexedTaskLauncherReader';
 import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
@@ -1023,25 +1023,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
         if (staged) db.clearStagedSyncMetadata();
       }
       if (finish) {
-        let released = false;
-        let fallback: ReturnType<typeof setTimeout> | undefined;
-        const release = () => {
-          if (released) return;
-          released = true;
-          clearTimeout(fallback);
-          res.off('finish', onFinish);
-          res.off('close', release);
-          finish();
-        };
-        const onFinish = () => {
-          clearTimeout(fallback);
-          fallback = setTimeout(release, 2);
-          fallback.unref?.();
-        };
-        fallback = setTimeout(release, 6);
-        fallback.unref?.();
-        res.once('finish', onFinish);
-        res.once('close', release);
+        bindTaskSearchWriteResponse(res, finish);
         responded = true;
       }
       res.json({ success: true, ...markers, results });

@@ -46,6 +46,40 @@ export function createSearchPrechecks() {
   return { acquire };
 }
 
+
+// Protect the acknowledged write while its response flushes, without
+// keeping a lease on a slow or prematurely closed client.
+export function bindTaskSearchWriteResponse(res: {
+  writableFinished: boolean;
+  once(event: 'finish' | 'close', listener: () => void): unknown;
+  off(event: 'finish' | 'close', listener: () => void): unknown;
+}, finish: () => void) {
+  let released = false;
+  let fallback: ReturnType<typeof setTimeout> | undefined;
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(fallback);
+    res.off('finish', onFinish);
+    res.off('close', onClose);
+    finish();
+  };
+  const onFinish = () => {
+    clearTimeout(fallback);
+    fallback = setTimeout(release, 2);
+    fallback.unref?.();
+  };
+  // Node emits close after a normal finish too. Only an early disconnect
+  // releases the lease immediately; normal closure uses the existing 2ms grace.
+  const onClose = () => {
+    if (!res.writableFinished) release();
+  };
+  fallback = setTimeout(release, 6);
+  fallback.unref?.();
+  res.once('finish', onFinish);
+  res.once('close', onClose);
+}
+
 export function createTaskSearchSaveGate() {
   let pendingWrites = 0;
   let idle: Promise<void> | undefined;
