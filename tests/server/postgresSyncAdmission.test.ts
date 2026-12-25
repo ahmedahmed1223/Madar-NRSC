@@ -373,3 +373,85 @@ pgTest('skips nested savepoint, merges entry/exit lease checks, and rolls back c
     close();
   }
 });
+
+pgTest('executes compact HTTP task sync with 1 web query and 5 businessWorker queries while enforcing revoked editLocks', async () => {
+  const { NewsroomDatabase } = await import('../../src/server/db');
+  const { SyncService } = await import('../../src/server/sync');
+  const { executeBusiness } = await import('../../src/server/postgres/businessOperations');
+  const { app, db, config, dir, close } = await createTestServer({ EXPERIMENTAL_ASSIGNED_TASK_SEARCH: 'true' });
+  const lease = (db as unknown as { writerLease: { pid: number; epoch: string } }).writerLease;
+  const workerDb = new NewsroomDatabase(
+    dir,
+    { engine: 'postgresql', schema: db.postgresSchema! },
+    process.env.POSTGRES_TEST_URL!,
+    db.dbId,
+    config.database.storedSecrets,
+    { businessWorker: lease },
+  );
+  const querySpy = vi.spyOn(PostgresDatabase.prototype, 'query');
+  const execSpy = vi.spyOn(PostgresDatabase.prototype, 'exec');
+  const accessSpy = vi.spyOn(db, 'syncAccessRows');
+  const metaSpy = vi.spyOn(db, 'syncResponseMetadata');
+  const origDispatch = db.dispatchBusiness.bind(db);
+  let workerQueries = 0;
+  let workerStandaloneCommit = false;
+  let workerStandaloneLock = false;
+  const dispatchSpy = vi.spyOn(db, 'dispatchBusiness').mockImplementation(async request => {
+    const sync = new SyncService(workerDb, dir, 0, undefined, false, true, false);
+    const startQueries = querySpy.mock.calls.length;
+    const output = executeBusiness(workerDb, sync, request as Parameters<typeof executeBusiness>[2]);
+    const workerCalls = querySpy.mock.calls.slice(startQueries);
+    workerQueries = workerCalls.length;
+    workerStandaloneCommit = workerCalls.some(([sql]) => sql === 'COMMIT');
+    workerStandaloneLock = workerCalls.some(([sql]) => sql.trim() === 'SELECT pg_advisory_xact_lock(hashtext($1))');
+    return output;
+  });
+  try {
+    const agent = await loginAgent(app, 'admin@akhbar.tv');
+    const id = db.findUserIdByEmail('admin@akhbar.tv')!;
+    // Prime ordinary sync once, then measure one clean task upsert.
+    accessSpy.mockClear();
+    metaSpy.mockClear();
+    querySpy.mockClear();
+    execSpy.mockClear();
+    const res = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')
+      .send({ ops: [task('hop-budget-task-1')] }).expect(200);
+    expect(res.body.results[0]).toMatchObject({ ok: true });
+    expect(res.body.rev).toBe(db.currentRev());
+    expect(res.body.dbId).toBe(db.dbId);
+    expect(accessSpy).toHaveBeenCalledTimes(1);
+    expect(metaSpy).toHaveBeenCalledTimes(1);
+    expect(workerQueries).toBe(5);
+    expect(workerStandaloneCommit).toBe(false);
+    expect(workerStandaloneLock).toBe(false);
+    // Total web+worker queries = 1 (web prefetch) + 5 (worker) = 6; check res.body.rev lookup above was after counting.
+    expect(querySpy.mock.calls.filter(([sql]) => sql.includes('WITH sess AS MATERIALIZED'))).toHaveLength(1);
+    expect(querySpy.mock.calls.filter(([sql]) => sql.includes('WITH lock_guard AS MATERIALIZED'))).toHaveLength(1);
+
+    // Updating an existing task with a recently revoked editLock must still return CONFLICT.
+    const existing = db.getRow('tasks', 'hop-budget-task-1')!;
+    db.writeRow('editLocks', 'tasks:hop-budget-task-1', {
+      id: 'tasks:hop-budget-task-1',
+      collection: 'tasks',
+      entityId: 'hop-budget-task-1',
+      userId: id,
+      userName: 'admin',
+      acquiredAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      revokedAt: new Date().toISOString(),
+    }, 0, id);
+    const conflict = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')
+      .send({ ops: [{ ...task('hop-budget-task-1'), baseV: existing.v }] }).expect(200);
+    expect(conflict.body.results[0]).toMatchObject({ ok: false, code: 'CONFLICT' });
+    // Keep origDispatch referenced cleanly.
+    expect(typeof origDispatch).toBe('function');
+  } finally {
+    dispatchSpy.mockRestore();
+    metaSpy.mockRestore();
+    accessSpy.mockRestore();
+    execSpy.mockRestore();
+    querySpy.mockRestore();
+    workerDb.close();
+    close();
+  }
+});

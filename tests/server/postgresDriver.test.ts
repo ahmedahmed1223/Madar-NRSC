@@ -405,6 +405,67 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
       finally { db.close(); }
     }
   });
+
+  it('pipelines followUp with BEGIN and commits inline only when commitIfValid returns valid=true', async () => {
+    const { PostgresDatabase } = await import('../../src/server/postgres/driver');
+    const { initializePostgresSchema } = await import('../../src/server/postgres/schema');
+    const schema = 'madar_driver_test_' + randomBytes(8).toString('hex');
+    const db = new PostgresDatabase(testUrl!, { schema });
+    try {
+      initializePostgresSchema(db);
+      const reqSpy = (db as unknown as { request: (req: unknown) => unknown });
+      const origRequest = reqSpy.request.bind(db);
+      const requests: Array<{ kind: string; begin?: boolean; commitIfValid?: boolean; text?: string }> = [];
+      reqSpy.request = (req: unknown) => {
+        requests.push(req as { kind: string; begin?: boolean; commitIfValid?: boolean; text?: string });
+        return origRequest(req);
+      };
+
+      // BEGIN + primary query + followUp + inline COMMIT on valid=true -> 2 worker RPCs total!
+      requests.length = 0;
+      const out = db.transactionWithBegin<{ value: string }, string>(
+        {
+          text: "SELECT value FROM meta WHERE key = 'rev' FOR UPDATE",
+          followUp: { text: "SELECT 123 AS probe", values: [] },
+        },
+        (beginResult, followUpResult) => {
+          expect(requests).toHaveLength(1);
+          expect(followUpResult?.rows).toEqual([{ probe: 123 }]);
+          db.query("INSERT INTO meta (key, value) VALUES ('inline_commit_ok', '1')", [], undefined, false, { commitIfValid: false });
+          const check = db.query<{ valid: boolean }>(
+            'SELECT true AS valid',
+            [],
+            undefined,
+            false,
+            { commitIfValid: true },
+          );
+          expect(check.rows[0].valid).toBe(true);
+          expect(db.committedInTransaction).toBe(true);
+          return beginResult.rows[0].value;
+        },
+      )();
+      expect(typeof out).toBe('string');
+      // No standalone COMMIT RPC after commitIfValid succeeded.
+      expect(requests.some(r => r.text === 'COMMIT')).toBe(false);
+      expect(db.query<{ value: string }>("SELECT value FROM meta WHERE key = 'inline_commit_ok'").rows).toEqual([{ value: '1' }]);
+
+      // commitIfValid with valid=false must NOT commit and allows ROLLBACK cleanly.
+      requests.length = 0;
+      expect(() => db.transactionWithBegin(
+        { text: "SELECT value FROM meta WHERE key = 'rev' FOR UPDATE" },
+        () => {
+          db.query("INSERT INTO meta (key, value) VALUES ('inline_commit_no', '1')");
+          db.query<{ valid: boolean }>('SELECT false AS valid', [], undefined, false, { commitIfValid: true });
+          expect(db.committedInTransaction).toBe(false);
+          throw new Error('abort-after-invalid');
+        },
+      )()).toThrow('abort-after-invalid');
+      expect(db.query("SELECT value FROM meta WHERE key = 'inline_commit_no'").rows).toEqual([]);
+    } finally {
+      try { db.exec(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); }
+      finally { db.close(); }
+    }
+  });
 });
 
 it('casts JSONB candidate text searches without relying on textual JSON key spacing', async () => {

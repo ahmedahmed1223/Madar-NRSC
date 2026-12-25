@@ -41,6 +41,8 @@ export class PostgresDatabase {
   private readonly replyView = Buffer.from(this.replyBuffer);
   private closed = false;
   private transactionDepth = 0;
+  private lastFollowUpResult?: PostgresResult;
+  private txCommittedByQuery = false;
 
   constructor(connectionString: string, options: PostgresOptions = {}) {
     this.schema = options.schema ?? 'public';
@@ -85,6 +87,12 @@ export class PostgresDatabase {
   }
 
   get open() { return !this.closed && Atomics.load(this.signal, 1) === 0; }
+  get committedInTransaction(): boolean { return this.txCommittedByQuery; }
+  takeFollowUpResult<R = Record<string, unknown>>(): PostgresResult<R> | undefined {
+    const value = this.lastFollowUpResult;
+    this.lastFollowUpResult = undefined;
+    return value as PostgresResult<R> | undefined;
+  }
 
   close() {
     if (this.closed) return;
@@ -100,7 +108,7 @@ export class PostgresDatabase {
     void this.worker.terminate().catch(() => {});
   }
 
-  private request(request: PostgresRequest): PostgresResult | undefined {
+  private request(request: PostgresRequest): Extract<PostgresResponse, { ok: true }> {
     if (!this.open) throw new PostgresError('CONNECTION_LOST');
     Atomics.store(this.signal, 0, 0);
     Atomics.store(this.signal, 2, -1);
@@ -141,20 +149,32 @@ export class PostgresDatabase {
       if (response.code === 'CONNECTION_LOST') this.dispose();
       throw new PostgresError(response.code);
     }
-    return response.result;
+    return response;
   }
 
   exec(text: string) { this.request({ kind: 'exec', text }); }
 
-  query<T = Record<string, unknown>>(text: string, values: unknown[] = [], rowMode?: 'array', begin?: boolean): PostgresResult<T> {
-    const result = this.request({
+  query<T = Record<string, unknown>>(
+    text: string,
+    values: unknown[] = [],
+    rowMode?: 'array',
+    begin?: boolean,
+    extra?: { followUp?: { text: string; values: unknown[] }; commitIfValid?: boolean },
+  ): PostgresResult<T> {
+    this.lastFollowUpResult = undefined;
+    const response = this.request({
       kind: 'query',
       text,
       values,
       rowMode,
       prepare: !this.startupMigration,
       ...(begin && { begin: true }),
-    })!;
+      ...(extra?.followUp && { followUp: extra.followUp }),
+      ...(extra?.commitIfValid && { commitIfValid: true }),
+    });
+    this.lastFollowUpResult = response.followUpResult;
+    if (response.committed) this.txCommittedByQuery = true;
+    const result = response.result!;
     // MessagePort structured cloning turns Buffers into Uint8Arrays.
     for (const [index, field] of result.fields.entries()) {
       if (field.dataTypeID !== 17) continue; // bytea
@@ -227,32 +247,46 @@ export class PostgresDatabase {
   }
 
   transactionWithBegin<R = Record<string, unknown>, T = void>(
-    beginQuery: { text: string; values?: unknown[] },
-    fn: (beginResult: PostgresResult<R>) => T,
+    beginQuery: { text: string; values?: unknown[]; followUp?: { text: string; values: unknown[] } },
+    fn: (beginResult: PostgresResult<R>, followUpResult?: PostgresResult) => T,
   ): () => T {
     return (): T => {
       const depth = this.transactionDepth;
       const savepoint = `madar_nested_${depth}`;
       if (depth) this.exec(`SAVEPOINT ${savepoint}`);
+      else this.txCommittedByQuery = false;
       this.transactionDepth = depth + 1;
       try {
-        const beginResult = this.query<R>(beginQuery.text, beginQuery.values ?? [], undefined, !depth);
-        const result = fn(beginResult);
+        const beginResult = this.query<R>(
+          beginQuery.text,
+          beginQuery.values ?? [],
+          undefined,
+          !depth,
+          !depth && beginQuery.followUp ? { followUp: beginQuery.followUp } : undefined,
+        );
+        const followUpResult = !depth && beginQuery.followUp ? this.takeFollowUpResult() : undefined;
+        const result = fn(beginResult, followUpResult);
         if (result && typeof (result as { then?: unknown }).then === 'function') {
           throw new Error('PostgreSQL transaction callbacks must be synchronous');
         }
         if (depth) {
           this.exec(`RELEASE SAVEPOINT ${savepoint}`);
-        } else if (this.query('COMMIT').command !== 'COMMIT') {
+        } else if (!this.txCommittedByQuery && this.query('COMMIT').command !== 'COMMIT') {
           throw new Error('PostgreSQL rolled back the transaction');
         }
         return result;
       } catch (error) {
-        try { this.exec(depth ? `ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}` : 'ROLLBACK'); }
-        catch { /* Preserve the original error, including an ambiguous commit. */ }
+        if (depth) {
+          try { this.exec(`ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}`); }
+          catch { /* Preserve the original error, including an ambiguous commit. */ }
+        } else if (!this.txCommittedByQuery) {
+          try { this.exec('ROLLBACK'); }
+          catch { /* Preserve the original error, including an ambiguous commit. */ }
+        }
         throw error;
       } finally {
         this.transactionDepth = depth;
+        if (!depth) this.txCommittedByQuery = false;
       }
     };
   }

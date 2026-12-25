@@ -216,10 +216,16 @@ export function executeBusiness<K extends keyof Operations>(db: NewsroomDatabase
       }
       rollbackAuth = auth;
       const result = execute(request.command, { db, sync, auth, ip: request.actor.ip });
-      if (experimentalTaskSync && lockedRevision !== undefined) return { result, ...db.indexedSyncChanges(before) };
+      if (experimentalTaskSync && lockedRevision !== undefined) {
+        return { result, ...db.indexedSyncChanges(before, { includeDbId: true, commit: true }) };
+      }
       const revision = db.currentRev();
       return { result, revision, collections: revision > before ? db.changedCollectionsSince(before, revision) : [] };
-    }, { experimentalTaskSync, singleOpSync: experimentalTaskSync });
+    }, {
+      experimentalTaskSync,
+      singleOpSync: experimentalTaskSync,
+      preloadActor: experimentalTaskSync ? { sessionId: request.actor.sessionId, userId: request.actor.userId } : undefined,
+    });
   } catch (error) {
     if (error instanceof SingleOpSyncRollback && rollbackAuth) {
       return {

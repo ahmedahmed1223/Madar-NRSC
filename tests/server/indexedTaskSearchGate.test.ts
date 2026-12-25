@@ -240,7 +240,7 @@ describe('createSearchIngress and createTaskSearchSaveGate', () => {
   });
 
   it('does not crash or double-dispatch when disabled while dispatchNext awaits waitUntilIdle', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const immediates: Array<() => void> = [];
     const immSpy = vi.spyOn(globalThis, 'setImmediate').mockImplementation(((fn: () => void) => {
       immediates.push(fn);
@@ -266,14 +266,11 @@ describe('createSearchIngress and createTaskSearchSaveGate', () => {
       immediates.shift()!();
       expect(counts.size).toBe(0);
 
-      // Queue burst 2 during the active write, disable search, then release the write so both promises resolve.
+      // Queue burst 2 during the active write, disable search, then release the write and finish the 24ms window.
       ingress.schedule(burst2Req, mockRes(), track(burst2Req));
       enabled = false;
       releaseWrite();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(24);
 
       // Flush any stale dispatchNext scheduled by waitUntilIdle continuation.
       while (immediates.length) immediates.shift()!();
@@ -375,5 +372,41 @@ describe('createSearchIngress and createTaskSearchSaveGate', () => {
     } finally {
       immSpy.mockRestore();
     }
+  });
+
+  it('preserves the 24ms coalescing window after a prior write ends, and releases immediately after a post-window companion write finishes', async () => {
+    vi.useFakeTimers();
+    const gate = createTaskSearchSaveGate();
+
+    // Scenario 1: Only a prior write finishes 1ms after the window opens -> keep the full 24ms deadline.
+    const releasePriorOnly = gate.startWrite();
+    await vi.advanceTimersByTimeAsync(1);
+    let resolvedFirst = false;
+    void gate.yieldAdmissionWhenIdle().then(() => { resolvedFirst = true; });
+    await vi.advanceTimersByTimeAsync(1);
+    releasePriorOnly();
+    await Promise.resolve();
+    expect(resolvedFirst).toBe(false);
+    await vi.advanceTimersByTimeAsync(22);
+    expect(resolvedFirst).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(resolvedFirst).toBe(true);
+
+    // Scenario 2: Prior write finishes at +1ms (still held), then a companion write arrives and finishes -> release immediately.
+    const releasePriorWrite = gate.startWrite();
+    await vi.advanceTimersByTimeAsync(1);
+    let resolvedSecond = false;
+    void gate.yieldAdmissionWhenIdle().then(() => { resolvedSecond = true; });
+    await vi.advanceTimersByTimeAsync(1);
+    releasePriorWrite();
+    await Promise.resolve();
+    expect(resolvedSecond).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const releaseCompanion = gate.startWrite();
+    await vi.advanceTimersByTimeAsync(5);
+    releaseCompanion();
+    await Promise.resolve();
+    expect(resolvedSecond).toBe(true);
   });
 });

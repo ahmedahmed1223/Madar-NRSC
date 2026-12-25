@@ -135,10 +135,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (assignedWorkOnly(auth.can) && !SUPPORT_WRITES.has(collection)) {
           return { ok: false, code: 'FORBIDDEN', message: 'يقتصر هذا الحساب على العمل المسند له' } as SyncOpResult;
         }
-        if (collection === 'editLocks' || LOCKABLE_COLLECTIONS.has(collection)) {
-          context.db.serializeEditLock(collection === 'editLocks' ? id : lockIdFor(collection, id));
-        }
-        const current = context.db.getRow(collection, id);
+        const lockTargetId = collection === 'editLocks' ? id : LOCKABLE_COLLECTIONS.has(collection) ? lockIdFor(collection, id) : undefined;
+        const { current, editLock: prefetchedEditLock } = lockTargetId
+          ? context.db.lockAndReadSyncTarget(collection, id, lockTargetId)
+          : { current: context.db.getRow(collection, id), editLock: undefined };
         if (collection === 'editLocks') {
           const target = parseEditLockId(id);
           const row = target && context.db.getRow(target.collection, target.entityId);
@@ -259,7 +259,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         const rankOnly = !!bulletinEdit?.rankOnly && (op.p === undefined || current?.p === op.p);
         // A move in the running order is independent of the current copy editor's lock.
         if (LOCKABLE_COLLECTIONS.has(collection) && current && !rankOnly) {
-          const lock = context.db.getRow('editLocks', lockIdFor(collection, id))?.d;
+          const lock = (prefetchedEditLock !== undefined ? prefetchedEditLock : context.db.getRow('editLocks', lockIdFor(collection, id)))?.d;
           if (op.op === 'upsert' && lock?.revokedAt && lock.userId === auth.user.id && Date.now() - Date.parse(lock.revokedAt) < 120_000) {
             return { ok: false, code: 'CONFLICT', message: 'حررت الإدارة القفل. راجع أحدث نسخة واطلب التحرير مجددًا', current };
           }

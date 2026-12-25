@@ -28,7 +28,7 @@ import { buildVocabulary, type Vocabulary } from '../shared/arabicSearch';
 import type { NewsArchiveFilters } from '../shared/newsArchive';
 import type { DatabaseTarget } from './databaseEngineState';
 import { streamPostgresSnapshot, transferDatabase, type TransferStore } from './databaseTransfer';
-import { PostgresDatabase } from './postgres/driver';
+import { PostgresDatabase, type PostgresResult } from './postgres/driver';
 import { assignedTaskLauncherCandidatesSql, assignedTaskLauncherWitnessSql } from './postgres/taskAssignmentSql';
 import type { TaskLauncherWitnessSink } from './taskLauncherReadFence';
 import { PostgresWritePool } from './postgres/writePool';
@@ -218,6 +218,9 @@ export class NewsroomDatabase {
   private txRolesRaw: RawEntityRow[] | undefined = undefined;
   private txLeaseVerified = false;
   private txSingleOpSync = false;
+  private prefetchedSyncAccess?: { userId: string; access: { user: any; settings: any; roles: any[]; mustChangePassword: boolean } };
+  private prefetchedBusinessActor?: { sessionId: string; userId: string; rows: Parameters<NewsroomDatabase['decodeSyncActorRows']>[0] };
+  private stagedSyncMetadata?: { rev: number; dbId: string };
   get canSkipNestedSyncSavepoint(): boolean {
     return this.transactionDepth === 1 && this.experimentalTaskSync && this.txSingleOpSync;
   }
@@ -363,7 +366,10 @@ export class NewsroomDatabase {
     if (this.connection instanceof PostgresDatabase || this.connection?.open) this.connection.close();
   }
 
-  transaction<T>(fn: (lockedRevision?: number) => T, options?: { experimentalTaskSync?: boolean; singleOpSync?: boolean }): T {
+  transaction<T>(
+    fn: (lockedRevision?: number) => T,
+    options?: { experimentalTaskSync?: boolean; singleOpSync?: boolean; preloadActor?: { sessionId: string; userId: string } },
+  ): T {
     const database: TransferStore = this.db;
     const outer = this.transactionDepth === 0;
     // Different apps can share a worker. Only the outer synchronous transaction
@@ -372,12 +378,13 @@ export class NewsroomDatabase {
       this.experimentalTaskSync = options?.experimentalTaskSync === true;
       this.txSingleOpSync = options?.singleOpSync === true;
       this.txLeaseVerified = false;
+      this.prefetchedBusinessActor = undefined;
     }
     const effectsStart = this.afterCommitCallbacks.length;
     this.transactionDepth++;
     let result: T;
     try {
-      const execute = (entry?: { value: string | null; valid?: boolean }) => {
+      const execute = (entry?: { value: string | null; valid?: boolean }, followUpResult?: PostgresResult) => {
         let lockedRevision: number | undefined;
         if (outer && database instanceof PostgresDatabase) {
           if (this.mode.businessWorker && !entry?.valid) {
@@ -388,6 +395,13 @@ export class NewsroomDatabase {
           this.txSettingsRaw = undefined;
           this.txRolesRaw = undefined;
           this.txLeaseVerified = false;
+          if (options?.preloadActor && followUpResult) {
+            this.prefetchedBusinessActor = {
+              sessionId: options.preloadActor.sessionId,
+              userId: options.preloadActor.userId,
+              rows: followUpResult.rows as Parameters<NewsroomDatabase['decodeSyncActorRows']>[0],
+            };
+          }
         }
         const value = lockedRevision === undefined ? fn() : fn(lockedRevision);
         if (outer && database instanceof PostgresDatabase && this.mode.businessWorker && !this.txLeaseVerified) {
@@ -397,6 +411,9 @@ export class NewsroomDatabase {
       };
       if (outer && database instanceof PostgresDatabase) {
         const lease = this.mode.businessWorker;
+        const followUp = options?.preloadActor
+          ? { text: NewsroomDatabase.BUSINESS_SYNC_ACTOR_SQL, values: [options.preloadActor.sessionId, options.preloadActor.userId] }
+          : undefined;
         const beginQuery = lease
           ? {
             text: `
@@ -419,11 +436,12 @@ export class NewsroomDatabase {
               LEFT JOIN rev_lock ON TRUE
             `,
             values: [lease.epoch, lease.pid, database.schema],
+            ...(followUp && { followUp }),
           }
-          : { text: "SELECT value FROM meta WHERE key = 'rev' FOR UPDATE" };
+          : { text: "SELECT value FROM meta WHERE key = 'rev' FOR UPDATE", ...(followUp && { followUp }) };
         result = database.transactionWithBegin<{ value: string | null; valid?: boolean }, T>(
           beginQuery,
-          beginResult => execute(beginResult.rows[0]),
+          (beginResult, followUpResult) => execute(beginResult.rows[0], followUpResult),
         )();
       } else {
         result = database.transaction(() => execute())();
@@ -433,6 +451,7 @@ export class NewsroomDatabase {
       this.txSettingsRaw = undefined;
       this.txRolesRaw = undefined;
       this.txLeaseVerified = false;
+      this.prefetchedBusinessActor = undefined;
       throw error;
     } finally {
       this.transactionDepth--;
@@ -442,6 +461,7 @@ export class NewsroomDatabase {
         this.txSettingsRaw = undefined;
         this.txRolesRaw = undefined;
         this.txLeaseVerified = false;
+        this.prefetchedBusinessActor = undefined;
       }
       this.referenceRows.clear();
     }
@@ -509,6 +529,40 @@ export class NewsroomDatabase {
     if (this.engine === 'postgresql') this.db.prepare('SELECT pg_advisory_xact_lock(hashtext(?))').get('madar:edit:' + id);
   }
 
+  /** Acquire the entity's advisory lock and load both the target row and active editLock in one compact-sync query. */
+  lockAndReadSyncTarget(collection: CollectionName, id: string, editLockId?: string): { current: EntityRow | null; editLock: EntityRow | null | undefined } {
+    const loadEditLock = collection !== 'editLocks' && !!editLockId;
+    if (this.experimentalTaskSync && this.db instanceof PostgresDatabase) {
+      const { rows } = this.db.query<RawEntityRow & { row_kind: string }>(`
+        WITH lock_guard AS MATERIALIZED (
+          SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext($3::text)) AS locked
+          WHERE $3::text IS NOT NULL
+        ),
+        gate AS MATERIALIZED (
+          SELECT count(*) AS n FROM lock_guard
+        )
+        SELECT r.row_kind, r.collection, r.id, r.data, r.position, r.version, r.rev, r.deleted
+        FROM gate g
+        CROSS JOIN LATERAL (
+          SELECT 'target'::text AS row_kind, collection, id, data, position, version, rev, deleted
+          FROM entities WHERE g.n >= 0 AND collection = $1 AND id = $2 AND deleted = 0
+          UNION ALL
+          SELECT 'lock'::text AS row_kind, collection, id, data, position, version, rev, deleted
+          FROM entities WHERE g.n >= 0 AND $4::text IS NOT NULL AND collection = 'editLocks' AND id = $4::text AND deleted = 0
+        ) AS r
+      `, [collection, id, editLockId ? 'madar:edit:' + editLockId : null, loadEditLock ? editLockId! : null]);
+      let current: EntityRow | null = null;
+      let editLock: EntityRow | null | undefined = loadEditLock ? null : undefined;
+      for (const row of rows) {
+        if (row.row_kind === 'target') current = this.decodeEntityRow(row);
+        else if (row.row_kind === 'lock') editLock = this.decodeEntityRow(row);
+      }
+      return { current, editLock };
+    }
+    if (editLockId) this.serializeEditLock(editLockId);
+    return { current: this.getRow(collection, id), editLock: undefined };
+  }
+
   get postgresSchema(): string | undefined {
     return this.target.engine === 'postgresql' ? this.target.schema : undefined;
   }
@@ -531,9 +585,22 @@ export class NewsroomDatabase {
     return Number((this.db.prepare(`SELECT value FROM meta WHERE key = 'rev'`).get() as { value: string }).value);
   }
 
+  stageSyncResponseMetadata(markers: { rev: number; dbId: string }) {
+    this.stagedSyncMetadata = markers;
+  }
+
+  clearStagedSyncMetadata() {
+    this.stagedSyncMetadata = undefined;
+  }
+
   /** Read the committed revision and database identity together for the sync
    * response. No metadata from before the asynchronous write is reused. */
   syncResponseMetadata(): { rev: number; dbId: string } {
+    if (this.stagedSyncMetadata) {
+      const staged = this.stagedSyncMetadata;
+      this.stagedSyncMetadata = undefined;
+      return staged;
+    }
     if (this.engine !== 'postgresql') return { rev: this.currentRev(), dbId: this.dbId };
     const row = this.db.prepare(`SELECT value AS rev, (SELECT value FROM meta WHERE key = 'db_id') AS db_id
       FROM meta WHERE key = 'rev'`).get() as { rev: string; db_id: string | null };
@@ -556,8 +623,13 @@ export class NewsroomDatabase {
   /** Removes every row of a collection that is no longer part of the product. */
   dropRetiredCollection(collection: string) {
     this.txLeaseVerified = false;
+    this.stagedSyncMetadata = undefined;
     if (collection === 'settings') this.txSettingsRaw = undefined;
     else if (collection === 'roles') this.txRolesRaw = undefined;
+    if (collection === 'users' || collection === 'settings' || collection === 'roles') {
+      this.prefetchedSyncAccess = undefined;
+      this.prefetchedBusinessActor = undefined;
+    }
     return this.db.prepare('DELETE FROM entities WHERE collection = ?').run(collection).changes;
   }
 
@@ -736,12 +808,14 @@ export class NewsroomDatabase {
 
   setMeta(key: string, value: string) {
     this.txLeaseVerified = false;
+    this.stagedSyncMetadata = undefined;
     this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
       .run(key, this.storedSecrets.encodeMeta(key, value));
   }
 
   deleteMeta(key: string) {
     if (key === AI_VAULT_CREDENTIALS) throw new Error('Reserved metadata key');
+    this.stagedSyncMetadata = undefined;
     this.db.prepare('DELETE FROM meta WHERE key = ?').run(key);
   }
 
@@ -783,6 +857,11 @@ export class NewsroomDatabase {
 
   /** One snapshot per check. The writer takes its own after acquiring the session lock. */
   syncAccessRows(userId: string) {
+    if (this.prefetchedSyncAccess && this.prefetchedSyncAccess.userId === userId) {
+      const access = this.prefetchedSyncAccess.access;
+      this.prefetchedSyncAccess = undefined;
+      return access;
+    }
     const raw = this.db.prepare(`
       SELECT collection, id, data, position, version, rev, deleted,
         (SELECT must_change_password FROM user_credentials WHERE user_id = ?) AS must_change_password
@@ -801,52 +880,25 @@ export class NewsroomDatabase {
     };
   }
 
-  /** Lock the session row FOR SHARE and load credentials flag, user, settings, and roles in one PostgreSQL round trip. */
-  readBusinessSyncActor(sessionId: string, userId: string) {
-    if (!(this.db instanceof PostgresDatabase)) {
-      throw new Error('readBusinessSyncActor requires PostgreSQL');
-    }
-    const { rows } = this.db.query<{
-      session_id: string;
-      session_user_id: string;
-      session_created_at: string;
-      session_expires_at: string;
-      session_last_seen_at: string;
-      must_change_password: number | null;
-      collection: string | null;
-      id: string | null;
-      data: string | null;
-      position: number | null;
-      version: number | null;
-      rev: number | null;
-      deleted: number | null;
-    }>(`
-      WITH locked_session AS MATERIALIZED (
-        SELECT id, user_id, created_at, expires_at, last_seen_at
-        FROM sessions WHERE id = $1 FOR SHARE
-      ),
-      cred AS (
-        SELECT must_change_password FROM user_credentials WHERE user_id = $2
-      ),
-      profile AS (
-        SELECT collection, id, data, position, version, rev, deleted
-        FROM entities WHERE collection = 'users' AND id = $2 AND deleted = 0
-        UNION ALL
-        SELECT collection, id, data, position, version, rev, deleted
-        FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
-        UNION ALL
-        SELECT collection, id, data, position, version, rev, deleted
-        FROM entities WHERE collection = 'roles' AND deleted = 0
-      )
-      SELECT
-        s.id AS session_id, s.user_id AS session_user_id, s.created_at AS session_created_at,
-        s.expires_at AS session_expires_at, s.last_seen_at AS session_last_seen_at,
-        (SELECT must_change_password FROM cred) AS must_change_password,
-        p.collection, p.id, p.data, p.position, p.version, p.rev, p.deleted
-      FROM locked_session s
-      LEFT JOIN profile p ON TRUE
-      ORDER BY p.position ASC, p.id ASC
-    `, [sessionId, userId]);
+  clearPrefetchedSyncSession() {
+    this.prefetchedSyncAccess = undefined;
+  }
+
+  private decodeSyncActorRows(rows: Array<{
+    session_id: string;
+    session_user_id: string;
+    session_created_at: string;
+    session_expires_at: string;
+    session_last_seen_at: string;
+    must_change_password: number | null;
+    collection: string | null;
+    id: string | null;
+    data: string | null;
+    position: number | null;
+    version: number | null;
+    rev: number | null;
+    deleted: number | null;
+  }>, cacheTxSnapshot: boolean) {
     if (!rows.length) {
       return { session: null, mustChangePassword: false, user: undefined, settings: undefined, roles: [] as any[] };
     }
@@ -876,7 +928,7 @@ export class NewsroomDatabase {
       else if (row.collection === 'settings') settingsRaw = entityRaw;
       else if (row.collection === 'roles') rolesRaw.push(entityRaw);
     }
-    if (this.transactionDepth > 0 && this.experimentalTaskSync) {
+    if (cacheTxSnapshot && this.transactionDepth > 0 && this.experimentalTaskSync) {
       this.txSettingsRaw = settingsRaw ?? null;
       this.txRolesRaw = rolesRaw;
     }
@@ -889,10 +941,111 @@ export class NewsroomDatabase {
     };
   }
 
+  /** Fetch session, credentials flag, user, settings, and roles in one PostgreSQL round trip for compact HTTP sync. */
+  prefetchSyncSession(sessionId: string): SessionRecord | null {
+    this.prefetchedSyncAccess = undefined;
+    if (!(this.db instanceof PostgresDatabase)) return this.getSession(sessionId);
+    const { rows } = this.db.query<Parameters<NewsroomDatabase['decodeSyncActorRows']>[0][number]>(`
+      WITH sess AS MATERIALIZED (
+        SELECT id, user_id, created_at, expires_at, last_seen_at
+        FROM sessions WHERE id = $1
+      ),
+      cred AS (
+        SELECT must_change_password FROM user_credentials
+        WHERE user_id = (SELECT user_id FROM sess)
+      ),
+      profile AS (
+        SELECT collection, id, data, position, version, rev, deleted
+        FROM entities WHERE collection = 'users' AND id = (SELECT user_id FROM sess) AND deleted = 0
+        UNION ALL
+        SELECT collection, id, data, position, version, rev, deleted
+        FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
+        UNION ALL
+        SELECT collection, id, data, position, version, rev, deleted
+        FROM entities WHERE collection = 'roles' AND deleted = 0
+      )
+      SELECT
+        s.id AS session_id, s.user_id AS session_user_id, s.created_at AS session_created_at,
+        s.expires_at AS session_expires_at, s.last_seen_at AS session_last_seen_at,
+        (SELECT must_change_password FROM cred) AS must_change_password,
+        p.collection, p.id, p.data, p.position, p.version, p.rev, p.deleted
+      FROM sess s
+      LEFT JOIN profile p ON TRUE
+      ORDER BY p.position ASC, p.id ASC
+    `, [sessionId]);
+    if (!rows.length) return null;
+    const decoded = this.decodeSyncActorRows(rows, false);
+    if (!decoded.session) return null;
+    this.prefetchedSyncAccess = {
+      userId: decoded.session.userId,
+      access: {
+        user: decoded.user,
+        settings: decoded.settings,
+        roles: decoded.roles,
+        mustChangePassword: decoded.mustChangePassword,
+      },
+    };
+    return decoded.session;
+  }
+
+  private static readonly BUSINESS_SYNC_ACTOR_SQL = `
+    WITH locked_session AS MATERIALIZED (
+      SELECT id, user_id, created_at, expires_at, last_seen_at
+      FROM sessions WHERE id = $1 FOR SHARE
+    ),
+    cred AS (
+      SELECT must_change_password FROM user_credentials WHERE user_id = $2
+    ),
+    profile AS (
+      SELECT collection, id, data, position, version, rev, deleted
+      FROM entities WHERE collection = 'users' AND id = $2 AND deleted = 0
+      UNION ALL
+      SELECT collection, id, data, position, version, rev, deleted
+      FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
+      UNION ALL
+      SELECT collection, id, data, position, version, rev, deleted
+      FROM entities WHERE collection = 'roles' AND deleted = 0
+    )
+    SELECT
+      s.id AS session_id, s.user_id AS session_user_id, s.created_at AS session_created_at,
+      s.expires_at AS session_expires_at, s.last_seen_at AS session_last_seen_at,
+      (SELECT must_change_password FROM cred) AS must_change_password,
+      p.collection, p.id, p.data, p.position, p.version, p.rev, p.deleted
+    FROM locked_session s
+    LEFT JOIN profile p ON TRUE
+    ORDER BY p.position ASC, p.id ASC
+  `;
+
+  /** Lock the session row FOR SHARE and load credentials flag, user, settings, and roles in one PostgreSQL round trip. */
+  readBusinessSyncActor(sessionId: string, userId: string) {
+    if (!(this.db instanceof PostgresDatabase)) {
+      throw new Error('readBusinessSyncActor requires PostgreSQL');
+    }
+    let rows: Parameters<NewsroomDatabase['decodeSyncActorRows']>[0];
+    if (this.prefetchedBusinessActor &&
+        this.prefetchedBusinessActor.sessionId === sessionId &&
+        this.prefetchedBusinessActor.userId === userId) {
+      rows = this.prefetchedBusinessActor.rows;
+      this.prefetchedBusinessActor = undefined;
+    } else {
+      rows = this.db.query<Parameters<NewsroomDatabase['decodeSyncActorRows']>[0][number]>(
+        NewsroomDatabase.BUSINESS_SYNC_ACTOR_SQL,
+        [sessionId, userId],
+      ).rows;
+    }
+    return this.decodeSyncActorRows(rows, true);
+  }
+
   listCollection(collection: CollectionName, opts: { limit?: number } = {}): EntityRow[] {
-    if (this.transactionDepth > 0 && this.experimentalTaskSync && collection === 'roles' && this.txRolesRaw !== undefined) {
-      const slice = opts.limit ? this.txRolesRaw.slice(0, opts.limit) : this.txRolesRaw;
-      return slice.map(this.decodeEntityRow);
+    if (this.transactionDepth > 0 && this.experimentalTaskSync) {
+      if (collection === 'roles' && this.txRolesRaw !== undefined) {
+        const slice = opts.limit !== undefined ? this.txRolesRaw.slice(0, opts.limit) : this.txRolesRaw;
+        return slice.map(this.decodeEntityRow);
+      }
+      if (collection === 'settings' && this.txSettingsRaw !== undefined) {
+        if (!this.txSettingsRaw || opts.limit === 0) return [];
+        return [this.decodeEntityRow(this.txSettingsRaw)];
+      }
     }
     const sql = `SELECT * FROM entities WHERE collection = ? AND deleted = 0 ORDER BY position ASC, id ASC${opts.limit ? ' LIMIT ?' : ''}`;
     const stmt = this.db.prepare(sql);
@@ -1564,13 +1717,16 @@ export class NewsroomDatabase {
 
   /** Only called under the writer's revision lock. The upper bound matters on
    * imported databases whose historical rows may have higher revision numbers. */
-  indexedSyncChanges(before: number) {
+  indexedSyncChanges(before: number, options?: { includeDbId?: boolean; commit?: boolean }): { revision: number; collections: CollectionName[]; dbId?: string } {
     if (!this.experimentalTaskSync || !(this.db instanceof PostgresDatabase) || !this.transactionDepth) {
       throw new Error('Expected an active indexed sync transaction');
     }
+    const includeDbId = options?.includeDbId === true;
+    const shouldCommit = options?.commit === true && this.transactionDepth === 1;
     const lease = this.mode.businessWorker;
     if (lease) {
-      const { rows } = this.db.query<{ rev: string; valid: boolean; collection: string | null }>(`
+      const selectDbId = includeDbId ? ", (SELECT value FROM meta WHERE key = 'db_id') AS db_id" : '';
+      const { rows } = this.db.query<{ rev: string; valid: boolean; db_id?: string | null; collection: string | null }>(`
         WITH head AS MATERIALIZED (
           SELECT
             value::bigint AS rev,
@@ -1583,31 +1739,47 @@ export class NewsroomDatabase {
                   AND classid = (pg_catalog.hashtext(pg_catalog.current_database())::bigint & 4294967295)::oid
                   AND objid = (pg_catalog.hashtext('madar-writer:' || $4::text)::bigint & 4294967295)::oid
               )
-            ) AS valid
+            ) AS valid${selectDbId}
           FROM meta WHERE key = 'rev'
         )
-        SELECT head.rev::text AS rev, head.valid AS valid, delta.collection
+        SELECT head.rev::text AS rev, head.valid AS valid${includeDbId ? ', head.db_id AS db_id' : ''}, delta.collection
         FROM head
         LEFT JOIN (
           SELECT DISTINCT collection FROM entities WHERE rev > $1 AND rev <= (SELECT rev FROM head)
         ) AS delta ON TRUE
         ORDER BY delta.collection
-      `, [before, lease.epoch, lease.pid, this.db.schema]);
+      `, [before, lease.epoch, lease.pid, this.db.schema], undefined, false, shouldCommit ? { commitIfValid: true } : undefined);
       if (!rows.length) throw new Error('Missing database revision');
       if (!rows[0].valid) throw new BusinessWriteError(503, 'فقد الخادم ملكية الكتابة. حدّث حالة النظام قبل الحفظ.', 'DATABASE_LEASE_LOST');
+      if (shouldCommit && !this.db.committedInTransaction) throw new Error('PostgreSQL rolled back the transaction');
       this.txLeaseVerified = true;
-      return { revision: Number(rows[0].rev), collections: rows.map(row => row.collection)
-        .filter((value): value is CollectionName => value !== null && isCollectionName(value)) };
+      const dbId = includeDbId && rows[0].db_id ? this.storedSecrets.decodeMeta('db_id', rows[0].db_id) : undefined;
+      return {
+        revision: Number(rows[0].rev),
+        collections: rows.map(row => row.collection)
+          .filter((value): value is CollectionName => value !== null && isCollectionName(value)),
+        ...(dbId ? { dbId } : {}),
+      };
     }
-    const { rows } = this.db.query<{ rev: string; collection: string | null }>(`
-      WITH head AS MATERIALIZED (SELECT value::bigint AS rev FROM meta WHERE key = 'rev')
-      SELECT head.rev::text AS rev, delta.collection FROM head LEFT JOIN (
+    const selectDbId = includeDbId ? ", (SELECT value FROM meta WHERE key = 'db_id') AS db_id" : '';
+    const { rows } = this.db.query<{ rev: string; valid?: boolean; db_id?: string | null; collection: string | null }>(`
+      WITH head AS MATERIALIZED (
+        SELECT value::bigint AS rev${shouldCommit ? ', true AS valid' : ''}${selectDbId} FROM meta WHERE key = 'rev'
+      )
+      SELECT head.rev::text AS rev${shouldCommit ? ', head.valid AS valid' : ''}${includeDbId ? ', head.db_id AS db_id' : ''}, delta.collection
+      FROM head LEFT JOIN (
         SELECT DISTINCT collection FROM entities WHERE rev > $1 AND rev <= (SELECT rev FROM head)
       ) AS delta ON TRUE ORDER BY delta.collection
-    `, [before]);
+    `, [before], undefined, false, shouldCommit ? { commitIfValid: true } : undefined);
     if (!rows.length) throw new Error('Missing database revision');
-    return { revision: Number(rows[0].rev), collections: rows.map(row => row.collection)
-      .filter((value): value is CollectionName => value !== null && isCollectionName(value)) };
+    if (shouldCommit && !this.db.committedInTransaction) throw new Error('PostgreSQL rolled back the transaction');
+    const dbId = includeDbId && rows[0].db_id ? this.storedSecrets.decodeMeta('db_id', rows[0].db_id) : undefined;
+    return {
+      revision: Number(rows[0].rev),
+      collections: rows.map(row => row.collection)
+        .filter((value): value is CollectionName => value !== null && isCollectionName(value)),
+      ...(dbId ? { dbId } : {}),
+    };
   }
 
   collectionChangesSince(collection: CollectionName, sinceRev: number, limit: number): { rev: number; row: EntityRow }[] {
@@ -1725,8 +1897,13 @@ export class NewsroomDatabase {
   writeRow(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
     this.referenceRows.delete(collection);
     this.txLeaseVerified = false;
+    this.stagedSyncMetadata = undefined;
     if (collection === 'settings') this.txSettingsRaw = undefined;
     else if (collection === 'roles') this.txRolesRaw = undefined;
+    if (collection === 'users' || collection === 'settings' || collection === 'roles') {
+      this.prefetchedSyncAccess = undefined;
+      this.prefetchedBusinessActor = undefined;
+    }
     if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
       data = canonicalTaskPayload(data as Partial<EditorialTask>);
     }
@@ -1740,8 +1917,13 @@ export class NewsroomDatabase {
   writeRowAtEnd(collection: CollectionName, id: string, data: unknown, end: 'min' | 'max', userId: string | null): EntityRow {
     this.referenceRows.delete(collection);
     this.txLeaseVerified = false;
+    this.stagedSyncMetadata = undefined;
     if (collection === 'settings') this.txSettingsRaw = undefined;
     else if (collection === 'roles') this.txRolesRaw = undefined;
+    if (collection === 'users' || collection === 'settings' || collection === 'roles') {
+      this.prefetchedSyncAccess = undefined;
+      this.prefetchedBusinessActor = undefined;
+    }
     if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
       data = canonicalTaskPayload(data as Partial<EditorialTask>);
     }
@@ -1996,8 +2178,13 @@ export class NewsroomDatabase {
   deleteRow(collection: CollectionName, id: string, userId: string | null): EntityRow | null {
     this.referenceRows.delete(collection);
     this.txLeaseVerified = false;
+    this.stagedSyncMetadata = undefined;
     if (collection === 'settings') this.txSettingsRaw = undefined;
     else if (collection === 'roles') this.txRolesRaw = undefined;
+    if (collection === 'users' || collection === 'settings' || collection === 'roles') {
+      this.prefetchedSyncAccess = undefined;
+      this.prefetchedBusinessActor = undefined;
+    }
     if (this.engine === 'postgresql' && !this.transactionDepth) {
       return this.transaction(() => this.tombstoneEntity(collection, id, userId));
     }
@@ -2039,6 +2226,9 @@ export class NewsroomDatabase {
     this.txLeaseVerified = false;
     this.txSettingsRaw = undefined;
     this.txRolesRaw = undefined;
+    this.prefetchedSyncAccess = undefined;
+    this.prefetchedBusinessActor = undefined;
+    this.stagedSyncMetadata = undefined;
     const stmt = this.db.prepare('DELETE FROM entities WHERE collection = ?');
     this.transaction(() => {
       collections.forEach((c) => stmt.run(c));

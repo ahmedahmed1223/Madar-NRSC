@@ -250,27 +250,34 @@ export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig, optio
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     if (!token) return next();
     const sessionId = sessionIdFromToken(token);
-    const session = db.getSession(sessionId);
-    if (!session) return next();
-    if (new Date(session.expiresAt).getTime() < Date.now()) {
-      db.deleteSession(sessionId);
-      return next();
-    }
     const sync = (options?.compactSync ?? (!config.isProduction && config.experimentalAssignedTaskSearch)) &&
       req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/sync';
-    const { user, mustChangePassword, authorize } = sessionProfile(db, session.userId, sessionId, sync);
-    if (!user || user.isActive === false || user.deletedAt) {
-      db.deleteSession(sessionId);
-      return next();
+    const usePrefetch = sync && db.engine === 'postgresql';
+    try {
+      const session = usePrefetch ? db.prefetchSyncSession(sessionId) : db.getSession(sessionId);
+      if (session) {
+        if (new Date(session.expiresAt).getTime() < Date.now()) {
+          if (usePrefetch) db.clearPrefetchedSyncSession();
+          db.deleteSession(sessionId);
+        } else {
+          const { user, mustChangePassword, authorize } = sessionProfile(db, session.userId, sessionId, sync);
+          if (!user || user.isActive === false || user.deletedAt) {
+            db.deleteSession(sessionId);
+          } else {
+            if (Date.now() - new Date(session.lastSeenAt).getTime() > SESSION_TOUCH_INTERVAL_MS) {
+              db.touchSession(sessionId);
+            }
+            const auth = authorize(user);
+            if (sync && db.engine === 'postgresql' && mustChangePassword !== undefined) {
+              syncPasswordChange.set(auth, mustChangePassword);
+            }
+            req.auth = auth;
+          }
+        }
+      }
+    } finally {
+      if (usePrefetch) db.clearPrefetchedSyncSession();
     }
-    if (Date.now() - new Date(session.lastSeenAt).getTime() > SESSION_TOUCH_INTERVAL_MS) {
-      db.touchSession(sessionId);
-    }
-    const auth = authorize(user);
-    if (sync && db.engine === 'postgresql' && mustChangePassword !== undefined) {
-      syncPasswordChange.set(auth, mustChangePassword);
-    }
-    req.auth = auth;
     next();
   };
 }

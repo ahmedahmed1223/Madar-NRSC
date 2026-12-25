@@ -16,7 +16,7 @@ export type WorkerOptions = {
 export type PostgresRequest =
   | { kind: 'connect' }
   | { kind: 'close' }
-  | { kind: 'query'; text: string; values: unknown[]; rowMode?: 'array'; prepare?: boolean; begin?: boolean }
+  | { kind: 'query'; text: string; values: unknown[]; rowMode?: 'array'; prepare?: boolean; begin?: boolean; followUp?: { text: string; values: unknown[] }; commitIfValid?: boolean }
   | { kind: 'exec'; text: string };
 
 export type PostgresResult<T = Record<string, unknown>> = {
@@ -27,7 +27,7 @@ export type PostgresResult<T = Record<string, unknown>> = {
 };
 
 export type PostgresResponse =
-  | { ok: true; result?: PostgresResult }
+  | { ok: true; result?: PostgresResult; followUpResult?: PostgresResult; committed?: boolean }
   | { ok: false; code: string };
 
 // This function is the entire worker entry point. Keeping its dependencies
@@ -50,6 +50,7 @@ function runPostgresWorker() {
     const sql = rawSql.trimStart();
     return (
       sql === 'SELECT 1 AS ok' ||
+      sql === 'SELECT pg_advisory_xact_lock(hashtext($1))' ||
       sql.startsWith('SELECT value FROM meta WHERE key = ') ||
       sql.startsWith("SELECT value AS rev, (SELECT value FROM meta WHERE key = 'db_id') AS db_id") ||
       sql.startsWith('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value = excluded.value') ||
@@ -64,10 +65,31 @@ function runPostgresWorker() {
       (sql.startsWith('SELECT EXISTS (') && sql.includes('pg_catalog.pg_locks')) ||
       (sql.startsWith('WITH revision AS (') && sql.includes('INSERT INTO entities AS stored')) ||
       sql.startsWith('WITH rev_lock AS MATERIALIZED (') ||
+      sql.startsWith('WITH sess AS MATERIALIZED (') ||
+      sql.startsWith('WITH lock_guard AS MATERIALIZED (') ||
       (sql.startsWith('WITH head AS MATERIALIZED (') && sql.includes("FROM meta WHERE key = 'rev'")) ||
       sql.startsWith('WITH locked_session AS MATERIALIZED (') ||
       (sql.startsWith('SELECT collection, id, data, position, version, rev, deleted,') && sql.includes('AS access_rows'))
     );
+  }
+
+  function buildPreparedQuery(text: string, values: unknown[], rowMode: 'array' | undefined, allowPrepare: boolean) {
+    const query: QueryConfig & { rowMode?: 'array'; queryMode: 'extended'; name?: string } = {
+      text,
+      values,
+      rowMode,
+      queryMode: 'extended',
+    };
+    if (allowPrepare && isFixedPlanSql(text)) {
+      const key = text + '\0' + (rowMode ?? '');
+      let name = preparedNames.get(key);
+      if (!name && preparedNames.size < 64) {
+        name = 'madar_w_' + nextPreparedId++;
+        preparedNames.set(key, name);
+      }
+      if (name) query.name = name;
+    }
+    return query;
   }
 
   function isInlineValue(value: unknown): boolean {
@@ -76,9 +98,8 @@ function runPostgresWorker() {
     return false;
   }
 
-  function canInline(response: PostgresResponse, isArrayMode: boolean) {
-    if (!response.ok || !response.result) return true;
-    const { command, rowCount, fields, rows } = response.result;
+  function canInlineResult(result: PostgresResult, isArrayMode: boolean) {
+    const { command, rowCount, fields, rows } = result;
     if ((typeof command !== 'string' && command !== null) || typeof rowCount !== 'number' || !Number.isFinite(rowCount) || Object.is(rowCount, -0)) {
       return false;
     }
@@ -104,6 +125,13 @@ function runPostgresWorker() {
         }
       }
     }
+    return true;
+  }
+
+  function canInline(response: PostgresResponse, isArrayMode: boolean) {
+    if (!response.ok) return true;
+    if (response.result && !canInlineResult(response.result, isArrayMode)) return false;
+    if (response.followUpResult && !canInlineResult(response.followUpResult, false)) return false;
     return true;
   }
 
@@ -161,34 +189,23 @@ function runPostgresWorker() {
         response = { ok: true };
       } else {
         isArrayMode = request.rowMode === 'array';
-        const query: QueryConfig & { rowMode?: 'array'; queryMode: 'extended'; name?: string } = {
-          text: request.text,
-          values: request.values,
-          rowMode: request.rowMode,
-          queryMode: 'extended',
-        };
-        if (request.prepare !== false && isFixedPlanSql(request.text)) {
-          const key = request.text + '\0' + (request.rowMode ?? '');
-          let name = preparedNames.get(key);
-          if (!name && preparedNames.size < 64) {
-            name = 'madar_w_' + nextPreparedId++;
-            preparedNames.set(key, name);
-          }
-          if (name) query.name = name;
-        }
+        const query = buildPreparedQuery(request.text, request.values, request.rowMode, request.prepare !== false);
         let result;
+        let followUpRaw;
+        let committed: boolean | undefined;
         if (request.begin) {
-          const beginPromise = client.query('BEGIN');
-          const queryPromise = client.query(query);
-          try {
-            await beginPromise;
-            result = await queryPromise;
-          } catch (error) {
-            void queryPromise.catch(() => {});
-            throw error;
+          await client.query('BEGIN');
+          result = await client.query(query);
+          if (request.followUp) {
+            followUpRaw = await client.query(buildPreparedQuery(request.followUp.text, request.followUp.values, undefined, request.prepare !== false));
           }
         } else {
           result = await client.query(query);
+        }
+        if (request.commitIfValid && !isArrayMode && result.rows.length > 0 &&
+            (result.rows[0] as { valid?: unknown } | undefined)?.valid === true) {
+          const commitRes = await client.query('COMMIT');
+          committed = commitRes.command === 'COMMIT';
         }
         const { command, rows, rowCount, fields } = result;
         response = {
@@ -199,6 +216,15 @@ function runPostgresWorker() {
             rowCount: rowCount ?? 0,
             fields: fields.map(field => ({ name: field.name, dataTypeID: field.dataTypeID })),
           },
+          ...(followUpRaw && {
+            followUpResult: {
+              command: followUpRaw.command,
+              rows: followUpRaw.rows,
+              rowCount: followUpRaw.rowCount ?? 0,
+              fields: followUpRaw.fields.map(field => ({ name: field.name, dataTypeID: field.dataTypeID })),
+            },
+          }),
+          ...(committed !== undefined && { committed }),
         };
       }
     } catch (error) {

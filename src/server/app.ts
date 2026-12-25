@@ -1009,7 +1009,14 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     let responded = false;
     try {
       const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
-      const markers = compactTaskSync ? db.syncResponseMetadata() : { rev: db.currentRev(), dbId: db.dbId };
+      const staged = compactTaskSync ? sync.takeRequestMarkers(ops as SyncOp[]) : undefined;
+      if (staged) db.stageSyncResponseMetadata(staged);
+      let markers: { rev: number; dbId: string };
+      try {
+        markers = compactTaskSync ? db.syncResponseMetadata() : { rev: db.currentRev(), dbId: db.dbId };
+      } finally {
+        if (staged) db.clearStagedSyncMetadata();
+      }
       if (finish) {
         let released = false;
         let fallback: ReturnType<typeof setTimeout> | undefined;

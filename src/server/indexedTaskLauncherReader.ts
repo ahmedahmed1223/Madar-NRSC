@@ -54,11 +54,15 @@ export function createTaskSearchSaveGate() {
   let admissionWindow: Promise<void> | undefined;
   let idleAdmissionWindow: Promise<void> | undefined;
   let idleAdmissionTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleAdmissionDeadline = 0;
+  let writesSinceIdleWindow = 0;
   let resolveIdleAdmission: (() => void) | undefined;
   let burst: Promise<boolean> | undefined;
   function releaseIdleAdmissionWindow() {
     clearTimeout(idleAdmissionTimer);
     idleAdmissionTimer = undefined;
+    idleAdmissionDeadline = 0;
+    writesSinceIdleWindow = 0;
     idleAdmissionWindow = undefined;
     const resolve = resolveIdleAdmission;
     resolveIdleAdmission = undefined;
@@ -70,9 +74,18 @@ export function createTaskSearchSaveGate() {
     if (!idle) return;
     idle = undefined;
     notifyIdle();
-    releaseIdleAdmissionWindow();
+    if (idleAdmissionWindow) {
+      const remaining = writesSinceIdleWindow === 0 ? idleAdmissionDeadline - performance.now() : 0;
+      if (remaining > 1) {
+        clearTimeout(idleAdmissionTimer);
+        idleAdmissionTimer = setTimeout(releaseIdleAdmissionWindow, remaining);
+      } else {
+        releaseIdleAdmissionWindow();
+      }
+    }
   }
   function startWrite() {
+    if (idleAdmissionWindow) writesSinceIdleWindow++;
     if (pendingWrites++ === 0) {
       idle = new Promise(resolve => { notifyIdle = resolve; });
       if (idleAdmissionTimer) {
@@ -108,6 +121,8 @@ export function createTaskSearchSaveGate() {
     // Coalesce ingress bursts while suppressing the 24ms wakeup during active writes.
     yieldAdmissionWhenIdle() {
       if (!idleAdmissionWindow) {
+        idleAdmissionDeadline = performance.now() + 24;
+        writesSinceIdleWindow = 0;
         idleAdmissionWindow = new Promise<void>(resolve => {
           resolveIdleAdmission = resolve;
         });

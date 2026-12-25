@@ -907,6 +907,14 @@ export class SyncService {
     return result;
   }
 
+  private readonly committedRequestMarkers = new WeakMap<readonly SyncOp[], { rev: number; dbId: string }>();
+
+  takeRequestMarkers(ops: readonly SyncOp[]): { rev: number; dbId: string } | undefined {
+    const markers = this.committedRequestMarkers.get(ops);
+    if (markers) this.committedRequestMarkers.delete(ops);
+    return markers;
+  }
+
   applyFromRequest(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] | Promise<SyncOpResult[]> {
     if (this.db.engine !== 'postgresql') return this.apply(auth, ops, ip, true, true);
     if (this.pendingPrivateWrites >= 96) throw new DatabaseMaintenanceBusy('Private workspace writer is busy');
@@ -914,7 +922,9 @@ export class SyncService {
     const result = this.db.maintenance.background(async () => {
       const run = this.privateWrites.then(async () => {
         const results: SyncOpResult[] = [];
+        let lastMarkers: { rev: number; dbId: string } | undefined;
         for (const op of ops) {
+          lastMarkers = undefined;
           if (isPersonalSyncOp(op)) {
             // The private fast path cannot redeem a token already bound to a card append.
             const key = syncReceiptKey(auth.user.id, op);
@@ -923,8 +933,13 @@ export class SyncService {
               continue;
             }
           }
-          results.push(await this.runBusiness(auth, { kind: 'sync', input: { op } }, ip));
+          const outcome = await this.executeBusinessCommand(auth, { kind: 'sync', input: { op } }, ip);
+          results.push(outcome.result);
+          if (op.c !== 'productionCards' && outcome.dbId) {
+            lastMarkers = { rev: outcome.revision, dbId: outcome.dbId };
+          }
         }
+        if (lastMarkers) this.committedRequestMarkers.set(ops, lastMarkers);
         return results;
       });
       this.privateWrites = run.then(() => {}, () => {});
@@ -937,6 +952,10 @@ export class SyncService {
   }
 
   async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
+    return (await this.executeBusinessCommand(auth, command, ip)).result;
+  }
+
+  private async executeBusinessCommand<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<{ result: BusinessResult<K>; revision: number; dbId?: string }> {
     const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia,
       taskBlockedLedger: this.taskBlockedLedger, experimentalTaskSync: this.experimentalTaskSync && command.kind === 'sync',
       graphicsStudioDrafts: this.graphicsStudioDrafts };
@@ -959,21 +978,21 @@ export class SyncService {
     const result = output.result as BusinessResult<K>;
     if (command.kind === 'sync' && (command.input as { op: SyncOp }).op.c === 'productionCards' && result && typeof result === 'object') {
       const responseAuth = currentBusinessActor(this.db, { userId: auth.user.id, sessionId: auth.sessionId });
-      if (!responseAuth) return sessionChanged as BusinessResult<K>;
+      if (!responseAuth) return { result: sessionChanged as BusinessResult<K>, revision: output.revision };
       const syncResult = result as SyncOpResult;
       if (syncResult.ok && syncResult.row?.c) {
         const canonical = syncResult.row.c === 'productionCards' ? this.db.getRow('productionCards', syncResult.row.id, true) : undefined;
-        if (canonical && !this.visible(responseAuth, canonical, true)) return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>;
-        return { ...syncResult, row: this.readableRow(responseAuth, syncResult.row) } as BusinessResult<K>;
+        if (canonical && !this.visible(responseAuth, canonical, true)) return { result: { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>, revision: output.revision };
+        return { result: { ...syncResult, row: this.readableRow(responseAuth, syncResult.row) } as BusinessResult<K>, revision: output.revision };
       }
       if (syncResult.ok === false && 'current' in syncResult && syncResult.current) {
         if (syncResult.current.c === 'productionCards' && !this.visible(responseAuth, syncResult.current, true)) {
-          return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>;
+          return { result: { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>, revision: output.revision };
         }
-        return { ...syncResult, current: this.readableRow(responseAuth, syncResult.current) } as BusinessResult<K>;
+        return { result: { ...syncResult, current: this.readableRow(responseAuth, syncResult.current) } as BusinessResult<K>, revision: output.revision };
       }
     }
-    return result;
+    return { result, revision: output.revision, ...(output.dbId ? { dbId: output.dbId } : {}) };
   }
 
   private async applyPersonalOperation(auth: AuthContext, op: PersonalSyncOp): Promise<SyncOpResult> {
