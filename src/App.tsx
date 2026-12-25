@@ -1916,6 +1916,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onSaveSource={handleSaveSource}
                 onDeleteSource={handleDeleteSource}
                 onOpenUsers={() => setActiveNav('users')}
+                onOpenSystemTool={tool => openLink(tool)}
                 initialSection={activeNav === 'work-log-settings' || focusId === 'workLog' ? 'workLog' :
                   focusId === 'monitor' || focusId === 'cg' || focusId === 'bulletins' || focusId === 'programme-types' || focusId === 'ai' ? focusId : settingsTarget?.section}
                 workLogOnly={!RbacService.canOpenScreen(currentUser, 'settings')}

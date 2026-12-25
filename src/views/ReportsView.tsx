@@ -1,4 +1,6 @@
 import { CustomReportsView, canBuildCustomReports } from '../components/reports/CustomReportsView';
+import { QualityReportsView, canOpenQualityReports } from '../components/reports/QualityReportsView';
+import { HrReportsView, canOpenHrReports } from '../components/reports/HrReportsView';
 import { WorkLogPanel } from '../components/tasks/WorkLogPanel';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { WorkFocusUsageReportView } from '../components/reports/WorkFocusUsageReportView';
@@ -25,7 +27,7 @@ import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { useCompleteCollections, CollectionCompletenessNotice } from '../hooks/useCompleteCollections';
 import type { NewsReport } from '../shared/newsReport';
-import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download, Scale, NotebookPen, Target, Bot } from 'lucide-react';
+import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download, Scale, NotebookPen, Target, Bot, ShieldCheck } from 'lucide-react';
 import { Episode, Guest, Category } from '../types';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
 import { ReportBarChart } from '../components/reports/ReportBarChart';
@@ -86,6 +88,7 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   const [availability, setAvailability] = useState<{ check: string; available: boolean }>();
   const [openedScope, setOpenedScope] = useState<string>();
   const [customScope, setCustomScope] = useState<string>();
+  const [specialized, setSpecialized] = useState<{ scope: string; kind: "quality" | "hr" }>();
   useEffect(() => {
     if (!canRead) return;
     const controller = new AbortController();
@@ -114,16 +117,25 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   </div>;
 
   if (customScope === scope && canBuildCustomReports(currentUser)) return <CustomReportsView key={scope} categories={props.categories || []} onBack={() => setCustomScope(undefined)} />;
-  return <NewsroomReportsView {...props} onOpenCustom={canBuildCustomReports(currentUser) ? () => setCustomScope(scope) : undefined} onOpenAiUsage={available ? () => setOpenedScope(scope) : undefined} />;
+  const qualityAllowed = canOpenQualityReports(currentUser);
+  const hrAllowed = canOpenHrReports(currentUser);
+  if (specialized?.scope === scope && specialized.kind === 'quality' && qualityAllowed) return <QualityReportsView key={check} onBack={() => setSpecialized(undefined)} />;
+  if (specialized?.scope === scope && specialized.kind === 'hr' && hrAllowed) return <HrReportsView key={check} onBack={() => setSpecialized(undefined)} />;
+  return <NewsroomReportsView {...props} onOpenCustom={canBuildCustomReports(currentUser) ? () => setCustomScope(scope) : undefined}
+    onOpenQuality={qualityAllowed ? () => setSpecialized({ scope, kind: 'quality' }) : undefined}
+    onOpenHr={hrAllowed ? () => setSpecialized({ scope, kind: 'hr' }) : undefined}
+    onOpenAiUsage={available ? () => setOpenedScope(scope) : undefined} />;
 };
 
-const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => void; onOpenCustom?: () => void }> = ({
+const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => void; onOpenCustom?: () => void; onOpenQuality?: () => void; onOpenHr?: () => void }> = ({
   episodes = [],
   guests = [],
   categories = [],
   onOpenNews,
   onOpenAiUsage,
   onOpenCustom,
+  onOpenQuality,
+  onOpenHr,
 }) => {
   const { isClassic } = useUiStyle();
   const [showWorkLog, setShowWorkLog] = useState(false);
@@ -322,6 +334,8 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
           </p>
           <div role="group" aria-label="تقارير أخرى" className="workspace-actions mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             {onOpenCustom && <button type="button" className={REPORT_LINK} onClick={onOpenCustom}><BarChart3 size={16} aria-hidden="true"/>منشئ التقارير المخصصة</button>}
+            {onOpenQuality && <button type="button" className={REPORT_LINK} onClick={onOpenQuality}><ShieldCheck size={16} aria-hidden="true" />الرقابة والجودة</button>}
+            {onOpenHr && <button type="button" className={REPORT_LINK} onClick={onOpenHr}><Users size={16} aria-hidden="true" />الموارد البشرية</button>}
             {RbacService.canOpenScreen(currentUser, 'roster') && <button type="button" className={REPORT_LINK} onClick={() => navigateTo.emit('/roster')}><Calendar size={16} aria-hidden="true"/>جدول الدوام والتغطية</button>}
             {!isClassic && RbacService.canOpenScreen(currentUser, 'workload') && (
               <button type="button" className={REPORT_LINK}

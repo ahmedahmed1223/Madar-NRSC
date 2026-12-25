@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('system navigation, contextual trash, role-aware tours and private pinned notes', async ({ browser }) => {
   const admin = await signIn(browser, 'admin@akhbar.tv');
@@ -52,4 +52,37 @@ test('system navigation, contextual trash, role-aware tours and private pinned n
   } finally {
     await Promise.all([reporter.close(), admin.close()]);
   }
+});
+
+
+test('audit and system diagnosis stay in system navigation and settings shortcuts with existing permissions', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const reporter = await signIn(browser, 'reporter@akhbar.tv');
+  try {
+    const { page } = admin;
+    const nav = page.locator('#workspace-navigation');
+    const management = nav.getByRole('group', { name: 'المتابعة الإدارية', exact: true });
+    const system = nav.getByRole('group', { name: 'إدارة النظام', exact: true });
+    const header = system.locator('button[aria-expanded]');
+    if ((await header.getAttribute('aria-expanded')) === 'false') await header.click();
+    await expect(system.getByRole('button', { name: 'سجل التدقيق', exact: true })).toBeVisible();
+    await expect(system.getByRole('button', { name: 'تشخيص وحالة النظام', exact: true })).toBeVisible();
+    await expect(management.getByRole('button', { name: 'سجل التدقيق', exact: true })).toHaveCount(0);
+    await expect(management.getByRole('button', { name: 'تشخيص وحالة النظام', exact: true })).toHaveCount(0);
+    await openNav(page, 'الإعدادات');
+    await openSettingsSection(page, 'حالة النظام');
+    await page.getByRole('button', { name: 'فتح سجل التدقيق', exact: true }).click();
+    await expect(page).toHaveURL(/\/audit$/);
+    await expect(page.getByRole('heading', { name: 'سجل التدقيق', exact: true })).toBeVisible();
+    await openNav(page, 'الإعدادات');
+    await openSettingsSection(page, 'حالة النظام');
+    await page.getByRole('button', { name: 'فتح تشخيص وحالة النظام', exact: true }).click();
+    await expect(page).toHaveURL(/\/tests$/);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await reporter.page.goto('/');
+    await expect(reporter.page.locator('#workspace-navigation').getByRole('button', { name: 'تشخيص وحالة النظام', exact: true })).toHaveCount(0);
+    await reporter.page.goto('/tests');
+    await expect(reporter.page.getByRole('heading', { name: 'هذه الصفحة ليست ضمن صفحات دورك', exact: true })).toBeVisible();
+    expect([...admin.errors, ...reporter.errors]).toEqual([]);
+  } finally { await Promise.all([reporter.close(), admin.close()]); }
 });
