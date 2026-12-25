@@ -36,7 +36,6 @@ jobs:
       MADAR_SEARCH_REHEARSAL_ROUNDS: '300'
       MADAR_SEARCH_ENFORCE_BUDGET: '1'
       MADAR_SEARCH_COMPARE_REVISIONS: '1'
-      POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,6 +46,13 @@ jobs:
           node-version: '26.13.1'
           cache: npm
       - run: npm ci
+      - name: Resolve disposable PostgreSQL service port
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          [[ "$PG_PORT" =~ ^[0-9]+$ ]]
+          echo "POSTGRES_TEST_URL=postgresql://madar_search:madar_search@127.0.0.1:$PG_PORT/madar_search" >> "$GITHUB_ENV"
       - name: Qualify the isolated test database and change only max_wal_size
         run: |
           set -euo pipefail
