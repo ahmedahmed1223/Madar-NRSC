@@ -123,6 +123,8 @@ interface SettingsViewProps {
   onDeleteSource: (id: string) => void;
   /** Opens «المستخدمون والصلاحيات». */
   onOpenUsers?: () => void;
+  /** Permission-checked system tools keep their existing routes. */
+  onOpenSystemTool?: (tool: 'audit' | 'tests') => void;
   /** Section to open with (e.g. 'sources' from the wires screen); wins over the remembered one. */
   initialSection?: SettingsSection;
   onSectionChange?: (section: SettingsSection) => void;
@@ -167,6 +169,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSaveSource,
   onDeleteSource,
   onOpenUsers,
+  onOpenSystemTool,
   initialSection,
   onSectionChange,
   workLogOnly = false,
@@ -763,6 +766,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <>
       <button type="button" className={shortcutCls} onClick={() => void chooseSection('modules')}>إدارة إتاحة الوحدات</button>
       {canManageAi && <button type="button" className={shortcutCls} onClick={() => void chooseSection('ai')}>إدارة الذكاء الاصطناعي</button>}
+      {onOpenSystemTool && RbacService.canOpenScreen(currentSettingsUser, 'audit') && <button type="button" className={shortcutCls} onClick={() => onOpenSystemTool('audit')}>فتح سجل التدقيق</button>}
+      {onOpenSystemTool && RbacService.canOpenScreen(currentSettingsUser, 'tests') && <button type="button" className={shortcutCls} onClick={() => onOpenSystemTool('tests')}>فتح تشخيص وحالة النظام</button>}
     </>
   ) : null;
 

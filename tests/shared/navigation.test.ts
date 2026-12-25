@@ -36,7 +36,9 @@ describe('navigation rail', () => {
     expect(sectionOfScreen('database')).toBe('system');
     expect(sectionOfScreen('settings')).toBe('system');
     expect(sectionOfScreen('users')).toBe('system');
-    expect(sectionOfScreen('tests')).toBe('admin');
+    expect(sectionOfScreen('audit')).toBe('system');
+    expect(sectionOfScreen('tests')).toBe('system');
+    expect(NAV_SECTIONS.admin.items).toEqual(['work-log-reports', 'workload', 'roster', 'reports']);
     expect(sectionOfScreen('trash')).toBe('archive');
     expect(sectionOrderFor({ role: 'ADMIN' }).slice(-3)).toEqual(['archive', 'system', 'help']);
     expect(sectionOfScreen('dashboard')).toBeUndefined();
