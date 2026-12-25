@@ -390,6 +390,14 @@
   transition-property: none !important;
 }
 
+/* Switching interface density changes the geometry above an open draft.
+   Keep its actual workspace scroll position instead of moving a browser
+   scroll anchor while styles and the sticky toolbar settle. Normal scroll
+   anchoring resumes when the short appearance transition ends. */
+:root.theme-transition .app-scroll {
+  overflow-anchor: none;
+}
+
 /* Story body typography (editor and read-only previews). */
 .rich-editor,
 .rich-content {

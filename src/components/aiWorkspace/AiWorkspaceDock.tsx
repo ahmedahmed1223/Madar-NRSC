@@ -362,7 +362,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const title = selected?.title ?? "محادثة جديدة";
 	const composerDraft = temporary ? ephemeralDraft : list.draft;
 	const lastReply = [...messages].reverse().find(message => message.role === 'assistant' && !message.streaming);
-	const composerToolsExpanded = composerToolsChoice ?? (!lastReply && !composerDraft.trim() && !sending);
+	// Proactive editorial modes intentionally expose local next steps while drafting.
+	// Keep them available until the editor explicitly collapses the tools.
+	const composerToolsExpanded = composerToolsChoice ?? (Boolean(proactive) || (!lastReply && !composerDraft.trim() && !sending));
 	const isModalDialog = presentation === "full" || (isMobileViewport && presentation !== "quick");
 	const canDraft = areaAvailable && (temporary || Boolean(
 		selected && list.draftThreadId === selected.id && !list.draftLoading && !list.draftFailed && selected.state !== 'archived',

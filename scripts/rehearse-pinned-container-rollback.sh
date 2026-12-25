@@ -690,7 +690,10 @@ capture_rollback_media_folder_storage() {
     const media = entities.find(row => row.collection === "media");
     assert.equal(folder.id, "rollback-folder-probe"); assert.equal(media.id, "rollback-folder-media");
     assert.equal(Number(folder.deleted), 0); assert.equal(Number(media.deleted), 0);
-    const f = JSON.parse(folder.data), m = JSON.parse(media.data);
+    // PostgreSQL migrated entities.data to JSONB; row_to_json embeds objects.
+    const f = folder.data, m = media.data;
+    assert.ok(f && typeof f === "object" && !Array.isArray(f));
+    assert.ok(m && typeof m === "object" && !Array.isArray(m));
     assert.ok(Number.isFinite(Date.parse(f.deletedAt))); assert.ok(Number.isFinite(Date.parse(m.deletedAt)));
     assert.equal(m.folderId, f.id); assert.equal(m.url, "/api/v1/media/files/" + id);
     assert.equal(Number(folder.version), Number(fs.readFileSync(fixture + "/folder-trash-version", "utf8")));

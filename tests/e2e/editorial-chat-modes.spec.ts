@@ -32,6 +32,14 @@ for (const [route, prompt, width] of [
       const input = dock.getByLabel('اكتب رسالتك', { exact: true });
       await expect(input).toHaveValue(/المقدمة|الجمهور/);
       await input.fill('إجمالي العائلات ١٢');
+      const tools = dock.getByRole('button', { name: 'أدوات ومقترحات المحادثة', exact: true });
+      await expect(tools).toHaveAttribute('aria-expanded', 'true');
+      await expect(step.getByRole('button', { name: 'دقّق الأرقام' })).toBeVisible();
+      await tools.click();
+      await expect(tools).toHaveAttribute('aria-expanded', 'false');
+      await expect(step).toBeHidden();
+      await tools.click();
+      await expect(step.getByRole('button', { name: 'دقّق الأرقام' })).toBeVisible();
       await step.getByRole('button', { name: 'دقّق الأرقام' }).click();
       await expect(input).toHaveValue(/١٢\nاعرض الأرقام/);
       await dock.getByRole('button', { name: 'الوضع الحر' }).click();
@@ -45,6 +53,6 @@ for (const [route, prompt, width] of [
       await expect(dock).toBeHidden();
       expect(attempts).toEqual([]);
       expect(errors).toEqual([]);
-    } finally { await page.goto('/'); await close(); }
+    } finally { try { if (!page.isClosed()) await page.goto('/'); } finally { await close(); } }
   });
 }

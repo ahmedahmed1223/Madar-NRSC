@@ -39,6 +39,130 @@ The earlier native search diagnostic found tail-only writer variance, with no ov
 
 The rollback fixture exercised actual HTTP with exact pinned 9.6 source and the folder-patched candidate, down to 9.6 read-only and back. Raw 1,523-byte SQLite metadata was identical at all three checkpoints; the same PNG digest and URL/folder ID were retained through sequential restoration, with the file denied while trashed. This is isolated SQLite evidence, not the final PostgreSQL container gate; Docker unavailable on the local cloud. The official container workflow now pins the exact released 9.6 commit and verifies this sequence without older media mutations or pre-upgrade snapshot overwrite.
 
+## Whole-application comparison (first pass; synthetic)
+
+Exact 9.6 versus the 9.7 code in candidate b8c16df: 130 measurements per arm, five runs in each viewport, fresh local demo server per arm, Chromium 390 and 1440 CSS px, service worker blocked. First/repeat navigation within each session, cold authenticated dashboard. This is not a physical phone, live latency, or PWA transfer benchmark. P95 over five samples is the maximum observed sample, so tails are noisy.
+
+| Width / journey | P50 ms 9.6 → 9.7 | observed P95 ms | median transfer B | median max long task ms |
+|---|---:|---:|---:|---:|
+| 390 login-dashboard cold | 1357.0 -> 1300.4 | 1663.8 -> 1542.4 | 1088322.0 -> 1089658.0 | 225.0 -> 223.0 |
+| 390 /news first | 849.6 -> 847.6 | 943.4 -> 946.4 | 62134.0 -> 62135.0 | 124.0 -> 132.0 |
+| 390 /news repeat | 647.8 -> 614.2 | 761.5 -> 664.8 | 311.0 -> 311.0 | 146.0 -> 146.0 |
+| 390 /tasks first | 914.4 -> 831.3 | 930.4 -> 880.3 | 96116.0 -> 96114.0 | 128.0 -> 120.0 |
+| 390 /tasks repeat | 599.7 -> 564.1 | 661.8 -> 596.0 | 0.0 -> 0.0 | 131.0 -> 120.0 |
+| 390 /roster first | 830.2 -> 829.0 | 847.0 -> 864.0 | 16109.0 -> 16137.0 | 98.0 -> 102.0 |
+| 390 /roster repeat | 616.7 -> 581.0 | 664.1 -> 646.6 | 1136.0 -> 1136.0 | 132.0 -> 120.0 |
+| 390 /media first | 1413.1 -> 1414.1 | 1498.2 -> 1448.6 | 70481.0 -> 70463.0 | 123.0 -> 143.0 |
+| 390 /media repeat | 630.9 -> 614.3 | 647.4 -> 697.8 | 1105.0 -> 1105.0 | 149.0 -> 150.0 |
+| 390 /reports first | 884.1 -> 883.1 | 948.2 -> 947.8 | 95928.0 -> 95846.0 | 111.0 -> 118.0 |
+| 390 /reports repeat | 664.5 -> 614.9 | 698.3 -> 684.7 | 1499.0 -> 1499.0 | 125.0 -> 121.0 |
+| 390 /settings first | 864.4 -> 897.2 | 881.1 -> 915.0 | 306439.0 -> 306802.0 | 126.0 -> 129.0 |
+| 390 /settings repeat | 597.8 -> 597.9 | 615.1 -> 664.6 | 1391.0 -> 1391.0 | 120.0 -> 118.0 |
+| 1440 login-dashboard cold | 1312.8 -> 1228.8 | 1384.9 -> 1346.3 | 1088390.0 -> 1089714.0 | 211.0 -> 212.0 |
+| 1440 /news first | 496.9 -> 497.4 | 508.3 -> 512.9 | 62134.0 -> 62135.0 | 116.0 -> 119.0 |
+| 1440 /news repeat | 282.3 -> 283.1 | 297.0 -> 416.2 | 311.0 -> 311.0 | 164.0 -> 181.0 |
+| 1440 /tasks first | 482.5 -> 482.3 | 525.4 -> 482.5 | 96116.0 -> 96114.0 | 111.0 -> 110.0 |
+| 1440 /tasks repeat | 182.3 -> 215.6 | 215.6 -> 282.3 | 0.0 -> 0.0 | 112.0 -> 115.0 |
+| 1440 /roster first | 465.5 -> 466.6 | 515.4 -> 499.1 | 16109.0 -> 16137.0 | 96.0 -> 93.0 |
+| 1440 /roster repeat | 232.5 -> 249.6 | 249.3 -> 334.4 | 1136.0 -> 1136.0 | 117.0 -> 139.0 |
+| 1440 /media first | 1098.4 -> 1035.5 | 1134.0 -> 1082.9 | 70481.0 -> 70463.0 | 107.0 -> 144.0 |
+| 1440 /media repeat | 266.6 -> 266.1 | 337.5 -> 349.2 | 1105.0 -> 1105.0 | 146.0 -> 144.0 |
+| 1440 /reports first | 499.1 -> 504.4 | 535.2 -> 545.5 | 95928.0 -> 95846.0 | 110.0 -> 115.0 |
+| 1440 /reports repeat | 298.3 -> 282.0 | 299.4 -> 282.4 | 1499.0 -> 1499.0 | 130.0 -> 122.0 |
+| 1440 /settings first | 515.7 -> 499.3 | 533.2 -> 515.7 | 306439.0 -> 306476.0 | 115.0 -> 115.0 |
+| 1440 /settings repeat | 232.0 -> 216.4 | 249.0 -> 231.8 | 1391.0 -> 1391.0 | 122.0 -> 120.0 |
+
+Login and several mobile repeats improved, whereas desktop repeat news/tasks/roster tail and some mobile paths regressed. Median transfer stayed similar. There is no evidence that every page is faster; reverse-order replication is needed for the regressions.
+
+### 50 authenticated sessions and writes on isolated SQLite WAL and PostgreSQL 19
+
+Each arm used identical synthetic data (5,000 archived news, 500 tasks, 200 bookings, 50 users, four stations), all 50 acknowledged distinct writes verified persisted, same fixed gate passed. PostgreSQL fsync, full_page_writes and synchronous_commit remained on. No production traffic.
+
+| Engine / operation | P50 ms 9.6 → 9.7 | P95 ms | Payload KB |
+|---|---:|---:|---:|
+| sqlite / Session bootstrap (GET /api/v1/data) | 8.76 → 7.84 | 11.27 → 16.57 | 183.7 → 183.7 |
+| sqlite / Sync write batch (10 ops) | 19.72 → 17.38 | 22.53 → 19.70 | 4.8 → 4.8 |
+| sqlite / Booking conflict check (indexed resource) | 2.37 → 2.18 | 7.70 → 5.71 | 0.2 → 0.2 |
+| sqlite / Archive Arabic search (GET /api/v1/archive/news) | 23.49 → 24.60 | 55.49 → 46.78 | 13.4 → 13.4 |
+| sqlite / Reference rename (no dependent row rewrites) | 2.97 → 3.01 | 4.55 → 31.90 | 0.3 → 0.3 |
+| sqlite / 50 concurrent users: bootstrap | 730.49 → 805.67 | 901.52 → 1003.07 | 221.2 → 221.2 |
+| sqlite / 50 concurrent users: personal task write | 34.83 → 44.43 | 57.59 → 64.32 | 0.4 → 0.4 |
+| pg / Session bootstrap (GET /api/v1/data) | 16.89 → 15.73 | 19.89 → 25.57 | 183.7 → 183.7 |
+| pg / Sync write batch (10 ops) | 155.57 → 110.44 | 181.66 → 130.99 | 4.8 → 4.8 |
+| pg / Booking conflict check (indexed resource) | 13.80 → 12.55 | 22.87 → 13.57 | 0.2 → 0.2 |
+| pg / Archive Arabic search (GET /api/v1/archive/news) | 169.54 → 188.18 | 187.73 → 218.19 | 13.4 → 13.4 |
+| pg / Reference rename (no dependent row rewrites) | 12.19 → 10.31 | 22.98 → 17.02 | 0.3 → 0.3 |
+| pg / 50 concurrent users: bootstrap | 1114.15 → 924.63 | 1472.41 → 1239.91 | 221.2 → 221.2 |
+| pg / 50 concurrent users: personal task write | 120.70 → 133.80 | 391.68 → 278.39 | 0.4 → 0.4 |
+
+PostgreSQL P95 10-op sync 181.66→130.99 ms, 50-session bootstrap 1472.41→1239.91 ms, 50 concurrent writes 391.68→278.39 ms. Archive Arabic search P95 increased 187.73→218.19 ms; SQLite concurrent bootstrap/writes also increased. Payloads unchanged. These are single paired runs, not proof of a universal performance gain. Repeat in reverse order to distinguish code regressions from shared-runner variance.
+
+### First official native search run (exact b8c16df, incomplete acceptance)
+
+[Workflow 51840442252](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/51840442252) completed 6/8 jobs (four production-serving jobs passed; two experimental jobs failed). 14/16 seed cases passed; all returned exact results, zero wrong/unavailable, and every native-production arm recorded 30,950 actual native-served responses per seed, zero canonical fallback or unavailable. Highest production-serving save overhead was 6.4%. Experimental legacy 50k +10.6% and 100k +29.6% exceeded the fixed 10% bound; aligned cases passed. No release acceptance. A separate instrumented 10k production diagnostic passed two seeds, but its console sampling detail was suppressed; it is not an official gate or proof of a particular root cause.
+
+## Reverse-order replication (same code)
+
+A second independent pass ran candidate then baseline, 130 samples per arm (520 total including first pass). Both engines also repeated their 50-user persistence gate in reverse order. P95 remains the largest of five samples per browser cell.
+
+| Width / journey | P50 ms 9.6 → 9.7 | observed P95 ms | median transfer B | median max long task ms |
+|---|---:|---:|---:|---:|
+| 390 login-dashboard cold | 1247.7 -> 1377.0 | 1615.9 -> 1773.4 | 1088329.0 -> 1089650.0 | 211.0 -> 215.0 |
+| 390 /news first | 863.8 -> 879.6 | 880.8 -> 961.8 | 62134.0 -> 62135.0 | 139.0 -> 159.0 |
+| 390 /news repeat | 664.3 -> 680.2 | 668.3 -> 697.6 | 311.0 -> 311.0 | 157.0 -> 166.0 |
+| 390 /tasks first | 847.1 -> 847.6 | 897.6 -> 874.1 | 96116.0 -> 96114.0 | 112.0 -> 120.0 |
+| 390 /tasks repeat | 629.8 -> 581.5 | 681.4 -> 663.9 | 0.0 -> 0.0 | 128.0 -> 128.0 |
+| 390 /roster first | 848.0 -> 864.0 | 910.0 -> 930.3 | 16109.0 -> 16137.0 | 110.0 -> 123.0 |
+| 390 /roster repeat | 597.4 -> 580.8 | 627.3 -> 647.6 | 1136.0 -> 1136.0 | 117.0 -> 116.0 |
+| 390 /media first | 1430.9 -> 1347.6 | 1596.6 -> 1530.7 | 70481.0 -> 70463.0 | 118.0 -> 117.0 |
+| 390 /media repeat | 680.6 -> 626.7 | 730.3 -> 662.3 | 1105.0 -> 1105.0 | 165.0 -> 151.0 |
+| 390 /reports first | 896.5 -> 880.6 | 951.6 -> 950.5 | 95928.0 -> 95846.0 | 116.0 -> 118.0 |
+| 390 /reports repeat | 680.6 -> 631.1 | 714.1 -> 731.5 | 1499.0 -> 1499.0 | 129.0 -> 121.0 |
+| 390 /settings first | 845.7 -> 861.9 | 873.2 -> 897.4 | 306439.0 -> 306476.0 | 130.0 -> 139.0 |
+| 390 /settings repeat | 615.1 -> 614.2 | 678.9 -> 714.6 | 1391.0 -> 1391.0 | 134.0 -> 130.0 |
+| 1440 login-dashboard cold | 1320.4 -> 1315.6 | 1456.6 -> 1342.0 | 1088390.0 -> 1089717.0 | 226.0 -> 213.0 |
+| 1440 /news first | 497.7 -> 520.1 | 543.4 -> 564.7 | 62134.0 -> 62135.0 | 118.0 -> 119.0 |
+| 1440 /news repeat | 282.3 -> 266.0 | 301.0 -> 317.0 | 311.0 -> 311.0 | 148.0 -> 167.0 |
+| 1440 /tasks first | 482.7 -> 481.9 | 549.3 -> 530.3 | 96116.0 -> 96114.0 | 117.0 -> 108.0 |
+| 1440 /tasks repeat | 213.7 -> 222.0 | 232.3 -> 232.6 | 0.0 -> 0.0 | 119.0 -> 125.0 |
+| 1440 /roster first | 480.6 -> 482.0 | 482.3 -> 515.1 | 16109.0 -> 16137.0 | 96.0 -> 105.0 |
+| 1440 /roster repeat | 265.7 -> 249.1 | 314.0 -> 249.8 | 1136.0 -> 1136.0 | 144.0 -> 119.0 |
+| 1440 /media first | 1131.4 -> 1148.6 | 1165.5 -> 1205.4 | 70481.0 -> 70463.0 | 98.0 -> 137.0 |
+| 1440 /media repeat | 282.2 -> 264.4 | 332.5 -> 349.2 | 1105.0 -> 1105.0 | 147.0 -> 149.0 |
+| 1440 /reports first | 515.7 -> 515.5 | 552.1 -> 561.9 | 95928.0 -> 95846.0 | 134.0 -> 135.0 |
+| 1440 /reports repeat | 281.9 -> 282.4 | 349.4 -> 348.7 | 1499.0 -> 1499.0 | 118.0 -> 134.0 |
+| 1440 /settings first | 468.0 -> 498.8 | 515.9 -> 515.6 | 306439.0 -> 306476.0 | 126.0 -> 118.0 |
+| 1440 /settings repeat | 232.3 -> 232.6 | 249.3 -> 268.6 | 1391.0 -> 1391.0 | 127.0 -> 125.0 |
+
+Mobile tasks repeat and media first/repeat improved in the reverse pass; cold mobile login changed direction, desktop task repeat remained slower in median, and some route tails varied. The browser benchmark has insufficient evidence for universal startup/navigation speedup. The specific measured list and synchronization algorithm improvements are independently reproducible.
+
+| Engine / operation | P50 ms 9.6 → 9.7 | P95 ms | Payload KB |
+|---|---:|---:|---:|
+| sqlite / Session bootstrap (GET /api/v1/data) | 10.68 → 8.88 | 45.34 → 14.52 | 183.7 → 183.7 |
+| sqlite / Sync write batch (10 ops) | 22.22 → 21.05 | 25.70 → 30.94 | 4.8 → 4.8 |
+| sqlite / Booking conflict check (indexed resource) | 2.75 → 2.63 | 3.18 → 2.93 | 0.2 → 0.2 |
+| sqlite / Archive Arabic search (GET /api/v1/archive/news) | 25.35 → 26.11 | 53.38 → 63.51 | 13.4 → 13.4 |
+| sqlite / Reference rename (no dependent row rewrites) | 3.51 → 4.70 | 4.59 → 18.90 | 0.3 → 0.3 |
+| sqlite / 50 concurrent users: bootstrap | 911.98 → 834.60 | 1119.29 → 1045.12 | 221.2 → 221.2 |
+| sqlite / 50 concurrent users: personal task write | 42.39 → 42.29 | 80.49 → 69.96 | 0.4 → 0.4 |
+| pg / Session bootstrap (GET /api/v1/data) | 17.11 → 14.14 | 20.95 → 20.63 | 183.7 → 183.7 |
+| pg / Sync write batch (10 ops) | 173.41 → 95.96 | 201.96 → 122.15 | 4.8 → 4.8 |
+| pg / Booking conflict check (indexed resource) | 15.93 → 12.76 | 25.90 → 14.99 | 0.2 → 0.2 |
+| pg / Archive Arabic search (GET /api/v1/archive/news) | 188.11 → 184.71 | 259.59 → 211.36 | 13.4 → 13.4 |
+| pg / Reference rename (no dependent row rewrites) | 14.43 → 11.17 | 25.71 → 23.02 | 0.3 → 0.3 |
+| pg / 50 concurrent users: bootstrap | 1209.83 → 1107.70 | 1588.75 → 1478.15 | 221.2 → 221.2 |
+| pg / 50 concurrent users: personal task write | 124.33 → 156.61 | 388.87 → 443.08 | 0.4 → 0.4 |
+
+PG 10-op sync P95 improved in both passes (181.66→130.99 and 201.96→122.15 ms). PG 50-session bootstrap improved, though by different margins. Concurrent single-write tail, archive search and SQLite results varied in direction; no general win is claimed. All 50 distinct acknowledged writes persisted and all benchmark budgets passed.
+
+### 100k experimental search: isolated diagnostic, not official release gate
+
+Exact candidate audit path, independent instrumented fixture, two seeds × 300 rounds, 50 accounts: legacy save P95 10.110→10.320 ms (+2.1%), aligned 9.813→10.371 ms (+5.7%), both passed with zero overlapping candidate prechecks/proofs during saves. Worst legacy samples were split between business execution, admission and response; aligned round 290 spent 35.26ms in commit, round 273 included 16.63ms in actor resolution and 4.41ms commit. WAL statistics across whole workload: legacy 1607 fsyncs totaling 936.57ms, no checkpoint; aligned 1592 fsyncs totaling 979.93ms, one timed checkpoint. Durability stayed on. This establishes variable tail contributions on an instrumented passing run, not a causal explanation of the two earlier uninstrumented CI failures. Do not weaken thresholds, skip experimental arms or claim official green.
+
+## Integrated browser regression follow-up
+
+The first complete browser workflow [51840442281](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/51840442281) found two proactive editorial journeys blocked after typing a draft and an intermittent 51 px scroll displacement during the first Midone switch (allowed 12 px in that measured layout). Both were reproduced in the isolated browser; the latter failed once in eight repeated 1440 px runs. The draft input had automatically collapsed the optional-tools disclosure, making the local next action unreachable; proactive mode now preserves it unless manually collapsed, while free chat retains the compact default. The short theme-transition scope disables browser scroll anchoring during density changes, with normal anchoring outside the transition. The original displacement bound is unchanged. Targeted browser verification after the fixes: both editorial journeys passed, including manual collapse/reopen before using the local suggestion; rich-format, memory, voice and all three appearance tests passed. The original desktop scroll acceptance passed 16/16 repeated tests after the fix. Exact release-source lint, build and bundle budget succeeded. The complete new official browser suite is still required.
+
 ## Pending release gates
 
-Run complete application comparisons (cold login, first/repeat navigation, resources and long tasks on 390/1440, 50 authenticated concurrent sessions on SQLite and PostgreSQL) at same load, exact release candidate source. Advanced PostgreSQL search restored in the candidate only, default remains off, no activation until acceptance. Preserve all eight original 10k/50k/100k/500k × experimental/actual production serving, two seeds × 300 rounds × 50 readers, no wrong/unavailable, P95 ≤500/P99 ≤1000ms, save P95 overhead ≤10%, primary-only catalog proof, unchanged durability. Report actual failing gates, not selective reruns. Prior 44f5 tails were elevated while indexed reads did not overlap the observed save; the diagnosis is not a confirmed storage bottleneck. No evidence to loosen admission/authority/lease constraints. Do not publish before the complete final run and exact pinned rollback rehearsal.
+Both application comparison orders and the isolated tail investigation are above; results are mixed for several routes and operation tails. Keep monitoring them, without selective reporting or claiming a general speedup. Advanced PostgreSQL search restored in the candidate only, default remains off, no activation until acceptance. Preserve all eight original 10k/50k/100k/500k × experimental/actual production serving, two seeds × 300 rounds × 50 readers, no wrong/unavailable, P95 ≤500/P99 ≤1000ms, save P95 overhead ≤10%, primary-only catalog proof, unchanged durability. Report actual failing gates, not selective reruns. Prior 44f5 tails were elevated while indexed reads did not overlap the observed save; the diagnosis is not a confirmed storage bottleneck. No evidence to loosen admission/authority/lease constraints. Do not publish before the complete final run and exact pinned rollback rehearsal.
