@@ -43,6 +43,8 @@ describe('notification preferences', () => {
     expect(inQuietHours(p, 6 * 60)).toBe(true);
     expect(inQuietHours(p, 12 * 60)).toBe(false);
     expect(inQuietHours({ ...p, quietFrom: '13:00', quietTo: '15:00' }, 14 * 60)).toBe(true);
+    expect(inQuietHours({ ...p, quietFrom: '00:00', quietTo: '23:59' }, 1438)).toBe(true);
+    expect(inQuietHours({ ...p, quietFrom: '00:00', quietTo: '23:59' }, 1439)).toBe(false);
     expect(inQuietHours(defaultPrefs('u'), 0)).toBe(false);
   });
 });

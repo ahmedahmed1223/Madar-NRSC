@@ -1,11 +1,9 @@
 import { EXTENDED_LAUNCHER_RESULT_LIMIT, TASK_LAUNCHER_LIMIT, taskLauncherHit, type ExtendedLauncherResults, type ExtendedLauncherSource, type TaskLauncherHit } from "../shared/taskLauncherSearch";
-import type { TaskLauncherWitnessSink } from './taskLauncherReadFence';
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
 import { cardPartialAppend, cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
-import { SyncReject } from './syncStampers';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
 import { passwordPolicySnapshot } from './accountSecurity';
 import { BusinessWriteError, sessionChanged, type AccountCredentials, type BusinessCommand, type BusinessResult } from './postgres/businessCommands';
@@ -123,7 +121,7 @@ export function createRevCoalescer(flush: (rev: number, collections?: Collection
 
 export class SyncService {
   constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }, private taskBlockedLedger = false,
-    private readonly experimentalTaskSync: boolean | (() => boolean) = false, private readonly graphicsStudioDrafts = false) {}
+    private readonly experimentalTaskSync = false, private readonly graphicsStudioDrafts = false) {}
 
   personalWorkspace(auth: AuthContext) {
     const read = (collection: 'personalTasks' | 'personalNotes') => this.db.listPrivateRecords(collection, auth.user.id)
@@ -420,11 +418,11 @@ export class SyncService {
     } else return;
     const id = newId('aud');
     const stationId = after.stationId ?? before?.stationId;
-    this.db.writeRowAtEnd(
+    this.db.writeRow(
       'auditLogs',
       id,
       { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, actionType: action, targetEntity: entity, targetId: after.id, severity, details, ...(typeof stationId === 'string' && stationId && { stationId }), ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
-      'min',
+      this.db.positionBounds('auditLogs').min - 1,
       null
     );
   }
@@ -432,11 +430,11 @@ export class SyncService {
   private writeAudit(entries: AuditEntryDraft[], auth: AuthContext, ip?: string) {
     for (const entry of entries) {
       const id = newId('aud');
-      this.db.writeRowAtEnd(
+      this.db.writeRow(
         'auditLogs',
         id,
         { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, ...entry, ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
-        'min',
+        this.db.positionBounds('auditLogs').min - 1,
         null
       );
     }
@@ -630,13 +628,12 @@ export class SyncService {
   }
 
   /** Only task metadata already authorized for this actor may match or be returned. */
-  searchTaskLauncher(auth: AuthContext, query: string, witness?: TaskLauncherWitnessSink): TaskLauncherHit[] | null {
+  searchTaskLauncher(auth: AuthContext, query: string): TaskLauncherHit[] | null {
     return this.withReadCache(() => {
       if (!this.canPageCollection(auth, 'tasks')) return null;
       const hits: TaskLauncherHit[] = [];
       const onlyAssignedTo = assignedWorkOnly(auth.can) ? auth.user.id : undefined;
-      const candidates = witness ? this.db.listTaskLauncherCandidates(onlyAssignedTo, witness) : this.db.listTaskLauncherCandidates(onlyAssignedTo);
-      for (const row of candidates) {
+      for (const row of this.db.listTaskLauncherCandidates(onlyAssignedTo)) {
         if (!row.d || row.deleted || row.d.deletedAt || !this.visible(auth, row)) continue;
         const hit = taskLauncherHit(this.readableRow(auth, row).d);
         if (hit && matchesQuery(query, hit.title, hit.assignee)) hits.push(hit);
@@ -851,21 +848,6 @@ export class SyncService {
     return results;
   }
 
-  /** Format a rolled-back single-op sync rejection after the outer PostgreSQL transaction has aborted. */
-  formatSingleOpSyncRollback(auth: AuthContext, collection: CollectionName, id: string, cause: unknown): SyncOpResult {
-    if (cause instanceof SyncReject) {
-      const current = this.db.getRow(collection, id);
-      if (current && !this.visible(auth, current)) {
-        return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
-      }
-      return { ok: false, code: cause.code, message: cause.message, current: current ? this.readableRow(auth, current) : null };
-    }
-    if ((cause as { code?: unknown })?.code === 'CREDENTIAL_EMAIL_IN_USE') {
-      return { ok: false, code: 'INVALID', message: 'البريد الإلكتروني مستخدم لحساب آخر' };
-    }
-    throw cause;
-  }
-
   /** An acknowledged retry reads the committed version without applying its effects again. */
   applyBusinessOperation(auth: AuthContext, op: SyncOp, ip?: string): SyncOpResult {
     const key = syncReceiptKey(auth.user.id, op);
@@ -911,14 +893,6 @@ export class SyncService {
     return result;
   }
 
-  private readonly committedRequestMarkers = new WeakMap<readonly SyncOp[], { rev: number; dbId: string }>();
-
-  takeRequestMarkers(ops: readonly SyncOp[]): { rev: number; dbId: string } | undefined {
-    const markers = this.committedRequestMarkers.get(ops);
-    if (markers) this.committedRequestMarkers.delete(ops);
-    return markers;
-  }
-
   applyFromRequest(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] | Promise<SyncOpResult[]> {
     if (this.db.engine !== 'postgresql') return this.apply(auth, ops, ip, true, true);
     if (this.pendingPrivateWrites >= 96) throw new DatabaseMaintenanceBusy('Private workspace writer is busy');
@@ -926,9 +900,7 @@ export class SyncService {
     const result = this.db.maintenance.background(async () => {
       const run = this.privateWrites.then(async () => {
         const results: SyncOpResult[] = [];
-        let lastMarkers: { rev: number; dbId: string } | undefined;
         for (const op of ops) {
-          lastMarkers = undefined;
           if (isPersonalSyncOp(op)) {
             // The private fast path cannot redeem a token already bound to a card append.
             const key = syncReceiptKey(auth.user.id, op);
@@ -937,13 +909,8 @@ export class SyncService {
               continue;
             }
           }
-          const outcome = await this.executeBusinessCommand(auth, { kind: 'sync', input: { op } }, ip);
-          results.push(outcome.result);
-          if (op.c !== 'productionCards' && outcome.dbId) {
-            lastMarkers = { rev: outcome.revision, dbId: outcome.dbId };
-          }
+          results.push(await this.runBusiness(auth, { kind: 'sync', input: { op } }, ip));
         }
-        if (lastMarkers) this.committedRequestMarkers.set(ops, lastMarkers);
         return results;
       });
       this.privateWrites = run.then(() => {}, () => {});
@@ -956,12 +923,8 @@ export class SyncService {
   }
 
   async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
-    return (await this.executeBusinessCommand(auth, command, ip)).result;
-  }
-
-  private async executeBusinessCommand<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<{ result: BusinessResult<K>; revision: number; dbId?: string }> {
     const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia,
-      taskBlockedLedger: this.taskBlockedLedger, experimentalTaskSync: command.kind === 'sync' && (typeof this.experimentalTaskSync === 'function' ? this.experimentalTaskSync() : this.experimentalTaskSync),
+      taskBlockedLedger: this.taskBlockedLedger, experimentalTaskSync: this.experimentalTaskSync && command.kind === 'sync',
       graphicsStudioDrafts: this.graphicsStudioDrafts };
     const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
       : executeBusiness(this.db, this, request);
@@ -982,21 +945,21 @@ export class SyncService {
     const result = output.result as BusinessResult<K>;
     if (command.kind === 'sync' && (command.input as { op: SyncOp }).op.c === 'productionCards' && result && typeof result === 'object') {
       const responseAuth = currentBusinessActor(this.db, { userId: auth.user.id, sessionId: auth.sessionId });
-      if (!responseAuth) return { result: sessionChanged as BusinessResult<K>, revision: output.revision };
+      if (!responseAuth) return sessionChanged as BusinessResult<K>;
       const syncResult = result as SyncOpResult;
       if (syncResult.ok && syncResult.row?.c) {
         const canonical = syncResult.row.c === 'productionCards' ? this.db.getRow('productionCards', syncResult.row.id, true) : undefined;
-        if (canonical && !this.visible(responseAuth, canonical, true)) return { result: { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>, revision: output.revision };
-        return { result: { ...syncResult, row: this.readableRow(responseAuth, syncResult.row) } as BusinessResult<K>, revision: output.revision };
+        if (canonical && !this.visible(responseAuth, canonical, true)) return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>;
+        return { ...syncResult, row: this.readableRow(responseAuth, syncResult.row) } as BusinessResult<K>;
       }
       if (syncResult.ok === false && 'current' in syncResult && syncResult.current) {
         if (syncResult.current.c === 'productionCards' && !this.visible(responseAuth, syncResult.current, true)) {
-          return { result: { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>, revision: output.revision };
+          return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as BusinessResult<K>;
         }
-        return { result: { ...syncResult, current: this.readableRow(responseAuth, syncResult.current) } as BusinessResult<K>, revision: output.revision };
+        return { ...syncResult, current: this.readableRow(responseAuth, syncResult.current) } as BusinessResult<K>;
       }
     }
-    return { result, revision: output.revision, ...(output.dbId ? { dbId: output.dbId } : {}) };
+    return result;
   }
 
   private async applyPersonalOperation(auth: AuthContext, op: PersonalSyncOp): Promise<SyncOpResult> {

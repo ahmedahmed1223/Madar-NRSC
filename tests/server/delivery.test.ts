@@ -10,7 +10,7 @@ import { execFileSync } from 'child_process';
 import type { AddressInfo } from 'net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
-import { deliverPending, notificationEmail, openUrl } from '../../src/server/delivery';
+import { deliverPending, notificationEmail, openUrl, stationMinutes } from '../../src/server/delivery';
 import { writeNotification } from '../../src/server/notifications';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
@@ -221,18 +221,30 @@ describe('notification delivery', () => {
   });
 
   it('respects quiet hours except for urgent items, and drops dead subscriptions', async () => {
-    received = [];
-    server.db.writeRow('notificationPrefs', 'usr-6', { id: 'usr-6', userId: 'usr-6', channels: {}, watchWords: [], flashAlerts: true, quietFrom: '00:00', quietTo: '23:59' }, 0, null);
-    writeNotification(server.db, { userId: 'usr-6', title: 'عادي', message: '', category: 'diary' });
-    writeNotification(server.db, { userId: 'usr-6', title: 'عاجل', message: '', category: 'wire', urgent: true });
-    const stats = await deliverPending(server.db, server.config);
-    expect(stats.push).toBe(1);
+    // A 00:00–23:59 window excludes exactly 23:59 on the station clock.
+    // Keep fixture time within one minute of wall time (later delivery tests
+    // share the cursor and notification TTLs), and pin the eligible minute.
+    const wallNow = Date.now();
+    const quietNow = wallNow - (stationMinutes(server.db, wallNow) === 1439 ? 60_000 : 0);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(quietNow);
+    try {
+      expect(stationMinutes(server.db)).toBeLessThan(1439);
+      received = [];
+      server.db.writeRow('notificationPrefs', 'usr-6', { id: 'usr-6', userId: 'usr-6', channels: {}, watchWords: [], flashAlerts: true, quietFrom: '00:00', quietTo: '23:59' }, 0, null);
+      writeNotification(server.db, { userId: 'usr-6', title: 'عادي', message: '', category: 'diary' });
+      writeNotification(server.db, { userId: 'usr-6', title: 'عاجل', message: '', category: 'wire', urgent: true });
+      const stats = await deliverPending(server.db, server.config);
+      expect(stats.push).toBe(1);
 
-    status = 410;
-    writeNotification(server.db, { userId: 'usr-6', title: 'عاجل 2', message: '', category: 'wire', urgent: true, senderId: 'usr-1' });
-    await deliverPending(server.db, server.config);
-    expect(server.db.listPushSubscriptions('usr-6')).toHaveLength(0);
-    expect(server.db.listCollection('notifications').some(row => row.d.userId === 'usr-1' && row.d.title === 'تعذّر توصيل أحد تنبيهاتك')).toBe(true);
+      status = 410;
+      writeNotification(server.db, { userId: 'usr-6', title: 'عاجل 2', message: '', category: 'wire', urgent: true, senderId: 'usr-1' });
+      await deliverPending(server.db, server.config);
+      expect(server.db.listPushSubscriptions('usr-6')).toHaveLength(0);
+      expect(server.db.listCollection('notifications').some(row => row.d.userId === 'usr-1' && row.d.title === 'تعذّر توصيل أحد تنبيهاتك')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('skips queued assignment notifications while the module is disabled', async () => {

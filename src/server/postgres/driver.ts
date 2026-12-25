@@ -29,20 +29,14 @@ export class PostgresError extends Error {
 
 /** One PostgreSQL session and one outstanding RPC at a time. */
 export class PostgresDatabase {
-  private static readonly INLINE_REPLY_BYTES = 65_536;
-  private static readonly compiledStatements = new Map<string, ReturnType<typeof compilePostgresStatement>>();
   readonly schema: string;
   private readonly timeoutMs: number;
   private startupMigration = false;
   private readonly port: MessagePort;
   private readonly worker: Worker;
-  private readonly signal = new Int32Array(new SharedArrayBuffer(4 * Int32Array.BYTES_PER_ELEMENT));
-  private readonly replyBuffer = new SharedArrayBuffer(PostgresDatabase.INLINE_REPLY_BYTES);
-  private readonly replyView = Buffer.from(this.replyBuffer);
+  private readonly signal = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
   private closed = false;
   private transactionDepth = 0;
-  private lastFollowUpResult?: PostgresResult;
-  private txCommittedByQuery = false;
 
   constructor(connectionString: string, options: PostgresOptions = {}) {
     this.schema = options.schema ?? 'public';
@@ -63,8 +57,7 @@ export class PostgresDatabase {
     const { port1, port2 } = new MessageChannel();
     this.port = port1;
     const workerData: WorkerOptions = {
-      port: port2, signal: this.signal.buffer as SharedArrayBuffer, replyBuffer: this.replyBuffer,
-      pgPath, connectionString,
+      port: port2, signal: this.signal.buffer as SharedArrayBuffer, pgPath, connectionString,
       schema: this.schema, acquireAppLock: options.acquireAppLock ?? true, timeoutMs: this.timeoutMs,
       applicationName: options.applicationName ?? 'madar-nrcs',
     };
@@ -87,12 +80,6 @@ export class PostgresDatabase {
   }
 
   get open() { return !this.closed && Atomics.load(this.signal, 1) === 0; }
-  get committedInTransaction(): boolean { return this.txCommittedByQuery; }
-  takeFollowUpResult<R = Record<string, unknown>>(): PostgresResult<R> | undefined {
-    const value = this.lastFollowUpResult;
-    this.lastFollowUpResult = undefined;
-    return value as PostgresResult<R> | undefined;
-  }
 
   close() {
     if (this.closed) return;
@@ -108,38 +95,23 @@ export class PostgresDatabase {
     void this.worker.terminate().catch(() => {});
   }
 
-  private request(request: PostgresRequest): Extract<PostgresResponse, { ok: true }> {
+  private request(request: PostgresRequest): PostgresResult | undefined {
     if (!this.open) throw new PostgresError('CONNECTION_LOST');
     Atomics.store(this.signal, 0, 0);
-    Atomics.store(this.signal, 2, -1);
     this.port.postMessage(request);
     const deadline = performance.now() + (this.startupMigration ? 120_000 : this.timeoutMs);
     // An expired operation can have reached COMMIT, so never reconnect or replay here.
-    // Loop until signal[0] actually transitions: a delayed notify from the prior RPC
-    // can wake Atomics.wait while signal[0] is still 0 and signal[2] is -1.
-    while (Atomics.load(this.signal, 0) === 0) {
-      const remaining = deadline - performance.now();
-      if (remaining <= 0 || (Atomics.wait(this.signal, 0, 0, remaining) === 'timed-out' && Atomics.load(this.signal, 0) === 0)) {
-        this.dispose();
-        throw new PostgresError('WORKER_TIMEOUT');
-      }
+    if (Atomics.wait(this.signal, 0, 0, Math.max(0, deadline - performance.now())) === 'timed-out') {
+      this.dispose();
+      throw new PostgresError('WORKER_TIMEOUT');
     }
-    const inlineLen = Atomics.load(this.signal, 2);
+    // The futex notification can arrive before the posted reply becomes visible on the port.
     let response: PostgresResponse | undefined;
-    if (inlineLen > 0 && inlineLen <= PostgresDatabase.INLINE_REPLY_BYTES) {
-      try {
-        response = JSON.parse(this.replyView.toString('utf8', 0, inlineLen)) as PostgresResponse;
-      } catch {
-        response = undefined;
-      }
-    } else if (inlineLen <= 0) {
-      // Fallback MessagePort replies can become visible slightly after the futex notification.
-      while (performance.now() < deadline) {
-        response = receiveMessageOnPort(this.port)?.message as PostgresResponse | undefined;
-        if (response) break;
-        const remaining = deadline - performance.now();
-        if (remaining > 0) Atomics.wait(this.signal, 0, 1, Math.min(1, remaining));
-      }
+    while (performance.now() < deadline) {
+      response = receiveMessageOnPort(this.port)?.message as PostgresResponse | undefined;
+      if (response) break;
+      const remaining = deadline - performance.now();
+      if (remaining > 0) Atomics.wait(this.signal, 0, 1, Math.min(1, remaining));
     }
     if (!response) {
       this.dispose();
@@ -149,32 +121,13 @@ export class PostgresDatabase {
       if (response.code === 'CONNECTION_LOST') this.dispose();
       throw new PostgresError(response.code);
     }
-    return response;
+    return response.result;
   }
 
   exec(text: string) { this.request({ kind: 'exec', text }); }
 
-  query<T = Record<string, unknown>>(
-    text: string,
-    values: unknown[] = [],
-    rowMode?: 'array',
-    begin?: boolean,
-    extra?: { followUp?: { text: string; values: unknown[] }; commitIfValid?: boolean },
-  ): PostgresResult<T> {
-    this.lastFollowUpResult = undefined;
-    const response = this.request({
-      kind: 'query',
-      text,
-      values,
-      rowMode,
-      prepare: !this.startupMigration,
-      ...(begin && { begin: true }),
-      ...(extra?.followUp && { followUp: extra.followUp }),
-      ...(extra?.commitIfValid && { commitIfValid: true }),
-    });
-    this.lastFollowUpResult = response.followUpResult;
-    if (response.committed) this.txCommittedByQuery = true;
-    const result = response.result!;
+  query<T = Record<string, unknown>>(text: string, values: unknown[] = [], rowMode?: 'array'): PostgresResult<T> {
+    const result = this.request({ kind: 'query', text, values, rowMode })!;
     // MessagePort structured cloning turns Buffers into Uint8Arrays.
     for (const [index, field] of result.fields.entries()) {
       if (field.dataTypeID !== 17) continue; // bytea
@@ -188,15 +141,7 @@ export class PostgresDatabase {
   }
 
   prepare(text: string) {
-    let statement = PostgresDatabase.compiledStatements.get(text);
-    if (!statement) {
-      statement = compilePostgresStatement(text);
-      if (PostgresDatabase.compiledStatements.size >= 256) {
-        const oldest = PostgresDatabase.compiledStatements.keys().next().value;
-        if (oldest !== undefined) PostgresDatabase.compiledStatements.delete(oldest);
-      }
-      PostgresDatabase.compiledStatements.set(text, statement);
-    }
+    const statement = compilePostgresStatement(text);
     const execute = (...args: unknown[]) => this.query(statement.text, statement.bind(args));
     return {
       get: (...args: unknown[]) => execute(...args).rows[0],
@@ -242,51 +187,6 @@ export class PostgresDatabase {
         throw error;
       } finally {
         this.transactionDepth = depth;
-      }
-    };
-  }
-
-  transactionWithBegin<R = Record<string, unknown>, T = void>(
-    beginQuery: { text: string; values?: unknown[]; followUp?: { text: string; values: unknown[] } },
-    fn: (beginResult: PostgresResult<R>, followUpResult?: PostgresResult) => T,
-  ): () => T {
-    return (): T => {
-      const depth = this.transactionDepth;
-      const savepoint = `madar_nested_${depth}`;
-      if (depth) this.exec(`SAVEPOINT ${savepoint}`);
-      else this.txCommittedByQuery = false;
-      this.transactionDepth = depth + 1;
-      try {
-        const beginResult = this.query<R>(
-          beginQuery.text,
-          beginQuery.values ?? [],
-          undefined,
-          !depth,
-          !depth && beginQuery.followUp ? { followUp: beginQuery.followUp } : undefined,
-        );
-        const followUpResult = !depth && beginQuery.followUp ? this.takeFollowUpResult() : undefined;
-        const result = fn(beginResult, followUpResult);
-        if (result && typeof (result as { then?: unknown }).then === 'function') {
-          throw new Error('PostgreSQL transaction callbacks must be synchronous');
-        }
-        if (depth) {
-          this.exec(`RELEASE SAVEPOINT ${savepoint}`);
-        } else if (!this.txCommittedByQuery && this.query('COMMIT').command !== 'COMMIT') {
-          throw new Error('PostgreSQL rolled back the transaction');
-        }
-        return result;
-      } catch (error) {
-        if (depth) {
-          try { this.exec(`ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}`); }
-          catch { /* Preserve the original error, including an ambiguous commit. */ }
-        } else if (!this.txCommittedByQuery) {
-          try { this.exec('ROLLBACK'); }
-          catch { /* Preserve the original error, including an ambiguous commit. */ }
-        }
-        throw error;
-      } finally {
-        this.transactionDepth = depth;
-        if (!depth) this.txCommittedByQuery = false;
       }
     };
   }

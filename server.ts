@@ -58,10 +58,7 @@ async function main() {
     });
   }
 
-  const productionTaskSearch = await db.attestProductionTaskSearch(config);
-  if (config.indexedTaskSearchServing.mode !== 'off') logger.info('indexed-task-search-startup',
-    { enabled: !!productionTaskSearch, mode: config.indexedTaskSearchServing.mode });
-  const { app } = createApp(db, config, { evidenceLocalScorer, productionTaskSearch });
+  const { app } = createApp(db, config, { evidenceLocalScorer });
 
   if (!config.isProduction) {
     // Loaded lazily so production images do not need Vite.
