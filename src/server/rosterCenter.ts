@@ -1,51 +1,52 @@
-import { Router, type Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
+import { type Response, Router } from "express";
 import { z } from "zod";
+import { assignedWorkOnly } from "../shared/assignedWork";
+import { ENTITY_ID_PATTERN } from "../shared/collections";
+import { addDaysIso, stationTimeZone } from "../shared/dates";
 import {
-	departmentsOf,
 	departmentIdOf,
 	departmentStationIds,
+	departmentsOf,
 } from "../shared/departments";
-import { stationsOf } from "../shared/stations";
-import { rosterScope } from "../shared/rosterScope";
-import { assignedWorkOnly } from "../shared/assignedWork";
 import {
-	SHIFTS,
-	rosterHours,
-	rosterEntryError,
-	rosterEntryWindow,
-	rosterEntryId,
 	type RosterEntry,
+	rosterEntryError,
+	rosterEntryId,
+	rosterEntryWindow,
+	rosterHours,
+	SHIFTS,
 } from "../shared/roster";
+import {
+	DEFAULT_ROSTER_CENTER_POLICY,
+	type RosterCenterConflict,
+	type RosterCenterCoverage,
+	type RosterCenterDraft,
+	type RosterCenterPolicy,
+	type RosterCenterScope,
+	type RosterCenterWindow,
+	type RosterSwapRequest,
+} from "../shared/rosterCenter";
+import { periodRosterCoverage } from "../shared/rosterCoverage";
+import { leaveOverlapsShift } from "../shared/rosterLeaves";
 import {
 	projectRoster,
 	type RosterPlanRecord,
 	type RosterShiftType,
 } from "../shared/rosterPlans";
-import { addDaysIso, stationTimeZone } from "../shared/dates";
+import { rosterScope } from "../shared/rosterScope";
+import { stationsOf } from "../shared/stations";
 import { stationWall } from "../shared/stationTime";
-import { leaveOverlapsShift } from "../shared/rosterLeaves";
-import { periodRosterCoverage } from "../shared/rosterCoverage";
-import {
-	DEFAULT_ROSTER_CENTER_POLICY,
-	type RosterCenterPolicy,
-	type RosterCenterWindow,
-	type RosterCenterScope,
-	type RosterCenterDraft,
-	type RosterCenterConflict,
-	type RosterSwapRequest,
-} from "../shared/rosterCenter";
-import { ENTITY_ID_PATTERN } from "../shared/collections";
+import { canManageWorkLogScope } from "../shared/workLogScope";
 import type { User } from "../types";
-import { buildAuthContext, type AuthContext } from "./auth";
+import { type AuthContext, buildAuthContext } from "./auth";
+import { recordAuditEntry } from "./businessAudit";
 import type { NewsroomDatabase } from "./db";
 import { moduleAllowed, moduleAllowedForUser } from "./moduleAccess";
-import { canManageWorkLogScope } from "../shared/workLogScope";
-import { stationBindingVisible } from "./policy";
-import { projectDatabaseRoster } from "./rosterProjection";
-import { approvedRosterLeaves } from "./rosterLeaves";
-import { recordAuditEntry } from "./businessAudit";
 import { writeNotification } from "./notifications";
+import { stationBindingVisible } from "./policy";
+import { approvedRosterLeaves } from "./rosterLeaves";
+import { projectDatabaseRoster } from "./rosterProjection";
 import { changeBus } from "./sync";
 
 const id = z.string().regex(ENTITY_ID_PATTERN);
@@ -296,6 +297,21 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 		}
 		return out;
 	};
+	// A forecast is available only when the saved draft can be published atomically.
+	const publicationFailure = (
+		proposed: RosterEntry[],
+		issues: RosterCenterConflict[],
+	) => {
+		const currentDate = today();
+		if (issues.length || proposed.some((e) => e.date < currentDate))
+			return {
+				error: "توجد تعارضات أو أيام سابقة؛ راجع المسودة",
+				conflicts: issues,
+			};
+		if (proposed.some((e) => db.getRow("roster", e.id, true)))
+			return { error: "معرّف مناوبة موجود؛ أنشئ مناوبة جديدة" };
+		return null;
+	};
 	router.get("/", (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		const parsed = windowSchema.safeParse(req.query);
@@ -316,25 +332,7 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 			addDaysIso(w.to, 1),
 		);
 		const proposed = d?.status === "DRAFT" ? d.entries : [];
-		const coverage = [];
-		for (let date = w.from; date <= w.to; date = addDaysIso(date, 1)) {
-			if (p.workingDays.includes(new Date(date + "T00:00:00Z").getUTCDay())) {
-				const work = [...entries, ...proposed].filter((e) => e.date === date);
-				const planned = new Set(work.map((e) => e.userId)).size;
-				const available = new Set(
-					work
-						.filter(
-							(e) =>
-								matches(w, user(e.userId)) &&
-								!approvedLeaves.some(
-									(l) => l.userId === e.userId && leaveOverlapsShift(l, e),
-								),
-						)
-						.map((e) => e.userId),
-				).size;
-				coverage.push({ date, planned, available, minimum: p.minCoverage });
-			}
-		}
+		const issues = proposed.length ? conflicts(w, proposed) : [];
 		const plannedHours = entries.reduce((n, e) => {
 			const slot = rosterEntryWindow(e, zone());
 			return n + (slot ? (slot.end - slot.start) / 3600000 : 0);
@@ -348,41 +346,71 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 					start: s.start,
 					end: s.end,
 				}));
-		const periodEntries = [
-			...readSchedule({
-				...w,
-				from: addDaysIso(w.from, -1),
-				to: addDaysIso(w.to, 1),
-			}),
-			...proposed,
-		];
+		const periodEntries = readSchedule({
+			...w,
+			from: addDaysIso(w.from, -1),
+			to: addDaysIso(w.to, 1),
+		});
 		const eligible = new Set(staff.map((u) => u.id));
-		const periodCoverage = coverage.flatMap(({ date }) =>
-			periods.map((period) => ({
-				date,
-				shiftId: period.id,
-				label: period.label,
-				start: period.start,
-				end: period.end,
-				...periodRosterCoverage(
+		const measureCoverage = (
+			dailyEntries: RosterEntry[],
+			extendedEntries: RosterEntry[],
+		): RosterCenterCoverage => {
+			const coverage = [];
+			for (let date = w.from; date <= w.to; date = addDaysIso(date, 1)) {
+				if (!p.workingDays.includes(new Date(date + "T00:00:00Z").getUTCDay()))
+					continue;
+				const work = dailyEntries.filter((e) => e.date === date);
+				const planned = new Set(work.map((e) => e.userId)).size;
+				const available = new Set(
+					work
+						.filter(
+							(e) =>
+								eligible.has(e.userId) &&
+								!approvedLeaves.some(
+									(l) => l.userId === e.userId && leaveOverlapsShift(l, e),
+								),
+						)
+						.map((e) => e.userId),
+				).size;
+				coverage.push({ date, planned, available, minimum: p.minCoverage });
+			}
+			const periodCoverage = coverage.flatMap(({ date }) =>
+				periods.map((period) => ({
 					date,
-					period.start,
-					period.end,
-					periodEntries,
-					approvedLeaves,
-					eligible,
-				),
-				minimum: p.minCoverageByShift?.[period.id] ?? p.minCoverage,
-			})),
-		);
+					shiftId: period.id,
+					label: period.label,
+					start: period.start,
+					end: period.end,
+					...periodRosterCoverage(
+						date,
+						period.start,
+						period.end,
+						extendedEntries,
+						approvedLeaves,
+						eligible,
+					),
+					minimum: p.minCoverageByShift?.[period.id] ?? p.minCoverage,
+				})),
+			);
+			return { coverage, periodCoverage };
+		};
+		const confirmed = measureCoverage(entries, periodEntries);
+		const forecast =
+			proposed.length && !publicationFailure(proposed, issues)
+				? measureCoverage(
+						[...entries, ...proposed],
+						[...periodEntries, ...proposed],
+					)
+				: null;
 		res.json({
 			policy: p,
 			entries,
 			approvedLeaves,
 			draft: d,
-			coverage,
-			periodCoverage,
-			conflicts: conflicts(w, proposed),
+			...confirmed,
+			forecast,
+			conflicts: issues,
 			members: staff.map(compact),
 			shiftTypes,
 			swaps: swaps().filter(
@@ -524,13 +552,8 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 			)
 				return { error: "تغيرت المسودة؛ أعد تحميلها" };
 			const issues = conflicts(w, before.entries);
-			if (issues.length || before.entries.some((e) => e.date < today()))
-				return {
-					error: "توجد تعارضات أو أيام سابقة؛ راجع المسودة",
-					conflicts: issues,
-				};
-			if (before.entries.some((e) => db.getRow("roster", e.id, true)))
-				return { error: "معرّف مناوبة موجود؛ أنشئ مناوبة جديدة" };
+			const failure = publicationFailure(before.entries, issues);
+			if (failure) return failure;
 			for (const e of before.entries)
 				db.writeRow(
 					"roster",

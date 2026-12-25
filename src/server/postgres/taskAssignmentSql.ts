@@ -11,6 +11,13 @@ export const assignedTaskOwnerSql = `(CASE WHEN ${falsyTaskFieldSql('assigneeId'
  WHEN jsonb_typeof(data::jsonb->'assigneeId')='string' THEN data::jsonb->>'assigneeId' END) COLLATE "C"`;
 export const activeTaskSql = `collection='tasks' AND deleted=0 AND ${falsyTaskFieldSql('deletedAt')}`;
 
-export const assignedTaskLauncherCandidatesSql = `SELECT collection,id,data,position,version,rev,deleted
+const assignedTaskLauncherProjection = 'collection,id,data,position,version,rev,deleted';
+const assignedTaskLauncherTail = `
   FROM entities WHERE ${activeTaskSql} AND ${assignedTaskOwnerSql}=$1
   ORDER BY position ASC, id ASC`;
+export const assignedTaskLauncherCandidatesSql = `SELECT ${assignedTaskLauncherProjection}${assignedTaskLauncherTail}`;
+// The two scalar subqueries share this exact statement's MVCC snapshot. They
+// are only requested by an admitted shadow observer; no extra driver call.
+export const assignedTaskLauncherWitnessSql = `SELECT ${assignedTaskLauncherProjection},
+  (SELECT value FROM meta WHERE key='rev') AS pilot_revision,
+  (SELECT value FROM meta WHERE key='db_id') AS pilot_db_id${assignedTaskLauncherTail}`;

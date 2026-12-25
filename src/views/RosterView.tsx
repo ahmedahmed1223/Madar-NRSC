@@ -85,6 +85,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
   const [rosterDate, setRosterDate] = useState(initialToday);
   const labelDepartment = createDepartmentLabeler();
   const [planning, setPlanning] = useState(false);
+  const [planningStationChoice, setPlanningStationChoice] = useState(currentUser.stationId ?? '');
   const [weekStart, setWeekStart] = useState(() => weekStartOf(initialToday));
   const [dayIndex, setDayIndex] = useState<number | null>(null);
   const [selectedDepartment, setSelectedDepartment] = useState<string>(() => departmentIdOf(currentUser, departments));
@@ -154,6 +155,9 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
   const departmentStations = department ? departmentStationIds(department, departments) : undefined;
   const planningStations = stationList.filter(station => (!departmentStations || departmentStations.includes(station.id)) &&
     (currentUser.role === 'SUPER_ADMIN' || can('system.settings') || stationIds.has(station.id)));
+  const planningStationId = planningStations.find(item => item.id === planningStationChoice)?.id
+    ?? planningStations.find(item => item.id === currentUser.stationId)?.id ?? planningStations[0]?.id;
+  const selectPlanningStation = (id: string) => { if (planningStations.some(item => item.id === id)) setPlanningStationChoice(id); };
   const planningUsers = users.filter(user => departmentId && departmentIdOf(user, departments) === departmentId && scope.canManageMember(departmentId, user));
   const employeeOptions = [...new Map([
     ...users.filter(user => departmentId && departmentIdOf(user, departments) === departmentId &&
@@ -292,7 +296,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
     return <div className="min-w-0 space-y-4">
       <FilterTabs label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[...rosterTabs]} />
       <label className="grid min-w-0 max-w-md gap-1 text-sm font-semibold">القسم<select className="min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-3" value={departmentId ?? ''} onChange={async event => { const id = event.target.value; if (await confirmUnsavedDiscard(centerDirty)) setDepartmentId(id); }}>{managed.map(item => <option key={item.id} value={item.id}>{labelDepartment(item)}</option>)}</select></label>
-      <RosterCenterPanel key={department.id} departmentId={department.id} departmentName={labelDepartment(department)} stations={planningStations} preferredStationId={currentUser.stationId} zone={zone} viewerId={currentUser.id} onDirtyChange={setCenterDirty} onOpenRecurring={() => { setTab('roster'); setPlanning(true); }} />
+      <RosterCenterPanel key={department.id} departmentId={department.id} departmentName={labelDepartment(department)} stations={planningStations} preferredStationId={planningStationId} onStationChange={selectPlanningStation} zone={zone} viewerId={currentUser.id} onDirtyChange={setCenterDirty} onOpenRecurring={() => { setTab('roster'); setPlanning(true); }} />
     </div>;
   }
 
@@ -428,7 +432,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
       {canManage && <RosterLeavePanel key={currentUser.id + ':' + departmentId} query={leaveQuery} manager today={today} onChanged={refreshAvailability} />}
       {planning && department && <div id="roster-planning">
         <RosterPlanningPanel key={department.id} departmentId={department.id} departmentName={labelDepartment(department)} today={today}
-          stations={planningStations} preferredStationId={currentUser.stationId} users={planningUsers} />
+          stations={planningStations} preferredStationId={planningStationId} onStationChange={selectPlanningStation} users={planningUsers} />
       </div>}
 
       {(period === 'day' || period === 'week') && <section aria-label="مناوبات اليوم المختار" className={period === 'week' ? 'lg:hidden space-y-3' : 'space-y-3'}>

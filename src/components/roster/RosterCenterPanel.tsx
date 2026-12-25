@@ -25,6 +25,29 @@ const errorMessage = (reason: unknown) => reason instanceof Error ? reason.messa
 const endpoint = '/api/v1/roster-center';
 const sortRows = (rows: RosterEntry[]) => [...rows].sort((a, b) => a.date.localeCompare(b.date) || (rosterHours(a)?.start || '').localeCompare(rosterHours(b)?.start || '') || a.userName.localeCompare(b.userName, 'ar'));
 
+/** The strict draft API accepts assignment fields, never server-owned audit/projection metadata. */
+function draftEntryForWrite({ id, date, departmentId, stationId, userId, userName, shift, assignmentId, startTime, endTime, shiftLabel, isLead, notes }: RosterEntry) {
+  return { id, date, departmentId, stationId, userId, userName, shift, assignmentId, startTime, endTime, shiftLabel, isLead, notes };
+}
+
+type CoverageReading = RosterCenterResponse['coverage'][number];
+function CoverageCounts({ published, forecast }: { published: CoverageReading; forecast?: CoverageReading }) {
+  const shortage = published.minimum > 0 && published.available < published.minimum;
+  return <div className="min-w-0 space-y-2 text-sm">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="font-semibold">التغطية المنشورة <bdi dir="ltr" className="font-mono tabular-nums">{published.minimum > 0 ? published.available + '/' + published.minimum : published.available}</bdi></span>
+      <span className="text-slate-600">مجدول {published.planned}</span>
+      <strong className={'rounded-md px-2 py-1 text-xs ' + (shortage ? 'bg-amber-50 text-amber-900' : published.minimum > 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-700')}>
+        {shortage ? 'نقص تغطية' : published.minimum > 0 ? 'تغطية كافية' : 'دون حد أدنى'}
+      </strong>
+    </div>
+    {forecast && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2">
+      <span>بعد نشر المسودة <bdi dir="ltr" className="font-mono font-semibold tabular-nums">{forecast.minimum > 0 ? forecast.available + '/' + forecast.minimum : forecast.available}</bdi></span>
+      <span className="text-xs text-slate-600">مجدول {forecast.planned} · متوقّع فقط</span>
+      {forecast.minimum > 0 && forecast.available < forecast.minimum && <span className="text-xs text-amber-900">يبقى نقص في التغطية</span>}
+    </div>}
+  </div>;
+}
 function ShiftRows({ rows, empty, remove }: { rows: RosterEntry[]; empty: string; remove?: (id: string) => void }) {
   if (!rows.length) return <p className="py-4 text-sm text-slate-600">{empty}</p>;
   return <ul className="divide-y divide-slate-200">{sortRows(rows).map(row => {
@@ -37,11 +60,11 @@ function ShiftRows({ rows, empty, remove }: { rows: RosterEntry[]; empty: string
   })}</ul>;
 }
 
-export function RosterCenterPanel({ departmentId, departmentName, stations, preferredStationId, zone, viewerId, onOpenRecurring, onDirtyChange }: {
-  departmentId: string; departmentName: string; stations: Station[]; preferredStationId?: string; zone: string; viewerId: string; onOpenRecurring?: () => void; onDirtyChange: (dirty: boolean) => void;
+export function RosterCenterPanel({ departmentId, departmentName, stations, preferredStationId, onStationChange, zone, viewerId, onOpenRecurring, onDirtyChange }: {
+  departmentId: string; departmentName: string; stations: Station[]; preferredStationId?: string; onStationChange?: (id: string) => void; zone: string; viewerId: string; onOpenRecurring?: () => void; onDirtyChange: (dirty: boolean) => void;
 }) {
   const [stationChoice, setStationChoice] = useState(preferredStationId ?? '');
-  const station = stations.find(item => item.id === stationChoice) || stations[0];
+  const station = stations.find(item => item.id === (onStationChange ? preferredStationId : stationChoice)) || stations[0];
   const stationId = station?.id || '';
   const calendar = useRosterPeriod(zone);
   const { from, to } = calendar.range;
@@ -70,6 +93,18 @@ export function RosterCenterPanel({ departmentId, departmentName, stations, pref
   const savedName = draft?.status === 'DRAFT' ? draft.eventName || '' : '';
   const draftDirty = !!data && (JSON.stringify(draftRows) !== JSON.stringify(savedRows) || eventName !== savedName || adding);
   const policyDirty = !!data && !!policy && JSON.stringify(policy) !== JSON.stringify(data.policy);
+  const hasSavedDraft = savedRows.length > 0;
+  const forecast = data?.forecast ?? null;
+  const dailyForecast = new Map(forecast?.coverage.map(item => [item.date, item]));
+  const periodForecast = new Map(forecast?.periodCoverage.map(item => [item.date + ':' + item.shiftId, item]));
+  const publishBlock = !data?.canManagePolicy ? 'النشر من صلاحية مدير القسم؛ يمكنك حفظ المقترحات.'
+    : !isOnline ? 'اتصل بالخادم للنشر.'
+    : busy ? 'جارٍ التحقق من الخادم…'
+    : draftDirty ? 'احفظ تعديلات المسودة أولًا لإعادة التحقق من صلاحيتها.'
+    : !hasSavedDraft ? 'أضف مناوبات واحفظ المسودة أولًا.'
+    : data.conflicts.length ? 'عالج تعارضات المسودة قبل النشر.'
+    : !forecast ? 'المسودة غير صالحة للنشر حاليًا؛ حدّث البيانات وراجع المناوبات.'
+    : '';
   const dirty = draftDirty || policyDirty;
   const guard = useUnsavedChangesGuard(dirty);
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
@@ -160,13 +195,13 @@ export function RosterCenterPanel({ departmentId, departmentName, stations, pref
     } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
   if (!station) return <p className={panel}>لا توجد محطة متاحة لإدارة دوام هذا القسم.</p>;
-  return <section aria-labelledby="roster-center-title" className="min-w-0 space-y-4">
-    <header className="flex flex-wrap items-center justify-between gap-3">
+  return <section data-midone-workspace="roster" aria-labelledby="roster-center-title" className="min-w-0 space-y-4">
+    <header className="midone-roster-heading flex min-w-0 flex-wrap items-center justify-between gap-3">
       <div><h2 id="roster-center-title" className="flex items-center gap-2 text-lg font-bold"><CalendarDays size={21} className="text-blue-700" aria-hidden="true" />مركز دوام القسم</h2><p className="text-sm text-slate-600">{departmentName} · {station.name} · توقيت <bdi>{zone}</bdi></p></div>
       {onOpenRecurring && <button type="button" className={rosterButton} disabled={busy} onClick={() => void move(onOpenRecurring)}>الورديات والخطط المتكررة</button>}
     </header>
     <div className={panel + ' grid gap-3 lg:grid-cols-[minmax(9rem,1fr)_minmax(0,2fr)]'}>
-      <label className={rosterLabel}>محطة الدوام<select className={rosterInput} disabled={busy} value={stationId} onChange={event => { const id = event.target.value; void move(() => setStationChoice(id)); }}>{stations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label className={rosterLabel}>محطة الدوام<select className={rosterInput} disabled={busy} value={stationId} onChange={event => { const id = event.target.value; void move(() => { if (onStationChange) onStationChange(id); else setStationChoice(id); }); }}>{stations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <div className="min-w-0 space-y-2"><FilterTabs label="فترة مركز الدوام" tabs={[...periods]} active={calendar.period} onChange={value => void move(() => calendar.setPeriod(value))} />
         <div role="group" aria-label="التنقل بين فترات مركز الدوام" className="flex min-w-0 flex-wrap items-center gap-2"><button type="button" className={rosterButton} disabled={busy} aria-label="الفترة السابقة" onClick={() => void move(() => calendar.move(-1))}><ChevronRight size={18} /></button><span aria-live="polite" className="min-w-0 flex-1 text-center font-bold text-sm">{arabicDate(from)}{from !== to && ' – ' + arabicDate(to)}</span><button type="button" className={rosterButton} disabled={busy} aria-label="الفترة التالية" onClick={() => void move(() => calendar.move(1))}><ChevronLeft size={18} /></button><button type="button" disabled={busy} className={rosterButton} onClick={() => void move(calendar.reset)}>الفترة الحالية</button></div></div>
     </div>
@@ -197,10 +232,11 @@ export function RosterCenterPanel({ departmentId, departmentName, stations, pref
               {row.end < row.start && <p className="text-sm text-slate-600">تنتهي الوردية في اليوم التالي.</p>}
             </fieldset><div className="flex flex-wrap gap-2"><button className={rosterPrimary} type="submit" disabled={busy || !isOnline}>{bulk ? `إضافة ${bulkEmployees.length * bulkDates.length} مناوبة مقترحة` : 'إضافة للمسودة'}</button><button className={rosterButton} type="button" onClick={() => { setAdding(false); setBulk(false); }}>إلغاء</button></div>
           </form>}
-          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3"><button className={rosterButton} disabled={!draftDirty || adding || busy || !isOnline} type="button" onClick={() => void mutate('/draft', 'PUT', { ...scope, revision: draft?.revision ?? 0, entries: draftRows, eventName: eventName.trim() || undefined }, 'حُفظت المسودة وعادت من الخادم؛ راجع التعارضات قبل النشر.')}>حفظ مسودة</button>
-            <button className={rosterPrimary} disabled={!data.canManagePolicy || !draft || draft.status !== 'DRAFT' || draftDirty || busy || !isOnline || !draftRows.length || data.conflicts.length > 0} type="button" onClick={async () => { if (await confirmDialog({ title: 'نشر مناوبات القسم', message: `إضافة ${draftRows.length} مناوبة من المسودة إلى الجدول المنشور في ${departmentName} · ${station.name}؟`, confirmLabel: 'نشر المناوبات', focusCancel: true })) await mutate('/publish', 'POST', { ...scope, revision: draft?.revision }, 'أكد الخادم النشر وتم تحديث الجدول.'); }}><ClipboardCheck size={16} />نشر المناوبات</button>
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3"><button className={rosterButton} disabled={!draftDirty || adding || busy || !isOnline} type="button" onClick={() => void mutate('/draft', 'PUT', { ...scope, revision: draft?.revision ?? 0, entries: draftRows.map(draftEntryForWrite), eventName: eventName.trim() || undefined }, 'حُفظت المسودة وعادت من الخادم؛ راجع التعارضات قبل النشر.')}>حفظ مسودة</button>
+            <button className={rosterPrimary} disabled={!!publishBlock} type="button" onClick={async () => { if (await confirmDialog({ title: 'نشر مناوبات القسم', message: `إضافة ${draftRows.length} مناوبة من المسودة إلى الجدول المنشور في ${departmentName} · ${station.name}؟`, confirmLabel: 'نشر المناوبات', focusCancel: true })) await mutate('/publish', 'POST', { ...scope, revision: draft?.revision }, 'أكد الخادم النشر وتم تحديث الجدول.'); }}><ClipboardCheck size={16} />نشر المناوبات</button>
             {draftDirty && !adding && <button type="button" className={rosterButton} disabled={busy} onClick={() => { setDraftRows([...savedRows]); setEventName(savedName); }}>استعادة المسودة المحفوظة</button>}</div>
-          {data.conflicts.length > 0 && <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><h4 className="font-bold">تعارضات تمنع نشر المسودة</h4><ul className="mt-2 list-disc space-y-1 ps-5">{data.conflicts.map((item, index) => <li key={item.entryId + ':' + index}>{item.message}</li>)}</ul></div>}
+          <p className="text-sm text-slate-600" role="status">{publishBlock || 'المسودة جاهزة للنشر بعد تحقق الخادم؛ ستُضاف إلى جدول الدوام المنشور بعد تأكيدك.'}</p>
+          {data.conflicts.length > 0 && <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><h4 className="font-bold">تعارضات تمنع نشر المسودة</h4>{draftDirty && <p className="mt-1 text-xs">آخر مسودة محفوظة؛ احفظ التعديلات لإعادة التحقق.</p>}<ul className="mt-2 list-disc space-y-1 ps-5">{data.conflicts.map((item, index) => <li key={item.entryId + ':' + index}>{item.message}</li>)}</ul></div>}
         </div>
         <div className={panel}><h3 className="font-bold">الجدول المنشور</h3><p className="text-sm text-slate-600">هذا الجدول الفعلي المخطط، وليس سجل الحضور.</p><ShiftRows rows={filterEmployee ? data.entries.filter(item => item.userId === filterEmployee) : data.entries} empty="لا مناوبات منشورة في العرض المحدد." /></div>
       </div></>}
@@ -213,9 +249,29 @@ export function RosterCenterPanel({ departmentId, departmentName, stations, pref
           {data.canManagePolicy && <fieldset className="space-y-2"><legend className="font-semibold text-sm">تفويض إدارة الدوام في النطاق المحدد</legend><p className="text-xs text-slate-600">اختر موظفين للإشراف على مركز دوام القسم والمحطة فقط.</p><div className="grid max-h-56 gap-1 overflow-y-auto rounded-lg border border-slate-200 p-2 sm:grid-cols-2">{data.members.map(item => <label key={item.id} className="inline-flex min-h-11 min-w-0 items-center gap-2 break-words text-sm"><input type="checkbox" checked={policy.delegateUserIds.includes(item.id)} onChange={event => setPolicy({ ...policy, delegateUserIds: event.target.checked ? [...policy.delegateUserIds, item.id] : policy.delegateUserIds.filter(id => id !== item.id) })}/>{item.name}</label>)}</div></fieldset>}
         </fieldset>{!data.canManagePolicy && <p className="text-sm text-slate-600">هذه السياسة للقراءة فقط ضمن صلاحيتك.</p>}<button type="submit" className={rosterPrimary} disabled={!data.canManagePolicy || !policyDirty || busy || !isOnline}>حفظ سياسة الدوام</button>{policyDirty && <button type="button" className={rosterButton + ' ms-2'} disabled={busy} onClick={() => setPolicy(data.policy)}>إلغاء التغييرات</button>}
       </form>}
-      {tab === 'coverage' && <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"><section className={panel + ' space-y-3 xl:col-span-2'} aria-label="تقرير الدوام المخطط"><h3 className="font-bold">تقرير الفترة · البيانات المتاحة</h3><dl className="grid gap-3 divide-y divide-slate-200 sm:grid-cols-3 sm:divide-y-0 sm:divide-x"><div className="p-2"><dt className="text-sm text-slate-600">ساعات الدوام المخططة</dt><dd className="text-xl font-bold tabular-nums">{data.report.plannedHours}</dd></div><div className="p-2"><dt className="text-sm text-slate-600">ساعات الحضور الفعلية</dt><dd className="font-semibold">{data.report.actualHours ?? 'لا بيانات حضور موثقة'}</dd></div><div className="p-2"><dt className="text-sm text-slate-600">الإنجازات الموثقة</dt><dd className="text-lg font-bold tabular-nums">{(achievements?.key === key ? achievements.count : data.report.achievementCount) ?? 'غير متاح'}</dd></div></dl></section>
-        <section className={panel + ' space-y-3'}><h3 className="font-bold">التغطية اليومية والإجازات المعتمدة</h3><p className="text-sm text-slate-600">المتاحون حسب الجدول والإجازات؛ ليس تأكيد حضور.</p>{data.coverage.length ? <ul className="divide-y divide-slate-200">{data.coverage.map(item => <li key={item.date} className="grid gap-1 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><time dateTime={item.date} className="font-semibold">{arabicDate(item.date)}</time><div className="flex flex-wrap items-center gap-2 text-sm"><span>مخطط {item.planned}</span><span>متاح {item.available}</span><span>الحد {item.minimum}</span><strong className={'rounded px-2 py-1 ' + (item.available < item.minimum ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-800')}>{item.available < item.minimum ? 'نقص تغطية' : 'تغطية كافية'}</strong></div></li>)}</ul> : <p className="text-sm text-slate-600">لا أيام عمل في هذه الفترة بحسب السياسة المحددة.</p>}</section>
-        <section className={panel + ' space-y-3'} aria-label="تغطية فترات الورديات"><h3 className="font-bold">التغطية حسب الوردية</h3><p className="text-sm text-slate-600">أدنى تغطية متزامنة خلال كل فترة، بعد مراعاة الإجازات المعتمدة. هذا المؤشر تخطيطي وليس تسجيل حضور.</p>{data.periodCoverage.length ? <ul className="divide-y divide-slate-200">{data.periodCoverage.map(item => <li key={item.date + ':' + item.shiftId} className="grid min-w-0 gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><strong className="break-words">{item.label}</strong><p className="flex flex-wrap gap-2 text-xs text-slate-600"><time dateTime={item.date}>{arabicDate(item.date)}</time><bdi dir="ltr">{item.start} – {item.end}</bdi>{item.end < item.start && <span>حتى اليوم التالي</span>}</p></div><div className="flex flex-wrap items-center gap-2 text-sm"><span>مخطط {item.planned}</span><span>متاح {item.available}</span><span>الحد {item.minimum}</span><strong className={'rounded px-2 py-1 ' + (item.available < item.minimum ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-800')}>{item.available < item.minimum ? 'نقص تغطية' : 'تغطية كافية'}</strong></div></li>)}</ul> : <p className="text-sm text-slate-600">لا فترات عمل محددة في النطاق.</p>}</section></div>}
+      {tab === 'coverage' && <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"><section className={panel + ' space-y-3 xl:col-span-2'} aria-label="تقرير الدوام المخطط"><h3 className="font-bold">تقرير الفترة · البيانات المتاحة</h3><dl className="grid gap-3 divide-y divide-slate-200 sm:grid-cols-3 sm:divide-y-0 sm:divide-x"><div className="p-2"><dt className="text-sm text-slate-600">ساعات الدوام المخططة المنشورة</dt><dd className="text-xl font-bold tabular-nums">{data.report.plannedHours}</dd></div><div className="p-2"><dt className="text-sm text-slate-600">ساعات الحضور الفعلية</dt><dd className="font-semibold">{data.report.actualHours ?? 'لا بيانات حضور موثقة'}</dd></div><div className="p-2"><dt className="text-sm text-slate-600">الإنجازات الموثقة</dt><dd className="text-lg font-bold tabular-nums">{(achievements?.key === key ? achievements.count : data.report.achievementCount) ?? 'غير متاح'}</dd></div></dl></section>
+        {hasSavedDraft && <p role="status" className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 xl:col-span-2">
+          {forecast ? 'التوقعات أدناه مبنية على المسودة المحفوظة فقط، ولا تغيّر الجدول المنشور أو دوام الموظف قبل النشر.'
+            : data.conflicts.length ? 'لا توقع صالح للنشر بسبب تعارضات المسودة.'
+            : 'لا توقع صالح للنشر حاليًا؛ حدّث البيانات وراجع المسودة المحفوظة.'}
+        </p>}
+        <section className={panel + ' min-w-0 space-y-3'} aria-label="التغطية اليومية المنشورة">
+          <h3 className="font-bold">التغطية اليومية والإجازات المعتمدة</h3>
+          <p className="text-sm text-slate-600">عدد الموظفين المتاحين في الجدول المنشور بعد الإجازات المعتمدة، وليس تأكيد حضور.</p>
+          {data.coverage.length ? <ul className="divide-y divide-slate-200">{data.coverage.map(item => <li key={item.date} className="min-w-0 space-y-2 py-3">
+            <time dateTime={item.date} className="font-semibold">{arabicDate(item.date)}</time>
+            <CoverageCounts published={item} forecast={dailyForecast.get(item.date)} />
+          </li>)}</ul> : <p className="text-sm text-slate-600">لا أيام عمل في هذه الفترة بحسب السياسة المحددة.</p>}
+        </section>
+        <section className={panel + ' min-w-0 space-y-3'} aria-label="تغطية فترات الورديات">
+          <h3 className="font-bold">التغطية حسب الوردية</h3>
+          <p className="text-sm text-slate-600">أدنى تغطية متزامنة في الجدول المنشور خلال كل فترة بعد الإجازات المعتمدة؛ ليست تسجيل حضور.</p>
+          {data.periodCoverage.length ? <ul className="divide-y divide-slate-200">{data.periodCoverage.map(item => <li key={item.date + ':' + item.shiftId} className="grid min-w-0 gap-2 py-3 lg:grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)]">
+            <div className="min-w-0"><strong className="break-words">{item.label}</strong><p className="flex flex-wrap gap-2 text-xs text-slate-600"><time dateTime={item.date}>{arabicDate(item.date)}</time><bdi dir="ltr">{item.start} – {item.end}</bdi>{item.end < item.start && <span>حتى اليوم التالي</span>}</p></div>
+            <CoverageCounts published={item} forecast={periodForecast.get(item.date + ':' + item.shiftId)} />
+          </li>)}</ul> : <p className="text-sm text-slate-600">لا فترات عمل محددة في النطاق.</p>}
+        </section>
+      </div>}
       {tab === 'requests' && data.canManagePolicy && <RosterSwapList rows={data.swaps} manager userId={viewerId} online={isOnline} onChanged={() => setGeneration(value => value + 1)} onOpenDate={date => void move(() => { calendar.setDate(date); calendar.setPeriod('day'); setTab('planner'); })} />}
     </>}
   </section>;

@@ -27,7 +27,8 @@ import type { NewsArchiveFilters } from '../shared/newsArchive';
 import type { DatabaseTarget } from './databaseEngineState';
 import { streamPostgresSnapshot, transferDatabase, type TransferStore } from './databaseTransfer';
 import { PostgresDatabase } from './postgres/driver';
-import { assignedTaskLauncherCandidatesSql } from './postgres/taskAssignmentSql';
+import { assignedTaskLauncherCandidatesSql, assignedTaskLauncherWitnessSql } from './postgres/taskAssignmentSql';
+import type { TaskLauncherWitnessSink } from './taskLauncherReadFence';
 import { PostgresWritePool } from './postgres/writePool';
 import { commitPostgresLogin } from './postgres/login';
 import type { PersonalMutation } from './personalSyncMutation';
@@ -748,10 +749,25 @@ export class NewsroomDatabase {
   }
 
   /** Narrow assigned-only searches before fetching. Full rows still pass the caller's read policy. */
-  listTaskLauncherCandidates(assigneeId?: string): EntityRow[] {
+  listTaskLauncherCandidates(assigneeId?: string, witness?: TaskLauncherWitnessSink): EntityRow[] {
     const database = this.db;
     if (assigneeId === undefined || !(database instanceof PostgresDatabase)) return this.listCollection('tasks');
-    return database.query<RawEntityRow>(assignedTaskLauncherCandidatesSql, [assigneeId]).rows.map(this.decodeEntityRow);
+    if (!witness) return database.query<RawEntityRow>(assignedTaskLauncherCandidatesSql, [assigneeId]).rows.map(this.decodeEntityRow);
+    const generation = this.generation;
+    const schema = database.schema;
+    const rows = database.query<RawEntityRow & { pilot_revision: string | null; pilot_db_id: string | null }>(
+      assignedTaskLauncherWitnessSql, [assigneeId]).rows;
+    // Unavailable evidence, including a genuinely empty candidate set, leaves
+    // the canonical rows intact. Witness extraction never retries its SQL.
+    try {
+      const first = rows[0];
+      if (first?.pilot_revision && /^(0|[1-9][0-9]*)$/.test(first.pilot_revision) && first.pilot_db_id &&
+          schema && this.generation === generation && rows.every(row => row.pilot_revision === first.pilot_revision && row.pilot_db_id === first.pilot_db_id)) {
+        const dbId = this.storedSecrets.decodeMeta('db_id', first.pilot_db_id);
+        if (dbId) witness({ schema, generation, revision: first.pilot_revision, dbId });
+      }
+    } catch { /* The canonical projection does not depend on shadow evidence. */ }
+    return rows.map(this.decodeEntityRow);
   }
 
   workLogEntriesForFocusField(focusId: string): EntityRow[] {

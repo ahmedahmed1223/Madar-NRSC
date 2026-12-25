@@ -22,6 +22,7 @@ import { buildAuthContext, type AuthContext } from './auth';
 import { enqueueBlockedTaskAutomation, taskHasPublishedBlockedAutomation } from './taskAutomationRuntimeWorker';
 import type { NewsroomDatabase } from './db';
 import { canRead, POLICIES, stationBindingVisible, WriteKind } from './policy';
+import { canonicalLegacyRosterCopy } from '../shared/roster';
 import { airRecoveryWait, recoveryReasonError, type AirControlAction } from '../shared/onair';
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
 import { preparePersonalTask } from '../shared/personalTasks';
@@ -701,6 +702,16 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           };
         }
         if (collection === 'roster' && !after.deletedAt) {
+          // A rollback copy in 9.5 can carry an unused suffix field on a legacy base ID.
+          // Repair only the matching persisted row during an authorized explicit update.
+          if (kind === 'update' && before && !current?.deleted && !before.deletedAt &&
+              canonicalLegacyRosterCopy(before) !== before) {
+            const immutable = ['id', 'assignmentId', 'date', 'stationId', 'departmentId', 'shift',
+              'userId', 'startTime', 'endTime', 'shiftLabel'] as const;
+            if (immutable.some(field => after[field] !== before[field]))
+              throw new SyncReject('FORBIDDEN', 'لا يمكن تغيير هوية أو ساعات مناوبة منسوخة؛ راجع الدوام');
+            after = canonicalLegacyRosterCopy(after);
+          }
           // The person on duty must be a real, active colleague; their name comes from the server.
           const member = context.db.getRow('users', String(after.userId))?.d;
           if (!member || member.isActive === false) {

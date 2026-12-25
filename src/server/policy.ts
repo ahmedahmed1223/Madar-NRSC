@@ -30,7 +30,7 @@ import { bulletinError, findShow, formatError, isApprover, nextApprovalStep, can
 import { rosterEntryError, rosterEntryWindow } from '../shared/roster';
 import { rosterScope } from '../shared/rosterScope';
 import { projectRoster } from '../shared/rosterPlans';
-import { addDaysIso as addRosterDays } from '../shared/dates';
+import { addDaysIso as addRosterDays, stationTimeZone } from '../shared/dates';
 import { canReadRosterPlan, rosterPlanPolicy } from './rosterPlanPolicy';
 import type { CollectionName } from '../shared/collections';
 import { messageWorkMediaIds, type PrivateMessageMedia } from '../shared/messageActions';
@@ -1339,23 +1339,47 @@ export const POLICIES: Record<CollectionName, Policy> = {
     const settings = list?.('settings')[0];
     const scope = rosterScope(auth.user, auth.can, settings);
     const users = list?.('users') ?? [];
+    const binding = (entry: any) => entry?.stationId === '' ? undefined : entry?.stationId ?? undefined;
     const allowed = (entry: any, adding: boolean) => {
       const member = users.find(user => user.id === entry.userId);
-      return moduleAllowed(auth, 'planning', member?.stationId ?? undefined) &&
+      const station = binding(entry);
+      // An employee may move after a published assignment. Authorize both the stored
+      // assignment's station and the member's current scope rather than inferring the former.
+      return stationBindingVisible(auth, station, settings) &&
+        (station === undefined || moduleAllowed(auth, 'planning', station)) &&
+        moduleAllowed(auth, 'planning', member?.stationId ?? undefined) &&
         scope.canManageMember(entry.departmentId, member, adding);
     };
     if (before && !allowed(before, false)) return 'المناوبة الحالية خارج نطاق إدارتك';
-    if (kind === 'delete' || after?.deletedAt) return null;
+    if (kind === 'delete') return null;
+    if (before && binding(before) !== binding(after)) return 'لا يمكن تغيير محطة مناوبة قائمة؛ راجع جدول الدوام.';
+    const station = binding(after);
+    if (!before && station !== undefined &&
+        (!stationsOf(settings).some(site => site.id === station) || users.find(user => user.id === after?.userId)?.stationId !== station)) {
+      return 'المحطة غير متطابقة مع الموظف';
+    }
+    if (after?.deletedAt) return null;
     const error = rosterEntryError(after, departmentsOf(settings));
     if (error) return error;
     if (!allowed(after, true)) return 'صلاحياتك لا تسمح بإدارة مناوبات هذا الموظف في القسم';
     if (before && (before.startTime !== after.startTime || before.endTime !== after.endTime || before.shiftLabel !== after.shiftLabel)) return 'لا تُستبدل ساعات مناوبة قائمة؛ أنشئ مناوبة جديدة بعد مراجعة الجدول.';
-    if (after.startTime !== undefined && !before) {
-      const member = users.find(user=>user.id===after.userId);
-      if (after.stationId && member?.stationId !== after.stationId) return 'المحطة غير متطابقة مع الموظف';
-      const window = rosterEntryWindow(after);
-      const existing = projectRoster(list?.('roster') ?? [], list?.('rosterPlans') ?? [], users, addRosterDays(after.date,-1),addRosterDays(after.date,1),departmentsOf(settings));
-      if (existing.some(entry=>entry.id!==after.id && entry.userId===after.userId && ((entry.generatedFrom && entry.date===after.date && entry.departmentId===after.departmentId) || (()=>{const other=rosterEntryWindow(entry);return !!window && !!other && other.start<window.end && window.start<other.end;})()))) return 'المناوبة المخصصة تتعارض مع جدول الموظف الحالي؛ راجع الدوام قبل الإضافة.';
+    if (!before) {
+      const custom = after.startTime !== undefined;
+      const zone = stationTimeZone(settings?.defaultTimezone) ?? 'UTC';
+      const window = rosterEntryWindow(after, zone);
+      const previous = addRosterDays(after.date, -1), next = addRosterDays(after.date, 1);
+      const explicit = list?.('roster') ?? [];
+      const existing = custom
+        ? projectRoster(explicit, list?.('rosterPlans') ?? [], users, previous, next, departmentsOf(settings))
+        // Keep legacy ordinary-v-ordinary/recurring behavior, but never double-book a custom assignment.
+        : explicit.filter(entry => !entry.deletedAt && !entry.generatedFrom &&
+            entry.date >= previous && entry.date <= next && (entry.startTime !== undefined || entry.assignmentId !== undefined));
+      if (existing.some(entry => {
+        if (entry.id === after.id || entry.userId !== after.userId) return false;
+        if (custom && entry.generatedFrom && entry.date === after.date && entry.departmentId === after.departmentId) return true;
+        const other = rosterEntryWindow(entry, zone);
+        return !!window && !!other && other.start < window.end && window.start < other.end;
+      })) return 'المناوبة تتعارض مع جدول الموظف الحالي؛ راجع الدوام قبل الإضافة.';
     }
     return null;
   },

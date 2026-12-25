@@ -1,6 +1,6 @@
 import type { RosterEntry } from "./roster";
-import type { RosterShiftType } from "./rosterPlans";
 import type { ApprovedLeave } from "./rosterLeaves";
+import type { RosterShiftType } from "./rosterPlans";
 
 export type RosterCenterPolicy = {
 	mode: "fixed" | "rotational" | "flex" | "assignment";
@@ -75,26 +75,28 @@ export type RosterSwapResponse = {
 	ownEntries: RosterEntry[];
 	eligibleTargetEntries: RosterEntry[];
 };
-export type RosterCenterResponse = {
+export type RosterCenterCoverageDay = {
+	date: string;
+	planned: number;
+	available: number;
+	minimum: number;
+};
+export type RosterCenterCoveragePeriod = RosterCenterCoverageDay & {
+	shiftId: string;
+	label: string;
+	start: string;
+	end: string;
+};
+export type RosterCenterCoverage = {
+	coverage: RosterCenterCoverageDay[];
+	periodCoverage: RosterCenterCoveragePeriod[];
+};
+export type RosterCenterResponse = RosterCenterCoverage & {
 	policy: RosterCenterPolicy;
 	entries: RosterEntry[];
 	approvedLeaves: ApprovedLeave[];
-	coverage: {
-		date: string;
-		planned: number;
-		available: number;
-		minimum: number;
-	}[];
-	periodCoverage: {
-		date: string;
-		shiftId: string;
-		label: string;
-		start: string;
-		end: string;
-		planned: number;
-		available: number;
-		minimum: number;
-	}[];
+	/** Published coverage is authoritative. This optional projection assumes a valid saved draft is fully published. */
+	forecast: RosterCenterCoverage | null;
 	conflicts: RosterCenterConflict[];
 	draft: RosterCenterDraft | null;
 	swaps: RosterSwapRequest[];

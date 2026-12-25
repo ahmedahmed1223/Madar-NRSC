@@ -16,8 +16,8 @@ type Tab = 'plans' | 'shifts';
 type PlanDraft = { value: RosterPlan; mode: 'create' | 'edit' | 'revision'; versionOf?: RosterPlan };
 const TABS = [{ id: 'plans', label: 'خطط التكرار' }, { id: 'shifts', label: 'ساعات الورديات' }] as const;
 
-export function RosterPlanningPanel({ departmentId, departmentName, stations, preferredStationId, users, today }: {
-  departmentId: string; departmentName: string; stations: Station[]; preferredStationId?: string; users: User[]; today: string;
+export function RosterPlanningPanel({ departmentId, departmentName, stations, preferredStationId, onStationChange, users, today }: {
+  departmentId: string; departmentName: string; stations: Station[]; preferredStationId?: string; onStationChange?: (id: string) => void; users: User[]; today: string;
 }) {
   const [tab, setTab] = useState<Tab>('plans');
   const [stationChoice, setStationChoice] = useState(preferredStationId ?? '');
@@ -25,7 +25,7 @@ export function RosterPlanningPanel({ departmentId, departmentName, stations, pr
   const [shiftDraft, setShiftDraft] = useState<RosterShiftType | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const station = stations.find(item => item.id === stationChoice) ?? stations[0];
+  const station = stations.find(item => item.id === (onStationChange ? preferredStationId : stationChoice)) ?? stations[0];
   if (!station) return <p role="status" className={rosterPanel}>لا توجد محطة متاحة لإعداد الدوام لهذا القسم.</p>;
   const stationId = station.id;
   const records = apiService.getRosterPlans().filter(item => item.departmentId === departmentId && item.stationId === stationId);
@@ -104,7 +104,7 @@ export function RosterPlanningPanel({ departmentId, departmentName, stations, pr
         <div><h2 id="recurring-roster-heading" className="text-lg font-bold">إعدادات الدوام المتكرر</h2>
           <p className="mt-1 text-sm text-slate-600">{departmentName}</p></div>
         <label className={rosterLabel + ' min-w-36'}>محطة الخطة<select className={rosterInput} value={stationId} disabled={busy || Boolean(selected || shiftDraft)} onChange={event => {
-          setStationChoice(event.target.value); setError('');
+          const id = event.target.value; if (onStationChange) onStationChange(id); else setStationChoice(id); setError('');
         }}>{stations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       </header>
       <FilterTabs<Tab> label="إعدادات الدوام" active={tab} tabs={[...TABS]} onChange={next => { setTab(next); setError(''); }} />

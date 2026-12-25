@@ -1,3 +1,4 @@
+import type { AssignedTaskShadowPilot } from "./assignedTaskShadowPilot";
 import { assignedWorkOnly } from "../shared/assignedWork";
 import { isExtendedLauncherSource, LAUNCHER_CATALOG_SOURCES, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { Router, type RequestHandler } from "express";
@@ -10,7 +11,7 @@ import {
 	isCollectionName,
 } from "../shared/collections";
 
-import { releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from "./taskLauncherReadFence";
+import { releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp, type TaskLauncherWitnessSink } from "./taskLauncherReadFence";
 
 type TaskLauncherInput = Readonly<{ userId: string; dbId: string; sessionId: string; query: string }>;
 export type TaskLauncherTestReader = (input: TaskLauncherInput & Readonly<{
@@ -43,6 +44,7 @@ export function dataReadRouter(
 	taskLauncherTestAuthority?: TaskLauncherTestAuthority,
 	nativeTestReader?: NativeTaskLauncherTestReader,
 	indexedReader?: IndexedTaskLauncherReader,
+	shadowPilot?: AssignedTaskShadowPilot,
 ) {
 	const router = Router();
 	let testReaderOccupied = false;
@@ -184,7 +186,8 @@ export function dataReadRouter(
 				res.off("close", disconnect);
 			}
 		}
-		const hits = sync.searchTaskLauncher(auth, query);
+		const canonical = (witness?: TaskLauncherWitnessSink) => witness ? sync.searchTaskLauncher(auth, query, witness) : sync.searchTaskLauncher(auth, query);
+		const hits = shadowPilot ? shadowPilot.observe(auth, scope, query, canonical, res) : canonical();
 		if (!hits) throw error(403, "سياق البحث غير متاح");
 		res.json({ success: true, scope, query, hits });
 	});

@@ -1,4 +1,5 @@
 import path from 'path';
+import { parseAssignedTaskShadowLease } from './assignedTaskShadowLease';
 import { parseNewsDestinations } from './newsDestinations';
 import { approvedOgrafStudioUrl } from '../shared/ografStudioUrl';
 import { z } from 'zod';
@@ -83,6 +84,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     ENABLE_SQL_CONSOLE: bool(!isProduction),
     EXPERIMENTAL_TASK_BLOCKED_LEDGER: bool(false),
     EXPERIMENTAL_ASSIGNED_TASK_SEARCH: bool(false),
+    ASSIGNED_TASK_SEARCH_SHADOW_PILOT: z.string().optional(),
     EXPERIMENTAL_EVIDENCE_REPLAY: bool(false),
     MADAR_NEWS_DESTINATIONS: z.string().trim().optional(),
     MADAR_GRAPHICS_STUDIO_DRAFTS: bool(true),
@@ -265,6 +267,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       ? c.MADAR_OGRAF_WORKER_QUEUE : undefined,
     experimentalTaskBlockedLedger: !isProduction && c.EXPERIMENTAL_TASK_BLOCKED_LEDGER,
     experimentalAssignedTaskSearch: !isProduction && c.EXPERIMENTAL_ASSIGNED_TASK_SEARCH,
+    assignedTaskSearchShadowPilot: c.DATABASE_ENGINE === 'postgresql' && (c.LOG_LEVEL === 'info' || c.LOG_LEVEL === 'debug') &&
+      (isProduction || !c.EXPERIMENTAL_ASSIGNED_TASK_SEARCH)
+      ? parseAssignedTaskShadowLease(c.ASSIGNED_TASK_SEARCH_SHADOW_PILOT) : undefined,
     experimentalGraphicsStudioDrafts: c.MADAR_GRAPHICS_STUDIO_DRAFTS,
     graphicsUpstreamPilot: Boolean(graphicsStudioUrl) || isTest || env.NODE_ENV === 'development',
     experimentalEvidenceReplay: c.EXPERIMENTAL_EVIDENCE_REPLAY && (isTest || env.NODE_ENV === 'development' || env.NODE_ENV === 'staging'),

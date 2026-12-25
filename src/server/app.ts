@@ -1,3 +1,4 @@
+import { createDatabaseAssignedTaskShadowPilot } from './assignedTaskShadowPilot';
 import { rosterCenterRouter } from './rosterCenter';
 import { rosterLeavesRouter } from './rosterLeaves';
 import { randomUUID } from 'node:crypto';
@@ -777,8 +778,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       search: queueIndexedTaskLauncherReads(input => input.departmentScoped ? departmentSearch(input) : assignedSearch(input)),
     };
   })() : undefined;
+  const shadowPilot = !indexedSearch && db.engine === 'postgresql' && config.assignedTaskSearchShadowPilot
+    ? createDatabaseAssignedTaskShadowPilot(db, config.assignedTaskSearchShadowPilot, counts => logger.info('assigned-task-shadow-pilot', counts))
+    : undefined;
   app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message),
-    sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority, nativeTestReader, indexedReader));
+    sessionMiddleware(db, config), passwordChangeGuard(db), testReader, testAuthority, nativeTestReader, indexedReader, shadowPilot));
 
   app.get('/api/v1/saved-news-filters', requireAuth, requireModule('news'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');

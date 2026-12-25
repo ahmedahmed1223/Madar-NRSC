@@ -36,6 +36,17 @@ export interface RosterEntry {
 export const rosterEntryId = (e: Pick<RosterEntry, 'date' | 'departmentId' | 'shift' | 'userId' | 'assignmentId'>) =>
   [e.date, e.departmentId, e.shift, e.userId, ...(e.assignmentId ? [e.assignmentId] : [])].join(':');
 
+/** 9.5 copied unknown assignmentId properties while deriving the legacy base ID.
+ * Recognize only that exact compatible shape, without changing its stored identity.
+ */
+export function canonicalLegacyRosterCopy(entry: RosterEntry): RosterEntry {
+  if (typeof entry.assignmentId !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(entry.assignmentId) ||
+      typeof entry.stationId !== 'string' || !entry.stationId || entry.startTime === undefined || !rosterHours(entry) ||
+      typeof entry.shiftLabel !== 'string' || !entry.shiftLabel.trim() || shiftAtClock(entry.startTime) !== entry.shift) return entry;
+  const { assignmentId: _, ...legacy } = entry;
+  return entry.id === rosterEntryId(legacy) ? legacy : entry;
+}
+
 export const shiftName = (id: string) => SHIFTS.find((s) => s.id === id)?.name || id;
 
 export function previewRosterCopy(rows: RosterEntry[], start: string, departmentId?: string) {
@@ -44,11 +55,11 @@ export function previewRosterCopy(rows: RosterEntry[], start: string, department
   const copies: RosterEntry[] = [];
   const skipped: string[] = [];
   for (const { createdBy: _, ...row } of candidates) {
-    const copy = { ...row, date: addDaysIso(row.date, 7) };
+    const copy = { ...canonicalLegacyRosterCopy(row), date: addDaysIso(row.date, 7) };
     copy.id = rosterEntryId(copy);
     const slot = rosterEntryWindow(copy);
     const others = [...rows, ...copies].filter(e => !e.deletedAt && e.userId === copy.userId);
-    const match = others.find(e => rosterEntryId(e) === copy.id);
+    const match = others.find(e => rosterEntryId(canonicalLegacyRosterCopy(e)) === copy.id);
     const reason = row.generatedFrom ? 'ضمن خطة متكررة' : match
       ? JSON.stringify(rosterHours(match)) === JSON.stringify(rosterHours(copy)) && !!match.isLead === !!copy.isLead ? 'مطابقة' : 'تعارض'
       : !slot || others.some(e => {
