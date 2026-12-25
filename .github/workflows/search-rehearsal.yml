@@ -1,45 +1,23 @@
-name: Search load rehearsal
-
+name: Search WAL sync-method screening (diagnostic only)
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/search-rehearsal.yml'
-      - 'src/server/app.ts'
-      - 'src/server/auth.ts'
-      - 'src/server/dataRead.ts'
-      - 'src/server/db.ts'
-      - 'src/server/indexedTaskLauncherReader.ts'
-      - 'src/server/moduleAccess.ts'
-      - 'src/server/postgres/**'
-      - 'src/server/sync.ts'
-      - 'src/server/taskLauncherReadFence.ts'
-      - 'src/shared/arabicSearch.ts'
-      - 'src/shared/taskLauncherSearch.ts'
-      - 'tests/server/indexedTaskLauncher*.mjs'
-      - 'tests/server/indexedTaskLauncher*.ts'
   workflow_dispatch:
     inputs:
       extended:
-        description: '300-round stability trial for manual runs (all PR gates use 300)'
+        description: 'Explicit opt-in for isolated pg_test_fsync diagnostics'
         type: boolean
         default: false
-
 permissions:
   contents: read
-
-concurrency:
-  group: search-rehearsal-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  measure:
-    name: PostgreSQL 19 search load (${{ matrix.tasks }} tasks)
+  screen:
+    if: inputs.extended
+    name: Disposable PostgreSQL WAL filesystem screening (${{ matrix.replicate }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        tasks: [10000, 50000, 100000, 500000]
+        replicate: [1, 2]
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -51,37 +29,56 @@ jobs:
           - 5432/tcp
         options: >-
           --health-cmd "pg_isready -U madar_search -d madar_search"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26.13.1'
-          cache: npm
-      - run: npm ci
-      - name: Measure 50 accounts and verify the save budget
+      - name: Profile durable WAL sync on disposable PostgreSQL filesystem
         env:
-          MADAR_SEARCH_REHEARSAL: '1'
-          MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
-          MADAR_SEARCH_REHEARSAL_ROUNDS: ${{ (github.event_name == 'pull_request' || inputs.extended) && '300' || '60' }}
-          MADAR_SEARCH_ENFORCE_BUDGET: '1'
-          MADAR_SEARCH_COMPARE_REVISIONS: '1'
-          POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
+          PG_SERVICE_ID: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          git rev-parse HEAD | tee tested-commit.txt
-          node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
-          npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts | tee search-rehearsal.txt
+          [[ "$GITHUB_ACTIONS" == true && "$PG_SERVICE_ID" =~ ^[a-f0-9]{12,64}$ ]]
+          [[ "$(docker inspect --format '{{.Config.Image}}' "$PG_SERVICE_ID")" == postgres:19.0-trixie ]]
+          { echo "Source candidate: 4626fa372703643c94502f6c60e5181450b769b7"; echo "Diagnostic workflow SHA: $GITHUB_SHA"; uname -a; lscpu; free -m; } > wal-environment.txt
+          docker exec -i -u postgres -e PGPASSWORD=madar_search "$PG_SERVICE_ID" bash -seuo pipefail <<'PG_DIAG' | tee wal-fsync-all.txt
+          export LC_ALL=C PG_COLOR=never
+          psql=(psql -X -h 127.0.0.1 -p 5432 -v ON_ERROR_STOP=1 -U madar_search -d madar_search)
+          scalar() { "${psql[@]}" -Atqc "$1"; }
+          [[ "$(scalar "SELECT current_database()")" == madar_search ]]
+          [[ "$(scalar "SELECT current_setting('server_version_num')::int/10000")" == 19 ]]
+          [[ "$(scalar "SELECT current_setting('fsync')||':'||current_setting('full_page_writes')||':'||current_setting('synchronous_commit')")" == on:on:on ]]
+          before_method=$(scalar 'SHOW wal_sync_method')
+          "${psql[@]}" --csv -c "SELECT name,setting,unit,enumvals,source FROM pg_settings WHERE name IN ('server_version','fsync','full_page_writes','synchronous_commit','wal_sync_method','wal_compression','data_checksums','wal_log_hints','track_io_timing','track_wal_io_timing','wal_buffers','checkpoint_timeout','max_wal_size') ORDER BY name"
+          data=$(readlink -f -- "$(scalar 'SHOW data_directory')")
+          wal=$(readlink -f -- "$data/pg_wal")
+          test -d "$wal"
+          dev=$(stat -c %d -- "$wal")
+          base=''
+          for d in "$(dirname -- "$data")" "$data"; do
+            if [[ -d "$d" && -w "$d" && "$(stat -c %d -- "$d")" == "$dev" ]]; then base=$d; break; fi
+          done
+          [[ -n "$base" ]] || { echo 'No writable directory outside pg_wal on the same filesystem; no result'; exit 1; }
+          tmp=$(mktemp -d "$base/.madar-fsync.XXXXXXXX")
+          file="$tmp/probe.out"
+          cleanup() { rm -f -- "$file"; rmdir -- "$tmp"; }
+          trap cleanup EXIT
+          [[ "$(stat -c %d -- "$tmp")" == "$dev" ]]
+          echo "WAL filesystem: $(stat -f -c '%T' -- "$wal"); same device verified"
+          tool="$(dirname "$(command -v postgres)")/pg_test_fsync"
+          [[ -x "$tool" ]] || tool=$(command -v pg_test_fsync)
+          "$tool" -V
+          for round in 1 2 3; do
+            echo "=== ROUND $round $(date -u +%FT%TZ) ==="
+            "$tool" -s 5 -f "$file"
+            [[ "$round" == 3 ]] || sleep 5
+          done
+          [[ "$(scalar "SELECT current_setting('fsync')||':'||current_setting('full_page_writes')||':'||current_setting('synchronous_commit')")" == on:on:on ]]
+          [[ "$(scalar 'SHOW wal_sync_method')" == "$before_method" ]]
+          PG_DIAG
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: search-load-${{ matrix.tasks }}-${{ github.event.pull_request.head.sha || github.sha }}
+          name: wal-fsync-screen-${{ matrix.replicate }}-${{ github.sha }}
           path: |
-            tested-commit.txt
-            search-rehearsal.txt
-          retention-days: 14
+            wal-environment.txt
+            wal-fsync-all.txt
+          retention-days: 7
