@@ -4,6 +4,23 @@ export function browserHistoryIndex(): number | undefined {
   return Number.isSafeInteger(index) && index >= 0 ? index : undefined;
 }
 
+/** A native same-origin entry index also covers history written by an older
+ * Madar release. Do not compare a native index with an app-local counter. */
+export type BrowserHistoryPosition = { source: 'native' | 'madar'; index: number };
+export function browserHistoryPosition(): BrowserHistoryPosition | undefined {
+  // Optional browser Navigation API is used only to identify the position;
+  // actual history traversals continue through the existing History API.
+  const navigation = (window as Window & {
+    navigation?: { currentEntry?: { index?: number } | null };
+  }).navigation;
+  const nativeIndex = navigation?.currentEntry?.index;
+  if (typeof nativeIndex === 'number' && Number.isSafeInteger(nativeIndex) && nativeIndex >= 0) {
+    return { source: 'native', index: nativeIndex };
+  }
+  const index = browserHistoryIndex();
+  return index === undefined ? undefined : { source: 'madar', index };
+}
+
 /** A preview frame may disable history writes. Its controls still update React state. */
 export function writeBrowserHistory(mode: 'push' | 'replace', state: unknown, address?: string) {
   try {

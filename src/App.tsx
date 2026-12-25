@@ -74,7 +74,7 @@ import { MAX_NEWS_WORKSPACE_DRAFTS, readNewsWorkspace, writeNewsWorkspace, type 
 import { newId } from './shared/ids';
 import { workspaceLayoutFor } from './shared/workspaceLayout';
 import { SkeletonRows } from './components/common/SkeletonRows';
-import { browserAddress, browserHistoryIndex, writeBrowserHistory } from './services/browserHistory';
+import { browserAddress, browserHistoryIndex, browserHistoryPosition, writeBrowserHistory } from './services/browserHistory';
 import { navigateTo, routeChanged, setupCommand, type SetupCommand } from './services/uiEvents';
 import { TourHost } from './components/help/TourHost';
 import { PinnedNotesDock } from './components/notes/PinnedNotesDock';
@@ -113,7 +113,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const activeNavRef = useRef(activeNav);
   activeNavRef.current = activeNav;
   const permissionDirty = useRef(false);
-  const routeHistoryIndex = useRef(browserHistoryIndex());
+  const routeHistoryPosition = useRef(browserHistoryPosition());
   const settingsLeave = useRef<(() => Promise<boolean>) | null>(null);
   const settingsLeaving = useRef(false);
   const settingsLeavePending = useRef(false);
@@ -123,7 +123,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     if (settingsLeavePending.current) return true;
     const from = activeNavRef.current;
     const address = routePathRef.current;
-    const originIndex = routeHistoryIndex.current;
+    const origin = routeHistoryPosition.current;
     settingsLeavePending.current = true;
     void check().then(accepted => {
       if (check !== settingsLeave.current || activeNavRef.current !== from || routePathRef.current !== address) return;
@@ -131,14 +131,14 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         settingsLeaving.current = true;
         try { next(); } finally { settingsLeaving.current = false; }
       } else if (!sameScreenAddress(browserAddress(), address)) {
-        const targetIndex = browserHistoryIndex();
-        if (originIndex !== undefined && targetIndex !== undefined && originIndex !== targetIndex) {
+        const target = browserHistoryPosition();
+        if (origin && target && origin.source === target.source && origin.index !== target.index) {
           // Return to the still-existing entry, not a replacement for the prior tab.
-          window.history.go(originIndex - targetIndex);
+          window.history.go(origin.index - target.index);
         } else {
           // Legacy or external entry without the SPA's index: keep the visible draft safe.
           writeBrowserHistory('replace', { nrcsRoute: address }, address);
-          routeHistoryIndex.current = browserHistoryIndex();
+          routeHistoryPosition.current = browserHistoryPosition();
         }
       }
     }).finally(() => { settingsLeavePending.current = false; });
@@ -689,7 +689,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   useEffect(() => {
     const currentAddress = browserAddress();
     if (browserHistoryIndex() === undefined) writeBrowserHistory('replace', window.history.state, currentAddress);
-    routeHistoryIndex.current = browserHistoryIndex();
+    routeHistoryPosition.current = browserHistoryPosition();
     const target = notificationAddress(currentAddress);
     if (target) writeBrowserHistory('replace', window.history.state, target);
     // Deep link (address typed, bookmarked, reloaded or from a notification): open that screen.
@@ -1112,7 +1112,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     previousRoute.current = routePath;
     if (sameScreenAddress(browserAddress(), routePath)) {
       replaceNextRoute.current = false;
-      routeHistoryIndex.current = browserHistoryIndex();
+      routeHistoryPosition.current = browserHistoryPosition();
       return;
     }
     if (replaceNextRoute.current) {
@@ -1125,12 +1125,12 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         if (pendingRoute.current === routePath) {
           pendingRoute.current = null;
           writeBrowserHistory('push', { nrcsRoute: routePath }, routePath);
-          routeHistoryIndex.current = browserHistoryIndex();
+          routeHistoryPosition.current = browserHistoryPosition();
         }
       }, 400);
       return () => window.clearTimeout(t);
     } else writeBrowserHistory('push', { nrcsRoute: routePath }, routePath);
-    routeHistoryIndex.current = browserHistoryIndex();
+    routeHistoryPosition.current = browserHistoryPosition();
   }, [routePath]);
   useEffect(() => {
     const onPop = () => {
@@ -1138,13 +1138,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         const path = pendingRoute.current;
         pendingRoute.current = null;
         writeBrowserHistory('push', { nrcsRoute: path }, path);
-        routeHistoryIndex.current = browserHistoryIndex();
+        routeHistoryPosition.current = browserHistoryPosition();
         return;
       }
       // Entries a form page added share the screen's address; the form handles those itself.
       const address = browserAddress();
       if (window.history.state?.nrcsFormPage) return;
-      if (sameScreenAddress(address, routePathRef.current)) { routeHistoryIndex.current = browserHistoryIndex(); return; }
+      if (sameScreenAddress(address, routePathRef.current)) { routeHistoryPosition.current = browserHistoryPosition(); return; }
       openLinkRef.current(notificationAddress(address) || address);
     };
     window.addEventListener('popstate', onPop);
