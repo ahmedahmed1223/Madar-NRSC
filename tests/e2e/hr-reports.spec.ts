@@ -49,7 +49,7 @@ test('HR reports stay inside the manager station, distinguish published/forecast
     others.push(manager);
     const p = manager.page;
     await p.goto('/reports');
-    const entry = p.getByRole('group',{name:'تقارير أخرى'}).getByRole('button',{name:'الموارد البشرية',exact:true});
+    const entry = p.getByRole('navigation',{name:'أقسام التقارير'}).getByRole('button',{name:'الموارد البشرية',exact:true});
     await expect(entry).toBeVisible(); await entry.click();
     await expect(p.getByRole('heading',{name:'تقارير الموارد البشرية'})).toBeVisible();
     const filter=p.getByRole('region',{name:'نطاق تقرير الموارد البشرية'});

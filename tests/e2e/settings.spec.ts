@@ -44,7 +44,7 @@ test('the setup wizard stays open and Back returns to its launching screen', asy
     await expect(wizard.getByLabel('اسم المؤسسة *')).not.toHaveValue('');
     await wizard.getByRole('button', { name: 'رجوع', exact: true }).click();
     await expect(openSetup).toBeVisible();
-    await expect(page).toHaveURL(/\/settings$/);
+    await expect(page).toHaveURL(/\/settings\/data$/);
 
     await page.evaluate(() => {
       Object.defineProperty(window.history, 'pushState', {
@@ -57,7 +57,7 @@ test('the setup wizard stays open and Back returns to its launching screen', asy
       await expect(wizard.getByLabel('اسم المؤسسة *')).not.toHaveValue('');
       await wizard.getByRole('button', { name: 'رجوع', exact: true }).click();
       await expect(openSetup).toBeVisible();
-      await expect(page).toHaveURL(/\/settings$/);
+      await expect(page).toHaveURL(/\/settings\/data$/);
     } finally {
       await page.evaluate(() => Reflect.deleteProperty(window.history, 'pushState'));
     }

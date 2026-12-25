@@ -53,7 +53,7 @@ test('the direct system monitor link keeps the existing permission boundary', as
     await expect(administrator.page.getByRole('region', { name: 'مراقبة النظام' })).toBeVisible();
     await expect(administrator.page).toHaveURL(/\/settings\/monitor$/);
     await administrator.page.getByRole('navigation', { name: 'أقسام الإعدادات' }).getByRole('button', { name: /المؤسسة والفريق/ }).click();
-    await expect(administrator.page).toHaveURL(/\/settings$/);
+    await expect(administrator.page).toHaveURL(/\/settings\/station$/);
     await administrator.page.goBack();
     await expect(administrator.page.getByRole('region', { name: 'مراقبة النظام' })).toBeVisible();
 

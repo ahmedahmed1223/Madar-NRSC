@@ -128,6 +128,7 @@ interface SettingsViewProps {
   /** Section to open with (e.g. 'sources' from the wires screen); wins over the remembered one. */
   initialSection?: SettingsSection;
   onSectionChange?: (section: SettingsSection) => void;
+  settingsLeave?: React.RefObject<(() => Promise<boolean>) | null>;
   workLogOnly?: boolean;
   /** Source row to highlight, scroll to and open the feed editor of (with initialSection 'sources'). */
   focusSourceId?: string | null;
@@ -172,6 +173,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenSystemTool,
   initialSection,
   onSectionChange,
+  settingsLeave,
   workLogOnly = false,
   focusSourceId,
 }) => {
@@ -181,34 +183,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const canManageAi = RbacService.hasPermission(currentSettingsUser, 'system.settings') &&
     ['ADMIN', 'SUPER_ADMIN'].includes(currentSettingsUser?.role ?? '');
   const [stagedForms] = useState(() => new Map<symbol, SettingsFormState>());
-  const [section, setSection] = useState<SettingsSection>(() => {
+  const canChoose = (value: unknown): value is SettingsSection =>
+    isSettingsSection(value) && (!workLogOnly || value === 'workLog') &&
+    (value !== 'workLog' || canManageWorkLog) && (value !== 'ai' || canManageAi) &&
+    (value !== 'ograf' || canManageOgraf);
+  const defaultSection = (): SettingsSection => {
     if (workLogOnly) return 'workLog';
-    if (isSettingsSection(initialSection) && (initialSection !== 'ai' || canManageAi) && (initialSection !== 'ograf' || canManageOgraf)) return initialSection;
-    // Back from a cloud provider's consent page (see StorageSettings).
     if (new URLSearchParams(window.location.search).has('storage') || getStorageTabForHash(window.location.hash)) return 'storage';
     try {
       const saved = localStorage.getItem(SETTINGS_SECTION_KEY);
-      return isSettingsSection(saved) && (saved !== 'workLog' || canManageWorkLog) && (saved !== 'ai' || canManageAi) && (saved !== 'ograf' || canManageOgraf) ? saved : 'system';
-    } catch {
-      return 'system';
-    }
-  });
-  // A section asked for by another screen wins over the remembered one, and becomes the remembered one.
+      if (canChoose(saved)) return saved;
+    } catch { /* Private mode. */ }
+    return 'system';
+  };
+  // The root entry keeps its original selection during Back/Forward, rather than
+  // silently changing to whichever subsection was visited most recently.
+  const [rootSection] = useState(defaultSection);
+  const [section, setSection] = useState<SettingsSection>(() =>
+    canChoose(initialSection) ? initialSection : rootSection);
+  // An explicit, authorized address wins over the remembered selection.
   useEffect(() => {
-    if (!isSettingsSection(initialSection) || (initialSection === 'ai' && !canManageAi) || (initialSection === 'ograf' && !canManageOgraf)) return;
-    setSection(initialSection);
-    try {
-      localStorage.setItem(SETTINGS_SECTION_KEY, initialSection);
-    } catch {
-      // Private mode: the choice lasts for this visit only.
-    }
-  }, [initialSection, canManageAi, canManageOgraf]);
+    const next = canChoose(initialSection) ? initialSection : canChoose(rootSection) ? rootSection : workLogOnly ? 'workLog' : 'system';
+    setSection(next);
+    try { localStorage.setItem(SETTINGS_SECTION_KEY, next); } catch { /* Private mode. */ }
+  }, [initialSection, canManageAi, canManageOgraf, canManageWorkLog, workLogOnly, rootSection]);
   const settingsGrid = useRef<HTMLDivElement>(null);
   const settingsContent = useRef<HTMLDivElement>(null);
   const sectionPrompt = useRef(false);
-  const chooseSection = async (next: SettingsSection) => {
-    if (sectionPrompt.current || (workLogOnly && next !== 'workLog') || (next === 'workLog' && !canManageWorkLog) || (next === 'ai' && !canManageAi) || (next === 'ograf' && !canManageOgraf)) return false;
-    if (next === section) return true;
+  const prepareSectionLeave = async () => {
+    if (sectionPrompt.current) return false;
     const forms = Array.from(stagedForms.values());
     if (saving || forms.some(form => form.saving)) {
       notify({ type: 'info', message: 'انتظر تأكيد الحفظ قبل الانتقال إلى قسم آخر.' });
@@ -227,13 +230,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     if (dirty) resetGeneral();
     forms.forEach(form => { if (form.dirty) form.discard(); });
+    return true;
+  };
+  const chooseSection = async (next: SettingsSection) => {
+    if (!canChoose(next) || sectionPrompt.current) return false;
+    if (next === section) { onSectionChange?.(next); return true; }
+    if (!await prepareSectionLeave()) return false;
     setSection(next);
     onSectionChange?.(next);
-    try {
-      localStorage.setItem(SETTINGS_SECTION_KEY, next);
-    } catch {
-      // Private mode: the choice lasts for this visit only.
-    }
+    try { localStorage.setItem(SETTINGS_SECTION_KEY, next); } catch { /* Private mode. */ }
     return true;
   };
   const initialSettings = useMemo(() => apiService.getSettings(), []);
@@ -326,6 +331,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     draft.clearDraft({ ...baseline, origin: baseline });
     setGeneralError(null); setIsSaved(false);
   };
+  // The same guard protects sidebar links and native browser history. Keep the
+  // registered function stable while it reads the latest draft and subform states.
+  const latestLeave = useRef(prepareSectionLeave);
+  latestLeave.current = prepareSectionLeave;
+  React.useLayoutEffect(() => {
+    if (!settingsLeave) return;
+    const check = () => latestLeave.current();
+    settingsLeave.current = check;
+    return () => { if (settingsLeave.current === check) settingsLeave.current = null; };
+  }, [settingsLeave]);
   const [backupMsg, setBackupMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   // Search & Filter Categories

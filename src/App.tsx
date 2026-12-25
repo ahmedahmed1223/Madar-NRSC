@@ -59,7 +59,7 @@ import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 
 import { DashboardView, WiresView, MonitorRoomView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
 import { CgNewsroomView, PreparationStudioView, WorkFocusView, WorkLogView } from './components/layout/appViews';
-import type { SettingsSection } from './views/SettingsView';
+import { isSettingsSection, type SettingsSection } from './shared/settingsNavigation';
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
 import { NewsroomIntercomDrawer } from './components/common/NewsroomIntercomDrawer';
@@ -74,7 +74,7 @@ import { MAX_NEWS_WORKSPACE_DRAFTS, readNewsWorkspace, writeNewsWorkspace, type 
 import { newId } from './shared/ids';
 import { workspaceLayoutFor } from './shared/workspaceLayout';
 import { SkeletonRows } from './components/common/SkeletonRows';
-import { browserAddress, writeBrowserHistory } from './services/browserHistory';
+import { browserAddress, browserHistoryIndex, writeBrowserHistory } from './services/browserHistory';
 import { navigateTo, routeChanged, setupCommand, type SetupCommand } from './services/uiEvents';
 import { TourHost } from './components/help/TourHost';
 import { PinnedNotesDock } from './components/notes/PinnedNotesDock';
@@ -113,6 +113,37 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const activeNavRef = useRef(activeNav);
   activeNavRef.current = activeNav;
   const permissionDirty = useRef(false);
+  const routeHistoryIndex = useRef(browserHistoryIndex());
+  const settingsLeave = useRef<(() => Promise<boolean>) | null>(null);
+  const settingsLeaving = useRef(false);
+  const settingsLeavePending = useRef(false);
+  const guardSettingsLeave = (next: () => void) => {
+    const check = settingsLeave.current;
+    if (!check || settingsLeaving.current) return false;
+    if (settingsLeavePending.current) return true;
+    const from = activeNavRef.current;
+    const address = routePathRef.current;
+    const originIndex = routeHistoryIndex.current;
+    settingsLeavePending.current = true;
+    void check().then(accepted => {
+      if (check !== settingsLeave.current || activeNavRef.current !== from || routePathRef.current !== address) return;
+      if (accepted) {
+        settingsLeaving.current = true;
+        try { next(); } finally { settingsLeaving.current = false; }
+      } else if (!sameScreenAddress(browserAddress(), address)) {
+        const targetIndex = browserHistoryIndex();
+        if (originIndex !== undefined && targetIndex !== undefined && originIndex !== targetIndex) {
+          // Return to the still-existing entry, not a replacement for the prior tab.
+          window.history.go(originIndex - targetIndex);
+        } else {
+          // Legacy or external entry without the SPA's index: keep the visible draft safe.
+          writeBrowserHistory('replace', { nrcsRoute: address }, address);
+          routeHistoryIndex.current = browserHistoryIndex();
+        }
+      }
+    }).finally(() => { settingsLeavePending.current = false; });
+    return true;
+  };
   const graphicsLeave = useRef<(() => Promise<boolean>) | null>(null);
   const graphicsLeaving = useRef(false);
   const guardGraphicsLeave = (next: () => void) => {
@@ -173,6 +204,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     return true;
   };
   const setActiveNav = (target: string) => {
+    if (target !== activeNavRef.current && guardSettingsLeave(() => setActiveNav(target))) return;
     if (target !== activeNavRef.current && guardGraphicsLeave(() => setActiveNav(target))) return;
     if (activeNavRef.current === 'on-air' && guardAirSwitch(target, () => setActiveNavState(target))) return;
     if (target === activeNavRef.current || !permissionDirty.current) { setActiveNavState(target); return; }
@@ -605,6 +637,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const openLink = (nav: string, skipAirPrompt = false) => {
     const route = parsePath(nav);
     const { view, id } = route;
+    if (!sameScreenAddress(routeToPath({ nav: view, focusId: id }), routePathRef.current) && guardSettingsLeave(() => openLinkRef.current(nav, skipAirPrompt))) return;
     if (!skipAirPrompt && !permissionDirty.current && guardAirSwitch(view, () => openLinkRef.current(nav, true))) return;
     if ((view !== 'media' || id !== 'graphics-studio') && guardGraphicsLeave(() => openLinkRef.current(nav, skipAirPrompt))) return;
     const sameNews = view === 'news' && id === selectedNewsItem?.id;
@@ -655,6 +688,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   openLinkRef.current = openLink;
   useEffect(() => {
     const currentAddress = browserAddress();
+    if (browserHistoryIndex() === undefined) writeBrowserHistory('replace', window.history.state, currentAddress);
+    routeHistoryIndex.current = browserHistoryIndex();
     const target = notificationAddress(currentAddress);
     if (target) writeBrowserHistory('replace', window.history.state, target);
     // Deep link (address typed, bookmarked, reloaded or from a notification): open that screen.
@@ -1077,6 +1112,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     previousRoute.current = routePath;
     if (sameScreenAddress(browserAddress(), routePath)) {
       replaceNextRoute.current = false;
+      routeHistoryIndex.current = browserHistoryIndex();
       return;
     }
     if (replaceNextRoute.current) {
@@ -1089,10 +1125,12 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         if (pendingRoute.current === routePath) {
           pendingRoute.current = null;
           writeBrowserHistory('push', { nrcsRoute: routePath }, routePath);
+          routeHistoryIndex.current = browserHistoryIndex();
         }
       }, 400);
       return () => window.clearTimeout(t);
     } else writeBrowserHistory('push', { nrcsRoute: routePath }, routePath);
+    routeHistoryIndex.current = browserHistoryIndex();
   }, [routePath]);
   useEffect(() => {
     const onPop = () => {
@@ -1100,11 +1138,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         const path = pendingRoute.current;
         pendingRoute.current = null;
         writeBrowserHistory('push', { nrcsRoute: path }, path);
+        routeHistoryIndex.current = browserHistoryIndex();
         return;
       }
       // Entries a form page added share the screen's address; the form handles those itself.
       const address = browserAddress();
-      if (window.history.state?.nrcsFormPage || sameScreenAddress(address, routePathRef.current)) return;
+      if (window.history.state?.nrcsFormPage) return;
+      if (sameScreenAddress(address, routePathRef.current)) { routeHistoryIndex.current = browserHistoryIndex(); return; }
       openLinkRef.current(notificationAddress(address) || address);
     };
     window.addEventListener('popstate', onPop);
@@ -1402,10 +1442,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         onAir={['onair', 'on-air', 'studio', 'studio-screen', 'wallboard'].includes(activeNav)}
         readingDetail={activeNav === 'announcements' && !!focusId}
         onOpen={openLink} settingsOpen={tickerSettings} setSettingsOpen={setTickerSettings}
-        onManageSources={() => {
-          openLink('/settings');
-          setSettingsTarget({ section: 'sources' });
-        }} />
+        onManageSources={() => openLink('/settings/sources')} />
 
       <div className="app-body flex flex-1 overflow-hidden relative">
         {/* Main Application Sidebar */}
@@ -1621,10 +1658,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 sources={sources}
                 canCreateNews={RbacService.hasPermission(currentUser, 'news.create')}
                 onConvert={handleConvertWire}
-                onSources={RbacService.canOpenScreen(currentUser, 'settings') ? () => {
-                  setSettingsTarget({ section: 'sources' });
-                  setActiveNav('settings');
-                } : undefined}
+                onSources={RbacService.canOpenScreen(currentUser, 'settings') ? () => openLink('/settings/sources') : undefined}
               />
             )}
 
@@ -1637,8 +1671,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onConvert={handleConvertWire}
                 onOpenNews={handleEditNewsClick}
                 onOpenSettings={(section, sourceId) => {
-                  setSettingsTarget(section ? { section: section as SettingsSection, sourceId } : null);
-                  setActiveNav('settings');
+                  setSettingsTarget(isSettingsSection(section) ? { section, sourceId } : null);
+                  openLink(isSettingsSection(section) ? routeToPath({ nav: 'settings', focusId: section }) : '/settings');
                 }}
                 onOpenAlerts={() => setActiveNav('alerts')}
                 focusWireId={focusId}
@@ -1886,6 +1920,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'reports' && (
               <ReportsView
                 onOpenNews={id => openLink(`/news/${encodeURIComponent(id)}`)}
+                reportSection={focusId}
                 episodes={episodes}
                 guests={guests}
                 categories={categories}
@@ -1917,12 +1952,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onDeleteSource={handleDeleteSource}
                 onOpenUsers={() => setActiveNav('users')}
                 onOpenSystemTool={tool => openLink(tool)}
+                settingsLeave={settingsLeave}
                 initialSection={activeNav === 'work-log-settings' || focusId === 'workLog' ? 'workLog' :
-                  focusId === 'monitor' || focusId === 'cg' || focusId === 'bulletins' || focusId === 'programme-types' || focusId === 'ai' ? focusId : settingsTarget?.section}
+                  isSettingsSection(focusId) ? focusId : settingsTarget?.section}
                 workLogOnly={!RbacService.canOpenScreen(currentUser, 'settings')}
                 onSectionChange={section => {
-                  if (activeNav === 'work-log-settings' && section !== 'workLog') setActiveNav('settings');
-                  setFocusId(section === 'monitor' || section === 'workLog' || section === 'cg' || section === 'bulletins' || section === 'programme-types' || section === 'ai' ? section : null);
+                  if (activeNav === 'work-log-settings' && section !== 'workLog') setActiveNavState('settings'); // SettingsView already confirmed the switch.
+                  setFocusId(section);
                   setSettingsTarget(null);
                 }}
                 focusSourceId={settingsTarget?.sourceId}

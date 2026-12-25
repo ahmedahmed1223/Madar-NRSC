@@ -3,7 +3,8 @@ import { Activity, BrainCircuit, Building2, CalendarClock, Cloud, FileText, Hard
 import { matchesRecordQuery } from '../../shared/search';
 import { useUiStyle } from '../../hooks/useUiStyle';
 
-export type SettingsSection = 'cg' | 'ograf' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'bulletins' | 'programme-types' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'ai' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
+import { isSettingsSection, type SettingsSection } from '../../shared/settingsNavigation';
+export { isSettingsSection, type SettingsSection };
 type SectionGroup = 'org' | 'news' | 'system' | 'device';
 
 const GROUPS: { id: SectionGroup; label: string }[] = [
@@ -45,7 +46,6 @@ export function settingsSectionLabel(section: SettingsSection) {
 
 export const GENERAL_LABEL = 'block font-bold text-slate-700 mb-1';
 export const GENERAL_INPUT = 'block w-full min-h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-900';
-export const isSettingsSection = (value: unknown): value is SettingsSection => SECTIONS.some(({ id }) => id === value);
 
 interface SettingsNavProps {
   section: SettingsSection;

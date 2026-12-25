@@ -1,3 +1,4 @@
+import { isSettingsSection } from '../shared/settingsNavigation';
 import { isNewsDraftRefId } from './newsWorkspace';
 import { APP_NAME } from '../shared/brand';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
@@ -15,6 +16,18 @@ export type WorkQueue = 'mine' | 'open' | 'blocked' | 'late';
 export const WORK_QUEUE_LABELS: Record<WorkQueue, string> = {
   mine: 'أعمالي الجارية', open: 'الأعمال الجارية', blocked: 'الأعمال المتوقفة', late: 'الأعمال المتأخرة',
 };
+
+export const REPORT_SECTION_LABELS = {
+  custom: 'منشئ التقارير المخصصة',
+  quality: 'الرقابة والجودة',
+  hr: 'الموارد البشرية',
+  'work-log': 'تقارير سجل العمل',
+  'work-focus': 'تقرير استخدام المحددات',
+  ai: 'استخدام المساعد',
+} as const;
+export type ReportSection = keyof typeof REPORT_SECTION_LABELS;
+export const isReportSection = (value?: string | null): value is ReportSection =>
+  !!value && Object.hasOwn(REPORT_SECTION_LABELS, value);
 
 const EPISODE_STAGES = ['plan', 'rundown', 'questions', 'guests', 'script'] as const;
 export type EpisodeStage = (typeof EPISODE_STAGES)[number];
@@ -112,6 +125,8 @@ export function routeToPath(s: RouteState): string {
       const path = `/bulletins/${clean(s.bulletinId)}`;
       return validId(s.bulletinStoryId) ? `${path}?story=${clean(s.bulletinStoryId)}` : path;
     }
+    case 'reports':
+      return isReportSection(s.focusId) ? '/reports/' + s.focusId : '/reports';
     case 'roster': {
       const target = s.focusId?.startsWith('handover/') ? s.focusId.slice('handover/'.length) : '';
       if (ENTITY_ID_PATTERN.test(target)) return shiftHandoverPath(target);
@@ -120,7 +135,7 @@ export function routeToPath(s: RouteState): string {
     case 'work-log-settings':
       return '/settings/work-log';
     case 'settings':
-      return s.focusId === 'monitor' || s.focusId === 'cg' || s.focusId === 'bulletins' || s.focusId === 'programme-types' || s.focusId === 'ai' ? '/settings/' + s.focusId : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
+      return s.focusId === 'workLog' ? '/settings/work-log' : isSettingsSection(s.focusId) ? '/settings/' + s.focusId : '/settings';
     case 'media':
       if (s.focusId?.startsWith('storage/')) return '/media/' + s.focusId;
       return s.focusId ? '/media/' + clean(s.focusId) : '/media';
@@ -159,8 +174,10 @@ export function parsePath(address: string): {
     (queue === 'mine' || queue === 'open' || queue === 'blocked' || queue === 'late')) {
     return { view, id: id || null, workQueue: queue };
   }
+  if (view === 'reports') return { view, id: !rawTarget && !rawSegmentId && !rest.some(Boolean) && isReportSection(id) ? id : null };
   if (view === 'cg-settings' && !id) return { view: 'settings', id: 'cg' };
-  if (view === 'settings' && id === 'work-log' && !rawTarget) return { view: 'work-log-settings', id: null };
+  if (view === 'settings' && id === 'work-log' && !rawTarget && !rawSegmentId && !rest.some(Boolean)) return { view: 'work-log-settings', id: null };
+  if (view === 'settings') return { view, id: !rawTarget && !rawSegmentId && !rest.some(Boolean) && isSettingsSection(id) ? id : null };
   if (view === 'news' && id === 'new' && !rawTarget) {
     const draft = params.get('draft');
     return { view, id, ...(params.get('breaking') === '1' ? { newsBreaking: true } : {}), ...(isNewsDraftRefId(draft) ? { newsDraftId: draft } : {}) };

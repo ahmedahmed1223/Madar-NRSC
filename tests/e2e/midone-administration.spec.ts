@@ -87,6 +87,7 @@ test('Midone opens every authorized settings section at desktop and dark mobile 
       for(const s of sections){
         await test.step(theme+' '+s.id,async()=>{
           await openSettingsSection(page,s.label);
+          await expect(page).toHaveURL(new RegExp('/settings/' + (s.id === 'workLog' ? 'work-log' : s.id) + '$'));
           const panel=page.getByRole('group',{name:'محتوى قسم '+s.label,exact:true});
           await expect(panel).toBeVisible();
           await expect(panel.locator('[data-midone-current-section]')).toHaveText('إعدادات: '+s.label);
