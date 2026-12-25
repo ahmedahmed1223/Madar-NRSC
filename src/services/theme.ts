@@ -5,6 +5,8 @@ export type ThemeMode = 'light' | 'dark';
 
 const STORAGE_KEY = 'nrcs-theme';
 const listeners = new Set<(mode: ThemeMode) => void>();
+let requestedMode: ThemeMode | undefined;
+let broadcastAppearance = false;
 
 export function applyColorPalette(value: unknown) {
   const palette = resolveColorPalette(value);
@@ -34,7 +36,7 @@ export function currentTheme(): ThemeMode {
   return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 }
 
-function apply(mode: ThemeMode, animate: boolean) {
+function renderTheme(mode: ThemeMode, animate: boolean) {
   const root = document.documentElement;
   if (animate) {
     root.classList.add('theme-transition');
@@ -44,6 +46,25 @@ function apply(mode: ThemeMode, animate: boolean) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'dark' ? '#0b1120' : '#0f172a');
   listeners.forEach((l) => l(mode));
 }
+
+function apply(mode: ThemeMode, animate: boolean) {
+  requestedMode = mode;
+  renderTheme(broadcastAppearance ? 'dark' : mode, animate);
+}
+
+/** This is a render-only override for the protected Midone broadcast shell.
+ * It never changes the user's saved preference, including when storage is unavailable. */
+export function setBroadcastAppearance(enabled: boolean) {
+  if (broadcastAppearance === enabled) return;
+  requestedMode ??= currentTheme();
+  broadcastAppearance = enabled;
+  const root = document.documentElement;
+  if (enabled) root.dataset.broadcastAppearance = 'dark';
+  else delete root.dataset.broadcastAppearance;
+  renderTheme(enabled ? 'dark' : requestedMode, false);
+}
+
+export function broadcastAppearanceActive() { return broadcastAppearance; }
 
 /** Sets and remembers the day/night preference on this device. */
 export function setTheme(mode: ThemeMode) {

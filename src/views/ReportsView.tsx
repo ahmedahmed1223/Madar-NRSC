@@ -1,3 +1,4 @@
+import { CustomReportsView, canBuildCustomReports } from '../components/reports/CustomReportsView';
 import { WorkLogPanel } from '../components/tasks/WorkLogPanel';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { WorkFocusUsageReportView } from '../components/reports/WorkFocusUsageReportView';
@@ -84,6 +85,7 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   const check = scope + ':' + refresh;
   const [availability, setAvailability] = useState<{ check: string; available: boolean }>();
   const [openedScope, setOpenedScope] = useState<string>();
+  const [customScope, setCustomScope] = useState<string>();
   useEffect(() => {
     if (!canRead) return;
     const controller = new AbortController();
@@ -111,15 +113,17 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
     </p>}
   </div>;
 
-  return <NewsroomReportsView {...props} onOpenAiUsage={available ? () => setOpenedScope(scope) : undefined} />;
+  if (customScope === scope && canBuildCustomReports(currentUser)) return <CustomReportsView key={scope} categories={props.categories || []} onBack={() => setCustomScope(undefined)} />;
+  return <NewsroomReportsView {...props} onOpenCustom={canBuildCustomReports(currentUser) ? () => setCustomScope(scope) : undefined} onOpenAiUsage={available ? () => setOpenedScope(scope) : undefined} />;
 };
 
-const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => void }> = ({
+const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => void; onOpenCustom?: () => void }> = ({
   episodes = [],
   guests = [],
   categories = [],
   onOpenNews,
   onOpenAiUsage,
+  onOpenCustom,
 }) => {
   const { isClassic } = useUiStyle();
   const [showWorkLog, setShowWorkLog] = useState(false);
@@ -317,6 +321,8 @@ const NewsroomReportsView: React.FC<ReportsViewProps & { onOpenAiUsage?: () => v
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>
           <div role="group" aria-label="تقارير أخرى" className="workspace-actions mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+            {onOpenCustom && <button type="button" className={REPORT_LINK} onClick={onOpenCustom}><BarChart3 size={16} aria-hidden="true"/>منشئ التقارير المخصصة</button>}
+            {RbacService.canOpenScreen(currentUser, 'roster') && <button type="button" className={REPORT_LINK} onClick={() => navigateTo.emit('/roster')}><Calendar size={16} aria-hidden="true"/>جدول الدوام والتغطية</button>}
             {!isClassic && RbacService.canOpenScreen(currentUser, 'workload') && (
               <button type="button" className={REPORT_LINK}
                 onClick={() => navigateTo.emit('/workload')}><Scale size={16} aria-hidden="true" />أعباء العمل والأداء</button>

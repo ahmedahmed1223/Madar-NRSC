@@ -3,14 +3,56 @@
    shell receives these surfaces; broadcast retains its incumbent geometry. */
 @media screen {
   :root[data-ui-style='midone']:has(#app-main:not([data-layout='broadcast'])) {
+    /* A quiet, palette-aware reading surface. Preserve the local day tokens
+       provided by .theme-fixed; choose the dark rail explicitly, not through
+       a global dark-theme override (broadcast remains outside this scope). */
     .app-shell #workspace-navigation {
-      --shell-blue: color-mix(in oklab, var(--color-blue-900) 90%, var(--color-blue-950));
-      --shell-blue-deep: color-mix(in oklab, var(--shell-blue) 70%, var(--color-blue-950));
-      --shell-line: color-mix(in oklab, white 20%, transparent);
-      --shell-quiet: color-mix(in oklab, white 80%, var(--shell-blue));
-      background: linear-gradient(160deg, var(--shell-blue), var(--shell-blue-deep));
+      --shell-surface: var(--color-white);
+      --shell-ink: var(--color-blue-950);
+      --shell-quiet: var(--color-slate-700);
+      --shell-line: color-mix(in oklab, var(--color-slate-300) 69%, var(--color-blue-300));
+      --shell-divider: color-mix(in oklab, var(--shell-line) 70%, var(--shell-surface));
+      --shell-group-caption: var(--color-slate-600);
+      --shell-hover: color-mix(in oklab, var(--color-blue-100) 80%, var(--color-white));
+      --shell-active: color-mix(in oklab, var(--color-blue-200) 90%, var(--color-white));
+      --shell-active-ink: var(--color-blue-900);
+      --shell-active-icon: var(--color-blue-700);
+      --shell-active-rule: var(--color-blue-600);
+      --shell-mode: color-mix(in oklab, var(--color-slate-200) 75%, var(--color-blue-100));
+      --shell-mode-plate: var(--color-white);
+      --shell-badge: var(--color-blue-100);
+      --shell-badge-ink: var(--color-blue-900);
+      --shell-footer: color-mix(in oklab, var(--color-slate-100) 68%, var(--color-blue-100));
+      --shell-focus: var(--color-blue-700);
+      --shell-ok: var(--color-emerald-800);
+      --shell-error: var(--color-red-800);
+      --shell-shadow: 0 3px 12px rgb(22 42 65 / .08);
+      background: var(--shell-surface);
       border-color: var(--shell-line);
-      color: var(--shell-quiet);
+      color: var(--shell-ink);
+    }
+
+    &.dark .app-shell #workspace-navigation {
+      --shell-surface: color-mix(in oklab, var(--color-slate-800) 60%, var(--color-blue-800));
+      --shell-ink: var(--color-slate-50);
+      --shell-quiet: var(--color-slate-200);
+      --shell-line: color-mix(in oklab, var(--color-slate-600) 75%, var(--color-blue-500));
+      --shell-divider: color-mix(in oklab, var(--shell-line) 84%, var(--shell-surface));
+      --shell-group-caption: var(--color-slate-300);
+      --shell-hover: color-mix(in oklab, var(--color-slate-700) 60%, var(--color-blue-700));
+      --shell-active: color-mix(in oklab, var(--color-blue-600) 37%, var(--color-slate-800));
+      --shell-active-ink: var(--color-blue-50);
+      --shell-active-icon: var(--color-blue-200);
+      --shell-active-rule: var(--color-blue-300);
+      --shell-mode: color-mix(in oklab, var(--color-slate-900) 70%, var(--color-blue-900));
+      --shell-mode-plate: var(--shell-hover);
+      --shell-badge: var(--color-slate-700);
+      --shell-badge-ink: var(--color-blue-100);
+      --shell-footer: color-mix(in oklab, var(--color-slate-900) 58%, var(--color-blue-900));
+      --shell-focus: var(--color-blue-200);
+      --shell-ok: var(--color-emerald-300);
+      --shell-error: var(--color-red-300);
+      --shell-shadow: 0 3px 12px rgb(0 0 0 / .18);
     }
 
     .app-shell #workspace-navigation .midone-rail-brand {
@@ -25,6 +67,7 @@
       border-radius: .65rem;
     }
     .app-shell #workspace-navigation .midone-rail-brand span:first-child {
+      color: var(--shell-ink);
       font-size: .95rem;
       font-weight: 700;
     }
@@ -32,91 +75,197 @@
       color: var(--shell-quiet);
     }
 
+    .app-shell #workspace-navigation :is(button, select, summary):focus-visible {
+      outline: 2px solid var(--shell-focus);
+      outline-offset: -3px;
+    }
+
+    .app-shell #workspace-navigation .midone-rail-brand button {
+      color: var(--shell-quiet);
+    }
+    .app-shell #workspace-navigation .midone-rail-brand button:hover {
+      background: var(--shell-hover);
+      color: var(--shell-ink);
+    }
+
     .app-shell #workspace-navigation .workspace-nav-mode {
-      background: rgb(0 0 0 / .17);
+      background: var(--shell-mode);
       border: 1px solid var(--shell-line);
     }
     .app-shell #workspace-navigation .workspace-nav-mode::before {
-      background: rgb(255 255 255 / .18);
+      background: var(--shell-mode-plate);
       box-shadow: inset 0 0 0 1px var(--shell-line);
     }
     .app-shell #workspace-navigation .workspace-nav-mode button {
       color: var(--shell-quiet);
     }
     .app-shell #workspace-navigation .workspace-nav-mode button[aria-pressed='true'] {
-      color: white;
+      color: var(--shell-active-ink);
     }
     .app-shell #workspace-navigation .midone-rail-assistant {
       border-color: var(--shell-line);
-      background: rgb(255 255 255 / .08);
+      background: var(--shell-mode-plate);
+      color: var(--shell-ink);
     }
     .app-shell #workspace-navigation .midone-rail-assistant:hover {
-      background: rgb(255 255 255 / .16);
+      background: var(--shell-hover);
     }
 
-    /* Group labels are true controls, not decorative labels. Retain disclosure,
-       counts, ordering, active section and collapsed rail semantics. */
+    /* Group labels are true controls, not decorative labels. Make the space
+       between groups more compact, but retain their existing touch targets. */
     .app-shell #workspace-navigation .midone-rail-section {
-      padding-block-start: .75rem;
-      margin-block-start: .5rem;
-      border-block-start: 1px solid var(--shell-line);
+      padding-block-start: .35rem;
+      margin-block-start: .3rem;
+      border-block-start: 1px solid var(--shell-divider);
     }
     .app-shell #workspace-navigation .midone-rail-section > button[aria-expanded] {
-      color: white;
-      font-size: .75rem;
+      color: var(--shell-ink);
+      font-size: .8125rem;
       min-block-size: 2.25rem;
       padding-inline: .55rem;
     }
     .app-shell #workspace-navigation .midone-rail-section > p,
     .app-shell #workspace-navigation .midone-rail-section [id^='nav-section-'] p {
+      color: var(--shell-group-caption);
+      font-size: .75rem;
+      font-weight: 500;
+    }
+    .app-shell #workspace-navigation .midone-rail-section [id^='nav-section-'] p::after {
+      background-color: var(--shell-divider);
+    }
+    .app-shell #workspace-navigation .midone-rail-section > button[aria-expanded] > svg {
       color: var(--shell-quiet);
     }
-    .app-shell #workspace-navigation .midone-rail-section > button[aria-expanded='true'] > svg {
-      color: var(--shell-quiet);
-    }
+    .app-shell #workspace-navigation .midone-rail-section > button[aria-expanded]:hover,
     .app-shell #workspace-navigation .midone-rail-section:has(.nav-item[aria-current='page']) > button[aria-expanded] {
-      background: rgb(255 255 255 / .09);
+      background: var(--shell-hover);
+    }
+
+    /* 'My work' is the daily entry point. Its header stays distinct from
+       destination items, and the chevron communicates expansion, not navigation. */
+    .app-shell #workspace-navigation[data-collapsed='false'] .midone-rail-section[data-nav-section='work'] > button[aria-expanded] {
+      background: var(--shell-mode);
+      border: 1px solid var(--shell-divider);
+      font-size: .875rem;
+      font-weight: 700;
+      color: var(--shell-ink);
+    }
+    .app-shell #workspace-navigation[data-collapsed='false'] .midone-rail-section[data-nav-section='work'] > button[aria-expanded]:hover {
+      background: var(--shell-hover);
+    }
+    .app-shell #workspace-navigation .midone-rail-section[data-nav-section='work'] .midone-work-group-icon {
+      color: var(--shell-active-icon);
+    }
+    .app-shell #workspace-navigation[data-collapsed='false'] .midone-rail-section[data-nav-section='work'] [id^='nav-section-'] p {
+      padding-block-start: .5rem;
+      padding-block-end: .125rem;
     }
 
     .app-shell #workspace-navigation .nav-item {
-      color: var(--shell-quiet);
+      color: var(--shell-ink);
       border-radius: .65rem;
-      font-size: .785rem;
+      font-size: .9375rem;
     }
     .app-shell #workspace-navigation .nav-item > svg {
       color: var(--shell-quiet);
     }
     .app-shell #workspace-navigation .nav-item:not([aria-current]):hover {
-      background: rgb(255 255 255 / .12);
-      color: white;
+      background: var(--shell-hover);
+      color: var(--shell-ink);
     }
-    /* A distinct inset plate rather than the old
-       filled-blue strip. Badge colors (including live red) remain independent. */
+    /* A readable tinted plate with a palette signal border, rather than
+       a saturated slab. Waiting and on-air badges retain semantic colors. */
     .app-shell #workspace-navigation .nav-item[aria-current='page'] {
-      background: white;
-      color: var(--color-blue-950);
-      border-color: white;
-      box-shadow: 0 3px 8px rgb(0 0 0 / .14);
+      background: var(--shell-active);
+      color: var(--shell-active-ink);
+      border-color: var(--shell-active-rule);
+      box-shadow: none;
     }
     .app-shell #workspace-navigation .nav-item[aria-current='page'] > svg {
-      color: var(--color-blue-800);
+      color: var(--shell-active-icon);
     }
-    .app-shell #workspace-navigation .nav-item[aria-current='page'] > span.leading-5:not(.bg-red-600, .bg-blue-600) {
-      color: var(--color-blue-950);
-      background-color: var(--color-blue-100);
+    .app-shell #workspace-navigation .nav-item > span.leading-5:not(.bg-red-600, .bg-blue-600) {
+      color: var(--shell-badge-ink);
+      background-color: var(--shell-badge);
     }
     .app-shell #workspace-navigation .nav-item[aria-current='page']:focus-visible {
-      outline: 2px solid var(--color-blue-700);
+      outline: 2px solid var(--shell-focus);
       outline-offset: -4px;
     }
+
+    /* Secondary controls retain their real semantics and follow the same rail
+       palette, including the order editor and the simple-navigation editor. */
+    .app-shell #workspace-navigation :is(nav > details, nav > div[role='group'] > p, nav > details button) {
+      color: var(--shell-quiet);
+    }
+    .app-shell #workspace-navigation > div:not(.midone-rail-brand, .workspace-nav-mode, .midone-rail-footer) {
+      color: var(--shell-quiet);
+    }
+    .app-shell #workspace-navigation > div:not(.midone-rail-brand, .workspace-nav-mode, .midone-rail-footer) > button {
+      color: var(--shell-ink);
+      border-color: var(--shell-line);
+    }
+    .app-shell #workspace-navigation :is(nav > details button, section[aria-labelledby='madar-simple-menu-title'] button):not(.bg-white):hover {
+      background: var(--shell-hover);
+    }
+    .app-shell #workspace-navigation > div:not(.midone-rail-brand, .workspace-nav-mode, .midone-rail-footer) > button:hover {
+      background: var(--shell-hover);
+    }
+
+    .app-shell #workspace-navigation section[aria-labelledby='madar-simple-menu-title'] {
+      border-color: var(--shell-line);
+      color: var(--shell-ink);
+    }
+    .app-shell #workspace-navigation section[aria-labelledby='madar-simple-menu-title'] :is(h2, li > span, button:not(.bg-white), select) {
+      color: var(--shell-ink);
+    }
+    .app-shell #workspace-navigation section[aria-labelledby='madar-simple-menu-title'] :is(p, label) {
+      color: var(--shell-quiet);
+    }
+    .app-shell #workspace-navigation section[aria-labelledby='madar-simple-menu-title'] :is(button, select, ol, .sticky) {
+      border-color: var(--shell-line);
+    }
+    .app-shell #workspace-navigation section[aria-labelledby='madar-simple-menu-title'] :is(select, .sticky) {
+      background: var(--shell-surface);
+    }
+    .app-shell #workspace-navigation section[aria-labelledby='madar-simple-menu-title'] select {
+      color-scheme: light;
+    }
+    &.dark .app-shell #workspace-navigation section[aria-labelledby='madar-simple-menu-title'] select {
+      color-scheme: dark;
+    }
+    .app-shell #workspace-navigation section[aria-labelledby='madar-simple-menu-title'] button.bg-white {
+      background: var(--shell-active);
+      color: var(--shell-active-ink);
+      border: 1px solid var(--shell-active-rule);
+    }
+    .app-shell #workspace-navigation section[aria-labelledby='madar-simple-menu-title'] ol > :not(:last-child) {
+      border-color: var(--shell-line);
+    }
+
     .app-shell #workspace-navigation .midone-rail-footer {
-      background: rgb(0 0 0 / .12);
+      background: var(--shell-footer);
       border-block-start-color: var(--shell-line);
       color: var(--shell-quiet);
     }
     .app-shell #workspace-navigation .midone-rail-footer > div:first-child {
       color: var(--shell-quiet);
       font-variant-numeric: tabular-nums;
+    }
+    .app-shell #workspace-navigation .midone-rail-footer > div:last-child {
+      color: var(--shell-quiet);
+    }
+    .app-shell #workspace-navigation .midone-rail-footer .text-emerald-400 {
+      color: var(--shell-ok);
+    }
+    .app-shell #workspace-navigation .midone-rail-footer .bg-emerald-400 {
+      background-color: var(--shell-ok);
+    }
+    .app-shell #workspace-navigation .midone-rail-footer .text-red-400 {
+      color: var(--shell-error);
+    }
+    .app-shell #workspace-navigation .midone-rail-footer .bg-red-400 {
+      background-color: var(--shell-error);
     }
 
     /* The toolbar and browser-like working-record strip form a single
@@ -175,7 +324,7 @@
         margin-inline-start: .625rem;
         border-radius: 1rem;
         border: 1px solid var(--shell-line);
-        box-shadow: 0 5px 18px rgb(0 0 0 / .16);
+        box-shadow: var(--shell-shadow);
       }
       .app-shell .app-scroll {
         margin: .625rem;

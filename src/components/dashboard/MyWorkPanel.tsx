@@ -40,6 +40,7 @@ interface MyWorkPanelProps {
   onNavigate: (view: string) => void;
   onOpenBulletin?: (id: string) => void;
   referenceTime?: number;
+  alertsOnly?: boolean;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -131,7 +132,7 @@ const NothingWaiting: React.FC<{ cards: CardProps[]; after: boolean }> = ({ card
 /** Personal work queue: what needs me now, by role and department. */
 export const MyWorkPanel: React.FC<MyWorkPanelProps> = (props) => <MyWorkPanelContent key={props.currentUser.id} {...props} />;
 
-const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList, episodes, tasks, onOpenNews, onOpenEpisode, onNavigate, onOpenBulletin, referenceTime }) => {
+const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList, episodes, tasks, onOpenNews, onOpenEpisode, onNavigate, onOpenBulletin, referenceTime, alertsOnly = false }) => {
   useLiveData(['requests', 'roster', 'rosterPlans', 'comments', 'media', 'bulletins', 'bulletinStories', 'diary', 'bookings', 'resources', 'settings', 'productionCards', 'users', 'personalTasks', 'personalNotes'], 60_000);
   const [preferences, savePreferences, preferenceStatus] = useWorkSections(currentUser.id);
   const [customizing, setCustomizing] = useState(false);
@@ -355,6 +356,21 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
   const ordered = orderWorkSections(sections.filter(section => section.enabled).map(section => section.key), preferences).map(key => sections.find(section => section.key === key)!);
   const visibleCards = ordered.filter(section => section.mandatory || !preferences.hidden.includes(section.key))
     .map(section => ({ ...section, testId: section.key }));
+  if (alertsOnly) {
+    const urgent = ordered.map(({ key, ...section }) => ({
+      ...section, testId: key,
+      rows: section.rows.filter(row => row.urgent || row.overdue || row.tone === 'red' || (section.mandatory && row.tone === 'amber')),
+    })).filter(card => card.rows.length);
+    return <>
+      <IncomingHandovers currentUser={currentUser} onNavigate={onNavigate} />
+      {urgent.length > 0 && <section aria-label="تنبيهات عملي الحرجة" className="space-y-2">
+        <h2 className="text-sm font-bold text-red-800">عمل يحتاج إلى متابعة</h2>
+        <div className="midone-dashboard-work-cards grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-3">
+          {urgent.map(card => <Card key={card.testId} {...card} />)}
+        </div>
+      </section>}
+    </>;
+  }
   const busy = visibleCards.filter(card => card.key === 'my-achievements' || card.rows.length > 0);
   const idle = visibleCards.filter(card => card.key !== 'my-achievements' && card.rows.length === 0);
   return (

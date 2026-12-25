@@ -40,11 +40,13 @@ test('Midone defaults to editorial blue and retains four institution palettes wi
       const value = tile.querySelector('.midone-dashboard-metric-value')!;
       return {
         rail: getComputedStyle(rail).backgroundColor + '|' + getComputedStyle(rail).backgroundImage,
+        railAccent: getComputedStyle(active).backgroundColor,
         hue: Number(getComputedStyle(document.documentElement).getPropertyValue('--madar-signal-hue-offset').trim() || 0),
         activeContrast: contrast(active, active), tabContrast: contrast(tab, tab),
         noteContrast: contrast(note, tile), valueContrast: contrast(value, tile),
         labelSize: parseFloat(getComputedStyle(label).fontSize),
         font: getComputedStyle(label).fontFamily, mono: getComputedStyle(value).fontFamily,
+        numerals: getComputedStyle(value).fontVariantNumeric,
         exception: !!exception && getComputedStyle(exception).borderColor !== getComputedStyle(tile).borderColor,
       };
     });
@@ -55,7 +57,9 @@ test('Midone defaults to editorial blue and retains four institution palettes wi
       expect(report.valueContrast, `${mode}/${name} metric value`).toBeGreaterThanOrEqual(4.5);
       expect(report.labelSize).toBeGreaterThanOrEqual(14);
       expect(report.font).toContain('IBM Plex Sans Arabic');
+      expect(report.mono.split(',')[0]).toContain('IBM Plex Sans Arabic');
       expect(report.mono).toContain('IBM Plex Mono');
+      expect(report.numerals).toContain('tabular-nums');
       expect(report.exception).toBe(true);
     };
     const paletteSelect = page.getByLabel('ألوان Midone', { exact: true });
@@ -81,18 +85,21 @@ test('Midone defaults to editorial blue and retains four institution palettes wi
       await expect(html).toHaveAttribute('data-midone-palette', 'organization');
       await openNav(page, 'الرئيسية');
       await expect(page.locator('.midone-dashboard-metric-cell')).not.toHaveCount(0);
-      const railColors = new Set<string>();
+      const railAccents = new Set<string>();
       for (const [index, palette] of palettes.entries()) {
         // Test the appearance stylesheet without mutating institution settings.
         await html.evaluate((root, value) => root.setAttribute('data-color-palette', value), palette);
         const report = await readReport();
         expect(report.hue).toBe(offsets[index]);
-        railColors.add(report.rail);
-        if (palette === 'editorial') expect(report.rail).toBe(defaultReport.rail);
+        railAccents.add(report.railAccent);
+        if (palette === 'editorial') {
+          expect(report.rail).toBe(defaultReport.rail);
+          expect(report.railAccent).toBe(defaultReport.railAccent);
+        }
         verifyReport(report, mode, palette);
         await page.screenshot({ path: info.outputPath(`midone-palette-${mode}-${palette}.png`) });
       }
-      expect(railColors.size).toBe(4);
+      expect(railAccents.size).toBe(4);
       await page.setViewportSize({ width: 390, height: 844 });
       const bottom = page.getByRole('navigation', { name: 'التنقل السفلي السريع' });
       await expect(bottom.locator('button[aria-current="page"]')).toBeVisible();
@@ -161,12 +168,18 @@ test('Midone color preference is local, survives reload and leaves broadcast and
     await page.goto('/on-air');
     await expect(page.locator('#app-main')).toHaveAttribute('data-layout', 'broadcast');
     await expect(html).toHaveAttribute('data-ui-style', 'midone');
+    await expect(html).toHaveClass(/\bdark\b/);
     await expect.poll(hue).toBe(institutionalHue);
     const broadcastAccent = await html.evaluate(root => getComputedStyle(root).getPropertyValue('--color-blue-600').trim());
     await preferences();
+    // Compare the institutional palette at the same resolved day/night ramp.
+    // Midone now explicitly renders the protected routes in dark without
+    // changing the saved preference; Modern follows the user's preference.
+    await page.getByLabel('المظهر', { exact: true }).selectOption('dark');
     await ui.selectOption('modern');
     await page.goto('/on-air');
     await expect(page.locator('#app-main')).toHaveAttribute('data-layout', 'broadcast');
+    await expect(html).toHaveClass(/\bdark\b/);
     await expect.poll(hue).toBe(institutionalHue);
     expect(await html.evaluate(root => getComputedStyle(root).getPropertyValue('--color-blue-600').trim())).toBe(broadcastAccent);
     expect(await html.getAttribute('data-color-palette')).toBe(institutionalAttribute);

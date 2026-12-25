@@ -64,7 +64,7 @@ export const SavedTaskFilters: React.FC<SavedTaskFiltersProps> = ({ userId, curr
   if (!canSave && !views.length) return null;
 
   return (
-    <div role="group" aria-label="العروض المحفوظة للمهام" className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-slate-200 pt-3">
+    <div role="group" aria-label="العروض المحفوظة للمهام" className="flex min-w-0 flex-wrap items-center gap-1.5">
       <span className="inline-flex items-center gap-1 text-2xs font-bold text-slate-500">
         <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
         عروضك على هذا الجهاز:

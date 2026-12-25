@@ -24,7 +24,7 @@ import { DraftTargetContext, type DraftTarget } from './components/editor/draftI
 import type { EpisodeScriptEditor } from './components/episodes/EpisodeScriptInsertion';
 import { PrintPreviewHost } from './components/common/PrintPreview';
 import { CueAlertOverlay } from './components/common/CueAlertOverlay';
-import { lazy, useState, useEffect, useRef, useCallback, Suspense } from 'react';
+import { lazy, useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense } from 'react';
 import {
   NewsItem, Story,
   Program,
@@ -81,7 +81,7 @@ import { PinnedNotesDock } from './components/notes/PinnedNotesDock';
 import { SectionTrashLink } from './components/layout/SectionTrashLink';
 import { SetupWizard } from './components/setup/SetupWizard';
 import { configureDateFormat, onDateFormat } from './shared/dateFormat';
-import { applyColorPalette, applyOrganizationUiStyle } from './services/theme';
+import { applyColorPalette, applyOrganizationUiStyle, setBroadcastAppearance } from './services/theme';
 import { resolveOrganizationUiStyle } from './shared/uiStyle';
 import { useUiStyle } from './hooks/useUiStyle';
 import { CloudDownload } from 'lucide-react';
@@ -1136,6 +1136,11 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     !!assignedProduction && RbacService.canUseModule(currentUser, 'assignments') &&
     !assignedWorkOnly((permission) => RbacService.hasPermission(currentUser, permission)) &&
     apiService.getCards().some((card) => cardProductionAssignment(card, currentUser.id) === assignedProduction));
+  const darkBroadcastShell = isMidone && screenAllowed && ['on-air', 'studio-screen', 'monitor-room', 'breaking'].includes(activeNav);
+  useLayoutEffect(() => {
+    setBroadcastAppearance(darkBroadcastShell);
+    return () => setBroadcastAppearance(false);
+  }, [darkBroadcastShell]);
   const assistantAvailable = !!workspaceScope && !!draftDatabase &&
     dataStore.moduleAvailability(currentUser.id, 'aiWorkspace') === true;
   const draftContext = screenAllowed && workspaceScope && ['tasks', 'personal-tasks', 'work-log', 'roster', 'episode-workspace', 'bulletins'].includes(activeNav) &&
@@ -1670,7 +1675,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'news-editor' && !workspaceDraftAllowed && <p role="status" className="text-sm text-slate-700">هذه المسودة غير متاحة في الحساب أو قاعدة البيانات الحالية.</p>}
             {activeNav === 'news-editor' && !editorRecordAllowed && <p role="status" className="text-sm text-slate-700">الخبر غير متاح في سياق العمل الحالي.</p>}
             {activeNav === 'news-editor' && workspaceDraftAllowed && editorRecordAllowed && (
-              <EditorialArchivePanel key={editorOwner} available={RbacService.canOpenScreen(currentUser, 'media-archive')}>
+              <EditorialArchivePanel key={editorOwner} available={RbacService.canOpenScreen(currentUser, 'media-archive')}
+                label={isMidone && !editorNewsItem ? 'بحث في الأرشيف' : undefined}>
               <NewsEditorView
                 key={editorOwner}
                 recordWorkspace={recordEditor}

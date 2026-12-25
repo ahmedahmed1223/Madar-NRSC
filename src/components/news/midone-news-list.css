@@ -73,10 +73,7 @@
         line-height: 1.2;
       }
 
-      .midone-news-status-tabs [role='tab'][aria-selected='true'] > span:last-child {
-        background: transparent;
-        color: var(--midone-tab-text);
-      }
+
     }
 
     /* All workflow statuses keep their existing order, label, count and
@@ -101,6 +98,15 @@
       color: var(--midone-tab-count-text);
     }
 
+    /* Desktop counts span two columns. A tinted badge would paint the
+       entire count row, obscuring the card's single selection cue. */
+    @container midone-news (min-width: 48rem) {
+      .midone-news-status-tabs [role='tab'][aria-selected='true'] > span:last-child {
+        background: transparent;
+        color: var(--midone-tab-text);
+      }
+    }
+
     .midone-news-desk {
       min-inline-size: 0;
       padding: 0.5rem 0.625rem;
@@ -113,6 +119,11 @@
       gap: 0.375rem;
       flex-wrap: wrap;
       overflow: visible;
+    }
+
+    @container midone-news (max-width: 63rem) {
+      .midone-news-queue-toggle { display: flex; }
+      .midone-news-desk[data-queues-expanded='false'] > [role='group'] { display: none; }
     }
 
     .midone-news-desk > [role='group'] > button:not([aria-expanded]) {

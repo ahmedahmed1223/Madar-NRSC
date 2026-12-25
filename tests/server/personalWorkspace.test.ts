@@ -150,3 +150,34 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('commits private PostgreSQL writes asy
     fixture.close();
   }
 });
+
+it('keeps dashboard, work and chat preferences private and preserves optional fields on older-client and stale writes', async () => {
+  const owner = await loginAgent(server.app, 'editor@akhbar.tv');
+  const other = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const id = (await owner.get('/api/v1/auth/me')).body.user.id;
+  const workSections = { order: ['my-tasks'], hidden: ['my-news'] };
+  const first = await change(owner, { c: 'workspacePrefs', id, op: 'upsert',
+    d: { workSections, chatInbox: { pinned: ['NEWSROOM'], archived: [] },
+      dashboardSections: { order: ['air', 'air', 'unknown'], hidden: ['work'], hiddenPanels: ['work-trend', 'unknown'] } } });
+  expect(first.ok).toBe(true);
+  const original = first.row;
+  expect(original.d.dashboardSections).toMatchObject({ order: ['air','work','management'], hidden: ['work'], hiddenPanels: ['work-trend'] });
+  expect(original.d.workSections.hidden).toEqual(['my-news']);
+  const updated = await change(owner, { c: 'workspacePrefs', id, op: 'upsert', baseV: original.v,
+    d: { workSections: { order: ['my-personal-tasks'], hidden: [] } } });
+  expect(updated.ok).toBe(true);
+  expect(updated.row.d.dashboardSections).toEqual(original.d.dashboardSections);
+  expect(updated.row.d.chatInbox).toEqual(original.d.chatInbox);
+  const stale = await change(owner, { c: 'workspacePrefs', id, op: 'upsert', baseV: original.v,
+    d: { workSections, dashboardSections: { order: ['management'] } } });
+  expect(stale).toMatchObject({ ok: false, code: 'CONFLICT' });
+  const dashboardOnly = await change(owner, { c:'workspacePrefs', id, op:'upsert', baseV: updated.row.v,
+    d: { dashboardSections: { order: ['management'], hidden: [] } } });
+  expect(dashboardOnly.ok).toBe(true);
+  expect(dashboardOnly.row.d.workSections).toEqual(updated.row.d.workSections);
+  expect(dashboardOnly.row.d.chatInbox).toEqual(original.d.chatInbox);
+  const secondDevice = await loginAgent(server.app, 'editor@akhbar.tv');
+  expect((await secondDevice.get('/api/v1/data')).body.collections.workspacePrefs[0].d.dashboardSections).toEqual(dashboardOnly.row.d.dashboardSections);
+  expect((await other.get('/api/v1/data')).body.collections.workspacePrefs).toEqual([]);
+  expect((await change(other,{ c:'workspacePrefs', id, op:'upsert', d: { dashboardSections: { hidden: ['work'] } } })).ok).toBe(false);
+});

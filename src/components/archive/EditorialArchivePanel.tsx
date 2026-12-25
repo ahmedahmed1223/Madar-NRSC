@@ -7,7 +7,7 @@ export const useEditorialArchiveTrigger = () => useContext(ArchiveTriggerContext
 
 const ArchiveBrowser = lazy(() => import('./MediaArchive').then(module => ({ default: module.ArchiveEditorialBrowser })));
 
-export function EditorialArchivePanel({ available, children }: { available: boolean; children: ReactNode }) {
+export function EditorialArchivePanel({ available, children, label = 'أرشيف الخبر' }: { available: boolean; children: ReactNode; label?: string }) {
   const [open, setOpen] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [wide, setWide] = useState(false);
@@ -26,7 +26,7 @@ export function EditorialArchivePanel({ available, children }: { available: bool
   };
   const trigger = available ? <button ref={opener} type="button" aria-expanded={expanded} aria-controls={id}
     className="ms-auto inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-800 focus-visible:outline-2 focus-visible:outline-blue-600 sm:gap-2 sm:px-3 sm:text-sm"
-    onClick={expanded ? close : show}><Archive size={17} aria-hidden="true" />أرشيف الخبر</button> : null;
+    onClick={expanded ? close : show}><Archive size={17} aria-hidden="true" />{label}</button> : null;
   return <div className="@container min-w-0">
     <div className={expanded
       ? 'grid min-w-0 grid-cols-1 items-start gap-4 ' + (wide ? '@4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : '@4xl:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]')
@@ -42,7 +42,7 @@ export function EditorialArchivePanel({ available, children }: { available: bool
           }
         }}>
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <h2 id={id + '-title'} className="font-bold text-slate-900">أرشيف الخبر</h2>
+          <h2 id={id + '-title'} className="font-bold text-slate-900">{label}</h2>
           <button type="button" className="min-h-11 rounded-md px-2 text-sm font-semibold text-slate-700 focus-visible:outline-2 focus-visible:outline-blue-600"
             onClick={close}>طي الأرشيف</button>
         </div>

@@ -37,7 +37,7 @@ export function TaskFilterToolbar({ searchQuery, onSearch, unified, sort, onSort
         </select>
       </label>
     </div>
-    {savedViews}
+    {savedViews && <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-slate-200 pt-2 empty:hidden">{savedViews}</div>}
     <div id={panelId} hidden={!expanded} onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); dismiss(); }
     }} className="midone-task-filter-details rounded-lg border border-slate-200 p-3">

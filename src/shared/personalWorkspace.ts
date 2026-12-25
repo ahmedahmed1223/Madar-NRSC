@@ -1,11 +1,13 @@
 import type { ChatInboxPreferences } from './chatInbox';
 import { ENTITY_ID_PATTERN } from './collections';
 import type { WorkSectionPreferences } from './workContext';
+import type { DashboardPreferences } from './dashboardPreferences';
 
 export interface WorkspacePreferences {
   id: string;
   ownerId: string;
   workSections: WorkSectionPreferences;
+  dashboardSections?: DashboardPreferences;
   chatInbox?: ChatInboxPreferences;
   updatedAt: string;
 }

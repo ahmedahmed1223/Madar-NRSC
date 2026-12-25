@@ -7,6 +7,7 @@ import type { NewsArchiveFilters } from '../shared/newsArchive';
 import type { PersonalNote, PersonalNoteContent } from '../shared/personalWorkspace';
 import type { PersonalTask, PersonalTaskInput } from '../shared/personalTasks';
 import type { WorkSectionPreferences } from '../shared/workContext';
+import type { DashboardPreferences } from '../shared/dashboardPreferences';
 import { handoverRequest } from './handoverTransport';
 import type { HandoverDraftInput, HandoverRow } from '../shared/shiftHandovers';
 import type { EntityRow, SyncOpResult } from '../shared/collections';
@@ -665,6 +666,8 @@ export class ApiService {
   static searchNewsArchive(query: string, page = 1, filters: NewsArchiveFilters = {}): Promise<NewsArchivePage> { return newsApi.searchNewsArchive(query, page, filters); }
   static getWorkspaceWorkSections(): WorkSectionPreferences | undefined { return referenceApi.getWorkspaceWorkSections(); }
   static saveWorkspaceWorkSections(sections: WorkSectionPreferences): void { return referenceApi.saveWorkspaceWorkSections(sections); }
+  static getWorkspaceDashboardSections(): DashboardPreferences | undefined { return referenceApi.getWorkspaceDashboardSections(); }
+  static saveWorkspaceDashboardSections(sections: DashboardPreferences): void { return referenceApi.saveWorkspaceDashboardSections(sections); }
   static getWorkspaceChatInbox() { return referenceApi.getWorkspaceChatInbox(); }
   static saveWorkspaceChatInbox(chatInbox: ChatInboxPreferences) { return referenceApi.saveWorkspaceChatInbox(chatInbox); }
   static getPersonalNotes(): PersonalNote[] { return referenceApi.getPersonalNotes(); }

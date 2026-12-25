@@ -24,20 +24,93 @@
     }
   }
 
+  :root[data-ui-style='midone'] .midone-offline-bar:has(+ .midone-dashboard-page) {
+    padding-block: 0 0.125rem;
+    gap: 0.25rem 0.625rem;
+    flex-wrap: nowrap;
+    opacity: 1;
+  }
+
+  :root[data-ui-style='midone'] .midone-offline-bar:has(+ .midone-dashboard-page) > [role='status'] {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    font-size: 0.75rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  :root[data-ui-style='midone'] .midone-offline-bar:has(+ .midone-dashboard-page) > button {
+    flex: 0 0 auto;
+  }
+
+  @media (max-width: 360px) {
+    :root[data-ui-style='midone'] .midone-offline-bar:has(+ .midone-dashboard-page) {
+      flex-wrap: wrap;
+    }
+    :root[data-ui-style='midone'] .midone-offline-bar:has(+ .midone-dashboard-page) > [role='status'] {
+      flex-basis: 100%;
+    }
+  }
+
+  :root[data-ui-style='midone'] #app-main .midone-dashboard-page .midone-dashboard-heading h1:not(.no-strap):not(.strap) {
+    font-size: 1.25rem;
+    line-height: 1.45;
+  }
+
   :root[data-ui-style='midone'] .midone-dashboard-page {
+    /* A working masthead, not a second hero. Keep identity, station, date,
+       current work and actions in the same reading order. */
     .midone-dashboard-heading {
       border: 1px solid var(--midone-rule);
-      border-inline-start: 4px solid var(--midone-tab-rule);
       border-radius: var(--midone-panel-radius);
-      padding: 1.25rem;
-      background: linear-gradient(115deg, var(--midone-surface), var(--midone-section));
-      align-items: center;
+      padding: 0.625rem 0.875rem;
+      background: var(--midone-surface);
+      align-items: stretch;
+      gap: 0.375rem 0.75rem;
       box-shadow: var(--midone-layer-shadow);
+    }
+
+    .midone-dashboard-heading > :first-child {
+      flex: none;
+      min-inline-size: 0;
+    }
+
+    .midone-dashboard-heading h1 {
+      margin: 0;
+    }
+
+    .midone-dashboard-heading > :first-child > * {
+      margin-block: 0;
+    }
+
+    .midone-dashboard-heading .workspace-actions {
+      gap: 0.5rem;
+    }
+
+    .midone-dashboard-heading .workspace-actions > button {
+      min-block-size: 44px;
+      justify-content: center;
+      line-height: 1.35;
+    }
+
+    .midone-dashboard-heading .workspace-actions > button > svg {
+      flex-shrink: 0;
+    }
+
+    /* Keep the whole readiness announcement and its real action together.
+       Only the home dashboard, not other offline/personal screens. */
+    & > [data-field-active='false'] {
+      margin-block-end: 0;
+    }
+
+    & > .midone-dashboard-heading,
+    & > .midone-dashboard-tabs {
+      margin-block-end: 0.375rem;
     }
 
     .midone-dashboard-tabs [role='tablist'] {
       gap: 0.25rem;
-      padding: 0.35rem;
+      padding: 0.1875rem;
       inline-size: 100%;
       background: var(--midone-chrome);
     }
@@ -50,7 +123,7 @@
       flex: 1 1 auto;
       justify-content: center;
       text-align: center;
-      min-block-size: 3rem;
+      min-block-size: 44px;
     }
 
     /* A quiet, clearly underlined working tab: the filled primary action
@@ -92,12 +165,13 @@
     }
 
     .midone-dashboard-metric-cell {
-      display: flex;
-      flex-direction: column;
-      justify-content: flex-start;
-      gap: 0.25rem;
-      min-block-size: 6.5rem;
-      padding: 0.875rem;
+      display: grid;
+      grid-template-columns: max-content minmax(0, 1fr);
+      align-content: start;
+      align-items: center;
+      gap: 0.25rem 0.5rem;
+      min-block-size: 44px;
+      padding: 0.625rem 0.75rem;
       border: 1px solid var(--midone-rule);
       border-radius: var(--midone-panel-radius);
       box-shadow: var(--midone-layer-shadow);
@@ -127,23 +201,25 @@
     }
 
     .midone-dashboard-metric-label {
+      grid-column: 1 / -1;
       inline-size: 100%;
       align-items: center;
-      line-height: 1.45;
+      line-height: 1.35;
     }
 
     .midone-dashboard-metric-period {
       display: inline-flex;
       align-items: center;
-      gap: 0.5rem;
+      gap: 0.375rem;
+      font-size: 0.75rem;
       font-weight: 600;
       color: var(--midone-ink-muted);
     }
 
     .midone-dashboard-metric-period > svg {
-      inline-size: 2.5rem;
-      block-size: 2.5rem;
-      padding: 0.625rem;
+      inline-size: 1.75rem;
+      block-size: 1.75rem;
+      padding: 0.375rem;
       border-radius: var(--midone-control-radius);
       color: var(--midone-tab-text);
       background: var(--midone-tab-bg);
@@ -151,24 +227,59 @@
 
     .midone-dashboard-metric-name {
       line-height: 1.4;
-      margin-block-end: 0.25rem;
+      margin-block: 0;
+      min-inline-size: 0;
     }
 
     .midone-dashboard-metric-value {
-      margin-block-start: 0.125rem;
+      margin-block: 0;
       /* Prefer crisp tabular Arabic Sans numerals over heavy slashed mono zero
          while retaining 'IBM Plex Mono' in the declared stack for timecode/font checks. */
       font-family: 'IBM Plex Sans Arabic', 'IBM Plex Mono', ui-monospace, monospace;
       font-variant-numeric: tabular-nums;
-      font-size: clamp(1.75rem, 1.5rem + 0.8vw, 2.25rem);
+      font-size: clamp(1.5rem, 1.35rem + 0.6vw, 2rem);
       line-height: 1.2;
     }
 
     .midone-dashboard-metric-note {
-      margin-block-start: auto;
+      grid-column: 1 / -1;
+      margin-block: 0;
       padding-block-start: 0.125rem;
       color: var(--midone-ink-muted);
       font-size: 0.75rem;
+      line-height: 1.45;
+    }
+
+    .midone-dashboard-metric-cell > [role='img'] {
+      grid-column: 1 / -1;
+      inline-size: 100%;
+    }
+
+    .midone-dashboard-metric-cell > [role='img'] > svg {
+      block-size: 1.5rem;
+    }
+
+    /* Fit independent tiles by actual workspace width; one metric stays full
+       width, three fill their last row, and a narrow phone still gets two. */
+    @container metrics (min-width: 16rem) and (max-width: 39rem) {
+      .midone-dashboard-metric-grid:has(> li:nth-child(2)) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .midone-dashboard-metric-grid:has(> li:nth-child(3):last-child) > li:last-child {
+        grid-column: 1 / -1;
+      }
+    }
+
+    @container metrics (min-width: 39rem) {
+      .midone-dashboard-metric-grid:has(> li:nth-child(4)) {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      .midone-dashboard-metric-grid:has(> li:nth-child(3):last-child) {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .midone-dashboard-metric-grid > li {
+        grid-column: auto;
+      }
     }
 
     .midone-dashboard-work-card {
@@ -302,22 +413,83 @@
       color: var(--color-blue-800);
     }
 
+    @container dashboard (min-width: 54rem) {
+      .midone-dashboard-heading {
+        flex-direction: row;
+        flex-wrap: nowrap;
+        align-items: center;
+      }
+
+      .midone-dashboard-heading > :first-child {
+        flex: 1 1 19rem;
+      }
+
+      .midone-dashboard-heading > :last-child {
+        flex: 0 1 auto;
+        align-self: center;
+      }
+    }
+
+    @container dashboard (min-width: 34rem) and (max-width: 54rem) {
+      .midone-dashboard-heading > :first-child {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: baseline;
+        gap: 0.25rem 0.75rem;
+      }
+
+      .midone-dashboard-heading > :first-child > * {
+        margin-block: 0;
+      }
+
+      .midone-dashboard-heading > :last-child {
+        align-self: start;
+      }
+    }
+
     @container dashboard (max-width: 34rem) {
-      .midone-dashboard-heading, .midone-dashboard-my-work { padding: 0.75rem; }
+      .midone-dashboard-heading, .midone-dashboard-my-work { padding: 0.625rem 0.75rem; }
+      .midone-dashboard-heading > :first-child > * { margin-block: 0; }
+      .midone-dashboard-heading > :first-child > p {
+        display: inline;
+        font-size: 0.8125rem;
+        line-height: 1.45;
+      }
+      .midone-dashboard-heading > :first-child > p:has(+ p)::after {
+        content: ' · ';
+      }
+      .midone-dashboard-heading > :last-child { align-self: stretch; }
+      .midone-dashboard-heading .workspace-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.375rem;
+      }
+      .midone-dashboard-heading .workspace-actions > button {
+        padding-inline: 0.5rem;
+        text-wrap: balance;
+      }
+      .midone-dashboard-heading .workspace-actions > button:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+      }
 
       .midone-dashboard-metric-grid {
         gap: 0.625rem;
       }
 
       .midone-dashboard-metric-cell {
-        padding: 0.75rem;
-        min-block-size: 6rem;
+        padding: 0.5rem 0.625rem;
+        min-block-size: 44px;
       }
 
       .midone-dashboard-detail,
       .midone-dashboard-editorial {
         padding: 0.875rem;
       }
+    }
+
+    @container dashboard (max-width: 19rem) {
+      .midone-dashboard-heading > :first-child > p { display: block; }
+      .midone-dashboard-heading > :first-child > p:has(+ p)::after { content: none; }
     }
   }
 }
