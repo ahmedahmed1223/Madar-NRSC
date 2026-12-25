@@ -1,0 +1,114 @@
+name: Search checkpoint 4GB diagnostic
+on:
+  push:
+    branches:
+      - diagnostic/search-checkpoint-4gb-0a26ceb6
+    paths:
+      - '.github/workflows/search-checkpoint-4gb-diagnostic.yml'
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: PostgreSQL 19 4GB ${{ matrix.mode }} (${{ matrix.tasks }} tasks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        tasks: [10000, 50000, 100000, 500000]
+        mode: [experimental, production]
+    services:
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_search
+          POSTGRES_USER: madar_search
+          POSTGRES_PASSWORD: madar_search
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_search -d madar_search"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MADAR_SEARCH_REHEARSAL: '1'
+      MADAR_SEARCH_REHEARSAL_PRODUCTION_SERVING: ${{ matrix.mode == 'production' && '1' || '0' }}
+      MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
+      MADAR_SEARCH_REHEARSAL_ROUNDS: '300'
+      MADAR_SEARCH_ENFORCE_BUDGET: '1'
+      MADAR_SEARCH_COMPARE_REVISIONS: '1'
+      POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: '0a26ceb674d8b31f80bb88e37636b944ab841102'
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - name: Qualify the isolated test database and change only max_wal_size
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD | tee tested-commit.txt
+          test "$(git rev-parse HEAD)" = '0a26ceb674d8b31f80bb88e37636b944ab841102'
+          node --input-type=module <<'JS' | tee qualification.txt
+          import assert from 'node:assert/strict';
+          import pg from 'pg';
+          const url = new URL(process.env.POSTGRES_TEST_URL);
+          assert.equal(url.hostname, '127.0.0.1');
+          assert.equal(url.pathname, '/madar_search');
+          const client = new pg.Client({connectionString:url.href});
+          await client.connect();
+          try {
+            const keys = ['server_version_num','fsync','full_page_writes','synchronous_commit','data_checksums','max_wal_size','checkpoint_timeout','checkpoint_completion_target','wal_sync_method','wal_compression','shared_buffers','io_method'];
+            const inspect = async () => (await client.query('SELECT name,setting,unit,source FROM pg_settings WHERE name=ANY($1) ORDER BY name',[keys])).rows;
+            const before = await inspect();
+            const settings = rows => Object.fromEntries(rows.map(r=>[r.name,r.setting]));
+            const x=settings(before);
+            const ident=(await client.query('SELECT current_database() AS db,current_user AS username,pg_is_in_recovery() AS recovery,inet_server_port() AS port')).rows[0];
+            assert.equal(ident.db,'madar_search'); assert.equal(ident.username,'madar_search'); assert.equal(ident.recovery,false);
+            assert.equal(Math.floor(Number(x.server_version_num)/10000),19);
+            for (const k of ['fsync','full_page_writes','synchronous_commit','data_checksums']) assert.equal(x[k],'on');
+            assert.equal(x.max_wal_size,'1024');
+            console.log('Before:',JSON.stringify({ident,settings:before}));
+            await client.query("ALTER SYSTEM SET max_wal_size='4GB'");
+            assert.equal((await client.query('SELECT pg_reload_conf() AS ok')).rows[0].ok,true);
+            let after;
+            for(let i=0;i<50;i++){after=await inspect();if(settings(after).max_wal_size==='4096')break; await new Promise(r=>setTimeout(r,100));}
+            const y=settings(after); assert.equal(y.max_wal_size,'4096');
+            for(const k of keys.filter(k=>k!=='max_wal_size')) assert.equal(y[k],x[k],k);
+            console.log('After:',JSON.stringify(after));
+            await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm");
+            console.log('Checkpointer before:',JSON.stringify((await client.query('SELECT * FROM pg_stat_checkpointer')).rows));
+            console.log('WAL before:',JSON.stringify((await client.query('SELECT * FROM pg_stat_wal')).rows));
+          } finally {await client.end();}
+          JS
+      - name: Measure unchanged exact 300-round acceptance
+        run: |
+          set -euo pipefail
+          npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts --silent=false 2>&1 | tee search-rehearsal.txt
+      - name: Record database counters and checkpoint schedule
+        if: always()
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS' | tee database-after.txt
+          import pg from 'pg';
+          const c = new pg.Client({connectionString:process.env.POSTGRES_TEST_URL});
+          await c.connect();
+          try {
+            for(const q of ['SELECT * FROM pg_stat_checkpointer','SELECT * FROM pg_stat_wal','SELECT sum(size)::text AS wal_bytes_on_disk FROM pg_ls_waldir()','SELECT name,setting,unit,source FROM pg_settings WHERE name IN (\'fsync\',\'full_page_writes\',\'synchronous_commit\',\'max_wal_size\',\'checkpoint_timeout\',\'checkpoint_completion_target\')']) console.log(JSON.stringify((await c.query(q)).rows));
+          }finally{await c.end()}
+          JS
+          docker logs "${{ job.services.postgres.id }}" > postgres.log 2>&1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: checkpoint-4gb-${{ matrix.mode }}-${{ matrix.tasks }}
+          path: |
+            tested-commit.txt
+            qualification.txt
+            search-rehearsal.txt
+            database-after.txt
+            postgres.log
+          retention-days: 14
