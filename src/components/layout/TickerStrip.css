@@ -50,4 +50,31 @@
   .follow-index { display:none; }
   .follow-control { min-width:34px; height:36px; }
 }
+/* Midone: keep a single row where the six touch targets and headline fit.
+ * Narrow screens use a headline row followed by the controls, even in landscape. */
+@media screen and (max-width: 1023px), screen and (any-pointer: coarse) {
+  :root[data-ui-style='midone'] .follow-strip {
+    gap: 0 6px;
+    padding-inline: 8px;
+    & .follow-control { min-inline-size: 44px; block-size: 44px; }
+    & .follow-story { min-block-size: 44px; padding-block: 0; }
+  }
+}
+@media screen and (min-width: 520px) and (max-width: 640px) {
+  :root[data-ui-style='midone'] .follow-strip {
+    display: flex;
+    & .follow-tag { max-inline-size: 20vw; }
+    & .follow-index { display: none; }
+  }
+}
+@media screen and (max-width: 519px) {
+  :root[data-ui-style='midone'] .follow-strip {
+    display: grid;
+    grid-template-columns: fit-content(30%) minmax(0,1fr);
+    & .follow-index { display: none; }
+    & .follow-tag { grid-area: 1 / 1; max-inline-size: 28vw; margin-block: 0; }
+    & .follow-story { grid-area: 1 / 2; }
+    & .follow-controls { grid-area: 2 / 1 / 3 / -1; justify-content: space-around; }
+  }
+}
 @media print { .follow-strip { display:none; } }

@@ -1,6 +1,6 @@
 import type { CollectionName } from '../shared/collections';
 import type { AuthContext } from './auth';
-import type { NewsroomDatabase } from './db';
+import type { NewsroomDatabase, UploadRecord } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { canRead } from './policy';
 import { MEDIA_FILE_URL_PREFIX } from './uploads';
@@ -8,9 +8,15 @@ import { MEDIA_FILE_URL_PREFIX } from './uploads';
 const SOURCES = ['news', 'productionCards', 'requests', 'bulletinStories', 'episodes'] as const;
 const visibleIds = new WeakMap<AuthContext, Set<string>>();
 
-function mediaStation(db: NewsroomDatabase, asset: { stationId?: string; ownerStationId?: string; ownerId?: string; uploadedById?: string }, fallbackUser?: string) {
+function mediaStation(db: NewsroomDatabase, asset: { stationId?: string; ownerStationId?: string; ownerId?: string; uploadedById?: string }, fallbackUser?: string, stations?: Map<string, string | undefined>) {
+  const station = asset.stationId ?? asset.ownerStationId;
+  if (station != null) return station;
   const ownerId = asset.ownerId || asset.uploadedById || fallbackUser;
-  return asset.stationId ?? asset.ownerStationId ?? (ownerId ? db.getRow('users', ownerId)?.d?.stationId : undefined);
+  if (!ownerId) return undefined;
+  if (stations?.has(ownerId)) return stations.get(ownerId);
+  const id = db.getRow('users', ownerId)?.d?.stationId;
+  stations?.set(ownerId, id);
+  return id;
 }
 
 /** The library switch leaves explicitly attached records available through readable work. */
@@ -67,8 +73,32 @@ export function linkedMediaAsset(db: NewsroomDatabase, auth: AuthContext, id: st
 export function downloadableMediaUpload(db: NewsroomDatabase, auth: AuthContext, id: unknown) {
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)) return null;
   const upload = db.getUpload(id);
-  if (!upload || upload.scope === 'chat' || (upload.scope === 'legacy' && upload.uploadedBy !== auth.user.id)) return null;
-  const references = db.mediaUploadReferences(`${MEDIA_FILE_URL_PREFIX}${id}`);
+  if (!upload || !eligibleUpload(auth, upload)) return null;
+  return authorizedUpload(db, auth, upload, db.mediaUploadReferences(MEDIA_FILE_URL_PREFIX + id));
+}
+
+/** Request-scoped reads only. Do not retain effective access between requests. */
+export function downloadableMediaUploads(db: NewsroomDatabase, auth: AuthContext, ids: string[]) {
+  const uploads = db.uploadsFor(ids);
+  const urls = [...uploads.values()].filter(upload => eligibleUpload(auth, upload)).map(upload => MEDIA_FILE_URL_PREFIX + upload.id);
+  const references = db.mediaUploadReferencesFor(urls);
+  const stations = new Map<string, string | undefined>();
+  const allowed = new Map<string, UploadRecord>();
+  for (const id of ids) {
+    const upload = uploads.get(id);
+    if (upload && eligibleUpload(auth, upload) && authorizedUpload(db, auth, upload, references.get(MEDIA_FILE_URL_PREFIX + id) ?? [], stations)) {
+      allowed.set(id, upload);
+    }
+  }
+  return allowed;
+}
+
+function eligibleUpload(auth: AuthContext, upload: UploadRecord) {
+  return upload.scope !== 'chat' && (upload.scope !== 'legacy' || upload.uploadedBy === auth.user.id);
+}
+
+function authorizedUpload(db: NewsroomDatabase, auth: AuthContext, upload: UploadRecord,
+  references: ReturnType<NewsroomDatabase['mediaUploadReferences']>, stations?: Map<string, string | undefined>) {
   const active = references.filter(ref => !ref.deleted && !ref.trashed);
   if (!active.length && references.length) return null;
   if (!moduleAllowed(auth, 'media')) {
@@ -76,8 +106,8 @@ export function downloadableMediaUpload(db: NewsroomDatabase, auth: AuthContext,
   }
   if (auth.moduleHasStationLimits?.('media')) {
     const allowed = active.length
-      ? active.some(ref => moduleAllowed(auth, 'media', mediaStation(db, ref.media, upload.uploadedBy)))
-      : moduleAllowed(auth, 'media', mediaStation(db, {}, upload.uploadedBy));
+      ? active.some(ref => moduleAllowed(auth, 'media', mediaStation(db, ref.media, upload.uploadedBy, stations)))
+      : moduleAllowed(auth, 'media', mediaStation(db, {}, upload.uploadedBy, stations));
     if (!allowed) return null;
   }
   return upload;

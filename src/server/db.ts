@@ -105,6 +105,24 @@ export interface UploadRecord {
   scope?: 'media' | 'chat' | 'legacy';
 }
 
+type MediaUploadReference = { deleted: boolean; trashed: boolean; media: import('../types').MediaAsset };
+
+function groupUploadReferences(rows: { data: string; deleted: number }[], urls: Set<string>) {
+  const grouped = new Map<string, MediaUploadReference[]>();
+  for (const { data, deleted } of rows) {
+    const media = JSON.parse(data);
+    if (media.privateMessageMedia) continue;
+    const paths = new Set([media.url, media.fileUrl].filter(url => typeof url === 'string').map(url => url.split(/[?#]/, 1)[0]));
+    for (const path of paths) {
+      if (!urls.has(path)) continue;
+      const references = grouped.get(path) ?? [];
+      references.push({ deleted: !!deleted, trashed: !!media.deletedAt, media });
+      grouped.set(path, references);
+    }
+  }
+  return grouped;
+}
+
 export interface WorkUploadRecord {
   id: string;
   storedName: string;
@@ -808,6 +826,19 @@ export class NewsroomDatabase {
       WHERE collection = 'bulletinStories' AND deleted = 0 AND json_extract(data, '$.bulletinId') = ?
       ORDER BY position, id`).all(bulletinId) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
+  }
+
+  private jsonStringListSql() {
+    return this.engine === 'postgresql'
+      ? 'SELECT value FROM jsonb_array_elements_text(CAST(? AS jsonb))'
+      : 'SELECT value FROM json_each(?)';
+  }
+
+  editLocksFor(ids: string[]) {
+    if (!ids.length) return new Map<string, EntityRow>();
+    const rows = this.db.prepare(`SELECT * FROM entities WHERE collection = 'editLocks'
+      AND deleted = 0 AND id IN (${this.jsonStringListSql()})`).all(JSON.stringify(ids)) as RawEntityRow[];
+    return new Map(rows.map(row => [row.id, this.decodeEntityRow(row)]));
   }
 
   listAuditEntriesForTarget(entity: string, id: string, limit: number): EntityRow[] {
@@ -1855,7 +1886,16 @@ export class NewsroomDatabase {
 
   getUpload(id: string): UploadRecord | null {
     const r = this.db.prepare('SELECT * FROM uploads WHERE id = ?').get(id) as any;
-    if (!r) return null;
+    return r ? this.mapUpload(r) : null;
+  }
+
+  uploadsFor(ids: string[]): Map<string, UploadRecord> {
+    if (!ids.length) return new Map();
+    const rows = this.db.prepare(`SELECT * FROM uploads WHERE id IN (${this.jsonStringListSql()})`).all(JSON.stringify(ids)) as any[];
+    return new Map(rows.map(row => [row.id, this.mapUpload(row)]));
+  }
+
+  private mapUpload(r: any): UploadRecord {
     return {
       id: r.id,
       storedName: r.stored_name,
@@ -1980,14 +2020,28 @@ export class NewsroomDatabase {
   }
 
   /** Public library references, including recoverable rows and sync tombstones. */
-  mediaUploadReferences(fileUrl: string): { deleted: boolean; trashed: boolean; media: import('../types').MediaAsset }[] {
+  mediaUploadReferences(fileUrl: string): MediaUploadReference[] {
     const rows = this.db.prepare(`SELECT data, deleted FROM entities WHERE collection = 'media' AND instr(data, ?) > 0`)
       .all(fileUrl) as { data: string; deleted: number }[];
-    return rows.flatMap(({ data, deleted }) => {
-      const media = JSON.parse(data);
-      const matches = [media.url, media.fileUrl].some(url => typeof url === 'string' && url.split(/[?#]/, 1)[0] === fileUrl);
-      return matches && !media.privateMessageMedia ? [{ deleted: !!deleted, trashed: !!media.deletedAt, media }] : [];
-    });
+    return groupUploadReferences(rows, new Set([fileUrl])).get(fileUrl) ?? [];
+  }
+
+  /** One collection pass for the entire inventory. Keep tombstones and soft-deleted rows:
+   * an upload referenced only by removed items must not become an unreferenced upload. */
+  mediaUploadReferencesFor(fileUrls: string[]): Map<string, MediaUploadReference[]> {
+    if (!fileUrls.length) return new Map();
+    const pg = this.engine === 'postgresql';
+    const requested = this.jsonStringListSql();
+    const path = (field: 'url' | 'fileUrl') => {
+      const value = `json_extract(data, '$.${field}')`;
+      return pg ? `split_part(split_part(${value}, '?', 1), '#', 1)`
+        : `substr(${value}, 1, instr(replace(${value}, '#', '?') || '?', '?') - 1)`;
+    };
+    const rows = this.db.prepare(`WITH requested AS (${requested})
+      SELECT data, deleted FROM entities WHERE collection = 'media'
+      AND (${path('url')} IN (SELECT value FROM requested) OR ${path('fileUrl')} IN (SELECT value FROM requested))`)
+      .all(JSON.stringify(fileUrls)) as { data: string; deleted: number }[];
+    return groupUploadReferences(rows, new Set(fileUrls));
   }
 
   publishLegacyUpload(id: string, uploaderId: string) {

@@ -1149,13 +1149,16 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     if (!bulletin || bulletin.d.deletedAt || !canRead(auth, 'bulletins', bulletin.d) || !isApprover(bulletin.d, actor)) {
       throw new HttpError(403, 'لا تملك صلاحية اعتماد هذه النشرة');
     }
-    const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
-    const stories = db.listCollection('bulletinStories')
-      .filter(row => row.d.bulletinId === bulletin.id && !row.d.deletedAt && canRead(auth, 'bulletinStories', row.d, lookup))
-      .map(row => {
-        const lock = lookup('editLocks', lockIdFor('bulletinStories', row.id));
-        return { id: row.id, v: row.v, locked: isLockActive(lock) && lock.userId !== actor.id, approver: isApprover(bulletin.d, actor, row.d) };
-      });
+    const lookup = (collection: CollectionName, id: string) =>
+      collection === 'bulletins' && id === bulletin.id ? bulletin.d : db.getRow(collection, id)?.d;
+    const readable = db.listBulletinStories(bulletin.id)
+      .filter(row => row.d.bulletinId === bulletin.id && !row.d.deletedAt && canRead(auth, 'bulletinStories', row.d, lookup));
+    const locks = db.editLocksFor(readable.map(row => lockIdFor('bulletinStories', row.id)));
+    const now = Date.now();
+    const stories = readable.map(row => {
+      const lock = locks.get(lockIdFor('bulletinStories', row.id))?.d;
+      return { id: row.id, v: row.v, locked: isLockActive(lock, now) && lock.userId !== actor.id, approver: isApprover(bulletin.d, actor, row.d) };
+    });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ dbId: db.dbId, userId: actor.id, bulletinV: bulletin.v, stories });
   });

@@ -264,6 +264,32 @@ describe('UI style contract and preference state', () => {
     expect(doc.dataset.midonePalette).toBe('organization');
   });
   const bootstrap = () => readFileSync(new URL('../../public/theme-init.js', import.meta.url), 'utf8');
+  it.each(['/on-air', '/studio-screen/episode-1', '/monitor-room/camera-1', '/breaking'])(
+    'keeps the Midone shell dark from bootstrap through authorized workspace startup on %s', async pathname => {
+      storage.setItem('nrcs-theme', 'light');
+      storage.setItem('nrcs-org-ui-style', 'midone');
+      const root = { ...doc.documentMock.documentElement,
+        setAttribute(name: string, value: string) {
+          if (name === 'data-broadcast-appearance') doc.dataset.broadcastAppearance = value;
+        } };
+      runInNewContext(bootstrap(), { localStorage: storage, window: { location: { pathname } },
+        document: { documentElement: root, querySelector: () => null } });
+      expect(doc.classes.has('dark')).toBe(true);
+      const theme = await import('../../src/services/theme');
+      expect(theme.broadcastAppearanceActive()).toBe(true);
+      expect(theme.themePreference()).toBe('light');
+      theme.setBroadcastAppearance(false);
+      expect(doc.classes.has('dark')).toBe(false);
+      expect(storage.getItem('nrcs-theme')).toBe('light');
+    });
+  it.each([['modern', '/on-air'], ['classic', '/breaking'], ['midone', '/breaking-news'], ['midone', '/news/new']])(
+    'does not override %s at %s before startup', (style, pathname) => {
+      storage.setItem('nrcs-theme', 'light');
+      storage.setItem('nrcs-ui-style', style);
+      runInNewContext(bootstrap(), { localStorage: storage, window: { location: { pathname } },
+        document: { documentElement: { ...doc.documentMock.documentElement, setAttribute: vi.fn() } } });
+      expect(doc.classes.has('dark')).toBe(false);
+    });
   it.each([
     [null, null, 'modern'],
     ['modern', 'midone', 'modern'],

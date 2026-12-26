@@ -797,7 +797,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
     <div className="space-y-4">
       <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs space-y-3">
         <div className="flex flex-wrap items-end gap-2.5 min-w-0">
-          <div className="min-w-0 w-full sm:w-80 flex-1 max-w-xl space-y-1">
+          <div className="min-w-0 flex-[1_1_20rem] max-w-xl space-y-1">
             <label htmlFor="onair-show" className="block text-xs font-semibold text-slate-700">الحلقة أو النشرة</label>
             <select id="onair-show" value={episodeId} onChange={(e) => void handleSelectShow(e.target.value)} title={selectedTitle || undefined} className="min-h-11 px-3 border border-slate-300 rounded-xl text-xs font-semibold bg-white w-full min-w-0 truncate">
               <option value="">{candidates.length ? 'اختر الحلقة أو النشرة' : 'لا توجد حلقات قادمة'}</option>

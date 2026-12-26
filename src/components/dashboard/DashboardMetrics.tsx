@@ -42,7 +42,7 @@ export function DashboardMetrics({ label, metrics }: { label: string; metrics: D
                 </span>
                 <span className={`midone-dashboard-metric-value mt-1 block font-mono text-2xl ${isClassic ? 'font-semibold' : 'font-bold'} tabular-nums leading-tight ${metric.tone}`}>{metric.value}</span>
                 {style === 'midone' && <span className="midone-dashboard-metric-name text-sm font-bold text-slate-800">{metric.label}</span>}
-                {style === 'midone' && metric.trend && metric.trendLabel && <MetricSparkline values={metric.trend} label={metric.trendLabel} />}
+                {style === 'midone' && metric.trend?.some(value => value != null && value !== 0) && metric.trendLabel && <MetricSparkline values={metric.trend} label={metric.trendLabel} />}
                 <span className="midone-dashboard-metric-note mt-1 block text-2xs leading-relaxed text-slate-600">{metric.note}</span>
               </Cell>
             </li>

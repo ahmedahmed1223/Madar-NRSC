@@ -5,8 +5,9 @@ export type ThemeMode = 'light' | 'dark';
 
 const STORAGE_KEY = 'nrcs-theme';
 const listeners = new Set<(mode: ThemeMode) => void>();
-let requestedMode: ThemeMode | undefined;
-let broadcastAppearance = false;
+// theme-init only sets this marker when overriding a light preference.
+let broadcastAppearance = typeof document !== 'undefined' && document.documentElement?.dataset?.broadcastAppearance === 'dark';
+let requestedMode: ThemeMode | undefined = broadcastAppearance ? 'light' : undefined;
 
 export function applyColorPalette(value: unknown) {
   const palette = resolveColorPalette(value);

@@ -18,8 +18,9 @@ describe('Madar 9.6 Midone Broadcast Focus expansion', () => {
     const midoneCss = readRepoFile('src/styles/ui-style-midone.css');
     expect(midoneCss).toContain(":root[data-ui-style='midone'] :where(#app-main, .workspace-dialog) select:not([multiple]):not([size])");
     expect(midoneCss).toContain('appearance: none;');
-    expect(midoneCss).toContain(":root[data-ui-style='midone'] .follow-strip");
-    expect(midoneCss).toContain('min-block-size: 2.75rem;');
+    const tickerCss = readRepoFile('src/components/layout/TickerStrip.css');
+    expect(tickerCss).toContain(":root[data-ui-style='midone'] .follow-strip");
+    expect(tickerCss).toMatch(/min-block-size:\s*(2\.75rem|44px)/);
   });
 
   it('fixes the active Midone news count pill bar and retains IBM Plex Mono in metric value stack', () => {

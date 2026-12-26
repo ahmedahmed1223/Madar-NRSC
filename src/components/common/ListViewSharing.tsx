@@ -42,7 +42,7 @@ export function ListViewSharing<Kind extends SharedViewKind>({ kind, current, on
       <button type="button" className={action} onClick={() => { onApply(shared); clear(); }}>تطبيق العرض المشترك</button>
       <button type="button" className={action} onClick={clear}>تجاهل العرض</button>
     </div> : canCopy && <button type="button" className={action} onClick={() => void copy()}>
-      <Link2 size={16} aria-hidden="true" />نسخ رابط العرض الحالي
+      <Link2 size={16} aria-hidden="true" /><span>نسخ رابط<span className="list-share-caption"> العرض الحالي</span></span>
     </button>}
     {manualLink && <label className="grid min-w-0 gap-1 text-xs">انسخ رابط العرض
       <input readOnly dir="ltr" className="min-h-11 w-full rounded-lg border border-slate-300 px-2" value={manualLink}

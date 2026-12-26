@@ -517,6 +517,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />;
         if (key === 'work-approved') return canShowApprovedMaterial(can, canOpen) ? <ApprovedMaterialSummary key={key + currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} /> : null;
         if (!newsAnalytics) return null;
+        if (!newsAnalytics.distribution.length) return key === 'work-distribution'
+          ? <p key={key} role="status" className="text-xs text-slate-600">لا توجد أخبار متاحة لعرض المؤشرات ضمن نطاقك.</p>
+          : null;
+        if (key === 'work-trend' && !newsAnalytics.trend.some(day => day.values.some(value => value != null && value > 0))) return null;
         if (key === 'work-trend') return <TrendChart key={key} title="التدفق التحريري · آخر 7 أيام" description="من المواد المتاحة لنطاق عملك، حسب توقيت المحطة. المنشورة هنا هي المواد المنشورة حالياً بتاريخ نشر مسجل." points={newsAnalytics.trend} series={[{ id:'created', label:'أخبار مضافة',tone:'blue' }, { id:'published', label:'أخبار منشورة حالياً',tone:'emerald' }]} unit="مادة" area />;
         return <DistributionChart key={key} title="حالات الأخبار المتاحة" description="الحالة الحالية لكل مادة، دون تكرار." rows={newsAnalytics.distribution} unit="مادة" />;
       })}

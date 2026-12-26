@@ -98,7 +98,16 @@ function precacheApp() {
     const name = APP_PREFIX + manifest.version;
     const cache = await caches.open(name);
     const activeName = await activeAppCacheName();
-    if (name === activeName && await cache.match('/app-complete') && await cache.match(THEME_KEY)) return;
+    // Individual entries can be evicted without losing the version marker.
+    // Check keys in one pass, without reading every cached body on each refresh.
+    const repairing = name === activeName && (await (await cache.match('/app-complete'))?.text()) === manifest.version;
+    const cachedPaths = repairing ? new Set((await cache.keys()).flatMap(request => {
+      const url = new URL(request.url);
+      return url.origin === self.location.origin && !url.search && !url.hash ? [url.pathname] : [];
+    })) : null;
+    const missing = cachedPaths ? manifest.assets.filter(path => !cachedPaths.has(path)) : manifest.assets;
+    const shellFiles = [SHELL_KEY, THEME_KEY].filter(path => !cachedPaths?.has(path));
+    if (repairing && !missing.length && !shellFiles.length) return;
     preparingAppCache = cache;
     const runtime = await caches.open(APP_RUNTIME);
     const existingNames = new Set(await caches.keys());
@@ -107,7 +116,7 @@ function precacheApp() {
     // Preserve the existing first-boot runtime fast path, separate from validated
     // historical builds; no un-hashed runtime paths are borrowed.
     const sources = [...donors, { cache: runtime, paths: null }];
-    const queue = [...manifest.assets];
+    const queue = [...missing];
     // A few at a time, so a phone on a weak link is not flooded.
     const worker = async () => {
       for (let url = queue.shift(); url; url = queue.shift()) {
@@ -131,7 +140,7 @@ function precacheApp() {
     };
     await Promise.all([worker(), worker()]);
     // Only publish a cache when all files needed to open it are present.
-    for (const url of [SHELL_KEY, THEME_KEY]) {
+    for (const url of shellFiles) {
       const file = await fetch(url, { cache: 'no-store', credentials: 'omit', redirect: 'error' });
       if (!file.ok) throw new Error('asset ' + url);
       await cache.put(url, file);

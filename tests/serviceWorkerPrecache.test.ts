@@ -111,6 +111,22 @@ function reuseHarness(assets: string[]) {
   return { version, entries, open, body, fetch, seed, setPointer, precache, lookups, target: buildCacheName(assets) };
 }
 
+it.each(['/assets/TasksView-abcdef12.js', '/index.html', '/theme-init.js'])('repairs an evicted %s in the active build without replacing healthy files', async missing => {
+  const assets = ['/assets/TasksView-abcdef12.js', '/assets/Other-abcdef12.js'];
+  const h = reuseHarness(assets);
+  const active = h.seed(assets, 'active', { omit: missing });
+  const previous = h.seed(['/assets/Older-abcdef12.js'], 'previous');
+  h.setPointer('/active-app', active);
+  h.setPointer('/previous-app', previous);
+  await h.precache();
+  expect(await h.open(active).get(missing)?.clone().text()).toBe(h.body(missing));
+  expect(h.fetch.mock.calls.map(([url]) => url)).toEqual(['/app-assets.json', missing]);
+  expect(await h.open(appControl).get('/previous-app')?.clone().text()).toBe(previous);
+  await h.precache();
+  expect(h.fetch.mock.calls.at(-1)?.[0]).toBe('/app-assets.json');
+  expect(h.fetch).toHaveBeenCalledTimes(3);
+});
+
 it('reuses only shared hashed files from complete pointed-to builds, while fetching fresh mutable files and shell', async () => {
   const fromActive = '/assets/App-Abc12345.js';
   const fromPrevious = '/assets/font-B_CdE123.woff2';

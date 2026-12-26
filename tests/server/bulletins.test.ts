@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { lockIdFor } from '../../src/shared/collections';
 import type request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
 import { createScheduledBulletins } from '../../src/server/scheduler';
@@ -26,6 +27,37 @@ const story = (id: string, extra: any = {}) => ({
 });
 
 describe('bulletins', () => {
+  it('limits the approval preview to its bulletin and reads locks in bulk without exposing owners', async () => {
+    const fixture = await createTestServer();
+    const { db, app } = fixture;
+    try {
+      const admin = await loginAgent(app, 'admin@akhbar.tv');
+      const actor = (await admin.get('/api/v1/auth/me')).body.user;
+      const id = 'approval-preview-batch';
+      db.writeRow('bulletins', id, bulletin(id, { editorId: actor.id }), 0, null);
+      for (let i = 0; i < 32; i++) {
+        const key = 'qa-batch-' + i;
+        db.writeRow('bulletinStories', key, story(key, { bulletinId: i === 31 ? 'different' : id, deletedAt: i === 30 ? now : undefined }), i, null);
+        if (i < 4) {
+          const lockId = lockIdFor('bulletinStories', key);
+          db.writeRow('editLocks', lockId, { id: lockId, userId: i === 1 ? actor.id : 'other-editor',
+            expiresAt: new Date(Date.now() + (i === 2 ? -60_000 : 60_000)).toISOString(),
+            revokedAt: i === 3 ? now : undefined }, 0, null);
+        }
+      }
+      const read = vi.spyOn(db, 'getRow');
+      const list = vi.spyOn(db, 'listCollection');
+      const response = await admin.get('/api/v1/bulletins/' + id + '/approval-scope').expect(200);
+      const rows = response.body.stories;
+      expect(rows.map((r: {id:string}) => r.id)).toEqual(Array.from({length:30}, (_, i) => 'qa-batch-' + i));
+      expect(rows.filter((r: {locked:boolean}) => r.locked)).toEqual([expect.objectContaining({ id: 'qa-batch-0' })]);
+      expect(response.text).not.toContain('other-editor');
+      expect(read.mock.calls.filter(([c]) => c === 'editLocks')).toHaveLength(0);
+      expect(read.mock.calls.filter(([c, key]) => c === 'bulletins' && key === id)).toHaveLength(1);
+      expect(list.mock.calls.filter(([c]) => c === 'bulletinStories')).toHaveLength(0);
+    } finally { fixture.close(); }
+  });
+
   it('only bulletin managers create bulletins; the editor name comes from the directory', async () => {
     const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
     expect((await sync(journalist, [put('bulletins', bulletin('bul-x'))])).body.results[0].code).toBe('FORBIDDEN');

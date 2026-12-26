@@ -3,7 +3,7 @@ import { cloudTarget, observeStorage } from './integrationHealth';
 import { requireModule } from './moduleAccess';
 import { libraryFolders, readLibraryFolder, resolveLibraryFile } from './libraryFolders';
 import { destinationAuditEntity, streamDestination } from './mediaDestinations';
-import { downloadableMediaUpload } from './linkedMedia';
+import { downloadableMediaUpload, downloadableMediaUploads } from './linkedMedia';
 import { accessManagedMedia, managedMediaPlace, managedMediaReference, managedMediaThumbnail } from './managedMediaDestination';
 import { thumbnailFromFile, thumbnailFromResponse, thumbnailInputLimit } from './mediaThumbnail';
 import crypto from 'crypto';
@@ -800,13 +800,13 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
   /** Where the copies of some library files are (for the badges in the library). */
   app.post('/api/v1/storage/copies', requirePermission('media.view'), requireModule('media'), (req, res) => {
     const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: unknown): x is string => typeof x === 'string' && /^[A-Za-z0-9_-]+$/.test(x)).slice(0, 1000) : [];
-    const map = db.copiesFor(ids);
+    const requested = [...new Set(ids)];
+    const map = db.copiesFor(requested);
     const inventory = req.body?.inventory === true;
     const data: Record<string, StorageCopy[]> = {};
     const locations: Record<string, StorageLocations> = {};
-    for (const id of inventory ? new Set(ids) : map.keys()) {
-      const record = downloadableMediaUpload(db, req.auth!, id);
-      if (!record) continue;
+    const allowed = downloadableMediaUploads(db, req.auth!, inventory ? requested : [...map.keys()]);
+    for (const [id, record] of allowed) {
       const copiesForUpload = map.get(id) ?? [];
       const copies = copiesForUpload.map(c => ({ target: c.target, state: c.state, path: c.target === 'gdrive' ? undefined : c.remotePath, error: c.error }));
       data[id] = copies;

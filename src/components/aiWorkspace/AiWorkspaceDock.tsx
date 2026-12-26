@@ -30,6 +30,7 @@ import { AiFormattedAnswer } from "./AiFormattedAnswer";
 import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { workspaceWebResultSchema, type WorkspaceWebResult } from "../../shared/aiWorkspaceGeneration";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
+import { useLauncherClearance } from "./useLauncherClearance";
 import { AiOversight } from "./AiOversight";
 import { AiWorkspaceVoice } from "./AiWorkspaceVoice";
 import { AiSpeechReview } from "./AiSpeechReview";
@@ -295,6 +296,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		y: number;
 	} | null>(null);
 	const [launcherAnnouncement, setLauncherAnnouncement] = useState("");
+	const [draggingLauncher, setDraggingLauncher] = useState(false);
 	const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 	const [reviewing, setReviewing] = useState(false);
 	const canReview = !!list.canReview && !temporary && !projectId && !isHidden && presentation !== "quick" && area === "chat";
@@ -572,6 +574,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		const dx = event.clientX - drag.startX;
 		const dy = event.clientY - drag.startY;
 		if (!drag.moved && Math.hypot(dx, dy) < (isMidone ? 10 : 5)) return;
+		if (!drag.moved) setDraggingLauncher(true);
 		drag.moved = true;
 		const next = constrainLauncher(
 			drag.x + dx,
@@ -585,6 +588,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		const drag = dragRef.current;
 		if (!drag || drag.pointerId !== event.pointerId) return;
 		if (drag.moved) {
+			setDraggingLauncher(false);
 			const rect = event.currentTarget.getBoundingClientRect();
 			const next = constrainLauncher(
 				drag.x + event.clientX - drag.startX,
@@ -839,25 +843,28 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			notify({ type: "error", message: "تعذّر استخدام الرد في المحرر." });
 		}
 	};
-	if (isBroadcastScreen || isHidden) return null;
-	if (presentation === "quick") {
-		const resetPosition = launcherPosition && typeof window !== "undefined" && isMidone
+	const floating = presentation === "quick" && !isBroadcastScreen && !isHidden ? launcherPosition : null;
+	const resetPosition = floating && typeof window !== "undefined" && isMidone
 			? (() => {
 				const area = workspaceFloatingArea();
 				const launcher = launcherRef.current?.getBoundingClientRect();
 				const h = launcher?.height || 44, w = launcher?.width || 46;
-				return placeWorkspaceDock({ x: launcherPosition.x, y: launcherPosition.y+h+4, width: 132, height: 44 }, area,
-					[...otherWorkspaceDocks('assistant'), { ...launcherPosition, width:w, height:h }]);
+				return placeWorkspaceDock({ x: floating.x, y: floating.y+h+4, width: 132, height: 44 }, area,
+					[...otherWorkspaceDocks('assistant'), { ...floating, width:w, height:h }]);
 			})()
-			: { x: 0, y: 0 };
+			: null;
+	const blocked = useLauncherClearance(launcherSlot && !draggingLauncher ? floating : null, resetPosition);
+	if (isBroadcastScreen || isHidden) return null;
+	if (presentation === "quick") {
+		const visiblePosition = blocked && !draggingLauncher ? null : floating;
 		const launcher = (
 			<>
 				<button
 					ref={launcherRef}
-					className={`aiw-launcher${launcherPosition ? " aiw-launcher-positioned" : ""}`}
+					className={`aiw-launcher${visiblePosition ? " aiw-launcher-positioned" : ""}`}
 					style={
-						launcherPosition
-							? { left: launcherPosition.x, top: launcherPosition.y }
+						visiblePosition
+							? { left: visiblePosition.x, top: visiblePosition.y }
 							: undefined
 					}
 					type="button"
@@ -880,7 +887,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					<MessageSquarePlus aria-hidden="true" size={21} />
 					<span>مساعد مدار</span>
 				</button>
-				{isMidone && launcherPosition && (
+				{visiblePosition && resetPosition && (
 					<button
 						type="button"
 						className="aiw-launcher-dock-reset"
