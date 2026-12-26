@@ -37,6 +37,8 @@ export class PostgresDatabase {
   private readonly signal = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
   private closed = false;
   private transactionDepth = 0;
+  // Compiled placeholder layouts only, never parameter values or query results.
+  private readonly layouts = new Map<string, ReturnType<typeof compilePostgresStatement>>();
 
   constructor(connectionString: string, options: PostgresOptions = {}) {
     this.schema = options.schema ?? 'public';
@@ -141,7 +143,14 @@ export class PostgresDatabase {
   }
 
   prepare(text: string) {
-    const statement = compilePostgresStatement(text);
+    let statement = this.layouts.get(text);
+    if (!statement) {
+      statement = compilePostgresStatement(text);
+      if (text.length <= 4096 && /^(?:SELECT|INSERT|UPDATE|DELETE)\b/i.test(text.trimStart()) && /[?@]/.test(text)) {
+        if (this.layouts.size >= 128) this.layouts.delete(this.layouts.keys().next().value!);
+        this.layouts.set(text, statement);
+      }
+    }
     const execute = (...args: unknown[]) => this.query(statement.text, statement.bind(args));
     return {
       get: (...args: unknown[]) => execute(...args).rows[0],

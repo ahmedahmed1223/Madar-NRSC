@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { buildAuthContext, SESSION_TOUCH_INTERVAL_MS, type AuthContext } from '../auth';
+import { actorContext, SESSION_TOUCH_INTERVAL_MS, type AuthContext } from '../auth';
 import { canRead } from '../policy';
 import { assignedWorkOnly } from '../../shared/assignedWork';
 import { matchesQuery } from '../../shared/search';
 import { MAX_STATIONS, stationScope, type Station } from '../../shared/stations';
 import type { SystemSettings, User } from '../../types';
-import type { RoleDefinition } from '../../shared/rbac';
+import { DEFAULT_ROLE_DEFINITIONS, type RoleDefinition } from '../../shared/rbac';
 import { TASK_LAUNCHER_LIMIT,TASK_LAUNCHER_QUERY_LENGTH, taskLauncherHit,type TaskLauncherHit } from '../../shared/taskLauncherSearch';
 import type { AsyncReadSession,PostgresReadPool } from './readPool';
 import { PostgresCommandTimeout } from './deadline';
@@ -113,13 +113,15 @@ function attestedIndex(row: PrincipalRow) {
       assignedTaskSearchReplacementIndexName) === postgres19IndexDefinitionSha256);
 }
 
+// Match the canonical JSON.parse of each stored role. Rebuilding the full
+// permission tree as jsonb at each proof is unnecessary for ordered transport.
 function identitySql(withIndex: boolean) {
   return `SELECT e.data::text,current_schema() AS schema,
     (SELECT value FROM meta WHERE key='rev') AS revision,m.value AS db_id,ses.user_id,ses.id AS session_id,
     ses.expires_at,ses.last_seen_at,c.password_hash IS NOT NULL AS credential_present,c.must_change_password,
     (extract(epoch FROM clock_timestamp())*1000)::double precision AS now_ms,
     (SELECT data::text FROM entities WHERE collection='settings' AND id='singleton' AND deleted=0) AS settings_data,
-    (SELECT COALESCE(jsonb_agg(d.data::jsonb ORDER BY d.position, d.id), '[]'::jsonb)::text
+    (SELECT COALESCE(json_agg(d.data::json ORDER BY d.position, d.id), '[]'::json)::text
       FROM (SELECT data, position, id FROM entities WHERE collection='roles' AND deleted=0 ORDER BY position,id LIMIT 129) d
     ) AS roles_data ${withIndex ? ', evidence.*' : ''}
     FROM sessions ses JOIN entities e
@@ -140,8 +142,8 @@ export async function readTaskLauncherIdentity(s: AsyncReadSession, b: TaskLaunc
   const user = JSON.parse(row.data) as User;
   if (!user || user.id !== b.userId || user.isActive === false || user.deletedAt) return null;
   const settings = row.settings_data ? JSON.parse(row.settings_data) as SystemSettings : null;
-  const roles = (JSON.parse(row.roles_data) as RoleDefinition[]).map(d => ({ d }));
-  if (roles.length > 128) return null;
+  const roles = JSON.parse(row.roles_data) as RoleDefinition[];
+  if (!Array.isArray(roles) || roles.length > 128) return null;
   return { row, user, settings, roles };
 }
 
@@ -150,7 +152,8 @@ async function principal(s: AsyncReadSession, b: TaskLauncherBinding, withIndex 
   if (!identity) return null;
   const { row, user, settings, roles } = identity;
   if (!topologySupportsAssignedSearch(settings, user)) return null;
-  const auth = buildAuthContext({ getRow: () => ({ d: settings }), listCollection: () => roles } as never, user, b.sessionId);
+  const auth = actorContext({ listCollection: () => [] }, user, b.sessionId,
+    roles.length ? roles : DEFAULT_ROLE_DEFINITIONS, settings ?? undefined);
   // With no per-station module conditions, canonical assigned-only task reads
   // are determined by ownership, not site assignment. The owner expression
   // must not omit an authorized assigned task merely because its site differs.
