@@ -444,14 +444,14 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
           {visibleListTasks.map((t) => (
             <tr role="row" key={t.id} data-task-id={t.id} tabIndex={-1} className={`@max-[54rem]/task-list:grid @max-[54rem]/task-list:grid-cols-2 @max-[54rem]/task-list:gap-x-3 ${mobileRowSpace} hover:bg-slate-50/70 ${focusId === t.id || selectedBulkIds.has(t.id) ? 'bg-blue-50' : ''}`}>
               {canAssign && (
-                <td role="cell" className={`@min-[54rem]/task-list:px-3 ${cellY} text-center`}>
+                <td role="cell" data-task-column="select" className={`@min-[54rem]/task-list:px-3 ${cellY} text-center`}>
                   <SelectionCheckbox label={'تحديد المهمة: ' + t.title} checked={selectedBulkIds.has(t.id)}
                     disabled={!selectable(t) || bulkBusy} onChange={checked => updateSelection([t.id], checked)} />
                 </td>
               )}
               <td role="cell" className={`min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 ${cellY} font-bold text-slate-800 wrap-anywhere`}>
                 <TableSizeGrip axis="row" id={t.id} label={t.title} className="lg:@min-[54rem]/task-list:flex" />
-                <div className="space-y-1">
+                <div className="task-row-summary space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
@@ -474,7 +474,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                     )}
                   </div>
                   {t.description && (
-                    <p className="text-2xs font-normal text-slate-500 line-clamp-1">{t.description}</p>
+                    <p title={t.description} className="text-2xs font-normal text-slate-500 line-clamp-1">{t.description}</p>
                   )}
                   {checklistPreview(t)}
                   {relatedChip(t)}
@@ -498,7 +498,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                 </div>
                 <TaskExecution task={t} now={now} />
               </td>}
-              <td role="cell" className={`min-w-0 @min-[54rem]/task-list:px-3 ${cellY}`}>
+              <td role="cell" data-task-column="status" className={`min-w-0 @min-[54rem]/task-list:px-3 ${cellY}`}>
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">الحالة</div>
                 {movementControl(t)}
               </td>
@@ -512,7 +512,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                     className="min-h-11 px-2.5 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 text-xs font-bold text-slate-700"
                   >
                     <PanelLeftOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden xl:inline">التفاصيل والتسليم</span>
+                    <span className="task-details-caption hidden xl:inline">التفاصيل والتسليم</span>
                   </button>
                   {canManage(t) && (
                     <button

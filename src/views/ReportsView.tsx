@@ -1,3 +1,4 @@
+import { UserUsageReportView, canOpenUserUsageReport } from '../components/reports/UserUsageReportView';
 import { CustomReportsView, canBuildCustomReports } from '../components/reports/CustomReportsView';
 import { QualityReportsView, canOpenQualityReports } from '../components/reports/QualityReportsView';
 import { HrReportsView, canOpenHrReports } from '../components/reports/HrReportsView';
@@ -111,6 +112,7 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
     { id: 'overview', label: 'نظرة عامة', icon: BarChart3, show: canExport },
     { id: 'custom', label: REPORT_SECTION_LABELS.custom, icon: BarChart3, show: canExport && canBuildCustomReports(currentUser) },
     { id: 'quality', label: REPORT_SECTION_LABELS.quality, icon: ShieldCheck, show: canExport && canOpenQualityReports(currentUser) },
+    { id: 'user-usage', label: REPORT_SECTION_LABELS['user-usage'], icon: Users, show: canExport && canOpenUserUsageReport(currentUser) },
     { id: 'hr', label: REPORT_SECTION_LABELS.hr, icon: Users, show: canExport && canOpenHrReports(currentUser) },
     { id: 'work-log', label: REPORT_SECTION_LABELS['work-log'], icon: NotebookPen, show: canExport && RbacService.canOpenScreen(currentUser, 'work-log-reports') },
     { id: 'work-focus', label: REPORT_SECTION_LABELS['work-focus'], icon: Target, show: canExport },
@@ -139,6 +141,7 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
     </div>;
   } else if (active === 'custom') content = <CustomReportsView key={scope} categories={props.categories || []} onBack={back} />;
   else if (active === 'quality') content = <QualityReportsView key={check} onBack={back} />;
+  else if (active === 'user-usage') content = <UserUsageReportView key={check} onBack={back} />;
   else if (active === 'hr') content = <HrReportsView key={check} onBack={back} />;
   else if (active === 'work-log') content = <WorkLogPanel reportOnly onClose={back} />;
   else if (active === 'work-focus') content = <WorkFocusUsageReportView key={scope} onBack={back} canExport={canExport} />;

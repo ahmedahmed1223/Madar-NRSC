@@ -44,6 +44,8 @@ import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { newsDeliveryRouter } from './newsDelivery';
 import { graphicsStudioDraftsRouter } from './graphicsStudioDraftsRouter';
+import { ografRundown } from './ografRundown';
+import { ografHandoff } from './ografHandoff';
 import { graphicsStudioSettingsRouter } from './graphicsStudioSettings';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
@@ -155,6 +157,8 @@ import { editLockTarget } from './editLockAdministration';
 import { ENTITY_ID_PATTERN, HISTORY_COLLECTIONS, SINGLETON_ID } from '../shared/collections';
 import { adminOverview } from './adminOverview';
 import { adminSessions, parseSessionFilters } from './adminSessions';
+import { parseUsageFilters, readUserUsageReport } from './userUsageReport';
+import { canReadUsageReport, USAGE_REPORT_ENDPOINT } from '../shared/userUsageReport';
 import { lastVerifiedExternalBackup } from './backupDelivery';
 import { stationUsage } from './stationRemoval';
 import { listNewsReportRecords, summarizeNewsReport } from './newsReport';
@@ -574,6 +578,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/aq-tasks/settings', aqTasksAdminRouter(db, sync));
   app.use('/api/v1/media-projects', mediaProjectsRouter(db));
   if (config.experimentalGraphicsStudioDrafts) {
+    app.use('/api/v1', ografHandoff(db, config));
+    app.get('/api/v1/bulletins/:id/ograf-rundown', requireAuth, requireModule('bulletins'), requireModule('media'),
+      requirePermission('rundown.view'), requirePermission('media.view'), ografRundown(db));
     app.use('/api/v1/graphics-studio/settings', graphicsStudioSettingsRouter(db, config.graphicsStudioUrl, config.graphicsWorkerQueue,
       (actor, details, ip) => audit(actor, 'GRAPHICS_STUDIO_SETTINGS_UPDATED', 'settings', SINGLETON_ID, 'INFO', details, ip)));
     app.use('/api/v1/graphics-studio/drafts', graphicsStudioDraftsRouter(db, config.graphicsUpstreamPilot, config.graphicsStudioUrl, config.graphicsWorkerQueue));
@@ -1149,13 +1156,16 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     if (!bulletin || bulletin.d.deletedAt || !canRead(auth, 'bulletins', bulletin.d) || !isApprover(bulletin.d, actor)) {
       throw new HttpError(403, 'لا تملك صلاحية اعتماد هذه النشرة');
     }
-    const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
-    const stories = db.listCollection('bulletinStories')
-      .filter(row => row.d.bulletinId === bulletin.id && !row.d.deletedAt && canRead(auth, 'bulletinStories', row.d, lookup))
-      .map(row => {
-        const lock = lookup('editLocks', lockIdFor('bulletinStories', row.id));
-        return { id: row.id, v: row.v, locked: isLockActive(lock) && lock.userId !== actor.id, approver: isApprover(bulletin.d, actor, row.d) };
-      });
+    const lookup = (collection: CollectionName, id: string) =>
+      collection === 'bulletins' && id === bulletin.id ? bulletin.d : db.getRow(collection, id)?.d;
+    const readable = db.listBulletinStories(bulletin.id)
+      .filter(row => row.d.bulletinId === bulletin.id && !row.d.deletedAt && canRead(auth, 'bulletinStories', row.d, lookup));
+    const locks = db.editLocksFor(readable.map(row => lockIdFor('bulletinStories', row.id)));
+    const now = Date.now();
+    const stories = readable.map(row => {
+      const lock = locks.get(lockIdFor('bulletinStories', row.id))?.d;
+      return { id: row.id, v: row.v, locked: isLockActive(lock, now) && lock.userId !== actor.id, approver: isApprover(bulletin.d, actor, row.d) };
+    });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ dbId: db.dbId, userId: actor.id, bulletinV: bulletin.v, stories });
   });
@@ -1251,6 +1261,18 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   });
 
   // --- News archive (settled news outside the synced working set) ------------
+
+  app.get(USAGE_REPORT_ENDPOINT, requirePermission('reports.export'), requireModule('reports'), (req, res) => {
+    const auth = req.auth!;
+    res.setHeader('Cache-Control', 'no-store');
+    if (!canReadUsageReport(auth.user, auth.can)) throw new HttpError(403, 'تقرير نشاط الحسابات غير متاح لحسابك');
+    const filters = parseUsageFilters(req.query);
+    if (!filters) throw new HttpError(400, 'اختر فترة صحيحة لا تتجاوز 366 يومًا');
+    const result = readUserUsageReport(db, auth, filters);
+    if (result === 'scope') throw new HttpError(403, 'النطاق غير متاح لحسابك');
+    if (result === 'large') throw new HttpError(422, 'اختر محطة أو قسمًا أصغر لتحديد حجم التقرير');
+    res.json({ data: result });
+  });
 
   app.get('/api/v1/reports/news', requirePermission('news.view'), requireModule('reports'), (req, res) => {
     const auth = req.auth!;

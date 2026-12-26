@@ -180,8 +180,62 @@
   .aiw-compact .aiw-body.aiw-history-open .aiw-history { display: flex; }
   .aiw-dock .aiw-conversation-title > div { min-width: 0; }
   .aiw-dock .aiw-mobile-history-toggle { flex: none; }
-  .aiw-dock .aiw-composer { padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
-  .aiw-dock .aiw-heading > div > span { display: none; }
+  .aiw-dock .aiw-heading > div > span { display: block; }
+  .aiw-dock .aiw-header { min-height: 48px; padding: 2px 8px; gap: 4px; }
+  .aiw-dock .aiw-heading { gap: 6px; }
+  .aiw-dock .aiw-mark { width: 30px; height: 30px; flex: none; }
+  .aiw-dock .aiw-areas { padding: 0 4px; gap: 1px; flex: none; }
+  .aiw-dock .aiw-areas button { flex: 1 1 0; min-inline-size: 0; min-block-size: 44px; }
+  .aiw-dock .aiw-conversation-title { padding: 0 8px; }
+  .aiw-dock .aiw-turn-context { gap: 2px 4px; padding: 3px 6px; }
+  .aiw-dock .aiw-turn-context .aiw-mode-toggle { min-height: 36px; padding-inline: 4px; }
+  .aiw-dock .aiw-chips { flex: 1 1 7rem; gap: 3px; }
+  .aiw-dock .aiw-add-context > summary { padding-inline: 4px; }
+  .aiw-dock .aiw-turn-context > button { padding-inline: 4px; }
+  .aiw-dock .aiw-chip { padding-inline: 6px; }
+  .aiw-dock .aiw-turn-context > button[aria-pressed] { font-size: 0; gap: 0; }
+  .aiw-dock .aiw-messages { gap: 6px; padding: 8px; }
+  .aiw-dock .aiw-message { padding: 6px 10px; }
+  .aiw-dock .aiw-message-actions { margin-block-start: 4px; padding-block-start: 2px; }
+  .aiw-dock .aiw-message-actions button { min-height: 36px; border-color: transparent; }
+  .aiw-dock .aiw-composer {
+    padding: 4px 8px max(4px, env(safe-area-inset-bottom));
+    gap: 3px;
+  }
+  .aiw-dock .aiw-composer textarea { min-height: 44px; max-height: 20dvh; font-size: 1rem; padding: 7px 10px; }
+  .aiw-dock .aiw-tools-toggle { min-block-size: 36px; font-size: .75rem; }
+  .aiw-dock .aiw-composer-footer { padding: 0; gap: 4px; }
+  .aiw-dock .aiw-composer-footer .aiw-save-draft {
+    min-width: 44px;
+    padding: 0;
+    background: var(--color-slate-50);
+    color: var(--color-slate-800);
+    border-color: var(--color-slate-300);
+  }
+  .aiw-dock .aiw-composer-footer .aiw-save-draft:enabled:hover { background: var(--color-slate-100); }
+  .aiw-dock .aiw-composer-footer button[type="submit"] { min-width: 80px; }
+  .aiw-dock .aiw-composer-footer small:only-of-type { font-size: .72rem; }
+}
+@container aiw-dock (max-width: 699px) {
+  .aiw-composer:has(.aiw-composer-options > label:only-child) .aiw-tools-toggle[aria-expanded="false"] {
+    justify-content: center;
+    gap: 2px;
+    min-height: 44px;
+    padding-inline: 4px;
+  }
+  .aiw-composer:has(.aiw-composer-options > label:only-child) .aiw-tools-toggle[aria-expanded="false"] span {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .aiw-composer:has(.aiw-composer-options > label:only-child) .aiw-tools-toggle[aria-expanded="false"]::after {
+    content: "أدوات";
+  }
+}
+@media (max-width: 760px) and (min-height: 481px) {
+  .aiw-dock .aiw-areas { display: flex; }
 }
 
 /* Context chips: show everything the next request will carry. */

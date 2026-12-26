@@ -4,6 +4,7 @@ import {
   Document,
   Footer,
   Header,
+  ImageRun,
   Packer,
   PageBreak,
   PageNumber,
@@ -19,6 +20,7 @@ import {
 } from 'docx';
 import type { DocBlock, DocSpec } from './model';
 import { scriptParts } from './model';
+import { APP_ICON_URL, APP_NAME } from '../../shared/brand';
 
 const FONT = { ascii: 'Arial', hAnsi: 'Arial', cs: 'Arial', eastAsia: 'Arial' };
 const BORDER = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' };
@@ -76,6 +78,14 @@ function blockToDocx(b: DocBlock, usable: number): (Paragraph | Table)[] {
       ];
     case 'paragraph':
       return [para(b.text, { bold: b.bold, color: b.muted ? '64748B' : undefined })];
+    case 'metrics': {
+      const rows: TableRow[] = [];
+      for (let i=0;i<b.items.length;i+=4) {
+        const items=b.items.slice(i,i+4);
+        rows.push(new TableRow({cantSplit:true,children:[...items.map(item=>new TableCell({borders:BORDERS,width:{size:dxa(25),type:WidthType.DXA},children:[para(item.value,{bold:true,size:21,color:'1D4ED8'}),para(item.label,{bold:true,size:10}),...(item.note?[para(item.note,{size:9,color:'475569'})]:[])]})),...Array.from({length:4-items.length},()=>cell('',{widthDxa:dxa(25)}))]}));
+      }
+      return rows.length ? [new Table({rows,width:{size:usable,type:WidthType.DXA},columnWidths:[25,25,25,25].map(dxa),layout:TableLayoutType.FIXED,visuallyRightToLeft:true})] : [];
+    }
     case 'meta': {
       const rows: TableRow[] = [];
       for (let i = 0; i < b.rows.length; i += 2) {
@@ -141,6 +151,13 @@ function blockToDocx(b: DocBlock, usable: number): (Paragraph | Table)[] {
 export async function renderDocx(doc: DocSpec): Promise<Blob> {
   // A4 in twips, less the side margins below.
   const usable = (doc.orientation === 'landscape' ? 16838 : 11906) - 1400;
+  let brandLine: Paragraph[] = [];
+  if (doc.brand === 'madar') {
+    const response=await fetch(APP_ICON_URL);
+    if (!response.ok) throw new Error('تعذر تحميل هوية مدار');
+    const data=new Uint8Array(await response.arrayBuffer());
+    brandLine=[new Paragraph({bidirectional:true,spacing:{after:100},children:[new ImageRun({data,type:'png',transformation:{width:34,height:34}}),run('  '+APP_NAME+' | تقرير إداري داخلي',{bold:true,size:11,color:'1D4ED8'})]})];
+  }
   const header = new Header({
     children: [
       new Paragraph({
@@ -177,6 +194,7 @@ export async function renderDocx(doc: DocSpec): Promise<Blob> {
         headers: { default: header },
         footers: { default: footer },
         children: [
+          ...brandLine,
           para(doc.title, { bold: true, size: 18, spacingAfter: 20 }),
           ...(doc.subtitle ? [para(doc.subtitle, { size: 10, color: '475569', spacingAfter: 160 })] : []),
           ...doc.blocks.flatMap((b) => blockToDocx(b, usable)),

@@ -80,7 +80,7 @@ it('keeps pending rehearsal private and shares only the intact frozen native app
     await request(app).get(approved + '1').expect(401);
     await peer.get(approved + '2').expect(404);
     await peer.get(approved + '01').expect(404);
-    updateUser(peerId, { customPermissions: ['media.view', '!media.upload'] });
+    updateUser(peerId, { customPermissions: ['media.view', '!media.upload', '!media.graphics_design'] });
     const preview = await peer.get(approved + '1').expect('Cache-Control', /no-store/).expect(200);
     expect(JSON.parse(preview.body.source)).toEqual(JSON.parse(source));
     expect(preview.body).toEqual({ studioUrl: '', source: expect.any(String), fields: ok.items[0].fields });
@@ -144,7 +144,7 @@ it('keeps external approved project bytes private and rechecks studio settings a
     const spy = vi.spyOn(artifacts, 'readGraphicsCertificationArtifact');
     spy.mockImplementationOnce(async (...args) => {
       const bytes = await read(...args);
-      update(ownerId, { customPermissions: ['media.view', '!media.upload', 'system.settings'] });
+      update(ownerId, { customPermissions: ['media.view', 'media.upload', '!media.graphics_design', 'system.settings'] });
       return bytes;
     });
     await admin.get(url).expect(403);

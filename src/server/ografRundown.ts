@@ -1,0 +1,155 @@
+import { createHash } from 'node:crypto';
+import type { RequestHandler } from 'express';
+import { z } from 'zod';
+import { assignedWorkOnly } from '../shared/assignedWork';
+import { bulletinClipUploadId, bulletinMediaReviewIssue } from '../shared/bulletinMediaReview';
+import { byRank, nextApprovalStep, plainText, storyTypeOf, type BulletinStory } from '../shared/bulletins';
+import type { CollectionName } from '../shared/collections';
+import { ografEditorialUsageSchema, ografEditorialValuesMatch } from '../shared/ografEditorialFields';
+import { ografInstancesSchema, ografTimingError, type OgrafInstance } from '../shared/ografInstances';
+import { stationInAccountScope } from './accountStationScope';
+import { currentBusinessActor, type AuthContext } from './auth';
+import type { NewsroomDatabase } from './db';
+import { readGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
+import { approvedOgrafReferenceSchema, approvedRundownDesign } from './graphicsStudioDraftsRouter';
+import { moduleAllowed } from './moduleAccess';
+import { canRead } from './policy';
+
+const input = z.strictObject({
+  version: z.string().regex(/^[1-9]\d{0,15}$/).transform(Number).refine(Number.isSafeInteger),
+  snapshot: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  includeDocuments: z.literal('1').optional(),
+});
+type Cue = Omit<OgrafInstance, 'hidden' | 'layer'> & { layer?: number };
+type Design = NonNullable<ReturnType<typeof approvedRundownDesign>>;
+type Pin = OgrafInstance['reference'] & Pick<Design, 'format' | 'packageSha256'> & { packagePath: string };
+const maxBytes = 12 * 1024 * 1024;
+const label = (text: string, fallback: string) => plainText(text)
+  .replace(/[<>\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 240) || fallback;
+const stale = () => ({ status: 409, error: 'تغيّرت النشرة أو تعذّر التحقق من رسوماتها المعتمدة. أعد قراءة النشرة.' });
+const large = () => ({ status: 413, error: 'تجاوز حجم رسومات النشرة 12 ميغابايت. قلّل عدد العناصر أو حجم الصور.' });
+
+function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z.infer<typeof input>) {
+  const station = actor.user.stationId;
+  if (!actor.can('rundown.view') || !actor.can('media.view') || assignedWorkOnly(actor.can) || !station || !actor.user.departmentId ||
+      !stationInAccountScope(actor.user, station, actor.accountScopeSettings) ||
+      (['bulletins', 'media'] as const).some(key => !moduleAllowed(actor, key, station) ||
+        actor.moduleScopeAllowed?.(key, station) === false)) {
+    return { status: 403, error: 'لا تتاح رسومات النشرة ضمن نطاق حسابك.' };
+  }
+  const bulletin = db.getRow('bulletins', id);
+  if (!bulletin || bulletin.d.deletedAt || bulletin.d.id !== bulletin.id ||
+      (bulletin.d.stationId ?? bulletin.d.ownerStationId) !== station ||
+      (bulletin.d.ownerStationId != null && bulletin.d.ownerStationId !== station) ||
+      !canRead(actor, 'bulletins', bulletin.d)) {
+    return { status: 404, error: 'النشرة غير متاحة.' };
+  }
+  if (bulletin.v !== query.version) return stale();
+  const lookup = (collection: CollectionName, id: string) =>
+    collection === 'bulletins' && id === bulletin.id ? bulletin.d : db.getRow(collection, id)?.d;
+  const designs: Pin[] = [];
+  const definitions = new Map<string, Design>();
+  const rundown: { storyId: string; slug: string; version: number; cues: Cue[] }[] = [];
+  let bytes = 0;
+  const stories = db.listBulletinStories(bulletin.id).sort((a, b) => byRank(a.d, b.d));
+  for (const row of stories) {
+    const story = row.d as BulletinStory;
+    if (story.bulletinId !== bulletin.id || story.id !== row.id || story.deletedAt || story.killed || story.floated ||
+        story.status !== 'APPROVED' || !story.approvedById || !story.approvedAt || nextApprovalStep(bulletin.d, story) ||
+        !canRead(actor, 'bulletinStories', story, lookup)) continue;
+    const items = ografInstancesSchema.safeParse(story.ografInstances ?? []);
+    if (!items.success || ografTimingError(items.data, story.clipSeconds || story.manualSeconds)) return stale();
+    const cues: Cue[] = [];
+    // Match the existing ZIP's primary cue. A timed primary must still point to the same local video.
+    if (story.approvedOgraf) {
+      const ref = approvedOgrafReferenceSchema.safeParse(story.approvedOgraf);
+      const usage = ografEditorialUsageSchema.safeParse(story.approvedOgrafUsage ?? { mode: 'static', values: [] });
+      if (!ref.success || !usage.success) return stale();
+      const primary: Cue = { id: 'primary', reference: ref.data, values: usage.data.values };
+      if (usage.data.mode === 'timed') {
+        const { uploadId, inMs, outMs } = usage.data;
+        const clip = story.clipMediaId && lookup('media', story.clipMediaId);
+        const file = db.getUpload(uploadId);
+        if (!storyTypeOf(story.type).clip || story.clipUrl || !clip || clip.deletedAt || clip.trashedAt ||
+            clip.privateMessageMedia || clip.mediaType !== 'VIDEO' || !canRead(actor, 'media', clip, lookup) ||
+            bulletinClipUploadId(clip) !== uploadId || bulletinMediaReviewIssue(story.mediaReview, story.clipMediaId, clip) ||
+            !file || file.scope !== 'media' || !file.mimeType.startsWith('video/') || file.sizeBytes <= 0 ||
+            !Number.isFinite(clip.durationSeconds) || outMs > clip.durationSeconds * 1000 ||
+            (story.clipSeconds != null && outMs > story.clipSeconds * 1000)) return stale();
+        primary.startMs = inMs;
+        primary.durationMs = outMs - inMs;
+      }
+      cues.push(primary);
+    } else if (story.approvedOgrafUsage) return stale();
+    for (const { hidden, ...item } of items.data) if (!hidden) cues.push(item);
+    for (const { reference, values } of cues) {
+      const key = reference.candidateId + ':' + reference.revision;
+      let design = definitions.get(key);
+      if (!design) {
+        design = approvedRundownDesign(db, actor, reference, bulletin.d, !!query.includeDocuments);
+        if (!design) return stale();
+        if (query.includeDocuments && !design.document) {
+          return { status: 409, error: 'يتطلب ملف الكنترول المحلي قوالب مدار الأصلية. يتضمن هذا الترتيب قالبًا خارجيًا.' };
+        }
+        definitions.set(key, design);
+        const packagePath = '/api/v1/graphics-studio/drafts/library/' + reference.candidateId + '/package?revision=' + reference.revision;
+        const pin = { ...reference, packagePath, packageSha256: design.packageSha256, format: design.format };
+        designs.push(pin);
+        bytes += Buffer.byteLength(JSON.stringify(pin));
+        if (design.document) bytes += Buffer.byteLength(JSON.stringify(design.document));
+        if (bytes > maxBytes) return large();
+      }
+      if (!ografEditorialValuesMatch({ mode: 'static', values }, design.fields, true)) return stale();
+    }
+    if (cues.length) {
+      const entry = { storyId: row.id, slug: label(story.slug, row.id), version: row.v, cues };
+      bytes += Buffer.byteLength(JSON.stringify(entry));
+      if (bytes > maxBytes) return large();
+      rundown.push(entry);
+    }
+  }
+  const data = { schemaVersion: 1, purpose: 'REHEARSAL_ONLY', bulletinId: bulletin.id, version: bulletin.v,
+    bulletinTitle: label(bulletin.d.title, bulletin.id), designs, rundown };
+  // The package hashes pin the same designs whether documents are embedded or fetched separately.
+  const snapshot = createHash('sha256').update(JSON.stringify(data)).digest('hex');
+  if (query.snapshot && query.snapshot !== snapshot) return stale();
+  const receipts = [];
+  if (query.includeDocuments) {
+    for (const [index, design] of [...definitions.values()].entries()) {
+      Object.assign(designs[index], { document: design.document });
+      receipts.push(design.receipt);
+    }
+  }
+  return { data: { ...data, snapshot }, receipts };
+}
+
+export async function verifiedRundown(db: NewsroomDatabase, actor: AuthContext, id: string, query: z.infer<typeof input>) {
+  const result = manifest(db, actor, id, query);
+  if ('error' in result) return result;
+  if (result.receipts.length) {
+    try {
+      for (const { artifactRef, packageSize, packageSha256 } of result.receipts) {
+        await readGraphicsCertificationArtifact(db.dataDir, artifactRef, packageSize, packageSha256);
+      }
+    } catch { return { status: 409, error: 'تعذّر التحقق من سلامة حزمة القالب المعتمدة.' }; }
+    // A permission or story change while reading the artifacts must win.
+    const current = currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId });
+    if (!current) return { status: 401, error: 'انتهت جلسة المستخدم.' };
+    const latest = manifest(db, current, id, { ...query, snapshot: result.data.snapshot });
+    if ('error' in latest) return latest;
+    if (JSON.stringify(latest.receipts) !== JSON.stringify(result.receipts)) return stale();
+  }
+  if (Buffer.byteLength(JSON.stringify({ data: result.data })) > maxBytes) return large();
+  return { data: result.data };
+}
+
+export function ografRundown(db: NewsroomDatabase): RequestHandler {
+  return async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const query = input.safeParse(req.query);
+    if (!query.success) return res.status(400).json({ error: 'راجع رقم النسخة ومعرّف اللقطة وخيار إرفاق التصاميم.' });
+    const result = await verifiedRundown(db, req.auth!, String(req.params.id), query.data);
+    if ('error' in result) return res.status(result.status).json({ error: result.error });
+    return res.json({ data: result.data });
+  };
+}

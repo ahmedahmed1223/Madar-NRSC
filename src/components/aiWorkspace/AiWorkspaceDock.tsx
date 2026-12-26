@@ -2,19 +2,27 @@ import { createPortal } from "react-dom";
 import {
 	Archive,
 	ArrowDownToLine,
+	BookOpenCheck,
+	Bot,
+	Brain,
 	ChevronDown,
 	ChevronUp,
+	ClipboardCheck,
 	Copy,
 	Eraser,
+	FolderOpen,
 	GitBranch,
 	Globe,
 	Maximize2,
 	MessageSquare,
 	MessageSquarePlus,
 	Minimize2,
+	Newspaper,
 	PanelRightClose,
 	Pencil,
+	Radio,
 	RotateCcw,
+	Save,
 	Search,
 	Send,
 	X,
@@ -30,6 +38,7 @@ import { AiFormattedAnswer } from "./AiFormattedAnswer";
 import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { workspaceWebResultSchema, type WorkspaceWebResult } from "../../shared/aiWorkspaceGeneration";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
+import { useLauncherClearance } from "./useLauncherClearance";
 import { AiOversight } from "./AiOversight";
 import { AiWorkspaceVoice } from "./AiWorkspaceVoice";
 import { AiSpeechReview } from "./AiSpeechReview";
@@ -180,6 +189,10 @@ const areas: { id: AiWorkspaceArea; label: string }[] = [
 	{ id: "memory", label: "ذاكرتي" },
 	{ id: "agents", label: "الوكلاء" },
 ];
+const areaIcons = {
+	chat: MessageSquare, newsroom: Newspaper, programmes: Radio, reviews: ClipboardCheck,
+	projects: FolderOpen, knowledge: BookOpenCheck, memory: Brain, agents: Bot,
+} satisfies Record<AiWorkspaceArea, typeof MessageSquare>;
 const areaTitle = (area: AiWorkspaceArea) =>
 	areas.find((item) => item.id === area)?.label ?? "محادثة عامة";
 const widthKey = (userId: string, dbScope: string) =>
@@ -295,6 +308,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		y: number;
 	} | null>(null);
 	const [launcherAnnouncement, setLauncherAnnouncement] = useState("");
+	const [draggingLauncher, setDraggingLauncher] = useState(false);
 	const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 	const [reviewing, setReviewing] = useState(false);
 	const canReview = !!list.canReview && !temporary && !projectId && !isHidden && presentation !== "quick" && area === "chat";
@@ -364,7 +378,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const lastReply = [...messages].reverse().find(message => message.role === 'assistant' && !message.streaming);
 	// Proactive editorial modes intentionally expose local next steps while drafting.
 	// Keep them available until the editor explicitly collapses the tools.
-	const composerToolsExpanded = composerToolsChoice ?? (Boolean(proactive) || (!lastReply && !composerDraft.trim() && !sending));
+	const composerToolsExpanded = composerToolsChoice ?? (
+		Boolean(proactive) || (!isMobileViewport && !lastReply && !composerDraft.trim() && !sending)
+	);
 	const isModalDialog = presentation === "full" || (isMobileViewport && presentation !== "quick");
 	const canDraft = areaAvailable && (temporary || Boolean(
 		selected && list.draftThreadId === selected.id && !list.draftLoading && !list.draftFailed && selected.state !== 'archived',
@@ -375,6 +391,13 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		if (!temporary) onDraftChange?.(text);
 	};
 	const workspaceTitle = projectTitle || (freeMode && area === "chat" ? "محادثة حرّة" : activeAreaTitle);
+	const saveLabel = list.draftSaving ? "جارٍ الحفظ…" : "حفظ المسودة";
+	const saveDraftButton = !temporary && list.draftDirty && !list.incoming && (
+		<button className="aiw-save-draft" type="button" aria-label={saveLabel} title={saveLabel}
+			onClick={() => void list.saveDraft()} disabled={list.draftSaving || list.draftLoading}>
+			{isMobileViewport ? <Save size={18} aria-hidden /> : saveLabel}
+		</button>
+	);
 	const pendingPrompt = useRef<{ id: string; text: string } | null>(null);
 	const starting = useRef(false);
 	const start = async (text = "") => {
@@ -572,6 +595,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		const dx = event.clientX - drag.startX;
 		const dy = event.clientY - drag.startY;
 		if (!drag.moved && Math.hypot(dx, dy) < (isMidone ? 10 : 5)) return;
+		if (!drag.moved) setDraggingLauncher(true);
 		drag.moved = true;
 		const next = constrainLauncher(
 			drag.x + dx,
@@ -585,6 +609,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		const drag = dragRef.current;
 		if (!drag || drag.pointerId !== event.pointerId) return;
 		if (drag.moved) {
+			setDraggingLauncher(false);
 			const rect = event.currentTarget.getBoundingClientRect();
 			const next = constrainLauncher(
 				drag.x + event.clientX - drag.startX,
@@ -839,25 +864,28 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 			notify({ type: "error", message: "تعذّر استخدام الرد في المحرر." });
 		}
 	};
-	if (isBroadcastScreen || isHidden) return null;
-	if (presentation === "quick") {
-		const resetPosition = launcherPosition && typeof window !== "undefined" && isMidone
+	const floating = presentation === "quick" && !isBroadcastScreen && !isHidden ? launcherPosition : null;
+	const resetPosition = floating && typeof window !== "undefined" && isMidone
 			? (() => {
 				const area = workspaceFloatingArea();
 				const launcher = launcherRef.current?.getBoundingClientRect();
 				const h = launcher?.height || 44, w = launcher?.width || 46;
-				return placeWorkspaceDock({ x: launcherPosition.x, y: launcherPosition.y+h+4, width: 132, height: 44 }, area,
-					[...otherWorkspaceDocks('assistant'), { ...launcherPosition, width:w, height:h }]);
+				return placeWorkspaceDock({ x: floating.x, y: floating.y+h+4, width: 132, height: 44 }, area,
+					[...otherWorkspaceDocks('assistant'), { ...floating, width:w, height:h }]);
 			})()
-			: { x: 0, y: 0 };
+			: null;
+	const blocked = useLauncherClearance(launcherSlot && !draggingLauncher ? floating : null, resetPosition);
+	if (isBroadcastScreen || isHidden) return null;
+	if (presentation === "quick") {
+		const visiblePosition = blocked && !draggingLauncher ? null : floating;
 		const launcher = (
 			<>
 				<button
 					ref={launcherRef}
-					className={`aiw-launcher${launcherPosition ? " aiw-launcher-positioned" : ""}`}
+					className={`aiw-launcher${visiblePosition ? " aiw-launcher-positioned" : ""}`}
 					style={
-						launcherPosition
-							? { left: launcherPosition.x, top: launcherPosition.y }
+						visiblePosition
+							? { left: visiblePosition.x, top: visiblePosition.y }
 							: undefined
 					}
 					type="button"
@@ -880,7 +908,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					<MessageSquarePlus aria-hidden="true" size={21} />
 					<span>مساعد مدار</span>
 				</button>
-				{isMidone && launcherPosition && (
+				{visiblePosition && resetPosition && (
 					<button
 						type="button"
 						className="aiw-launcher-dock-reset"
@@ -928,7 +956,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 						</span>
 						<div>
 							<strong>مساعد مدار</strong>
-							<span>{workspaceTitle}</span>
+							<span>{isMobileViewport ? activeAreaTitle : workspaceTitle}</span>
 						</div>
 					</div>
 					<div className="aiw-head-actions">
@@ -1005,17 +1033,22 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 				)}
 				{visibleAreas.length > 0 && (
 					<nav className="aiw-areas" aria-label="مساحات المساعد">
-						{visibleAreas.map((item) => (
+						{visibleAreas.map((item) => {
+							const Icon = areaIcons[item.id];
+							return (
 							<button
 								type="button"
 								key={item.id}
+								aria-label={item.label}
+								title={item.label}
 								className={area === item.id ? "is-active" : ""}
 								aria-current={area === item.id ? "page" : undefined}
 								onClick={() => onAreaChange(item.id)}
 							>
-								{item.label}
+								{isMobileViewport ? <Icon size={18} aria-hidden /> : item.label}
 							</button>
-						))}
+							);
+						})}
 					</nav>
 				)}
 				{canReview && reviewing ? <AiOversight key={JSON.stringify([userId, dbScope])} close={() => setReviewing(false)} /> : <div
@@ -1365,7 +1398,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 							)}
 							{(quickChecks || (!sending && (canDraft || !selectedThreadId))) && (
 								<div className="aiw-composer-disclosure">
-									<button className="aiw-tools-toggle" type="button" aria-expanded={composerToolsExpanded}
+									<button className="aiw-tools-toggle" type="button" aria-label="أدوات ومقترحات المحادثة" aria-expanded={composerToolsExpanded}
 										aria-controls={composerToolsId}
 										onClick={() => setComposerToolsChoice(!composerToolsExpanded)}>
 										{composerToolsExpanded ? <ChevronUp size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
@@ -1442,7 +1475,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									event.preventDefault();
 									event.currentTarget.form?.requestSubmit();
 								}}
-								rows={2}
+								rows={isMobileViewport ? 1 : 2}
 								maxLength={12_000}
 								disabled={!canDraft}
 							/>
@@ -1453,16 +1486,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 									جارٍ تحميل المسودة…
 								</span>
 							)}
-							{!temporary && list.draftDirty && !list.incoming && (
-								<button
-									className="aiw-save-draft"
-									type="button"
-									onClick={() => void list.saveDraft()}
-									disabled={list.draftSaving || list.draftLoading}
-								>
-									{list.draftSaving ? "جارٍ الحفظ…" : "حفظ المسودة"}
-								</button>
-							)}
+							{!isMobileViewport && saveDraftButton}
 							{!temporary && list.incoming && (
 								<div className="aiw-draft-error" role="alert">
 									<span>حُفظت نسخة أحدث على جهاز آخر. بقي نصك في المحرر.</span>
@@ -1534,6 +1558,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								</div>
 							)}
 							<div className="aiw-composer-footer" data-offline-model={!onSend || undefined}>
+								{isMobileViewport && saveDraftButton}
 							{composerDraft && (
 								<div className="aiw-draft-actions" role="group" aria-label="أدوات الرسالة">
 								{onWebSearch && <button type="button" className="aiw-search-now"

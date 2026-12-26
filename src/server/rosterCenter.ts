@@ -22,7 +22,6 @@ import {
 	type RosterCenterConflict,
 	type RosterCenterCoverage,
 	type RosterCenterDraft,
-	type RosterCenterPolicy,
 	type RosterCenterScope,
 	type RosterCenterWindow,
 	type RosterSwapRequest,
@@ -46,6 +45,7 @@ import { moduleAllowed, moduleAllowedForUser } from "./moduleAccess";
 import { writeNotification } from "./notifications";
 import { stationBindingVisible } from "./policy";
 import { approvedRosterLeaves } from "./rosterLeaves";
+import { policyKey, rosterCenterPolicy } from "./rosterCenterPolicy";
 import { projectDatabaseRoster } from "./rosterProjection";
 import { changeBus } from "./sync";
 
@@ -120,8 +120,6 @@ const swapAction = z
 	.strict();
 const hash = (value: unknown) =>
 	createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const policyKey = (scope: RosterCenterScope) =>
-	"roster:center:policy:v1:" + hash([scope.stationId, scope.departmentId]);
 const draftKey = (w: RosterCenterWindow) =>
 	"roster:center:draft:v1:" + hash([w.stationId, w.departmentId, w.from, w.to]);
 const SWAPS_KEY = "roster:center:swaps:v1";
@@ -138,10 +136,7 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 	const dept = (u: User) => departmentIdOf(u, departmentsOf(settings()));
 	const fail = (res: Response, status: number, error: string) =>
 		res.status(status).json({ error });
-	const policy = (s: RosterCenterScope): RosterCenterPolicy =>
-		JSON.parse(
-			db.getMeta(policyKey(s)) ?? JSON.stringify(DEFAULT_ROSTER_CENTER_POLICY),
-		);
+	const policy = (s: RosterCenterScope) => rosterCenterPolicy(db, s);
 	const draft = (w: RosterCenterWindow): RosterCenterDraft | null =>
 		JSON.parse(db.getMeta(draftKey(w)) ?? "null");
 	const swaps = (): RosterSwapRequest[] =>

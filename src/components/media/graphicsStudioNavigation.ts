@@ -10,8 +10,9 @@ export function graphicsStudioNavigation(user?: User) {
   if (!user || import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'false' ||
       !RbacService.canOpenScreen(user, 'media') || !RbacService.hasPermission(user, 'media.view') ||
       assignedWorkOnly(permission => RbacService.hasPermission(user, permission))) return null;
-  const pilotUrl = import.meta.env.DEV && RbacService.hasPermission(user, 'media.upload')
+  const canDesign = RbacService.hasPermission(user, 'media.graphics_design');
+  const pilotUrl = import.meta.env.DEV && canDesign
     ? approvedOgrafStudioUrl(import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_URL, window.location.origin)
     : undefined;
-  return { pilotUrl, label: pilotUrl ? 'استوديو الجرافيك التجريبي' : 'استوديو الجرافيك' };
+  return { pilotUrl, canDesign, label: pilotUrl ? 'استوديو الجرافيك التجريبي' : 'استوديو الجرافيك' };
 }

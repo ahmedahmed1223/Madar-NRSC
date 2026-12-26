@@ -1,0 +1,89 @@
+# One Git-based Coolify Application, Raw Compose. Only the editor joins the proxy.
+# Keep the certification pair identical to compose.ograf-worker.yml. The offline
+# tests guard against drift without requiring Coolify to support external extends.
+services:
+  editor:
+    build:
+      context: ./integrations/ograf-studio
+      dockerfile: Dockerfile
+      args:
+        MADAR_ORIGIN: "${MADAR_ORIGIN:?Set the HTTPS Madar origin without a trailing slash}"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+    expose: ["8080"]
+    networks: [proxy]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${OGRAF_PROXY_NETWORK:-coolify}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-studio.rule=Host(`${OGRAF_STUDIO_HOST:?Set the Studio hostname without scheme or path}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-studio.entrypoints=https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-studio.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-studio.tls.certresolver=${OGRAF_TLS_RESOLVER:-letsencrypt}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-studio.service=${COMPOSE_PROJECT_NAME}-studio"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME}-studio.loadbalancer.server.port=8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/index.html"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  broker:
+    build:
+      context: .
+      dockerfile: integrations/ograf-studio/Worker.Dockerfile
+      target: broker
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 64
+    cpus: 1
+    volumes:
+      - spool:/spool
+      - channel:/channel
+    healthcheck:
+      test: ["CMD","node","-e","if(Date.now()-require('fs').statSync('/spool/queue/.ograf-ready').mtimeMs>30000)process.exit(1)"]
+      interval: 10s
+      timeout: 4s
+      start_period: 110s
+      retries: 14
+  renderer:
+    build:
+      context: .
+      dockerfile: integrations/ograf-studio/Worker.Dockerfile
+      target: renderer
+    depends_on:
+      broker:
+        condition: service_started
+    network_mode: none
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "65534:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    pids_limit: 256
+    cpus: 2
+    shm_size: 192m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
+    volumes:
+      - channel:/channel:ro
+
+networks:
+  proxy:
+    external: true
+    name: "${OGRAF_PROXY_NETWORK:-coolify}"
+
+volumes:
+  spool:
+    external: true
+    name: "${MADAR_OGRAF_SPOOL_VOLUME:?Set the existing Madar spool volume name}"
+  channel:

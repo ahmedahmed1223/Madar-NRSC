@@ -24,17 +24,20 @@ test('the employee sees only their own shifts through My Work across day, week a
     await staff.page.reload();
     await openNav(staff.page, 'جدول دوامي');
     const schedule = staff.page.getByRole('region', { name: 'جدول دوامي' });
+    const shifts = schedule.getByRole('list', { name: 'وردياتي' });
+    const summary = schedule.getByLabel('الدوام خلال الأيام السبعة المقبلة');
+    await expect(summary.getByText('22:00 – 06:00', { exact: true })).toBeVisible();
     const periods = schedule.getByRole('combobox', { name: 'فترة جدول دوامي' });
     for (const period of ['day', 'week', 'month']) {
       await periods.selectOption(period);
-      await expect(schedule.getByText('22:00 – 06:00', { exact: true })).toBeVisible();
-      await expect(schedule.getByText('حتى اليوم التالي', { exact: true })).toBeVisible();
+      await expect(shifts.getByText('22:00 – 06:00', { exact: true })).toBeVisible();
+      await expect(shifts.getByText('حتى اليوم التالي', { exact: true })).toBeVisible();
       await expect(schedule.getByText('06:00 – 14:00', { exact: true })).toHaveCount(0);
     }
     await schedule.getByRole('button', { name: 'الفترة التالية' }).click();
     await expect(schedule.getByRole('status')).toContainText('لا توجد ورديات مجدولة');
     await schedule.getByRole('button', { name: 'الفترة الحالية' }).click();
-    await expect(schedule.getByText('22:00 – 06:00', { exact: true })).toBeVisible();
+    await expect(shifts.getByText('22:00 – 06:00', { exact: true })).toBeVisible();
     expect(await staff.page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     expect(staff.errors).toEqual([]);
   } finally {

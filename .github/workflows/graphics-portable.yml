@@ -1,0 +1,36 @@
+name: Madar Graphics Portable
+on:
+  pull_request:
+    paths:
+      - 'tools/graphics-control/**'
+      - 'src/server/ografRundown.ts'
+      - 'src/server/ografHandoff.ts'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/graphics-portable.yml'
+permissions:
+  contents: read
+jobs:
+  docker-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build just the player stage used in the Madar image
+        run: |
+          docker build --target graphics-control -t madar-graphics-check .
+          docker run --rm --network none --read-only --tmpfs /tmp \
+            -v "$PWD/tools/graphics-control/tests:/samples:ro" \
+            madar-graphics-check mono /player/MadarGraphics.exe --validate /samples/sample.madar.json
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate local files, pairing and the control window
+        shell: powershell
+        run: .\tools\graphics-control\tests\check.ps1

@@ -197,7 +197,23 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     if (person?.stationId) stations.add(person.stationId);
     if (person?.departmentId) departments.add(person.departmentId);
   }
-  const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
+  const matchesExtras = (asset: MediaAsset) => {
+    const uploader = asset.uploadedById || asset.ownerId || '';
+    const person = uploaders.get(uploader);
+    return (!extras.station || person?.stationId === extras.station)
+      && (!extras.department || person?.departmentId === extras.department)
+      && (!extras.person || uploader === extras.person)
+      && inRange(assetBytes(asset), extras.minSize, extras.maxSize, 1024 ** 2)
+      && inRange(asset.durationSeconds, extras.minDuration, extras.maxDuration)
+      && (!onlyStars || favoriteIds.has(asset.id));
+  };
+  const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery, onlyStars, a => {
+    if (!matchesExtras(a) || !inDayRange(a.createdAt, uploadedFrom, uploadedTo) || !sourceFilter.accepts(a) || (selectedType !== 'ALL' && mediaFilterType(a) !== selectedType)) return false;
+    if (searchQuery.trim()) {
+      return matchesQuery(searchQuery, a.title, a.fileName, a.originalName, a.description, a.tags || []);
+    }
+    return true;
+  });
   // A held touch selects a card; a scrolling gesture or a normal tap keeps its usual behavior.
   const mediaPressRef = React.useRef<{ id: string; pointerId: number; x: number; y: number; timer: number } | null>(null);
   const suppressMediaClick = React.useRef<{ id: string; until: number } | null>(null);
@@ -592,23 +608,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     }
   };
 
-  const matchesExtras = (asset: MediaAsset) => {
-    const uploader = asset.uploadedById || asset.ownerId || '';
-    const person = uploaders.get(uploader);
-    return (!extras.station || person?.stationId === extras.station)
-      && (!extras.department || person?.departmentId === extras.department)
-      && (!extras.person || uploader === extras.person)
-      && inRange(assetBytes(asset), extras.minSize, extras.maxSize, 1024 ** 2)
-      && inRange(asset.durationSeconds, extras.minDuration, extras.maxDuration)
-      && (!onlyStars || favoriteIds.has(asset.id));
-  };
-  const filteredAssets = (mediaAssets || []).filter((a) => {
-    if (!matchesExtras(a) || !inDayRange(a.createdAt, uploadedFrom, uploadedTo) || (!onlyStars && !folders.accepts(a)) || !sourceFilter.accepts(a) || (selectedType !== 'ALL' && mediaFilterType(a) !== selectedType)) return false;
-    if (searchQuery.trim()) {
-      return matchesQuery(searchQuery, a.title, a.fileName, (a as any).originalName, a.description, a.tags || []);
-    }
-    return true;
-  });
+  const filteredAssets = folders.results;
   if (order !== 'library') filteredAssets.sort((a, b) => mediaOrder(order, a, b));
   const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}|${sourceFilter.source}|${folders.folder?.id ?? ''}|${folders.searchEverywhere}|${uploadedFrom}|${uploadedTo}|${order}|${onlyStars}|${JSON.stringify(extras)}`);
   const [deletingSelection, setDeletingSelection] = useState(false);
@@ -644,7 +644,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     saveQueries(queries.includes(value) ? queries.filter(x => x !== value) : [value, ...queries].slice(0, 20));
   };
   const visibleSelected = visibleSelectable.filter(asset => folders.selected.has(asset.id)).length;
-  const selectedForTrash = filteredAssets.filter(asset => folders.selected.has(asset.id) &&
+  const selectedForTrash = picked.filter(asset =>
     !asset.privateMessageMedia && canDeleteAsset(asset) && !usageCount(asset.id));
   const toggleVisibleSelection = (checked: boolean) => folders.setSelected(previous => {
     const next = new Set(previous);
@@ -965,7 +965,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
           <Trash2 size={16} aria-hidden /> نقل المحدد إلى السلة{selectedForTrash.length ? ' (' + selectedForTrash.length + ')' : ''}
         </button>
-        {folders.selected.size > selectedForTrash.length && <p className="text-xs text-slate-700">يتاح الحذف الجماعي للمواد المطابقة للفلاتر وغير المرتبطة بسجلات إنتاج.</p>}
+        {picked.length > selectedForTrash.length && <p className="text-xs text-slate-700">يتاح الحذف الجماعي للمواد المطابقة للفلاتر وغير المرتبطة بسجلات إنتاج.</p>}
       </div>}
       {trashResults.length > 0 && <section className="rounded-lg border p-3 text-sm" aria-label="نتائج النقل إلى السلة">
         <button type="button" className="min-h-11 font-bold" onClick={() => setTrashResults([])}>إغلاق نتائج النقل</button>
@@ -1028,7 +1028,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             draggable={!deletingSelection && folders.mayMove(asset)}
             onDragStart={event => {
               if (!folders.mayMove(asset)) { event.preventDefault(); return; }
-              const ids = folders.selected.has(asset.id) ? mediaAssets.filter(row => folders.selected.has(row.id) && folders.mayMove(row)).map(row => row.id) : [asset.id];
+              const ids = folders.selected.has(asset.id) ? folders.pickable.map(row => row.id) : [asset.id];
               event.dataTransfer.setData('application/x-madar-media-ids', JSON.stringify(ids));
               event.dataTransfer.effectAllowed = 'move';
             }}

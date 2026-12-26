@@ -7,6 +7,14 @@ import { Modal } from './Modal';
 export function PrintPreviewHost() {
   const [preview, setPreview] = useState<PrintablePreview | null>(null);
   useEffect(() => onPrintPreview(setPreview), []);
+  useEffect(() => {
+    const signal = preview?.closeSignal;
+    if (!signal) return;
+    const close = () => setPreview(current => current === preview ? null : current);
+    if (signal.aborted) { close(); return; }
+    signal.addEventListener('abort', close, { once: true });
+    return () => signal.removeEventListener('abort', close);
+  }, [preview]);
   return preview && createPortal(<Preview preview={preview} close={() => setPreview(null)} />, document.body);
 }
 

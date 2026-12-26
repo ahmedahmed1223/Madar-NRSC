@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, FileDown, MonitorDown, Send, X } from 'lucide-react';
+import { dataStore } from '../../services/dataStore';
+import { copyTextToClipboard } from '../../services/clipboard';
+import { controlRundownFile, controlWindowsFile, issueControlCode, saveControlFile } from '../../services/ografControlDownloads';
+import { nextApprovalStep, type Bulletin, type BulletinStory } from '../../shared/bulletins';
+
+type Kind = 'rundown' | 'windows' | 'handoff';
+const style = 'inline-flex min-h-11 sm:min-h-9 min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 [&>svg]:shrink-0';
+const primary = style + ' bg-blue-700 text-white enabled:hover:bg-blue-800 dark:bg-blue-300 dark:text-slate-950 dark:enabled:hover:bg-blue-200';
+const secondary = style + ' border border-slate-300 bg-white text-slate-800 enabled:hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:enabled:hover:bg-slate-800';
+const subtle = style + ' text-slate-700 enabled:hover:underline dark:text-slate-200';
+
+export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulletin; stories: BulletinStory[] }) {
+  const active = useRef<AbortController | null>(null);
+  const [pending, setPending] = useState<Kind>();
+  const [error, setError] = useState('');
+  const [handoff, setHandoff] = useState<Awaited<ReturnType<typeof issueControlCode>>>();
+  const [seconds, setSeconds] = useState(0);
+  const [copyStatus, setCopyStatus] = useState<'copied' | 'manual'>();
+  useEffect(() => {
+    if (!handoff) return;
+    const update = () => {
+      const remaining = Math.max(0, Math.ceil((handoff.deadline - Date.now()) / 1000));
+      setSeconds(remaining);
+      if (!remaining) {
+        setHandoff(undefined);
+        setError('انتهت مهلة التسليم. أنشئ رمزًا جديدًا عند الحاجة.');
+      }
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [handoff]);
+  const approved = stories.filter(story => !story.deletedAt && !story.floated && !story.killed &&
+    story.status === 'APPROVED' && story.approvedAt && story.approvedById && !nextApprovalStep(bulletin, story) &&
+    (story.approvedOgraf || story.ografInstances?.some(item => !item.hidden)));
+  const cueCount = approved.reduce((sum, story) => sum + (story.approvedOgraf ? 1 : 0)
+    + (story.ografInstances?.filter(item => !item.hidden).length ?? 0), 0);
+  const secure = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const key = JSON.stringify([bulletin.id, bulletin.updatedAt, approved.map(story => [story.id, story.updatedAt])]);
+  useEffect(() => {
+    setError('');
+    setPending(undefined);
+    setHandoff(undefined);
+    return () => { active.current?.abort(); active.current = null; };
+  }, [key]);
+
+  const download = async (kind: Kind) => {
+    if (active.current) { active.current.abort(); return; }
+    const request = new AbortController();
+    active.current = request;
+    setPending(kind);
+    setError('');
+    try {
+      if (kind === 'windows') {
+        const file = await controlWindowsFile(request.signal);
+        request.signal.throwIfAborted();
+        saveControlFile(file, 'MadarGraphics.exe');
+      } else {
+        const selection = {
+          bulletinId: bulletin.id, version: dataStore.confirmedRow('bulletins', bulletin.id)?.v ?? 0,
+          stories: approved.map(story => ({ id: story.id, version: dataStore.confirmedRow('bulletinStories', story.id)?.v ?? 0 })),
+        };
+        const changed = () => !selection.version || dataStore.hasPendingWrite('bulletins', bulletin.id) ||
+          dataStore.confirmedRow('bulletins', bulletin.id)?.v !== selection.version ||
+          stories.some(story => dataStore.hasPendingWrite('bulletinStories', story.id)) ||
+          selection.stories.some(row => !row.version || dataStore.confirmedRow('bulletinStories', row.id)?.v !== row.version);
+        if (changed()) throw new Error('انتظر اكتمال حفظ النشرة والقصص ثم أعد التنزيل.');
+        if (kind === 'handoff') {
+          setHandoff(undefined);
+          setCopyStatus(undefined);
+          const next = await issueControlCode(selection, request.signal);
+          request.signal.throwIfAborted();
+          if (changed()) throw new Error('تغيّرت النشرة أثناء تجهيز الرمز. راجع القصص ثم أعد التسليم.');
+          setHandoff(next);
+          return;
+        }
+        const file = await controlRundownFile(selection, request.signal);
+        request.signal.throwIfAborted();
+        if (changed()) throw new Error('تغيّرت النشرة أثناء تجهيز الملف. راجع القصص ثم أعد التنزيل.');
+        saveControlFile(file, 'rundown-' + bulletin.id.replace(/[^a-zA-Z0-9_-]/g, '_') + '.madar.json');
+      }
+    } catch (e) {
+      if (!request.signal.aborted) setError(e instanceof Error && /^[\u0600-\u06ff]/.test(e.message)
+        ? e.message : 'تعذّر التنزيل. تحقّق من اتصالك وصلاحية الوصول ثم أعد المحاولة.');
+    } finally {
+      if (active.current === request) { active.current = null; setPending(undefined); }
+    }
+  };
+  return <div role="group" aria-label="تنزيلات كنترول الجرافيك"
+    className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-800 [overflow-wrap:anywhere] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+    <div className="min-w-0 grow py-1">
+      <strong className="text-sm">بروفة الجرافيك</strong>
+      <p className="mt-0.5 text-slate-600 dark:text-slate-300">{approved.length
+        ? <>القصص المعتمدة بجرافيك <bdi className="font-bold tabular-nums">{approved.length}</bdi> · الظهورات <bdi className="font-bold tabular-nums">{cueCount}</bdi></>
+        : 'يتاح الملف عند اعتماد قصة تحتوي على جرافيك ظاهر، ويمكن تسليمها برمز مؤقت.'}</p>
+    </div>
+    <div className="grid w-full min-w-0 grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap">
+      <button type="button" className={secure && !handoff ? primary : secondary} onClick={() => void download('handoff')}
+        disabled={!approved.length || (!!pending && pending !== 'handoff')} title="لتسليم الجرافيك المعتمد لهذه النشرة مرة واحدة خلال 90 ثانية">
+        {pending === 'handoff' ? <X size={16} aria-hidden /> : <Send size={16} aria-hidden />}
+        {pending === 'handoff' ? 'إلغاء تجهيز الرمز' : handoff ? 'استبدال رمز التسليم' : 'إنشاء رمز للكنترول'}
+      </button>
+      <button type="button" className={secure ? secondary : primary} onClick={() => void download('rundown')}
+        disabled={!approved.length || (!!pending && pending !== 'rundown')} title="لفتح القصص المعتمدة وتصاميمها في برنامج الكنترول دون اتصال">
+        {pending === 'rundown' ? <X size={16} aria-hidden /> : <FileDown size={16} aria-hidden />}
+        {pending === 'rundown' ? 'إلغاء تجهيز الملف' : 'تنزيل ملف الكنترول'}
+      </button>
+    </div>
+    <button type="button" className={subtle} onClick={() => void download('windows')} disabled={!!pending && pending !== 'windows'}
+      title="تنزيل برنامج مدار المحمول لويندوز دون تثبيت">
+      {pending === 'windows' ? <X size={16} aria-hidden /> : <MonitorDown size={16} aria-hidden />}
+      {pending === 'windows' ? 'إلغاء تنزيل البرنامج' : 'برنامج الكنترول لويندوز'}
+    </button>
+    {handoff && <div className="flex w-full min-w-0 flex-wrap items-center gap-2 border-t border-slate-200 pt-2 dark:border-slate-700">
+      <p className="w-full leading-relaxed">اختر «استلام من مدار» في برنامج الكنترول والصق الرمز. يستطيع حامله استلام جرافيك «{bulletin.title}» مرة واحدة خلال 90 ثانية.</p>
+      <button type="button" className={primary} onClick={async event => {
+        if (Date.now() >= handoff.deadline) return;
+        const trigger = event.currentTarget;
+        const copied = await copyTextToClipboard(handoff.code, trigger);
+        if (!trigger.isConnected || Date.now() >= handoff.deadline) return;
+        setCopyStatus(copied ? 'copied' : 'manual');
+      }}>{copyStatus === 'copied' ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}نسخ الرمز</button>
+      <span className="grow tabular-nums" role="timer">{seconds} ث متبقية</span>
+      <button type="button" className={subtle} onClick={() => setHandoff(undefined)}><X size={16} aria-hidden />إخفاء الرمز</button>
+      {copyStatus && <span role="status" className="w-full">{copyStatus === 'copied' ? 'نُسخ الرمز. الصقه الآن في برنامج الكنترول.' : 'حدّد الرمز وانسخه يدويًا.'}</span>}
+      <details className="w-full min-w-0" open={copyStatus === 'manual'}>
+        <summary className="cursor-pointer py-2 font-medium">إظهار الرمز للنسخ اليدوي</summary>
+        <input type="text" aria-label="رمز تسليم الجرافيك" autoComplete="off" spellCheck={false} dir="ltr" readOnly
+          value={handoff.code} onFocus={event => event.currentTarget.select()}
+          className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 font-mono text-sm dark:border-slate-600 dark:bg-slate-950" />
+      </details>
+    </div>}
+    {error && <span role="alert" className="w-full py-1 text-red-700 dark:text-red-300">{error}</span>}
+  </div>;
+}

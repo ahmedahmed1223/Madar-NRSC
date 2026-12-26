@@ -86,6 +86,104 @@
       flex-grow: 2;
     }
 
+    /* In a list, give the rows priority over the surrounding toolbars.
+       Keep saved filters, result counts and selection available at every width. */
+    [data-midone-daily='tasks'][data-task-view='LIST'] {
+      & > :not(:last-child) { margin-block-end: .45rem; }
+      .workspace-heading {
+        display: flex;
+        flex-flow: row wrap;
+        justify-content: space-between;
+        padding: .4rem .65rem;
+        gap: .375rem;
+      }
+      .workspace-heading h1 { font-size: 1.125rem; }
+      .workspace-heading > :first-child { flex: 0 0 auto; }
+      .workspace-heading > :first-child > p,
+      .midone-task-filter [aria-label='العروض المحفوظة للمهام'] > span:first-child {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        clip-path: inset(50%);
+        overflow: hidden;
+      }
+      .midone-task-view-strip { padding: .25rem .45rem; gap: .25rem; }
+      .midone-task-filter {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        padding: .4rem .55rem;
+        gap: .375rem;
+      }
+      .task-quick-filters { flex: 1 1 33rem; }
+      .midone-task-filter > :nth-child(2) { border: 0; padding: 0; gap: .375rem; }
+      .midone-task-filter-details, .midone-task-filter > ul { flex-basis: 100%; }
+      .task-metrics { padding: .2rem; gap: .25rem; }
+      .task-metrics > div {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0 .25rem;
+        padding: .15rem .375rem;
+      }
+      .workspace-dense-table thead th { padding-block: .25rem; }
+      .task-details-caption { display: none; }
+      .workspace-dense-table button:has(.task-details-caption) { min-inline-size: 44px; justify-content: center; }
+      @container task-list (width >= 54rem) {
+        .workspace-dense-table :is(td, th):not([colspan]) { padding-inline: .4rem; }
+        [data-task-column='status'] select { min-inline-size: 7.5rem; }
+        .workspace-dense-table:not([data-density='compact']) tbody td { padding-block: .375rem; }
+        .task-row-summary:has(> p + button:last-child) {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 48%);
+          align-items: center;
+          column-gap: .375rem;
+          > :first-child { grid-column: 1 / -1; }
+          > p { margin: 0; }
+          > button { justify-self: end; }
+        }
+      }
+      @container task-list (width < 54rem) {
+        tr[data-task-id] { position: relative; }
+        [data-task-column='select'] {
+          position: absolute;
+          inset-inline-start: .25rem;
+          inset-block-start: .125rem;
+        }
+        [data-task-column='select'] + td .task-row-summary > :first-child {
+          padding-inline-start: 2.625rem;
+          min-block-size: 2.25rem;
+        }
+      }
+      @media (max-width: 25rem) {
+        .task-save-caption, .list-share-caption {
+          position: absolute;
+          inline-size: 1px;
+          block-size: 1px;
+          clip-path: inset(50%);
+          overflow: hidden;
+        }
+      }
+      @media (max-width: 64rem) {
+        .workspace-heading .workspace-actions { width: auto; flex: 1 1 auto; justify-content: end; gap: .25rem; }
+        .workspace-heading .workspace-actions > button:has(.task-tool-caption) {
+          flex: 0 0 44px;
+          justify-content: center;
+          min-block-size: 44px;
+          padding-inline: 0;
+        }
+        .task-tool-caption {
+          position: absolute;
+          inline-size: 1px;
+          block-size: 1px;
+          clip-path: inset(50%);
+          overflow: hidden;
+        }
+        .midone-task-filter > :nth-child(2) { font-size: .75rem; }
+      }
+    }
+
     /* The sort field has a leading icon in addition to its native/custom
        chevron. Reserve its own text space instead of sharing the default. */
     [data-midone-daily='tasks'] .task-quick-filters select {

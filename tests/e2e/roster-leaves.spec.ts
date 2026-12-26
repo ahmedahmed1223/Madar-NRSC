@@ -6,6 +6,9 @@ test('employee submits a private leave and a scoped manager reviews on a separat
   const employee = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1366, height: 768 }, serviceWorkers: 'block' });
   try {
+    // The department-head journey can move this employee before the leave journey.
+    const { user } = await (await employee.page.request.get('/api/v1/auth/me')).json();
+    expect(user.departmentId).toBeTruthy();
     await employee.page.goto('/my-roster');
     const personal = employee.page.getByRole('region', { name: 'إجازاتي' });
     await expect(personal).toBeVisible();
@@ -16,7 +19,7 @@ test('employee submits a private leave and a scoped manager reviews on a separat
     await expect(personal.getByText('اختبار إجازة معزول', { exact: false })).toBeVisible();
     await expect(personal.getByRole('button', { name: 'سحب الطلب' })).toBeVisible();
     await manager.page.goto('/roster');
-    await manager.page.getByRole('combobox', { name: 'القسم', exact: true }).selectOption('newsroom', {timeout:15_000});
+    await manager.page.getByRole('combobox', { name: 'القسم', exact: true }).selectOption(user.departmentId, {timeout:15_000});
     const panel = manager.page.getByRole('region', { name: 'إدارة الإجازات' });
     const row = panel.locator('li').filter({ hasText: 'اختبار إجازة معزول' });
     await expect(row).toBeVisible();

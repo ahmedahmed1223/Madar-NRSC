@@ -14,7 +14,8 @@ test('native graphics editor preserves unsaved edits, waits for saves and suppor
     const updated = await admin.page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: {
       ops: accounts.map((row, i) => ({ c: 'users', id: row.id, op: 'upsert', baseV: row.v,
         d: { ...row.d, stationId: 'gaza', departmentId: 'newsroom', role: 'EDITOR',
-          customPermissions: i ? ['media.view', 'media.graphics_approve', '!media.upload'] : ['media.view', 'media.upload'] } })),
+          customPermissions: i ? ['media.view', 'media.graphics_approve', 'media.upload', '!media.graphics_design']
+            : ['media.view', 'media.graphics_design', '!media.upload'] } })),
     } });
     expect((await updated.json()).results).toMatchObject([{ ok: true }, { ok: true }]);
     author = await signIn(browser, accounts[0].d.email, { serviceWorkers: 'block', viewport: { width: 1366, height: 768 } });

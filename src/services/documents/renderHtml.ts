@@ -1,5 +1,6 @@
 import type { DocBlock, DocSpec } from './model';
 import { scriptParts } from './model';
+import { APP_ICON_URL, APP_NAME } from '../../shared/brand';
 import arabicRegular from '@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-arabic-400-normal.woff2?url';
 import arabicBold from '@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-arabic-700-normal.woff2?url';
 import latinRegular from '@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-latin-400-normal.woff2?url';
@@ -18,6 +19,8 @@ function block(b: DocBlock): string {
       return `<h2>${esc(b.text)}</h2>`;
     case 'paragraph':
       return `<p class="${b.bold ? 'b' : ''} ${b.muted ? 'muted' : ''}">${multiline(b.text)}</p>`;
+    case 'metrics':
+      return `<div class="metric-grid">${b.items.map(item => `<div><strong>${esc(item.value)}</strong><b>${esc(item.label)}</b>${item.note ? `<small>${esc(item.note)}</small>` : ''}</div>`).join('')}</div>`;
     case 'meta':
       return `<table class="meta"><tbody>${b.rows
         .reduce<[string, string][][]>((acc, r, i) => {
@@ -69,6 +72,13 @@ export function renderHtml(doc: DocSpec): string {
   body { font-family: 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, 'Noto Sans Arabic', Arial, sans-serif; color: #0f172a; font-size: 11pt; margin: 0; line-height: 1.6; background: #e2e8f0; }
   .sheet { background: #fff; margin: 0 auto; padding: 18mm 12mm 16mm; min-height: ${landscape ? '210mm' : '297mm'}; overflow-wrap: anywhere; }
   @media screen { .pb { border-top: 1px dashed #94a3b8; margin: 12mm 0; } }
+  .madar-brand { display:flex; align-items:center; gap:12px; color:#1d4ed8; border-bottom:1px solid #94a3b8; padding-bottom:8px; margin-bottom:14px; font-weight:700; }
+  .madar-brand img { width:38px; height:38px; object-fit:contain; }
+  .metric-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border-block:1px solid #94a3b8; margin:12px 0; break-inside:avoid; }
+  .metric-grid > div { display:flex; flex-direction:column; border-inline-start:1px solid #cbd5e1; padding:8px; }
+  .metric-grid > div:first-child { border:0; }
+  .metric-grid strong { color:#1d4ed8; font-size:22pt; line-height:1.2; }
+  .metric-grid b { font-size:10pt; } .metric-grid small { color:#475569; font-size:8pt; }
   h1 { font-size: 18pt; margin: 0 0 2px; } .sub { color: #475569; font-size: 10pt; margin-bottom: 10px; }
   h2 { font-size: 13pt; margin: 16px 0 6px; padding-bottom: 3px; border-bottom: 2px solid #0f172a; break-after: avoid; }
   p { margin: 4px 0; orphans: 2; widows: 2; } .b { font-weight: 700; } .muted { color: #475569; }
@@ -91,6 +101,7 @@ export function renderHtml(doc: DocSpec): string {
   @media print { body { background: #fff; } .sheet { margin: 0; padding: 0; min-height: 0; } }
 </style></head><body>
 <div class="sheet">
+${doc.brand === 'madar' ? `<div class="madar-brand"><img src="${APP_ICON_URL}" alt=""/><span>${APP_NAME} | تقرير إداري داخلي</span></div>` : ''}
 <h1>${esc(doc.title)}</h1>
 ${doc.subtitle ? `<div class="sub">${esc(doc.subtitle)}</div>` : ''}
 ${doc.blocks.map(block).join('\n')}

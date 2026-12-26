@@ -949,10 +949,25 @@ export class DataStore {
     this.modules = undefined;
   }
 
+  // A stalled delta or replacement snapshot must not hold the single pull slot
+  // through reconnects. Only abort this read, never the account's writes or stream.
+  private async readRevision<T>(url: string): Promise<T> {
+    const session = this.lifecycleController!.signal;
+    const deadline = new AbortController();
+    const signal = AbortSignal.any([session, deadline.signal]);
+    const timer = setTimeout(() => deadline.abort(), 30_000);
+    try {
+      const response = await this.request<T>(url, { signal });
+      signal.throwIfAborted();
+      return response;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async bootstrap(lifecycle: number, userId: string) {
     if (!this.isCurrent(lifecycle, userId)) return;
-    const signal = this.lifecycleController?.signal;
-    const res = await this.request<{ rev: number; dbId?: string; access?: string; modules?: ModuleAvailability; collections: Partial<Record<CollectionName, EntityRow[]>>; windows?: Partial<Record<CollectionName, CollectionWindow>> }>('/api/v1/data', { signal });
+    const res = await this.readRevision<{ rev: number; dbId?: string; access?: string; modules?: ModuleAvailability; collections: Partial<Record<CollectionName, EntityRow[]>>; windows?: Partial<Record<CollectionName, CollectionWindow>> }>('/api/v1/data');
     if (!this.isCurrent(lifecycle, userId)) return;
     const scope = res.dbId ? { userId, dbId: res.dbId, memoryOnly: sharedTerminalEnabled() } : null;
     if (sharedTerminalEnabled()) selectTerminalAccount(userId, res.dbId ?? null);
@@ -1635,11 +1650,10 @@ export class DataStore {
     }
     const lifecycle = this.lifecycle;
     const userId = this.userId;
-    const signal = this.lifecycleController?.signal;
     this.pulling = true;
     try {
       const access = this.accessRevision ? `&access=${encodeURIComponent(this.accessRevision)}` : '';
-      const res = await this.request<{ rev: number; dbId?: string; reset: boolean; changes?: EntityRow[] }>(`/api/v1/data/changes?since=${this.rev}${access}`, { signal });
+      const res = await this.readRevision<{ rev: number; dbId?: string; reset: boolean; changes?: EntityRow[] }>(`/api/v1/data/changes?since=${this.rev}${access}`);
       if (!this.isCurrent(lifecycle, userId)) return;
       this.checkDb(res.dbId);
       if (res.reset || res.rev !== this.rev) {

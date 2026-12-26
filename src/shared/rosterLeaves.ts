@@ -4,8 +4,18 @@ import { rosterClockMinutes, rosterDay, rosterHours, type RosterEntry } from './
 
 export const leaveTypes = { ANNUAL: 'سنوية', SICK: 'مرضية', PERSONAL: 'شخصية', EMERGENCY: 'طارئة', OTHER: 'أخرى' } as const;
 export type LeaveType = keyof typeof leaveTypes;
-export type LeaveStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
-export const leaveStatuses: Record<LeaveStatus, string> = { PENDING: 'بانتظار المراجعة', APPROVED: 'معتمدة', REJECTED: 'مرفوضة', WITHDRAWN: 'مسحوبة' };
+export type LeaveStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | 'CANCELLED';
+export const leaveStatuses: Record<LeaveStatus, string> = { PENDING: 'بانتظار المراجعة', APPROVED: 'معتمدة', REJECTED: 'مرفوضة', WITHDRAWN: 'مسحوبة', CANCELLED: 'ملغاة' };
+export type LeaveOffer = {
+  id: string; leaveId: string; leaveStatus: LeaveStatus; shiftId: string;
+  date: string; label: string; start: string; end: string;
+  userId: string; userName: string; createdAt: string; respondedAt?: string;
+  status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'CANCELLED';
+};
+export type LeaveCancellation = {
+  status: 'PENDING' | 'APPROVED' | 'REJECTED'; requestedAt: string; reason?: string;
+  decidedAt?: string; decidedBy?: string; decisionNote?: string;
+};
 export type LeavePeriod = { from: string; to: string; start?: string; end?: string };
 export type ApprovedLeave = LeavePeriod & { userId: string };
 export function leaveActiveAt(period: LeavePeriod, now: number, zone?: string) {
@@ -18,8 +28,9 @@ export type LeaveRequest = LeavePeriod & {
   id: string; userId: string; userName: string; departmentId: string; stationId?: string;
   type: LeaveType; reason?: string; status: LeaveStatus; createdAt: string;
   decidedAt?: string; decidedBy?: string; decisionNote?: string;
+  cancellation?: LeaveCancellation; offers?: LeaveOffer[]; impactRevision?: string;
   affectedShifts?: Array<{ id: string; date: string; label: string; start: string; end: string;
-    remainingCoverage?: number; alternatives?: Array<{ id: string; name: string }> }>;
+    beforeCoverage?: number; minimumCoverage?: number; remainingCoverage?: number; alternatives?: Array<{ id: string; name: string }> }>;
 };
 export const leavePeriodError = (period: LeavePeriod): string | null => {
   if (!rosterDay(period.from) || !rosterDay(period.to) || period.from > period.to || period.to > addDaysIso(period.from, 30))
@@ -28,8 +39,9 @@ export const leavePeriodError = (period: LeavePeriod): string | null => {
   if (partial) {
     const start = rosterClockMinutes(period.start);
     const end = rosterClockMinutes(period.end);
-    if (period.from !== period.to || start === null || end === null || start >= end)
-      return 'الإجازة الجزئية تكون في يوم واحد، وبوقت انتهاء بعد البدء.';
+    if (start === null || end === null ||
+      !(period.from === period.to ? start < end : period.to === addDaysIso(period.from, 1) && end < start))
+      return 'حدّد وقتين في يوم واحد أو وقتَي وردية ليلية تنتهي في اليوم التالي.';
   }
   return null;
 };

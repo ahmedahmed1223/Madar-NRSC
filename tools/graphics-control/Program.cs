@@ -1,0 +1,127 @@
+using System;
+using System.IO;
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Data = System.Collections.Generic.Dictionary<string,object>;
+
+namespace MadarGraphics {
+    public sealed class Cue {
+        public Data Doc;
+        public Dictionary<string,string> Values;
+        public int Layer, Start, Duration;
+        public string Title;
+    }
+    public sealed class Story {
+        public string Title;
+        public readonly List<Cue> Cues = new List<Cue>();
+    }
+    public sealed class Show {
+        public string Title;
+        public readonly List<Story> Stories = new List<Story>();
+
+        static void Check(bool valid) {
+            if (!valid) throw new InvalidDataException("ملف غير صالح. نزّل حزمة معاينة جديدة من النشرة.");
+        }
+        static Data Record(object value) { Check(value is Data); return (Data)value; }
+        static IList Rows(Data d, string field, int max) {
+            var array = d[field] as IList;
+            Check(array != null && array.Count <= max);
+            return array;
+        }
+        static string Text(Data d, string field, int limit) {
+            string s = d[field] as string;
+            Check(!String.IsNullOrWhiteSpace(s) && s.Length <= limit && !Regex.IsMatch(s, @"[\x00-\x1f\x7f]"));
+            return s;
+        }
+        static int Number(Data d, string field, int min, int max) {
+            Check(d[field] is int);
+            int value = (int)d[field];
+            Check(value >= min && value <= max);
+            return value;
+        }
+        static string Pin(Data d) {
+            return Guid.ParseExact(Text(d,"candidateId",36),"D").ToString() + "/" + Number(d,"revision",1,Int32.MaxValue);
+        }
+        // Only local, declarative snapshots. Never follow package paths or load remote code.
+        public static Show Read(string path) {
+            var file = new FileInfo(path);
+            Check(!file.FullName.StartsWith(@"\\") && file.Length > 0 && file.Length <= 16*1024*1024);
+            return Parse(File.ReadAllText(file.FullName,new UTF8Encoding(false,true)));
+        }
+        internal static Show Parse(string json) {
+            var parser = new JavaScriptSerializer { MaxJsonLength=16*1024*1024, RecursionLimit=18 };
+            Data root = Record(parser.DeserializeObject(json));
+            Check(Number(root,"schemaVersion",1,1)==1 && Text(root,"purpose",30)=="REHEARSAL_ONLY");
+            Check(Regex.IsMatch(Text(root,"snapshot",64), "^[0-9a-f]{64}$"));
+            var show = new Show { Title = Text(root,"bulletinTitle",512) };
+            var designs = new Dictionary<string,Data>();
+            var bindings = new Dictionary<string,HashSet<string>>();
+            foreach (object item in Rows(root,"designs",256)) {
+                Data design = Record(item);
+                string pin = Pin(design);
+                Check(Text(design,"format",64)=="madar-template-v1");
+                Data doc = Record(design["document"]);
+                Renderer.Validate(doc);
+                designs.Add(pin,doc);
+                var fields = new HashSet<string>();
+                foreach (object layer in Rows(doc,"layers",48)) {
+                    Data row = Record(layer);
+                    if (row.ContainsKey("field")) fields.Add(Text(row,"field",48));
+                }
+                bindings.Add(pin,fields);
+            }
+            foreach (object item in Rows(root,"rundown",5000)) {
+                Data row = Record(item);
+                Story story = new Story { Title = Text(row,"slug",512) };
+                var ids = new HashSet<string>();
+                foreach (object entry in Rows(row,"cues",51)) {
+                    Data raw = Record(entry);
+                    Check(ids.Add(Text(raw,"id",64)));
+                    string key = Pin(Record(raw["reference"]));
+                    Check(designs.ContainsKey(key));
+                    Data doc = designs[key];
+                    var values = new Dictionary<string,string>(StringComparer.Ordinal);
+                    foreach (object val in Rows(raw,"values",16)) {
+                        Data pair = Record(val);
+                        string name = Text(pair,"key",48);
+                        Check(bindings[key].Contains(name));
+                        values.Add(name,Text(pair,"text",250));
+                    }
+                    Check(values.Count == bindings[key].Count);
+                    int start = raw.ContainsKey("startMs") ? Number(raw,"startMs",0,86400000) : -1;
+                    int length = raw.ContainsKey("durationMs") ? Number(raw,"durationMs",1,86400000) : 0;
+                    Check(start < 0 || (length > 0 && start + length <= 86400000));
+                    story.Cues.Add(new Cue { Doc=doc, Values=values, Start=start, Duration=length,
+                        Layer=raw.ContainsKey("layer") ? Number(raw,"layer",0,99) : 0,
+                        Title=Text(doc,"name",240) });
+                }
+                Check(story.Cues.Count>0);
+                show.Stories.Add(story);
+            }
+            if (show.Stories.Count==0) throw new InvalidDataException("لا توجد قصص معتمدة لها جرافيك ظاهر في هذه النشرة.");
+            return show;
+        }
+    }
+    static class Program {
+        [STAThread]
+        static int Main(string[] args) {
+            if (args.Length==2 && args[0]=="--validate") {
+                try { Show.Read(args[1]); return 0; } catch { return 1; }
+            }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using (var form = new ControlWindow()) {
+                if (args.Length==1) {
+                    try { form.LoadShow(Show.Read(args[0])); }
+                    catch { MessageBox.Show("تعذر فتح الحزمة. تحقق من الملف وإصداره.", "مدار جرافيك"); }
+                }
+                Application.Run(form);
+            }
+            return 0;
+        }
+    }
+}

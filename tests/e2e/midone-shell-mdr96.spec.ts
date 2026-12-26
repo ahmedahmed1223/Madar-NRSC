@@ -77,8 +77,20 @@ test('MDR-035 Midone day appearance keeps the broadcast shell dark on all four o
      if(hit.length){writes.push(...hit.map((x:{c:string})=>x.c));return route.abort();}
      return route.continue();
    });
+   await page.addInitScript(() => {
+     if (!['/on-air', '/studio-screen', '/monitor-room', '/breaking'].includes(location.pathname)) return;
+     const frame = () => {
+       const root = document.documentElement;
+       if (document.body && !root.classList.contains('dark')) root.dataset.earlyLightFrame = 'true';
+       if (!document.querySelector('#app-main[data-layout="broadcast"]')) requestAnimationFrame(frame);
+       else root.dataset.broadcastPainted = 'true';
+     };
+     requestAnimationFrame(frame);
+   });
    for(const route of ['/on-air','/studio-screen','/monitor-room','/breaking']){
      await page.goto(route);await expect(page.locator('#app-main')).toHaveAttribute('data-layout','broadcast');
+     await expect(page.locator('html')).toHaveAttribute('data-broadcast-painted','true');
+     await expect(page.locator('html')).not.toHaveAttribute('data-early-light-frame','true');
      await expect(page.locator('.workspace-loading')).toHaveCount(0);
      await expect(page.locator('html')).toHaveClass(/dark/);
      expect(await page.evaluate(()=>localStorage.getItem('nrcs-theme'))).toBe('light');
@@ -86,9 +98,14 @@ test('MDR-035 Midone day appearance keeps the broadcast shell dark on all four o
        const found=await luminance(selector);console.log('MDR-035',route,selector,found);
        expect.soft(found.alpha).toBe(255);expect.soft(found.luma).toBeLessThan(.25);
      }
-     for(const width of [390,768,1440]){
+     for(const width of [320,390,768,1440]){
        await page.setViewportSize({width,height:900});
        expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(2);
+       if (route === '/on-air') {
+         const show = page.locator('#onair-show');
+         await expect(show).toBeVisible();
+         expect(await show.evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(220);
+       }
        await page.screenshot({path:info.outputPath(route.slice(1)+'-'+width+'.png')});
      }
    }
@@ -152,6 +169,19 @@ test('MDR-033 compact Midone ticker folds and restores all actions on phone with
  try{
    const strip=page.getByRole('region',{name:'شريط المتابعة'});
    await expect(strip.locator('.follow-control')).toHaveCount(6);
+   for (const [width, height] of [[320, 460], [390, 844], [520, 390], [639, 844], [768, 390]]) {
+     await page.setViewportSize({ width, height });
+     const geometry = await strip.evaluate(el => {
+       const actions = Array.from(el.querySelectorAll('.follow-control, .follow-story')).map(node => node.getBoundingClientRect());
+       return { width: Math.min(...actions.map(item => item.width)), height: Math.min(...actions.map(item => item.height)),
+         overflow: el.scrollWidth - el.clientWidth, total: el.getBoundingClientRect().height };
+     });
+     expect(geometry.width).toBeGreaterThanOrEqual(44);
+     expect(geometry.height).toBeGreaterThanOrEqual(44);
+     expect(geometry.overflow).toBeLessThanOrEqual(1);
+     expect(geometry.total).toBeLessThanOrEqual(width < 520 ? 90 : 46);
+   }
+   await page.setViewportSize({ width:390, height:844 });
    await strip.getByRole('button',{name:'طي شريط المتابعة'}).click();
    await expect(strip).toHaveCount(0);
    await page.getByRole('button',{name:/^الحساب /}).click();
@@ -183,14 +213,13 @@ test('MDR-034 empty dashboard distribution retains meaningful compact empty stat
    });
  }});
  try{
-   const figure=page.locator('figure[data-analytic-chart="distribution"]').filter({hasText:'حالات الأخبار المتاحة'});
-   await expect(figure).toBeVisible();
-   await expect(figure.getByRole('status')).toContainText('لا عناصر في هذا النطاق');
-   await expect(figure.locator('svg')).toHaveCount(0);
+   const note=page.getByRole('status').filter({hasText:'لا توجد أخبار متاحة لعرض المؤشرات ضمن نطاقك.'});
+   await expect(note).toBeVisible();
+   await expect(page.locator('.midone-dashboard-work-context figure[data-analytic-chart]')).toHaveCount(0);
    for(const width of [320,390,768,1440]){
      await page.setViewportSize({width,height:900});
-     expect(await figure.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
-     expect((await figure.boundingBox())!.height).toBeLessThanOrEqual(200);
+     expect(await note.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+     expect((await note.boundingBox())!.height).toBeLessThanOrEqual(80);
    }
  }finally{await close();}
 });

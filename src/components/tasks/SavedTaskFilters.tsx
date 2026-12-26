@@ -155,7 +155,7 @@ export const SavedTaskFilters: React.FC<SavedTaskFiltersProps> = ({ userId, curr
             className="inline-flex items-center gap-1 min-h-11 px-2.5 rounded-lg border border-dashed border-slate-300 bg-white hover:border-blue-400 hover:text-blue-700 text-2xs font-bold text-slate-600 transition-colors focus-visible:outline-2 focus-visible:outline-blue-600"
           >
             <Plus className="w-3 h-3" aria-hidden="true" />
-            حفظ الفلتر الحالي
+            <span>حفظ الفلتر<span className="task-save-caption"> الحالي</span></span>
           </button>
         )
       ))}

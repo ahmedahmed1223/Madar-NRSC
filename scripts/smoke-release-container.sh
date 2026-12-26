@@ -45,7 +45,10 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 9.7.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 9.8.0 ]]; then
+    pinned_tag="v9.7.0"
+    pinned_commit="84fe683b9eb8418fcd675250c22bbbf76e4b3e19"
+  elif [[ "$RELEASE_VERSION" == 9.7.0 ]]; then
     # Rebuild the exact published 9.6 source; do not use the mutable 9.7 branch.
     pinned_tag="v9.6.0"
     pinned_commit="05a8eff7b8b26ad03d29d58730ef0de09b66efec"

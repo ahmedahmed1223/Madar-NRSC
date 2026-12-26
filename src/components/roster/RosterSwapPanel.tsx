@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { confirmUnsavedDiscard } from '../../hooks/useUnsavedChangesGuard';
 import { ArrowLeftRight } from 'lucide-react';
 import { arabicDate } from '../../shared/dates';
 import { rosterHours } from '../../shared/roster';
@@ -48,7 +49,7 @@ export function RosterSwapList({ rows, manager, userId, online, onChanged, onOpe
   </section>;
 }
 
-export function PersonalRosterSwapPanel({ userId, from, to, online, onChanged }: { userId: string; from: string; to: string; online: boolean; onChanged: () => void }) {
+export function PersonalRosterSwapPanel({ userId, from, to, online, onChanged, requested }: { userId: string; from: string; to: string; online: boolean; onChanged: () => void; requested?: {shift:{id:string}} }) {
   const [expanded, setExpanded] = useState(false);
   const scope = `${userId}:${from}:${to}`;
   const [loaded, setLoaded] = useState<{ scope: string; data: RosterSwapResponse }>();
@@ -61,6 +62,25 @@ export function PersonalRosterSwapPanel({ userId, from, to, online, onChanged }:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const data = loaded?.scope === scope ? loaded.data : undefined;
+  const [wanted, setWanted] = useState('');
+  const handled = useRef(requested);
+  useEffect(() => {
+    if (!requested || requested === handled.current || busy) return;
+    handled.current = requested;
+    void confirmUnsavedDiscard(Boolean(note || targetUserId)).then(ok => {
+      if (!ok) return;
+      setNote(''); setReciprocal(false); setExpanded(true); setWanted(requested.shift.id);
+      setGeneration(n => n + 1);
+    });
+  }, [requested, busy, note, targetUserId]);
+  useEffect(() => {
+    if (!data || !wanted) return;
+    if (data.ownEntries.some(row => row.id === wanted)) setSourceEntryId(wanted);
+    else setError('هذه الوردية غير متاحة للتبديل حاليًا.');
+    setWanted('');
+    const source = document.querySelector<HTMLSelectElement>('select[aria-label="الوردية المستقبلية"]');
+    source?.focus(); source?.scrollIntoView({block:'center'});
+  }, [data, wanted]);
   useEffect(() => {
     if (!expanded || !online) return;
     const controller = new AbortController(); setError(''); setLoaded(undefined);

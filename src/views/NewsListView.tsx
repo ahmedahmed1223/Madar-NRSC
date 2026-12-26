@@ -1,4 +1,5 @@
 import { SelectionCheckbox } from '../components/common/SelectionCheckbox';
+import { keepAssistantClear } from '../components/aiWorkspace/useLauncherClearance';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
 import { SavedNewsFilters } from '../components/news/SavedNewsFilters';
@@ -677,7 +678,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       />
 
 
-      {initialTab !== 'BREAKING' && <section aria-label="متابعة الديسك" className="midone-news-desk min-w-0 border-b border-slate-200 pb-1" data-queues-expanded={deskQueuesOpen}>
+      {initialTab !== 'BREAKING' && <section ref={keepAssistantClear} aria-label="متابعة الديسك" className="midone-news-desk min-w-0 border-b border-slate-200 pb-1" data-queues-expanded={deskQueuesOpen}>
         {isMidone && <button type="button" className="midone-news-queue-toggle hidden min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2 text-start text-sm font-semibold text-slate-800 hover:bg-slate-50"
           aria-expanded={deskQueuesOpen} aria-controls={deskQueuesId} onClick={() => setDeskQueuesOpen(open => !open)}>
           <span className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">

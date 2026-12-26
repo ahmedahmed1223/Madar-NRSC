@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import { flushSync } from 'react-dom';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { authClient, SessionInfo } from './services/authClient';
+import { setBroadcastAppearance } from './services/theme';
 import { clearTerminalSession, hasTerminalDrafts, sharedTerminalEnabled } from './services/sharedTerminal';
 import { confirmDialog } from './services/dialogs';
 import { dataStore } from './services/dataStore';
@@ -65,6 +66,9 @@ function OfflineMessage({ retry, workLog }: { retry: () => void; workLog?: () =>
  */
 export default function AppShell() {
   const [phase, setPhase] = useState<Phase>('checking');
+  React.useLayoutEffect(() => {
+    if (phase !== 'checking' && phase !== 'loading-data' && phase !== 'ready') setBroadcastAppearance(false);
+  }, [phase]);
   const phaseRef = useRef<Phase>('checking');
   phaseRef.current = phase;
   const [workLogOpen, setWorkLogOpen] = useState(false);

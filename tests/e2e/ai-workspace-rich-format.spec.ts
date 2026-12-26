@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 const code = 'const query = "Source";\nconsole.log(query);';
+// Windows exposes CRLF through its system clipboard even when the source uses LF.
+const clipboardText = (value: string) => process.platform === 'win32' ? value.replaceAll('\r\n', '\n') : value;
 const text = '# موجز التحرير\n\nمعلومة 🌍 موثّقة. ثم https://unverified.example\n\n| المادة | Status |\n| --- | --- |\n| التقرير | Ready |\n\n```js\n' + code + '\n```';
 const webResult = { searched: true, citations: [
   { title: 'مرجع أول', url: 'https://news.example/story', start: text.indexOf('معلومة'), end: text.indexOf(' ثم') },
@@ -52,9 +54,9 @@ test('cited streamed and stored replies stay readable, retain exact copy, and fi
       await expect(reply.locator('a[href="https://unverified.example"]')).toHaveCount(0);
       await expect(reply.locator('pre code')).toHaveText(code);
       await reply.getByRole('button', { name: 'نسخ الكود' }).click();
-      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(code);
+      await expect.poll(async () => clipboardText(await page.evaluate(() => navigator.clipboard.readText()))).toBe(code);
       await reply.getByRole('button', { name: 'نسخ الرد' }).click();
-      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+      await expect.poll(async () => clipboardText(await page.evaluate(() => navigator.clipboard.readText()))).toBe(text);
     };
     await verify();
     await dock.getByRole('button', { name: 'ملء الشاشة', exact: true }).click();

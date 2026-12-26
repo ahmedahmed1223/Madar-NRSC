@@ -81,7 +81,7 @@ import { PinnedNotesDock } from './components/notes/PinnedNotesDock';
 import { SectionTrashLink } from './components/layout/SectionTrashLink';
 import { SetupWizard } from './components/setup/SetupWizard';
 import { configureDateFormat, onDateFormat } from './shared/dateFormat';
-import { applyColorPalette, applyOrganizationUiStyle, setBroadcastAppearance } from './services/theme';
+import { applyColorPalette, applyOrganizationUiStyle, broadcastAppearanceActive, setBroadcastAppearance } from './services/theme';
 import { resolveOrganizationUiStyle } from './shared/uiStyle';
 import { useUiStyle } from './hooks/useUiStyle';
 import { CloudDownload } from 'lucide-react';
@@ -109,6 +109,7 @@ interface AppProps {
 export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, offlineReadiness }: AppProps) {
   const { isClassic, isMidone } = useUiStyle();
   const [activeNav, setActiveNavState] = useState('dashboard');
+  const [openingBroadcast, setOpeningBroadcast] = useState(broadcastAppearanceActive);
   const mediaProjectSession = useRef<MediaProjectDraftSession | undefined>(undefined);
   const activeNavRef = useRef(activeNav);
   activeNavRef.current = activeNav;
@@ -687,6 +688,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const openLinkRef = useRef(openLink);
   openLinkRef.current = openLink;
   useEffect(() => {
+    // The first render is a provisional dashboard. Let the real route and its
+    // permissions replace the bootstrap appearance together in the next render.
+    setOpeningBroadcast(false);
     const currentAddress = browserAddress();
     if (browserHistoryIndex() === undefined) writeBrowserHistory('replace', window.history.state, currentAddress);
     routeHistoryPosition.current = browserHistoryPosition();
@@ -971,16 +975,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   };
 
   const handleDeleteStory = (id: string) => {
-    try {
-      apiService.deleteStory(id, currentUser);
-      addToast({
-        title: 'حُذفت التغطية',
-        message: 'تم حذف التغطية؛ بقيت أخبارها في قائمة الأخبار.',
-        type: 'info',
-      });
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'تعذر حذف التغطية', message: err?.message || 'رفض الخادم العملية' });
-    }
+    if (!attempt('تعذر حذف التغطية', () => apiService.deleteStory(id, currentUser))) return;
+    if (dataStore.hasPendingWrite('stories', id)) void confirmSaved('stories', id, 'حُذفت التغطية وبقيت أخبارها في قائمة الأخبار.');
   };
 
   // --- MEDIA ACTIONS ---
@@ -1023,20 +1019,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   };
 
   const handleDeleteCategory = (id: string) => {
-    try {
-      apiService.deleteCategory(id);
-      addToast({
-        title: 'تم حذف التصنيف',
-        message: 'تم حذف التصنيف بنجاح من النظام',
-        type: 'info',
-      });
-    } catch (err: any) {
-      addToast({
-        title: 'خطأ في حذف التصنيف',
-        message: err.message || 'تعذر حذف التصنيف',
-        type: 'error',
-      });
-    }
+    if (!attempt('تعذر حذف التصنيف', () => apiService.deleteCategory(id))) return;
+    if (dataStore.hasPendingWrite('categories', id)) void confirmSaved('categories', id, 'حُذف التصنيف.');
   };
 
   const handleSaveSource = async (source: Partial<NewsSource>) => {
@@ -1176,7 +1160,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     !!assignedProduction && RbacService.canUseModule(currentUser, 'assignments') &&
     !assignedWorkOnly((permission) => RbacService.hasPermission(currentUser, permission)) &&
     apiService.getCards().some((card) => cardProductionAssignment(card, currentUser.id) === assignedProduction));
-  const darkBroadcastShell = isMidone && screenAllowed && ['on-air', 'studio-screen', 'monitor-room', 'breaking'].includes(activeNav);
+  const darkBroadcastShell = isMidone && (openingBroadcast ||
+    (screenAllowed && ['on-air', 'studio-screen', 'monitor-room', 'breaking'].includes(activeNav)));
   useLayoutEffect(() => {
     setBroadcastAppearance(darkBroadcastShell);
     return () => setBroadcastAppearance(false);

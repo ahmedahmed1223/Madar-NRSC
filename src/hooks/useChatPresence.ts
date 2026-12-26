@@ -5,6 +5,17 @@ import { apiService } from '../services/api';
 import { apiFetch } from '../services/http';
 import { CHAT_PRESENCE_HEARTBEAT_MS, CHAT_PRESENCE_LIMIT, CHAT_PRESENCE_POLL_MS, type ChatPresence } from '../shared/chatPresence';
 
+// Keep both presence requests single-flight, but free their slot before the
+// next scheduled tick if a connection stays open without returning a response.
+async function requestPresence<T>(controller: AbortController, url: string, init: Parameters<typeof apiFetch>[1]) {
+  const timeout = window.setTimeout(() => controller.abort(), 12_000);
+  try {
+    return await apiFetch<T>(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 export function useChatPresenceHeartbeat(userId: string | undefined, allowed: boolean) {
   useLiveData(['workspacePrefs']);
   const sharesPresence = apiService.getWorkspaceChatInbox()?.sharePresence !== false;
@@ -15,12 +26,11 @@ export function useChatPresenceHeartbeat(userId: string | undefined, allowed: bo
     let lastRequest = 0;
     let controller: AbortController | undefined;
     const send = () => {
-      if (disposed || document.visibilityState !== 'visible' || Date.now() - lastRequest < CHAT_PRESENCE_HEARTBEAT_MS / 2) return;
+      if (disposed || controller || document.visibilityState !== 'visible' || Date.now() - lastRequest < CHAT_PRESENCE_HEARTBEAT_MS / 2) return;
       lastRequest = Date.now();
-      if (controller) return;
       controller = new AbortController();
-      void apiFetch('/api/v1/chat/presence/heartbeat', {
-        method: 'POST', json: {}, signal: controller.signal,
+      void requestPresence(controller, '/api/v1/chat/presence/heartbeat', {
+        method: 'POST', json: {},
       }).catch(() => {}).finally(() => { controller = undefined; });
     };
     const initial = window.setTimeout(send, 250);
@@ -52,8 +62,8 @@ export function usePeerChatPresence(userIds: readonly string[]) {
       if (document.visibilityState !== 'visible' || controller) return;
       controller = new AbortController();
       try {
-        const peers = await apiFetch<Record<string, ChatPresence>>('/api/v1/chat/presence?users=' + encodeURIComponent(key), {
-          signal: controller.signal, cache: 'no-store',
+        const peers = await requestPresence<Record<string, ChatPresence>>(controller, '/api/v1/chat/presence?users=' + encodeURIComponent(key), {
+          cache: 'no-store',
         });
         if (!stopped) setStatus({ key, peers });
       } catch {

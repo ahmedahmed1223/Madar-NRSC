@@ -840,10 +840,10 @@ body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-in
 }
 .aiw-composer-tools-content[hidden] { display: none; }
 
-/* One toolbar row in wide workspaces when the only model control is the
+/* One toolbar row when the only model control is the
    per-turn web-search checkbox. Never condense a review, warning or options
    fieldset; those retain their own full-width rows. */
-@container aiw-dock (min-width: 700px) {
+@container aiw-dock (min-width: 300px) {
   .aiw-composer:has(.aiw-composer-options > label:only-child):has(.aiw-tools-toggle[aria-expanded="false"]):not(:has(.aiw-generation-notice, .aiw-temporary-indicator)) {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;

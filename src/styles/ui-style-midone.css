@@ -316,15 +316,6 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
 
-  /* Preserve TickerStrip's responsive grid and intrinsic scrolling headline.
-   * Six controls need their own row on narrow phones; do not remove actions to
-   * achieve a one-row layout. */
-  @media (max-width: 639px) and (min-height: 480px) {
-    :root[data-ui-style='midone'] .follow-strip {
-      min-block-size: 2.75rem;
-    }
-  }
-
   @media (max-width: 767px), (pointer: coarse) {
     :root[data-ui-style='midone'] #app-main label:has(> input[type='checkbox'], > input[type='radio']) {
       min-block-size: 2.75rem;

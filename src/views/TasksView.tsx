@@ -185,7 +185,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [selectedStatus, setSelectedStatus] = useQueueFilter(currentUser.id, 'tasks', 'status', startingView?.selectedStatus ?? 'ALL', TASK_STATUS_OPTIONS.map(option => option.value));
   const [priorityFilter, setPriorityFilter] = useQueueFilter<'ALL' | NewsPriority>(currentUser.id, 'tasks', 'priority', startingView?.priorityFilter ?? 'ALL', ['URGENT', 'HIGH', 'NORMAL', 'LOW']);
   const [categoryFilter, setCategoryFilter] = useQueueFilter(currentUser.id, 'tasks', 'category', categories.some(category => category.id === startingView?.categoryFilter) ? startingView?.categoryFilter ?? 'ALL' : 'ALL', categories.map((c) => c.id));
-  const assigneeIds = [...new Set(tasks.map(task => taskAssigneeId(task)).filter((id): id is string => !!id))];
+  const { assigneeIds, assigneeLabels, normalizedTasks } = useMemo(() => {
+    const assigneeLabels = new Map<string, string | undefined>();
+    const normalizedTasks = tasks.map(task => {
+      const id = taskAssigneeId(task);
+      if (id && !assigneeLabels.has(id)) assigneeLabels.set(id, taskAssigneeName(task));
+      const status = normalizeTaskStatus(task.status) as TaskStatus;
+      return status === task.status ? task : { ...task, status };
+    });
+    return { assigneeIds: [...assigneeLabels.keys()], assigneeLabels, normalizedTasks };
+  }, [tasks]);
   const defaultAssignee = !assignedOnly && startingView?.assigneeFilter && assigneeIds.includes(startingView.assigneeFilter)
     ? startingView.assigneeFilter : 'ALL';
   const [assigneeFilter, setAssigneeFilter] = useQueueFilter(currentUser.id, 'tasks', 'assignee', defaultAssignee, assigneeIds);
@@ -633,15 +642,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [focusId, !!focusedTask]);
 
   // One status vocabulary for the board and the table (older tasks use DONE for completed).
-  const userNames = new Map(allUsers.map(user => [user.id, user.fullName]));
+  const userNames = useMemo(() => new Map(allUsers.map(user => [user.id, user.fullName])), [allUsers]);
   const assigneeOf = (t: EditorialTask) => taskAssigneeName(t) || userNames.get(taskAssigneeId(t) || '') || 'غير مسندة';
   const dueInPeriod = taskPeriodMatcher(period, now, settings.defaultTimezone, { from: periodFrom, to: periodTo });
-  const assigneeOptions = assigneeIds.map(id => ({
+  const assigneeOptions = useMemo(() => assigneeIds.map(id => ({
     id,
-    name: allUsers.find(user => user.id === id)?.fullName
-      || taskAssigneeName((tasks || []).find(task => taskAssigneeId(task) === id))
-      || 'غير معروف',
-  })).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+    name: userNames.get(id) || assigneeLabels.get(id) || 'غير معروف',
+  })).sort((a, b) => a.name.localeCompare(b.name, 'ar')), [assigneeIds, assigneeLabels, userNames]);
   useEffect(() => {
     if (!searchQuery.trim()) return;
     const controller = new AbortController();
@@ -650,7 +657,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [searchQuery]);
-  const filteredTasks = (tasks || []).map((t) => ({ ...t, status: normalizeTaskStatus(t.status) as TaskStatus })).filter((t) => {
+  const filteredTasks = normalizedTasks.filter((t) => {
     if ((t as EditorialTask & { deletedAt?: string }).deletedAt) return false;
     if (focusedTask) return t.id === focusedTask.id;
     if (workQueue) {
@@ -797,7 +804,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       >{statusLabel(current, 'task')}</Badge>}
       {current === 'BLOCKED' && task.blockedReason && <p className="text-xs text-rose-800 [overflow-wrap:anywhere]">سبب التوقف: {task.blockedReason}</p>}
       {current === 'BLOCKED' && (task.blockerOwnerId || task.blockerReviewAt) && <p className="text-xs text-slate-700">
-        المتابعة · {allUsers.find(user => user.id === task.blockerOwnerId)?.fullName || 'غير محدد'}
+        المتابعة · {userNames.get(task.blockerOwnerId || '') || 'غير محدد'}
         {task.blockerReviewAt && ' · ' + new Date(task.blockerReviewAt).toLocaleString('ar')}
       </p>}
       {current === 'BLOCKED' && options.some(option => option.value === 'IN_PROGRESS') &&
@@ -836,7 +843,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   };
 
   return (
-    <div data-midone-daily="tasks" className="space-y-3">
+    <div data-midone-daily="tasks" data-task-view={activeTab} className="space-y-3">
       {contextualFocus && <p role="status" className="text-sm text-slate-600">جارٍ فتح التكليف المرتبط…</p>}
       {focusId && !contextualFocus && !requestedFocus && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
         <span>{focusedTask ? 'المهمة المحددة' : 'العنصر المطلوب غير متاح؛ يمكنك متابعة العمل من القائمة.'}</span>
@@ -872,25 +879,25 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <CalendarClock size={17} aria-hidden="true" />متابعة المهمة السابقة
           </button>}
           {resumeAttempt?.key === contextKey && resumeAttempt.message && <p role="status" className="basis-full text-xs text-slate-700">{resumeAttempt.message}</p>}
-          {canSplit && <button type="button" ref={splitToggle} aria-pressed={splitEnabled}
+          {canSplit && <button type="button" ref={splitToggle} aria-pressed={splitEnabled} title="عرض التفاصيل بجانب القائمة"
             onClick={() => {
               setSplitOwner(splitEnabled ? null : currentUser.id);
               if (splitEnabled) setSelection(null);
             }}
             className={'inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-700 ' +
               (splitEnabled ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}>
-            <PanelLeftOpen size={17} aria-hidden="true" />عرض التفاصيل بجانب القائمة
+            <PanelLeftOpen size={17} aria-hidden="true" /><span className="task-tool-caption">عرض التفاصيل بجانب القائمة</span>
           </button>}
 
-          <button type="button" aria-expanded={automationOpen} aria-controls="task-automation-panel"
+          <button type="button" title="أتمتة المهام" aria-expanded={automationOpen} aria-controls="task-automation-panel"
             onClick={() => setAutomationOpen(open => !open)}
             className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-700">
-            <Workflow size={17} aria-hidden="true" /> أتمتة المهام
+            <Workflow size={17} aria-hidden="true" /><span className="task-tool-caption">أتمتة المهام</span>
           </button>
           {canAssign && (
-            <button type="button" onClick={() => handleOpenAdd(true)}
+            <button type="button" title="معالج التكليف" onClick={() => handleOpenAdd(true)}
               className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white px-2 text-xs font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-700 sm:px-3 sm:text-sm">
-              <ListChecks size={17} aria-hidden="true" /> معالج التكليف
+              <ListChecks size={17} aria-hidden="true" /><span className="task-tool-caption">معالج التكليف</span>
             </button>
           )}
           {canCreateTask && (

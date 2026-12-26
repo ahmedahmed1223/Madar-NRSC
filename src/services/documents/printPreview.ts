@@ -4,6 +4,8 @@ export interface PrintablePreview {
   landscape?: boolean;
   pdf?: boolean;
   authorizePrint?: (signal: AbortSignal) => Promise<boolean>;
+  /** Sensitive reports vanish when their account, scope or selection is invalidated. */
+  closeSignal?: AbortSignal;
 }
 
 const previewEvents = new EventTarget();

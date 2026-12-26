@@ -216,7 +216,7 @@ function approvedOriginalAuthorIsInScope(db: NewsroomDatabase, ownerId: string, 
 // Neither the owner nor the candidate set is supplied by the client.
 function rehearsalCandidates(db: NewsroomDatabase, actor: AuthContext) {
   const scope = approvedIndexScope(actor);
-  if (!scope || assignedWorkOnly(actor.can) || !actor.can('media.view') || !actor.can('media.upload') ||
+  if (!scope || assignedWorkOnly(actor.can) || !actor.can('media.view') || !actor.can('media.graphics_design') ||
       !actor.can('news.create') || !actor.can('news.view') || !moduleAllowed(actor, 'news', scope.stationId) ||
       actor.moduleScopeAllowed?.('news', scope.stationId) === false) return [];
   const owner = actor.user.id;
@@ -270,6 +270,21 @@ export function canAttachApprovedOgraf(db: NewsroomDatabase, actor: AuthContext,
 export function approvedEditorialFieldsForTarget(db: NewsroomDatabase, actor: AuthContext, ref: ApprovedOgrafReference,
   target: { stationId?: unknown; ownerStationId?: unknown }) {
   return approvedForTarget(db, actor, ref, target)?.candidate.evidence?.editorialFields ?? null;
+}
+
+// A rundown may name only an active package in the caller's approved library.
+// Keep the private project and review metadata inside this module.
+export function approvedRundownDesign(db: NewsroomDatabase, actor: AuthContext, ref: ApprovedOgrafReference,
+  target: { stationId?: unknown; ownerStationId?: unknown }, includeDocument: boolean) {
+  const approved = approvedForTarget(db, actor, ref, target);
+  if (!approved || approved.indexed.folder === 'archive' || isArchivedOgraf(db, ref)) return null;
+  const { editorialFields, packageSha256, build, packageSize, sourceSha256 } = approved.candidate.evidence;
+  const fields = ografEditorialFieldsSchema.safeParse(editorialFields);
+  if (!fields.success || !/^[a-f0-9]{64}$/.test(packageSha256)) return null;
+  const document = includeDocument && build === nativeFormat ? nativeTemplate(approved.candidate.source) : null;
+  if (includeDocument && build === nativeFormat && (!document || !nativeFields(document))) return null;
+  return { fields: fields.data, packageSha256, format: build === nativeFormat ? nativeFormat : 'ograf', document,
+    receipt: { artifactRef: approved.candidate.artifactRef, packageSize, packageSha256, sourceSha256 } };
 }
 // Server-only validation of an unchanged pin already persisted on an editorial item.
 // This does not grant library access or return a template to the reviewer.
@@ -404,7 +419,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     });
     const privateSource = 'تجربة المشروع الخارجي تتطلب حساب صاحبه وصلاحية رفع الوسائط. يمكنك عرض صورة القالب المعتمدة.';
     const { artifactRef, evidence } = approved.candidate;
-    if (evidence.build !== nativeFormat && (approved.indexed.ownerId !== actor.user.id || !actor.can('media.upload'))) {
+    if (evidence.build !== nativeFormat && (approved.indexed.ownerId !== actor.user.id || !actor.can('media.graphics_design'))) {
       return fallback(403, privateSource);
     }
     try {
@@ -426,7 +441,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       if (!document || !nativeFields(document)) return res.sendStatus(409);
       return res.json({ studioUrl: '', source: JSON.stringify(document), fields: fields.data });
     }
-    if (indexed.ownerId !== current.user.id || !current.can('media.upload')) return fallback(403, privateSource);
+    if (indexed.ownerId !== current.user.id || !current.can('media.graphics_design')) return fallback(403, privateSource);
     const policy = graphicsStudioPolicy(db, studioUrl, workerDirectory);
     if (!upstreamPilot || !policy.enabled) {
       return fallback(403, 'الاستوديو الخارجي غير متاح. يمكنك عرض صورة القالب المعتمدة.');
@@ -614,7 +629,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     if (result === 'forbidden') return res.sendStatus(403);
     return result ? res.json(result) : res.sendStatus(409);
   });
-  router.use(requirePermission('media.upload'));
+  router.use(requirePermission('media.graphics_design'));
 
   router.get(['/rehearsal/items', '/rehearsal/items/:draftId/:revision'],
     requirePermission('news.create'), requirePermission('news.view'), requireModule('news'), async (req, res) => {

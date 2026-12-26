@@ -112,8 +112,10 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [period, setPeriod] = useState<WorkLogPeriod>('week');
+  // A deep link shares this panel with the team report. The rows request
+  // drops dates for a single entry, but returning to the report needs them.
   const [reportFilter, setReportFilter] = useState(() => ({
-    ...initialReportFilter, ...(reportOnly && !initialEntryId && workLogPeriodBounds(listingDate, 'week')),
+    ...initialReportFilter, ...(reportOnly && workLogPeriodBounds(listingDate, 'week')),
   }));
   const [appliedReport, setAppliedReport] = useState(() =>
     new URLSearchParams(Object.entries(reportFilter).filter(([, value]) => !!value)).toString());

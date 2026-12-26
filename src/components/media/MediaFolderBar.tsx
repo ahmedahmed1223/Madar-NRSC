@@ -36,7 +36,8 @@ function loadNavigation(key: string | null) {
 
 const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(() => notify());
 
-export function useMediaFolders(user: User, media: MediaAsset[], canUpload: boolean, query: string) {
+export function useMediaFolders(user: User, media: MediaAsset[], canUpload: boolean, query: string,
+  allFolders: boolean, matchesFilters: (item: MediaAsset) => boolean) {
   useLiveData(['mediaFolders']);
   const records = dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, []);
   const folders = records.filter(folder => !folder.deletedAt).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
@@ -222,7 +223,12 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     return ok;
   };
 
-  const pickable = media.filter(asset => selected.has(asset.id) && mayMove(asset));
+  // Keep selections across filter changes, but never move items outside the current results.
+  const recursive = searchEverywhere && !!query.trim();
+  const results = media.filter(asset => (allFolders || recursive ||
+    (asset.folderId && byId.has(asset.folderId) ? asset.folderId : null) === (folder?.id ?? null)) && matchesFilters(asset));
+  const inResults = results.filter(asset => selected.has(asset.id));
+  const pickable = inResults.filter(mayMove);
   const targets = folders.filter(target => pickable.every(asset => {
     const ownerStation = ownStations.get(asset.ownerId || asset.uploadedById || '');
     return !target.stationId || !ownerStation || target.stationId === ownerStation;
@@ -283,7 +289,7 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
 
   const drop = async (payload: string, targetId: string | null) => {
     if (moving || pendingDrop.current) return false;
-    const assets = resolveMediaDrop(payload, media, mayMove, asset => acceptsDestination(asset, targetId));
+    const assets = resolveMediaDrop(payload, results, mayMove, asset => acceptsDestination(asset, targetId));
     if (!movingAssets(assets, targetId).length) return false;
     pendingDrop.current = true;
     try {
@@ -298,7 +304,6 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     }
   };
 
-  const recursive = searchEverywhere && !!query.trim();
   const visible = folders.filter(row => (recursive || (row.parentId || null) === (folder?.id ?? null)) &&
     (!query.trim() || matchesQuery(query, row.name)));
   const directMedia = new Map<string, { count: number; sample?: MediaAsset }>();
@@ -324,7 +329,7 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     folder, path, visible, targets, open, create, rename, removeFolder, mayChangeFolder, validFolderDestinations, moveFolder, movingFolder,
     canUpload, canFileByDate: canUpload && !assignedOnly, folders, searchEverywhere, setSearchEverywhere,
     selecting, toggleSelectionMode, selected, setSelected, toggle, mayMove, moving, move, selectionCount: pickable.length,
-    accepts: (asset: MediaAsset) => recursive || ((asset.folderId && byId.has(asset.folderId) ? asset.folderId : null) === (folder?.id ?? null)),
+    results, pickable, excluded: selected.size - inResults.length,
   };
 }
 
@@ -427,6 +432,7 @@ export function MediaFolderBar({ model, clearSearch, selectionBusy, today }: {
       </ul>}
       {model.selecting && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
         <span role="status" className="text-sm font-semibold text-slate-800">{model.selected.size} محدد</span>
+        {model.excluded > 0 && <span className="text-xs text-slate-700">خارج النتائج الحالية ({model.excluded})، لن تشملها الإجراءات.</span>}
         {model.selectionCount > 0 && <button type="button" className={button} disabled={selectionBusy} onClick={() => { setDestination(''); setDialog(true); }}><Move className="size-4" aria-hidden="true" />نقل المحدد{model.selected.size !== model.selectionCount && ' (' + model.selectionCount + ')'}</button>}
       </div>}
       <Modal isOpen={dialog} onClose={() => { if (!model.moving) setDialog(false); }} title="نقل ملفات الوسائط">

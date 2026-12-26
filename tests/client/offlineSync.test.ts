@@ -275,6 +275,63 @@ it('removes cached rows and pending edits when the server revokes a module', asy
 });
 
 describe('sync while the connection is down', () => {
+  it.each(['changes', 'reset'])('releases a stalled %s read, coalesces queued pulls and applies the scope update', async stalled => {
+    let reads = 0, snapshots = 0;
+    let stuck: AbortSignal | undefined;
+    const transport = (async (url: string, init?: RequestInit) => {
+      const initial = url === '/api/v1/data';
+      if (initial) snapshots++; else reads++;
+      if ((stalled === 'changes' && !initial && reads === 1) || (stalled === 'reset' && initial && snapshots === 2)) {
+        stuck = init!.signal!;
+        return new Promise((_, reject) => stuck!.addEventListener('abort', () => reject(stuck!.reason), { once: true }));
+      }
+      if (initial) return {
+        rev: snapshots === 1 ? 1 : 2, dbId: 'db-1', access: snapshots === 1 ? 'open' : 'restricted',
+        modules: { programmes: snapshots === 1 }, collections: {},
+      };
+      return { rev: 2, dbId: 'db-1', reset: true };
+    }) as Transport;
+    const store = new DataStore(transport, false);
+    try {
+      await store.start('editor');
+      const first = store.pull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(stuck?.aborted).toBe(false);
+      await store.pull();
+      await store.pull();
+      expect(reads).toBe(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(stuck?.aborted).toBe(true);
+      await first;
+      expect(reads).toBe(2);
+      expect(store.moduleAvailability('editor', 'programmes')).toBe(false);
+      expect(store.syncState().online).toBe(true);
+    } finally { store.stop(); }
+  });
+
+  it('aborts a stalled pull on logout without using its queued retry for another account', async () => {
+    let reads = 0;
+    let stuck: AbortSignal | undefined;
+    const transport = (async (url: string, init?: RequestInit) => {
+      if (url === '/api/v1/data') return { rev: 1, dbId: 'db', collections: {} };
+      reads++;
+      stuck = init!.signal!;
+      return new Promise((_, reject) => stuck!.addEventListener('abort', () => reject(stuck!.reason), { once: true }));
+    }) as Transport;
+    const store = new DataStore(transport, false);
+    try {
+      await store.start('first');
+      const pulling = store.pull();
+      await store.pull();
+      await store.start('second');
+      expect(stuck?.aborted).toBe(true);
+      await pulling;
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(reads).toBe(1);
+      expect(store.syncState().online).toBe(true);
+    } finally { store.stop(); }
+  });
+
   it('aborts and ignores a late sync response after the signed-in user logs out', async () => {
     const net = new FakeConnectivity();
     let resolveSync: ((value: any) => void) | undefined;

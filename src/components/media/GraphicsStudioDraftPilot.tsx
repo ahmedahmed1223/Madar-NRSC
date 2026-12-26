@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Maximize2, Minimize2, Save } from 'lucide-react';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useUiStyle } from '../../hooks/useUiStyle';
@@ -64,7 +64,12 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     frame.current.contentWindow.postMessage({ type: 'madar.ograf.save.v1', nonce: current.nonce }, origin);
   };
   const [studioDirty, setStudioDirty] = useState(false);
-  const latestStudioChange = useRef(0);
+  const conversion = useMemo(() => {
+    if (template || !session?.source || studioDirty) return;
+    try { return { result: importStudioLayers(session.source) }; }
+    catch (failure) { return { error: failure instanceof SyntaxError || !(failure instanceof Error)
+      ? 'تعذّرت قراءة المشروع. افتح المشهد الرئيسي واحفظه مجددًا.' : failure.message }; }
+  }, [session, studioDirty, template]);
   const dirty = !!session && (template ? session.source !== JSON.stringify(template) : studioDirty);
   useUnsavedChangesGuard(dirty || busy);
   useEffect(() => {
@@ -164,7 +169,6 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         rememberSaved(saved);
         reply(true, saved.revision);
         const changed = changeSerial.current !== serial;
-        latestStudioChange.current++;
         setStudioDirty(changed);
         setStatus(changed ? 'حُفظت النسخة المرسلة. لديك تعديلات أحدث.' : 'حُفظت المسودة في مدار.');
       }).catch((failure: unknown) => {
@@ -184,19 +188,25 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
 
   async function convertSaved() {
     const project = active.current;
-    const changeAtOpen = latestStudioChange.current;
-    if (!project?.source || studioDirty || busy) return;
+    const changeAtOpen = changeSerial.current;
+    const result = conversion?.result;
+    if (!project?.source || !result || studioDirty || busy) return;
     try {
-      const result = importStudioLayers(project.source);
+      if (document.fullscreenElement === editor.current && editor.current) await document.exitFullscreen();
       const accepted = await confirmDialog({
         title: 'نسخة قابلة للتحرير في مدار',
         confirmLabel: 'فتح النسخة', cancelLabel: 'العودة إلى المشروع',
-        message: 'سيُنقل ' + result.document.layers.length + ' من طبقات المشهد الرئيسي بالحالة الأولى لمدة ١٠ ثوانٍ. راجع الخط والموضع والحقول المطلوبة. لن تنتقل الحركة أو المؤثرات أو الشيفرة.' +
-          (result.omitted.length ? ' الطبقات المستبعدة حسب ترتيب المشروع ' + result.omitted.slice(0, 48).join('، ') + (result.omitted.length > 48 ? '…' : '') : '') +
-          ' سيبقى الأصل محفوظًا. هل تريد فتح النسخة؟',
+        focusCancel: !!result.omitted.length,
+        message: [
+          'سيُنقل ' + result.document.layers.length + ' من طبقات المشهد الرئيسي بالحالة الأولى لمدة ١٠ ثوانٍ. لا تنتقل الحركة أو المؤثرات أو الخطوط المخصصة أو الشيفرة.',
+          result.otherScenes ? 'عدد المشاهد الأخرى التي تبقى في الأصل فقط ' + result.otherScenes : '',
+          ...result.exclusions.map(({ reason, indices }) => 'طبقات مستبعدة (' + indices.length + ') · ' + reason + ' · ' + indices.slice(0, 12).join('، ') + (indices.length > 12 ? '…' : '')),
+          result.fieldCount ? 'ستصبح الحقول النصية المرتبطة مطلوبة، دون القيم الافتراضية أو شروط الإدخال الأصلية.' : 'النصوص ثابتة. يمكنك اختيار ما يملؤه المحرّر في النسخة.',
+          'سيبقى الأصل محفوظًا. افتح المسودة المستقلة لمراجعة مواضع الطبقات وحقولها قبل الحفظ.',
+        ].filter(Boolean).join('\n'),
       });
       if (!accepted || active.current !== project) return;
-      if (latestStudioChange.current !== changeAtOpen) { setError('تغيّر المشروع. احفظ آخر تعديل وأعد التحويل.'); return; }
+      if (changeSerial.current !== changeAtOpen) { setError('تغيّر المشروع. احفظ آخر تعديل وأعد التحويل.'); return; }
       await select(undefined, result.document);
     } catch (e) { setError(e instanceof Error ? e.message : 'تعذّرت قراءة الطبقات.'); }
   }
@@ -338,7 +348,11 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     {!fullScreen && error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
     {session && template && <div ref={editor}><GraphicsTemplateEditor key={session.nonce} doc={template} dirty={dirty} busy={busy}
       onChange={value => { setTemplate(value); setStatus('تعديلات غير محفوظة'); setError(''); }}
-      onSave={copy => void saveNative(copy)} /></div>}
+      onSave={copy => void saveNative(copy)} />
+      <p className="mt-3 text-sm text-slate-700">{dirty
+        ? 'راجع الحقول والمواضع ثم احفظ المسودة لتتمكّن من إرسالها للتصديق.'
+        : 'يفحص مدار القالب داخليًا عند إرساله للتصديق. يتاح للمحرّر بعد اعتماده في مكتبة القسم.'}</p>
+    </div>}
     <GraphicsStudioWorkflow action={action} reviewer={reviewer} onDuplicate={busy ? undefined : document => void select(undefined, document)}
       onRefresh={() => setRefresh(value => value + 1)}
       draft={busy || dirty || (!template && !developmentUrl && !isolatedCertification) ? undefined : savedDraft} />
@@ -353,12 +367,23 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         </button>}
         {fullScreen && status && <span role="status">{status}</span>}
         {fullScreen && error && <span role="alert" className="text-rose-700">{error}</span>}
-        {session.source && <button type="button" className={action} disabled={busy || studioDirty}
-          title={studioDirty ? 'احفظ المشروع قبل التحويل' : 'إنشاء نسخة من الطبقات المتوافقة دون تغيير الأصل'}
-          onClick={() => void convertSaved()}>تحويل إلى قالب مدار</button>}
-        {!isolatedCertification && !developmentUrl && <span>للاعتماد المدمج، احفظ المشروع ثم حوّل الطبقات المتوافقة إلى قالب مدار. يتطلب اعتماد الأصل فحصًا معزولًا.</span>}
         <a className="underline" href={new URL('/madar-source.tar.gz', studioUrl).href} target="_blank" rel="noopener noreferrer">مصدر OGraf Studio · AGPL-3.0</a>
       </div>
+      <section aria-label="تجهيز نسخة للمحرّر" className="flex max-h-[32dvh] flex-wrap items-center justify-between gap-2 overflow-y-auto border-y border-slate-200 py-2 text-sm">
+        <div className="min-w-0 flex-1 basis-72 space-y-1">
+          {conversion?.result ? <>
+            <p className="font-semibold">المشهد الرئيسي · {conversion.result.document.layers.length} طبقة متوافقة · {conversion.result.fieldCount} حقل للمحرّر</p>
+            {!!conversion.result.exclusions.length && <details className="text-amber-900">
+              <summary className="min-h-11 cursor-pointer py-2 font-semibold">لن تنتقل {conversion.result.omitted.length} طبقة. راجع الأسباب</summary>
+              {conversion.result.exclusions.map(({ reason, indices }) => <p className="break-words" key={reason}>{reason} · {indices.join('، ')}</p>)}
+            </details>}
+          </> : conversion?.error ? <p role="alert" className="text-amber-900">{conversion.error}</p>
+            : <p className="font-semibold">احفظ المشروع أولًا لتحويل النصوص والمستطيلات المتوافقة إلى مسودة مستقلة.</p>}
+          <p className="text-xs text-slate-700">يفحص مدار النسخة داخليًا قبل الاعتماد. يبقى مشروع OGraf الكامل محفوظًا بعد التحويل ويتطلب تصديقه فحصًا معزولًا.</p>
+        </div>
+        <button type="button" className={action} disabled={busy || studioDirty || !conversion?.result}
+          onClick={() => void convertSaved()}>تحويل إلى قالب مدار</button>
+      </section>
       <iframe key={session.nonce} ref={frame} src={studioUrl} title="محرر OGraf Studio"
         sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'"
         className={fullScreen ? "w-full min-h-0 flex-1" : "h-[78dvh] min-h-96 w-full rounded-lg border border-slate-200"} onLoad={connect} />
