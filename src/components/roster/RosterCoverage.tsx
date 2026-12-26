@@ -70,7 +70,10 @@ export function CoverageImpact({row,busy,update,onPrepareCover}:Props & { row:Le
             await update(row.id,{action:'CANCEL_OFFER',offerId:o.id});
         }}>إلغاء الترشيح</button>}
       {row.status === 'APPROVED' && o.status === 'ACCEPTED' && onPrepareCover && row.cancellation?.status !== 'PENDING' &&
-        <button type="button" className={rosterButton} disabled={busy} onClick={()=>onPrepareCover(o)}>تجهيز مناوبة البديل</button>}
+        (shifts.some(s => s.id === o.shiftId && s.date === o.date && s.start === o.start && s.end === o.end &&
+          s.alternatives?.some(person => person.id === o.userId))
+          ? <button type="button" className={rosterButton} disabled={busy} onClick={()=>onPrepareCover(o)}>تجهيز مناوبة البديل</button>
+          : <span role="status">تغيّرت الوردية أو لم يعد البديل متاحًا. راجع جدول التغطية.</span>)}
     </div>)}
   </div>;
 }
