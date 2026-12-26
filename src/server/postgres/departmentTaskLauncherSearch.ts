@@ -5,7 +5,8 @@ import { departmentWorkScope, departmentsOf } from '../../shared/departments';
 import { matchesQuery } from '../../shared/search';
 import { TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, taskLauncherHit, type TaskLauncherHit } from '../../shared/taskLauncherSearch';
 import type { User } from '../../types';
-import { buildAuthContext } from '../auth';
+import { actorContext } from '../auth';
+import { DEFAULT_ROLE_DEFINITIONS } from '../../shared/rbac';
 import { canRead } from '../policy';
 import type { LauncherSnapshot } from '../taskLauncherReadFence';
 import {
@@ -48,11 +49,9 @@ async function departmentAuthority(session: AsyncReadSession, bound: TaskLaunche
   }
   const lookup = (collection: CollectionName, id: string) => collection === 'settings' && id === 'singleton' ? settings
     : collection === 'users' ? users.get(id) : undefined;
-  const auth = buildAuthContext({
-    getRow: (collection: CollectionName, id: string) => ({ d: lookup(collection, id) }),
-    listCollection: (collection: CollectionName) => collection === 'roles' ? roles : collection === 'users'
-      ? Array.from(users, ([id, d]) => ({ id, d })) : [],
-  } as never, user, bound.sessionId);
+  const auth = actorContext({
+    listCollection: (collection: CollectionName) => collection === 'users' ? Array.from(users, ([id, d]) => ({ id, d })) : [],
+  }, user, bound.sessionId, roles.length ? roles : DEFAULT_ROLE_DEFINITIONS, settings);
   if (assignedWorkOnly(auth.can) || auth.moduleAllowed?.('tasks') !== true) return;
   const team = auth.departmentTaskMembers?.();
   if (!team) return;
