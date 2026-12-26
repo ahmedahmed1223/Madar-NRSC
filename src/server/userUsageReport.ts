@@ -1,22 +1,22 @@
-import type { User } from "../types";
+import { SESSION_RECENT_MINUTES } from "../shared/adminSessions";
 import { bookingDayWindow } from "../shared/bookingDay";
 import { stationTimeZone } from "../shared/dates";
+import { departmentsOf, findDepartmentId } from "../shared/departments";
+import { stationGroupsOf, stationScope, stationsOf } from "../shared/stations";
 import { stationWall } from "../shared/stationTime";
-import { SESSION_RECENT_MINUTES } from "../shared/adminSessions";
-import { stationsOf, stationScope, stationGroupsOf } from "../shared/stations";
-import { departmentsOf } from "../shared/departments";
 import {
 	ALL_USAGE,
 	UNASSIGNED_USAGE,
-	validUsageRange,
 	type UsageFilters,
 	type UsageOption,
 	type UsageSource,
+	validUsageRange,
 } from "../shared/userUsageReport";
+import type { User } from "../types";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
-import { canRead } from "./policy";
 import { moduleAllowed } from "./moduleAccess";
+import { canRead } from "./policy";
 
 const MAX_EVENTS = 50_000;
 const MAX_USERS = 5_000;
@@ -67,12 +67,14 @@ export function readUserUsageReport(
 				(!restricted || (!!u.stationId && stationReach.has(u.stationId))),
 		);
 	const stationKey = (u: User) => u.stationId || UNASSIGNED_USAGE;
-	const deptKey = (u: User) => u.departmentId || UNASSIGNED_USAGE;
+	// Resolve legacy membership against this database's settings, without a default desk.
+	// Unknown or ambiguous names must never inherit another account's department label.
+	const deptKey = (u: User) => findDepartmentId(u, depts) || UNASSIGNED_USAGE;
 	const stationLabel = (u: User) =>
 		stationNames.get(stationKey(u)) ??
 		(u.stationId ? "محطة غير معرّفة" : "بلا محطة");
 	const deptLabel = (u: User) =>
-		departmentNames.get(deptKey(u)) ?? (u.department || "بلا قسم");
+		departmentNames.get(deptKey(u)) ?? "بلا قسم محدد";
 	const options = (map: Map<string, string>): UsageOption[] =>
 		[...map]
 			.map(([id, name]) => ({ id, name }))

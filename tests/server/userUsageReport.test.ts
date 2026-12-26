@@ -137,4 +137,92 @@ describe("user usage report", () => {
 			await server.close();
 		}
 	});
+	it("resolves legacy department names against current settings and leaves ambiguous or missing membership unassigned", async () => {
+		const server = await createTestServer();
+		try {
+			const settings = server.db.getRow("settings", "singleton")!;
+			server.db.writeRow(
+				"settings",
+				settings.id,
+				{
+					...settings.d,
+					stations: [{ id: "legacy-test", name: "محطة الاختبار" }],
+					departments: [
+						{ id: "production", name: "الإنتاج" },
+						{ id: "montage", name: "المونتاج" },
+						{ id: "desk-a", name: "مكتب مشترك" },
+						{ id: "desk-b", name: "مكتب مشترك" },
+					],
+				},
+				settings.p,
+				null,
+			);
+			for (const [id, department] of [
+				["usr-3", "الإنتاج والبرامج"],
+				["usr-4", "المونتاج"],
+				["usr-5", ""],
+				["usr-6", "مكتب مشترك"],
+				["usr-7", "قسم غير معروف"],
+			]) {
+				const row = server.db.getRow("users", id)!;
+				server.db.writeRow(
+					"users",
+					id,
+					{
+						...row.d,
+						stationId: "legacy-test",
+						departmentId: undefined,
+						department,
+					},
+					row.p,
+					null,
+				);
+			}
+			const admin = await loginAgent(server.app, "admin@akhbar.tv");
+			const query = {
+				from: "2026-12-01",
+				to: "2026-12-07",
+				stationId: "legacy-test",
+			};
+			const result = (await admin.get(endpoint).query(query).expect(200)).body
+				.data;
+			expect(
+				Object.fromEntries(
+					result.users.map((u: { id: string; departmentId: string }) => [
+						u.id,
+						u.departmentId,
+					]),
+				),
+			).toEqual({
+				"usr-3": "production",
+				"usr-4": "montage",
+				"usr-5": "__none__",
+				"usr-6": "__none__",
+				"usr-7": "__none__",
+			});
+			const filtered = (
+				await admin
+					.get(endpoint)
+					.query({ ...query, departmentId: "montage" })
+					.expect(200)
+			).body.data;
+			expect(filtered.users.map((u: { id: string }) => u.id)).toEqual([
+				"usr-4",
+			]);
+			const unassigned = (
+				await admin
+					.get(endpoint)
+					.query({ ...query, departmentId: "__none__" })
+					.expect(200)
+			).body.data;
+			expect(
+				unassigned.users.every(
+					(u: { department: string }) => u.department === "بلا قسم محدد",
+				),
+			).toBe(true);
+			expect(unassigned.users).toHaveLength(3);
+		} finally {
+			await server.close();
+		}
+	});
 });
