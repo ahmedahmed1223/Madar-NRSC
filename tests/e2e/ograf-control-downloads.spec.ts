@@ -121,7 +121,7 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     const section = page.locator('aside [data-nav-section="graphics"]');
     await expect(section).toHaveAttribute('aria-label', 'جرافيك مدار');
     await expect(section.locator('[aria-current="page"]')).toHaveText('كنترول النشرات');
-    await expect(section.getByRole('button', { name: 'استوديو الشرح البصري' })).toBeVisible();
+    await expect(section.getByRole('button', { name: 'الجرافيك الآلي' })).toBeVisible();
     const control = page.getByRole('region', { name: 'كنترول جرافيك مدار' });
     await expect(group).toHaveCount(0);
     await control.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption(bulletinId);

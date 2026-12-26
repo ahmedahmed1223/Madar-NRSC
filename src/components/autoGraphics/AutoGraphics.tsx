@@ -187,7 +187,8 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
   }
   return <div ref={workspace} dir="rtl" className={'ag-work '+(advanced?'ag-advanced':'ag-simple')}>
     <div className="ag-row ag-head">
-      <h1>استوديو الشرح البصري</h1>
+      <h1>الجرافيك الآلي</h1>
+      <span className="ag-tagline">حوّل خبرًا أو أرقامًا أو صورًا إلى فيديو</span>
       <small><span>مشروع محلي · </span>{changed ? 'تغييرات غير محفوظة' : project.sample ? 'مثال تدريبي' : 'نسخة محلية'}</small>
       <label className="ag-file"><FolderOpen size={16}/>فتح<input aria-label="فتح مشروع" type="file" accept=".json,.madarav" disabled={exporting || locked}
         onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void open(file); }}/></label>
@@ -240,7 +241,7 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     {audioBlocked && <p role="alert">تعذّر التحقق من حقوق التسجيل. تحقّق من الاتصال أو أزل تسجيل المكتبة.</p>}
     {outside && <p role="alert">وقت التعليق يتجاوز مدة الفيديو. عدّل بدايته من قسم الصوت قبل تشغيل الفيديو أو تصديره.</p>}
     {notice && <p role="status">{notice}</p>}
-    <div className="ag-jump" role="group" aria-label="الانتقال داخل استوديو الشرح البصري">
+    <div className="ag-jump" role="group" aria-label="الانتقال داخل الجرافيك الآلي">
       {['المعاينة', 'البيانات', 'الصوت'].map((label, i) => <button key={label} type="button" onClick={event => {
         const panel = event.currentTarget.closest('.ag-work')?.querySelector<HTMLElement>(['.ag-middle', '.ag-data', '.ag-audio'][i]);
         panel?.scrollIntoView({ block: 'start' });

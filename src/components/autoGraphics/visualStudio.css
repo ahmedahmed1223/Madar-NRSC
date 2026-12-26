@@ -79,6 +79,9 @@
   .ag-work .ag-tools {padding-block:4px;margin-bottom:6px}
   .ag-work .ag-middle {gap:6px}
 }
+.ag-tagline {font-size:12px;color:var(--ag-soft)}
+@container ag (min-width:481px) and (max-width:950px) { .ag-tagline {display:none} }
+@container ag (max-width:480px) { .ag-tagline {order:2;width:100%;font-size:11px} }
 .ag-assist-short {display:none}
 @container ag (min-width:342px) and (max-width:480px) {
   .ag-work .ag-assist-short {display:inline;font-size:12px}

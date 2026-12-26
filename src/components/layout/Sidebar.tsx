@@ -369,7 +369,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     entries: id === 'graphics' ? [
       { id: GRAPHICS_STUDIO_NAV, label: isMidone ? 'استوديو القوالب (OGraf)' : studio?.label ?? 'استوديو الجرافيك', icon: Shapes, badge: null },
       { id: GRAPHICS_CONTROL_NAV, label: 'كنترول النشرات', icon: MonitorPlay, badge: null },
-      { id: AUTO_GRAPHICS_NAV, label: 'استوديو الشرح البصري', icon: ChartNoAxesCombined, badge: null },
+      { id: AUTO_GRAPHICS_NAV, label: 'الجرافيك الآلي', icon: ChartNoAxesCombined, badge: null },
     ] as NavItem[] : NAV_SECTIONS[id].items.map(item => ITEMS[item]).filter(Boolean),
   }));
 
