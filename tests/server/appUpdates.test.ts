@@ -4,8 +4,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 import { createAppUpdates } from '../../src/server/appUpdates';
 import { isNewerVersion } from '../../src/shared/appUpdates';
+import { newerVersion } from '../fixtures/newerRelease';
 
-const release = () => Response.json({ tag_name: 'v9.10.0', draft: false, prerelease: false });
+const release = () => Response.json({ tag_name: `v${newerVersion}`, draft: false, prerelease: false });
 afterEach(() => vi.unstubAllGlobals());
 
 it('checks releases and admits only a manager requesting the exact newer version off air', async () => {
@@ -19,22 +20,22 @@ it('checks releases and admits only a manager requesting the exact newer version
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
     const status = await journalist.get('/api/v1/updates');
-    expect(status.body.data).toMatchObject({ latest: { version: '9.10.0' }, deployment: null, broadcastActive: false });
+    expect(status.body.data).toMatchObject({ latest: { version: newerVersion }, deployment: null, broadcastActive: false });
     expect(JSON.stringify(status.body)).not.toContain('test-token');
-    expect((await journalist.post('/api/v1/updates/deploy').set(headers).send({ version: '9.10.0', localAirEnded: true })).status).toBe(403);
+    expect((await journalist.post('/api/v1/updates/deploy').set(headers).send({ version: newerVersion, localAirEnded: true })).status).toBe(403);
     const deploy = (version: string, localAirEnded = true) => admin.post('/api/v1/updates/deploy').set(headers).send({ version, localAirEnded });
-    expect((await deploy('9.10.0', false)).status).toBe(400);
+    expect((await deploy(newerVersion, false)).status).toBe(400);
     expect((await deploy('9.9.0')).status).toBe(409);
     server.db.writeRow('onAir', 'update-test-broadcast', { status: 'LIVE' }, 0, null);
-    expect((await deploy('9.10.0')).body.code).toBe('AIR_ACTIVE');
+    expect((await deploy(newerVersion)).body.code).toBe('AIR_ACTIVE');
     server.db.writeRow('onAir', 'update-test-broadcast', { status: 'ENDED' }, 0, null);
-    expect((await deploy('9.10.0')).status).toBe(202);
-    expect((await deploy('9.10.0')).status).toBe(409);
+    expect((await deploy(newerVersion)).status).toBe(202);
+    expect((await deploy(newerVersion)).status).toBe(409);
     const calls = upstream.mock.calls.filter(([, options]) => options?.method === 'POST');
     expect(calls).toHaveLength(1);
     expect(calls[0][0]).toMatch(/\/actions\/workflows\/deploy\.yml\/dispatches$/);
-    expect(JSON.parse(calls[0][1]!.body as string)).toEqual({ ref: 'main', inputs: { version: 'v9.10.0' } });
-    expect((await admin.get('/api/v1/updates')).body.data.requestedVersion).toBe('9.10.0');
+    expect(JSON.parse(calls[0][1]!.body as string)).toEqual({ ref: 'main', inputs: { version: `v${newerVersion}` } });
+    expect((await admin.get('/api/v1/updates')).body.data.requestedVersion).toBe(newerVersion);
   } finally { server.close(); }
 });
 
@@ -57,5 +58,7 @@ it('coalesces release calls, ignores prereleases and signs an HTTPS deployment r
   expect(options?.redirect).toBe('error');
   expect(createAppUpdates({ mode: 'webhook', webhookSecret: secret, webhookUrl: 'http://deploy.example.test' }).deployment).toBeNull();
   expect(isNewerVersion('4.10.0', '4.9.3')).toBe(true);
+  expect(isNewerVersion('10.0.0', '9.10.0')).toBe(true);
+  expect(isNewerVersion('9.10.0', '10.0.0')).toBe(false);
   expect(isNewerVersion('4.1.2-rc.1', '4.1.1')).toBe(false);
 });

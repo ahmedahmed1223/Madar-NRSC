@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 import type { AppUpdateStatus } from '../../src/shared/appUpdates';
+import { newerVersion } from '../fixtures/newerRelease';
 
 test('shows an available app update and dispatches only after explicit confirmation', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv');
@@ -43,7 +44,7 @@ test('reloads the browser after a newer build is deployed even when the release 
   const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
   try {
     const status: AppUpdateStatus = {
-      deployedVersion: '9.10.0', latest: null, broadcastActive: false, deployment: null, requestedVersion: null,
+      deployedVersion: newerVersion, latest: null, broadcastActive: false, deployment: null, requestedVersion: null,
     };
     await page.route('**/api/v1/updates', (route) => route.fulfill({ json: { data: status } }));
     await page.goto('/whats-new');
