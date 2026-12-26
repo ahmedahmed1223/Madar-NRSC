@@ -1,15 +1,19 @@
 import { Router, type Request, type Response } from 'express';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
-import { addDaysIso } from '../shared/dates';
+import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { rosterScope } from '../shared/rosterScope';
-import { rosterHours, rosterEntryWindow } from '../shared/roster';
-import { leaveOverlaps, leaveOverlapsShift, leavePeriodError, type LeaveRequest, type LeaveStatus, type ApprovedLeave } from '../shared/rosterLeaves';
+import { rosterHours, rosterEntryWindow, type RosterEntry } from '../shared/roster';
+import { leaveOverlaps, leaveOverlapsShift, leavePeriodError, type LeaveRequest, type LeaveOffer, type ApprovedLeave } from '../shared/rosterLeaves';
+import { MAX_ROSTER_PROJECTION_DAYS } from '../shared/rosterPlans';
+import { periodRosterCoverage } from '../shared/rosterCoverage';
+import { rosterCenterPolicy } from './rosterCenterPolicy';
+import { DEFAULT_ROSTER_CENTER_POLICY } from '../shared/rosterCenter';
 import type { NewsroomDatabase } from './db';
 import type { AuthContext } from './auth';
 import type { User } from '../types';
-import { moduleAllowed } from './moduleAccess';
+import { moduleAllowed, moduleAllowedForUser } from './moduleAccess';
 import { stationBindingVisible } from './policy';
 import { projectDatabaseRoster } from './rosterProjection';
 import { recordAuditEntry } from './businessAudit';
@@ -17,16 +21,103 @@ import { recordAuditEntry } from './businessAudit';
 const period = z.object({ from: z.iso.date(), to: z.iso.date() });
 const submission = period.extend({ type: z.enum(['ANNUAL', 'SICK', 'PERSONAL', 'EMERGENCY', 'OTHER']),
   start: z.string().optional(), end: z.string().optional(), reason: z.string().trim().max(500).optional() }).strict();
-const action = z.object({ action: z.enum(['APPROVE', 'REJECT', 'WITHDRAW']), note: z.string().trim().max(500).optional(), userId: z.string().optional() }).strict();
+const action = z.object({ action: z.enum(['APPROVE', 'REJECT', 'WITHDRAW', 'OFFER', 'CANCEL_OFFER', 'ACCEPT_OFFER', 'DECLINE_OFFER',
+  'REQUEST_CANCEL', 'APPROVE_CANCEL', 'REJECT_CANCEL']), note: z.string().trim().max(500).optional(), userId: z.string().optional(),
+  offerId:z.string().optional(), shiftId:z.string().optional(), impactRevision:z.string().optional() }).strict();
 const prefix = 'roster:leave:v1:';
 const encode = (value: string) => Buffer.from(value).toString('base64url');
 const keyFor = (userId: string) => prefix + encode(userId);
-const rowsOf = (db: NewsroomDatabase, userId: string): LeaveRequest[] => JSON.parse(db.getMeta(keyFor(userId)) ?? '[]');
+function histories(db: NewsroomDatabase, users: string[]) {
+  const data = db.metadataForKeys(users.map(keyFor));
+  return (id: string): LeaveRequest[] => JSON.parse(data.get(keyFor(id)) ?? '[]');
+}
 export function approvedRosterLeaves(db: NewsroomDatabase, userIds: string[], from: string, to: string): ApprovedLeave[] {
-  return userIds.flatMap(userId => rowsOf(db,userId).filter(row => row.status === 'APPROVED' && row.from <= to && row.to >= from).map(({from,to,start,end})=>({userId,from,to,start,end})));
+  const rows = histories(db,userIds);
+  return userIds.flatMap(userId => rows(userId).filter(row => row.status === 'APPROVED' && row.from <= to && row.to >= from)
+    .map(({from,to,start,end})=>({userId,from,to,start,end})));
 }
 const active = (row: LeaveRequest) => row.status === 'PENDING' || row.status === 'APPROVED';
+const live = (offer: LeaveOffer) => offer.status === 'PENDING' || offer.status === 'ACCEPTED';
+// A private index only by recipient. Never query other employees' request histories to populate an inbox.
+const inboxKey = (id: string) => 'roster:cover:index:v1:' + encode(id);
+const inbox = (db: NewsroomDatabase, id: string): string[] => JSON.parse(db.getMeta(inboxKey(id)) ?? '[]');
+function offersFor(db: NewsroomDatabase, recipient: User, departmentId: string) {
+  const owners = inbox(db,recipient.id);
+  const rows = histories(db,owners);
+  return owners.flatMap(ownerId => rows(ownerId)
+    .filter(row => row.departmentId === departmentId && row.stationId === recipient.stationId)
+    .flatMap(row => (row.offers ?? []).filter(offer => offer.userId === recipient.id)));
+}
+function ownerView(row: LeaveRequest) {
+  const { offers, ...personal } = row;
+  return personal;
+}
+type ShiftTime = Pick<LeaveOffer,'date'|'start'|'end'>;
+const sameTime = (left: LeaveOffer, right: ShiftTime & {label: string}) =>
+  left.date === right.date && left.start === right.start && left.end === right.end && left.label === right.label;
+const shiftPeriod = ({date,start,end}:ShiftTime) => ({from:date,to:end<start?addDaysIso(date,1):date,start,end});
+function matchingShift(row: LeaveRequest, shift: RosterEntry) {
+  return shift.userId === row.userId && shift.departmentId === row.departmentId &&
+    (shift.stationId ?? row.stationId) === row.stationId && leaveOverlapsShift(row, shift);
+}
 
+// One projection and one set of absence histories per request, across all selected employees.
+// No personal leave reasons or names outside the requested station and department are returned.
+function previewImpacts(db: NewsroomDatabase, rows: LeaveRequest[], lock = false) {
+  const pending = rows.filter(active);
+  if (!pending.length) return;
+  const settings = db.getRow('settings','singleton')?.d;
+  const zone = stationTimeZone(settings?.defaultTimezone) ?? 'UTC';
+  const departments = departmentsOf(settings);
+  const people = db.listCollection('users').map(u => u.d as User);
+  const groups = new Map<string,LeaveRequest[]>();
+  for (const row of pending) {
+    const key = JSON.stringify([row.departmentId,row.stationId]);
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key,group);
+  }
+  for (const group of groups.values()) {
+    const {stationId, departmentId} = group[0];
+    const policy = stationId ? rosterCenterPolicy(db,{stationId,departmentId},lock) : DEFAULT_ROSTER_CENTER_POLICY;
+    const staff = people.filter(u => !u.deletedAt && u.isActive !== false && u.stationId === stationId &&
+      departmentIdOf(u, departments) === departmentId && moduleAllowedForUser(db,'planning',u.id,stationId));
+    const eligible = new Set(staff.map(u=>u.id));
+    const readHistory = histories(db,[...eligible]);
+    const requests = staff.flatMap(u=>readHistory(u.id));
+    const approved = requests.filter(r=>r.status==='APPROVED');
+    const reservations = requests.flatMap(r=>r.offers??[]).filter(o=>o.status==='ACCEPTED');
+    // Include touching overnight shifts on both sides. Split wide ranges at the projection limit.
+    const from = addDaysIso(group.map(r=>r.from).sort()[0],-2);
+    const to = addDaysIso(group.map(r=>r.to).sort().at(-1)!,1);
+    const roster: RosterEntry[] = [];
+    for (let date=from;date<=to;date=addDaysIso(date,MAX_ROSTER_PROJECTION_DAYS)) {
+      const end=addDaysIso(date,MAX_ROSTER_PROJECTION_DAYS-1);
+      roster.push(...projectDatabaseRoster(db,date,end<to?end:to,people));
+    }
+    const local = roster.filter(s => s.departmentId === departmentId && (s.stationId ?? stationId) === stationId && eligible.has(s.userId));
+    for (const row of group) {
+      const absences = approved.filter(r=>r.id!==row.id);
+      const affectedShifts = local.filter(s=>matchingShift(row,s)).map(shift=>{
+        const hours = rosterHours(shift)!;
+        const start = rosterEntryWindow(shift,zone)?.start;
+        const when = shiftPeriod({date:shift.date,...hours});
+        const unavailable = new Set(roster.filter(s=>leaveOverlapsShift(when,s)).map(s=>s.userId));
+        for (const absence of absences) if (leaveOverlaps(absence,when)) unavailable.add(absence.userId);
+        for (const offer of reservations) {
+          if ((offer.leaveId!==row.id || offer.shiftId!==shift.id) && leaveOverlaps(shiftPeriod(offer),when)) unavailable.add(offer.userId);
+        }
+        const alternatives = !start || start <= Date.now() ? [] : staff.filter(peer => peer.id !== row.userId &&
+          !unavailable.has(peer.id)).map(peer=>({id:peer.id,name:peer.fullName}));
+        const coverage = (leaves:ApprovedLeave[]) => periodRosterCoverage(shift.date,hours.start,hours.end,local,leaves,eligible).available;
+        return {id:shift.id,date:shift.date,...hours,alternatives,beforeCoverage:coverage(absences),remainingCoverage:coverage([...absences,row]),
+          minimumCoverage:policy.minCoverageByShift?.[shift.shiftTypeId ?? shift.shift] ?? policy.minCoverage};
+      });
+      row.affectedShifts = affectedShifts;
+      row.impactRevision = createHash('sha256').update(JSON.stringify([affectedShifts,row.offers])).digest('hex');
+    }
+  }
+}
 export function rosterLeavesRouter(db: NewsroomDatabase): Router {
   const router = Router();
   const fail = (res: Response, status: number, error: string) => res.status(status).json({ error });
@@ -72,36 +163,15 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
     const users = team ? (canManage ? db.listCollection('users').map(row => row.d as User)
       .filter(user => dept(user) === departmentId && canReview(actor, user)) : []) : [actor.user];
     // Scope users before querying their private request history.
-    const rows = users.flatMap(user => rowsOf(db, user.id)
+    const read = histories(db,users.map(u=>u.id));
+    const rows = users.flatMap(user => read(user.id)
       .filter(row => row.from <= to && row.to >= from && (!team || canReview(actor, user, row)))
       .map(row => ({ ...row })));
-    if (team && rows.length) {
-      // Include the preceding night shift on the first day of each request.
-      for (const row of rows) {
-        if (!active(row)) continue;
-        const roster = projectDatabaseRoster(db, addDaysIso(row.from, -1), row.to);
-        const peers = db.listCollection('users').map(u => u.d as User).filter(candidate => candidate.id !== row.userId &&
-          dept(candidate) === row.departmentId && candidate.stationId === row.stationId && (canReview(actor, candidate) || (candidate.id === actor.user.id && candidate.isActive !== false && !candidate.deletedAt)));
-        const unavailable = new Map(peers.map(peer => [peer.id, rowsOf(db, peer.id).filter(r => r.status === 'APPROVED')]));
-        row.affectedShifts = roster.filter(shift => shift.userId === row.userId && leaveOverlapsShift(row, shift)).map(shift => {
-          const hours = rosterHours(shift)!;
-          const window = rosterEntryWindow(shift);
-          const overlapping = (other: typeof shift) => {
-            const otherWindow = rosterEntryWindow(other);
-            return !!window && !!otherWindow && window.start < otherWindow.end && otherWindow.start < window.end;
-          };
-          const peerAvailable = (id: string) => !(unavailable.get(id) ?? []).some(leave => leaveOverlapsShift(leave, shift));
-          const remainingCoverage = peers.filter(peer => peerAvailable(peer.id) && roster.some(s => s.userId === peer.id && s.departmentId === shift.departmentId &&
-            overlapping(s))).length;
-          const alternatives = peers.filter(peer => peerAvailable(peer.id) && !roster.some(other => other.userId === peer.id && overlapping(other)))
-            .slice(0, 12).map(peer => ({ id: peer.id, name: peer.fullName }));
-          return { id: shift.id, date: shift.date, ...hours, remainingCoverage, alternatives };
-        });
-      }
-    }
-    res.json({ rows: rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt)), canManage });
+    const offers = team ? [] : offersFor(db,actor.user,dept(actor.user)).filter(o=>o.date <= to && (o.end<o.start?addDaysIso(o.date,1):o.date) >= from);
+    if (team) previewImpacts(db,rows);
+    const items = team ? rows : rows.map(ownerView);
+    res.json({ rows: items.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)), canManage, offers });
   });
-
   router.post('/', (req, res) => {
     if (!validActor(req, res)) return;
     const parsed = submission.safeParse(req.body);
@@ -115,10 +185,18 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
       const row: LeaveRequest = { ...parsed.data, id: encode(actor.user.id) + '.' + randomUUID(), userId: actor.user.id,
         userName: actor.user.fullName, departmentId: dept(actor.user), stationId: actor.user.stationId,
         status: 'PENDING', createdAt: new Date().toISOString() };
+      if (row.start && row.from!==row.to) {
+        const night = projectDatabaseRoster(db,row.from,row.from).some(s=>{
+          const hours=rosterHours(s);
+          return matchingShift(row,s) && hours?.start===row.start && hours.end===row.end;
+        });
+        if (!night) return false;
+      }
       db.setMeta(keyFor(actor.user.id), JSON.stringify([...rows, row]));
       recordAuditEntry(db, actor.user, 'LEAVE_REQUEST', 'LEAVE', row.id, 'INFO', 'إنشاء طلب إجازة', req.ip);
       return row;
     });
+    if (result===false) return fail(res,400,'حدّد أوقات ورديتك الليلية المنشورة كما تظهر في الجدول.');
     if (!result) return fail(res, 409, 'يوجد طلب إجازة قائم يتداخل مع الفترة.');
     res.status(201).json(result);
   });
@@ -133,23 +211,76 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
     if (encode(userId) !== match[1]) return fail(res, 404, 'الطلب غير متاح.');
     const actor = req.auth!;
     const own = userId === actor.user.id;
-    if (!own && !canReview(actor, member(userId))) return fail(res, 404, 'الطلب غير متاح.');
-    const { action: operation, note } = parsed.data;
-    if ((own && operation !== 'WITHDRAW') || (!own && operation === 'WITHDRAW')) return fail(res, 403, 'الإجراء غير مسموح.');
+    const { action: operation, note, offerId, shiftId, impactRevision } = parsed.data;
+    const reply = operation === 'ACCEPT_OFFER' || operation === 'DECLINE_OFFER';
+    const personal = operation === 'WITHDRAW' || operation === 'REQUEST_CANCEL';
+    if (own !== personal && !reply) return fail(res,403,'الإجراء غير مسموح.');
+    if (reply ? !inbox(db,actor.user.id).includes(userId) : !own && !canReview(actor,member(userId))) return fail(res,404,'الطلب غير متاح.');
     const result = db.transaction(() => {
-      const rows: LeaveRequest[] = JSON.parse(db.lockMeta(keyFor(userId), '[]') ?? '[]');
-      const index = rows.findIndex(row => row.id === req.params.id);
-      const before = rows[index];
-      if (!before || (!own && !canReview(actor, member(userId), before))) return { status: 404 } as const;
-      if (before.status !== 'PENDING') return { status: 409 } as const;
-      const status: LeaveStatus = operation === 'APPROVE' ? 'APPROVED' : operation === 'REJECT' ? 'REJECTED' : 'WITHDRAWN';
-      const after: LeaveRequest = { ...before, status, decidedAt: new Date().toISOString(), decidedBy: actor.user.fullName, decisionNote: note };
-      rows[index] = after; db.setMeta(keyFor(userId), JSON.stringify(rows));
-      recordAuditEntry(db, actor.user, 'LEAVE_' + operation, 'LEAVE', before.id, 'INFO', 'تغيير حالة طلب إجازة: ' + status, req.ip);
-      return { status: 200, row: after } as const;
+      // Serialize decisions against simultaneous acceptances and approval of a substitute's own leave.
+      db.lockMeta('roster:leave:decisions:v1','1');
+      const rows: LeaveRequest[] = JSON.parse(db.lockMeta(keyFor(userId)) ?? '[]');
+      const row = rows.find(item=>item.id===req.params.id);
+      const hidden = { status:404, error:'الطلب غير متاح.' } as const;
+      const conflict = (error='تغيرت حالة الطلب. حدّث القائمة.')=>({status:409,error} as const);
+      if (!row || (!own && !reply && !canReview(actor,member(userId),row))) return hidden;
+      const selected = row.offers?.find(o=>o.id===offerId);
+      if (reply && (!selected || selected.userId!==actor.user.id || dept(actor.user)!==row.departmentId ||
+          actor.user.stationId!==row.stationId)) return hidden;
+      const now = new Date().toISOString();
+      if (operation==='REQUEST_CANCEL') {
+        if (row.status!=='APPROVED' || row.cancellation?.status==='PENDING') return conflict();
+        row.cancellation={status:'PENDING',requestedAt:now,reason:note};
+      } else if (operation==='APPROVE_CANCEL' || operation==='REJECT_CANCEL') {
+        if (row.status!=='APPROVED' || row.cancellation?.status!=='PENDING') return conflict();
+        const accept = operation==='APPROVE_CANCEL';
+        row.cancellation={...row.cancellation,status:accept?'APPROVED':'REJECTED',decidedAt:now,decidedBy:actor.user.fullName,decisionNote:note};
+        if (accept) row.status='CANCELLED';
+      } else {
+        if (row.status!=='PENDING') return conflict();
+        if (operation==='CANCEL_OFFER' || operation==='DECLINE_OFFER') {
+          if (!selected || !live(selected) || (reply && selected.status!=='PENDING')) return conflict();
+          selected.status = reply ? 'DECLINED' : 'CANCELLED';
+          selected.respondedAt=now;
+        } else if (operation==='REJECT' || operation==='WITHDRAW') {
+          row.status=operation==='REJECT'?'REJECTED':'WITHDRAWN';
+        } else {
+          const current = {...row};
+          previewImpacts(db,[current],true);
+          if (impactRevision && current.impactRevision!==impactRevision) return conflict('تغيّرت التغطية. حدّث الطلب وراجع الأثر قبل التأكيد.');
+          const valid = (o:LeaveOffer) => current.affectedShifts!.some(shift=>shift.id===o.shiftId && sameTime(o,shift) &&
+            shift.alternatives?.some(candidate=>candidate.id===o.userId));
+          if (operation==='OFFER') {
+            const shift=current.affectedShifts!.find(s=>s.id===shiftId);
+            const peer=shift?.alternatives?.find(u=>u.id===parsed.data.userId);
+            if (!shift || !peer || row.offers?.some(o=>o.shiftId===shift.id && live(o))) return conflict('البديل غير متاح أو يوجد طلب قائم لهذه الوردية.');
+            const {id,date,start,end,label}=shift;
+            (row.offers??=[]).push({id:randomUUID(),leaveId:row.id,leaveStatus:row.status,shiftId:id,date,start,end,label,
+              userId:peer.id,userName:peer.name,status:'PENDING',createdAt:now});
+            const owners=inbox(db,peer.id);
+            if (!owners.includes(row.userId)) db.setMeta(inboxKey(peer.id),JSON.stringify([...owners,row.userId]));
+          } else if (operation==='ACCEPT_OFFER') {
+            if (!selected || selected.status!=='PENDING' || !valid(selected)) return conflict('تغيّر الجدول أو لم تعد الوردية متاحة.');
+            selected.status='ACCEPTED';
+            selected.respondedAt=now;
+          } else if (operation==='APPROVE') {
+            if (row.offers?.some(o=>o.status==='PENDING')) return conflict('انتظر رد البديل أو ألغِ طلب التغطية أولًا.');
+            if (row.offers?.some(o=>o.status==='ACCEPTED' && !valid(o))) return conflict('تغيّر موعد الوردية أو تعذّر تفرغ البديل. ألغِ العرض وحدّد بديلًا متاحًا.');
+            row.status='APPROVED';
+          }
+        }
+        if (row.status!=='PENDING') Object.assign(row,{decidedAt:now,decidedBy:actor.user.fullName,decisionNote:note});
+      }
+      for (const offer of row.offers??[]) {
+        offer.leaveStatus=row.status;
+        if (!active(row) && live(offer)) offer.status='CANCELLED';
+      }
+      db.setMeta(keyFor(userId),JSON.stringify(rows));
+      recordAuditEntry(db,actor.user,'LEAVE_'+operation,'LEAVE',row.id,'INFO','إجراء إجازة '+operation+' · '+row.status,req.ip);
+      return { status:200, data:reply?{offer:selected}:own?ownerView(row):row } as const;
     });
-    if (result.status !== 200) return fail(res, result.status, result.status === 409 ? 'تغيرت حالة الطلب؛ حدّث القائمة.' : 'الطلب غير متاح.');
-    res.json(result.row);
+    if (result.status!==200) return fail(res,result.status,result.error);
+    res.json(result.data);
   });
   return router;
 }

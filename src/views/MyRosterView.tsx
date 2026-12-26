@@ -15,7 +15,7 @@ import { ApiError, apiFetch } from '../services/http';
 import { hasVaultSession, offlineWorkLogProtection, unlockOfflineWorkLog, type OfflineWorkLogVault } from '../services/offlineWorkLog';
 import { fetchMyRoster, readSavedMyRoster, refreshSavedMyRoster } from '../services/personalRosterCache';
 import { addDaysIso, stationTimeZone } from '../shared/dates';
-import type { RosterDateRange, RosterReview } from '../shared/personalRosterCache';
+import type { PersonalRosterShift, RosterDateRange, RosterReview } from '../shared/personalRosterCache';
 import type { User } from '../types';
 
 type ScopedRoster = { key: string; result: PersonalRosterDisplay & { review?: RosterReview } };
@@ -79,7 +79,14 @@ export function MyRosterView({ currentUser }: { currentUser: User }) {
   const { isOnline } = useOnlineStatus();
   const userId = currentUser.id;
   const leaveQuery = useRosterLeaves(userId, from, to, undefined, isOnline);
-  const availability = useRosterAvailability(userId,from,addDaysIso(to,1),isOnline);
+  const inCurrentPeriod = from <= calendar.today && calendar.today <= to;
+  const overviewFrom = addDaysIso(calendar.today, -1);
+  const overviewTo = addDaysIso(calendar.today, 7);
+  const availability = useRosterAvailability(userId, inCurrentPeriod && overviewFrom < from ? overviewFrom : from,
+    addDaysIso(inCurrentPeriod && overviewTo > to ? overviewTo : to, 1), isOnline);
+  const [selectedLeave, requestLeave] = useState<{ shift: PersonalRosterShift }>();
+  const [selectedSwap, requestSwap] = useState<{ shift: PersonalRosterShift }>();
+  const [outlook, setOutlook] = useState<{key:string; shifts:PersonalRosterShift[]}>();
   const [snapshot, setSnapshot] = useState<ScopedRoster>();
   const [boundVault, setVault] = useState<OfflineWorkLogVault>();
   const [saving, setSaving] = useState(false);
@@ -87,6 +94,16 @@ export function MyRosterView({ currentUser }: { currentUser: User }) {
   const [refresh, setRefresh] = useState(0);
   const vault = boundVault?.profile.userId === userId && hasVaultSession(boundVault) ? boundVault : undefined;
   const scope = `${userId}:${from}:${to}:${isOnline}`;
+  const overviewKey = userId + ':' + overviewFrom;
+  const extend = inCurrentPeriod && (overviewFrom < from || overviewTo > to);
+  useEffect(() => {
+    if (!isOnline || !extend) return;
+    const controller = new AbortController();
+    void fetchMyRoster({ from: overviewFrom, to: overviewTo }, userId, controller.signal)
+      .then(({ shifts }) => { if (!controller.signal.aborted) setOutlook({key: overviewKey, shifts}); })
+      .catch(() => { if (!controller.signal.aborted) setOutlook(undefined); });
+    return () => controller.abort();
+  }, [isOnline, extend, overviewKey, overviewFrom, overviewTo, userId, refresh]);
 
   useEffect(() => {
     let active = true;
@@ -143,6 +160,11 @@ export function MyRosterView({ currentUser }: { currentUser: User }) {
 
   const current = snapshot?.key === scope ? snapshot.result : undefined;
   const review = current?.review;
+  const actionable = isOnline && current && !current.cached && !current.error;
+  const overview = !actionable || !inCurrentPeriod ? undefined : extend
+    ? outlook?.key === overviewKey ? outlook.shifts : undefined
+    : current.shifts.filter(item => item.date >= overviewFrom && item.date <= overviewTo);
+  const pendingOffers = leaveQuery.offers.filter(o => o.status === 'PENDING').length;
   return <>
     {isOnline && review && !!review.changes.length && <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
       <h2 className="font-bold">تغييرات الدوام منذ آخر اطلاع</h2>
@@ -160,9 +182,16 @@ export function MyRosterView({ currentUser }: { currentUser: User }) {
       {error && <p role="alert">{error} <button type="button" onClick={() => { setError(''); setRefresh(value => value + 1); }}>تحديث الجدول</button></p>}
     </section>}
     <PersonalRosterPanel calendar={calendar} zone={zone} result={current} approvedLeaves={availability.rows.filter(row=>row.userId===userId)}
+      overview={overview} availability={actionable ? availability : undefined}
+      requests={<button type="button" className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-blue-800" onClick={() => {
+        const panel = document.getElementById('my-leaves');
+        panel?.focus(); panel?.scrollIntoView({block:'start'});
+      }}>{pendingOffers ? 'طلبات تغطية بانتظاري · ' + pendingOffers : 'الإجازات والتغطية'}</button>}
+      onAction={actionable ? (shift, kind) => kind === 'swap' ? requestSwap({shift}) : requestLeave({shift}) : undefined}
       retry={isOnline ? () => { setSnapshot(undefined); setRefresh(value => value + 1); } : undefined} />
     <DelegateRosterCenter currentUser={currentUser} zone={zone} today={calendar.today} online={isOnline} />
-    <PersonalRosterSwapPanel userId={userId} from={from} to={to} online={isOnline} onChanged={() => setRefresh(value => value + 1)} />
-    <RosterLeavePanel query={leaveQuery} today={calendar.today} onChanged={availability.refresh} />
+    <PersonalRosterSwapPanel key={'swap:'+userId} requested={selectedSwap} userId={userId} from={from} to={to} online={isOnline} onChanged={() => setRefresh(value => value + 1)} />
+    <RosterLeavePanel key={'leave:'+userId} query={leaveQuery} zone={zone} requested={selectedLeave} today={calendar.today}
+      onShowDate={calendar.setDate} onChanged={availability.refresh} />
   </>;
 }

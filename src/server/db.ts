@@ -678,6 +678,14 @@ export class NewsroomDatabase {
     return row ? this.storedSecrets.decodeMeta(key, row.value) : null;
   }
 
+  metadataForKeys(keys: readonly string[]): Map<string, string> {
+    if (!keys.length) return new Map();
+    const rows = this.db.prepare(`SELECT key, value FROM meta WHERE key IN (${this.jsonStringListSql()})`)
+      .all(JSON.stringify(keys)) as { key: string; value: string }[];
+    return new Map(rows.filter(row => row.key !== AI_VAULT_CREDENTIALS)
+      .map(row => [row.key, this.storedSecrets.decodeMeta(row.key, row.value)]));
+  }
+
   /** Read metadata while holding its write lock until the surrounding transaction ends. */
   lockMeta(key: string, initialValue?: string): string | null {
     if (key === AI_VAULT_CREDENTIALS) {
