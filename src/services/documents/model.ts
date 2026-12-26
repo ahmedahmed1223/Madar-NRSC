@@ -15,6 +15,7 @@ export type DocBlock =
   | { t: 'paragraph'; text: string; bold?: boolean; muted?: boolean }
   /** Label/value pairs shown as a compact grid. */
   | { t: 'meta'; rows: [string, string][] }
+  | { t: 'metrics'; items: { label: string; value: string; note?: string }[] }
   | { t: 'table'; head: string[]; rows: TableRow[]; widths?: number[]; mono?: number[] }
   | { t: 'list'; items: string[]; ordered?: boolean }
   /** Anchor copy: large type; [bracketed] directions are shown as cues. */
@@ -27,6 +28,8 @@ export interface DocSpec {
   /** File name without extension. */
   fileName: string;
   orientation?: 'portrait' | 'landscape';
+  /** Report-specific identity, leaving existing newsroom exports unchanged. */
+  brand?: 'madar';
   /** Organisation name for the running header. */
   organization?: string;
   /** "Printed by … on …" line. */

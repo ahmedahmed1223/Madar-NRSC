@@ -21,6 +21,7 @@ export const REPORT_SECTION_LABELS = {
   custom: 'منشئ التقارير المخصصة',
   quality: 'الرقابة والجودة',
   hr: 'الموارد البشرية',
+  'user-usage': 'نشاط المستخدمين',
   'work-log': 'تقارير سجل العمل',
   'work-focus': 'تقرير استخدام المحددات',
   ai: 'استخدام المساعد',

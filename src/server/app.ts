@@ -155,6 +155,8 @@ import { editLockTarget } from './editLockAdministration';
 import { ENTITY_ID_PATTERN, HISTORY_COLLECTIONS, SINGLETON_ID } from '../shared/collections';
 import { adminOverview } from './adminOverview';
 import { adminSessions, parseSessionFilters } from './adminSessions';
+import { parseUsageFilters, readUserUsageReport } from './userUsageReport';
+import { canReadUsageReport, USAGE_REPORT_ENDPOINT } from '../shared/userUsageReport';
 import { lastVerifiedExternalBackup } from './backupDelivery';
 import { stationUsage } from './stationRemoval';
 import { listNewsReportRecords, summarizeNewsReport } from './newsReport';
@@ -1251,6 +1253,18 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   });
 
   // --- News archive (settled news outside the synced working set) ------------
+
+  app.get(USAGE_REPORT_ENDPOINT, requirePermission('reports.export'), requireModule('reports'), (req, res) => {
+    const auth = req.auth!;
+    res.setHeader('Cache-Control', 'no-store');
+    if (!canReadUsageReport(auth.user, auth.can)) throw new HttpError(403, 'تقرير نشاط الحسابات غير متاح لحسابك');
+    const filters = parseUsageFilters(req.query);
+    if (!filters) throw new HttpError(400, 'اختر فترة صحيحة لا تتجاوز 366 يومًا');
+    const result = readUserUsageReport(db, auth, filters);
+    if (result === 'scope') throw new HttpError(403, 'النطاق غير متاح لحسابك');
+    if (result === 'large') throw new HttpError(422, 'اختر محطة أو قسمًا أصغر لتحديد حجم التقرير');
+    res.json({ data: result });
+  });
 
   app.get('/api/v1/reports/news', requirePermission('news.view'), requireModule('reports'), (req, res) => {
     const auth = req.auth!;
