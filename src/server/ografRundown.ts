@@ -14,6 +14,7 @@ import { readGraphicsCertificationArtifact } from './graphicsCertificationArtifa
 import { approvedOgrafReferenceSchema, approvedRundownDesign } from './graphicsStudioDraftsRouter';
 import { moduleAllowed } from './moduleAccess';
 import { canRead } from './policy';
+import { anchorIssue, scriptCues } from '../shared/ografScript';
 
 const input = z.strictObject({
   version: z.string().regex(/^[1-9]\d{0,15}$/).transform(Number).refine(Number.isSafeInteger),
@@ -29,12 +30,17 @@ const label = (text: string, fallback: string) => plainText(text)
 const stale = () => ({ status: 409, error: 'تغيّرت النشرة أو تعذّر التحقق من رسوماتها المعتمدة. أعد قراءة النشرة.' });
 const large = () => ({ status: 413, error: 'تجاوز حجم رسومات النشرة 12 ميغابايت. قلّل عدد العناصر أو حجم الصور.' });
 
+export function hasGraphicsRundownScope(actor: AuthContext) {
+  const station = actor.user.stationId;
+  return !!station && !!actor.user.departmentId && actor.can('rundown.view') && actor.can('media.view') &&
+    !assignedWorkOnly(actor.can) && stationInAccountScope(actor.user, station, actor.accountScopeSettings) &&
+    (['bulletins', 'media'] as const).every(key => moduleAllowed(actor, key, station) &&
+      actor.moduleScopeAllowed?.(key, station) !== false);
+}
+
 function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z.infer<typeof input>) {
   const station = actor.user.stationId;
-  if (!actor.can('rundown.view') || !actor.can('media.view') || assignedWorkOnly(actor.can) || !station || !actor.user.departmentId ||
-      !stationInAccountScope(actor.user, station, actor.accountScopeSettings) ||
-      (['bulletins', 'media'] as const).some(key => !moduleAllowed(actor, key, station) ||
-        actor.moduleScopeAllowed?.(key, station) === false)) {
+  if (!station || !hasGraphicsRundownScope(actor)) {
     return { status: 403, error: 'لا تتاح رسومات النشرة ضمن نطاق حسابك.' };
   }
   const bulletin = db.getRow('bulletins', id);
@@ -83,7 +89,8 @@ function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z
       }
       cues.push(primary);
     } else if (story.approvedOgrafUsage) return stale();
-    for (const { hidden, ...item } of items.data) if (!hidden) cues.push(item);
+    if (items.data.some(item => item.scriptAnchor) && anchorIssue(items.data, scriptCues(story.script ?? ''))) return stale();
+    for (const { hidden, scriptAnchor: _anchor, ...item } of items.data) if (!hidden) cues.push(item);
     for (const { reference, values } of cues) {
       const key = reference.candidateId + ':' + reference.revision;
       let design = definitions.get(key);
@@ -128,7 +135,8 @@ function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z
   return { data: { ...data, snapshot }, receipts };
 }
 
-export async function verifiedRundown(db: NewsroomDatabase, actor: AuthContext, id: string, query: z.infer<typeof input>) {
+export async function verifiedRundown(db: NewsroomDatabase, actor: AuthContext, id: string, query: z.infer<typeof input>,
+  reauthorize = () => currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId })) {
   const result = manifest(db, actor, id, query);
   if ('error' in result) return result;
   if (result.receipts.length) {
@@ -138,7 +146,7 @@ export async function verifiedRundown(db: NewsroomDatabase, actor: AuthContext, 
       }
     } catch { return { status: 409, error: 'تعذّر التحقق من سلامة حزمة القالب المعتمدة.' }; }
     // A permission or story change while reading the artifacts must win.
-    const current = currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId });
+    const current = reauthorize();
     if (!current) return { status: 401, error: 'انتهت جلسة المستخدم.' };
     const latest = manifest(db, current, id, { ...query, snapshot: result.data.snapshot });
     if ('error' in latest) return latest;

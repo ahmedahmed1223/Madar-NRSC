@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { GraphicsStudioShapes } from './GraphicsStudioShapes';
 import type { OgrafTemplateDocument as Doc, OgrafTemplateLayer as Layer } from '../../shared/ografTemplateDocument';
 import { applyMotion, arrangeLayers, dataGraphic, motionStyles, type Arrangement } from './graphicsStudioTools';
 
@@ -82,6 +83,7 @@ export function GraphicsStudioTools({ doc, selection, active, onChange, select, 
       <button type="button" disabled={locked || !chosen.length} onClick={() => patch(l => l.kind === 'text' || l.kind === 'shape'
         ? { ...l, color: l.kind === 'text' ? ink : accent } : l)}>تطبيق الألوان</button>
     </details>
+    <GraphicsStudioShapes doc={doc} selected={chosen.length === 1 ? chosen[0] : undefined} color={accent} append={append} />
     <details className="studio-panel-sizes">
       <summary>عرض اللوحات</summary>
       {sizes.map((value, i) => <label key={i}>{i ? 'الخصائص' : 'الطبقات'} {value}٪

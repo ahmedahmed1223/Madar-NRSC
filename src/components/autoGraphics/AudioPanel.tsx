@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Download, Mic, Music, Square, Trash2, Upload } from 'lucide-react';
 import { AiNarration } from './AiNarration';
+import { LibrarySound } from './LibrarySound';
 import { narrative, projectSchema, timeline, type Project } from './project';
 import { decodeTrack } from './projectFile';
-import { download, type Track, type Tracks } from './transport';
+import { download, voiceDuration, type Track, type Tracks } from './transport';
 
 export function AudioPanel({ p, tracks, update, change, busy, setBusy }: {
   p: Project; tracks: Tracks; update: (patch: Partial<Project>) => void;
@@ -70,7 +71,8 @@ export function AudioPanel({ p, tracks, update, change, busy, setBusy }: {
       <label className="ag-file"><Upload size={15}/>{label}<input type="file" accept="audio/*" disabled={busy} aria-label={label}
         onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importAudio(key, file); }}/></label>
       {tracks[key] && <><small>{tracks[key].name} · {tracks[key].buffer.duration.toFixed(1)} ث</small>
-        <button type="button" aria-label={'تنزيل ' + label} disabled={busy} onClick={() => download(tracks[key]!.file, tracks[key]!.name)}><Download size={15}/></button>
+        {tracks[key]?.library ? <small>من المكتبة{tracks[key]?.library?.expiresAt && ' · تنتهي الحقوق ' + new Date(tracks[key]!.library!.expiresAt!).toLocaleString('ar')}</small> :
+          <button type="button" aria-label={'تنزيل ' + label} disabled={busy} onClick={() => download(tracks[key]!.file, tracks[key]!.name)}><Download size={15}/></button>}
         <button type="button" aria-label={'إزالة ' + label} disabled={busy} onClick={() => change(key)}><Trash2 size={15}/></button></>}
     </div>;
   }
@@ -83,11 +85,18 @@ export function AudioPanel({ p, tracks, update, change, busy, setBusy }: {
       </label>
       {p.script && <button type="button" disabled={busy} onClick={() => update({ script: '' })}>إعادة صياغة من الأرقام</button>}
       <small>تعديل النص لا يغيّر الملف الصوتي. سجّل التعليق أو أضف ملفًا لإدراجه في الفيديو.</small>
+      <LibrarySound busy={busy} setBusy={setBusy} change={change}/>
       <button type="button" disabled={busy && !recording} onClick={() => recording ? current.current?.stop() : void record()}>
         {recording ? <><Square size={16}/>إيقاف التسجيل</> : <><Mic size={16}/>تسجيل التعليق</>}
       </button>
       {fileControl('voice', 'ملف التعليق')}
       {tracks.voice && <label>مستوى التعليق · {p.voiceLevel ?? 100}٪<input type="range" value={p.voiceLevel ?? 100} onChange={e => update({ voiceLevel: +e.target.value })}/></label>}
+      {tracks.voice && <label>سرعة التعليق · {voiceDuration(p,tracks.voice).toFixed(1)} ث
+        <select value={p.voiceSpeed ?? 1} onChange={e => update({voiceSpeed:Number(e.target.value)})}>
+          {[0.75,0.9,1,1.1,1.25].map(v => <option key={v} value={v}>{v}×</option>)}
+        </select>
+        <small>تتغيّر طبقة الصوت مع سرعة التشغيل.</small>
+      </label>}
       {tracks.voice && <label>بدء التعليق عند الثانية
         <select value={p.voiceStart ?? 0} onChange={e => update({ voiceStart: Number(e.target.value) })}>
           {Array.from({ length: Math.max(1, Math.min(90, p.duration), (p.voiceStart ?? 0) + 1) }, (_, i) => {
@@ -98,7 +107,7 @@ export function AudioPanel({ p, tracks, update, change, busy, setBusy }: {
       </label>}
       {tracks.voice && (p.voiceStart ?? 0) >= p.duration
         ? <strong role="alert">اختر بداية للتعليق قبل نهاية الفيديو.</strong>
-        : tracks.voice && (p.voiceStart ?? 0) + tracks.voice.buffer.duration > p.duration && <strong>سيتوقف التعليق عند نهاية الفيديو.</strong>}
+        : tracks.voice && (p.voiceStart ?? 0) + voiceDuration(p,tracks.voice) > p.duration && <strong>سيتوقف التعليق عند نهاية الفيديو.</strong>}
       {!busy && <AiNarration onUseAudio={(file, text) => void importAudio('voice', file, text)}/>}
       {error && <p role="alert">{error}</p>}
       <hr/>
@@ -108,6 +117,10 @@ export function AudioPanel({ p, tracks, update, change, busy, setBusy }: {
       <label>المستوى · {p.volume}٪<input type="range" value={p.volume} onChange={e => update({ volume: +e.target.value })}/></label>
       <label className="ag-check"><input type="checkbox" checked={p.duck} onChange={e => update({ duck: e.target.checked })}/>خفض الموسيقى أثناء التعليق</label>
       <label className="ag-check"><input type="checkbox" checked={!!p.fade} onChange={e => update({ fade: e.target.checked })}/>تدرّج الموسيقى عند البداية والنهاية</label>
+      <label>مرجع حقوق الصوت<textarea rows={2} maxLength={240} disabled={busy} value={p.audioCredit ?? ''}
+        placeholder="صاحب الحق، نطاق الإذن ومدّته" onChange={e => update({audioCredit:e.target.value})}/>
+        <small>يُحفظ في ملف المشروع فقط. راجع المرجع عند تبديل التسجيل.</small>
+      </label>
     </div>
   </section>;
 }

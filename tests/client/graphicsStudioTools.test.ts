@@ -4,7 +4,11 @@ import { expect, it } from 'vitest';
 import { parseOgrafTemplateDocument, type OgrafTemplateDocument } from '../../src/shared/ografTemplateDocument';
 import { graphicPose } from '../../src/shared/ografMotion';
 import { certifyNativeTemplate } from '../../src/server/graphicsBuiltinCertification';
-import { applyMotion, arrangeLayers, dataGraphic, moveSelection } from '../../src/components/media/graphicsStudioTools';
+import { applyMotion, arrangeLayers, copyGraphicMotion, dataGraphic, moveSelection, pasteGraphicLayers,
+  pasteGraphicMotion } from '../../src/components/media/graphicsStudioTools';
+import { adjacentGraphicFrame } from '../../src/components/media/GraphicsTimeline';
+import { alignGraphic, transformGraphic } from '../../src/components/media/GraphicsCanvas';
+import { graphicCategories } from '../../src/components/media/GraphicsCatalog';
 
 const doc: OgrafTemplateDocument = {
   schemaVersion: 1, name: 'الحركة', aspectRatio: '16:9',
@@ -24,6 +28,52 @@ it('evaluates entrance, interpolated keyframes, hold and exit at precise times',
   expect(graphicPose(text, 1800)).toMatchObject({ x: 300, y: 60, opacity: .5 });
   const motion = applyMotion(doc, new Set(['a']), 'كشف الشريط');
   expect(graphicPose(motion.layers[0], 250).clip).toBe(.5);
+});
+
+it('copies relative motion only and rejects short, locked or out-of-bounds targets atomically', () => {
+  const source = doc.layers[0];
+  const pattern = copyGraphicMotion(source);
+  const target = { ...doc, layers: [{ ...source, id: 'b', x: 500, y: 320, frames: undefined }] };
+  const ids = new Set(['b']);
+  const pasted = pasteGraphicMotion(target, ids, pattern);
+  expect(pasted.layers[0]).toMatchObject({ id: 'b', x: 500, y: 320, frames: [{ at: 50, x: 700, y: 320, opacity: 100 }] });
+  expect(applyMotion(pasted, ids, 'بلا حركة').layers[0].frames).toBeUndefined();
+  for (const patch of [{ locked: true }, { endMs: 450 }, { x: 1650 }]) {
+    expect(() => pasteGraphicMotion({ ...target, layers: [{ ...target.layers[0], ...patch }] }, ids, pattern)).toThrow();
+  }
+  expect(target.layers[0].frames).toBeUndefined();
+});
+
+it('pastes linked fields and groups as separate copies, keeping unrelated original pins unchanged', () => {
+  const source = { ...doc.layers[0], group: 'labels' };
+  const pasted = pasteGraphicLayers(doc, [source, { ...source, id: 'b' }]);
+  const [a,b,c] = pasted.layers;
+  expect(a).toEqual(doc.layers[0]);
+  expect(b.id).not.toBe(c.id);
+  expect(b.group).toBe(c.group);
+  expect(b.group).not.toBe('labels');
+  if (b.kind !== 'text' || c.kind !== 'text') throw Error('expected text');
+  expect(b.field).not.toBe('guest');
+  expect(b.field).toBe(c.field);
+  expect(parseOgrafTemplateDocument(pasted)).toEqual(pasted);
+  expect(new Set(graphicCategories).size).toBe(18);
+});
+
+it('aligns the closest center, edge or guide and preserves configurable grid spacing', () => {
+  const box = { x: 449, y: 42, width: 100, height: 80 };
+  const size = { width: 1000, height: 720 };
+  const guides = { smart: true, rulers: false, step: 50, y: 6 };
+  expect(alignGraphic(box, size, [], guides, 3).box).toMatchObject({ x: 450, y: 43 });
+  expect(alignGraphic(box, size, [{ ...box, y: 40 }], { ...guides, y: undefined }, 3).box.y).toBe(40);
+  expect(transformGraphic(box, size, 'move', 30, 60, true, 50)).toMatchObject({ x: 500, y: 100 });
+});
+
+it.each([24,25,30,50,60])('steps on exact %s fps boundaries without accumulating rounding drift', fps => {
+  let time = 0;
+  for (let i = 0; i < fps; i++) time = adjacentGraphicFrame(time, fps, 1);
+  expect(time).toBe(1000);
+  for (let i = 0; i < fps; i++) time = adjacentGraphicFrame(time, fps, -1);
+  expect(time).toBe(0);
 });
 
 it('rejects invalid nested motion and inconsistent linked field contracts', () => {

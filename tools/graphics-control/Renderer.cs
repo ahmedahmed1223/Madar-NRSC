@@ -15,6 +15,17 @@ using Data = System.Collections.Generic.Dictionary<string, object>;
 
 namespace MadarGraphics
 {
+    internal sealed class LoopRange
+    {
+        internal readonly int Start, End, Tail;
+        internal LoopRange(int start, int end, int tail) { Start = start; End = end; Tail = tail; }
+        internal bool Valid { get { return End - Start >= 40; } }
+        internal long At(long elapsed)
+        {
+            return elapsed < End || !Valid ? elapsed : Start + (elapsed - Start) % (End - Start);
+        }
+    }
+
     public static class Renderer
     {
         // A revision's drawing data is frozen when validated. Updating text does
@@ -245,7 +256,8 @@ namespace MadarGraphics
             return easing == "linear" ? t : easing == "smooth" ? t*t*(3-2*t) : 1-(1-t)*(1-t)*(1-t);
         }
 
-        private static void DrawLayer(Graphics g, Layer layer, Dictionary<string, string> values, long elapsed)
+        private static void DrawLayer(Graphics g, Layer layer, Dictionary<string, string> values, long elapsed,
+            long exitElapsed = -1)
         {
             if (elapsed < layer.Start || elapsed >= layer.End) return;
             bool leaving = layer.ExitMs > 0 && elapsed >= layer.End - layer.ExitMs;
@@ -253,6 +265,15 @@ namespace MadarGraphics
                 Math.Min(1, (elapsed - layer.Start) / (float)layer.Duration);
             float eased = Ease(t,layer.Easing);
             float remaining = leaving ? eased : 1 - eased;
+            float priorAlpha = 1;
+            if (exitElapsed >= 0)
+            {
+                int duration = layer.ExitMs == 0 ? 320 : layer.ExitMs;
+                if (exitElapsed >= duration) return;
+                priorAlpha = 1 - remaining;
+                remaining = Ease(exitElapsed / (float)duration, layer.Easing);
+                leaving = true;
+            }
             RectangleF box = layer.Box;
             float opacity = layer.Opacity;
             float percent = 100f*(elapsed-layer.Start)/(layer.End-layer.Start);
@@ -266,7 +287,7 @@ namespace MadarGraphics
                 opacity = previous.Opacity + (current.Opacity-previous.Opacity)*fraction;
                 if (percent <= current.At) break;
             }
-            float alpha = (1 - remaining) * opacity / 100f;
+            float alpha = priorAlpha * (1 - remaining) * opacity / 100f;
             if (alpha <= 0) return;
             string motion = leaving ? layer.Exit : layer.Entrance;
             if (motion == "slideRight") box.X += box.Width * remaining;
@@ -299,9 +320,30 @@ namespace MadarGraphics
             finally { g.Restore(state); }
         }
 
+        // Repeat only the shared body of the template. Never replay an entrance or an exit.
+        internal static LoopRange Range(Data doc)
+        {
+            Scene scene;
+            lock (Scenes) scene = Scenes.GetValue(doc, Parse);
+            int start = 0, end = scene.End, exit = 0;
+            foreach (Layer layer in scene.Layers)
+            {
+                start = Math.Max(start, layer.Start + layer.Duration);
+                end = Math.Min(end, layer.End - layer.ExitMs);
+                exit = Math.Max(exit, layer.ExitMs == 0 ? 320 : layer.ExitMs);
+            }
+            return new LoopRange(start, end, exit);
+        }
+
         // Compose on the caller's surface without clearing previously drawn layers.
         public static void Draw(Graphics g, Rectangle bounds, Dictionary<string, object> doc,
             Dictionary<string, string> values, long elapsedMs)
+        {
+            DrawPhase(g, bounds, doc, values, elapsedMs, -1);
+        }
+
+        internal static void DrawPhase(Graphics g, Rectangle bounds, Dictionary<string, object> doc,
+            Dictionary<string, string> values, long elapsedMs, long exitElapsed)
         {
             if (g == null) throw new ArgumentNullException("g");
             Require(doc != null, "القالب");
@@ -322,7 +364,7 @@ namespace MadarGraphics
                 g.SetClip(new Rectangle(0, 0, scene.Width, scene.Height), CombineMode.Intersect);
                 // Match NativePlayback: hold the final frame until the controller takes it out.
                 long time = Math.Min(elapsedMs, scene.End - 1L);
-                foreach (Layer layer in scene.Layers) DrawLayer(g, layer, values, time);
+                foreach (Layer layer in scene.Layers) DrawLayer(g, layer, values, time, exitElapsed);
             }
             finally { g.Restore(state); }
         }

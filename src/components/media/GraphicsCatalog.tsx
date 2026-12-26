@@ -6,6 +6,9 @@ import type { GraphicsChange, GraphicsListQuery, GraphicsPage, GraphicsDraftSumm
 const control = 'min-h-11 min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900';
 export const draftStates = { draft: 'مسودة', review: 'بانتظار المراجعة', approved: 'معتمد', returned: 'يحتاج تعديلات' };
 export const formatGraphicsDate = (date: string) => date ? new Date(date).toLocaleDateString('ar') : '';
+export const graphicCategories = ['عاجل', 'تعريف ضيف', 'تعريف مراسل', 'الموقع الجغرافي', 'اتصال هاتفي',
+  'عنوان تقرير', 'عنوان رئيسي', 'اقتباس', 'إحصائيات', 'خرائط', 'شاشة كاملة', 'شاشتان أو أكثر',
+  'نتائج واستطلاعات', 'افتتاحية برنامج', 'فواصل', 'شعارات وبث مباشر', 'الطقس', 'شريط الأخبار'];
 
 export function GraphicsFilters({ page, query, setQuery, drafts, action, busy }: {
   page?: GraphicsPage<unknown>; query: GraphicsListQuery; setQuery: (q: GraphicsListQuery) => void;
@@ -41,7 +44,7 @@ export function GraphicsFilters({ page, query, setQuery, drafts, action, busy }:
     <select className={control} aria-label={'تصنيف ' + title} disabled={busy} value={query.category ?? ''}
       onChange={e => change({ category: e.target.value })}>
       <option value="">كل التصنيفات</option>
-      {[...new Set([...(page?.categories ?? []), ...(query.category ? [query.category] : [])])]
+      {[...new Set([...(page?.categories ?? []), ...graphicCategories, ...(query.category ? [query.category] : [])])]
         .map(category => <option key={category}>{category}</option>)}
     </select>
     <button type="button" className={action + ' gap-1 aria-pressed:bg-amber-50'} disabled={busy} aria-pressed={!!query.favorite}
@@ -81,7 +84,18 @@ export function GraphicsActions({ item, busy, canManage, onChange, action }: {
       aria-pressed={!!item.favorite} onClick={() => onChange({ action: 'favorite', favorite: !item.favorite })}>
       <Star {...icon} className={item.favorite ? 'fill-amber-400 text-amber-700' : ''} /></button>
     {canManage && <>
-      <button type="button" className={button} disabled={busy} onClick={() => void categorize()}><Tag {...icon} />تصنيف</button>
+      <label className={button}><Tag {...icon} />
+        <select className="min-w-0 max-w-32 bg-transparent" aria-label={'تصنيف · ' + item.name} disabled={busy} value=""
+          onChange={e => {
+            if (e.target.value === 'custom') void categorize();
+            else onChange({ action: 'categorize', category: e.target.value === 'clear' ? '' : e.target.value });
+          }}>
+          <option value="" disabled>تصنيف</option>
+          {graphicCategories.map(category => <option key={category}>{category}</option>)}
+          <option value="custom">تصنيف خاص…</option>
+          {item.category && <option value="clear">إزالة التصنيف</option>}
+        </select>
+      </label>
       {draft && active && <button type="button" className={button} disabled={busy}
         onClick={() => onChange({ action: 'duplicate' })}><Copy {...icon} />تكرار</button>}
       {active ? <button type="button" className={button} disabled={busy} onClick={() => void move('archive')}><Archive {...icon} />أرشفة</button>

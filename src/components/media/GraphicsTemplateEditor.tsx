@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, ImagePlus, Layers, Lock, LockOpen, Maximize2, Minimize2, Mountain, SlidersHorizontal } from 'lucide-react';
-import { moveSelection } from './graphicsStudioTools';
+import { copyGraphicMotion, moveSelection, pasteGraphicLayers, pasteGraphicMotion, type Motion } from './graphicsStudioTools';
+import { GraphicsDesignerTools, useDesignerTools, type DesignerTools, type StudioCommand } from './GraphicsDesignerTools';
 import { GraphicsStudioTools, GraphicsKeyframes } from './GraphicsStudioInserts';
 import './GraphicsStudioDesigner.css';
 import type { GraphicEntrance } from '../../shared/ografTemplateDocument';
@@ -38,7 +39,8 @@ function fitDocument(doc: Doc, ratio: Doc['aspectRatio']): Doc {
   }) };
 }
 
-export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, dirty, onReviewSlot, onExpand, expanded, previewStatus }: {
+export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, dirty, onReviewSlot, onExpand, expanded, previewStatus, tools: shared }: {
+  tools?: DesignerTools;
   doc: Doc; onChange: (doc: Doc) => void; onSave: (copy?: boolean) => void; busy: boolean; dirty: boolean;
   onReviewSlot?: (element: HTMLDivElement | null) => void;
   onExpand?: () => void; expanded?: boolean; previewStatus?: string;
@@ -49,7 +51,10 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
   const [examples, setExamples] = useState<Record<string, string>>({});
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
-  const [sizes, setSizes] = useState([17, 21]);
+  const fallback = useDesignerTools();
+  const tools = shared ?? fallback;
+  const sizes = [tools.settings.sizes[0], tools.settings.sizes[1]];
+  const [toolMessage, setToolMessage] = useState('');
   const [time, setTime] = useState(doc.layers.at(-1)?.startMs ?? 0);
   const [safeArea, setSafeArea] = useState(true);
   const [snap, setSnap] = useState(false);
@@ -91,6 +96,38 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
   const index = doc.layers.findIndex(l => l.id === id);
   const layer = doc.layers[index];
   const selection = new Set(doc.layers.filter(item => checked.has(item.id)).map(item => item.id));
+  const targets = selection.size ? selection : new Set(id ? [id] : []);
+  const selectLayers = (items: Layer[]) => {
+    setChecked(new Set(items.map(l => l.id)));
+    if (items.length) { setId(items.at(-1)?.id); setTime(items.at(-1)?.startMs ?? 0); }
+  };
+  const motion = layer && (layer.entrance || layer.exit || layer.frames) ? copyGraphicMotion(layer) : undefined;
+  const command = (action: StudioCommand, saved?: Motion) => {
+    const { clipboard, setClipboard } = tools;
+    try {
+      if (action === 'copy') {
+        const layers = doc.layers.filter(l => targets.has(l.id));
+        if (!layers.length) throw new Error('حدّد الطبقات أولًا.');
+        setClipboard({ ...clipboard, layers: { ...doc, layers } });
+        setToolMessage('نُسخت الطبقات المحددة.');
+      } else if (action === 'paste') {
+        if (!clipboard.layers) throw new Error('انسخ طبقة أولًا.');
+        const pasted = pasteGraphicLayers(doc, fitDocument(clipboard.layers, doc.aspectRatio).layers);
+        onChange(pasted);
+        selectLayers(pasted.layers.slice(doc.layers.length));
+        setToolMessage('لُصقت الطبقات بحقول مستقلة.');
+      } else if (action === 'copyMotion') {
+        if (!motion) throw new Error('اختر طبقة متحرّكة.');
+        setClipboard({ ...clipboard, motion });
+        setToolMessage('نُسخت حركة الطبقة النشطة.');
+      } else {
+        const value = saved ?? clipboard.motion;
+        if (!value || !targets.size) throw new Error('انسخ حركة وحدّد طبقة للصقها.');
+        onChange(pasteGraphicMotion(doc, targets, value));
+        setToolMessage('طُبّقت الحركة على التحديد.');
+      }
+    } catch (e) { setToolMessage(e instanceof Error ? e.message : 'تعذّر تنفيذ الإجراء.'); }
+  };
   const { width, height } = ografCanvasSizes[doc.aspectRatio];
   const update = (patch: Partial<Layer>, target = id) => {
     if (doc.layers.find(l => l.id === target)?.locked) return;
@@ -181,6 +218,11 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
     onKeyDown={e => {
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); if (!busy && !reading && dirty) onSave(); return; }
       if (busy || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyC' || e.code === 'KeyV') &&
+          !(e.target instanceof HTMLSelectElement) && !window.getSelection()?.toString()) {
+        e.preventDefault(); e.stopPropagation();
+        command(e.code === 'KeyC' ? (e.shiftKey ? 'copyMotion' : 'copy') : (e.shiftKey ? 'pasteMotion' : 'paste'));
+      }
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); restore(e.shiftKey); }
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); restore(true); }
     }}
@@ -248,8 +290,9 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
           </button>
         </div>
         {imageError && <p role="alert">{imageError}</p>}
-        <GraphicsStudioTools doc={doc} selection={selection} active={id} onChange={onChange} sizes={sizes} setSizes={setSizes}
-          select={items => { setChecked(new Set(items.map(l => l.id))); if (items.length) { setId(items.at(-1)?.id); setTime(items.at(-1)?.startMs ?? 0); } }} />
+        <GraphicsStudioTools doc={doc} selection={selection} active={id} onChange={onChange} sizes={sizes}
+          setSizes={next => tools.change({ sizes: [next[0], next[1]] })} select={selectLayers} />
+        <GraphicsDesignerTools tools={tools} active={!!targets.size} command={command} motion={motion} message={toolMessage} />
     {imported && <details className="p-2">
       <summary className="min-h-11 cursor-pointer py-2 font-semibold">حقول المحرّر ({fieldKeys.size} من 16)</summary>
       <p className="mb-2 text-sm text-slate-700">{texts.length
@@ -277,7 +320,8 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
             aria-label={expanded ? 'العودة إلى مساحة العمل' : 'ملء شاشة التصميم'}>{expanded ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}</button>}
         </div>
         <div className="studio-canvas" data-backdrop={backdrop}>
-        <GraphicsCanvas backdrop={backdrop} hiddenLayers={hidden} values={Object.entries(examples).map(([key, text]) => ({ key, text }))}
+        <GraphicsCanvas backdrop={backdrop} hiddenLayers={hidden} guides={tools.settings} moving={selection}
+          values={Object.entries(examples).map(([key, text]) => ({ key, text }))}
           animate={simulate || (playing && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)} showSafeArea={safeArea} snapToGrid={snap} onResize={(target, box) => update(box, target)} document={doc} timeMs={Math.min(time, duration - 1)} selected={id} onMove={(target, x, y) => {
           setId(target);
           const original = doc.layers.find(l => l.id === target);
@@ -287,7 +331,8 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
           }
         }} />
         </div>
-        <GraphicsTimeline onPlaying={setPlaying} doc={doc} time={time} selectedId={id} busy={busy} onChange={onChange} onTime={setTime} onSelect={setId} />
+        <GraphicsTimeline onPlaying={setPlaying} doc={doc} time={time} selectedId={id} busy={busy} onChange={onChange} onTime={setTime} onSelect={setId}
+          fps={tools.settings.fps} onFps={fps => tools.change({ fps })} onStep={() => setSimulate(true)} />
       </div>
       <section className="studio-properties" aria-label="خصائص الطبقة">
         <h3><SlidersHorizontal size={16} aria-hidden="true" />{layer?.kind === 'text' ? 'خصائص النص' : 'خصائص الطبقة'}</h3>

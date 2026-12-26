@@ -31,6 +31,25 @@ test('the designer saves reusable motion, grouped chart layers and field rules i
     await expect(properties.getByLabel('حركة الخروج')).toHaveValue('slideUp');
     await properties.getByRole('button', { name: /إضافة نقطة حركة/ }).click();
     await properties.getByLabel('أفقي', { exact: true }).fill('180');
+    const timeline = page.getByRole('region', { name: 'الخط الزمني' });
+    await timeline.getByLabel('معدل إطارات المعاينة').selectOption('25');
+    await timeline.getByRole('button', { name: 'الإطار التالي' }).click();
+    await expect(timeline.getByLabel('موضع التشغيل')).toHaveValue('40');
+    await timeline.getByRole('button', { name: 'الإطار السابق' }).click();
+    await expect(timeline.getByLabel('موضع التشغيل')).toHaveValue('0');
+    await page.getByRole('button', { name: 'محاكاة الحركة' }).click();
+    await stack.getByText('المساطر وأدلّة المحاذاة').click();
+    await stack.getByRole('button', { name: 'المساطر', exact: true }).click();
+    await stack.getByRole('button', { name: 'الالتقاط الذكي' }).click();
+    await stack.getByLabel('دليل رأسي').fill('48');
+    await stack.getByText(/مكتبة حركاتي/).click();
+    await stack.getByLabel('اسم الحركة').fill('ظهور المؤشر');
+    await stack.getByRole('button', { name: 'حفظ حركة الطبقة' }).click();
+    await expect(stack.getByRole('button', { name: 'تطبيق ظهور المؤشر' })).toBeEnabled();
+    await stack.getByText('نسخ ولصق بين التصاميم').click();
+    await stack.getByRole('button', { name: 'نسخ الحركة' }).click();
+    await stack.getByRole('button', { name: 'مستطيل', exact: true }).click();
+    await stack.getByRole('button', { name: 'لصق الحركة' }).click();
     await stack.getByText('مخطط أو عدّاد').click();
     await stack.getByLabel('اسم وقيمة لكل سطر').fill('شمال، ١٥٠\nجنوب، ٧٥');
     await stack.getByRole('button', { name: 'إضافة كطبقات قابلة للتحرير' }).click();
@@ -44,6 +63,7 @@ test('the designer saves reusable motion, grouped chart layers and field rules i
     const saved = await (await page.request.get(root + '/' + encodeURIComponent(items[0].id))).json();
     const { layers } = JSON.parse(saved.source);
     expect(layers[0].locked).toBe(true);
+    expect(layers[0]).toMatchObject({ exit: 'slideUp', frames: [{ at: 1, x: 144 }] });
     expect(layers[1]).toMatchObject({ exit: 'slideUp', fieldRequired: false, fieldMax: 42, value: 'ضيف النشرة',
       fieldLabel: 'اسم الضيف', frames: [{ at: 1, x: 180 }] });
     expect(layers[2].group).toBeTruthy();
@@ -53,6 +73,21 @@ test('the designer saves reusable motion, grouped chart layers and field rules i
     await expect(stack.getByRole('button', { name: 'قفل الطبقة 1', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'إرسال المراجعة المحفوظة للتصديق' }).click();
     await expect(page.getByText(/نجح التصديق/)).toBeVisible();
+    await stack.getByRole('button', { name: 'ضيف النشرة', exact: true }).click();
+    await stack.getByText('نسخ ولصق بين التصاميم').click();
+    await stack.getByRole('button', { name: 'نسخ الطبقات' }).click();
+    await page.getByRole('button', { name: 'مسودة جرافيك جديدة', exact: true }).click();
+    await stack.getByText('نسخ ولصق بين التصاميم').click();
+    await stack.getByRole('button', { name: 'لصق الطبقات' }).click();
+    await expect(timeline.getByRole('listitem')).toHaveCount(3);
+    await stack.getByText('أشكال وصور ورمز QR').click();
+    await stack.getByRole('combobox', { name: 'نوع الرسم', exact: true }).selectOption('qr');
+    await stack.getByLabel('رابط رمز QR').fill('https://example.test/news');
+    await stack.getByRole('button', { name: 'إدراج كطبقة صورة' }).click();
+    await expect(timeline.getByRole('listitem')).toHaveCount(4);
+    await stack.getByRole('combobox', { name: 'نوع الرسم', exact: true }).selectOption('circle');
+    await stack.getByRole('button', { name: 'إدراج كطبقة صورة' }).click();
+    await expect(timeline.getByRole('listitem')).toHaveCount(5);
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

@@ -1,8 +1,9 @@
 import { drawFrame } from './draw';
 import type { Project } from './project';
 
-export type Track = { name: string; buffer: AudioBuffer; file: File };
+export type Track = { name: string; buffer: AudioBuffer; file: File; library?: import('./libraryAudio').LibraryPin };
 export type Tracks = Partial<Record<'voice' | 'music', Track>>;
+export const voiceDuration = (p: Project, track: Track) => track.buffer.duration / (p.voiceSpeed ?? 1);
 export function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -65,7 +66,7 @@ export function play(canvas: HTMLCanvasElement, p: Project, tracks: Tracks, star
     if (audio) {
       const now = audio.currentTime;
       const narrationAt = p.voiceStart ?? 0;
-      const endsAt = tracks.voice ? narrationAt + tracks.voice.buffer.duration : 0;
+      const endsAt = tracks.voice ? narrationAt + voiceDuration(p,tracks.voice) : 0;
       for (const key of ['voice', 'music'] as const) {
         const track = tracks[key];
         if (!track || (key === 'voice' && (endsAt <= start || narrationAt >= p.duration))) continue;
@@ -96,7 +97,10 @@ export function play(canvas: HTMLCanvasElement, p: Project, tracks: Tracks, star
         source.connect(gain).connect(fade).connect(output ?? audio.destination);
         if (key === 'voice') {
           const delay = Math.max(0, narrationAt - start);
-          source.start(now + delay, Math.max(0, start - narrationAt), p.duration - start - delay);
+          const rate = p.voiceSpeed ?? 1;
+          source.playbackRate.value = rate;
+          source.start(now + delay, Math.max(0, start - narrationAt) * rate);
+          source.stop(now + p.duration - start);
         } else source.start(now, start % track.buffer.duration, p.duration - start);
       }
     }

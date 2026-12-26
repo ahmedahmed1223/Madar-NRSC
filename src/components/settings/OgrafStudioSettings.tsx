@@ -6,6 +6,7 @@ import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { ApiError, apiFetch } from '../../services/http';
 import { trustedStudioAddress } from '../../shared/ografStudioUrl';
 import { SettingsDiscardButton } from './SettingsDiscardButton';
+import { GraphicsControlDevices } from '../media/GraphicsControlDevices';
 
 const endpoint = '/api/v1/graphics-studio/settings';
 const snapshot = z.object({
@@ -185,5 +186,6 @@ export function OgrafStudioSettings({ canChangeReviewPolicy = false }: { canChan
     </>}
     {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
     {message && <p role="status" className="text-sm text-emerald-800">{message}</p>}
+    <GraphicsControlDevices />
   </section>;
 }

@@ -2,9 +2,12 @@ import { z } from 'zod';
 import { STORY_TYPES } from './bulletins';
 import { ENTITY_ID_PATTERN } from './collections';
 
-export const graphicSourceNames = {
-  title: 'العنوان', location: 'الموقع', guest: 'اسم الضيف', jobTitle: 'المنصب', presenter: 'المذيع', manual: 'يدوي',
+export const graphicDataSources = {
+  title: 'العنوان', location: 'الموقع', guest: 'اسم الضيف', jobTitle: 'المنصب', presenter: 'المذيع',
+  editor: 'المحرّر', writer: 'الكاتب', reporter: 'المراسل المكلّف', program: 'اسم البرنامج',
+  episode: 'عنوان الحلقة', producer: 'المنتج', bulletin: 'عنوان النشرة',
 };
+export const graphicSourceNames = { ...graphicDataSources, manual: 'يدوي' };
 export const segmentTypeNames = {
   INTRO: 'مقدمة', REPORT: 'تقرير', LIVE_INTERVIEW: 'مقابلة', NEWS_ITEM: 'خبر',
   BREAK: 'فاصل', OUTRO: 'خاتمة', DISCUSSION: 'نقاش',

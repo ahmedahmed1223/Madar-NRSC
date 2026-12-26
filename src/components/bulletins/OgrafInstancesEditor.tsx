@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { anchorIssue, scriptCues } from '../../shared/ografScript';
 import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { getApprovedGraphicsFields, type GraphicsLibraryItem } from '../../services/graphicsStudioDraftsApi';
 import type { GraphicCheck } from '../../shared/editorialReadiness';
@@ -24,6 +25,7 @@ export type InstancesProps = {
   primaryTiming?: PrimaryTiming;
   primaryCue?: OgrafInstance | null;
   workspace?: StoryGraphicsWorkspace;
+  anchorScript?: { text: string; wpm?: number };
   onChange: (items: OgrafInstance[]) => void;
   onReadiness: (check: GraphicCheck) => void;
 };
@@ -62,7 +64,7 @@ export function useDefinitions(references: ApprovedOgrafReference[]) {
   return { definitions, retry };
 }
 
-export function OgrafInstancesEditor({ items, onChange, context, type, programId, sources, duration, primaryTiming, primaryCue, editable, list, onReadiness, workspace }:
+export function OgrafInstancesEditor({ items, onChange, context, type, programId, sources, duration, primaryTiming, primaryCue, editable, list, onReadiness, workspace, anchorScript }:
   InstancesProps & { editable: boolean; list?: GraphicsLibraryItem[] }) {
   const [activeId, setActiveId] = useState<string>();
   const [choice, setChoice] = useState('');
@@ -84,7 +86,8 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
     ...(primaryCue ? [primaryCue.reference] : []), ...(ref ? [ref] : [])]);
   const chosenFields = ref && definitions[keyOf(ref)]?.fields;
   const definition = selected && definitions[keyOf(selected.reference)];
-  const error = ografTimingError(items, duration, primaryTiming);
+  const lines = useMemo(() => scriptCues(anchorScript?.text ?? '', anchorScript?.wpm), [anchorScript?.text, anchorScript?.wpm]);
+  const error = ografTimingError(items, duration, primaryTiming) ?? (anchorScript && anchorIssue(items, lines));
   const conflicts = timingConflicts(items, primaryTiming);
   const checks = items.map(item => {
     const fields = definitions[keyOf(item.reference)]?.fields;
@@ -99,12 +102,14 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
 
   function update(patch: Partial<OgrafInstance>) {
     if (!editable) return;
+    if ('startMs' in patch && patch.startMs !== selected.startMs && !('scriptAnchor' in patch)) patch.scriptAnchor = undefined;
     onChange(items.map(row => row.id === selected.id ? { ...row, ...patch } : row));
   }
   const changeTiming: ChangeTiming = (id, timing) => {
     if (!editable || !items.some(item => item.id === id)) return;
     setActiveId(id);
-    onChange(items.map(row => row.id === id ? { ...row, ...timing } : row));
+    onChange(items.map(row => row.id === id ? { ...row, ...timing,
+      scriptAnchor: timing.startMs === row.startMs ? row.scriptAnchor : undefined } : row));
   };
   function insert(item: Omit<OgrafInstance, 'id'>, at: number) {
     if (!editable || items.length >= 50) return;
@@ -221,6 +226,23 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
           موقّت
         </button>
       </div>}
+      {workspace && anchorScript && (lines.length > 0 || selected.scriptAnchor) && <label className="block">
+        جملة دخول الجرافيك
+        <select className={input + ' truncate'} disabled={!editable}
+          value={selected.scriptAnchor ? anchorIssue([{ ...selected, hidden: false }], lines) ? 'stale' : selected.scriptAnchor.index : ''}
+          onChange={event => {
+            const line = event.target.value === '' ? undefined : lines[Number(event.target.value)];
+            if (!line) return update({ scriptAnchor: undefined });
+            const left = duration ? Math.floor(duration * 1000) - line.startMs : 86_400_000 - line.startMs;
+            update({ startMs: line.startMs, scriptAnchor: line.anchor, durationMs: Math.min(selected.durationMs || 5000, left) });
+          }}>
+          <option value="">دون ارتباط بجملة</option>
+          {selected.scriptAnchor && anchorIssue([{ ...selected, hidden: false }], lines) && <option value="stale" disabled>أعد اختيار الجملة</option>}
+          {lines.map(({ text, startMs }, i) => <option key={i} value={i}
+            disabled={startMs >= (duration || 86_400) * 1000}>{i + 1} · {startMs / 1000} ث · {text.slice(0, 85)}</option>)}
+        </select>
+        <span className="text-xs text-slate-600 dark:text-slate-300">بداية تقديرية حسب سرعة القراءة. تغيير وقت الدخول يدويًا يفصل الارتباط.</span>
+      </label>}
       <div key={selected.id} className="grid min-w-0 gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr))]">
         <label>الطبقة
           <input className={input} type="number" dir="ltr" min={0} max={99} readOnly={!editable}

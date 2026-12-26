@@ -11,7 +11,7 @@ namespace MadarGraphics
         private FrameOutput feed;
         private bool ready, physical, blocked;
         private readonly System.Diagnostics.Stopwatch armed = new System.Diagnostics.Stopwatch();
-        private bool CanArm { get { return entries.Count > 0 && Allowed && (session == null || (!session.Offline && session.Following)); } }
+        private bool CanArm { get { return entries.Count > 0 && Allowed && !ConnectionOffline && (session == null || session.Following); } }
         private readonly Timer outputHealth = new Timer { Interval = 400 };
         private void MonitorOutput()
         {
@@ -44,8 +44,7 @@ namespace MadarGraphics
             if (!Active) { feed.Publish(null,0); return; }
             Run[] runs = running.ToArray();
             feed.Publish(delegate(Graphics g, Rectangle bounds, long ms) {
-                foreach (var run in runs)
-                    if (run.Visible(ms)) Renderer.Draw(g,bounds,run.Cue.Doc,run.Values,ms-run.Begin);
+                foreach (var run in runs) run.Draw(g, bounds, ms);
             },clock.ElapsedMilliseconds);
         }
 

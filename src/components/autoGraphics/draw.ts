@@ -1,4 +1,5 @@
 import { amount, captionFor, formatNumber, sceneKinds, summary, timeline, type Project } from './project';
+import { mapCanvas } from './mapImage';
 
 const palettes = {
   sea: ['#0d2236', '#12555b', '#3ee1cd', '#88b6e6'],
@@ -22,7 +23,8 @@ export function drawFrame(canvas: HTMLCanvasElement, p: Project, time: number, t
   const h = height / scale;
   const portrait = h > 1000;
   ctx.scale(scale, scale);
-  const ease = (offset = 0) => 1 - Math.pow(1 - Math.min(1, Math.max(0, (elapsed - offset) / 0.65)), 3);
+  const ease = (offset = 0) => p.motion === 'still' ? 1 : 1 - Math.pow(1 - Math.min(1,
+    Math.max(0, (elapsed - offset) / Math.min(shot.seconds - 0.4, p.motion === 'gentle' ? 1.4 : 0.65))), 3);
   const bg = ctx.createRadialGradient(30, 760, 1, 30, 760, 920);
   bg.addColorStop(0, wash);
   bg.addColorStop(1, base);
@@ -53,7 +55,29 @@ export function drawFrame(canvas: HTMLCanvasElement, p: Project, time: number, t
   text('المصدر • ' + p.source + (p.sample ? '  —  بيانات تدريبية' : ''), 1190, h * .91, portrait ? 38 : 26, 1100, '#e2ecfa', 500);
   if (p.captions) paragraph(captionFor(p,shot),h * .79,portrait ? 40 : 23,2,accent);
   ctx.translate(0,(h - 720) / 2 - (p.captions && !portrait ? 40 : 0));
-  if (scene === 'intro' && !portrait) {
+  if (scene === 'map' && p.map) {
+    const image = mapCanvas(p.map);
+    if (!image) { ctx.restore(); return; }
+    const factor = Math.min(1080/image.width,(portrait ? Math.min(1090,h*.49) : 330)/image.height);
+    const w = image.width * factor, high = image.height * factor;
+    const left = 640-w/2, top = 360-high/2;
+    text(title,640,top-22,portrait ? 48 : 35,1080,accent,700,'center');
+    ctx.drawImage(image,left,top,w,high);
+    text('الخريطة • ' + p.map.credit,640,top+high+28,portrait ? 30 : 22,1080,'#fff',600,'center');
+    (shot.markers ?? []).forEach((marker,i) => {
+      const t = ease(i*.05);
+      if (!t) return;
+      const x = left+marker.x*w, y = top+marker.y*high;
+      const labelX = Math.max(210,Math.min(1070,x)), labelY = marker.y < .25 ? y + 38 : y - 38;
+      ctx.save();
+      ctx.globalAlpha = t;
+      ctx.fillStyle = '#0d2236ef'; ctx.fillRect(labelX-125,labelY-18,250,36);
+      text(marker.label,labelX,labelY+9,24,236,'white',700,'center');
+      ctx.fillStyle = accent; ctx.strokeStyle = '#102637'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(x,y,t*11,0,Math.PI*2); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    });
+  } else if (scene === 'intro' && !portrait) {
     for (let i = 0; i < 6; i++) {
       ctx.fillStyle = accent + '25';
       const h = (95 + i * 46) * ease(i * 0.08);

@@ -22,6 +22,8 @@ export type GraphicsReviewer = Pick<User, 'id' | 'role'>;
 
 function GraphicThumbnail({ item }: { item: GraphicsLibraryItem }) {
   const [preview, setPreview] = useState<OgrafTemplateDocument | 'still' | 'missing'>();
+  const [play, setPlay] = useState(false);
+  const [time, setTime] = useState(0);
   useEffect(() => {
     const request = new AbortController();
     void getApprovedGraphicsFields(item.id, request.signal).then(data => {
@@ -29,13 +31,24 @@ function GraphicThumbnail({ item }: { item: GraphicsLibraryItem }) {
     }).catch(() => { if (!request.signal.aborted) setPreview('missing'); });
     return () => request.abort();
   }, [item.id, item.revision]);
-  return <div className="grid w-36 max-w-full shrink-0 place-items-center overflow-hidden rounded-lg bg-slate-900 text-xs text-white">
+  const doc = typeof preview === 'object' ? preview : undefined;
+  useEffect(() => {
+    if (!play || !doc) return;
+    const duration = Math.max(...doc.layers.map(layer => layer.endMs));
+    const start = performance.now();
+    const timer = window.setInterval(() => setTime(Math.floor(performance.now() - start) % duration), 50);
+    return () => window.clearInterval(timer);
+  }, [play, doc]);
+  return <button type="button" aria-label={'حركة ' + item.name} disabled={!doc} aria-pressed={play}
+    onMouseEnter={event => { if (event.currentTarget.matches(':hover') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) setPlay(true); }}
+    onMouseLeave={() => setPlay(false)} onBlur={() => setPlay(false)} onClick={() => setPlay(value => !value)}
+    className="grid w-36 max-w-full shrink-0 place-items-center overflow-hidden rounded-lg bg-slate-900 text-xs text-white">
     {!preview ? <span className="p-2">تحميل الصورة…</span>
       : preview === 'missing' ? <span className="p-2">لا تتوفر صورة</span>
         : preview === 'still' ? <img alt={'صورة ' + item.name} loading="lazy" src={approvedGraphicsPosterUrl(item.id, item.revision)}
           onError={() => setPreview('missing')} />
-        : <GraphicsCanvas document={preview} timeMs={Math.max(...preview.layers.map(layer => layer.startMs))} />}
-  </div>;
+        : <GraphicsCanvas document={preview} animate={play} timeMs={play ? time : Math.max(...preview.layers.map(layer => layer.startMs))} />}
+  </button>;
 }
 
 export function focusGraphicsSection(section: 'design' | 'drafts' | 'review' | 'library') {
@@ -94,6 +107,12 @@ export function GraphicsStudioWorkflow({ reviewer, draft, drafts, reviewSlot, on
   const [selected, setSelected] = useState<Review | null>(null);
   const [preview, setPreview] = useState<string>();
   const [thumbnails, setThumbnails] = useState(false);
+  const [order, setOrder] = useState('default');
+  const [recent, setRecent] = useState<string[]>([]);
+  const displayed = page?.items.slice();
+  if (order === 'usage') displayed?.sort((a, b) => (b.usageCount ?? 0) - (a.usageCount ?? 0));
+  if (order === 'recent') displayed?.sort((a, b) => recent.lastIndexOf(b.id) - recent.lastIndexOf(a.id));
+  if (order === 'category') displayed?.sort((a, b) => (a.category || '').localeCompare(b.category || '', 'ar'));
   const [compare, setCompare] = useState<string>();
   const [candidate, setCandidate] = useState<GraphicsCandidateSummary>();
   const [refreshNumber, setRefreshNumber] = useState(0);
@@ -265,6 +284,13 @@ export function GraphicsStudioWorkflow({ reviewer, draft, drafts, reviewSlot, on
     <section aria-labelledby="graphics-library-heading" className="min-w-0 space-y-2 border-t border-slate-200 pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="graphics-library-heading" tabIndex={-1} className="scroll-mt-24 text-base font-bold">القوالب المعتمدة</h2>
+        <select className="min-h-11 rounded-lg border border-slate-300 px-2 text-sm" aria-label="ترتيب قوالب الصفحة"
+          value={order} onChange={e => setOrder(e.target.value)}>
+          <option value="default">ترتيب الصفحة</option>
+          <option value="recent">آخر ما عاينت في الصفحة</option>
+          <option value="usage">الأكثر استخدامًا في الصفحة</option>
+          <option value="category">حسب تصنيف الصفحة</option>
+        </select>
         <button type="button" className={action} aria-pressed={thumbnails} onClick={() => setThumbnails(!thumbnails)}>
           {thumbnails ? 'إخفاء الصور المصغّرة' : 'عرض الصور المصغّرة'}
         </button>
@@ -273,7 +299,7 @@ export function GraphicsStudioWorkflow({ reviewer, draft, drafts, reviewSlot, on
       {!page ? <p className="text-sm">قائمة المعتمد غير محمّلة.</p>
         : page.items.length === 0 ? <p className="text-sm">{query.q || query.category || query.favorite || query.folder === 'archive'
           ? 'لا توجد نتائج مطابقة.' : 'لا توجد قوالب معتمدة في نطاقك.'}</p>
-          : <ul className="divide-y divide-slate-200">{page.items.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2 py-2">
+          : <ul className="divide-y divide-slate-200">{displayed?.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2 py-2">
             {thumbnails && <GraphicThumbnail key={item.revision} item={item} />}
             <div className="min-w-0 flex-auto break-words">
               <span className="text-sm">{item.name} · مراجعة {item.revision} · {item.selfApproved ? 'اعتماد ذاتي' : 'اعتماد'} {item.reviewedByName}</span>
@@ -283,7 +309,10 @@ export function GraphicsStudioWorkflow({ reviewer, draft, drafts, reviewSlot, on
             </div>
             <GraphicsActions item={item} action={action} busy={busy} canManage={!!reviewer} onChange={change => manage(item, change)} />
             <button type="button" className={action} disabled={busy} aria-expanded={preview === item.id}
-              onClick={() => { setCompare(undefined); setPreview(preview === item.id ? undefined : item.id); }}>
+              onClick={() => {
+                if (preview !== item.id) setRecent(old => [...old.filter(id => id !== item.id), item.id].slice(-100));
+                setCompare(undefined); setPreview(preview === item.id ? undefined : item.id);
+              }}>
               {preview === item.id ? 'إغلاق المعاينة' : 'معاينة'}
             </button>
             {(item.revisionCount ?? 0) > 1 && <button type="button" className={action} disabled={busy}

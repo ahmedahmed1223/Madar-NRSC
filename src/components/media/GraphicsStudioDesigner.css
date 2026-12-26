@@ -125,6 +125,9 @@
 .studio-inserts :is(select,textarea,input) { width: 100%; max-width: 100%; min-width: 0; }
 .studio-inserts button, .studio-inserts textarea { border: 1px solid var(--edge); background: var(--well); border-radius: 5px; padding: 5px; }
 .studio-inserts button:hover { color: var(--accent); }
+.studio-inserts button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.studio-inserts p { line-height: 1.6; overflow-wrap: anywhere; }
+.studio-designer .graphics-time-controls select { width: auto; max-width: 6rem; margin: 0; padding: 0 4px; }
 .studio-selection { display: flex; flex-wrap: wrap; gap: 4px; }
 .studio-layer-list > div:has(input:checked) { box-shadow: inset 0 0 0 1px var(--accent); }
 .studio-inspector { padding: 10px; display: grid; gap: 10px; }

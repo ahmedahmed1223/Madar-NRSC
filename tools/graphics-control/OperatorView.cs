@@ -135,18 +135,22 @@ namespace MadarGraphics
             Size = new Size(Math.Min(1440, Screen.PrimaryScreen.WorkingArea.Width), Math.Min(920, Screen.PrimaryScreen.WorkingArea.Height));
             KeyPreview = true;
             Controls.Add(body);
-            var header = Grid(new[] { 78, -100, 115, 142, 98, 132, 138 }, new[] { -100 });
+            var header = Grid(new[] { 68, -100, 110, 133, 85, 108, 92, 135, 114 }, new[] { -100 });
             header.BackColor = Rgb(0x0e2235);
             header.Controls.Add(Strong("مدار", Color.White, 18), 0, 0);
-            header.Controls.Add(Strong("كنترول الجرافيك    /    التشغيل", Color.White, 11), 1, 0);
+            header.Controls.Add(Strong("كنترول الجرافيك", Color.White, 11), 1, 0);
             header.Controls.Add(mode, 2, 0);
             header.Controls.Add(outputs, 3, 0);
             header.Controls.Add(playlist, 4, 0);
-            header.Controls.Add(receive, 5, 0);
+            header.Controls.Add(deviceSettings, 5, 0);
+            open.Text = "فتح ملف";
             header.Controls.Add(open, 6, 0);
+            header.Controls.Add(localLibrary, 7, 0);
+            receive.Text = "استلام برمز";
+            header.Controls.Add(receive, 8, 0);
             body.Controls.Add(header, 0, 0);
 
-            var context = Grid(new[] { -100, 100, 280, 112 }, new[] { -100 });
+            var context = Grid(new[] { -100, 100, 280, 112, 140 }, new[] { -100 });
             heading.Font = new Font(Font.FontFamily, 13F, FontStyle.Bold);
             heading.ForeColor = Color.White;
             context.Controls.Add(heading, 0, 0);
@@ -162,6 +166,7 @@ namespace MadarGraphics
             place.Controls.Add(destination);
             context.Controls.Add(place, 2, 0);
             context.Controls.Add(now, 3, 0);
+            context.Controls.Add(repeat, 4, 0);
             body.Controls.Add(context, 0, 1);
             followBar.Controls.Add(connection, 0, 0);
             followBar.Controls.Add(apply, 1, 0);
@@ -194,7 +199,16 @@ namespace MadarGraphics
             var stack = Grid(new[] { -100 }, new[] { 44,-100 });
             stack.BackColor = Card;
             stack.Margin = new Padding(7,0,0,0);
-            stack.Controls.Add(Strong("الطبقات", Color.White, 11),0,0);
+            var layerBar = Grid(new[] { -100, 112 }, new[] { -100 });
+            layerBar.Controls.Add(layerTools,0,0);
+            layerTools.Click += delegate { LayerPanel(); };
+            layers.DoubleClick += delegate { LayerPanel(); };
+            layers.KeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; LayerPanel(); }
+            };
+            layerBar.Controls.Add(animateOut,1,0);
+            animateOut.Click += delegate { AnimatedExit(); };
+            stack.Controls.Add(layerBar,0,0);
             stack.Controls.Add(layers,0,1);
             tables.Controls.Add(stack,1,0);
             body.Controls.Add(tables,0,5);
@@ -234,12 +248,12 @@ namespace MadarGraphics
             var entry = (Entry)queue.Items[e.Index];
             var cue = entry.Cue;
             bool chosen = entry == Selection;
-            var run = running.Find(r => r.Cue == cue && r.Visible(clock.ElapsedMilliseconds));
+            var run = running.Find(r => r.Cue == cue && r.Current(clock.ElapsedMilliseconds));
             bool live = run != null;
             PaintRow(e,chosen);
             var b = e.Bounds;
             int x = 90, y = b.Y, h = b.Height;
-            Chip(e.Graphics,b,live ? "الخرج" : chosen ? "معاينة" : completed.Contains(cue) ? "انتهى" : "جاهز",live ? Red : chosen ? Mint : Pale);
+            Chip(e.Graphics,b,live ? run.Hidden ? "مخفيّ" : "الخرج" : chosen ? "معاينة" : completed.Contains(cue) ? "انتهى" : "جاهز",live ? Red : chosen ? Mint : Pale);
             Cell(e.Graphics,cue.Duration == 0 ? "مستمر" : TimeLabel(cue.Duration),new Rectangle(x,y,86,h),Color.White,true);
             Cell(e.Graphics,"طبقة " + cue.Layer,new Rectangle(x+88,y,66,h),Pale,true);
             int split = (b.Width - 300) * 3 / 5;
@@ -252,14 +266,15 @@ namespace MadarGraphics
         {
             if (e.Index < 0 || e.Index >= layers.Items.Count) return;
             int layer = (int)layers.Items[e.Index];
-            var live = running.Find(r => r.Cue.Layer == layer && r.Visible(clock.ElapsedMilliseconds));
+            var live = running.Find(r => r.Cue.Layer == layer && r.Current(clock.ElapsedMilliseconds));
             bool chosen = Selected != null && Selected.Layer == layer;
             var cue = live != null ? live.Cue : chosen ? Selected : entries.Find(x => x.Cue.Layer == layer).Cue;
             PaintRow(e,layers.SelectedIndex == e.Index);
             var b = e.Bounds;
             Cell(e.Graphics,layer.ToString(),new Rectangle(b.Width-46,b.Top,40,b.Height),Pale,true);
             Cell(e.Graphics,cue.Title,new Rectangle(90,b.Top,b.Width-138,b.Height),Color.White,false);
-            Chip(e.Graphics,b,live != null ? "الخرج" : chosen ? "معاينة" : "جاهزة", live != null ? Red : chosen ? Mint : Pale);
+            Chip(e.Graphics,b,live != null ? LayerBadge(live,clock.ElapsedMilliseconds) :
+                chosen ? "معاينة" : "جاهزة", live != null ? Red : chosen ? Mint : Pale);
         }
 
         // Synthetic landscape belongs to the operator monitors only. The external local
@@ -316,7 +331,7 @@ namespace MadarGraphics
                 }
                 Landscape(g,frame,isProgram);
                 if (isProgram) DrawBatch(g,frame,clock.ElapsedMilliseconds);
-                else Renderer.Draw(g,frame,Selected.Doc,draft ?? Selected.Values,previewClock.IsRunning ? previewClock.ElapsedMilliseconds : 1000);
+                else Renderer.Draw(g,frame,Selected.Doc,PreviewValues(),previewClock.IsRunning ? previewClock.ElapsedMilliseconds : 1000);
             }
             catch (Exception)
             {

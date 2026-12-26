@@ -77,6 +77,7 @@ jobs:
           POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
         run: >-
           npm test -- tests/server/postgresDriver.test.ts tests/server/postgresReadPool.test.ts
+          tests/server/graphicsStudioLibrary.test.ts tests/server/ografRundown.test.ts
           tests/server/taskAssigneeIndex.test.ts tests/server/databasePerformanceMigration.test.ts
           tests/server/taskScheduling.test.ts tests/server/requestRouting.test.ts tests/server/chat.test.ts
           tests/server/announcements.test.ts tests/server/announcementAudience.test.ts tests/server/settingsIsolation.test.ts tests/server/operationalReports.test.ts

@@ -1145,12 +1145,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
             <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, storyId])}
               value={approvedOgraf} onChange={selectApprovedOgraf} editable={mayChooseStudio && !saving}
               instances={{ ...instances.props, context: 'story', type, duration: instanceDuration, primaryTiming, primaryCue,
+                anchorScript: { text: script, wpm: wordsPerMinute },
                 workspace: graphicsView ? {
                   uploadId: meta.clip && !clip?.deletedAt && !clip?.privateMessageMedia ? ografUploadId : undefined,
                   editClip: meta.clip && mayChooseStudio ? () => showStoryField('#story-media') : undefined,
                 } : undefined,
                 sources: { title: slug, presenter: storyPresenter(bulletin, { anchorName }), location: news?.locationName,
-                  program: bulletin.title, editor: bulletin.editorName, writer: savedStory?.writerName || (isNew ? currentUser.fullName : undefined),
+                  bulletin: bulletin.title, editor: bulletin.editorName, writer: savedStory?.writerName || (isNew ? currentUser.fullName : undefined),
                   guest: guestSource?.fullName, jobTitle: guestSource?.jobTitle } }} /></div>}
           {studioPilot && canReadStudio && isOpen && approvedOgraf && <ApprovedOgrafFields
             key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, approvedOgraf.candidateId, approvedOgraf.revision])}

@@ -6,6 +6,7 @@ export const ografInstanceSchema = boundStaticOgrafSchema.omit({ mode: true }).e
   id: z.uuid(),
   layer: z.int().min(0).max(99),
   hidden: z.boolean(),
+  scriptAnchor: z.strictObject({ index: z.int().nonnegative(), words: z.int().nonnegative(), stamp: z.int().nonnegative() }).optional(),
   startMs: z.int().min(0).max(86_400_000).optional(),
   durationMs: z.int().min(1).max(86_400_000).optional(),
 }).strict();

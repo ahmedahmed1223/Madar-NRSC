@@ -106,6 +106,11 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
         : 'يتاح الملف عند اعتماد قصة تحتوي على جرافيك ظاهر، ويمكن تسليمها برمز مؤقت.'}</p>
       {timingIssue && <p role="alert" className="text-rose-700 dark:text-rose-300">{timingIssue}</p>}
     </div>
+    <button type="button" className={primary} onClick={() => void download('rundown')}
+      disabled={!approved.length || !!timingIssue || (!!pending && pending !== 'rundown')} title="لفتح القصص المعتمدة وتصاميمها في برنامج الكنترول دون اتصال">
+      {pending === 'rundown' ? <X size={16} aria-hidden /> : <FileDown size={16} aria-hidden />}
+      {pending === 'rundown' ? 'إلغاء تجهيز الملف' : 'تنزيل ملف الكنترول'}
+    </button>
     {secure && <div className="min-w-0">
       <label className="flex min-h-9 items-center gap-2 font-bold">
         <input type="checkbox" checked={follow} disabled={!!pending} onChange={event => {
@@ -115,16 +120,11 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
       </label>
       {follow && <p className="max-w-80 pb-1 leading-relaxed">يتلقى الكنترول التحديثات المعتمدة حتى ٤ ساعات. إنشاء رمز متابعة جديد يوقف المتابعة السابقة من جلستك. يراجع المشغّل التغييرات قبل تطبيقها.</p>}
     </div>}
-    <div className="grid w-full min-w-0 grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap">
-      <button type="button" className={secure && !handoff ? primary : secondary} onClick={() => void download('handoff')}
+    <div className="min-w-0">
+      <button type="button" className={secondary} onClick={() => void download('handoff')}
         disabled={!approved.length || !!timingIssue || (!!pending && pending !== 'handoff')} title={follow ? 'ربط برنامج الكنترول بتحديثات هذه النشرة' : 'لتسليم الجرافيك المعتمد لهذه النشرة مرة واحدة خلال 90 ثانية'}>
         {pending === 'handoff' ? <X size={16} aria-hidden /> : <Send size={16} aria-hidden />}
         {pending === 'handoff' ? 'إلغاء تجهيز الرمز' : handoff ? 'استبدال رمز التسليم' : follow ? 'إنشاء رمز متابعة' : 'إنشاء رمز للكنترول'}
-      </button>
-      <button type="button" className={secure ? secondary : primary} onClick={() => void download('rundown')}
-        disabled={!approved.length || !!timingIssue || (!!pending && pending !== 'rundown')} title="لفتح القصص المعتمدة وتصاميمها في برنامج الكنترول دون اتصال">
-        {pending === 'rundown' ? <X size={16} aria-hidden /> : <FileDown size={16} aria-hidden />}
-        {pending === 'rundown' ? 'إلغاء تجهيز الملف' : 'تنزيل ملف الكنترول'}
       </button>
     </div>
     <button type="button" className={subtle} onClick={() => void download('windows')} disabled={!!pending && pending !== 'windows'}

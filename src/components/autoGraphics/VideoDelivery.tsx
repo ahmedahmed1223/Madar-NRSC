@@ -17,7 +17,9 @@ export function deliveryStatus(outcome: WriteOutcome, pending: boolean, rejected
 
 const retryMessage = 'لم يقبل الخادم سجل الفيديو. يمكنك إعادة حفظ السجل دون تكرار الرفع.';
 
-export function VideoDelivery({ file, project, setBusy }: { file: File; project: Project; setBusy: (flag: boolean) => void }) {
+export function VideoDelivery({ file, project, setBusy, permitted }: {
+  file: File; project: Project; setBusy: (flag: boolean) => void; permitted?: () => boolean;
+}) {
   const transfer = useRef<ReturnType<typeof uploadMediaFile> | null>(null);
   const receipt = useRef<UploadedFile | null>(null);
   const record = useRef('');
@@ -52,7 +54,7 @@ export function VideoDelivery({ file, project, setBusy }: { file: File; project:
     }
     const valid = () => {
       const current = apiService.getCurrentUser();
-      return active.current && current?.id === actor.id && station === current.stationId &&
+      return active.current && (!permitted || permitted()) && current?.id === actor.id && station === current.stationId &&
         department === current.departmentId && scope === dataStore.workspaceEntryScope(actor.id) && canCreateInfographics(current);
     };
     if (transfer.current || !await confirmDialog({

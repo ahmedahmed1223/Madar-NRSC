@@ -9,6 +9,28 @@ const source = (name: string) => JSON.stringify({
   layers: [{ id: 'shape', kind: 'shape', color: '#ffffff', width: 100, height: 50, x: 10, y: 20, startMs: 0, endMs: 1000 }],
 });
 
+it('lists a hundred independently editable designs and rejects a racing stale revision', async () => {
+  const { app, close } = await createTestServer({ MADAR_GRAPHICS_STUDIO_DRAFTS: 'true' });
+  try {
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const save = (id: number, revision: number, name: string) =>
+      admin.put(root + '/qa-' + id).set(header).send({ revision, source: source(name) });
+    for (let i = 0; i < 100; i++) await save(i, 0, 'هوية ' + i).expect(200);
+    const ids = new Set<string>();
+    for (let page = 1; page <= 5; page++) {
+      const result = await admin.get(root).query({ page, pageSize: 20 }).expect(200);
+      expect(result.body.total).toBe(100);
+      for (const row of result.body.items) ids.add(row.id);
+    }
+    expect(ids.size).toBe(100);
+    const names = ['هوية المساء', 'هوية الصباح'];
+    const writes = await Promise.all(names.map(name => save(42, 1, name)));
+    expect(writes.map(r => r.status).sort()).toEqual([200, 409]);
+    const winner = await admin.get(root + '/qa-42').expect(200);
+    expect(winner.body.source).toBe(source(names[writes.findIndex(r => r.status === 200)]));
+  } finally { await close(); }
+}, 60000);
+
 it('pages fifty private designs beyond the legacy aggregate limit and never rewrites unrelated project bytes', async () => {
   const { app, db, close } = await createTestServer({ MADAR_GRAPHICS_STUDIO_DRAFTS: 'true' });
   try {
@@ -63,6 +85,35 @@ it('pages fifty private designs beyond the legacy aggregate limit and never rewr
     await admin.get(root + '/d-0').expect(404);
   } finally { close(); }
 }, 30000);
+
+it('persists only declared local editorial mappings on the approved revision', async () => {
+  const { app, db, close } = await createTestServer();
+  try {
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const owner = (await admin.get('/api/v1/auth/me')).body.user.id;
+    const user = db.getRow('users', owner)!;
+    db.writeRow('users', owner, { ...user.d, stationId: 'gaza', departmentId: 'news' }, user.p, null);
+    await admin.put('/api/v1/graphics-studio/settings').set(header).send({ revision: 0, requireIndependentReview: false }).expect(200);
+    const path = root + '/local-fields';
+    const keys = ['editor', 'writer', 'program', 'producer', 'episode', 'reporter', 'bulletin'];
+    const template = { name: 'تعريف', schemaVersion: 1, aspectRatio: '16:9',
+      layers: keys.map((field, i) => ({ id: 'label' + i, kind: 'text', value: 'قيمة', field, color: '#ffffff',
+        alignment: 'right', direction: 'rtl', fontSize: 32, width: 400, height: 50, x: 10, y: i * 60, startMs: 0, endMs: 1000 })) };
+    await admin.put(path).set(header).send({ revision: 0, source: JSON.stringify(template) }).expect(200);
+    const { id } = (await admin.post(path + '/certification-candidates').set(header).send({ revision: 1 }).expect(201)).body;
+    const review = root + '/review/' + owner + '/' + id;
+    const { packageSha256 } = (await admin.get(review).expect(200)).body;
+    await admin.post(review).set(header).send({ revision: 1, packageSha256 }).expect(200);
+    const save = (mappings: { key: string; source: string }[]) => admin.put(root + '/editorial-defaults')
+      .set(header).send({ candidateId: id, revision: 1, editorial: { version: 0, news: false, mappings } });
+    await save([{ key: 'reporter', source: 'email' }]).expect(400);
+    await save([{ key: 'unknown', source: 'reporter' }]).expect(400);
+    const mappings = keys.map(key => ({ key, source: key }));
+    await save(mappings).expect(200);
+    await save(mappings).expect(409);
+    expect((await admin.get(root + '/library').expect(200)).body.items[0].editorial).toEqual({ version: 1, news: false, mappings });
+  } finally { close(); }
+});
 
 it('manages scoped approvals independently from drafts, counts visible occurrences and preserves pinned archives', async () => {
   const { app, db, close } = await createTestServer();

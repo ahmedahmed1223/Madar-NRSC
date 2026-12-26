@@ -151,7 +151,7 @@ namespace MadarGraphics {
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var form = new ControlWindow()) {
+            using (var form = new ControlWindow(DeviceProfile.DefaultPath)) {
                 if (args.Length==1) {
                     try { form.LoadShow(Show.Read(args[0])); }
                     catch { MessageBox.Show("تعذر فتح الحزمة. تحقق من الملف وإصداره.", "مدار جرافيك"); }

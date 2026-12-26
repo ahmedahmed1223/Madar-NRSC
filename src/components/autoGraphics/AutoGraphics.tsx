@@ -1,14 +1,16 @@
 import { useState, useEffect, useRef, useMemo, type RefObject } from 'react';
 import { Download, FolderOpen, Maximize, Pause, Play, RotateCcw, Save, SlidersHorizontal } from 'lucide-react';
-import { sample, projectSchema, sceneKinds, sizes, timeline, type Project } from './project';
+import { sample, captionFor, projectSchema, sceneKinds, sizes, timeline, type Project } from './project';
 import { Scenes } from './Scenes';
 import { Frames } from './Frames';
 import { VideoDelivery } from './VideoDelivery';
 import { DataPanel } from './DataPanel';
 import { AudioPanel } from './AudioPanel';
 import { drawFrame } from './draw';
-import { download, format, play, type Tracks } from './transport';
+import { download, format, play, voiceDuration, type Tracks } from './transport';
+import { AudioWave } from './AudioWave';
 import { audioProject, readProject } from './projectFile';
+import { mayUseAudio } from './libraryAudio';
 import './autoGraphics.css';
 import { confirmDialog } from '../../services/dialogs';
 
@@ -34,6 +36,20 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
   const parsed = useMemo(() => projectSchema.safeParse(project), [project]);
   const exporting = mode === 'exporting';
   const hasAudio = !!(tracks.voice || tracks.music);
+  const usesMap = shots.some(s => s.shot.kind === 'map');
+  const library = !!(tracks.voice?.library || tracks.music?.library);
+  const [audioBlocked,setAudioBlocked] = useState(false);
+  useEffect(() => {
+    if (!library) { setAudioBlocked(false); return; }
+    const validate = () => {
+      const blocked = !mayUseAudio(tracks);
+      setAudioBlocked(blocked);
+      if (blocked) { cancel.current?.('توقّف التشغيل لتعذّر التحقق من حقوق الصوت.'); setRendered(undefined); setDelivering(false); }
+    };
+    validate();
+    const timer = window.setInterval(validate,1000);
+    return () => window.clearInterval(timer);
+  }, [library,tracks]);
   const outside = !!tracks.voice && (project.voiceStart ?? 0) >= project.duration;
   const changed = project !== saved || tracks.voice !== savedTracks.voice || tracks.music !== savedTracks.music;
   const dirty = changed || locked || exporting;
@@ -87,6 +103,9 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
   }, [graphicsLeave, dirty, delivering]);
   function start(render: boolean) {
     if (!parsed.success || !canvas.current || locked || exporting || outside) return;
+    if (!mayUseAudio(tracks,project.duration)) {
+      setNotice('تعذّر تأكيد حقوق الصوت لكامل مدة الفيديو. راجع التسجيل أو استبدله.'); return;
+    }
     stop();
     const p = parsed.data;
     setMode(render ? 'exporting' : 'playing');
@@ -95,6 +114,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
       cancel.current = null;
       setMode('idle');
       if (blob) {
+        if (!mayUseAudio(tracks)) { setNotice('تغيّرت صلاحية تسجيل المكتبة أثناء التصدير. راجع التسجيل.'); return; }
         const name = p.title.replace(/[\\/:*?"<>|]/g, '-') + (blob.type === 'video/mp4' ? '.mp4' : '.webm');
         setRendered({ project: p, file: new File([blob], name, { type: blob.type }) });
         download(blob,name);
@@ -129,7 +149,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
         download(new Blob([JSON.stringify(project)], { type: 'application/json' }), project.title + '.madar.json');
         setSaved(project); setSavedTracks({}); setNotice('بدأ تنزيل المشروع بالنصوص والبيانات دون الصوت.');
       }}><Save size={16}/>{hasAudio ? 'حفظ دون الصوت' : 'حفظ المشروع'}</button>
-      {hasAudio && <button type="button" disabled={exporting || locked || !parsed.success} onClick={() => {
+      {hasAudio && !library && <button type="button" disabled={exporting || locked || !parsed.success} onClick={() => {
         try {
           download(audioProject(project, tracks), project.title.replace(/[\\/:*?"<>|]/g, '-') + '.madarav');
           setNotice('بدأ تنزيل المشروع مع الصوت. تأكّد من اكتمال التنزيل قبل المغادرة.');
@@ -137,11 +157,17 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
         } catch { setNotice('تعذّر تجميع الصوت. نزّل المسارات منفصلة واحفظ المشروع دون الصوت.'); }
       }}><Save size={16}/>حفظ مع الصوت</button>}
       {exporting ? <button type="button" onClick={() => { stop(); setNotice('أُلغي التصدير.'); }}>إلغاء التصدير</button> :
-        <button type="button" className="ag-primary" disabled={!parsed.success || outside || locked || !mime} onClick={() => start(true)}>
+        <button type="button" className="ag-primary" disabled={!parsed.success || outside || locked || !mime || audioBlocked} onClick={() => start(true)}>
           <Download size={16}/>تصدير الفيديو {mime?.includes('mp4') ? 'MP4' : 'WebM'}
         </button>}
     </div>
     {!mime && <p role="alert">هذا المتصفح لا يدعم تسجيل الفيديو. احفظ المشروع وافتحه في متصفح حديث.</p>}
+    {library && <small className="block">تسجيل المكتبة مخصّص للمعاينة والفيديو. احفظ المشروع دون الصوت وأعد اختيار التسجيل عند فتحه.</small>}
+    {project.map && <div className="ag-row"><small>يشمل ملف المشروع صورة الخريطة من {project.map.credit}.</small>
+      {!usesMap && <button type="button" disabled={locked || exporting} onClick={() => update({map:undefined,
+        shots:project.shots?.map(s => ({...s,markers:undefined}))})}>إزالة الخريطة ونقاطها من المشروع</button>}
+    </div>}
+    {audioBlocked && <p role="alert">تعذّر التحقق من حقوق التسجيل. تحقّق من الاتصال أو أزل تسجيل المكتبة.</p>}
     {outside && <p role="alert">وقت التعليق يتجاوز مدة الفيديو. عدّل بدايته من قسم الصوت قبل تشغيل الفيديو أو تصديره.</p>}
     {notice && <p role="status">{notice}</p>}
     <div className="ag-jump" role="group" aria-label="الانتقال داخل الجرافيك الآلي">
@@ -152,7 +178,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
       }}>{label}</button>)}
     </div>
     {rendered && <fieldset disabled={busy || reading || mode !== 'idle'}>
-      <VideoDelivery key={rendered.file.lastModified} {...rendered} setBusy={setDelivering}/>
+      <VideoDelivery key={rendered.file.lastModified} {...rendered} setBusy={setDelivering} permitted={() => mayUseAudio(tracks)}/>
     </fieldset>}
     <fieldset className="ag-layout" disabled={exporting || reading || delivering}>
       <DataPanel p={project} update={update} locked={busy} onRead={value => { if (value) stop(); setReading(value); }}/>
@@ -167,11 +193,11 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
           </h2>
           <div className="ag-screen">
             <canvas width={width} height={height} style={{aspectRatio: width + '/' + height}} ref={canvas} aria-label="معاينة الإنفوجرافيك"/>
-            {!parsed.success && <span role="alert">أكمل العنوان والمصدر والبيانات وحدد مدة بين ٦ و٩٠ ثانية.</span>}
+            {!parsed.success && <span role="alert">{usesMap && !project.map ? 'أرفق صورة الخريطة من تحرير المشاهد.' : 'أكمل العنوان والمصدر والبيانات وحدد مدة بين ٦ و٩٠ ثانية.'}</span>}
           </div>
           <div className="ag-row ag-player" dir="ltr">
             <button className="ag-primary" type="button" aria-label={mode === 'playing' ? 'إيقاف مؤقت' : 'تشغيل الفيديو'}
-              disabled={!parsed.success || outside || busy} onClick={() => mode === 'playing' ? stop() : start(false)}>
+              disabled={!parsed.success || outside || busy || audioBlocked} onClick={() => mode === 'playing' ? stop() : start(false)}>
               {mode === 'playing' ? <Pause size={17}/> : <Play size={17}/>}
             </button>
             <button type="button" aria-label="عودة للبداية" onClick={() => seek(0)}><RotateCcw size={16}/></button>
@@ -193,15 +219,19 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
                 onClick={() => seek((start+end)/2)}>{sceneKinds[shot.kind]}<br/>{shot.seconds} ث</button>)}
             </div>
             <div className="ag-track ag-voice" dir="rtl">{tracks.voice ? 'التعليق · ' + tracks.voice.name : 'دون تعليق صوتي'}
-              {tracks.voice && project.duration > 0 && <span aria-hidden="true" style={{
-                left: (100 * narration / project.duration) + '%',
-                width: (100 * Math.min(project.duration - narration, tracks.voice.buffer.duration) / project.duration) + '%',
-              }}/>}
+              {tracks.voice && project.duration > 0 && <AudioWave track={tracks.voice} start={narration}
+                length={voiceDuration(project,tracks.voice)} duration={project.duration}/>}
             </div>
-            <div className="ag-track" dir="rtl">{tracks.music ? 'الموسيقى · ' + tracks.music.name : 'دون موسيقى'}</div>
+            <div className="ag-track ag-voice" dir="rtl">{tracks.music ? 'الموسيقى · ' + tracks.music.name : 'دون موسيقى'}
+              {tracks.music && project.duration > 0 && <AudioWave track={tracks.music} start={0}
+                length={tracks.music.buffer.duration} duration={project.duration} loop/>}
+            </div>
+            {project.captions && parsed.success && shots[shotIndex] && <div className="ag-track" dir="rtl">
+              الترجمة · {captionFor(parsed.data,shots[shotIndex].shot)}
+            </div>}
             <i style={{ left: position * 100 + '%', top: 60, bottom: 0, height: 'auto' }}/>
           </div>
-          <Scenes p={project} update={update} seek={seek} time={time}/>
+          <Scenes p={project} update={update} seek={seek} time={time} onRead={value => { if (value) stop(); setReading(value); }}/>
           </fieldset>
           {parsed.success && <Frames p={parsed.data} time={time} busy={locked} toggle={flag => { if (flag) stop(); setBusy(flag); }}/>}
           <details className="ag-options">
@@ -209,6 +239,8 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
             <fieldset className="ag-body" disabled={busy}>
               <label>ألوان العرض<select value={project.style} onChange={e => update({ style: e.target.value as Project['style'] })}>
                 <option value="sea">بحري</option><option value="plum">برقوقي</option><option value="blue">أزرق وذهبي</option></select></label>
+              <label>حركة المشاهد<select value={project.motion ?? 'normal'} onChange={e => update({motion:e.target.value as Project['motion']})}>
+                <option value="normal">عادية</option><option value="gentle">هادئة</option><option value="still">دون حركة</option></select></label>
               {!project.shots && <>
                 <label>سطر الافتتاح<input maxLength={60} value={project.intro} onChange={e => update({ intro: e.target.value })}/></label>
                 <label>سطر الختام<input maxLength={60} value={project.outro} onChange={e => update({ outro: e.target.value })}/></label>

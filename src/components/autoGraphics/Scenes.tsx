@@ -6,27 +6,27 @@ import { storyboardPlan, sceneKinds, subtitles, timeline, type Project, type Sho
 import { PlanReview } from './DataPanel';
 import { download } from './transport';
 import { confirmDialog } from '../../services/dialogs';
-import { apiService } from '../../services/api';
-import { RbacService } from '../../services/rbacService';
+import { EditorialSources } from './EditorialSources';
+import { alternatives } from './starters';
+import { MapEditor } from './MapEditor';
 
-type Props = { p: Project; update: (patch: Partial<Project>) => void; seek: (t: number) => void; time: number };
+type Props = { p: Project; update: (patch: Partial<Project>) => void; seek: (t: number) => void; time: number; onRead:(busy:boolean)=>void };
 
-export function Scenes({ p, update, seek, time }: Props) {
+export function Scenes({ p, update, seek, time, onRead }: Props) {
   const storyboard = p.storyboard ?? { text: '', source: '', kind: 'event' as const };
   const { text, source, kind } = storyboard;
   function stage(patch: Partial<typeof storyboard>) {
     update({ storyboard: { ...storyboard, ...patch } });
   }
   const [error, setError] = useState('');
-  const [openNews, setOpenNews] = useState(false);
   const [review, setReview] = useState<{ base: Project; draft: Project }>();
   const assistant = useContext(AssistantEntryContext);
-  const viewer = apiService.getCurrentUser();
-  const canRead = viewer && RbacService.canOpenScreen(viewer, 'news') && RbacService.hasPermission(viewer, 'news.view');
   const items = timeline(p);
   const index = Math.min(items.length - 1, items.filter(s => time >= s.end).length);
   const shots = items.map(item => item.shot);
   const selected = shots[index];
+  const [showOptions,setShowOptions] = useState(false);
+  const options = showOptions ? alternatives(p,selected) : [];
   const total = (list: Shot[]) => list.reduce((n,s) => n + s.seconds, 0);
   function apply(list: Shot[], target: number, patch: Partial<Project> = {}, move = true) {
     const duration = total(list);
@@ -45,7 +45,10 @@ export function Scenes({ p, update, seek, time }: Props) {
     list.splice(next, 0, ...list.splice(index,1));
     apply(list,next);
   }
-  function propose() {
+  async function propose() {
+    if (text.trim() && !await confirmDialog({title:'نسخ النص إلى مسودة المساعد؟',
+      message:'تحقّق من حق مشاركة النص واحذف المواد السرّية قبل المتابعة. راجع المسودة في المساعد قبل الإرسال.',
+      confirmLabel:'نسخ إلى المسودة', cancelLabel:'العودة', focusCancel:true})) return;
     const prompt = [
       'أعد مسودة فيديو عربي مدته ' + p.duration + ' ثانية. قسّم الفكرة إلى مشاهد قصيرة دون اختلاق حقائق أو أرقام.',
       'أعد حتى ' + Math.min(12,p.duration) + ' سطرًا فقط دون ترقيم أو تنسيق، كل سطر على هيئة نوع | عنوان قصير | نص المشهد | الثواني.',
@@ -55,9 +58,10 @@ export function Scenes({ p, update, seek, time }: Props) {
     ].join('\n');
     window.dispatchEvent(new CustomEvent('madar:open-unified-assistant', { detail: { text: prompt } }));
   }
-  async function replaceText(next: string, origin = '') {
+  async function replaceText(next: string, origin = '', valid?: () => boolean) {
     if (text.trim() && !await confirmDialog({ title: 'استبدال النص الجاري تحضيره؟', message: 'لن تتغيّر مشاهد الفيديو حتى تعتمد النص الجديد.',
       confirmLabel: 'استبدال النص', cancelLabel: 'إلغاء', focusCancel: true })) return;
+    if (valid && !valid()) throw Error('تغيّرت المادة أو صلاحيات الوصول. أعد الاختيار.');
     stage({ text: next, source: origin });
   }
   function importText() {
@@ -85,8 +89,23 @@ export function Scenes({ p, update, seek, time }: Props) {
           onChange={e => { if (Number(e.target.value) >= 1) edit({seconds: Number(e.target.value)}); }}/></label>
       </div>
       <label>عنوان المشهد<input maxLength={96} placeholder={p.title} value={selected.heading} onChange={e => edit({ heading: e.target.value })}/></label>
-      {!['bars','rank','trend'].includes(selected.kind) && <label>نص المشهد<textarea rows={2} maxLength={300} value={selected.text} onChange={e => edit({ text: e.target.value })}/></label>}
+      {selected.kind === 'map' && <MapEditor key={index} image={p.map} markers={selected.markers ?? []} onRead={onRead}
+        attach={map => update({map})} edit={markers => edit({markers})}/>}
+      {!['bars','rank','trend','map'].includes(selected.kind) && <label>نص المشهد<textarea rows={2} maxLength={300} value={selected.text} onChange={e => edit({ text: e.target.value })}/></label>}
       <label>ترجمة المشهد<input maxLength={150} value={selected.caption ?? ''} onChange={e => edit({ caption: e.target.value })}/></label>
+      <details onToggle={e => setShowOptions(e.currentTarget.open)}>
+        <summary>بدائل لهذا المشهد وحده</summary>
+        <small>اختر رقمًا أو نصًا من المصدر نفسه. يبقى التوقيت ثابتًا وتُستبدل ترجمة هذا المشهد.</small>
+        {!options.length && <p>راجع بياناتك أو أضف نصًا يحمل مرجع الفيديو نفسه.</p>}
+        <div className="max-h-48 space-y-1 overflow-y-auto">
+          {options.map(({label,shot},i) => <button type="button" key={i}
+            className="w-full [overflow-wrap:anywhere]" onClick={async () => {
+              if (!await confirmDialog({title:'استبدال المشهد ' + (index+1) + '؟',message:label,
+                confirmLabel:'استبدال المشهد',cancelLabel:'العودة',focusCancel:true})) return;
+              apply(shots.map((s,j) => j === index ? shot : s),index);
+            }}>{sceneKinds[shot.kind]} · {label}</button>)}
+        </div>
+      </details>
       <div className="ag-row">
         <label className="ag-check"><input type="checkbox" checked={!!p.captions} onChange={e => update({ captions: e.target.checked })}/>إظهار الترجمة</label>
         <button type="button" onClick={() => download(new Blob([subtitles(p)], { type: 'application/x-subrip' }),p.title+'.srt')}><Download size={15}/>ترجمة SRT</button>
@@ -94,16 +113,7 @@ export function Scenes({ p, update, seek, time }: Props) {
       <details>
         <summary>تحويل نص أو خبر إلى مشاهد</summary>
         <div className="ag-body">
-          {canRead && <button type="button" onClick={() => setOpenNews(!openNews)}>اختيار خبر من مدار</button>}
-          {canRead && openNews && <select aria-label="الخبر المصدر" value="" onChange={e => {
-            const item = apiService.getNews().find(n => !n.deletedAt && n.id === e.target.value);
-            if (item) {
-              const content = (item.summary || item.content || item.title).replace(/<[^>]+>/g,' ').trim();
-              if (content.length > 6000) { setError('النص أطول من ٦٠٠٠ حرف. اختر مقتطفًا والصقه هنا.'); return; }
-              void replaceText(content,item.title.slice(0,94));
-              setOpenNews(false);
-            }
-          }}><option value="">اختر خبرًا</option>{apiService.getNews().filter(n => !n.deletedAt).map(n => <option key={n.id} value={n.id}>{n.title}</option>)}</select>}
+          <EditorialSources choose={replaceText}/>
           <label>الأسلوب<select value={kind} onChange={e => stage({ kind: e.target.value as typeof kind })}>
             <option value="event">تسلسل زمني</option><option value="quote">اقتباسات</option><option value="end">ملخص مصوّر</option>
           </select></label>

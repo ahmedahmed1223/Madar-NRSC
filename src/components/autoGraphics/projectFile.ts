@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { projectSchema, type Project } from './project';
 import type { Track, Tracks } from './transport';
+import { restoreMap } from './mapImage';
 
 const maxAudio = 16_000_000;
 const maxHeader = 196_608;
@@ -32,6 +33,7 @@ export function audioProject(project: Project, tracks: Tracks) {
   const files: File[] = [];
   const header: Record<string, unknown> = { project };
   for (const key of trackNames) {
+    if (tracks[key]?.library) throw Error('يتطلب تسجيل المكتبة إعادة التحقق من حقوق الاستخدام.');
     const file = tracks[key]?.file;
     if (!file) continue;
     files.push(file);
@@ -50,7 +52,9 @@ export async function readProject(file: Blob, decode = decodeTrack) {
   const tracks: Tracks = {};
   if (await file.slice(0, magic.length).text() !== magic) {
     if (file.size > maxHeader) throw Error('ملف كبير');
-    return { project: projectSchema.parse(JSON.parse(await file.text())), tracks };
+    const project = projectSchema.parse(JSON.parse(await file.text()));
+    await restoreMap(project.map);
+    return { project, tracks };
   }
   const start = magic.length + 4;
   const length = new DataView(await file.slice(magic.length, start).arrayBuffer()).getUint32(0);
@@ -65,5 +69,6 @@ export async function readProject(file: Blob, decode = decodeTrack) {
     tracks[key] = await decode(audio);
     offset += info.size;
   }
+  await restoreMap(header.project.map);
   return { project: header.project, tracks };
 }

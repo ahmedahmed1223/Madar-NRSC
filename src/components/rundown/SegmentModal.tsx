@@ -144,6 +144,9 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
   const episode = studioPilot && episodeId ? apiService.getEpisodeById(episodeId) : undefined;
   const program = episode && apiService.getProgramById(episode.programId);
+  const localProgram = program && program.stationId === currentUser.stationId && !program.deletedAt ? program : undefined;
+  const assignedReporter = segmentType === 'REPORT' && report.source === 'ASSIGNED'
+    ? reporters.find(user => user.id === report.reporterId && user.stationId === currentUser.stationId) : undefined;
   const mayReadStudio = studioPilot && !!currentUser.stationId && !!currentUser.departmentId &&
     (episode?.stationId ?? program?.stationId) === currentUser.stationId && RbacService.canUseModule(currentUser, 'media') &&
     RbacService.hasPermission(currentUser, 'media.view') && !assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission));
@@ -782,7 +785,8 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
                 } : undefined,
               } : undefined,
               sources: { title, presenter: presenterName, location: segmentType === 'REPORT' ? report.location : undefined,
-                program: episode?.programName || program?.name, editor: episode?.producerName || program?.producerName,
+                episode: episode?.title, program: episode?.programName || localProgram?.name,
+                producer: episode?.producerName || localProgram?.producerName, reporter: assignedReporter?.fullName,
                 guest: segGuests[0]?.guestName, jobTitle: guests.find(guest => guest.id === segGuests[0]?.guestId)?.jobTitle } }} />
         </div>}
         {mayReadStudio && isOpen && approvedOgraf && <ApprovedOgrafFields

@@ -2,30 +2,29 @@ import { useState } from 'react';
 import { ografInstancesSchema, ografTimingError, type OgrafInstance, type PrimaryTiming } from '../../shared/ografInstances';
 import type { OgrafEditorialFields } from '../../shared/ografEditorialFields';
 import type { GraphicCheck } from '../../shared/editorialReadiness';
-import type { GraphicDefaults } from '../../shared/ografDefaults';
+import { graphicDataSources, type GraphicDefaults } from '../../shared/ografDefaults';
 import { bulletinClipUploadId } from '../../shared/bulletinMediaReview';
 import type { MediaFile } from '../../types';
 
-export type GraphicSources = {
+type SourceKey = keyof typeof graphicDataSources;
+export type GraphicSources = Partial<Record<SourceKey, string>> & {
   title: string;
-  location?: string;
-  guest?: string;
-  jobTitle?: string;
-  presenter?: string;
-  editor?: string;
-  program?: string;
-  writer?: string;
   mappings?: GraphicDefaults['mappings'];
 };
 
 export function sourceValue(field: OgrafEditorialFields[number], sources: GraphicSources) {
   const mapped = sources.mappings?.find(mapping => mapping.key === field.key)?.source;
   if (mapped === 'manual') return;
+  // Older automatic story and episode bindings used these names for the parent title and producer.
+  // Explicit mappings use the selected source only, even when another source has a value.
+  const program = sources.program ?? sources.bulletin;
   const value = mapped ? sources[mapped] : ({
     title: sources.title, headline: sources.title, location: sources.location,
     guest: sources.guest, guestname: sources.guest, jobtitle: sources.jobTitle,
-    position: sources.jobTitle, presenter: sources.presenter, anchor: sources.presenter, editor: sources.editor,
-    author: sources.writer, writer: sources.writer, program: sources.program, programme: sources.program, programname: sources.program,
+    position: sources.jobTitle, presenter: sources.presenter, anchor: sources.presenter, editor: sources.editor ?? sources.producer,
+    author: sources.writer, writer: sources.writer, program, programme: program, programname: program, programmename: program,
+    reporter: sources.reporter, reportername: sources.reporter, producer: sources.producer, producername: sources.producer,
+    episode: sources.episode, episodetitle: sources.episode, bulletin: sources.bulletin, bulletintitle: sources.bulletin,
   } as Record<string, string | undefined>)[field.key.toLowerCase().replace(/[-_]/g, '')];
   return validSourceText(field, value);
 }
@@ -37,11 +36,9 @@ function validSourceText(field: OgrafEditorialFields[number], value?: string) {
 }
 
 export function graphicFieldChoices(field: OgrafEditorialFields[number], sources: GraphicSources) {
-  const labels = { title: 'العنوان', location: 'الموقع', guest: 'الضيف', jobTitle: 'الصفة',
-    presenter: 'المذيع', editor: 'المحرّر', writer: 'الكاتب', program: 'البرنامج أو النشرة' };
-  return (Object.keys(labels) as (keyof typeof labels)[]).flatMap(key => {
+  return (Object.keys(graphicDataSources) as SourceKey[]).flatMap(key => {
     const text = validSourceText(field, sources[key]);
-    return text ? [{ key, label: labels[key], text }] : [];
+    return text ? [{ key, label: graphicDataSources[key], text }] : [];
   });
 }
 

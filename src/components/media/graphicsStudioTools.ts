@@ -1,4 +1,4 @@
-import { ografCanvasSizes, type OgrafTemplateDocument as Doc, type OgrafTemplateLayer as Layer } from '../../shared/ografTemplateDocument';
+import { ografCanvasSizes, parseOgrafTemplateDocument, type OgrafTemplateDocument as Doc, type OgrafTemplateLayer as Layer } from '../../shared/ografTemplateDocument';
 
 export type Arrangement = 'left' | 'right' | 'top' | 'bottom' | 'across' | 'down';
 
@@ -35,13 +35,19 @@ export function moveSelection(doc: Doc, target: string, selected: Set<string>, x
     dy = Math.max(-l.y, Math.min(dy, size.height - l.height - l.y));
   }
   if (!dx && !dy) return doc;
-  return { ...doc, layers: doc.layers.map(l => moving.includes(l) ? { ...l, x: l.x + dx, y: l.y + dy } : l) };
+  return { ...doc, layers: doc.layers.map(l => moving.includes(l) ? { ...l, x: l.x + dx, y: l.y + dy,
+    ...(l.frames && { frames: l.frames.map(f => ({ ...f, x: Math.max(0, Math.min(size.width - l.width, f.x + dx)),
+      y: Math.max(0, Math.min(size.height - l.height, f.y + dy)) })) }) } : l) };
 }
 
 export const motionStyles = {
   'ظهور هادئ': { entrance: 'fade', entranceMs: 400, exit: 'fade', exitMs: 300, easing: 'smooth' },
   'عنوان متحرّك': { entrance: 'slideRight', entranceMs: 350, exit: 'slideUp', exitMs: 220, easing: 'easeOut' },
   'كشف الشريط': { entrance: 'reveal', entranceMs: 500, exit: 'reveal', exitMs: 350, easing: 'linear' },
+  'تعريف ضيف': { entrance: 'slideUp', entranceMs: 460, exit: 'fade', exitMs: 280, easing: 'smooth' },
+  'تنبيه سريع': { entrance: 'slideRight', entranceMs: 160, exit: 'slideRight', exitMs: 160, easing: 'easeOut' },
+  'كشف تدريجي': { entrance: 'reveal', entranceMs: 800, exit: 'fade', exitMs: 450, easing: 'smooth' },
+  'صعود متدرّج': { entrance: 'slideUp', entranceMs: 540, exit: 'slideUp', exitMs: 480, easing: 'smooth' },
   'بلا حركة': { entrance: undefined, entranceMs: undefined, exit: undefined, exitMs: undefined, easing: undefined },
 } as const;
 
@@ -50,11 +56,57 @@ export function applyMotion(doc: Doc, selected: Set<string>, name: keyof typeof 
   return { ...doc, layers: doc.layers.map(l => {
     if (l.locked || !selected.has(l.id)) return l;
     const span = l.endMs - l.startMs;
-    if (!preset.entrance) return { ...l, ...preset };
+    if (!preset.entrance) return { ...l, ...preset, frames: undefined };
     if (span < 160) throw new Error('تحتاج حركتا الدخول والخروج إلى ١٦٠ مللي ثانية على الأقل.');
     const entranceMs = Math.min(preset.entranceMs, Math.floor(span / 2));
     return { ...l, ...preset, entranceMs, exitMs: Math.min(preset.exitMs, span - entranceMs) };
   }) };
+}
+
+export function copyGraphicMotion(layer: Layer) {
+  const { entrance, entranceMs, exit, exitMs, easing, frames } = layer;
+  return { entrance, entranceMs, exit, exitMs, easing,
+    frames: frames?.map(f => ({ ...f, x: f.x - layer.x, y: f.y - layer.y })) };
+}
+
+export type Motion = ReturnType<typeof copyGraphicMotion>;
+export type StudioClipboard = { layers?: Doc; motion?: Motion };
+
+export function pasteGraphicMotion(doc: Doc, ids: Set<string>, motion: Motion): Doc {
+  const layers = doc.layers.map(l => {
+    if (!ids.has(l.id)) return l;
+    if (l.locked) throw new Error('افتح قفل الطبقات المحددة قبل لصق الحركة.');
+    if ((motion.entranceMs ?? 0) + (motion.exitMs ?? 0) > l.endMs - l.startMs) throw new Error('مدّة الطبقة أقصر من الحركة المنسوخة.');
+    const { entrance, entranceMs, exit, exitMs, easing, frames } = motion;
+    return { ...l, entrance, entranceMs, exit, exitMs, easing,
+      frames: frames?.map(f => ({ at: f.at, x: f.x + l.x, y: f.y + l.y, opacity: f.opacity })) };
+  });
+  return parseOgrafTemplateDocument({ ...doc, layers });
+}
+
+// IDs, groups and bound fields belong to the target document. Preserve links only within the copy.
+export function pasteGraphicLayers(doc: Doc, source: Layer[]) {
+  const fields = new Set(doc.layers.flatMap(l => l.kind === 'text' && l.field ? [l.field] : []));
+  const links = new Map<string, string>();
+  const groups = new Map<string, string>();
+  const layers = source.map(layer => {
+    const copy = { ...layer, id: 'l' + crypto.randomUUID() };
+    if (layer.group) {
+      if (!groups.has(layer.group)) groups.set(layer.group, 'g' + crypto.randomUUID());
+      copy.group = groups.get(layer.group);
+    }
+    if (copy.kind === 'text' && copy.field) {
+      if (!links.has(copy.field)) {
+        const key = fields.has(copy.field) ? 'f' + crypto.randomUUID().replaceAll('-', '').slice(0, 30) : copy.field;
+        links.set(copy.field, key);
+        fields.add(key);
+      }
+      copy.field = links.get(copy.field);
+    }
+    return copy;
+  });
+  if (fields.size > 16) throw new Error('يتجاوز اللصق حدّ 16 حقلًا.');
+  return parseOgrafTemplateDocument({ ...doc, layers: [...doc.layers, ...layers] });
 }
 
 // Compile data elements to bounded, editable native layers. No client-only renderer or network links.

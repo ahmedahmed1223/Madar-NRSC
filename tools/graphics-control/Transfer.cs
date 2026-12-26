@@ -78,7 +78,6 @@ namespace MadarGraphics {
             code.Enabled = false;
             hint.Text = "جارٍ استلام النشرة والتحقق من القوالب…";
             try {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 active = Transfer.Request(origin, "redeem");
                 var request = active;
                 var reply = await Task.Run(() => Transfer.Fetch(request, token, null));
@@ -116,6 +115,7 @@ namespace MadarGraphics {
         internal string Session;
         internal static bool Hex(string value) { return value != null && Regex.IsMatch(value, @"\A[0-9a-f]{64}\z"); }
         internal static HttpWebRequest Request(Uri origin, string path) {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             var request = (HttpWebRequest)WebRequest.Create(new Uri(origin, "/api/v1/graphics-control/" + path));
             request.Method = "POST";
             request.ContentType = "application/json";
@@ -128,8 +128,10 @@ namespace MadarGraphics {
             if (!Hex(token) || (snapshot != null && !Hex(snapshot))) throw new InvalidDataException();
             return "{\"token\":\"" + token + "\"" + (snapshot == null ? "" : ",\"snapshot\":\"" + snapshot + "\"") + "}";
         }
-        internal static Transfer Fetch(HttpWebRequest request, string token, string snapshot) {
-            var payload = Encoding.ASCII.GetBytes(Payload(token, snapshot));
+        internal static Transfer Fetch(HttpWebRequest request, string token, string snapshot, string state = null) {
+            string json = Payload(token, snapshot);
+            if (state != null) json = json.Substring(0,json.Length-1) + ",\"state\":" + state + "}";
+            var payload = Encoding.UTF8.GetBytes(json);
             request.ContentLength = payload.Length;
             using (var output = request.GetRequestStream()) output.Write(payload, 0, payload.Length);
             using (var response = (HttpWebResponse)request.GetResponse()) {

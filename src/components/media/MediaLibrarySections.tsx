@@ -3,6 +3,7 @@ import { AUTO_GRAPHICS_NAV, GRAPHICS_CONTROL_NAV, GRAPHICS_STUDIO_NAV, canCreate
 import { useLiveData } from '../../hooks/useLiveData';
 import { useUiStyle } from '../../hooks/useUiStyle';
 import { apiService } from '../../services/api';
+import { dataStore } from '../../services/dataStore';
 import { navigateTo } from '../../services/uiEvents';
 import { RbacService } from '../../services/rbacService';
 import { MediaNavigation } from './MediaNavigation';
@@ -25,6 +26,7 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
   const canOpenBreaking = isMidone && RbacService.canOpenScreen(user, 'breaking');
   const reviewer = RbacService.hasPermission(user, 'media.graphics_approve') ? user : undefined;
   const studio = graphicsStudioNavigation(user);
+  const studioScope = JSON.stringify([dataStore.workspaceDatabase(user.id), user.id, user.stationId, user.departmentId]);
   const showPilot = studio && focusId === 'graphics-studio';
   const uploads = canUpload && focusId === 'field-uploads' && !sharedTerminalEnabled();
   useLiveData(uploads ? ['news', 'tasks'] : []);
@@ -52,7 +54,8 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
       <p role="status" className="text-sm text-slate-700">طابور الرفع المحلي معطّل على هذا الجهاز. استخدم الرفع المباشر من المكتبة.</p>}
     {showPilot
       ? <Suspense fallback={<p role="status">جارٍ فتح الاستوديو…</p>}>{studio.canDesign
-        ? <GraphicsStudioDraftPilot key={JSON.stringify([user.id, user.stationId, user.departmentId])} studioUrl={studio.pilotUrl} reviewer={reviewer} graphicsLeave={graphicsLeave} onOpenBreaking={canOpenBreaking ? () => navigateTo.emit('/breaking') : undefined} />
+        ? <GraphicsStudioDraftPilot key={studioScope} preferenceKey={sharedTerminalEnabled() ? undefined : 'madar.designer.v1:' + studioScope}
+            studioUrl={studio.pilotUrl} reviewer={reviewer} graphicsLeave={graphicsLeave} onOpenBreaking={canOpenBreaking ? () => navigateTo.emit('/breaking') : undefined} />
         : <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-lg font-bold">استوديو الجرافيك</h1>

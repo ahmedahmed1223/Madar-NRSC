@@ -63,7 +63,11 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await settings.getByLabel('نوع قصة النشرة').selectOption('PKG');
     await settings.getByLabel('نوع فقرة الحلقة').selectOption('INTRO');
     await settings.getByRole('combobox', { name: 'البرنامج' }).selectOption(program.id);
-    await settings.getByLabel('مصدر حقل اسم ضيف القصة').selectOption('title');
+    const fieldSource = settings.getByLabel('مصدر حقل اسم ضيف القصة');
+    for (const key of ['writer', 'editor', 'reporter', 'program', 'episode', 'producer', 'bulletin']) {
+      await expect(fieldSource.locator('option[value="' + key + '"]')).toHaveCount(1);
+    }
+    await fieldSource.selectOption('title');
     await settings.getByRole('button', { name: 'حفظ اقتراحات القالب' }).click();
     await expect(settings.getByText(/حُفظت الإعدادات لهذه المراجعة/)).toBeVisible();
     expect((await saveDefaults(author)).status()).toBe(409);
@@ -93,6 +97,12 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await picker.selectOption(guest);
     await add.click();
     await expect(value).toHaveValue(slug);
+    const localChoices = group.getByLabel('تعبئة من بيانات المادة لحقل اسم ضيف القصة');
+    await expect(localChoices.locator('option[value="episode"],option[value="reporter"],option[value="program"]')).toHaveCount(0);
+    await localChoices.selectOption('bulletin');
+    await expect(value).toHaveValue('نشرة اختبار التكرار');
+    await group.getByRole('button', { name: 'استخدام قيمة المصدر لحقل اسم ضيف القصة' }).click();
+    await expect(value).toHaveValue(slug);
     await value.fill('مريم');
     await group.getByLabel('الدخول بالثواني').fill('1.25');
     await group.getByLabel('المدّة بالثواني').fill('2');
@@ -118,6 +128,12 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     const mode = group.getByRole('group', { name: 'نمط دخول الظهور' });
     await mode.getByRole('button', { name: 'يدوي' }).click();
     await expect(bar).toHaveCount(0);
+    const sentence = group.getByLabel('جملة دخول الجرافيك');
+    await sentence.selectOption('0');
+    await expect(group.getByLabel('الدخول بالثواني')).toHaveValue('0');
+    await expect(sentence).toHaveValue('0');
+    await mode.getByRole('button', { name: 'يدوي' }).click();
+    await expect(sentence).toHaveValue('');
     await mode.getByRole('button', { name: 'موقّت' }).click();
     await group.getByLabel('الدخول بالثواني').fill('1.25');
     await editor.getByRole('tab', { name: 'تحرير القصة' }).click();
@@ -226,6 +242,11 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await expect(instances.locator('option[value="' + guest + '"]')).toContainText('مقترح');
     await choose();
     await expect(instances.getByRole('textbox', { name: /اسم ضيف القصة/ })).toHaveValue(segment.title);
+    const episodeChoices = instances.getByLabel('تعبئة من بيانات المادة لحقل اسم ضيف القصة');
+    await expect(episodeChoices.locator('option[value="bulletin"],option[value="reporter"]')).toHaveCount(0);
+    await episodeChoices.selectOption('episode');
+    await expect(instances.getByRole('textbox', { name: /اسم ضيف القصة/ })).toHaveValue(episode.d.title);
+    await instances.getByRole('button', { name: 'استخدام قيمة المصدر لحقل اسم ضيف القصة' }).click();
     await form.getByRole('button', { name: 'إلغاء', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'متابعة التحرير' }).click();
     await form.getByRole('button', { name: 'حفظ التعديلات', exact: true }).click();

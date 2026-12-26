@@ -13,14 +13,15 @@ export async function readOgrafPreview(bulletin: Bulletin, stories: BulletinStor
   if (timingIssue) throw new Error(timingIssue);
   const version = dataStore.confirmedRow('bulletins', bulletin.id)?.v;
   const rows = approved.map(story => ({ id: story.id, version: dataStore.confirmedRow('bulletinStories', story.id)?.v }));
-  const changed = () => !version || dataStore.confirmedRow('bulletins', bulletin.id)?.v !== version ||
+  const changed = () => !version || dataStore.hasPendingWrite('bulletins', bulletin.id) || dataStore.confirmedRow('bulletins', bulletin.id)?.v !== version ||
     stories.some(story => dataStore.hasPendingWrite('bulletinStories', story.id)) ||
     rows.some(row => !row.version || dataStore.confirmedRow('bulletinStories', row.id)?.v !== row.version);
   if (!rows.length || changed()) throw new Error('انتظر اكتمال حفظ النشرة والقصص ثم أعد التحقق.');
   const data = await fetchControlRundown({ bulletinId: bulletin.id, version, stories: rows }, signal, false);
   signal.throwIfAborted();
   if (changed()) throw new Error('تغيّرت النشرة أثناء التحقق. راجع القصص ثم أعد المحاولة.');
-  return { rows: checkedPreview(data, approved), external: data.designs.some(design => design.format !== 'madar-template-v1') };
+  return { rows: checkedPreview(data, approved), external: data.designs.some(design => design.format !== 'madar-template-v1'),
+    selection: { bulletinId: bulletin.id, version: data.version, snapshot: data.snapshot }, changed };
 }
 
 function Preview({ bulletin, stories, names, previewScope }: Omit<Props, 'loadNames'>) {

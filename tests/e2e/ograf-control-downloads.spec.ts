@@ -18,7 +18,8 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
   try {
     await sync(admin.page, accounts.map((row, i) => ({ c: 'users', id: row.id, op: 'upsert', baseV: row.v,
       d: { ...row.d, stationId: 'gaza', departmentId: 'newsroom', role: 'EDITOR', customPermissions: i
-        ? ['media.view', 'media.graphics_approve'] : ['media.view', 'media.upload', 'media.graphics_design', 'bulletins.view', 'bulletins.manage',
+        ? ['media.view', 'media.graphics_approve', 'bulletins.view', 'rundown.view', '!system.settings', '!onair.control']
+        : ['media.view', 'media.upload', 'media.graphics_design', '!media.graphics_approve', '!system.settings', 'bulletins.view', 'bulletins.manage',
           'bulletins.edit', 'bulletins.approve', 'rundown.view', '!onair.control'] } })));
   } finally { await admin.close(); }
   const author = await signIn(browser, accounts[0].d.email, { serviceWorkers: 'block' });
@@ -113,6 +114,8 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     await windows.click();
     await expect(group.getByRole('alert')).toContainText('غير متاح');
     await page.setViewportSize({ width: 1366, height: 768 });
+    const deviceRequests: string[] = [];
+    page.on('request', req => { if (req.url().includes('/graphics-control/devices')) deviceRequests.push(req.url()); });
     await openNav(page, 'كنترول النشرات');
     await expect(page).toHaveURL(/\/media\/graphics-control$/);
     const section = page.locator('aside [data-nav-section="graphics"]');
@@ -124,6 +127,8 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     await control.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption(bulletinId);
     await expect(download).toBeEnabled();
     await expect(control.getByRole('list', { name: 'القصص المعتمدة بجرافيك ظاهر' })).toContainText(story.slug);
+    await expect(control.getByRole('region', { name: 'أجهزة كنترول الجرافيك' })).toHaveCount(0);
+    expect(deviceRequests).toEqual([]);
     await page.screenshot({ path: info.outputPath('control-workspace.png') });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(download).toBeVisible();
@@ -131,6 +136,45 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     await page.screenshot({ path: info.outputPath('control-workspace-mobile.png') });
     await control.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption('');
     await expect(group).toHaveCount(0);
+    await checkGraphicsDevice(reviewer.page, bulletinId);
+    expect(reviewer.errors).toEqual([]);
     expect(author.errors).toEqual([]);
   } finally { await author.close(); await reviewer.close(); }
 });
+
+async function checkGraphicsDevice(page: Page, bulletinId: string) {
+  const writes: string[] = [];
+  page.on('request', req => {
+    if (req.method() === 'POST' && /\/graphics-control\/devices|\/ograf-handoff/.test(req.url())) writes.push(new URL(req.url()).pathname);
+  });
+  await page.goto('/media/graphics-control');
+  const panel = page.getByRole('region', { name: 'أجهزة كنترول الجرافيك' });
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveAttribute('aria-busy', 'false');
+  const name = panel.getByLabel('اسم الجهاز');
+  if (!await name.isVisible()) await panel.getByRole('button', { name: 'ربط جهاز جديد' }).click();
+  await name.fill('كنترول الاختبار');
+  await panel.getByLabel('نطاق الاتصال').selectOption('lan');
+  await panel.getByLabel('البصمة العامة للجهاز').fill((randomUUID() + randomUUID()).replaceAll('-', ''));
+  await panel.getByRole('button', { name: 'تسجيل الجهاز' }).click();
+  await expect(panel).toContainText('لم يتصل بعد');
+  await page.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption(bulletinId);
+  const assign = panel.getByRole('button', { name: 'تعيين النشرة للجهاز' });
+  const dialog = page.getByRole('alertdialog');
+  await assign.click();
+  await dialog.getByRole('button', { name: 'إلغاء', exact: true }).click();
+  expect(writes).toEqual(['/api/v1/graphics-control/devices']);
+  await assign.click();
+  await dialog.getByRole('button', { name: 'تعيين النشرة', exact: true }).click();
+  await expect(panel).toContainText('نشرة المساء');
+  await page.reload();
+  await expect(panel).toContainText('نشرة المساء');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  for (const action of ['فك تعيين النشرة', 'إلغاء ربط الجهاز']) {
+    await panel.getByRole('button', { name: action, exact: true }).click();
+    await dialog.getByRole('button', { name: action, exact: true }).click();
+    await expect(panel).toContainText(action === 'فك تعيين النشرة' ? 'فُكّ تعيين النشرة' : 'أُلغي ربط الجهاز');
+  }
+  expect(writes.map(path => path.split('/').at(-1))).toEqual(['devices', 'assign', 'assign', 'revoke']);
+}

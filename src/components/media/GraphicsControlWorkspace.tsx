@@ -9,6 +9,7 @@ import { OgrafReadinessPanel } from '../bulletins/OgrafReadinessPanel';
 import { OgrafCueList, useOgrafNames } from '../bulletins/OgrafRundownSummary';
 import { selectOgrafStories, storyCues } from '../bulletins/ografRundownReadiness';
 import { canOpenGraphicsControl } from './graphicsStudioNavigation';
+import { GraphicsControlDevices } from './GraphicsControlDevices';
 
 export function GraphicsControlWorkspace({ user }: { user: User }) {
   useLiveData(['bulletins', 'bulletinStories', 'roles', 'settings', 'users']);
@@ -16,10 +17,10 @@ export function GraphicsControlWorkspace({ user }: { user: User }) {
     return <p dir="rtl" role="status">كنترول الجرافيك غير متاح ضمن صلاحياتك أو محطتك الحالية.</p>;
   }
   const scope = JSON.stringify([user.id, user.stationId, user.departmentId]);
-  return <StationRundown key={scope} scope={scope} station={user.stationId} />;
+  return <StationRundown key={scope} scope={scope} station={user.stationId} user={user} />;
 }
 
-function StationRundown({ station, scope }: { station: string; scope: string }) {
+function StationRundown({ station, scope, user }: { station: string; scope: string; user: User }) {
   const [id, setId] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -62,6 +63,7 @@ function StationRundown({ station, scope }: { station: string; scope: string }) 
     {loading && <p role="status">جارٍ تحميل بيانات النشرات…</p>}
     {error && <p role="alert" className="text-rose-700 dark:text-rose-300">{error}</p>}
     {bulletin && !ready && !loading && <button type="button" className={button} onClick={() => void load(id)}>إعادة تحميل النشرة</button>}
+    <GraphicsControlDevices user={user} bulletin={ready ? bulletin : undefined} stories={stories} />
     {bulletin && ready && <div key={id} className="min-w-0 space-y-3">
       <OgrafControlDownloads bulletin={bulletin} stories={stories} />
       <OgrafReadinessPanel bulletin={bulletin} stories={stories} {...names} />

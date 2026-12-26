@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mapImageSchema } from './mapImage';
 
 const digits = (text: string) => text.replace(/[٠-٩۰-۹]/g, c => String(c.charCodeAt(0) & 15));
 export function amount(raw: string) {
@@ -13,27 +14,33 @@ const point = z.object({
 });
 export const sceneKinds = {
   intro: 'الافتتاح', bars: 'المقارنة', rank: 'الترتيب', trend: 'الاتجاه',
-  figure: 'رقم بارز', quote: 'اقتباس', event: 'محطة زمنية', result: 'النتيجة', end: 'ختام',
+  figure: 'رقم بارز', quote: 'اقتباس', event: 'محطة زمنية', result: 'النتيجة', end: 'ختام', map:'خريطة',
 };
 export const shotSchema = z.object({
-  kind: z.enum(['intro', 'bars', 'rank', 'trend', 'figure', 'quote', 'event', 'result', 'end']),
+  kind: z.enum(['intro', 'bars', 'rank', 'trend', 'figure', 'quote', 'event', 'result', 'end','map']),
+  markers:z.array(z.object({ x:z.number().min(0).max(1), y:z.number().min(0).max(1), label:z.string().trim().min(1).max(28) })).max(8).optional(),
   heading: z.string().max(96), text: z.string().max(300),
   seconds: z.number().int().min(1).max(90), caption: z.string().max(150).optional(),
 });
 export type Shot = z.infer<typeof shotSchema>;
 export const projectSchema = z.object({
+  map: mapImageSchema.optional(),
   shots: z.array(shotSchema).min(1).max(24).optional(),
   storyboard: z.object({ text: z.string().max(6000), source: z.string().max(94), kind: z.enum(['quote','event','end']) }).optional(),
   aspect: z.enum(['16:9','9:16','1:1','4:5']).optional(),
   captions: z.boolean().optional(),
   voiceLevel: z.number().min(0).max(100).optional(),
   voiceStart: z.number().int().min(0).max(89).optional(),
+  voiceSpeed: z.number().min(0.75).max(1.25).optional(),
+  audioCredit: z.string().max(240).optional(),
+  motion: z.enum(['still','gentle','normal']).optional(),
   fade: z.boolean().optional(),
   version: z.literal(1), title: z.string().trim().min(1).max(72), source: z.string().trim().min(1).max(94),
   prompt: z.string().max(1000), duration: z.number().int().min(6).max(90), rows: z.array(point).min(2).max(6),
   style: z.enum(['sea', 'plum', 'blue']), script: z.string().max(1500), volume: z.number().min(0).max(100),
   duck: z.boolean(), sample: z.boolean(), intro: z.string().max(60), outro: z.string().max(60),
-}).refine(p => !p.shots || Math.abs(p.shots.reduce((n, s) => n + s.seconds, 0) - p.duration) < 0.001);
+}).refine(p => !p.shots || (Math.abs(p.shots.reduce((n, s) => n + s.seconds, 0) - p.duration) < 0.001 &&
+  (!p.shots.some(s => s.kind === 'map') || !!p.map)));
 export type Project = z.infer<typeof projectSchema>;
 export const sample: Project = {
   version: 1, title: 'زيارات المكتبة العامة', source: 'سجل المكتبة', sample: true,
@@ -155,7 +162,9 @@ export function fromBrief(p: Project): Project {
   const instruction = plain(first.replace(/«[^»]+»|"[^"]+"/g,''));
   const duration = briefDuration(first,p.duration);
   const charts = requestedCharts(instruction);
-  const title = quoted?.[1] || quoted?.[2] || first.match(/(?:بعنوان|عن|قارن)\s+(.+?)(?=\s+(?:لمدة|مدته|خلال|ثم|في\s+[\d٠-٩])|[،,؛.]|$)/)?.[1]?.trim();
+  const title = quoted?.[1] || quoted?.[2] || first.match(/(?:بعنوان|عن|قارن|يشرح|يوضح)\s+(.+?)(?=\s+(?:لمدة|مدته|خلال\s+[\d٠-٩]+\s+ث|ثم|في\s+[\d٠-٩])|[،,؛.]|$)/)?.[1]?.trim();
+  const motion = /بدون حركة|دون حركة|حركة ثابتة/.test(instruction) ? 'still'
+    : /هادئ|بطيئ|ناعمة|بهدوء/.test(instruction) ? 'gentle' : undefined;
   const aspect = /عمودي|راسي|طولي|9:16/.test(instruction) ? '9:16' : /مربع|1:1/.test(instruction) ? '1:1'
     : /4:5/.test(instruction) ? '4:5' : /افقي|عريض|16:9/.test(instruction) ? '16:9' : undefined;
   const rows: string[][] = [];
@@ -179,6 +188,7 @@ export function fromBrief(p: Project): Project {
   }
   const newContent = fresh || !!narrativeLines.length;
   const next: Project = { ...p, duration, ...(aspect && {aspect}),
+    ...(motion && {motion}),
     title: title || (newContent && p.sample && p.title === sample.title ? '' : p.title),
     ...(fresh && { rows: table(rows), sample: false }),
     source: source || (newContent ? '' : p.source) };
@@ -220,6 +230,7 @@ export function timeline(p: Project) {
 }
 export function captionFor(p: Project, s: Shot) {
   if (s.caption?.trim()) return s.caption;
+  if (s.kind === 'map') return [s.heading || p.title,...(s.markers || []).map(m => m.label)].join(' · ');
   if (s.kind === 'result') return summary(p.rows);
   if (['rank','bars','trend'].includes(s.kind)) return p.rows.map(r => r.name + ' ' + r.value).join('، ');
   return [s.heading || p.title, s.text].filter(Boolean).join(' — ');
@@ -244,6 +255,7 @@ export function planFromText(text: string, kind: 'event' | 'quote' | 'end'): Sho
       const chosen = (Object.keys(sceneKinds) as Shot['kind'][]).find(key => name === key || normalize(sceneKinds[key]) === name)
         ?? (Object.hasOwn(aliases,name) ? aliases[name] : undefined);
       if (!chosen || parts.length > 4) throw Error('راجع نوع المشهد وترتيب الحقول في السطر ' + (i+1) + '.');
+      if (chosen === 'map') throw Error('اختر نوع خريطة في محرّر المشهد وأرفق صورة مرخّصة.');
       const seconds = weight ? Number(digits(weight)) : Math.min(7, Math.max(3, Math.ceil(copy.length / 16)));
       if ((weight && !/^\d+$/.test(digits(weight))) || !Number.isInteger(seconds) || seconds < 1 || seconds > 90) {
         throw Error('استخدم ثواني كاملة من ١ إلى ٩٠ لكل مشهد.');

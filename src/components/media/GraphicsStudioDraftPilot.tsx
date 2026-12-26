@@ -7,6 +7,7 @@ import { parseOgrafTemplateDocument, type OgrafTemplateDocument } from '../../sh
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
 import { newId } from '../../shared/ids';
 import { GraphicsTemplateEditor, lowerThird } from './GraphicsTemplateEditor';
+import { useDesignerTools } from './GraphicsDesignerTools';
 import { ApiError } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { listGraphicsDrafts, manageGraphicsDraft, openGraphicsDraft, saveGraphicsDraft, type GraphicsChange,
@@ -24,10 +25,12 @@ function starterSession(): Session {
   return { id: newId('graphics'), nonce: newId('native'), revision: 0, source: JSON.stringify(lowerThird()) };
 }
 
-export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, graphicsLeave, onOpenBreaking }: {
+export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, graphicsLeave, onOpenBreaking, preferenceKey }: {
+  preferenceKey?: string;
   studioUrl?: string; reviewer?: GraphicsReviewer; graphicsLeave: RefObject<(() => Promise<boolean>) | null>; onOpenBreaking?: () => void;
 }) {
   const { isMidone } = useUiStyle();
+  const tools = useDesignerTools(preferenceKey);
   const [studioUrl, setStudioUrl] = useState(developmentUrl);
   const origin = studioUrl ? new URL(studioUrl).origin : '';
   const [template, setTemplate] = useState<OgrafTemplateDocument | undefined>(lowerThird);
@@ -370,7 +373,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         <small>معاينة محلية · خارج الهواء</small>
       </div>}
       {error && <p role="alert">{error}</p>}
-      <GraphicsTemplateEditor key={session.nonce} doc={template} dirty={dirty || !session.revision} busy={busy || !ready}
+      <GraphicsTemplateEditor key={session.nonce} doc={template} tools={tools} dirty={dirty || !session.revision} busy={busy || !ready}
       expanded={fullScreen} onExpand={typeof document !== 'undefined' && document.fullscreenEnabled ? () => void toggleFullScreen() : undefined}
       previewStatus={status || (session.revision ? 'مراجعة ' + session.revision : 'مسودة جديدة')} onReviewSlot={fullScreen ? undefined : setReviewSlot}
       onChange={value => { setTemplate(value); setStatus(session.source === JSON.stringify(value) ? '' : 'تعديلات غير محفوظة'); setError(''); }}
