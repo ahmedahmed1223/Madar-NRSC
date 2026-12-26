@@ -7,7 +7,7 @@ import { isAbsolute, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { openBroker } from './isolated-channel.mjs';
 const build = '218385a1d9d8c59ca439fb5941b490b224991cc3';
-const image = 'mcr.microsoft.com/playwright@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579';
+const image = 'mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199';
 const [queue, stage] = process.argv.slice(2);
 if (!queue || !stage || !isAbsolute(queue) || !isAbsolute(stage) || stage.includes(',') || queue.startsWith(stage) ||
     (await readFile(join(stage, 'revision'), 'utf8')).trim() !== build) {
