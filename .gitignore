@@ -1,6 +1,12 @@
 node_modules/
 .npm-cache/
 .impeccable-runtime/
+# Local verification copies, release bundles and user attachments
+/tmp/
+/artifacts/
+/.codex-attachments/
+/.superpowers/
+
 build/
 !src/build/
 !src/build/offlineAirManifest.ts
