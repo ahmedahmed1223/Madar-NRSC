@@ -50,7 +50,7 @@ export function ApprovedOgrafPicker({ value, onChange, editable, instances }: {
     {!editable && value && <p className="text-xs text-slate-600">قالب مثبت · مراجعة {value.revision}</p>}
     <p className="text-xs text-slate-600">يحفظ الاختيار إصدار القالب ثابتًا ولا يعرضه على الهواء.</p>
   </fieldset>
-  {instances && (editable || instances.items.length > 0) &&
+  {instances && (editable || instances.items.length > 0 || instances.primaryCue) &&
     <OgrafInstancesEditor {...instances} editable={editable} list={list} />}
   </>;
 }

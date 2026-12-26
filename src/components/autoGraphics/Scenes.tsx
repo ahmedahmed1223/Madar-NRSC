@@ -2,7 +2,8 @@ import { useContext, useState } from 'react';
 import { AssistantEntryContext } from '../aiWorkspace/AssistantEntry';
 import { AssistantScenes } from './AiNarration';
 import { ArrowDown, ArrowUp, Copy, Download, Plus, Trash2 } from 'lucide-react';
-import { planFromText, sceneKinds, subtitles, timeline, type Project, type Shot } from './project';
+import { storyboardPlan, sceneKinds, subtitles, timeline, type Project, type Shot } from './project';
+import { PlanReview } from './DataPanel';
 import { download } from './transport';
 import { confirmDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
@@ -18,6 +19,7 @@ export function Scenes({ p, update, seek, time }: Props) {
   }
   const [error, setError] = useState('');
   const [openNews, setOpenNews] = useState(false);
+  const [review, setReview] = useState<{ base: Project; draft: Project }>();
   const assistant = useContext(AssistantEntryContext);
   const viewer = apiService.getCurrentUser();
   const canRead = viewer && RbacService.canOpenScreen(viewer, 'news') && RbacService.hasPermission(viewer, 'news.view');
@@ -46,7 +48,9 @@ export function Scenes({ p, update, seek, time }: Props) {
   function propose() {
     const prompt = [
       'أعد مسودة فيديو عربي مدته ' + p.duration + ' ثانية. قسّم الفكرة إلى مشاهد قصيرة دون اختلاق حقائق أو أرقام.',
-      'أعد حتى ١٢ سطرًا فقط، كل سطر على هيئة عنوان قصير | نص المشهد. لا تتجاوز ٣٠٠ حرف في السطر.',
+      'أعد حتى ' + Math.min(12,p.duration) + ' سطرًا فقط دون ترقيم أو تنسيق، كل سطر على هيئة نوع | عنوان قصير | نص المشهد | الثواني.',
+      'ابدأ بافتتاح ثم استخدم الأنواع المناسبة من محطة زمنية، اقتباس، رقم بارز، ختام. لا تنسب اقتباسًا من عندك.',
+      'لا تتجاوز ٣٠٠ حرف في السطر. اجعل المدد ثواني كاملة موجبة مجموعها ' + p.duration + '.',
       'الفكرة: ' + p.prompt, text.trim(),
     ].join('\n');
     window.dispatchEvent(new CustomEvent('madar:open-unified-assistant', { detail: { text: prompt } }));
@@ -56,16 +60,10 @@ export function Scenes({ p, update, seek, time }: Props) {
       confirmLabel: 'استبدال النص', cancelLabel: 'إلغاء', focusCancel: true })) return;
     stage({ text: next, source: origin });
   }
-  async function importText() {
+  function importText() {
     try {
-      const lines = planFromText(text, kind);
-      if (!source.trim()) throw Error('اكتب مصدر المادة ليظهر في الفيديو.');
-      if (!await confirmDialog({ title: 'اعتماد ترتيب المشاهد الجديد؟',
-        message: 'سيحل ترتيب من ' + (lines.length + 1) + ' مشاهد محل الحالي، ويصبح مرجع النص مصدر الفيديو. يبقى نص التعليق المخصص والصوت المرفق، فراجع مطابقتهما.',
-        confirmLabel: 'إنشاء المشاهد', cancelLabel: 'العودة' })) return;
-      apply([{ kind: 'intro', heading: '', text: '', seconds: 4 }, ...lines], 0,
-        { title: p.sample ? (lines[0].heading && !lines[0].heading.startsWith('المحطة ') ? lines[0].heading : source.trim()).slice(0,72) : p.title,
-          source: source.trim() });
+      setReview({ base:p, draft:storyboardPlan(p) });
+      setError('');
     } catch (e) { setError(e instanceof Error ? e.message : 'راجع النص.'); }
   }
   return <details className="ag-options">
@@ -110,6 +108,7 @@ export function Scenes({ p, update, seek, time }: Props) {
             <option value="event">تسلسل زمني</option><option value="quote">اقتباسات</option><option value="end">ملخص مصوّر</option>
           </select></label>
           <label>النص أو مسودة المساعد<textarea rows={4} maxLength={6000} placeholder="كل سطر مشهد. افصل العنوان عن النص بعلامة |" value={text} onChange={e => stage({ text: e.target.value })}/></label>
+          <small>للتنويع، اكتب النوع والعنوان والنص والثواني مثل «اقتباس | مريم | أحبّ القراءة | ٥». تُوزّع المدد لتناسب {p.duration} ثانية.</small>
           {assistant && <>
             <button type="button" disabled={!text.trim() && !p.prompt.trim() || text.length > 4600} onClick={propose}>تحضير طلب للمساعد</button>
             <small>تُنسخ الفكرة والنص إلى مسودة محادثة مدار. راجع الطلب قبل الإرسال، ثم استورد الرد هنا وراجع المصدر.</small>
@@ -117,7 +116,13 @@ export function Scenes({ p, update, seek, time }: Props) {
           </>}
           <label>مرجع النص<input maxLength={94} value={source} onChange={e => stage({ source: e.target.value })}/></label>
           <small>راجع صحة المعلومات وحقوق الاستخدام. تُستخدم السطور كما كتبتها دون طلب مدفوع.</small>
-          <button type="button" disabled={!text.trim()} onClick={() => void importText()}>استبدال المشاهد بعد التأكيد</button>
+          <button type="button" disabled={!text.trim()} onClick={importText}>مراجعة المشاهد قبل الاستبدال</button>
+          {review?.base === p && <PlanReview draft={review.draft} cancel={() => setReview(undefined)}
+            apply={next => {
+              update({ ...next, storyboard: { ...storyboard, source: next.source } });
+              setReview(undefined);
+              seek((next.shots?.[0].seconds ?? 1) / 2);
+            }}/>}
         </div>
       </details>
     </div>

@@ -5,6 +5,7 @@ import { StoryGraphicsPreview } from '../../src/components/bulletins/StoryGraphi
 import type { ApprovedDefinition } from '../../src/components/bulletins/ApprovedOgrafFields';
 import type { OgrafInstance } from '../../src/shared/ografInstances';
 import { OgrafInstancesEditor } from '../../src/components/bulletins/OgrafInstancesEditor';
+import { OgrafSequence } from '../../src/components/bulletins/OgrafSequence';
 import { adjustTiming, timingConflicts } from '../../src/components/bulletins/OgrafTimingTrack';
 import { graphicFieldChoices, linkedGraphicVideos, sourceValue } from '../../src/components/bulletins/ografInstanceDraft';
 import { OgrafCueList } from '../../src/components/bulletins/OgrafRundownSummary';
@@ -75,6 +76,22 @@ it('marks the affected editor row when a timed primary cue occupies layer zero',
   }));
   expect(html).toContain('القالب الأساسي على الطبقة 0');
   expect(html).toContain('تعارض على الطبقة');
+});
+
+it('renders the timed primary under the additional cues and excludes hidden/manual cues from rehearsal', () => {
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  try {
+    const primary = { ...item, id: 'primary', startMs: 0, durationMs: 5000, layer: 0,
+      values: [{ key: 'guest', text: 'الاسم الأساسي' }] };
+    const extra = { ...item, startMs: 0, durationMs: 2000 };
+    const html = renderToStaticMarkup(createElement(OgrafSequence, { primary, items: [
+      extra, { ...item, id: 'hidden', hidden: true }, { ...item, id: 'manual', startMs: undefined },
+    ], definitions: { 'candidate:3': definition } }));
+    expect(html).toContain('2 عناصر مؤقّتة');
+    expect(html).toContain('max="5000"');
+    expect(html).toContain('الاسم الأساسي');
+    expect(html.indexOf('ليلى مراد')).toBeGreaterThan(html.indexOf('الاسم الأساسي'));
+  } finally { vi.unstubAllGlobals(); }
 });
 
 it('preserves duration on move and start on resize, including clip edges', () => {

@@ -270,11 +270,20 @@ namespace MadarGraphics
             if (target >= 0 && target < queue.Items.Count) queue.SelectedIndex = target;
         }
 
-        private static string LabelOf(Cue cue)
+        private static string LabelOf(Cue cue, Dictionary<string,string> values = null, bool full = false)
         {
+            values = values ?? cue.Values;
             string text = cue.Title;
-            if (cue.Values.Count != 0) text += " · " + String.Join(" · ", cue.Values.Values);
-            if (text.Length > 150) text = text.Substring(0, Char.IsHighSurrogate(text[149]) ? 149 : 150) + "…";
+            // Resolve missing optional bindings per layer, just as Renderer does.
+            foreach (Dictionary<string,object> layer in (System.Collections.IList)cue.Doc["layers"])
+            {
+                if (!layer.ContainsKey("field")) continue;
+                string field = (string)layer["field"], value;
+                if (!values.TryGetValue(field,out value)) value = (string)layer["value"];
+                text += full ? "\r\n" + (cue.Fields[field].Label ?? field) + "  ·  " + value : " · " + value;
+                if (!full && text.Length > 150)
+                    return text.Substring(0, Char.IsHighSurrogate(text[149]) ? 149 : 150) + "…";
+            }
             return text;
         }
 
@@ -306,7 +315,7 @@ namespace MadarGraphics
                     ? "تحديث جاهز · يمكن تطبيقه بعد انتهاء البروفة." : session.Message;
                 connection.ForeColor = session.Offline || !session.Following || (!session.CanStart && session.Pending == null) ? Red : Mint;
             }
-            previewInfo.Text = Selected == null ? "" : (draft == null ? "" : "تعديل محلي · ") + "الطبقة " + Selected.Layer + "  ·  " + LabelOf(Selected);
+            previewInfo.Text = Selected == null ? "" : (draft == null ? "" : "تعديل محلي · ") + "الطبقة " + Selected.Layer + "  ·  " + LabelOf(Selected,draft);
             previewCounter.Text = Selected == null ? "00:00.00" : Selected.Duration == 0 ? "مستمر" : TimeLabel(Selected.Duration);
             if (Active) status.Text = timed ? "تتابع الخبر يعمل · الإيقاف الشامل باستخدام Esc" :
                 occupied ? "الطبقة مشغولة · أخرجها قبل تشغيل عنصر آخر عليها." : "يمكن إدخال عنصر على طبقة أخرى.";
@@ -339,16 +348,44 @@ namespace MadarGraphics
             else { layers.SelectedItem = running[0].Cue.Layer; PushScene(); RefreshControls(); TickPlayback(); }
         }
 
+        // Modal dialogs own the keyboard. Forward the first Esc to the same
+        // emergency stop used in the main window before cancelling the dialog.
+        private sealed class OperatorDialog : Form
+        {
+            private readonly ControlWindow controller;
+            internal OperatorDialog(ControlWindow owner) { controller = owner; }
+            internal void EmergencyStop()
+            {
+                if (controller.Active || controller.physical) controller.StopPlayback("أُوقف العرض من نافذة التحكم.");
+                DialogResult = DialogResult.Cancel;
+            }
+            protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+            {
+                if (keyData == Keys.Escape) { EmergencyStop(); return true; }
+                return base.ProcessCmdKey(ref msg,keyData);
+            }
+        }
+
+        private Button DialogStop(OperatorDialog dialog)
+        {
+            var button = Action("إيقاف الكل  Esc");
+            Accent(button,Rgb(0xb23551));
+            button.Enabled = Active || physical;
+            button.Click += delegate { dialog.EmergencyStop(); };
+            return button;
+        }
+
         private void EditPreview()
         {
             if (Selected == null || Selected.Fields.Count == 0) return;
-            using (var dialog = new Form { Text = "نصوص البروفة المحلية", StartPosition = FormStartPosition.CenterParent,
+            using (var dialog = new OperatorDialog(this) { Text = "نصوص البروفة المحلية", StartPosition = FormStartPosition.CenterParent,
                 RightToLeft = RightToLeft.Yes, RightToLeftLayout = true, Font = Font, BackColor = Ink,
                 ClientSize = new Size(580, Math.Min(580, 132 + 52 * Selected.Fields.Count)), MinimizeBox = false, MaximizeBox = false })
             {
                 var layout = Grid(new[] { -100 }, new[] { 62,-100,54 });
                 dialog.Controls.Add(layout);
-                layout.Controls.Add(Caption("التعديل للمعاينة والدخول اليدوي فقط. يُحذف عند اختيار عنصر آخر، ولا يغيّر النشرة أو الخرج الجاري."),0,0);
+                var hint = Caption("التعديل للمعاينة والدخول اليدوي فقط. يُحذف عند اختيار عنصر آخر، ولا يغيّر النشرة أو الخرج الجاري.");
+                layout.Controls.Add(hint,0,0);
                 var area = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
                 layout.Controls.Add(area,0,1);
                 var inputs = new Dictionary<string,TextBox>();
@@ -367,7 +404,7 @@ namespace MadarGraphics
                     row.Controls.Add(input,1,0);
                     area.Controls.Add(row);
                 }
-                var buttons = Grid(new[] { -35,-35,-30 }, new[] { -100 });
+                var buttons = Grid(new[] { -27,-26,-19,-28 }, new[] { -100 });
                 var save = Action("معاينة التعديل");
                 Accent(save, Signal);
                 var reset = Action("استعادة الأصل");
@@ -383,7 +420,8 @@ namespace MadarGraphics
                         if (value.Length == 0 && !field.Required) continue;
                         if (!field.Accepts(value))
                         {
-                            MessageBox.Show(dialog,"راجع " + pair.Value.AccessibleName + " · الطول من " + Math.Max(1,field.Min) + " إلى " + field.Max);
+                            hint.ForeColor = Red;
+                            hint.Text = "راجع " + pair.Value.AccessibleName + " · الطول من " + Math.Max(1,field.Min) + " إلى " + field.Max;
                             pair.Value.Focus();
                             return;
                         }
@@ -393,6 +431,7 @@ namespace MadarGraphics
                 buttons.Controls.Add(save,0,0);
                 buttons.Controls.Add(reset,1,0);
                 buttons.Controls.Add(cancel,2,0);
+                buttons.Controls.Add(DialogStop(dialog),3,0);
                 layout.Controls.Add(buttons,0,2);
                 var result = dialog.ShowDialog(this);
                 if (result == DialogResult.Retry) draft = null;
@@ -406,27 +445,61 @@ namespace MadarGraphics
             }
         }
 
+        private bool ConfirmPlayback(string message, string details)
+        {
+            using (var dialog = new OperatorDialog(this) { Text = "مراجعة الدخول إلى الخرج", StartPosition = FormStartPosition.CenterParent,
+                RightToLeft = RightToLeft.Yes, RightToLeftLayout = true, Font = Font, BackColor = Ink,
+                ClientSize = new Size(640,330), MinimumSize = new Size(540,300), MinimizeBox = false })
+            {
+                var layout = Grid(new[] { -100 },new[] { 105,-100,54 });
+                layout.Padding = new Padding(10);
+                dialog.Controls.Add(layout);
+                var heading = Caption(message);
+                heading.ForeColor = physical ? Red : Pale;
+                layout.Controls.Add(heading,0,0);
+                var summary = new TextBox { ReadOnly=true, Multiline=true, Dock=DockStyle.Fill, BackColor=Card,
+                    ScrollBars=ScrollBars.Vertical, ForeColor=Color.White, AccessibleName="محتوى الخرج", Text=details };
+                layout.Controls.Add(summary,0,1);
+                var buttons = Grid(new[] { -34,-33,-33 },new[] { -100 });
+                var confirm = Action("تأكيد الدخول");
+                Accent(confirm,Signal);
+                confirm.DialogResult = DialogResult.OK;
+                var cancel = Action("إلغاء");
+                cancel.DialogResult = DialogResult.Cancel;
+                dialog.CancelButton = cancel;
+                buttons.Controls.Add(confirm,0,0);
+                buttons.Controls.Add(cancel,1,0);
+                buttons.Controls.Add(DialogStop(dialog),2,0);
+                layout.Controls.Add(buttons,0,2);
+                dialog.Shown += delegate { cancel.Focus(); };
+                return dialog.ShowDialog(this) == DialogResult.OK;
+            }
+        }
+
         private void BeginPlayback(bool all)
         {
             if (Selection == null || !Allowed || (all ? !sequence.Enabled : !take.Enabled)) return;
             var batch = all ? Selection.Story.Cues.FindAll(c => c.Start >= 0) : new List<Cue> { Selected };
             if (batch.Count == 0) return;
-            string message = (all ? "تشغيل كل عناصر الخبر المؤقّتة في «" + Selection.Story.Title + "» (" + batch.Count + ")" :
-                "إدخال «" + LabelOf(Selected) + "» على الطبقة " + Selected.Layer) +
+            var confirmedValues = all ? null : new Dictionary<string,string>(draft ?? Selected.Values);
+            string message = (all ? "تشغيل كل عناصر الخبر المؤقّتة (" + batch.Count + ")" :
+                "إدخال العنصر على الطبقة " + Selected.Layer) +
                 " على " + (feed == null ? screens.Text : feed.Name) + "؟\n" +
                 (physical ? "هذا مخرج فعلي. تحقق من عزل المسار. " : "") + "اضغط Esc لإيقافها.";
+            var details = new System.Text.StringBuilder(Selection.Story.Title);
+            foreach (var cue in batch)
+                details.Append("\r\n\r\nالطبقة ").Append(cue.Layer).Append(" · ").Append(LabelOf(cue,confirmedValues,true));
             var confirmedFeed = feed;
             bool offline = session != null && session.Offline;
             if (draft != null) message += "\nباستخدام النصوص المحلية المعدّلة في المعاينة.";
             if (offline) message += "\nالاتصال مقطوع. ستستخدم آخر نسخة محلية وقد تكون قديمة.";
-            if (MessageBox.Show(this, message, "تأكيد البروفة المحلية", MessageBoxButtons.OKCancel,
-                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) != DialogResult.OK) return;
+            if (!ConfirmPlayback(message,details.ToString())) return;
             if (!Allowed || feed != confirmedFeed || (session != null && session.Offline && !offline)) { RefreshControls(); return; }
-            StartConfirmed(batch, all);
+            StartConfirmed(batch, all, confirmedValues);
         }
 
         // Called only after the local confirmation. The selection is never a playback clock.
-        internal void StartConfirmed(List<Cue> batch, bool all)
+        internal void StartConfirmed(List<Cue> batch, bool all, Dictionary<string,string> confirmedValues = null)
         {
             if (blocked || !Allowed || (physical && !CanArm) || (feed != null && !feed.Ready) || batch.Count == 0 || timed || (all && Active) || (!all && (batch.Count != 1 ||
                 running.Exists(r => r.Cue.Layer == batch[0].Layer)))) return;
@@ -447,7 +520,7 @@ namespace MadarGraphics
                 {
                     completed.Remove(cue);
                     long start = all ? cue.Start : at;
-                    running.Add(new Run { Cue = cue, Values = all || draft == null ? cue.Values : draft,
+                    running.Add(new Run { Cue = cue, Values = all ? cue.Values : confirmedValues ?? cue.Values,
                         Begin = start, End = cue.Duration == 0 ? Int64.MaxValue : start + cue.Duration });
                 }
                 running.Sort((a, b) => a.Cue.Layer.CompareTo(b.Cue.Layer));
@@ -524,7 +597,7 @@ namespace MadarGraphics
             if (physical) CloseOutput();
             else PushScene();
             RefreshControls();
-            status.Text = reason;
+            status.Text = blocked ? "تعذّر تأكيد فصل المخرج. افحص الجهاز قبل إعادة تشغيل البرنامج." : reason;
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

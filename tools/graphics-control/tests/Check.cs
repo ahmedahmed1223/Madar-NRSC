@@ -79,7 +79,7 @@ namespace MadarGraphics {
         }
         static void CheckBrowser(bool interactive) {
             if (IntPtr.Size == 8) Require(System.Runtime.InteropServices.Marshal.SizeOf(typeof(NdiOutput.Video)) == 72);
-            using (var engine = new FrameOutput(() => new BrowserOutput()))
+            using (var engine = new FrameOutput(token => new BrowserOutput()))
             using (var browser = new WebClient { Proxy = null }) {
                 Require(SpinWait.SpinUntil(()=>engine.Ready,5000));
                 string url = engine.Address;
@@ -183,6 +183,7 @@ namespace MadarGraphics {
                 Require(rejected);
             }
             Application.EnableVisualStyles();
+            SafetyChecks.Run(args[0]);
             using (var dialog = new TransferDialog())
             using (var window = new ControlWindow()) {
                 window.Opacity = 0;

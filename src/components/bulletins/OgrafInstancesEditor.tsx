@@ -22,6 +22,7 @@ export type InstancesProps = {
   items: OgrafInstance[];
   duration?: number;
   primaryTiming?: PrimaryTiming;
+  primaryCue?: OgrafInstance | null;
   workspace?: StoryGraphicsWorkspace;
   onChange: (items: OgrafInstance[]) => void;
   onReadiness: (check: GraphicCheck) => void;
@@ -61,7 +62,7 @@ export function useDefinitions(references: ApprovedOgrafReference[]) {
   return { definitions, retry };
 }
 
-export function OgrafInstancesEditor({ items, onChange, context, type, programId, sources, duration, primaryTiming, editable, list, onReadiness, workspace }:
+export function OgrafInstancesEditor({ items, onChange, context, type, programId, sources, duration, primaryTiming, primaryCue, editable, list, onReadiness, workspace }:
   InstancesProps & { editable: boolean; list?: GraphicsLibraryItem[] }) {
   const [activeId, setActiveId] = useState<string>();
   const [choice, setChoice] = useState('');
@@ -79,7 +80,8 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
     item.templateId === currentTemplate.templateId && item.revision > currentTemplate.revision).sort((a,b) => b.revision - a.revision)[0];
   const initialSources = { ...sources, mappings: chosen?.editorial?.mappings };
   const ref = chosen && { candidateId: chosen.id, revision: chosen.revision };
-  const { definitions, retry } = useDefinitions([...items.map(item => item.reference), ...(ref ? [ref] : [])]);
+  const { definitions, retry } = useDefinitions([...items.map(item => item.reference),
+    ...(primaryCue ? [primaryCue.reference] : []), ...(ref ? [ref] : [])]);
   const chosenFields = ref && definitions[keyOf(ref)]?.fields;
   const definition = selected && definitions[keyOf(selected.reference)];
   const error = ografTimingError(items, duration, primaryTiming);
@@ -135,7 +137,8 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
       </button>
     </div>;
   const messages = <>
-    {((ref && definitions[keyOf(ref)] === null) || items.some(item => definitions[keyOf(item.reference)] === null)) &&
+    {((ref && definitions[keyOf(ref)] === null) || (primaryCue && definitions[keyOf(primaryCue.reference)] === null) ||
+      items.some(item => definitions[keyOf(item.reference)] === null)) &&
       <p role="alert" className="text-amber-800">تعذّر تحميل بعض القوالب. تبقى قيمها محفوظة.{' '}
         <button type="button" onClick={retry} className="min-h-10 underline">إعادة تحميل القوالب</button>
       </p>}
@@ -143,7 +146,12 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
       <p role="status">جارٍ تحميل الحقول…</p>}
     {error && <p role="alert" className="text-rose-700">{error}</p>}
   </>;
-  const sequence = !error && readiness === 'complete' && <OgrafSequence items={items} definitions={definitions} />;
+  const primaryFields = primaryCue && definitions[keyOf(primaryCue.reference)]?.fields;
+  const primaryReady = primaryCue === undefined || (primaryCue && primaryFields &&
+    ografEditorialValuesMatch({ mode: 'static', values: primaryCue.values }, primaryFields, true));
+  const sequence = !error && readiness === 'complete' && (primaryReady
+    ? <OgrafSequence items={items} primary={primaryCue ?? undefined} definitions={definitions} />
+    : <p>تحقّق من حقول القالب الأساسي وتوقيته قبل بروفة التتابع.</p>);
   const rows = selected &&
       <ol className="max-h-72 space-y-1 overflow-y-auto">
         {items.map((item, i) => {

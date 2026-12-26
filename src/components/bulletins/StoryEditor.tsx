@@ -57,6 +57,7 @@ import { parseOgrafTimeMs } from '../../shared/ografTime';
 import { StoryOgrafEditor } from './StoryOgrafEditor';
 import { ApprovedOgrafPicker } from './ApprovedOgrafPicker';
 import { useOgrafInstances } from './ografInstanceDraft';
+import { primaryOgrafLayer, type OgrafInstance } from '../../shared/ografInstances';
 import { FilterTabs } from '../common/FilterTabs';
 import { NewsMediaTimeline } from '../news/NewsMediaTimeline';
 import type { TimelineSource } from '../news/NewsTimelinePreview';
@@ -395,6 +396,14 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     grafStart === null || grafEnd === null || grafStart >= grafEnd || grafEnd > grafLimit);
   const primaryTiming = approvedOgraf && !invalidGrafTime && grafStart !== null && grafEnd !== null
     ? { mode: 'timed' as const, inMs: grafStart, outMs: grafEnd } : undefined;
+  // A preview-only cue uses the same implicit layer and trimmed values as the handoff.
+  const primaryCue = useMemo<OgrafInstance | null | undefined>(() => {
+    if (!approvedOgraf || grafDraft?.mode !== 'timed') return undefined;
+    if (invalidGrafTime || grafStart === null || grafEnd === null) return null;
+    return { id: 'primary', reference: approvedOgraf, layer: primaryOgrafLayer, hidden: false,
+      startMs: grafStart, durationMs: grafEnd - grafStart,
+      values: grafDraft.values.map(v => ({ ...v, text: v.text.trim() })).filter(v => v.text) };
+  }, [approvedOgraf, grafDraft, invalidGrafTime, grafStart, grafEnd]);
   const invalidGraphic = !!ografCueError(outgoingOgraf, parsedClipSeconds, hasOgrafClip) ||
     graphics.some(graphic => graphic.lines.some((line, i) => graphicFieldValueError(graphic.fieldTypes?.[i], line)));
   const primaryCheck = invalidGraphic || (studioPilot && approvedOgraf && invalidGrafTime) ? 'incomplete'
@@ -1135,7 +1144,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           {hasGraphicsTab && isOpen && <div id="story-studio-graphics" tabIndex={-1} className={graphicsView ? 'flex min-w-0 flex-col gap-3' : 'space-y-4'}>
             <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, storyId])}
               value={approvedOgraf} onChange={selectApprovedOgraf} editable={mayChooseStudio && !saving}
-              instances={{ ...instances.props, context: 'story', type, duration: instanceDuration, primaryTiming,
+              instances={{ ...instances.props, context: 'story', type, duration: instanceDuration, primaryTiming, primaryCue,
                 workspace: graphicsView ? {
                   uploadId: meta.clip && !clip?.deletedAt && !clip?.privateMessageMedia ? ografUploadId : undefined,
                   editClip: meta.clip && mayChooseStudio ? () => showStoryField('#story-media') : undefined,

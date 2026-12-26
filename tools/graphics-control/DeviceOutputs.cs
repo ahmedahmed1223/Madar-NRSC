@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace MadarGraphics
 {
@@ -49,22 +50,26 @@ namespace MadarGraphics
             if (address == IntPtr.Zero) throw new EntryPointNotFoundException();
             return (T)(object)Marshal.GetDelegateForFunctionPointer(address,typeof(T));
         }
-        internal NdiOutput()
+        internal NdiOutput(CancellationToken token)
         {
             if (!Installed) throw new FileNotFoundException();
             try
             {
+                token.ThrowIfCancellationRequested();
                 library = LoadLibraryEx(Runtime,IntPtr.Zero,0x100|0x800);
                 if (library == IntPtr.Zero) throw new DllNotFoundException();
                 send = Function<Send>("send_send_video_v2");
                 destroy = Function<Destroy>("send_destroy");
                 shutdown = Function<Shutdown>("destroy");
                 var create = Function<Create>("send_create");
+                token.ThrowIfCancellationRequested();
                 initialized = Function<Init>("initialize")() != 0;
                 if (!initialized) throw new InvalidOperationException();
                 name = Marshal.StringToHGlobalAnsi("Madar Graphics");
                 var config = new Settings { Name = name };
+                token.ThrowIfCancellationRequested();
                 source = create(ref config);
+                token.ThrowIfCancellationRequested();
                 if (source == IntPtr.Zero) throw new InvalidOperationException();
             }
             catch { Dispose(); throw; }
@@ -138,8 +143,9 @@ namespace MadarGraphics
         public int Interval { get { return 40; } }
         internal static bool Installed { get { return Environment.Is64BitProcess && File.Exists(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Blackmagic Design\Blackmagic Desktop Video\DeckLinkAPI64.dll")); } }
-        private static Card Find(string wanted,List<string> names)
+        private static Card Find(string wanted,List<string> names,CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             if (!Installed) throw new FileNotFoundException();
             var iterator = (Iterator)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("ba6c6f44-6da5-4dce-94aa-ee2d1372a676"),true));
             Card selected = null;
@@ -147,6 +153,7 @@ namespace MadarGraphics
             {
                 for (int n=0; n<64; n++)
                 {
+                    token.ThrowIfCancellationRequested();
                     Card card;
                     iterator.Next(out card);
                     if (card == null) break;
@@ -185,19 +192,22 @@ namespace MadarGraphics
         internal static string[] Available()
         {
             var devices = new List<string>();
-            Find(null,devices);
+            Find(null,devices,CancellationToken.None);
             return devices.ToArray();
         }
-        internal SdiOutput(string target)
+        internal SdiOutput(string target,CancellationToken token)
         {
-            device = Find(target,null);
+            device = Find(target,null,token);
             if (device == null) throw new InvalidOperationException();
             try
             {
                 var output = (Output)device;
+                token.ThrowIfCancellationRequested();
                 output.EnableVideoOutput(Hd25,0);
                 enabled = true;
+                token.ThrowIfCancellationRequested();
                 output.CreateVideoFrame(Width,Height,Stride,Bgra,0,out image);
+                token.ThrowIfCancellationRequested();
                 Name = "SDI · " + target + " · 1080p25";
             }
             catch { Dispose(); throw; }

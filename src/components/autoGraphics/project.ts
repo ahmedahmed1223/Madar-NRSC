@@ -27,6 +27,7 @@ export const projectSchema = z.object({
   aspect: z.enum(['16:9','9:16','1:1','4:5']).optional(),
   captions: z.boolean().optional(),
   voiceLevel: z.number().min(0).max(100).optional(),
+  voiceStart: z.number().int().min(0).max(89).optional(),
   fade: z.boolean().optional(),
   version: z.literal(1), title: z.string().trim().min(1).max(72), source: z.string().trim().min(1).max(94),
   prompt: z.string().max(1000), duration: z.number().int().min(6).max(90), rows: z.array(point).min(2).max(6),
@@ -73,18 +74,131 @@ export async function readTable(file: File) {
   return table((await file.text()).trim().split(/\r?\n/).map(line => line.split(/[;\t,،]/)));
 }
 
-// Deterministic local instructions. Never infer missing source numbers.
+// Reserve one second per shot, then distribute whole seconds by largest remainder.
+export function fitDuration(shots: Shot[], duration: number): Shot[] {
+  if (!Number.isInteger(duration) || duration < 6 || duration > 90) throw Error('اختر مدة من ٦ إلى ٩٠ ثانية كاملة.');
+  if (!shots.length || shots.length > duration) throw Error('المدة أقصر من عدد المشاهد. زِدها أو اختصر المشاهد.');
+  const total = shots.reduce((n,s) => n + s.seconds, 0);
+  if (total === duration) return shots;
+  const weights = shots.map(s => s.seconds * (duration - shots.length));
+  const seconds = weights.map(w => 1 + Math.floor(w / total));
+  const left = duration - seconds.reduce((sum,s) => sum+s,0);
+  weights.map((w,i) => ({ i, remainder: w % total })).sort((a,b) => b.remainder - a.remainder)
+    .slice(0,left).forEach(({i}) => { seconds[i]++; });
+  return shots.map((s,i) => ({ ...s, seconds: seconds[i] }));
+}
+
+const plain = (s: string) => digits(s).replace(/[\u064B-\u065F\u0640]/gu,'').replace(/[أإآ]/g,'ا').toLowerCase();
+const wordSeconds: Record<string,number> = {
+  ست: 6, سبع: 7, ثمان: 8, ثماني: 8, تسع: 9, عشر: 10, خمسعشرة: 15, عشرين: 20, عشرون: 20,
+  ثلاثين: 30, ثلاثون: 30, اربعين: 40, اربعون: 40, خمسين: 50, خمسون: 50, ستين: 60, ستون: 60,
+};
+const durationPattern = new RegExp('(نصف\\s+دقيقة|دقيقة\\s+ونصف|دقيقة|(?:-?\\d+(?:[.٫]\\d+)?|' +
+  Object.keys(wordSeconds).join('|').replace('خمسعشرة','خمس\\s+عشرة') + ')\\s*(?:ثواني?|ثانية|دقائق|دقيقة|s\\b|ث(?=\\s|$)))', 'gu');
+export function briefDuration(instruction: string, fallback: number) {
+  const text = plain(instruction.replace(/«[^»]+»|"[^"]+"/g,'')).replace(/ثانيه/g,'ثانية').replace(/دقيقه/g,'دقيقة');
+  const parts = [...text.matchAll(durationPattern)];
+  if (!parts.length) return fallback;
+  const seconds = parts.map(([part]) => {
+    if (part.startsWith('دقيقة')) return part.includes('نصف') ? 90 : 60;
+    if (part.startsWith('نصف')) return 30;
+    const value = part.replace(/(?:ثواني?|ثانية|دقائق|دقيقة|s|ث)$/u,'').replace(/\s/g,'');
+    return (wordSeconds[value] ?? Number(value.replace('٫','.'))) * (/دق/.test(part) ? 60 : 1);
+  });
+  const combined = seconds.length === 2 && seconds[0] === 60 && /دقيقة\s+و/.test(text);
+  if (parts.length > 1 && !combined) throw Error('حدّد مدة إجمالية واحدة في السطر الأول.');
+  const duration = seconds.reduce((n,s) => n+s,0);
+  if (!Number.isInteger(duration) || duration < 6 || duration > 90) throw Error('اختر مدة من ٦ إلى ٩٠ ثانية كاملة.');
+  return duration;
+}
+
+function requestedCharts(instruction: string): Shot['kind'][] {
+  const patterns: [Shot['kind'],RegExp][] = [
+    ['bars', /مقارنة|قارن|اعمدة|اشرطة/], ['rank', /رتب|ترتيب|تنازلي/],
+    ['trend', /اتجاه|تطور|منحنى|خط بياني|مخطط خطي/], ['result', /نتيجة|نسبة (?:ال)?تغير|نسبة (?:ال)?تغيير/],
+  ];
+  return patterns.map(([kind,pattern]) => ({ kind, index: instruction.search(pattern) }))
+    .filter(r => r.index >= 0).sort((a,b) => a.index - b.index).map(r => r.kind);
+}
+
+function chartShots(p: Project, kinds: Shot['kind'][]) {
+  const charts = [...kinds];
+  if (!charts.some(kind => kind !== 'result')) charts.unshift('bars');
+  if (!charts.includes('result') && !charts.includes('rank')) charts.push('result');
+  return fitDuration([{ kind: 'intro', heading: '', text: p.intro, seconds: 4 },
+    ...charts.map(kind => ({ kind, heading: '', text: kind === 'result' ? p.outro : '', seconds: kind === 'result' ? 4 : 7 }))], p.duration);
+}
+
+function withTextShots(p: Project, text: string, kind: 'event'|'quote'|'end') {
+  const lines = planFromText(text,kind);
+  if (p.sample && lines.some(s => ['bars','rank','trend','result'].includes(s.kind))) {
+    throw Error('أدخل أرقامك ومصدرها قبل استخدام الرسم أو النتيجة في النص.');
+  }
+  if (lines[0].kind !== 'intro') lines.unshift({ kind: 'intro', heading: '', text: '', seconds: 4 });
+  return fitDuration(lines,p.duration);
+}
+
+export function storyboardPlan(p: Project): Project {
+  const draft = p.storyboard;
+  if (!draft?.source.trim()) throw Error('اكتب مصدر المادة ليظهر في الفيديو.');
+  const shots = withTextShots(p,draft.text,draft.kind);
+  const heading = shots.find(s => s.heading && !s.heading.startsWith('المحطة '))?.heading;
+  const title = p.sample && p.title === sample.title ? (heading || draft.source.trim()).slice(0,72) : p.title;
+  return { ...p, shots, title, source: draft.source.trim() };
+}
+
+// Only explicit data rows feed calculations. A missing source is left blank for review.
 export function fromBrief(p: Project): Project {
-  const lines = p.prompt.trim().split(/\r?\n/);
-  const duration = digits(lines[0]).match(/(\d+)\s*(?:ثوان|ثانية|ثواني|s\b)/i);
-  const title = lines[0].match(/«([^»]+)»|"([^"]+)"/);
-  const values = lines.slice(1).filter(l => l.trim());
-  if (duration && p.shots && Number(duration[1]) !== p.duration) throw Error('عدّل مدة كل مشهد من «تحرير المشاهد» لتغيير المدة الإجمالية.');
-  const result = projectSchema.safeParse({ ...p, duration: duration ? Number(duration[1]) : p.duration,
-    title: title ? title[1] || title[2] : p.title,
-    ...(values.length ? { rows: table(values.map(l => l.split(/[:=]/))), sample: false } : {}) });
-  if (!result.success) throw Error('راجع العنوان والمصدر والقيم. المدة من ٦ إلى ٩٠ ثانية.');
-  return result.data;
+  const [first, ...body] = p.prompt.trim().split(/\r?\n/);
+  if (!first) throw Error('اكتب وصف الفيديو أولًا.');
+  const quoted = first.match(/«([^»]+)»|"([^"]+)"/);
+  const instruction = plain(first.replace(/«[^»]+»|"[^"]+"/g,''));
+  const duration = briefDuration(first,p.duration);
+  const charts = requestedCharts(instruction);
+  const title = quoted?.[1] || quoted?.[2] || first.match(/(?:بعنوان|عن|قارن)\s+(.+?)(?=\s+(?:لمدة|مدته|خلال|ثم|في\s+[\d٠-٩])|[،,؛.]|$)/)?.[1]?.trim();
+  const aspect = /عمودي|راسي|طولي|9:16/.test(instruction) ? '9:16' : /مربع|1:1/.test(instruction) ? '1:1'
+    : /4:5/.test(instruction) ? '4:5' : /افقي|عريض|16:9/.test(instruction) ? '16:9' : undefined;
+  const rows: string[][] = [];
+  const narrativeLines: string[] = [];
+  let source = '';
+  for (const raw of body) {
+    const line = raw.trim();
+    if (!line) continue;
+    const origin = line.match(/^(?:ال)?(?:مصدر|مرجع)\s*[:=]\s*(.*)$/);
+    if (origin) {
+      if (source || !origin[1].trim()) throw Error('حدّد مصدرًا واحدًا واضحًا للبيانات.');
+      source = origin[1].trim(); continue;
+    }
+    const row = line.match(/^([^|:=]+)[:=]\s*([^|:=]+)$/);
+    if (row && Number.isFinite(amount(row[2]))) rows.push([row[1], row[2].trim()]);
+    else narrativeLines.push(line);
+  }
+  const fresh = rows.length > 0;
+  if (fresh && narrativeLines.some(value => !value.includes('|') && /[:=]/.test(value))) {
+    throw Error('راجع القيم غير الرقمية في الجدول. افصل عنوان المشهد عن نصّه بعلامة |.');
+  }
+  const newContent = fresh || !!narrativeLines.length;
+  const next: Project = { ...p, duration, ...(aspect && {aspect}),
+    title: title || (newContent && p.sample && p.title === sample.title ? '' : p.title),
+    ...(fresh && { rows: table(rows), sample: false }),
+    source: source || (newContent ? '' : p.source) };
+  if (narrativeLines.length) {
+    const kind = instruction.includes('اقتباس') ? 'quote' : /ملخص|خلاصة/.test(instruction) ? 'end' : 'event';
+    next.shots = withTextShots(next,narrativeLines.join('\n'),kind);
+    if (fresh && !next.shots.some(s => ['bars','rank','trend','result'].includes(s.kind))) {
+      const [intro, ...rest] = next.shots;
+      next.shots = fitDuration([intro, ...chartShots(next,charts).slice(1), ...rest],duration);
+    }
+  } else if (fresh || charts.length) {
+    if (next.sample && p.prompt !== sample.prompt) throw Error('أضف صفّين من بياناتك على الأقل قبل إنشاء الرسم.');
+    next.shots = chartShots(next,charts);
+  } else if (p.shots) next.shots = fitDuration(p.shots,duration);
+  else if (!(title || aspect || duration !== p.duration || instruction.match(durationPattern))) {
+    throw Error('اذكر العنوان أو المدة. أضف في السطور التالية أرقامًا أو نص كل مشهد.');
+  }
+  const parsed = projectSchema.safeParse({ ...next, title: next.title || '—', source: next.source || '—' });
+  if (!parsed.success) throw Error('راجع طول العنوان والمصدر وبيانات المشاهد.');
+  return { ...parsed.data, title: next.title, source: next.source };
 }
 export const cuts = [0, 4 / 15, 11 / 15, 1];
 export const sceneAt = (t: number) => t < cuts[1] ? 0 : t < cuts[2] ? 1 : 2;
@@ -121,6 +235,25 @@ export function planFromText(text: string, kind: 'event' | 'quote' | 'end'): Sho
   if (!lines.length || lines.length > 12 || lines.some(l => l.length > 300))
     throw Error('أدخل حتى ١٢ سطرًا لا يتجاوز كل منها ٣٠٠ حرف. اختصر الفقرات الطويلة أولًا.');
   return lines.map((line, i) => {
+    const parts = line.split('|').map(part => part.trim());
+    if (parts.length >= 3) {
+      const [label, heading, copy, weight] = parts;
+      const aliases: Record<string,Shot['kind']> = { اعمدة: 'bars', محطة: 'event', حدث: 'event', خاتمة: 'end', رقم: 'figure' };
+      const normalize = (s:string) => plain(s).replace(/^ال/,'');
+      const name = normalize(label);
+      const chosen = (Object.keys(sceneKinds) as Shot['kind'][]).find(key => name === key || normalize(sceneKinds[key]) === name)
+        ?? (Object.hasOwn(aliases,name) ? aliases[name] : undefined);
+      if (!chosen || parts.length > 4) throw Error('راجع نوع المشهد وترتيب الحقول في السطر ' + (i+1) + '.');
+      const seconds = weight ? Number(digits(weight)) : Math.min(7, Math.max(3, Math.ceil(copy.length / 16)));
+      if ((weight && !/^\d+$/.test(digits(weight))) || !Number.isInteger(seconds) || seconds < 1 || seconds > 90) {
+        throw Error('استخدم ثواني كاملة من ١ إلى ٩٠ لكل مشهد.');
+      }
+      if (heading.length > 96) throw Error('اختصر عنوان المشهد إلى ٩٦ حرفًا.');
+      if (['bars','rank','trend'].includes(chosen)) {
+        if (copy) throw Error('اترك حقل نص الرسم فارغًا. تُقرأ الأرقام من جدول البيانات فقط.');
+      } else if (chosen !== 'intro' && chosen !== 'result' && !copy) throw Error('أكمل النص في السطر ' + (i+1) + '.');
+      return { kind: chosen, heading, text: copy, seconds };
+    }
     const split = line.indexOf('|');
     if (split > 96) throw Error('اختصر عنوان المشهد إلى ٩٦ حرفًا.');
     return { kind, heading: split > 0 ? line.slice(0, split).trim() : kind === 'event' ? 'المحطة ' + (i + 1) : '',

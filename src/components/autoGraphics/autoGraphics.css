@@ -72,6 +72,8 @@
 .ag-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ag-work .ag-cuts button { display: block; }
 .ag-tracks { grid-template-columns: minmax(0,1fr); }
+.ag-voice { position: relative; }
+.ag-voice > span { position: absolute; bottom: 0; height: 3px; background: currentColor; }
 .ag-work .ag-cuts button { min-height: 48px; padding: 4px; min-width: 0; }
 .ag-track { border-radius: 6px; color: var(--ag-soft); background: var(--ag-field); padding: 5px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-tracks i { position: absolute; width: 2px; height: 100%; background: #f29c53; pointer-events: none; }

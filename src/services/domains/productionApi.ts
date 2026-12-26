@@ -275,6 +275,8 @@ export function createProductionApi(deps: ApiDomainDeps) {
       videoAssetUrl: segment.videoAssetUrl,
       newsId: segment.newsId,
       newsTitle: segment.newsTitle,
+      ...(segment.approvedOgraf && { approvedOgraf: segment.approvedOgraf, approvedOgrafUsage: segment.approvedOgrafUsage }),
+      ...(segment.ografInstances?.length && { ografInstances: segment.ografInstances }),
       notes: segment.notes || '',
       isCompleted: false,
     };

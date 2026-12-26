@@ -78,11 +78,13 @@ export function MidoneCgPreviewStage({ template }: { template?: OgrafTemplateDoc
 
 function SamplePreview({ template, expanded }: { template?: OgrafTemplateDocument; expanded: boolean }) {
   const [presetId, setPresetId] = useState<Preset['id']>('guest');
+  const [sample, setSample] = useState(false);
   const [headline, setHeadline] = useState(PRESETS[0].defaultTitle);
   const [subtitle, setSubtitle] = useState(PRESETS[0].defaultSubtitle);
 
   useEffect(() => {
     const lines = extractTemplateLines(template);
+    setSample(!lines);
     if (!lines) {
       setPresetId('guest');
       setHeadline(PRESETS[0].defaultTitle);
@@ -98,10 +100,9 @@ function SamplePreview({ template, expanded }: { template?: OgrafTemplateDocumen
 
   const selectPreset = (next: Preset) => {
     setPresetId(next.id);
-    if (!template) {
-      setHeadline(next.defaultTitle);
-      setSubtitle(next.defaultSubtitle);
-    }
+    setSample(true);
+    setHeadline(next.defaultTitle);
+    setSubtitle(next.defaultSubtitle);
   };
 
   return (
@@ -120,7 +121,7 @@ function SamplePreview({ template, expanded }: { template?: OgrafTemplateDocumen
             معاينة محلية فقط — لا تُرسل إلى الهواء
           </span>
         </div>
-        <p className="text-xs text-slate-300">{template ? 'يعرض النموذج نصوص القالب فقط. راجع التصميم الفعلي في لوحة التحرير.' : 'مثال توضيحي — لا يمثل بيانات حقيقية'}</p>
+        <p className="text-xs text-slate-300">{template && !sample ? 'يعرض النموذج نصوص القالب فقط. راجع التصميم الفعلي في لوحة التحرير.' : 'مثال توضيحي — لا يمثل بيانات حقيقية'}</p>
 
         <div className="relative flex aspect-video w-full min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-3 sm:p-5">
           <div

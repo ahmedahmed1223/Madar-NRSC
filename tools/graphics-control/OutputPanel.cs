@@ -53,18 +53,21 @@ namespace MadarGraphics
         {
             outputHealth.Stop();
             if (feed != null) feed.Dispose();
-            if (feed != null && feed.TimedOut) blocked = true;
+            // The native worker can return promptly yet fail to disable the device.
+            // Keep the interlock until restart if a physical release is uncertain.
+            if (feed != null && (feed.TimedOut || (physical && feed.Failed))) blocked = true;
             bool failed = feed != null && feed.Failed;
             feed = null;
             physical = ready = false;
             armed.Reset();
             mode.Text = blocked ? "افحص الجهاز" : "●  بروفة محلية";
             mode.ForeColor = blocked ? Red : Mint;
-            outputIndicator.Text = failed ? "تعذّر تأكيد إغلاق المخرج · افحص الجهاز" : "المخارج الاختيارية متوقفة";
-            outputIndicator.ForeColor = failed ? Red : Pale;
+            outputIndicator.Text = blocked ? "افحص المخرج قبل إعادة تشغيل البرنامج" :
+                failed ? "تعذّر تشغيل المخرج المحلي" : "المخارج الاختيارية متوقفة";
+            outputIndicator.ForeColor = blocked || failed ? Red : Pale;
         }
 
-        private void StartOutput(Func<IFrameSink> factory, bool device)
+        private void StartOutput(Func<System.Threading.CancellationToken,IFrameSink> factory, bool device)
         {
             if (blocked || feed != null || Active || (device && !CanArm)) return;
             screens.SelectedIndex = 0;
@@ -90,7 +93,7 @@ namespace MadarGraphics
 
         private void OutputPanel()
         {
-            using (var dialog = new Form { Text = "مدار · المخارج والفحص", StartPosition = FormStartPosition.CenterParent,
+            using (var dialog = new OperatorDialog(this) { Text = "مدار · المخارج والفحص", StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog, Font = Font, RightToLeft = RightToLeft.Yes,
                 BackColor = Ink, RightToLeftLayout = true, MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(740,544) })
             using (var update = new Timer { Interval = 400 })
@@ -147,7 +150,7 @@ namespace MadarGraphics
                     catch (Exception) { address.SelectAll(); address.Focus(); hint.Text = "انسخ الرابط المحدد يدويًا."; }
                 };
                 web.Click += delegate {
-                    StartOutput(() => new BrowserOutput(),false);
+                    StartOutput(token => new BrowserOutput(),false);
                     hint.Text = "أضف الرابط كمصدر متصفّح على الجهاز نفسه بأبعاد 1920 × 1080. ينتهي الرابط عند فصل المخرج.";
                     refreshPanel();
                 };
@@ -161,23 +164,16 @@ namespace MadarGraphics
                     catch (Exception) { hint.Text = "فشل فحص الأجهزة. تحقّق من إصدار Desktop Video وإعدادات البطاقة."; }
                 };
                 ndi.Click += delegate {
-                    if (ConfirmOutput(dialog,"سيصبح مصدر Madar Graphics متاحًا عبر شبكة NDI فورًا.")) StartOutput(() => new NdiOutput(),true);
+                    if (ConfirmOutput(dialog,"سيصبح مصدر Madar Graphics متاحًا عبر شبكة NDI فورًا.")) StartOutput(token => new NdiOutput(token),true);
                     refreshPanel();
                 };
                 sdi.Click += delegate {
                     string target = cards.SelectedItem as string;
                     if (target != null && ConfirmOutput(dialog,"سيبدأ إخراج صورة سوداء كاملة على منفذ SDI المحدّد فورًا. لا يوجد فصل للتعبئة والمفتاح.\n" + target))
-                        StartOutput(() => new SdiOutput(target),true);
+                        StartOutput(token => new SdiOutput(target,token),true);
                     refreshPanel();
                 };
                 off.Click += delegate { CloseOutput(); RefreshControls(); refreshPanel(); };
-                dialog.KeyPreview = true;
-                dialog.KeyDown += delegate(object sender, KeyEventArgs key) {
-                    if (key.KeyCode != Keys.Escape || (!Active && !physical)) return;
-                    key.SuppressKeyPress = true;
-                    StopPlayback("توقفت البروفة.");
-                    refreshPanel();
-                };
                 update.Tick += delegate { refreshPanel(); };
                 refreshPanel();
                 update.Start();
@@ -187,7 +183,7 @@ namespace MadarGraphics
 
         private static bool ConfirmOutput(Form owner,string effect)
         {
-            return MessageBox.Show(owner,effect + "\nهل تأكدت من عزل المخرج عن البث ومن صلاحية الإرسال؟","تفعيل مخرج فعلي",
+            return MessageBox.Show(owner,effect + "\nهذا تأكيد محلي. لا يتحقّق البرنامج من صلاحية البث في مدار.\nهل تأكدت من عزل المخرج عن البث ومن صلاحية الإرسال؟","تفعيل مخرج فعلي",
                 MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2,
                 MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) == DialogResult.Yes;
         }

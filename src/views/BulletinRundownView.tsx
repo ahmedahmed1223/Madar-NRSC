@@ -29,6 +29,7 @@ import { ProductionFollowUp } from '../components/common/ProductionFollowUp';
 import { AssignmentForm } from '../components/bulletins/AssignmentForm';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 import { PULLABLE_NEWS, pullNewsIntoBulletin } from '../services/newsRundown';
+import { hasNewsGraphics } from '../services/newsRundownGraphics';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { BulletinApprovalBreakdown } from '../components/bulletins/BulletinApprovalBreakdown';
@@ -266,6 +267,11 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   const [generatingHeadlines, setGeneratingHeadlines] = useState(false);
   const [sourceError, setSourceError] = useState('');
   const sourceWrites = useRef(new Map<string, string>());
+  const activePicker = useRef('');
+  useEffect(() => {
+    activePicker.current = bulletinId;
+    return () => { activePicker.current = ''; };
+  }, [bulletinId]);
   const closeSourcePicker = () => {
     if (addingSources) return false;
     setSource(null);
@@ -487,6 +493,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
     selectedSourceCounts.set(key, (selectedSourceCounts.get(key) || 0) + 1);
   }
   const inBulletin = new Set(all.filter(s => !s.killed).map(s => s.newsId).filter(Boolean));
+  const reviewGraphics = source === 'NEWS' && picked.length > 0 &&
+    apiService.getNews().some(n => picked.includes(n.id) && hasNewsGraphics(n));
 
 
   /** Adds the picked items; with `approve`, an approver signs the new stories off at once (news already approved upstream). */
@@ -506,8 +514,9 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               throw new Error('هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.');
             }
             const newsItem = apiService.getNews().find(item => item.id === id);
-            if (!newsItem) throw new Error('الخبر المصدر لم يعد متاحًا.');
-            storyId = pullNewsIntoBulletin(newsItem, bulletin.id).id;
+            if (!newsItem || !PULLABLE_NEWS.includes(newsItem.status)) throw new Error('الخبر المصدر لم يعد متاحًا.');
+            if (approve && hasNewsGraphics(newsItem)) throw new Error('أضف الخبر كمسوّدة لمراجعة الجرافيك قبل الاعتماد.');
+            storyId = (await pullNewsIntoBulletin(newsItem, bulletin.id, () => activePicker.current === bulletin.id)).id;
           }
           else if (source === 'WIRES') {
             const w = apiService.getWires().find(x => x.id === id)!;
@@ -524,7 +533,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
         await confirmedWrite('bulletinStories', storyId);
         if (approve) {
           const story = apiService.getBulletinStories(bulletin.id).find((x) => x.id === storyId);
-          if (story && !story.aiAssisted && isApprover(bulletin, actor, story)) {
+          if (story && !story.approvedOgraf && !story.ografInstances?.length && !story.aiAssisted && isApprover(bulletin, actor, story)) {
             if (story.status === 'DRAFT' && !(await saveStoryConfirmed(story, { status: 'READY' }))) throw new Error('تعذر إرسال القصة للاعتماد');
             const ready = apiService.getBulletinStories(bulletin.id).find((x) => x.id === storyId) || story;
             if (await saveStoryConfirmed(ready, { status: 'APPROVED' })) signed++;
@@ -1341,7 +1350,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               إضافة {picked.length ? `(${picked.length})` : ''} للنشرة
             </button>
             {/* The news is already approved upstream: an approver of this bulletin signs it off in the same step. */}
-            {source === 'NEWS' && approver && (
+            {reviewGraphics && <p className="text-xs">تُضاف الأخبار ذات الجرافيك كمسوّدات للمراجعة قبل اعتمادها.</p>}
+            {source === 'NEWS' && approver && !reviewGraphics && (
               <button type="button" disabled={!picked.length} onClick={() => void addPicked(true)} className="px-5 py-2 text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl disabled:opacity-50">
                 إضافة واعتماد {picked.length ? `(${picked.length})` : ''}
               </button>

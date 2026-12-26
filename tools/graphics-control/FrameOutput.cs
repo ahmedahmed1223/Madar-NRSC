@@ -28,18 +28,20 @@ namespace MadarGraphics
             public readonly Stopwatch Age = Stopwatch.StartNew();
         }
         private readonly Thread worker;
-        private readonly Func<IFrameSink> open;
+        private readonly Func<CancellationToken,IFrameSink> open;
+        private readonly CancellationTokenSource cancel = new CancellationTokenSource();
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
         private volatile Scene current;
         private volatile bool closing;
         internal volatile bool Failed;
-        internal bool TimedOut { get; private set; }
+        private volatile bool timedOut;
+        internal bool TimedOut { get { return timedOut; } }
         internal volatile string Name = "جارٍ التجهيز";
         internal volatile string Address;
         internal volatile int Sent, Late;
         internal bool Ready { get { return !closing && !Failed && Sent > 0; } }
 
-        internal FrameOutput(Func<IFrameSink> create)
+        internal FrameOutput(Func<CancellationToken,IFrameSink> create)
         {
             open = create;
             worker = new Thread(Pump) { IsBackground = true, Name = "Madar Graphics Output" };
@@ -58,9 +60,12 @@ namespace MadarGraphics
         {
             try
             {
-                using (var sink = open())
+                var token = cancel.Token;
+                token.ThrowIfCancellationRequested();
+                using (var sink = open(token))
                 using (var image = new Bitmap(1920,1080,PixelFormat.Format32bppArgb))
                 {
+                    token.ThrowIfCancellationRequested();
                     Name = sink.Name;
                     var web = sink as BrowserOutput;
                     if (web != null) Address = web.Url;
@@ -84,10 +89,16 @@ namespace MadarGraphics
                         if (wake.WaitOne(web != null && snapshot == null ? Timeout.Infinite : (int)Math.Max(0,wait)))
                             next = clock.ElapsedMilliseconds;
                     }
-                    using (var canvas = Graphics.FromImage(image)) canvas.Clear(Color.Transparent);
-                    sink.Present(image);
+                    // An opening cancelled before its first frame must never send
+                    // a black frame. Only clear a source that already sent frames.
+                    if (Sent > 0 && !TimedOut)
+                    {
+                        using (var canvas = Graphics.FromImage(image)) canvas.Clear(Color.Transparent);
+                        sink.Present(image);
+                    }
                 }
             }
+            catch (OperationCanceledException) { if (!closing) Failed = true; }
             catch (Exception) { Failed = true; }
             finally { Address = null; }
         }
@@ -95,10 +106,11 @@ namespace MadarGraphics
         {
             if (closing) return;
             closing = true;
+            cancel.Cancel();
             current = null;
             wake.Set();
-            if (worker.Join(1500)) wake.Dispose();
-            else Failed = TimedOut = true;
+            if (worker.Join(1500)) { wake.Dispose(); cancel.Dispose(); }
+            else Failed = timedOut = true;
         }
     }
 

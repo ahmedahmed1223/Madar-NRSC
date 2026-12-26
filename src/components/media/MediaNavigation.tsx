@@ -25,7 +25,7 @@ export function MediaNavigation({ active, user }: { active: typeof destinations[
     if (inGraphics && item.id !== 'media' && !GRAPHICS_ROUTES.some(route => item.id === route)) return false;
     if (item.id === GRAPHICS_CONTROL_NAV) return inGraphics && canOpenGraphicsControl(user);
     if (item.id === GRAPHICS_STUDIO_NAV) return !!studio;
-    if (item.id === AUTO_GRAPHICS_NAV) return canCreateInfographics(user);
+    if (item.id === AUTO_GRAPHICS_NAV) return inGraphics && canCreateInfographics(user);
     if (item.id === 'field-uploads') return RbacService.canOpenScreen(user, 'media') && RbacService.hasPermission(user, 'media.upload');
     return RbacService.canOpenScreen(user, item.id);
   });

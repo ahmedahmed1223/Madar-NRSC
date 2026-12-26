@@ -8,6 +8,7 @@ import { DataPanel } from './DataPanel';
 import { AudioPanel } from './AudioPanel';
 import { drawFrame } from './draw';
 import { download, format, play, type Tracks } from './transport';
+import { audioProject, readProject } from './projectFile';
 import './autoGraphics.css';
 import { confirmDialog } from '../../services/dialogs';
 
@@ -20,8 +21,10 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
   const shots = useMemo(() => timeline(project), [project]);
   const [saved, setSaved] = useState(sample);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const sceneStrip = useRef<HTMLDivElement>(null);
   const [time, setTime] = useState(sample.duration / 2);
   const [tracks, setTracks] = useState<Tracks>({});
+  const [savedTracks, setSavedTracks] = useState<Tracks>({});
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
   const locked = busy || reading || delivering;
@@ -30,8 +33,23 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
   const cancel = useRef<ReturnType<typeof play> | null>(null);
   const parsed = useMemo(() => projectSchema.safeParse(project), [project]);
   const exporting = mode === 'exporting';
-  const dirty = project !== saved || !!tracks.voice || !!tracks.music || locked || exporting;
-  const position = time / Math.max(project.duration, 1);
+  const hasAudio = !!(tracks.voice || tracks.music);
+  const outside = !!tracks.voice && (project.voiceStart ?? 0) >= project.duration;
+  const changed = project !== saved || tracks.voice !== savedTracks.voice || tracks.music !== savedTracks.music;
+  const dirty = changed || locked || exporting;
+  const position = Math.min(1, Math.max(0, time / Math.max(project.duration, 1)));
+  const shotIndex = shots.findIndex(({ start, end }, i) => time >= start && (time < end || i === shots.length - 1));
+  const narration = Math.min(project.duration, project.voiceStart ?? 0);
+  useEffect(() => {
+    const strip = sceneStrip.current;
+    const current = strip?.children[shotIndex];
+    if (!strip || !current || strip.scrollWidth <= strip.clientWidth) return;
+    const bounds = strip.getBoundingClientRect();
+    const item = current.getBoundingClientRect();
+    // Scroll only the timeline so previewing on a phone never moves the page.
+    if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left;
+    else if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right;
+  }, [shotIndex, shots.length]);
   const mime = format();
   function stop() {
     cancel.current?.();
@@ -68,7 +86,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
     return () => { graphicsLeave.current = null; window.removeEventListener('beforeunload', guard); };
   }, [graphicsLeave, dirty, delivering]);
   function start(render: boolean) {
-    if (!parsed.success || !canvas.current || locked || exporting) return;
+    if (!parsed.success || !canvas.current || locked || exporting || outside) return;
     stop();
     const p = parsed.data;
     setMode(render ? 'exporting' : 'playing');
@@ -85,38 +103,46 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
     });
   }
   async function open(file: File) {
-    if (dirty && !await confirmDialog({ title: 'استبدال الفيديو الحالي؟', message: 'سيُفتح المشروع المختار وتُزال المسارات الصوتية المحلية.',
+    if (dirty && !await confirmDialog({ title: 'استبدال الفيديو الحالي؟', message: 'سيحلّ المشروع المختار ومساراته الصوتية محل التعديلات الحالية.',
       confirmLabel: 'فتح المشروع', cancelLabel: 'إلغاء', danger: true, focusCancel: true })) return;
     stop();
     setBusy(true);
     try {
-      if (file.size > 64_000) throw Error();
-      const next = projectSchema.parse(JSON.parse(await file.text()));
+      const { project: next, tracks: audio } = await readProject(file);
       setRendered(undefined);
-      setTracks({});
+      setTracks(audio);
+      setSavedTracks(audio);
       setProject(next);
       setSaved(next);
       setTime(next.duration / 2);
-      setNotice('فُتح المشروع. أعد إرفاق الصوت عند الحاجة.');
-    } catch { setNotice('تعذّر فتح الملف. اختر مشروع جرافيك محفوظًا من مدار.'); }
+      setNotice(audio.voice || audio.music ? 'فُتح المشروع مع الصوت.' : 'فُتح المشروع. أعد إرفاق الصوت عند الحاجة.');
+    } catch { setNotice('تعذّر فتح المشروع أو قراءة صوته. بقي المشروع الحالي دون تغيير.'); }
     finally { setBusy(false); }
   }
   return <div dir="rtl" className="ag-work">
     <div className="ag-row ag-head">
       <h1>الجرافيك الآلي</h1>
-      <small>مشروع محلي · {project === saved ? project.sample ? 'مثال تدريبي' : 'نسخة محفوظة' : 'تغييرات غير محفوظة'}</small>
-      <label className="ag-file"><FolderOpen size={16}/>فتح<input aria-label="فتح مشروع" type="file" accept=".json" disabled={exporting || locked}
+      <small>مشروع محلي · {changed ? 'تغييرات غير محفوظة' : project.sample ? 'مثال تدريبي' : 'نسخة محلية'}</small>
+      <label className="ag-file"><FolderOpen size={16}/>فتح<input aria-label="فتح مشروع" type="file" accept=".json,.madarav" disabled={exporting || locked}
         onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void open(file); }}/></label>
       <button type="button" disabled={exporting || locked || !parsed.success} onClick={() => {
         download(new Blob([JSON.stringify(project)], { type: 'application/json' }), project.title + '.madar.json');
-        setSaved(project); setNotice('بدأ تنزيل المشروع بالنصوص والبيانات. احفظ الملفات الصوتية منفصلة.');
-      }}><Save size={16}/>حفظ المشروع</button>
+        setSaved(project); setSavedTracks({}); setNotice('بدأ تنزيل المشروع بالنصوص والبيانات دون الصوت.');
+      }}><Save size={16}/>{hasAudio ? 'حفظ دون الصوت' : 'حفظ المشروع'}</button>
+      {hasAudio && <button type="button" disabled={exporting || locked || !parsed.success} onClick={() => {
+        try {
+          download(audioProject(project, tracks), project.title.replace(/[\\/:*?"<>|]/g, '-') + '.madarav');
+          setNotice('بدأ تنزيل المشروع مع الصوت. تأكّد من اكتمال التنزيل قبل المغادرة.');
+          setSaved(project); setSavedTracks(tracks);
+        } catch { setNotice('تعذّر تجميع الصوت. نزّل المسارات منفصلة واحفظ المشروع دون الصوت.'); }
+      }}><Save size={16}/>حفظ مع الصوت</button>}
       {exporting ? <button type="button" onClick={() => { stop(); setNotice('أُلغي التصدير.'); }}>إلغاء التصدير</button> :
-        <button type="button" className="ag-primary" disabled={!parsed.success || locked || !mime} onClick={() => start(true)}>
+        <button type="button" className="ag-primary" disabled={!parsed.success || outside || locked || !mime} onClick={() => start(true)}>
           <Download size={16}/>تصدير الفيديو {mime?.includes('mp4') ? 'MP4' : 'WebM'}
         </button>}
     </div>
     {!mime && <p role="alert">هذا المتصفح لا يدعم تسجيل الفيديو. احفظ المشروع وافتحه في متصفح حديث.</p>}
+    {outside && <p role="alert">وقت التعليق يتجاوز مدة الفيديو. عدّل بدايته من قسم الصوت قبل تشغيل الفيديو أو تصديره.</p>}
     {notice && <p role="status">{notice}</p>}
     <div className="ag-jump" role="group" aria-label="الانتقال داخل الجرافيك الآلي">
       {['المعاينة', 'البيانات', 'الصوت'].map((label, i) => <button key={label} type="button" onClick={event => {
@@ -145,7 +171,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
           </div>
           <div className="ag-row ag-player" dir="ltr">
             <button className="ag-primary" type="button" aria-label={mode === 'playing' ? 'إيقاف مؤقت' : 'تشغيل الفيديو'}
-              disabled={!parsed.success || busy} onClick={() => mode === 'playing' ? stop() : start(false)}>
+              disabled={!parsed.success || outside || busy} onClick={() => mode === 'playing' ? stop() : start(false)}>
               {mode === 'playing' ? <Pause size={17}/> : <Play size={17}/>}
             </button>
             <button type="button" aria-label="عودة للبداية" onClick={() => seek(0)}><RotateCcw size={16}/></button>
@@ -161,12 +187,17 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
               onChange={e => update({ duration: Math.max(0, Math.min(90, +e.target.value)) })}/>
           </h2>
           <div className="ag-tracks" dir="ltr">
-            <div className="ag-cuts" style={{gridTemplateColumns: shots.map(s => 'minmax(66px,' + s.shot.seconds + 'fr)').join(' ')}}>
+            <div ref={sceneStrip} className="ag-cuts" style={{gridTemplateColumns: shots.map(s => 'minmax(66px,' + s.shot.seconds + 'fr)').join(' ')}}>
               {shots.map(({ shot, start, end }, i) => <button key={i} type="button"
-                aria-pressed={time >= start && (time < end || i === shots.length - 1)}
+                aria-pressed={shotIndex === i}
                 onClick={() => seek((start+end)/2)}>{sceneKinds[shot.kind]}<br/>{shot.seconds} ث</button>)}
             </div>
-            <div className="ag-track" dir="rtl">{tracks.voice ? 'التعليق · ' + tracks.voice.name : 'دون تعليق صوتي'}</div>
+            <div className="ag-track ag-voice" dir="rtl">{tracks.voice ? 'التعليق · ' + tracks.voice.name : 'دون تعليق صوتي'}
+              {tracks.voice && project.duration > 0 && <span aria-hidden="true" style={{
+                left: (100 * narration / project.duration) + '%',
+                width: (100 * Math.min(project.duration - narration, tracks.voice.buffer.duration) / project.duration) + '%',
+              }}/>}
+            </div>
             <div className="ag-track" dir="rtl">{tracks.music ? 'الموسيقى · ' + tracks.music.name : 'دون موسيقى'}</div>
             <i style={{ left: position * 100 + '%', top: 60, bottom: 0, height: 'auto' }}/>
           </div>
@@ -189,6 +220,6 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
       <AudioPanel p={project} tracks={tracks} update={update} busy={busy} setBusy={value => { if (value) stop(); setBusy(value); }}
         change={(key, track, script) => { stop(); setRendered(undefined); setTracks(old => ({ ...old, [key]: track })); if (script) update({ script }); }}/>
     </fieldset>
-    <small>تنزيل المشروع يحفظ الأرقام والنصوص والإعدادات فقط. يُدمج الصوت في الفيديو عند تصديره.</small>
+    <small>ملف JSON يحفظ المشروع دون الصوت. يجمع «حفظ مع الصوت» المشروع ومرفقاته في ملف محلي واحد. لا تشاركه دون إذن أصحاب المواد.</small>
   </div>;
 }

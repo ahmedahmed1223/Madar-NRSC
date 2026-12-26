@@ -253,14 +253,14 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
     {imported && <details className="p-2">
       <summary className="min-h-11 cursor-pointer py-2 font-semibold">حقول المحرّر ({fieldKeys.size} من 16)</summary>
       <p className="mb-2 text-sm text-slate-700">{texts.length
-        ? 'اختر نصًا لتعديل اسمه أو تحويله إلى حقل مطلوب يملؤه المحرّر في الخبر. تبقى النصوص الثابتة كما صمّمتها.'
+        ? 'اختر نصًا لتعديل اسمه أو تحويله إلى حقل يملؤه المحرّر. يمكنك جعله اختياريًا من قيود الحقل.'
         : 'أضف طبقة نص لتحديد حقل يملؤه المحرّر في الخبر.'}</p>
       {texts.length > 0 && <div className="grid max-h-44 min-w-0 gap-1 overflow-y-auto">
         {texts.map(item => <button type="button" key={item.id} aria-pressed={id === item.id}
           className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-lg px-2 text-start hover:bg-slate-50 aria-pressed:bg-blue-50 aria-pressed:text-blue-900"
           onClick={() => selectText(item)}>
           <bdi className="min-w-0 truncate font-semibold">{item.value || 'نص بلا اسم'}</bdi>
-          <span className="shrink-0 text-xs">{item.field ? 'حقل مطلوب' : 'نص ثابت'}</span>
+          <span className="shrink-0 text-xs">{!item.field ? 'نص ثابت' : item.fieldRequired === false ? 'حقل اختياري' : 'حقل مطلوب'}</span>
         </button>)}
       </div>}
     </details>}

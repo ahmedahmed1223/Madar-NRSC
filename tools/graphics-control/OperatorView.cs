@@ -234,7 +234,8 @@ namespace MadarGraphics
             var entry = (Entry)queue.Items[e.Index];
             var cue = entry.Cue;
             bool chosen = entry == Selection;
-            bool live = running.Exists(r => r.Cue == cue && r.Visible(clock.ElapsedMilliseconds));
+            var run = running.Find(r => r.Cue == cue && r.Visible(clock.ElapsedMilliseconds));
+            bool live = run != null;
             PaintRow(e,chosen);
             var b = e.Bounds;
             int x = 90, y = b.Y, h = b.Height;
@@ -242,7 +243,7 @@ namespace MadarGraphics
             Cell(e.Graphics,cue.Duration == 0 ? "مستمر" : TimeLabel(cue.Duration),new Rectangle(x,y,86,h),Color.White,true);
             Cell(e.Graphics,"طبقة " + cue.Layer,new Rectangle(x+88,y,66,h),Pale,true);
             int split = (b.Width - 300) * 3 / 5;
-            Cell(e.Graphics,LabelOf(cue),new Rectangle(250,y,split,h),Color.White,false);
+            Cell(e.Graphics,LabelOf(cue,live ? run.Values : chosen ? draft : null),new Rectangle(250,y,split,h),Color.White,false);
             Cell(e.Graphics,entry.Story.Title,new Rectangle(255+split,y,b.Width-305-split,h),Color.White,false);
             Cell(e.Graphics,entry.Number.ToString("00"),new Rectangle(b.Width-48,y,42,h),Pale,true);
         }

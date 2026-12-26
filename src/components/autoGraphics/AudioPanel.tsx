@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Download, Mic, Music, Square, Trash2, Upload } from 'lucide-react';
 import { AiNarration } from './AiNarration';
-import { narrative, projectSchema, type Project } from './project';
+import { narrative, projectSchema, timeline, type Project } from './project';
+import { decodeTrack } from './projectFile';
 import { download, type Track, type Tracks } from './transport';
 
 export function AudioPanel({ p, tracks, update, change, busy, setBusy }: {
@@ -29,11 +30,8 @@ export function AudioPanel({ p, tracks, update, change, busy, setBusy }: {
     setError('');
     setBusy(true);
     try {
-      if (file.size > 16_000_000) throw Error();
-      const audio = new OfflineAudioContext(2, 1, 44100);
-      const buffer = await audio.decodeAudioData(await file.arrayBuffer());
-      if (!buffer.duration || buffer.duration > 300) throw Error();
-      if (active.current) change(key, { buffer, name: file.name, file }, script);
+      const track = await decodeTrack(file);
+      if (active.current) change(key, track, script);
     } catch { if (active.current) setError('اختر ملفًا صوتيًا صالحًا حتى ١٦ ميغابايت وخمس دقائق.'); }
     finally { if (active.current) setBusy(false); }
   }
@@ -90,7 +88,17 @@ export function AudioPanel({ p, tracks, update, change, busy, setBusy }: {
       </button>
       {fileControl('voice', 'ملف التعليق')}
       {tracks.voice && <label>مستوى التعليق · {p.voiceLevel ?? 100}٪<input type="range" value={p.voiceLevel ?? 100} onChange={e => update({ voiceLevel: +e.target.value })}/></label>}
-      {tracks.voice && tracks.voice.buffer.duration > p.duration && <strong>التعليق أطول من الفيديو، سيُقطع عند نهايته.</strong>}
+      {tracks.voice && <label>بدء التعليق عند الثانية
+        <select value={p.voiceStart ?? 0} onChange={e => update({ voiceStart: Number(e.target.value) })}>
+          {Array.from({ length: Math.max(1, Math.min(90, p.duration), (p.voiceStart ?? 0) + 1) }, (_, i) => {
+            const scene = timeline(p).findIndex(item => item.start === i);
+            return <option key={i} value={i}>{i} ث{scene >= 0 ? ' · بداية المشهد ' + (scene + 1) : ''}</option>;
+          })}
+        </select>
+      </label>}
+      {tracks.voice && (p.voiceStart ?? 0) >= p.duration
+        ? <strong role="alert">اختر بداية للتعليق قبل نهاية الفيديو.</strong>
+        : tracks.voice && (p.voiceStart ?? 0) + tracks.voice.buffer.duration > p.duration && <strong>سيتوقف التعليق عند نهاية الفيديو.</strong>}
       {!busy && <AiNarration onUseAudio={(file, text) => void importAudio('voice', file, text)}/>}
       {error && <p role="alert">{error}</p>}
       <hr/>

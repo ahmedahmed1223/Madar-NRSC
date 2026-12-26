@@ -64,17 +64,24 @@ export function play(canvas: HTMLCanvasElement, p: Project, tracks: Tracks, star
     }
     if (audio) {
       const now = audio.currentTime;
+      const narrationAt = p.voiceStart ?? 0;
+      const endsAt = tracks.voice ? narrationAt + tracks.voice.buffer.duration : 0;
       for (const key of ['voice', 'music'] as const) {
         const track = tracks[key];
-        if (!track || (key === 'voice' && track.buffer.duration <= start)) continue;
+        if (!track || (key === 'voice' && (endsAt <= start || narrationAt >= p.duration))) continue;
         const source = audio.createBufferSource();
         source.buffer = track.buffer;
         source.loop = key === 'music';
         const gain = audio.createGain();
         const volume = key === 'music' ? p.volume / 100 : (p.voiceLevel ?? 100) / 100;
-        const remaining = (tracks.voice?.buffer.duration ?? 0) - start;
-        if (key === 'music' && p.duck && remaining > 0) {
-          gain.gain.setValueAtTime(volume * 0.26, now);
+        const remaining = endsAt - start;
+        if (key === 'music' && p.duck && remaining > 0 && narrationAt < p.duration && p.voiceLevel !== 0) {
+          const delay = Math.max(0, narrationAt - start);
+          if (delay > 0) {
+            gain.gain.setValueAtTime(volume, now);
+            gain.gain.setValueAtTime(volume, now + Math.max(0, delay - 0.15));
+            gain.gain.linearRampToValueAtTime(volume * 0.26, now + delay);
+          } else gain.gain.setValueAtTime(volume * 0.26, now);
           gain.gain.setValueAtTime(volume * 0.26, now + remaining);
           gain.gain.linearRampToValueAtTime(volume, now + remaining + 0.35);
         } else gain.gain.value = volume;
@@ -87,7 +94,10 @@ export function play(canvas: HTMLCanvasElement, p: Project, tracks: Tracks, star
           fade.gain.linearRampToValueAtTime(0,end);
         }
         source.connect(gain).connect(fade).connect(output ?? audio.destination);
-        source.start(now, start % track.buffer.duration, p.duration - start);
+        if (key === 'voice') {
+          const delay = Math.max(0, narrationAt - start);
+          source.start(now + delay, Math.max(0, start - narrationAt), p.duration - start - delay);
+        } else source.start(now, start % track.buffer.duration, p.duration - start);
       }
     }
     const began = performance.now();

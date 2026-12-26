@@ -234,6 +234,7 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await page.goto('/news/new');
     const newsTitle = 'خبر تجربة عناصر الجرافيك';
     await page.locator('#news-headline-input').fill(newsTitle);
+    await page.locator('#news-body-editor [contenteditable="true"]').fill('تناول التقرير آخر المستجدات وتضمّن رواية الشهود والبيانات الرسمية المتاحة للمراجعة.');
     const newsTabs = page.getByRole('tablist', { name: 'مساحة الخبر' });
     await newsTabs.getByRole('tab', { name: 'الجرافيك' }).click();
     await choose();
@@ -242,6 +243,48 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await page.locator('#news-headline-input').press('Control+s');
     await expect.poll(async () => (await read()).news.find((record: {d:{title:string}}) => record.d.title === newsTitle)?.d)
       .toMatchObject({ stationId: 'gaza', ografInstances: [{ reference: { candidateId: guest }, values: [{ text: newsTitle }] }] });
+    const source = (await read()).news.find((record: {d:{title:string}}) => record.d.title === newsTitle);
+    await expect(page.getByRole('status', { name: 'حالة حفظ الخبر' })).toHaveText(/لا توجد تغييرات غير محفوظة|تم الحفظ على الخادم/);
+    await page.getByRole('button', { name: 'إرسال للمراجعة والتدقيق', exact: true }).click();
+    const submit = page.getByRole('dialog', { name: /نقل الخبر إلى/ });
+    await submit.getByRole('button', { name: 'تأكيد ونقل الحالة' }).click();
+    await expect(submit).toBeHidden();
+    await expect.poll(async () => (await read()).news.find((entry: { id: string }) => entry.id === source.id).d.status)
+      .toBe('UNDER_REVIEW');
+    const linked = async (target: 'story' | 'episode') => {
+      const data = await read();
+      const entries = target === 'story'
+        ? data.bulletinStories.map((item: { d: unknown }) => item.d)
+        : data.episodes.find((item: { id: string }) => item.id === episode.id).d.rundown;
+      return entries.filter((item: { newsId?: string }) => item.newsId === source.id);
+    };
+    for (const target of ['story', 'episode'] as const) {
+      for (const cancel of [true, false]) {
+        await page.goto('/news/' + source.id);
+        await page.getByRole('button', { name: 'تحويل إلى قصة أو فقرة' }).click();
+        const destination = page.getByRole('region', { name: 'اختيار وجهة الخبر' });
+        if (target === 'story') await destination.getByLabel('النشرة المستهدفة').selectOption(row.d.bulletinId);
+        else {
+          await destination.getByRole('button', { name: 'فقرة في برنامج' }).click();
+          await destination.getByLabel('حلقة البرنامج').selectOption(episode.id);
+        }
+        await destination.getByRole('button', { name: 'إضافة وفتح الرانداون' }).click();
+        const dialog = page.getByRole('alertdialog');
+        await expect(dialog.getByRole('button', { name: 'إضافة مع الجرافيك' })).toBeVisible();
+        await dialog.getByRole('button', { name: cancel ? 'إلغاء' : 'إضافة مع الجرافيك' }).click();
+        await expect(dialog).toBeHidden();
+        if (cancel) {
+          expect(await linked(target)).toHaveLength(0);
+          continue;
+        }
+        await expect(page).toHaveURL(target === 'story' ? /\/bulletins\/.+\?story=.+/ : /\/episodes\/.+\/segments\/.+/);
+        const copies = await linked(target);
+        expect(copies).toHaveLength(1);
+        expect(copies[0].ografInstances).toMatchObject([{ reference: { candidateId: guest }, values: [{ text: newsTitle }] }]);
+        expect(copies[0].ografInstances[0].id).not.toBe(source.d.ografInstances[0].id);
+        expect((await read()).news.find((entry: { id: string }) => entry.id === source.id).d.ografInstances).toEqual(source.d.ografInstances);
+      }
+    }
     expect(author.errors).toEqual([]);
   } finally {
     await author.close();
