@@ -763,6 +763,19 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  /** Project only user and time for a bounded report, not audit payloads or material details. */
+  listUserUsageEvents(collection: 'auditLogs' | 'activityLogs', ids: readonly string[], from: string, until: string, limit: number) {
+    if (ids.length === 0) return [];
+    const user = "json_extract(data, '$.userId')";
+    const timestamp = collection === 'auditLogs' ? "COALESCE(json_extract(data, '$.timestamp'), json_extract(data, '$.createdAt'))" : "json_extract(data, '$.timestamp')";
+    const success = collection === 'auditLogs' ? "AND json_extract(data, '$.actionType') = 'LOGIN'" : '';
+    const stmt = this.db.prepare(`SELECT ${user} AS user_id, ${timestamp} AS timestamp FROM entities
+      WHERE collection = ? AND deleted = 0 AND ${user} IN (${ids.map(() => '?').join(',')})
+      AND ${timestamp} >= ? AND ${timestamp} < ? ${success}
+      ORDER BY ${timestamp} DESC, id LIMIT ?`);
+    return stmt.all(collection, ...ids, from, until, limit) as { user_id: string; timestamp: string }[];
+  }
+
   listEditorialIdeaRows(domain: string, userId: string, limit: number, team?: { stationId: string; departmentId: string }): EntityRow[] {
     const owner = "json_extract(data, '$.ownerId')";
     const scope = team ? `${owner} <> ? AND json_extract(data, '$.visibility') = 'team'
