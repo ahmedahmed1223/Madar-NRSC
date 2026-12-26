@@ -6,7 +6,13 @@
  */
 import { departmentIdOf } from './departments';
 
-export type NavSectionId = 'work' | 'newsroom' | 'programs' | 'air' | 'resources' | 'admin' | 'archive' | 'system' | 'help';
+export type NavSectionId = 'work' | 'newsroom' | 'programs' | 'air' | 'resources' | 'graphics' | 'admin' | 'archive' | 'system' | 'help';
+
+// Narrow media destinations, not separately assignable screens.
+export const GRAPHICS_STUDIO_NAV = 'media/graphics-studio';
+export const GRAPHICS_CONTROL_NAV = 'media/graphics-control';
+export const AUTO_GRAPHICS_NAV = 'media/auto-graphics';
+export const GRAPHICS_ROUTES = [GRAPHICS_STUDIO_NAV, GRAPHICS_CONTROL_NAV, AUTO_GRAPHICS_NAV] as const;
 
 export interface NavSection {
   id: NavSectionId;
@@ -21,6 +27,7 @@ export const NAV_SECTIONS: Record<NavSectionId, NavSection> = {
   programs: { id: 'programs', label: 'البرامج', items: ['programmes-preparation', 'episodes', 'programs', 'calendar', 'guests'] },
   air: { id: 'air', label: 'الهواء والاستديو', items: ['on-air', 'studio-screen', 'wallboard'] },
   resources: { id: 'resources', label: 'الوسائط والموارد', items: ['media', 'media-storage', 'media-archive', 'media-projects', 'bookings'] },
+  graphics: { id: 'graphics', label: 'جرافيك مدار', items: [] },
   admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['work-log-reports', 'workload', 'roster', 'reports'] },
   archive: { id: 'archive', label: 'الاستعادة', items: ['trash'] },
   system: { id: 'system', label: 'إدارة النظام', items: ['settings', 'work-log-settings', 'users', 'audit', 'tests'] },
@@ -85,17 +92,21 @@ interface NavUser {
 export function sectionOrderFor(user: NavUser | null | undefined): NavSectionId[] {
   const role = user?.role || '';
   const domain = ROLE_DOMAIN[role] || DEPARTMENT_DOMAIN[departmentIdOf(user || null)] || 'newsroom';
-  const domains = DOMAIN_ORDER[domain];
+  const domains = DOMAIN_ORDER[domain].flatMap<NavSectionId>(id => id === 'resources' ? [id, 'graphics'] : [id]);
   return MANAGER_ROLES.has(role) ? ['work', 'admin', ...domains, 'archive', 'system', 'help'] : ['work', ...domains, 'admin', 'archive', 'system', 'help'];
 }
 
 export function mergeSectionOrder(defaults: NavSectionId[], saved: unknown): NavSectionId[] {
   const chosen = Array.isArray(saved) ? saved.filter((id): id is NavSectionId => defaults.includes(id)) : [];
+  if (defaults.includes('graphics') && chosen.includes('resources') && !chosen.includes('graphics')) {
+    chosen.splice(chosen.indexOf('resources') + 1, 0, 'graphics');
+  }
   return [...new Set([...chosen, ...defaults])];
 }
 
 /** The section that holds a screen (pages inside a screen follow it). */
 export function sectionOfScreen(nav: string): NavSectionId | undefined {
+  if (GRAPHICS_ROUTES.some(route => nav === route)) return 'graphics';
   const screen = { 'news-editor': 'news', 'episode-workspace': 'episodes', 'program-detail': 'programs', program_detail: 'programs', database: 'settings', alerts: 'settings' }[nav] || nav;
   return (Object.keys(NAV_SECTIONS) as NavSectionId[]).find((id) => NAV_SECTIONS[id].items.includes(screen));
 }

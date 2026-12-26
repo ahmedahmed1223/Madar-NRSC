@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openNav, signIn } from './helpers';
+import { clickNav, openNav, signIn } from './helpers';
 
 test('native graphics editor preserves unsaved edits, waits for saves and supports independent approval', async ({ browser }, info) => {
   test.setTimeout(100_000);
@@ -57,7 +57,8 @@ test('native graphics editor preserves unsaved edits, waits for saves and suppor
     await timeline.getByRole('button', { name: 'إيقاف المعاينة مؤقتًا' }).click();
     await timeline.scrollIntoViewIfNeeded();
     await page.screenshot({path: test.info().outputPath('studio9.png')});
-    await rail.getByRole('button', { name: 'مكتبة الوسائط', exact: true }).click();
+    // The media library and the studio now have separate collapsible sections.
+    await clickNav(page, 'مكتبة الوسائط');
     await page.getByRole('alertdialog').getByRole('button', { name: 'البقاء هنا' }).click();
     await expect(name).toHaveValue(title);
     const waiting = new Promise<void>(resolve => { release = resolve; });

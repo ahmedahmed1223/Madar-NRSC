@@ -3,9 +3,12 @@ import { assignedWorkOnly } from '../../shared/assignedWork';
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
 import type { User } from '../../types';
 
-// A focused media route, never an independently assignable screen.
-export const GRAPHICS_STUDIO_NAV = 'media/graphics-studio';
-export const AUTO_GRAPHICS_NAV = 'media/auto-graphics';
+export { AUTO_GRAPHICS_NAV, GRAPHICS_CONTROL_NAV, GRAPHICS_STUDIO_NAV } from '../../shared/navigation';
+
+export function canOpenGraphicsControl(user?: User) {
+  return !!user?.stationId && !!user.departmentId && !!graphicsStudioNavigation(user) &&
+    RbacService.canOpenScreen(user, 'bulletins') && RbacService.hasPermission(user, 'rundown.view');
+}
 
 export function canCreateInfographics(user?: User) {
   return !!user && RbacService.canOpenScreen(user, 'media') && RbacService.hasPermission(user, 'media.view') &&

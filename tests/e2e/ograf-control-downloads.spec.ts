@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { EntityRow } from '../../src/shared/collections';
-import { openBulletinTools, signIn } from './helpers';
+import { openBulletinTools, openNav, signIn } from './helpers';
 
 test('تنزيل ترتيب معتمد لبرنامج الكنترول المحلي والتحقق من ملف ويندوز', async ({ browser }, info) => {
   const headers = { 'X-NRCS-Client': 'web' };
@@ -112,6 +112,25 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     await page.route('**/downloads/MadarGraphics.exe', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<html/>' }));
     await windows.click();
     await expect(group.getByRole('alert')).toContainText('غير متاح');
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await openNav(page, 'كنترول النشرات');
+    await expect(page).toHaveURL(/\/media\/graphics-control$/);
+    const section = page.locator('aside [data-nav-section="graphics"]');
+    await expect(section).toHaveAttribute('aria-label', 'جرافيك مدار');
+    await expect(section.locator('[aria-current="page"]')).toHaveText('كنترول النشرات');
+    await expect(section.getByRole('button', { name: 'الجرافيك الآلي' })).toBeVisible();
+    const control = page.getByRole('region', { name: 'كنترول جرافيك مدار' });
+    await expect(group).toHaveCount(0);
+    await control.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption(bulletinId);
+    await expect(download).toBeEnabled();
+    await expect(control.getByRole('list', { name: 'القصص المعتمدة بجرافيك ظاهر' })).toContainText(story.slug);
+    await page.screenshot({ path: info.outputPath('control-workspace.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(download).toBeVisible();
+    expect(await control.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath('control-workspace-mobile.png') });
+    await control.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption('');
+    await expect(group).toHaveCount(0);
     expect(author.errors).toEqual([]);
   } finally { await author.close(); await reviewer.close(); }
 });

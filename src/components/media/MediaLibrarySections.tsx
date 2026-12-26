@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode, type RefObject } from 'react';
-import { GRAPHICS_STUDIO_NAV, graphicsStudioNavigation } from './graphicsStudioNavigation';
+import { AUTO_GRAPHICS_NAV, GRAPHICS_CONTROL_NAV, GRAPHICS_STUDIO_NAV, canCreateInfographics, canOpenGraphicsControl, graphicsStudioNavigation } from './graphicsStudioNavigation';
 import { useLiveData } from '../../hooks/useLiveData';
 import { useUiStyle } from '../../hooks/useUiStyle';
 import { apiService } from '../../services/api';
@@ -10,9 +10,9 @@ import type { User } from '../../types';
 import { OfflineMediaQueuePanel } from './OfflineMediaQueuePanel';
 import { sharedTerminalEnabled } from '../../services/sharedTerminal';
 import { MidoneCgPreviewStage } from './MidoneCgPreviewStage';
-import { AUTO_GRAPHICS_NAV, canCreateInfographics } from './graphicsStudioNavigation';
 
 const AutoGraphics = lazy(() => import('../autoGraphics/AutoGraphics'));
+const GraphicsControlWorkspace = lazy(() => import('./GraphicsControlWorkspace').then(module => ({ default: module.GraphicsControlWorkspace })));
 
 const GraphicsStudioWorkflow = lazy(() => import('./GraphicsStudioWorkflow').then(module => ({ default: module.GraphicsStudioWorkflow })));
 const GraphicsStudioDraftPilot = lazy(() => import('./GraphicsStudioDraftPilot').then(module => ({ default: module.GraphicsStudioDraftPilot })));
@@ -28,6 +28,12 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
   const showPilot = studio && focusId === 'graphics-studio';
   const uploads = canUpload && focusId === 'field-uploads' && !sharedTerminalEnabled();
   useLiveData(uploads ? ['news', 'tasks'] : []);
+  if (focusId === 'graphics-control') return <div className="min-w-0 space-y-3">
+    <MediaNavigation active={GRAPHICS_CONTROL_NAV} user={user} />
+    {canOpenGraphicsControl(user) ? <Suspense fallback={<p role="status">جارٍ تجهيز كنترول النشرات…</p>}>
+      <GraphicsControlWorkspace key={JSON.stringify([user.id, user.stationId, user.departmentId])} user={user} />
+    </Suspense> : <p role="alert">يتطلب كنترول النشرات صلاحية عرض النشرات والوسائط ومحطة وقسمًا محدّدين.</p>}
+  </div>;
   if (focusId === 'auto-graphics') return <div className="min-w-0 space-y-3">
     <MediaNavigation active={AUTO_GRAPHICS_NAV} user={user} />
     {canCreateInfographics(user) ? <Suspense fallback={<p role="status">جارٍ تجهيز مساحة الفيديو…</p>}>

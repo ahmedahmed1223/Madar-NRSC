@@ -1144,6 +1144,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           : activeNav === 'bulletins' && activeBulletinId
             ? apiService.getBulletins().find((b) => b.id === activeBulletinId)?.title
             : activeNav === 'media' && focusId === 'auto-graphics' ? 'الجرافيك الآلي'
+            : activeNav === 'media' && focusId === 'graphics-control' ? 'كنترول النشرات'
             : activeNav === 'media' && focusId === 'graphics-studio'
               ? graphicsStudioNavigation(currentUser)?.label
               : null;
@@ -1884,7 +1885,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 currentUser={currentUser}
                 onUploadMedia={handleUploadMedia}
                 onDeleteMedia={handleDeleteMedia}
-                focusId={focusId === 'field-uploads' || focusId === 'graphics-studio' || focusId === 'auto-graphics' ? undefined : focusId}
+                focusId={focusId === 'field-uploads' || focusId === 'graphics-studio' || focusId === 'auto-graphics' || focusId === 'graphics-control' ? undefined : focusId}
                 onClearFocus={() => setFocusId(null)}
                 trashLink={!isClassic ? inlineTrash : undefined}
               /></MediaLibrarySections>
