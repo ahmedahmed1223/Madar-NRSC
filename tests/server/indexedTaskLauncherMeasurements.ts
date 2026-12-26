@@ -83,14 +83,26 @@ export function measureSaveIngress(db: NewsroomDatabase) {
         if (writer === undefined || written === undefined || writer < start || written < writer)
           throw new Error('Invalid business dispatch timestamps');
         if (end === undefined || start < stamp.start || end < start) throw new Error('Invalid save timestamps');
-        return {phase: stamp.phase, httpReaders: times[i].httpReaders, pendingSearch: times[i].pendingSearch, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
+        return {phase: stamp.phase, previous: stamps[i-1]?.phase, total: stamp.end-stamp.start,
+          httpReaders: times[i].httpReaders, pendingSearch: times[i].pendingSearch, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
           transit: start-stamp.sentAt, server: end-start,
           admission: writer-start, business: written-writer, response: end-written, finishOffset: stamp.end-end};
       });
       return Object.fromEntries(['save-only','incumbent','indexed','separate-control','separate-mixed'].map(phase => {
         const records = pairs.filter(record => record.phase === phase);
         if (!records.length) throw new Error('Missing write phase');
-        return [phase, {n: records.length, overlappingSaves: records.filter(s=>s.pendingSearch).length,
+        // Attribute slow saves to phases of those exact HTTP requests, not
+        // to a sum of unrelated percentiles. No payloads or user identifiers.
+        const tail = records.slice().sort((a,b) => a.total - b.total).slice(Math.ceil(records.length * .95)-1);
+        const stages = ['before','admission','business','response','finishOffset','total'] as const;
+        const grouped = Object.fromEntries(stages.map(key => {
+          const values = tail.map(s => s[key]);
+          return [key, Number((values.reduce((a,b)=>a+b,0) / values.length).toFixed(3))];
+        }));
+        const previous = Object.fromEntries(['save-only','incumbent','indexed'].map(name =>
+          [name, tail.filter(s => s.previous === name).length]));
+        return [phase, {n: records.length, slowest: {count: tail.length, meanMs: grouped, previous},
+          overlappingSaves: records.filter(s=>s.pendingSearch).length,
           minReadersAtIngress: Math.min(...records.map(s => s.httpReaders)),
           fullBursts: records.filter(s => s.httpReaders === 50).length,
           beforeRequestP95: p95(records.map(s=>s.before)),

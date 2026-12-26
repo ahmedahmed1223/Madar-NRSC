@@ -743,13 +743,19 @@ export class NewsroomDatabase {
 
   /** One snapshot per check. The writer takes its own after acquiring the session lock. */
   syncAccessRows(userId: string) {
+    // Only the pilot writer, after locking the revision and session, needs the
+    // temporary-password flag. Never transfer a password hash or a TOTP secret.
+    const writer = this.experimentalTaskSync && this.db instanceof PostgresDatabase;
+    const flag = writer ? ', (SELECT must_change_password FROM user_credentials WHERE user_id = e.id) AS must_change' : '';
+    const empty = writer ? ', NULL AS must_change' : '';
     const raw = this.db.prepare(`
-      SELECT * FROM entities WHERE collection = 'users' AND id = ? AND deleted = 0
-      UNION ALL SELECT * FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
-      UNION ALL SELECT * FROM entities WHERE collection = 'roles' AND deleted = 0
-      ORDER BY position, id`).all(userId) as RawEntityRow[];
+      SELECT e.*${flag} FROM entities e WHERE collection = 'users' AND id = ? AND deleted = 0
+      UNION ALL SELECT *${empty} FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
+      UNION ALL SELECT *${empty} FROM entities WHERE collection = 'roles' AND deleted = 0
+      ORDER BY position, id`).all(userId) as (RawEntityRow & {must_change?: number | null})[];
     const rows = raw.map(this.decodeEntityRow);
     return {
+      mustChangePassword: writer ? raw.find(row => row.collection === 'users')?.must_change : undefined,
       user: rows.find(row => row.c === 'users')?.d,
       settings: rows.find(row => row.c === 'settings')?.d,
       roles: rows.filter(row => row.c === 'roles').map(row => row.d),

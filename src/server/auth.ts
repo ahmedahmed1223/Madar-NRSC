@@ -120,8 +120,8 @@ export function buildAuthContext(db: NewsroomDatabase, user: User, sessionId: st
 
 function sessionProfile(db: NewsroomDatabase, userId: string, sessionId: string, sync: boolean) {
   if (sync && db.engine === 'postgresql') {
-    const { user, roles, settings } = db.syncAccessRows(userId);
-    return { user, authorize: (u: User) => actorContext(db, u, sessionId, roles.length ? roles : DEFAULT_ROLE_DEFINITIONS, settings) };
+    const { user, roles, settings, mustChangePassword } = db.syncAccessRows(userId);
+    return { user, mustChangePassword, authorize: (u: User) => actorContext(db, u, sessionId, roles.length ? roles : DEFAULT_ROLE_DEFINITIONS, settings) };
   }
   return { user: db.getRow('users', userId)?.d, authorize: (u: User) => buildAuthContext(db, u, sessionId) };
 }
@@ -185,8 +185,9 @@ export function actorContext(db: NewsroomDatabase, user: User, sessionId: string
 export function currentBusinessActor(db: NewsroomDatabase, actor: { userId: string; sessionId: string }, holdSession = false, allowTemporaryPassword = false, experimentalTaskSync = false): AuthContext | null {
   const session = db.getSession(actor.sessionId, holdSession);
   if (!session || session.userId !== actor.userId || Date.parse(session.expiresAt) <= Date.now()) return null;
-  const { user, authorize } = sessionProfile(db, actor.userId, session.id, experimentalTaskSync);
-  if (!user || user.isActive === false || user.deletedAt || (!allowTemporaryPassword && db.getCredentials(user.id)?.mustChangePassword)) return null;
+  const { user, authorize, mustChangePassword } = sessionProfile(db, actor.userId, session.id, experimentalTaskSync);
+  if (!user || user.id !== actor.userId || user.isActive === false || user.deletedAt) return null;
+  if (!allowTemporaryPassword && (mustChangePassword ?? db.getCredentials(user.id)?.mustChangePassword)) return null;
   return authorize(user);
 }
 
