@@ -165,7 +165,10 @@ export default function AppShell() {
         setPhase('offline');
         return;
       }
-      setErrorMessage('تعذّر تحميل بيانات غرفة الأخبار من الخادم. أعد المحاولة بعد قليل.');
+      // Keep the temporary outage distinct from a failed connection, without exposing server diagnostics.
+      setErrorMessage(err instanceof ApiError && err.status === 503
+        ? 'خدمة البيانات غير متاحة مؤقتاً'
+        : 'تعذّر تحميل بيانات غرفة الأخبار من الخادم. أعد المحاولة بعد قليل.');
       setPhase('error');
     }
   }, []);
