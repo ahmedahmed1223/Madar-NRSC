@@ -113,6 +113,7 @@ namespace MadarGraphics {
     internal sealed class Transfer {
         internal Show Show;
         internal string Session;
+        internal string LiveStory;
         internal static bool Hex(string value) { return value != null && Regex.IsMatch(value, @"\A[0-9a-f]{64}\z"); }
         internal static HttpWebRequest Request(Uri origin, string path) {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
@@ -135,7 +136,8 @@ namespace MadarGraphics {
             request.ContentLength = payload.Length;
             using (var output = request.GetRequestStream()) output.Write(payload, 0, payload.Length);
             using (var response = (HttpWebResponse)request.GetResponse()) {
-                if (response.StatusCode == HttpStatusCode.NoContent && snapshot != null) return new Transfer();
+                string live = response.Headers["X-Madar-Live-Story"];
+                if (response.StatusCode == HttpStatusCode.NoContent && snapshot != null) return new Transfer { LiveStory=live };
                 const int max = 16*1024*1024;
                 if (response.StatusCode != HttpStatusCode.OK || response.ContentLength > max ||
                     !String.Equals(response.ContentType.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase))
@@ -150,7 +152,7 @@ namespace MadarGraphics {
                     }
                     return new Transfer {
                         Show = MadarGraphics.Show.Parse(new UTF8Encoding(false,true).GetString(buffer.GetBuffer(), 0, (int)buffer.Length)),
-                        Session = response.Headers["X-Madar-Graphics-Session"]
+                        Session = response.Headers["X-Madar-Graphics-Session"], LiveStory=live
                     };
                 }
             }

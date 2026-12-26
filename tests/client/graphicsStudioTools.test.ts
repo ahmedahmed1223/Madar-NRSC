@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
 import { expect, it } from 'vitest';
 import { parseOgrafTemplateDocument, type OgrafTemplateDocument } from '../../src/shared/ografTemplateDocument';
-import { graphicPose } from '../../src/shared/ografMotion';
+import { graphicPose, graphicText } from '../../src/shared/ografMotion';
 import { certifyNativeTemplate } from '../../src/server/graphicsBuiltinCertification';
 import { applyMotion, arrangeLayers, copyGraphicMotion, dataGraphic, moveSelection, pasteGraphicLayers,
   pasteGraphicMotion } from '../../src/components/media/graphicsStudioTools';
@@ -18,6 +18,58 @@ const doc: OgrafTemplateDocument = {
     opacity: 80, easing: 'linear', entrance: 'fade', entranceMs: 200, exit: 'slideUp', exitMs: 400,
     frames: [{ at: 50, x: 300, y: 100, opacity: 100 }] }],
 };
+
+it('matches the Windows midpoint transform and retains rotation on later position-only frames', () => {
+  const [layer] = parseOgrafTemplateDocument({ ...doc, layers: [{ ...doc.layers[0], frames: [
+    { at: 50, rotation: 180, scale: 200, x: 100, y: 100, opacity: 100 },
+    { at: 90, x: 200, y: 100, opacity: 100 },
+  ] }] }).layers;
+  expect(graphicPose(layer, 500)).toMatchObject({ rotation: 90, scale: 150 });
+  expect(graphicPose(layer, 1600)).toMatchObject({ rotation: 180, scale: 200 });
+  const pasted = pasteGraphicMotion(doc, new Set(['a']), copyGraphicMotion(layer));
+  expect(pasted.layers[0].frames).toEqual(layer.frames);
+});
+
+it('renders UTC, two ticker directions and word boundaries without changing the saved field or its value', () => {
+  const layer = doc.layers[0];
+  if (layer.kind !== 'text') throw new Error('text fixture');
+  const value = 'صباح الخير يا وطن';
+  const ticker = { ...layer, textMode: 'ticker' as const, textMs: 1000 };
+  const words = { ...layer, textMode: 'words' as const, textMs: 1000 };
+  expect(graphicText({ ...layer, textMode: 'clockUtc' }, value, 0, new Date('2026-01-01T03:01:09Z')).text).toBe('03:01:09');
+  expect(graphicText(ticker, value, 1250)).toEqual({ text: value, ticker: .25 });
+  expect(graphicText({ ...ticker, direction: 'ltr' }, value, 250).ticker).toBe(.75);
+  expect(graphicText(words, value, 480).text).toBe('صباح الخير');
+  expect(graphicText(words, value, 1100).text).toBe(value);
+  expect(graphicText(words, value).text).toBe(value);
+  const pasted = pasteGraphicMotion(doc, new Set(['a']), copyGraphicMotion(ticker));
+  expect(pasted.layers[0]).toMatchObject({ field: 'guest', value: 'ضيف النشرة', textMode: 'ticker', textMs: 1000 });
+  expect(() => pasteGraphicMotion({ ...doc, layers: dataGraphic('9:16', 'table', 'a,b\nc,d', '#aa5500') },
+    new Set(), copyGraphicMotion(words))).not.toThrow();
+});
+
+it('rejects unsafe or ambiguous data before generating native output', () => {
+  for (const patch of [{ rotation: 721 }, { scale: 0 }, { scale: 1.1 }, { textMode: 'clockUtc' },
+    { textMode: 'clockLocal' }, { textMode: 'words', textMs: 1 }, { textMode: 'ticker', textMs: 120001 },
+    { textMs: 1000 }, { autoFit: 'true' }, { textMode: 'url' }, { frames: [{ ...doc.layers[0].frames![0], scale: 500 }] }]) {
+    expect(() => parseOgrafTemplateDocument({ ...doc, layers: [{ ...doc.layers[0], ...patch }] })).toThrow();
+  }
+});
+
+it('turns pasted RTL data into editable rows that survive certification with time and motion options', async () => {
+  const table = dataGraphic('9:16', 'table', 'المنطقة\tالقيمة\nالجنوب\t٢٤', '#112233');
+  expect(table).toHaveLength(6);
+  expect(table[1].x).toBeGreaterThan(table[2].x);
+  expect(table[4]).toMatchObject({ value: 'الجنوب', autoFit: true });
+  expect(() => dataGraphic('9:16', 'table', 'أ،ب\nج', '#112233')).toThrow();
+  expect(() => pasteGraphicMotion({ ...doc, layers: table }, new Set([table[0].id]),
+    { ...copyGraphicMotion(doc.layers[0]), textMode: 'words' })).toThrow();
+  const source = JSON.stringify({ ...doc, layers: [...table, { ...table[1], id: 'clock', textMode: 'clockUtc' },
+    { ...doc.layers[0], textMode: 'ticker', textMs: 1500, autoFit: true, rotation: 30, scale: 70 }] });
+  const result = await certifyNativeTemplate({ id: 'test', revision: 1, source, sha256: createHash('sha256').update(source).digest('hex') });
+  expect(await (await JSZip.loadAsync(result.packageBytes)).file('template.json')!.async('string')).toBe(source);
+  expect(result.evidence.editorialFields.map(f => f.key)).toEqual(['guest']);
+});
 
 it('evaluates entrance, interpolated keyframes, hold and exit at precise times', () => {
   const [text] = parseOgrafTemplateDocument(doc).layers;

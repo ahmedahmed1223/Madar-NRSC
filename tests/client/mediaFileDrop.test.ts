@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { ACCEPTED_UPLOAD_TYPES, mediaTypeForMime, unsupportedMediaDocument } from '../../src/services/mediaUpload';
 import { droppedMedia, isLibraryFileDrop, mediaBatch, pickedMedia } from '../../src/components/media/mediaFileDrop';
 import { MEDIA_DRAG_TYPE } from '../../src/components/media/mediaFolderDrop';
 
@@ -39,6 +40,26 @@ it('rejects path traversal and duplicate paths while allowing identical names in
   expect(skipped).toHaveLength(8);
   expect(() => pickedMedia([file], true)).toThrow('مسارات');
   expect(isLibraryFileDrop({ types: ['Files', MEDIA_DRAG_TYPE] } as unknown as DataTransfer)).toBe(false);
+});
+
+it('offers PDF for individual documents and explains rejected Word files in a mixed library upload', async () => {
+  const pdf = new File(['%PDF-1.7'], 'بيان.pdf', { type: 'application/pdf' });
+  const doc = new File(['letter'], 'مراسلة.doc', { type: 'application/msword' });
+  const unnamedType = new File(['letter'], 'أخرى.DOCX');
+  expect(ACCEPTED_UPLOAD_TYPES).toContain(pdf.type);
+  expect(ACCEPTED_UPLOAD_TYPES).not.toContain(doc.type);
+  expect(mediaTypeForMime(pdf.type)).toBe('DOCUMENT');
+  expect(unsupportedMediaDocument(pdf)).toBe('');
+  expect(unsupportedMediaDocument(doc)).toBe('الوثائق المدعومة بصيغة PDF فقط.');
+  expect(pickedMedia([pdf], false).items).toEqual([{ file: pdf, path: pdf.name }]);
+  expect(pickedMedia([doc], false).items).toHaveLength(0);
+  const files = [doc, pdf, unnamedType];
+  const expected = {
+    items: [{ file: pdf, path: pdf.name }],
+    skipped: [doc, unnamedType].map(file => ({ name: file.name, reason: 'الوثائق المدعومة بصيغة PDF فقط.' })),
+  };
+  expect(pickedMedia(files, false)).toEqual(expected);
+  expect(await droppedMedia({ files } as unknown as DataTransfer)).toEqual(expected);
 });
 
 it('falls back to DataTransfer.files for browsers without items', async () => {

@@ -56,7 +56,8 @@ export function applyMotion(doc: Doc, selected: Set<string>, name: keyof typeof 
   return { ...doc, layers: doc.layers.map(l => {
     if (l.locked || !selected.has(l.id)) return l;
     const span = l.endMs - l.startMs;
-    if (!preset.entrance) return { ...l, ...preset, frames: undefined };
+    if (!preset.entrance) return { ...l, ...preset, frames: undefined,
+      ...(l.kind === 'text' && (l.textMode === 'words' || l.textMode === 'ticker') && { textMode: undefined, textMs: undefined }) };
     if (span < 160) throw new Error('تحتاج حركتا الدخول والخروج إلى ١٦٠ مللي ثانية على الأقل.');
     const entranceMs = Math.min(preset.entranceMs, Math.floor(span / 2));
     return { ...l, ...preset, entranceMs, exitMs: Math.min(preset.exitMs, span - entranceMs) };
@@ -64,8 +65,10 @@ export function applyMotion(doc: Doc, selected: Set<string>, name: keyof typeof 
 }
 
 export function copyGraphicMotion(layer: Layer) {
-  const { entrance, entranceMs, exit, exitMs, easing, frames } = layer;
-  return { entrance, entranceMs, exit, exitMs, easing,
+  const { entrance, entranceMs, exit, exitMs, easing, frames, scale, rotation } = layer;
+  return { entrance, entranceMs, exit, exitMs, easing, scale, rotation,
+    ...(layer.kind === 'text' && (layer.textMode === 'words' || layer.textMode === 'ticker') &&
+      { textMode: layer.textMode, textMs: layer.textMs }),
     frames: frames?.map(f => ({ ...f, x: f.x - layer.x, y: f.y - layer.y })) };
 }
 
@@ -77,9 +80,12 @@ export function pasteGraphicMotion(doc: Doc, ids: Set<string>, motion: Motion): 
     if (!ids.has(l.id)) return l;
     if (l.locked) throw new Error('افتح قفل الطبقات المحددة قبل لصق الحركة.');
     if ((motion.entranceMs ?? 0) + (motion.exitMs ?? 0) > l.endMs - l.startMs) throw new Error('مدّة الطبقة أقصر من الحركة المنسوخة.');
-    const { entrance, entranceMs, exit, exitMs, easing, frames } = motion;
-    return { ...l, entrance, entranceMs, exit, exitMs, easing,
-      frames: frames?.map(f => ({ at: f.at, x: f.x + l.x, y: f.y + l.y, opacity: f.opacity })) };
+    if (motion.textMode && (l.kind !== 'text' || l.textMode === 'clockLocal' || l.textMode === 'clockUtc'))
+      throw new Error('تُطبّق حركة الكلمات والشريط على طبقات النص فقط.');
+    const { entrance, entranceMs, exit, exitMs, easing, frames, rotation, scale } = motion;
+    return { ...l, entrance, entranceMs, exit, exitMs, easing, rotation, scale,
+      ...(motion.textMode && { textMode: motion.textMode, textMs: motion.textMs }),
+      frames: frames?.map(f => ({ ...f, x: f.x + l.x, y: f.y + l.y })) };
   });
   return parseOgrafTemplateDocument({ ...doc, layers });
 }
@@ -110,14 +116,32 @@ export function pasteGraphicLayers(doc: Doc, source: Layer[]) {
 }
 
 // Compile data elements to bounded, editable native layers. No client-only renderer or network links.
-export function dataGraphic(ratio: Doc['aspectRatio'], mode: 'chart' | 'counter', input: string, accent: string): Layer[] {
+export function dataGraphic(ratio: Doc['aspectRatio'], mode: 'chart' | 'counter' | 'table', input: string, accent: string): Layer[] {
   const { width, height } = ografCanvasSizes[ratio];
   const group = 'g' + crypto.randomUUID();
-  const label = (value: string, y: number, startMs: number, endMs: number): Layer => ({
+  const label = (value: string, y: number, startMs: number, endMs: number): Extract<Layer, { kind: 'text' }> => ({
     kind: 'text', group, id: 'l' + crypto.randomUUID(), x: 100, y, width: width - 200, height: 74,
     alignment: 'right', direction: 'rtl', color: '#ffffff', fontSize: 50, value, startMs, endMs,
   });
   const normalize = (value: string) => value.replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit))).replace('٫', '.');
+  if (mode === 'table') {
+    const separator = input.includes('\t') ? '\t' : input.includes('|') ? '|' : /[,،]/;
+    const rows = input.trim().split(/\r?\n/).map(line => line.split(separator).map(cell => cell.trim()));
+    const columns = rows[0].length;
+    if (rows.length < 2 || rows.length > 8 || columns < 2 || columns > 5 ||
+        rows.some(row => row.length !== columns || row.some(cell => !cell.length || cell.length > 80)))
+      throw new Error('استخدم ٢ إلى ٨ صفوف متساوية من ٢ إلى ٥ خلايا. الحدّ ٨٠ حرفًا للخلية ولا تُقبل الخلايا الفارغة.');
+    const cellWidth = Math.floor((width - 160) / columns);
+    const layers: Layer[] = [];
+    rows.forEach((row, i) => {
+      const y = Math.floor((height - rows.length * 92) / 2) + i * 92;
+      layers.push({ kind: 'shape', group, id: 'l' + crypto.randomUUID(), x: 80, y, width: cellWidth * columns, height: 90,
+        color: i === 0 ? accent : i % 2 ? '#20324a' : '#142237', startMs: 0, endMs: 10000 });
+      row.forEach((cell, j) => layers.push({ ...label(cell, y, 0, 10000), x: 90 + (columns - j - 1) * cellWidth,
+        width: cellWidth - 20, height: 90, alignment: 'center', fontSize: 42, autoFit: true }));
+    });
+    return parseOgrafTemplateDocument({ schemaVersion: 1, aspectRatio: ratio, name: 'جدول', layers }).layers;
+  }
   if (mode === 'counter') {
     const target = Number(normalize(input.trim()));
     if (!input.trim() || !Number.isSafeInteger(target) || target < 1 || target > 999999999) throw new Error('أدخل عددًا صحيحًا موجبًا حتى تسعة أرقام.');

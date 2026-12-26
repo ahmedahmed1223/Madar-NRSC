@@ -1,0 +1,104 @@
+.ag-work .ag-tools,.ag-work .ag-strip-tools,.ag-work .ag-switch,.ag-work .ag-actions {
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+}
+.ag-tools {margin:0 0 12px;padding-block:8px;border-block:1px solid var(--ag-line);}
+.ag-work .ag-head {margin-bottom:6px}
+.ag-work .ag-switch {gap:2px;background:var(--ag-field);padding:3px;border-radius:9px;border:1px solid var(--ag-line)}
+.ag-work .ag-switch button {min-height:32px;background:transparent;border:0;color:var(--ag-soft)}
+.ag-work .ag-switch button[aria-pressed=true] {color:var(--ag-ink);background:var(--ag-surface);box-shadow:0 1px 4px #091a3026}
+.ag-work .ag-actions {margin-inline-end:auto}
+.ag-work .ag-actions button {padding:7px;min-width:36px}
+.ag-work .ag-assist {color:var(--ag-tag-text);background:var(--ag-tag);border-color:transparent}
+.ag-work :is(.ag-assist,.ag-switch button):not(:disabled):hover {color:var(--ag-ink);background:var(--ag-line)}
+.ag-work .ag-strip-tools {margin:10px 12px}
+.ag-strip-tools strong {margin-inline-end:auto;font-variant-numeric:tabular-nums}
+.ag-work .ag-strip-tools button {min-height:32px;padding:5px 8px}
+.ag-work .ag-cuts button {text-align:start;padding:6px 9px;direction:rtl;line-height:1.4}
+.ag-work .ag-cuts :is(span,small) {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit}
+.ag-work .ag-cuts small {margin-top:3px;font-size:12px;opacity:.92}
+.ag-work .ag-middle {gap:10px}
+.ag-work .ag-panel h2 {min-height:44px}
+.ag-work .ag-track[hidden] {display:none}
+.ag-work .ag-screen {display:grid;place-items:center;background:#09141f}
+.ag-work .ag-screen canvas:not(:fullscreen) {max-height:clamp(220px,37dvh,620px)}
+.ag-work .ag-player {padding:8px 12px}
+.ag-work .ag-tracks {margin:10px 12px;isolation:isolate}
+.ag-work .ag-tracks i {width:2px;box-shadow:0 0 0 1px #43270035}
+.ag-work .ag-tracks i::before {content:'';display:block;width:9px;height:6px;background:#f29c53;transform:translate(-3.5px,-5px);clip-path:polygon(0 0,100% 0,50% 100%)}
+.ag-work .ag-assistant,.ag-work .ag-review {margin-bottom:14px}
+.ag-assistant {scroll-margin-block-start:110px}
+.ag-assistant h2 button {margin-inline-start:auto}
+.ag-assist-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.ag-assist-grid>.ag-body+.ag-body {border-inline-start:1px solid var(--ag-line);overflow:auto;max-height:70dvh;overflow-wrap:anywhere}
+.ag-assist-grid blockquote {padding-inline-start:10px;border-inline-start:3px solid var(--ag-button);color:var(--ag-soft)}
+.ag-work .ag-suggestion {display:grid;gap:5px;padding:10px;background:var(--ag-field);border:1px solid var(--ag-line);border-radius:8px}
+.ag-work .ag-suggestion:has(.ag-check input:checked) {border-color:var(--ag-button)}
+.ag-suggestion .ag-check {font-weight:700}
+.ag-plan-preview canvas {width:100%;height:200px;object-fit:contain;background:#09141f}
+.ag-work .ag-jump button {min-height:34px}
+.ag-work ::selection {color:white;background:#006e7e}
+@container ag (min-width: 700px) {
+  .ag-simple .ag-layout {grid-template-columns:minmax(290px, .95fr) minmax(0,2fr)}
+  .ag-simple .ag-middle {grid-row:1/span 2;grid-column:2}
+  .ag-simple .ag-audio {grid-column:1}
+  .ag-simple .ag-jump {display:flex;gap:6px;margin:0 0 10px}
+  .ag-simple .ag-middle,.ag-advanced .ag-middle {position:sticky;top:var(--ag-top, 8px);align-self:start}
+}
+@container ag (max-width:699px) {
+  .ag-assist-grid {grid-template-columns:minmax(0,1fr)}
+  .ag-assist-grid>.ag-body+.ag-body {border:0;max-height:none}
+  .ag-work .ag-strip-tools button,.ag-work .ag-switch button,.ag-work .ag-actions button {min-height:40px}
+  .ag-work .ag-layout {display:flex;flex-direction:column;align-items:stretch}
+  .ag-work .ag-middle {order:-1}
+  .ag-work .ag-jump {display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px}
+  .ag-work .ag-jump button {min-height:40px}
+}
+@container ag (max-width:450px) {
+  .ag-work .ag-head h1 {font-size:17px}
+  .ag-work .ag-head small {width:auto;margin-inline-start:0;flex:1 0 100%}
+  .ag-work .ag-tools {display:grid;grid-template-columns:1fr 1fr}
+  .ag-work .ag-actions {margin-inline-start:auto;margin-inline-end:0}
+  .ag-work .ag-switch {flex-wrap:nowrap}
+  .ag-work .ag-switch button {flex:1;white-space:nowrap}
+  .ag-work .ag-strip-tools {margin:6px}
+  .ag-work .ag-screen canvas:not(:fullscreen) {max-height:37dvh}
+  .ag-work .ag-player {padding:6px}
+  .ag-work .ag-cuts button {padding-inline:5px}
+}
+.ag-precision label {display:flex;gap:5px;align-items:center}
+.ag-work .ag-precision select {width:66px}
+.ag-work .ag-precision {padding-block:6px;border-block:1px solid var(--ag-line);color:var(--ag-soft)}
+.ag-work .ag-precision span {margin-inline-start:auto}
+@container ag (min-width:900px) {
+  .ag-simple .ag-jump {margin:0 0 4px}
+  .ag-simple .ag-jump button {min-height:29px}
+}
+@container ag (max-width:450px) {
+  .ag-work .ag-head {gap:5px}
+  .ag-work .ag-head small {font-size:11px}
+  .ag-work .ag-tools {padding-block:4px;margin-bottom:6px}
+  .ag-work .ag-middle {gap:6px}
+}
+.ag-tagline {font-size:12px;color:var(--ag-soft)}
+@container ag (min-width:481px) and (max-width:950px) { .ag-tagline {display:none} }
+@container ag (max-width:480px) { .ag-tagline {order:2;width:100%;font-size:11px} }
+.ag-assist-short {display:none}
+@container ag (min-width:342px) and (max-width:480px) {
+  .ag-work .ag-assist-short {display:inline;font-size:12px}
+}
+@container ag (max-width:480px) {
+  .ag-work .ag-head h1 {font-size:16px}
+  .ag-work .ag-head small {flex:1;white-space:nowrap;text-align:end}
+  .ag-work .ag-head small span {display:none}
+  .ag-work .ag-tools {display:flex;gap:4px;justify-content:space-between}
+  .ag-work .ag-tools button {padding-inline:6px;min-width:34px;min-height:40px}
+  .ag-work .ag-tools button>span,.ag-work .ag-switch svg {display:none}
+  .ag-work .ag-actions {gap:3px;margin:0}
+  .ag-work .ag-switch {padding:1px}
+  .ag-work .ag-screen canvas:not(:fullscreen) {max-height:33dvh}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .ag-work button {transition:color .15s ease-out,background-color .15s ease-out,border-color .15s ease-out}
+  .ag-work :is(.ag-assistant,.ag-review) {animation:ag-open .2s cubic-bezier(.2,.7,.25,1)}
+  @keyframes ag-open {from {opacity:.6;transform:translateY(-4px)}}
+}

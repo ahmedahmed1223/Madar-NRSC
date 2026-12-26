@@ -108,15 +108,17 @@ test('restores saved replies on another device and scopes history disclosure to 
     await first.ask(firstText);
     expect(calls).toEqual([]);
     await first.approve(1);
+    await expect(first.dock.locator('.aiw-conversation-title h1')).toHaveText(firstText);
     const list = await (await first.page.request.get(base + '/threads')).json();
     expect(list.data).toHaveLength(1);
+    expect(list.data[0].title).toBe(firstText);
     const id = list.data[0].id;
 
     const other = await open(390);
     const show = other.dock.getByRole('button', { name: 'عرض قائمة المحادثات' });
     if (await show.isVisible()) await show.click();
     await other.dock.getByRole('button', { name: list.data[0].title, exact: true }).click();
-    await expect(other.dock.getByText(firstText, { exact: true })).toBeVisible();
+    await expect(other.dock.locator('.aiw-message-user').getByText(firstText, { exact: true })).toBeVisible();
     await expect(other.dock.getByText('الرد التجريبي 1', { exact: true })).toBeVisible();
     expect(calls).toHaveLength(1);
     const continuous = other.dock.getByRole('button', { name: 'متابعة سياق المحادثة', exact: true });

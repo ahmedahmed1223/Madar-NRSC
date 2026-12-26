@@ -77,7 +77,7 @@ namespace MadarGraphics
             string folder = Folder(path, false);
             string profile = Profile(devicePath);
             string target = Path.Combine(profile, "library-folder.txt");
-            string temp = Path.Combine(profile, Path.GetRandomFileName());
+            string temp = TemporaryFiles.NewName(profile,"folder");
             bool created = false;
             try
             {
@@ -138,9 +138,9 @@ namespace MadarGraphics
             playlist.Items.AddRange(source.Stories);
             // Playlist.Save normally replaces an existing destination. Give it a private
             // staging name, then publish with a same-directory, no-overwrite rename.
-            string temp = Path.Combine(folder, Staging + Path.GetRandomFileName() + Extension);
+            string temp = TemporaryFiles.NewName(folder,"stage");
             if (File.Exists(temp)) throw new IOException();
-            playlist.Save(temp, source.Title);
+            playlist.Save(temp, source.Title,true);
             try
             {
                 for (int i = 1; i < 10000; i++)

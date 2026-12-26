@@ -1,28 +1,64 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { signIn } from './helpers';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import JSZip from 'jszip';
 
 // Run only with the pinned, isolated Studio development build implementing the draft protocol.
-// This proves editable drafts, not export, approval or broadcast.
+// The ZIP test inspects the exported archive without executing it or sending it for approval.
 test.skip(process.env.E2E_GRAPHICS_STUDIO_UPSTREAM !== 'true', 'Requires the isolated upstream Studio fixture');
+const fixture = 'tests/fixtures/ograf-output-rehearsal/arabic-two-items.ogs';
+const origin = 'https://studio.madar.invalid';
+
+async function serveStudio(page: Page, site: string, madar = new URL(page.url()).origin) {
+  // Only transport is substituted. Load the real production build at a separate origin.
+  const nginx = await readFile('integrations/ograf-studio/nginx.conf', 'utf8');
+  const csp = nginx.match(/add_header Content-Security-Policy "([^"]+)"/)?.[1];
+  if (!csp?.includes('MADAR_ORIGIN')) throw new Error('Missing Studio security policy');
+  await page.route(origin + '/**', async route => {
+    const pathname = new URL(route.request().url()).pathname;
+    const file = path.resolve(site, pathname === '/' ? 'index.html' : '.' + pathname);
+    if (!file.startsWith(path.resolve(site) + path.sep)) return route.abort();
+    await route.fulfill({ path: file, headers: {
+      'Content-Security-Policy': csp.replace('MADAR_ORIGIN', madar),
+    } }).catch(() => route.abort());
+  });
+}
+
+async function openFile(page: Page, buffer: Buffer) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'فتح .ogs', exact: true }).click();
+  await (await chooser).setFiles({ name: 'sample.ogs', mimeType: 'application/octet-stream', buffer });
+  await page.getByRole('alertdialog').getByRole('button', { name: 'فتح المشروع', exact: true }).click();
+}
+
+async function download(page: Page, name: string, suffix: RegExp) {
+  const rejected = page.getByRole('alert').filter({ hasText: /تعذّر تجهيز الحزمة|تعذّر تنزيل التصميم|انتهت مهلة التصدير/ });
+  const [file] = await Promise.all([
+    Promise.race([
+      page.waitForEvent('download', { timeout: 55_000 }),
+      rejected.waitFor({ timeout: 55_000 }).then(() => { throw new Error('Studio rejected ' + name); }),
+    ]),
+    page.getByRole('button', { name, exact: true }).click(),
+  ]);
+  expect(file.suggestedFilename()).toMatch(suffix);
+  return readFile(await file.path());
+}
 
 test('private Studio frame runs an Arabic in, update, out and replay with no playout connection', async ({ page, baseURL }) => {
   const site = process.env.E2E_OGRAF_SITE;
   test.skip(!site, 'Requires the compiled Studio adapter for this test origin');
-  const origin = 'https://studio.madar.invalid';
-  const source = await readFile('tests/fixtures/ograf-output-rehearsal/arabic-two-items.ogs', 'utf8');
+  const source = await readFile(fixture, 'utf8');
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin === baseURL && url.pathname === '/') return route.fulfill({
       contentType: 'text/html',
       body: '<iframe src="' + origin + '/" sandbox="allow-same-origin allow-scripts"></iframe>',
     });
-    if (url.origin !== origin || !site) return route.abort();
-    const file = path.resolve(site, url.pathname === '/' ? 'index.html' : '.' + url.pathname);
-    if (!file.startsWith(path.resolve(site) + path.sep)) return route.abort();
-    await route.fulfill({ path: file, headers: { 'Content-Security-Policy': "connect-src 'none'" } });
+    return route.abort();
   });
+  await serveStudio(page, site!, baseURL);
   await page.goto('/');
   for (const action of ['prepare', 'in', 'update', 'out', 'in', 'out']) {
     const guest = action === 'update' ? 'غزة' : 'القدس';
@@ -48,17 +84,7 @@ test('real Studio layers survive saving to Madar and reopening from the library'
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   try {
     const site = process.env.E2E_OGRAF_SITE;
-    if (site) {
-      // Only transport is substituted. Load the real production build at a separate origin.
-      await page.route('https://studio.madar.invalid/**', async route => {
-        const pathname = new URL(route.request().url()).pathname;
-        const file = path.resolve(site, pathname === '/' ? 'index.html' : '.' + pathname);
-        if (!file.startsWith(path.resolve(site) + path.sep)) return route.abort();
-        await route.fulfill({ path: file, headers: {
-          'Content-Security-Policy': "default-src 'self'; connect-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'",
-        } }).catch(() => route.abort());
-      });
-    }
+    if (site) await serveStudio(page, site);
     await page.goto('/media/graphics-studio');
     await page.getByRole('button', { name: site ? 'تصميم في OGraf Studio' : 'مسودة جرافيك جديدة' }).click({ timeout: 10000 });
     const editor = page.frameLocator('iframe[title="محرر OGraf Studio"]');
@@ -102,8 +128,101 @@ test('real Studio layers survive saving to Madar and reopening from the library'
       await expect(editor.getByText(/Layer stack \(2\)/).first()).toBeVisible();
       await page.getByRole('button', { name: 'نسخة محلية · مراجعة 1' }).click();
       await expect(timeline.getByRole('listitem')).toHaveCount(2);
+      await page.getByRole('button', { name: 'نسخة في OGraf Studio', exact: true }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'فتح النسخة' }).click();
+      await expect(editor.getByText(/Layer stack \(2\)/).first()).toBeVisible();
+      const independent = JSON.parse((await download(page, 'تنزيل المشروع', /\.ogs$/)).toString());
+      expect(independent.name).toBe('نسخة محلية');
+      expect(independent.compositions[0].layers.map((item: { element: {type: string} }) => item.element.type))
+        .toEqual(['rectangle', 'rectangle']);
     });
   } finally {
     await close();
   }
+});
+
+test('opens and edits a real .ogs before saving and exports only the saved template as OGraf ZIP', async ({ browser }) => {
+  test.setTimeout(100_000);
+  const site = process.env.E2E_OGRAF_SITE;
+  test.skip(!site, 'Needs the pinned adapter build');
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    await serveStudio(page, site!);
+    await page.goto('/media/graphics-studio');
+    const data = await readFile(fixture);
+    const original = JSON.parse(data.toString());
+    await openFile(page, data);
+    const editor = page.frameLocator('iframe[title="محرر OGraf Studio"]');
+    const publish = page.getByRole('button', { name: 'تصدير OGraf ZIP', exact: true });
+    await expect(editor.getByText('Layer stack (' + original.compositions[0].layers.length + ')').first()).toBeVisible();
+    await expect(publish).toBeDisabled();
+    await editor.getByRole('button', { name: 'Add Rectangle', exact: true }).click();
+    await page.getByText('ألوان وخامات من ملف').click();
+    const png = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 8;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#126489';
+      ctx.fillRect(0, 0, 8, 8);
+      return c.toDataURL().split(',')[1];
+    });
+    await page.getByLabel('مصدر الألوان والخامات').setInputFiles({ name: 'color.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await page.getByRole('button', { name: 'تطبيق اللون', exact: true }).click();
+    const modified = JSON.parse((await download(page, 'تنزيل المشروع', /\.ogs$/)).toString());
+    expect(modified.compositions[0].layers.at(-1).element).toMatchObject({ type: 'rectangle', fill: '#126489' });
+    expect(modified.id).toBe(original.id);
+    expect(modified.compositions[0].layers).toHaveLength(original.compositions[0].layers.length + 1);
+    expect(modified.compositions[0].dataFields.map((field: {key:string}) => field.key)).toEqual(['guest', 'role']);
+    await page.getByRole('button', { name: 'حفظ المشروع في مدار' }).click();
+    await expect(publish).toBeEnabled();
+    const bytes = await download(page, 'تصدير OGraf ZIP', /\.ograf\.zip$/);
+    const zip = await JSZip.loadAsync(bytes, { checkCRC32: true });
+    expect(await zip.file('main.js')?.async('string')).toBeTruthy();
+    const manifests = zip.file(/\.ograf\.json$/);
+    expect(manifests).toHaveLength(1);
+    const manifest = JSON.parse(await manifests[0].async('string'));
+    expect(manifest.name).toBe(original.name);
+    const saved = await download(page, 'تنزيل المشروع', /-v1\.ogs$/);
+    expect(JSON.parse(saved.toString()).compositions[0].layers).toEqual(modified.compositions[0].layers);
+    await openFile(page, saved);
+    await expect(editor.getByText('Layer stack (' + modified.compositions[0].layers.length + ')').first()).toBeVisible();
+    await expect(publish).toBeDisabled();
+  } finally { await close(); }
+});
+
+test('opens a template set, downloads both members and extracts only the active .ogs without saving the set', async ({ browser }) => {
+  const site = process.env.E2E_OGRAF_SITE;
+  test.skip(!site, 'Needs the pinned adapter build');
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    await serveStudio(page, site!);
+    await page.goto('/media/graphics-studio');
+    const zip = new JSZip();
+    const project = JSON.parse(await readFile(fixture, 'utf8'));
+    const templates = ['a', 'b'].map(id => {
+      const name = 'القالب ' + id;
+      const projectId = 'project-' + id;
+      const text = JSON.stringify({ ...project, id: projectId, name });
+      const source = 'templates/' + id + '.ogs';
+      zip.file(source, text);
+      return { name, id, projectId, source, sha256: createHash('sha256').update(text).digest('hex') };
+    });
+    zip.file('manifest.json', JSON.stringify({ format: 'ograf-template-set', schemaVersion: 5, outputLayer: 0,
+      id: 'sample-set', name: 'مجموعة اختبار', activeTemplateId: 'b', templates, controls: [], assetSlots: [], assets: [] }));
+    await openFile(page, await zip.generateAsync({ type: 'nodebuffer' }));
+    const extract = page.getByRole('button', { name: 'استخراج القالب النشط', exact: true });
+    await expect(extract).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'حفظ المشروع في مدار' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'تصدير OGraf ZIP' })).toHaveCount(0);
+    const active = JSON.parse((await download(page, 'استخراج القالب النشط', /\.ogs$/)).toString());
+    expect(active.name).toBe('القالب b');
+    const downloaded = await JSZip.loadAsync(await download(page, 'تنزيل المجموعة', /\.ogs$/), { checkCRC32: true });
+    const set = JSON.parse(await downloaded.file('manifest.json')!.async('string'));
+    expect(set.templates.map((row: {id: string}) => row.id)).toEqual(['a', 'b']);
+    for (const { source, sha256, projectId } of set.templates) {
+      const text = await downloaded.file(source)!.async('string');
+      expect(createHash('sha256').update(text).digest('hex')).toBe(sha256);
+      expect(JSON.parse(text).id).toBe(projectId);
+    }
+  } finally { await close(); }
 });

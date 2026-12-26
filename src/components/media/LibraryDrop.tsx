@@ -72,17 +72,18 @@ export function useLibraryDrop(target: Target) {
       (dragging ? 'border-blue-600 bg-blue-50' : 'border-slate-300 bg-slate-50')}>
       <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-2">
         <UploadCloud className="size-5 shrink-0 text-blue-700" aria-hidden="true" />
-        <span role="status" className="min-w-0 text-sm font-medium text-slate-700 [overflow-wrap:anywhere]">
-          {reading ? 'جارٍ فحص الملفات…' : 'اسحب ملفات أو مجلدات إلى ' + target.label}
-        </span>
+        <div className="min-w-0 text-sm font-medium text-slate-700 [overflow-wrap:anywhere]">
+          <span role="status">{reading ? 'جارٍ فحص الملفات…' : 'اسحب ملفات أو مجلدات إلى ' + target.label}</span>
+          <span id="library-batch-formats" className="block text-xs">صور وفيديو وصوت، ووثائق PDF فقط</span>
+        </div>
       </div>
       <input hidden type="file" multiple ref={files} aria-label="ملفات المكتبة للرفع" accept={ACCEPTED_UPLOAD_TYPES.join(',')}
         onChange={event => pick(event.currentTarget, false)} />
-      <button className={button} type="button" disabled={reading} onClick={() => files.current?.click()}><Files size={16} aria-hidden />اختيار ملفات</button>
+      <button className={button} type="button" aria-describedby="library-batch-formats" disabled={reading} onClick={() => files.current?.click()}><Files size={16} aria-hidden />اختيار ملفات</button>
       {target.canOrganize && 'webkitdirectory' in HTMLInputElement.prototype && <>
         <input hidden type="file" multiple ref={el => { directory.current = el; if (el) el.webkitdirectory = true; }}
           aria-label="مجلد المكتبة للرفع" onChange={event => pick(event.currentTarget, true)} />
-        <button className={button} type="button" disabled={reading} onClick={() => directory.current?.click()}><FolderOpen size={16} aria-hidden />اختيار مجلد</button>
+        <button className={button} type="button" aria-describedby="library-batch-formats" disabled={reading} onClick={() => directory.current?.click()}><FolderOpen size={16} aria-hidden />اختيار مجلد</button>
       </>}
     </div>
     {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}

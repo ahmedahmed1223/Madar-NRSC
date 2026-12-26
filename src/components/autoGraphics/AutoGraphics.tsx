@@ -1,6 +1,9 @@
 import { useState, useEffect, useRef, useMemo, type RefObject } from 'react';
-import { Download, FolderOpen, Maximize, Pause, Play, RotateCcw, Save, SlidersHorizontal } from 'lucide-react';
+import { Undo2, Redo2, Sparkles, ClipboardCheck, PanelsTopLeft, Clapperboard, ChevronLeft, ChevronRight, FolderOpen, Download, Maximize, Pause, Play, RotateCcw, Save, SlidersHorizontal } from 'lucide-react';
 import { sample, captionFor, projectSchema, sceneKinds, sizes, timeline, type Project } from './project';
+import { StoryboardAssistant } from './StoryboardAssistant';
+import { videoReview } from './storyboardPlan';
+import { slideStyleLabels, slideStyles, type SlidePreset } from './slideStyle';
 import { Scenes } from './Scenes';
 import { Frames } from './Frames';
 import { VideoDelivery } from './VideoDelivery';
@@ -12,11 +15,28 @@ import { AudioWave } from './AudioWave';
 import { audioProject, readProject } from './projectFile';
 import { mayUseAudio } from './libraryAudio';
 import './autoGraphics.css';
+import './visualStudio.css';
 import { confirmDialog } from '../../services/dialogs';
 
 const clock = (t: number) => new Date(t * 1000).toISOString().slice(14, 22);
-export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObject<(() => Promise<boolean>) | null> }) {
+export default function AutoGraphics({ graphicsLeave, userId }: { userId:string; graphicsLeave: RefObject<(() => Promise<boolean>) | null> }) {
   const [project, setProject] = useState(sample);
+  const [opened,setOpened] = useState(0);
+  const preference='madar.video.layout.'+userId;
+  const [advanced,setAdvanced]=useState(()=>{try{return localStorage.getItem(preference)==='advanced';}catch{return false;}});
+  const [assistant,setAssistant]=useState<number|'all'>();
+  const [generating,setGenerating]=useState(false);
+  const [review,setReview]=useState(false);
+  const [scale,setScale]=useState(1);
+  const problems=useMemo(()=>videoReview(project),[project]);
+  const undo=useRef<Project[]>([]);
+  const redo=useRef<Project[]>([]);
+  const lastEdit=useRef({key:'',at:0});
+  const workspace=useRef<HTMLDivElement>(null);
+  function changeMode(next:boolean) {
+    setAdvanced(next);
+    try{localStorage.setItem(preference,next?'advanced':'simple');}catch{/* session only */}
+  }
   const [rendered, setRendered] = useState<{ project: Project; file: File }>();
   const [delivering,setDelivering] = useState(false);
   const [width,height] = sizes[project.aspect ?? '16:9'];
@@ -29,7 +49,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
   const [savedTracks, setSavedTracks] = useState<Tracks>({});
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
-  const locked = busy || reading || delivering;
+  const locked = busy || reading || delivering || generating;
   const [mode, setMode] = useState<'idle' | 'playing' | 'exporting'>('idle');
   const [notice, setNotice] = useState('');
   const cancel = useRef<ReturnType<typeof play> | null>(null);
@@ -65,8 +85,15 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
     // Scroll only the timeline so previewing on a phone never moves the page.
     if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left;
     else if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right;
-  }, [shotIndex, shots.length]);
+  }, [shotIndex, shots.length, scale, advanced]);
   const mime = format();
+  function trimBoundary(change:number) {
+    const adjusted=shots.map(t=>({...t.shot}));
+    const left=adjusted[shotIndex], right=adjusted[shotIndex+1];
+    if (!left || !right || left.seconds+change<1 || right.seconds-change<1) return;
+    left.seconds+=change; right.seconds-=change;
+    update({shots:adjusted});seek(shots[shotIndex].start+left.seconds/2);
+  }
   function stop() {
     cancel.current?.();
     cancel.current = null;
@@ -76,7 +103,25 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
     stop();
     setTime(t);
   }
+  function remember(key='') {
+    const at=Date.now();
+    if (!key || key!==lastEdit.current.key || at-lastEdit.current.at>650 || project===saved) {
+      undo.current=[...undo.current.slice(-19),project];
+    }
+    lastEdit.current={key,at};redo.current=[];
+  }
+  function restore(forward:boolean) {
+    if (locked || exporting) return;
+    const previous=(forward ? redo : undo).current.pop();
+    if (!previous) return;
+    (forward ? undo : redo).current.push(project);
+    lastEdit.current={key:'',at:0};
+    stop();setRendered(undefined);setTime(previous.duration*position);
+    setProject(previous);setOpened(x=>x+1);setNotice('');setAssistant(undefined);
+  }
   function update(patch: Partial<Project>) {
+    const [first,...more]=Object.keys(patch);
+    remember(more.length||first==='shots'?'':first);
     stop();
     setRendered(undefined);
     setNotice('');
@@ -132,17 +177,19 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
       setRendered(undefined);
       setTracks(audio);
       setSavedTracks(audio);
-      setProject(next);
+      undo.current=[];redo.current=[];setAssistant(undefined);setProject(next);
+      setOpened(id => id+1);
       setSaved(next);
       setTime(next.duration / 2);
       setNotice(audio.voice || audio.music ? 'فُتح المشروع مع الصوت.' : 'فُتح المشروع. أعد إرفاق الصوت عند الحاجة.');
     } catch { setNotice('تعذّر فتح المشروع أو قراءة صوته. بقي المشروع الحالي دون تغيير.'); }
     finally { setBusy(false); }
   }
-  return <div dir="rtl" className="ag-work">
+  return <div ref={workspace} dir="rtl" className={'ag-work '+(advanced?'ag-advanced':'ag-simple')}>
     <div className="ag-row ag-head">
       <h1>الجرافيك الآلي</h1>
-      <small>مشروع محلي · {changed ? 'تغييرات غير محفوظة' : project.sample ? 'مثال تدريبي' : 'نسخة محلية'}</small>
+      <span className="ag-tagline">حوّل خبرًا أو أرقامًا أو صورًا إلى فيديو</span>
+      <small><span>مشروع محلي · </span>{changed ? 'تغييرات غير محفوظة' : project.sample ? 'مثال تدريبي' : 'نسخة محلية'}</small>
       <label className="ag-file"><FolderOpen size={16}/>فتح<input aria-label="فتح مشروع" type="file" accept=".json,.madarav" disabled={exporting || locked}
         onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void open(file); }}/></label>
       <button type="button" disabled={exporting || locked || !parsed.success} onClick={() => {
@@ -161,10 +208,34 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
           <Download size={16}/>تصدير الفيديو {mime?.includes('mp4') ? 'MP4' : 'WebM'}
         </button>}
     </div>
+    <div className="ag-tools">
+      <div className="ag-switch" role="group" aria-label="مساحة العمل">
+        <button type="button" aria-pressed={!advanced} onClick={()=>changeMode(false)}><PanelsTopLeft size={16}/>بسيط</button>
+        <button type="button" aria-pressed={advanced} onClick={()=>changeMode(true)}><Clapperboard size={16}/>متقدّم</button>
+      </div>
+      <div className="ag-actions">
+        <button type="button" title="تراجع عن آخر تعديل للمشاهد والبيانات" aria-label="تراجع" disabled={!undo.current.length||locked||exporting} onClick={()=>restore(false)}><Undo2 size={17}/></button>
+        <button type="button" title="إعادة التعديل" aria-label="إعادة التعديل" disabled={!redo.current.length||locked||exporting} onClick={()=>restore(true)}><Redo2 size={17}/></button>
+      </div>
+      <button type="button" title="فحص الفيديو" aria-label="فحص الفيديو" aria-expanded={review} onClick={()=>setReview(!review)}><ClipboardCheck size={16}/><span>فحص الفيديو</span>{problems.length?' '+problems.length:''}</button>
+      <button title="مساعد الشرائح" aria-label="مساعد الشرائح" className="ag-assist" type="button" disabled={locked||exporting} aria-expanded={assistant!==undefined}
+        onClick={()=>{stop();setAssistant(assistant===undefined?'all':undefined);}}><Sparkles size={16}/><span>مساعد الشرائح</span><b className="ag-assist-short">مساعد</b></button>
+    </div>
+    {review && <section aria-label="فحص الفيديو" className="ag-panel ag-body ag-review">
+      <strong>{problems.length ? 'قبل التسليم' : 'اكتمل فحص النص والمدة'}</strong>
+      {problems.map(w=><p key={w}>{w}</p>)}
+      <small>راجع صحة المصدر وحقوق الصور والصوت يدويًا. يعرض الفحص مؤشرات للقراءة والتوقيت.</small>
+    </section>}
+    {assistant!==undefined && <StoryboardAssistant key={assistant} project={project} pending={value=>{if(value)stop();setGenerating(value);}}
+      close={()=>setAssistant(undefined)} index={assistant==='all'?undefined:assistant} apply={p=>{
+        remember();stop();setRendered(undefined);setProject(p);setTime(assistant==='all'?0:time);
+        setOpened(v=>v+1);setAssistant(undefined);setNotice('طُبّق اقتراحك على المشروع المحلي. راجع المعاينة ثم احفظ النسخة.');
+        workspace.current?.querySelector<HTMLElement>('.ag-middle')?.focus();
+      }}/>}
     {!mime && <p role="alert">هذا المتصفح لا يدعم تسجيل الفيديو. احفظ المشروع وافتحه في متصفح حديث.</p>}
     {library && <small className="block">تسجيل المكتبة مخصّص للمعاينة والفيديو. احفظ المشروع دون الصوت وأعد اختيار التسجيل عند فتحه.</small>}
     {project.map && <div className="ag-row"><small>يشمل ملف المشروع صورة الخريطة من {project.map.credit}.</small>
-      {!usesMap && <button type="button" disabled={locked || exporting} onClick={() => update({map:undefined,
+      {!usesMap && <button type="button" disabled={locked || exporting} onClick={() => update({map:undefined,bounds:undefined,
         shots:project.shots?.map(s => ({...s,markers:undefined}))})}>إزالة الخريطة ونقاطها من المشروع</button>}
     </div>}
     {audioBlocked && <p role="alert">تعذّر التحقق من حقوق التسجيل. تحقّق من الاتصال أو أزل تسجيل المكتبة.</p>}
@@ -180,7 +251,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
     {rendered && <fieldset disabled={busy || reading || mode !== 'idle'}>
       <VideoDelivery key={rendered.file.lastModified} {...rendered} setBusy={setDelivering} permitted={() => mayUseAudio(tracks)}/>
     </fieldset>}
-    <fieldset className="ag-layout" disabled={exporting || reading || delivering}>
+    <fieldset className="ag-layout" disabled={exporting || reading || delivering || generating}>
       <DataPanel p={project} update={update} locked={busy} onRead={value => { if (value) stop(); setReading(value); }}/>
       <div className="ag-middle" tabIndex={-1}>
         <fieldset disabled={busy} className="ag-panel">
@@ -193,7 +264,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
           </h2>
           <div className="ag-screen">
             <canvas width={width} height={height} style={{aspectRatio: width + '/' + height}} ref={canvas} aria-label="معاينة الإنفوجرافيك"/>
-            {!parsed.success && <span role="alert">{usesMap && !project.map ? 'أرفق صورة الخريطة من تحرير المشاهد.' : 'أكمل العنوان والمصدر والبيانات وحدد مدة بين ٦ و٩٠ ثانية.'}</span>}
+            {!parsed.success && <span role="alert">{project.tablePending && shots.some(s=>['bars','rank','trend','result'].includes(s.shot.kind)) ? 'راجع جدول الأرقام واعتمده قبل رسمه.' : usesMap && !project.map ? 'أرفق صورة الخريطة من تحرير المشاهد.' : 'أكمل العنوان والمصدر والبيانات وحدد مدة بين ٦ و٩٠ ثانية.'}</span>}
           </div>
           <div className="ag-row ag-player" dir="ltr">
             <button className="ag-primary" type="button" aria-label={mode === 'playing' ? 'إيقاف مؤقت' : 'تشغيل الفيديو'}
@@ -212,17 +283,34 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
             <input aria-label="مدة الفيديو بالثواني" type="number" readOnly={!!project.shots} min={6} max={90} value={project.duration || ''}
               onChange={e => update({ duration: Math.max(0, Math.min(90, +e.target.value)) })}/>
           </h2>
+          <div className="ag-strip-tools">
+            <button type="button" aria-label="الشريحة السابقة" disabled={shotIndex<=0} onClick={()=>seek(shots[shotIndex-1].start)}><ChevronRight size={16}/></button>
+            <button type="button" aria-label="الشريحة التالية" disabled={shotIndex<0||shotIndex>=shots.length-1} onClick={()=>seek(shots[shotIndex+1].start)}><ChevronLeft size={16}/></button>
+            <strong>شريحة {Math.max(0,shotIndex+1)} من {shots.length}</strong>
+            <button type="button" disabled={locked||assistant!==undefined||shotIndex<0} onClick={()=>{stop();setAssistant(shotIndex);}}><Sparkles size={15}/>اقتراح بديل</button>
+          </div>
+          {advanced && <div className="ag-strip-tools ag-precision" aria-label="ضبط المونتاج">
+            <button type="button" aria-label="رجوع ٤٠ مللي ثانية" onClick={()=>seek(Math.max(0,time-.04))}>−٤٠ ملث</button>
+            <button type="button" aria-label="تقدّم ٤٠ مللي ثانية" onClick={()=>seek(Math.min(project.duration,time+.04))}>+٤٠ ملث</button>
+            <label>تكبير الشريط<select aria-label="تكبير الشريط" value={scale} onChange={e=>setScale(+e.target.value)}>
+              {[1,2,4].map(n=><option key={n} value={n}>{n}×</option>)}</select></label>
+            <span>نقطة القطع</span>
+            <button type="button" aria-label="تقديم القطع ثانية" disabled={!shots[shotIndex+1]||shots[shotIndex].shot.seconds<=1}
+              onClick={()=>trimBoundary(-1)}>−١ ث</button>
+            <button type="button" aria-label="تأخير القطع ثانية" disabled={!shots[shotIndex+1]||shots[shotIndex+1].shot.seconds<=1}
+              onClick={()=>trimBoundary(1)}>+١ ث</button>
+          </div>}
           <div className="ag-tracks" dir="ltr">
-            <div ref={sceneStrip} className="ag-cuts" style={{gridTemplateColumns: shots.map(s => 'minmax(66px,' + s.shot.seconds + 'fr)').join(' ')}}>
+            <div ref={sceneStrip} className="ag-cuts" style={{gridTemplateColumns: shots.map(s => advanced && scale>1 ? Math.max(68,Math.round(s.shot.seconds*scale*26))+'px' : 'minmax(66px,' + s.shot.seconds + 'fr)').join(' ')}}>
               {shots.map(({ shot, start, end }, i) => <button key={i} type="button"
-                aria-pressed={shotIndex === i}
-                onClick={() => seek((start+end)/2)}>{sceneKinds[shot.kind]}<br/>{shot.seconds} ث</button>)}
+                aria-pressed={shotIndex === i} title={(shot.heading || sceneKinds[shot.kind]) + ' · ' + clock(start)}
+                onClick={() => seek((start+end)/2)}><span dir="rtl">{shot.heading || sceneKinds[shot.kind]}</span><small>{shot.seconds} ث</small></button>)}
             </div>
-            <div className="ag-track ag-voice" dir="rtl">{tracks.voice ? 'التعليق · ' + tracks.voice.name : 'دون تعليق صوتي'}
+            <div className="ag-track ag-voice" hidden={!advanced&&!tracks.voice} dir="rtl">{tracks.voice ? 'التعليق · ' + tracks.voice.name : 'دون تعليق صوتي'}
               {tracks.voice && project.duration > 0 && <AudioWave track={tracks.voice} start={narration}
                 length={voiceDuration(project,tracks.voice)} duration={project.duration}/>}
             </div>
-            <div className="ag-track ag-voice" dir="rtl">{tracks.music ? 'الموسيقى · ' + tracks.music.name : 'دون موسيقى'}
+            <div className="ag-track ag-voice" hidden={!advanced&&!tracks.music} dir="rtl">{tracks.music ? 'الموسيقى · ' + tracks.music.name : 'دون موسيقى'}
               {tracks.music && project.duration > 0 && <AudioWave track={tracks.music} start={0}
                 length={tracks.music.buffer.duration} duration={project.duration} loop/>}
             </div>
@@ -231,12 +319,14 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
             </div>}
             <i style={{ left: position * 100 + '%', top: 60, bottom: 0, height: 'auto' }}/>
           </div>
-          <Scenes p={project} update={update} seek={seek} time={time} onRead={value => { if (value) stop(); setReading(value); }}/>
+          <Scenes opened={opened} p={project} update={update} seek={seek} time={time} onRead={value => { if (value) stop(); setReading(value); }}/>
           </fieldset>
           {parsed.success && <Frames p={parsed.data} time={time} busy={locked} toggle={flag => { if (flag) stop(); setBusy(flag); }}/>}
           <details className="ag-options">
             <summary><SlidersHorizontal size={16}/> تخصيص المشاهد والألوان</summary>
             <fieldset className="ag-body" disabled={busy}>
+              <label>أسلوب العرض<select value={project.slideStyle??''} onChange={e=>update({slideStyle:(e.target.value || undefined) as SlidePreset|undefined})}>
+                <option value="">التصميم الأصلي</option>{slideStyles.map(k=><option key={k} value={k}>{slideStyleLabels[k]}</option>)}</select></label>
               <label>ألوان العرض<select value={project.style} onChange={e => update({ style: e.target.value as Project['style'] })}>
                 <option value="sea">بحري</option><option value="plum">برقوقي</option><option value="blue">أزرق وذهبي</option></select></label>
               <label>حركة المشاهد<select value={project.motion ?? 'normal'} onChange={e => update({motion:e.target.value as Project['motion']})}>
@@ -249,7 +339,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
           </details>
         </section>
       </div>
-      <AudioPanel p={project} tracks={tracks} update={update} busy={busy} setBusy={value => { if (value) stop(); setBusy(value); }}
+      <AudioPanel p={project} tracks={tracks} update={update} busy={busy} opened={opened} idle={mode === 'idle'} setBusy={value => { if (value) stop(); setBusy(value); }}
         change={(key, track, script) => { stop(); setRendered(undefined); setTracks(old => ({ ...old, [key]: track })); if (script) update({ script }); }}/>
     </fieldset>
     <small>ملف JSON يحفظ المشروع دون الصوت. يجمع «حفظ مع الصوت» المشروع ومرفقاته في ملف محلي واحد. لا تشاركه دون إذن أصحاب المواد.</small>

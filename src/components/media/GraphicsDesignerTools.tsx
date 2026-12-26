@@ -4,11 +4,13 @@ import type { Motion, StudioClipboard } from './graphicsStudioTools';
 
 const effect = z.enum(['fade', 'reveal', 'slideUp', 'slideRight']);
 const length = z.int().min(80).max(3000);
+const transform = { rotation: z.int().min(-720).max(720).optional(), scale: z.int().min(1).max(400).optional() };
 const motion = z.strictObject({
+  ...transform, textMode: z.enum(['words', 'ticker']).optional(), textMs: z.int().min(160).max(120000).optional(),
   entrance: effect.optional(), entranceMs: length.optional(), exit: effect.optional(), exitMs: length.optional(),
   easing: z.enum(['linear', 'easeOut', 'smooth']).optional(),
   frames: z.array(z.strictObject({ at: z.int().min(1).max(100), x: z.int(), y: z.int(),
-    opacity: z.int().min(0).max(100) })).max(12).optional(),
+    opacity: z.int().min(0).max(100), ...transform })).max(12).optional(),
 });
 const axis = z.number().min(0).max(100).optional();
 const preferences = z.object({

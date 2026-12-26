@@ -50,6 +50,43 @@ test('mobile sign-in keeps credentials after a network failure and completes log
   await expect(page.locator('#login-password')).toHaveValue('');
 });
 
+test('mobile can resume an interrupted initial room load without replaying login', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  let attempts = 0;
+  page.on('request', request => { if (request.url().endsWith('/api/v1/auth/login')) attempts++; });
+  await page.addInitScript(() => {
+    const realFetch = window.fetch;
+    let first = true;
+    window.fetch = function(input, init) {
+      if (first && input === '/api/v1/data') {
+        first = false;
+        return Promise.reject(new DOMException('signal is aborted without reason', 'AbortError'));
+      }
+      return realFetch.call(window, input, init);
+    };
+  });
+  await page.goto('/');
+  await page.locator('#login-email').fill('editor@akhbar.tv');
+  await page.locator('#login-password').fill(DEMO_PASSWORD);
+  await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'انقطع الاتصال أثناء تحميل بيانات غرفة الأخبار' })).toBeVisible();
+  await expect(page.getByText(/signal is aborted/i)).toHaveCount(0);
+  await page.getByRole('button', { name: 'إعادة محاولة الاتصال' }).click();
+  await enterWorkspace(page);
+  expect(attempts).toBe(1);
+});
+
+test('session expiry while loading the initial snapshot keeps the workspace closed', async ({ page }) => {
+  await page.goto('/');
+  await page.route('**/api/v1/data', route => route.fulfill({ status: 401, json: { code: 'UNAUTHENTICATED' } }));
+  await page.locator('#login-email').fill('editor@akhbar.tv');
+  await page.locator('#login-password').fill(DEMO_PASSWORD);
+  await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
+  await expect(page.getByText(/انتهت صلاحية الجلسة/)).toBeVisible();
+  await expect(page.locator('#login-email')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^الحساب / })).toHaveCount(0);
+});
+
 test('two-factor sign-in focuses the code and accepts Arabic and Persian digits', async ({ page }) => {
   await page.goto('/');
   await page.route('**/api/v1/auth/login', route => route.fulfill({

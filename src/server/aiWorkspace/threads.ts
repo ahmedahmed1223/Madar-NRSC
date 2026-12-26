@@ -3,6 +3,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
   aiWorkspaceDraftSchema, aiWorkspaceThreadId, aiWorkspaceThreadLimit, aiWorkspaceThreadSchema, aiWorkspaceThreadState, aiWorkspaceThreadTitle,
+  isDefaultWorkspaceThreadTitle,
   createAiWorkspaceThreadSchema, forkAiWorkspaceThreadSchema, updateAiWorkspaceThreadSchema, type AiWorkspaceDraft, type AiWorkspaceThread,
 } from '../../shared/aiWorkspace';
 import { matchesSearch } from '../../shared/arabicSearch';
@@ -12,7 +13,8 @@ import type { NewsroomDatabase } from '../db';
 import { BusinessWriteError } from '../postgres/businessCommands';
 import { readLocalWorkspacePolicy } from './localSettings';
 import { workspaceProjectAccess } from './projects';
-import { workspaceTurnJournal } from './turnJournal';
+import { firstWorkspaceInputs, workspaceTurnJournal } from './turnJournal';
+import { redactEditorialExcerpt } from '../../shared/aiStudioGovernance';
 import { oversightReasons, supervisionNotice, type OversightThread } from '../../shared/aiWorkspace';
 import { recordAuditEntry } from '../businessAudit';
 import { aiAdminUsageReportScope } from '../aiAdminUsageReports';
@@ -23,8 +25,28 @@ const listQuery = z.strictObject({
   state: aiWorkspaceThreadState.default('active'),
   project: aiWorkspaceProjectId.optional(),
 });
-export const storedThread = z.strictObject({ thread: aiWorkspaceThreadSchema, initialTitle: aiWorkspaceThreadTitle });
+export const storedThread = z.strictObject({
+  thread: aiWorkspaceThreadSchema, initialTitle: aiWorkspaceThreadTitle, explicitPlaceholder: z.literal(true).optional(),
+});
 type StoredThread = z.infer<typeof storedThread>;
+
+/** Compute owner-only labels without writing message excerpts to metadata, audit or oversight. */
+function ownedThreadSummaries(db: NewsroomDatabase, scope: string, rows: StoredThread[]) {
+  const ids = rows.filter(({ thread, explicitPlaceholder, initialTitle }) =>
+    !explicitPlaceholder && thread.title === initialTitle && isDefaultWorkspaceThreadTitle(initialTitle),
+  ).map(row => row.thread.id);
+  if (!ids.length) return rows.map(row => row.thread);
+  const inputs = firstWorkspaceInputs(db, scope, ids);
+  return rows.map(({ thread }) => {
+    const input = inputs.get(thread.id)?.trim().split(/[\r\n]/u, 1)[0];
+    if (!input) return thread;
+    const text = redactEditorialExcerpt(input.replace(/https?:\/\/\S+/giu, '[رابط]'))
+      .replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/gu, ' ').trim();
+    const chars = Array.from(text);
+    const title = chars.length > 56 ? chars.slice(0, 55).join('').trimEnd() + '…' : text;
+    return title ? { ...thread, title } : thread;
+  });
+}
 
 function parseStoredThread(value: string | null): StoredThread | undefined {
   if (value === null) return;
@@ -113,10 +135,11 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase, supervision = fal
     const { q, state } = query.data;
     const result = db.transaction(() => {
       const { scope, actor, projectId } = workspaceActorScope(db, req);
-      const data = db.listMetadataWithPrefix(threadPrefix(scope)).flatMap(({ value }) => {
-        const thread = parseStoredThread(value)?.thread;
-        return thread?.state === state && (!q || matchesSearch(q, thread.title)) ? [thread] : [];
-      }).sort(sortRecent);
+      const rows = db.listMetadataWithPrefix(threadPrefix(scope)).flatMap(({ value }) => {
+        const row = parseStoredThread(value);
+        return row?.thread.state === state ? [row] : [];
+      });
+      const data = ownedThreadSummaries(db, scope, rows).filter(thread => !q || matchesSearch(q, thread.title)).sort(sortRecent);
       return { data, ...(!projectId && canReview(actor) && { canReview: true }) };
     });
     res.json(result);
@@ -178,7 +201,7 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase, supervision = fal
       const existing = parseStoredThread(db.getMeta(key));
       if (existing) {
         if (existing.initialTitle !== title) throw new BusinessWriteError(409, 'معرّف الطلب مستخدم لمحادثة أخرى.');
-        return { status: 200, data: existing.thread };
+        return { status: 200, data: ownedThreadSummaries(db, scope, [existing])[0] };
       }
       if (db.listMetadataWithPrefix(threadPrefix(scope)).length >= aiWorkspaceThreadLimit) {
         throw new BusinessWriteError(409, 'بلغت الحد الأقصى للمحادثات المحفوظة.');
@@ -199,7 +222,10 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase, supervision = fal
   router.get('/threads/:id', (req, res) => {
     const id = aiWorkspaceThreadId.safeParse(req.params.id);
     if (!id.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
-    const data = db.transaction(() => currentThread(db.getMeta(threadKey(ownerScope(db, req), id.data))).thread);
+    const data = db.transaction(() => {
+      const scope = ownerScope(db, req);
+      return ownedThreadSummaries(db, scope, [currentThread(db.getMeta(threadKey(scope, id.data)))])[0];
+    });
     res.json({ data });
   });
 
@@ -264,15 +290,18 @@ export function aiWorkspaceThreadsRouter(db: NewsroomDatabase, supervision = fal
     if (!input.success) throw new BusinessWriteError(400, 'بيانات التعديل غير صالحة.');
     const { title, state, version } = input.data;
     const data = db.transaction(() => {
-      const key = threadKey(ownerScope(db, req, true), id.data);
-      const { thread, initialTitle } = currentThread(db.lockMeta(key));
+      const scope = ownerScope(db, req, true);
+      const key = threadKey(scope, id.data);
+      const { thread, initialTitle, explicitPlaceholder } = currentThread(db.lockMeta(key));
       if (thread.version !== version) throw new BusinessWriteError(409, 'تغيّرت المحادثة. أعد فتح نسختها الحالية.');
       const next: AiWorkspaceThread = {
         ...thread, title: title ?? thread.title, state: state ?? thread.state,
         version: version + 1, updatedAt: new Date().toISOString(),
       };
-      db.setMeta(key, JSON.stringify({ thread: next, initialTitle } satisfies StoredThread));
-      return next;
+      const stored: StoredThread = { thread: next, initialTitle,
+        explicitPlaceholder: title ? isDefaultWorkspaceThreadTitle(title) || undefined : explicitPlaceholder };
+      db.setMeta(key, JSON.stringify(stored));
+      return ownedThreadSummaries(db, scope, [stored])[0];
     });
     res.json({ data });
   });

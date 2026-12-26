@@ -15,7 +15,7 @@ namespace MadarGraphics
         internal static readonly string Runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             @"NDI\NDI 6 Tools\Runtime\Processing.NDI.Lib.x64.dll");
         internal static bool Installed { get { return Environment.Is64BitProcess && File.Exists(Runtime); } }
-        public string Name { get { return "NDI · Madar Graphics · 1080p25"; } }
+        public string Name { get { return "NDI · Madar Graphics · BGRA + Alpha · 1080p25"; } }
         public int Interval { get { return 40; } }
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr LoadLibraryEx(string path,IntPtr file,int flags);
         [DllImport("kernel32.dll",ExactSpelling=true)] private static extern IntPtr GetProcAddress(IntPtr library,string name);
@@ -36,7 +36,7 @@ namespace MadarGraphics
         }
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate byte Init();
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr Create(ref Settings config);
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void Send(IntPtr source,ref Video frame);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void Send(IntPtr source,ref Video frame);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void Destroy(IntPtr source);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void Shutdown();
         private IntPtr library, source, name;
@@ -74,8 +74,13 @@ namespace MadarGraphics
             }
             catch { Dispose(); throw; }
         }
-        public void Present(Bitmap frame)
+        public void Present(Bitmap frame) { SendFrame(frame,source,send); }
+        // The SDK consumes straight BGRA bytes synchronously. Keep the lock for
+        // the complete call, with an explicit alpha channel even on clear frames.
+        internal static void SendFrame(Bitmap frame,IntPtr source,Send send)
         {
+            if (frame.Width != 1920 || frame.Height != 1080 || frame.PixelFormat != PixelFormat.Format32bppArgb)
+                throw new InvalidDataException();
             var data = frame.LockBits(new Rectangle(Point.Empty,frame.Size),ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
             try
             {
@@ -96,7 +101,7 @@ namespace MadarGraphics
         }
     }
 
-    // Desktop Video 15+ ABI, full frame only. Match the installed IIDs and method
+    // Desktop Video 15+ ABI. Match the installed IIDs and method
     // ordering; earlier versions fail QueryInterface before video output is enabled.
     internal sealed class SdiOutput : IFrameSink
     {
@@ -109,7 +114,16 @@ namespace MadarGraphics
             void GetDisplayName([MarshalAs(UnmanagedType.BStr)] out string name);
         }
         [ComImport, Guid("17d4bf8e-4911-473a-80a0-731cf6ff345b"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface Attributes { void Reserved(); void GetInt(int code,out long value); }
+        private interface Attributes { void GetFlag(int code,out int value); void GetInt(int code,out long value); }
+        [ComImport, Guid("89afcaf5-65f8-421e-98f7-96fe5f5bfba3"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface Keyer
+        {
+            void Enable(int external);
+            void SetLevel(byte level);
+            void RampUp(uint frames);
+            void RampDown(uint frames);
+            void Disable();
+        }
         [ComImport, Guid("912f634b-2d4e-40a4-8aab-8d80b73f1289"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface Configuration { void Reserved1(); void Reserved2(); void Reserved3(); void GetInt(int code,out long value); }
         [ComImport, Guid("5f558200-4028-49bc-beac-db3fa4a96e46"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -138,12 +152,18 @@ namespace MadarGraphics
         private readonly byte[] bytes = new byte[Stride*Height];
         private Card device;
         private Mutable image;
-        private bool enabled;
+        private bool enabled, keyed;
         public string Name { get; private set; }
         public int Interval { get { return 40; } }
         internal static bool Installed { get { return Environment.Is64BitProcess && File.Exists(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Blackmagic Design\Blackmagic Desktop Video\DeckLinkAPI64.dll")); } }
-        private static Card Find(string wanted,List<string> names,CancellationToken token)
+        internal static bool Eligible(string model,long connection,long busy,bool key,bool external)
+        {
+            return model!=null && (model.Equals("DeckLink",StringComparison.OrdinalIgnoreCase) ||
+                model.StartsWith("DeckLink ",StringComparison.OrdinalIgnoreCase)) &&
+                connection==Sdi && busy==0 && (!key || external);
+        }
+        private static Card Find(string wanted,List<string> names,CancellationToken token,bool key)
         {
             token.ThrowIfCancellationRequested();
             if (!Installed) throw new FileNotFoundException();
@@ -159,16 +179,19 @@ namespace MadarGraphics
                     if (card == null) break;
                     try
                     {
-                        string name;
+                        string name, model;
+                        int external = 0;
                         long id, connection, busy;
+                        card.GetModelName(out model);
                         card.GetDisplayName(out name);
                         ((Attributes)card).GetInt(1885694308,out id);
                         ((Configuration)card).GetInt(1987011438,out connection);
                         ((Status)card).GetInt(1651864441,out busy);
-                        if (connection != Sdi || busy != 0) continue;
+                        if (key) ((Attributes)card).GetFlag(0x6b657965,out external);
+                        if (!Eligible(model,connection,busy,key,external!=0) || (key && !(card is Keyer))) continue;
                         int mode, supported, stride;
                         var output = (Output)card;
-                        output.DoesSupportVideoMode(Sdi,Hd25,Bgra,NoConversion,0,out mode,out supported);
+                        output.DoesSupportVideoMode(Sdi,Hd25,Bgra,NoConversion,key ? 1 : 0,out mode,out supported);
                         output.RowBytesForPixelFormat(Bgra,Width,out stride);
                         if (supported == 0 || mode != Hd25 || stride != Stride) continue;
                         string title = name + " · " + id.ToString("X");
@@ -189,15 +212,15 @@ namespace MadarGraphics
             catch { if (selected != null) Marshal.ReleaseComObject(selected); throw; }
             finally { Marshal.ReleaseComObject(iterator); }
         }
-        internal static string[] Available()
+        internal static string[] Available(bool key)
         {
             var devices = new List<string>();
-            Find(null,devices,CancellationToken.None);
+            Find(null,devices,CancellationToken.None,key);
             return devices.ToArray();
         }
-        internal SdiOutput(string target,CancellationToken token)
+        internal SdiOutput(string target,CancellationToken token,bool key)
         {
-            device = Find(target,null,token);
+            device = Find(target,null,token,key);
             if (device == null) throw new InvalidOperationException();
             try
             {
@@ -208,7 +231,14 @@ namespace MadarGraphics
                 token.ThrowIfCancellationRequested();
                 output.CreateVideoFrame(Width,Height,Stride,Bgra,0,out image);
                 token.ThrowIfCancellationRequested();
-                Name = "SDI · " + target + " · 1080p25";
+                if (key)
+                {
+                    ((Keyer)device).Enable(1);
+                    keyed=true;
+                    token.ThrowIfCancellationRequested();
+                    ((Keyer)device).SetLevel(255);
+                }
+                Name = (key ? "DeckLink SDI Fill/Key · " : "DeckLink SDI · ") + target + " · 1080p25";
             }
             catch { Dispose(); throw; }
         }
@@ -236,7 +266,11 @@ namespace MadarGraphics
         }
         public void Dispose()
         {
-            try { if (enabled) ((Output)device).DisableVideoOutput(); }
+            try
+            {
+                try { if (keyed) ((Keyer)device).Disable(); }
+                finally { keyed=false; if (enabled) ((Output)device).DisableVideoOutput(); }
+            }
             finally
             {
                 enabled = false;

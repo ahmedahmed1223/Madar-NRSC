@@ -31,6 +31,8 @@ test('the designer saves reusable motion, grouped chart layers and field rules i
     await expect(properties.getByLabel('حركة الخروج')).toHaveValue('slideUp');
     await properties.getByRole('button', { name: /إضافة نقطة حركة/ }).click();
     await properties.getByLabel('أفقي', { exact: true }).fill('180');
+    await properties.getByLabel('دوران النقطة °').fill('90');
+    await properties.getByLabel('حجم ٪', { exact: true }).fill('140');
     const timeline = page.getByRole('region', { name: 'الخط الزمني' });
     await timeline.getByLabel('معدل إطارات المعاينة').selectOption('25');
     await timeline.getByRole('button', { name: 'الإطار التالي' }).click();
@@ -63,7 +65,7 @@ test('the designer saves reusable motion, grouped chart layers and field rules i
     const saved = await (await page.request.get(root + '/' + encodeURIComponent(items[0].id))).json();
     const { layers } = JSON.parse(saved.source);
     expect(layers[0].locked).toBe(true);
-    expect(layers[0]).toMatchObject({ exit: 'slideUp', frames: [{ at: 1, x: 144 }] });
+    expect(layers[0]).toMatchObject({ exit: 'slideUp', frames: [{ at: 1, x: 144, rotation: 90, scale: 140 }] });
     expect(layers[1]).toMatchObject({ exit: 'slideUp', fieldRequired: false, fieldMax: 42, value: 'ضيف النشرة',
       fieldLabel: 'اسم الضيف', frames: [{ at: 1, x: 180 }] });
     expect(layers[2].group).toBeTruthy();
@@ -88,6 +90,25 @@ test('the designer saves reusable motion, grouped chart layers and field rules i
     await stack.getByRole('combobox', { name: 'نوع الرسم', exact: true }).selectOption('circle');
     await stack.getByRole('button', { name: 'إدراج كطبقة صورة' }).click();
     await expect(timeline.getByRole('listitem')).toHaveCount(5);
+    await stack.getByRole('combobox', { name: 'نوع الرسم', exact: true }).selectOption('path');
+    const sketch = stack.getByLabel('مساحة رسم المسار');
+    await sketch.click({ position: { x: 12, y: 12 } });
+    await sketch.click({ position: { x: 72, y: 50 } });
+    await stack.getByRole('button', { name: 'إدراج كطبقة صورة' }).click();
+    await expect(timeline.getByRole('listitem')).toHaveCount(6);
+    await stack.getByRole('button', { name: 'إضافة نص', exact: true }).click();
+    await properties.getByLabel('نمط النص').selectOption('clockUtc');
+    await expect(page.getByRole('button', { name: 'تحديد الطبقة 7', exact: true })).toHaveText(/\d\d:\d\d:\d\d/);
+    await properties.getByRole('button', { name: 'التصميم', exact: true }).click();
+    await properties.getByLabel('تصغير الخط تلقائيًا ليلائم المساحة').check();
+    await stack.getByText('مخطط أو عدّاد أو جدول', { exact: true }).click();
+    await stack.getByLabel('نوع عنصر البيانات').selectOption('table');
+    await stack.getByLabel('صفوف الجدول').fill('المنطقة\tالنتيجة\nالشمال\t٤٢');
+    await stack.getByRole('button', { name: 'إضافة كطبقات قابلة للتحرير' }).click();
+    await expect(timeline.getByRole('listitem')).toHaveCount(13);
+    await stack.getByLabel('ملف لقطة فيديو').setInputFiles('tests/fixtures/archive-timing.webm');
+    await expect(timeline.getByRole('listitem')).toHaveCount(14);
+    await expect(page.getByRole('img', { name: 'لقطة متكررة' }).first()).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

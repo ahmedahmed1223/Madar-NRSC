@@ -70,7 +70,7 @@ namespace MadarGraphics
         {
             string dir = Path.GetDirectoryName(path);
             Directory.CreateDirectory(dir);
-            string temp = Path.Combine(dir,Guid.NewGuid().ToString("N")+".tmp");
+            string temp = TemporaryFiles.NewName(dir,"device");
             byte[] data = Encoding.UTF8.GetBytes((Enabled ? "1" : "0") + "\n" + Origin.AbsoluteUri + "\n" + token);
             try
             {
@@ -121,6 +121,7 @@ namespace MadarGraphics
         private HttpWebRequest active;
         private bool stopped;
         internal Show Latest { get; private set; }
+        internal string LiveStory { get; private set; }
         internal int Delay { get; private set; }
         internal int Status { get; private set; }
         internal bool Connected { get { return !stopped && Profile.Enabled && (Status == 200 || Status == 204); } }
@@ -139,7 +140,7 @@ namespace MadarGraphics
             }
         }
         internal DeviceConnection(DeviceProfile profile) { Profile = profile; Delay = 10000; }
-        internal void Observe(int status,Show incoming)
+        internal void Observe(int status,Show incoming,string live=null)
         {
             if (stopped || !Profile.Enabled) return;
             if (status == 200 && (incoming == null || incoming.BulletinId == null)) status = 422;
@@ -147,6 +148,13 @@ namespace MadarGraphics
             Status = status;
             if (status == 200) Latest = incoming;
             else if (status != 204 && !Offline) Latest = null;
+            LiveStory = null;
+            if (Connected && !String.IsNullOrEmpty(live) && live.Length <= 4608 &&
+                Regex.IsMatch(live,@"\A(?:[A-Za-z0-9!~*'()_.-]|%[a-fA-F0-9]{2})+\z"))
+            {
+                string id = Uri.UnescapeDataString(live);
+                if (id.Length <= 512 && Latest.Stories.FindAll(s=>s.Id==id).Count == 1) LiveStory=id;
+            }
             Delay = Connected || status == 409 || status == 403 ? 10000 : Math.Min(120000,Delay*2);
         }
 
@@ -154,7 +162,8 @@ namespace MadarGraphics
         {
             internal readonly int Status;
             internal readonly Show Data;
-            internal Reply(int code,Show data=null) { Status=code; Data=data; }
+            internal readonly string Live;
+            internal Reply(int code,Show data=null,string live=null) { Status=code; Data=data; Live=live; }
         }
         internal Task<Reply> Request(string state)
         {
@@ -175,7 +184,7 @@ namespace MadarGraphics
             try
             {
                 var result = Profile.Sync(request,snapshot,state);
-                return new Reply(result.Show == null ? 204 : 200,result.Show);
+                return new Reply(result.Show == null ? 204 : 200,result.Show,result.LiveStory);
             }
             catch (WebException e)
             {
@@ -189,7 +198,7 @@ namespace MadarGraphics
         internal void Finish(Reply reply)
         {
             active = null;
-            Observe(reply.Status,reply.Data);
+            Observe(reply.Status,reply.Data,reply.Live);
         }
         internal void Stop()
         {

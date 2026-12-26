@@ -130,6 +130,27 @@ test('local infographic supports Arabic values, responsive preview, project reop
     await expect(work.getByText('التعليق · test.wav', { exact: true })).toBeVisible();
     await expect(work.getByText('الموسيقى · background.wav', { exact: true })).toBeVisible();
     await work.getByLabel('خفض الموسيقى أثناء التعليق').uncheck();
+    await work.getByText('إنشاء خلفية موسيقية محلية',{exact:true}).click();
+    await work.getByLabel('طابع الخلفية').selectOption('soft');
+    await work.getByLabel('رقم التنويع').fill('57');
+    await work.getByRole('button',{name:'تحضير مقطع للمراجعة'}).click();
+    const preview = work.getByLabel('معاينة المقطع المحلي');
+    await expect(preview).toBeVisible();
+    expect(await preview.evaluate(async (node:HTMLAudioElement) => {
+      await node.play();
+      const length = node.duration;
+      node.pause();
+      return length;
+    })).toBeCloseTo(9.6,1);
+    const include = work.getByRole('button',{name:'استخدام المقطع المراجع'});
+    await expect(include).toBeDisabled();
+    await work.getByRole('checkbox',{name:/راجعت المقطع/}).check();
+    await include.click();
+    await page.getByRole('alertdialog').getByRole('button',{name:'العودة',exact:true}).click();
+    await expect(work.getByText('الموسيقى · background.wav',{exact:true})).toBeVisible();
+    await include.click();
+    await page.getByRole('button',{name:'استبدال الموسيقى',exact:true}).click();
+    await expect(work.getByText('الموسيقى · madar-local-soft-100-57.wav',{exact:true})).toBeVisible();
     await work.getByRole('button', { name: 'تشغيل الفيديو' }).click();
     await work.getByRole('button', { name: 'إيقاف مؤقت' }).click();
     await work.getByRole('button', { name: /تصدير الفيديو/ }).click();
@@ -140,6 +161,10 @@ test('local infographic supports Arabic values, responsive preview, project reop
     const video = await download;
     expect(video.suggestedFilename()).toMatch(/\.(mp4|webm)$/);
     await video.saveAs(test.info().outputPath('sample.' + video.suggestedFilename().split('.').pop()));
+    const archive = page.waitForEvent('download');
+    await work.getByRole('button',{name:'حزمة أرشفة محلية ZIP'}).click();
+    await page.getByRole('button',{name:'تنزيل الحزمة',exact:true}).click();
+    expect((await archive).suggestedFilename()).toBe('madar-delivery.zip');
     await work.getByRole('button', { name: 'حفظ الفيديو في المكتبة' }).click();
     await page.getByRole('button', { name: 'رفع وحفظ', exact: true }).click();
     await expect(work.getByText('حُفظ الفيديو في المكتبة.')).toBeVisible();

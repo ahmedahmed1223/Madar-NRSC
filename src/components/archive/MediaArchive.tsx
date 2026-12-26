@@ -159,7 +159,6 @@ function Browser({ caps, attach, collect, overview, editorial }: {
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
   const [sample, setSample] = useState<{ scope: string; rows: string[][] }>();
-  const [resultRequest, setResultRequest] = useState('');
   const [state, setState] = useState('all');
   const [category, setCategory] = useState('');
   const [tag, setTag] = useState('');
@@ -174,7 +173,7 @@ function Browser({ caps, attach, collect, overview, editorial }: {
   const [deep, setDeep] = useState(true);
   const [storageType, setStorageType] = useState<StorageType>('all');
   const [storageOrder, setStorageOrder] = useState<StorageOrder>('provider');
-  const [page, setPage] = useState<Page | null>(null);
+  const [results, setResults] = useState<{ key: string; page: Page } | null>(null);
   const [cursor, setCursor] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [refresh, setRefresh] = useState(0);
@@ -182,7 +181,7 @@ function Browser({ caps, attach, collect, overview, editorial }: {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [detailNotice, setDetailNotice] = useState('');
-  const [chosen, setChosen] = useState<Chosen | null>(null);
+  const [selection, setChosen] = useState<Chosen | null>(null);
   const [duration, setDuration] = useState<number>();
   const [previewRequest, setPreviewRequest] = useState(0);
   const [explicitPlayback, setExplicitPlayback] = useState('');
@@ -197,10 +196,6 @@ function Browser({ caps, attach, collect, overview, editorial }: {
   const heading = useId();
   const Title = attach || editorial ? 'h2' : 'h1';
   const canOpenProjects = RbacService.canOpenScreen(apiService.getCurrentUser(), 'media-projects');
-  const chosenKind = chosen ? archiveMediaKind(detail ?? chosen, chosen.title) : undefined;
-  const chosenCanPlay = editorial
-    ? caps.play === true && (chosen?.storage ? !!chosen.canPlay : detail?.canPlay === true)
-    : detail?.canPlay ?? chosen?.canPlay;
   const playbackKey = editorial ? editorial.generation + ':' + previewRequest : '';
   const editorialPlaying = !!editorial?.expanded && explicitPlayback === playbackKey;
   const sourceLabel = mode === 'storage' ? sources.find(item => item.id === source)?.label || 'مصدر التخزين' : 'فهرس الأرشيف';
@@ -214,6 +209,16 @@ function Browser({ caps, attach, collect, overview, editorial }: {
   const recentScope = 'media-archive:' + (caps.binding || 'connected') + ':' + mode;
   const sampleScope = JSON.stringify([userId, caps.binding, request.scope]);
   const canSearch = !dateInvalid && (mode !== 'storage' || !!source) && (mode !== 'transcripts' || query.length >= 2);
+  // Hide prior rows and their actions in the same render, even on a repeat of the same query.
+  const resultKey = JSON.stringify([sampleScope, requestUrl, refresh]);
+  const page = canSearch && results?.key === resultKey ? results.page : null;
+  const chosen = page && !pending ? selection : null;
+  const chosenKind = chosen ? archiveMediaKind(detail ?? chosen, chosen.title) : undefined;
+  const chosenCanPlay = editorial
+    ? caps.play === true && (chosen?.storage ? !!chosen.canPlay : detail?.canPlay === true)
+    : detail?.canPlay ?? chosen?.canPlay;
+  const canAttach = !saving && chosen?.canPlay && !chosen.storage && caps.play !== false &&
+    detail?.canPlay && detail.materialId === chosen.id;
   const storageRows = mode === 'storage' ? (page?.items ?? []).filter((item): item is Entry => {
     if (!('kind' in item)) return false;
     const kind = item.kind === 'folder' ? 'folder' : archiveMediaKind(item.material ?? item, item.name);
@@ -223,7 +228,7 @@ function Browser({ caps, attach, collect, overview, editorial }: {
     (storageOrder === 'name-asc' ? 1 : -1) * storageNameOrder.compare(a.name, b.name));
   const visibleItems = mode === 'storage' ? storageRows : page?.items ?? [];
   const storageViewChanged = storageType !== 'all' || storageOrder !== 'provider';
-  const resultCount = !pending && !notice && canSearch && resultRequest === requestUrl && page && !cursor
+  const resultCount = !pending && !notice && page && !cursor
     ? page.total ?? (!page.nextCursor ? page.items.length : undefined)
     : undefined;
   useEffect(() => {
@@ -235,13 +240,13 @@ function Browser({ caps, attach, collect, overview, editorial }: {
     return () => controller.abort();
   }, [caps.storage]);
   useEffect(() => {
+    setChosen(null); setResults(null); setNotice('');
+    if (!canSearch) { setPending(false); return; }
     const controller = new AbortController();
-    if (!canSearch) { setPage(null); setPending(false); setNotice(''); return; }
-    setPending(true); setPage(null); setNotice('');
+    setPending(true);
     api<Page>(requestUrl, { signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
-      setPage(result);
-      setResultRequest(requestUrl);
+      setResults({ key: resultKey, page: result });
       const rows = archiveSearchSample(mode, result.items);
       setSample(previous => ({ scope: sampleScope,
         rows: mergeArchiveSearchSample(rows, previous?.scope === sampleScope ? previous.rows : emptySample) }));
@@ -249,10 +254,14 @@ function Browser({ caps, attach, collect, overview, editorial }: {
       if (!controller.signal.aborted) { setSample(undefined); setNotice(message(error)); }
     }).finally(() => { if (!controller.signal.aborted) setPending(false); });
     return () => controller.abort();
-  }, [requestUrl, sampleScope, canSearch, mode, refresh]);
+  }, [requestUrl, sampleScope, canSearch, mode, resultKey]);
   useEffect(() => {
     setDetail(null); setDetailNotice('');
-    if (!chosen || chosen.storage) return;
+    if (!chosen) {
+      setStart(''); setEnd(''); setDuration(undefined); setPreviewRange(null); setExplicitPlayback('');
+      return;
+    }
+    if (chosen.storage) return;
     const controller = new AbortController();
     api<Material>(pathFor(chosen), { signal: controller.signal }).then(value => {
       if (!controller.signal.aborted) setDetail(value);
@@ -301,7 +310,7 @@ function Browser({ caps, attach, collect, overview, editorial }: {
     return { startMs, endMs };
   }
   async function save() {
-    if (!chosen || !attach) return;
+    if (!chosen || !attach || !canAttach) return;
     const range = readRange();
     if (!range) return;
     setSaving(true);
@@ -320,6 +329,7 @@ function Browser({ caps, attach, collect, overview, editorial }: {
       </div>
     </header>
     {overview}
+    <fieldset className="min-w-0 space-y-4" disabled={saving} aria-busy={saving}>
     <div className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
       <div role="group" className="flex flex-wrap gap-2" aria-label="نطاق البحث">
         {([['materials', 'مواد الأرشيف'], ...(caps.storage ? [['storage', 'ملفات التخزين']] : []), ...(caps.transcript ? [['transcripts', 'داخل التفريغ']] : [])] as [ArchiveSearchMode, string][]).map(([id, label]) =>
@@ -363,7 +373,7 @@ function Browser({ caps, attach, collect, overview, editorial }: {
       {mode === 'storage' && !!source && <fieldset className="grid min-w-0 grid-cols-2 items-end gap-2 @xl:grid-cols-[minmax(0,12rem)_minmax(0,14rem)_auto]">
         <legend className="mb-1 text-sm font-semibold text-slate-800">عرض الصفحة الحالية</legend>
         <label className="grid min-w-0 gap-1 text-sm text-slate-800">نوع العنصر
-          <select className={field} value={storageType} onChange={e => setStorageType(e.target.value as StorageType)}>
+          <select className={field} value={storageType} onChange={e => { setChosen(null); setStorageType(e.target.value as StorageType); }}>
             {storageTypes.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
           </select>
         </label>
@@ -375,7 +385,7 @@ function Browser({ caps, attach, collect, overview, editorial }: {
           </select>
         </label>
         {storageViewChanged && <button type="button" className={button + ' col-span-2 justify-self-start @xl:col-span-1'}
-          onClick={() => { setStorageType('all'); setStorageOrder('provider'); }}>
+          onClick={() => { setChosen(null); setStorageType('all'); setStorageOrder('provider'); }}>
           <X size={16} aria-hidden="true" />إعادة ضبط عرض الملفات
         </button>}
       </fieldset>}
@@ -531,26 +541,31 @@ function Browser({ caps, attach, collect, overview, editorial }: {
           {chosen.canPlay && <ArchiveFocusLink key={'focus:' + chosen.id} materialId={chosen.id} />}
         </div>
       )}
-      {attach && chosen.canPlay && !chosen.storage && <div className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-1 text-sm">البداية بالثواني<input className={field} type="number" min="0" step=".001" value={start} onChange={e => setStart(e.target.value)} /></label>
-        <label className="flex flex-col gap-1 text-sm">النهاية بالثواني<input className={field} type="number" min="0" step=".001" value={end} onChange={e => setEnd(e.target.value)} /></label>
-        <button type="button" className={button} disabled={saving} onClick={() => {
-          const range = readRange();
-          if (range) setPreviewRange(range);
-        }}><Play size={15} aria-hidden="true" />معاينة التوقيت</button>
-        <button type="button" className={primary} disabled={saving || !detail} onClick={() => void save()}>{saving ? 'جارٍ الحفظ…' : 'إرفاق المادة'}</button>
-        {collect && <button type="button" className={button} disabled={saving || !detail?.canPlay} onClick={() => {
-          const range = readRange();
-          if (!range) return;
-          const endMs = range.endMs ?? (duration && Math.floor(duration * 1000));
-          if (!endMs) return setDetailNotice('حدّد نهاية المقتطف قبل إضافته.');
-          collect({ ...chosen, ...range, endMs });
-        }}>إضافة إلى قائمة المقتطفات</button>}
+      {attach && chosen.canPlay && !chosen.storage && <div className="@container min-w-0 space-y-2">
+        <div className="grid min-w-0 gap-2 @sm:grid-cols-2">
+          <label className="grid min-w-0 gap-1 text-sm">البداية بالثواني<input className={field + ' w-full tabular-nums'} dir="ltr" type="number" min="0" step=".001" value={start} onChange={e => setStart(e.target.value)} /></label>
+          <label className="grid min-w-0 gap-1 text-sm">النهاية بالثواني<input className={field + ' w-full tabular-nums'} dir="ltr" type="number" min="0" step=".001" value={end} onChange={e => setEnd(e.target.value)} /></label>
+        </div>
+        <div className="grid min-w-0 gap-2 @xs:grid-cols-2">
+          <button type="button" className={button} disabled={saving} onClick={() => {
+            const range = readRange();
+            if (range) setPreviewRange(range);
+          }}><Play size={15} aria-hidden="true" />معاينة التوقيت</button>
+          <button type="button" className={primary} disabled={!canAttach} onClick={() => void save()}>{saving ? 'جارٍ الحفظ…' : 'إرفاق المادة'}</button>
+          {collect && <button type="button" className={button + ' @xs:col-span-2'} disabled={!canAttach} onClick={() => {
+            if (!canAttach) return;
+            const range = readRange();
+            if (!range) return;
+            const endMs = range.endMs ?? (duration && Math.floor(duration * 1000));
+            if (!endMs) return setDetailNotice('حدّد نهاية المقتطف قبل إضافته.');
+            collect({ ...chosen, ...range, endMs });
+          }}>إضافة إلى قائمة المقتطفات</button>}
+        </div>
       </div>}
       {detailNotice && <p role="alert" className="text-sm text-rose-700">{detailNotice}</p>}
     </section>}
     </div>
-
+    </fieldset>
   </section>;
 }
 
@@ -815,7 +830,7 @@ function AttachmentSection({ type, recordId }: { type: Target; recordId: string 
   return <section className="my-3 space-y-2 rounded-xl border border-slate-200 p-3" aria-label="مرفقات الأرشيف">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-bold">مرفقات الأرشيف</h3>
-      {editable && <button ref={trigger} type="button" className={button} onClick={() => setOpen(true)}>إرفاق من الأرشيف</button>}
+      {editable && <button ref={trigger} type="button" className={button} disabled={busy} onClick={() => setOpen(true)}>إرفاق من الأرشيف</button>}
     </div>
     {notice && <p role="status">{notice}</p>}
     {!items.length && <p className="text-sm">لا توجد مرفقات.</p>}
@@ -863,9 +878,16 @@ function AttachmentSection({ type, recordId }: { type: Target; recordId: string 
       {open && <>
         <button type="button" className={button + ' mb-3'} onClick={() => setOpen(false)}>إغلاق</button>
         <Browser caps={caps} attach={async item => {
-          const saved = await api<Attachment>(path, { method: 'POST', body: JSON.stringify({ materialId: item.id, startMs: item.startMs, endMs: item.endMs }) });
-          setItems(current => current.some(value => value.id === saved.id) ? current : [...current, saved]);
-          setNotice('حُفظ المرفق.'); setOpen(false);
+          // Closing the dialog cannot cancel an in-flight write or start another one.
+          setBusy(true); setNotice('جارٍ حفظ المرفق…');
+          try {
+            const saved = await api<Attachment>(path, { method: 'POST', body: JSON.stringify({ materialId: item.id, startMs: item.startMs, endMs: item.endMs }) });
+            setItems(current => current.some(value => value.id === saved.id) ? current : [...current, saved]);
+            setNotice('حُفظ المرفق.'); setOpen(false);
+          } catch (error) {
+            setNotice(message(error));
+            throw error;
+          } finally { setBusy(false); }
         }} />
       </>}
     </dialog>

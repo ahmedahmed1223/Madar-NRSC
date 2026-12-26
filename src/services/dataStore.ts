@@ -13,7 +13,7 @@ import {
   collectionForStorageKey,
   lockIdFor,
 } from '../shared/collections';
-import { ApiError, apiFetch } from './http';
+import { ApiError, apiFetch, withRequestDeadline } from './http';
 import { selectTerminalAccount, sharedTerminalEnabled } from './sharedTerminal';
 import type { EditorialTask, TaskStatus } from '../types';
 import { migrateLegacyOutbox, newOutboxToken, syncScopeKey, updateOutbox, withOutboxLock, type OutboxAcknowledgement, type OutboxEntry, type OutboxSnapshot, type SyncScope } from './dataSyncOutbox';
@@ -223,7 +223,7 @@ const keyOf = (c: CollectionName, id: string) => `${c}\u0000${id}`;
  * meantime the server answers CONFLICT and the local copy is replaced by the latest one.
  * Other users' changes arrive through Server-Sent Events (with a polling fallback).
  */
-export type Transport = <T>(url: string, init?: RequestInit & { json?: unknown }) => Promise<T>;
+export type Transport = <T>(url: string, init?: RequestInit & { json?: unknown; onDownloadProgress?: () => void }) => Promise<T>;
 
 export class DataStore {
   /** `transport` is injectable so tests can run several independent users in one process. */
@@ -886,7 +886,8 @@ export class DataStore {
     this.userId = userId;
     this.starting = (async () => {
       this.watchConnectivity();
-      await this.bootstrap(lifecycle, userId);
+      // The first full snapshot can be much larger than a live update on a mobile connection.
+      await this.bootstrap(lifecycle, userId, true);
       if (!this.isCurrent(lifecycle, userId)) return;
       this.connectRealtime();
     })().catch((err) => {
@@ -951,23 +952,15 @@ export class DataStore {
 
   // A stalled delta or replacement snapshot must not hold the single pull slot
   // through reconnects. Only abort this read, never the account's writes or stream.
-  private async readRevision<T>(url: string): Promise<T> {
-    const session = this.lifecycleController!.signal;
-    const deadline = new AbortController();
-    const signal = AbortSignal.any([session, deadline.signal]);
-    const timer = setTimeout(() => deadline.abort(), 30_000);
-    try {
-      const response = await this.request<T>(url, { signal });
-      signal.throwIfAborted();
-      return response;
-    } finally {
-      clearTimeout(timer);
-    }
+  private readRevision<T>(url: string, initial = false): Promise<T> {
+    return withRequestDeadline(initial ? 90_000 : 30_000,
+      (signal, onDownloadProgress) => this.request<T>(url, { signal, cache: 'no-store', onDownloadProgress }),
+      this.lifecycleController!.signal, initial ? 300_000 : undefined);
   }
 
-  private async bootstrap(lifecycle: number, userId: string) {
+  private async bootstrap(lifecycle: number, userId: string, initial = false) {
     if (!this.isCurrent(lifecycle, userId)) return;
-    const res = await this.readRevision<{ rev: number; dbId?: string; access?: string; modules?: ModuleAvailability; collections: Partial<Record<CollectionName, EntityRow[]>>; windows?: Partial<Record<CollectionName, CollectionWindow>> }>('/api/v1/data');
+    const res = await this.readRevision<{ rev: number; dbId?: string; access?: string; modules?: ModuleAvailability; collections: Partial<Record<CollectionName, EntityRow[]>>; windows?: Partial<Record<CollectionName, CollectionWindow>> }>('/api/v1/data', initial);
     if (!this.isCurrent(lifecycle, userId)) return;
     const scope = res.dbId ? { userId, dbId: res.dbId, memoryOnly: sharedTerminalEnabled() } : null;
     if (sharedTerminalEnabled()) selectTerminalAccount(userId, res.dbId ?? null);

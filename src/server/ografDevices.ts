@@ -89,7 +89,7 @@ export function ografDevices(db: NewsroomDatabase) {
     if (!actor) return res.sendStatus(403);
     if (active.has(device.id)) return res.set('Retry-After', '5').sendStatus(429);
     const now = Date.now();
-    if (now - (seen.get(device.id) ?? 0) < 3000) return res.set('Retry-After', '3').sendStatus(429);
+    if (now - (seen.get(device.id) ?? 0) < 1500) return res.set('Retry-After', '2').sendStatus(429);
     seen.set(device.id, now);
     reported.delete(device.id);
     const id = device.bulletinId;
@@ -101,8 +101,18 @@ export function ografDevices(db: NewsroomDatabase) {
     active.add(device.id);
     try {
       const result = await verifiedRundown(db, actor, id, { version, includeDocuments: '1' }, fresh);
-      if (!fresh()) return res.sendStatus(403);
+      const current = fresh();
+      if (!current) return res.sendStatus(403);
       if ('error' in result || !result.data.rundown.length) return res.sendStatus(409);
+      // Share just a pointer into this approved list, never a playback command or a script.
+      const air = db.getRow('onAir', id)?.d;
+      const story = air?.currentSegmentId;
+      if (air?.episodeId === id && air.status === 'LIVE' && !air.deletedAt &&
+          typeof story === 'string' && story.length <= 512 && !/[\uD800-\uDFFF]/u.test(story) &&
+          result.data.rundown.some(entry => entry.storyId === story) &&
+          canRead(current, 'onAir', air, (kind, key) => db.getRow(kind, key)?.d)) {
+        res.set('X-Madar-Live-Story', encodeURIComponent(story));
+      }
       const state = input.data.state;
       if (state?.bulletinId === id) {
         reported.set(device.id, { mode: state.mode, layers: [...new Set(state.layers)],

@@ -163,6 +163,20 @@ describe('media uploads', () => {
     expect((await editor.get(url)).status).toBe(404);
   });
 
+  it('accepts a PDF document but rejects DOC and Word bytes labelled as PDF without retaining them', async () => {
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const upload = (name: string, type: string, bytes: Buffer) => editor.post('/api/v1/media/upload').set(H)
+      .set('Content-Type', type).set('X-File-Name', encodeURIComponent(name)).send(bytes);
+    const pdf = await upload('بيان.pdf', 'application/pdf', Buffer.from('%PDF-1.7\n%%EOF\n'));
+    expect(pdf.status).toBe(201);
+    expect(pdf.body.data).toMatchObject({ originalName: 'بيان.pdf', mimeType: 'application/pdf' });
+    const before = server.db.uploadsSummary();
+    const word = Buffer.from('D0CF11E0A1B11AE10000000000000000', 'hex');
+    await upload('مراسلة.doc', 'application/msword', word).expect(415);
+    await upload('مراسلة.pdf', 'application/pdf', word).expect(415);
+    expect(server.db.uploadsSummary()).toEqual(before);
+  });
+
   it('rejects script-capable types', async () => {
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
     const svg = await editor.post('/api/v1/media/upload').set(H).set('Content-Type', 'image/svg+xml').send(Buffer.from('<svg onload="alert(1)"/>'));

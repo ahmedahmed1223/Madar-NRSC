@@ -35,6 +35,7 @@ namespace MadarGraphics {
         public string Title;
     }
     public sealed class Story {
+        internal string Id;
         public string Title;
         public readonly List<Cue> Cues = new List<Cue>();
     }
@@ -111,7 +112,7 @@ namespace MadarGraphics {
             }
             foreach (object item in Rows(root,"rundown",5000)) {
                 Data row = Record(item);
-                Story story = new Story { Title = Text(row,"slug",512) };
+                Story story = new Story { Title = Text(row,"slug",512), Id=row.ContainsKey("storyId") ? Text(row,"storyId",512) : null };
                 var ids = new HashSet<string>();
                 foreach (object entry in Rows(row,"cues",51)) {
                     Data raw = Record(entry);
@@ -151,7 +152,9 @@ namespace MadarGraphics {
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            using (var housekeeping = new TemporaryFiles(DeviceProfile.DefaultPath))
             using (var form = new ControlWindow(DeviceProfile.DefaultPath)) {
+                form.EnableJournal(Path.GetDirectoryName(DeviceProfile.DefaultPath));
                 if (args.Length==1) {
                     try { form.LoadShow(Show.Read(args[0])); }
                     catch { MessageBox.Show("تعذر فتح الحزمة. تحقق من الملف وإصداره.", "مدار جرافيك"); }

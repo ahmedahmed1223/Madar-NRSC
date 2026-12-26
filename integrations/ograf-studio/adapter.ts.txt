@@ -1,13 +1,73 @@
 // Standalone OGraf Studio entry adapter. SPDX-License-Identifier: AGPL-3.0-only
+import { useSelectionStore } from './state/selectionStore';
+import { useTimelineStore } from './state/timelineStore';
 import { useProjectStore } from './state/projectStore';
 import { useProjectSetStore } from './state/projectSetStore';
-import { parseProjectSource } from './state/studioDocument';
+import { parseProjectSource, parseStudioDocument } from './state/studioDocument';
+import { applyOpenedStudioDocument } from './state/openStudioDocument';
 import { compileDescriptor } from '@ograf-editor/codegen';
 import { GraphicElement } from '@ograf-editor/ograf-runtime';
 
 const host = __MADAR_ORIGIN__;
 let current: { nonce: string; revision: number } | undefined;
 let reply: ((ok: boolean) => void) | undefined;
+let packaging = false;
+let opening = false;
+const maxLocal = 32 * 1024 * 1024;
+async function editableBytes(activeOnly: boolean) {
+  const project = useProjectStore.getState().project;
+  const session = useProjectSetStore.getState();
+  if (session.projectSet && !activeOnly) {
+    const { createProjectSetArchive, saveProjectSetTemplateEdits } = await import('./state/projectSet');
+    const saved = session.activeTemplateId
+      ? saveProjectSetTemplateEdits(session.projectSet, session.activeTemplateId, project)
+      : session.projectSet;
+    const blob = await createProjectSetArchive(saved);
+    if (!blob.size || blob.size > maxLocal) throw Error();
+    return blob.arrayBuffer();
+  }
+  if (session.projectSet && !session.activeTemplateId) throw Error();
+  return new TextEncoder().encode(JSON.stringify(project)).buffer;
+}
+async function sendEditable(request: string, activeOnly: boolean) {
+  if (!current || packaging || !/^[a-f0-9-]{36}$/i.test(request)) return;
+  const response = { type: 'madar.ograf.editable.v1', request, nonce: current.nonce, baseRevision: current.revision };
+  packaging = true;
+  try {
+    const bytes = await editableBytes(activeOnly);
+    if (!bytes.byteLength || bytes.byteLength > maxLocal) throw Error();
+    window.parent.postMessage({ ...response, bytes }, host, [bytes]);
+  } catch { window.parent.postMessage({ ...response, failed: true }, host); }
+  finally { packaging = false; }
+}
+
+// Only the parent that started this session may ask for an export. The
+// renderer never receives a server key, cookies, a target path or an air command.
+async function sendPackage(request: string) {
+  if (!current || packaging || reply || !/^[a-f0-9-]{36}$/i.test(request)) return;
+  const { nonce, revision } = current;
+  const response = { type: 'madar.ograf.package.v1', request, nonce, baseRevision: revision };
+  packaging = true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    if (!revision || useProjectSetStore.getState().projectSet) throw Error();
+    const project = useProjectStore.getState().project;
+    const scene = project.compositions.find(item => item.id === project.mainCompositionId);
+    if (!scene) throw Error();
+    const { createCertifiedProjectPackage } = await import('./state/exportPackage');
+    const { blob } = await createCertifiedProjectPackage(project, scene, undefined, {
+      signal: controller.signal, skipFontResolution: true,
+    });
+    if (!blob.size || blob.size > 64 * 1024 * 1024) throw Error();
+    const bytes = await blob.arrayBuffer();
+    if (controller.signal.aborted || project !== useProjectStore.getState().project ||
+        useProjectSetStore.getState().projectSet || current?.revision !== revision) throw Error();
+    window.parent.postMessage({ ...response, bytes }, host, [bytes]);
+  } catch {
+    window.parent.postMessage({ ...response, failed: true }, host);
+  } finally { clearTimeout(timer); packaging = false; }
+}
 let rehearsal: { nonce: string; graphic: GraphicElement; busy: boolean; playing: boolean } | undefined;
 
 // A dedicated frame runs the pinned local renderer, never an uploaded JS package.
@@ -66,15 +126,43 @@ async function preview(message: { nonce: string; action: string; request: string
 
 export function startMadar(render: () => void) {
   if (window === window.parent) return;
-  window.addEventListener('message', event => {
+  window.addEventListener('message', async event => {
     if (event.source !== window.parent || event.origin !== host) return;
     const message = event.data;
     if (!current && message?.type === 'madar.ograf.preview.v1') {
       void preview(message);
       return;
     }
-    if (rehearsal) return;
+    if (rehearsal || opening) return;
     if (current) {
+      if (message?.type === 'madar.ograf.color.v1' && message.nonce === current.nonce &&
+          message.revision === current.revision && typeof message.color === 'string' &&
+          /^#[0-9a-f]{6}$/i.test(message.color)) {
+        const { selectedLayerId, selectedLayerIds } = useSelectionStore.getState();
+        const state = useProjectStore.getState();
+        const layer = state.project.compositions.find(c => c.id === state.activeCompositionId)
+          ?.layers.find(l => l.id === selectedLayerId);
+        let ok = false;
+        if (!reply && !packaging && selectedLayerIds.length === 1 && layer && !layer.isLocked &&
+            ['text', 'ellipse', 'rectangle', 'path'].includes(layer.element.type)) {
+          try {
+            state.updateLayerPaint(layer.id, Math.round(useTimelineStore.getState().currentFrame), message.color);
+            ok = state.project !== useProjectStore.getState().project;
+          } catch { /* preserve Studio's own edit restrictions */ }
+        }
+        window.parent.postMessage({ type: 'madar.ograf.color-result.v1', nonce: current.nonce, ok }, host);
+        return;
+      }
+      if (message?.type === 'madar.ograf.download.v1' && message.nonce === current.nonce &&
+          message.revision === current.revision && typeof message.request === 'string') {
+        void sendEditable(message.request, message.activeOnly === true);
+        return;
+      }
+      if (message?.type === 'madar.ograf.export.v1' && message.nonce === current.nonce &&
+          message.revision === current.revision && typeof message.request === 'string') {
+        void sendPackage(message.request);
+        return;
+      }
       if (message?.type === 'madar.ograf.save.v1' && message.nonce === current.nonce && !reply) {
         const nonce = current.nonce;
         void saveToMadar().catch(() => window.parent.postMessage({
@@ -94,22 +182,32 @@ export function startMadar(render: () => void) {
     }
     if (message?.type !== 'madar.ograf.session.v1' || typeof message.nonce !== 'string' || !message.nonce ||
         !Number.isSafeInteger(message.revision) || message.revision < 0) return;
+    opening = true;
     try {
       if (message.revision || message.projectBytes !== undefined) {
-        if (!(message.projectBytes instanceof ArrayBuffer) || message.projectBytes.byteLength > 1048576) throw Error();
-        const project = parseProjectSource(new TextDecoder('utf-8', { fatal: true }).decode(message.projectBytes));
-        useProjectStore.getState().loadProject(project);
+        if (!(message.projectBytes instanceof ArrayBuffer) || message.projectBytes.byteLength > maxLocal) throw Error();
+        applyOpenedStudioDocument(await parseStudioDocument(message.projectBytes, 'template.ogs'));
       }
       current = { nonce: message.nonce, revision: message.revision };
       render();
+      const notify = () => window.parent.postMessage({ type: 'madar.ograf.ready.v1', nonce: current?.nonce,
+        packageExport: true, templateSet: !!useProjectSetStore.getState().projectSet }, host);
+      notify();
+      useProjectSetStore.subscribe((state, previous) => {
+        if (state.projectSet !== previous.projectSet && current) {
+          notify();
+          window.parent.postMessage({ type: 'madar.ograf.changed.v1', nonce: current.nonce }, host);
+        }
+      });
       useProjectStore.subscribe((state, previous) => {
         if (state.project !== previous.project && current) {
           window.parent.postMessage({ type: 'madar.ograf.changed.v1', nonce: current.nonce }, host);
         }
       });
     } catch {
+      window.parent.postMessage({ type: 'madar.ograf.open-failed.v1', nonce: message.nonce }, host);
       document.getElementById('root')!.textContent = 'تعذّر فتح المشروع. بقيت نسخة مدار دون تغيير.';
-    }
+    } finally { opening = false; }
   });
 }
 

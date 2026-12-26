@@ -1,6 +1,6 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { ografCanvasSizes, type OgrafTemplateDocument, type OgrafTemplateLayer } from '../../shared/ografTemplateDocument';
-import { graphicPose } from '../../shared/ografMotion';
+import { graphicPose, graphicText } from '../../shared/ografMotion';
 import type { Guides } from './GraphicsDesignerTools';
 
 type Box = Pick<OgrafTemplateLayer, 'x' | 'y' | 'width' | 'height'>;
@@ -79,6 +79,56 @@ type Props = {
   transparent?: boolean;
 };
 
+function ClipFrame({ png, frame }: { png: string; frame: number }) {
+  const source = 'data:image/png;base64,' + png;
+  const view = useRef<HTMLCanvasElement>(null);
+  const [image, setImage] = useState<HTMLImageElement>();
+  useEffect(() => {
+    const decoded = new Image();
+    decoded.onload = () => setImage(decoded);
+    decoded.src = source;
+    return () => { decoded.onload = null; };
+  }, [source]);
+  useEffect(() => {
+    if (!view.current || !image || image.src !== source) return;
+    const w = image.width / 4, h = image.height / 4;
+    const canvas = view.current;
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext('2d')?.drawImage(image, frame % 4 * w, Math.floor(frame / 4) * h, w, h, 0, 0, w, h);
+  }, [image, frame, source]);
+  return <canvas ref={view} role="img" aria-label="لقطة متكررة" className="absolute inset-0 size-full object-contain" />;
+}
+
+function TextContent({ layer, value, time, width }: {
+  layer: Extract<OgrafTemplateLayer, { kind: 'text' }>; value: string; time?: number; width: number;
+}) {
+  const clock = layer.textMode === 'clockLocal' || layer.textMode === 'clockUtc';
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!clock) return;
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, [clock]);
+  const { text, ticker } = graphicText(layer, value, time, now);
+  const measured = clock ? '88:88:88' : value;
+  const size = useMemo(() => {
+    if (!layer.autoFit) return;
+    const scale = layer.textMode === 'ticker' ? 1 : undefined;
+    const context = typeof document !== 'undefined' && document.createElement('canvas').getContext('2d');
+    if (!context) return;
+    context.font = layer.fontSize + 'px "Segoe UI", sans-serif';
+    const w = context.measureText(measured).width;
+    return Math.max(1, Math.floor(layer.fontSize * Math.min(1, layer.height / (layer.fontSize * 1.35),
+      scale ?? layer.width / Math.max(1, w + layer.fontSize * .34))));
+  }, [layer.autoFit, layer.fontSize, layer.height, layer.width, layer.textMode, measured]);
+  if (!size && ticker === undefined && !clock) return text;
+  return <span style={{ fontFamily: '"Segoe UI", sans-serif', lineHeight: 1.2, whiteSpace: 'pre',
+    fontSize: size ? size / width * 100 + 'cqw' : undefined, minWidth: 0,
+    ...(ticker === undefined ? {} : { position: 'absolute', width: 'max-content', top: '50%', left: ticker * 100 + '%',
+      transform: 'translate(' + (ticker - 1) * 100 + '%, -50%)' }) }}>{text}</span>;
+}
+
 export function GraphicsCanvas({ document, timeMs, values, selected, onMove, onResize, showSafeArea, snapToGrid, guides, moving, animate, transparent, backdrop, hiddenLayers }: Props) {
   const size = ografCanvasSizes[document.aspectRatio];
   const { width, height } = size;
@@ -140,8 +190,10 @@ export function GraphicsCanvas({ document, timeMs, values, selected, onMove, onR
     {document.layers.map((layer, index) => {
       if (hiddenLayers?.has(layer.id) || layer.startMs > time || layer.endMs <= time || layer.kind === 'image' ||
           ![layer.x, layer.y, layer.width, layer.height, layer.startMs, layer.endMs].every(Number.isFinite)) return null;
-      const pose = animate ? graphicPose(layer, time) : { x: layer.x, y: layer.y, opacity: (layer.opacity ?? 100) / 100, clip: 0 };
+      const pose = animate ? graphicPose(layer, time) : { x: layer.x, y: layer.y, opacity: (layer.opacity ?? 100) / 100,
+        clip: 0, rotation: layer.rotation ?? 0, scale: layer.scale ?? 100 };
       const style: CSSProperties = {
+        transform: pose.rotation || pose.scale !== 100 ? 'rotate(' + pose.rotation + 'deg) scale(' + pose.scale / 100 + ')' : undefined,
         opacity: pose.opacity, clipPath: pose.clip ? 'inset(0 0 0 ' + pose.clip * 100 + '%)' : undefined,
         position: 'absolute', left: pose.x / width * 100 + '%', top: pose.y / height * 100 + '%',
         width: layer.width / width * 100 + '%', height: layer.height / height * 100 + '%',
@@ -152,8 +204,10 @@ export function GraphicsCanvas({ document, timeMs, values, selected, onMove, onR
           color: layer.color, fontSize: layer.fontSize / width * 100 + 'cqw', textAlign: layer.alignment, direction: layer.direction,
         }),
       };
-      const text = layer.kind === 'text' ? values?.find(v => v.key === layer.field)?.text || layer.value :
-        layer.kind === 'logo' ? <img src={'data:image/png;base64,' + layer.png} draggable={false} alt="شعار القالب" className="absolute inset-0 size-full object-contain" /> : '';
+      const text = layer.kind === 'text' ? <TextContent layer={layer} width={width} time={animate ? time : undefined}
+        value={values?.find(v => v.key === layer.field)?.text || layer.value} /> :
+        layer.kind === 'logo' && layer.clipMs ? <ClipFrame png={layer.png} frame={Math.floor((time - layer.startMs) % layer.clipMs * 16 / layer.clipMs)} />
+        : layer.kind === 'logo' ? <img src={'data:image/png;base64,' + layer.png} draggable={false} alt="شعار القالب" className="absolute inset-0 size-full object-contain" /> : '';
       if (!onMove || animate || layer.locked) return <span style={style} key={layer.id}>{text}</span>;
       return <button type="button" className="touch-none select-none cursor-move" key={layer.id} style={style}
         aria-label={'تحديد الطبقة ' + (index + 1)} aria-pressed={selected === layer.id}

@@ -14,7 +14,7 @@
   container: studio / inline-size;
   min-width: 0;
   margin: -.65rem -.65rem 12px;
-  overflow: hidden;
+  overflow: clip;
 }
 .studio-workspace > header, .studio-focus-heading {
   background: #102234;
@@ -68,14 +68,20 @@
   gap: 6px;
 }
 .studio-titlebar { flex-wrap: wrap; margin-bottom: 8px; }
-.studio-name { flex: 1 1 140px; min-width: 0; }
+.studio-title-controls, .studio-jumps { display: contents; }
+.studio-jump { display: none; }
+.studio-name { position: relative; flex: 1 1 140px; min-width: 0; }
+.studio-name svg { position: absolute; inset-inline-start: 8px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--tone); }
+.studio-name:focus-within svg { color: var(--accent); }
 .studio-designer .studio-titlebar .studio-name input[type], .studio-designer .studio-titlebar .studio-name input:not([type]) {
   font-size: 17px;
   font-weight: 700;
+  padding-inline-start: 31px;
   border-color: transparent;
   background: transparent;
 }
 .studio-designer .studio-titlebar .studio-name input:not([type]):hover { border-color: var(--edge); }
+.studio-designer .studio-titlebar .studio-name input:not([type]):focus { border-color: var(--accent); background: var(--well); }
 .studio-designer .studio-titlebar button.studio-save, .studio-designer .studio-review-slot button {
   color: white;
   background: #007984;
@@ -199,6 +205,23 @@
   .studio-canvas-tools bdi { display: none; }
 }
 @container designer (max-width: 520px) {
+  .studio-titlebar { display: contents; }
+  .studio-title-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .studio-designer { --jump-top: var(--workspace-toolbar-height, 56px); }
+  .studio-host:fullscreen .studio-designer { --jump-top: 0px; }
+  .studio-jumps {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr)) max-content;
+    gap: 4px;
+    position: sticky;
+    top: var(--jump-top);
+    background: var(--desk);
+    z-index: 12;
+    padding-block: 6px;
+  }
+  .studio-designer .studio-jumps button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding-inline: 3px; }
+  .studio-layout > * { scroll-margin-block-start: calc(var(--jump-top) + 62px); }
+  .studio-layout :is(input,button,textarea,select) { scroll-margin-block: calc(var(--jump-top) + 62px) 72px; }
   .studio-layout { grid-template-columns: minmax(0,1fr); }
   .studio-designer { padding-inline: 6px; }
   .studio-canvas-tools { padding: 3px; gap: 2px; }

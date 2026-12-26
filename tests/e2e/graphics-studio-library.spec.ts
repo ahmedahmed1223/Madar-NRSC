@@ -81,6 +81,16 @@ test('compares renamed approvals by stable identity even after the first revisio
     await expect(comparison).toContainText('محذوف · guest');
     await expect(comparison).toContainText('مضاف · reporter');
     await expect(comparison.getByRole('img')).toHaveCount(2);
+    await library.getByText('هوية القسم وقوالب البداية').click();
+    const picker = library.getByLabel('إضافة قالب لهوية القسم');
+    await picker.selectOption({ index: 1 });
+    await library.getByRole('button', { name: 'حفظ هوية القسم' }).click();
+    await page.getByRole('alertdialog', { name: 'حفظ هوية القسم' }).getByRole('button', { name: 'حفظ', exact: true }).click();
+    await expect(library.getByText('حُفظت هوية القسم.')).toBeVisible();
+    await page.reload();
+    await library.getByText('هوية القسم وقوالب البداية').click();
+    await library.getByRole('button', { name: 'مسودة بألوان القسم' }).click();
+    await expect(page.getByLabel('اسم القالب', { exact: true })).toHaveValue('نسخة تعريف المراسل');
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

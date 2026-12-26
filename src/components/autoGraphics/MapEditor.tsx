@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { mapCanvas, prepareMap, type MapImage } from './mapImage';
 import type { Shot } from './project';
+import { coordinate, mapBounds, mapPoint, type Bounds } from './mapCoordinates';
 
 type Markers = NonNullable<Shot['markers']>;
-export function MapEditor({ image, markers, attach, edit, onRead }: {
+export function MapEditor({ image, markers, attach, edit, onRead, bounds, setBounds }: {
+  bounds?:Bounds; setBounds:(bounds:Bounds)=>void;
   image?:MapImage; markers:Markers; attach:(image:MapImage) => void; edit:(points:Markers) => void; onRead:(busy:boolean)=>void;
 }) {
   const [credit,setCredit] = useState('');
@@ -57,6 +59,7 @@ export function MapEditor({ image, markers, attach, edit, onRead }: {
   return <div className="space-y-2">
     <small>الخريطة من {image.credit}. اكتب اسم النقطة ثم حدّد موضعها على الصورة. الحد ٨ نقاط.</small>
     <label>اسم النقطة<input maxLength={28} value={label} disabled={markers.length >= 8} onChange={e => setLabel(e.target.value)}/></label>
+    <CoordinatePicker bounds={bounds} save={setBounds} add={add} disabled={!label.trim() || markers.length >= 8}/>
     <button type="button" className="w-full" aria-label="إضافة نقطة إلى الخريطة" disabled={!label.trim() || markers.length >= 8}
       onClick={e => {
         const box = canvas.current!.getBoundingClientRect();
@@ -75,4 +78,39 @@ export function MapEditor({ image, markers, attach, edit, onRead }: {
       <button type="button" onClick={() => edit(markers.filter((_,j) => j !== i))}>إزالة النقطة {i+1}</button>
     </div>)}
   </div>;
+}
+
+function CoordinatePicker({bounds,save,add,disabled}:{
+  bounds?:Bounds; save:(bounds:Bounds)=>void; add:(x:number,y:number)=>void; disabled:boolean;
+}) {
+  const [projection,setProjection] = useState<Bounds['projection']>(bounds?.projection ?? 'flat');
+  const [fields,setFields] = useState({north:bounds?.north.toString() ?? '',south:bounds?.south.toString() ?? '',
+    east:bounds?.east.toString() ?? '',west:bounds?.west.toString() ?? '',lat:'',lon:''});
+  const checked = mapBounds.safeParse({projection,north:coordinate(fields.north),south:coordinate(fields.south),
+    west:coordinate(fields.west),east:coordinate(fields.east)});
+  const saved = checked.success && bounds && (Object.keys(bounds) as (keyof Bounds)[]).every(key => checked.data[key] === bounds[key]);
+  const point = saved && mapPoint(bounds,coordinate(fields.lat),coordinate(fields.lon));
+  const input = (key:keyof typeof fields,title:string) => <label>{title}<input dir="ltr" value={fields[key]} maxLength={16}
+    onChange={e => setFields({...fields,[key]:e.target.value})}/></label>;
+  return <details>
+    <summary>إضافة بالإحداثيات الجغرافية</summary>
+    <div className="space-y-2">
+      <small>أدخل حدود الصورة بالدرجات العشرية، والشمال في الأعلى. استخدم صورة دون هوامش ولا تعبر خطّ التاريخ. تبقى النقاط السابقة في مواضعها عند تعديل الحدود.</small>
+      <label>إسقاط الخريطة<select value={projection} onChange={e => setProjection(e.target.value as Bounds['projection'])}>
+        <option value="flat">خطوط طول وعرض متساوية التباعد</option>
+        <option value="mercator">مركاتور الويب</option>
+      </select></label>
+      <div className="ag-pair">{input('north','الحد الشمالي')}{input('south','الحد الجنوبي')}
+        {input('east','الحد الشرقي')}{input('west','الحد الغربي')}</div>
+      <button type="button" disabled={!checked.success || !!saved} onClick={() => checked.success && save(checked.data)}>
+        {saved ? 'حدود الصورة محفوظة' : 'اعتماد حدود الصورة'}</button>
+      {saved && <>
+        <div className="ag-pair">{input('lat','خط العرض')}{input('lon','خط الطول')}</div>
+        {fields.lat && fields.lon && !point && <small role="alert">تحقّق من الإحداثيات وحدود الصورة.</small>}
+        <button type="button" disabled={!point || disabled} onClick={() => {
+          if (point) {add(point.x,point.y); setFields({...fields,lat:'',lon:''});}
+        }}>تثبيت النقطة بالإحداثيات</button>
+      </>}
+    </div>
+  </details>;
 }

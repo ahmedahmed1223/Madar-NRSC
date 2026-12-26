@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, ImagePlus, Layers, Lock, LockOpen, Maximize2, Minimize2, Mountain, SlidersHorizontal } from 'lucide-react';
+import { Eye, EyeOff, ImagePlus, Layers, Lock, LockOpen, Maximize2, Minimize2, Mountain, Pencil, SlidersHorizontal } from 'lucide-react';
 import { copyGraphicMotion, moveSelection, pasteGraphicLayers, pasteGraphicMotion, type Motion } from './graphicsStudioTools';
 import { GraphicsDesignerTools, useDesignerTools, type DesignerTools, type StudioCommand } from './GraphicsDesignerTools';
 import { GraphicsStudioTools, GraphicsKeyframes } from './GraphicsStudioInserts';
 import './GraphicsStudioDesigner.css';
-import type { GraphicEntrance } from '../../shared/ografTemplateDocument';
+import type { GraphicEntrance, GraphicTextMode } from '../../shared/ografTemplateDocument';
 import { ArrowDown, ArrowUp, Grid2X2, Scan, Undo2, Redo2, CopyPlus, AlignCenterHorizontal, AlignCenterVertical, Copy, Save, Square, Trash2, Type } from 'lucide-react';
 import { ografCanvasSizes, type OgrafTemplateDocument, type OgrafTemplateLayer } from '../../shared/ografTemplateDocument';
 import { GraphicsTimeline } from './GraphicsTimeline';
 import { GraphicsCanvas } from './GraphicsCanvas';
+import { readGraphicsClip } from './graphicsVideo';
+import { GraphicsMaterial } from './GraphicsMaterial';
+import { textureSource,withTexture,withoutTexture } from './graphicsMaterialTools';
 
 type Doc = OgrafTemplateDocument;
 type Layer = OgrafTemplateLayer;
@@ -61,6 +64,9 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
   const [playing, setPlaying] = useState(false);
   const [simulate, setSimulate] = useState(false);
   const [reading, setReading] = useState(false);
+  const clipPicker = useRef<HTMLInputElement>(null);
+  const clipRead = useRef<AbortController | null>(null);
+  useEffect(() => () => clipRead.current?.abort(), []);
   const [imageError, setImageError] = useState('');
   const textInput = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -95,13 +101,28 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
   const stopGrouping = () => { interaction.current = false; grouped.current = false; };
   const index = doc.layers.findIndex(l => l.id === id);
   const layer = doc.layers[index];
+  const source = layer && textureSource(doc,layer);
+  const changeTexture = (png?:string,clipMs?:number) => {
+    if (busy || reading || !layer || layer.locked) return;
+    try {
+      const result = png ? withTexture(doc,layer.id,png,clipMs) : withoutTexture(doc,layer.id);
+      const selected = result.doc.layers.find(l => l.id === result.selected)!;
+      stopGrouping();
+      onChange(result.doc);
+      setId(selected.id); setChecked(new Set());
+      setPanel('design'); setTime(selected.startMs);
+      setImageError('');
+    } catch (error) { setImageError(error instanceof Error ? error.message : 'تعذّر تطبيق الخامة.'); }
+  };
   const selection = new Set(doc.layers.filter(item => checked.has(item.id)).map(item => item.id));
   const targets = selection.size ? selection : new Set(id ? [id] : []);
   const selectLayers = (items: Layer[]) => {
     setChecked(new Set(items.map(l => l.id)));
     if (items.length) { setId(items.at(-1)?.id); setTime(items.at(-1)?.startMs ?? 0); }
   };
-  const motion = layer && (layer.entrance || layer.exit || layer.frames) ? copyGraphicMotion(layer) : undefined;
+  const clock = layer?.kind === 'text' && (layer.textMode === 'clockLocal' || layer.textMode === 'clockUtc');
+  const movingText = layer?.kind === 'text' && (layer.textMode === 'words' || layer.textMode === 'ticker');
+  const motion = layer && (layer.entrance || layer.exit || layer.frames || movingText) ? copyGraphicMotion(layer) : undefined;
   const command = (action: StudioCommand, saved?: Motion) => {
     const { clipboard, setClipboard } = tools;
     try {
@@ -143,6 +164,25 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
     setPanel(kind === 'text' ? 'fields' : 'design');
     setId(fresh.id);
     setTime(0);
+  };
+  const addClip = async (file: File) => {
+    const request = new AbortController();
+    clipRead.current = request;
+    setImageError('');
+    setReading(true);
+    try {
+      const layer = await readGraphicsClip(file, request.signal);
+      if (request.signal.aborted) return;
+      if (current.current !== doc) throw new Error('تغيّر القالب. أعد اختيار الفيديو.');
+      onChange({ ...doc, layers: [...doc.layers, layer] });
+      setPanel('design');
+      setId(layer.id);
+      setTime(0);
+    } catch (error) {
+      if (!request.signal.aborted) setImageError(error instanceof Error ? error.message : 'تعذّر استيراد اللقطة.');
+    } finally {
+      if (!request.signal.aborted) { clipRead.current = null; setReading(false); }
+    }
   };
   const addLogo = async (file: File) => {
     setImageError('');
@@ -229,7 +269,9 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
     className="studio-designer" dir="rtl" disabled={busy || reading}>
     <legend className="sr-only">تحرير القالب</legend>
     <div className="studio-titlebar">
+      <div className="studio-title-controls">
       <label className="studio-name"><span className="sr-only">اسم القالب</span>
+        <Pencil size={15} aria-hidden="true" />
         <input className={control} value={doc.name} maxLength={100} onChange={e => onChange({ ...doc, name: e.target.value })} />
       </label>
       <label><span className="sr-only">اللوحة</span><select className={control} value={doc.aspectRatio}
@@ -238,17 +280,27 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
       </select></label>
       <button type="button" className={action} title="تراجع" aria-label="تراجع" disabled={!past.current.length} onClick={() => restore(false)}><Undo2 size={16}/></button>
       <button type="button" className={action} title="إعادة" aria-label="إعادة" disabled={!future.current.length} onClick={() => restore(true)}><Redo2 size={16}/></button>
-      <button type="button" className={action + ' studio-save'}
-        disabled={!dirty} onClick={() => onSave()}><Save size={16} />حفظ المسودة</button>
       <button type="button" title="حفظ كنسخة" aria-label="حفظ كنسخة" className={action} onClick={() => onSave(true)}><Copy size={16} /></button>
       <div ref={onReviewSlot} className="studio-review-slot" />
+      </div>
+      <div className="studio-jumps">
+        {([['center','اللوحة'],['stack','الطبقات'],['properties','الخصائص']] as const).map(([area,label]) =>
+          <button type="button" key={area} className="studio-jump" aria-label={'انتقل إلى ' + label} onClick={e => {
+            const target = e.currentTarget.closest('fieldset')?.querySelector<HTMLElement>('.studio-' + area);
+            target?.focus({ preventScroll:true });
+            target?.scrollIntoView({ block:'start' });
+          }}>{label}</button>)}
+        <button type="button" className={action + ' studio-save'}
+          disabled={!dirty} onClick={() => onSave()}><Save size={16} />حفظ المسودة</button>
+      </div>
     </div>
     <div className="studio-layout" style={{ '--stack-width': sizes[0] + '%', '--inspector-width': sizes[1] + '%' } as React.CSSProperties}>
-      <section className="studio-stack" aria-label="طبقات التصميم">
+      <section className="studio-stack" tabIndex={-1} aria-label="طبقات التصميم">
         <h3><Layers size={17} aria-hidden="true" />الطبقات <small>{doc.layers.length}</small></h3>
         <div className="studio-layer-list">
           {[...doc.layers].reverse().map((item, position) => {
-            const name = item.kind === 'text' ? item.value || 'نص' : item.kind === 'shape' ? 'مستطيل' : 'شعار';
+            const name = item.kind === 'text' ? item.textMode === 'clockLocal' ? 'ساعة الجهاز'
+              : item.textMode === 'clockUtc' ? 'ساعة UTC' : item.value || 'نص' : item.kind === 'shape' ? 'مستطيل' : item.kind==='logo' && item.id.startsWith('tex-') ? item.clipMs?'خامة متحركة':'خامة ثابتة' : 'شعار';
             const Icon = item.kind === 'text' ? Type : item.kind === 'shape' ? Square : ImagePlus;
             const visible = !hidden.has(item.id);
             return <div key={item.id} data-selected={item.id === id}>
@@ -286,10 +338,28 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
             if (file) void addLogo(file);
           }} />
           <button type="button" className={action} disabled={doc.layers.length >= 48} onClick={() => picker.current?.click()}>
-            <ImagePlus size={16}/>{reading ? 'تجهيز الشعار…' : 'إضافة شعار'}
+            <ImagePlus size={16}/>{reading && !clipRead.current ? 'تجهيز الشعار…' : 'إضافة شعار'}
+          </button>
+          <input type="file" hidden ref={clipPicker} accept="video/mp4,video/webm" aria-label="ملف لقطة فيديو" onChange={e => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void addClip(file);
+          }} />
+          <button type="button" className={action} disabled={doc.layers.length >= 48} onClick={() => clipPicker.current?.click()}
+            title="أول ٤ ثوانٍ كحلقة مصغّرة من ١٦ إطارًا بلا صوت · MP4 أو WebM">
+            {reading && clipRead.current ? 'تجهيز اللقطة…' : 'لقطة فيديو متكررة'}
           </button>
         </div>
+        {doc.layers.some(layer => layer.kind === 'logo' && layer.clipMs) &&
+          <p className="text-xs">تتكرر اللقطة بلا صوت من ١٦ إطارًا مصغّرًا لأوّل ٤ ثوانٍ كحد أقصى.</p>}
         {imageError && <p role="alert">{imageError}</p>}
+        <div className="border-t border-current/15 px-2">
+          <GraphicsMaterial layer={layer} onColor={layer ? color => {
+            if (busy || reading || layer.locked || (layer.kind !== 'shape' && layer.kind !== 'text')) return;
+            update({color});setPanel('design');setImageError('');
+          } : undefined} onTexture={layer ? changeTexture : undefined} onMovingTexture={layer ? changeTexture : undefined}
+            textureNotice="ستضاف الخامة بطبقة مستقلة مع توقيت الأصل وحركته. يبقى الأصل بعتامة صفر ويمكنك استعادته من خصائص الخامة."/>
+        </div>
         <GraphicsStudioTools doc={doc} selection={selection} active={id} onChange={onChange} sizes={sizes}
           setSizes={next => tools.change({ sizes: [next[0], next[1]] })} select={selectLayers} />
         <GraphicsDesignerTools tools={tools} active={!!targets.size} command={command} motion={motion} message={toolMessage} />
@@ -308,7 +378,7 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
       </div>}
     </details>}
       </section>
-      <div className="studio-center">
+      <div className="studio-center" tabIndex={-1}>
         <div role="group" aria-label="أدوات اللوحة" className="studio-canvas-tools">
           <button type="button" className={action} aria-label="خلفية البروفة" title="خلفية البروفة فقط" aria-pressed={backdrop} onClick={() => setBackdrop(!backdrop)}><Mountain size={16}/></button>
           <button type="button" className={action + ' ms-auto aria-pressed:bg-blue-100 aria-pressed:text-blue-900'} aria-pressed={safeArea} title="إظهار المساحة الآمنة" onClick={() => setSafeArea(!safeArea)}><Scan size={16}/>المساحة الآمنة</button>
@@ -334,7 +404,7 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
         <GraphicsTimeline onPlaying={setPlaying} doc={doc} time={time} selectedId={id} busy={busy} onChange={onChange} onTime={setTime} onSelect={setId}
           fps={tools.settings.fps} onFps={fps => tools.change({ fps })} onStep={() => setSimulate(true)} />
       </div>
-      <section className="studio-properties" aria-label="خصائص الطبقة">
+      <section className="studio-properties" tabIndex={-1} aria-label="خصائص الطبقة">
         <h3><SlidersHorizontal size={16} aria-hidden="true" />{layer?.kind === 'text' ? 'خصائص النص' : 'خصائص الطبقة'}</h3>
         {layer?.locked ? <p className="p-3">الطبقة مقفلة. افتح القفل من قائمة الطبقات للتعديل.</p> : layer && layer.kind !== 'image' ? <div className="studio-inspector">
         <div role="group" aria-label="أقسام الخصائص" className="studio-prop-tabs">
@@ -346,7 +416,32 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
           })}
         </div>
         {hidden.has(layer.id) && <p>هذه الطبقة مخفية في البروفة فقط.</p>}
+        {source && <>
+          <p>استعد العنصر الأصلي لتعديل محتواه مع الاحتفاظ بموضع الخامة وحركتها.</p>
+          <button type="button" className={action} onClick={() => changeTexture()}>استعادة الأصل وإزالة الخامة</button>
+        </>}
         {layer.kind === 'text' && panel === 'fields' && <>
+          <label className="block">نمط النص<select className={control} value={layer.textMode ?? ''} onChange={e => {
+            const textMode = (e.target.value || undefined) as GraphicTextMode | undefined;
+            update({ textMode, textMs: undefined });
+          }}>
+            <option value="">نص عادي</option>
+            <option value="words">كشف كلمة تلو الأخرى</option>
+            <option value="ticker">شريط نصي متحرّك</option>
+            <option value="clockLocal" disabled={!!layer.field}>ساعة الجهاز</option>
+            <option value="clockUtc" disabled={!!layer.field}>ساعة UTC</option>
+          </select></label>
+          {layer.field && <p>لإضافة ساعة استخدم طبقة نص غير مرتبطة بحقل.</p>}
+          {clock ? <p>تتبع الساعة وقت جهاز العرض. اختر UTC لعرض الوقت العالمي في جميع الأجهزة.</p> : <>
+          {movingText && <>
+            <label>{layer.textMode === 'words' ? 'مدّة كشف الكلمات' : 'مدّة دورة الشريط'} (مللي ثانية)
+              <input className={control} type="number" min={160} max={120000} value={layer.textMs ?? ''}
+                placeholder={layer.textMode === 'ticker' ? 'مدّة الطبقة' : '1500'}
+                onChange={e => update({ textMs: e.target.value ? Number(e.target.value) : undefined })}/>
+            </label>
+            <p>شغّل محاكاة الحركة لمراجعة النص. {layer.textMode === 'ticker' && 'يتحرك الشريط العربي نحو اليمين، ويمكنك تبديل الاتجاه من التصميم.'}</p>
+            {!!layer.textMs && layer.textMs > layer.endMs - layer.startMs && <p role="alert">ستنتهي الطبقة قبل اكتمال حركة النص.</p>}
+          </>}
           <label className="block">{layer.field ? 'اسم الحقل' : 'نص الطبقة'}
             <input ref={textInput} className={control} value={layer.fieldLabel ?? layer.value} maxLength={layer.field ? 80 : 240} onChange={e => {
               const value = e.target.value;
@@ -386,7 +481,8 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
                 fieldMin: source.fieldMin, fieldMax: source.fieldMax, fieldRequired: source.fieldRequired });
             }}>{Array.from(fieldKeys).map(key => <option key={key} value={key}>{texts.find(t => t.field === key)?.fieldLabel ?? texts.find(t => t.field === key)?.value}</option>)}</select></label>}
           </details>}
-          <p>{layer.field ? 'يملأ المحرّر هذا الحقل في المادة. يبقى نص المعاينة محليًا.' : 'يظهر النص ثابتًا في جميع استخدامات القالب.'}</p>
+          <p>{layer.field ? 'يملأ المحرّر هذا الحقل في المادة. يبقى نص المعاينة محليًا.' : 'تُستخدم القيمة نفسها في جميع استخدامات القالب.'}</p>
+          </>}
         </>}
         {panel === 'motion' ? <div className="grid grid-cols-2 gap-2">
           <label>حركة الدخول<select className={control} value={layer.entrance ?? ''} onChange={e => update({
@@ -424,6 +520,14 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
           </>}
           {layer.kind !== 'logo' && <label>اللون<input type="color" className={control} value={layer.color} onChange={e => update({ color: e.target.value })} /></label>}
           {layer.kind === 'text' && number('حجم الخط', 'fontSize', 8, 240)}
+          {layer.kind === 'text' && <label className="col-span-2 flex items-center gap-1">
+            <input type="checkbox" checked={!!layer.autoFit} onChange={e => update({ autoFit: e.target.checked || undefined })} />
+            {layer.textMode === 'ticker' ? 'تصغير الخط ليلائم ارتفاع الشريط' : 'تصغير الخط تلقائيًا ليلائم المساحة'}
+          </label>}
+          <label>الدوران °<input className={control} type="number" min={-720} max={720} value={layer.rotation ?? 0}
+            onChange={e => update({ rotation: Number(e.target.value) || undefined })} /></label>
+          <label>مقياس الطبقة ٪<input className={control} type="number" min={1} max={400} value={layer.scale ?? 100}
+            onChange={e => update({ scale: Number(e.target.value) })} /></label>
           <label>العتامة %<input className={control} type="number" min={0} max={100} value={layer.opacity ?? 100}
             onChange={e => update({ opacity: Number(e.target.value) })} /></label>
           {number('من اليسار', 'x', 0, width - layer.width)}{number('من الأعلى', 'y', 0, height - layer.height)}

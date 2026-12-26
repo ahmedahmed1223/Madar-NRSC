@@ -27,6 +27,8 @@ function NativePlayback({ document, values }: { document: OgrafTemplateDocument;
       setTime(Math.min(t, end - 1));
       if (t >= end) return;
       if (document.layers.some(l => l.startMs <= t && t < l.endMs && (l.frames?.length ||
+          (l.kind === 'logo' && l.clipMs) ||
+          (l.kind === 'text' && (l.textMode === 'ticker' || (l.textMode === 'words' && t < l.startMs + (l.textMs ?? 1500)))) ||
           (l.entrance && t < l.startMs + (l.entranceMs ?? 320)) || (l.exit && t >= l.endMs - (l.exitMs ?? 0))))) {
         frame = requestAnimationFrame(tick);
       } else {

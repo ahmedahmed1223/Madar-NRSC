@@ -78,6 +78,7 @@ namespace MadarGraphics
                 replacement.UnscheduledEnd = deadline;
             }
             running[running.IndexOf(original)] = replacement;
+            Audit(change.ToString(),replacement);
             PushScene();
             RefreshControls();
             TickPlayback();

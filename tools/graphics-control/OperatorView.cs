@@ -187,12 +187,13 @@ namespace MadarGraphics
             var list = Grid(new[] { -100 }, new[] { 44,-100 });
             list.BackColor = Card;
             list.Margin = new Padding(0,0,7,0);
-            var tools = Grid(new[] { -100, 110, 192 }, new[] { -100 });
+            var tools = Grid(new[] { -100, 206, 94, 152 }, new[] { -100 });
             queueCount.Font = new Font(Font, FontStyle.Bold);
             queueCount.ForeColor = Color.White;
             tools.Controls.Add(queueCount,0,0);
-            tools.Controls.Add(Caption("بحث في القائمة"),1,0);
-            tools.Controls.Add(search,2,0);
+            tools.Controls.Add(workMode,1,0);
+            tools.Controls.Add(Caption("بحث"),2,0);
+            tools.Controls.Add(search,3,0);
             list.Controls.Add(tools,0,0);
             list.Controls.Add(queue,0,1);
             tables.Controls.Add(list,0,0);
@@ -212,9 +213,10 @@ namespace MadarGraphics
             stack.Controls.Add(layers,0,1);
             tables.Controls.Add(stack,1,0);
             body.Controls.Add(tables,0,5);
-            var footer = Grid(new[] { -100, 340 }, new[] { -100 });
+            var footer = Grid(new[] { -100, 235, 290 }, new[] { -100 });
             footer.Controls.Add(status,0,0);
-            footer.Controls.Add(outputIndicator,1,0);
+            footer.Controls.Add(continuity,1,0);
+            footer.Controls.Add(outputIndicator,2,0);
             body.Controls.Add(footer,0,6);
             queue.DrawItem += DrawQueue;
             layers.DrawItem += DrawLayer;
@@ -233,6 +235,8 @@ namespace MadarGraphics
             using (var fill = new SolidBrush(selected ? Rgb(0x123d49) : Card)) e.Graphics.FillRectangle(fill,b);
             using (var pen = new Pen(Border)) e.Graphics.DrawLine(pen,b.Left,b.Top,b.Right,b.Top);
             if (selected) using (var pen = new Pen(Mint,4)) e.Graphics.DrawLine(pen,b.Right-2,b.Top,b.Right-2,b.Bottom);
+            if ((e.State & DrawItemState.Focus) != 0 && b.Width>6 && b.Height>6)
+                using (var pen = new Pen(Mint,2)) e.Graphics.DrawRectangle(pen,b.Left+2,b.Top+2,b.Width-5,b.Height-5);
         }
 
         private void Chip(Graphics g, Rectangle bounds, string text, Color color)
@@ -331,6 +335,7 @@ namespace MadarGraphics
                 }
                 Landscape(g,frame,isProgram);
                 if (isProgram) DrawBatch(g,frame,clock.ElapsedMilliseconds);
+                else if (Chasing) DrawTimecodePreview(g,frame);
                 else Renderer.Draw(g,frame,Selected.Doc,PreviewValues(),previewClock.IsRunning ? previewClock.ElapsedMilliseconds : 1000);
             }
             catch (Exception)

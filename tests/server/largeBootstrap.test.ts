@@ -66,6 +66,7 @@ it('bootstraps a bounded guest window and serves later pages and full-history se
     const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
     const bootstrap = await journalist.get('/api/v1/data');
     expect(bootstrap.status).toBe(200);
+    expect(bootstrap.headers['server-timing']).toMatch(/^preload;dur=\d+\.\d, snapshot;dur=\d+\.\d$/);
     expect(bootstrap.body.collections.guests).toHaveLength(100);
     expect(bootstrap.body.windows.guests.hasMore).toBe(true);
     expect(typeof bootstrap.body.windows.guests.cursor).toBe('string');

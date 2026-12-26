@@ -2,6 +2,9 @@ import { z } from 'zod';
 
 export const aiWorkspaceThreadLimit = 100;
 export const aiWorkspaceDefaultThreadTitle = 'محادثة جديدة';
+export function isDefaultWorkspaceThreadTitle(title: string) {
+  return title === aiWorkspaceDefaultThreadTitle || title === 'جلسة جديدة';
+}
 export const aiWorkspaceThreadId = z.string().regex(/^ai-thread-[a-f0-9]{64}$/);
 export const aiWorkspaceThreadTitle = z.string().trim().min(1).max(160);
 export const aiWorkspaceThreadState = z.enum(['active', 'archived']);

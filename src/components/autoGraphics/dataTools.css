@@ -1,0 +1,47 @@
+.ag-work :is(.ag-starters,.ag-source-file,.ag-source-empty,.ag-fragment) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 10px;
+  border: 1px solid var(--ag-line);
+  border-radius: 10px;
+  background: var(--ag-field);
+  overflow-wrap: anywhere;
+}
+.ag-work .ag-starters > summary,.ag-work .ag-paste > summary {
+  display:flex; align-items:center; gap:7px;
+  color:var(--ag-ink);
+  list-style:none;
+}
+.ag-work .ag-starters > summary bdi {
+  margin-inline-start:auto;
+  padding:0 7px;
+  border-radius:10px;
+  font-size:12px;
+  background:var(--ag-tag);
+  color:var(--ag-tag-text);
+}
+.ag-work .ag-starters[open] > summary svg:last-child {transform:rotate(-90deg)}
+.ag-work .ag-preset-nav {display:grid;grid-template-columns:36px minmax(0,1fr) 36px;gap:5px;align-items:center}
+.ag-work .ag-preset-nav > span {display:flex;gap:4px;flex-wrap:wrap;align-items:center;justify-content:center;font-size:12px}
+.ag-work .ag-preset-steps {display:flex;flex-wrap:wrap;gap:4px}
+.ag-work .ag-preset-steps span {
+  border-radius:5px;background:var(--ag-surface);color:var(--ag-soft);font-size:12px;
+  padding:2px 6px;border:1px solid var(--ag-line);
+}
+.ag-work .ag-paste[open] > * + * {margin-top:7px}
+.ag-work .ag-source-file .ag-file {width:100%;border-style:dashed;min-height:44px}
+.ag-work .ag-source-switch button {flex:1 1 auto}
+.ag-work :is(.ag-source-switch,.ag-source-candidates) button[aria-expanded=true] {
+  color:var(--ag-tag-text);background:var(--ag-tag);border-color:currentColor;
+}
+.ag-work :is(.ag-source-file,.ag-starters) :is(select,input:not([type=file]),textarea) {background:var(--ag-surface)}
+.ag-work .ag-source-empty,.ag-work .ag-fragment {display:grid;gap:6px;white-space:pre-wrap}
+.ag-work .ag-source-file .ag-fragment {background:var(--ag-surface);line-height:1.9}
+.ag-work .ag-data-title {border-block-start:1px solid var(--ag-line);padding-block-start:12px}
+.ag-work .ag-data-title bdi {margin-inline-start:auto;font-size:12px;color:var(--ag-soft)}
+.ag-work .ag-data-columns {font-size:12px;color:var(--ag-soft);margin-bottom:-6px}
+.ag-work .ag-data .ag-values {grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 36px}
+.ag-work .ag-data .ag-values input[dir=ltr] {text-align:right;font-variant-numeric:tabular-nums}
+.ag-work .ag-panel.ag-data input[aria-invalid=true] {border-color:#d85466}
+.ag-work .ag-data fieldset > *, .ag-work :is(.ag-source-file,.ag-starters) select {min-width:0;max-width:100%}
+.ag-work [data-ag-jump] {scroll-margin-top:120px}

@@ -1,24 +1,26 @@
 import { fitDuration, planFromText, sample, timeline, type Project, type Shot } from './project';
+import { slideStyleLabels, type SlidePreset } from './slideStyle';
 
 type Starter = {
-  label:string; aspect: NonNullable<Project['aspect']>; style: Project['style'];
+  label:string; slideStyle:SlidePreset; aspect: NonNullable<Project['aspect']>; style: Project['style'];
   charts?: Shot['kind'][]; kind?: 'event'|'quote'|'end'; tip:string;
 };
-export const starters: Starter[] = [
-  { label:'إنفوجرافيك إحصائي', aspect:'16:9', style:'sea', charts:['bars','trend','result'], tip:'استخدم قيمًا مرتّبة زمنيًا للمقارنة والاتجاه والنتيجة.' },
-  { label:'مقارنة فترتين', aspect:'16:9', style:'blue', charts:['bars','result'], tip:'أدخل صفّين بالترتيب من الفترة الأولى إلى الثانية.' },
-  { label:'تصنيف وترتيب', aspect:'4:5', style:'plum', charts:['rank'], tip:'تُرتّب القيم تنازليًا مع تمييز أعلى قيمة.' },
-  { label:'شرح بيانات وتقرير', aspect:'16:9', style:'blue', charts:['trend','result'], tip:'رتّب القياسات بالتاريخ لعرض منحنى التغيّر.' },
-  { label:'خبر قصير', aspect:'16:9', style:'blue', kind:'end', tip:'ابدأ بأهم معلومة ثم أضف سياق الخبر.' },
-  { label:'تسلسل زمني', aspect:'16:9', style:'sea', kind:'event', tip:'اكتب كل تاريخ ثم علامة | ثم وصف الحدث.' },
-  { label:'اقتباسات وتصريحات', aspect:'1:1', style:'plum', kind:'quote', tip:'اكتب اسم المتحدث ثم علامة | ثم كلامه حرفيًا.' },
-  { label:'بطاقات معلومات', aspect:'4:5', style:'sea', kind:'end', tip:'ضع فكرة واحدة في كل سطر.' },
-  { label:'ملخّص نشرة', aspect:'16:9', style:'blue', kind:'end', tip:'أدخل عناوين النشرة وموجز كل خبر في سطر مستقل.' },
-  { label:'مقدّمة برنامج', aspect:'16:9', style:'plum', kind:'end', tip:'استخدم عنوان الحلقة ثم سطرًا لكل محور.' },
-  { label:'فيديو توعوي', aspect:'4:5', style:'sea', kind:'end', tip:'اكتب الخطوات بالترتيب ثم اختم بتوجيه عملي.' },
-  { label:'منشور اجتماعي', aspect:'1:1', style:'blue', kind:'end', tip:'اكتب جملًا قصيرة مع عنوان واضح.' },
-  { label:'فيديو عمودي قصير', aspect:'9:16', style:'plum', kind:'end', tip:'حدّد رسالة واحدة لكل مشهد واقرأها على شاشة الهاتف.' },
+const presets: Omit<Starter,'label'>[] = [
+  { slideStyle:'infographic', aspect:'16:9', style:'sea', charts:['bars','trend','result'], tip:'استخدم قيمًا مرتّبة زمنيًا للمقارنة والاتجاه والنتيجة.' },
+  { slideStyle:'comparison', aspect:'16:9', style:'blue', charts:['bars','result'], tip:'أدخل صفّين بالترتيب من الفترة الأولى إلى الثانية.' },
+  { slideStyle:'ranking', aspect:'4:5', style:'plum', charts:['rank'], tip:'تُرتّب القيم تنازليًا مع تمييز أعلى قيمة.' },
+  { slideStyle:'report', aspect:'16:9', style:'blue', charts:['trend','result'], tip:'رتّب القياسات بالتاريخ لعرض منحنى التغيّر.' },
+  { slideStyle:'news', aspect:'16:9', style:'blue', kind:'end', tip:'ابدأ بأهم معلومة ثم أضف سياق الخبر.' },
+  { slideStyle:'chronology', aspect:'16:9', style:'sea', kind:'event', tip:'اكتب كل تاريخ ثم علامة | ثم وصف الحدث.' },
+  { slideStyle:'quote', aspect:'1:1', style:'plum', kind:'quote', tip:'اكتب اسم المتحدث ثم علامة | ثم كلامه حرفيًا.' },
+  { slideStyle:'cards', aspect:'4:5', style:'sea', kind:'end', tip:'ضع فكرة واحدة في كل سطر.' },
+  { slideStyle:'bulletin', aspect:'16:9', style:'blue', kind:'end', tip:'أدخل عناوين النشرة وموجز كل خبر في سطر مستقل.' },
+  { slideStyle:'program', aspect:'16:9', style:'plum', kind:'end', tip:'استخدم عنوان الحلقة ثم سطرًا لكل محور.' },
+  { slideStyle:'awareness', aspect:'4:5', style:'sea', kind:'end', tip:'اكتب الخطوات بالترتيب ثم اختم بتوجيه عملي.' },
+  { slideStyle:'social', aspect:'1:1', style:'blue', kind:'end', tip:'اكتب جملًا قصيرة مع عنوان واضح.' },
+  { slideStyle:'vertical', aspect:'9:16', style:'plum', kind:'end', tip:'حدّد رسالة واحدة لكل مشهد واقرأها على شاشة الهاتف.' },
 ];
+export const starters: Starter[] = presets.map(p => ({ ...p, label:slideStyleLabels[p.slideStyle] }));
 
 export function starterPlan(p: Project, preset: Starter): Project {
   let parts: Shot[];
@@ -32,8 +34,9 @@ export function starterPlan(p: Project, preset: Starter): Project {
   }
   if (parts[0].kind !== 'intro') parts.unshift({kind:'intro',heading:'',text:preset.charts ? p.intro : '',seconds:4});
   const title = !preset.charts && p.title === sample.title ?
-    (parts.find(s => s.heading && !s.heading.startsWith('المحطة '))?.heading ?? '').slice(0,72) : p.title;
-  return { ...p, title, shots:fitDuration(parts,p.duration), aspect:preset.aspect, style:preset.style, motion:'gentle',
+    (parts.find(s => s.heading && !s.heading.startsWith('المحطة '))?.heading ?? p.storyboard?.source ?? '').slice(0,72) : p.title;
+  return { ...p, title, shots:fitDuration(parts,p.duration), aspect:preset.aspect, style:preset.style,
+    slideStyle:preset.slideStyle, motion:p.motion ?? 'normal',
     source:preset.charts ? p.source : p.storyboard?.source || '' };
 }
 

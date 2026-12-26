@@ -10,7 +10,8 @@ export function GraphicsStudioTools({ doc, selection, active, onChange, select, 
   doc: Doc; selection: Set<string>; active?: string; onChange: (doc: Doc) => void; select: (items: Layer[]) => void;
   sizes: number[]; setSizes: (sizes: number[]) => void;
 }) {
-  const [mode, setMode] = useState<'chart' | 'counter'>('chart');
+  const [mode, setMode] = useState<'chart' | 'counter' | 'table'>('chart');
+  const [table, setTable] = useState('');
   const [series, setSeries] = useState('');
   const [count, setCount] = useState('');
   const [accent, setAccent] = useState('#007c86');
@@ -52,15 +53,19 @@ export function GraphicsStudioTools({ doc, selection, active, onChange, select, 
       </select>
     </div>}
     <details>
-      <summary>مخطط أو عدّاد</summary>
+      <summary>مخطط أو عدّاد أو جدول</summary>
       <select aria-label="نوع عنصر البيانات" value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
         <option value="chart">مخطط أعمدة أفقي</option><option value="counter">عدّاد تصاعدي</option>
+        <option value="table">جدول بيانات</option>
       </select>
       {mode === 'chart' ? <label>اسم وقيمة لكل سطر<textarea rows={4} value={series} maxLength={540}
         placeholder={'شمال، ١٢\nجنوب، ٢٤'} onChange={e => setSeries(e.target.value)} /></label>
+        : mode === 'table' ? <label>صفوف الجدول<textarea rows={5} value={table} maxLength={3320}
+          placeholder={'المنطقة | النتيجة\nالشمال | ٤٢'} onChange={e => setTable(e.target.value)} />
+          الصق الخلايا من جدول أو افصلها بعلامة | أو فاصلة. الصف الأول للعناوين.</label>
         : <label>قيمة العدّاد<input type="text" inputMode="numeric" value={count} maxLength={9} onChange={e => setCount(e.target.value)} /></label>}
       <label>اللون<input type="color" value={accent} onChange={e => setAccent(e.target.value)} /></label>
-      <button type="button" onClick={() => run(() => append(dataGraphic(doc.aspectRatio, mode, mode === 'chart' ? series : count, accent)))}>
+      <button type="button" onClick={() => run(() => append(dataGraphic(doc.aspectRatio, mode, mode === 'chart' ? series : mode === 'table' ? table : count, accent)))}>
         إضافة كطبقات قابلة للتحرير
       </button>
     </details>
@@ -98,13 +103,18 @@ export function GraphicsKeyframes({ layer, update, time, width, height }: {
   layer: Layer; update: (patch: Partial<Layer>) => void; time: number; width: number; height: number;
 }) {
   const frames = layer.frames ?? [];
+  let scale = layer.scale ?? 100;
+  let rotation = layer.rotation ?? 0;
   const at = Math.max(1, Math.min(100, Math.round((time - layer.startMs) * 100 / (layer.endMs - layer.startMs))));
   return <div className="col-span-2 space-y-2">
     <button type="button" className="w-full" disabled={frames.length >= 12 || frames.some(f => f.at === at)}
       onClick={() => update({ frames: [...frames, { at, x: layer.x, y: layer.y, opacity: layer.opacity ?? 100 }].sort((a,b) => a.at - b.at) })}>
       إضافة نقطة حركة عند {at}٪
     </button>
-    {frames.map(frame => <div key={frame.at} className="grid grid-cols-3 gap-1">
+    {frames.map(frame => {
+      scale = frame.scale ?? scale;
+      rotation = frame.rotation ?? rotation;
+      return <div key={frame.at} className="grid grid-cols-3 gap-1">
       <button type="button" className="col-span-3" onClick={() => update({ frames: frames.length === 1 ? undefined : frames.filter(f => f !== frame) })}>
         حذف النقطة {frame.at}٪
       </button>
@@ -112,6 +122,13 @@ export function GraphicsKeyframes({ layer, update, time, width, height }: {
         <input type="number" className="w-full min-w-0" min={0} max={key === 'x' ? width - layer.width : key === 'y' ? height - layer.height : 100}
           value={frame[key]} onChange={e => update({ frames: frames.map(f => f === frame ? { ...f, [key]: Number(e.target.value) } : f) })}/>
       </label>)}
-    </div>)}
+      {(['rotation', 'scale'] as const).map(key => <label key={key} className={key === 'rotation' ? 'col-span-2' : ''}>
+        {key === 'rotation' ? 'دوران النقطة °' : 'حجم ٪'}
+        <input type="number" className="w-full min-w-0" min={key === 'rotation' ? -720 : 1} max={key === 'rotation' ? 720 : 400}
+          value={key === 'rotation' ? rotation : scale}
+          onChange={e => update({ frames: frames.map(f => f === frame ? { ...f, [key]: Number(e.target.value) } : f) })}/>
+      </label>)}
+    </div>;
+    })}
   </div>;
 }

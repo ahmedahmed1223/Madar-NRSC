@@ -47,6 +47,7 @@ export function dataReadRouter(
 	const router = Router();
 	let testReaderOccupied = false;
 	const preload: RequestHandler = async (req, res, next) => {
+		res.locals.bootstrapStart = performance.now();
 		const pending = refreshAuthentication && sync.prepareBootstrap();
 		if (!pending) return next();
 		await pending;
@@ -62,11 +63,18 @@ export function dataReadRouter(
 		});
 	};
 	router.get("/", requireAuth, preload, (req, res) => {
+		if (res.destroyed) return;
 		res.setHeader("Cache-Control", "no-store");
+		const prepared = performance.now();
+		const snapshot = sync.bootstrap(req.auth!);
+		// Keep these timings aggregate. A client can separate server work from
+		// transport delay without logging the content, user or station.
+		res.setHeader("Server-Timing", "preload;dur=" + (prepared - res.locals.bootstrapStart).toFixed(1)
+			+ ", snapshot;dur=" + (performance.now() - prepared).toFixed(1));
 		res.json({
 			success: true,
 			dbId: typeof databaseId === "function" ? databaseId() : databaseId,
-			...sync.bootstrap(req.auth!),
+			...snapshot,
 		});
 	});
 	router.get("/personal-workspace", requireAuth, (req, res) => {
