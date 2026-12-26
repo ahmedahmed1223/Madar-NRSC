@@ -20,7 +20,9 @@ it('exposes only the editor and requires an explicit existing queue volume', () 
   expect(editor).toContain('loadbalancer.server.port=8080');
   expect(editor).toContain('networks: [proxy]');
   expect(editor).not.toMatch(/\b(?:volumes|depends_on|environment|ports|env_file|privileged):/);
-  expect(service(studio,'spool')).toContain('external: true\n    name: "${MADAR_OGRAF_SPOOL_VOLUME:?');
+  expect(service(studio,'spool')).toContain('external: true');
+  expect(service(studio,'spool')).toContain('name: "${MADAR_OGRAF_SPOOL_VOLUME}"');
+  expect(service(studio,'channel')).toContain('org.madar.ograf.spool: "${MADAR_OGRAF_SPOOL_VOLUME:?');
   expect(studio + standalone).not.toMatch(/docker\.sock|DOCKER_HOST|privileged: true|network_mode: host/);
 });
 

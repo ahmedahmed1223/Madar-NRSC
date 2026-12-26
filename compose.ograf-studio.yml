@@ -85,5 +85,9 @@ networks:
 volumes:
   spool:
     external: true
-    name: "${MADAR_OGRAF_SPOOL_VOLUME:?Set the existing Madar spool volume name}"
+    # Coolify validates external names before Compose interpolates them.
+    name: "${MADAR_OGRAF_SPOOL_VOLUME}"
   channel:
+    labels:
+      # Keep Compose fail-closed even when the external name would resolve to empty.
+      org.madar.ograf.spool: "${MADAR_OGRAF_SPOOL_VOLUME:?Set the existing Madar spool volume name}"
