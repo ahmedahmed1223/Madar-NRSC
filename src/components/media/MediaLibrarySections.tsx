@@ -36,7 +36,7 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
     {canUpload && sharedTerminalEnabled() && focusId === 'field-uploads' &&
       <p role="status" className="text-sm text-slate-700">طابور الرفع المحلي معطّل على هذا الجهاز. استخدم الرفع المباشر من المكتبة.</p>}
     {showPilot
-      ? <Suspense fallback={<p role="status">جارٍ فتح الاستوديو…</p>}>{canUpload
+      ? <Suspense fallback={<p role="status">جارٍ فتح الاستوديو…</p>}>{studio.canDesign
         ? <GraphicsStudioDraftPilot key={JSON.stringify([user.id, user.stationId, user.departmentId])} studioUrl={studio.pilotUrl} reviewer={reviewer} graphicsLeave={graphicsLeave} onOpenBreaking={canOpenBreaking ? () => navigateTo.emit('/breaking') : undefined} />
         : <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">

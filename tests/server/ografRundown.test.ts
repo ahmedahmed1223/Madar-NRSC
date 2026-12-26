@@ -1,0 +1,208 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { readdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import request from 'supertest';
+import { expect, it, vi } from 'vitest';
+import * as graphics from '../../src/server/graphicsStudioDraftsRouter';
+import { createTestServer, loginAgent } from '../helpers';
+
+const id = 'graphic-bulletin';
+const path = '/api/v1/bulletins/' + id + '/ograf-rundown';
+const api = '/api/v1/graphics-studio/drafts';
+const header = { 'X-NRCS-Client': 'web' };
+const template = { name: 'تصميم داخلي', schemaVersion: 1, aspectRatio: '16:9',
+  layers: [{ id: 'name', kind: 'text', value: 'اسم الضيف', field: 'guest', color: '#ffffff',
+    alignment: 'right', direction: 'rtl', fontSize: 32, width: 400, height: 50, x: 10, y: 20, startMs: 0, endMs: 1000 }] };
+
+it('does not register the control read when Studio is disabled', async () => {
+  const { app, close } = await createTestServer({ MADAR_GRAPHICS_STUDIO_DRAFTS: 'false' });
+  try {
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    await admin.get(path).query({ version: 1 }).expect(404);
+  } finally { close(); }
+});
+
+it('enforces bulletin/graphics read scope, active station and module boundaries before returning cues', async () => {
+  const { app, db, close } = await createTestServer();
+  try {
+    const agent = await loginAgent(app, 'journalist@akhbar.tv');
+    const user = db.getRow('users', (await agent.get('/api/v1/auth/me')).body.user.id)!;
+    const enable = (customPermissions: string[], extra = {}) => db.writeRow('users', user.id, { ...user.d,
+      stationId: 'gaza', departmentId: 'news', customPermissions, ...extra }, user.p, null);
+    db.writeRow('bulletins', id, { id, stationId: 'gaza' }, 0, null);
+    const get = () => agent.get(path).query({ version: 1 });
+    await request(app).get(path).expect(401);
+    enable(['!rundown.view', 'media.view']);
+    await get().expect(403);
+    enable(['rundown.view', '!media.view']);
+    await get().expect(403);
+    const permissions = ['rundown.view', 'media.view', '!onair.control', '!media.upload'];
+    enable(permissions, { stationId: 'beirut' });
+    await get().expect(404);
+    enable(permissions);
+    await get().expect(200);
+    await agent.get(path).expect(400);
+    await agent.get(path).query({ version: 1, stationId: 'gaza' }).expect(400);
+    await agent.get(path).query({ version: 1, includeDocuments: 'true' }).expect(400);
+    await agent.get(path).query({ version: 2 }).expect(409);
+    const settings = db.getRow('settings', 'singleton')!;
+    for (const key of ['media', 'bulletins']) {
+      db.writeRow('settings', settings.id, { ...settings.d, moduleAccess: {
+        [key]: { mode: 'everyone', scopes: [{ stationId: 'gaza', mode: 'disabled' }] },
+      } }, settings.p, null);
+      await get().expect(403);
+    }
+  } finally { close(); }
+});
+
+async function fixture() {
+  const { app, db, dir, close } = await createTestServer({ APP_URL: 'https://desk.example.test', TRUST_PROXY: 'loopback' });
+  try {
+    const author = await loginAgent(app, 'admin@akhbar.tv');
+    const reviewer = await loginAgent(app, 'editor@akhbar.tv');
+    const operator = await loginAgent(app, 'journalist@akhbar.tv');
+    const who = async (agent: typeof author, customPermissions?: string[]) => {
+      const user = db.getRow('users', (await agent.get('/api/v1/auth/me')).body.user.id)!;
+      db.writeRow('users', user.id, { ...user.d, stationId: 'gaza', departmentId: 'news', customPermissions }, user.p, null);
+      return user.id;
+    };
+    const owner = await who(author, ['media.view', 'media.graphics_design']);
+    await who(reviewer, ['media.view', 'media.graphics_approve']);
+    await who(operator, ['rundown.view', 'media.view', '!onair.control', '!media.upload', '!media.graphics_design', '!media.graphics_approve']);
+    const draft = api + '/private-source';
+    await author.put(draft).set(header).send({ revision: 0, source: JSON.stringify(template) }).expect(200);
+    const { body: candidate } = await author.post(draft + '/certification-candidates').set(header).send({ revision: 1 }).expect(201);
+    const reference = { candidateId: candidate.id, revision: 1 };
+    const review = api + '/review/' + owner + '/' + candidate.id;
+    const { packageSha256 } = (await reviewer.get(review).expect(200)).body;
+    db.writeRow('bulletins', id, { id, title: '<b>أخبار المساء</b>', stationId: 'gaza', approvalSteps: [{ id: 'desk', kind: 'CHIEF' }] }, 0, null);
+    const story = { bulletinId: id, rank: 20, type: 'READER', script: 'خاص', status: 'APPROVED',
+      approvals: [{ stepId: 'desk', byId: owner, byName: 'محرر', at: new Date().toISOString() }],
+      approvedById: owner, approvedAt: new Date().toISOString(), manualSeconds: 12 };
+    const cue = (text: string, startMs: number) => ({ id: randomUUID(), reference, layer: 4, hidden: false,
+      startMs, durationMs: 3000, values: [{ key: 'guest', text }] });
+    const instances = [cue('مريم', 0), cue('أمين', 3000), { ...cue('خاص', 0), hidden: true }];
+    const write = (changes = {}) => db.writeRow('bulletinStories', 'story', { ...story, id: 'story', ografInstances: instances, ...changes }, 0, null);
+    write();
+    for (const [key, extra] of Object.entries({ draft: { status: 'DRAFT' }, killed: { killed: true }, floated: { floated: true }, unsigned: { approvedAt: null } })) {
+      db.writeRow('bulletinStories', key, { ...story, id: key, ografInstances: [cue('خاص', 0)], ...extra }, 0, null);
+    }
+    const get = (snapshot?: string) => operator.get(path).query({ version: 1, snapshot });
+    await get().expect(409);
+    await reviewer.post(review).set(header).send({ revision: 1, packageSha256 }).expect(200);
+    db.writeRow('bulletinStories', 'first', { ...story, id: 'first', rank: 10, slug: '<i>تقرير</i> ميداني', approvedOgraf: reference,
+      approvedOgrafUsage: { mode: 'static', values: [{ key: 'guest', text: 'ضيف' }] } }, 0, null);
+    return { app, db, dir, close, operator, reviewer, get, candidate, reference, packageSha256, instances, write, cue };
+  } catch (error) { close(); throw error; }
+}
+
+it('exports only approved visible cues, checks native pins, deduplicates packages and refuses stale snapshots', async () => {
+  const { db, dir, close, operator, reviewer, get, candidate, reference, packageSha256, instances, write, cue } = await fixture();
+  try {
+    const response = await get().expect(200);
+    expect(response.headers['cache-control']).toContain('no-store');
+    const data = response.body.data;
+    expect(data.rundown.map((item: { storyId: string }) => item.storyId)).toEqual(['first', 'story']);
+    expect(data.rundown[0].cues[0]).toMatchObject({ id: 'primary', reference, values: [{ key: 'guest', text: 'ضيف' }] });
+    expect(data.rundown[1].cues).toEqual(instances.slice(0, 2).map(({ hidden: _, ...item }) => item));
+    expect(JSON.stringify(data)).not.toMatch(/خاص|private-source|تصميم داخلي|artifactRef|approvedById/);
+    expect(data.designs).toEqual([{ ...reference, packageSha256, format: 'madar-template-v1',
+      packagePath: api + '/library/' + candidate.id + '/package?revision=1' }]);
+    const bytes = (await operator.get(data.designs[0].packagePath).buffer(true).expect(200)).body;
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(packageSha256);
+    const portable = () => get(data.snapshot).query({ includeDocuments: 1 });
+    const embedded = (await portable().expect(200)).body.data;
+    expect(embedded.snapshot).toEqual(data.snapshot);
+    expect(embedded.bulletinTitle).toBe('أخبار المساء');
+    expect(embedded.rundown.map((item: { slug: string }) => item.slug)).toEqual(['تقرير ميداني', 'story']);
+    expect(embedded.designs).toEqual([{ ...data.designs[0], document: template }]);
+    expect(JSON.stringify(embedded)).not.toMatch(/private-source|artifactRef|sourceSha256/);
+    await get(data.snapshot).expect(200);
+    const resolve = graphics.approvedRundownDesign;
+    const mock = vi.spyOn(graphics, 'approvedRundownDesign');
+    try {
+      // Simulate other library formats and a large set of distinct approved documents
+      // without starting a worker or writing large projects to the test database.
+      mock.mockImplementationOnce((...args) => ({ ...resolve(...args)!, format: 'ograf', document: null }));
+      await portable().expect(409).expect(res => expect(res.body.error).toContain('قالبًا خارجيًا'));
+      mock.mockImplementation((store, actor, _, target) => {
+        const design = resolve(store, actor, reference, target, true)!;
+        return { ...design, document: { ...design.document!, layers: Array.from({ length: 3 }, (_, index) => ({
+          kind: 'logo' as const, id: 'logo' + index, png: 'A'.repeat(320000),
+          x: 0, y: 0, width: 100, height: 100, startMs: 0, endMs: 1000,
+        })) } };
+      });
+      write({ ografInstances: Array.from({ length: 14 }, (_, index) => ({ ...cue('مريم', 0),
+        layer: index, reference: { candidateId: randomUUID(), revision: 1 } })) });
+      await get().query({ includeDocuments: 1 }).expect(413);
+    } finally { mock.mockRestore(); }
+    write({ ografInstances: [cue('فاطمة', 0)] });
+    await get(data.snapshot).expect(409);
+    await portable().expect(409);
+    await get().expect(200);
+    for (const patch of [{ values: [] }, { reference: { ...reference, revision: 2 } }, { startMs: 11000 }]) {
+      write({ ografInstances: [{ ...instances[0], ...patch }] });
+      await get().expect(409);
+    }
+    write();
+    const folder = join(dir, 'graphics-certification-private');
+    const [file] = await readdir(folder);
+    await writeFile(join(folder, file), 'invalid');
+    await get().query({ includeDocuments: 1 }).expect(409);
+    await reviewer.post(api + '/library/' + candidate.id + '/manage').set(header).send({ action: 'archive', revision: 1 }).expect(200);
+    await get().expect(409);
+  } finally { close(); }
+});
+
+it('binds a one-use grant to the issuer, HTTPS origin and approved snapshot, even under parallel redemption', async () => {
+  const { app, db, close, operator, get, write, cue } = await fixture();
+  const tls = { ...header, Host: 'desk.example.test', 'X-Forwarded-Proto': 'https' };
+  const origin = 'https://desk.example.test';
+  const issue = '/api/v1/bulletins/' + id + '/ograf-handoff';
+  const endpoint = '/api/v1/graphics-control/redeem';
+  const redeem = (token: string) => request(app).post(endpoint).set(tls).send({ token });
+  const mint = async () => {
+    const { data } = (await get().expect(200)).body;
+    const response = await operator.post(issue).set(tls).set('Origin', origin)
+      .send({ version: 1, snapshot: data.snapshot }).expect(201);
+    expect(response.headers['cache-control']).toContain('no-store');
+    expect(response.body.token).toMatch(/^[a-f0-9]{64}$/);
+    expect(Date.parse(response.body.expiresAt) - Date.now()).toBeLessThanOrEqual(90_000);
+    return response.body.token as string;
+  };
+  try {
+    await request(app).post(issue).set(tls).send({}).expect(401);
+    await operator.post(issue).set(tls).set('Origin', 'https://unrelated.example.test').send({}).expect(403);
+    await operator.post(issue).set(tls).set('Origin', origin).set('X-Forwarded-Proto', 'http').send({}).expect(403);
+    await operator.post(issue).set(tls).set('Origin', origin).send({ version: 1, snapshot: '0'.repeat(64) }).expect(409);
+    await redeem('bad').expect(400);
+    await redeem('9'.repeat(64)).expect(410);
+    const replaced = await mint();
+    const token = await mint();
+    await redeem(replaced).expect(410);
+    await request(app).post(endpoint).set(tls).set('Host', 'other.example.test').send({ token }).expect(403);
+    await request(app).post(endpoint).set(tls).send({ token, bulletinId: id }).expect(400);
+    const responses = await Promise.all([redeem(token), redeem(token)]);
+    expect(responses.map(r => r.status).sort()).toEqual([200, 410]);
+    const result = responses.find(r => r.status === 200)!;
+    expect(result.headers['cache-control']).toContain('no-store');
+    expect(result.body).toEqual((await get().query({ includeDocuments: 1 }).expect(200)).body.data);
+    await redeem(token).expect(410);
+    const old = await mint();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 91_000);
+    try { await redeem(old).expect(410); } finally { now.mockRestore(); }
+    const stale = await mint();
+    write({ ografInstances: [cue('تغيّر بعد التسليم', 0)] });
+    await redeem(stale).expect(409);
+    await redeem(stale).expect(410);
+    const revoked = await mint();
+    const user = db.getRow('users', (await operator.get('/api/v1/auth/me')).body.user.id)!;
+    db.writeRow('users', user.id, { ...user.d, customPermissions: ['!media.view'] }, user.p, null);
+    await redeem(revoked).expect(403);
+    db.writeRow('users', user.id, user.d, user.p, null);
+    await redeem(revoked).expect(410);
+    const loggedOut = await mint();
+    await operator.post('/api/v1/auth/logout').set(header).send({}).expect(200);
+    await redeem(loggedOut).expect(410);
+  } finally { close(); }
+});

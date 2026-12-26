@@ -138,7 +138,10 @@ export async function seedDatabase(db: NewsroomDatabase, config: AppConfig) {
   ensureSystemRoles(db);
   applyDefaultScreens(db);
   grantNewPermissions(db);
-  migrateAirPermissions(db);
+  migratePermissionGrants(db, 'air_permissions_configured', 'onair.control', 'onair.delete_records');
+  // Until this split, upload controlled both Studio and file uploads. Preserve
+  // each grant and denial at its original scope once, then allow independent edits.
+  migratePermissionGrants(db, 'graphics_design_permissions_v1', 'media.upload', 'media.graphics_design');
   preserveBulletinImportAccess(db);
   seedWorkflowTemplates(db);
   if (demoAllowed) {
@@ -345,18 +348,15 @@ function addDefaultAdministrationDepartment(db: NewsroomDatabase) {
   });
 }
 
-/** Move existing air access to editable grants without giving deletion to implicit operators. */
-function migrateAirPermissions(db: NewsroomDatabase) {
-  const key = 'air_permissions_configured';
+function migratePermissionGrants(db: NewsroomDatabase, key: string, source: string, target: string) {
   if (db.getMeta(key) === '1') return;
-  const control = 'onair.control';
-  const remove = 'onair.delete_records';
   const copyExisting = (codes: string[]) => {
-    if (codes.includes(remove) || codes.includes(`!${remove}`)) return codes;
-    if (codes.includes(`!${control}`)) return [...codes, `!${remove}`];
-    return codes.includes(control) ? [...codes, remove] : codes;
+    if (!Array.isArray(codes) || codes.includes(target) || codes.includes(`!${target}`)) return codes;
+    if (codes.includes(`!${source}`)) return [...codes, `!${target}`];
+    return codes.includes(source) ? [...codes, target] : codes;
   };
   db.transaction(() => {
+    if (db.lockMeta(key, '0') === '1') return;
     for (const row of db.listCollection('roles')) {
       const previous = row.d.permissions ?? [];
       const permissions = copyExisting(previous);
@@ -372,8 +372,9 @@ function migrateAirPermissions(db: NewsroomDatabase) {
       const departments = (settings.d.departments as ReturnType<typeof departmentsOf>).map(department => {
         const previous = department.permissionOverrides ?? [];
         let permissionOverrides = copyExisting(previous);
-        if (['direction', 'control'].includes(department.id) && !previous.includes(control) && !previous.includes(`!${control}`)) {
-          permissionOverrides = [...permissionOverrides, control];
+        // Preserve the legacy implicit air operators without granting deletion.
+        if (source === 'onair.control' && ['direction', 'control'].includes(department.id) && !previous.includes(source) && !previous.includes(`!${source}`)) {
+          permissionOverrides = [...permissionOverrides, source];
         }
         return permissionOverrides === previous ? department : { ...department, permissionOverrides };
       });

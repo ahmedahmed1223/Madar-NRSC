@@ -44,6 +44,8 @@ import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { newsDeliveryRouter } from './newsDelivery';
 import { graphicsStudioDraftsRouter } from './graphicsStudioDraftsRouter';
+import { ografRundown } from './ografRundown';
+import { ografHandoff } from './ografHandoff';
 import { graphicsStudioSettingsRouter } from './graphicsStudioSettings';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
@@ -574,6 +576,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/aq-tasks/settings', aqTasksAdminRouter(db, sync));
   app.use('/api/v1/media-projects', mediaProjectsRouter(db));
   if (config.experimentalGraphicsStudioDrafts) {
+    app.use('/api/v1', ografHandoff(db, config));
+    app.get('/api/v1/bulletins/:id/ograf-rundown', requireAuth, requireModule('bulletins'), requireModule('media'),
+      requirePermission('rundown.view'), requirePermission('media.view'), ografRundown(db));
     app.use('/api/v1/graphics-studio/settings', graphicsStudioSettingsRouter(db, config.graphicsStudioUrl, config.graphicsWorkerQueue,
       (actor, details, ip) => audit(actor, 'GRAPHICS_STUDIO_SETTINGS_UPDATED', 'settings', SINGLETON_ID, 'INFO', details, ip)));
     app.use('/api/v1/graphics-studio/drafts', graphicsStudioDraftsRouter(db, config.graphicsUpstreamPilot, config.graphicsStudioUrl, config.graphicsWorkerQueue));

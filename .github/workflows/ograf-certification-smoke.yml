@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/ograf-certification-smoke.yml'
       - 'compose.ograf-worker.yml'
+      - 'compose.ograf-studio.yml'
+      - 'scripts/check-ograf-compose.mjs'
       - 'tests/fixtures/ograf-certification/**'
       - 'tests/fixtures/ograf-output-rehearsal/**'
       - 'src/server/graphicsCertificationTransfer.ts'
@@ -17,18 +19,33 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      COMPOSE_FILE: compose.ograf-worker.yml
+      COMPOSE_FILE: compose.ograf-studio.yml
       COMPOSE_PROJECT_NAME: ograf-smoke
+      MADAR_ORIGIN: https://madar.example.org
+      OGRAF_STUDIO_HOST: studio.example.org
+      OGRAF_PROXY_NETWORK: ograf-acceptance-proxy
       MADAR_OGRAF_SPOOL_VOLUME: ograf-acceptance_nrcs-ograf
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Start networkless worker and verify fresh renderer for each job
+      - name: Check the combined Studio stack against the isolated standalone worker
+        run: node scripts/check-ograf-compose.mjs
+      - name: Deploy editor and isolated worker together with an empty synthetic spool
         shell: bash
         run: |
           set -euo pipefail
+          docker network create --internal "$OGRAF_PROXY_NETWORK"
+          docker volume create "$MADAR_OGRAF_SPOOL_VOLUME"
           docker compose up --build -d
+          timeout 45s bash -c 'until docker compose exec -T editor wget -q --spider http://127.0.0.1:8080/index.html; do sleep 2; done'
+          for service in broker renderer; do
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$(docker compose ps -q "$service")")" = none
+          done
+      - name: Verify fresh renderer for each job
+        shell: bash
+        run: |
+          set -euo pipefail
           wait_ready() {
             for attempt in {1..70}; do
               if docker compose exec -T broker test -f /spool/queue/.ograf-ready; then return; fi
@@ -73,7 +90,10 @@ jobs:
             test "$before" != "$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q renderer)")"
           done
       - if: always()
-        run: docker compose down -v
+        run: |
+          docker compose down -v
+          docker network rm "$OGRAF_PROXY_NETWORK"
+          docker volume rm "$MADAR_OGRAF_SPOOL_VOLUME"
   synthetic-certification:
     runs-on: ubuntu-24.04
     timeout-minutes: 12

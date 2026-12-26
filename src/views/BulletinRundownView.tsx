@@ -1,6 +1,7 @@
 import { downloadApprovedOgrafPackage } from '../services/ografPackage';
 import { OgrafRundownSummary } from '../components/bulletins/OgrafRundownSummary';
 import { OgrafBundleExport } from '../components/bulletins/OgrafBundleExport';
+import { OgrafControlDownloads } from '../components/bulletins/OgrafControlDownloads';
 import { AiReviewBadge } from '../components/editor/AiHumanReview';
 import { WireStoryDraftModal } from '../components/news/WireStoryDraftModal';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
@@ -660,6 +661,12 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               <Type className="w-4 h-4" /> الملقن
             </button>
             <OgrafBundleExport key={bulletinId} stories={air} />
+            {import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false' && can('rundown.view') && can('media.view') &&
+              RbacService.canUseModule(currentUser, 'media') && RbacService.canUseModule(currentUser, 'bulletins') &&
+              currentUser.stationId && currentUser.departmentId && currentUser.stationId === (bulletin.stationId ?? bulletin.ownerStationId) &&
+              (!bulletin.ownerStationId || currentUser.stationId === bulletin.ownerStationId) &&
+              <OgrafControlDownloads key={JSON.stringify([bulletinId, currentUser.id, currentUser.stationId, currentUser.departmentId])}
+                bulletin={bulletin} stories={all} />}
             <ExportMenu
               items={[
                 { id: 'rundown', label: 'رانداون النشرة', hint: 'البداية وBack والمدد والشارات — للمخرج والكنترول', build: () => bulletinRundownDoc(bulletin, all, docContext()) },

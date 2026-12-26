@@ -1,0 +1,88 @@
+import { test, expect, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { EntityRow } from '../../src/shared/collections';
+import { openBulletinTools, signIn } from './helpers';
+
+test('تنزيل ترتيب معتمد لبرنامج الكنترول المحلي والتحقق من ملف ويندوز', async ({ browser }, info) => {
+  const headers = { 'X-NRCS-Client': 'web' };
+  const sync = async (page: Page, ops: object[]) => {
+    const response = await page.request.post('/api/v1/data/sync', { headers, data: { ops } });
+    expect((await response.json()).results).toMatchObject(ops.map(() => ({ ok: true })));
+  };
+  const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
+  const accounts = ['usr-2', 'usr-3'].map(id => collections.users.find((row: EntityRow) => row.id === id));
+  try {
+    await sync(admin.page, accounts.map((row, i) => ({ c: 'users', id: row.id, op: 'upsert', baseV: row.v,
+      d: { ...row.d, stationId: 'gaza', departmentId: 'newsroom', role: 'EDITOR', customPermissions: i
+        ? ['media.view', 'media.graphics_approve'] : ['media.view', 'media.upload', 'media.graphics_design', 'bulletins.view', 'bulletins.manage',
+          'bulletins.edit', 'bulletins.approve', 'rundown.view', '!onair.control'] } })));
+  } finally { await admin.close(); }
+  const author = await signIn(browser, accounts[0].d.email, { serviceWorkers: 'block' });
+  const reviewer = await signIn(browser, accounts[1].d.email, { serviceWorkers: 'block' });
+  const { page } = author;
+  try {
+    const document = { schemaVersion: 1, name: 'ضيوف النشرة', aspectRatio: '16:9',
+      layers: [{ id: 'name', kind: 'text', field: 'guest', value: 'اسم الضيف', color: '#ffffff',
+        alignment: 'right', direction: 'rtl', fontSize: 72, width: 1600, height: 100, x: 100, y: 820, startMs: 0, endMs: 3000 }] };
+    const api = '/api/v1/graphics-studio/drafts';
+    const draft = api + '/portable-download';
+    const saved = await page.request.put(draft, { headers, data: { revision: 0, source: JSON.stringify(document) } });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+    const staged = await page.request.post(draft + '/certification-candidates', { headers, data: { revision: 1 } });
+    const { id } = await staged.json();
+    const review = api + '/review/' + accounts[0].id + '/' + id;
+    const { packageSha256 } = await (await reviewer.page.request.get(review)).json();
+    const decision = await reviewer.page.request.post(review, { headers, data: { revision: 1, packageSha256 } });
+    expect(decision.ok(), await decision.text()).toBeTruthy();
+    const bulletinId = 'graf-control-test';
+    const story = { id: 'graphic-control-story', bulletinId, type: 'READER', rank: 100, status: 'READY',
+      slug: 'متابعة ميدانية', script: 'نص تجريبي لا يظهر في ملف الترتيب', ografInstances: ['مريم', 'عمر'].map((text, index) => ({
+        id: randomUUID(), layer: 3, hidden: false, startMs: index * 3000, durationMs: 3000,
+        reference: { candidateId: id, revision: 1 }, values: [{ key: 'guest', text }],
+      })) };
+    await sync(page, [
+      { c: 'bulletins', id: bulletinId, op: 'upsert', d: { ...collections.bulletins[0].d, id: bulletinId, stationId: 'gaza',
+        status: 'PLANNING', title: 'نشرة المساء', editorId: accounts[0].id, approvalSteps: [] } },
+      { c: 'bulletinStories', id: story.id, op: 'upsert', d: story },
+    ]);
+    const current = (await (await page.request.get('/api/v1/data')).json()).collections.bulletinStories.find((r: EntityRow) => r.id === story.id);
+    await sync(page, [{ c: 'bulletinStories', id: story.id, op: 'upsert', baseV: current.v, d: { ...current.d, status: 'APPROVED' } }]);
+    await page.goto('/bulletins/' + bulletinId);
+    await openBulletinTools(page);
+    const group = page.getByRole('group', { name: 'تنزيلات كنترول الجرافيك' });
+    const download = group.getByRole('button', { name: 'تنزيل ملف الكنترول' });
+    await expect(download).toBeEnabled();
+    const result = page.waitForEvent('download', { timeout: 10000 });
+    await download.click();
+    const artifact = await result;
+    expect(artifact.suggestedFilename()).toBe('rundown-' + bulletinId + '.madar.json');
+    const raw = await readFile(await artifact.path(), 'utf8');
+    expect(raw).not.toContain(story.script);
+    expect(JSON.parse(raw)).toMatchObject({ bulletinId, schemaVersion: 1, purpose: 'REHEARSAL_ONLY', designs: [{ document }],
+      rundown: [{ storyId: story.id, cues: [{ values: [{ text: 'مريم' }] }, { values: [{ text: 'عمر' }] }] }] });
+    await artifact.saveAs(info.outputPath('rundown.madar.json'));
+    const windows = group.getByRole('button', { name: 'برنامج الكنترول لويندوز' });
+    const exe = join(process.env.E2E_DIST_DIR || 'dist', 'downloads', 'MadarGraphics.exe');
+    if (existsSync(exe)) {
+      const pending = page.waitForEvent('download', { timeout: 10000 });
+      await windows.click();
+      const app = await pending;
+      expect(app.suggestedFilename()).toBe('MadarGraphics.exe');
+      expect((await readFile(await app.path())).equals(await readFile(exe))).toBe(true);
+    }
+    await page.screenshot({ path: info.outputPath('desktop.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (!await group.isVisible()) await openBulletinTools(page);
+    await group.scrollIntoViewIfNeeded();
+    expect(await group.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath('mobile.png') });
+    await page.route('**/downloads/MadarGraphics.exe', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<html/>' }));
+    await windows.click();
+    await expect(group.getByRole('alert')).toContainText('غير متاح');
+    expect(author.errors).toEqual([]);
+  } finally { await author.close(); await reviewer.close(); }
+});

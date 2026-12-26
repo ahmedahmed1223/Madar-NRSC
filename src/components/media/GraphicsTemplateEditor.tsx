@@ -44,6 +44,7 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
   const [playing, setPlaying] = useState(false);
   const [reading, setReading] = useState(false);
   const [imageError, setImageError] = useState('');
+  const textInput = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const current = useRef<Doc | null>(doc);
   useEffect(() => {
@@ -141,6 +142,16 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
   };
 
   const duration = Math.max(1, ...doc.layers.map(l => Number.isFinite(l.endMs) ? l.endMs : 0));
+  const texts = doc.layers.filter(item => item.kind === 'text');
+  const fieldKeys = new Set(texts.map(item => item.field).filter(Boolean));
+  const fieldLimit = fieldKeys.size >= 16;
+  const imported = doc.layers.some(item => /^studio-\d+$/.test(item.id));
+  const sharedField = layer?.kind === 'text' && layer.field && texts.some(item => item.id !== layer.id && item.field === layer.field);
+  const selectText = (item: typeof texts[number]) => {
+    setId(item.id);
+    setTime(item.startMs);
+    requestAnimationFrame(() => textInput.current?.focus());
+  };
   return <fieldset
     onPointerDownCapture={() => { interaction.current = true; grouped.current = false; }}
     onPointerUpCapture={stopGrouping} onPointerCancel={stopGrouping} onBlurCapture={stopGrouping}
@@ -162,6 +173,20 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
         disabled={!dirty} onClick={() => onSave()}><Save size={16} />حفظ المسودة</button>
       <button type="button" className={action} onClick={() => onSave(true)}><Copy size={16} />حفظ كنسخة</button>
     </div>
+    {imported && <details open className="border-y border-slate-200 py-1">
+      <summary className="min-h-11 cursor-pointer py-2 font-semibold">حقول المحرّر ({fieldKeys.size} من 16)</summary>
+      <p className="mb-2 text-sm text-slate-700">{texts.length
+        ? 'اختر نصًا لتعديل اسمه أو تحويله إلى حقل مطلوب يملؤه المحرّر في الخبر. تبقى النصوص الثابتة كما صمّمتها.'
+        : 'أضف طبقة نص لتحديد حقل يملؤه المحرّر في الخبر.'}</p>
+      {texts.length > 0 && <div className="grid max-h-44 min-w-0 gap-1 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+        {texts.map(item => <button type="button" key={item.id} aria-pressed={id === item.id}
+          className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-lg px-2 text-start hover:bg-slate-50 aria-pressed:bg-blue-50 aria-pressed:text-blue-900"
+          onClick={() => selectText(item)}>
+          <bdi className="min-w-0 truncate font-semibold">{item.value || 'نص بلا اسم'}</bdi>
+          <span className="shrink-0 text-xs">{item.field ? 'حقل مطلوب' : 'نص ثابت'}</span>
+        </button>)}
+      </div>}
+    </details>}
     <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]">
       <div className="min-w-0 space-y-2">
         <div role="group" aria-label="أدوات اللوحة" className="flex flex-wrap items-center gap-1">
@@ -201,7 +226,7 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          <button type="button" className={action} disabled={doc.layers.length >= 48} onClick={() => {
+          <button type="button" className={action} disabled={doc.layers.length >= 48 || (layer.kind === 'text' && !!layer.field && fieldLimit)} onClick={() => {
             const clone = { ...layer, id: 'l' + crypto.randomUUID(), x: Math.min(width - layer.width, layer.x + 20), y: Math.min(height - layer.height, layer.y + 20) };
             if (clone.kind === 'text' && clone.field) clone.field = 'f' + clone.id.replace(/-/g, '').slice(-30);
             onChange({ ...doc, layers: [...doc.layers.slice(0, index + 1), clone, ...doc.layers.slice(index + 1)] });
@@ -213,13 +238,21 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
         </div>
         {layer.kind === 'text' && <>
           <label className="block">{layer.field ? 'اسم الحقل' : 'نص الطبقة'}
-            <input className={control} value={layer.value} maxLength={layer.field ? 80 : 240} onChange={e => update({ value: e.target.value })} />
+            <input ref={textInput} className={control} value={layer.value} maxLength={layer.field ? 80 : 240} onChange={e => {
+              const value = e.target.value;
+              if (sharedField) onChange({ ...doc, layers: doc.layers.map(item =>
+                item.kind === 'text' && item.field === layer.field ? { ...item, value } : item) });
+              else update({ value });
+            }} />
           </label>
           <label className="flex items-center gap-2">
-            <input type="checkbox" checked={!!layer.field} onChange={e => update({
-              field: e.target.checked ? 'f' + layer.id.replace(/-/g, '').slice(-30) : undefined,
+            <input type="checkbox" checked={!!layer.field} disabled={!layer.field && (fieldLimit || layer.value.length > 80)} onChange={e => update({
+              field: e.target.checked ? 'f' + crypto.randomUUID().replace(/-/g, '').slice(-30) : undefined,
             })} />حقل يملؤه المحرّر
           </label>
+          {sharedField && <p className="text-xs text-slate-700">هذا الحقل مشترك. يتغيّر اسمه ومحتواه في جميع الطبقات المرتبطة به.</p>}
+          {fieldLimit && <p className="text-xs text-slate-700">بلغت الحد الأقصى للحقول. حوّل حقلًا إلى نص ثابت قبل إضافة حقل جديد.</p>}
+          {!layer.field && layer.value.length > 80 && <p className="text-xs text-slate-700">اختصر النص إلى 80 حرفًا أو أقل لتحويله إلى اسم حقل.</p>}
           <div className="grid grid-cols-2 gap-2">
             <label>المحاذاة<select className={control} value={layer.alignment} onChange={e => update({ alignment: e.target.value as 'left' | 'right' | 'center' })}>
               <option value="right">يمين</option><option value="center">وسط</option><option value="left">يسار</option>

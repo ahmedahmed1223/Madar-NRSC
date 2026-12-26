@@ -678,7 +678,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     (!newsItem || ((newsItem.status === 'DRAFT' || newsItem.status === 'IN_PROGRESS' || newsItem.status === 'NEEDS_REVISION') &&
      (newsItem.stationId === currentUser.stationId || canBindDraft)));
   const mayRehearse = mayEditNewsGraf && !newsItem && !grafDraft && (!instances.items.length || !!rehearsal) && supportsLocalDraft && !assignedWorkOnly(can) &&
-    !!currentUser.departmentId && can('media.upload') && can('news.view') && can('news.create') &&
+    !!currentUser.departmentId && can('media.graphics_design') && can('news.view') && can('news.create') &&
     RbacService.canUseModule(currentUser, 'media') && RbacService.canUseModule(currentUser, 'news');
   const reviewBlock = newsItem && newsApprovalBlock(newsItem, currentUser.id, defaults);
   const urgentException = !!(reviewBlock && newsItem && urgentApprovalAllowed(newsItem, defaults));

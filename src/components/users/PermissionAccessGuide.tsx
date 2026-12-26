@@ -7,6 +7,8 @@ import { stationGroupsOf, stationPlacementLabel, stationScope, stationsOf } from
 import type { SystemSettings, User } from '../../types';
 
 const keywords: Record<string, string> = {
+  'media.graphics_design': 'OGraf Studio أوجراف استوديو الجرافيك تصميم تعديل قوالب نسخ مسودات',
+  'media.graphics_approve': 'OGraf Studio أوجراف مراجعة اعتماد قوالب الجرافيك',
   'media.view': 'الأرشيف مَشهد MediaDB تشغيل معاينة مجلدات التخزين Dropbox دروب بوكس Drive مشاريع المونتاج',
   'media.upload': 'مجلدات التخزين وجهة الكتابة إنشاء مجلد Dropbox دروب بوكس Drive',
   'media.delete': 'إدارة ملفات التخزين نسخ نقل إعادة تسمية مجلدات Dropbox دروب بوكس Drive',
@@ -50,6 +52,7 @@ export function PermissionAccessGuide({ draft, settings, user, role, canReadPoli
   const roleShowsMedia = superAdmin || roleOpensScreen(selectedRole, 'media');
   const rights = [
     ['استعراض', can('media.view')], ['رفع', can('media.upload')], ['حذف', can('media.delete')],
+    ['تصميم الجرافيك', can('media.graphics_design')], ['اعتماد القوالب', can('media.graphics_approve')],
   ] as const;
 
   return <section aria-label="دليل صلاحيات الوسائط" className="space-y-2 rounded-xl border border-slate-300 bg-white p-4 text-xs leading-5 text-slate-700">
@@ -68,12 +71,13 @@ export function PermissionAccessGuide({ draft, settings, user, role, canReadPoli
           <p>{subject ? 'نطاق المحطات بعد إتاحة الوحدة' : 'نطاق المحطات قبل فحص إتاحة الوحدة'} · {eligible.map(station => station.name).join('، ') || 'لا توجد محطة ضمن النطاق'}</p>
           {!user.stationId && <p>تُفحص الوجهة المشتركة ضمن هذا النطاق بعد استثناء المحطات والأدوار. لا تمنح صفة الحساب المركزي حق الكتابة.</p>}
         </>}
-        {assignedOnly && <p>قيد «عرض العمل المسند شخصيًا فقط» يمنع فتح مشاريع المونتاج الخاصة.</p>}
+        {assignedOnly && <p>قيد «عرض العمل المسند شخصيًا فقط» يمنع فتح استوديو الجرافيك ومشاريع المونتاج الخاصة.</p>}
       </div>}
     </> : <p>اختر «مستخدم» لمراجعة منح الدور واستثناءات القسم والحساب ونطاق المحطات معًا.</p>}
     <details>
       <summary className="min-h-11 cursor-pointer py-3 font-bold text-blue-800">أين أضبط الوصول إلى الملفات والمشاريع؟</summary>
       <div className="space-y-2">
+        <p><strong>استوديو الجرافيك</strong> · امنح الاستعراض مع «تصميم قوالب الجرافيك» للمصمّم. يستطيع محرر القصة تعبئة الحقول المعتمدة دون حق التصميم. اعتماد القوالب ورفع الوسائط صلاحيتان مستقلتان.</p>
         <p><strong>مكتبة الوسائط</strong> · راجع صفحة المكتبة في الدور، ثم «الإعدادات ← وحدات النظام». يكفي الاستعراض أو الرفع لدخول المكتبة. تتطلب المجلدات والأرشيف والمشاريع إذن الاستعراض.</p>
         <p><strong>Dropbox وDrive</strong> · «الإعدادات ← التخزين ← الحسابات والوجهات». راجع محطة الوجهة والمحطات والأدوار المستثناة وحق الكتابة لدى المزوّد. يتطلب الرفع الاستعراض والرفع وخيار «السماح بالرفع وإدارة الملفات لمن لديه الصلاحية». أضف إذن الحذف للنسخ والنقل وإعادة التسمية والحذف.</p>
         <p><strong>الأرشيف والمونتاج</strong> · «الإعدادات ← التخزين ← اتصال الخدمات». اربط معرّف الموظف بحسابه النشط في مَشهد. راجع قراءة المصدر والتشغيل وتصفّح المجلدات والمشاريع المشتركة وإنشاءها هناك. مشاريع مدار الخاصة تخص صاحبها.</p>
