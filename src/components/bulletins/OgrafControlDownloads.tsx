@@ -94,7 +94,7 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
       <strong className="text-sm">بروفة الجرافيك</strong>
       <p className="mt-0.5 text-slate-600 dark:text-slate-300">{approved.length
         ? <>القصص المعتمدة بجرافيك <bdi className="font-bold tabular-nums">{approved.length}</bdi> · الظهورات <bdi className="font-bold tabular-nums">{cueCount}</bdi></>
-        : 'يتاح التسليم عند اعتماد قصة بجرافيك ظاهر.'}</p>
+        : 'يتاح الملف عند اعتماد قصة تحتوي على جرافيك ظاهر، ويمكن تسليمها برمز مؤقت.'}</p>
     </div>
     <div className="grid w-full min-w-0 grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap">
       <button type="button" className={secure && !handoff ? primary : secondary} onClick={() => void download('handoff')}
