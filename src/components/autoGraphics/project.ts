@@ -23,6 +23,7 @@ export const shotSchema = z.object({
 export type Shot = z.infer<typeof shotSchema>;
 export const projectSchema = z.object({
   shots: z.array(shotSchema).min(1).max(24).optional(),
+  storyboard: z.object({ text: z.string().max(6000), source: z.string().max(94), kind: z.enum(['quote','event','end']) }).optional(),
   aspect: z.enum(['16:9','9:16','1:1','4:5']).optional(),
   captions: z.boolean().optional(),
   voiceLevel: z.number().min(0).max(100).optional(),

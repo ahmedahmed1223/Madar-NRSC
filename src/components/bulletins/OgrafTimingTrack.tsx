@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { OgrafInstance } from '../../shared/ografInstances';
+import { overlapsPrimary, type OgrafInstance, type PrimaryTiming } from '../../shared/ografInstances';
 import { graphicTime } from './ografInstanceDraft';
 
 type Window = { startMs: number; durationMs: number };
@@ -10,10 +10,11 @@ const timed = (item: OgrafInstance): item is OgrafInstance & Window =>
   !item.hidden && item.startMs !== undefined && !!item.durationMs && item.durationMs > 0;
 
 /** Report every participant, including nested overlaps. Zero and touching edges are valid. */
-export function timingConflicts(items: OgrafInstance[]) {
+export function timingConflicts(items: OgrafInstance[], primary?: PrimaryTiming) {
   const conflicts = new Set<string>();
   const active = items.filter(timed);
   for (const [i, a] of active.entries()) {
+    if (overlapsPrimary(a, primary)) conflicts.add(a.id);
     for (const b of active.slice(i + 1)) {
       if (a.layer === b.layer && a.startMs < b.startMs + b.durationMs && b.startMs < a.startMs + a.durationMs) {
         conflicts.add(a.id);
@@ -33,8 +34,9 @@ export function adjustTiming(window: Window, action: Adjustment, deltaMs: number
 }
 
 type Drag = { id: string; pointer: number; x: number; msPerPixel: number; before: Window; action: Adjustment };
-export function OgrafTimingTrack({ items, selected, limitMs, onSelect, onTiming, currentMs }: {
+export function OgrafTimingTrack({ items, selected, limitMs, onSelect, onTiming, currentMs, primaryTiming }: {
   items: OgrafInstance[]; selected: OgrafInstance; limitMs?: number; currentMs: number;
+  primaryTiming?: PrimaryTiming;
   onSelect: (id: string) => void; onTiming?: ChangeTiming;
 }) {
   const drag = useRef<Drag | null>(null);
@@ -44,7 +46,7 @@ export function OgrafTimingTrack({ items, selected, limitMs, onSelect, onTiming,
   const end = Math.max(1000, ...visible.map(item => item.startMs + item.durationMs));
   const span = Math.max(end, limitMs || Math.min(day, Math.max(10000, end * 1.3)));
   const edited = ghost ? items.map(item => item.id === ghost.id ? { ...item, ...ghost.timing } : item) : items;
-  const conflicts = timingConflicts(edited);
+  const conflicts = timingConflicts(edited, primaryTiming);
   const layers = [...new Set(visible.map(item => item.layer))].sort((a, b) => b - a);
   const dragTo = (state: Drag, x: number) => adjustTiming(state.before, state.action, (x - state.x) * state.msPerPixel, limitMs);
   return <div className="min-w-0 space-y-1" role="group" aria-label="مسارات توقيت الجرافيك">

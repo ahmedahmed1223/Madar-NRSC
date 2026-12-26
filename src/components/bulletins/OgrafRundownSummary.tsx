@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { listApprovedGraphics } from '../../services/graphicsStudioDraftsApi';
-import { ografTimingError } from '../../shared/ografInstances';
+import { ografTimingError, primaryOgrafLayer } from '../../shared/ografInstances';
 import { graphicTime, type GraphicVideo } from './ografInstanceDraft';
 import { storyCues, type RundownCue, type RundownGraphics } from './ografRundownReadiness';
 
@@ -34,7 +34,7 @@ export function OgrafCueList({ cues, names, previewScope, getVideos, duration }:
         <strong>{id === 'primary' && 'القالب الأساسي · '}<bdi>{name || text || 'قالب مثبت'}</bdi></strong>
         {name && text && <bdi className="block">{text}</bdi>}
         <span className="block text-slate-600 dark:text-slate-300">
-          مراجعة {reference.revision} · {layer != null && <>طبقة {layer} · </>}{graphicTime(timing)}
+          مراجعة {reference.revision} · طبقة {layer ?? primaryOgrafLayer} · {graphicTime(timing)}
           {hidden && <strong> · مخفي</strong>}
           {previewScope && !hidden && <button type="button" className="ms-2 min-h-9 font-bold text-blue-800 underline dark:text-blue-300"
             aria-label={'معاينة الجرافيك ' + (index + 1)} aria-haspopup="dialog"
@@ -58,7 +58,7 @@ export function OgrafRundownSummary({ source, duration, reason, names, loadNames
   const total = items.length + Number(!!source.approvedOgraf);
   if (!total || import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'false') return null;
   const hidden = items.filter(item => item.hidden).length;
-  const error = ografTimingError(items, duration);
+  const error = ografTimingError(items, duration, source.approvedOgraf ? source.approvedOgrafUsage : null);
   return <details dir="rtl" className="min-w-0 max-w-full text-start text-xs text-slate-700 dark:text-slate-200"
     onToggle={event => { if (event.currentTarget.open) loadNames?.(); }}>
     <summary className="cursor-pointer py-1 font-bold text-blue-800 dark:text-blue-300">جرافيك · {total}{hidden ? ' · مخفي ' + hidden : ''}</summary>

@@ -4,7 +4,7 @@ import { dataStore } from '../../services/dataStore';
 import { copyTextToClipboard } from '../../services/clipboard';
 import { controlRundownFile, controlWindowsFile, issueControlCode, revokeControlFollow, saveControlFile } from '../../services/ografControlDownloads';
 import type { Bulletin, BulletinStory } from '../../shared/bulletins';
-import { selectOgrafStories } from './ografRundownReadiness';
+import { rundownTimingIssue, selectOgrafStories } from './ografRundownReadiness';
 
 type Kind = 'rundown' | 'windows' | 'handoff' | 'disconnect';
 const style = 'inline-flex min-h-11 sm:min-h-9 min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 [&>svg]:shrink-0';
@@ -37,6 +37,7 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
     return () => window.clearInterval(timer);
   }, [handoff]);
   const approved = selectOgrafStories(bulletin, stories);
+  const timingIssue = rundownTimingIssue(approved);
   const cueCount = approved.reduce((sum, story) => sum + (story.approvedOgraf ? 1 : 0)
     + (story.ografInstances?.filter(item => !item.hidden).length ?? 0), 0);
   const secure = typeof window !== 'undefined' && window.location.protocol === 'https:';
@@ -103,6 +104,7 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
       <p className="mt-0.5 text-slate-600 dark:text-slate-300">{approved.length
         ? <>القصص المعتمدة بجرافيك <bdi className="font-bold tabular-nums">{approved.length}</bdi> · الظهورات <bdi className="font-bold tabular-nums">{cueCount}</bdi></>
         : 'يتاح الملف عند اعتماد قصة تحتوي على جرافيك ظاهر، ويمكن تسليمها برمز مؤقت.'}</p>
+      {timingIssue && <p role="alert" className="text-rose-700 dark:text-rose-300">{timingIssue}</p>}
     </div>
     {secure && <div className="min-w-0">
       <label className="flex min-h-9 items-center gap-2 font-bold">
@@ -115,12 +117,12 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
     </div>}
     <div className="grid w-full min-w-0 grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap">
       <button type="button" className={secure && !handoff ? primary : secondary} onClick={() => void download('handoff')}
-        disabled={!approved.length || (!!pending && pending !== 'handoff')} title={follow ? 'ربط برنامج الكنترول بتحديثات هذه النشرة' : 'لتسليم الجرافيك المعتمد لهذه النشرة مرة واحدة خلال 90 ثانية'}>
+        disabled={!approved.length || !!timingIssue || (!!pending && pending !== 'handoff')} title={follow ? 'ربط برنامج الكنترول بتحديثات هذه النشرة' : 'لتسليم الجرافيك المعتمد لهذه النشرة مرة واحدة خلال 90 ثانية'}>
         {pending === 'handoff' ? <X size={16} aria-hidden /> : <Send size={16} aria-hidden />}
         {pending === 'handoff' ? 'إلغاء تجهيز الرمز' : handoff ? 'استبدال رمز التسليم' : follow ? 'إنشاء رمز متابعة' : 'إنشاء رمز للكنترول'}
       </button>
       <button type="button" className={secure ? secondary : primary} onClick={() => void download('rundown')}
-        disabled={!approved.length || (!!pending && pending !== 'rundown')} title="لفتح القصص المعتمدة وتصاميمها في برنامج الكنترول دون اتصال">
+        disabled={!approved.length || !!timingIssue || (!!pending && pending !== 'rundown')} title="لفتح القصص المعتمدة وتصاميمها في برنامج الكنترول دون اتصال">
         {pending === 'rundown' ? <X size={16} aria-hidden /> : <FileDown size={16} aria-hidden />}
         {pending === 'rundown' ? 'إلغاء تجهيز الملف' : 'تنزيل ملف الكنترول'}
       </button>

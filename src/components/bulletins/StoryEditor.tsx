@@ -393,6 +393,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const grafEnd = grafDraft?.mode === 'timed' ? parseOgrafTimeMs(grafDraft.end) : null;
   const invalidGrafTime = grafDraft?.mode === 'timed' && (!grafTimedUpload || grafDraft.uploadId !== grafTimedUpload ||
     grafStart === null || grafEnd === null || grafStart >= grafEnd || grafEnd > grafLimit);
+  const primaryTiming = approvedOgraf && !invalidGrafTime && grafStart !== null && grafEnd !== null
+    ? { mode: 'timed' as const, inMs: grafStart, outMs: grafEnd } : undefined;
   const invalidGraphic = !!ografCueError(outgoingOgraf, parsedClipSeconds, hasOgrafClip) ||
     graphics.some(graphic => graphic.lines.some((line, i) => graphicFieldValueError(graphic.fieldTypes?.[i], line)));
   const primaryCheck = invalidGraphic || (studioPilot && approvedOgraf && invalidGrafTime) ? 'incomplete'
@@ -513,7 +515,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       showStoryField('#story-ograf select');
       return;
     }
-    const instanceIssue = studioPilot && instances.error(instanceDuration);
+    const instanceIssue = studioPilot && instances.error(instanceDuration, primaryTiming);
     if (instanceIssue) { setError(instanceIssue); showStoryField('#story-studio-graphics'); return; }
     let grafUsage: OgrafEditorialUsage | null | undefined;
     if (studioPilot && grafDraft !== undefined) {
@@ -1133,7 +1135,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           {hasGraphicsTab && isOpen && <div id="story-studio-graphics" tabIndex={-1} className={graphicsView ? 'flex min-w-0 flex-col gap-3' : 'space-y-4'}>
             <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, storyId])}
               value={approvedOgraf} onChange={selectApprovedOgraf} editable={mayChooseStudio && !saving}
-              instances={{ ...instances.props, context: 'story', type, duration: instanceDuration,
+              instances={{ ...instances.props, context: 'story', type, duration: instanceDuration, primaryTiming,
                 workspace: graphicsView ? {
                   uploadId: meta.clip && !clip?.deletedAt && !clip?.privateMessageMedia ? ografUploadId : undefined,
                   editClip: meta.clip && mayChooseStudio ? () => showStoryField('#story-media') : undefined,

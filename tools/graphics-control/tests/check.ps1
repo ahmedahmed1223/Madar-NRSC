@@ -16,11 +16,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Chromium output check failed' }
   }
   $player = (Resolve-Path (Join-Path $OutputDirectory 'MadarGraphics.exe')).Path
-  foreach ($fixture in @($sample, (Join-Path $PSScriptRoot 'studio.madar.json'))) {
+  foreach ($fixture in @($sample, (Join-Path $PSScriptRoot 'studio.madar.json'), (Join-Path $PSScriptRoot 'optional.madar.json'))) {
     & $player --validate $fixture | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Portable sample validation failed' }
   }
-  Write-Output 'PASS portable sample and studio rehearsal validation'
+  Write-Output 'PASS portable sample, studio and optional-field rehearsal validation'
 } finally {
   if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force }
 }

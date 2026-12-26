@@ -64,6 +64,19 @@ it('identifies every nested conflict, ignoring manual, hidden, adjacent and diff
   expect([...conflicts]).toEqual(['cue-1', 'nested', 'later']);
 });
 
+it('marks the affected editor row when a timed primary cue occupies layer zero', () => {
+  const primaryTiming = { mode: 'timed' as const, inMs: 5000, outMs: 12001 };
+  const items = [{ ...item, layer: 0 }];
+  expect([...timingConflicts(items, primaryTiming)]).toEqual([item.id]);
+  expect(timingConflicts(items, { ...primaryTiming, outMs: 12000 }).size).toBe(0);
+  const html = renderToStaticMarkup(createElement(OgrafInstancesEditor, {
+    items, primaryTiming, context: 'story', workspace: {}, editable: true, sources: { title: 'القصة' },
+    onChange: vi.fn(), onReadiness: vi.fn(),
+  }));
+  expect(html).toContain('القالب الأساسي على الطبقة 0');
+  expect(html).toContain('تعارض على الطبقة');
+});
+
 it('preserves duration on move and start on resize, including clip edges', () => {
   const timing = { startMs: 1000, durationMs: 2000 };
   expect(adjustTiming(timing, 'move', -2100)).toEqual({ startMs: 0, durationMs: 2000 });

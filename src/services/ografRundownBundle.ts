@@ -33,7 +33,7 @@ export async function buildRundownBundle(stories: BulletinStory[], signal: Abort
   const refs = new Map<string, ApprovedOgrafReference>();
   const rundown = stories.filter(s => !s.killed && !s.floated).flatMap(story => {
     const items = ografInstancesSchema.parse(story.ografInstances ?? []).filter(item => !item.hidden);
-    const timing = ografTimingError(items, story.clipSeconds || story.manualSeconds);
+    const timing = ografTimingError(items, story.clipSeconds || story.manualSeconds, story.approvedOgraf ? story.approvedOgrafUsage : null);
     if (timing) throw new Error(timing);
     const cues: object[] = [];
     if (story.approvedOgraf) {

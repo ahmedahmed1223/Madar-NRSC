@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MonitorPlay, Pause, Play, RotateCcw } from 'lucide-react';
 import type { GraphicsLibraryItem } from '../../services/graphicsStudioDraftsApi';
-import type { OgrafInstance } from '../../shared/ografInstances';
+import type { OgrafInstance, PrimaryTiming } from '../../shared/ografInstances';
 import { ografCanvasSizes } from '../../shared/ografTemplateDocument';
 import { GraphicsCanvas } from '../media/GraphicsCanvas';
 import type { ApprovedDefinition } from './ApprovedOgrafFields';
@@ -15,6 +15,7 @@ type Props = {
   selected?: OgrafInstance;
   definition?: ApprovedDefinition | null;
   duration?: number;
+  primaryTiming?: PrimaryTiming;
   onSelect: (id: string) => void;
   onTiming?: ChangeTiming;
   list?: GraphicsLibraryItem[];
@@ -44,7 +45,7 @@ export function StoryGraphicsPreview(props: Props) {
   </>;
 }
 
-function Player({ workspace, items, selected, definition, duration, onSelect, onTiming, list, standalone }: Props) {
+function Player({ workspace, items, selected, definition, duration, primaryTiming, onSelect, onTiming, list, standalone }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const [videoMs, setVideoMs] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -163,7 +164,7 @@ function Player({ workspace, items, selected, definition, duration, onSelect, on
     </div>
     {selected && !standalone && <div className="rounded-xl border border-slate-200 bg-white p-3 dark:bg-slate-900">
       <h3 className="mb-2 flex flex-wrap justify-between gap-2 font-bold">توقيت الظهور <span>طبقة {selected.layer} · {graphicTime(selected)}</span></h3>
-      <OgrafTimingTrack items={items} selected={selected} limitMs={timelineEnd} currentMs={absoluteMs} onSelect={onSelect} onTiming={onTiming} />
+      <OgrafTimingTrack items={items} selected={selected} primaryTiming={primaryTiming} limitMs={timelineEnd} currentMs={absoluteMs} onSelect={onSelect} onTiming={onTiming} />
       <div className="flex flex-wrap gap-1">
         {items.map((item, i) => {
           if (!item.hidden && item.startMs !== undefined && item.durationMs) return null;

@@ -3,12 +3,14 @@ import { dataStore } from '../../services/dataStore';
 import { fetchControlRundown } from '../../services/ografControlDownloads';
 import type { Bulletin, BulletinStory } from '../../shared/bulletins';
 import { OgrafCueList, type useOgrafNames } from './OgrafRundownSummary';
-import { checkedPreview, rundownBreakdown, selectOgrafStories } from './ografRundownReadiness';
+import { checkedPreview, rundownBreakdown, rundownTimingIssue, selectOgrafStories } from './ografRundownReadiness';
 
 type Props = { bulletin: Bulletin; stories: BulletinStory[] } & ReturnType<typeof useOgrafNames>;
 
 export async function readOgrafPreview(bulletin: Bulletin, stories: BulletinStory[], signal: AbortSignal) {
   const approved = selectOgrafStories(bulletin, stories);
+  const timingIssue = rundownTimingIssue(approved);
+  if (timingIssue) throw new Error(timingIssue);
   const version = dataStore.confirmedRow('bulletins', bulletin.id)?.v;
   const rows = approved.map(story => ({ id: story.id, version: dataStore.confirmedRow('bulletinStories', story.id)?.v }));
   const changed = () => !version || dataStore.confirmedRow('bulletins', bulletin.id)?.v !== version ||
@@ -67,6 +69,7 @@ function Preview({ bulletin, stories, names, previewScope }: Omit<Props, 'loadNa
 export function OgrafReadinessPanel({ bulletin, stories, names, loadNames, previewScope }: Props) {
   const [open, setOpen] = useState(false);
   const { counts, omissions } = rundownBreakdown(bulletin, stories);
+  const timingIssue = rundownTimingIssue(selectOgrafStories(bulletin, stories));
   if (!counts.eligible && !omissions.length) return null;
   const saving = dataStore.hasPendingWrite('bulletins', bulletin.id) ||
     stories.some(story => dataStore.hasPendingWrite('bulletinStories', story.id));
@@ -76,13 +79,13 @@ export function OgrafReadinessPanel({ bulletin, stories, names, loadNames, previ
       if (event.currentTarget.open) loadNames();
     }}>
     <summary className="cursor-pointer py-2 font-bold tabular-nums text-blue-800 dark:text-blue-300">
-      مراجعة الترتيب · <span className="inline-block">مؤهّل مبدئيًا {counts.eligible}</span>
+      مراجعة الترتيب · <span className="inline-block">{timingIssue ? 'تعذّر الترتيب بسبب التوقيت' : 'مؤهّل مبدئيًا ' + counts.eligible}</span>
       {' '}<span className="inline-block">· بانتظار الاعتماد {counts.pending}</span>
       {' '}<span className="inline-block">· مستبعد {counts.excluded}</span>
       {' '}<span className="inline-block">· مخفي {counts.hidden}</span>
     </summary>
     {open && <div className={'grid gap-3 pb-2 ' + (counts.eligible && omissions.length ? 'md:grid-cols-2' : '')}>
-      {saving ? <p role="status">بانتظار تأكيد حفظ النشرة والقصص قبل التحقق.</p> : counts.eligible > 0 &&
+      {timingIssue ? <p role="alert">{timingIssue}</p> : saving ? <p role="status">بانتظار تأكيد حفظ النشرة والقصص قبل التحقق.</p> : counts.eligible > 0 &&
         <Preview key={JSON.stringify([bulletin.updatedAt, stories.map(story => [story.id, story.updatedAt, story.rank])])}
           bulletin={bulletin} stories={stories} names={names} previewScope={previewScope} />}
       {omissions.length > 0 && <div className="min-w-0 space-y-1 rounded-lg bg-slate-50 p-2 dark:bg-slate-900">

@@ -57,7 +57,8 @@ export function DataPanel({ p, update, locked, onRead }: {
       </div>)}
       {p.rows.length < 6 && <button type="button" onClick={() => update({ rows: [...p.rows, { name: '', value: '' }] })}><Plus size={16}/>إضافة بند</button>}
       {valid ? <output>{summary(p.rows)} · من الأول إلى الأخير</output> : <p role="alert">أكمل الأسماء والأرقام غير السالبة.</p>}
-      <label>المصدر الظاهر في الفيديو<input value={p.source} maxLength={94} onChange={e => update({ source: e.target.value, sample: false })}/></label>
+      <label>المصدر الظاهر في الفيديو<input value={p.source} maxLength={94} onChange={e => update({ source: e.target.value })}/></label>
+      <label className="ag-check"><input type="checkbox" checked={p.sample} onChange={e => update({sample: e.target.checked})}/>وسم البيانات بأنها تدريبية</label>
     </fieldset>
   </section>;
 }

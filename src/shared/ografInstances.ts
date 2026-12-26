@@ -13,7 +13,16 @@ export type OgrafInstance = z.infer<typeof ografInstanceSchema>;
 export const ografInstancesSchema = z.array(ografInstanceSchema).max(50)
   .refine(list => new Set(list.map(item => item.id)).size === list.length);
 
-export function ografTimingError(items: readonly OgrafInstance[], durationSeconds?: number): string | null {
+// The original primary cue has no layer in the file. The Windows player assigns it layer zero.
+export const primaryOgrafLayer = 0;
+export type PrimaryTiming = { mode: 'timed'; inMs: number; outMs: number } | { mode: 'static' } | null;
+export function overlapsPrimary(item: OgrafInstance, primary?: PrimaryTiming) {
+  return primary?.mode === 'timed' && !item.hidden && item.layer === primaryOgrafLayer &&
+    item.startMs !== undefined && !!item.durationMs && item.startMs < primary.outMs &&
+    item.startMs + item.durationMs > primary.inMs;
+}
+
+export function ografTimingError(items: readonly OgrafInstance[], durationSeconds?: number, primary?: PrimaryTiming): string | null {
   const timed = items.filter(item => !item.hidden && item.startMs !== undefined).sort((a,b) => a.startMs! - b.startMs!);
   const ends = new Map<number, number>();
   for (const item of timed) {
@@ -22,6 +31,7 @@ export function ografTimingError(items: readonly OgrafInstance[], durationSecond
     if (end > 86_400_000 || (durationSeconds && durationSeconds > 0 && end > Math.floor(durationSeconds * 1000))) {
       return 'ينتهي أحد عناصر الجرافيك بعد نهاية المادة. راجع التوقيت.';
     }
+    if (overlapsPrimary(item, primary)) return 'يتداخل ظهور الجرافيك مع القالب الأساسي على الطبقة 0. غيّر التوقيت أو الطبقة.';
     if ((ends.get(item.layer) ?? 0) > item.startMs!) return 'يتداخل عنصران على الطبقة ' + item.layer + '. غيّر التوقيت أو الطبقة.';
     ends.set(item.layer, end);
   }

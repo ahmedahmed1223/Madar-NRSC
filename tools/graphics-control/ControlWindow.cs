@@ -292,7 +292,7 @@ namespace MadarGraphics
             previous.Enabled = queue.SelectedIndex > 0;
             next.Enabled = queue.SelectedIndex >= 0 && queue.SelectedIndex + 1 < queue.Items.Count;
             replay.Enabled = Selected != null;
-            edit.Enabled = Selected != null && Selected.Values.Count > 0;
+            edit.Enabled = Selected != null && Selected.Fields.Count > 0;
             bool occupied = Selected != null && running.Exists(r => r.Cue.Layer == Selected.Layer);
             bool readyToPlay = !blocked && Allowed && (!physical || CanArm) && (feed == null || feed.Ready);
             take.Enabled = readyToPlay && Selected != null && !timed && !occupied;
@@ -341,10 +341,10 @@ namespace MadarGraphics
 
         private void EditPreview()
         {
-            if (Selected == null || Selected.Values.Count == 0) return;
+            if (Selected == null || Selected.Fields.Count == 0) return;
             using (var dialog = new Form { Text = "نصوص البروفة المحلية", StartPosition = FormStartPosition.CenterParent,
                 RightToLeft = RightToLeft.Yes, RightToLeftLayout = true, Font = Font, BackColor = Ink,
-                ClientSize = new Size(580, Math.Min(580, 132 + 52 * Selected.Values.Count)), MinimizeBox = false, MaximizeBox = false })
+                ClientSize = new Size(580, Math.Min(580, 132 + 52 * Selected.Fields.Count)), MinimizeBox = false, MaximizeBox = false })
             {
                 var layout = Grid(new[] { -100 }, new[] { 62,-100,54 });
                 dialog.Controls.Add(layout);
@@ -352,15 +352,18 @@ namespace MadarGraphics
                 var area = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
                 layout.Controls.Add(area,0,1);
                 var inputs = new Dictionary<string,TextBox>();
-                foreach (var field in draft ?? Selected.Values)
+                foreach (var field in Selected.Fields)
                 {
                     var row = Grid(new[] { 140,-100 }, new[] { -100 });
                     row.Dock = DockStyle.Top;
                     row.Height = 48;
-                    var input = new TextBox { Text = field.Value, AccessibleName = field.Key, MaxLength = 250,
+                    string value;
+                    (draft ?? Selected.Values).TryGetValue(field.Key,out value);
+                    string label = (field.Value.Label ?? field.Key) + (field.Value.Required ? " *" : " (اختياري)");
+                    var input = new TextBox { Text = value ?? "", AccessibleName = label, MaxLength = 250,
                         Dock = DockStyle.Fill, BackColor = Card, ForeColor = Color.White, Margin = new Padding(6,9,6,0) };
                     inputs.Add(field.Key,input);
-                    row.Controls.Add(Caption(field.Key),0,0);
+                    row.Controls.Add(Caption(label),0,0);
                     row.Controls.Add(input,1,0);
                     area.Controls.Add(row);
                 }
@@ -373,13 +376,18 @@ namespace MadarGraphics
                 cancel.DialogResult = DialogResult.Cancel;
                 dialog.CancelButton = cancel;
                 save.Click += delegate {
-                    foreach (var input in inputs.Values)
-                        if (String.IsNullOrWhiteSpace(input.Text) || System.Text.RegularExpressions.Regex.IsMatch(input.Text, @"[\x00-\x1f\x7f]"))
+                    foreach (var pair in inputs)
+                    {
+                        var field = Selected.Fields[pair.Key];
+                        string value = pair.Value.Text.Trim();
+                        if (value.Length == 0 && !field.Required) continue;
+                        if (!field.Accepts(value))
                         {
-                            MessageBox.Show(dialog,"أدخل نصًا صالحًا لكل حقل.");
-                            input.Focus();
+                            MessageBox.Show(dialog,"راجع " + pair.Value.AccessibleName + " · الطول من " + Math.Max(1,field.Min) + " إلى " + field.Max);
+                            pair.Value.Focus();
                             return;
                         }
+                    }
                     dialog.DialogResult = DialogResult.OK;
                 };
                 buttons.Controls.Add(save,0,0);
@@ -391,7 +399,8 @@ namespace MadarGraphics
                 else if (result == DialogResult.OK)
                 {
                     draft = new Dictionary<string,string>();
-                    foreach (var pair in inputs) draft.Add(pair.Key,pair.Value.Text.Trim());
+                    foreach (var pair in inputs)
+                        if (!String.IsNullOrWhiteSpace(pair.Value.Text)) draft.Add(pair.Key,pair.Value.Text.Trim());
                 }
                 RefreshControls();
             }

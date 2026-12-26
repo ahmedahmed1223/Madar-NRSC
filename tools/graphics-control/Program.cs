@@ -9,9 +9,28 @@ using System.Windows.Forms;
 using Data = System.Collections.Generic.Dictionary<string,object>;
 
 namespace MadarGraphics {
+    internal sealed class CueField {
+        internal string Label;
+        internal int Min, Max;
+        internal bool Required;
+        internal bool Accepts(string value) {
+            if (String.IsNullOrWhiteSpace(value) || value.Length > 250 || value.Trim() != value ||
+                Regex.IsMatch(value, @"[\x00-\x1f\x7f]")) return false;
+            // The editorial schema uses UTF-16 for the overall limit, Unicode
+            // code points for the field-specific min and max.
+            int count = 0;
+            for (int i = 0; i < value.Length; ++i) {
+                if (Char.IsSurrogatePair(value,i)) ++i;
+                else if (Char.IsSurrogate(value[i])) return false;
+                ++count;
+            }
+            return count >= Min && count <= Max;
+        }
+    }
     public sealed class Cue {
         public Data Doc;
         public Dictionary<string,string> Values;
+        internal Dictionary<string,CueField> Fields;
         public int Layer, Start, Duration;
         public string Title;
     }
@@ -64,7 +83,7 @@ namespace MadarGraphics {
                 BulletinId = root.ContainsKey("bulletinId") ? Text(root,"bulletinId",512) : null };
             Check(Regex.IsMatch(show.Snapshot, "^[0-9a-f]{64}$"));
             var designs = new Dictionary<string,Data>();
-            var bindings = new Dictionary<string,HashSet<string>>();
+            var bindings = new Dictionary<string,Dictionary<string,CueField>>();
             foreach (object item in Rows(root,"designs",256)) {
                 Data design = Record(item);
                 string pin = Pin(design);
@@ -72,10 +91,21 @@ namespace MadarGraphics {
                 Data doc = Record(design["document"]);
                 Renderer.Validate(doc);
                 designs.Add(pin,doc);
-                var fields = new HashSet<string>();
+                var fields = new Dictionary<string,CueField>(StringComparer.Ordinal);
                 foreach (object layer in Rows(doc,"layers",48)) {
                     Data row = Record(layer);
-                    if (row.ContainsKey("field")) fields.Add(Text(row,"field",48));
+                    if (!row.ContainsKey("field")) continue;
+                    var name = Text(row,"field",48);
+                    var field = new CueField {
+                        Label = row.ContainsKey("fieldLabel") ? Text(row,"fieldLabel",80) : null,
+                        Required = !row.ContainsKey("fieldRequired") || (bool)row["fieldRequired"],
+                        Min = row.ContainsKey("fieldMin") ? Convert.ToInt32(row["fieldMin"]) : 1,
+                        Max = row.ContainsKey("fieldMax") ? Convert.ToInt32(row["fieldMax"]) : 240
+                    };
+                    CueField previous;
+                    if (fields.TryGetValue(name,out previous)) Check(previous.Required == field.Required &&
+                        previous.Min == field.Min && previous.Max == field.Max && previous.Label == field.Label);
+                    fields[name] = field;
                 }
                 bindings.Add(pin,fields);
             }
@@ -93,14 +123,16 @@ namespace MadarGraphics {
                     foreach (object val in Rows(raw,"values",16)) {
                         Data pair = Record(val);
                         string name = Text(pair,"key",48);
-                        Check(bindings[key].Contains(name));
-                        values.Add(name,Text(pair,"text",250));
+                        string text = Text(pair,"text",250);
+                        CueField field;
+                        Check(bindings[key].TryGetValue(name,out field) && !values.ContainsKey(name) && field.Accepts(text));
+                        values.Add(name,text);
                     }
-                    Check(values.Count == bindings[key].Count);
+                    foreach (var field in bindings[key]) Check(!field.Value.Required || values.ContainsKey(field.Key));
                     int start = raw.ContainsKey("startMs") ? Number(raw,"startMs",0,86400000) : -1;
                     int length = raw.ContainsKey("durationMs") ? Number(raw,"durationMs",1,86400000) : 0;
                     Check(start < 0 || (length > 0 && start + length <= 86400000));
-                    story.Cues.Add(new Cue { Doc=doc, Values=values, Start=start, Duration=length,
+                    story.Cues.Add(new Cue { Doc=doc, Fields=bindings[key], Values=values, Start=start, Duration=length,
                         Layer=raw.ContainsKey("layer") ? Number(raw,"layer",0,99) : 0,
                         Title=Text(doc,"name",240) });
                 }

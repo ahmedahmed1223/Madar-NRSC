@@ -96,6 +96,37 @@ async function fixture() {
   } catch (error) { close(); throw error; }
 }
 
+it('blocks overlapping stored primary cues before handing them to the player', async () => {
+  const { close, get, write, cue, reference } = await fixture();
+  try {
+    write({ approvedOgraf: reference, approvedOgrafUsage: { mode: 'timed', uploadId: 'video', inMs: 0, outMs: 5000,
+      values: [{ key: 'guest', text: 'ضيف' }] }, ografInstances: [{ ...cue('ضيف آخر', 1000), layer: 0 }] });
+    for (const query of [{}, { includeDocuments: 1 }]) {
+      await get().query(query).expect(409).expect(res => expect(res.body.error).toContain('القالب الأساسي على الطبقة 0'));
+    }
+  } finally { close(); }
+});
+
+it('respects the Windows player limit of 256 distinct designs', async () => {
+  const { db, close, get, cue } = await fixture();
+  const mock = vi.spyOn(graphics, 'approvedRundownDesign');
+  try {
+    await get().expect(200);
+    mock.mockReturnValue(mock.mock.results[0].value);
+    const source = db.getRow('bulletinStories', 'story')!.d;
+    // The fixture already has one design, shared by both original stories.
+    for (let i = 0; i < 7; i++) {
+      const key = 'extra-' + i;
+      const count = i < 5 ? 50 : i === 5 ? 5 : 1;
+      const items = Array.from({ length: count }, (_, layer) => ({ ...cue('ضيف', 0), layer,
+        reference: { candidateId: randomUUID(), revision: 1 } }));
+      db.writeRow('bulletinStories', key, { ...source, id: key, ografInstances: items }, 0, null);
+      if (i === 5) expect((await get().expect(200)).body.data.designs).toHaveLength(256);
+    }
+    await get().expect(413).expect(res => expect(res.body.error).toContain('256'));
+  } finally { mock.mockRestore(); close(); }
+});
+
 it('hands off 50 approved stories and 200 independent cues without duplicating the shared design', async () => {
   const { db, close, get, cue } = await fixture();
   try {

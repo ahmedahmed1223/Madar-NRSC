@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { ografEditorialValuesMatch } from '../../shared/ografEditorialFields';
+import { primaryOgrafLayer } from '../../shared/ografInstances';
 import { Modal } from '../common/Modal';
 import { useDefinitions } from './OgrafInstancesEditor';
 import { OgrafRehearsalPreview } from './OgrafRehearsalPreview';
@@ -13,7 +14,7 @@ export default function OgrafCuePreview({ cue, name, videos, duration, close }: 
   const { candidateId, revision } = cue.reference;
   const { definitions, retry } = useDefinitions([cue.reference]);
   const definition = definitions[candidateId + ':' + revision];
-  const item = { ...cue, hidden: false, layer: cue.layer ?? 1 };
+  const item = { ...cue, hidden: false, layer: cue.layer ?? primaryOgrafLayer };
   const valid = definition && ografEditorialValuesMatch({ mode: 'static', values: cue.values }, definition.fields, true);
   return createPortal(<Modal isOpen onClose={close} title="معاينة جرافيك الترتيب" maxWidth="4xl"
     subtitle={[name, 'مراجعة ' + revision, cue.layer == null ? 'القالب الأساسي' : 'طبقة ' + cue.layer, graphicTime(cue)].filter(Boolean).join(' · ')}>

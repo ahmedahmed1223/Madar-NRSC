@@ -23,7 +23,7 @@ export function checkBulletinOgrafUsage(db: NewsroomDatabase, auth: AuthContext,
   if (parsed && (!parsed.success || !after.approvedOgraf)) throw new SyncReject('INVALID', invalid);
   if (parsed?.success) after.approvedOgrafUsage = parsed.data;
 
-  normalizeInstances(before, after, after.clipSeconds || after.manualSeconds);
+  normalizeInstances(before, after, after.clipSeconds || after.manualSeconds, after.approvedOgrafUsage);
   const changing = !before || ografRevisionChanged(before, after);
   const moving = before?.bulletinId !== after.bulletinId || Boolean(before?.killed || before?.deletedAt);
   const deciding = after.status !== before?.status || after.status === 'APPROVED' && Boolean(before?.approvals?.length);

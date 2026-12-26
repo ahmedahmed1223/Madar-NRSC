@@ -22,12 +22,15 @@ export async function narrationIndex(signal: AbortSignal): Promise<Index> {
   if (!data.enabled || data.cloudSpeech !== true || data.capabilities?.history === false || !models.length) {
     return { threads: [], models: [] };
   }
+  return { threads: await loadThreads(signal), models };
+}
+
+async function loadThreads(signal: AbortSignal) {
   const response = await read<unknown[]>('/threads?state=active', signal);
-  const threads = response.data.flatMap(value => {
+  return response.data.flatMap(value => {
     const parsed = aiWorkspaceThreadSchema.safeParse(value);
     return parsed.success && parsed.data.state === 'active' && !parsed.data.forkedFrom ? [parsed.data] : [];
   });
-  return { threads, models };
 }
 
 export async function narrationAnswers(index: Index, threadId: string, signal: AbortSignal): Promise<Answer[]> {
@@ -47,6 +50,61 @@ function entry() {
 export function AiNarration(props: Props) {
   const scope = entry();
   return scope ? <NarrationPicker key={scope} scope={scope} {...props} /> : null;
+}
+
+export function AssistantScenes({ onChoose }: { onChoose: (text: string) => void }) {
+  const scope = entry();
+  const [threads, setThreads] = useState<AiWorkspaceThread[]>();
+  const [answers, setAnswers] = useState<Answer[]>();
+  const [message, setMessage] = useState('');
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => { request.current?.abort(); }, [scope]);
+  if (!scope) return null;
+  const fetchChoices = async (id?: string) => {
+    request.current?.abort();
+    setAnswers(undefined);
+    setMessage('');
+    if (id === '' || (id && !threads?.some(t => t.id === id))) return;
+    const next = new AbortController();
+    request.current = next;
+    setMessage('جارٍ القراءة…');
+    try {
+      if (!id) {
+        const list = await loadThreads(next.signal);
+        if (entry() !== scope || next.signal.aborted) return;
+        setThreads(list);
+        setMessage(list.length ? '' : 'لا توجد محادثات شخصية متاحة.');
+      } else {
+        const result = await read<{ id: string; state: string; output: string }[]>('/threads/' + encodeURIComponent(id) + '/turns',next.signal);
+        if (entry() !== scope || next.signal.aborted) return;
+        const list = result.data.filter(t => t.state === 'complete' && typeof t.output === 'string' &&
+          t.output.trim() && t.output.length <= 6000).map(t => ({ id: t.id, text: t.output })).reverse();
+        setAnswers(list);
+        setMessage(list.length ? '' : 'لا يوجد رد مكتمل حتى ٦٠٠٠ حرف.');
+      }
+    } catch { if (!next.signal.aborted) setMessage('تعذّرت قراءة المحادثة. راجع الوصول أو الصق النص بنفسك.'); }
+  };
+  return <>
+    <button type="button" onClick={() => {
+      if (!threads) void fetchChoices();
+      else { request.current?.abort(); setThreads(undefined); setAnswers(undefined); setMessage(''); }
+    }}>{threads ? 'إغلاق المحادثات' : 'استيراد ردّ من محادثاتي'}</button>
+    {threads && threads.length > 0 && <select aria-label="محادثة إعداد المشاهد" defaultValue="" onChange={e => void fetchChoices(e.target.value)}>
+      <option value="">اختر محادثة شخصية</option>
+      {threads.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
+    </select>}
+    {answers && answers.length > 0 && <select aria-label="الرد المطلوب للمشاهد" value="" onChange={e => {
+      const selected = answers.find(a => a.id === e.target.value);
+      if (!selected || scope !== entry()) return;
+      onChoose(selected.text);
+      setAnswers(undefined);
+      setThreads(undefined);
+    }}>
+      <option value="">اختر الرد لمراجعته</option>
+      {answers.map(t => <option key={t.id} value={t.id}>{t.text.slice(0,80)}</option>)}
+    </select>}
+    {message && <small role="status">{message}</small>}
+  </>;
 }
 
 function NarrationPicker({ scope, onUseAudio }: Props & { scope: string }) {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ografInstancesSchema, ografTimingError, type OgrafInstance } from '../../shared/ografInstances';
+import { ografInstancesSchema, ografTimingError, type OgrafInstance, type PrimaryTiming } from '../../shared/ografInstances';
 import type { OgrafEditorialFields } from '../../shared/ografEditorialFields';
 import type { GraphicCheck } from '../../shared/editorialReadiness';
 import type { GraphicDefaults } from '../../shared/ografDefaults';
@@ -80,7 +80,7 @@ export function useOgrafInstances(initial?: OgrafInstance[]) {
     values: item.values.map(({ key, text }) => ({ key, text: text.trim() })).filter(value => value.text) }));
   const parsed = ografInstancesSchema.safeParse(normalized);
   const saved = parsed.success ? parsed.data : normalized;
-  const error = (duration?: number) => parsed.success ? ografTimingError(saved, duration)
+  const error = (duration?: number, primary?: PrimaryTiming) => parsed.success ? ografTimingError(saved, duration, primary)
     : 'راجع الطبقة والمدّة وقيم حقول عناصر الجرافيك.';
   return {
     items, saved, error,

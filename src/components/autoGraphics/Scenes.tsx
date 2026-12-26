@@ -1,5 +1,6 @@
 import { useContext, useState } from 'react';
 import { AssistantEntryContext } from '../aiWorkspace/AssistantEntry';
+import { AssistantScenes } from './AiNarration';
 import { ArrowDown, ArrowUp, Copy, Download, Plus, Trash2 } from 'lucide-react';
 import { planFromText, sceneKinds, subtitles, timeline, type Project, type Shot } from './project';
 import { download } from './transport';
@@ -10,9 +11,11 @@ import { RbacService } from '../../services/rbacService';
 type Props = { p: Project; update: (patch: Partial<Project>) => void; seek: (t: number) => void; time: number };
 
 export function Scenes({ p, update, seek, time }: Props) {
-  const [kind, setKind] = useState<'quote' | 'event' | 'end'>('event');
-  const [text, setText] = useState('');
-  const [source, setSource] = useState('');
+  const storyboard = p.storyboard ?? { text: '', source: '', kind: 'event' as const };
+  const { text, source, kind } = storyboard;
+  function stage(patch: Partial<typeof storyboard>) {
+    update({ storyboard: { ...storyboard, ...patch } });
+  }
   const [error, setError] = useState('');
   const [openNews, setOpenNews] = useState(false);
   const assistant = useContext(AssistantEntryContext);
@@ -48,15 +51,21 @@ export function Scenes({ p, update, seek, time }: Props) {
     ].join('\n');
     window.dispatchEvent(new CustomEvent('madar:open-unified-assistant', { detail: { text: prompt } }));
   }
+  async function replaceText(next: string, origin = '') {
+    if (text.trim() && !await confirmDialog({ title: 'استبدال النص الجاري تحضيره؟', message: 'لن تتغيّر مشاهد الفيديو حتى تعتمد النص الجديد.',
+      confirmLabel: 'استبدال النص', cancelLabel: 'إلغاء', focusCancel: true })) return;
+    stage({ text: next, source: origin });
+  }
   async function importText() {
     try {
       const lines = planFromText(text, kind);
       if (!source.trim()) throw Error('اكتب مصدر المادة ليظهر في الفيديو.');
       if (!await confirmDialog({ title: 'اعتماد ترتيب المشاهد الجديد؟',
-        message: 'ستُستبدل المشاهد الحالية بنصوصك. تبقى مسارات الصوت المرفقة كما هي. راجع توقيتها بعد التغيير.',
+        message: 'سيحل ترتيب من ' + (lines.length + 1) + ' مشاهد محل الحالي، ويصبح مرجع النص مصدر الفيديو. يبقى نص التعليق المخصص والصوت المرفق، فراجع مطابقتهما.',
         confirmLabel: 'إنشاء المشاهد', cancelLabel: 'العودة' })) return;
       apply([{ kind: 'intro', heading: '', text: '', seconds: 4 }, ...lines], 0,
-        { sample: false, source: source.trim(), script: '', prompt: '', intro: '', outro: '' });
+        { title: p.sample ? (lines[0].heading && !lines[0].heading.startsWith('المحطة ') ? lines[0].heading : source.trim()).slice(0,72) : p.title,
+          source: source.trim() });
     } catch (e) { setError(e instanceof Error ? e.message : 'راجع النص.'); }
   }
   return <details className="ag-options">
@@ -91,20 +100,22 @@ export function Scenes({ p, update, seek, time }: Props) {
           {canRead && openNews && <select aria-label="الخبر المصدر" value="" onChange={e => {
             const item = apiService.getNews().find(n => !n.deletedAt && n.id === e.target.value);
             if (item) {
-              setSource(item.title.slice(0,94));
-              setText((item.summary || item.content || item.title).replace(/<[^>]+>/g,' ').trim());
+              const content = (item.summary || item.content || item.title).replace(/<[^>]+>/g,' ').trim();
+              if (content.length > 6000) { setError('النص أطول من ٦٠٠٠ حرف. اختر مقتطفًا والصقه هنا.'); return; }
+              void replaceText(content,item.title.slice(0,94));
               setOpenNews(false);
             }
           }}><option value="">اختر خبرًا</option>{apiService.getNews().filter(n => !n.deletedAt).map(n => <option key={n.id} value={n.id}>{n.title}</option>)}</select>}
-          <label>الأسلوب<select value={kind} onChange={e => setKind(e.target.value as typeof kind)}>
+          <label>الأسلوب<select value={kind} onChange={e => stage({ kind: e.target.value as typeof kind })}>
             <option value="event">تسلسل زمني</option><option value="quote">اقتباسات</option><option value="end">ملخص مصوّر</option>
           </select></label>
-          <label>النص أو مسودة المساعد<textarea rows={4} placeholder="كل سطر مشهد. افصل العنوان عن النص بعلامة |" value={text} onChange={e => setText(e.target.value)}/></label>
+          <label>النص أو مسودة المساعد<textarea rows={4} maxLength={6000} placeholder="كل سطر مشهد. افصل العنوان عن النص بعلامة |" value={text} onChange={e => stage({ text: e.target.value })}/></label>
           {assistant && <>
             <button type="button" disabled={!text.trim() && !p.prompt.trim() || text.length > 4600} onClick={propose}>تحضير طلب للمساعد</button>
-            <small>تُنسخ الفكرة والنص إلى مسودة محادثة مدار. راجع الطلب قبل الإرسال، ثم الصق المشاهد المختارة هنا.</small>
+            <small>تُنسخ الفكرة والنص إلى مسودة محادثة مدار. راجع الطلب قبل الإرسال، ثم استورد الرد هنا وراجع المصدر.</small>
+            <AssistantScenes onChoose={next => void replaceText(next)}/>
           </>}
-          <label>مرجع النص<input maxLength={94} value={source} onChange={e => setSource(e.target.value)}/></label>
+          <label>مرجع النص<input maxLength={94} value={source} onChange={e => stage({ source: e.target.value })}/></label>
           <small>راجع صحة المعلومات وحقوق الاستخدام. تُستخدم السطور كما كتبتها دون طلب مدفوع.</small>
           <button type="button" disabled={!text.trim()} onClick={() => void importText()}>استبدال المشاهد بعد التأكيد</button>
         </div>

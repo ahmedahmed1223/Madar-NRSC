@@ -1,5 +1,5 @@
 import { approvalStepName, byRank, nextApprovalStep, type Bulletin, type BulletinStory } from '../../shared/bulletins';
-import type { OgrafInstance } from '../../shared/ografInstances';
+import { ografTimingError, type OgrafInstance } from '../../shared/ografInstances';
 import { sameApprovedOgrafReference } from '../../shared/ografStory';
 import type { fetchControlRundown } from '../../services/ografControlDownloads';
 
@@ -33,6 +33,15 @@ export function storyGraphicsStatus(bulletin: Bulletin, story: BulletinStory) {
 export function selectOgrafStories(bulletin: Bulletin, stories: BulletinStory[]) {
   return stories.filter(story => (story.approvedOgraf || story.ografInstances?.some(item => !item.hidden)) &&
     storyGraphicsStatus(bulletin, story).state === 'eligible').sort(byRank);
+}
+
+// Never silently remove an approved story to make a conflicting rundown exportable.
+export function rundownTimingIssue(approved: BulletinStory[]) {
+  for (const story of approved) {
+    const timing = ografTimingError(story.ografInstances ?? [], story.clipSeconds || story.manualSeconds,
+      story.approvedOgraf ? story.approvedOgrafUsage : null);
+    if (timing) return 'راجع توقيت قصة «' + (story.slug || story.id) + '». ' + timing;
+  }
 }
 
 export function rundownBreakdown(bulletin: Bulletin, stories: BulletinStory[]) {

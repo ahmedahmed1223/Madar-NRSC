@@ -33,6 +33,28 @@ namespace MadarGraphics {
                 if (File.Exists(path+".previous.madar.json")) File.Delete(path+".previous.madar.json");
             }
         }
+        static void CheckOptional(string optional) {
+            var sample = Show.Parse(optional);
+            var cue = sample.Stories[0].Cues[0];
+            Require(cue.Values.Count == 0);
+            using (var bitmap = new Bitmap(1920,1080))
+            using (var g = Graphics.FromImage(bitmap)) {
+                Renderer.Draw(g,new Rectangle(Point.Empty,bitmap.Size),cue.Doc,cue.Values,1000);
+                bool visible = false;
+                for (int y=820; y<920 && !visible; y++)
+                    for (int x=100; x<1700; x++) if (bitmap.GetPixel(x,y).A>0) { visible=true; break; }
+                Require(visible);
+            }
+            Require(Show.Parse(optional.Replace("عمر","أب🌐")).Stories.Count == 1);
+            foreach (string invalid in new [] { optional.Replace("false","true"), optional.Replace("عمر","ع"),
+                optional.Replace("عمر","أبجد"), optional.Replace("عمر","🌐"), optional.Replace("عمر"," ع"),
+                optional.Replace("\"key\":\"guest\"","\"key\":\"missing\"") }) {
+                bool rejected = false;
+                try { Show.Parse(invalid); } catch (InvalidDataException) { rejected = true; }
+                Require(rejected);
+            }
+            Console.WriteLine("PASS optional field fallback rendered; required, unknown, short and long values rejected");
+        }
         static void CheckMotion(string data) {
             string layer = "{\"kind\":\"shape\",\"id\":\"shape\",\"x\":0,\"y\":0,\"width\":100,\"height\":100," +
                 "\"color\":\"#0088ff\",\"startMs\":0,\"endMs\":1000,\"exit\":\"fade\",\"exitMs\":200,\"opacity\":50," +
@@ -148,6 +170,7 @@ namespace MadarGraphics {
             var items = show.Stories[0].Cues;
             Require(items[0].Doc == items[1].Doc && items[0].Values["guest"] != items[1].Values["guest"]);
             string data = File.ReadAllText(args[0]);
+            CheckOptional(File.ReadAllText(Path.Combine(Path.GetDirectoryName(args[0]), "optional.madar.json")));
             CheckPlaylist(show,data);
             CheckMotion(data);
             CheckBrowser(false);

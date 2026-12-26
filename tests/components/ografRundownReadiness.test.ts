@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { OgrafReadinessPanel, readOgrafPreview } from '../../src/components/bulletins/OgrafReadinessPanel';
 import { OgrafRundownSummary } from '../../src/components/bulletins/OgrafRundownSummary';
+import { OgrafControlDownloads } from '../../src/components/bulletins/OgrafControlDownloads';
 import { rundownBreakdown, selectOgrafStories, storyGraphicsStatus } from '../../src/components/bulletins/ografRundownReadiness';
 import { dataStore } from '../../src/services/dataStore';
 import type { Bulletin, BulletinStory } from '../../src/shared/bulletins';
@@ -66,6 +67,21 @@ function setupPreview(cues: object[] = [primary, guest]) {
 }
 
 const read = () => readOgrafPreview(bulletin, [story], new AbortController().signal);
+
+it('flags a primary layer conflict before preview and prevents a partial handoff', async () => {
+  const stories = [{ ...story, ografInstances: [{ ...guest, hidden: false, startMs: 1999, durationMs: 500 }] }];
+  const fetch = setupPreview();
+  const summary = renderToStaticMarkup(createElement(OgrafRundownSummary, { source: stories[0] }));
+  const downloads = renderToStaticMarkup(createElement(OgrafControlDownloads, { bulletin, stories }));
+  const readiness = renderToStaticMarkup(createElement(OgrafReadinessPanel,
+    { bulletin, stories, loadNames: vi.fn(), names: undefined, previewScope: undefined }));
+  expect(summary).toContain('القالب الأساسي على الطبقة 0');
+  expect(downloads).toContain('راجع توقيت قصة «متابعة»');
+  expect(downloads.match(/disabled=""/g)).toHaveLength(2);
+  expect(readiness).toContain('تعذّر الترتيب بسبب التوقيت');
+  await expect(readOgrafPreview(bulletin, stories, new AbortController().signal)).rejects.toThrow('القالب الأساسي على الطبقة 0');
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 it('previews only server-verified visible cues without documents, downloads or control commands', async () => {
   const fetch = setupPreview();

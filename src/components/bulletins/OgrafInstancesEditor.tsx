@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, GripVertical, Plus, Trash2 } fro
 import { getApprovedGraphicsFields, type GraphicsLibraryItem } from '../../services/graphicsStudioDraftsApi';
 import type { GraphicCheck } from '../../shared/editorialReadiness';
 import { ografEditorialFieldsSchema, ografEditorialValuesMatch } from '../../shared/ografEditorialFields';
-import { ografTimingError, type OgrafInstance } from '../../shared/ografInstances';
+import { ografTimingError, type OgrafInstance, type PrimaryTiming } from '../../shared/ografInstances';
 import type { ApprovedOgrafReference } from '../../shared/ografStory';
 import { ApprovedOgrafFields, type ApprovedDefinition } from './ApprovedOgrafFields';
 import { graphicTime, initialGraphicValues, type GraphicSources } from './ografInstanceDraft';
@@ -21,6 +21,7 @@ export type InstancesProps = {
   sources: GraphicSources;
   items: OgrafInstance[];
   duration?: number;
+  primaryTiming?: PrimaryTiming;
   workspace?: StoryGraphicsWorkspace;
   onChange: (items: OgrafInstance[]) => void;
   onReadiness: (check: GraphicCheck) => void;
@@ -60,7 +61,7 @@ export function useDefinitions(references: ApprovedOgrafReference[]) {
   return { definitions, retry };
 }
 
-export function OgrafInstancesEditor({ items, onChange, context, type, programId, sources, duration, editable, list, onReadiness, workspace }:
+export function OgrafInstancesEditor({ items, onChange, context, type, programId, sources, duration, primaryTiming, editable, list, onReadiness, workspace }:
   InstancesProps & { editable: boolean; list?: GraphicsLibraryItem[] }) {
   const [activeId, setActiveId] = useState<string>();
   const [choice, setChoice] = useState('');
@@ -81,8 +82,8 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
   const { definitions, retry } = useDefinitions([...items.map(item => item.reference), ...(ref ? [ref] : [])]);
   const chosenFields = ref && definitions[keyOf(ref)]?.fields;
   const definition = selected && definitions[keyOf(selected.reference)];
-  const error = ografTimingError(items, duration);
-  const conflicts = timingConflicts(items);
+  const error = ografTimingError(items, duration, primaryTiming);
+  const conflicts = timingConflicts(items, primaryTiming);
   const checks = items.map(item => {
     const fields = definitions[keyOf(item.reference)]?.fields;
     if (!fields) return 'unknown';
@@ -246,7 +247,7 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
       </div>
       <div className="min-w-0 space-y-2">
         <StoryGraphicsPreview key={workspace.uploadId || 'graphics'} workspace={workspace} items={items} selected={selected}
-          onTiming={editable ? changeTiming : undefined}
+          onTiming={editable ? changeTiming : undefined} primaryTiming={primaryTiming}
           definition={definition} duration={duration} onSelect={setActiveId} list={list} />
         {sequence}
       </div>

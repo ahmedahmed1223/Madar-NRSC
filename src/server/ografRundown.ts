@@ -58,7 +58,9 @@ function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z
         story.status !== 'APPROVED' || !story.approvedById || !story.approvedAt || nextApprovalStep(bulletin.d, story) ||
         !canRead(actor, 'bulletinStories', story, lookup)) continue;
     const items = ografInstancesSchema.safeParse(story.ografInstances ?? []);
-    if (!items.success || ografTimingError(items.data, story.clipSeconds || story.manualSeconds)) return stale();
+    if (!items.success) return stale();
+    const timing = ografTimingError(items.data, story.clipSeconds || story.manualSeconds, story.approvedOgraf ? story.approvedOgrafUsage : null);
+    if (timing) return { status: 409, error: timing };
     const cues: Cue[] = [];
     // Match the existing ZIP's primary cue. A timed primary must still point to the same local video.
     if (story.approvedOgraf) {
@@ -86,6 +88,8 @@ function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z
       const key = reference.candidateId + ':' + reference.revision;
       let design = definitions.get(key);
       if (!design) {
+        // Keep the control manifest within the same row limits as Show.Parse on Windows.
+        if (definitions.size >= 256) return { status: 413, error: 'يتجاوز عدد التصاميم المختلفة في ملف الكنترول 256 تصميمًا.' };
         design = approvedRundownDesign(db, actor, reference, bulletin.d, !!query.includeDocuments);
         if (!design) return stale();
         if (query.includeDocuments && !design.document) {
@@ -102,6 +106,7 @@ function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z
       if (!ografEditorialValuesMatch({ mode: 'static', values }, design.fields, true)) return stale();
     }
     if (cues.length) {
+      if (rundown.length >= 5000) return { status: 413, error: 'يتجاوز عدد قصص الجرافيك في ملف الكنترول 5000 قصة.' };
       const entry = { storyId: row.id, slug: label(story.slug, row.id), version: row.v, cues };
       bytes += Buffer.byteLength(JSON.stringify(entry));
       if (bytes > maxBytes) return large();

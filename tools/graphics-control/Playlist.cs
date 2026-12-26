@@ -152,7 +152,7 @@ namespace MadarGraphics
                 insert.Click += delegate {
                     if (!localSource || Selected == null || items.Count >= 5000) return;
                     var item = new Story { Title = Selection.Story.Title };
-                    item.Cues.Add(new Cue { Doc=Selected.Doc, Title=Selected.Title, Values=draft ?? Selected.Values,
+                    item.Cues.Add(new Cue { Doc=Selected.Doc, Title=Selected.Title, Fields=Selected.Fields, Values=draft ?? Selected.Values,
                         Layer=Selected.Layer, Start=Selected.Start, Duration=Selected.Duration });
                     items.Add(item);
                     redraw(items.Count-1);

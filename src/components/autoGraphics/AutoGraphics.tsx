@@ -52,7 +52,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
   useEffect(() => {
     if (!canvas.current || mode !== 'idle') return;
     if (parsed.success) drawFrame(canvas.current, parsed.data, time);
-    else canvas.current.getContext('2d')?.clearRect(0, 0, 1280, 720);
+    else canvas.current.getContext('2d')?.clearRect(0, 0, canvas.current.width, canvas.current.height);
   }, [parsed, time, mode]);
   useEffect(() => {
     const hide = () => { if (document.hidden) cancel.current?.('توقّف التشغيل عند مغادرة التبويب. أعد التشغيل من هنا.'); };
@@ -131,7 +131,7 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
     <fieldset className="ag-layout" disabled={exporting || reading || delivering}>
       <DataPanel p={project} update={update} locked={busy} onRead={value => { if (value) stop(); setReading(value); }}/>
       <div className="ag-middle" tabIndex={-1}>
-        <section className="ag-panel">
+        <fieldset disabled={busy} className="ag-panel">
           <h2>معاينة الفيديو <small dir="ltr">{width} × {height}</small>
             <select dir="ltr" aria-label="أبعاد الفيديو" value={project.aspect ?? '16:9'}
               onChange={e => update({ aspect: e.target.value as Project['aspect'] })}>
@@ -153,8 +153,9 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
             <input aria-label="موضع التشغيل" type="range" step="0.01" min={0} max={project.duration || 1} value={time} onChange={e => seek(+e.target.value)}/>
             <time>{clock(project.duration)}</time>
           </div>
-        </section>
+        </fieldset>
         <section className="ag-panel">
+          <fieldset disabled={busy}>
           <h2>المشاهد والصوت <small>المدة بالثواني</small>
             <input aria-label="مدة الفيديو بالثواني" type="number" readOnly={!!project.shots} min={6} max={90} value={project.duration || ''}
               onChange={e => update({ duration: Math.max(0, Math.min(90, +e.target.value)) })}/>
@@ -167,20 +168,21 @@ export default function AutoGraphics({ graphicsLeave }: { graphicsLeave: RefObje
             </div>
             <div className="ag-track" dir="rtl">{tracks.voice ? 'التعليق · ' + tracks.voice.name : 'دون تعليق صوتي'}</div>
             <div className="ag-track" dir="rtl">{tracks.music ? 'الموسيقى · ' + tracks.music.name : 'دون موسيقى'}</div>
-            <i style={{ left: position * 100 + '%' }}/>
+            <i style={{ left: position * 100 + '%', top: 60, bottom: 0, height: 'auto' }}/>
           </div>
           <Scenes p={project} update={update} seek={seek} time={time}/>
+          </fieldset>
           {parsed.success && <Frames p={parsed.data} time={time} busy={locked} toggle={flag => { if (flag) stop(); setBusy(flag); }}/>}
           <details className="ag-options">
             <summary><SlidersHorizontal size={16}/> تخصيص المشاهد والألوان</summary>
-            <div className="ag-body">
+            <fieldset className="ag-body" disabled={busy}>
               <label>ألوان العرض<select value={project.style} onChange={e => update({ style: e.target.value as Project['style'] })}>
                 <option value="sea">بحري</option><option value="plum">برقوقي</option><option value="blue">أزرق وذهبي</option></select></label>
               {!project.shots && <>
                 <label>سطر الافتتاح<input maxLength={60} value={project.intro} onChange={e => update({ intro: e.target.value })}/></label>
                 <label>سطر الختام<input maxLength={60} value={project.outro} onChange={e => update({ outro: e.target.value })}/></label>
               </>}
-            </div>
+            </fieldset>
           </details>
         </section>
       </div>
