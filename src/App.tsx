@@ -984,7 +984,12 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const handleUploadMedia = async (mediaData: Partial<MediaAsset>): Promise<boolean> => {
     try {
       const saved = apiService.saveMediaAsset(mediaData, currentUser);
-      return await confirmSaved('media', saved.id, 'حُفظت المادة في مكتبة الوسائط');
+      if (!await confirmSaved('media', saved.id)) return false;
+      addToast({
+        type: 'success', message: 'حُفظت المادة في مكتبة الوسائط', duration: 9000,
+        action: { label: 'فتح المادة', run: () => openLink(routeToPath({ nav: 'media', focusId: saved.id })) },
+      });
+      return true;
     } catch (err: any) {
       addToast({ type: 'error', title: 'تعذر حفظ المادة', message: err.message || 'حدث خطأ' });
       return false;

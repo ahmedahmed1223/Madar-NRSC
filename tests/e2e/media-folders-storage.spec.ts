@@ -125,7 +125,7 @@ test('browses Dropbox folders and fills a library draft with the selected file',
     await popup.getByRole('searchbox').press('Enter');
     await expect(popup.getByRole('button', { name: 'العودة إلى المجلد الرئيسي' })).toBeVisible();
     await popup.getByRole('button', { name: 'إضافة', exact: true }).click();
-    await expect(page.getByText(/أُضيف الملف من Dropbox.*مادة\.mp4/)).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'أُضيف الملف من Dropbox' })).toContainText('مادة.mp4');
     expect(errors).toEqual([]);
   } finally {
     await close();

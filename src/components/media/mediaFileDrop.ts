@@ -1,5 +1,5 @@
 import { mediaFolderNameError, mediaFolderNameKey } from '../../shared/mediaFolders';
-import { ACCEPTED_UPLOAD_TYPES } from '../../services/mediaUpload';
+import { ACCEPTED_UPLOAD_TYPES, unsupportedMediaDocument } from '../../services/mediaUpload';
 import { MEDIA_DRAG_TYPE } from './mediaFolderDrop';
 
 export interface LibraryFile { file: File; path: string }
@@ -22,7 +22,7 @@ export function mediaBatch(candidates: LibraryFile[]): LibraryBatch {
       /[\\/:\p{Cc}]/u.test(mediaFolderNameKey(name)) || ['.', '..'].includes(mediaFolderNameKey(name)) ||
       parts.some(part => mediaFolderNameError(part)) ? 'مسار غير صالح'
       : !file.size ? 'ملف فارغ'
-        : !ACCEPTED_UPLOAD_TYPES.includes(file.type) ? 'نوع غير مدعوم'
+        : !ACCEPTED_UPLOAD_TYPES.includes(file.type) ? unsupportedMediaDocument(file) || 'نوع غير مدعوم'
           : seen.has(key) ? 'مسار مكرر' : '';
     if (reason) skipped.push({ name: path, reason });
     else {

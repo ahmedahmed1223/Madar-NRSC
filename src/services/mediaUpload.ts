@@ -179,6 +179,15 @@ export const ACCEPTED_UPLOAD_TYPES = [
   'application/pdf',
 ];
 
+/** The file picker can be overridden, and folder drops may omit the MIME type. */
+export function unsupportedMediaDocument(file: Pick<File, 'type' | 'name'>): string {
+  if (ACCEPTED_UPLOAD_TYPES.includes(file.type)) return '';
+  const wordDocument = file.type === 'application/msword' ||
+    file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    /\.docx?$/i.test(file.name);
+  return wordDocument ? 'الوثائق المدعومة بصيغة PDF فقط.' : '';
+}
+
 export function mediaTypeForMime(mime: string): MediaType {
   if (mime.startsWith('image/')) return 'IMAGE';
   if (mime.startsWith('video/')) return 'VIDEO';

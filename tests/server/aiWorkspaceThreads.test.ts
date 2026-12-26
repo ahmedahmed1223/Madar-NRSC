@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
+import { workspaceScopeKey } from '../../src/server/aiWorkspace/threads';
+import { workspaceTurnJournal } from '../../src/server/aiWorkspace/turnJournal';
 
 const base = '/api/v1/ai-workspace/threads';
 const headers = { 'X-NRCS-Client': 'web' };
@@ -140,4 +142,45 @@ it('accepts only one of two simultaneous changes based on the same draft version
   ]);
   expect(responses.map(response => response.status).sort()).toEqual([200, 409]);
   expect((await owner.get(path)).body.data).toEqual(responses.find(response => response.status === 200)!.body.data);
+});
+
+it('projects searchable first-message labels for saved default threads only without copying text into metadata', async () => {
+  const scope = workspaceScopeKey(server.db.getRow('users', 'usr-2')!.d);
+  const send = (id: string, input: string) => {
+    const journal = workspaceTurnJournal(server.db, scope, id);
+    const { turn } = journal.begin(randomUUID(), { input, model: 'fixture', provider: 'ollama' });
+    journal.write(turn.id, 'لا تستخدم الرد عنوانًا', 'complete');
+  };
+  for (const title of ['محادثة جديدة', 'جلسة جديدة']) {
+    const { id } = (await owner.post(base).set(headers).send({ requestId: randomUUID(), title }).expect(201)).body.data;
+    const address = base + '/' + id;
+    await owner.put(address + '/draft').set(headers).send({ version: 0, text: 'مسودة خاصة' }).expect(200);
+    expect((await owner.get(address)).body.data.title).toBe(title);
+    const key = 'aiWorkspace:thread:' + scope + ':' + id;
+    const before = server.db.getMeta(key);
+    send(id, '  خطة   لقاءات الأسبوع\nعنوان بريد editor@example.test ');
+    send(id, 'متابعة مختلفة');
+    const query = { q: 'لقاءات الاسبوع' };
+    const listed = await owner.get(base).query(query).expect(200);
+    expect(listed.body.data).toContainEqual(expect.objectContaining({ id, title: 'خطة لقاءات الأسبوع' }));
+    expect((await owner.get(address)).body.data.title).toBe('خطة لقاءات الأسبوع');
+    expect((await other.get(base).query(query)).body.data).toEqual([]);
+    expect(server.db.getMeta(key)).toBe(before);
+    await owner.patch(address).set(headers).send({ version: 1, title: 'اختيار المحرر' }).expect(200);
+    send(id, 'رسالة لاحقة');
+    expect((await owner.get(address)).body.data.title).toBe('اختيار المحرر');
+    await owner.patch(address).set(headers).send({ version: 2, title }).expect(200);
+    expect((await owner.get(address)).body.data.title).toBe(title);
+  }
+});
+
+it('bounds generated labels and omits links, contact details and hidden formatting', async () => {
+  const { id } = (await owner.post(base).set(headers).send({ requestId: randomUUID() }).expect(201)).body.data;
+  const scope = workspaceScopeKey(server.db.getRow('users', 'usr-2')!.d);
+  const input = 'رتب\u202E editor@example.test https://example.test/private ' + 'السؤال '.repeat(30);
+  workspaceTurnJournal(server.db, scope, id).begin(randomUUID(), { input, model: 'fixture', provider: 'ollama' });
+  const { title } = (await owner.get(base + '/' + id)).body.data;
+  expect(title).toMatch(/^رتب \[بريد محجوب\] \[رابط\] السؤال.*…$/u);
+  expect(Array.from(title)).toHaveLength(56);
+  expect(title).not.toContain('example.test');
 });

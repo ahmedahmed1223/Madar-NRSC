@@ -108,7 +108,7 @@ test('retries a refused Dropbox root upload only after the user selects a folder
     await expect(page.getByRole('checkbox', { name: /تنظيم الرفع داخل هذا المجلد/ })).not.toBeChecked();
     expect(folders).toEqual(['', 'تصوير', '']);
     await page.getByRole('button', { name: 'إعادة محاولة رفع الملف' }).click();
-    await expect(page.getByText('تم رفع الملف — source.mp3', { exact: false })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'اكتمل نقل الملف' })).toContainText('source.mp3');
     expect(folders).toEqual(['', 'تصوير', '', 'تصوير']);
     expect(dated).toEqual([false, true, false, false]);
   } finally {
@@ -150,7 +150,7 @@ test('shows department and station upload choices and marks the actual saved ser
     });
     await expect(page.getByText('مكان الحفظ الفعلي', { exact: false })).toContainText('خادم مدار');
     await page.getByLabel('عنوان المادة أو الملف').fill('ملف التحقق من التخزين');
-    await page.getByRole('button', { name: 'تسجيل في الأرشيف' }).click();
+    await page.getByRole('button', { name: 'حفظ في مكتبة مدار' }).click();
     const asset = page.getByRole('article').filter({ has: page.getByRole('button', { name: 'معاينة المادة: ملف التحقق من التخزين' }) });
     await expect(asset.getByText('خادم مدار', { exact: true })).toBeVisible();
 

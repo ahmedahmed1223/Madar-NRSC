@@ -40,7 +40,7 @@ test('library uploads opt into one persistent station-day folder and leave ordin
       const headline = page.getByLabel('عنوان المادة أو الملف');
       await expect(headline).toHaveValue(file);
       await headline.fill(title);
-      await page.getByRole('button', { name: 'تسجيل في الأرشيف' }).click();
+      await page.getByRole('button', { name: 'حفظ في مكتبة مدار' }).click();
       await expect(path.getByRole('button')).toHaveText(dated ? ['المكتبة', ...parts] : ['المكتبة']);
       await expect(preview(title)).toBeVisible();
     };

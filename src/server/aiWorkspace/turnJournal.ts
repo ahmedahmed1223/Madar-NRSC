@@ -35,9 +35,33 @@ function read<T>(stored: string | null, schema: z.ZodType<T>): T | undefined {
   throw new BusinessWriteError(503, 'تعذّر التحقق من سجل المحادثة.');
 }
 
+const journalKey = (scope: string, threadId: string) => 'aiWorkspace:turnIndex:' + scope + ':' + threadId;
+const turnKey = (scope: string, threadId: string, id: string) => 'aiWorkspace:turn:' + scope + ':' + threadId + ':' + id;
+
+/** Two bounded reads for the owner's thread list. Never read drafts or scan full histories. */
+export function firstWorkspaceInputs(db: NewsroomDatabase, scope: string, threadIds: string[]) {
+  const indexes = db.metadataForKeys(threadIds.map(id => journalKey(scope, id)));
+  const keys = new Map<string, string>();
+  for (const id of threadIds) {
+    try {
+      const first = read(indexes.get(journalKey(scope, id)) ?? null, indexSchema)?.[0];
+      if (first) keys.set(id, turnKey(scope, id, first));
+    } catch { /* Don't block the rest of the list if a journal needs repair. */ }
+  }
+  const turns = db.metadataForKeys([...keys.values()]);
+  const inputs = new Map<string, string>();
+  for (const [id, key] of keys) {
+    try {
+      const first = read(turns.get(key) ?? null, storedTurn);
+      if (first && turnKey(scope, id, first.id) === key) inputs.set(id, first.input);
+    } catch { /* Keep the placeholder for an unreadable first turn. */ }
+  }
+  return inputs;
+}
+
 export function workspaceTurnJournal(db: JournalStore, scope: string, threadId: string) {
-  const indexKey = 'aiWorkspace:turnIndex:' + scope + ':' + threadId;
-  const key = (id: string) => 'aiWorkspace:turn:' + scope + ':' + threadId + ':' + id;
+  const indexKey = journalKey(scope, threadId);
+  const key = (id: string) => turnKey(scope, threadId, id);
   const get = (id: string) => read(db.getMeta(key(id)), storedTurn);
   const save = (turn: WorkspaceTurn) => db.setMeta(key(turn.id), JSON.stringify(turn));
   const list = (now = Date.now()) => (read(db.getMeta(indexKey), indexSchema) ?? []).map(id => {

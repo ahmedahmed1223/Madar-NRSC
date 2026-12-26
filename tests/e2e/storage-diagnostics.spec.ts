@@ -78,9 +78,9 @@ test('administrator checks Dropbox and restores a media upload from trash', asyn
       name: 'storage-test.png', mimeType: 'image/png',
       buffer: image,
     });
-    await expect(page.getByText('تم رفع الملف', { exact: false })).toBeVisible();
+    await expect(page.getByText('اكتمل نقل الملف', { exact: false })).toBeVisible();
     await page.getByLabel('عنوان المادة أو الملف').fill(title);
-    await page.getByRole('button', { name: 'تسجيل في الأرشيف' }).click();
+    await page.getByRole('button', { name: 'حفظ في مكتبة مدار' }).click();
     await page.getByRole('button', { name: `معاينة المادة: ${title}`, exact: true }).click();
     const preview = page.getByRole('dialog', { name: `معاينة المادة: ${title}` });
     await expect(preview.getByText('أماكن حفظ الملف', { exact: true })).toBeVisible();

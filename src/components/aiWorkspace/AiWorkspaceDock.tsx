@@ -35,7 +35,7 @@ import { SlashCommands } from "./SlashCommands";
 import { NextStep } from "./NextStep";
 import { ClaimReview } from "./ClaimReview";
 import { AiFormattedAnswer } from "./AiFormattedAnswer";
-import type { AiWorkspaceThread } from "../../shared/aiWorkspace";
+import { aiWorkspaceDefaultThreadTitle, isDefaultWorkspaceThreadTitle, type AiWorkspaceThread } from "../../shared/aiWorkspace";
 import { workspaceWebResultSchema, type WorkspaceWebResult } from "../../shared/aiWorkspaceGeneration";
 import { useAiWorkspaceThreads } from "./useAiWorkspaceThreads";
 import { useLauncherClearance } from "./useLauncherClearance";
@@ -288,7 +288,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	const list = useAiWorkspaceThreads(
 		userId,
 		dbScope,
-		!isBroadcastScreen && !isHidden && presentation !== "quick",
+		!temporary && !isBroadcastScreen && !isHidden && presentation !== "quick",
 		projectId,
 	);
 	const visibleAreas = useMemo(
@@ -373,7 +373,17 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	}, [canFork]);
 	const selected =
 		list.threads.find((thread) => thread.id === selectedThreadId) ?? null;
-	const title = selected?.title ?? "محادثة جديدة";
+	const title = temporary ? "محادثة مؤقتة" : selected?.title ?? aiWorkspaceDefaultThreadTitle;
+	const awaitingTitle = useRef<string | null>(null);
+	useEffect(() => {
+		if (sending) {
+			awaitingTitle.current = !temporary && selected && isDefaultWorkspaceThreadTitle(selected.title) ? selected.id : null;
+			return;
+		}
+		const sent = awaitingTitle.current;
+		awaitingTitle.current = null;
+		if (sent && sent === selectedThreadId && !temporary) void list.refresh();
+	}, [sending, selected, selectedThreadId, temporary, list.refresh]);
 	const composerDraft = temporary ? ephemeralDraft : list.draft;
 	const lastReply = [...messages].reverse().find(message => message.role === 'assistant' && !message.streaming);
 	// Proactive editorial modes intentionally expose local next steps while drafting.
@@ -411,7 +421,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		if (selectedThreadId || list.draftDirty || temporary) return;
 		starting.current = true;
 		try {
-			const thread = await list.create("محادثة جديدة");
+			const thread = await list.create(aiWorkspaceDefaultThreadTitle);
 			if (thread) {
 				pendingPrompt.current = { id: thread.id, text };
 				chooseThread(thread);
@@ -755,7 +765,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		if (starting.current || list.loading || sending) return;
 		starting.current = true;
 		try {
-			const thread = await list.create("محادثة جديدة");
+			const thread = await list.create(aiWorkspaceDefaultThreadTitle);
 			if (thread) {
 				pendingPrompt.current = { id: thread.id, text: "" };
 				chooseThread(thread);
@@ -1059,6 +1069,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 						id="aiw-thread-history"
 						aria-label="المحادثات"
 					>
+						{temporary ? <p className="aiw-empty">سجل المحادثات مخفي أثناء المحادثة المؤقتة.</p> : <>
 						<div className="aiw-history-top">
 							<h2>{canReview ? "محادثاتي" : "المحادثات"}</h2>
 							<button
@@ -1207,6 +1218,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								</div>
 							)}
 						</div>
+						</>}
 					</section>
 					<section className="aiw-conversation" aria-label={title}>
 						<div className="aiw-conversation-title">

@@ -20,7 +20,8 @@ import { navigateTo } from '../services/uiEvents';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { AR, countLabel } from '../shared/arabicPlural';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ACCEPTED_UPLOAD_TYPES, UploadedFile, canCorrectUploadFolder, discardMediaUpload, mediaTypeForMime, mediaUploadFolder, readMediaDuration, uploadDestinationFile, uploadMediaFile } from '../services/mediaUpload';
+import { ACCEPTED_UPLOAD_TYPES, UploadedFile, canCorrectUploadFolder, discardMediaUpload, mediaTypeForMime, mediaUploadFolder, readMediaDuration, unsupportedMediaDocument, uploadDestinationFile, uploadMediaFile } from '../services/mediaUpload';
+import { UploadPreview } from '../components/media/UploadPreview';
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
 import { MediaFolderBar, MediaFolderSidebar, useMediaFolders } from '../components/media/MediaFolderBar';
@@ -330,9 +331,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   }, [focusId]);
 
   // Upload modal fields
-  const [title, setTitle] = useState('');
+  const [manualTitle, setManualTitle] = useState<{ text: string; review: boolean } | null>(null);
   const [mediaType, setMediaType] = useState<MediaType>('IMAGE');
-  const [fileUrl, setFileUrl] = useState('');
+  const [externalUrl, setExternalUrl] = useState('');
   const [durationSeconds, setDurationSeconds] = useState(0);
   // Where files can also be kept (Dropbox, Google Drive, the station's shared folder).
   const [storage, setStorage] = useState<StorageStatus | null>(null);
@@ -388,6 +389,16 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [description, setDescription] = useState('');
   const [uploaded, setUploaded] = useState<(UploadedFile & { source?: ExternalSource | 'smb' | 'ftp' }) | null>(null);
   const uploadedId = uploaded?.id;
+  // File-derived values always belong to the same selection, even on replacement.
+  const title = manualTitle?.text ?? uploaded?.originalName.replace(/\.[^.]+$/, '') ?? '';
+  const fileUrl = uploaded?.url ?? externalUrl;
+  const reviewTitle = !!uploaded && manualTitle?.review;
+  const attachFile = (file: NonNullable<typeof uploaded>) => {
+    setUploaded(file);
+    setExternalUrl('');
+    setMediaType(mediaTypeForMime(file.mimeType));
+    setManualTitle(current => current?.text.trim() ? { ...current, review: true } : null);
+  };
   useEffect(() => {
     if (!uploadedId) return;
     const controller = new AbortController();
@@ -462,9 +473,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     setDayEnabled(todayShortcut || preferDay);
     setToday(libraryDayPath(zone));
     setTransferDay('');
-    setTitle('');
+    setManualTitle(null);
     setMediaType('IMAGE');
-    setFileUrl('');
+    setExternalUrl('');
     setDurationSeconds(0);
     setDestination('default');
     setNamedDestination({ folder: '' });
@@ -480,12 +491,16 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     setCanRelocateUpload(false);
     setCloudDayOverride(undefined);
     setIsUploadModalOpen(true);
-    if (imported) {
-      setUploaded({ ...imported, source });
-      setTitle(imported.originalName.replace(/\.[^.]+$/, ''));
-      setFileUrl(imported.url);
-      setMediaType(mediaTypeForMime(imported.mimeType));
-    }
+    if (imported) attachFile({ ...imported, source });
+  };
+
+  const detachFile = () => {
+    uploadSelection.current++;
+    setUploaded(null);
+    setConfirmedStorage(undefined);
+    setTransferDay('');
+    setDurationSeconds(0);
+    setUploadError(null);
   };
 
   const closeUpload = () => {
@@ -501,12 +516,14 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
 
   const handleFileSelected = async (file: File | undefined) => {
     if (!file || savingUpload || activeUpload.current || !storageOptions || unavailableDestination) return;
+    const documentError = unsupportedMediaDocument(file);
+    if (documentError) { setUploadError(documentError); return; }
     if (retryFile !== file || canRelocateUpload) setTransferDay(libraryDayPath(zone));
     if (retryFile && retryFile !== file) void discardMediaUpload(retryFile);
     setRetryFile(file);
     setCanRelocateUpload(false);
     setUploadError(null);
-    if (uploaded) setFileUrl('');
+    setShowExternal(false);
     setUploaded(null);
     setConfirmedStorage(undefined);
     setUploadProgress(0);
@@ -526,13 +543,12 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       void readMediaDuration(file).then(seconds => { if (seconds && selection === uploadSelection.current) setDurationSeconds(seconds); });
       const result = await task.promise;
       if (activeUpload.current !== task) return;
-      setUploaded(result);
+      attachFile(result);
       setRetryFile(null);
-      setFileUrl(result.url);
-      setMediaType(mediaTypeForMime(result.mimeType));
-      setTitle(current => current.trim() ? current : file.name.replace(/\.[^.]+$/, ''));
     } catch (err: any) {
       if (activeUpload.current === task) {
+        uploadSelection.current++;
+        setDurationSeconds(0);
         setUploadError(err?.message || 'فشل رفع الملف');
         setCanRelocateUpload(canCorrectUploadFolder(err));
       }
@@ -1274,9 +1290,13 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                   void handleFileSelected(file);
                 }} className="peer sr-only" />
               <label htmlFor="media-file-input" className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-600 peer-disabled:cursor-default peer-disabled:opacity-60">
-                <UploadCloud size={16} aria-hidden="true" /> اختر ملفًا من الجهاز
+                <UploadCloud size={16} aria-hidden="true" /> {uploaded ? 'استبدال الملف' : 'اختر ملفًا من الجهاز'}
               </label>
-              <span id="media-file-types" className="text-xs text-slate-700">صور، فيديو، صوت وPDF</span>
+              {uploaded && <button type="button" onClick={detachFile} disabled={savingUpload}
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-slate-700 hover:bg-white disabled:opacity-50">
+                <X size={16} aria-hidden="true" /> إزالة الملف من النموذج
+              </button>}
+              <span id="media-file-types" className="text-xs text-slate-700">صور وفيديو وصوت، ووثائق PDF فقط</span>
             </div>
             {uploadProgress !== null && (
               <div className="space-y-1">
@@ -1287,9 +1307,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               </div>
             )}
             {uploaded && (
-              <p className="text-2xs text-emerald-700 font-semibold">
-                {uploaded.source ? `أُضيف الملف من ${MEDIA_STORAGE_SERVICES[uploaded.source]}` : 'تم رفع الملف'} — {uploaded.originalName} ({(uploaded.sizeBytes / (1024 * 1024)).toFixed(2)} MB)
-              </p>
+              <div role="status" className="space-y-1 text-xs text-slate-700">
+                <p className="font-semibold text-emerald-700">اكتمل نقل الملف. أكمل البيانات واحفظ المادة.</p>
+                <p className="break-words">{uploaded.source && `أُضيف الملف من ${MEDIA_STORAGE_SERVICES[uploaded.source]} — `}
+                  <bdi className="break-all">{uploaded.originalName}</bdi> · <bdi dir="ltr">{byteLabel(uploaded.sizeBytes)}</bdi></p>
+              </div>
             )}
             {uploaded && (uploaded.storageLocation || confirmedStorage?.primary) && (
               <p className="text-xs text-slate-800">مكان الحفظ الفعلي · <StoragePlaceLine place={(uploaded.storageLocation || confirmedStorage?.primary)!} /></p>
@@ -1308,19 +1330,16 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               setCanRelocateUpload(false);
               setUploadError(null);
             }}>إلغاء المحاولة</button>}
-            {externalSources.length > 0 && !uploaded && (
+            {externalSources.length > 0 && !uploaded && !retryFile && (
               <button type="button" onClick={() => setShowExternal((v) => !v)} aria-expanded={showExternal} className="min-h-10 text-xs font-bold text-blue-700 underline">
                 {showExternal ? 'إخفاء' : `أو أضف ملفاً موجوداً في ${externalSources.map((x) => TARGET_NAMES[x]).join(' أو ')}`}
               </button>
             )}
-            {showExternal && !uploaded && (
+            {showExternal && !uploaded && !retryFile && (
               <ExternalFilePicker
                 sources={externalSources}
                 onPicked={(file, source) => {
-                  setUploaded({ ...file, source });
-                  setFileUrl(file.url);
-                  setMediaType(mediaTypeForMime(file.mimeType));
-                  if (!title.trim()) setTitle(file.originalName.replace(/\.[^.]+$/, ''));
+                  attachFile({ ...file, source });
                   setShowExternal(false);
                 }}
               />
@@ -1333,7 +1352,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               {title && (
                 <button
                   type="button"
-                  onClick={() => setTitle('')}
+                  onClick={() => setManualTitle({ text: '', review: false })}
                   className="text-2xs text-slate-500 hover:text-rose-500"
                 >
                   مسح
@@ -1345,10 +1364,15 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               type="text"
               required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              aria-describedby={reviewTitle ? 'media-title-review' : undefined}
+              onChange={(e) => setManualTitle({ text: e.target.value, review: false })}
               placeholder="مثال: لقطات من المؤتمر الصحفي الاقتصادي"
               className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
             />
+            {reviewTitle && <p id="media-title-review" role="status" className="mt-1 text-xs text-slate-700">
+              احتفظنا بعنوانك. راجع ملاءمته للملف المحدد.
+              <button type="button" onClick={() => setManualTitle(null)} className="min-h-11 px-2 font-semibold text-blue-800 underline">استخدام اسم الملف</button>
+            </p>}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1363,7 +1387,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 <option value="IMAGE">صورة فوتوغرافية (JPG/PNG)</option>
                 <option value="VIDEO">مقطع فيديو للبث (MP4)</option>
                 <option value="AUDIO">ملف صوتي / مكالمة (MP3/WAV)</option>
-                <option value="DOCUMENT">وثيقة صحفية / بيان (PDF/DOC)</option>
+                <option value="DOCUMENT">وثيقة صحفية / بيان (PDF)</option>
               </select>
             </div>
 
@@ -1398,11 +1422,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
 
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label htmlFor="media-url-input" className="block text-xs font-bold text-slate-700">أو رابط ملف خارجي (URL)</label>
-              {fileUrl && (
+              <label htmlFor="media-url-input" className="block text-xs font-bold text-slate-700">{uploaded ? 'رابط الملف المحدد' : 'أو رابط ملف خارجي (URL)'}</label>
+              {!uploaded && externalUrl && (
                 <button
                   type="button"
-                  onClick={() => setFileUrl('')}
+                  onClick={() => setExternalUrl('')}
                   className="text-2xs text-slate-500 hover:text-rose-500"
                 >
                   مسح
@@ -1417,23 +1441,14 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               spellCheck="false"
               value={fileUrl}
               readOnly={!!uploaded}
-              onChange={(e) => setFileUrl(e.target.value)}
+              onChange={(e) => setExternalUrl(e.target.value)}
               placeholder="https://..."
               className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-left focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono transition-all"
               dir="ltr"
             />
-            {fileUrl && (mediaType === 'IMAGE' || mediaType === 'VIDEO') && (
-              <div className="mt-2 p-2 bg-slate-100 rounded-xl flex items-center gap-3">
-                <img
-                  src={fileUrl}
-                  alt="معاينة"
-                  className="theme-fixed w-16 h-12 object-cover rounded-lg bg-slate-900 shrink-0"
-                  onError={(e) => {
-                    (e.target as HTMLElement).style.display = 'none';
-                  }}
-                />
-                <span className="text-2xs text-slate-600">معاينة حية للرابط</span>
-              </div>
+            {fileUrl.trim() && (mediaType === 'IMAGE' || mediaType === 'VIDEO' || mediaType === 'AUDIO') && (
+              <UploadPreview key={JSON.stringify([mediaType, uploaded?.url, fileUrl.trim()])}
+                kind={mediaType} url={fileUrl.trim()} transferred={!!uploaded} />
             )}
           </div>
 
@@ -1512,7 +1527,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               disabled={savingUpload || uploadProgress !== null}
               className="px-5 py-2 text-xs font-bold bg-blue-600 text-white rounded-xl hover:bg-blue-700 disabled:opacity-60"
             >
-              {savingUpload ? 'جارٍ الحفظ...' : 'تسجيل في الأرشيف'}
+              {savingUpload ? 'جارٍ الحفظ...' : 'حفظ في مكتبة مدار'}
             </button>
           </div>
         </form>
