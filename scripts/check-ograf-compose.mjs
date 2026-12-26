@@ -38,6 +38,7 @@ assert.deepEqual(mounts(services.broker).sort(), [['volume', 'channel', '/channe
 assert.equal(volumes.spool.external, true);
 assert.equal(volumes.spool.name, env.MADAR_OGRAF_SPOOL_VOLUME);
 assert.ok(!volumes.channel.external);
+assert.equal(volumes.channel.labels['org.madar.ograf.spool'], env.MADAR_OGRAF_SPOOL_VOLUME);
 const editor = services.editor;
 assert.deepEqual(mounts(editor), []);
 assert.ok(!editor.ports && !editor.privileged && !editor.environment && !editor.depends_on);

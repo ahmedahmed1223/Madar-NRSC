@@ -1,0 +1,190 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace MadarGraphics
+{
+    public sealed partial class ControlWindow
+    {
+        private readonly Button outputs = Action("المخارج والفحص"), playlist = Action("قائمتي");
+        private readonly Label outputIndicator = Caption("المخارج الاختيارية متوقفة");
+        private FrameOutput feed;
+        private bool ready, physical, blocked;
+        private readonly System.Diagnostics.Stopwatch armed = new System.Diagnostics.Stopwatch();
+        private bool CanArm { get { return entries.Count > 0 && Allowed && !ConnectionOffline && (session == null || session.Following); } }
+        private readonly Timer outputHealth = new Timer { Interval = 400 };
+        private void MonitorOutput()
+        {
+            if (feed == null) return;
+            if (physical && !Active && (!CanArm || armed.ElapsedMilliseconds >= 60000))
+            {
+                CloseOutput();
+                RefreshControls();
+                status.Text = "فُصل المخرج الفعلي لانتهاء مهلة البدء أو تعذّر تأكيد النشرة.";
+                return;
+            }
+            if (feed.Failed)
+            {
+                CloseOutput();
+                RefreshControls();
+                status.Text = "فشل الخرج الإضافي · تحقق من الجهاز والمكتبات. لم يُشغّل بديل تلقائيًا.";
+                return;
+            }
+            if (ready != feed.Ready)
+            {
+                ready = feed.Ready;
+                RefreshControls();
+            }
+            outputIndicator.Text = feed.Name + " · " + feed.Sent;
+        }
+
+        private void PushScene()
+        {
+            if (feed == null) return;
+            if (!Active) { feed.Publish(null,0); return; }
+            Run[] runs = running.ToArray();
+            feed.Publish(delegate(Graphics g, Rectangle bounds, long ms) {
+                foreach (var run in runs) run.Draw(g, bounds, ms);
+            },clock.ElapsedMilliseconds);
+        }
+
+        private void CloseOutput()
+        {
+            outputHealth.Stop();
+            if (feed != null) feed.Dispose();
+            // The native worker can return promptly yet fail to disable the device.
+            // Keep the interlock until restart if a physical release is uncertain.
+            if (feed != null && (feed.TimedOut || (physical && feed.Failed))) blocked = true;
+            bool failed = feed != null && feed.Failed;
+            feed = null;
+            physical = ready = false;
+            armed.Reset();
+            mode.Text = blocked ? "افحص الجهاز" : "●  بروفة محلية";
+            mode.ForeColor = blocked ? Red : Mint;
+            outputIndicator.Text = blocked ? "افحص المخرج قبل إعادة تشغيل البرنامج" :
+                failed ? "تعذّر تشغيل المخرج المحلي" : "المخارج الاختيارية متوقفة";
+            outputIndicator.ForeColor = blocked || failed ? Red : Pale;
+        }
+
+        private void StartOutput(Func<System.Threading.CancellationToken,IFrameSink> factory, bool device)
+        {
+            if (blocked || feed != null || Active || (device && !CanArm)) return;
+            screens.SelectedIndex = 0;
+            feed = new FrameOutput(factory);
+            physical = device;
+            if (device) armed.Restart();
+            mode.Text = device ? "●  مخرج فعلي" : "●  متصفح";
+            mode.ForeColor = device ? Red : Mint;
+            ready = false;
+            outputIndicator.ForeColor = device ? Red : Mint;
+            outputHealth.Start();
+            RefreshControls();
+        }
+
+        private string Report()
+        {
+            string runtime = NdiOutput.Installed ? "مكتبة NDI 6 موجودة" : "مكتبة NDI 6 غير متوفرة";
+            string driver = SdiOutput.Installed ? "ملف DeckLink موجود" : "لم يُعثر على DeckLink";
+            return runtime + "   ·   " + driver + "   ·   شاشات ويندوز " + displays.Length +
+                "\n" + (feed == null ? outputIndicator.Text : feed.Name + "   ·   إطارات " + feed.Sent + "   ·   متأخرة " + feed.Late) +
+                "\n" + (session == null ? "لا توجد متابعة للنشرة" : session.Message);
+        }
+
+        private void OutputPanel()
+        {
+            using (var dialog = new OperatorDialog(this) { Text = "مدار · المخارج والفحص", StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog, Font = Font, RightToLeft = RightToLeft.Yes,
+                BackColor = Ink, RightToLeftLayout = true, MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(740,544) })
+            using (var update = new Timer { Interval = 400 })
+            {
+                var layout = Grid(new[] { -100 }, new[] { 44, 88, 48, 44, 56, 50, 48, 62, 52 });
+                layout.Padding = new Padding(15);
+                dialog.Controls.Add(layout);
+                layout.Controls.Add(Strong("مخرَج واحد في كل مرة  ·  1920 × 1080  ·  دون صوت",Color.White,12),0,0);
+                var report = Caption(Report());
+                layout.Controls.Add(report,0,1);
+                var web = Action("بدء خرج متصفح محلي شفاف");
+                Accent(web,Signal);
+                layout.Controls.Add(web,0,2);
+                var address = new TextBox { ReadOnly=true, Dock=DockStyle.Fill, RightToLeft=RightToLeft.No, BackColor=Card, ForeColor=Mint,
+                    AccessibleName="عنوان المتصفح المحلي", Margin=new Padding(5,8,5,0) };
+                var copy = Action("نسخ الرابط");
+                var link = Grid(new[] { -100,130 },new[] { -100 });
+                link.Controls.Add(address,0,0); link.Controls.Add(copy,1,0);
+                layout.Controls.Add(link,0,3);
+                var ndi = Action("إرسال NDI على الشبكة  ·  Madar Graphics  ·  BGRA 1080p25");
+                layout.Controls.Add(ndi,0,4);
+                var scan = Action("فحص أجهزة SDI");
+                var cards = new ComboBox { Dock=DockStyle.Fill, AccessibleName="اختيار جهاز SDI", DropDownStyle=ComboBoxStyle.DropDownList,
+                    Margin=new Padding(5,12,5,0), BackColor=Card, ForeColor=Color.White, RightToLeft=RightToLeft.No };
+                var devices = Grid(new[] { 170,-100 },new[] { -100 });
+                devices.Controls.Add(scan,0,0); devices.Controls.Add(cards,1,0);
+                layout.Controls.Add(devices,0,5);
+                var sdi = Action("إرسال SDI  ·  صورة كاملة على الأسود 1080p25");
+                layout.Controls.Add(sdi,0,6);
+                var hint = Caption("وجود ملفات التشغيل لا يؤكد جاهزية الأجهزة. ابدأ بخرج المتصفح. اختر جهازًا معزولًا للاختبار قبل أي خرج خارجي.");
+                layout.Controls.Add(hint,0,7);
+                var actions = Grid(new[] { -50,-50 },new[] { -100 });
+                Button off = Action("فصل المخرج"), close = Action("العودة إلى الكنترول");
+                Accent(off,Rgb(0xb23551));
+                close.DialogResult=DialogResult.Cancel;
+                dialog.CancelButton=close;
+                actions.Controls.Add(off,0,0); actions.Controls.Add(close,1,0);
+                layout.Controls.Add(actions,0,8);
+
+                System.Action refreshPanel = delegate {
+                    report.Text = Report();
+                    string url = feed == null ? "" : feed.Address ?? "";
+                    if (address.Text != url) address.Text = url;
+                    copy.Enabled = url.Length > 0;
+                    bool idle = !blocked && feed == null && !Active;
+                    web.Enabled = idle;
+                    ndi.Enabled = idle && NdiOutput.Installed && CanArm;
+                    scan.Enabled = idle && SdiOutput.Installed;
+                    sdi.Enabled = scan.Enabled && cards.SelectedIndex >= 0 && CanArm;
+                    off.Enabled = feed != null;
+                };
+                copy.Click += delegate {
+                    try { Clipboard.SetText(address.Text); hint.Text = "نُسخ الرابط. استخدمه في مصدر متصفح على هذا الجهاز فقط."; }
+                    catch (Exception) { address.SelectAll(); address.Focus(); hint.Text = "انسخ الرابط المحدد يدويًا."; }
+                };
+                web.Click += delegate {
+                    StartOutput(token => new BrowserOutput(),false);
+                    hint.Text = "أضف الرابط كمصدر متصفّح على الجهاز نفسه بأبعاد 1920 × 1080. ينتهي الرابط عند فصل المخرج.";
+                    refreshPanel();
+                };
+                scan.Click += delegate {
+                    cards.Items.Clear();
+                    try
+                    {
+                        cards.Items.AddRange(SdiOutput.Available());
+                        hint.Text = cards.Items.Count == 0 ? "لم يُعثر على مخرج SDI خالٍ يدعم النمط المطلوب." : "اختر الجهاز بالاسم والمعرّف. لم يبدأ إرسال أي صورة.";
+                    }
+                    catch (Exception) { hint.Text = "فشل فحص الأجهزة. تحقّق من إصدار Desktop Video وإعدادات البطاقة."; }
+                };
+                ndi.Click += delegate {
+                    if (ConfirmOutput(dialog,"سيصبح مصدر Madar Graphics متاحًا عبر شبكة NDI فورًا.")) StartOutput(token => new NdiOutput(token),true);
+                    refreshPanel();
+                };
+                sdi.Click += delegate {
+                    string target = cards.SelectedItem as string;
+                    if (target != null && ConfirmOutput(dialog,"سيبدأ إخراج صورة سوداء كاملة على منفذ SDI المحدّد فورًا. لا يوجد فصل للتعبئة والمفتاح.\n" + target))
+                        StartOutput(token => new SdiOutput(target,token),true);
+                    refreshPanel();
+                };
+                off.Click += delegate { CloseOutput(); RefreshControls(); refreshPanel(); };
+                update.Tick += delegate { refreshPanel(); };
+                refreshPanel();
+                update.Start();
+                dialog.ShowDialog(this);
+            }
+        }
+
+        private static bool ConfirmOutput(Form owner,string effect)
+        {
+            return MessageBox.Show(owner,effect + "\nهذا تأكيد محلي. لا يتحقّق البرنامج من صلاحية البث في مدار.\nهل تأكدت من عزل المخرج عن البث ومن صلاحية الإرسال؟","تفعيل مخرج فعلي",
+                MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2,
+                MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) == DialogResult.Yes;
+        }
+    }
+}

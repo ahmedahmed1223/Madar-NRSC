@@ -18,7 +18,9 @@ import { KnowledgeInsert } from '../preparation/KnowledgeInsert';
 import type { KnowledgeLink } from '../../shared/editorialKnowledge';
 import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
 import { ApprovedOgrafPicker } from '../bulletins/ApprovedOgrafPicker';
-import { useOgrafInstances } from '../bulletins/ografInstanceDraft';
+import { linkedGraphicVideos, useOgrafInstances } from '../bulletins/ografInstanceDraft';
+import { FilterTabs } from '../common/FilterTabs';
+import { assignedWorkOnly } from '../../shared/assignedWork';
 import { sameOgrafInstances } from '../../shared/ografInstances';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { ApprovedOgrafFields, type StoryGrafDraft } from '../bulletins/ApprovedOgrafFields';
@@ -98,6 +100,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
   const [approvedOgraf, setApprovedOgraf] = useState<ApprovedOgrafReference | null>(null);
   const [grafDraft, setGrafDraft] = useState<StoryGrafDraft | null>();
   const instances = useOgrafInstances();
+  const [panel, setPanel] = useState<'segment' | 'graphics'>('segment');
   const selectOgraf = (next: ApprovedOgrafReference | null) => {
     if (!sameApprovedOgrafReference(next, approvedOgraf)) setGrafDraft(null);
     setApprovedOgraf(next);
@@ -140,8 +143,17 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
 
   const studioPilot = import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false';
   const episode = studioPilot && episodeId ? apiService.getEpisodeById(episodeId) : undefined;
-  const mayChooseStudio = Boolean(episode && episodeOgrafIsEditable(episode.status) && canEditFlag &&
-    RbacService.hasPermission(currentUser, 'media.view') && apiService.getOnAir(episode.id)?.status !== 'LIVE');
+  const program = episode && apiService.getProgramById(episode.programId);
+  const localProgram = program && program.stationId === currentUser.stationId && !program.deletedAt ? program : undefined;
+  const assignedReporter = segmentType === 'REPORT' && report.source === 'ASSIGNED'
+    ? reporters.find(user => user.id === report.reporterId && user.stationId === currentUser.stationId) : undefined;
+  const mayReadStudio = studioPilot && !!currentUser.stationId && !!currentUser.departmentId &&
+    (episode?.stationId ?? program?.stationId) === currentUser.stationId && RbacService.canUseModule(currentUser, 'media') &&
+    RbacService.hasPermission(currentUser, 'media.view') && !assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission));
+  const mayChooseStudio = Boolean(mayReadStudio && episode && episodeOgrafIsEditable(episode.status) && canEditFlag &&
+    apiService.getOnAir(episode.id)?.status !== 'LIVE');
+  const showGraphics = mayReadStudio && (mayChooseStudio || !!approvedOgraf || instances.items.length > 0);
+  const graphicsActive = showGraphics && panel === 'graphics';
   const changedInstances = isOpen && studioPilot && !sameOgrafInstances(segment?.ografInstances, instances.saved);
   const { confirmDiscard } = useUnsavedChangesGuard(changedInstances, {
     title: 'تجاهل تعديلات الجرافيك؟', message: 'لم تحفظ تعديلات عناصر الجرافيك في الفقرة.',
@@ -175,6 +187,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
 
 
   useEffect(() => {
+    setPanel('segment');
     setEditorialFlagId(segment?.editorialFlagId);
     setKnowledgeRefs(segment?.knowledgeRefs ?? []);
     setApprovedOgraf(segment?.approvedOgraf ?? null);
@@ -270,7 +283,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
     }
     let approvedOgrafUsage: RundownSegment['approvedOgrafUsage'];
     const instanceIssue = studioPilot && instances.error(durationSeconds);
-    if (instanceIssue) { setFormError(instanceIssue); return; }
+    if (instanceIssue) { setFormError(instanceIssue); setPanel('graphics'); return; }
     if (studioPilot && grafDraft !== undefined) {
       if (!approvedOgraf || !grafDraft) approvedOgrafUsage = null;
       else {
@@ -363,9 +376,19 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
       onClose={cancelEdit}
       title={segment ? 'تعديل فقرة الرانداون' : insertBeforeTitle ? 'إدراج فقرة في الرانداون' : 'إضافة فقرة جديدة للرانداون'}
       subtitle={insertBeforeTitle ? 'قبل «' + insertBeforeTitle + '»' : 'جدول التسلسل الزمني للبث التلفزيوني والإذاعي المباشر'}
-      maxWidth="xl"
+      maxWidth={graphicsActive ? '6xl' : 'xl'}
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-4" onInvalidCapture={event => {
+        if (!graphicsActive || !(event.target instanceof HTMLElement) || !event.target.closest('[hidden]')) return;
+        event.preventDefault();
+        const target = event.target;
+        setPanel('segment');
+        requestAnimationFrame(() => target.focus());
+      }}>
+        {showGraphics && <FilterTabs<'segment' | 'graphics'> label="أدوات الفقرة" visibleOnMobile
+          tabs={[{ id: 'segment', label: 'تحرير الفقرة' }, { id: 'graphics', label: 'الجرافيك', count: instances.items.length || undefined }]}
+          active={panel} onChange={setPanel} />}
+        <div className="min-w-0 space-y-4" hidden={graphicsActive}>
         {/* Title */}
         <div>
           <div className="flex items-center justify-between mb-1">
@@ -706,7 +729,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
         </div>
 
         <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/60">
-          <AttachmentsPanel mediaIds={mediaIds} onChange={handleMediaChange} currentUser={currentUser} title="فيديو ومواد الفقرة" forBroadcast />
+          <div id="segment-graphics-media"><AttachmentsPanel mediaIds={mediaIds} onChange={handleMediaChange} currentUser={currentUser} title="فيديو ومواد الفقرة" forBroadcast /></div>
         </div>
 
         {/* Autocue / Script Text with Live Reading Pace Calculator */}
@@ -749,18 +772,29 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
             setKnowledgeRefs(previous => [...previous, link]);
           }} onUnlink={id => setKnowledgeRefs(previous => previous.filter(row => row.id !== id))} />}
 
-        {studioPilot && isOpen && (mayChooseStudio || approvedOgraf || instances.items.length > 0) &&
+        </div>
+        {showGraphics && isOpen && <div className={graphicsActive ? 'flex min-w-0 flex-col gap-3' : 'space-y-3'}>
           <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, segment?.id])}
             value={approvedOgraf} onChange={selectOgraf} editable={mayChooseStudio}
             instances={{ ...instances.props, context: 'segment', type: segmentType, programId: episode?.programId, duration: duration ?? undefined,
+              workspace: graphicsActive ? {
+                videos: linkedGraphicVideos(apiService.getMedia(), mediaIds),
+                editClip: mayChooseStudio ? () => {
+                  setPanel('segment');
+                  requestAnimationFrame(() => document.getElementById('segment-graphics-media')?.scrollIntoView({ block: 'center' }));
+                } : undefined,
+              } : undefined,
               sources: { title, presenter: presenterName, location: segmentType === 'REPORT' ? report.location : undefined,
-                guest: segGuests[0]?.guestName, jobTitle: guests.find(guest => guest.id === segGuests[0]?.guestId)?.jobTitle } }} />}
-        {studioPilot && isOpen && approvedOgraf && <ApprovedOgrafFields
+                episode: episode?.title, program: episode?.programName || localProgram?.name,
+                producer: episode?.producerName || localProgram?.producerName, reporter: assignedReporter?.fullName,
+                guest: segGuests[0]?.guestName, jobTitle: guests.find(guest => guest.id === segGuests[0]?.guestId)?.jobTitle } }} />
+        </div>}
+        {mayReadStudio && isOpen && approvedOgraf && <ApprovedOgrafFields
           key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, approvedOgraf.candidateId, approvedOgraf.revision])}
           reference={approvedOgraf} draft={grafDraft} onChange={setGrafDraft} editable={mayChooseStudio} context="segment" />}
 
         {/* Notes */}
-        <div>
+        <div hidden={graphicsActive}>
           <label htmlFor="segment-notes-input" className="block text-xs font-bold text-slate-700 mb-1">ملاحظات المخرج وغرفة التحكم (MCR)</label>
           <input
             id="segment-notes-input"

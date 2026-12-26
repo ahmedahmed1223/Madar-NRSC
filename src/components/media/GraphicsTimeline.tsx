@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { Image, Pause, Play, Repeat, SkipBack, Square, Type } from 'lucide-react';
+import { Image, Pause, Play, Repeat, SkipBack, StepBack, StepForward, Square, Type } from 'lucide-react';
 import type { OgrafTemplateDocument, OgrafTemplateLayer } from '../../shared/ografTemplateDocument';
 import './GraphicsTimeline.css';
 
 type Props = {
+  fps?: 24 | 25 | 30 | 50 | 60;
+  onFps?: (fps: NonNullable<Props['fps']>) => void;
+  onStep?: () => void;
   doc: OgrafTemplateDocument;
   selectedId?: string;
   onSelect: (id: string) => void;
@@ -30,7 +33,13 @@ function edited({ startMs, endMs }: Interval, edit: Edit, delta: number): Interv
   return { startMs: startMs + shift, endMs: endMs + shift };
 }
 
-export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onChange, busy, onPlaying }: Props) {
+// Step on the absolute frame grid to avoid accumulating rounded milliseconds at 24/30/60 fps.
+export function adjacentGraphicFrame(ms: number, fps: number, direction: 1 | -1) {
+  const frame = direction === 1 ? Math.ceil((ms + 0.5) * fps / 1000) : Math.floor((ms - 0.5) * fps / 1000);
+  return Math.max(0, Math.round(frame * 1000 / fps));
+}
+
+export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onChange, busy, onPlaying, fps = 25, onFps, onStep }: Props) {
   const [playing, setPlaying] = useState(false);
   useEffect(() => { onPlaying?.(playing && !busy); }, [busy, playing, onPlaying]);
   const [loop, setLoop] = useState(false);
@@ -72,15 +81,15 @@ export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onCh
         setPlaying(false);
         return;
       }
-      if (now - previous >= 1000 / 30) {
+      if (now - previous >= 1000 / fps - 1) {
         playback.current.onTime(elapsed % duration);
-        previous = now;
+        previous = Number.isFinite(previous) ? previous + Math.max(1, Math.floor((now - previous) * fps / 1000)) * 1000 / fps : now;
       }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, busy, duration, last]);
+  }, [playing, busy, duration, last, fps]);
 
   function seek(ms: number) {
     setPlaying(false);
@@ -95,7 +104,7 @@ export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onCh
   }
 
   function adjust(event: KeyboardEvent, layer: OgrafTemplateLayer, edit: Edit) {
-    if (busy || drag.current) return;
+    if (busy || drag.current || layer.locked) return;
     const step = event.shiftKey ? 1000 : event.altKey ? 1 : 100;
     const deltas: Record<string, number> = {
       ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step,
@@ -109,7 +118,7 @@ export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onCh
   }
 
   function begin(event: PointerEvent<HTMLElement>, layer: OgrafTemplateLayer, edit: Edit) {
-    if (busy || drag.current || !event.isPrimary || event.button !== 0) return;
+    if (busy || drag.current || layer.locked || !event.isPrimary || event.button !== 0) return;
     const axis = event.currentTarget.parentElement!.getBoundingClientRect();
     if (!axis.width) return;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -152,6 +161,18 @@ export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onCh
       <button type="button" aria-label="العودة إلى البداية" disabled={busy || !duration} onClick={() => seek(0)}><SkipBack size={16} /></button>
       <button type="button" aria-label="تكرار المعاينة" aria-pressed={loop} disabled={busy || !duration}
         onClick={() => setLoop(!loop)}><Repeat size={16} /></button>
+      {onStep && <>
+        <button type="button" aria-label="الإطار السابق" disabled={busy || !cursor}
+          onClick={() => { seek(adjacentGraphicFrame(cursor, fps, -1)); onStep(); }}><StepBack size={15}/></button>
+        <button type="button" aria-label="الإطار التالي" disabled={busy || cursor >= last}
+          onClick={() => { seek(adjacentGraphicFrame(cursor, fps, 1)); onStep(); }}><StepForward size={15}/></button>
+        <select aria-label="معدل إطارات المعاينة" title="إطار في الثانية للبروفة" value={fps} disabled={busy || playing}
+          onChange={event => onFps?.(Number(event.target.value) as NonNullable<Props['fps']>)}>
+          {[24, 25, 30, 50, 60].map(n => <option value={n} key={n}>{n} fps</option>)}
+        </select>
+      </>}
+      <input type="range" dir="ltr" min={0} max={last} value={cursor} disabled={busy || !duration}
+        aria-label="موضع التشغيل" aria-valuetext={stamp(cursor)} onChange={event => seek(event.currentTarget.valueAsNumber)} />
       <span className="graphics-time-clock" dir="ltr"><strong>{stamp(cursor)}</strong> / {stamp(duration)}</span>
     </div>
     <div className="graphics-time-scroll" ref={tracks}>
@@ -184,15 +205,21 @@ export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onCh
               onPointerUp={e => move(e, true)} onLostPointerCapture={cancel} onPointerCancel={cancel}>
               {valid(range) ? <>
                 <div className="graphics-time-clip" data-kind={layer.kind} role="button" tabIndex={busy ? -1 : 0}
-                  aria-disabled={busy} aria-label={'تحريك طبقة ' + name} title={title}
+                  aria-disabled={busy || !!layer.locked} aria-label={'تحريك طبقة ' + name} title={title}
                   style={{ left: percent(startMs), right: 'calc(100% - ' + percent(endMs) + ')' }}
                   onPointerDown={e => begin(e, layer, 'move')} onKeyDown={e => {
                     if (!busy && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(layer.id); seek(layer.startMs); }
                     else adjust(e, layer, 'move');
                   }}>
                   <span>{stamp(endMs - startMs)}</span>
+                  {layer.entranceMs && <b aria-hidden="true" className="absolute inset-y-0 left-0 bg-white/25"
+                    style={{ width: Math.min(100, 100 * layer.entranceMs / (endMs - startMs)) + '%' }} />}
+                  {layer.exitMs && <b aria-hidden="true" className="absolute inset-y-0 right-0 bg-amber-400/40"
+                    style={{ width: Math.min(100, 100 * layer.exitMs / (endMs - startMs)) + '%' }} />}
+                  {layer.frames?.map(frame => <b key={frame.at} aria-hidden="true" className="absolute size-2 rotate-45 bg-amber-400"
+                    style={{ left: 'calc(' + frame.at + '% - 4px)' }} />)}
                 </div>
-                {active && (['startMs', 'endMs'] as const).map(edge => {
+                {active && !layer.locked && (['startMs', 'endMs'] as const).map(edge => {
                   const start = edge === 'startMs';
                   const label = (start ? 'بداية طبقة ' : 'نهاية طبقة ') + name;
                   const first = 'clamp(0px, ' + percent(startMs) + ' - 12px, 100% - 48px)';

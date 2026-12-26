@@ -5,13 +5,13 @@ import type { ApprovedDefinition } from './ApprovedOgrafFields';
 import { GraphicsCanvas } from '../media/GraphicsCanvas';
 import { ografCanvasSizes } from '../../shared/ografTemplateDocument';
 
-export function OgrafSequence({ items, definitions }: {
-  items: OgrafInstance[]; definitions: Record<string, ApprovedDefinition | null>;
+export function OgrafSequence({ items, primary, definitions }: {
+  items: OgrafInstance[]; primary?: OgrafInstance; definitions: Record<string, ApprovedDefinition | null>;
 }) {
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const offset = useRef(0);
-  const timed = items.filter(i => !i.hidden && i.startMs !== undefined && i.durationMs)
+  const timed = (primary ? [primary, ...items] : items).filter(i => !i.hidden && i.startMs !== undefined && i.durationMs)
     .sort((a, b) => a.layer - b.layer).map(item => ({
       item, doc: definitions[item.reference.candidateId + ':' + item.reference.revision]?.document,
       start: item.startMs!, end: item.startMs! + item.durationMs!,
@@ -20,7 +20,7 @@ export function OgrafSequence({ items, definitions }: {
   const ready = ratio && timed.every(entry => entry.doc?.aspectRatio === ratio);
   const end = Math.max(0, ...timed.map(entry => entry.end));
   const seek = (ms: number) => { offset.current = ms; setTime(ms); };
-  useEffect(() => { setPlaying(false); seek(0); }, [items, ready]);
+  useEffect(() => { setPlaying(false); seek(0); }, [items, primary, ready]);
   useEffect(() => {
     if (!playing || !ready) return;
     const start = performance.now() - (offset.current >= end ? 0 : offset.current);
@@ -42,7 +42,7 @@ export function OgrafSequence({ items, definitions }: {
     <div className="relative mx-auto rounded-lg bg-slate-900" style={{ maxWidth: width / height * 42 + 'vh', aspectRatio: width + '/' + height }}>
       {timed.map(({ doc, item, start, end }) => doc && start <= time && time < end &&
         <div key={item.id} className="absolute inset-0">
-          <GraphicsCanvas transparent document={doc} values={item.values}
+          <GraphicsCanvas transparent document={doc} values={item.values.map(v => ({ ...v, text: v.text.trim() })).filter(v => v.text)}
             animate={!window.matchMedia('(prefers-reduced-motion: reduce)').matches}
             timeMs={Math.min(time - start, Math.max(...doc.layers.map(l => l.endMs)) - 1)} />
         </div>)}

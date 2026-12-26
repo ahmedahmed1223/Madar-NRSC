@@ -5,6 +5,7 @@ import request from 'supertest';
 import { expect, it, vi } from 'vitest';
 import * as graphics from '../../src/server/graphicsStudioDraftsRouter';
 import { createTestServer, loginAgent } from '../helpers';
+import { createApp } from '../../src/server/app';
 
 const id = 'graphic-bulletin';
 const path = '/api/v1/bulletins/' + id + '/ograf-rundown';
@@ -56,7 +57,7 @@ it('enforces bulletin/graphics read scope, active station and module boundaries 
 });
 
 async function fixture() {
-  const { app, db, dir, close } = await createTestServer({ APP_URL: 'https://desk.example.test', TRUST_PROXY: 'loopback' });
+  const { app, db, dir, config, close } = await createTestServer({ APP_URL: 'https://desk.example.test', TRUST_PROXY: 'loopback' });
   try {
     const author = await loginAgent(app, 'admin@akhbar.tv');
     const reviewer = await loginAgent(app, 'editor@akhbar.tv');
@@ -92,9 +93,133 @@ async function fixture() {
     await reviewer.post(review).set(header).send({ revision: 1, packageSha256 }).expect(200);
     db.writeRow('bulletinStories', 'first', { ...story, id: 'first', rank: 10, slug: '<i>تقرير</i> ميداني', approvedOgraf: reference,
       approvedOgrafUsage: { mode: 'static', values: [{ key: 'guest', text: 'ضيف' }] } }, 0, null);
-    return { app, db, dir, close, operator, reviewer, get, candidate, reference, packageSha256, instances, write, cue };
+    return { app, db, dir, config, close, operator, reviewer, get, candidate, reference, packageSha256, instances, write, cue };
   } catch (error) { close(); throw error; }
 }
+
+it('pairs a persistent device by fingerprint, follows only its assigned bulletin and revokes access independently', async () => {
+  const { app, db, config, close, operator, reviewer, get, write, cue } = await fixture();
+  const root = '/api/v1/graphics-control/devices';
+  const tls = { ...header, Host: 'desk.example.test', 'X-Forwarded-Proto': 'https' };
+  const browser = { ...tls, Origin: 'https://desk.example.test' };
+  const token = createHash('sha256').update(randomUUID()).digest('hex');
+  const fingerprint = createHash('sha256').update(token).digest('hex');
+  const setup = { name: 'استوديو ١', mode: 'internet', fingerprint };
+  const pull = (body = { token }) => request(app).post(root + '/sync').set(tls).send(body);
+  try {
+    const ownerId = (await reviewer.get('/api/v1/auth/me')).body.user.id;
+    const owner = db.getRow('users', ownerId)!;
+    const permissions = ['rundown.view', 'media.view', 'media.graphics_approve'];
+    const account = { ...owner.d, customPermissions: permissions };
+    db.writeRow('users', owner.id, account, owner.p, null);
+    await operator.post(root).set(browser).send(setup).expect(403);
+    await pull().expect(403);
+    const { device } = (await reviewer.post(root).set(browser).send(setup).expect(201)).body;
+    expect(device).toMatchObject({ ...setup, revision: 1 });
+    await reviewer.post(root).set(browser).send(setup).expect(409);
+    await pull({ token: fingerprint }).expect(403);
+    await request(app).post(root + '/sync').set(header).send({ token }).expect(403);
+    await pull().expect(409);
+    const path = root + '/' + device.id;
+    const { snapshot } = (await get().expect(200)).body.data;
+    const link = { revision: 1, bulletinId: id, version: 1, snapshot };
+    await reviewer.post(path + '/assign').set(browser).send({ ...link, version: 2 }).expect(409);
+    await reviewer.post(path + '/assign').set(browser).send(link).expect(200);
+    await reviewer.post(path + '/assign').set(browser).send(link).expect(409);
+    await reviewer.post(path + '/revoke').set(browser).send({ revision: 1 }).expect(409);
+    await pull({ token, bulletinId: 'other' } as { token: string }).expect(400);
+    const now = Date.now() + 5000;
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const response = await pull().expect(200);
+    await pull().expect(429);
+    const restarted = createApp(db, config).app;
+    await request(restarted).post(root + '/sync').set(tls).send({ token, snapshot }).expect(204);
+    expect(response.body).toMatchObject({ purpose: 'REHEARSAL_ONLY', bulletinId: id, snapshot });
+    expect(response.headers['cache-control']).toContain('no-store');
+    expect(JSON.stringify(response.body)).not.toContain(token);
+    const list = (await reviewer.get(root).set(browser).expect(200)).body;
+    expect(list.items[0]).toMatchObject({ revision: 2, bulletinId: id, lastSeenAt: expect.any(String) });
+    expect(JSON.stringify(list)).not.toContain(token);
+    expect(db.getMeta('ograf.control.devices.v1')).not.toContain(token);
+    time.mockReturnValue(now + 10_000);
+    const state = { mode: 'output', bulletinId: id, layers: [3], snapshot };
+    await request(app).post(root + '/sync').set(tls).send({ token, snapshot, state }).expect(204);
+    const live = (await reviewer.get(root).set(browser).expect(200)).body.items[0];
+    expect(live).toMatchObject({ connected: true, state: { current: true, mode: 'output', layers: [3] } });
+    expect(JSON.stringify(live)).not.toContain(snapshot);
+    write({ rank: 1, ografInstances: [cue('تحديث محفوظ', 0)] });
+    time.mockReturnValue(now + 20_000);
+    const update = await request(app).post(root + '/sync').set(tls).send({ token, snapshot, state }).expect(200);
+    expect(update.body.snapshot).not.toEqual(snapshot);
+    expect((await reviewer.get(root).set(browser)).body.items[0].state.current).toBe(false);
+    time.mockReturnValue(now + 60_000);
+    expect((await reviewer.get(root).set(browser)).body.items[0].state).toBeUndefined();
+    db.writeRow('users', owner.id, { ...account, stationId: 'other' }, owner.p, null);
+    await pull().expect(403);
+    db.writeRow('users', owner.id, { ...account, customPermissions: [...permissions, '!media.view'] }, owner.p, null);
+    await pull().expect(403);
+    db.writeRow('users', owner.id, account, owner.p, null);
+    await reviewer.post(path + '/assign').set(browser).send({ revision: 2, bulletinId: null }).expect(200);
+    await pull().expect(409);
+    await reviewer.post(path + '/revoke').set(browser).send({ revision: 3 }).expect(200);
+    await request(restarted).post(root + '/sync').set(tls).send({ token }).expect(403);
+    await pull().expect(403);
+    await reviewer.post(root).set(browser).send({ ...setup, mode: 'lan' }).expect(201);
+    await request(app).post(root + '/sync').set(tls).set('X-Forwarded-For', '203.0.113.12').send({ token }).expect(403);
+    await request(app).post(root + '/sync').set(tls).set('X-Forwarded-For', '192.168.1.23').send({ token }).expect(409);
+  } finally { vi.restoreAllMocks(); close(); }
+});
+
+it('blocks overlapping stored primary cues before handing them to the player', async () => {
+  const { close, get, write, cue, reference } = await fixture();
+  try {
+    write({ approvedOgraf: reference, approvedOgrafUsage: { mode: 'timed', uploadId: 'video', inMs: 0, outMs: 5000,
+      values: [{ key: 'guest', text: 'ضيف' }] }, ografInstances: [{ ...cue('ضيف آخر', 1000), layer: 0 }] });
+    for (const query of [{}, { includeDocuments: 1 }]) {
+      await get().query(query).expect(409).expect(res => expect(res.body.error).toContain('القالب الأساسي على الطبقة 0'));
+    }
+  } finally { close(); }
+});
+
+it('respects the Windows player limit of 256 distinct designs', async () => {
+  const { db, close, get, cue } = await fixture();
+  const mock = vi.spyOn(graphics, 'approvedRundownDesign');
+  try {
+    await get().expect(200);
+    mock.mockReturnValue(mock.mock.results[0].value);
+    const source = db.getRow('bulletinStories', 'story')!.d;
+    // The fixture already has one design, shared by both original stories.
+    for (let i = 0; i < 7; i++) {
+      const key = 'extra-' + i;
+      const count = i < 5 ? 50 : i === 5 ? 5 : 1;
+      const items = Array.from({ length: count }, (_, layer) => ({ ...cue('ضيف', 0), layer,
+        reference: { candidateId: randomUUID(), revision: 1 } }));
+      db.writeRow('bulletinStories', key, { ...source, id: key, ografInstances: items }, 0, null);
+      if (i === 5) expect((await get().expect(200)).body.data.designs).toHaveLength(256);
+    }
+    await get().expect(413).expect(res => expect(res.body.error).toContain('256'));
+  } finally { mock.mockRestore(); close(); }
+});
+
+it('hands off 50 approved stories and 200 independent cues without duplicating the shared design', async () => {
+  const { db, close, get, cue } = await fixture();
+  try {
+    const source = db.getRow('bulletinStories', 'story')!.d;
+    for (let i = 0; i < 50; i++) {
+      const key = i === 0 ? 'first' : i === 1 ? 'story' : 'run-' + i;
+      const items = [0,1,2,3].map(n => cue('ضيف ' + i + '/' + n, n * 3000));
+      db.writeRow('bulletinStories', key, { ...source, id: key, rank: i + 1, ografInstances: items }, 0, null);
+    }
+    const { data } = (await get().query({ includeDocuments: 1 }).expect(200)).body;
+    expect(data.rundown).toHaveLength(50);
+    expect(data.designs).toHaveLength(1);
+    const ids = data.rundown.flatMap((s: { cues: { id: string }[] }) => s.cues.map(c => c.id));
+    expect(ids).toHaveLength(200);
+    expect(new Set(ids).size).toBe(200);
+    expect(data.rundown[49].cues[3].values[0].text).toBe('ضيف 49/3');
+    expect((await get(data.snapshot).expect(200)).body.data.snapshot).toBe(data.snapshot);
+  } finally { close(); }
+});
 
 it('exports only approved visible cues, checks native pins, deduplicates packages and refuses stale snapshots', async () => {
   const { db, dir, close, operator, reviewer, get, candidate, reference, packageSha256, instances, write, cue } = await fixture();
@@ -185,6 +310,7 @@ it('binds a one-use grant to the issuer, HTTPS origin and approved snapshot, eve
     const responses = await Promise.all([redeem(token), redeem(token)]);
     expect(responses.map(r => r.status).sort()).toEqual([200, 410]);
     const result = responses.find(r => r.status === 200)!;
+    expect(result.headers['x-madar-graphics-session']).toBeUndefined();
     expect(result.headers['cache-control']).toContain('no-store');
     expect(result.body).toEqual((await get().query({ includeDocuments: 1 }).expect(200)).body.data);
     await redeem(token).expect(410);
@@ -204,5 +330,66 @@ it('binds a one-use grant to the issuer, HTTPS origin and approved snapshot, eve
     const loggedOut = await mint();
     await operator.post('/api/v1/auth/logout').set(header).send({}).expect(200);
     await redeem(loggedOut).expect(410);
+  } finally { close(); }
+});
+
+it('follows approved revisions only, isolates stations and disconnects from either end without granting air control', async () => {
+  const { app, db, close, operator, get, write, cue } = await fixture();
+  const tls = { ...header, Host: 'desk.example.test', 'X-Forwarded-Proto': 'https' };
+  const browser = { ...tls, Origin: 'https://desk.example.test' };
+  const path = '/api/v1/graphics-control/';
+  const connect = async () => {
+    const { data } = (await get().expect(200)).body;
+    const code = await operator.post('/api/v1/bulletins/' + id + '/ograf-handoff').set(browser)
+      .send({ version: 1, snapshot: data.snapshot, follow: true }).expect(201);
+    const reply = await request(app).post(path + 'redeem').set(tls).send({ token: code.body.token }).expect(200);
+    const token = reply.headers['x-madar-graphics-session'] as string;
+    expect(token).toMatch(/^[a-f0-9]{64}$/);
+    expect(token).not.toEqual(code.body.token);
+    expect(reply.body.purpose).toBe('REHEARSAL_ONLY');
+    expect(JSON.stringify(reply.body)).not.toContain(token);
+    return { token, snapshot: reply.body.snapshot };
+  };
+  const poll = (body: object) => request(app).post(path + 'follow').set(tls).send(body);
+  try {
+    const one = await connect();
+    await poll({ ...one, bulletinId: 'other' }).expect(400);
+    await poll(one).expect(204);
+    await poll(one).expect(429);
+    const two = await connect();
+    await poll(one).expect(410);
+    write({ rank: 1, ografInstances: [cue('نسخة معدلة', 0)] });
+    const res = await poll(two).expect(200);
+    expect(res.body.rundown.map((s: {storyId: string}) => s.storyId)).toEqual(['story','first']);
+    expect(res.body.rundown[0].cues[0].values[0].text).toBe('نسخة معدلة');
+    expect(res.body.snapshot).not.toEqual(two.snapshot);
+    await request(app).post(path + 'disconnect').set(tls).send({ token: two.token }).expect(204);
+    await poll(two).expect(410);
+    const three = await connect();
+    await operator.post('/api/v1/bulletins/' + id + '/ograf-disconnect').set(browser).send({}).expect(200, { revoked: 1 });
+    await poll(three).expect(410);
+    const four = await connect();
+    const user = db.getRow('users', (await operator.get('/api/v1/auth/me')).body.user.id)!;
+    db.writeRow('users', user.id, { ...user.d, stationId: 'other' }, user.p, null);
+    await poll(four).expect(410);
+    db.writeRow('users', user.id, user.d, user.p, null);
+    const five = await connect();
+    db.writeRow('users', user.id, { ...user.d, customPermissions: ['!media.view'] }, user.p, null);
+    await poll(five).expect(403);
+    db.writeRow('users', user.id, user.d, user.p, null);
+    await poll(five).expect(410);
+    const six = await connect();
+    const time = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 4 * 3600_000 + 1);
+    try { await poll(six).expect(410); } finally { time.mockRestore(); }
+    const seven = await connect();
+    write({ status: 'DRAFT' });
+    const remaining = await poll(seven).expect(200);
+    expect(remaining.body.rundown.map((s: {storyId:string}) => s.storyId)).toEqual(['first']);
+    const last = await connect();
+    const first = db.getRow('bulletinStories','first')!;
+    db.writeRow('bulletinStories', 'first', { ...first.d, killed: true }, first.p, null);
+    await poll(last).expect(409);
+    await operator.post('/api/v1/auth/logout').set(header).send({}).expect(200);
+    await poll(last).expect(410);
   } finally { close(); }
 });

@@ -3,8 +3,17 @@ import { assignedWorkOnly } from '../../shared/assignedWork';
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
 import type { User } from '../../types';
 
-// A focused media route, never an independently assignable screen.
-export const GRAPHICS_STUDIO_NAV = 'media/graphics-studio';
+export { AUTO_GRAPHICS_NAV, GRAPHICS_CONTROL_NAV, GRAPHICS_STUDIO_NAV } from '../../shared/navigation';
+
+export function canOpenGraphicsControl(user?: User) {
+  return !!user?.stationId && !!user.departmentId && !!graphicsStudioNavigation(user) &&
+    RbacService.canOpenScreen(user, 'bulletins') && RbacService.hasPermission(user, 'rundown.view');
+}
+
+export function canCreateInfographics(user?: User) {
+  return !!user && RbacService.canOpenScreen(user, 'media') && RbacService.hasPermission(user, 'media.view') &&
+    RbacService.hasPermission(user, 'media.upload') && !assignedWorkOnly(permission => RbacService.hasPermission(user, permission));
+}
 
 export function graphicsStudioNavigation(user?: User) {
   if (!user || import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'false' ||

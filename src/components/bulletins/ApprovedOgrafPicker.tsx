@@ -24,7 +24,7 @@ export function ApprovedOgrafPicker({ value, onChange, editable, instances }: {
   }, [editable, retry]);
 
   const selected = list?.find(item => item.id === value?.candidateId && item.revision === value.revision);
-  return <><fieldset className="min-w-0 space-y-2 rounded-xl border border-slate-200 p-3">
+  return <><fieldset className={'min-w-0 space-y-2 rounded-xl border border-slate-200 p-3 ' + (instances?.workspace ? 'order-last' : '')}>
     <legend className="px-1 text-xs font-bold text-slate-700">قوالب استوديو الجرافيك</legend>
     {editable && <label className="block text-xs font-bold text-slate-700">
       قالب من مكتبة الجرافيك المعتمدة
@@ -50,7 +50,7 @@ export function ApprovedOgrafPicker({ value, onChange, editable, instances }: {
     {!editable && value && <p className="text-xs text-slate-600">قالب مثبت · مراجعة {value.revision}</p>}
     <p className="text-xs text-slate-600">يحفظ الاختيار إصدار القالب ثابتًا ولا يعرضه على الهواء.</p>
   </fieldset>
-  {instances && (editable || instances.items.length > 0) &&
+  {instances && (editable || instances.items.length > 0 || instances.primaryCue) &&
     <OgrafInstancesEditor {...instances} editable={editable} list={list} />}
   </>;
 }

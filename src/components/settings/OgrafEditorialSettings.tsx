@@ -110,6 +110,7 @@ export function OgrafEditorialSettings() {
           </select>
         </label>
       </div>
+      <p className="text-xs text-slate-700">عند إضافة عنصر، ينسخ مدار القيمة المتاحة في المادة. يتوفر عنوان النشرة في القصص، وبيانات الحلقة في فقراتها، واسم المراسل في التقرير المكلّف به. تظل القيم المحفوظة كما هي عند تعديل المصدر.</p>
       <div className="grid gap-3 sm:grid-cols-2">
         {fields.map(field => <label key={field.key} className="min-w-0">مصدر حقل {field.label}
           <select className={input} value={draft.mappings.find(item => item.key === field.key)?.source ?? ''}

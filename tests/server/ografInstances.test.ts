@@ -4,6 +4,7 @@ import { importStudioLayers } from '../../src/shared/ografStudioImport';
 import { expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import { normalizeInstances } from '../../src/server/ografInstances';
+import { checkBulletinOgrafUsage } from '../../src/server/bulletinOgrafUsage';
 import { ografInstancesSchema, ografTimingError } from '../../src/shared/ografInstances';
 import { ografRevisionChanged } from '../../src/shared/ografStory';
 import type { BulletinStory } from '../../src/shared/bulletins';
@@ -49,6 +50,23 @@ it('preserves omitted appearances, rejects copied files and duplicates, and inva
   expect(ografTimingError([item(), { ...item(), hidden: true }])).toBeNull();
   expect(ografTimingError([item(), { ...item(), startMs: 3000 }], 6)).toBeNull();
   expect(ografTimingError([item()], 2)).toContain('نهاية');
+});
+
+it('rejects overlaps with the implicit primary layer on save, legacy writes and bundle export', async () => {
+  const timing = { mode: 'timed' as const, inMs: 3000, outMs: 5000, uploadId: 'video', values: [] };
+  const extra = { ...item(0), startMs: 4999 };
+  const before = { approvedOgraf: reference, approvedOgrafUsage: timing, ografInstances: [item(0)] } as BulletinStory;
+  const save = (after: Partial<BulletinStory>) => checkBulletinOgrafUsage({} as never, {} as never, true, undefined,
+    before, { approvedOgraf: reference, ...after } as BulletinStory);
+  expect(() => save({ ografInstances: [extra] })).toThrow('القالب الأساسي على الطبقة 0');
+  expect(() => save({ approvedOgrafUsage: { ...timing, inMs: 2999 } })).toThrow('القالب الأساسي على الطبقة 0');
+  const loader = vi.fn();
+  await expect(buildRundownBundle([{ ...before, ografInstances: [extra] }], new AbortController().signal, loader))
+    .rejects.toThrow('القالب الأساسي على الطبقة 0');
+  expect(loader).not.toHaveBeenCalled();
+  expect(ografTimingError([item(0), { ...item(0), startMs: 5000 }, { ...extra, hidden: true },
+    { ...extra, layer: 1 }, { ...extra, startMs: undefined }], 8, timing)).toBeNull();
+  expect(ografTimingError([extra], 8, { mode: 'static' })).toBeNull();
 });
 
 it('bundles 100 three-design stories as exactly 3 verified files with 300 independent cues and excludes hidden or floated content', async () => {

@@ -6,17 +6,27 @@ export const ografCanvasSizes = {
 
 type AspectRatio = keyof typeof ografCanvasSizes;
 export type GraphicEntrance = 'fade' | 'slideRight' | 'slideUp' | 'reveal';
+export type GraphicEasing = 'linear' | 'smooth' | 'easeOut';
+export type GraphicKeyframe = { at: number; x: number; y: number; opacity: number };
 type LayerBase = {
   id: string; x: number; y: number; width: number; height: number;
   startMs: number; endMs: number;
   entrance?: GraphicEntrance;
   entranceMs?: number;
+  exit?: GraphicEntrance;
+  exitMs?: number;
+  easing?: GraphicEasing;
+  opacity?: number;
+  group?: string;
+  locked?: boolean;
+  frames?: GraphicKeyframe[];
 };
 export type OgrafTemplateLayer = LayerBase & (
   | { kind: 'shape'; color: string }
   | { kind: 'image'; mediaId: string }
   | { kind: 'logo'; png: string }
-  | { kind: 'text'; value: string; field?: string; color: string; fontSize: number; alignment: 'left' | 'center' | 'right'; direction: 'ltr' | 'rtl' }
+  | { kind: 'text'; value: string; field?: string; fieldLabel?: string; fieldMin?: number; fieldMax?: number; fieldRequired?: boolean;
+      color: string; fontSize: number; alignment: 'left' | 'center' | 'right'; direction: 'ltr' | 'rtl' }
 );
 export type OgrafTemplateDocument = {
   schemaVersion: 1; name: string; aspectRatio: AspectRatio; layers: OgrafTemplateLayer[];
@@ -50,7 +60,9 @@ function integer(input: unknown, lo: number, hi: number, label: string): number 
   return input;
 }
 
-const baseKeys = ['kind', 'id', 'x', 'y', 'width', 'height', 'startMs', 'endMs', 'entrance', 'entranceMs'];
+const baseKeys = ['kind', 'id', 'x', 'y', 'width', 'height', 'startMs', 'endMs', 'entrance', 'entranceMs',
+  'exit', 'exitMs', 'easing', 'opacity', 'group', 'locked', 'frames'];
+const fieldKeys = ['fieldMin', 'fieldMax', 'fieldLabel', 'fieldRequired'];
 
 // A small, local raster only. No URLs, SVG, scripts or remote media identifiers.
 function graphicLogo(input: unknown) {
@@ -81,14 +93,37 @@ function layer(input: unknown, canvas: { width: number; height: number }): Ograf
   const entrance = value.entrance;
   if (entrance !== undefined && entrance !== 'fade' && entrance !== 'slideRight' && entrance !== 'slideUp' && entrance !== 'reveal') return invalid('حركة الطبقة');
   if (entrance === undefined && value.entranceMs !== undefined) return invalid('مدة الحركة');
-  const base = {
+  const { exit, easing, locked } = value;
+  if (exit !== undefined && exit !== 'fade' && exit !== 'slideRight' && exit !== 'slideUp' && exit !== 'reveal') return invalid('حركة الخروج');
+  if (exit === undefined && value.exitMs !== undefined) return invalid('مدة الخروج');
+  if (easing !== undefined && easing !== 'linear' && easing !== 'smooth' && easing !== 'easeOut') return invalid('تسارع الحركة');
+  if (locked !== undefined && typeof locked !== 'boolean') return invalid('قفل الطبقة');
+  const base: LayerBase = {
     id: pattern(value.id, /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, 'معرّف الطبقة'),
     x, y, startMs,
     ...(entrance && { entrance: entrance as GraphicEntrance, entranceMs: integer(value.entranceMs, 80, 3000, 'مدة الحركة') }),
+    ...(exit && { exit: exit as GraphicEntrance, exitMs: integer(value.exitMs, 80, 3000, 'مدة الخروج') }),
+    ...(easing && { easing: easing as GraphicEasing }),
+    ...(locked !== undefined && { locked: locked as boolean }),
+    ...(value.opacity !== undefined && { opacity: integer(value.opacity, 0, 100, 'عتامة الطبقة') }),
+    ...(value.group !== undefined && { group: pattern(value.group, /^[A-Za-z0-9_-]{1,64}$/, 'مجموعة الطبقات') }),
     width: integer(value.width, 1, canvas.width - x, 'العرض'),
     height: integer(value.height, 1, canvas.height - y, 'الارتفاع'),
     endMs: integer(value.endMs, startMs + 1, 86_400_000, 'وقت الاختفاء'),
   };
+  if (base.exitMs && (base.entranceMs ?? 0) + base.exitMs > base.endMs - startMs) return invalid('تداخل حركتي الدخول والخروج');
+  if (value.frames !== undefined) {
+    if (!Array.isArray(value.frames) || !value.frames.length || value.frames.length > 12) return invalid('عدد نقاط الحركة');
+    let previous = 0;
+    base.frames = value.frames.map(entry => {
+      const frame = record(entry);
+      keys(frame, ['at', 'x', 'y', 'opacity']);
+      previous = integer(frame.at, previous + 1, 100, 'توقيت نقطة الحركة');
+      return { at: previous, x: integer(frame.x, 0, canvas.width - base.width, 'موضع نقطة الحركة'),
+        y: integer(frame.y, 0, canvas.height - base.height, 'موضع نقطة الحركة'),
+        opacity: integer(frame.opacity, 0, 100, 'عتامة نقطة الحركة') };
+    });
+  }
   const color = () => pattern(value.color, /^#[0-9a-fA-F]{6}$/, 'اللون');
   switch (value.kind) {
     case 'logo':
@@ -101,12 +136,20 @@ function layer(input: unknown, canvas: { width: number; height: number }): Ograf
       keys(value, [...baseKeys, 'mediaId']);
       return { ...base, kind: value.kind, mediaId: pattern(value.mediaId, /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, 'مادة من المكتبة') };
     case 'text': {
-      keys(value, [...baseKeys, 'value', 'field', 'color', 'fontSize', 'alignment', 'direction']);
+      keys(value, [...baseKeys, ...fieldKeys, 'value', 'field', 'color', 'fontSize', 'alignment', 'direction']);
       const { alignment, direction } = value;
       if (alignment !== 'left' && alignment !== 'center' && alignment !== 'right') return invalid('المحاذاة');
       if (direction !== 'rtl' && direction !== 'ltr') return invalid('اتجاه النص');
       const field = value.field === undefined ? undefined : pattern(value.field, /^[A-Za-z][A-Za-z0-9_]{0,31}$/, 'حقل التحرير');
+      if (!field && fieldKeys.some(key => value[key] !== undefined)) return invalid('خصائص حقل غير مرتبط');
+      if (value.fieldRequired !== undefined && typeof value.fieldRequired !== 'boolean') return invalid('إلزام الحقل');
+      const min = value.fieldMin === undefined ? 1 : integer(value.fieldMin, 0, 240, 'الحد الأدنى للحقل');
+      const max = value.fieldMax === undefined ? 240 : integer(value.fieldMax, 1, 240, 'الحد الأعلى للحقل');
+      if (min > max) return invalid('حدود الحقل');
       return { ...base, kind: value.kind, value: text(value.value, 240, 'النص'), ...(field === undefined ? {} : { field }),
+        ...(value.fieldLabel !== undefined && { fieldLabel: text(value.fieldLabel, 80, 'تسمية الحقل') }),
+        ...(value.fieldMin !== undefined && { fieldMin: min }), ...(value.fieldMax !== undefined && { fieldMax: max }),
+        ...(value.fieldRequired !== undefined && { fieldRequired: value.fieldRequired as boolean }),
         color: color(), fontSize: integer(value.fontSize, 8, 240, 'حجم الخط'), alignment, direction };
     }
     default: return invalid('نوع الطبقة');
@@ -121,8 +164,14 @@ export function parseOgrafTemplateDocument(input: unknown): OgrafTemplateDocumen
   if (aspectRatio !== '16:9' && aspectRatio !== '9:16') return invalid('نسبة أبعاد اللوحة');
   if (!Array.isArray(value.layers) || value.layers.length > 48) return invalid('عدد الطبقات');
   const ids = new Set<string>();
+  const bindings = new Map<string, string>();
   const layers = value.layers.map(item => {
     const result = layer(item, ografCanvasSizes[aspectRatio]);
+    if (result.kind === 'text' && result.field) {
+      const contract = JSON.stringify([result.fieldMin ?? 1, result.fieldMax ?? 240, result.fieldRequired ?? true, result.fieldLabel]);
+      if (bindings.has(result.field) && bindings.get(result.field) !== contract) return invalid('تعارض خصائص الحقل المشترك');
+      bindings.set(result.field, contract);
+    }
     if (ids.has(result.id)) return invalid('معرّف طبقة مكرر');
     ids.add(result.id);
     return result;

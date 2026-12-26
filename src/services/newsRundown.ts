@@ -5,6 +5,7 @@ import { routeToPath } from './router';
 import { isApprover, plainText, readSeconds, validClipUrl } from '../shared/bulletins';
 import { totalVideoSeconds, videoLines, videosOf } from '../shared/newsVideos';
 import type { NewsItem, User } from '../types';
+import { chooseNewsGraphics, hasNewsGraphics } from './newsRundownGraphics';
 
 import { PULLABLE_NEWS } from '../shared/newsRundown';
 export { PULLABLE_NEWS };
@@ -16,7 +17,7 @@ export const anchorCopyFromNews = (n: { summary?: string; content?: string }) =>
   return plainText(n.content || '').split('\n').find((l) => l.trim()) || '';
 };
 
-export function pullNewsIntoBulletin(n: NewsItem, bulletinId: string) {
+export async function pullNewsIntoBulletin(n: NewsItem, bulletinId: string, active: () => boolean) {
   const media = apiService.getMedia();
   const clips = videosOf(n);
   // The story's own clips (in order) come first; otherwise a video attached to it.
@@ -24,6 +25,10 @@ export function pullNewsIntoBulletin(n: NewsItem, bulletinId: string) {
   const attached = (n.mediaIds || []).map((id) => media.find((m) => m.id === id)).find((m) => m?.mediaType === 'VIDEO');
   const video = firstLibrary ? media.find((m) => m.id === firstLibrary.mediaId) : attached;
   const clipTotal = totalVideoSeconds(clips);
+  const clipSeconds = clipTotal || (video?.durationSeconds ? Math.round(video.durationSeconds) : undefined);
+  const graphics = hasNewsGraphics(n) ? await chooseNewsGraphics(n, 'bulletins', bulletinId, clipSeconds, () =>
+    active() && rundownTargets(apiService.getCurrentUser(), 'bulletins').some(t => t.id === bulletinId) &&
+    !apiService.getBulletinStories(bulletinId).some(s => s.newsId === n.id && !s.killed)) : {};
   const notes = clips.length
     ? `مقاطع الفيديو بالترتيب:\n${videoLines(clips, (id) => {
         const m: any = media.find((x) => x.id === id);
@@ -41,7 +46,10 @@ export function pullNewsIntoBulletin(n: NewsItem, bulletinId: string) {
     newsSourceSnapshot: anchorCopyFromNews(n),
     clipMediaId: video?.id,
     clipUrl: !video && clips.length === 1 && clips[0].kind === 'link' && validClipUrl(clips[0].url) ? clips[0].url : undefined,
-    clipSeconds: clipTotal || (video?.durationSeconds ? Math.round(video.durationSeconds) : undefined),
+    clipSeconds,
+    ...(graphics.approvedOgrafUsage && { approvedOgraf: graphics.approvedOgraf,
+      approvedOgrafUsage: { mode: 'static' as const, values: graphics.approvedOgrafUsage.values } }),
+    ...(graphics.ografInstances && { ografInstances: graphics.ografInstances }),
     directorNotes: notes,
     status: 'DRAFT',
   });
@@ -94,7 +102,7 @@ export async function addNewsToRundown(news: NewsItem, target: RundownTarget, id
   };
   if (target === 'bulletins') {
     const prior = apiService.getBulletinStories(id).find(s => s.newsId === source.id && !s.killed);
-    const story = prior ?? pullNewsIntoBulletin(source, id);
+    const story = prior ?? await pullNewsIntoBulletin(source, id, current);
     const saved = await confirm('bulletinStories', story.id);
     if (saved.newsId !== source.id || saved.bulletinId !== id || saved.killed) throw new Error('تغيّر ارتباط القصة. راجع النشرة.');
     return { existing: !!prior, path: routeToPath({ nav: 'bulletins', bulletinId: id, bulletinStoryId: story.id }) };
@@ -103,9 +111,14 @@ export async function addNewsToRundown(news: NewsItem, target: RundownTarget, id
   if (!episode || dataStore.hasPendingWrite('episodes', id)) throw new Error('انتظر تأكيد حفظ الحلقة ثم أعد المحاولة.');
   const prior = episode.rundown?.find(s => s.newsId === source.id);
   const scriptText = anchorCopyFromNews(source);
+  const durationSeconds = Math.max(1, readSeconds(scriptText));
+  const graphics = !prior && hasNewsGraphics(source) ? await chooseNewsGraphics(source, target, id, durationSeconds, () =>
+    current() && !dataStore.hasPendingWrite('episodes', id) &&
+    rundownTargets(apiService.getCurrentUser(), target).some(t => t.id === id) &&
+    !apiService.getEpisodeById(id)?.rundown?.some(segment => segment.newsId === source.id)) : {};
   const segment = prior ?? apiService.addRundownSegment(id, {
     segmentType: 'NEWS_ITEM', newsId: source.id, newsTitle: source.title, title: source.shortTitle || source.title,
-    scriptText, durationSeconds: Math.max(1, readSeconds(scriptText)),
+    scriptText, durationSeconds, ...graphics,
   }).rundown?.find(s => s.newsId === source.id);
   const saved = await confirm('episodes', id);
   if (!segment || !saved.rundown?.some((s: { id: string; newsId?: string }) => s.id === segment.id && s.newsId === source.id)) {

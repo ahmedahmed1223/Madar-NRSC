@@ -46,6 +46,7 @@ import { newsDeliveryRouter } from './newsDelivery';
 import { graphicsStudioDraftsRouter } from './graphicsStudioDraftsRouter';
 import { ografRundown } from './ografRundown';
 import { ografHandoff } from './ografHandoff';
+import { ografDevices } from './ografDevices';
 import { graphicsStudioSettingsRouter } from './graphicsStudioSettings';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
@@ -579,6 +580,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/media-projects', mediaProjectsRouter(db));
   if (config.experimentalGraphicsStudioDrafts) {
     app.use('/api/v1', ografHandoff(db, config));
+    app.use('/api/v1/graphics-control/devices', ografDevices(db));
     app.get('/api/v1/bulletins/:id/ograf-rundown', requireAuth, requireModule('bulletins'), requireModule('media'),
       requirePermission('rundown.view'), requirePermission('media.view'), ografRundown(db));
     app.use('/api/v1/graphics-studio/settings', graphicsStudioSettingsRouter(db, config.graphicsStudioUrl, config.graphicsWorkerQueue,

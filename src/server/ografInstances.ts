@@ -1,4 +1,4 @@
-import { ografInstancesSchema, ografTimingError, sameOgrafInstances, type OgrafInstance } from '../shared/ografInstances';
+import { ografInstancesSchema, ografTimingError, sameOgrafInstances, type OgrafInstance, type PrimaryTiming } from '../shared/ografInstances';
 import { ografEditorialValuesMatch } from '../shared/ografEditorialFields';
 import { sameApprovedOgrafReference } from '../shared/ografStory';
 import type { AuthContext } from './auth';
@@ -10,7 +10,7 @@ type RecordWithGraphics = { ografInstances?: OgrafInstance[] };
 
 // An absent array means "legacy client". Only an explicit [] removes all appearances.
 export function normalizeInstances(before: RecordWithGraphics | null | undefined, after: RecordWithGraphics,
-  durationSeconds?: number) {
+  durationSeconds?: number, primary?: PrimaryTiming) {
   if (!Object.hasOwn(after, 'ografInstances')) {
     if (before?.ografInstances?.length) after.ografInstances = before.ografInstances;
   } else {
@@ -18,7 +18,7 @@ export function normalizeInstances(before: RecordWithGraphics | null | undefined
     if (!parsed.success) throw new SyncReject('INVALID', 'راجع معرّفات عناصر الجرافيك وحقولها. يمكن إضافة ٥٠ عنصرًا لكل مادة.');
     after.ografInstances = parsed.data;
   }
-  const timing = ografTimingError(after.ografInstances ?? [], durationSeconds);
+  const timing = ografTimingError(after.ografInstances ?? [], durationSeconds, primary);
   if (timing) throw new SyncReject('INVALID', timing);
   return !sameOgrafInstances(before?.ografInstances, after.ografInstances);
 }

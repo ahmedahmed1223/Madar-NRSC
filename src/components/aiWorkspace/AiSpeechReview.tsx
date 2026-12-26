@@ -4,16 +4,17 @@ import { aiAttemptPoints } from '../../shared/aiPoints';
 
 type Review = { text: string; model: string; voice: string; requestKey: string; confirmation: string; maximum: string };
 
-export function AiSpeechReview({ threadId, outputId, onAttempt }: {
+export function AiSpeechReview({ threadId, outputId, onAttempt, onUseAudio }: {
   threadId: string; outputId: string; onAttempt?: () => void;
+  onUseAudio?: (file: File, text: string) => void;
 }) {
   const [review, setReview] = useState<Review>();
-  const [audio, setAudio] = useState<string>();
+  const [audio, setAudio] = useState<{ url: string; blob: Blob; text: string }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => () => { if (audio) URL.revokeObjectURL(audio); }, [audio]);
+  useEffect(() => () => { if (audio) URL.revokeObjectURL(audio.url); }, [audio]);
   async function send() {
     if (request.current) return;
     const controller = new AbortController();
@@ -34,7 +35,8 @@ export function AiSpeechReview({ threadId, outputId, onAttempt }: {
         action: 'speak', turnId, requestKey: review.requestKey, confirmation: review.confirmation, consent: true,
       } });
       const blob = await response.blob();
-      if (!controller.signal.aborted) setAudio(URL.createObjectURL(blob));
+      if (blob.type.split(';')[0] !== 'audio/mpeg' || !blob.size || blob.size > 4 * 1024 * 1024) throw new Error();
+      if (!controller.signal.aborted) setAudio({ url: URL.createObjectURL(blob), blob, text: review.text });
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof ApiError ? cause.message : 'تعذّر إكمال الطلب. راجع الرصيد قبل إعادة المحاولة.');
     } finally {
@@ -54,7 +56,11 @@ export function AiSpeechReview({ threadId, outputId, onAttempt }: {
     </>}
     {audio ? <>
       <p>صوت مولّد بالذكاء الاصطناعي</p>
-      <audio className="w-full" controls src={audio} aria-label="الرد بصوت اصطناعي" />
+      <audio className="w-full" controls src={audio.url} aria-label="الرد بصوت اصطناعي" />
+      {onUseAudio && <button type="button" className="ag-primary me-2 min-h-11" onClick={() =>
+        onUseAudio(new File([audio.blob], 'madar-narration.mp3', { type: 'audio/mpeg' }), audio.text)}>
+        استخدام الصوت والنص في الفيديو
+      </button>}
       <button type="button" className="min-h-11 underline" onClick={() => setAudio(undefined)}>إزالة الصوت</button>
     </> : <button type="button" className="min-h-11 font-bold underline" disabled={busy} onClick={() => void send()}>
       {busy ? 'جارٍ المعالجة…' : review ? 'أوافق على الإرسال لهذه القراءة فقط' : 'مراجعة القراءة الصوتية عبر OpenAI'}

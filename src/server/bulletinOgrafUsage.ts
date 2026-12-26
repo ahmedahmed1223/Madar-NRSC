@@ -9,6 +9,7 @@ import { approvedEditorialFieldsForTarget, canAttachApprovedOgraf, storedEditori
 import { canRead } from './policy';
 import { SyncReject } from './syncStampers';
 import { normalizeInstances, verifyInstances } from './ografInstances';
+import { anchorIssue, scriptCues } from '../shared/ografScript';
 
 type Target = { id: string; deletedAt?: unknown; stationId?: unknown; ownerStationId?: unknown; status?: unknown };
 const invalid = 'راجع قالب الجرافيك وحقوله وتوقيته قبل حفظ القصة.';
@@ -23,7 +24,11 @@ export function checkBulletinOgrafUsage(db: NewsroomDatabase, auth: AuthContext,
   if (parsed && (!parsed.success || !after.approvedOgraf)) throw new SyncReject('INVALID', invalid);
   if (parsed?.success) after.approvedOgrafUsage = parsed.data;
 
-  normalizeInstances(before, after, after.clipSeconds || after.manualSeconds);
+  normalizeInstances(before, after, after.clipSeconds || after.manualSeconds, after.approvedOgrafUsage);
+  if (after.status === 'APPROVED' && after.ografInstances?.some(item => item.scriptAnchor)) {
+    const issue = anchorIssue(after.ografInstances, scriptCues(after.script ?? ''));
+    if (issue) throw new SyncReject('INVALID', issue);
+  }
   const changing = !before || ografRevisionChanged(before, after);
   const moving = before?.bulletinId !== after.bulletinId || Boolean(before?.killed || before?.deletedAt);
   const deciding = after.status !== before?.status || after.status === 'APPROVED' && Boolean(before?.approvals?.length);

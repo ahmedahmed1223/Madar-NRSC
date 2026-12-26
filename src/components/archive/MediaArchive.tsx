@@ -422,9 +422,9 @@ function Browser({ caps, attach, collect, overview, editorial }: {
     <div className={'grid min-w-0 items-start gap-4' + (chosen && !!visibleItems.length ? ' @3xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] @7xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]' : '')}>
     <div className="min-w-0 space-y-2">
     {!!visibleItems.length && <ul aria-label="نتائج الأرشيف" className="min-w-0 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
-      {visibleItems.map(item => 'kind' in item ? <li key={item.id} className={'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-3 py-2 @xl:flex' + (chosen?.id === item.id ? ' bg-blue-50' : '')}>
+      {visibleItems.map((item, index) => 'kind' in item ? <li key={item.id} className={'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-3 py-2 @xl:flex' + (chosen?.id === item.id ? ' bg-blue-50' : '')}>
         {item.kind === 'folder' ? <span className="grid h-12 w-20 shrink-0 place-items-center rounded-md bg-slate-100 text-slate-500"><Folder size={20} aria-hidden="true" /></span> :
-          <ArchiveThumbnail key={item.id} src={thumbnailFor(item.material ?? item, item.material?.materialId ?? item.id, !item.material)}
+          <ArchiveThumbnail key={item.id} eager={index < 2} src={thumbnailFor(item.material ?? item, item.material?.materialId ?? item.id, !item.material)}
             kind={archiveMediaKind(item.material ?? item, item.name)} />}
         <span className="min-w-0 flex-1 wrap-anywhere font-semibold">{item.name}
           {item.relativePath !== item.name && <small className="block font-normal text-slate-600" dir="auto">{item.relativePath}</small>}
@@ -448,7 +448,7 @@ function Browser({ caps, attach, collect, overview, editorial }: {
         }}>{item.kind === 'folder' ? <><Folder size={15} aria-hidden="true" />فتح المجلد</> : <><Film size={15} aria-hidden="true" />معاينة</>}</button>
       </li> : <li key={item.materialId} className={'space-y-2 px-3 py-2' + (chosen?.id === item.materialId ? ' bg-blue-50' : '')}>
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 @xl:flex">
-          <ArchiveThumbnail src={thumbnailFor(item, item.materialId)} kind={archiveMediaKind(item, item.title)} />
+          <ArchiveThumbnail eager={index < 2} src={thumbnailFor(item, item.materialId)} kind={archiveMediaKind(item, item.title)} />
           <span className="min-w-0 flex-1 wrap-anywhere font-semibold">{item.title}</span>
           <div className="grid gap-0.5 text-xs text-slate-600">
             <span>{item.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</span>

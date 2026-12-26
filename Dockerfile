@@ -2,10 +2,10 @@
 
 # The portable player is built in isolation. Neither Mono nor the compiler ships in Madar.
 FROM debian:trixie-slim AS graphics-control
-RUN apt-get update && apt-get install -y --no-install-recommends mono-mcs libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil libmono-system-drawing4.0-cil
+RUN apt-get update && apt-get install -y --no-install-recommends mono-mcs libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil libmono-system-drawing4.0-cil libmono-system-security4.0-cil
 WORKDIR /player
 COPY tools/graphics-control/*.cs ./
-RUN mcs -langversion:5 -target:winexe -optimize+ -out:MadarGraphics.exe -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions *.cs
+RUN mcs -langversion:5 -target:winexe -optimize+ -out:MadarGraphics.exe -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions -r:System.Security *.cs
 
 # ---- Build: compile the SPA and bundle the server --------------------------
 FROM node:26.13.1-trixie-slim AS build

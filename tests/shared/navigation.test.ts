@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { NAV_SECTIONS, defaultFolded, sectionOfScreen, sectionOrderFor } from '../../src/shared/navigation';
+import { NAV_SECTIONS, defaultFolded, mergeSectionOrder, sectionOfScreen, sectionOrderFor } from '../../src/shared/navigation';
 import { ASSIGNABLE_SCREENS } from '../../src/shared/screens';
 import { QUICK_SCREENS } from '../../src/shared/commandPalette';
 
 describe('navigation rail', () => {
   it('puts «عملي» first for everyone and administration last for staff', () => {
-    expect(sectionOrderFor({ role: 'REPORTER' })).toEqual(['work', 'newsroom', 'programs', 'resources', 'air', 'admin', 'archive', 'system', 'help']);
-    expect(sectionOrderFor({ role: 'DIRECTOR' })).toEqual(['work', 'air', 'programs', 'newsroom', 'resources', 'admin', 'archive', 'system', 'help']);
-    expect(sectionOrderFor({ role: 'MONTAGE' })).toEqual(['work', 'resources', 'newsroom', 'programs', 'air', 'admin', 'archive', 'system', 'help']);
+    expect(sectionOrderFor({ role: 'REPORTER' })).toEqual(['work', 'newsroom', 'programs', 'resources', 'graphics', 'air', 'admin', 'archive', 'system', 'help']);
+    expect(sectionOrderFor({ role: 'DIRECTOR' })).toEqual(['work', 'air', 'programs', 'newsroom', 'resources', 'graphics', 'admin', 'archive', 'system', 'help']);
+    expect(sectionOrderFor({ role: 'MONTAGE' })).toEqual(['work', 'resources', 'graphics', 'newsroom', 'programs', 'air', 'admin', 'archive', 'system', 'help']);
     expect(sectionOrderFor({ role: 'PREPARER' })[1]).toBe('programs');
   });
 
@@ -22,8 +22,19 @@ describe('navigation rail', () => {
   });
 
   it('folds everything after the two main domains at first', () => {
-    expect(defaultFolded(sectionOrderFor({ role: 'REPORTER' }))).toEqual(['resources', 'air', 'admin', 'archive', 'system', 'help']);
-    expect(defaultFolded(sectionOrderFor({ role: 'ADMIN' }))).toEqual(['programs', 'resources', 'air', 'archive', 'system', 'help']);
+    expect(defaultFolded(sectionOrderFor({ role: 'REPORTER' }))).toEqual(['resources', 'graphics', 'air', 'admin', 'archive', 'system', 'help']);
+    expect(defaultFolded(sectionOrderFor({ role: 'ADMIN' }))).toEqual(['programs', 'resources', 'graphics', 'air', 'archive', 'system', 'help']);
+  });
+
+  it('groups Madar graphics without moving the existing newsroom or changing a saved order', () => {
+    for (const focus of ['graphics-studio', 'graphics-control', 'auto-graphics']) {
+      expect(sectionOfScreen('media/' + focus)).toBe('graphics');
+    }
+    expect(sectionOfScreen('breaking')).toBe('newsroom');
+    expect(sectionOfScreen('media')).toBe('resources');
+    const order = sectionOrderFor({ role: 'DIRECTOR' });
+    expect(mergeSectionOrder(order, ['work', 'resources', 'air']).slice(0, 4)).toEqual(['work', 'resources', 'graphics', 'air']);
+    expect(mergeSectionOrder(order, ['work', 'graphics', 'air', 'resources']).slice(0, 4)).toEqual(['work', 'graphics', 'air', 'resources']);
   });
 
   it('places every screen in exactly one section, and knows where inner pages belong', () => {

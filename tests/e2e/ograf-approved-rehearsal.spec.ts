@@ -2,7 +2,19 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('approved off-air rehearsal uses the pinned fields, updates on command, re-enters and falls back to the poster', async ({ browser }) => {
-  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', {
+  // Rehearsal belongs to a station and department, including with a mocked library.
+  const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
+  const user = collections.users.find((row: { id: string }) => row.id === 'usr-2');
+  const update = await admin.page.request.post('/api/v1/data/sync', {
+    headers: { 'X-NRCS-Client': 'web' },
+    data: { ops: [{ c: 'users', id: user.id, op: 'upsert', baseV: user.v,
+      d: { ...user.d, stationId: 'gaza', departmentId: 'newsroom', role: 'EDITOR',
+        customPermissions: ['media.view', 'bulletins.view', 'bulletins.manage', 'bulletins.edit'] } }] },
+  });
+  expect((await update.json()).results).toMatchObject([{ ok: true }]);
+  await admin.close();
+  const { page, close, errors } = await signIn(browser, user.d.email, {
     serviceWorkers: 'block', viewport: { width: 390, height: 844 },
   });
   const native = '1822ba52-56fc-4954-883e-461a9507d013';
@@ -42,6 +54,7 @@ test('approved off-air rehearsal uses the pinned fields, updates on command, re-
     const picker = editor.getByRole('combobox', { name: 'قالب من مكتبة الجرافيك المعتمدة' });
     const guest = editor.getByRole('textbox', { name: /اسم ضيف البروفة/ });
     const open = editor.getByRole('button', { name: 'بروفة خارج الهواء' });
+    await expect(picker).toBeVisible();
     await picker.selectOption(native);
     await expect(guest).toBeVisible();
     expect(requests.some(path => path.includes('/rehearsal/'))).toBe(false);

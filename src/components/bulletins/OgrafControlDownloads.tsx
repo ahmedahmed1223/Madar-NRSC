@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, FileDown, MonitorDown, Send, X } from 'lucide-react';
 import { dataStore } from '../../services/dataStore';
 import { copyTextToClipboard } from '../../services/clipboard';
-import { controlRundownFile, controlWindowsFile, issueControlCode, saveControlFile } from '../../services/ografControlDownloads';
-import { nextApprovalStep, type Bulletin, type BulletinStory } from '../../shared/bulletins';
+import { controlRundownFile, controlWindowsFile, issueControlCode, revokeControlFollow, saveControlFile } from '../../services/ografControlDownloads';
+import type { Bulletin, BulletinStory } from '../../shared/bulletins';
+import { rundownTimingIssue, selectOgrafStories } from './ografRundownReadiness';
 
-type Kind = 'rundown' | 'windows' | 'handoff';
+type Kind = 'rundown' | 'windows' | 'handoff' | 'disconnect';
 const style = 'inline-flex min-h-11 sm:min-h-9 min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 [&>svg]:shrink-0';
 const primary = style + ' bg-blue-700 text-white enabled:hover:bg-blue-800 dark:bg-blue-300 dark:text-slate-950 dark:enabled:hover:bg-blue-200';
 const secondary = style + ' border border-slate-300 bg-white text-slate-800 enabled:hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:enabled:hover:bg-slate-800';
@@ -15,6 +16,9 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
   const active = useRef<AbortController | null>(null);
   const [pending, setPending] = useState<Kind>();
   const [error, setError] = useState('');
+  const [follow, setFollow] = useState(false);
+  const [notice, setNotice] = useState('');
+  useEffect(() => { setFollow(false); setNotice(''); }, [bulletin.id]);
   const [handoff, setHandoff] = useState<Awaited<ReturnType<typeof issueControlCode>>>();
   const [seconds, setSeconds] = useState(0);
   const [copyStatus, setCopyStatus] = useState<'copied' | 'manual'>();
@@ -32,9 +36,8 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [handoff]);
-  const approved = stories.filter(story => !story.deletedAt && !story.floated && !story.killed &&
-    story.status === 'APPROVED' && story.approvedAt && story.approvedById && !nextApprovalStep(bulletin, story) &&
-    (story.approvedOgraf || story.ografInstances?.some(item => !item.hidden)));
+  const approved = selectOgrafStories(bulletin, stories);
+  const timingIssue = rundownTimingIssue(approved);
   const cueCount = approved.reduce((sum, story) => sum + (story.approvedOgraf ? 1 : 0)
     + (story.ografInstances?.filter(item => !item.hidden).length ?? 0), 0);
   const secure = typeof window !== 'undefined' && window.location.protocol === 'https:';
@@ -52,8 +55,14 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
     active.current = request;
     setPending(kind);
     setError('');
+    setNotice('');
     try {
-      if (kind === 'windows') {
+      if (kind === 'disconnect') {
+        const result = await revokeControlFollow(bulletin.id, request.signal);
+        request.signal.throwIfAborted();
+        setHandoff(current => current?.follow ? undefined : current);
+        setNotice(result.revoked ? 'أُلغيت متابعة هذه النشرة من جلستك.' : 'لا توجد متابعة نشطة لهذه النشرة من جلستك.');
+      } else if (kind === 'windows') {
         const file = await controlWindowsFile(request.signal);
         request.signal.throwIfAborted();
         saveControlFile(file, 'MadarGraphics.exe');
@@ -70,7 +79,7 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
         if (kind === 'handoff') {
           setHandoff(undefined);
           setCopyStatus(undefined);
-          const next = await issueControlCode(selection, request.signal);
+          const next = await issueControlCode(selection, request.signal, follow);
           request.signal.throwIfAborted();
           if (changed()) throw new Error('تغيّرت النشرة أثناء تجهيز الرمز. راجع القصص ثم أعد التسليم.');
           setHandoff(next);
@@ -95,17 +104,27 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
       <p className="mt-0.5 text-slate-600 dark:text-slate-300">{approved.length
         ? <>القصص المعتمدة بجرافيك <bdi className="font-bold tabular-nums">{approved.length}</bdi> · الظهورات <bdi className="font-bold tabular-nums">{cueCount}</bdi></>
         : 'يتاح الملف عند اعتماد قصة تحتوي على جرافيك ظاهر، ويمكن تسليمها برمز مؤقت.'}</p>
+      {timingIssue && <p role="alert" className="text-rose-700 dark:text-rose-300">{timingIssue}</p>}
     </div>
-    <div className="grid w-full min-w-0 grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap">
-      <button type="button" className={secure && !handoff ? primary : secondary} onClick={() => void download('handoff')}
-        disabled={!approved.length || (!!pending && pending !== 'handoff')} title="لتسليم الجرافيك المعتمد لهذه النشرة مرة واحدة خلال 90 ثانية">
+    <button type="button" className={primary} onClick={() => void download('rundown')}
+      disabled={!approved.length || !!timingIssue || (!!pending && pending !== 'rundown')} title="لفتح القصص المعتمدة وتصاميمها في برنامج الكنترول دون اتصال">
+      {pending === 'rundown' ? <X size={16} aria-hidden /> : <FileDown size={16} aria-hidden />}
+      {pending === 'rundown' ? 'إلغاء تجهيز الملف' : 'تنزيل ملف الكنترول'}
+    </button>
+    {secure && <div className="min-w-0">
+      <label className="flex min-h-9 items-center gap-2 font-bold">
+        <input type="checkbox" checked={follow} disabled={!!pending} onChange={event => {
+          setFollow(event.target.checked); setHandoff(undefined); setNotice('');
+        }} />
+        متابعة تغييرات النشرة
+      </label>
+      {follow && <p className="max-w-80 pb-1 leading-relaxed">يتلقى الكنترول التحديثات المعتمدة حتى ٤ ساعات. إنشاء رمز متابعة جديد يوقف المتابعة السابقة من جلستك. يراجع المشغّل التغييرات قبل تطبيقها.</p>}
+    </div>}
+    <div className="min-w-0">
+      <button type="button" className={secondary} onClick={() => void download('handoff')}
+        disabled={!approved.length || !!timingIssue || (!!pending && pending !== 'handoff')} title={follow ? 'ربط برنامج الكنترول بتحديثات هذه النشرة' : 'لتسليم الجرافيك المعتمد لهذه النشرة مرة واحدة خلال 90 ثانية'}>
         {pending === 'handoff' ? <X size={16} aria-hidden /> : <Send size={16} aria-hidden />}
-        {pending === 'handoff' ? 'إلغاء تجهيز الرمز' : handoff ? 'استبدال رمز التسليم' : 'إنشاء رمز للكنترول'}
-      </button>
-      <button type="button" className={secure ? secondary : primary} onClick={() => void download('rundown')}
-        disabled={!approved.length || (!!pending && pending !== 'rundown')} title="لفتح القصص المعتمدة وتصاميمها في برنامج الكنترول دون اتصال">
-        {pending === 'rundown' ? <X size={16} aria-hidden /> : <FileDown size={16} aria-hidden />}
-        {pending === 'rundown' ? 'إلغاء تجهيز الملف' : 'تنزيل ملف الكنترول'}
+        {pending === 'handoff' ? 'إلغاء تجهيز الرمز' : handoff ? 'استبدال رمز التسليم' : follow ? 'إنشاء رمز متابعة' : 'إنشاء رمز للكنترول'}
       </button>
     </div>
     <button type="button" className={subtle} onClick={() => void download('windows')} disabled={!!pending && pending !== 'windows'}
@@ -113,8 +132,12 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
       {pending === 'windows' ? <X size={16} aria-hidden /> : <MonitorDown size={16} aria-hidden />}
       {pending === 'windows' ? 'إلغاء تنزيل البرنامج' : 'برنامج الكنترول لويندوز'}
     </button>
+    {secure && <button type="button" className={subtle} disabled={!!pending} onClick={() => void download('disconnect')}>إيقاف المتابعة من جلستي</button>}
+    {notice && <span role="status">{notice}</span>}
     {handoff && <div className="flex w-full min-w-0 flex-wrap items-center gap-2 border-t border-slate-200 pt-2 dark:border-slate-700">
-      <p className="w-full leading-relaxed">اختر «استلام من مدار» في برنامج الكنترول والصق الرمز. يستطيع حامله استلام جرافيك «{bulletin.title}» مرة واحدة خلال 90 ثانية.</p>
+      <p className="w-full leading-relaxed">اختر «استلام من مدار» في برنامج الكنترول والصق الرمز. {handoff.follow
+        ? <>يستطيع حامله بدء متابعة جرافيك «{bulletin.title}» خلال 90 ثانية. إخفاء الرمز لا يوقف المتابعة.</>
+        : <>يستطيع حامله استلام جرافيك «{bulletin.title}» مرة واحدة خلال 90 ثانية.</>}</p>
       <button type="button" className={primary} onClick={async event => {
         if (Date.now() >= handoff.deadline) return;
         const trigger = event.currentTarget;

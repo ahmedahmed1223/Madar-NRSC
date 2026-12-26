@@ -13,19 +13,21 @@ type Values = { key: string; text: string }[];
 type Props = ({ draftId: string; candidateId?: never } | { candidateId: string; draftId?: never }) &
   { revision: number; values: Values };
 
-// Sleep between entrances, retain the last frame until Out. Text changes do not restart playback.
+// Sleep between animations, retain the last frame until Out. Text changes do not restart playback.
 function NativePlayback({ document, values }: { document: OgrafTemplateDocument; values: Values }) {
   const [time, setTime] = useState(0);
   useEffect(() => {
     const start = performance.now();
     const end = Math.max(...document.layers.map(layer => layer.endMs));
-    const boundaries = [...new Set(document.layers.flatMap(layer => [layer.startMs, layer.endMs]))].sort((a,b) => a-b);
+    const boundaries = [...new Set(document.layers.flatMap(layer => [layer.startMs, layer.endMs,
+      layer.endMs - (layer.exitMs ?? 0)]))].sort((a,b) => a-b);
     let frame = 0, timer = 0;
     const tick = () => {
       const t = Math.floor(performance.now() - start);
       setTime(Math.min(t, end - 1));
       if (t >= end) return;
-      if (document.layers.some(l => l.entrance && l.startMs <= t && t < Math.min(l.endMs, l.startMs + (l.entranceMs ?? 320)))) {
+      if (document.layers.some(l => l.startMs <= t && t < l.endMs && (l.frames?.length ||
+          (l.entrance && t < l.startMs + (l.entranceMs ?? 320)) || (l.exit && t >= l.endMs - (l.exitMs ?? 0))))) {
         frame = requestAnimationFrame(tick);
       } else {
         const next = boundaries.find(ms => ms > t && ms < end);

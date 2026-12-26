@@ -19,8 +19,8 @@ export function nativeFields(document: OgrafTemplateDocument): OgrafEditorialFie
   for (const layer of document.layers) {
     if (layer.kind !== 'text' || !layer.field || fields.has(layer.field)) continue;
     fields.set(layer.field, {
-      key: layer.field, label: layer.value.trim().slice(0, 80).replace(/[\uD800-\uDBFF]$/, '').trimEnd(),
-      minLength: 1, maxLength: 240, required: true,
+      key: layer.field, label: (layer.fieldLabel ?? layer.value).trim().slice(0, 80).replace(/[\uD800-\uDBFF]$/, '').trimEnd(),
+      minLength: layer.fieldMin ?? 1, maxLength: layer.fieldMax ?? 240, required: layer.fieldRequired ?? true,
     });
   }
   const parsed = ografEditorialFieldsSchema.safeParse([...fields.values()]);

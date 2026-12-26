@@ -1,5 +1,7 @@
 import { editorialDefaults } from '../../shared/editorialDefaults';
-import { OgrafRundownSummary } from '../bulletins/OgrafRundownSummary';
+import { OgrafRundownSummary, useOgrafNames } from '../bulletins/OgrafRundownSummary';
+import { linkedGraphicVideos } from '../bulletins/ografInstanceDraft';
+import { assignedWorkOnly } from '../../shared/assignedWork';
 import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { newId } from '../../shared/ids';
 import { previewWorkspacePage } from '../../services/documents/printPreview';
@@ -67,6 +69,11 @@ export const RundownTable: React.FC<RundownTableProps> = ({
   const [requestDraft, setRequestDraft] = useState<RequestDraft | null>(null);
   const canRequest = !!episodeId && RbacService.hasPermission(apiService.getCurrentUser(), 'requests.create');
   const episodeRecord = episodeId ? apiService.getEpisodes().find((e) => e.id === episodeId) : undefined;
+  const viewer = apiService.getCurrentUser();
+  const station = episodeRecord && (episodeRecord.stationId ?? apiService.getProgramById(episodeRecord.programId)?.stationId);
+  const ografNames = useOgrafNames(viewer?.stationId && station === viewer.stationId && viewer.departmentId && RbacService.hasPermission(viewer, 'media.view') &&
+    RbacService.canUseModule(viewer, 'media') && !assignedWorkOnly(permission => RbacService.hasPermission(viewer, permission))
+    ? JSON.stringify([episodeId, viewer.id, viewer.stationId, viewer.departmentId]) : undefined);
   const settings = apiService.getSettings();
   useLiveData(['requests', 'media', 'guests', 'episodes']);
   const readinessCtx = { requests: apiService.getRequests(), media: apiService.getMedia(), guests: apiService.getGuests(), timeZone: settings.defaultTimezone };
@@ -524,7 +531,8 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                           </div>
                         )}
                         <div className="font-bold text-slate-800 text-sm [overflow-wrap:anywhere]">{seg.title}</div>
-                        <OgrafRundownSummary items={seg.ografInstances} primary={!!seg.approvedOgraf} duration={seg.durationSeconds} />
+                        <OgrafRundownSummary source={seg} duration={seg.durationSeconds} {...ografNames}
+                          getVideos={() => linkedGraphicVideos(readinessCtx.media, seg.mediaIds || [])} />
                         {seg.editorialFlagId && <Badge variant="purple" size="sm" className="max-w-full whitespace-normal! wrap-anywhere">{storyFlagName(settings, seg.editorialFlagId)}</Badge>}
                         <TableSizeGrip axis="row" id={seg.id} label={seg.title} />
                         {seg.newsId && RbacService.hasPermission(apiService.getCurrentUser(), 'news.view') && apiService.getNewsCorrections().some(r => r.newsId === seg.newsId) && <a href={`/news/${encodeURIComponent(seg.newsId)}`} className="inline-flex min-h-11 items-center text-xs text-rose-700 underline">تصحيح مسجل</a>}

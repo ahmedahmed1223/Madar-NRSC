@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { initialGraphicValues, sourceValue } from '../../src/components/bulletins/ografInstanceDraft';
+import { graphicFieldChoices, initialGraphicValues, sourceValue } from '../../src/components/bulletins/ografInstanceDraft';
 import { graphicDefaultsSchema, suggestedGraphic } from '../../src/shared/ografDefaults';
 
 const source = { title: 'قصة المياه', guest: 'مريم', jobTitle: 'مهندسة', location: 'غزة' };
@@ -30,4 +30,32 @@ test('revision mapping retains compatible values and omits removed, unknown or t
     previous[0], { key: 'guest', text: source.guest }, { key: 'job_title', text: source.jobTitle },
   ]);
   expect(previous).toHaveLength(2);
+});
+
+test('local staff and production mappings set initial values only, never overwrite saved text', () => {
+  const local = { reporter: 'مريم', episode: 'جولة', program: 'نافذة', bulletin: 'نشرة المساء',
+    writer: 'علي', editor: 'سلمى', producer: 'زينب' };
+  const mappings = Object.keys(local).map((source, i) => ({ source, key: 'line' + i }));
+  const config = graphicDefaultsSchema.parse({ version: 0, news: false, mappings });
+  const fields = mappings.map(({ key }) => ({ ...field, key }));
+  const sources = { ...source, ...local, mappings: config.mappings };
+  const saved = initialGraphicValues(fields, sources);
+  expect(saved.map(row => row.text)).toEqual(Object.values(local));
+  expect(initialGraphicValues(fields, { ...sources, reporter: 'فاطمة' }, saved)).toEqual(saved);
+  expect(graphicFieldChoices(field, sources).map(option => option.key)).toEqual(expect.arrayContaining(Object.keys(local)));
+  expect(graphicDefaultsSchema.safeParse({ ...config, mappings: [{ key: 'line0', source: 'email' }] }).success).toBe(false);
+});
+
+test('matches common automatic names but keeps explicit mappings specific to the selected source', () => {
+  const story = { title: 'الخبر', bulletin: 'المساء' };
+  const report = { title: 'تقرير', episode: 'التعليم', producer: 'هناء', reporter: 'فاطمة' };
+  expect(sourceValue({ ...field, key: 'bulletin_title' }, story)).toBe(story.bulletin);
+  expect(sourceValue({ ...field, key: 'programName' }, story)).toBe(story.bulletin);
+  expect(sourceValue({ ...field, key: 'editor' }, report)).toBe(report.producer);
+  expect(sourceValue({ ...field, key: 'episode-title' }, report)).toBe(report.episode);
+  expect(sourceValue({ ...field, key: 'reporterName' }, report)).toBe(report.reporter);
+  expect(sourceValue(field, { ...story, mappings: [{ key: 'title', source: 'program' }] })).toBeUndefined();
+  expect(sourceValue(field, { ...report, mappings: [{ key: 'title', source: 'editor' }] })).toBeUndefined();
+  expect(sourceValue(field, { ...story, mappings: [{ key: 'title', source: 'reporter' }] })).toBeUndefined();
+  expect(sourceValue({ ...field, key: 'reporter', maxLength: 2 }, report)).toBeUndefined();
 });

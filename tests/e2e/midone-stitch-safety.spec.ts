@@ -29,7 +29,10 @@ test('unknown episode duration gap must not be presented as exact spare time',as
 test('sample graphics clearly marked illustrative rather than approved or live',async({browser})=>{
  const a=await signIn(browser,'admin@akhbar.tv',{serviceWorkers:'block',beforeNavigate});
  try{
- await a.page.goto('/media/graphics-studio');const stage=a.page.getByRole('region',{name:'معاينة شاشة البث الآمنة 16:9'});await expect(stage).toBeVisible();const writes:string[]=[]; a.page.on('request',r=>{if(/\/graphics-studio\//.test(r.url()) && ['POST','PUT','PATCH','DELETE'].includes(r.method())) writes.push(r.url());}); await stage.getByRole('button',{name:/بطاقة إحصائية/}).click(); await stage.getByLabel('السطر الرئيسي',{exact:true}).fill('قيمة تدريبية'); await expect(stage.getByText('قيمة تدريبية',{exact:true})).toBeVisible(); expect(writes).toEqual([]);console.log('SAMPLE TEXT',await stage.innerText());await expect(stage.getByText('مثال توضيحي — لا يمثل بيانات حقيقية',{exact:true})).toBeVisible();
+ await a.page.goto('/media/graphics-studio');
+ const samples=a.page.getByRole('button',{name:'تجربة نماذج الشارات محليًا'});
+ await expect(samples).toHaveAttribute('aria-expanded','false'); await samples.click();
+ const stage=a.page.getByRole('region',{name:'معاينة شاشة البث الآمنة 16:9'});await expect(stage).toBeVisible();const writes:string[]=[]; a.page.on('request',r=>{if(/\/graphics-studio\//.test(r.url()) && ['POST','PUT','PATCH','DELETE'].includes(r.method())) writes.push(r.url());}); await stage.getByRole('button',{name:/بطاقة إحصائية/}).click(); await stage.getByLabel('السطر الرئيسي',{exact:true}).fill('قيمة تدريبية'); await expect(stage.getByText('قيمة تدريبية',{exact:true})).toBeVisible(); expect(writes).toEqual([]);console.log('SAMPLE TEXT',await stage.innerText());await expect(stage.getByText('مثال توضيحي — لا يمثل بيانات حقيقية',{exact:true})).toBeVisible();
  }finally{await a.page.context().close();}
 });
 test('station card counts are scoped to locally loaded open cards, not an HR workload total',async({browser})=>{

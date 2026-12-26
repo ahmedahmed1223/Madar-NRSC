@@ -63,7 +63,11 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await settings.getByLabel('نوع قصة النشرة').selectOption('PKG');
     await settings.getByLabel('نوع فقرة الحلقة').selectOption('INTRO');
     await settings.getByRole('combobox', { name: 'البرنامج' }).selectOption(program.id);
-    await settings.getByLabel('مصدر حقل اسم ضيف القصة').selectOption('title');
+    const fieldSource = settings.getByLabel('مصدر حقل اسم ضيف القصة');
+    for (const key of ['writer', 'editor', 'reporter', 'program', 'episode', 'producer', 'bulletin']) {
+      await expect(fieldSource.locator('option[value="' + key + '"]')).toHaveCount(1);
+    }
+    await fieldSource.selectOption('title');
     await settings.getByRole('button', { name: 'حفظ اقتراحات القالب' }).click();
     await expect(settings.getByText(/حُفظت الإعدادات لهذه المراجعة/)).toBeVisible();
     expect((await saveDefaults(author)).status()).toBe(409);
@@ -83,6 +87,8 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     const primary = editor.getByRole('group', { name: 'حقول القالب وتوقيته' });
     await editor.getByRole('combobox', { name: 'قالب من مكتبة الجرافيك المعتمدة' }).selectOption(guest);
     await primary.getByRole('textbox', { name: /اسم ضيف القصة/ }).fill('ضيف أساسي');
+    await editor.getByRole('tab', { name: /الجرافيك/ }).click();
+    await expect(editor.locator('#story-script')).toBeHidden();
     const group = editor.getByRole('group', { name: /عناصر الجرافيك/ });
     const picker = group.getByRole('combobox', { name: 'قالب العنصر' });
     const add = group.getByRole('button', { name: 'إضافة جرافيك' });
@@ -91,9 +97,49 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await picker.selectOption(guest);
     await add.click();
     await expect(value).toHaveValue(slug);
+    const localChoices = group.getByLabel('تعبئة من بيانات المادة لحقل اسم ضيف القصة');
+    await expect(localChoices.locator('option[value="episode"],option[value="reporter"],option[value="program"]')).toHaveCount(0);
+    await localChoices.selectOption('bulletin');
+    await expect(value).toHaveValue('نشرة اختبار التكرار');
+    await group.getByRole('button', { name: 'استخدام قيمة المصدر لحقل اسم ضيف القصة' }).click();
+    await expect(value).toHaveValue(slug);
     await value.fill('مريم');
     await group.getByLabel('الدخول بالثواني').fill('1.25');
     await group.getByLabel('المدّة بالثواني').fill('2');
+    const preview = group.getByRole('region', { name: 'معاينة الظهور المحدد' });
+    await expect(preview.getByRole('img')).toContainText('مريم');
+    await expect(preview.locator('video')).toHaveCount(0);
+    await preview.getByRole('button', { name: 'تشغيل معاينة الظهور' }).click();
+    await expect(preview.getByRole('slider')).not.toHaveValue('0');
+    await preview.getByRole('button', { name: 'إعادة معاينة الظهور للبداية' }).click();
+    const bar = preview.getByRole('button', { name: 'توقيت العنصر 1 على طبقة 1' });
+    await bar.press('ArrowRight');
+    await expect(group.getByLabel('الدخول بالثواني')).toHaveValue('1.35');
+    await bar.press('Alt+ArrowRight');
+    await expect(group.getByLabel('المدّة بالثواني')).toHaveValue('2.1');
+    await bar.press('Alt+ArrowLeft');
+    await bar.scrollIntoViewIfNeeded();
+    const rect = (await bar.boundingBox())!;
+    await page.mouse.move(rect.x + rect.width / 4, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width / 4 + 20, rect.y + rect.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await expect(group.getByLabel('الدخول بالثواني')).not.toHaveValue('1.35');
+    const mode = group.getByRole('group', { name: 'نمط دخول الظهور' });
+    await mode.getByRole('button', { name: 'يدوي' }).click();
+    await expect(bar).toHaveCount(0);
+    const sentence = group.getByLabel('جملة دخول الجرافيك');
+    await sentence.selectOption('0');
+    await expect(group.getByLabel('الدخول بالثواني')).toHaveValue('0');
+    await expect(sentence).toHaveValue('0');
+    await mode.getByRole('button', { name: 'يدوي' }).click();
+    await expect(sentence).toHaveValue('');
+    await mode.getByRole('button', { name: 'موقّت' }).click();
+    await group.getByLabel('الدخول بالثواني').fill('1.25');
+    await editor.getByRole('tab', { name: 'تحرير القصة' }).click();
+    await expect(editor.locator('#story-script')).toBeVisible();
+    await editor.getByRole('tab', { name: /الجرافيك/ }).click();
+    await expect(value).toHaveValue('مريم');
     await group.getByRole('button', { name: 'تكرار العنصر' }).click();
     await expect(group.getByText(/يتداخل عنصران/)).toBeVisible();
     await value.fill('سالم');
@@ -106,6 +152,7 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await group.getByRole('button', { name: 'إعادة التتابع للبداية' }).click();
     await sequence.click();
     await group.getByRole('button', { name: 'إخفاء العنصر' }).click();
+    await expect(preview.getByRole('img')).toHaveCount(0);
     await group.getByRole('button', { name: 'تحريك العنصر لأعلى' }).click();
     const rows = group.getByRole('listitem');
     await rows.first().getByRole('button').press('Alt+ArrowDown');
@@ -116,6 +163,9 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await add.click();
     const headline = group.getByRole('textbox', { name: /عنوان الجرافيك/ });
     await expect(headline).toHaveValue(slug);
+    await page.setViewportSize({ width: 1600, height: 1200 });
+    await expect(page.getByText('أُنشئت نشرة اختبار التكرار.')).toBeHidden();
+    await group.screenshot({ path: test.info().outputPath('story-graphics-desktop.png') });
     await headline.fill('عنوان يدوي');
     await group.getByRole('button', { name: /استخدام قيمة المصدر/ }).click();
     await expect(headline).toHaveValue(slug);
@@ -125,6 +175,12 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await editor.getByRole('button', { name: 'حفظ', exact: true }).click();
     await expect(editor).toBeHidden();
     await expect(page.getByText('جرافيك · 4 · مخفي 1')).toBeVisible();
+    await page.getByText('جرافيك · 4 · مخفي 1').click();
+    await page.getByRole('button', { name: 'معاينة الجرافيك 3' }).click();
+    const cuePreview = page.getByRole('dialog', { name: 'معاينة جرافيك الترتيب' });
+    await expect(cuePreview.getByRole('img')).toContainText('مريم');
+    await cuePreview.getByRole('button', { name: 'إغلاق' }).click();
+    await page.getByText('جرافيك · 4 · مخفي 1').click();
     const data = (await (await page.request.get('/api/v1/data')).json()).collections;
     const row = data.bulletinStories.find((story: { d: { slug: string } }) => story.d.slug === slug);
     const items = row.d.ografInstances;
@@ -182,9 +238,15 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     const read = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
     await page.goto('/episodes/' + episode.id + '?stage=rundown');
     await page.getByRole('button', { name: 'تعديل الفقرة: ' + segment.title }).click();
+    await page.getByRole('tablist', { name: 'أدوات الفقرة' }).getByRole('tab', { name: /الجرافيك/ }).click();
     await expect(instances.locator('option[value="' + guest + '"]')).toContainText('مقترح');
     await choose();
     await expect(instances.getByRole('textbox', { name: /اسم ضيف القصة/ })).toHaveValue(segment.title);
+    const episodeChoices = instances.getByLabel('تعبئة من بيانات المادة لحقل اسم ضيف القصة');
+    await expect(episodeChoices.locator('option[value="bulletin"],option[value="reporter"]')).toHaveCount(0);
+    await episodeChoices.selectOption('episode');
+    await expect(instances.getByRole('textbox', { name: /اسم ضيف القصة/ })).toHaveValue(episode.d.title);
+    await instances.getByRole('button', { name: 'استخدام قيمة المصدر لحقل اسم ضيف القصة' }).click();
     await form.getByRole('button', { name: 'إلغاء', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'متابعة التحرير' }).click();
     await form.getByRole('button', { name: 'حفظ التعديلات', exact: true }).click();
@@ -193,11 +255,57 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await page.goto('/news/new');
     const newsTitle = 'خبر تجربة عناصر الجرافيك';
     await page.locator('#news-headline-input').fill(newsTitle);
+    await page.locator('#news-body-editor [contenteditable="true"]').fill('تناول التقرير آخر المستجدات وتضمّن رواية الشهود والبيانات الرسمية المتاحة للمراجعة.');
+    const newsTabs = page.getByRole('tablist', { name: 'مساحة الخبر' });
+    await newsTabs.getByRole('tab', { name: 'الجرافيك' }).click();
     await choose();
     await expect(instances.getByRole('textbox', { name: /اسم ضيف القصة/ })).toHaveValue(newsTitle);
+    await newsTabs.getByRole('tab', { name: 'تحرير الخبر' }).click();
     await page.locator('#news-headline-input').press('Control+s');
     await expect.poll(async () => (await read()).news.find((record: {d:{title:string}}) => record.d.title === newsTitle)?.d)
       .toMatchObject({ stationId: 'gaza', ografInstances: [{ reference: { candidateId: guest }, values: [{ text: newsTitle }] }] });
+    const source = (await read()).news.find((record: {d:{title:string}}) => record.d.title === newsTitle);
+    await expect(page.getByRole('status', { name: 'حالة حفظ الخبر' })).toHaveText(/لا توجد تغييرات غير محفوظة|تم الحفظ على الخادم/);
+    await page.getByRole('button', { name: 'إرسال للمراجعة والتدقيق', exact: true }).click();
+    const submit = page.getByRole('dialog', { name: /نقل الخبر إلى/ });
+    await submit.getByRole('button', { name: 'تأكيد ونقل الحالة' }).click();
+    await expect(submit).toBeHidden();
+    await expect.poll(async () => (await read()).news.find((entry: { id: string }) => entry.id === source.id).d.status)
+      .toBe('UNDER_REVIEW');
+    const linked = async (target: 'story' | 'episode') => {
+      const data = await read();
+      const entries = target === 'story'
+        ? data.bulletinStories.map((item: { d: unknown }) => item.d)
+        : data.episodes.find((item: { id: string }) => item.id === episode.id).d.rundown;
+      return entries.filter((item: { newsId?: string }) => item.newsId === source.id);
+    };
+    for (const target of ['story', 'episode'] as const) {
+      for (const cancel of [true, false]) {
+        await page.goto('/news/' + source.id);
+        await page.getByRole('button', { name: 'تحويل إلى قصة أو فقرة' }).click();
+        const destination = page.getByRole('region', { name: 'اختيار وجهة الخبر' });
+        if (target === 'story') await destination.getByLabel('النشرة المستهدفة').selectOption(row.d.bulletinId);
+        else {
+          await destination.getByRole('button', { name: 'فقرة في برنامج' }).click();
+          await destination.getByLabel('حلقة البرنامج').selectOption(episode.id);
+        }
+        await destination.getByRole('button', { name: 'إضافة وفتح الرانداون' }).click();
+        const dialog = page.getByRole('alertdialog');
+        await expect(dialog.getByRole('button', { name: 'إضافة مع الجرافيك' })).toBeVisible();
+        await dialog.getByRole('button', { name: cancel ? 'إلغاء' : 'إضافة مع الجرافيك' }).click();
+        await expect(dialog).toBeHidden();
+        if (cancel) {
+          expect(await linked(target)).toHaveLength(0);
+          continue;
+        }
+        await expect(page).toHaveURL(target === 'story' ? /\/bulletins\/.+\?story=.+/ : /\/episodes\/.+\/segments\/.+/);
+        const copies = await linked(target);
+        expect(copies).toHaveLength(1);
+        expect(copies[0].ografInstances).toMatchObject([{ reference: { candidateId: guest }, values: [{ text: newsTitle }] }]);
+        expect(copies[0].ografInstances[0].id).not.toBe(source.d.ografInstances[0].id);
+        expect((await read()).news.find((entry: { id: string }) => entry.id === source.id).d.ografInstances).toEqual(source.d.ografInstances);
+      }
+    }
     expect(author.errors).toEqual([]);
   } finally {
     await author.close();

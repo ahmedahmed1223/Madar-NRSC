@@ -21,12 +21,12 @@ export function archiveMediaKind(item: ArchiveMedia, name: string): ArchiveMedia
 
 const mediaIcons = { video: Film, audio: Music2, image: Image, other: File };
 
-export function ArchiveThumbnail({ src, kind }: { src?: string; kind: ArchiveMediaKind }) {
+export function ArchiveThumbnail({ src, kind, eager }: { src?: string; kind: ArchiveMediaKind; eager?: boolean }) {
   const [failed, setFailed] = useState(false);
   const Icon = mediaIcons[kind];
   return <span className="relative grid h-12 w-20 shrink-0 place-items-center overflow-hidden rounded-md bg-slate-100 text-slate-500" aria-hidden="true">
     <Icon size={18} />
-    {src && !failed && <img src={src} className="absolute inset-0 size-full object-cover" alt="" loading="lazy"
+    {src && !failed && <img src={src} className="absolute inset-0 size-full object-cover" alt="" loading={eager ? 'eager' : 'lazy'}
       decoding="async" onError={() => setFailed(true)} />}
   </span>;
 }
