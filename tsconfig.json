@@ -1,5 +1,8 @@
 {
-  "exclude": ["node_modules", "dist", "test-results", "playwright-report", "coverage"],
+  "exclude": [
+    "node_modules", "dist", "dist-server", "coverage", "tmp", "artifacts",
+    "test-results", "playwright-report", ".e2e-fixtures", ".codex-attachments", ".superpowers"
+  ],
   "compilerOptions": {
     "target": "ES2022",
     "strict": false,
