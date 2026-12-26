@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 473">
+  <defs>
+    <linearGradient id="sky" x2=".4" y2="1">
+      <stop stop-color="#427f97"/><stop offset=".6" stop-color="#b7d9cb"/>
+    </linearGradient>
+    <g id="turbine" fill="#f2f3e8">
+      <path d="M-2 0 2 0 5 192H-5Z"/>
+      <path d="M-3 0 0-23 43-116 12-20 3 1 23 13 83 88 11 18 1 6-23 11-115 22-20-1Z"/>
+      <circle r="9"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H840V473H0Z"/>
+  <circle cx="220" cy="152" r="55" fill="#fff0ca"/>
+  <path fill="#608482" opacity=".55" d="M0 240 173 157 327 241 460 171 641 231 777 178 840 210V473H0Z"/>
+  <path fill="#456e70" d="M0 242Q125 204 330 269T840 224V473H0Z"/>
+  <path fill="#23505a" d="M0 291Q131 206 390 290T840 266V473H0Z"/>
+  <use href="#turbine" transform="translate(126 206) scale(.6)"/>
+  <use href="#turbine" transform="translate(481 187) scale(.77)"/>
+  <use href="#turbine" transform="translate(638 129)"/>
+  <path fill="#0f2b3a" d="M0 319 151 302 412 332 660 329 840 292V473H0Z"/>
+</svg>

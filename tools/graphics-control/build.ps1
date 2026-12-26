@@ -1,8 +1,9 @@
+param([string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$out = Join-Path $PSScriptRoot '..\..\dist\downloads'
+$out = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $PSScriptRoot '..\..\dist\downloads' }
 New-Item -Path $out -ItemType Directory -Force | Out-Null
 $target = Join-Path $out 'MadarGraphics.exe'
-& $compiler /nologo /langversion:5 /codepage:65001 /target:winexe /optimize+ "/out:$target" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "$PSScriptRoot\Program.cs" "$PSScriptRoot\Renderer.cs" "$PSScriptRoot\ControlWindow.cs" "$PSScriptRoot\Transfer.cs"
+& $compiler /nologo /langversion:5 /codepage:65001 /target:winexe /optimize+ "/out:$target" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "$PSScriptRoot\*.cs"
 if ($LASTEXITCODE -ne 0) { throw 'Cannot build Madar Graphics' }
 Get-FileHash -LiteralPath $target

@@ -1,6 +1,6 @@
 import { workspaceDraftStorage, sharedTerminalEnabled } from '../services/sharedTerminal';
 import { ApprovedOgrafPicker } from '../components/bulletins/ApprovedOgrafPicker';
-import { useOgrafInstances } from '../components/bulletins/ografInstanceDraft';
+import { linkedGraphicVideos, useOgrafInstances } from '../components/bulletins/ografInstanceDraft';
 import { PrivateOgrafRehearsal } from '../components/bulletins/PrivateOgrafRehearsal';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { ApprovedOgrafFields } from '../components/bulletins/ApprovedOgrafFields';
@@ -231,7 +231,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [embargoNote, setEmbargoNote] = useState('');
   const [mediaIds, setMediaIds] = useState<string[]>([]);
   const [mediaTimeline, setMediaTimeline] = useState<NewsMediaCue[]>([]);
-  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState<'text' | 'montage' | 'graphics'>('text');
   const tabKey = React.useId();
   const [requestDraft, setRequestDraft] = useState<RequestDraft | null>(null);
   const [requestNotice, setRequestNotice] = useState<string | null>(null);
@@ -674,7 +674,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const ro = !canEditContent;
   const canBindDraft = newsItem?.status === 'DRAFT' && !newsItem.stationId && !newsItem.approvedOgrafUsage && !newsItem.ografInstances?.length &&
     !newsItem.deskAssignment && !newsItem.breakingRequest && newsItem.authorId === currentUser.id;
-  const mayEditNewsGraf = studioPilot && !ro && !isFieldForm && can('media.view') && !!currentUser.stationId &&
+  const mayReadGraphics = studioPilot && can('media.view') && !assignedWorkOnly(can) && RbacService.canUseModule(currentUser, 'media') &&
+    !!currentUser.departmentId && !!currentUser.stationId && (!newsItem || canBindDraft || newsItem.stationId === currentUser.stationId);
+  const mayEditNewsGraf = mayReadGraphics && !ro && !isFieldForm && !newerVersionAvailable &&
     (!newsItem || ((newsItem.status === 'DRAFT' || newsItem.status === 'IN_PROGRESS' || newsItem.status === 'NEEDS_REVISION') &&
      (newsItem.stationId === currentUser.stationId || canBindDraft)));
   const mayRehearse = mayEditNewsGraf && !newsItem && !grafDraft && (!instances.items.length || !!rehearsal) && supportsLocalDraft && !assignedWorkOnly(can) &&
@@ -708,8 +710,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const canFocusWriting = !ro && !reviewMode;
   const focusedWriting = canFocusWriting && focusWriting;
   const assistantOpen = !!assistant && canEditContent && canUseEditorialAi && !reviewMode;
-  const timelineActive = timelineOpen && !assistantOpen && !focusedWriting && !isFieldForm;
-  const showGraphics = studioPilot && (mayEditNewsGraf || grafDraft || instances.items.length > 0);
+  const showGraphics = mayReadGraphics && (mayEditNewsGraf || grafDraft || instances.items.length > 0);
+  const workspaceTabs = ['text', 'montage', ...(showGraphics && !rehearsal ? ['graphics' as const] : [])] as const;
+  const currentTab = !assistantOpen && !focusedWriting && !isFieldForm && workspaceTabs.includes(workspaceTab) ? workspaceTab : 'text';
+  const timelineActive = currentTab === 'montage';
+  const graphicsActive = currentTab === 'graphics';
   const timelineSources = (): TimelineSource[] => {
     const attached = new Set([...mediaIds, ...videos.map(v => v.mediaId)]);
     const media = new Map((can('media.view') ? apiService.getMedia() : [])
@@ -935,7 +940,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     const cutError = newsTimelineError(mediaTimeline, { videos, mainImageUrl, mediaIds });
     if (cutError) {
       notify({ type: 'warning', title: 'راجع المونتاج', message: cutError });
-      setTimelineOpen(true);
+      setWorkspaceTab('montage');
       return null;
     }
     const badClip = videosError(videos);
@@ -947,6 +952,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     const graphicsError = studioPilot && instances.error();
     if (graphicsError && !extra.digitalPackage?.requestApproval) {
       notify({ type: 'warning', message: graphicsError });
+      if (showGraphics) setWorkspaceTab('graphics');
       return null;
     }
     if (canBindDraft && mayEditNewsGraf && (grafDraft || instances.items.length) && !extra.digitalPackage?.requestApproval) {
@@ -1826,33 +1832,36 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       )}
 
       {!focusedWriting && !assistantOpen && <div role="tablist" aria-label="مساحة الخبر" className="midone-work-tabs flex gap-1 border-b border-slate-200">
-        {[false, true].map(cut => <button key={String(cut)} type="button" role="tab" id={tabKey + String(cut)}
-          aria-controls={tabKey + 'workspace'} aria-selected={timelineActive === cut} tabIndex={timelineActive === cut ? 0 : -1}
-          onClick={() => setTimelineOpen(cut)}
+        {workspaceTabs.map((tab, index) => <button key={tab} type="button" role="tab" id={tabKey + tab}
+          aria-controls={tabKey + 'workspace'} aria-selected={currentTab === tab} tabIndex={currentTab === tab ? 0 : -1}
+          onClick={() => setWorkspaceTab(tab)}
           onKeyDown={event => {
             if (!['ArrowRight','ArrowLeft','Home','End'].includes(event.key)) return;
             event.preventDefault();
-            const next = event.key === 'End' || (event.key !== 'Home' && !cut);
-            setTimelineOpen(next);
-            document.getElementById(tabKey + String(next))?.focus();
+            const n = workspaceTabs.length;
+            const next = workspaceTabs[event.key === 'End' ? n - 1 : event.key === 'Home' ? 0 :
+              (index + (event.key === 'ArrowLeft' ? 1 : -1) + n) % n];
+            setWorkspaceTab(next);
+            document.getElementById(tabKey + next)?.focus();
           }}
-          className={'inline-flex min-h-11 items-center gap-2 border-b-2 px-3 text-sm font-bold ' +
-            (timelineActive === cut ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-600 hover:bg-slate-100')}>
-          {cut ? <><Clapperboard size={17}/>المونتاج{mediaTimeline.length > 0 && <span aria-hidden="true">{mediaTimeline.length}</span>}</>
+          className={'inline-flex min-h-11 items-center gap-1 border-b-2 px-1 text-xs font-bold sm:gap-2 sm:px-3 sm:text-sm ' +
+            (currentTab === tab ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-600 hover:bg-slate-100')}>
+          {tab === 'graphics' ? <>الجرافيك{instances.items.length > 0 && <span aria-hidden="true">{instances.items.length}</span>}</>
+            : tab === 'montage' ? <><Clapperboard size={17}/>المونتاج{mediaTimeline.length > 0 && <span aria-hidden="true">{mediaTimeline.length}</span>}</>
             : <><FilePenLine size={17}/>تحرير الخبر</>}
         </button>)}
       </div>}
       <div role={focusedWriting || assistantOpen ? undefined : 'tabpanel'} id={tabKey + 'workspace'}
-        aria-labelledby={focusedWriting || assistantOpen ? undefined : tabKey + String(timelineActive)} className="space-y-4">
+        aria-labelledby={focusedWriting || assistantOpen ? undefined : tabKey + currentTab} className="space-y-4">
       {timelineActive && <React.Suspense fallback={<div role="status" className="min-h-48 rounded-xl bg-slate-100 p-4 motion-safe:animate-pulse">تحميل المونتاج…</div>}>
         <NewsMediaTimeline key={draftKey} cues={mediaTimeline} onChange={setMediaTimeline}
-          sources={timelineSources()} graphics={studioPilot ? instances.items : []}
+          sources={timelineSources()} graphics={mayReadGraphics ? instances.items : []}
           onGraphicsChange={mayEditNewsGraf && !saving ? instances.props.onChange : undefined}
-          onEditGraphics={showGraphics ? () => document.getElementById('news-graphics-fields')?.scrollIntoView({ block: 'center' }) : undefined}
+          onEditGraphics={showGraphics && !rehearsal ? () => setWorkspaceTab('graphics') : undefined}
           onEditSources={() => document.getElementById('news-media-fields')?.scrollIntoView({ block: 'center' })}
           readOnly={ro || saving || newerVersionAvailable} />
       </React.Suspense>}
-      <div className={timelineActive ? 'hidden' : 'contents'}>
+      <div className={currentTab !== 'text' ? 'hidden' : 'contents'}>
       {/* Broadcast Timing & Production Tools Banner (in review mode the text comes first) */}
       {!reviewMode && (
         <NewsBroadcastToolsBar
@@ -1917,9 +1926,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
       </div>
       {/* Main Grid: Content Area & Metadata Sidebar */}
-      <div ref={editorWorkspace} className={timelineActive ? (showGraphics ? 'grid min-w-0 gap-4 lg:grid-cols-2' : 'min-w-0') : assistantOpen ? 'grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(20rem,30vw,26rem)]'
+      <div ref={editorWorkspace} className={graphicsActive ? 'min-w-0' : timelineActive ? (showGraphics ? 'grid min-w-0 gap-4 lg:grid-cols-2' : 'min-w-0') : assistantOpen ? 'grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(20rem,30vw,26rem)]'
         : focusedWriting ? 'mx-auto w-full max-w-5xl' : 'grid grid-cols-1 gap-4 xl:gap-6 lg:grid-cols-3'}>
-        <div className={timelineActive ? (showGraphics ? 'min-w-0 [&>:not(#news-graphics-fields)]:hidden' : 'hidden') : focusedWriting || assistantOpen ? 'min-w-0 space-y-4' : 'min-w-0 space-y-4 lg:col-span-2'}>
+        <div className={currentTab !== 'text' ? (showGraphics ? 'min-w-0 [&>:not(#news-graphics-fields)]:hidden' : 'hidden') : focusedWriting || assistantOpen ? 'min-w-0 space-y-4' : 'min-w-0 space-y-4 lg:col-span-2'}>
           {fieldUndo && fieldUndo.key === draftKey && !saving && !newerVersionAvailable && canEditContent &&
             fieldVersion() === fieldUndo.after && <FieldUndo undo={() => { fieldUndo.restore(); setFieldUndo(undefined); }} />}
           <NewsStoryFields
@@ -2069,10 +2078,19 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             onApprove={() => void saveContent(true, { digitalPackage: { ...digitalDraft, requestApproval: true } })}
           />
 
-          {showGraphics && <div id="news-graphics-fields" className="min-w-0 space-y-3">
-            {!rehearsal && <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId])}
+          {showGraphics && <div id="news-graphics-fields" className={graphicsActive ? 'flex min-w-0 flex-col gap-3' : 'min-w-0 space-y-3'}>
+            {!rehearsal && <ApprovedOgrafPicker key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, draftKey])}
               value={grafDraft?.reference ?? null} onChange={pickGraf} editable={mayEditNewsGraf && !saving}
-              instances={{ ...instances.props, context: 'news', sources: { title: shortTitle.trim() || title, location: locationName } }} />}
+              instances={{ ...instances.props, context: 'news',
+                workspace: graphicsActive ? {
+                  videos: linkedGraphicVideos(apiService.getMedia(), [...videos.flatMap(v => v.kind === 'library' && v.mediaId ? [v.mediaId] : []), ...mediaIds]),
+                  editClip: mayEditNewsGraf ? () => {
+                    setWorkspaceTab('text');
+                    requestAnimationFrame(() => document.getElementById('news-media-fields')?.scrollIntoView({ block: 'center' }));
+                  } : undefined,
+                } : undefined,
+                sources: { title: shortTitle.trim() || title, location: locationName, editor: newsItem?.editorName,
+                  writer: newsItem?.authorName || (!newsItem ? currentUser.fullName : undefined) } }} />}
             {mayRehearse && !saving && <PrivateOgrafRehearsal
               key={JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId, workspaceDraftId])}
               value={rehearsal} headline={shortTitle.trim() || title.trim()}
@@ -2162,7 +2180,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
 
         {/* Right 1 Col: Editorial Metadata & Publishing Controls */}
-        <div id="news-editor-metadata" className="min-w-0" hidden={focusedWriting || assistantOpen}>
+        <div id="news-editor-metadata" className="min-w-0" hidden={focusedWriting || assistantOpen || graphicsActive}>
         <NewsMetadataPanel
           timelineOnly={timelineActive}
           newsItem={newsItem}

@@ -43,6 +43,13 @@ it('requests a handoff only for the selected HTTPS snapshot and puts the code in
   expect(fetch).toHaveBeenLastCalledWith('/api/v1/bulletins/bul/ograf-handoff', expect.objectContaining({
     method: 'POST', body: JSON.stringify({ version: 3, snapshot }), credentials: 'same-origin', redirect: 'error',
   }));
+  fetch.mockResolvedValueOnce(Response.json({ data })).mockResolvedValueOnce(Response.json({
+    token, expiresAt: new Date(Date.now() + 90_000).toISOString(),
+  }));
+  expect((await issueControlCode(selection, signal, true)).code).toBe('https://desk.example.test/#madar-graphics-follow=' + token);
+  expect(fetch).toHaveBeenLastCalledWith('/api/v1/bulletins/bul/ograf-handoff', expect.objectContaining({
+    body: JSON.stringify({ version: 3, snapshot, follow: true }),
+  }));
 });
 
 it('downloads the raw authorized data and rejects stale stories or non-native designs', async () => {

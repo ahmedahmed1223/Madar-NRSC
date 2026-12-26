@@ -1,21 +1,66 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { ClipboardCheck, FolderOpen, Library, PencilRuler } from 'lucide-react';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { ApiError } from '../../services/http';
 import { formatGraphicsDate, GraphicsActions, GraphicsFilters } from './GraphicsCatalog';
 import { GraphicsRevisionHistory } from './GraphicsRevisionComparison';
 import { type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
 import type { User } from '../../types';
-import { GraphicsPreview } from './GraphicsCanvas';
+import { GraphicsCanvas, GraphicsPreview } from './GraphicsCanvas';
 import { ApprovedOgrafFields, type StoryGrafDraft } from '../bulletins/ApprovedOgrafFields';
 import {
   approveGraphicsReview, returnGraphicsReview, approvedGraphicsPackageUrl, getGraphicsReview, graphicsReviewPackageUrl,
   listApprovedGraphics, listGraphicsReviewQueue, stageGraphicsCandidate, listGraphicsCandidates, manageGraphicsApproval,
+  getApprovedGraphicsFields, approvedGraphicsPosterUrl,
   type GraphicsChange, type GraphicsListQuery,
   type GraphicsDraftSummary, type GraphicsLibraryItem, type GraphicsReviewItem, type GraphicsCandidateSummary,
 } from '../../services/graphicsStudioDraftsApi';
 
 type Review = Awaited<ReturnType<typeof getGraphicsReview>> & { ownerId: string };
 export type GraphicsReviewer = Pick<User, 'id' | 'role'>;
+
+function GraphicThumbnail({ item }: { item: GraphicsLibraryItem }) {
+  const [preview, setPreview] = useState<OgrafTemplateDocument | 'still' | 'missing'>();
+  useEffect(() => {
+    const request = new AbortController();
+    void getApprovedGraphicsFields(item.id, request.signal).then(data => {
+      if (!request.signal.aborted) setPreview(data.revision === item.revision ? data.document ?? 'still' : 'missing');
+    }).catch(() => { if (!request.signal.aborted) setPreview('missing'); });
+    return () => request.abort();
+  }, [item.id, item.revision]);
+  return <div className="grid w-36 max-w-full shrink-0 place-items-center overflow-hidden rounded-lg bg-slate-900 text-xs text-white">
+    {!preview ? <span className="p-2">تحميل الصورة…</span>
+      : preview === 'missing' ? <span className="p-2">لا تتوفر صورة</span>
+        : preview === 'still' ? <img alt={'صورة ' + item.name} loading="lazy" src={approvedGraphicsPosterUrl(item.id, item.revision)}
+          onError={() => setPreview('missing')} />
+        : <GraphicsCanvas document={preview} timeMs={Math.max(...preview.layers.map(layer => layer.startMs))} />}
+  </div>;
+}
+
+export function focusGraphicsSection(section: 'design' | 'drafts' | 'review' | 'library') {
+  const heading = document.getElementById('graphics-' + section + '-heading');
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: 'start' });
+}
+
+export function GraphicsStudioSections({ designer = false, reviewer, onNavigate = focusGraphicsSection }: {
+  designer?: boolean; reviewer?: GraphicsReviewer; onNavigate?: typeof focusGraphicsSection;
+}) {
+  const sections = [
+    { key: 'design', label: 'التصميم', icon: PencilRuler, visible: designer },
+    { key: 'drafts', label: 'مسوداتي', icon: FolderOpen, visible: designer },
+    { key: 'review', label: 'المراجعات', icon: ClipboardCheck, visible: !!reviewer },
+    { key: 'library', label: 'المكتبة المعتمدة', icon: Library, visible: true },
+  ] as const;
+  return <nav aria-label="أقسام استوديو الجرافيك" className="flex flex-wrap gap-1 border-y border-slate-200 py-1">
+    {sections.map(({ key, label, icon: Icon, visible }) => visible && <button key={key} type="button"
+      aria-controls={'graphics-' + key + '-heading'} onClick={() => onNavigate(key)}
+      className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-bold text-slate-800 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-blue-700">
+      <Icon size={16} aria-hidden="true" />{label}
+    </button>)}
+  </nav>;
+}
 
 function LibraryPreview({ item, onDuplicate }: {
   item: GraphicsLibraryItem; onDuplicate?: (doc: OgrafTemplateDocument) => void;
@@ -36,7 +81,9 @@ const states: Record<GraphicsCandidateSummary['state'], string> = {
   changes_requested: 'أعاد المراجع القالب للتعديل. احفظ التغييرات ثم أرسل النسخة الجديدة للفحص.',
 };
 
-export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, onRefresh, action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50' }: {
+export function GraphicsStudioWorkflow({ reviewer, draft, drafts, reviewSlot, onDuplicate, onRefresh, action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50' }: {
+  reviewSlot?: HTMLDivElement | null;
+  drafts?: ReactNode;
   onRefresh?: () => void;
   reviewer?: GraphicsReviewer; draft?: GraphicsDraftSummary; action?: string; onDuplicate?: (doc: OgrafTemplateDocument) => void;
 }) {
@@ -46,6 +93,7 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, onRefresh
   const queue = pending?.items.filter(item => item.ownerId !== reviewer?.id || canSelfApprove);
   const [selected, setSelected] = useState<Review | null>(null);
   const [preview, setPreview] = useState<string>();
+  const [thumbnails, setThumbnails] = useState(false);
   const [compare, setCompare] = useState<string>();
   const [candidate, setCandidate] = useState<GraphicsCandidateSummary>();
   const [refreshNumber, setRefreshNumber] = useState(0);
@@ -173,10 +221,12 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, onRefresh
     setPreview(undefined);
     await refresh(signal);
   }, 'تعذّر تحديث القالب. راجع صلاحيتك وطول التصنيف ثم حدّث القائمة.');
-  return <div className="space-y-3">
+  const submitAction = draft && (!revision || revision.state === 'certification_failed') && <button type="button" className={action} disabled={busy} onClick={submit}>
+    {revision ? 'إعادة محاولة التصديق' : 'إرسال المراجعة المحفوظة للتصديق'}</button>;
+  return <div dir="rtl" className="min-w-0 space-y-3">
+    {!drafts && reviewer && <GraphicsStudioSections reviewer={reviewer} />}
     <div className="flex flex-wrap gap-2">
-      {draft && (!revision || revision.state === 'certification_failed') && <button type="button" className={action} disabled={busy} onClick={submit}>
-        {revision ? 'إعادة محاولة التصديق' : 'إرسال المراجعة المحفوظة للتصديق'}</button>}
+      {reviewSlot ? createPortal(submitAction, reviewSlot) : submitAction}
       <button type="button" className={action} disabled={busy} onClick={() => {
         setSelected(null);
         setPreview(undefined);
@@ -193,11 +243,12 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, onRefresh
     </p>}
     {status && <p role="status" className="text-sm">{status}</p>}
     {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-    {reviewer && <section aria-labelledby="graphics-review-heading" className="space-y-2">
-      <h3 id="graphics-review-heading" className="text-base font-bold">بانتظار المراجعة</h3>
+    {drafts}
+    {reviewer && <section aria-labelledby="graphics-review-heading" className="min-w-0 space-y-2 border-t border-slate-200 pt-3">
+      <h2 id="graphics-review-heading" tabIndex={-1} className="scroll-mt-24 text-base font-bold">بانتظار المراجعة</h2>
       {!queue ? <p className="text-sm">قائمة المراجعة غير محمّلة.</p>
         : queue.length === 0 ? <p className="text-sm">لا توجد مراجعات تنتظر قرارك.</p>
-          : <ul className="flex flex-wrap gap-2">{queue.map(item => <li key={item.id}><button type="button" className={action}
+          : <ul className="flex flex-wrap gap-2">{queue.map(item => <li className="min-w-0" key={item.id}><button type="button" className={action + ' max-w-full break-words text-start'}
             disabled={busy} onClick={() => openReview(item)}>{item.name} · مراجعة {item.revision}{item.ownerId === reviewer.id && ' · من تصميمك'}</button></li>)}</ul>}
       {selected && (selected.ownerId !== reviewer.id || canSelfApprove) && <div className="space-y-2">
         <p className="text-sm">{selected.name} · مراجعة {selected.revision}</p>
@@ -211,13 +262,19 @@ export function GraphicsStudioWorkflow({ reviewer, draft, onDuplicate, onRefresh
         </div>
       </div>}
     </section>}
-    <section aria-labelledby="graphics-library-heading" className="space-y-2">
-      <h3 id="graphics-library-heading" className="text-base font-bold">القوالب المعتمدة</h3>
+    <section aria-labelledby="graphics-library-heading" className="min-w-0 space-y-2 border-t border-slate-200 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="graphics-library-heading" tabIndex={-1} className="scroll-mt-24 text-base font-bold">القوالب المعتمدة</h2>
+        <button type="button" className={action} aria-pressed={thumbnails} onClick={() => setThumbnails(!thumbnails)}>
+          {thumbnails ? 'إخفاء الصور المصغّرة' : 'عرض الصور المصغّرة'}
+        </button>
+      </div>
       <GraphicsFilters page={page} query={query} setQuery={setQuery} action={action} busy={busy} />
       {!page ? <p className="text-sm">قائمة المعتمد غير محمّلة.</p>
         : page.items.length === 0 ? <p className="text-sm">{query.q || query.category || query.favorite || query.folder === 'archive'
           ? 'لا توجد نتائج مطابقة.' : 'لا توجد قوالب معتمدة في نطاقك.'}</p>
           : <ul className="divide-y divide-slate-200">{page.items.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2 py-2">
+            {thumbnails && <GraphicThumbnail key={item.revision} item={item} />}
             <div className="min-w-0 flex-auto break-words">
               <span className="text-sm">{item.name} · مراجعة {item.revision} · {item.selfApproved ? 'اعتماد ذاتي' : 'اعتماد'} {item.reviewedByName}</span>
               <p className="text-xs text-slate-600">{item.category || 'بلا تصنيف'} · {formatGraphicsDate(item.reviewedAt)}

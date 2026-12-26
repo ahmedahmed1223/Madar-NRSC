@@ -27,17 +27,19 @@ namespace MadarGraphics
 
         private sealed class Layer
         {
+            public readonly List<Keyframe> Frames = new List<Keyframe>();
             public RectangleF Box;
-            public int Start, End, Duration, FontSize;
-            public string Entrance, Text, Field;
+            public int Start, End, Duration, ExitMs, FontSize, Opacity;
+            public string Entrance, Exit, Easing, Text, Field;
             public Color Color;
             public Bitmap Logo;
             public StringAlignment Alignment;
             public bool Rtl;
         }
+        private struct Keyframe { public int At, X, Y, Opacity; }
 
         private static readonly ConditionalWeakTable<Data, Scene> Scenes = new ConditionalWeakTable<Data, Scene>();
-        private const string Common = "id kind x y width height startMs endMs entrance entranceMs ";
+        private const string Common = "id kind x y width height startMs endMs entrance entranceMs exit exitMs easing opacity group locked frames ";
 
         private static void Require(bool valid, string field)
         {
@@ -130,7 +132,9 @@ namespace MadarGraphics
                     Require(row != null, "بيانات الطبقة");
                     string kind = Read(row, "kind", 5, @"^(shape|text|logo)$");
                     CheckKeys(row, Common + (kind == "logo" ? "png" : kind == "shape" ? "color" :
-                        "color fontSize value field direction alignment"));
+                        "color fontSize value field direction alignment fieldLabel fieldMin fieldMax fieldRequired"));
+                    if (row.ContainsKey("group")) Read(row, "group", 64, @"\A[A-Za-z0-9_-]{1,64}\z");
+                    if (row.ContainsKey("locked")) Require(row["locked"] is bool, "قفل الطبقة");
                     Require(ids.Add(Read(row, "id", 64, @"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")), "معرّف طبقة مكرر");
                     int x = Number(row, "x", 0, result.Width - 1), y = Number(row, "y", 0, result.Height - 1);
                     Layer layer = new Layer();
@@ -143,6 +147,30 @@ namespace MadarGraphics
                         layer.Duration = Math.Min(Number(row, "entranceMs", 80, 3000), layer.End - layer.Start);
                     }
                     else Require(!row.ContainsKey("entranceMs"), "مدة الحركة");
+                    layer.Easing = row.ContainsKey("easing") ? Read(row,"easing",8,@"\A(linear|smooth|easeOut)\z") : "easeOut";
+                    layer.Opacity = row.ContainsKey("opacity") ? Number(row,"opacity",0,100) : 100;
+                    if (row.ContainsKey("frames"))
+                    {
+                        var frames = row["frames"] as IList;
+                        Require(frames != null && frames.Count >= 1 && frames.Count <= 12,"إطارات الحركة");
+                        int last = 0;
+                        layer.Frames.Add(new Keyframe { X=x, Y=y, Opacity=layer.Opacity });
+                        foreach (object part in frames)
+                        {
+                            var frame = part as Data;
+                            CheckKeys(frame,"at x y opacity");
+                            last = Number(frame,"at",last+1,100);
+                            layer.Frames.Add(new Keyframe { At=last, X=Number(frame,"x",0,result.Width-(int)layer.Box.Width),
+                                Y=Number(frame,"y",0,result.Height-(int)layer.Box.Height), Opacity=Number(frame,"opacity",0,100) });
+                        }
+                    }
+                    if (row.ContainsKey("exit"))
+                    {
+                        layer.Exit = Read(row,"exit",10,@"\A(fade|reveal|slideRight|slideUp)\z");
+                        layer.ExitMs = Number(row,"exitMs",80,3000);
+                        Require(layer.Duration + layer.ExitMs <= layer.End - layer.Start, "تداخل حركات الطبقة");
+                    }
+                    else Require(!row.ContainsKey("exitMs"), "مدة الخروج");
                     if (kind == "logo")
                     {
                         string encoded = Read(row, "png", 349528);
@@ -167,7 +195,14 @@ namespace MadarGraphics
                             layer.Field = Read(row, "field", 32, @"^[a-zA-Z][a-zA-Z0-9_]*$");
                             fields.Add(layer.Field);
                             Require(fields.Count <= 16 && layer.Field != "prototype" && layer.Field != "constructor", "حقل التحرير");
+                            if (row.ContainsKey("fieldLabel")) Read(row,"fieldLabel",80);
+                            if (row.ContainsKey("fieldRequired")) Require(row["fieldRequired"] is bool,"حقل إلزامي");
+                            int min = row.ContainsKey("fieldMin") ? Number(row,"fieldMin",0,240) : 1;
+                            int max = row.ContainsKey("fieldMax") ? Number(row,"fieldMax",1,240) : 240;
+                            Require(min <= max,"طول الحقل");
                         }
+                        else Require(!row.ContainsKey("fieldLabel") && !row.ContainsKey("fieldRequired") &&
+                            !row.ContainsKey("fieldMin") && !row.ContainsKey("fieldMax"),"خصائص الحقل");
                     }
                     result.End = Math.Max(result.End, layer.End);
                     result.Layers.Add(layer);
@@ -205,23 +240,45 @@ namespace MadarGraphics
             }
         }
 
+        private static float Ease(float t, string easing)
+        {
+            return easing == "linear" ? t : easing == "smooth" ? t*t*(3-2*t) : 1-(1-t)*(1-t)*(1-t);
+        }
+
         private static void DrawLayer(Graphics g, Layer layer, Dictionary<string, string> values, long elapsed)
         {
             if (elapsed < layer.Start || elapsed >= layer.End) return;
-            float remaining = layer.Duration == 0 ? 0 :
-                (float)Math.Pow(1 - Math.Min(1, (elapsed - layer.Start) / (double)layer.Duration), 3);
-            if (remaining >= 1) return;
+            bool leaving = layer.ExitMs > 0 && elapsed >= layer.End - layer.ExitMs;
+            float t = leaving ? 1 - (layer.End - elapsed) / (float)layer.ExitMs : layer.Duration == 0 ? 1 :
+                Math.Min(1, (elapsed - layer.Start) / (float)layer.Duration);
+            float eased = Ease(t,layer.Easing);
+            float remaining = leaving ? eased : 1 - eased;
             RectangleF box = layer.Box;
-            if (layer.Entrance == "slideRight") box.X += box.Width * remaining;
-            if (layer.Entrance == "slideUp") box.Y += box.Height * remaining;
+            float opacity = layer.Opacity;
+            float percent = 100f*(elapsed-layer.Start)/(layer.End-layer.Start);
+            for (int i=1; i<layer.Frames.Count; ++i)
+            {
+                var current = layer.Frames[i];
+                var previous = layer.Frames[i-1];
+                float fraction = Ease(Math.Min(1,(percent-previous.At)/(current.At-previous.At)),layer.Easing);
+                box.X = previous.X + (current.X-previous.X)*fraction;
+                box.Y = previous.Y + (current.Y-previous.Y)*fraction;
+                opacity = previous.Opacity + (current.Opacity-previous.Opacity)*fraction;
+                if (percent <= current.At) break;
+            }
+            float alpha = (1 - remaining) * opacity / 100f;
+            if (alpha <= 0) return;
+            string motion = leaving ? layer.Exit : layer.Entrance;
+            if (motion == "slideRight") box.X += box.Width * remaining;
+            if (motion == "slideUp") box.Y += (leaving ? -1 : 1) * box.Height * remaining;
             RectangleF clip = box;
-            if (layer.Entrance == "reveal") { clip.X += box.Width * remaining; clip.Width *= 1 - remaining; }
+            if (motion == "reveal") { clip.X += box.Width * remaining; clip.Width *= 1 - remaining; }
             GraphicsState state = g.Save();
             try
             {
                 g.SetClip(clip, CombineMode.Intersect);
-                if (layer.Logo != null) { DrawLogo(g, layer.Logo, box, 1 - remaining); return; }
-                using (var brush = new SolidBrush(Color.FromArgb((int)Math.Round((1 - remaining) * 255), layer.Color)))
+                if (layer.Logo != null) { DrawLogo(g, layer.Logo, box, alpha); return; }
+                using (var brush = new SolidBrush(Color.FromArgb((int)Math.Round(alpha * 255), layer.Color)))
                 {
                     if (layer.Text == null) { g.FillRectangle(brush, box); return; }
                     string text;

@@ -96,6 +96,26 @@ async function fixture() {
   } catch (error) { close(); throw error; }
 }
 
+it('hands off 50 approved stories and 200 independent cues without duplicating the shared design', async () => {
+  const { db, close, get, cue } = await fixture();
+  try {
+    const source = db.getRow('bulletinStories', 'story')!.d;
+    for (let i = 0; i < 50; i++) {
+      const key = i === 0 ? 'first' : i === 1 ? 'story' : 'run-' + i;
+      const items = [0,1,2,3].map(n => cue('ضيف ' + i + '/' + n, n * 3000));
+      db.writeRow('bulletinStories', key, { ...source, id: key, rank: i + 1, ografInstances: items }, 0, null);
+    }
+    const { data } = (await get().query({ includeDocuments: 1 }).expect(200)).body;
+    expect(data.rundown).toHaveLength(50);
+    expect(data.designs).toHaveLength(1);
+    const ids = data.rundown.flatMap((s: { cues: { id: string }[] }) => s.cues.map(c => c.id));
+    expect(ids).toHaveLength(200);
+    expect(new Set(ids).size).toBe(200);
+    expect(data.rundown[49].cues[3].values[0].text).toBe('ضيف 49/3');
+    expect((await get(data.snapshot).expect(200)).body.data.snapshot).toBe(data.snapshot);
+  } finally { close(); }
+});
+
 it('exports only approved visible cues, checks native pins, deduplicates packages and refuses stale snapshots', async () => {
   const { db, dir, close, operator, reviewer, get, candidate, reference, packageSha256, instances, write, cue } = await fixture();
   try {
@@ -185,6 +205,7 @@ it('binds a one-use grant to the issuer, HTTPS origin and approved snapshot, eve
     const responses = await Promise.all([redeem(token), redeem(token)]);
     expect(responses.map(r => r.status).sort()).toEqual([200, 410]);
     const result = responses.find(r => r.status === 200)!;
+    expect(result.headers['x-madar-graphics-session']).toBeUndefined();
     expect(result.headers['cache-control']).toContain('no-store');
     expect(result.body).toEqual((await get().query({ includeDocuments: 1 }).expect(200)).body.data);
     await redeem(token).expect(410);
@@ -204,5 +225,66 @@ it('binds a one-use grant to the issuer, HTTPS origin and approved snapshot, eve
     const loggedOut = await mint();
     await operator.post('/api/v1/auth/logout').set(header).send({}).expect(200);
     await redeem(loggedOut).expect(410);
+  } finally { close(); }
+});
+
+it('follows approved revisions only, isolates stations and disconnects from either end without granting air control', async () => {
+  const { app, db, close, operator, get, write, cue } = await fixture();
+  const tls = { ...header, Host: 'desk.example.test', 'X-Forwarded-Proto': 'https' };
+  const browser = { ...tls, Origin: 'https://desk.example.test' };
+  const path = '/api/v1/graphics-control/';
+  const connect = async () => {
+    const { data } = (await get().expect(200)).body;
+    const code = await operator.post('/api/v1/bulletins/' + id + '/ograf-handoff').set(browser)
+      .send({ version: 1, snapshot: data.snapshot, follow: true }).expect(201);
+    const reply = await request(app).post(path + 'redeem').set(tls).send({ token: code.body.token }).expect(200);
+    const token = reply.headers['x-madar-graphics-session'] as string;
+    expect(token).toMatch(/^[a-f0-9]{64}$/);
+    expect(token).not.toEqual(code.body.token);
+    expect(reply.body.purpose).toBe('REHEARSAL_ONLY');
+    expect(JSON.stringify(reply.body)).not.toContain(token);
+    return { token, snapshot: reply.body.snapshot };
+  };
+  const poll = (body: object) => request(app).post(path + 'follow').set(tls).send(body);
+  try {
+    const one = await connect();
+    await poll({ ...one, bulletinId: 'other' }).expect(400);
+    await poll(one).expect(204);
+    await poll(one).expect(429);
+    const two = await connect();
+    await poll(one).expect(410);
+    write({ rank: 1, ografInstances: [cue('نسخة معدلة', 0)] });
+    const res = await poll(two).expect(200);
+    expect(res.body.rundown.map((s: {storyId: string}) => s.storyId)).toEqual(['story','first']);
+    expect(res.body.rundown[0].cues[0].values[0].text).toBe('نسخة معدلة');
+    expect(res.body.snapshot).not.toEqual(two.snapshot);
+    await request(app).post(path + 'disconnect').set(tls).send({ token: two.token }).expect(204);
+    await poll(two).expect(410);
+    const three = await connect();
+    await operator.post('/api/v1/bulletins/' + id + '/ograf-disconnect').set(browser).send({}).expect(200, { revoked: 1 });
+    await poll(three).expect(410);
+    const four = await connect();
+    const user = db.getRow('users', (await operator.get('/api/v1/auth/me')).body.user.id)!;
+    db.writeRow('users', user.id, { ...user.d, stationId: 'other' }, user.p, null);
+    await poll(four).expect(410);
+    db.writeRow('users', user.id, user.d, user.p, null);
+    const five = await connect();
+    db.writeRow('users', user.id, { ...user.d, customPermissions: ['!media.view'] }, user.p, null);
+    await poll(five).expect(403);
+    db.writeRow('users', user.id, user.d, user.p, null);
+    await poll(five).expect(410);
+    const six = await connect();
+    const time = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 4 * 3600_000 + 1);
+    try { await poll(six).expect(410); } finally { time.mockRestore(); }
+    const seven = await connect();
+    write({ status: 'DRAFT' });
+    const remaining = await poll(seven).expect(200);
+    expect(remaining.body.rundown.map((s: {storyId:string}) => s.storyId)).toEqual(['first']);
+    const last = await connect();
+    const first = db.getRow('bulletinStories','first')!;
+    db.writeRow('bulletinStories', 'first', { ...first.d, killed: true }, first.p, null);
+    await poll(last).expect(409);
+    await operator.post('/api/v1/auth/logout').set(header).send({}).expect(200);
+    await poll(last).expect(410);
   } finally { close(); }
 });

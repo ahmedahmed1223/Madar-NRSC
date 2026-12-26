@@ -63,6 +63,20 @@ function extractTemplateLines(template?: OgrafTemplateDocument): { title: string
 }
 
 export function MidoneCgPreviewStage({ template }: { template?: OgrafTemplateDocument }) {
+  const [expanded, setExpanded] = useState(false);
+  return <div dir="rtl" className="min-w-0 space-y-2">
+    <button type="button" aria-expanded={expanded} aria-controls="graphics-sample-preview"
+      className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50"
+      onClick={() => setExpanded(value => !value)}>
+      {expanded ? 'إخفاء نماذج الشارات' : 'تجربة نماذج الشارات محليًا'}
+    </button>
+    <div id="graphics-sample-preview" hidden={!expanded}>
+      <SamplePreview template={template} expanded={expanded} />
+    </div>
+  </div>;
+}
+
+function SamplePreview({ template, expanded }: { template?: OgrafTemplateDocument; expanded: boolean }) {
   const [presetId, setPresetId] = useState<Preset['id']>('guest');
   const [headline, setHeadline] = useState(PRESETS[0].defaultTitle);
   const [subtitle, setSubtitle] = useState(PRESETS[0].defaultSubtitle);
@@ -79,6 +93,7 @@ export function MidoneCgPreviewStage({ template }: { template?: OgrafTemplateDoc
     setSubtitle(lines.subtitle);
   }, [template]);
 
+  if (!expanded) return null;
   const preset = PRESETS.find((item) => item.id === presetId) ?? PRESETS[0];
 
   const selectPreset = (next: Preset) => {
@@ -105,7 +120,7 @@ export function MidoneCgPreviewStage({ template }: { template?: OgrafTemplateDoc
             معاينة محلية فقط — لا تُرسل إلى الهواء
           </span>
         </div>
-        <p className="text-xs text-slate-300">{template ? 'محاكاة نصوص القالب فقط — استخدم محرر OGraf للمعاينة الدقيقة' : 'مثال توضيحي — لا يمثل بيانات حقيقية'}</p>
+        <p className="text-xs text-slate-300">{template ? 'يعرض النموذج نصوص القالب فقط. راجع التصميم الفعلي في لوحة التحرير.' : 'مثال توضيحي — لا يمثل بيانات حقيقية'}</p>
 
         <div className="relative flex aspect-video w-full min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-3 sm:p-5">
           <div

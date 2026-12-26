@@ -95,7 +95,7 @@ export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onCh
   }
 
   function adjust(event: KeyboardEvent, layer: OgrafTemplateLayer, edit: Edit) {
-    if (busy || drag.current) return;
+    if (busy || drag.current || layer.locked) return;
     const step = event.shiftKey ? 1000 : event.altKey ? 1 : 100;
     const deltas: Record<string, number> = {
       ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step,
@@ -109,7 +109,7 @@ export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onCh
   }
 
   function begin(event: PointerEvent<HTMLElement>, layer: OgrafTemplateLayer, edit: Edit) {
-    if (busy || drag.current || !event.isPrimary || event.button !== 0) return;
+    if (busy || drag.current || layer.locked || !event.isPrimary || event.button !== 0) return;
     const axis = event.currentTarget.parentElement!.getBoundingClientRect();
     if (!axis.width) return;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -152,6 +152,8 @@ export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onCh
       <button type="button" aria-label="العودة إلى البداية" disabled={busy || !duration} onClick={() => seek(0)}><SkipBack size={16} /></button>
       <button type="button" aria-label="تكرار المعاينة" aria-pressed={loop} disabled={busy || !duration}
         onClick={() => setLoop(!loop)}><Repeat size={16} /></button>
+      <input type="range" dir="ltr" min={0} max={last} value={cursor} disabled={busy || !duration}
+        aria-label="موضع التشغيل" aria-valuetext={stamp(cursor)} onChange={event => seek(event.currentTarget.valueAsNumber)} />
       <span className="graphics-time-clock" dir="ltr"><strong>{stamp(cursor)}</strong> / {stamp(duration)}</span>
     </div>
     <div className="graphics-time-scroll" ref={tracks}>
@@ -184,15 +186,21 @@ export function GraphicsTimeline({ doc, selectedId, onSelect, time, onTime, onCh
               onPointerUp={e => move(e, true)} onLostPointerCapture={cancel} onPointerCancel={cancel}>
               {valid(range) ? <>
                 <div className="graphics-time-clip" data-kind={layer.kind} role="button" tabIndex={busy ? -1 : 0}
-                  aria-disabled={busy} aria-label={'تحريك طبقة ' + name} title={title}
+                  aria-disabled={busy || !!layer.locked} aria-label={'تحريك طبقة ' + name} title={title}
                   style={{ left: percent(startMs), right: 'calc(100% - ' + percent(endMs) + ')' }}
                   onPointerDown={e => begin(e, layer, 'move')} onKeyDown={e => {
                     if (!busy && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(layer.id); seek(layer.startMs); }
                     else adjust(e, layer, 'move');
                   }}>
                   <span>{stamp(endMs - startMs)}</span>
+                  {layer.entranceMs && <b aria-hidden="true" className="absolute inset-y-0 left-0 bg-white/25"
+                    style={{ width: Math.min(100, 100 * layer.entranceMs / (endMs - startMs)) + '%' }} />}
+                  {layer.exitMs && <b aria-hidden="true" className="absolute inset-y-0 right-0 bg-amber-400/40"
+                    style={{ width: Math.min(100, 100 * layer.exitMs / (endMs - startMs)) + '%' }} />}
+                  {layer.frames?.map(frame => <b key={frame.at} aria-hidden="true" className="absolute size-2 rotate-45 bg-amber-400"
+                    style={{ left: 'calc(' + frame.at + '% - 4px)' }} />)}
                 </div>
-                {active && (['startMs', 'endMs'] as const).map(edge => {
+                {active && !layer.locked && (['startMs', 'endMs'] as const).map(edge => {
                   const start = edge === 'startMs';
                   const label = (start ? 'بداية طبقة ' : 'نهاية طبقة ') + name;
                   const first = 'clamp(0px, ' + percent(startMs) + ' - 12px, 100% - 48px)';

@@ -21,6 +21,8 @@ namespace MadarGraphics {
     }
     public sealed class Show {
         public string Title;
+        internal string Snapshot, BulletinId;
+        internal bool FromFile;
         public readonly List<Story> Stories = new List<Story>();
 
         static void Check(bool valid) {
@@ -50,14 +52,17 @@ namespace MadarGraphics {
         public static Show Read(string path) {
             var file = new FileInfo(path);
             Check(!file.FullName.StartsWith(@"\\") && file.Length > 0 && file.Length <= 16*1024*1024);
-            return Parse(File.ReadAllText(file.FullName,new UTF8Encoding(false,true)));
+            var result = Parse(File.ReadAllText(file.FullName,new UTF8Encoding(false,true)));
+            result.FromFile = true;
+            return result;
         }
         internal static Show Parse(string json) {
             var parser = new JavaScriptSerializer { MaxJsonLength=16*1024*1024, RecursionLimit=18 };
             Data root = Record(parser.DeserializeObject(json));
             Check(Number(root,"schemaVersion",1,1)==1 && Text(root,"purpose",30)=="REHEARSAL_ONLY");
-            Check(Regex.IsMatch(Text(root,"snapshot",64), "^[0-9a-f]{64}$"));
-            var show = new Show { Title = Text(root,"bulletinTitle",512) };
+            var show = new Show { Title = Text(root,"bulletinTitle",512), Snapshot = Text(root,"snapshot",64),
+                BulletinId = root.ContainsKey("bulletinId") ? Text(root,"bulletinId",512) : null };
+            Check(Regex.IsMatch(show.Snapshot, "^[0-9a-f]{64}$"));
             var designs = new Dictionary<string,Data>();
             var bindings = new Dictionary<string,HashSet<string>>();
             foreach (object item in Rows(root,"designs",256)) {

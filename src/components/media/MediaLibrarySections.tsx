@@ -10,6 +10,9 @@ import type { User } from '../../types';
 import { OfflineMediaQueuePanel } from './OfflineMediaQueuePanel';
 import { sharedTerminalEnabled } from '../../services/sharedTerminal';
 import { MidoneCgPreviewStage } from './MidoneCgPreviewStage';
+import { AUTO_GRAPHICS_NAV, canCreateInfographics } from './graphicsStudioNavigation';
+
+const AutoGraphics = lazy(() => import('../autoGraphics/AutoGraphics'));
 
 const GraphicsStudioWorkflow = lazy(() => import('./GraphicsStudioWorkflow').then(module => ({ default: module.GraphicsStudioWorkflow })));
 const GraphicsStudioDraftPilot = lazy(() => import('./GraphicsStudioDraftPilot').then(module => ({ default: module.GraphicsStudioDraftPilot })));
@@ -25,6 +28,12 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
   const showPilot = studio && focusId === 'graphics-studio';
   const uploads = canUpload && focusId === 'field-uploads' && !sharedTerminalEnabled();
   useLiveData(uploads ? ['news', 'tasks'] : []);
+  if (focusId === 'auto-graphics') return <div className="min-w-0 space-y-3">
+    <MediaNavigation active={AUTO_GRAPHICS_NAV} user={user} />
+    {canCreateInfographics(user) ? <Suspense fallback={<p role="status">جارٍ تجهيز مساحة الفيديو…</p>}>
+      <AutoGraphics key={JSON.stringify([user.id, user.stationId, user.departmentId])} graphicsLeave={graphicsLeave} />
+    </Suspense> : <p role="alert">يتطلب إنشاء الفيديو صلاحية عرض الوسائط ورفعها.</p>}
+  </div>;
   const contexts = uploads ? [
     ...apiService.getTasks().slice(0, 40).map(row => ({ kind: 'task' as const, id: row.id, title: row.title })),
     ...apiService.getNews().filter(row => !row.deletedAt).slice(0, 40).map(row => ({ kind: 'news' as const, id: row.id, title: row.title })),

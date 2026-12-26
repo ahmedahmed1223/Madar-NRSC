@@ -6,7 +6,7 @@ import { ografEditorialFieldsSchema, ografEditorialUsageSchema, ografEditorialVa
 import type { ApprovedOgrafReference } from '../../shared/ografStory';
 import type { OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
 import { OgrafRehearsalPreview } from './OgrafRehearsalPreview';
-import { sourceValue, type GraphicSources } from './ografInstanceDraft';
+import { graphicFieldChoices, sourceValue, type GraphicSources } from './ografInstanceDraft';
 
 export type ApprovedDefinition = { fields: OgrafEditorialFields; document?: OgrafTemplateDocument };
 
@@ -29,6 +29,7 @@ type Props = {
   onDuplicate?: (document: OgrafTemplateDocument) => void;
   definition?: ApprovedDefinition;
   sources?: GraphicSources;
+  inlinePreview?: boolean;
 };
 
 const inputClass = 'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900';
@@ -48,7 +49,7 @@ function ApprovedOgrafStill({ reference }: { reference: ApprovedOgrafReference }
   </div>;
 }
 
-export function ApprovedOgrafFields({ reference, draft, onChange, editable, onReadiness, uploadId, context = 'story', onDuplicate, definition, sources }: Props) {
+export function ApprovedOgrafFields({ reference, draft, onChange, editable, onReadiness, uploadId, context = 'story', onDuplicate, definition, sources, inlinePreview }: Props) {
   type Result = { document?: Awaited<ReturnType<typeof getApprovedGraphicsFields>>['document']; key: string; fields: OgrafEditorialFields | null; failed?: boolean };
   const key = JSON.stringify([reference.candidateId, reference.revision]);
   const [result, setResult] = useState<Result>();
@@ -84,7 +85,7 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, onRe
     </p>}
     {active && !active.failed && !active.fields && <p className="text-xs text-slate-600">حقول هذه المراجعة غير متاحة للتحرير.</p>}
     <div className={sources ? 'grid min-w-0 items-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))]' : 'space-y-2'}>
-    {active?.document ? !rehearsing && <figure className="w-full max-w-lg">
+    {active?.document ? !inlinePreview && !rehearsing && <figure className="w-full max-w-lg">
       <GraphicsPreview key={key} document={active.document} values={draft?.values ?? []} />
       <figcaption className="text-xs text-slate-600">معاينة القالب بالقيم الحالية</figcaption>
     </figure> : <ApprovedOgrafStill key={key} reference={reference} />}
@@ -94,6 +95,7 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, onRe
     {active?.fields && <div className="min-w-0 space-y-2">
       {active.fields.map(field => {
         const source = sources && sourceValue(field, sources);
+        const choices = sources && editable && graphicFieldChoices(field, sources);
         const value = current.values.find(item => item.key === field.key)?.text ?? '';
         const setValue = (text: string) => onChange({ ...current, values: [...current.values.filter(item => item.key !== field.key),
           ...(text ? [{ key: field.key, text }] : [])] });
@@ -102,6 +104,15 @@ export function ApprovedOgrafFields({ reference, draft, onChange, editable, onRe
         <input className={inputClass} dir="auto" readOnly={!editable} maxLength={field.maxLength}
           value={value} onChange={event => setValue(event.target.value)} />
       </label>
+      {choices && choices.length > 0 && <select aria-label={'تعبئة من بيانات المادة لحقل ' + field.label}
+        value="" className="mt-1 min-h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700"
+        onChange={event => {
+          const choice = choices.find(item => item.key === event.target.value);
+          if (choice) setValue(choice.text);
+        }}>
+        <option value="">تعبئة من بيانات المادة</option>
+        {choices.map(item => <option key={item.key} value={item.key}>{item.label} · {item.text}</option>)}
+      </select>}
       {sources && <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
         <span>{[...value.trim()].length} من {field.maxLength} حرفًا{field.minLength ? ' · الحد الأدنى ' + field.minLength : ''}</span>
         {editable && source && source !== value && <button type="button" className="min-h-10 text-blue-800 underline"

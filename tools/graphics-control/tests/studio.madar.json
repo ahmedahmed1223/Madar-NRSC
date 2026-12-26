@@ -1,0 +1,712 @@
+{
+  "schemaVersion": 1,
+  "purpose": "REHEARSAL_ONLY",
+  "bulletinId": "offline-demo",
+  "version": 1,
+  "bulletinTitle": "نشرة المساء   ·   الاستوديو ١   /   بيانات تجريبية",
+  "designs": [
+    {
+      "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e0",
+      "revision": 1,
+      "format": "madar-template-v1",
+      "document": {
+        "schemaVersion": 1,
+        "name": "شارة البداية",
+        "aspectRatio": "16:9",
+        "layers": [
+          {
+            "id": "title_bg",
+            "x": 490,
+            "y": 750,
+            "width": 1280,
+            "height": 212,
+            "color": "#0B263C",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "line",
+            "x": 1760,
+            "y": 750,
+            "width": 10,
+            "height": 212,
+            "color": "#3CD6BE",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "tag",
+            "x": 1390,
+            "y": 674,
+            "width": 380,
+            "height": 76,
+            "color": "#27BFAA",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "kicker",
+            "x": 1390,
+            "y": 674,
+            "width": 344,
+            "height": 76,
+            "color": "#091A2B",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "شارة البداية",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "headline",
+            "x": 520,
+            "y": 756,
+            "width": 1190,
+            "height": 119,
+            "color": "#FFFFFF",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 76,
+            "value": "افتتاحية المساء",
+            "field": "headline",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "sub",
+            "x": 520,
+            "y": 870,
+            "width": 1190,
+            "height": 78,
+            "color": "#B3E0EB",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "عناوين النشرة",
+            "field": "description",
+            "direction": "rtl",
+            "alignment": "right"
+          }
+        ]
+      }
+    },
+    {
+      "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e1",
+      "revision": 1,
+      "format": "madar-template-v1",
+      "document": {
+        "schemaVersion": 1,
+        "name": "عنوان التقرير",
+        "aspectRatio": "16:9",
+        "layers": [
+          {
+            "id": "title_bg",
+            "x": 490,
+            "y": 750,
+            "width": 1280,
+            "height": 212,
+            "color": "#0B263C",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "line",
+            "x": 1760,
+            "y": 750,
+            "width": 10,
+            "height": 212,
+            "color": "#3CD6BE",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "tag",
+            "x": 1390,
+            "y": 674,
+            "width": 380,
+            "height": 76,
+            "color": "#27BFAA",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "kicker",
+            "x": 1390,
+            "y": 674,
+            "width": 344,
+            "height": 76,
+            "color": "#091A2B",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "عنوان التقرير",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "headline",
+            "x": 520,
+            "y": 756,
+            "width": 1190,
+            "height": 119,
+            "color": "#FFFFFF",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 76,
+            "value": "مستقبل الطاقة المتجددة",
+            "field": "headline",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "sub",
+            "x": 520,
+            "y": 870,
+            "width": 1190,
+            "height": 78,
+            "color": "#B3E0EB",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "تقرير خاص · نشرة المساء",
+            "field": "description",
+            "direction": "rtl",
+            "alignment": "right"
+          }
+        ]
+      }
+    },
+    {
+      "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e2",
+      "revision": 1,
+      "format": "madar-template-v1",
+      "document": {
+        "schemaVersion": 1,
+        "name": "تعريف الضيفة",
+        "aspectRatio": "16:9",
+        "layers": [
+          {
+            "id": "title_bg",
+            "x": 490,
+            "y": 750,
+            "width": 1280,
+            "height": 212,
+            "color": "#0B263C",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "line",
+            "x": 1760,
+            "y": 750,
+            "width": 10,
+            "height": 212,
+            "color": "#3CD6BE",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "tag",
+            "x": 1390,
+            "y": 674,
+            "width": 380,
+            "height": 76,
+            "color": "#27BFAA",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "kicker",
+            "x": 1390,
+            "y": 674,
+            "width": 344,
+            "height": 76,
+            "color": "#091A2B",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "تعريف الضيفة",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "headline",
+            "x": 520,
+            "y": 756,
+            "width": 1190,
+            "height": 119,
+            "color": "#FFFFFF",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 76,
+            "value": "ليلى مراد",
+            "field": "headline",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "sub",
+            "x": 520,
+            "y": 870,
+            "width": 1190,
+            "height": 78,
+            "color": "#B3E0EB",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "باحثة في شؤون الطاقة",
+            "field": "description",
+            "direction": "rtl",
+            "alignment": "right"
+          }
+        ]
+      }
+    },
+    {
+      "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e3",
+      "revision": 1,
+      "format": "madar-template-v1",
+      "document": {
+        "schemaVersion": 1,
+        "name": "مصدر البيانات",
+        "aspectRatio": "16:9",
+        "layers": [
+          {
+            "id": "title_bg",
+            "x": 490,
+            "y": 750,
+            "width": 1280,
+            "height": 212,
+            "color": "#0B263C",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "line",
+            "x": 1760,
+            "y": 750,
+            "width": 10,
+            "height": 212,
+            "color": "#3CD6BE",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "tag",
+            "x": 1390,
+            "y": 674,
+            "width": 380,
+            "height": 76,
+            "color": "#27BFAA",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "kicker",
+            "x": 1390,
+            "y": 674,
+            "width": 344,
+            "height": 76,
+            "color": "#091A2B",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "مصدر البيانات",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "headline",
+            "x": 520,
+            "y": 756,
+            "width": 1190,
+            "height": 119,
+            "color": "#FFFFFF",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 76,
+            "value": "المصدر",
+            "field": "headline",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "sub",
+            "x": 520,
+            "y": 870,
+            "width": 1190,
+            "height": 78,
+            "color": "#B3E0EB",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "هيئة الطاقة",
+            "field": "description",
+            "direction": "rtl",
+            "alignment": "right"
+          }
+        ]
+      }
+    },
+    {
+      "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e4",
+      "revision": 1,
+      "format": "madar-template-v1",
+      "document": {
+        "schemaVersion": 1,
+        "name": "درجات الحرارة",
+        "aspectRatio": "16:9",
+        "layers": [
+          {
+            "id": "title_bg",
+            "x": 490,
+            "y": 750,
+            "width": 1280,
+            "height": 212,
+            "color": "#0B263C",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "line",
+            "x": 1760,
+            "y": 750,
+            "width": 10,
+            "height": 212,
+            "color": "#3CD6BE",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "tag",
+            "x": 1390,
+            "y": 674,
+            "width": 380,
+            "height": 76,
+            "color": "#27BFAA",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "kicker",
+            "x": 1390,
+            "y": 674,
+            "width": 344,
+            "height": 76,
+            "color": "#091A2B",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "درجات الحرارة",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "headline",
+            "x": 520,
+            "y": 756,
+            "width": 1190,
+            "height": 119,
+            "color": "#FFFFFF",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 76,
+            "value": "درجات الحرارة",
+            "field": "headline",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "sub",
+            "x": 520,
+            "y": 870,
+            "width": 1190,
+            "height": 78,
+            "color": "#B3E0EB",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "القدس ٢٤ درجة",
+            "field": "description",
+            "direction": "rtl",
+            "alignment": "right"
+          }
+        ]
+      }
+    },
+    {
+      "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e5",
+      "revision": 1,
+      "format": "madar-template-v1",
+      "document": {
+        "schemaVersion": 1,
+        "name": "شريط الأخبار",
+        "aspectRatio": "16:9",
+        "layers": [
+          {
+            "id": "title_bg",
+            "x": 490,
+            "y": 750,
+            "width": 1280,
+            "height": 212,
+            "color": "#0B263C",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "line",
+            "x": 1760,
+            "y": 750,
+            "width": 10,
+            "height": 212,
+            "color": "#3CD6BE",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "tag",
+            "x": 1390,
+            "y": 674,
+            "width": 380,
+            "height": 76,
+            "color": "#27BFAA",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "shape"
+          },
+          {
+            "id": "kicker",
+            "x": 1390,
+            "y": 674,
+            "width": 344,
+            "height": 76,
+            "color": "#091A2B",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "شريط الأخبار",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "headline",
+            "x": 520,
+            "y": 756,
+            "width": 1190,
+            "height": 119,
+            "color": "#FFFFFF",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 76,
+            "value": "نشرة المساء",
+            "field": "headline",
+            "direction": "rtl",
+            "alignment": "right"
+          },
+          {
+            "id": "sub",
+            "x": 520,
+            "y": 870,
+            "width": 1190,
+            "height": 78,
+            "color": "#B3E0EB",
+            "startMs": 0,
+            "endMs": 20000,
+            "kind": "text",
+            "fontSize": 44,
+            "value": "شكرًا لمتابعتكم",
+            "field": "description",
+            "direction": "rtl",
+            "alignment": "right"
+          }
+        ]
+      }
+    }
+  ],
+  "rundown": [
+    {
+      "storyId": "demo0",
+      "slug": "افتتاح النشرة",
+      "version": 1,
+      "cues": [
+        {
+          "reference": {
+            "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e0",
+            "revision": 1
+          },
+          "id": "demo-0",
+          "layer": 8,
+          "startMs": 0,
+          "durationMs": 6000,
+          "values": [
+            {
+              "key": "headline",
+              "text": "افتتاحية المساء"
+            },
+            {
+              "key": "description",
+              "text": "عناوين النشرة"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "storyId": "demo1",
+      "slug": "مستقبل الطاقة المتجددة",
+      "version": 1,
+      "cues": [
+        {
+          "reference": {
+            "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e1",
+            "revision": 1
+          },
+          "id": "demo-1",
+          "layer": 2,
+          "startMs": 0,
+          "durationMs": 15000,
+          "values": [
+            {
+              "key": "headline",
+              "text": "مستقبل الطاقة المتجددة"
+            },
+            {
+              "key": "description",
+              "text": "تقرير خاص · نشرة المساء"
+            }
+          ]
+        },
+        {
+          "reference": {
+            "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e2",
+            "revision": 1
+          },
+          "id": "demo-2",
+          "layer": 3,
+          "startMs": 15000,
+          "durationMs": 8000,
+          "values": [
+            {
+              "key": "headline",
+              "text": "ليلى مراد"
+            },
+            {
+              "key": "description",
+              "text": "باحثة في شؤون الطاقة"
+            }
+          ]
+        },
+        {
+          "reference": {
+            "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e3",
+            "revision": 1
+          },
+          "id": "demo-3",
+          "layer": 3,
+          "startMs": 23000,
+          "durationMs": 8000,
+          "values": [
+            {
+              "key": "headline",
+              "text": "المصدر"
+            },
+            {
+              "key": "description",
+              "text": "هيئة الطاقة"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "storyId": "demo4",
+      "slug": "أحوال الطقس",
+      "version": 1,
+      "cues": [
+        {
+          "reference": {
+            "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e4",
+            "revision": 1
+          },
+          "id": "demo-4",
+          "layer": 4,
+          "startMs": 0,
+          "durationMs": 10000,
+          "values": [
+            {
+              "key": "headline",
+              "text": "درجات الحرارة"
+            },
+            {
+              "key": "description",
+              "text": "القدس ٢٤ درجة"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "storyId": "demo5",
+      "slug": "خاتمة النشرة",
+      "version": 1,
+      "cues": [
+        {
+          "reference": {
+            "candidateId": "ca7417b7-20cd-4231-afb0-88ae1c7f08e5",
+            "revision": 1
+          },
+          "id": "demo-5",
+          "layer": 1,
+          "startMs": 0,
+          "durationMs": 8000,
+          "values": [
+            {
+              "key": "headline",
+              "text": "نشرة المساء"
+            },
+            {
+              "key": "description",
+              "text": "شكرًا لمتابعتكم"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}

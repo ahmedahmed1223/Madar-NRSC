@@ -40,8 +40,8 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     expect(decision.ok(), await decision.text()).toBeTruthy();
     const bulletinId = 'graf-control-test';
     const story = { id: 'graphic-control-story', bulletinId, type: 'READER', rank: 100, status: 'READY',
-      slug: 'متابعة ميدانية', script: 'نص تجريبي لا يظهر في ملف الترتيب', ografInstances: ['مريم', 'عمر'].map((text, index) => ({
-        id: randomUUID(), layer: 3, hidden: false, startMs: index * 3000, durationMs: 3000,
+      slug: 'متابعة ميدانية', script: 'نص تجريبي لا يظهر في ملف الترتيب', ografInstances: ['مريم', 'ضيف مخفي', 'عمر'].map((text, index) => ({
+        id: randomUUID(), layer: 3, hidden: index === 1, startMs: index * 3000, durationMs: 3000,
         reference: { candidateId: id, revision: 1 }, values: [{ key: 'guest', text }],
       })) };
     await sync(page, [
@@ -56,12 +56,28 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     const group = page.getByRole('group', { name: 'تنزيلات كنترول الجرافيك' });
     const download = group.getByRole('button', { name: 'تنزيل ملف الكنترول' });
     await expect(download).toBeEnabled();
+    const details = page.locator('details').filter({ has: page.locator('summary', { hasText: 'مراجعة الترتيب' }) });
+    await expect(details.locator('summary')).toContainText('مؤهّل مبدئيًا 2 · بانتظار الاعتماد 0 · مستبعد 0 · مخفي 1');
+    await details.locator('summary').click();
+    await expect(details).toContainText('ضيف مخفي');
+    const requested = page.waitForRequest(request => request.url().includes('/ograf-rundown?version='));
+    await details.getByRole('button', { name: 'تحقّق من ترتيب البروفة' }).click();
+    const previewRequest = await requested;
+    expect(previewRequest.method()).toBe('GET');
+    expect(previewRequest.url()).not.toContain('includeDocuments');
+    const preview = details.getByRole('list', { name: 'ترتيب البروفة المتحقق منه' });
+    await expect(preview).toContainText('متابعة ميدانية');
+    await expect(preview).toContainText('ضيوف النشرة');
+    await expect(preview).toContainText(/مريم.*عمر/s);
+    await expect(preview).not.toContainText('ضيف مخفي');
+    await expect(preview).not.toContainText(story.script);
     const result = page.waitForEvent('download', { timeout: 10000 });
     await download.click();
     const artifact = await result;
     expect(artifact.suggestedFilename()).toBe('rundown-' + bulletinId + '.madar.json');
     const raw = await readFile(await artifact.path(), 'utf8');
     expect(raw).not.toContain(story.script);
+    expect(raw).not.toContain('ضيف مخفي');
     expect(JSON.parse(raw)).toMatchObject({ bulletinId, schemaVersion: 1, purpose: 'REHEARSAL_ONLY', designs: [{ document }],
       rundown: [{ storyId: story.id, cues: [{ values: [{ text: 'مريم' }] }, { values: [{ text: 'عمر' }] }] }] });
     await artifact.saveAs(info.outputPath('rundown.madar.json'));
@@ -79,7 +95,20 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     if (!await group.isVisible()) await openBulletinTools(page);
     await group.scrollIntoViewIfNeeded();
     expect(await group.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(preview).toBeVisible();
+    expect(await details.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await page.screenshot({ path: info.outputPath('mobile.png') });
+    await page.route('**/ograf-rundown?*', async route => {
+      const original = await route.fetch();
+      const payload = await original.json();
+      payload.data.rundown[0].cues.reverse();
+      await route.fulfill({ json: payload });
+    }, { times: 1 });
+    await details.getByRole('button', { name: 'إعادة التحقق من الترتيب' }).click();
+    await expect(details.getByRole('alert')).toContainText('تغيّر ترتيب الجرافيك');
+    await expect(preview).toHaveCount(0);
+    await details.getByRole('button', { name: 'إعادة التحقق من الترتيب' }).click();
+    await expect(preview).toContainText(/مريم.*عمر/s);
     await page.route('**/downloads/MadarGraphics.exe', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<html/>' }));
     await windows.click();
     await expect(group.getByRole('alert')).toContainText('غير متاح');

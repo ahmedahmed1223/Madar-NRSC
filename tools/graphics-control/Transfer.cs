@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
@@ -10,6 +11,7 @@ using System.Windows.Forms;
 namespace MadarGraphics {
     internal sealed class TransferDialog : Form {
         internal MadarGraphics.Show Result;
+        internal FollowSession Session;
         private readonly TextBox code = new TextBox {
             UseSystemPasswordChar = true, MaxLength = 2048, RightToLeft = RightToLeft.No,
             AccessibleName = "رمز التسليم من النشرة", Dock = DockStyle.Fill
@@ -44,37 +46,53 @@ namespace MadarGraphics {
             code.TextChanged += delegate {
                 Uri origin;
                 string token;
-                submit.Enabled = TryCode(code.Text.Trim(), out origin, out token);
-                hint.Text = submit.Enabled ? "الخادم المعتمد لديك؟\n\u200E" + origin.Authority :
+                bool follow;
+                submit.Enabled = TryCode(code.Text.Trim(), out origin, out token, out follow);
+                submit.Text = follow ? "استلام ومتابعة" : "استلام";
+                hint.Text = submit.Enabled ? (follow ? "متابعة حتى ٤ ساعات · تطبيق التحديثات يدويًا" : "استلام نسخة ثابتة لمرة واحدة") +
+                    "\n\u200E" + origin.Authority :
                     (code.TextLength > 0 ? "انسخ الرمز كاملًا من مدار." : "الرمز صالح لمرة واحدة خلال ٩٠ ثانية.");
             };
             submit.Click += Receive;
             FormClosed += delegate { if (active != null) active.Abort(); };
         }
-        internal static bool TryCode(string input, out Uri origin, out string token) {
+        internal static bool TryCode(string input, out Uri origin, out string token, out bool follow) {
             origin = null;
             token = null;
-            var match = Regex.Match(input, @"\A(https://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?)/#madar-graphics=([0-9a-f]{64})\z");
+            follow = false;
+            var match = Regex.Match(input, @"\A(https://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?)/#madar-graphics(-follow)?=([0-9a-f]{64})\z");
             if (!match.Success || !Uri.TryCreate(match.Groups[1].Value, UriKind.Absolute, out origin)
                 || origin.Port == 0 || origin.HostNameType != UriHostNameType.Dns || origin.IsLoopback
                 || !String.Equals(origin.GetLeftPart(UriPartial.Authority), match.Groups[1].Value, StringComparison.OrdinalIgnoreCase))
                 return false;
-            token = match.Groups[2].Value;
+            follow = match.Groups[2].Success;
+            token = match.Groups[3].Value;
             return true;
         }
         private async void Receive(object sender, EventArgs args) {
             Uri origin;
             string token;
-            if (!TryCode(code.Text.Trim(), out origin, out token)) return;
+            bool follow;
+            if (!TryCode(code.Text.Trim(), out origin, out token, out follow)) return;
             code.Clear();
             code.Enabled = false;
             hint.Text = "جارٍ استلام النشرة والتحقق من القوالب…";
             try {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-                active = (HttpWebRequest)WebRequest.Create(new Uri(origin, "/api/v1/graphics-control/redeem"));
+                active = Transfer.Request(origin, "redeem");
                 var request = active;
-                Result = await Task.Run(() => Fetch(request, token));
-                if (!IsDisposed) DialogResult = DialogResult.OK;
+                var reply = await Task.Run(() => Transfer.Fetch(request, token, null));
+                if (reply.Session != null && Transfer.Hex(reply.Session) && (!follow || IsDisposed || reply.Show.BulletinId == null))
+                    await Transfer.Revoke(origin, reply.Session);
+                if (IsDisposed) return;
+                if (follow && (!Transfer.Hex(reply.Session) || reply.Show.BulletinId == null)) {
+                    hint.Text = "لم يؤكد الخادم جلسة المتابعة. انسخ رمز متابعة جديدًا.";
+                    code.Enabled = true;
+                    return;
+                }
+                Result = reply.Show;
+                if (follow) Session = new FollowSession(origin, reply.Session, Result);
+                DialogResult = DialogResult.OK;
             }
             catch (Exception e) {
                 if (IsDisposed) return;
@@ -91,16 +109,31 @@ namespace MadarGraphics {
             }
             finally { active = null; }
         }
-        private static MadarGraphics.Show Fetch(HttpWebRequest request, string token) {
+    }
+
+    internal sealed class Transfer {
+        internal Show Show;
+        internal string Session;
+        internal static bool Hex(string value) { return value != null && Regex.IsMatch(value, @"\A[0-9a-f]{64}\z"); }
+        internal static HttpWebRequest Request(Uri origin, string path) {
+            var request = (HttpWebRequest)WebRequest.Create(new Uri(origin, "/api/v1/graphics-control/" + path));
             request.Method = "POST";
             request.ContentType = "application/json";
             request.Headers.Add("X-NRCS-Client", "web");
             request.AllowAutoRedirect = false;
             request.Timeout = request.ReadWriteTimeout = 15000;
-            var payload = Encoding.ASCII.GetBytes("{\"token\":\"" + token + "\"}");
+            return request;
+        }
+        internal static string Payload(string token, string snapshot) {
+            if (!Hex(token) || (snapshot != null && !Hex(snapshot))) throw new InvalidDataException();
+            return "{\"token\":\"" + token + "\"" + (snapshot == null ? "" : ",\"snapshot\":\"" + snapshot + "\"") + "}";
+        }
+        internal static Transfer Fetch(HttpWebRequest request, string token, string snapshot) {
+            var payload = Encoding.ASCII.GetBytes(Payload(token, snapshot));
             request.ContentLength = payload.Length;
             using (var output = request.GetRequestStream()) output.Write(payload, 0, payload.Length);
             using (var response = (HttpWebResponse)request.GetResponse()) {
+                if (response.StatusCode == HttpStatusCode.NoContent && snapshot != null) return new Transfer();
                 const int max = 16*1024*1024;
                 if (response.StatusCode != HttpStatusCode.OK || response.ContentLength > max ||
                     !String.Equals(response.ContentType.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase))
@@ -113,9 +146,105 @@ namespace MadarGraphics {
                         if (buffer.Length + n > max) throw new InvalidDataException();
                         buffer.Write(block, 0, n);
                     }
-                    return MadarGraphics.Show.Parse(new UTF8Encoding(false,true).GetString(buffer.GetBuffer(), 0, (int)buffer.Length));
+                    return new Transfer {
+                        Show = MadarGraphics.Show.Parse(new UTF8Encoding(false,true).GetString(buffer.GetBuffer(), 0, (int)buffer.Length)),
+                        Session = response.Headers["X-Madar-Graphics-Session"]
+                    };
                 }
             }
+        }
+        internal static Task Revoke(Uri origin, string token) {
+            return Task.Run(() => {
+                try {
+                    var request = Request(origin, "disconnect");
+                    request.Timeout = request.ReadWriteTimeout = 3000;
+                    var payload = Encoding.ASCII.GetBytes(Payload(token, null));
+                    request.ContentLength = payload.Length;
+                    using (var output = request.GetRequestStream()) output.Write(payload, 0, payload.Length);
+                    using (request.GetResponse()) {}
+                }
+                catch (WebException e) { if (e.Response != null) e.Response.Dispose(); }
+                catch (Exception) { /* Local disconnect is final even if the host is offline. */ }
+            });
+        }
+    }
+
+    // All state changes happen on the UI thread. Only the HTTPS round trip runs on a worker.
+    internal sealed class FollowSession {
+        private readonly Uri origin;
+        private readonly Stopwatch age = Stopwatch.StartNew();
+        private string token;
+        private HttpWebRequest active;
+        private bool stale;
+        internal Show Current { get; private set; }
+        internal Show Pending { get; private set; }
+        internal bool Offline { get; private set; }
+        internal bool Expired { get { return age.Elapsed >= TimeSpan.FromHours(4); } }
+        internal bool Following { get { return token != null; } }
+        internal bool CanStart { get { return !stale && Pending == null && (!Following || !Expired); } }
+        internal string Snapshot { get { return stale ? new string('0', 64) : (Pending ?? Current).Snapshot; } }
+        internal string Message {
+            get {
+                if (!Following) return stale ? "انتهت المتابعة · استلم نسخة جديدة من مدار." : "المتابعة متوقفة · نسخة محلية فقط";
+                if (stale) return Offline ? "انقطع الاتصال · التشغيل معلّق حتى التحقق من النشرة." : "لا توجد نسخة معتمدة متاحة · بانتظار التحديث.";
+                if (Offline) return "انقطع الاتصال · ستُعاد المحاولة تلقائيًا.";
+                if (Pending != null) return "تحديث جاهز · عدد الأخبار " + Pending.Stories.Count + " · " + Pending.Title;
+                return "متابعة كل ١٠ ثوانٍ · \u200E" + origin.Authority;
+            }
+        }
+        internal FollowSession(Uri server, string key, Show show) {
+            if (!Transfer.Hex(key) || show.BulletinId == null) throw new InvalidDataException();
+            origin = server;
+            token = key;
+            Current = show;
+        }
+        internal void Observe(int status, Show update) {
+            if (!Following) return;
+            Offline = false;
+            if (Expired || status == 403 || status == 410 || status == 404) {
+                token = null;
+                Pending = null;
+                stale = true;
+            } else if (status == 409 || (status == 200 && (update == null || update.BulletinId != Current.BulletinId))) {
+                stale = true;
+                Pending = null;
+            } else if (status == 200) {
+                stale = false;
+                Pending = update.Snapshot == Current.Snapshot ? null : update;
+            } else if (status != 204) Offline = true;
+        }
+        internal bool Apply() {
+            if (Pending == null || Offline || Expired) return false;
+            Current = Pending;
+            Pending = null;
+            return true;
+        }
+        internal async Task Poll() {
+            if (!Following) return;
+            if (Expired) { Observe(410, null); return; }
+            if (active != null) return;
+            try {
+                string key = token, snapshot = Snapshot;
+                var request = active = Transfer.Request(origin, "follow");
+                var reply = await Task.Run(() => Transfer.Fetch(request, key, snapshot));
+                Observe(reply.Show == null ? 204 : 200, reply.Show);
+            }
+            catch (WebException e) {
+                using (var response = e.Response as HttpWebResponse) {
+                    Observe(response == null ? 0 : (int)response.StatusCode, null);
+                }
+            }
+            catch (Exception) { Observe(409, null); }
+            finally { active = null; }
+        }
+        internal Task Disconnect() {
+            string key = token;
+            token = null;
+            Offline = false;
+            if (active != null) active.Abort();
+            if (Pending != null || Expired) stale = true;
+            Pending = null;
+            return key == null ? Task.FromResult(false) : Transfer.Revoke(origin, key);
         }
     }
 }

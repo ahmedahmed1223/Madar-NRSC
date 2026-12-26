@@ -11,6 +11,8 @@ import { suggestedGraphic } from '../../shared/ografDefaults';
 import { GraphicsRevisionComparison } from '../media/GraphicsRevisionComparison';
 import { matchesQuery } from '../../shared/search';
 import { OgrafSequence } from './OgrafSequence';
+import { StoryGraphicsPreview, type StoryGraphicsWorkspace } from './StoryGraphicsPreview';
+import { timingConflicts, type ChangeTiming } from './OgrafTimingTrack';
 
 export type InstancesProps = {
   context: 'story' | 'segment' | 'news';
@@ -19,6 +21,7 @@ export type InstancesProps = {
   sources: GraphicSources;
   items: OgrafInstance[];
   duration?: number;
+  workspace?: StoryGraphicsWorkspace;
   onChange: (items: OgrafInstance[]) => void;
   onReadiness: (check: GraphicCheck) => void;
 };
@@ -57,7 +60,7 @@ export function useDefinitions(references: ApprovedOgrafReference[]) {
   return { definitions, retry };
 }
 
-export function OgrafInstancesEditor({ items, onChange, context, type, programId, sources, duration, editable, list, onReadiness }:
+export function OgrafInstancesEditor({ items, onChange, context, type, programId, sources, duration, editable, list, onReadiness, workspace }:
   InstancesProps & { editable: boolean; list?: GraphicsLibraryItem[] }) {
   const [activeId, setActiveId] = useState<string>();
   const [choice, setChoice] = useState('');
@@ -79,6 +82,7 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
   const chosenFields = ref && definitions[keyOf(ref)]?.fields;
   const definition = selected && definitions[keyOf(selected.reference)];
   const error = ografTimingError(items, duration);
+  const conflicts = timingConflicts(items);
   const checks = items.map(item => {
     const fields = definitions[keyOf(item.reference)]?.fields;
     if (!fields) return 'unknown';
@@ -94,6 +98,11 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
     if (!editable) return;
     onChange(items.map(row => row.id === selected.id ? { ...row, ...patch } : row));
   }
+  const changeTiming: ChangeTiming = (id, timing) => {
+    if (!editable || !items.some(item => item.id === id)) return;
+    setActiveId(id);
+    onChange(items.map(row => row.id === id ? { ...row, ...timing } : row));
+  };
   function insert(item: Omit<OgrafInstance, 'id'>, at: number) {
     if (!editable || items.length >= 50) return;
     const id = crypto.randomUUID();
@@ -107,9 +116,7 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
     onChange(next);
     setActiveId(items[from].id);
   }
-  return <fieldset className="min-w-0 space-y-3 rounded-xl border border-slate-200 p-3 text-xs text-slate-700">
-    <legend className="px-1 font-bold">عناصر الجرافيك · {items.length} من 50</legend>
-    {editable && <div className="flex min-w-0 flex-wrap items-end gap-2">
+  const picker = editable && <div className="flex min-w-0 flex-wrap items-end gap-2">
       {!!list && list.length > 6 && <label className="min-w-0 basis-36 grow font-bold">بحث في القوالب
         <input type="search" className={input} value={query} onChange={e => { setQuery(e.target.value); setChoice(''); }}/>
       </label>}
@@ -125,7 +132,8 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
         onClick={() => ref && chosenFields && insert({ reference: ref, values: initialGraphicValues(chosenFields, initialSources), layer: 1, hidden: false }, items.length)}>
         <Plus size={16} aria-hidden />إضافة جرافيك
       </button>
-    </div>}
+    </div>;
+  const messages = <>
     {((ref && definitions[keyOf(ref)] === null) || items.some(item => definitions[keyOf(item.reference)] === null)) &&
       <p role="alert" className="text-amber-800">تعذّر تحميل بعض القوالب. تبقى قيمها محفوظة.{' '}
         <button type="button" onClick={retry} className="min-h-10 underline">إعادة تحميل القوالب</button>
@@ -133,8 +141,9 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
     {((ref && definitions[keyOf(ref)] === undefined) || (selected && definition === undefined)) &&
       <p role="status">جارٍ تحميل الحقول…</p>}
     {error && <p role="alert" className="text-rose-700">{error}</p>}
-    {!error && readiness === 'complete' && <OgrafSequence items={items} definitions={definitions} />}
-    {selected && <>
+  </>;
+  const sequence = !error && readiness === 'complete' && <OgrafSequence items={items} definitions={definitions} />;
+  const rows = selected &&
       <ol className="max-h-72 space-y-1 overflow-y-auto">
         {items.map((item, i) => {
           const template = list?.find(row => row.id === item.reference.candidateId && row.revision === item.reference.revision);
@@ -155,11 +164,17 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
                 {item.hidden && ' · مخفي'}</span>
               <span className="block truncate">{item.values.map(v => v.text).join(' · ')}</span>
               <span>طبقة {item.layer} · {graphicTime(item)}</span>
-              {checks[i] === 'incomplete' && <span className="block text-amber-800">أكمل الحقول المطلوبة وراجع أطوالها</span>}
+              {conflicts.has(item.id) && <span className="block font-bold text-rose-700">تعارض على الطبقة</span>}
+              {!item.hidden && checks[i] === 'incomplete' && <span className="block text-amber-800">أكمل الحقول المطلوبة وراجع أطوالها</span>}
+              {!item.hidden && checks[i] === 'unknown' && <span className="block">الحقول غير متحقّقة</span>}
             </button>
           </li>;
         })}
-      </ol>
+      </ol>;
+  const fields = selected && definition && <ApprovedOgrafFields key={selected.id + keyOf(selected.reference)} reference={selected.reference}
+    definition={definition} inlinePreview={!!workspace && !selected.hidden} sources={{ ...sources, mappings: currentTemplate?.editorial?.mappings }} context={context} editable={editable}
+    draft={{ mode: 'static', values: selected.values, start: '', end: '' }} onChange={draft => update({ values: draft.values })} />;
+  const controls = selected && <>
       <p aria-live="polite" className="font-bold">العنصر {index + 1} من {items.length}</p>
       {editable && currentTemplate && upgrade && <details key={currentTemplate.id} className="min-w-0"
         onToggle={event => setCompareId(event.currentTarget.open ? currentTemplate.id : undefined)}>
@@ -186,6 +201,17 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
           تغيير القالب إلى {chosen?.name} · مراجعة {ref.revision} والاحتفاظ بالحقول المتوافقة
         </button>}
       </div>}
+      {workspace && editable && <div role="group" aria-label="نمط دخول الظهور" className="flex gap-1 rounded-lg bg-slate-100 p-1">
+        <button type="button" aria-pressed={selected.startMs === undefined}
+          className="min-h-10 flex-1 rounded-md font-bold text-slate-700 aria-pressed:bg-white aria-pressed:text-teal-800"
+          onClick={() => update({ startMs: undefined })}>يدوي</button>
+        <button type="button" aria-pressed={selected.startMs !== undefined}
+          className="min-h-10 flex-1 rounded-md font-bold text-slate-700 aria-pressed:bg-white aria-pressed:text-teal-800"
+          onClick={() => update({ startMs: selected.startMs ?? 0,
+            durationMs: selected.durationMs ?? Math.min(5000, duration ? Math.max(1, Math.floor(duration * 1000) - (selected.startMs ?? 0)) : 5000) })}>
+          موقّت
+        </button>
+      </div>}
       <div key={selected.id} className="grid min-w-0 gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr))]">
         <label>الطبقة
           <input className={input} type="number" dir="ltr" min={0} max={99} readOnly={!editable}
@@ -202,9 +228,45 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
             onChange={e => update({ durationMs: e.target.value ? Math.round(e.target.valueAsNumber * 1000) : undefined })}/>
         </label>
       </div>
-      {definition && <ApprovedOgrafFields key={selected.id + keyOf(selected.reference)} reference={selected.reference}
-        definition={definition} sources={{ ...sources, mappings: currentTemplate?.editorial?.mappings }} context={context} editable={editable}
-        draft={{ mode: 'static', values: selected.values, start: '', end: '' }} onChange={draft => update({ values: draft.values })} />}
-    </>}
+  </>;
+  if (workspace) return <fieldset dir="rtl" className="@container min-w-0 space-y-2 text-xs text-slate-700 dark:text-slate-200">
+    <legend className="sr-only">عناصر الجرافيك · {items.length} من 50</legend>
+    {messages}
+    <div className="grid min-w-0 items-start gap-3 @[52rem]:grid-cols-[minmax(12rem,20%)_minmax(0,1fr)_minmax(15rem,25%)]">
+      <div className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 dark:bg-slate-900">
+        <h3 className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2 text-sm font-bold">
+          {context === 'news' ? 'ظهورات الخبر' : context === 'segment' ? 'ظهورات الفقرة' : 'ظهورات القصة'} <bdi>{items.length} / 50</bdi></h3>
+        {!!items.length && <p className="font-bold">ظاهر {visibleChecks.length} · مخفي {items.length - visibleChecks.length}
+          {!!visibleChecks.length && <span className="block">{readiness === 'complete' ? 'الحقول والتوقيت مكتملان'
+            : readiness === 'incomplete' ? 'راجع الحقول والتوقيت' : 'لم يكتمل فحص الحقول'}</span>}
+        </p>}
+        {rows}
+        {picker}
+        {editable && items.length > 1 && <p className="text-slate-600 dark:text-slate-300">اسحب الظهور لتغيير الترتيب. تبقى أوقات الدخول ثابتة.</p>}
+      </div>
+      <div className="min-w-0 space-y-2">
+        <StoryGraphicsPreview key={workspace.uploadId || 'graphics'} workspace={workspace} items={items} selected={selected}
+          onTiming={editable ? changeTiming : undefined}
+          definition={definition} duration={duration} onSelect={setActiveId} list={list} />
+        {sequence}
+      </div>
+      <div className="min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3 dark:bg-slate-900">
+        <h3 className="border-b border-slate-200 pb-2 text-sm font-bold">بيانات الظهور</h3>
+        {selected ? <>
+          <p className="font-bold"><bdi>{currentTemplate?.name || 'قالب مثبت'}</bdi> · مراجعة {selected.reference.revision}</p>
+          {fields}
+          {controls}
+        </> : <p>اختر قالبًا من المكتبة وأضف ظهورًا لتعديل النص والتوقيت.</p>}
+      </div>
+    </div>
+  </fieldset>;
+  return <fieldset className="min-w-0 space-y-3 rounded-xl border border-slate-200 p-3 text-xs text-slate-700">
+    <legend className="px-1 font-bold">عناصر الجرافيك · {items.length} من 50</legend>
+    {picker}
+    {messages}
+    {sequence}
+    {rows}
+    {controls}
+    {fields}
   </fieldset>;
 }

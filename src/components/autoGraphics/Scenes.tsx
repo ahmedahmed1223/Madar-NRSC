@@ -1,0 +1,114 @@
+import { useContext, useState } from 'react';
+import { AssistantEntryContext } from '../aiWorkspace/AssistantEntry';
+import { ArrowDown, ArrowUp, Copy, Download, Plus, Trash2 } from 'lucide-react';
+import { planFromText, sceneKinds, subtitles, timeline, type Project, type Shot } from './project';
+import { download } from './transport';
+import { confirmDialog } from '../../services/dialogs';
+import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
+
+type Props = { p: Project; update: (patch: Partial<Project>) => void; seek: (t: number) => void; time: number };
+
+export function Scenes({ p, update, seek, time }: Props) {
+  const [kind, setKind] = useState<'quote' | 'event' | 'end'>('event');
+  const [text, setText] = useState('');
+  const [source, setSource] = useState('');
+  const [error, setError] = useState('');
+  const [openNews, setOpenNews] = useState(false);
+  const assistant = useContext(AssistantEntryContext);
+  const viewer = apiService.getCurrentUser();
+  const canRead = viewer && RbacService.canOpenScreen(viewer, 'news') && RbacService.hasPermission(viewer, 'news.view');
+  const items = timeline(p);
+  const index = Math.min(items.length - 1, items.filter(s => time >= s.end).length);
+  const shots = items.map(item => item.shot);
+  const selected = shots[index];
+  const total = (list: Shot[]) => list.reduce((n,s) => n + s.seconds, 0);
+  function apply(list: Shot[], target: number, patch: Partial<Project> = {}, move = true) {
+    const duration = total(list);
+    if (duration < 6 || duration > 90 || !Number.isInteger(duration) || list.length > 24) {
+      setError('اجعل المدة الإجمالية بين ٦ و٩٠ ثانية كاملة، وبحد أقصى ٢٤ مشهدًا.'); return;
+    }
+    setError('');
+    update({ shots: list, duration, ...patch });
+    if (move) seek(total(list.slice(0,target)) + list[target].seconds / 2);
+  }
+  function edit(patch: Partial<Shot>) {
+    apply(shots.map((s,i) => i === index ? { ...s, ...patch } : s), index, {}, patch.seconds !== undefined);
+  }
+  function shift(next: number) {
+    const list = [...shots];
+    list.splice(next, 0, ...list.splice(index,1));
+    apply(list,next);
+  }
+  function propose() {
+    const prompt = [
+      'أعد مسودة فيديو عربي مدته ' + p.duration + ' ثانية. قسّم الفكرة إلى مشاهد قصيرة دون اختلاق حقائق أو أرقام.',
+      'أعد حتى ١٢ سطرًا فقط، كل سطر على هيئة عنوان قصير | نص المشهد. لا تتجاوز ٣٠٠ حرف في السطر.',
+      'الفكرة: ' + p.prompt, text.trim(),
+    ].join('\n');
+    window.dispatchEvent(new CustomEvent('madar:open-unified-assistant', { detail: { text: prompt } }));
+  }
+  async function importText() {
+    try {
+      const lines = planFromText(text, kind);
+      if (!source.trim()) throw Error('اكتب مصدر المادة ليظهر في الفيديو.');
+      if (!await confirmDialog({ title: 'اعتماد ترتيب المشاهد الجديد؟',
+        message: 'ستُستبدل المشاهد الحالية بنصوصك. تبقى مسارات الصوت المرفقة كما هي. راجع توقيتها بعد التغيير.',
+        confirmLabel: 'إنشاء المشاهد', cancelLabel: 'العودة' })) return;
+      apply([{ kind: 'intro', heading: '', text: '', seconds: 4 }, ...lines], 0,
+        { sample: false, source: source.trim(), script: '', prompt: '', intro: '', outro: '' });
+    } catch (e) { setError(e instanceof Error ? e.message : 'راجع النص.'); }
+  }
+  return <details className="ag-options">
+    <summary>تحرير المشاهد · {index + 1} من {items.length}</summary>
+    <div className="ag-body">
+      <div className="ag-row">
+        <button type="button" disabled={index === 0} aria-label="تقديم المشهد" onClick={() => shift(index - 1)}><ArrowUp size={16}/></button>
+        <button type="button" disabled={index === items.length - 1} aria-label="تأخير المشهد" onClick={() => shift(index + 1)}><ArrowDown size={16}/></button>
+        <button type="button" aria-label="نسخ المشهد" onClick={() => apply([...shots.slice(0,index+1), { ...selected }, ...shots.slice(index+1)],index+1)}><Copy size={16}/></button>
+        <button type="button" aria-label="حذف المشهد" disabled={shots.length === 1} onClick={() => apply(shots.filter((_,i) => i !== index),Math.min(index,shots.length-2))}><Trash2 size={16}/></button>
+        <button type="button" onClick={() => apply([...shots.slice(0,index+1), { kind: 'event', heading: '', text: '', seconds: 4 }, ...shots.slice(index+1)],index+1)}><Plus size={15}/>إضافة بعد الحالي</button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <div className="ag-pair">
+        <label>نوع المشهد<select value={selected.kind} onChange={e => edit({ kind: e.target.value as Shot['kind'] })}>
+          {Object.entries(sceneKinds).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
+        </select></label>
+        <label>مدة المشهد بالثواني<input type="number" min={1} max={90} value={selected.seconds}
+          onChange={e => { if (Number(e.target.value) >= 1) edit({seconds: Number(e.target.value)}); }}/></label>
+      </div>
+      <label>عنوان المشهد<input maxLength={96} placeholder={p.title} value={selected.heading} onChange={e => edit({ heading: e.target.value })}/></label>
+      {!['bars','rank','trend'].includes(selected.kind) && <label>نص المشهد<textarea rows={2} maxLength={300} value={selected.text} onChange={e => edit({ text: e.target.value })}/></label>}
+      <label>ترجمة المشهد<input maxLength={150} value={selected.caption ?? ''} onChange={e => edit({ caption: e.target.value })}/></label>
+      <div className="ag-row">
+        <label className="ag-check"><input type="checkbox" checked={!!p.captions} onChange={e => update({ captions: e.target.checked })}/>إظهار الترجمة</label>
+        <button type="button" onClick={() => download(new Blob([subtitles(p)], { type: 'application/x-subrip' }),p.title+'.srt')}><Download size={15}/>ترجمة SRT</button>
+      </div>
+      <details>
+        <summary>تحويل نص أو خبر إلى مشاهد</summary>
+        <div className="ag-body">
+          {canRead && <button type="button" onClick={() => setOpenNews(!openNews)}>اختيار خبر من مدار</button>}
+          {canRead && openNews && <select aria-label="الخبر المصدر" value="" onChange={e => {
+            const item = apiService.getNews().find(n => !n.deletedAt && n.id === e.target.value);
+            if (item) {
+              setSource(item.title.slice(0,94));
+              setText((item.summary || item.content || item.title).replace(/<[^>]+>/g,' ').trim());
+              setOpenNews(false);
+            }
+          }}><option value="">اختر خبرًا</option>{apiService.getNews().filter(n => !n.deletedAt).map(n => <option key={n.id} value={n.id}>{n.title}</option>)}</select>}
+          <label>الأسلوب<select value={kind} onChange={e => setKind(e.target.value as typeof kind)}>
+            <option value="event">تسلسل زمني</option><option value="quote">اقتباسات</option><option value="end">ملخص مصوّر</option>
+          </select></label>
+          <label>النص أو مسودة المساعد<textarea rows={4} placeholder="كل سطر مشهد. افصل العنوان عن النص بعلامة |" value={text} onChange={e => setText(e.target.value)}/></label>
+          {assistant && <>
+            <button type="button" disabled={!text.trim() && !p.prompt.trim() || text.length > 4600} onClick={propose}>تحضير طلب للمساعد</button>
+            <small>تُنسخ الفكرة والنص إلى مسودة محادثة مدار. راجع الطلب قبل الإرسال، ثم الصق المشاهد المختارة هنا.</small>
+          </>}
+          <label>مرجع النص<input maxLength={94} value={source} onChange={e => setSource(e.target.value)}/></label>
+          <small>راجع صحة المعلومات وحقوق الاستخدام. تُستخدم السطور كما كتبتها دون طلب مدفوع.</small>
+          <button type="button" disabled={!text.trim()} onClick={() => void importText()}>استبدال المشاهد بعد التأكيد</button>
+        </div>
+      </details>
+    </div>
+  </details>;
+}

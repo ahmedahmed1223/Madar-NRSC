@@ -1,4 +1,5 @@
-import { Archive, CloudUpload, Film, FolderOpen, LibraryBig, Shapes } from 'lucide-react';
+import { Archive, CloudUpload, Film, FolderOpen, LibraryBig, Shapes, ChartNoAxesCombined } from 'lucide-react';
+import { AUTO_GRAPHICS_NAV, canCreateInfographics } from './graphicsStudioNavigation';
 import { GRAPHICS_STUDIO_NAV, graphicsStudioNavigation } from './graphicsStudioNavigation';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
@@ -11,6 +12,7 @@ const destinations = [
   { id: 'media-storage', path: '/media-storage', label: 'مجلدات التخزين', compact: 'التخزين', icon: FolderOpen },
   { id: 'media-archive', path: '/media-archive', label: 'الأرشيف', compact: 'الأرشيف', icon: Archive },
   { id: 'media-projects', path: '/media-projects', label: 'مشاريع المونتاج', compact: 'المونتاج', icon: Film },
+  { id: AUTO_GRAPHICS_NAV, path: '/' + AUTO_GRAPHICS_NAV, label: 'الجرافيك الآلي', compact: 'الآلي', icon: ChartNoAxesCombined },
   { id: 'field-uploads', path: '/media/field-uploads', label: 'الرفع', compact: 'الرفع', icon: CloudUpload },
 ] as const;
 
@@ -19,12 +21,13 @@ export function MediaNavigation({ active, user }: { active: typeof destinations[
   const studio = graphicsStudioNavigation(user);
   const visible = destinations.filter(item => {
     if (item.id === GRAPHICS_STUDIO_NAV) return !!studio;
+    if (item.id === AUTO_GRAPHICS_NAV) return canCreateInfographics(user);
     if (item.id === 'field-uploads') return RbacService.canOpenScreen(user, 'media') && RbacService.hasPermission(user, 'media.upload');
     return RbacService.canOpenScreen(user, item.id);
   });
   return <nav aria-label="مساحات الوسائط" className={isClassic
     ? 'flex min-w-0 flex-wrap items-center gap-x-1 border-b border-slate-200'
-    : (visible.length > 5 ? 'grid grid-cols-3 min-[390px]:flex ' : 'flex ') + 'w-full min-w-0 items-stretch gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs sm:w-fit sm:max-w-full sm:flex-wrap sm:gap-1'}>
+    : (visible.length > 5 ? 'grid grid-cols-3 min-[480px]:flex ' : 'flex ') + 'w-full min-w-0 flex-wrap items-stretch gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs sm:w-fit sm:max-w-full sm:gap-1'}>
     {visible.map(({ id, path, label, compact, icon: Icon }) => (
       <a key={id} href={path} aria-label={id === 'media' && active === GRAPHICS_STUDIO_NAV
         ? 'العودة إلى مكتبة الوسائط' : id === GRAPHICS_STUDIO_NAV ? studio?.label : label}

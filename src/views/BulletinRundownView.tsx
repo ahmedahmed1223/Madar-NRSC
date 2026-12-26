@@ -1,5 +1,9 @@
 import { downloadApprovedOgrafPackage } from '../services/ografPackage';
-import { OgrafRundownSummary } from '../components/bulletins/OgrafRundownSummary';
+import { OgrafRundownSummary, useOgrafNames } from '../components/bulletins/OgrafRundownSummary';
+import { linkedGraphicVideos } from '../components/bulletins/ografInstanceDraft';
+import { OgrafReadinessPanel } from '../components/bulletins/OgrafReadinessPanel';
+import { storyGraphicsStatus } from '../components/bulletins/ografRundownReadiness';
+import { assignedWorkOnly } from '../shared/assignedWork';
 import { OgrafBundleExport } from '../components/bulletins/OgrafBundleExport';
 import { OgrafControlDownloads } from '../components/bulletins/OgrafControlDownloads';
 import { AiReviewBadge } from '../components/editor/AiHumanReview';
@@ -292,6 +296,13 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   };
 
   const can = (p: string) => RbacService.hasPermission(currentUser, p);
+  const graphicsScope = bulletin && import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false' &&
+    can('rundown.view') && can('media.view') && !assignedWorkOnly(can) &&
+    RbacService.canUseModule(currentUser, 'media') && RbacService.canUseModule(currentUser, 'bulletins') &&
+    currentUser.stationId && currentUser.departmentId && currentUser.stationId === (bulletin.stationId ?? bulletin.ownerStationId) &&
+    (!bulletin.ownerStationId || currentUser.stationId === bulletin.ownerStationId)
+    ? JSON.stringify([bulletinId, currentUser.id, currentUser.stationId, currentUser.departmentId]) : undefined;
+  const ografNames = useOgrafNames(graphicsScope);
   const actor = { id: currentUser.id, canApprove: can('bulletins.approve'), canEdit: can('bulletins.edit'), role: currentUser.role };
   const approver = isApprover(bulletin, actor);
   const canEdit = actor.canEdit || approver;
@@ -661,12 +672,10 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               <Type className="w-4 h-4" /> الملقن
             </button>
             <OgrafBundleExport key={bulletinId} stories={air} />
-            {import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS !== 'false' && can('rundown.view') && can('media.view') &&
-              RbacService.canUseModule(currentUser, 'media') && RbacService.canUseModule(currentUser, 'bulletins') &&
-              currentUser.stationId && currentUser.departmentId && currentUser.stationId === (bulletin.stationId ?? bulletin.ownerStationId) &&
-              (!bulletin.ownerStationId || currentUser.stationId === bulletin.ownerStationId) &&
-              <OgrafControlDownloads key={JSON.stringify([bulletinId, currentUser.id, currentUser.stationId, currentUser.departmentId])}
-                bulletin={bulletin} stories={all} />}
+            {graphicsScope && <React.Fragment key={graphicsScope}>
+              <OgrafControlDownloads bulletin={bulletin} stories={all} />
+              <OgrafReadinessPanel bulletin={bulletin} stories={all} {...ografNames} />
+            </React.Fragment>}
             <ExportMenu
               items={[
                 { id: 'rundown', label: 'رانداون النشرة', hint: 'البداية وBack والمدد والشارات — للمخرج والكنترول', build: () => bulletinRundownDoc(bulletin, all, docContext()) },
@@ -984,7 +993,9 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                     </div>
                     <div className="flex flex-wrap gap-1 mt-0.5">
                       <AiReviewBadge item={s} />
-                      <OgrafRundownSummary items={s.ografInstances} primary={!!s.approvedOgraf} duration={s.clipSeconds || s.manualSeconds} />
+                      <OgrafRundownSummary source={s} duration={s.clipSeconds || s.manualSeconds}
+                        getVideos={() => linkedGraphicVideos(signalsContext.media, s.clipMediaId ? [s.clipMediaId] : [])}
+                        reason={graphicsScope ? storyGraphicsStatus(bulletin, s).reason : undefined} {...ografNames} />
                       <span className="sm:hidden text-xs font-semibold text-blue-700" title={t.code}>{t.name}</span>
                       {!s.floated && !s.killed && <RundownSignals signals={storySignals(s, readinessIssues, signalsContext)} />}
                       {s.floated && <span className="text-2xs font-bold text-slate-500">عائمة (خارج التوقيت)</span>}

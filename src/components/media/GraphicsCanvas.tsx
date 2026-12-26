@@ -1,5 +1,6 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { ografCanvasSizes, type OgrafTemplateDocument, type OgrafTemplateLayer } from '../../shared/ografTemplateDocument';
+import { graphicPose } from '../../shared/ografMotion';
 
 type Box = Pick<OgrafTemplateLayer, 'x' | 'y' | 'width' | 'height'>;
 type Size = Pick<Box, 'width' | 'height'>;
@@ -38,6 +39,8 @@ export function transformGraphic(box: Box, canvas: Size, action: Action, dx: num
 }
 
 type Props = {
+  backdrop?: boolean;
+  hiddenLayers?: ReadonlySet<string>;
   document: OgrafTemplateDocument;
   timeMs?: number;
   values?: readonly { key: string; text: string }[];
@@ -50,12 +53,12 @@ type Props = {
   transparent?: boolean;
 };
 
-export function GraphicsCanvas({ document, timeMs, values, selected, onMove, onResize, showSafeArea, snapToGrid, animate, transparent }: Props) {
+export function GraphicsCanvas({ document, timeMs, values, selected, onMove, onResize, showSafeArea, snapToGrid, animate, transparent, backdrop, hiddenLayers }: Props) {
   const size = ografCanvasSizes[document.aspectRatio];
   const { width, height } = size;
   const drag = useRef<{ pointer: number; x: number; y: number; start: OgrafTemplateLayer; action: Action; size: Size } | null>(null);
   const time = timeMs ?? Math.min(...document.layers.map(layer => layer.startMs));
-  const frame = onMove && onResize && document.layers.find(l => l.id === selected && l.kind !== 'image' &&
+  const frame = !animate && onMove && onResize && document.layers.find(l => l.id === selected && !l.locked && !hiddenLayers?.has(l.id) && l.kind !== 'image' &&
     l.startMs <= time && time < l.endMs && transformGraphic(l, size, 'move', 0, 0));
   const apply = (layer: OgrafTemplateLayer, action: Action, next: Box | null) => {
     if (!next || (layer.x === next.x && layer.y === next.y && layer.width === next.width && layer.height === next.height)) return;
@@ -94,21 +97,18 @@ export function GraphicsCanvas({ document, timeMs, values, selected, onMove, onR
   });
   return <div className={'relative mx-auto overflow-hidden rounded-lg' + (transparent ? '' : ' bg-slate-900')} dir="ltr"
     aria-label={'معاينة ' + document.name} role={onMove ? 'group' : 'img'}
-    style={{ containerType: 'inline-size', width: '100%', maxWidth: (width / height * 52) + 'vh', aspectRatio: width + ' / ' + height }}>
+    style={{ containerType: 'inline-size', width: '100%', maxWidth: 'calc(' + (width / height) + ' * var(--studio-stage-limit, 52vh))', aspectRatio: width + ' / ' + height }}>
+    {backdrop && <span aria-hidden="true" className="studio-rehearsal">بروفة</span>}
     {document.layers.map((layer, index) => {
-      if (layer.startMs > time || layer.endMs <= time || layer.kind === 'image' ||
+      if (hiddenLayers?.has(layer.id) || layer.startMs > time || layer.endMs <= time || layer.kind === 'image' ||
           ![layer.x, layer.y, layer.width, layer.height, layer.startMs, layer.endMs].every(Number.isFinite)) return null;
-      const span = Math.min(layer.entranceMs || 320, layer.endMs - layer.startMs);
-      const left = animate && layer.entrance ? Math.pow(1 - Math.min(1, (time - layer.startMs) / span), 3) : 0;
+      const pose = animate ? graphicPose(layer, time) : { x: layer.x, y: layer.y, opacity: (layer.opacity ?? 100) / 100, clip: 0 };
       const style: CSSProperties = {
-        ...(left > 0 && { opacity: 1 - left,
-          transform: layer.entrance === 'slideRight' ? 'translateX(' + left * 100 + '%)' :
-            layer.entrance === 'slideUp' ? 'translateY(' + left * 100 + '%)' : undefined,
-          clipPath: layer.entrance === 'reveal' ? 'inset(0 0 0 ' + left * 100 + '%)' : undefined }),
-        position: 'absolute', left: layer.x / width * 100 + '%', top: layer.y / height * 100 + '%',
+        opacity: pose.opacity, clipPath: pose.clip ? 'inset(0 0 0 ' + pose.clip * 100 + '%)' : undefined,
+        position: 'absolute', left: pose.x / width * 100 + '%', top: pose.y / height * 100 + '%',
         width: layer.width / width * 100 + '%', height: layer.height / height * 100 + '%',
         display: 'grid', alignItems: 'center', overflow: 'hidden', whiteSpace: 'nowrap', padding: 0, border: 0,
-        outline: layer.id === selected && !frame ? '2px dashed #fbbf24' : undefined, outlineOffset: -2,
+        outline: !animate && layer.id === selected && !frame ? '2px dashed #fbbf24' : undefined, outlineOffset: -2,
         ...(onMove ? { minBlockSize: 0, minInlineSize: 0 } : {}),
         ...(layer.kind === 'shape' ? { backgroundColor: layer.color } : layer.kind === 'logo' ? {} : {
           color: layer.color, fontSize: layer.fontSize / width * 100 + 'cqw', textAlign: layer.alignment, direction: layer.direction,
@@ -116,7 +116,7 @@ export function GraphicsCanvas({ document, timeMs, values, selected, onMove, onR
       };
       const text = layer.kind === 'text' ? values?.find(v => v.key === layer.field)?.text || layer.value :
         layer.kind === 'logo' ? <img src={'data:image/png;base64,' + layer.png} draggable={false} alt="شعار القالب" className="absolute inset-0 size-full object-contain" /> : '';
-      if (!onMove) return <span style={style} key={layer.id}>{text}</span>;
+      if (!onMove || animate || layer.locked) return <span style={style} key={layer.id}>{text}</span>;
       return <button type="button" className="touch-none select-none cursor-move" key={layer.id} style={style}
         aria-label={'تحديد الطبقة ' + (index + 1)} aria-pressed={selected === layer.id}
         title="حرّك بالسحب أو بالأسهم. اضغط Shift مع الأسهم للتحريك ١٠ بكسلات."

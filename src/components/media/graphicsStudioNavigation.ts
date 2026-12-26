@@ -5,6 +5,12 @@ import type { User } from '../../types';
 
 // A focused media route, never an independently assignable screen.
 export const GRAPHICS_STUDIO_NAV = 'media/graphics-studio';
+export const AUTO_GRAPHICS_NAV = 'media/auto-graphics';
+
+export function canCreateInfographics(user?: User) {
+  return !!user && RbacService.canOpenScreen(user, 'media') && RbacService.hasPermission(user, 'media.view') &&
+    RbacService.hasPermission(user, 'media.upload') && !assignedWorkOnly(permission => RbacService.hasPermission(user, permission));
+}
 
 export function graphicsStudioNavigation(user?: User) {
   if (!user || import.meta.env.VITE_MADAR_GRAPHICS_STUDIO_DRAFTS === 'false' ||
