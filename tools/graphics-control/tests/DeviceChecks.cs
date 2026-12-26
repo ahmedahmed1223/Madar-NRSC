@@ -29,7 +29,7 @@ namespace MadarGraphics
             Require(ready());
         }
 
-        internal static Task Serve(TcpListener server,DeviceProfile profile,string snapshot,int status,string json,string expectedState=null)
+        internal static Task Serve(TcpListener server,DeviceProfile profile,string snapshot,int status,string json,string expectedState=null,string live=null)
         {
             return Task.Run(delegate {
                 using (var peer = server.AcceptTcpClient())
@@ -65,7 +65,8 @@ namespace MadarGraphics
                     using (var hash=SHA256.Create())
                         Require(BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(token))).Replace("-","").ToLowerInvariant()==profile.Fingerprint);
                     var bytes = Encoding.UTF8.GetBytes(json ?? "");
-                    var response=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+" Test\r\nContent-Type: application/json\r\nSet-Cookie: test=notallowed\r\nConnection: close\r\nContent-Length: "+bytes.Length+"\r\n\r\n");
+                    var response=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+" Test\r\nContent-Type: application/json\r\nSet-Cookie: test=notallowed\r\nConnection: close\r\n"+
+                        (live==null?"":"X-Madar-Live-Story: "+live+"\r\n")+"Content-Length: "+bytes.Length+"\r\n\r\n");
                     stream.Write(response,0,response.Length);
                     stream.Write(bytes,0,bytes.Length);
                 }
@@ -152,9 +153,10 @@ namespace MadarGraphics
             first.GetAwaiter().GetResult();
             DeviceChecks.Require(device.Status==403 && loaded==null && !apply.Enabled);
             string expectedState = null;
+            string live = null;
             System.Action<int,string> poll = (code,body) => {
                 string snapshot=device.Latest == null ? null : device.Latest.Snapshot;
-                Task reply=DeviceChecks.Serve(server,profile,snapshot,code,body,expectedState);
+                Task reply=DeviceChecks.Serve(server,profile,snapshot,code,body,expectedState,live);
                 PollDevice();
                 DeviceChecks.Until(()=>reply.IsCompleted && !device.Busy && deviceTimer.Enabled);
                 reply.GetAwaiter().GetResult();
@@ -204,6 +206,35 @@ namespace MadarGraphics
             DeviceChecks.Require(loaded==local && apply.Enabled);
             poll(409,null);
             DeviceChecks.Require(loaded==local && Allowed && !apply.Enabled);
+            string studio = File.ReadAllText(Path.Combine(Path.GetDirectoryName(sample),"studio.madar.json"));
+            live="demo%31";
+            poll(200,studio);
+            DeviceChecks.Require(device.LiveStory=="demo1" && loaded==local);
+            ExerciseDialog(()=>apply.PerformClick(),dialog=>dialog.DialogResult=DialogResult.OK);
+            DeviceChecks.Require(Selection.Story.Id=="demo0" && !Active);
+            workMode.SelectedIndex=3;
+            DeviceChecks.Require(Selection.Story.Id=="demo1" && !Active && !take.Enabled && !sequence.Enabled && !CanArm);
+            StartConfirmed(new System.Collections.Generic.List<Cue>{Selected},false);
+            DeviceChecks.Require(!Active);
+            expectedState="{\"bulletinId\":\""+loaded.BulletinId+"\",\"snapshot\":\""+loaded.Snapshot+"\",\"layers\":[],\"mode\":\"preview\"}";
+            live="demo4";
+            poll(204,null);
+            DeviceChecks.Require(Selection.Story.Id=="demo4" && !Active && deviceTimer.Interval==2000);
+            DeviceChecks.Require(status.Text.Contains("متابعة الخبر الحي") && !previewInfo.Text.Contains("معاينة سابقة"));
+            queue.SelectedIndex=0;
+            DeviceChecks.Require(device.LiveStory=="demo4" && Selection.Story.Id!="demo4" &&
+                previewInfo.Text.Contains("معاينة سابقة") && !status.Text.Contains("متابعة الخبر الحي") && !take.Enabled);
+            poll(204,null);
+            DeviceChecks.Require(Selection.Story.Id=="demo4" && !previewInfo.Text.Contains("معاينة سابقة"));
+            live="outside";
+            poll(204,null);
+            DeviceChecks.Require(device.LiveStory==null && Selection.Story.Id=="demo4" && previewInfo.Text.Contains("معاينة سابقة"));
+            poll(429,null);
+            DeviceChecks.Require(!take.Enabled && deviceTimer.Interval==20000);
+            expectedState=null;
+            poll(204,null);
+            workMode.SelectedIndex=0;
+            DeviceChecks.Require(take.Enabled && !Active && deviceTimer.Interval==10000 && !previewInfo.Text.Contains("معاينة سابقة"));
         }
     }
 }

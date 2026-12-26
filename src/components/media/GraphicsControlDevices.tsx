@@ -30,6 +30,7 @@ function Devices({ bulletin, stories }: Props) {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [fingerprint, setFingerprint] = useState('');
+  const validPrint = /^[0-9a-f]{64}$/.test(fingerprint);
   const [mode, setMode] = useState<GraphicsDevice['mode']>('lan');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -143,6 +144,10 @@ function Devices({ bulletin, stories }: Props) {
       <legend className="font-bold">ربط دائم دون رمز مؤقت</legend>
       <p>في إعدادات مشغّل ويندوز، أدخل عنوان مدار ثم انسخ البصمة العامة من المشغّل والصقها هنا.</p>
       <p className="text-xs leading-5">عنوان مدار الحالي <bdi dir="ltr" className="select-all font-mono">{window.location.origin}</bdi>.
+        <button type="button" className={secondary + ' ms-2'} onClick={async()=>{
+          try { await navigator.clipboard.writeText(window.location.origin); setNotice('نُسخ عنوان مدار.'); }
+          catch { setNotice('حدّد العنوان المعروض وانسخه يدويًا.'); }
+        }}>نسخ عنوان مدار</button>
         {' '}استخدم HTTPS على الشبكة والإنترنت. يقتصر HTTP على عنوان محلي مثل localhost عند تشغيل مدار والمشغّل على الجهاز نفسه.</p>
       <div className="grid min-w-0 gap-2 sm:grid-cols-2">
         <label>اسم الجهاز<input className={input} maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label>
@@ -153,10 +158,13 @@ function Devices({ bulletin, stories }: Props) {
       <p className="text-xs">{mode === 'lan' ? 'يقبل عناوين الشبكة الخاصة والجهاز نفسه فقط.' :
         'يسمح باتصال الجهاز من الإنترنت أو الشبكة المحلية عبر HTTPS.'}</p>
       <label className="block">البصمة العامة للجهاز<input className={input + ' font-mono text-xs'} autoComplete="off" spellCheck={false}
-        dir="ltr" placeholder="64 خانة" value={fingerprint} onChange={e => setFingerprint(e.target.value.trim().toLowerCase())} /></label>
+        dir="ltr" aria-invalid={!!fingerprint && !validPrint} placeholder="64 خانة" value={fingerprint} onChange={e => setFingerprint(e.target.value.trim().toLowerCase())} /></label>
+      <div className="flex flex-wrap justify-between gap-2 text-xs" role="status">
+        <span>{validPrint ? 'صيغة البصمة صحيحة' : 'أدخل ٦٤ خانة من 0–9 وa–f دون فواصل.'}</span><bdi dir="ltr">{fingerprint.length}/64</bdi>
+      </div>
       {!deviceTransportAllowed(mode) && <p role="alert">افتح مدار عبر HTTPS للربط عبر الإنترنت.</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={!deviceTransportAllowed(mode) || !name.trim() || !fingerprint}
+        <button type="button" disabled={!deviceTransportAllowed(mode) || !name.trim() || !validPrint}
           className={primary} onClick={() => void register()}>تسجيل الجهاز</button>
         <button type="button" className={secondary} onClick={() => setAdding(false)}>إغلاق</button>
       </div>

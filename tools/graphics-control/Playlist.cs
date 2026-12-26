@@ -61,11 +61,13 @@ namespace MadarGraphics
             return result;
         }
 
-        internal void Save(string path,string title)
+        internal void Save(string path,string title,bool staging=false)
         {
             path = Path.GetFullPath(path);
-            if (path.StartsWith(@"\\") || !path.EndsWith(".madar.json",StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
-            string temp = Path.Combine(Path.GetDirectoryName(path),Guid.NewGuid().ToString("N")+".tmp");
+            if (path.StartsWith(@"\\") || (staging ?
+                !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path),TemporaryFiles.StageName) :
+                !path.EndsWith(".madar.json",StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException();
+            string temp = TemporaryFiles.NewName(Path.GetDirectoryName(path),"playlist");
             try
             {
                 using (var stream = new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
@@ -76,7 +78,7 @@ namespace MadarGraphics
                     stream.Flush(true);
                 }
                 Show.Read(temp);
-                if (File.Exists(path)) File.Replace(temp,path,path+".previous.madar.json");
+                if (!staging && File.Exists(path)) File.Replace(temp,path,path+".previous.madar.json");
                 else File.Move(temp,path);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }

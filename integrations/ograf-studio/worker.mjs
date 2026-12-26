@@ -6,6 +6,7 @@ import { readFile, writeFile, rename, unlink, lstat, readdir } from 'node:fs/pro
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { openBroker } from './isolated-channel.mjs';
+import { clearAbandonedQueueFiles } from './queue-cleanup.mjs';
 const build = '218385a1d9d8c59ca439fb5941b490b224991cc3';
 const image = 'mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199';
 const [queue, stage] = process.argv.slice(2);
@@ -84,7 +85,12 @@ if (!once) {
   }
 }
 let nextHeartbeat = 0;
+let nextCleanup = 0;
 do {
+  if (Date.now() >= nextCleanup) {
+    await clearAbandonedQueueFiles(queue, queueInfo);
+    nextCleanup = Date.now() + 30000;
+  }
   if (!once && (!channel || channel.ready()) && Date.now() >= nextHeartbeat) {
     await heartbeat();
     nextHeartbeat = Date.now() + 5000;
@@ -95,10 +101,11 @@ do {
     const stat = await lstat(path).catch(() => null);
     if (!stat?.isFile()) continue;
     const age = Date.now() - stat.mtimeMs;
-    if (age > 180000) { await unlink(path).catch(() => {}); continue; }
+    if (age > 180000) continue;
     if (!file.endsWith('.ogs') || stat.size > 1048576) continue;
     const base = path.slice(0, -4);
     if (await lstat(base + '.result').catch(() => null)) continue;
+    if (await lstat(base + '.tmp').catch(() => null)) continue;
     const lease = file.slice(0, -4);
     let output = {};
     if (age < 20000) {

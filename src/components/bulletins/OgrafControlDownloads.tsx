@@ -118,6 +118,7 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
         }} />
         متابعة تغييرات النشرة
       </label>
+      <small>رمز الاستلام صالح ٩٠ ثانية {follow ? 'لبدء المتابعة' : 'لتسليم واحد'}.</small>
       {follow && <p className="max-w-80 pb-1 leading-relaxed">يتلقى الكنترول التحديثات المعتمدة حتى ٤ ساعات. إنشاء رمز متابعة جديد يوقف المتابعة السابقة من جلستك. يراجع المشغّل التغييرات قبل تطبيقها.</p>}
     </div>}
     <div className="min-w-0">
@@ -135,7 +136,7 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
     {secure && <button type="button" className={subtle} disabled={!!pending} onClick={() => void download('disconnect')}>إيقاف المتابعة من جلستي</button>}
     {notice && <span role="status">{notice}</span>}
     {handoff && <div className="flex w-full min-w-0 flex-wrap items-center gap-2 border-t border-slate-200 pt-2 dark:border-slate-700">
-      <p className="w-full leading-relaxed">اختر «استلام من مدار» في برنامج الكنترول والصق الرمز. {handoff.follow
+      <p className="w-full leading-relaxed">اختر «استلام برمز» في برنامج الكنترول والصق الرمز. {handoff.follow
         ? <>يستطيع حامله بدء متابعة جرافيك «{bulletin.title}» خلال 90 ثانية. إخفاء الرمز لا يوقف المتابعة.</>
         : <>يستطيع حامله استلام جرافيك «{bulletin.title}» مرة واحدة خلال 90 ثانية.</>}</p>
       <button type="button" className={primary} onClick={async event => {

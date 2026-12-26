@@ -121,7 +121,7 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     const section = page.locator('aside [data-nav-section="graphics"]');
     await expect(section).toHaveAttribute('aria-label', 'جرافيك مدار');
     await expect(section.locator('[aria-current="page"]')).toHaveText('كنترول النشرات');
-    await expect(section.getByRole('button', { name: 'الجرافيك الآلي' })).toBeVisible();
+    await expect(section.getByRole('button', { name: 'استوديو الشرح البصري' })).toBeVisible();
     const control = page.getByRole('region', { name: 'كنترول جرافيك مدار' });
     await expect(group).toHaveCount(0);
     await control.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption(bulletinId);
@@ -155,6 +155,9 @@ async function checkGraphicsDevice(page: Page, bulletinId: string) {
   if (!await name.isVisible()) await panel.getByRole('button', { name: 'ربط جهاز جديد' }).click();
   await name.fill('كنترول الاختبار');
   await panel.getByLabel('نطاق الاتصال').selectOption('lan');
+  await panel.getByLabel('البصمة العامة للجهاز').fill('abcd00');
+  await expect(panel.getByRole('button',{name:'تسجيل الجهاز'})).toBeDisabled();
+  await expect(panel.getByText('6/64')).toBeVisible();
   await panel.getByLabel('البصمة العامة للجهاز').fill((randomUUID() + randomUUID()).replaceAll('-', ''));
   await panel.getByRole('button', { name: 'تسجيل الجهاز' }).click();
   await expect(panel).toContainText('لم يتصل بعد');

@@ -4,6 +4,7 @@ import { ClipboardCheck, FolderOpen, Library, PencilRuler } from 'lucide-react';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { ApiError } from '../../services/http';
 import { formatGraphicsDate, GraphicsActions, GraphicsFilters } from './GraphicsCatalog';
+import { GraphicsBrandKit } from './GraphicsBrandKit';
 import { GraphicsRevisionHistory } from './GraphicsRevisionComparison';
 import { type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
 import type { User } from '../../types';
@@ -296,6 +297,7 @@ export function GraphicsStudioWorkflow({ reviewer, draft, drafts, reviewSlot, on
         </button>
       </div>
       <GraphicsFilters page={page} query={query} setQuery={setQuery} action={action} busy={busy} />
+      {(reviewer || drafts) && <GraphicsBrandKit items={page?.items ?? []} action={action} busy={busy} onDuplicate={onDuplicate} />}
       {!page ? <p className="text-sm">قائمة المعتمد غير محمّلة.</p>
         : page.items.length === 0 ? <p className="text-sm">{query.q || query.category || query.favorite || query.folder === 'archive'
           ? 'لا توجد نتائج مطابقة.' : 'لا توجد قوالب معتمدة في نطاقك.'}</p>

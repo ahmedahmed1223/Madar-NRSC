@@ -1,0 +1,61 @@
+.ag-work .ag-audio { container: ag-audio / inline-size; }
+.ag-work .ag-audio .ag-sound-body { gap: 0; padding: 0; }
+.ag-work .ag-sound-group {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 10px;
+  padding: 14px; min-width: 0; overflow-wrap: anywhere;
+}
+.ag-work .ag-sound-group + .ag-sound-group { border-block-start: 1px solid var(--ag-line); }
+.ag-work .ag-sound-group :is(h3,.ag-sound-credit,.ag-sound-meta) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0;
+  font-size: 13px; color: var(--ag-ink); font-weight: 700;
+}
+.ag-work .ag-sound-group :is(h3,.ag-sound-meta) small { margin-inline-start: auto; font-weight: 500; font-size: 11px; }
+.ag-work .ag-sound-group :is(h3,.ag-sound-credit) svg, .ag-work .ag-sound-file > svg { color: var(--ag-tag-text); }
+.ag-work .ag-sound-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.ag-work .ag-sound-actions > * { flex: 1 0 auto; padding-inline: 7px; }
+.ag-work .ag-sound-file {
+  display: flex; align-items: center; gap: 6px; background: var(--ag-field);
+  border: 1px solid var(--ag-line); border-radius: 9px; padding: 8px;
+}
+.ag-work .ag-sound-file > div { display: grid; flex: 1; min-width: 0; }
+.ag-work .ag-sound-file bdi { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ag-work .ag-sound-file button { padding: 5px; min-width: 32px; }
+.ag-work .ag-sound-options, .ag-work .ag-sound-mix { min-width: 0; display: grid; gap: 8px; grid-template-columns: minmax(0,1fr); }
+.ag-work .ag-sound-options > details { min-width: 0; border: 1px solid var(--ag-line); border-radius: 8px; padding: 0; }
+.ag-work .ag-sound-options > details > summary {
+  color: var(--ag-ink); padding: 9px 10px; font-size: 12px; font-weight: 650; cursor: pointer;
+}
+.ag-work .ag-sound-options > details > summary::marker { color: var(--ag-tag-text); }
+.ag-work .ag-sound-options > details[open] > summary { background: var(--ag-field); border-radius: 8px 8px 0 0; }
+.ag-work .ag-sound-options > details > :not(summary) { padding: 10px; }
+.ag-work .ag-sound-options > div > button:first-child { width: 100%; }
+.ag-work .ag-sound-options :is(audio,button,fieldset) { max-width: 100%; }
+.ag-work .ag-sound-mix { padding: 10px; background: var(--ag-field); border-radius: 9px; }
+.ag-work .ag-sound-mix .ag-check { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px; }
+.ag-work .ag-sound-timing { display: grid; gap: 8px; align-items: end; }
+.ag-work .ag-sound-mix input[type=range] { margin: 4px 0; }
+.ag-work .ag-record-stop, .ag-work .ag-record-stop:hover { background: #a8223f; color: white; border-color: transparent; }
+.ag-work :is(.ag-record-meter,.ag-delivery-meter) { display: grid; gap: 6px; font-variant-numeric: tabular-nums; }
+.ag-work :is(.ag-record-meter,.ag-delivery-meter) progress { width: 100%; height: 7px; border-radius: 8px; overflow: hidden; }
+.ag-work .ag-record-meter progress { accent-color: #a8223f; }
+.ag-work .ag-delivery {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 9px;
+  background: var(--ag-surface); border: 1px solid var(--ag-line); border-inline-start: 4px solid var(--ag-tag-text);
+  border-radius: 12px; margin-block-end: 12px; padding: 12px 14px; overflow-wrap: anywhere;
+}
+.ag-work .ag-delivery-main, .ag-work .ag-delivery-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ag-work .ag-delivery-file { min-width: 0; flex: 1 1 245px; display: grid; gap: 3px; }
+.ag-work .ag-delivery-file strong { display: flex; align-items: center; gap: 7px; }
+.ag-work .ag-delivery-file svg { color: var(--ag-tag-text); }
+.ag-work .ag-delivery-file bdi { overflow-wrap: anywhere; }
+.ag-work .ag-delivery-actions button { flex: 1 1 auto; }
+.ag-work .ag-delivery [role=status] { color: var(--ag-tag-text); }
+.ag-work .ag-delivery-locked { display: none; }
+.ag-work fieldset:disabled .ag-delivery-locked { display: block; }
+@container ag-audio (min-width: 305px) {
+  .ag-work .ag-sound-timing { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@container ag (max-width: 630px) {
+  .ag-work .ag-delivery-actions { width: 100%; }
+  .ag-work .ag-sound-file button { min-width: 40px; }
+}

@@ -113,9 +113,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
         setError(null);
       } else {
         const fallbackStatus = err instanceof ApiError && err.message === 'HTTP ' + err.status ? err.status : undefined;
+        const serverFailure = err instanceof ApiError && err.status >= 500;
         setError(
           err?.name === 'TimeoutError' || err?.name === 'AbortError'
             ? 'لم يستجب الخادم في الوقت المناسب؛ تحقق من الاتصال ثم أعد المحاولة'
+            : serverFailure
+              ? 'تعذّر إتمام تسجيل الدخول بسبب عطل مؤقت في الخادم. أعد المحاولة بعد قليل.'
             : err?.name === 'TypeError'
               ? 'تعذر الاتصال بالخادم؛ تحقق من الشبكة ثم أعد المحاولة'
               : fallbackStatus === 403
@@ -130,7 +133,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
         if (totp !== undefined) {
           setCode('');
           codeInput.current?.focus();
-        } else if (!['TimeoutError', 'AbortError', 'TypeError'].includes(err?.name)) {
+        } else if (!serverFailure && !['TimeoutError', 'AbortError', 'TypeError'].includes(err?.name)) {
           setPassword('');
           passwordInput.current?.focus();
         }

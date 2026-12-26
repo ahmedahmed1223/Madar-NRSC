@@ -40,17 +40,18 @@ namespace MadarGraphics
         {
             public readonly List<Keyframe> Frames = new List<Keyframe>();
             public RectangleF Box;
-            public int Start, End, Duration, ExitMs, FontSize, Opacity;
-            public string Entrance, Exit, Easing, Text, Field;
+            public int Start, End, Duration, ExitMs, FontSize, Opacity, Scale, Rotation, TextMs;
+            public string Entrance, Exit, Easing, Text, Field, TextMode;
             public Color Color;
             public Bitmap Logo;
+            public int ClipMs;
             public StringAlignment Alignment;
-            public bool Rtl;
+            public bool Rtl, AutoFit;
         }
-        private struct Keyframe { public int At, X, Y, Opacity; }
+        private struct Keyframe { public int At, X, Y, Opacity, Scale, Rotation; }
 
         private static readonly ConditionalWeakTable<Data, Scene> Scenes = new ConditionalWeakTable<Data, Scene>();
-        private const string Common = "id kind x y width height startMs endMs entrance entranceMs exit exitMs easing opacity group locked frames ";
+        private const string Common = "id kind x y width height startMs endMs entrance entranceMs exit exitMs easing opacity group locked frames scale rotation ";
 
         private static void Require(bool valid, string field)
         {
@@ -142,8 +143,8 @@ namespace MadarGraphics
                     Data row = item as Data;
                     Require(row != null, "بيانات الطبقة");
                     string kind = Read(row, "kind", 5, @"^(shape|text|logo)$");
-                    CheckKeys(row, Common + (kind == "logo" ? "png" : kind == "shape" ? "color" :
-                        "color fontSize value field direction alignment fieldLabel fieldMin fieldMax fieldRequired"));
+                    CheckKeys(row, Common + (kind == "logo" ? "png clipMs" : kind == "shape" ? "color" :
+                        "color fontSize value field direction alignment fieldLabel fieldMin fieldMax fieldRequired textMode autoFit textMs"));
                     if (row.ContainsKey("group")) Read(row, "group", 64, @"\A[A-Za-z0-9_-]{1,64}\z");
                     if (row.ContainsKey("locked")) Require(row["locked"] is bool, "قفل الطبقة");
                     Require(ids.Add(Read(row, "id", 64, @"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")), "معرّف طبقة مكرر");
@@ -160,18 +161,23 @@ namespace MadarGraphics
                     else Require(!row.ContainsKey("entranceMs"), "مدة الحركة");
                     layer.Easing = row.ContainsKey("easing") ? Read(row,"easing",8,@"\A(linear|smooth|easeOut)\z") : "easeOut";
                     layer.Opacity = row.ContainsKey("opacity") ? Number(row,"opacity",0,100) : 100;
+                    layer.Scale = row.ContainsKey("scale") ? Number(row,"scale",1,400) : 100;
+                    layer.Rotation = row.ContainsKey("rotation") ? Number(row,"rotation",-720,720) : 0;
                     if (row.ContainsKey("frames"))
                     {
                         var frames = row["frames"] as IList;
                         Require(frames != null && frames.Count >= 1 && frames.Count <= 12,"إطارات الحركة");
                         int last = 0;
-                        layer.Frames.Add(new Keyframe { X=x, Y=y, Opacity=layer.Opacity });
+                        layer.Frames.Add(new Keyframe { X=x, Y=y, Opacity=layer.Opacity, Scale=layer.Scale, Rotation=layer.Rotation });
                         foreach (object part in frames)
                         {
                             var frame = part as Data;
-                            CheckKeys(frame,"at x y opacity");
+                            CheckKeys(frame,"at x y opacity scale rotation");
                             last = Number(frame,"at",last+1,100);
+                            var prior = layer.Frames[layer.Frames.Count-1];
                             layer.Frames.Add(new Keyframe { At=last, X=Number(frame,"x",0,result.Width-(int)layer.Box.Width),
+                                Scale=frame.ContainsKey("scale") ? Number(frame,"scale",1,400) : prior.Scale,
+                                Rotation=frame.ContainsKey("rotation") ? Number(frame,"rotation",-720,720) : prior.Rotation,
                                 Y=Number(frame,"y",0,result.Height-(int)layer.Box.Height), Opacity=Number(frame,"opacity",0,100) });
                         }
                     }
@@ -187,6 +193,11 @@ namespace MadarGraphics
                         string encoded = Read(row, "png", 349528);
                         if (!logos.TryGetValue(encoded, out layer.Logo))
                             logos[encoded] = layer.Logo = ReadLogo(encoded);
+                        if (row.ContainsKey("clipMs"))
+                        {
+                            layer.ClipMs = Number(row, "clipMs", 640, 4000);
+                            Require(layer.Logo.Width % 4 == 0 && layer.Logo.Height % 4 == 0, "أبعاد إطارات الفيديو");
+                        }
                     }
                     else
                     {
@@ -196,6 +207,19 @@ namespace MadarGraphics
                     if (kind == "text")
                     {
                         layer.Text = Read(row, "value", 240);
+                        if (row.ContainsKey("textMode"))
+                            layer.TextMode = Read(row,"textMode",10,@"\A(clockUtc|clockLocal|ticker|words)\z");
+                        if (row.ContainsKey("autoFit"))
+                        {
+                            Require(row["autoFit"] is bool,"ضبط الخط");
+                            layer.AutoFit = (bool)row["autoFit"];
+                        }
+                        if (layer.TextMode == "ticker" || layer.TextMode == "words")
+                            layer.TextMs = row.ContainsKey("textMs") ? Number(row,"textMs",160,120000) :
+                                layer.TextMode == "ticker" ? layer.End-layer.Start : Math.Min(1500,layer.End-layer.Start);
+                        else Require(!row.ContainsKey("textMs"), "مدة حركة النص");
+                        if (layer.TextMode == "clockUtc" || layer.TextMode == "clockLocal")
+                            Require(!row.ContainsKey("field"),"الساعة غير قابلة للربط");
                         layer.FontSize = Number(row, "fontSize", 8, 240);
                         layer.Rtl = Read(row, "direction", 3, @"^(rtl|ltr)$") == "rtl";
                         string align = Read(row, "alignment", 6, @"^(left|center|right)$");
@@ -237,7 +261,7 @@ namespace MadarGraphics
             }
         }
 
-        private static void DrawLogo(Graphics g, Bitmap image, RectangleF box, float alpha)
+        private static void DrawLogo(Graphics g, Bitmap image, RectangleF box, float alpha, int frame)
         {
             float scale = Math.Min(box.Width / image.Width, box.Height / image.Height);
             float w = image.Width * scale, h = image.Height * scale;
@@ -247,13 +271,58 @@ namespace MadarGraphics
             {
                 attributes.SetColorMatrix(new ColorMatrix { Matrix33 = alpha });
                 attributes.SetWrapMode(WrapMode.TileFlipXY);
-                lock (image) g.DrawImage(image, destination, new RectangleF(0, 0, image.Width, image.Height), GraphicsUnit.Pixel, attributes);
+                RectangleF source = frame < 0 ? new RectangleF(0, 0, image.Width, image.Height)
+                    : new RectangleF(frame % 4 * (image.Width / 4), frame / 4 * (image.Height / 4), image.Width / 4, image.Height / 4);
+                lock (image) g.DrawImage(image, destination, source, GraphicsUnit.Pixel, attributes);
             }
         }
 
         private static float Ease(float t, string easing)
         {
             return easing == "linear" ? t : easing == "smooth" ? t*t*(3-2*t) : 1-(1-t)*(1-t)*(1-t);
+        }
+
+        private static void DrawText(Graphics g, Layer layer, string text, RectangleF box, Brush brush, long time)
+        {
+            if (layer.TextMode == "clockLocal" || layer.TextMode == "clockUtc")
+                text = (layer.TextMode == "clockUtc" ? DateTime.UtcNow : DateTime.Now).ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            using (var format = new StringFormat(StringFormatFlags.NoWrap | StringFormatFlags.NoClip))
+            {
+                if (layer.Rtl) format.FormatFlags |= StringFormatFlags.DirectionRightToLeft;
+                format.Alignment = layer.Alignment;
+                format.LineAlignment = StringAlignment.Center;
+                format.Trimming = StringTrimming.None;
+                int size = layer.FontSize;
+                bool ticker = layer.TextMode == "ticker";
+                if (layer.AutoFit)
+                {
+                    // Measure the entire line before revealing words, keeping the point size stable.
+                    using (var original = new Font("Segoe UI", size, FontStyle.Regular, GraphicsUnit.Pixel))
+                    {
+                        var extent = g.MeasureString(text, original, PointF.Empty, format);
+                        float factor = Math.Min(1,box.Height/Math.Max(1,extent.Height));
+                        if (!ticker) factor = Math.Min(factor,box.Width/Math.Max(1,extent.Width));
+                        size = Math.Max(1,(int)Math.Floor(size*factor));
+                    }
+                }
+                if (layer.TextMode == "words" && time < layer.TextMs)
+                {
+                    string[] words = Regex.Split(text.Trim(), @"\s+");
+                    text = String.Join(" ",words,0,1+(int)(time*words.Length/layer.TextMs));
+                }
+                using (var font = new Font("Segoe UI", size, FontStyle.Regular, GraphicsUnit.Pixel))
+                {
+                    if (ticker)
+                    {
+                        format.Alignment = StringAlignment.Center;
+                        float width = g.MeasureString(text,font,PointF.Empty,format).Width;
+                        float progress = (time % layer.TextMs)/(float)layer.TextMs;
+                        float x = box.X - width/2 + (layer.Rtl ? progress : 1-progress)*(box.Width + width);
+                        g.DrawString(text,font,brush,new PointF(x,box.Y + box.Height/2),format);
+                    }
+                    else g.DrawString(text,font,brush,box,format);
+                }
+            }
         }
 
         private static void DrawLayer(Graphics g, Layer layer, Dictionary<string, string> values, long elapsed,
@@ -276,6 +345,7 @@ namespace MadarGraphics
             }
             RectangleF box = layer.Box;
             float opacity = layer.Opacity;
+            float scale = layer.Scale, rotation = layer.Rotation;
             float percent = 100f*(elapsed-layer.Start)/(layer.End-layer.Start);
             for (int i=1; i<layer.Frames.Count; ++i)
             {
@@ -285,6 +355,8 @@ namespace MadarGraphics
                 box.X = previous.X + (current.X-previous.X)*fraction;
                 box.Y = previous.Y + (current.Y-previous.Y)*fraction;
                 opacity = previous.Opacity + (current.Opacity-previous.Opacity)*fraction;
+                scale = previous.Scale + (current.Scale-previous.Scale)*fraction;
+                rotation = previous.Rotation + (current.Rotation-previous.Rotation)*fraction;
                 if (percent <= current.At) break;
             }
             float alpha = priorAlpha * (1 - remaining) * opacity / 100f;
@@ -297,8 +369,21 @@ namespace MadarGraphics
             GraphicsState state = g.Save();
             try
             {
+                if (rotation != 0 || scale != 100)
+                {
+                    float x = box.X + box.Width/2, y = box.Y + box.Height/2;
+                    g.TranslateTransform(x,y);
+                    g.RotateTransform(rotation);
+                    g.ScaleTransform(scale/100,scale/100);
+                    g.TranslateTransform(-x,-y);
+                }
                 g.SetClip(clip, CombineMode.Intersect);
-                if (layer.Logo != null) { DrawLogo(g, layer.Logo, box, alpha); return; }
+                if (layer.Logo != null)
+                {
+                    int frame = layer.ClipMs > 0 ? (int)((elapsed - layer.Start) % layer.ClipMs * 16 / layer.ClipMs) : -1;
+                    DrawLogo(g, layer.Logo, box, alpha, frame);
+                    return;
+                }
                 using (var brush = new SolidBrush(Color.FromArgb((int)Math.Round(alpha * 255), layer.Color)))
                 {
                     if (layer.Text == null) { g.FillRectangle(brush, box); return; }
@@ -306,15 +391,7 @@ namespace MadarGraphics
                     if (layer.Field == null || values == null || !values.TryGetValue(layer.Field, out text) || String.IsNullOrEmpty(text))
                         text = layer.Text;
                     Require(text.Length <= 480 && !Regex.IsMatch(text, @"[\x00-\x1f\x7f]"), "النص");
-                    using (var font = new Font("Segoe UI", layer.FontSize, FontStyle.Regular, GraphicsUnit.Pixel))
-                    using (var format = new StringFormat(StringFormatFlags.NoWrap | StringFormatFlags.NoClip))
-                    {
-                        if (layer.Rtl) format.FormatFlags |= StringFormatFlags.DirectionRightToLeft;
-                        format.Alignment = layer.Alignment;
-                        format.LineAlignment = StringAlignment.Center;
-                        format.Trimming = StringTrimming.None;
-                        g.DrawString(text, font, brush, box, format);
-                    }
+                    DrawText(g,layer,text,box,brush,elapsed-layer.Start);
                 }
             }
             finally { g.Restore(state); }

@@ -97,6 +97,33 @@ async function fixture() {
   } catch (error) { close(); throw error; }
 }
 
+it('shares only approved brand starters in the current department and keeps concurrent updates independent', async () => {
+  const { db, close, reviewer, operator, reference } = await fixture();
+  try {
+    const root = api + '/brand-kit';
+    const body = { revision: 0, background: '#135746', foreground: '#ffffff', accent: '#9abc67', references: [reference] };
+    await operator.get(root).expect(403);
+    await operator.put(root).set(header).send(body).expect(403);
+    await reviewer.put(root).set(header).send({ ...body, references: [reference, reference] }).expect(400);
+    await reviewer.put(root).set(header).send({ ...body, references: [{ ...reference, revision: 2 }] }).expect(409);
+    const saved = await reviewer.put(root).set(header).send(body).expect(200);
+    expect(saved.body).toMatchObject({ revision: 1, canManage: true, references: [reference] });
+    await reviewer.put(root).set(header).send(body).expect(409);
+    const user = db.getRow('users', (await operator.get('/api/v1/auth/me')).body.user.id)!;
+    const designer = { ...user.d, customPermissions: ['media.view', 'media.graphics_design', '!media.graphics_approve'] };
+    db.writeRow('users', user.id, designer, user.p, null);
+    const get = () => operator.get(root + '/' + reference.candidateId).query({ version: 1 });
+    expect((await operator.get(root).expect(200)).body).toMatchObject({ canManage: false, revision: 1, references: [reference] });
+    expect((await get().expect(200)).body.layers.length).toBeGreaterThan(0);
+    db.writeRow('users', user.id, { ...designer, departmentId: 'another-desk' }, user.p, null);
+    expect((await operator.get(root).expect(200)).body.references).toEqual([]);
+    await get().expect(409);
+    db.writeRow('users', user.id, designer, user.p, null);
+    await reviewer.put(root).set(header).send({ ...body, revision: 1, references: [] }).expect(200);
+    await get().expect(409);
+  } finally { close(); }
+});
+
 it('pairs a persistent device by fingerprint, follows only its assigned bulletin and revokes access independently', async () => {
   const { app, db, config, close, operator, reviewer, get, write, cue } = await fixture();
   const root = '/api/v1/graphics-control/devices';
@@ -130,10 +157,23 @@ it('pairs a persistent device by fingerprint, follows only its assigned bulletin
     await pull({ token, bulletinId: 'other' } as { token: string }).expect(400);
     const now = Date.now() + 5000;
     const time = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const setLive = (currentSegmentId: string, status = 'LIVE') =>
+      db.writeRow('onAir', id, { id, episodeId: id, currentSegmentId, status }, 0, null);
+    setLive('story');
     const response = await pull().expect(200);
+    expect(response.headers['x-madar-live-story']).toBe('story');
     await pull().expect(429);
     const restarted = createApp(db, config).app;
-    await request(restarted).post(root + '/sync').set(tls).send({ token, snapshot }).expect(204);
+    setLive('first');
+    await request(restarted).post(root + '/sync').set(tls).send({ token, snapshot })
+      .expect(204).expect('X-Madar-Live-Story', 'first');
+    for (const [offset, segment, status] of [[2000, 'draft', 'LIVE'], [4000, 'first', 'ENDED'],
+      [6000, 'other', 'LIVE']] as const) {
+      time.mockReturnValue(now + offset);
+      setLive(segment, status);
+      const hidden = await request(restarted).post(root + '/sync').set(tls).send({ token, snapshot }).expect(204);
+      expect(hidden.headers['x-madar-live-story']).toBeUndefined();
+    }
     expect(response.body).toMatchObject({ purpose: 'REHEARSAL_ONLY', bulletinId: id, snapshot });
     expect(response.headers['cache-control']).toContain('no-store');
     expect(JSON.stringify(response.body)).not.toContain(token);

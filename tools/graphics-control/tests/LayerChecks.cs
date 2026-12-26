@@ -19,9 +19,10 @@ namespace MadarGraphics
                 Application.DoEvents();
                 window.CheckLayerTools();
                 window.LoadShow(Show.Read(Path.Combine(Path.GetDirectoryName(sample),"studio.madar.json")));
+                window.CheckRowFocus();
                 window.CheckLayerIsolation();
             }
-            Console.WriteLine("PASS independent hide/reveal, stale selection, countdown, cancellation, scheduled frame exit, busy protection and emergency stop");
+            Console.WriteLine("PASS row focus, no CUT or timer retargeting, independent hide/reveal, countdown, cancellation, scheduled frame exit, busy protection and emergency stop");
         }
     }
 
@@ -81,6 +82,24 @@ namespace MadarGraphics
             StopPlayback("Done");
         }
 
+        internal void CheckRowFocus()
+        {
+            foreach (var list in new[]{queue,layers})
+            using (var bitmap = new Bitmap(list.ClientSize.Width,list.ItemHeight))
+            using (var graphics = Graphics.FromImage(bitmap))
+            {
+                list.SelectedIndex=0;
+                foreach (bool focused in new[]{true,false})
+                {
+                    var state = DrawItemState.Selected | (focused ? DrawItemState.Focus : DrawItemState.None);
+                    var args = new DrawItemEventArgs(graphics,Font,new Rectangle(Point.Empty,bitmap.Size),0,state);
+                    if (list==queue) DrawQueue(list,args); else DrawLayer(list,args);
+                    SafetyChecks.Assert((bitmap.GetPixel(2,bitmap.Height/2).ToArgb()==Mint.ToArgb())==focused,
+                        "Selection must remain distinct from keyboard focus.");
+                }
+            }
+        }
+
         internal void CheckLayerIsolation()
         {
             next.PerformClick();
@@ -99,6 +118,18 @@ namespace MadarGraphics
             SafetyChecks.Assert(ChangeLayer(other,LayerChange.SetTimer,1),"Second layer timer missing.");
             DeviceChecks.Until(()=>running.Count==1);
             SafetyChecks.Assert(Active && running[0]==hidden && hidden.Hidden,"Scheduled exit interrupted a different layer.");
+            SafetyChecks.Assert((int)layers.SelectedItem==first.Layer && !remove.Enabled && !animateOut.Enabled &&
+                !layerTools.Enabled,"Timer silently armed CUT on a different layer.");
+            layers.SelectedItem=second.Layer;
+            SafetyChecks.Assert(remove.Enabled && ChangeLayer(hidden,LayerChange.Show,0),"Explicit layer selection did not restore controls.");
+            StartConfirmed(new List<Cue>{first},false);
+            SafetyChecks.Assert(remove.Enabled && ExitTarget()==first.Layer && running.Count==2,"CUT target not selected on entry.");
+            remove.PerformClick();
+            remove.PerformClick();
+            SafetyChecks.Assert(running.Count==1 && running[0].Cue==second && (int)layers.SelectedItem==first.Layer &&
+                !remove.Enabled && !animateOut.Enabled && !layerTools.Enabled,"Double CUT retargeted a different layer.");
+            layers.SelectedItem=second.Layer;
+            SafetyChecks.Assert(remove.Enabled && animateOut.Enabled && layerTools.Enabled,"Explicit selection must restore OUT and CUT.");
             StopPlayback("Done");
         }
     }

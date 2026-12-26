@@ -326,6 +326,62 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     next();
   });
 
+  // A kit refers to frozen approvals. Neither private drafts nor their files are replicated.
+  const kitKey = (scope: GraphicsScope) => 'graphicsStudio.kit:' + JSON.stringify([scope.stationId, scope.departmentId]);
+  const ink = z.string().regex(/^#[\da-f]{6}$/i);
+  const kit = z.strictObject({
+    revision: z.int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
+    background: ink, foreground: ink, accent: ink,
+    references: z.array(approvedOgrafReferenceSchema).max(24),
+  }).refine(k => k.foreground.toLowerCase() !== k.background.toLowerCase() &&
+    new Set(k.references.map(r => r.candidateId)).size === k.references.length);
+  const emptyKit = JSON.stringify({ revision: 0, background: '#075985', foreground: '#ffffff', accent: '#14b8a6', references: [] });
+  function kitView(actor: AuthContext, scope: GraphicsScope, data: z.infer<typeof kit>) {
+    const references = data.references.flatMap(ref => {
+      const approved = scopedApprovedCandidate(db, scope, ref.candidateId, ref.revision);
+      if (!approved || approved.indexed.folder === 'archive' || approved.candidate.evidence?.build !== nativeFormat) return [];
+      return [{ ...ref, name: approved.indexed.name }];
+    });
+    return { ...data, references, canManage: actor.can('media.graphics_approve') };
+  }
+  router.get('/brand-kit', (req, res) => {
+    const actor = req.auth!;
+    const scope = approvedIndexScope(actor);
+    if (!scope || !(actor.can('media.graphics_design') || actor.can('media.graphics_approve'))) return res.sendStatus(403);
+    return res.json(kitView(actor, scope, kit.parse(JSON.parse(db.getMeta(kitKey(scope)) ?? emptyKit))));
+  });
+  router.put('/brand-kit', requirePermission('media.graphics_approve'), (req, res) => {
+    const input = kit.safeParse(req.body);
+    if (!input.success) return res.sendStatus(400);
+    const outcome = db.transaction(() => {
+      const actor = currentBusinessActor(db, { userId: req.auth!.user.id, sessionId: req.auth!.sessionId }, true);
+      const scope = actor && approvedIndexScope(actor);
+      if (!actor || !scope || !actor.can('media.graphics_approve') || !actor.can('media.view') || assignedWorkOnly(actor.can)) return 403;
+      const key = kitKey(scope);
+      const previous = kit.parse(JSON.parse(db.lockMeta(key, emptyKit) ?? emptyKit));
+      if (previous.revision !== input.data.revision) return 409;
+      const next = { ...input.data, revision: previous.revision + 1 };
+      const view = kitView(actor, scope, next);
+      if (view.references.length !== next.references.length) return 409;
+      db.setMeta(key, JSON.stringify(next));
+      recordAuditEntry(db, actor.user, 'GRAPHICS_BRAND_KIT', 'GRAPHICS_TEMPLATE', key, 'INFO',
+        'تحديث هوية القسم · النسخة ' + next.revision + ' · عدد القوالب ' + next.references.length, req.ip);
+      return view;
+    });
+    return typeof outcome === 'number' ? res.sendStatus(outcome) : res.json(outcome);
+  });
+  router.get('/brand-kit/:candidate', requirePermission('media.graphics_design'), (req, res) => {
+    const scope = approvedIndexScope(req.auth!);
+    if (!scope) return res.sendStatus(403);
+    const saved = kit.parse(JSON.parse(db.getMeta(kitKey(scope)) ?? emptyKit));
+    if (req.query.version !== String(saved.revision)) return res.sendStatus(409);
+    const ref = saved.references.find(r => r.candidateId === req.params.candidate);
+    const approved = ref && scopedApprovedCandidate(db, scope, ref.candidateId, ref.revision);
+    if (!approved || approved.indexed.folder === 'archive' || approved.candidate.evidence?.build !== nativeFormat) return res.sendStatus(404);
+    const doc = nativeTemplate(approved.candidate.source);
+    return doc && nativeFields(doc) ? res.json(doc) : res.sendStatus(409);
+  });
+
   router.get('/library', (req, res) => {
     const actor = req.auth!;
     const scope = approvedIndexScope(actor);

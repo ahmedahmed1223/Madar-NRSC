@@ -35,6 +35,7 @@ namespace MadarGraphics
                 (physical && !CanArm) || (feed != null && !feed.Ready)) return;
             var updated = expected.Copy();
             updated.Values = new Dictionary<string,string>(values);
+            Audit("text",expected);
             running[running.IndexOf(expected)] = updated;
             draft = null;
             PushScene();
@@ -52,6 +53,7 @@ namespace MadarGraphics
             if (index < 0) return;
             var exiting = running[index].Copy();
             exiting.ExitAt = now;
+            Audit("out",exiting);
             exiting.End = Math.Min(exiting.End, now + Renderer.Range(exiting.Cue.Doc).Tail);
             running[index] = exiting;
             PushScene();

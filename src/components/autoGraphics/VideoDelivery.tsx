@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { LibraryBig } from 'lucide-react';
+import { Archive, CircleCheck, FileVideo, LibraryBig } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { confirmDialog } from '../../services/dialogs';
 import { uploadMediaFile, type UploadedFile } from '../../services/mediaUpload';
 import { canCreateInfographics } from '../media/graphicsStudioNavigation';
 import { dataStore, type WriteOutcome } from '../../services/dataStore';
 import type { Project } from './project';
+import { deliveryArchive } from './deliveryArchive';
+import { download } from './transport';
+import './audioDelivery.css';
 
 export function deliveryStatus(outcome: WriteOutcome, pending: boolean, rejected: boolean,
   row: { deletedAt?: string; fileUrl?: string; url?: string } | undefined, url: string) {
@@ -28,8 +31,17 @@ export function VideoDelivery({ file, project, setBusy, permitted }: {
   const [progress, setProgress] = useState<number>();
   const [message, setMessage] = useState('');
   const [done, setDone] = useState(false);
+  const [archiving,setArchiving] = useState(false);
   const active = useRef(true);
   const origin = useRef<string | null>(null);
+  const actor = apiService.getCurrentUser();
+  const unavailable = !actor || !canCreateInfographics(actor) || !dataStore.workspaceEntryScope(actor.id)
+    ? 'تعذّر التحقق من حسابك وصلاحية التسليم. راجع اتصال مدار.'
+    : permitted && !permitted() ? 'تغيّرت صلاحية استخدام الصوت. راجع التسجيل ثم أعد التصدير.' : '';
+  const archiveReason = file.size > 96 * 1024 * 1024 ? 'حزمة ZIP متاحة للفيديو حتى ٩٦ ميغابايت.'
+    : !file.size || !['video/mp4', 'video/webm'].includes(file.type) ? 'تتطلّب الحزمة فيديو MP4 أو WebM صالحًا.' : '';
+  const working = archiving || progress !== undefined;
+  const sessionMessage = 'تغيّرت الجلسة أو صلاحية استخدام الصوت. راجع الحساب والتسجيل وأعد التصدير.';
   useEffect(() => {
     active.current = true;
     const unsubscribe = dataStore.subscribe(event => {
@@ -42,6 +54,26 @@ export function VideoDelivery({ file, project, setBusy, permitted }: {
     });
     return () => { active.current = false; unsubscribe(); transfer.current?.abort(); };
   }, []);
+  async function archive() {
+    if (working || unavailable || archiveReason || !actor) return;
+    const scope = dataStore.workspaceEntryScope(actor.id);
+    if (!await confirmDialog({title:'تنزيل حزمة أرشفة محلية؟',
+      message:'تشمل الفيديو والترجمة حتى إن كانت مخفية، والمصدر وتوقيت المشاهد ومرجع حقوق الصوت والخريطة. راجع صلاحية مشاركة هذه البيانات.',
+      confirmLabel:'تنزيل الحزمة',cancelLabel:'إلغاء',focusCancel:true})) return;
+    const valid = () => active.current && !!scope && scope === dataStore.workspaceEntryScope(actor.id) &&
+      actor.id === apiService.getCurrentUser()?.id && canCreateInfographics(apiService.getCurrentUser()) && (!permitted || permitted());
+    if (!valid()) { if (active.current) setMessage(sessionMessage); return; }
+    setMessage('');
+    setArchiving(true); setBusy(true);
+    try {
+      const blob = await deliveryArchive(file,project,valid);
+      if (valid()) {
+        download(blob,'madar-delivery.zip');
+        setMessage('بدأ تنزيل حزمة الأرشفة. تحقّق من اكتمال التنزيل على جهازك.');
+      } else if (active.current) setMessage(sessionMessage);
+    } catch { if (active.current) setMessage('تعذّرت الأرشفة. راجع صلاحية الاستخدام وحجم الفيديو حتى ٩٦ ميغابايت.'); }
+    finally { if (active.current) { setArchiving(false); setBusy(false); } }
+  }
   async function store() {
     const actor = apiService.getCurrentUser();
     if (!actor || !canCreateInfographics(actor)) return;
@@ -57,12 +89,13 @@ export function VideoDelivery({ file, project, setBusy, permitted }: {
       return active.current && (!permitted || permitted()) && current?.id === actor.id && station === current.stationId &&
         department === current.departmentId && scope === dataStore.workspaceEntryScope(actor.id) && canCreateInfographics(current);
     };
-    if (transfer.current || !await confirmDialog({
+    if (working || unavailable || transfer.current || !await confirmDialog({
       title: retry ? 'إعادة حفظ سجل الفيديو؟' : 'حفظ الفيديو في مكتبة الوسائط؟',
       message: receipt.current ? 'سيُستخدم الملف المرفوع سابقًا دون رفع نسخة أخرى.' :
         'سيُرفع الملف إلى التخزين الافتراضي ويصبح متاحًا للمخوّلين في المكتبة. تأكد من حقوق الصوت والمواد ومصدر الأرقام.',
       confirmLabel: receipt.current ? retry ? 'إعادة الحفظ' : 'تحقّق' : 'رفع وحفظ', cancelLabel: 'إلغاء',
-    }) || !valid()) return;
+    })) return;
+    if (!valid()) { if (active.current) setMessage(sessionMessage); return; }
     setMessage('');
     origin.current = key;
     setBusy(true);
@@ -72,7 +105,7 @@ export function VideoDelivery({ file, project, setBusy, permitted }: {
         transfer.current = uploadMediaFile(file, setProgress);
         receipt.current = await transfer.current.promise;
       }
-      if (!valid()) return;
+      if (!valid()) { if (active.current) setMessage(sessionMessage); return; }
       const uploaded = receipt.current;
       setProgress(100);
       if (retry && record.current && refused.current === record.current &&
@@ -94,7 +127,7 @@ export function VideoDelivery({ file, project, setBusy, permitted }: {
         refused.current = '';
       }
       const outcome = await dataStore.awaitWrite('media',record.current);
-      if (!valid()) return;
+      if (!valid()) { if (active.current) setMessage(sessionMessage); return; }
       const found = dataStore.confirmedRow('media',record.current)?.d;
       const status = deliveryStatus(outcome, dataStore.hasPendingWrite('media',record.current),
         refused.current === record.current, found, uploaded.url);
@@ -113,9 +146,30 @@ export function VideoDelivery({ file, project, setBusy, permitted }: {
       if (active.current) { setProgress(undefined); setBusy(false); }
     }
   }
-  return <div className="ag-row">
-    {!done && <button type="button" disabled={progress !== undefined} onClick={() => void store()}>
-      <LibraryBig size={16}/>{progress !== undefined ? progress + '٪' : retry ? 'إعادة حفظ السجل' : record.current ? 'تحقّق من الحفظ' : 'حفظ الفيديو في المكتبة'}</button>}
+  const percent = Math.max(0, Math.min(100, Math.round(progress ?? 0)));
+  const waiting = progress !== undefined && !!receipt.current;
+  return <section aria-label="تسليم الفيديو" className="ag-delivery">
+    <div className="ag-delivery-main">
+      <div className="ag-delivery-file">
+        <strong>{done ? <CircleCheck size={18}/> : <FileVideo size={18}/>}
+          {done ? 'الفيديو في مكتبة الوسائط' : retry ? 'الملف مرفوع وينتظر الحفظ' : 'الفيديو جاهز للتسليم'}</strong>
+        <small><bdi>{file.name}</bdi> · {project.duration} ث · <bdi dir="ltr">{(file.size / 1048576).toFixed(2)} MB</bdi></small>
+      </div>
+      <div className="ag-delivery-actions">
+        {!done && <button type="button" className="ag-primary" disabled={working || !!unavailable} onClick={() => void store()}>
+          <LibraryBig size={16}/>{progress !== undefined ? waiting ? 'تأكيد الحفظ…' : 'جارٍ الرفع…'
+            : retry ? 'إعادة حفظ السجل' : record.current ? 'تحقّق من الحفظ' : 'حفظ الفيديو في المكتبة'}</button>}
+        <button type="button" disabled={working || !!unavailable || !!archiveReason} onClick={() => void archive()}>
+          <Archive size={16}/>{archiving ? 'جارٍ إعداد الحزمة…' : 'حزمة أرشفة محلية ZIP'}</button>
+      </div>
+    </div>
+    {working && <div className="ag-delivery-meter">
+      <small role="status">{archiving ? 'جارٍ تجميع الفيديو والترجمة وبيانات المشاهد…'
+        : waiting ? 'اكتمل رفع الملف. ننتظر تأكيد المكتبة…' : 'رفع الفيديو · ' + percent + '٪'}</small>
+      <progress max={100} value={archiving || waiting ? undefined : percent} aria-label="تقدّم التسليم"/>
+    </div>}
+    {!working && <small className="ag-delivery-locked">أوقف المعاينة وانتظر اكتمال العملية الحالية للتسليم.</small>}
+    {unavailable ? <small role="alert">{unavailable}</small> : archiveReason && <small>{archiveReason}</small>}
     {message && <small role="status">{message}</small>}
-  </div>;
+  </section>;
 }

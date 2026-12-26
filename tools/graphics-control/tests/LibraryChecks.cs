@@ -24,6 +24,34 @@ namespace MadarGraphics
             Run(args[0]);
         }
 #endif
+        private static void VerifyCleanup(string root,string device,string library,string saved)
+        {
+            DateTime now=DateTime.UtcNow;
+            Func<string,string> aged = path => {
+                File.WriteAllText(path,"fixture");
+                File.SetLastWriteTimeUtc(path,now.AddDays(-2));
+                return path;
+            };
+            string old=aged(TemporaryFiles.NewName(root,"device"));
+            string locked=aged(TemporaryFiles.NewName(root,"folder"));
+            string abandoned=aged(TemporaryFiles.NewName(library,"stage"));
+            string unknown=aged(Path.Combine(root,Guid.NewGuid().ToString("N")+".tmp"));
+            string recent=TemporaryFiles.NewName(library,"playlist");
+            File.WriteAllText(recent,"fresh");
+            string session=Directory.CreateDirectory(Path.Combine(root,"Recordings","20260322-132105-abcdef6543")).FullName;
+            string frame=aged(Path.Combine(session,"0000042.png"));
+            string pending=aged(frame+".part");
+            aged(Path.Combine(session,"frames.csv"));
+            using (new FileStream(locked,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                Require(TemporaryFiles.Sweep(device,now)==3,"Expected three abandoned stages.");
+            Require(!File.Exists(old) && !File.Exists(abandoned) && !File.Exists(pending) &&
+                File.Exists(saved) && File.Exists(frame) && File.Exists(locked) && File.Exists(unknown) && File.Exists(recent),
+                "Cleanup removed a protected file or left an abandoned stage.");
+            File.Delete(recent);
+            File.Delete(locked);
+            File.Delete(unknown);
+            Console.WriteLine("PASS temporary-file cleanup: owned names, locked and fresh files, library and recorded frames preserved");
+        }
         internal static void Run(string sample)
         {
             string parent = Path.GetFullPath(Path.GetTempPath());
@@ -48,6 +76,7 @@ namespace MadarGraphics
                 DateTime local = new DateTime(2026,6,15,10,11,12);
                 Func<bool> allow = () => true;
                 string first = LocalLibrary.Save(folder,source,local,null,allow);
+                VerifyCleanup(root,device,folder,first);
                 string bytes = File.ReadAllText(first,Encoding.UTF8);
                 string second = LocalLibrary.Save(folder,source,local,null,allow);
                 string name = Path.GetFileName(first);

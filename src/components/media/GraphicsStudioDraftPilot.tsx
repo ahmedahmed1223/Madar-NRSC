@@ -6,6 +6,7 @@ import { MidoneCgPreviewStage } from './MidoneCgPreviewStage';
 import { parseOgrafTemplateDocument, type OgrafTemplateDocument } from '../../shared/ografTemplateDocument';
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
 import { newId } from '../../shared/ids';
+import { GraphicsMaterial } from './GraphicsMaterial';
 import { GraphicsTemplateEditor, lowerThird } from './GraphicsTemplateEditor';
 import { useDesignerTools } from './GraphicsDesignerTools';
 import { ApiError } from '../../services/http';
@@ -16,8 +17,9 @@ import { draftStates, formatGraphicsDate, GraphicsActions, GraphicsFilters } fro
 import { focusGraphicsSection, GraphicsStudioSections, GraphicsStudioWorkflow, type GraphicsReviewer } from './GraphicsStudioWorkflow';
 import { readOgrafStudioArchive } from '../../shared/ografStudioArchiveBridge';
 import { importStudioLayers } from '../../shared/ografStudioImport';
+import { StudioDownloads, StudioFilePicker } from './GraphicsStudioFiles';
 
-type Session = { id: string; nonce: string; revision: number; source?: string };
+type Session = { id: string; nonce: string; revision: number; source?: string; localBytes?: ArrayBuffer };
 const action = 'inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50';
 
 // A clean starter is local. Opening the studio neither saves a draft nor starts an external session.
@@ -54,6 +56,8 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
   const operation = useRef<AbortController | null>(null);
   const switching = useRef(false);
   const handshaken = useRef(false);
+  const [packageReady, setPackageReady] = useState(false);
+  const [templateSet, setTemplateSet] = useState(false);
   const changeSerial = useRef(0);
   const [fullScreen, setFullScreen] = useState(false);
   const [reviewSlot, setReviewSlot] = useState<HTMLDivElement | null>(null);
@@ -119,7 +123,8 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     const current = active.current;
     const target = frame.current?.contentWindow;
     if (!current || !target || switching.current) return;
-    const bytes = current.source === undefined ? undefined : new TextEncoder().encode(current.source).buffer;
+    setPackageReady(false);
+    const bytes = current.localBytes?.slice(0) ?? (current.source === undefined ? undefined : new TextEncoder().encode(current.source).buffer);
     target.postMessage({
       type: 'madar.ograf.session.v1', nonce: current.nonce, revision: current.revision,
       ...(bytes ? { projectBytes: bytes } : {}),
@@ -133,6 +138,21 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
       const current = active.current;
       const target = frame.current?.contentWindow;
       if (!current || !target || !handshaken.current || event.source !== target || event.origin !== origin) return;
+      if (event.data?.type === 'madar.ograf.ready.v1' && event.data.nonce === current.nonce) {
+        setPackageReady(event.data.packageExport === true);
+        setTemplateSet(event.data.templateSet === true);
+        return;
+      }
+      if (event.data?.type === 'madar.ograf.color-result.v1' && event.data.nonce === current.nonce) {
+        setError(event.data.ok ? '' : 'اختر طبقة نص أو شكل واحدة غير مقفلة، وتحقق من أن اللون مختلف.');
+        return;
+      }
+      if (event.data?.type === 'madar.ograf.open-failed.v1' && event.data.nonce === current.nonce) {
+        setPackageReady(false);
+        setStudioDirty(false);
+        setError('تعذّر فتح هذا التصميم في إصدار OGraf Studio المتصل. لم تُعدّل المسودة الأصلية.');
+        return;
+      }
       if (event.data?.type === 'madar.ograf.save-failed.v1' && event.data.nonce === current.nonce) {
         setError(previous => previous || 'لم يتأكد الحفظ. تأكد من فتح مشروع مفرد لا يتجاوز 1 ميغابايت.');
         return;
@@ -167,7 +187,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
       setError('');
       void saveGraphicsDraft(current.id, current.revision, source, request.signal).then(saved => {
         if (request.signal.aborted || active.current !== current || frame.current?.contentWindow !== target) return;
-        active.current = { ...current, revision: saved.revision, source };
+        active.current = { ...current, revision: saved.revision, source, localBytes: undefined };
         setSession(active.current);
         setError('');
         rememberSaved(saved);
@@ -215,7 +235,23 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     } catch (e) { setError(e instanceof SyntaxError || !(e instanceof Error)
       ? 'تعذّرت قراءة المشروع. افتح المشهد الرئيسي واحفظه مجددًا.' : e.message); }
   }
-  async function select(id?: string, duplicate?: OgrafTemplateDocument, external = false) {
+  async function openInStudio() {
+    if (!template || dirty || !session.revision || busy || !studioUrl) return;
+    const previous = active.current;
+    try {
+      const { toOgrafStudio } = await import('../../shared/toOgrafStudio');
+      const copy = toOgrafStudio(template);
+      if (active.current !== previous || !previous) return;
+      if (new TextEncoder().encode(copy.source).byteLength > 32 * 1024 * 1024) throw Error();
+      if (await confirmDialog({ title: 'فتح نسخة في OGraf Studio',
+        message: ['سيبقى الأصل محفوظًا في مدار. راجع الطبقات والحركة في النسخة الجديدة قبل اعتمادها.', ...copy.omitted].join('\n'),
+        confirmLabel: 'فتح النسخة', focusCancel: true }) && active.current === previous) {
+        await select(undefined, undefined, true, copy.source);
+      }
+    } catch { setError('تعذّر تحويل التصميم. راجع الطبقات والوسائط ثم أعد المحاولة.'); }
+  }
+
+  async function select(id?: string, duplicate?: OgrafTemplateDocument, external = false, externalSource?: string | ArrayBuffer) {
     if (operation.current || switching.current) return;
     switching.current = true;
     try {
@@ -239,9 +275,12 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         } else if (duplicate) document = { ...duplicate, name: ('نسخة ' + duplicate.name).slice(0, 100) };
         else if (!external || !studioUrl) document = lowerThird();
         handshaken.current = false;
-        setStudioDirty(false);
+        setStudioDirty(!!externalSource);
+        setTemplateSet(externalSource instanceof ArrayBuffer);
+        setPackageReady(false);
         const next = { id: saved?.id ?? ('graphics-' + crypto.randomUUID()), nonce: crypto.randomUUID(), revision: saved?.revision ?? 0,
-          source: document && !duplicate ? JSON.stringify(document) : saved?.source };
+          source: document && !duplicate ? JSON.stringify(document) : saved?.source ?? (typeof externalSource === 'string' ? externalSource : undefined),
+          localBytes: externalSource instanceof ArrayBuffer ? externalSource : undefined };
         active.current = next;
         setSavedDraft(saved ?? undefined);
         setTemplate(document);
@@ -348,6 +387,10 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
       <div className="flex flex-wrap gap-2">
         <button type="button" className={action} disabled={busy || !ready} onClick={() => void select(undefined, undefined, !!developmentUrl)}>مسودة جرافيك جديدة</button>
         {studioUrl && <button type="button" className={action} disabled={busy || !ready} onClick={() => void select(undefined, undefined, true)}>تصميم في OGraf Studio</button>}
+        {studioUrl && template && !!session.revision && <button type="button" className={action} disabled={busy || dirty}
+          title={dirty ? 'احفظ التعديلات أولًا' : 'إنشاء نسخة مستقلة'} onClick={() => void openInStudio()}>نسخة في OGraf Studio</button>}
+        {studioUrl && <StudioFilePicker key={session.nonce} action={action} disabled={busy || !ready}
+          open={source => void select(undefined, undefined, true, source)} error={setError} />}
         {onOpenBreaking && <button type="button" className={action} onClick={onOpenBreaking}>إدارة العواجل وشريط الجرافيك</button>}
       </div>
     </header>
@@ -381,9 +424,11 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     </div>}
     {!template && studioUrl && <div ref={editor} className={fullScreen ? "flex h-dvh w-screen flex-col gap-1 bg-white p-2" : "space-y-2"}>
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        {!developmentUrl && <button type="button" className={action + ' gap-2'} disabled={busy || !studioDirty} onClick={requestStudioSave}>
+        {!developmentUrl && <button type="button" className={action + ' gap-2'} disabled={busy || !studioDirty || templateSet} onClick={requestStudioSave}>
           <Save aria-hidden="true" size={17}/> حفظ المشروع في مدار
         </button>}
+        <StudioDownloads key={session.nonce + ':' + session.revision} action={action} frame={frame} origin={origin}
+          session={session} disabled={busy} dirty={studioDirty} templateSet={templateSet} packageReady={packageReady} />
         {typeof document !== 'undefined' && document.fullscreenEnabled && <button type="button" className={action + ' gap-2'} onClick={() => void toggleFullScreen()}>
           {fullScreen ? <Minimize2 aria-hidden="true" size={17}/> : <Maximize2 aria-hidden="true" size={17}/>}
           {fullScreen ? 'العودة إلى مساحة العمل' : 'ملء شاشة التصميم'}
@@ -392,13 +437,20 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         {fullScreen && error && <span role="alert" className="text-rose-700">{error}</span>}
         <a className="underline" href={new URL('/madar-source.tar.gz', studioUrl).href} target="_blank" rel="noopener noreferrer">مصدر OGraf Studio · AGPL-3.0</a>
       </div>
+      {packageReady && <div className="max-h-[42dvh] shrink-0 overflow-auto text-sm">
+        <GraphicsMaterial key={session.nonce} onColor={busy ? undefined : color => {
+          setError('');
+          frame.current?.contentWindow?.postMessage({ type: 'madar.ograf.color.v1',
+            nonce: session.nonce, revision: session.revision, color }, origin);
+        }} textureNotice="نزّل الصورة لإضافتها كطبقة في المحرّر. للفيديو المتحرّك حدّد العنصر ثم اختر Media من التعبئة، واختر Clip لاستيراد المقطع." />
+      </div>}
       <iframe key={session.nonce} ref={frame} src={studioUrl} title="محرر OGraf Studio"
         sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'"
         className={fullScreen ? "w-full min-h-0 flex-1" : "h-[78dvh] min-h-96 w-full rounded-lg border border-slate-200"} onLoad={connect} />
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={action} disabled={busy || studioDirty || !session.source}
+        <button type="button" className={action} disabled={busy || studioDirty || templateSet || !session.source || !session.revision}
           aria-describedby="graphics-conversion-hint" onClick={() => void convertSaved()}>تحويل إلى قالب مدار</button>
-        <span id="graphics-conversion-hint" className="text-sm text-slate-700">{studioDirty || !session.source
+        <span id="graphics-conversion-hint" className="text-sm text-slate-700">{templateSet ? 'استخرج قالبًا منفردًا للتحويل.' : studioDirty || !session.source || !session.revision
           ? 'احفظ المشروع أولًا لتحويله.' : 'راجع الطبقات قبل فتح نسخة مستقلة. يبقى المشروع الأصلي محفوظًا.'}</span>
       </div>
     </div>}

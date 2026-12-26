@@ -21,6 +21,17 @@ function change(file, ...changes) {
   }
   writeFileSync(path, text);
 }
+// Keep inline scripts disabled. Studio's disposable certification frame imports a
+// generated local module. Release its bootstrap URL on success, failure or abort.
+change('state/ografCompatibility.ts',
+  // Chromium throttles the hidden child. Use the visible editor's frame clock
+  // for both scheduling and cancellation without changing certification limits.
+  ['  return { frame, window: realmWindow, document: realmDocument };',
+   '  realmWindow.requestAnimationFrame = window.requestAnimationFrame.bind(window);\n  realmWindow.cancelAnimationFrame = window.cancelAnimationFrame.bind(window);\n  return { frame, window: realmWindow, document: realmDocument };'],
+  ['      script.remove();', '      if (script.src) URL.revokeObjectURL(script.src);\n      script.remove();'],
+  ['    script.textContent = `', '    script.src = URL.createObjectURL(new Blob([`'],
+  ['    `;\n    try {\n      realm.document.head.appendChild(script);',
+   "    `], { type: 'text/javascript' }));\n    script.onerror = () => { cleanUp(); reject(new Error('Could not load the local certification module.')); };\n    try {\n      realm.document.head.appendChild(script);"]);
 const adapter = readFileSync(new URL('./adapter.ts.txt', import.meta.url), 'utf8');
 writeFileSync(join(root, 'madar.ts'), adapter.replace('__MADAR_ORIGIN__', JSON.stringify(host.origin)));
 change('App.tsx', ['  useAutosave();', ''], ['  useAgentBridge();', ''],

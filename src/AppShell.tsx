@@ -32,7 +32,7 @@ const FullScreenMessage: React.FC<{ children: React.ReactNode }> = ({ children }
   </div>
 );
 
-function OfflineMessage({ retry, workLog }: { retry: () => void; workLog?: () => void }) {
+function OfflineMessage({ retry, workLog, reason }: { retry: () => void; workLog?: () => void; reason?: string | null }) {
   const [airPrepared, setAirPrepared] = useState(false);
   useEffect(() => {
     let mounted = true;
@@ -44,6 +44,7 @@ function OfflineMessage({ retry, workLog }: { retry: () => void; workLog?: () =>
   return (
     <FullScreenMessage>
       <AlertTriangle className="w-8 h-8 text-amber-400" aria-hidden="true" />
+      {reason && <span role="alert">{reason}</span>}
       <span role="status">{sharedTerminalEnabled()
         ? 'تحتاج هذه الجلسة إلى الاتصال. سيعيد مدار المحاولة تلقائيًا.'
         : 'غير متصل بالخادم. ستظل مسوداتك المحلية محفوظة، ويعيد مدار التحقق من الجلسة تلقائيًا عند عودة الاتصال.'}</span>
@@ -121,6 +122,12 @@ export default function AppShell() {
   }, [phase, automaticOffline]);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [slowLoad, setSlowLoad] = useState(false);
+  useEffect(() => {
+    if (phase !== 'loading-data') return;
+    const timer = window.setTimeout(() => setSlowLoad(true), 12_000);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
@@ -141,12 +148,24 @@ export default function AppShell() {
       setPhase('change-password');
       return;
     }
+    setSlowLoad(false);
     setPhase('loading-data');
+    // A 401 or forced password change may have stopped this store while its first read was pending.
+    const active = () => authClient.getSession() === session && !session.mustChangePassword;
     try {
       await dataStore.start(session.user.id);
-      setPhase('ready');
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'تعذر تحميل البيانات من الخادم');
+      if (active()) setPhase('ready');
+    } catch (err) {
+      if (!active()) return;
+      dataStore.stop();
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'TimeoutError' || name === 'AbortError' || err instanceof TypeError || !navigator.onLine) {
+        setErrorMessage(name === 'TimeoutError' ? 'استغرق تحميل بيانات غرفة الأخبار وقتًا أطول من المتوقع.'
+          : 'انقطع الاتصال أثناء تحميل بيانات غرفة الأخبار.');
+        setPhase('offline');
+        return;
+      }
+      setErrorMessage('تعذّر تحميل بيانات غرفة الأخبار من الخادم. أعد المحاولة بعد قليل.');
       setPhase('error');
     }
   }, []);
@@ -176,13 +195,15 @@ export default function AppShell() {
     });
     let checking = false;
     let disposed = false;
+    const controller = new AbortController();
     const boot = async (showProgress = false) => {
       if (checking) return;
+      setErrorMessage(null);
       if (navigator.onLine === false) return setPhase('offline');
       if (showProgress) setPhase('checking');
       checking = true;
       try {
-        const session = await authClient.fetchSession(true);
+        const session = await authClient.fetchSession(true, controller.signal);
         if (!disposed) {
           if (session) await enter(session);
           else {
@@ -193,7 +214,7 @@ export default function AppShell() {
       } catch (error) {
         if (!disposed) {
           if (error instanceof ApiError && error.status >= 500) {
-            setErrorMessage(error.message || 'تعذر تشغيل النظام بسبب خطأ مؤقت في الخادم. أعد المحاولة بعد لحظات.');
+            setErrorMessage('تعذر تشغيل النظام بسبب خطأ مؤقت في الخادم. أعد المحاولة بعد لحظات.');
             setPhase('error');
           } else {
             setPhase('offline');
@@ -214,6 +235,7 @@ export default function AppShell() {
     void boot(true);
     return () => {
       disposed = true;
+      controller.abort();
       window.clearInterval(retryTimer);
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('pageshow', resume);
@@ -301,11 +323,12 @@ export default function AppShell() {
       <FullScreenMessage>
         <Loader2 className="w-8 h-8 animate-spin text-blue-400" aria-hidden="true" />
         <span role="status">{phase === 'checking' ? 'جارٍ التحقق من الجلسة...' : 'جارٍ تحميل بيانات غرفة الأخبار...'}</span>
+        {phase === 'loading-data' && slowLoad && <p>الاتصال بطيء. ما زال تحميل البيانات جاريًا، ولا تحتاج إلى تكرار تسجيل الدخول.</p>}
       </FullScreenMessage>
     );
   }
 
-  if (phase === 'offline') return screen(<OfflineMessage retry={() => retryBoot.current()} workLog={workLogReady && !sharedTerminalEnabled() ? () => openWorkLog() : undefined} />);
+  if (phase === 'offline') return screen(<OfflineMessage reason={errorMessage} retry={() => retryBoot.current()} workLog={workLogReady && !sharedTerminalEnabled() ? () => openWorkLog() : undefined} />);
 
   if (phase === 'login') return screen(<LoginView onLogin={handleLogin} notice={notice}
     automaticOffline={automaticOffline} onAutomaticOfflineChange={changeAutomaticOffline} />);

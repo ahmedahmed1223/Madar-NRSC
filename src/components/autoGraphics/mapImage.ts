@@ -26,13 +26,13 @@ function dimensions(bytes:Uint8Array) {
   throw Error();
 }
 
-async function pixels(bytes:Uint8Array<ArrayBuffer>, restoring:boolean) {
+export async function pixels(bytes:Uint8Array<ArrayBuffer>, restoring:boolean, edge=1024) {
   const [width,height] = dimensions(bytes);
-  if (!width || !height || width * height > 16_000_000 || Math.max(width,height) > (restoring ? 1024 : 8192)) throw Error();
+  if (!width || !height || width * height > 16_000_000 || Math.max(width,height) > (restoring ? edge : 8192)) throw Error();
   const bitmap = await createImageBitmap(new Blob([bytes],{type:bytes[0] === 255 ? 'image/jpeg' : 'image/png'}));
   try {
     const canvas = document.createElement('canvas');
-    const scale = Math.min(1,1024/Math.max(bitmap.width,bitmap.height));
+    const scale = Math.min(1,edge/Math.max(bitmap.width,bitmap.height));
     canvas.width = Math.max(1,Math.round(bitmap.width*scale));
     canvas.height = Math.max(1,Math.round(bitmap.height*scale));
     const context = canvas.getContext('2d')!;

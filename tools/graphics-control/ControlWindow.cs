@@ -125,6 +125,7 @@ namespace MadarGraphics
             public LoopRange Loop;
             public long ExitAt = -1, UnscheduledEnd;
             public bool Hidden;
+            public bool Priority;
             public bool Exiting(long now) { return ExitAt >= 0 && now >= ExitAt; }
             public bool Current(long now) { return Begin <= now && now < End; }
             public Run Copy() { return (Run)MemberwiseClone(); }
@@ -166,6 +167,9 @@ namespace MadarGraphics
         {
             devicePath = path;
             BuildLayout();
+            SetupModes();
+            sideTimer.Tick+=delegate { CheckContinuity(); };
+            sideTimer.Start();
             ConnectControls();
             outputs.Click += delegate { OutputPanel(); };
             playlist.Click += delegate { PlaylistPanel(); };
@@ -237,7 +241,10 @@ namespace MadarGraphics
             if (value == null || value.Stories.Count == 0) throw new ArgumentException("لا توجد أخبار في البروفة.");
             if (Active) return;
             if (physical) CloseOutput();
+            CloseSideOutputs();
+            if (AutomaticPreview) workMode.SelectedIndex=0;
             loaded = value;
+            Audit("load");
             sourceFingerprint = fromDevice ? device.Profile.Fingerprint : null;
             localSource = value.FromFile;
             if (session != follow)
@@ -289,6 +296,7 @@ namespace MadarGraphics
 
         private void MoveBy(int step)
         {
+            if (FollowingStory) return;
             int target = queue.SelectedIndex + step;
             if (target >= 0 && target < queue.Items.Count) queue.SelectedIndex = target;
         }
@@ -325,15 +333,15 @@ namespace MadarGraphics
             destination.Visible = !screens.Visible;
             previous.Enabled = queue.SelectedIndex > 0;
             next.Enabled = queue.SelectedIndex >= 0 && queue.SelectedIndex + 1 < queue.Items.Count;
-            replay.Enabled = Selected != null;
-            edit.Enabled = Selected != null && Selected.Fields.Count > 0;
+            replay.Enabled = Selected != null && !Chasing;
+            edit.Enabled = !AutomaticPreview && Selected != null && Selected.Fields.Count > 0;
             bool occupied = Selected != null && running.Exists(r => r.Cue.Layer == Selected.Layer);
-            bool readyToPlay = !blocked && Allowed && (!physical || CanArm) && (feed == null || feed.Ready);
+            bool readyToPlay = !AutomaticPreview && !blocked && Allowed && (!physical || CanArm) && (feed == null || feed.Ready);
             bool updating = EditableRun() != null;
             take.Enabled = readyToPlay && Selected != null && !timed && (!occupied || updating);
             take.Text = updating ? "تطبيق النص" : occupied ? "مشغولة  " + Selected.Layer : "دخول  TAKE";
-            repeat.Enabled = Selected != null && !timed && !occupied;
-            sequence.Enabled = readyToPlay && !Active && draft == null && Selection != null && Selection.Story.Cues.Exists(c => c.Start >= 0);
+            repeat.Enabled = !AutomaticPreview && !UrgentMode && Selected != null && !timed && !occupied;
+            sequence.Enabled = readyToPlay && !UrgentMode && !Active && draft == null && Selection != null && Selection.Story.Cues.Exists(c => c.Start >= 0);
             stop.Enabled = Active || physical;
             disconnect.Enabled = session != null && session.Following;
             apply.Enabled = !physical && !Active && session != null && session.Pending != null && !session.Offline && !session.Expired;
@@ -353,6 +361,7 @@ namespace MadarGraphics
                 occupied && running.Exists(r => r.Cue == Selected) ? "العنصر معروض · يمكنك تعديل النص ثم تطبيقه." :
                 occupied ? "الطبقة مشغولة · أخرجها قبل تشغيل عنصر آخر عليها." : "يمكن إدخال عنصر على طبقة أخرى.";
             RefreshExit();
+            RefreshModes();
             DescribeProgram(clock.ElapsedMilliseconds);
             queue.Invalidate();
             layers.Invalidate();
@@ -368,6 +377,8 @@ namespace MadarGraphics
         private void RefreshExit()
         {
             int target = ExitTarget();
+            // Avoid transferring a held Space key from CUT to the next button (Stop All).
+            if (target < 0 && (remove.Focused || animateOut.Focused || layerTools.Focused)) layers.Focus();
             remove.Enabled = target >= 0;
             remove.Text = target < 0 ? "قطع  CUT" : "قطع  " + target + "  CUT";
             var editable = LayerTarget();
@@ -380,9 +391,10 @@ namespace MadarGraphics
         {
             int target = ExitTarget();
             if (target < 0) return;
+            foreach (Run item in running) if (item.Cue.Layer==target) LogEnd(item,"cut");
             running.RemoveAll(r => r.Cue.Layer == target);
             if (running.Count == 0) StopPlayback("أُخرجت الطبقة " + target + " من البروفة.");
-            else { layers.SelectedItem = running[0].Cue.Layer; PushScene(); RefreshControls(); TickPlayback(); }
+            else { PushScene(); RefreshControls(); TickPlayback(); }
         }
 
         // Modal dialogs own the keyboard. Forward the first Esc to the same
@@ -520,7 +532,7 @@ namespace MadarGraphics
             if (batch.Count == 0) return;
             var confirmedValues = all ? null : new Dictionary<string,string>(draft ?? Selected.Values);
             var toUpdate = all ? null : EditableRun();
-            LoopRange loop = !all && toUpdate == null && repeat.Checked ? Renderer.Range(Selected.Doc) : null;
+            LoopRange loop = !all && toUpdate == null && (repeat.Checked || UrgentMode) ? Renderer.Range(Selected.Doc) : null;
             if (loop != null && !loop.Valid)
             {
                 status.Text = "لا توجد فترة مشتركة كافية بين الدخول والخروج. ألغِ التكرار أو عدّل التوقيت.";
@@ -537,17 +549,21 @@ namespace MadarGraphics
             var confirmedFeed = feed;
             bool offline = ConnectionOffline;
             if (loop != null) message += "\nتكرار مستمر حتى الخروج أو القطع، بدل مدة العنصر.";
+            if (UrgentMode && toUpdate==null) message += "\nأولوية العاجل فوق الطبقات العاديّة.";
+            if (channels.Count>0 || recording!=null) message+="\nقنوات محلية "+channels.Count+(recording==null?"":" · تسجيل PNG");
             if (draft != null) message += "\nباستخدام النصوص المحلية المعدّلة في المعاينة.";
             if (offline) message += "\nالاتصال مقطوع. ستستخدم آخر نسخة محلية وقد تكون قديمة.";
             if (!ConfirmPlayback(message,details.ToString(),toUpdate != null)) return;
             if (!Allowed || feed != confirmedFeed || (ConnectionOffline && !offline)) { RefreshControls(); return; }
             if (toUpdate != null) { ApplyLiveText(toUpdate, confirmedValues); return; }
             StartConfirmed(batch, all, confirmedValues, loop);
+            if (workMode.SelectedIndex==1 && !all && running.Exists(r=>r.Cue == batch[0])) MoveBy(1);
         }
 
         // Called only after the local confirmation. The selection is never a playback clock.
         internal void StartConfirmed(List<Cue> batch, bool all, Dictionary<string,string> confirmedValues = null, LoopRange loop = null)
         {
+            if (AutomaticPreview || (UrgentMode && all)) return;
             if (loop != null && (all || !loop.Valid)) return;
             if (blocked || !Allowed || (physical && !CanArm) || (feed != null && !feed.Ready) || batch.Count == 0 || timed || (all && Active) || (!all && (batch.Count != 1 ||
                 running.Exists(r => r.Cue.Layer == batch[0].Layer)))) return;
@@ -570,11 +586,11 @@ namespace MadarGraphics
                     completed.Remove(cue);
                     long start = all ? cue.Start : at;
                     running.Add(new Run { Cue = cue, Values = all ? cue.Values : confirmedValues ?? cue.Values,
-                        Begin = start, Loop = loop, End = loop != null || cue.Duration == 0 ? Int64.MaxValue : start + cue.Duration });
+                        Begin = start, Loop = loop, Priority=UrgentMode, End = loop != null || cue.Duration == 0 ? Int64.MaxValue : start + cue.Duration });
                 }
-                running.Sort((a, b) => a.Cue.Layer.CompareTo(b.Cue.Layer));
+                running.Sort((a, b) => a.Priority != b.Priority ? a.Priority.CompareTo(b.Priority) : a.Cue.Layer.CompareTo(b.Cue.Layer));
                 layers.SelectedItem = batch[0].Layer;
-                if (!all) { draft = null; repeat.Checked = false; }
+                if (!all) { draft = null; repeat.Checked = UrgentMode; }
                 PushScene();
                 RefreshControls();
                 timer.Start();
@@ -590,7 +606,7 @@ namespace MadarGraphics
             foreach (var run in running)
             {
                 if (run.Current(ms)) names.Add("الطبقة " + run.Cue.Layer + " · " + run.Cue.Title +
-                    (run.Hidden ? " · مخفيّة" : run.Exiting(ms) ? " · خروج" : run.Loop != null ? " · تكرار" : ""));
+                    (run.Hidden ? " · مخفيّة" : run.Exiting(ms) ? " · خروج" : run.Priority ? " · عاجل" : run.Loop != null ? " · تكرار" : ""));
                 else if (run.Begin > ms) nextTransition = Math.Min(nextTransition, run.Begin);
                 if (run.ExitAt > ms) nextTransition = Math.Min(nextTransition, run.ExitAt);
                 nextTransition = Math.Min(nextTransition, run.End);
@@ -620,12 +636,13 @@ namespace MadarGraphics
             try
             {
                 long ms = clock.ElapsedMilliseconds;
+                LogEntries(ms);
                 if (ms >= nextTransition)
                 {
-                    foreach (Run run in running) if (ms >= run.End) completed.Add(run.Cue);
+                    foreach (Run run in running) if (ms >= run.End) { completed.Add(run.Cue); LogEnd(run,"end"); }
                     running.RemoveAll(r => ms >= r.End);
                     if (running.Count == 0) { StopPlayback("انتهت البروفة المحلية."); return; }
-                    if (ExitTarget() < 0) layers.SelectedItem = running[0].Cue.Layer;
+                    // Keep the operator's target even after it ends. Never arm CUT on another layer.
                     PushScene();
                     RefreshControls();
                 }
@@ -641,13 +658,16 @@ namespace MadarGraphics
 
         private void StopPlayback(string reason)
         {
+            foreach (Run item in running) LogEnd(item,"stop");
+            observed.Clear();
             if (!previewClock.IsRunning) timer.Stop();
             clock.Reset();
             timed = false;
             if (output != null) { output.Dispose(); output = null; }
             running.Clear();
+            PushScene();
             if (physical) CloseOutput();
-            else PushScene();
+            EndRecording();
             RefreshControls();
             status.Text = blocked ? "تعذّر تأكيد فصل المخرج. افحص الجهاز قبل إعادة تشغيل البرنامج." : reason;
         }
@@ -655,6 +675,7 @@ namespace MadarGraphics
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData == Keys.Escape && (Active || physical)) { StopPlayback("توقفت البروفة المحلية."); return true; }
+            if (keyData == Keys.Escape && AutomaticPreview) { workMode.SelectedIndex=0; return true; }
             if (!screens.DroppedDown && (keyData == (Keys.Control | Keys.Down) || keyData == (Keys.Control | Keys.Up)))
             {
                 MoveBy(keyData == (Keys.Control | Keys.Down) ? 1 : -1);
@@ -670,6 +691,10 @@ namespace MadarGraphics
                 EndFollow();
                 StopDevice();
                 deviceTimer.Dispose();
+                chaseTimer.Dispose();
+                sideTimer.Dispose();
+                CloseSideOutputs();
+                if (journal!=null) { Audit("close"); journal.Dispose(); journal=null; }
                 CloseOutput();
                 outputHealth.Dispose();
                 refresh.Dispose(); timer.Dispose(); wallTime.Dispose();
@@ -680,6 +705,7 @@ namespace MadarGraphics
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            if (Active) StopPlayback("إغلاق الكنترول");
             StopDevice();
             EndFollow();
             CloseOutput();

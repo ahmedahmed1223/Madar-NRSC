@@ -188,6 +188,9 @@ namespace MadarGraphics {
             LibraryChecks.Run(args[0]);
             LoopChecks.Run(args[0]);
             LayerChecks.Run(args[0]);
+            DesignerChecks.Run();
+            ClipChecks.Run();
+            ContinuityChecks.Run(args[0]);
             using (var dialog = new TransferDialog())
             using (var window = new ControlWindow()) {
                 window.Opacity = 0;

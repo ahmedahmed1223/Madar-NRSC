@@ -1,5 +1,7 @@
 import { amount, captionFor, formatNumber, sceneKinds, summary, timeline, type Project } from './project';
 import { mapCanvas } from './mapImage';
+import { photoCanvas, photoWindow } from './photo';
+import { drawSlideStyle } from './slideStyle';
 
 const palettes = {
   sea: ['#0d2236', '#12555b', '#3ee1cd', '#88b6e6'],
@@ -48,12 +50,43 @@ export function drawFrame(canvas: HTMLCanvasElement, p: Project, time: number, t
     }
     lines.forEach((line,i) => text(line,640,y + (i - (lines.length - 1) / 2) * size * 1.42,size,1080,color,700,'center'));
   }
+  if (scene === 'photo' && shot.photo) {
+    const { photo } = shot;
+    const image = photoCanvas(photo.image);
+    if (image) {
+      const crop = photoWindow(photo,image.width,image.height,1280/h,elapsed/shot.seconds,p.motion === 'still');
+      ctx.drawImage(image,crop.x,crop.y,crop.width,crop.height,0,0,1280,h);
+    }
+    const y = h*(photo.position === 'top' ? .22 : photo.position === 'middle' ? .46 : p.captions ? .59 : .69);
+    const band = portrait ? 260 : 170;
+    const gradient = ctx.createLinearGradient(0,y-band,0,y+band);
+    for (const [t,alpha] of [[0,'00'],[.32,'bb'],[.65,'dd'],[1,'00']] as const) gradient.addColorStop(t,base+alpha);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0,y-band,1280,band*2);
+    const foot = ctx.createLinearGradient(0,h*(p.captions ? .67 : .81),0,h);
+    foot.addColorStop(0,base+'00'); foot.addColorStop(.45,base+'de'); foot.addColorStop(1,base);
+    ctx.fillStyle = foot;
+    ctx.fillRect(0,0,1280,h);
+    ctx.globalAlpha = ease();
+    ctx.fillStyle = accent;
+    ctx.fillRect(1190,y-60,8,112*ease());
+    text(title,1154+32*(1-ease()),y+(shot.text ? 0 : 18),portrait ? 79 : 58,1050,'#fff',800);
+    ctx.globalAlpha = ease(.17);
+    if (shot.text) paragraph(shot.text,y+(portrait ? 86 : 58)+15*(1-ease(.17)),portrait ? 39 : 28,2);
+    ctx.globalAlpha = 1;
+    if (p.captions) paragraph(captionFor(p,shot),h*.8,portrait ? 37 : 22,2,accent);
+    text('صورة • '+photo.image.credit,1190,h*.89,portrait ? 33 : 22,1100,accent);
+    text('المصدر • '+p.source+(p.sample ? '  —  بيانات تدريبية' : ''),1190,h*.95,portrait ? 32 : 22,1100,'#fff',500);
+    ctx.restore();
+    return;
+  }
   text('مدار', 1190, h * .12, portrait ? 49 : 27, 500, accent);
   text(sceneKinds[scene], 90, h * .12, portrait ? 43 : 27, 460, accent, 600, 'left');
   ctx.fillStyle = '#ffffff38';
   ctx.fillRect(90, h * .85, 1100, 2);
   text('المصدر • ' + p.source + (p.sample ? '  —  بيانات تدريبية' : ''), 1190, h * .91, portrait ? 38 : 26, 1100, '#e2ecfa', 500);
   if (p.captions) paragraph(captionFor(p,shot),h * .79,portrait ? 40 : 23,2,accent);
+  if (p.slideStyle) drawSlideStyle(ctx,p.slideStyle,{ h, accent, secondary, elapsed, seconds:shot.seconds, index:list.indexOf(current), count:list.length, motion:p.motion });
   ctx.translate(0,(h - 720) / 2 - (p.captions && !portrait ? 40 : 0));
   if (scene === 'map' && p.map) {
     const image = mapCanvas(p.map);
@@ -77,7 +110,7 @@ export function drawFrame(canvas: HTMLCanvasElement, p: Project, time: number, t
       ctx.beginPath(); ctx.arc(x,y,t*11,0,Math.PI*2); ctx.fill(); ctx.stroke();
       ctx.restore();
     });
-  } else if (scene === 'intro' && !portrait) {
+  } else if (scene === 'intro' && !portrait && (!p.slideStyle || ['infographic','comparison','ranking','report'].includes(p.slideStyle))) {
     for (let i = 0; i < 6; i++) {
       ctx.fillStyle = accent + '25';
       const h = (95 + i * 46) * ease(i * 0.08);

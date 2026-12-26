@@ -13,7 +13,7 @@ const destinations = [
   { id: 'media-storage', path: '/media-storage', label: 'مجلدات التخزين', compact: 'التخزين', icon: FolderOpen },
   { id: 'media-archive', path: '/media-archive', label: 'الأرشيف', compact: 'الأرشيف', icon: Archive },
   { id: 'media-projects', path: '/media-projects', label: 'مشاريع المونتاج', compact: 'المونتاج', icon: Film },
-  { id: AUTO_GRAPHICS_NAV, path: '/' + AUTO_GRAPHICS_NAV, label: 'الجرافيك الآلي', compact: 'الآلي', icon: ChartNoAxesCombined },
+  { id: AUTO_GRAPHICS_NAV, path: '/' + AUTO_GRAPHICS_NAV, label: 'استوديو الشرح البصري', compact: 'الشرح البصري', icon: ChartNoAxesCombined },
   { id: 'field-uploads', path: '/media/field-uploads', label: 'الرفع', compact: 'الرفع', icon: CloudUpload },
 ] as const;
 

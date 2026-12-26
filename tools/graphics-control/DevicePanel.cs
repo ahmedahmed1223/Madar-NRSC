@@ -95,8 +95,9 @@ namespace MadarGraphics
                 BeginInvoke((MethodInvoker)delegate {
                     if (IsDisposed || current != device) return;
                     current.Finish(result);
+                    FollowLiveStory();
                     RefreshControls();
-                    deviceTimer.Interval = current.Delay;
+                    deviceTimer.Interval = FollowingStory && current.Connected ? 2000 : current.Delay;
                     deviceTimer.Start();
                 });
             }

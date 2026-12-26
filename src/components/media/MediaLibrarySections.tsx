@@ -39,7 +39,7 @@ export function MediaLibrarySections({ children, focusId, user, graphicsLeave }:
   if (focusId === 'auto-graphics') return <div className="min-w-0 space-y-3">
     <MediaNavigation active={AUTO_GRAPHICS_NAV} user={user} />
     {canCreateInfographics(user) ? <Suspense fallback={<p role="status">جارٍ تجهيز مساحة الفيديو…</p>}>
-      <AutoGraphics key={JSON.stringify([user.id, user.stationId, user.departmentId])} graphicsLeave={graphicsLeave} />
+      <AutoGraphics userId={user.id} key={JSON.stringify([user.id, user.stationId, user.departmentId])} graphicsLeave={graphicsLeave} />
     </Suspense> : <p role="alert">يتطلب إنشاء الفيديو صلاحية عرض الوسائط ورفعها.</p>}
   </div>;
   const contexts = uploads ? [

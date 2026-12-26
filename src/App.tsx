@@ -1143,7 +1143,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           ? programs.find((p) => p.id === selectedProgramId)?.name
           : activeNav === 'bulletins' && activeBulletinId
             ? apiService.getBulletins().find((b) => b.id === activeBulletinId)?.title
-            : activeNav === 'media' && focusId === 'auto-graphics' ? 'الجرافيك الآلي'
+            : activeNav === 'media' && focusId === 'auto-graphics' ? 'استوديو الشرح البصري'
             : activeNav === 'media' && focusId === 'graphics-control' ? 'كنترول النشرات'
             : activeNav === 'media' && focusId === 'graphics-studio'
               ? graphicsStudioNavigation(currentUser)?.label

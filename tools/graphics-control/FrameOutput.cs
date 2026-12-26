@@ -34,6 +34,7 @@ namespace MadarGraphics
         private volatile Scene current;
         private volatile bool closing;
         internal volatile bool Failed;
+        internal volatile string Failure;
         private volatile bool timedOut;
         internal bool TimedOut { get { return timedOut; } }
         internal volatile string Name = "جارٍ التجهيز";
@@ -68,6 +69,7 @@ namespace MadarGraphics
                     token.ThrowIfCancellationRequested();
                     Name = sink.Name;
                     var web = sink as BrowserOutput;
+                    bool archive = sink is PngRecorder;
                     if (web != null) Address = web.Url;
                     var clock = Stopwatch.StartNew();
                     var rect = new Rectangle(Point.Empty,image.Size);
@@ -75,6 +77,7 @@ namespace MadarGraphics
                     while (!closing)
                     {
                         Scene snapshot = current;
+                        if (archive && snapshot==null) { wake.WaitOne(); next=clock.ElapsedMilliseconds; continue; }
                         using (var canvas = Graphics.FromImage(image))
                         {
                             canvas.Clear(Color.Transparent);
@@ -91,7 +94,7 @@ namespace MadarGraphics
                     }
                     // An opening cancelled before its first frame must never send
                     // a black frame. Only clear a source that already sent frames.
-                    if (Sent > 0 && !TimedOut)
+                    if (Sent > 0 && !TimedOut && !archive)
                     {
                         using (var canvas = Graphics.FromImage(image)) canvas.Clear(Color.Transparent);
                         sink.Present(image);
@@ -99,7 +102,7 @@ namespace MadarGraphics
                 }
             }
             catch (OperationCanceledException) { if (!closing) Failed = true; }
-            catch (Exception) { Failed = true; }
+            catch (Exception error) { Failure=error.GetType().Name; Failed = true; }
             finally { Address = null; }
         }
         public void Dispose()

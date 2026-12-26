@@ -2,9 +2,20 @@ import { z } from 'zod';
 import { projectSchema, type Project } from './project';
 import type { Track, Tracks } from './transport';
 import { restoreMap } from './mapImage';
+import { restorePhoto } from './photo';
 
 const maxAudio = 16_000_000;
 const maxHeader = 196_608;
+const maxPhotoHeader = 8*1024*1024;
+
+function checkSize(project:Project,length:number) {
+  const images = project.shots?.reduce((n,s) => n+(s.photo?.image.jpeg.length ?? 0),0) ?? 0;
+  if (length > maxPhotoHeader || length-images > maxHeader) throw Error('ملف كبير');
+}
+async function restoreImages(project:Project) {
+  await restoreMap(project.map);
+  for (const shot of project.shots ?? []) if (shot.photo) await restorePhoto(shot.photo.image);
+}
 const magic = 'MADARAV1';
 const trackNames = ['voice', 'music'] as const;
 const audioExtension = /\.(?:aac|aif|aiff|flac|m4a|mp3|ogg|oga|opus|wav|webm|audio)$/i;
@@ -42,7 +53,8 @@ export function audioProject(project: Project, tracks: Tracks) {
       name: safeAudioName(file.name) };
   }
   const body = new TextEncoder().encode(JSON.stringify(manifest.parse(header)));
-  if (!files.length || body.length > maxHeader) throw Error('تعذّر تجميع المشروع');
+  checkSize(project,body.length);
+  if (!files.length) throw Error('تعذّر تجميع المشروع');
   const length = new ArrayBuffer(4);
   new DataView(length).setUint32(0, body.length);
   return new Blob([magic, length, body, ...files], { type: 'application/octet-stream' });
@@ -51,16 +63,18 @@ export function audioProject(project: Project, tracks: Tracks) {
 export async function readProject(file: Blob, decode = decodeTrack) {
   const tracks: Tracks = {};
   if (await file.slice(0, magic.length).text() !== magic) {
-    if (file.size > maxHeader) throw Error('ملف كبير');
+    if (file.size > maxPhotoHeader) throw Error('ملف كبير');
     const project = projectSchema.parse(JSON.parse(await file.text()));
-    await restoreMap(project.map);
+    checkSize(project,file.size);
+    await restoreImages(project);
     return { project, tracks };
   }
   const start = magic.length + 4;
   const length = new DataView(await file.slice(magic.length, start).arrayBuffer()).getUint32(0);
-  if (!length || length > maxHeader || start + length >= file.size) throw Error('بيانات ناقصة');
+  if (!length || length > maxPhotoHeader || start + length >= file.size) throw Error('بيانات ناقصة');
   let offset = start + length;
   const header = manifest.parse(JSON.parse(await file.slice(start, offset).text()));
+  checkSize(header.project,length);
   if (offset + (header.voice?.size ?? 0) + (header.music?.size ?? 0) !== file.size) throw Error('حجم غير مطابق');
   for (const key of trackNames) {
     const info = header[key];
@@ -69,6 +83,6 @@ export async function readProject(file: Blob, decode = decodeTrack) {
     tracks[key] = await decode(audio);
     offset += info.size;
   }
-  await restoreMap(header.project.map);
+  await restoreImages(header.project);
   return { project: header.project, tracks };
 }
