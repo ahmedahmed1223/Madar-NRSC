@@ -395,6 +395,9 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 		const dataSignature = (s: Snapshot) =>
 			JSON.stringify([
 				s.source.filters,
+				s.source.zone,
+				s.source.stations,
+				s.source.departments,
 				s.source.users,
 				s.source.loginComplete,
 				s.source.activityComplete,

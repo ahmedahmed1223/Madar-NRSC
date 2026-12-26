@@ -118,7 +118,10 @@ namespace MadarGraphics
         private readonly Button receive = Action("استلام من مدار");
         private readonly Label counter = Caption("00:00.0");
         private readonly Label previewTitle = Caption("معاينة محلية");
-        private readonly Button previous = Action("السابق"), next = Action("التالي");
+        private readonly Button previous = Action("السابق   ‎Ctrl+↑"), next = Action("التالي   ‎Ctrl+↓");
+        private readonly Label upcoming = Caption("");
+        private readonly PlaybackTrack progress = new PlaybackTrack();
+        private readonly ImageList rowSpacing = new ImageList { ImageSize = new Size(1, 34) };
         private readonly Button start = Action("تشغيل المحدد"), sequence = Action("تشغيل تتابع الخبر");
         private readonly Button stop = Action("إيقاف  Esc"), open = Action("فتح ملف البروفة");
         private readonly Surface preview = new Surface();
@@ -129,11 +132,39 @@ namespace MadarGraphics
         private MadarGraphics.Show show;
         private LocalOutput output;
         private bool timed, loading;
-        private long endTime;
+        private long endTime, nextTransition;
 
         private sealed class Surface : Panel
         {
             public Surface() { DoubleBuffered = true; ResizeRedraw = true; BackColor = Ink; Dock = DockStyle.Fill; }
+        }
+
+        private sealed class PlaybackTrack : Panel
+        {
+            private int value;
+            public PlaybackTrack()
+            {
+                DoubleBuffered = ResizeRedraw = true;
+                BackColor = Color.FromArgb(210, 220, 232);
+                Dock = DockStyle.Fill;
+                AccessibleRole = AccessibleRole.ProgressBar;
+                AccessibleName = "تقدّم البروفة";
+            }
+            public void Display(long elapsed, long duration)
+            {
+                int updated = duration <= 0 || duration == Int64.MaxValue ? 0 : (int)Math.Min(1000, elapsed * 1000 / duration);
+                if (value == updated) return;
+                value = updated;
+                AccessibleDescription = (value / 10) + "%";
+                Invalidate();
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                int filled = ClientSize.Width * value / 1000;
+                using (var brush = new SolidBrush(Signal))
+                    e.Graphics.FillRectangle(brush, ClientSize.Width - filled, 0, filled, ClientSize.Height);
+            }
         }
 
         private static ComboBox Choice(string name)
@@ -187,7 +218,7 @@ namespace MadarGraphics
             header.Controls.Add(open, 2, 0);
             body.Controls.Add(header, 0, 0);
 
-            var content = Grid(new[] { 356, -100 }, new[] { -100 });
+            var content = Grid(new[] { 400, -100 }, new[] { -100 });
             body.Controls.Add(content, 0, 1);
             var list = Grid(new[] { -100 }, new[] { 35, 39, -100, 48 });
             list.Padding = new Padding(4, 0, 4, 0);
@@ -201,24 +232,29 @@ namespace MadarGraphics
             cues.MultiSelect = false;
             cues.HideSelection = false;
             cues.ShowItemToolTips = true;
+            cues.SmallImageList = rowSpacing;
             cues.AccessibleName = "العناصر حسب ترتيب الخبر";
             cues.RightToLeft = RightToLeft.Yes;
             cues.RightToLeftLayout = true;
             cues.BorderStyle = BorderStyle.FixedSingle;
-            cues.Columns.Add("القالب", 132);
+            cues.Columns.Add("المحتوى والقالب", 160);
             cues.Columns.Add("طبقة", 50, HorizontalAlignment.Center);
             cues.Columns.Add("الدخول", 75, HorizontalAlignment.Center);
             cues.Columns.Add("المدة", 79, HorizontalAlignment.Center);
-            cues.Resize += delegate { cues.Columns[0].Width = Math.Max(80, cues.ClientSize.Width - 225); };
+            cues.Resize += delegate {
+                int rest = cues.Columns[1].Width + cues.Columns[2].Width + cues.Columns[3].Width;
+                cues.Columns[0].Width = Math.Max(80, cues.ClientSize.Width - rest - SystemInformation.VerticalScrollBarWidth - 2);
+            };
             list.Controls.Add(cues, 0, 2);
             var navigation = Grid(new[] { -50, -50 }, new[] { -100 });
             navigation.Controls.Add(previous, 0, 0);
             navigation.Controls.Add(next, 1, 0);
             list.Controls.Add(navigation, 0, 3);
 
-            var stage = Grid(new[] { -100 }, new[] { 42, -100 });
+            var stage = Grid(new[] { -100 }, new[] { 42, -100, 12, 32 });
             content.Controls.Add(stage, 1, 0);
-            var strip = Grid(new[] { -100, 115 }, new[] { -100 });
+            var strip = Grid(new[] { -100, 100 }, new[] { -100 });
+            previewTitle.Font = new Font(Font, FontStyle.Bold);
             strip.Controls.Add(previewTitle, 0, 0);
             counter.RightToLeft = RightToLeft.No;
             counter.TextAlign = ContentAlignment.MiddleCenter;
@@ -228,6 +264,9 @@ namespace MadarGraphics
             preview.AccessibleName = "معاينة الجرافيك";
             preview.Paint += PaintPreview;
             stage.Controls.Add(preview, 0, 1);
+            stage.Controls.Add(progress, 0, 2);
+            upcoming.ForeColor = Signal;
+            stage.Controls.Add(upcoming, 0, 3);
 
             var destination = Grid(new[] { 123, -100, 245 }, new[] { -100 });
             destination.Padding = new Padding(0, 6, 0, 0);
@@ -278,6 +317,22 @@ namespace MadarGraphics
             return String.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:00}:{1:00}.{2}", ms / 60000, ms / 1000 % 60, ms / 100 % 10);
         }
 
+        private static string CueName(Cue cue)
+        {
+            if (cue.Values == null || cue.Values.Count == 0) return cue.Title;
+            var parts = new List<string>();
+            foreach (string text in cue.Values.Values)
+                if (!String.IsNullOrWhiteSpace(text)) parts.Add(text.Trim());
+            return parts.Count == 0 ? cue.Title : String.Join(" · ", parts) + "  /  " + cue.Title;
+        }
+
+        private static string ShortCueName(Cue cue)
+        {
+            string label = CueName(cue);
+            if (label.Length <= 120) return label;
+            return label.Substring(0, Char.IsHighSurrogate(label[119]) ? 119 : 120) + "…";
+        }
+
         private void OpenFile()
         {
             using (var dialog = new OpenFileDialog { Title = "فتح بروفة مدار", Filter = "ملف مدار (*.madar.json)|*.madar.json", RestoreDirectory = true })
@@ -314,9 +369,13 @@ namespace MadarGraphics
                 cues.Items.Clear();
                 if (CurrentStory != null) foreach (Cue cue in CurrentStory.Cues)
                 {
-                    var item = new ListViewItem(new[] { cue.Title, cue.Layer.ToString(), cue.Start < 0 ? "يدوي" : TimeLabel(cue.Start),
+                    string name = CueName(cue);
+                    var item = new ListViewItem(new[] { name, cue.Layer.ToString(), cue.Start < 0 ? "يدوي" : TimeLabel(cue.Start),
                         cue.Duration == 0 ? "مستمر" : TimeLabel(cue.Duration) });
-                    item.ToolTipText = cue.Title;
+                    item.ToolTipText = name;
+                    item.Tag = name;
+                    item.ForeColor = Ink;
+                    item.BackColor = cues.Items.Count % 2 == 0 ? Color.White : Paper;
                     cues.Items.Add(item);
                 }
             }
@@ -346,8 +405,12 @@ namespace MadarGraphics
             stop.Enabled = !idle;
             if (idle)
             {
+                progress.Display(0, 0);
                 counter.Text = TimeLabel(0);
-                previewTitle.Text = Selected == null ? "معاينة محلية" : "معاينة · " + Selected.Title;
+                previewTitle.Text = Selected == null ? "معاينة محلية" :
+                    "معاينة " + (SelectedIndex + 1) + " من " + cues.Items.Count + " · " + ShortCueName(Selected);
+                upcoming.Text = Selected == null ? "" : next.Enabled ?
+                    "التالي في القائمة · " + ShortCueName(CurrentStory.Cues[SelectedIndex + 1]) : "آخر عنصر في القائمة";
                 if (show != null) status.Text = Selected == null ? "لا يوجد عنصر محدد." :
                     "الطبقة " + Selected.Layer + "  ·  " + (Selected.Duration > 0 ? "مدة العرض " + TimeLabel(Selected.Duration) : "يستمر حتى الإيقاف") +
                     "  ·  التتابع يشغّل العناصر المؤقّتة فقط.";
@@ -360,7 +423,8 @@ namespace MadarGraphics
             if (watch.IsRunning || CurrentStory == null || (!all && Selected == null)) return;
             var batch = all ? CurrentStory.Cues.FindAll(c => c.Start >= 0) : new List<Cue> { Selected };
             if (batch.Count == 0) return;
-            string message = (all ? "تشغيل العناصر المؤقّتة في «" + CurrentStory.Title + "»" : "تشغيل «" + Selected.Title + "» فورًا") +
+            string message = (all ? "تشغيل العناصر المؤقّتة في «" + CurrentStory.Title + "»" :
+                "تشغيل العنصر " + (SelectedIndex + 1) + " «" + ShortCueName(Selected) + "» فورًا") +
                 " على " + screens.Text + "؟\nهذه بروفة محلية. اضغط Esc لإيقافها.";
             if (MessageBox.Show(this, message, "تأكيد البروفة المحلية", MessageBoxButtons.OKCancel,
                 MessageBoxIcon.Question, MessageBoxDefaultButton.Button2, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) != DialogResult.OK) return;
@@ -377,7 +441,7 @@ namespace MadarGraphics
                     output = new LocalOutput(displays[screens.SelectedIndex - 1]);
                     output.Show(this);
                 }
-                previewTitle.Text = all ? "تتابع · " + CurrentStory.Title : "بروفة · " + Selected.Title;
+                nextTransition = 0;
                 status.Text = "البروفة تعمل · " + screens.Text + " · Esc للإيقاف";
                 watch.Restart();
                 RefreshControls();
@@ -414,6 +478,44 @@ namespace MadarGraphics
             }
         }
 
+        // The story list is editorial order. During playback the next cue
+        // follows its clock instead, including overlaps and gaps between cues.
+        private void DescribePlayback(long ms)
+        {
+            nextTransition = endTime;
+            var visible = new List<string>();
+            Cue following = null;
+            int focus = -1;
+            for (int i = 0; i < CurrentStory.Cues.Count; ++i)
+            {
+                Cue cue = CurrentStory.Cues[i];
+                if (timed ? cue.Start < 0 : cue != Selected) continue;
+                long begins = timed ? cue.Start : 0;
+                long ends = cue.Duration == 0 ? Int64.MaxValue : begins + cue.Duration;
+                bool active = begins <= ms && ms < ends;
+                var row = cues.Items[i];
+                string name = (string)row.Tag;
+                string label = active ? "الآن · " + name : name;
+                if (row.Text != label) row.Text = label;
+                if (active)
+                {
+                    if (focus < 0) focus = i;
+                    visible.Add(ShortCueName(cue));
+                    nextTransition = Math.Min(nextTransition, ends);
+                }
+                if (begins > ms && (following == null || begins < following.Start))
+                {
+                    following = cue;
+                    nextTransition = Math.Min(nextTransition, begins);
+                }
+            }
+            if (focus >= 0) cues.Items[focus].EnsureVisible();
+            previewTitle.Text = visible.Count == 0 ? "انتظار دخول العنصر" :
+                "الآن · " + (visible.Count > 1 ? "(" + visible.Count + ") " : "") + String.Join("  +  ", visible);
+            upcoming.Text = following != null ? "التالي عند ‎" + TimeLabel(following.Start) + " · " + ShortCueName(following) :
+                endTime == Int64.MaxValue ? "يستمر حتى الإيقاف" : "تنتهي البروفة عند ‎" + TimeLabel(endTime);
+        }
+
         private void TickPlayback()
         {
             if (!watch.IsRunning) return;
@@ -422,6 +524,8 @@ namespace MadarGraphics
             try
             {
                 counter.Text = TimeLabel(ms);
+                progress.Display(ms, endTime);
+                if (ms >= nextTransition) DescribePlayback(ms);
                 if (output != null) output.Present(DrawBatch, ms);
                 preview.Invalidate();
             }
@@ -435,6 +539,8 @@ namespace MadarGraphics
             timer.Stop();
             watch.Reset();
             if (output != null) { output.Dispose(); output = null; }
+            foreach (ListViewItem item in cues.Items)
+                if (item.Text != (string)item.Tag) item.Text = (string)item.Tag;
             playing.Clear();
             RefreshControls();
             status.Text = reason;
@@ -443,12 +549,18 @@ namespace MadarGraphics
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData == Keys.Escape && watch.IsRunning) { StopPlayback("توقفت البروفة المحلية."); return true; }
+            if (!watch.IsRunning && !stories.DroppedDown && !screens.DroppedDown &&
+                (keyData == (Keys.Control | Keys.Down) || keyData == (Keys.Control | Keys.Up)))
+            {
+                SelectCue(SelectedIndex + (keyData == (Keys.Control | Keys.Down) ? 1 : -1));
+                return true;
+            }
             return base.ProcessCmdKey(ref msg, keyData);
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { timer.Dispose(); if (output != null) output.Dispose(); }
+            if (disposing) { timer.Dispose(); rowSpacing.Dispose(); if (output != null) output.Dispose(); }
             base.Dispose(disposing);
         }
     }
