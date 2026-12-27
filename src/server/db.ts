@@ -886,11 +886,15 @@ export class NewsroomDatabase {
       : 'SELECT value FROM json_each(?)';
   }
 
-  editLocksFor(ids: string[]) {
+  entityRowsFor(collection: CollectionName, ids: readonly string[]) {
     if (!ids.length) return new Map<string, EntityRow>();
-    const rows = this.db.prepare(`SELECT * FROM entities WHERE collection = 'editLocks'
-      AND deleted = 0 AND id IN (${this.jsonStringListSql()})`).all(JSON.stringify(ids)) as RawEntityRow[];
+    const rows = this.db.prepare(`SELECT * FROM entities WHERE collection = ?
+      AND deleted = 0 AND id IN (${this.jsonStringListSql()})`).all(collection, JSON.stringify(ids)) as RawEntityRow[];
     return new Map(rows.map(row => [row.id, this.decodeEntityRow(row)]));
+  }
+
+  editLocksFor(ids: string[]) {
+    return this.entityRowsFor('editLocks', ids);
   }
 
   listAuditEntriesForTarget(entity: string, id: string, limit: number): EntityRow[] {

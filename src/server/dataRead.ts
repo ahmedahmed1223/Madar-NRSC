@@ -1,4 +1,5 @@
 import { assignedWorkOnly } from "../shared/assignedWork";
+import { isWorkspaceRecord, MAX_WORKSPACE_RECORDS, workspaceRecordKinds } from "../shared/workspaceRecords";
 import { isExtendedLauncherSource, LAUNCHER_CATALOG_SOURCES, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { Router, type RequestHandler } from "express";
 import { isOperationalTaskDateRange } from "../shared/operationalTaskMetrics";
@@ -231,26 +232,41 @@ export function dataReadRouter(
 	router.post("/references", requireAuth, (req, res) => {
 		const collection = req.body?.collection;
 		const ids = req.body?.ids;
-		const scoped = req.body?.scope !== undefined;
-		const scopedCollections = ["news", "tasks", "stories", "programs", "episodes", "bulletins", "productionCards"];
+		const titlesOnly = req.body?.projection === "workspace-titles";
+		if (req.body?.projection !== undefined && !titlesOnly) throw error(400, "نوع المعاينة غير متاح");
+		const scoped = titlesOnly || req.body?.scope !== undefined;
+		const kind = scoped && Object.entries(workspaceRecordKinds).find(([, entry]) => entry.collection === collection)?.[0];
 		if (!isCollectionName(collection) ||
-			(!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) && !(scoped && scopedCollections.includes(collection)))) throw error(400, "المجموعة غير متاحة");
+			(!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) && !(scoped && kind))) throw error(400, "المجموعة غير متاحة");
 		if (!Array.isArray(ids) || ids.length > 200 || ids.some(id => typeof id !== "string" || id.length > 160)) throw error(400, "قائمة المراجع غير صالحة");
 		res.setHeader("Cache-Control", "no-store");
 		const auth = req.auth!;
 		let scope: { userId: string; dbId: string } | undefined;
-		if (req.body.scope !== undefined) {
+		if (scoped) {
 			const expected = req.body.scope;
 			scope = { userId: auth.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
-			if (!scopedCollections.includes(collection) || ids.length !== 1 ||
-				(collection !== "tasks" && (ids[0] === "." || ids[0] === "..")) ||
+			const invalidFullRead = !titlesOnly && (ids.length !== 1 ||
+				(collection !== "tasks" && (ids[0] === "." || ids[0] === "..")));
+			if (!kind || invalidFullRead ||
 				expected?.userId !== scope.userId || expected?.dbId !== scope.dbId) {
 				// Identically reject stale actors/databases before performing the record lookup.
 				throw error(409, "سياق المعاينة غير متاح");
 			}
+			if (titlesOnly && (!ids.length || ids.length > MAX_WORKSPACE_RECORDS || new Set(ids).size !== ids.length ||
+				ids.some(id => !isWorkspaceRecord({ kind, id })))) throw error(400, "قائمة المراجع غير صالحة");
 		}
 		const rows = sync.collectionReferences(auth, collection, ids);
 		if (!rows) throw error(403, "لا تملك صلاحية قراءة هذه المجموعة");
+		if (titlesOnly) {
+			const titles = rows.flatMap(row => {
+				const title = collection === "programs" ? row.d?.name : row.d?.title;
+				if (row.c !== collection || !ids.includes(row.id) || row.deleted || row.d?.id !== row.id || row.d.deletedAt ||
+					typeof title !== "string" || !title.trim()) return [];
+				return [{ id: row.id, title }];
+			});
+			res.json({ success: true, scope, titles });
+			return;
+		}
 		res.json({ success: true, rows, ...(scope ? { scope } : {}) });
 	});
 		router.post("/context", requireAuth, (req, res) => {

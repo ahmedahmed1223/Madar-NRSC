@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { authClient } from '../services/authClient';
 import { dataStore } from '../services/dataStore';
-import { ApiError } from '../services/http';
+import { ApiError, withRequestDeadline } from '../services/http';
 import {
   isWorkspaceRecord, MAX_WORKSPACE_RECORDS, readWorkspaceRecords, workspaceRecordKey,
   workspaceRecordKinds, workspaceRecordsStorageKey, type WorkspaceRecord,
@@ -40,13 +40,16 @@ export function useWorkspaceRecords(userId: string, database: string | null) {
       if (!isCurrent() || !dataStore.syncState().browserOnline || document.hidden) return;
       const active = new AbortController();
       request = active;
-      const signal = AbortSignal.any([active.signal, AbortSignal.timeout(6_000)]);
-      void Promise.all(records.map(async ref => {
-        const title = await dataStore.readWorkspaceRecord(userId, ref, signal).catch(() => null);
-        return [workspaceRecordKey(ref), title] as const;
-      })).then(checked => {
-        if (request !== active || active.signal.aborted || !isCurrent()) return;
-        setTitles({ snapshot, names: new Map(checked.filter((entry): entry is readonly [string, string] => entry[1] !== null)) });
+      // A revision and its changed collections arrive in the same turn. Invalidate
+      // old titles immediately but dispatch just the last requested refresh.
+      queueMicrotask(() => {
+        if (active.signal.aborted || !isCurrent()) return;
+        void dataStore.readWorkspaceTitles(userId, records, active.signal)
+          .catch(() => new Map<string, string>())
+          .then(names => {
+            if (request !== active || active.signal.aborted || !isCurrent()) return;
+            setTitles({ snapshot, names });
+          });
       });
     };
     const unsubscribe = dataStore.subscribe(event => {
@@ -100,12 +103,12 @@ export function useWorkspaceRecords(userId: string, database: string | null) {
     cancelOpen();
     const active = new AbortController();
     opening.current = active;
-    const signal = AbortSignal.any([active.signal, AbortSignal.timeout(6_000)]);
     const selected = () => opening.current === active && !active.signal.aborted && isCurrent() && stillHere();
     try {
-      const title = await dataStore.readWorkspaceRecord(userId, ref, signal, true);
+      const title = await withRequestDeadline(6_000,
+        signal => dataStore.readWorkspaceRecord(userId, ref, signal, true), active.signal);
       if (!selected()) return 'cancelled';
-      if (!title) return signal.aborted ? 'unverified' : 'unavailable';
+      if (!title) return 'unavailable';
       onOpen();
       return 'opened';
     } catch (error) {

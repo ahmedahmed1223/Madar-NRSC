@@ -577,28 +577,34 @@ export class SyncService {
     if ((!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) && !['news', 'programs', 'stories'].includes(collection)) ||
         !this.canPageCollection(auth, collection)) return null;
     const unique = [...new Set(ids)].filter(id => typeof id === 'string' && ENTITY_ID_PATTERN.test(id)).slice(0, 200);
-    return unique.flatMap(id => {
-      const row = this.db.getRow(collection, id);
-      return row && this.visible(auth, row) ? [this.readableRow(auth, row)] : [];
+    return this.withReadCache(() => {
+      const candidates = this.db.entityRowsFor(collection, unique);
+      // SQL IN does not preserve caller order. Project each row under this request's authority.
+      return unique.flatMap(id => {
+        const row = candidates.get(id);
+        return row && this.visible(auth, row) ? [this.readableRow(auth, row)] : [];
+      });
     });
   }
 
   /** An opened rundown gets its complete child-story context without fetching every bulletin. */
   collectionContext(auth: AuthContext, collection: 'episodes' | 'bulletins', id: string) {
-    const parent = this.db.getRow(collection, id);
-    if (!parent || !this.visible(auth, parent)) return null;
-    const parentRow = this.readableRow(auth, parent);
-    const rows = collection === 'bulletins'
-      ? this.db.listBulletinStories(id).filter(row => this.visible(auth, row)).map(row => this.readableRow(auth, row))
-      : [];
-    return { parent: parentRow, rows };
+    return this.withReadCache(() => {
+      const parent = this.db.getRow(collection, id);
+      if (!parent || !this.visible(auth, parent)) return null;
+      const parentRow = this.readableRow(auth, parent);
+      const rows = collection === 'bulletins'
+        ? this.db.listBulletinStories(id).filter(row => this.visible(auth, row)).map(row => this.readableRow(auth, row))
+        : [];
+      return { parent: parentRow, rows };
+    });
   }
 
   collectionPage(auth: AuthContext, collection: CollectionName, cursor: string | null, limit = COLLECTION_PAGE_LIMIT, query = '') {
     if (!PAGED_BOOTSTRAP_COLLECTIONS.has(collection)) return null;
     if (!this.canPageCollection(auth, collection)) return null;
     if (cursor !== null && !isValidCollectionPageCursor(cursor)) return null;
-    return this.readCollectionPage(auth, collection, cursor, limit, query);
+    return this.withReadCache(() => this.readCollectionPage(auth, collection, cursor, limit, query));
   }
 
   /** Older paginated records are searchable without loading the full collection or projecting private fields. */
