@@ -147,6 +147,8 @@ namespace MadarGraphics {
     static class Program {
         [STAThread]
         static int Main(string[] args) {
+            if (args.Length>0 && args[0]=="--ograf-output")
+                return args.Length==1 ? ControlWindow.RunOgrafOutput() : 2;
             if (args.Length==2 && args[0]=="--validate") {
                 try { Show.Read(args[1]); return 0; } catch { return 1; }
             }

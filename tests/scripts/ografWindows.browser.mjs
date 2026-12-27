@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { _electron as electron } from 'playwright';
+import { buildRundownBundle } from '../../src/services/ografRundownBundle.ts';
+
+const runtime = resolve(process.argv[2]);
+const sample = await readFile(resolve(process.argv[3], 'out/news-lower-third/realtime/news-lower-third-realtime.ograf.zip'));
+const sha = b => createHash('sha256').update(b).digest('hex');
+const hash = sha(sample);
+assert.equal(hash, '9bb2ffae20340dbb301bc8ffc0221475a32500de631387c175ad04eee5b9e956');
+const data = await buildRundownBundle([{
+  id: 'story', approvedOgraf: { candidateId: randomUUID(), revision: 2 }, approvedOgrafUsage: {
+    mode: 'static', values: [{ key: 'liveTag', text: 'اختبار' }, { key: 'headline', text: 'بروفة ويندوز' }, { key: 'location', text: 'غزة' }],
+  },
+}], new AbortController().signal, async () => ({ hash, bytes: sample }));
+const directory = await mkdtemp(join(tmpdir(), 'Madar-Portable-'));
+const input = join(directory, 'synthetic.zip');
+await writeFile(input, data);
+let app;
+try {
+  app = await electron.launch({ executablePath: join(runtime, 'OGraf/MadarStudio.exe'),
+    args: ['--user-data-dir=' + join(directory, 'profile')], timeout: 20000 });
+  const start = await app.firstWindow({ timeout: 15000 });
+  app.on('console', message => console.log('main', message.text()));
+  app.process().stderr.on('data', bytes => console.log(String(bytes).slice(0, 300)));
+  app.on('window', page => {
+    page.on('pageerror', error => console.error('page error', error.message));
+    page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 200)); });
+  });
+  await app.evaluate(({ dialog, BrowserWindow }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    for (const window of BrowserWindow.getAllWindows()) window.hide();
+  }, input);
+  await start.locator('#choose').click();
+  await start.locator('#fingerprint').fill('0'.repeat(64));
+  await start.locator('#open').click();
+  await start.locator('#status').filter({ hasText: 'تعذّر' }).waitFor({ timeout: 5000 });
+  assert.equal(app.windows().length, 1);
+  await start.locator('#fingerprint').fill(sha(data));
+  await start.locator('#open').click();
+  for (let i = 0; i < 75 && app.windows().filter(p => p.url().startsWith('http://127.0.0.1:')).length < 2; i++) {
+    await new Promise(done => setTimeout(done, 100));
+  }
+  const stage = app.windows().find(p => p.url().endsWith('/output.html'));
+  let control = app.windows().find(p => p !== start && p !== stage);
+  assert.ok(control && stage, await start.locator('#status').textContent());
+  control.setDefaultTimeout(15000);
+  stage.setDefaultTimeout(15000);
+  await stage.locator('body[data-state=ready]').waitFor();
+  await app.evaluate(({ BrowserWindow }) => {
+    const offscreen = BrowserWindow.getAllWindows().find(w => w.webContents.isOffscreen());
+    offscreen.webContents.on('paint', (_e, _rect, image) => {
+      const pixels = image.toBitmap();
+      let visible = 0;
+      for (let i = 3; i < pixels.length; i += 260) if (pixels[i]) visible++;
+      globalThis.lastCoverage = visible / (pixels.length / 260);
+    });
+    offscreen.webContents.invalidate();
+  });
+  const coverage = () => app.evaluate(() => globalThis.lastCoverage);
+  await control.locator('#preset').selectOption('editing');
+  await control.locator('#arrange').click();
+  await control.locator('#flip').check();
+  await control.locator('#appearance').selectOption('dark');
+  await control.locator('#split').press('ArrowRight');
+  assert.equal(await control.locator('#split').getAttribute('aria-valuenow'), '47');
+  await control.locator('#layout-save').filter({ hasText: 'حُفظ' }).waitFor();
+  await control.locator('#arrange').click();
+  if (process.env.MADAR_TEST_SCREEN) await control.screenshot({ path: process.env.MADAR_TEST_SCREEN });
+  await control.locator('#play').click();
+  const action = name => control.locator('#program [data-action="' + name + '"]').click();
+  await action('play');
+  assert.equal(await stage.locator('iframe').count(), 0);
+  await action('confirm');
+  await stage.locator('body[data-state=playing]').waitFor();
+  await action('next');
+  await stage.frameLocator('iframe').getByText('بروفة ويندوز', { exact: true }).waitFor();
+  await new Promise(done => setTimeout(done, 600));
+  const result = await coverage();
+  assert.ok(result > 0.001 && result < 0.85, 'Expected a transparent composite, got ' + result);
+  await control.getByLabel('Headline').fill('تصحيح تجريبي');
+  await control.locator('#update').click();
+  await control.frameLocator('iframe').getByText('تصحيح تجريبي', { exact: true }).waitFor();
+  await action('update');
+  await stage.frameLocator('iframe').getByText('تصحيح تجريبي', { exact: true }).waitFor();
+  // Isolate the actual Windows controller. Freeze it beyond the standard
+  // browser lease, then terminate its renderer in this disposable app.
+  const original = await stage.evaluate(() => {
+    window.firstScene = document.querySelector('iframe');
+    return window.firstScene.src;
+  });
+  const url = control.url();
+  const cdp = await control.context().newCDPSession(control);
+  await cdp.send('Emulation.setVirtualTimePolicy', { policy: 'pause' });
+  await new Promise(done => setTimeout(done, 6800));
+  assert.equal(await stage.locator('body').getAttribute('data-state'), 'playing');
+  assert.ok(await coverage() > .001);
+  const reconnect = app.waitForEvent('window', { timeout: 20000 });
+  await app.evaluate(({ BrowserWindow }, target) => {
+    const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === target);
+    win.webContents.forcefullyCrashRenderer();
+  }, url);
+  control = await reconnect;
+  control.setDefaultTimeout(15000);
+  await control.waitForURL(url);
+  await control.locator('#program [data-action="cut"]:enabled').waitFor();
+  assert.match(await control.locator('#program-state').innerText(), /الخطوة 2 من/);
+  assert.equal(await control.getByLabel('Headline').inputValue(), 'تصحيح تجريبي');
+  assert.equal(await control.locator('#screen iframe').count(), 0);
+  await app.evaluate(({ BrowserWindow, dialog }, target) => {
+    dialog.showMessageBox = async () => ({ response: 0 });
+    BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === target).close();
+  }, url);
+  assert.equal(await control.locator('#split').getAttribute('aria-valuenow'), '47');
+  assert.equal(await control.locator('html').getAttribute('data-theme'), 'dark');
+  assert.equal(await stage.evaluate(() => document.querySelector('iframe') === window.firstScene && window.firstScene.src), original);
+  await stage.frameLocator('iframe').getByText('تصحيح تجريبي', { exact: true }).waitFor();
+  assert.equal(await control.locator('#program [data-action="play"]').isDisabled(), true);
+  await control.locator('#arrange').click();
+  await control.locator('#reset-layout').click();
+  assert.equal(await control.locator('#split').getAttribute('aria-valuenow'), '32');
+  await action('cut');
+  await stage.locator('body[data-state=stopped]').waitFor();
+  for (let i = 0; i < 20 && await coverage() !== 0; i++) await new Promise(done => setTimeout(done, 100));
+  assert.equal(await coverage(), 0);
+  await app.evaluate(({ BrowserWindow, dialog }, target) => {
+    dialog.showMessageBox = async () => ({ response: 1 });
+    BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === target).close();
+  }, url);
+  await start.locator('#choose').waitFor();
+  console.log('PASS Windows, real OGraf, hash rejection, preview, manual send, advance, edit, controller freeze + crash, recovery, layout, cut, alpha', result);
+} finally {
+  await app?.close();
+  await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 400 });
+}

@@ -1,0 +1,21 @@
+@font-face{font-family:plex;src:url("ibm-plex-arabic-400.woff2")}
+@font-face{font-family:plex;font-weight:700;src:url("ibm-plex-arabic-700.woff2")}
+*{box-sizing:border-box}
+body{margin:0;background:#101a25;color:#f5f9ff;font:16px/1.6 plex,sans-serif}
+main{max-width:730px;padding:30px 38px;margin:auto}
+header{border-bottom:1px solid #33455b;padding-bottom:17px}
+header b{font-size:22px;color:#59dbc7}
+header span{float:left;color:#c6d6e8;font-size:14px;margin-top:7px}
+h1{font-size:26px;margin:28px 0 5px}
+p,footer{color:#bdcddd;margin:0 0 22px}
+footer{font-size:14px;margin-top:28px}
+label{display:block;margin:20px 0 6px}
+button,input{font:inherit;color:inherit;border:1px solid #53677c;border-radius:8px;background:#20344a;padding:9px 16px}
+button{cursor:pointer;font-weight:700}
+button:hover{background:#2f4963}
+input{width:100%;background:#0c141e;font:14px/24px monospace;padding:10px}
+:focus-visible{outline:3px solid #74cdff;outline-offset:3px}
+#name{margin-inline-start:10px;overflow-wrap:anywhere}
+#open{background:#5fd9c3;color:#092620;border:none}
+button:disabled{opacity:.5;cursor:default}
+#status{min-height:40px;padding:7px 0;color:#ffdca1}

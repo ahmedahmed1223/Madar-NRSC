@@ -152,6 +152,7 @@ namespace MadarGraphics {
             return session;
         }
         [STAThread] static void Main(string[] args) {
+            if (args.Length==1 && args[0]=="--ograf-test") { OgrafChecks.Run(); return; }
             if (args.Length==1 && args[0]=="--browser-test") { CheckBrowser(true); return; }
             Uri server;
             string key;
@@ -183,6 +184,8 @@ namespace MadarGraphics {
                 Require(rejected);
             }
             Application.EnableVisualStyles();
+            OgrafChecks.Run();
+            ControlWindow.CheckLayouts();
             SafetyChecks.Run(args[0]);
             DeviceChecks.Run(args[0]);
             LibraryChecks.Run(args[0]);

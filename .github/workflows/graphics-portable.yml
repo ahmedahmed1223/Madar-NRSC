@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'tools/graphics-control/**'
+      - 'tools/ograf-windows/**'
+      - 'scripts/graphics-lab/rehearsal*'
+      - 'tests/scripts/ografWindows.browser.mjs'
       - 'src/server/ografRundown.ts'
       - 'src/server/ografHandoff.ts'
       - 'Dockerfile'
@@ -26,7 +29,7 @@ jobs:
             madar-graphics-check mono /player/MadarGraphics.exe --validate /samples/sample.madar.json
   windows:
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,3 +37,22 @@ jobs:
       - name: Validate local files, pairing and the control window
         shell: powershell
         run: .\tools\graphics-control\tests\check.ps1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - run: npm ci
+      - name: Download the pinned runtime and fixture without changing line endings
+        shell: pwsh
+        run: |
+          $pin = (Get-Content integrations/ograf-studio/upstream.json -Raw | ConvertFrom-Json).commit
+          if ($pin -notmatch '^[0-9a-f]{40}$') { throw 'Unpinned Studio revision' }
+          Invoke-WebRequest "https://codeload.github.com/zerodensity/ograf-studio/tar.gz/$pin" -OutFile studio.tar.gz
+          New-Item -ItemType Directory fixture
+          tar -xzf studio.tar.gz --strip-components 1 -C fixture
+          if ($LASTEXITCODE) { throw 'Cannot extract the Studio fixture' }
+          Invoke-WebRequest 'https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-win32-x64.zip' -OutFile electron.zip
+      - name: Assemble and verify local preview, transparent frames and cut with outputs off
+        shell: powershell
+        run: |
+          .\tools\ograf-windows\package.ps1 -Studio "$PWD\fixture" -RuntimeZip "$PWD\electron.zip" -OutputDirectory "$PWD\portable" -SkipZip
+          node --import tsx tests/scripts/ografWindows.browser.mjs portable fixture

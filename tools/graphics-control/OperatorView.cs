@@ -167,13 +167,13 @@ namespace MadarGraphics
             context.Controls.Add(place, 2, 0);
             context.Controls.Add(now, 3, 0);
             context.Controls.Add(repeat, 4, 0);
+            AddOgrafLauncher(context);
             body.Controls.Add(context, 0, 1);
             followBar.Controls.Add(connection, 0, 0);
             followBar.Controls.Add(apply, 1, 0);
             followBar.Controls.Add(disconnect, 2, 0);
             followBar.Visible = false;
             body.Controls.Add(followBar, 0, 2);
-            var pair = Grid(new[] { -50,-50 }, new[] { -100 });
             pair.Controls.Add(Monitor(true), 0, 0);
             pair.Controls.Add(Monitor(false), 1, 0);
             body.Controls.Add(pair, 0, 3);
@@ -213,11 +213,15 @@ namespace MadarGraphics
             stack.Controls.Add(layers,0,1);
             tables.Controls.Add(stack,1,0);
             body.Controls.Add(tables,0,5);
-            var footer = Grid(new[] { -100, 235, 290 }, new[] { -100 });
+            var footer = Grid(new[] { -100, 235, 290, 105 }, new[] { -100 });
             footer.Controls.Add(status,0,0);
             footer.Controls.Add(continuity,1,0);
             footer.Controls.Add(outputIndicator,2,0);
+            layoutButton.Margin = new Padding(3,2,3,2);
+            layoutButton.Click += delegate { EditLayout(); };
+            footer.Controls.Add(layoutButton,3,0);
             body.Controls.Add(footer,0,6);
+            RestoreLayout();
             queue.DrawItem += DrawQueue;
             layers.DrawItem += DrawLayer;
         }

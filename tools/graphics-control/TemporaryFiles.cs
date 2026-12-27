@@ -9,7 +9,7 @@ namespace MadarGraphics
     {
         private readonly Timer timer;
         private int busy;
-        private const string ProfileName = @"\A[.]madar-(device|folder)-[0-9a-f]{32}[.]tmp\z";
+        private const string ProfileName = @"\A[.]madar-(device|folder|layout)-[0-9a-f]{32}[.]tmp\z";
         internal const string StageName = @"\A[.]madar-(playlist|stage)-[0-9a-f]{32}[.]tmp\z";
         private const string RecordingName = @"\A[0-9]{8}-[0-9]{6}-[0-9a-f]{10}\z";
         private const string FrameName = @"\A[0-9]{7}[.]png[.]part\z";

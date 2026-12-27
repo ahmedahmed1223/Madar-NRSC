@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>مدار • كنترول OGraf</title>
+<link rel="stylesheet" href="home.css">
+<main>
+  <header><b>مدار</b> / كنترول الجرافيك <span>مخارج الأجهزة متوقفة</span></header>
+  <h1>فتح نشرة للبروفة</h1>
+  <p>نزّل «حزمة البروفة» من أدوات النشرة في مدار. انسخ بصمتها من الشاشة نفسها للتحقق من الملف على هذا الجهاز.</p>
+  <form>
+    <button id="choose" type="button">اختيار حزمة النشرة <bdi>ZIP</bdi></button>
+    <bdi id="name"></bdi>
+    <label for="fingerprint">بصمة الحزمة <bdi>SHA-256</bdi></label>
+    <input id="fingerprint" dir="ltr" placeholder="64 hexadecimal characters" spellcheck="false" autocomplete="off" maxlength="68" required>
+    <div role="status" id="status"></div>
+    <button id="open" type="submit" disabled>التحقق وفتح المعاينة</button>
+  </form>
+  <footer>ملف محلي فقط • تنتهي تعديلات البروفة عند إغلاقها. اختبر المخارج على أجهزة معزولة عن البث.</footer>
+</main>
+<script src="home.js"></script>
+</html>
