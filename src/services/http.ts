@@ -6,33 +6,42 @@ export class ApiError extends Error {
 
 // Cover both the response and its body. Older mobile browsers lack AbortSignal.any/timeout,
 // and some browsers discard a custom abort reason once response headers have arrived.
-export async function withRequestDeadline<T>(ms: number, read: (signal: AbortSignal, progress?: () => void) => Promise<T>,
+export function withRequestDeadline<T>(ms: number, read: (signal: AbortSignal, progress?: () => void) => Promise<T>,
   parent?: AbortSignal, maxMs?: number): Promise<T> {
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  if (parent?.aborted) throw new DOMException('انتهى الطلب', 'AbortError');
-  parent?.addEventListener('abort', cancel, { once: true });
-  let expired = false;
-  const expire = () => { expired = true; cancel(); };
-  let timer = setTimeout(expire, ms);
-  const limit = maxMs && setTimeout(expire, maxMs);
-  const progress = maxMs ? () => {
-    if (controller.signal.aborted) return;
-    clearTimeout(timer);
-    timer = setTimeout(expire, ms);
-  } : undefined;
-  try {
-    const result = await read(controller.signal, progress);
-    if (controller.signal.aborted) throw new DOMException('انتهى الطلب', 'AbortError');
-    return result;
-  } catch (error) {
-    if (expired) throw new DOMException('انتهت مهلة الاتصال بالخادم', 'TimeoutError');
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    if (limit) clearTimeout(limit);
-    parent?.removeEventListener('abort', cancel);
-  }
+  return new Promise<T>((resolve, reject) => {
+    if (parent?.aborted) throw new DOMException('انتهى الطلب', 'AbortError');
+    const controller = new AbortController();
+    let settled = false;
+    function finish() {
+      if (settled) return false;
+      settled = true;
+      clearTimeout(timer);
+      if (limit !== undefined) clearTimeout(limit);
+      parent?.removeEventListener('abort', cancel);
+      return true;
+    }
+    // A stalled transport may ignore abort. Release its caller independently
+    // and keep both handlers attached to consume any late result.
+    function stop(error: DOMException) {
+      if (!finish()) return;
+      controller.abort();
+      reject(error);
+    }
+    const cancel = () => stop(new DOMException('انتهى الطلب', 'AbortError'));
+    const expire = () => stop(new DOMException('انتهت مهلة الاتصال بالخادم', 'TimeoutError'));
+    let timer = setTimeout(expire, ms);
+    const limit = maxMs ? setTimeout(expire, maxMs) : undefined;
+    const progress = maxMs ? () => {
+      if (settled) return;
+      clearTimeout(timer);
+      timer = setTimeout(expire, ms);
+    } : undefined;
+    parent?.addEventListener('abort', cancel, { once: true });
+    const fail = (error: unknown) => { if (finish()) reject(error); };
+    try {
+      read(controller.signal, progress).then(value => { if (finish()) resolve(value); }, fail);
+    } catch (error) { fail(error); }
+  });
 }
 
 type UnauthorizedHandler = () => void;

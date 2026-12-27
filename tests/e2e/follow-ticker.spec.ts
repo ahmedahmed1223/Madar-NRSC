@@ -13,9 +13,24 @@ test('active focus opens its details and can be muted independently', async ({ b
     const { id, revision } = await result.json();
     await page.reload();
     const strip = page.getByRole('region', { name: 'شريط المتابعة' });
+    const refetches = () => page.evaluate(() => {
+      const original = window.fetch;
+      let count = 0;
+      window.fetch = (url, options) => {
+        if (String(url).includes('/work-focus?view=ticker')) count++;
+        return original(url, options);
+      };
+      try {
+        for (let i = 0; i < 4; i++) document.dispatchEvent(new Event('visibilitychange'));
+        return count;
+      } finally { window.fetch = original; }
+    });
     await strip.getByRole('button', { name: 'طي شريط المتابعة' }).click();
     await expect(strip).toHaveCount(0);
+    expect(await refetches()).toBe(0);
     await page.getByRole('button', { name: 'إظهار شريط المتابعة' }).click();
+    await expect(strip.getByRole('button', { name: 'متابعة مناوبة الميدان' })).toBeVisible();
+    expect(await refetches()).toBe(0);
     await strip.getByRole('button', { name: 'متابعة مناوبة الميدان' }).click();
     await expect(page).toHaveURL('/work-focus/' + id);
     await expect(page.getByRole('link', { name: 'إنشاء مهمة مرتبطة' })).toBeVisible();

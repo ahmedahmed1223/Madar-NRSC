@@ -163,6 +163,11 @@ for (const committedBeforeLoss of [true, false]) test(`reviews ten statuses, bou
     await page.getByRole('searchbox', { name: 'بحث في المهام', exact: true }).fill(prefix);
     const list = page.getByRole('region', { name: 'قائمة المهام' });
     for (const item of specs) await list.getByRole('checkbox', { name: 'تحديد المهمة: ' + item.title, exact: true }).check();
+    // Exercise the entire preview, send, read-only verification and receipt replay
+    // on a mobile engine with AbortController but without native signal combinators.
+    if (committedBeforeLoss) await page.evaluate(() => {
+      for (const method of ['timeout', 'any']) Object.defineProperty(AbortSignal, method, { configurable: true, value: undefined });
+    });
     await list.getByRole('button', { name: 'تغيير الحالة', exact: true }).click();
     const preview = list.getByRole('region', { name: 'معاينة تغيير الحالة' });
     await expect(preview.getByRole('status')).toContainText('2 قابلة للمحاولة · 8 حالتها مطبقة');

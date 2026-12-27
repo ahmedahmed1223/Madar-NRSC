@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCollection } from '../../hooks/useCollection';
 import { apiService } from '../../services/api';
-import { apiFetch } from '../../services/http';
 import { notify } from '../../services/notify';
 import { RbacService } from '../../services/rbacService';
 import type { AnnouncementRecord } from '../../shared/announcements';
@@ -10,6 +9,7 @@ import { isNotificationSnoozed, notificationInboxPath, readNotificationSnoozes }
 import type { NewsSource, User, WireItem } from '../../types';
 import { AnnouncementAlertHost } from '../announcements/AnnouncementAlertHost';
 import { FollowTickerSettings } from './FollowTickerSettings';
+import { watchTickerFocus, type TickerFocus } from './tickerFocus';
 import { TickerStrip } from './TickerStrip';
 
 interface Props {
@@ -40,37 +40,25 @@ export function BreakingNewsTicker(props: Props) {
   const [preferences, setPreferences] = useState(() => stored(storageKey));
   const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
   const [now, setNow] = useState(Date.now);
-  const notifications = useCollection(['notifications'], () => apiService.getMyNotifications());
+  const visible = !hidden && !props.folded && preferences.enabled;
+  const readNotifications = visible && (preferences.notices || preferences.automations);
+  const notifications = useCollection(readNotifications ? ['notifications'] : [],
+    () => readNotifications ? apiService.getMyNotifications() : []);
   const can = (screen: string) => RbacService.canOpenScreen(account, screen);
   const canWires = can('wires');
   const allowNotices = can('announcements');
-  const visible = !hidden && preferences.enabled;
   const showFocus = visible && preferences.focus && can('work-focus');
-  const [focuses, setFocuses] = useState<{ id: string; title: string }[]>([]);
+  // These collections can change effective station and department access even
+  // when the user id, primary role and station stay the same.
+  const authority = useCollection(showFocus ? ['users', 'roles', 'settings'] : [], () => ({}));
+  const scopeKey = showFocus ? JSON.stringify([database, account.id, account.stationId, account.departmentId,
+    account.role, account.managedStationIds, account.managedGroupIds, account.stationScopeIds]) : null;
+  const scope = useMemo(() => scopeKey ? { scopeKey, authority } : null, [scopeKey, authority]);
+  const [focus, setFocus] = useState<{ scope: NonNullable<typeof scope>; items: TickerFocus[] }>();
   useEffect(() => {
-    if (!showFocus) { setFocuses([]); return; }
-    let request: AbortController | undefined;
-    const refresh = async () => {
-      request?.abort();
-      if (document.hidden) return;
-      const current = request = new AbortController();
-      try {
-        const result = await apiFetch<{ items: typeof focuses }>('/api/v1/work-focus?view=ticker',
-          { cache: 'no-store', signal: current.signal });
-        if (!current.signal.aborted) setFocuses(result.items);
-      } catch {
-        if (!current.signal.aborted) setFocuses([]);
-      }
-    };
-    void refresh();
-    const timer = window.setInterval(refresh, 60000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      request?.abort();
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [showFocus, database, account.id, account.stationId, account.departmentId, account.role]);
+    if (!scope) { setFocus(undefined); return; }
+    return watchTickerFocus(items => setFocus({ scope, items }));
+  }, [scope]);
   useEffect(() => {
     if (!visible) return;
     const update = () => { if (!document.hidden) setNow(Date.now()); };
@@ -98,11 +86,11 @@ export function BreakingNewsTicker(props: Props) {
     };
     return tickerItems({ userId: account.id, preferences, now: time, items, wires: canWires ? wires : [],
       announcements: allowNotices ? announcements : [],
-      focuses: showFocus ? focuses : [],
+      focuses: focus?.scope === scope ? focus.items : [],
       notices: notifications.filter(item => !isNotificationSnoozed(item, snoozed, time)
         && !!notificationInboxPath(item.linkUrl, permitted)),
     }).filter(item => !!notificationInboxPath(item.link, permitted));
-  }, [visible, preferences, account, items, wires, canWires, announcements, allowNotices, notifications, now, showFocus, focuses]);
+  }, [visible, preferences, account, items, wires, canWires, announcements, allowNotices, notifications, now, scope, focus]);
 
   const close = () => setSettingsOpen(false);
   const persist = (next: TickerPreferences) => {

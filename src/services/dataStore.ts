@@ -1,4 +1,4 @@
-import { workspaceRecordKinds, type WorkspaceRecord } from './workspaceRecords';
+import { isWorkspaceRecord, MAX_WORKSPACE_RECORDS, workspaceRecordKey, workspaceRecordKinds, type WorkspaceRecord } from './workspaceRecords';
 import { EXTENDED_LAUNCHER_RESULT_LIMIT, LAUNCHER_CATALOG_SOURCES, type ExtendedLauncherResults, type ExtendedLauncherSource, sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import {
   APPEND_ONLY_COLLECTIONS,
@@ -276,6 +276,7 @@ export class DataStore {
   private online = true;
   private pulling = false;
   private pullAgain = false;
+  private pendingStreamRevision = 0;
   private eventSource: EventSource | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   /** Identity of the server database; a change means the deployment serves several copies. */
@@ -567,6 +568,45 @@ export class DataStore {
       .map(({ id, title, status, assignee }) => ({ id, title, status, assignee }));
   }
 
+  /** Background rechecks only need labels. Opening a tab still requires its own authorized read. */
+  async readWorkspaceTitles(userId: string, refs: readonly WorkspaceRecord[], signal: AbortSignal) {
+    const dbId = this.workspaceDatabase(userId);
+    const entry = this.workspaceEntryScope(userId);
+    const access = this.accessRevision;
+    const names = new Map<string, string>();
+    const current = () => !signal.aborted && this.connectivity.isOnline() &&
+      this.workspaceEntryScope(userId) === entry && this.accessRevision === access;
+    if (!dbId || !entry || !current() || refs.length > MAX_WORKSPACE_RECORDS) return names;
+    const groups = new Map<WorkspaceRecord['kind'], Set<string>>();
+    for (const ref of refs) {
+      if (!isWorkspaceRecord(ref)) continue;
+      const ids = groups.get(ref.kind) ?? new Set<string>();
+      ids.add(ref.id);
+      groups.set(ref.kind, ids);
+    }
+    await Promise.all([...groups].map(async ([kind, ids]) => {
+      const collection = workspaceRecordKinds[kind].collection;
+      // Keep verified groups available when another collection times out.
+      type Titles = { success: boolean; scope?: SyncScope; titles?: {id: string; title: string}[] };
+      const result = await withRequestDeadline(6_000, groupSignal =>
+        this.request<Titles>('/api/v1/data/references', {
+          method: 'POST', signal: groupSignal, cache: 'no-store',
+          json: { collection, ids: [...ids], scope: {userId, dbId}, projection: 'workspace-titles' },
+        }), signal).catch(() => null);
+      if (!current() || !result?.success || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
+          !Array.isArray(result.titles) || result.titles.length > ids.size) return;
+      const valid = new Map<string, string>();
+      for (const row of result.titles) {
+        if (!row || !ids.has(row.id) || valid.has(row.id) || typeof row.title !== 'string' || !row.title.trim()) return;
+        valid.set(row.id, row.title);
+      }
+      for (const [id, title] of valid) {
+        if (this.allowsLocalRecord(collection, id)) names.set(workspaceRecordKey({ kind, id }), title);
+      }
+    }));
+    return current() ? names : new Map<string, string>();
+  }
+
   /** Workspace tabs resolve an exact reference in the current account and database. Only activation hydrates it. */
   async readWorkspaceRecord(
     userId: string, ref: WorkspaceRecord, signal: AbortSignal, hydrate = false,
@@ -622,6 +662,14 @@ export class DataStore {
       ? JSON.stringify([userId, dbId, this.lifecycle, this.accessRevision]) : null;
   }
 
+  /** A reviewed action gets one attempt only. A late response cannot confirm it. */
+  private sendForegroundOp(op: SyncOp, syncScope: SyncScope, parent?: AbortSignal) {
+    return withRequestDeadline(10_000, signal =>
+      this.request<{ dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
+        method: 'POST', priority: 'high', json: { ops: [op], syncScope }, signal, cache: 'no-store',
+      }), parent);
+  }
+
   /** Live commands require a foreground decision. Never persist or replay them. */
   async sendAirDecision(userId: string, scope: string, reviewed: EntityRow | null,
     decision: { action: 'start' | 'move'; showId: string; segmentId: string } |
@@ -645,10 +693,7 @@ export class DataStore {
       ...('recoveryReason' in decision && { recoveryReason: decision.recoveryReason }),
     } };
     const uncertain = 'لم يصل تأكيد الخادم. حدّث الشاشة وتحقّق من حالة الهواء قبل أي إجراء.';
-    const reply = await this.request<{ dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
-      method: 'POST', priority: 'high', json: { ops: [op], syncScope: { userId, dbId } },
-      signal: AbortSignal.timeout(10_000), cache: 'no-store',
-    }).catch(() => { throw new Error(uncertain); });
+    const reply = await this.sendForegroundOp(op, { userId, dbId }).catch(() => { throw new Error(uncertain); });
     if (scope !== this.foregroundScope(userId) || reply.dbId !== dbId || reply.results?.length !== 1) throw new Error(uncertain);
     const [result] = reply.results;
     if (result.ok === false) throw new Error(result.message || 'تعذّر تنفيذ الإجراء. حدّث شاشة الهواء.');
@@ -684,7 +729,7 @@ export class DataStore {
     if (!dbId || !current() || this.hasPendingWrite('tasks', id)) return 'blocked';
     let sent = false;
     try {
-      const fresh = await this.readScopedTaskReference(userId, id, AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
+      const fresh = await withRequestDeadline(10_000, read => this.readScopedTaskReference(userId, id, read), signal);
       if (!fresh || !current() || this.hasPendingWrite('tasks', id) ||
           (fresh.v !== reviewed.version && !(retry && fresh.v === reviewed.version + 1 && fresh.d.status === status)))
         return 'blocked';
@@ -693,10 +738,7 @@ export class DataStore {
         d: { ...reviewed.task, status }, requestId: reviewed.requestId,
       };
       sent = true;
-      const reply = await this.request<{ dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
-        method: 'POST', priority: 'high', json: { ops: [op], syncScope: { userId, dbId } },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store',
-      });
+      const reply = await this.sendForegroundOp(op, { userId, dbId }, signal);
       if (!current() || reply.dbId !== dbId || !Array.isArray(reply.results) || reply.results.length !== 1) return 'unconfirmed';
       const [result] = reply.results;
       if (!result.ok) return 'blocked';
@@ -921,6 +963,7 @@ export class DataStore {
     this.syncing = null;
     this.pulling = false;
     this.pullAgain = false;
+    this.pendingStreamRevision = 0;
     this.requestEpisodePin = null;
     this.requestEpisodeRefEpoch++;
     this.data.clear();
@@ -1080,30 +1123,40 @@ export class DataStore {
   }
 
   private openStream() {
+    // Connectivity can resume while the first snapshot is still loading.
+    // Only connectRealtime should open the initial stream in that case.
+    if (!this.ready || this.eventSource) return;
     if (typeof EventSource !== 'undefined' && this.userId) {
       const lifecycle = this.lifecycle;
       const userId = this.userId;
       const stream = new EventSource('/api/v1/data/stream', { withCredentials: true });
       this.eventSource = stream;
+      const current = () => this.eventSource === stream && this.isCurrent(lifecycle, userId);
       stream.addEventListener('rev', (e) => {
-        if (!this.isCurrent(lifecycle, userId)) return;
+        if (!current()) return;
         const remoteRev = Number((e as MessageEvent).data);
         if (Number.isSafeInteger(remoteRev)) this.announcedRev = Math.max(this.announcedRev, remoteRev);
+        // A slow changes response may already cover a whole burst of announcements.
+        // A rewind or explicit recheck must still trigger an unconditional pull.
+        if (this.pulling && Number.isSafeInteger(remoteRev) && remoteRev > this.rev) {
+          this.pendingStreamRevision = Math.max(this.pendingStreamRevision, remoteRev);
+          return;
+        }
         if (Number.isFinite(remoteRev) && remoteRev !== this.rev) void this.pull();
       });
       stream.addEventListener('session-ended', () => {
-        if (!this.isCurrent(lifecycle, userId)) return;
-        this.eventSource?.close();
+        if (!current()) return;
+        stream.close();
         this.eventSource = null;
         void this.pull();
       });
       stream.onopen = () => {
-        if (!this.isCurrent(lifecycle, userId)) return;
+        if (!current()) return;
         this.setOnline(true);
         void this.pull();
       };
       stream.onerror = () => {
-        if (!this.isCurrent(lifecycle, userId)) return;
+        if (!current()) return;
         this.setOnline(false);
         if (this.connectivity.isOnline() && !this.pulling) void this.pull();
       };
@@ -1475,10 +1528,10 @@ export class DataStore {
     try {
       const syncScope = storage ? { userId: storage.scope.userId, dbId: storage.scope.dbId }
         : userId && this.dbId ? { userId, dbId: this.dbId } : undefined;
-      const timeout = signal && typeof window !== 'undefined' ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : signal;
-      const res = await this.request<{ rev: number; dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
-        method: 'POST', priority: 'high', json: { ops, syncScope }, signal: timeout,
-      });
+      const res = await withRequestDeadline(30_000, attempt =>
+        this.request<{ rev: number; dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
+          method: 'POST', priority: 'high', json: { ops, syncScope }, signal: attempt,
+        }), signal);
       if (!this.isCurrent(lifecycle, userId) || storage !== this.pendingStorage) return 'idle';
       if (syncScope && res.dbId && res.dbId !== syncScope.dbId) {
         this.checkDb(res.dbId);
@@ -1695,10 +1748,12 @@ export class DataStore {
     } catch (err) {
       if (this.isCurrent(lifecycle, userId) && !(err instanceof ApiError && err.status === 401)) this.setOnline(false);
     } finally {
-      if (this.isCurrent(lifecycle, userId)) this.pulling = false;
-      if (this.isCurrent(lifecycle, userId) && this.pullAgain) {
+      if (this.isCurrent(lifecycle, userId)) {
+        this.pulling = false;
+        const followUp = this.pullAgain || this.pendingStreamRevision > this.rev;
         this.pullAgain = false;
-        void this.pull();
+        this.pendingStreamRevision = 0;
+        if (followUp) void this.pull();
       }
     }
   }

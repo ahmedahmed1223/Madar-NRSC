@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { dataStore } from '../services/dataStore';
+import { withRequestDeadline } from '../services/http';
 import { TASK_LAUNCHER_QUERY_LENGTH, type ExtendedLauncherResults, type ExtendedLauncherSource } from '../shared/taskLauncherSearch';
 
 export function useLauncherSourceSearch(
@@ -17,7 +18,8 @@ export function useLauncherSourceSearch(
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const result = await dataStore.searchLauncherSource(source, query, AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]));
+        const result = await withRequestDeadline(4_000,
+          signal => dataStore.searchLauncherSource(source, query, signal), controller.signal);
         if (!controller.signal.aborted) setRetrieved({ key, result });
       } catch {
         if (!controller.signal.aborted) setRetrieved({ key, result: null });

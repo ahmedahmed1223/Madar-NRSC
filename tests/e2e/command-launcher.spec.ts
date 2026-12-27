@@ -97,6 +97,38 @@ test('launcher searches a selected source and explains when the server search is
   }
 });
 
+test('mobile launcher checks the catalog and selected media without AbortSignal.any or timeout', async ({ browser }) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', {
+    viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
+  });
+  try {
+    await page.evaluate(() => {
+      for (const method of ['any', 'timeout']) Object.defineProperty(AbortSignal, method, { configurable: true, value: undefined });
+    });
+    await page.route('**/api/v1/data/launcher-catalog-search', route => {
+      const { scope, query } = route.request().postDataJSON();
+      return route.fulfill({ json: {
+        success: true, scope, query, sources: [{ collection: 'episodes', rows: [], hasMore: false }],
+      } });
+    });
+    await page.route('**/api/v1/data/launcher-source-search', route => {
+      const { scope, query } = route.request().postDataJSON();
+      return route.fulfill({ json: {
+        success: true, scope, query, source: 'media', incomplete: false,
+        hits: [{ id: 'legacy-mobile-media', title: 'لقطات الشاطئ التجريبية' }],
+      } });
+    });
+    await page.getByRole('button', { name: 'البحث السريع (Ctrl + K)', exact: true }).click();
+    const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
+    await launcher.getByRole('combobox', { name: /^بحث في/ }).fill('لقطات الشاطئ');
+    await launcher.getByText('تصفية النتائج وتغطية المصادر').click();
+    await expect(launcher.getByText('الحلقات · اكتمل بحث المصدر')).toBeVisible();
+    await launcher.getByLabel('نوع نتائج البحث').selectOption('الوسائط');
+    await expect(launcher.getByRole('option', { name: 'لقطات الشاطئ التجريبية' })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
 test('launcher does not display stale or other-user pins the signed-in role cannot use', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {

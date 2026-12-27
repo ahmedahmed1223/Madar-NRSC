@@ -273,10 +273,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
 
-        const liveLocked = !!context.db.getRow('broadcastState', SINGLETON_ID)?.d?.liveLock;
-        const lockBlocks = (after: any) =>
-          liveLocked && (collection === 'episodes' || collection === 'programs') && (op.op === 'delete' || (after?.deletedAt && !current?.d?.deletedAt));
-        if (lockBlocks(op.d)) {
+        if ((collection === 'episodes' || collection === 'programs') &&
+            (op.op === 'delete' || (op.d?.deletedAt && !before?.deletedAt)) &&
+            context.db.getRow('broadcastState', SINGLETON_ID)?.d?.liveLock) {
           return { ok: false, code: 'FORBIDDEN', message: 'قفل البث المباشر مفعّل: لا يمكن حذف البرامج أو الحلقات حتى يُرفع القفل', current } as SyncOpResult;
         }
 

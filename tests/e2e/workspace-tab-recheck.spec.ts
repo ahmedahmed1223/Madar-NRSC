@@ -21,6 +21,11 @@ test('revalidation finishing before pointer-up must not move the pressed news ta
     await tab(0).focus();
     await tab(0).hover();
     await page.mouse.down();
+    const recheck = page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/v1/data/references') || !response.ok()) return false;
+      const body = response.request().postDataJSON();
+      return body.collection === 'news' && body.projection === 'workspace-titles';
+    });
     await page.route('**/api/v1/data/references', async route => {
       await hold;
       await route.continue();
@@ -29,6 +34,10 @@ test('revalidation finishing before pointer-up must not move the pressed news ta
     await expect(bar.getByRole('button', { name: 'جارٍ التحقق من التبويب' })).toBeFocused();
     await expect(tab(0)).toHaveCount(0);
     release();
+    const { titles, rows: fullRows } = await (await recheck).json();
+    expect(fullRows).toBeUndefined();
+    expect(titles).toHaveLength(rows.length);
+    for (const row of rows) expect(titles).toContainEqual({ id: row.id, title: row.d.title });
     await expect(tab(0)).toBeFocused();
     await page.mouse.up();
     await expect(tab(0)).toHaveAttribute('aria-current', 'page');
