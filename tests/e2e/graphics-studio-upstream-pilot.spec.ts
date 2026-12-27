@@ -86,8 +86,9 @@ test('real Studio layers survive saving to Madar and reopening from the library'
     const site = process.env.E2E_OGRAF_SITE;
     if (site) await serveStudio(page, site);
     await page.goto('/media/graphics-studio');
-    await page.getByRole('button', { name: site ? 'تصميم في OGraf Studio' : 'مسودة جرافيك جديدة' }).click({ timeout: 10000 });
     const editor = page.frameLocator('iframe[title="محرر OGraf Studio"]');
+    await expect(page.getByRole('button', { name: 'مسودة جرافيك جديدة' })).toBeEnabled();
+    await expect(page.getByLabel('اسم القالب', { exact: true })).toHaveCount(0);
     await editor.getByRole('button', { name: 'Add Rectangle', exact: true }).click({ timeout: 10000 });
     const layers = editor.getByText(/Layer stack \(1\)/).first();
     await expect(layers).toBeVisible();

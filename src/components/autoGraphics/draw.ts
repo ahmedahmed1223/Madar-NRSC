@@ -2,16 +2,12 @@ import { amount, captionFor, formatNumber, sceneKinds, summary, timeline, type P
 import { mapCanvas } from './mapImage';
 import { photoCanvas, photoWindow } from './photo';
 import { drawSlideStyle } from './slideStyle';
-
-const palettes = {
-  sea: ['#0d2236', '#12555b', '#3ee1cd', '#88b6e6'],
-  plum: ['#251735', '#572955', '#ffc067', '#caafff'],
-  blue: ['#081e4d', '#234598', '#ffdc62', '#96cfff'],
-};
+import { fontStacks, videoPalette } from './appearance';
 
 export function drawFrame(canvas: HTMLCanvasElement, p: Project, time: number, transparent = false) {
   const ctx = canvas.getContext('2d')!;
-  const [base, wash, accent, secondary] = palettes[p.style];
+  const { base, wash, accent, secondary } = videoPalette(p);
+  const fontFamily = fontStacks[p.typeface ?? 'classic'];
   const list = timeline(p);
   const current = list.find(item => time < item.end) ?? list[list.length - 1];
   const { shot, start } = current;
@@ -36,12 +32,12 @@ export function drawFrame(canvas: HTMLCanvasElement, p: Project, time: number, t
   ctx.direction = 'rtl';
   function text(s: string, x: number, y: number, size: number, width: number, color = '#fff', weight = 700, align: CanvasTextAlign = 'right') {
     ctx.textAlign = align;
-    ctx.font = weight + ' ' + size + 'px Cairo, Tahoma, sans-serif';
+    ctx.font = weight + ' ' + size + 'px ' + fontFamily;
     ctx.fillStyle = color;
     ctx.fillText(s, x, y, width);
   }
   function paragraph(s: string, y: number, size: number, maxLines: number, color = '#fff') {
-    ctx.font = '700 ' + size + 'px Cairo, Tahoma, sans-serif';
+    ctx.font = '700 ' + size + 'px ' + fontFamily;
     const lines: string[] = [];
     for (const word of s.trim().split(/\s+/)) {
       const i = lines.length - 1;

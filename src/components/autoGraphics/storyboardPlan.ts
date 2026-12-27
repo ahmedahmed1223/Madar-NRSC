@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { amount, captionFor, fitDuration, projectSchema, timeline, type Project, type Shot } from './project';
 import type { SlideStyle } from './slideStyle';
+import { colorWarning } from './appearance';
 
 const scene = z.object({
   kind: z.enum(['intro','end','quote','event','figure','bars','rank','trend']),
@@ -94,6 +95,8 @@ export function applyPlan(p:Project,b:Brief,selected:SuggestedShot[],index?:numb
 
 export function videoReview(p:Project) {
   const notes:string[]=[];
+  const warning = colorWarning(p);
+  if (warning) notes.push(warning);
   if (p.sample) notes.push('ما زالت بيانات المثال التدريبي مستخدمة.');
   if (!p.source.trim()) notes.push('اكتب مصدرًا للمادة.');
   if (!p.title.trim()) notes.push('أكمل عنوان الفيديو.');

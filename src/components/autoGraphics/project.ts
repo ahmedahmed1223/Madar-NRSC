@@ -28,8 +28,11 @@ export const shotSchema = z.object({
   seconds: z.number().int().min(1).max(90), caption: z.string().max(150).optional(),
 });
 export type Shot = z.infer<typeof shotSchema>;
+const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
 export const projectSchema = z.object({
   tablePending: z.boolean().optional(),
+  typeface: z.enum(['classic', 'madar', 'serif']).optional(),
+  colors: z.strictObject({ accent: hexColor.optional(), secondary: hexColor.optional() }).optional(),
   slideStyle: z.enum(slideStyles).optional(),
   map: mapImageSchema.optional(),
   bounds:mapBounds.optional(),
@@ -120,6 +123,7 @@ export function fitDuration(shots: Shot[], duration: number): Shot[] {
 }
 
 const plain = (s: string) => digits(s).replace(/[\u064B-\u065F\u0640]/gu,'').replace(/[أإآ]/g,'ا').toLowerCase();
+export { plain as normalizeSceneText };
 const wordSeconds: Record<string,number> = {
   ست: 6, سبع: 7, ثمان: 8, ثماني: 8, تسع: 9, عشر: 10, خمسعشرة: 15, عشرين: 20, عشرون: 20,
   ثلاثين: 30, ثلاثون: 30, اربعين: 40, اربعون: 40, خمسين: 50, خمسون: 50, ستين: 60, ستون: 60,

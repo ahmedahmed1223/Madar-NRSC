@@ -13,7 +13,7 @@ import { SourceFiles } from './SourceFiles';
 import { PhotoEditor, PhotoPicker } from './PhotoEditor';
 import { ImagePlus } from 'lucide-react';
 
-type Props = { p: Project; update: (patch: Partial<Project>) => void; seek: (t: number) => void; time: number; onRead:(busy:boolean)=>void; opened:number };
+type Props = { p: Project; update: (patch: Partial<Project>, historyKey?: string) => void; seek: (t: number) => void; time: number; onRead:(busy:boolean)=>void; opened:number };
 
 export function Scenes({ p, update, seek, time, onRead, opened }: Props) {
   const storyboard = p.storyboard ?? { text: '', source: '', kind: 'event' as const };
@@ -40,17 +40,19 @@ export function Scenes({ p, update, seek, time, onRead, opened }: Props) {
   }
   const options = showOptions ? alternatives(p,selected) : [];
   const total = (list: Shot[]) => list.reduce((n,s) => n + s.seconds, 0);
-  function apply(list: Shot[], target: number, patch: Partial<Project> = {}, move = true) {
+  function apply(list: Shot[], target: number, patch: Partial<Project> = {}, move = true, historyKey?: string) {
     const duration = total(list);
     if (duration < 6 || duration > 90 || !Number.isInteger(duration) || list.length > 24) {
       setError('اجعل المدة الإجمالية بين ٦ و٩٠ ثانية كاملة، وبحد أقصى ٢٤ مشهدًا.'); return;
     }
     setError('');
-    update({ shots: list, duration, ...patch });
+    update({ shots: list, duration, ...patch }, historyKey);
     if (move) seek(total(list.slice(0,target)) + list[target].seconds / 2);
   }
   function edit(patch: Partial<Shot>) {
-    apply(shots.map((s,i) => i === index ? { ...s, ...patch } : s), index, {}, patch.seconds !== undefined);
+    const key = Object.keys(patch)[0];
+    const historyKey = ['heading', 'text', 'caption'].includes(key) ? 'scene.' + index + '.' + key : undefined;
+    apply(shots.map((s,i) => i === index ? { ...s, ...patch } : s), index, {}, patch.seconds !== undefined, historyKey);
   }
   function shift(next: number) {
     const list = [...shots];

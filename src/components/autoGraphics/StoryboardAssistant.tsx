@@ -7,7 +7,7 @@ import { storyboardRoutes, requestStoryboard, type StoryboardRoute } from './sto
 import { confirmDialog } from '../../services/dialogs';
 import { drawFrame } from './draw';
 
-type Props={project:Project; index?:number; close:()=>void; apply:(p:Project)=>void; pending:(v:boolean)=>void};
+type Props={project:Project; index?:number; close:()=>void; apply:(p:Project)=>void; pending:(v:boolean)=>void; onDraft:()=>void};
 const styles:SlideStyle[]=['infographic','news','chronology','quote','social','program'];
 function Preview({p}:{p:Project}) {
   const canvas=useRef<HTMLCanvasElement>(null);
@@ -22,7 +22,7 @@ function Preview({p}:{p:Project}) {
   </div>;
 }
 
-export function StoryboardAssistant({project,index,close,apply,pending}:Props) {
+export function StoryboardAssistant({project,index,close,apply,pending,onDraft}:Props) {
   const [base]=useState(project);
   const original=index===undefined ? undefined : timeline(base)[index]?.shot;
   const [input,setInput]=useState<Brief>({title:base.sample?'':base.title,source:base.sample?'':base.source,
@@ -50,6 +50,7 @@ export function StoryboardAssistant({project,index,close,apply,pending}:Props) {
   const stale=project!==base;
   const conflicts=sourceConflicts(input.content);
   function edit(patch:Partial<Brief>) {
+    onDraft();
     setInput(old=>({...old,...patch}));setPlan([]);setChecks([]);report('');review(false);
   }
   async function generate() {
@@ -61,6 +62,7 @@ export function StoryboardAssistant({project,index,close,apply,pending}:Props) {
       const response=await requestStoryboard(route,storyboardPrompt(input),controller.signal);
       if(controller.signal.aborted) return;
       const suggestions=parsePlan(response,input);
+      onDraft();
       setPlan(suggestions);setChecks([]);review(false);
     } catch (e) {
       if(!controller.signal.aborted) report(e instanceof Error ? e.message : 'تعذر إعداد المقترح. بقي مشروعك محفوظًا كما هو.');
