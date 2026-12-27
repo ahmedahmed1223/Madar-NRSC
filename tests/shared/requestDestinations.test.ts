@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_DEPARTMENTS, departmentsError, type Department } from '../../src/shared/departments';
 import { REQUEST_TYPES, requestChangeError, requestTypeOf, type DeptRequest } from '../../src/shared/production';
 import { requestDepartments, requestDeskId, resolveRequestDesk } from '../../src/shared/requestDestinations';
+import { mayHandleDepartmentRequest, mayReadDepartmentRequest } from '../../src/shared/requestScope';
 import { supportTrack } from '../../src/shared/trackSupport';
 
 const stations = [{ id: 'gaza', name: 'غزة' }, { id: 'beirut', name: 'بيروت' }];
@@ -16,6 +17,34 @@ const desks: Department[] = [
 ];
 
 describe('execution desks', () => {
+  it('separates a shared queue by execution station even when both stations cooperate', () => {
+    const queue = { id: 'q', requesterId: 'sender', status: 'OPEN', departmentId: 'montage', stationId: 'beirut' } as DeptRequest;
+    const user = { id: 'worker', stationId: 'gaza', departmentId: 'montage', department: 'المونتاج' };
+    const both = new Set(['gaza', 'beirut']);
+    for (const check of [mayReadDepartmentRequest, mayHandleDepartmentRequest]) {
+      expect(check(queue, user, false, both, 'beirut', desks)).toBe(false);
+      expect(check(queue, user, false, both)).toBe(false);
+      expect(check(queue, { ...user, stationId: 'beirut' }, false, both)).toBe(true);
+      expect(check(queue, user, true, both)).toBe(true);
+      expect(check(queue, user, true, new Set(['gaza']))).toBe(false);
+    }
+    const sender = { ...user, id: 'sender' };
+    expect(mayReadDepartmentRequest(queue, sender, false, both)).toBe(true);
+    expect(mayHandleDepartmentRequest(queue, sender, false, both)).toBe(false);
+  });
+
+  it('uses a legacy profile’s single inherited station and keeps older unbound requests accessible', () => {
+    const legacy = { id: 'worker', departmentId: 'dep-1', department: 'فريق أ' };
+    const scoped = { requesterId: 'sender', status: 'OPEN', departmentId: 'dep-1', stationId: 'beirut' } as DeptRequest;
+    const both = new Set(['gaza', 'beirut']);
+    for (const check of [mayReadDepartmentRequest, mayHandleDepartmentRequest]) {
+      expect(check(scoped, legacy, false, both, 'beirut', desks)).toBe(true);
+      expect(check({ ...scoped, stationId: 'gaza' }, legacy, false, both, 'gaza', desks)).toBe(false);
+      expect(check({ ...scoped, stationId: undefined }, legacy, false, both, undefined, desks)).toBe(true);
+      expect(check({ ...scoped, departmentId: 'montage' }, { ...legacy, departmentId: 'montage' }, false, both, 'beirut', desks)).toBe(false);
+      expect(check({ ...scoped, departmentId: 'montage', addressedToId: 'worker' }, { ...legacy, departmentId: 'montage' }, false, both, 'beirut', desks)).toBe(true);
+    }
+  });
   it('resolves every specialist type by configured local identity and inherited scope', () => {
     for (const type of REQUEST_TYPES.filter(item => !supportTrack(item.id) && item.id !== 'GENERAL')) {
       const local = { id: 'team', name: 'فريق متخصص', requestDeskId: type.departmentId, parentId: 'north' };

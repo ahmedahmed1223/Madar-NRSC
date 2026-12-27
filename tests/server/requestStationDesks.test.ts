@@ -99,4 +99,37 @@ describe('request routing to a local execution desk', () => {
     expect((await sync(sender, request('actual-duty'))).ok).toBe(true);
     expect(noticeUsers('actual-duty')).toEqual(['usr-7']);
   });
+  it('keeps an unaddressed request inside the execution station while allowing explicit multi-station supervision', async () => {
+    const settings = server.db.getRow('settings', 'singleton')!;
+    const changed = ['usr-2', 'usr-7', 'usr-8'].map(id => server.db.getRow('users', id)!);
+    try {
+      server.db.writeRow('settings', 'singleton', { ...settings.d, stations: [
+        { id: 'gaza', name: 'غزة', linkedIds: ['beirut'] }, { id: 'beirut', name: 'بيروت', linkedIds: ['gaza'] },
+      ] }, settings.v, null);
+      member('usr-2', { stationId: 'gaza', departmentId: 'audio', role: 'MEDIA' });
+      member('usr-7', { stationId: 'beirut', departmentId: 'audio', role: 'MEDIA' });
+      member('usr-8', { stationId: 'gaza', managedStationIds: ['beirut'], role: 'GENERAL_MANAGER' });
+      const sender = await loginAgent(server.app, 'journalist@akhbar.tv');
+      const away = await loginAgent(server.app, 'editor@akhbar.tv');
+      const localUser = await loginAgent(server.app, 'media@akhbar.tv');
+      const supervisor = await loginAgent(server.app, 'director@akhbar.tv');
+      const queue = { ...request('shared-desk-local-queue'), type: 'AUDIO' };
+      expect(await sync(sender, queue)).toMatchObject({ ok: true });
+      expect(noticeUsers(queue.id)).toEqual(['usr-7']);
+      const visible = async (agent: Agent) => (await agent.get('/api/v1/data')).body.collections.requests
+        .some((row: { id: string }) => row.id === queue.id);
+      expect(await visible(away)).toBe(false);
+      expect(await visible(localUser)).toBe(true);
+      expect(await visible(supervisor)).toBe(true);
+      const before = server.db.getRow('requests', queue.id)!;
+      const accept = { ...before.d, status: 'ACCEPTED' };
+      expect((await sync(away, accept, before.v)).ok).toBe(false);
+      expect(server.db.getRow('requests', queue.id)?.v).toBe(before.v);
+      expect((await sync(localUser, accept, before.v)).ok).toBe(true);
+      expect(server.db.getRow('requests', queue.id)?.d.assigneeId).toBe('usr-7');
+    } finally {
+      for (const row of changed) server.db.writeRow('users', row.id, row.d, server.db.getRow('users', row.id)!.v, null);
+      server.db.writeRow('settings', 'singleton', settings.d, server.db.getRow('settings', 'singleton')!.v, null);
+    }
+  });
 });
