@@ -9,19 +9,28 @@ const drafts = '/api/v1/graphics-studio/drafts';
 const title = 'شارة تجربة حفظ الجرافيك';
 test.skip(process.env.E2E_GRAPHICS_STUDIO_PILOT !== 'true', 'Opt-in isolated Studio host seam');
 
-function studioFrame(expectedParent: string, mode: 'ready' | 'failed' | 'wrongNonce' = 'ready') {
+function studioFrame(expectedParent: string, mode: 'ready' | 'failed' | 'wrongNonce' | 'missFirst' | 'legacy' = 'ready') {
   return `<!doctype html><meta charset="utf-8"><label>اسم المشروع<input disabled></label>
     <button disabled>حفظ من الاستوديو</button><button id="switch">فتح مشروع آخر</button><output></output><script>
       const button = document.querySelector('button'), output = document.querySelector('output'), input = document.querySelector('input');
       const expectedParent = ${JSON.stringify(expectedParent)};
-      let session;
+      let session, missed, oversize = false;
+      const mode = ${JSON.stringify(mode)};
       let project = {id:'fixture',name:${JSON.stringify(title)},mainCompositionId:'main',compositions:[{id:'main'}]};
       window.addEventListener('message', event => {
         if (event.origin !== expectedParent || event.source !== parent) return;
         const message = event.data;
         if (message.type === 'madar.ograf.session.v1') {
+          if (mode === 'legacy' && session) return;
           session = message;
-          const mode = ${JSON.stringify(mode)};
+          if (mode === 'missFirst') {
+            // Simulate the parent posting before Studio has registered its receiver.
+            // Keep a test-only record to detect retries that lose identity or transferred bytes.
+            const signature = JSON.stringify([message.nonce, message.revision,
+              message.projectBytes ? new TextDecoder().decode(message.projectBytes) : null]);
+            if (!missed) { missed = signature; return; }
+            if (missed !== signature) throw Error('Studio session changed while connecting');
+          }
           if (mode === 'failed') {
             parent.postMessage({type:'madar.ograf.open-failed.v1', nonce:session.nonce}, expectedParent);
             return;
@@ -37,6 +46,7 @@ function studioFrame(expectedParent: string, mode: 'ready' | 'failed' | 'wrongNo
           }
           input.value = project.name;
           input.disabled = button.disabled = false;
+          if (mode === 'legacy') return;
           parent.postMessage({type:'madar.ograf.ready.v1', nonce:session.nonce, packageExport:true}, expectedParent);
         } else if (message.type === 'madar.ograf.save.v1' && message.nonce === session?.nonce) {
           save();
@@ -50,9 +60,19 @@ function studioFrame(expectedParent: string, mode: 'ready' | 'failed' | 'wrongNo
         parent.postMessage({type:'madar.ograf.changed.v1', nonce:session.nonce}, expectedParent);
       };
       function save() {
-        const bytes = new TextEncoder().encode(JSON.stringify(project)).buffer;
+        const bytes = new TextEncoder().encode((oversize ? ' '.repeat(1024 * 1024) : '') + JSON.stringify(project)).buffer;
+        oversize = false;
         parent.postMessage({type:'madar.ograf.artifact.v1',nonce:session.nonce,baseRevision:session.revision,
           kind:'project',fileName:'fixture.ogs',bytes}, expectedParent, [bytes]);
+      }
+      if (mode === 'legacy') {
+        const wrong = document.createElement('button');
+        wrong.textContent = 'تعديل بجلسة أخرى';
+        wrong.onclick = () => parent.postMessage({type:'madar.ograf.changed.v1', nonce:'wrong-nonce'}, expectedParent);
+        const large = document.createElement('button');
+        large.textContent = 'تجاوز الحد';
+        large.onclick = () => { oversize = true; };
+        document.body.append(wrong, large);
       }
       button.onclick = save;
       document.getElementById('switch').onclick = () => {
@@ -178,6 +198,7 @@ test('an unverified host cannot save, and retry restores the requested revision 
     await button('قالب جديد · مراجعة 1').click();
     await expect(page.getByRole('alert').filter({ hasText: 'لم تُعدّل المسودة الأصلية' })).toBeVisible();
     await expect(button('حفظ المشروع في مدار')).toBeDisabled();
+    await expect(button('فتح وضع التوافق')).toHaveCount(0);
     mode = 'ready';
     await retry.click();
     await expect(editor.locator('output')).toHaveText('أعيد فتح: قالب جديد — 1');
@@ -196,6 +217,113 @@ test('an unverified host cannot save, and retry restores the requested revision 
     expect(writes).toEqual([]);
     expect((await (await page.request.get(drafts + '/legacy')).json()).source).toBe(source);
     expect((await (await page.request.get(drafts + '/modern')).json()).source).toBe(saved);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+test('a late Studio listener can recover the initial session and saved bytes without reloading or saving', async ({ browser }) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    const source = JSON.stringify({ id: 'late', name: 'مشروع متأخر', mainCompositionId: 'scene', compositions: [{ id: 'scene' }] });
+    const path = drafts + '/late-listener';
+    const saved = await page.request.put(path, { headers: { 'X-NRCS-Client': 'web' }, data: { revision: 0, source } });
+    expect(saved.status()).toBe(200);
+    const writes: string[] = [];
+    page.on('request', request => {
+      if (request.method() === 'PUT' && request.url().includes(drafts)) writes.push(request.url());
+    });
+    const body = studioFrame(new URL(page.url()).origin, 'missFirst');
+    await page.clock.install();
+    let release: () => void;
+    const loading = new Promise<void>(resolve => { release = resolve; });
+    let loads = 0;
+    await page.route(studio + '**', async route => {
+      if (route.request().url() !== studio) return route.abort();
+      loads++;
+      await loading;
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body });
+    });
+    await page.goto('/media/graphics-studio', { waitUntil: 'domcontentloaded' });
+    const optIn = page.getByRole('button', { name: 'فتح وضع التوافق' });
+    try {
+      await expect.poll(() => loads).toBe(1);
+      await page.clock.fastForward(20_000);
+      await expect(page.getByText('جارٍ الاتصال بمحرّر OGraf Studio…')).toBeVisible();
+      await page.clock.fastForward(45_000);
+      await expect(page.getByRole('alert').filter({ hasText: 'طال تحميل الاستوديو' })).toBeVisible();
+      await expect(optIn).toHaveCount(0);
+    } finally { release!(); }
+    const editor = page.frameLocator('iframe[title="محرر OGraf Studio"]');
+    await expect(editor.getByLabel('اسم المشروع')).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'حفظ المشروع في مدار' })).toBeEnabled();
+    await expect(optIn).toHaveCount(0);
+    expect(loads).toBe(1);
+    await page.getByRole('button', { name: 'مشروع متأخر · مراجعة 1' }).click();
+    await expect(editor.locator('output')).toHaveText('أعيد فتح: مشروع متأخر — 1');
+    await expect(editor.getByLabel('اسم المشروع')).toHaveValue('مشروع متأخر');
+    expect(loads).toBe(2);
+    expect(writes).toEqual([]);
+    expect((await (await page.request.get(path)).json()).source).toBe(source);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+test('legacy Studio needs operator opt-in and an authenticated change before a bounded manual save', async ({ browser }) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    const body = studioFrame(new URL(page.url()).origin, 'legacy');
+    await page.clock.install();
+    let loads = 0;
+    await page.route(studio + '**', route => {
+      if (route.request().url() !== studio) return route.abort();
+      loads++;
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body });
+    });
+    const writes: string[] = [];
+    page.on('request', request => {
+      if (request.method() === 'PUT' && request.url().includes(drafts)) writes.push(request.url());
+    });
+    await page.goto('/media/graphics-studio');
+    const frame = page.locator('iframe[title="محرر OGraf Studio"]');
+    const editor = frame.contentFrame();
+    const optIn = page.getByRole('button', { name: 'فتح وضع التوافق', exact: true });
+    const save = page.getByRole('button', { name: 'حفظ المشروع في مدار', exact: true });
+    await expect(editor.getByLabel('اسم المشروع')).toBeEnabled();
+    await expect(frame).toBeHidden();
+    await expect(save).toBeDisabled();
+    await expect(optIn).toHaveCount(0);
+    await page.clock.fastForward(16_000);
+    await expect(optIn).toBeVisible();
+    await optIn.click();
+    await expect(frame).toBeVisible();
+    expect(loads).toBe(1);
+    await expect(save).toBeDisabled();
+    await editor.getByRole('button', { name: 'تعديل بجلسة أخرى' }).click();
+    await editor.getByRole('button', { name: 'حفظ من الاستوديو' }).click();
+    await expect(save).toBeDisabled();
+    await editor.getByLabel('اسم المشروع').fill('حفظ يدوي متوافق');
+    await expect(save).toBeEnabled();
+    expect(writes).toEqual([]);
+    const exportZip = page.getByRole('button', { name: 'تصدير OGraf ZIP' });
+    await expect(exportZip).toBeDisabled();
+    await save.click();
+    await expect(editor.locator('output')).toHaveText('تأكيد الخادم: 1');
+    expect(writes).toHaveLength(1);
+    await expect(exportZip).toBeDisabled();
+    const path = writes[0];
+    const stored = await (await page.request.get(path)).json();
+    expect(stored.revision).toBe(1);
+    expect(JSON.parse(stored.source).name).toBe('حفظ يدوي متوافق');
+    await editor.getByLabel('اسم المشروع').fill('تعديل بلا حفظ تلقائي');
+    await expect(save).toBeEnabled();
+    // Exercise the normal five-second autosave window on an existing revision.
+    await page.clock.fastForward(6000);
+    expect(writes).toHaveLength(1);
+    await editor.getByRole('button', { name: 'تجاوز الحد' }).click();
+    await save.click();
+    await expect(editor.locator('output')).toHaveText('لم تحفظ المسودة');
+    expect(writes).toHaveLength(1);
+    expect((await (await page.request.get(path)).json()).source).toBe(stored.source);
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

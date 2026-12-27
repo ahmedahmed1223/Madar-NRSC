@@ -1,5 +1,7 @@
 import { ArrowRight, CalendarDays, ChevronLeft, FileSpreadsheet, Pencil, Plus, Search, Tags } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Modal } from '../components/common/Modal';
 import { ApiError, apiFetch } from '../services/http';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { apiService } from '../services/api';
@@ -212,6 +214,8 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
   const [editing, setEditing] = useState(false);
   const [addingBranch, setAddingBranch] = useState(false);
   const [error, setError] = useState('');
+  const [needsReload, setNeedsReload] = useState(false);
+  const [receipt, setReceipt] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<'CLOSED' | 'ARCHIVED'>();
   if (!detail.data) return detail.error ? <div className={panel}><p role="alert">{detail.error}</p><button type="button" className={button} onClick={detail.reload}>إعادة تحميل المحدد</button></div> : <p role="status">جارٍ تحميل المحدد…</p>;
@@ -220,15 +224,33 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
   const canManage = item.canManage && item.state !== 'ARCHIVED' && !detail.error;
   const hasOpenManagement = canManage && item.state === 'OPEN';
   const topic = detail.data.topic;
+  const openChildren = topic?.children.filter(child => child.state === 'OPEN') ?? [];
   const overdue = detail.data.unresolvedOverdue ?? (topic?.totals ?? detail.data.totals).overdue;
   const staff = apiService.getUsers().filter(user => !user.deletedAt && user.isActive !== false && (!item.stationIds.length || item.stationIds.includes(user.stationId || '')));
   const today = localDateString();
   const canCreateLinked = hasOpenManagement && today >= item.startsOn && today <= item.endsOn;
+  const responsible = followUp || item.followUpId;
+  const missingException = confirm === 'CLOSED' && overdue > 0 &&
+    (!closureReason.trim() || !responsible || !staff.some(user => user.id === responsible));
+  function closePrompt() {
+    if (busy) return;
+    setConfirm(undefined);
+    setClosureReason('');
+    setFollowUp('');
+    setError('');
+    if (needsReload) {
+      setNeedsReload(false);
+      detail.reload();
+      reloadCatalog();
+    }
+  }
   async function update(draft: Partial<WorkFocus>) {
     const saved = await apiFetch<WorkFocus>(url, { method: 'PATCH', json: { ...draft, revision: item.revision } });
     setLocalFocus({ ...saved, canManage: saved.canManage ?? item.canManage });
     setEditing(false);
     setConfirm(undefined);
+    setReceipt(draft.state === 'ARCHIVED' ? 'تمت أرشفة المحدد. بقيت روابط السجلات محفوظة.' :
+      draft.state === 'CLOSED' ? 'تم إغلاق المحدد. ستجده في الأرشيف.' : '');
     setError('');
     detail.reload();
     reloadCatalog();
@@ -240,46 +262,62 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
           <h2 id="focus-detail-title" className="break-words text-xl font-bold text-slate-900">{item.title}</h2></div>
         <div className="flex flex-wrap gap-2">
           {hasOpenManagement && !editing && <button type="button" className={button} onClick={() => { setEditing(true); setConfirm(undefined); }}><Pencil size={15} aria-hidden="true" />تعديل المحدد</button>}
-          {hasOpenManagement && !editing && <button type="button" className={button} onClick={() => setConfirm('CLOSED')}>إغلاق المحدد</button>}
-          {canManage && !editing && <button type="button" className={button} onClick={() => setConfirm('ARCHIVED')}>أرشفة المحدد</button>}
+          {hasOpenManagement && !editing && <button type="button" aria-haspopup="dialog" className={button} onClick={() => setConfirm('CLOSED')}>إغلاق المحدد</button>}
+          {canManage && !editing && <button type="button" aria-haspopup="dialog" className={button} onClick={() => setConfirm('ARCHIVED')}>أرشفة المحدد</button>}
         </div>
       </div>
+      {receipt && <p role="status" className="text-sm font-semibold text-emerald-800">{receipt}</p>}
       <FocusMetadata item={item} catalog={catalog} />
       <p className="text-sm">مسؤول المتابعة · {staff.find(user => user.id === (item.followUpId || item.ownerId))?.fullName || 'غير متاح'}</p>
       {item.closureReason && <p className="break-words text-sm">سبب استثناء الإغلاق · {item.closureReason}</p>}
       {item.description && <p className="whitespace-pre-wrap break-words text-slate-700">{item.description}</p>}
       {item.expectedOutcome && <dl><dt className="text-sm font-bold">النتيجة المتوقعة</dt><dd className="whitespace-pre-wrap break-words text-slate-700">{item.expectedOutcome}</dd></dl>}
       {detail.error && <p role="alert">{detail.error}</p>}
-      {(detail.error || error) && <button type="button" className={button} onClick={() => { setError(''); detail.reload(); }}>إعادة تحميل المحدد</button>}
-      {error && <p role="alert">{error}</p>}
+      {detail.error && <button type="button" className={button} onClick={detail.reload}>إعادة تحميل المحدد</button>}
       {canCreateLinked && (canCreateTask || canCreateCard) && <div className="flex flex-wrap gap-2">
         {canCreateTask && <InternalLink path={'/tasks/' + encodeURIComponent('create-focus:' + item.id)} navigate={navigate} className={button}><Plus size={16} aria-hidden="true" />إنشاء مهمة مرتبطة</InternalLink>}
         {canCreateCard && <InternalLink path={'/cards/' + encodeURIComponent('create-focus:' + item.id)} navigate={navigate} className={button}><Plus size={16} aria-hidden="true" />إنشاء تكليف مرتبط</InternalLink>}
       </div>}
-      {confirm && canManage && <div className="rounded-xl bg-slate-50 p-3">
-        <p className="mb-2 font-semibold">{confirm === 'CLOSED' ? 'تأكيد إغلاق المحدد' : 'تأكيد أرشفة المحدد'}</p>
-        {confirm === 'CLOSED' && <div className="grid gap-2 text-sm">
+      {confirm && canManage && createPortal(<Modal isOpen onClose={closePrompt} maxWidth="md" mobileSheet
+        title={confirm === 'CLOSED' ? 'تأكيد إغلاق المحدد' : 'تأكيد أرشفة المحدد'} subtitle={item.title}>
+        <div className="grid gap-3 text-start text-sm text-slate-800" dir="rtl">
+        <p>{confirm === 'CLOSED' ? 'سيتوقف ربط أعمال جديدة بهذا المحدد، ويمكنك أرشفته لاحقًا.' :
+          'سيبقى المحدد في الأرشيف للقراءة مع جميع روابطه. لن تتمكن من تعديله بعد الأرشفة.'}</p>
+        {openChildren.length > 0 ? <div className="grid gap-2">
+          <p role="alert" className="font-semibold">أغلق الفروع المفتوحة أولًا ثم عُد إلى هذا الموضوع.</p>
+          <ul className="max-h-40 overflow-y-auto">{openChildren.map(child => <li key={child.id}>
+            <InternalLink path={location(child.id)} navigate={navigate}
+              className="inline-flex min-h-11 items-center wrap-anywhere font-bold text-blue-700 underline">{child.title}</InternalLink>
+          </li>)}</ul>
+        </div> : confirm === 'CLOSED' && <div className="grid gap-2">
           <p>{topic?.children.length || 0} فروع · {(topic?.totals ?? detail.data.totals).linked} روابط · {overdue} متأخرة دون استثناء موثّق</p>
-          <label>مسؤول المتابعة<select className={field} value={followUp || item.followUpId || ''} onChange={e => setFollowUp(e.target.value)}>
+          <label>مسؤول المتابعة{overdue ? ' (مطلوب)' : ' (اختياري)'}<select className={field} disabled={busy} required={overdue > 0} value={responsible || ''} onChange={e => setFollowUp(e.target.value)}>
             <option value="">اختر مسؤولًا</option>
             {staff.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
           </select></label>
-          {overdue > 0 && <label>سبب الإغلاق رغم التأخير<textarea className={field} maxLength={1000} value={closureReason} onChange={e => setClosureReason(e.target.value)} /></label>}
-          {overdue > 0 && (!closureReason.trim() || !(followUp || item.followUpId)) && <p role="status" className="text-amber-900">اختر مسؤول المتابعة واكتب سبب الإغلاق قبل التأكيد.</p>}
+          {overdue > 0 && <label>سبب الإغلاق رغم التأخير<textarea className={field} disabled={busy} required maxLength={1000} value={closureReason} onChange={e => setClosureReason(e.target.value)} /></label>}
+          {missingException && <p role="status" className="text-amber-900">اختر مسؤول المتابعة واكتب سبب الإغلاق قبل التأكيد.</p>}
         </div>}
+        {error && <p role="alert" className="font-semibold text-rose-700">{error}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy || confirm === 'CLOSED' && overdue > 0 && (!closureReason.trim() || !(followUp || item.followUpId))} className={button} onClick={async () => {
+          {needsReload || openChildren.length > 0 ?
+            <button type="button" className={primary} onClick={() => { closePrompt(); if (!needsReload) detail.reload(); }}>إعادة تحميل المحدد</button> :
+          <button type="button" disabled={busy || missingException} className={primary + ' disabled:opacity-50'} onClick={async () => {
             setBusy(true);
             setError('');
             try { await update({ state: confirm, ...(confirm === 'CLOSED' && {
-              followUpId: followUp || item.followUpId, closureReason: overdue ? closureReason.trim() : undefined,
+              followUpId: followUp || (overdue ? item.followUpId : undefined), closureReason: overdue ? closureReason.trim() : undefined,
             }) }); }
-            catch (reason) { setError(errorText(reason)); }
+            catch (reason) {
+              setError(errorText(reason));
+              setNeedsReload(reason instanceof ApiError && [403, 404, 409, 422].includes(reason.status));
+            }
             finally { setBusy(false); }
-          }}>تأكيد</button>
-          <button type="button" disabled={busy} className={button} onClick={() => { setConfirm(undefined); setClosureReason(''); setFollowUp(''); setError(''); }}>إلغاء</button>
+          }}>{busy ? 'جارٍ الحفظ…' : confirm === 'CLOSED' ? 'تأكيد الإغلاق' : 'تأكيد الأرشفة'}</button>}
+          <button type="button" disabled={busy} className={button} onClick={closePrompt}>إلغاء</button>
         </div>
-      </div>}
+        </div>
+      </Modal>, document.body)}
       {editing && hasOpenManagement && <div className="border-t border-slate-200 pt-4">
         <WorkFocusForm catalog={catalog} focusId={item.id} initial={draftOf(item)} onSave={update} onReload={detail.reload} onCancel={() => setEditing(false)} />
       </div>}
