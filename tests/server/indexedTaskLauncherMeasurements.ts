@@ -88,6 +88,11 @@ export function measureSaveIngress(db: NewsroomDatabase) {
           transit: start-stamp.sentAt, server: end-start,
           admission: writer-start, business: written-writer, response: end-written, finishOffset: stamp.end-end};
       });
+      // Compute this after the timed run. Distinguish actual read overlap from
+      // slow commits, including on the exact request at the acceptance boundary.
+      const reference = (phase: string) => p95(pairs.filter(r => r.phase === phase).map(r => r.total));
+      const primaryLimit = reference('save-only') * 1.1;
+      const independentLimit = reference('separate-control') * 1.1;
       return Object.fromEntries(['save-only','incumbent','indexed','separate-control','separate-mixed'].map(phase => {
         const records = pairs.filter(record => record.phase === phase);
         if (!records.length) throw new Error('Missing write phase');
@@ -95,6 +100,9 @@ export function measureSaveIngress(db: NewsroomDatabase) {
         // to a sum of unrelated percentiles. No payloads or user identifiers.
         const tail = records.slice().sort((a,b) => a.total - b.total).slice(Math.ceil(records.length * .95)-1);
         const stages = ['before','admission','business','response','finishOffset','total'] as const;
+        const boundary = tail[0];
+        const limit = phase.startsWith('separate-') ? independentLimit : primaryLimit;
+        const above = records.filter(r => r.total > limit);
         const grouped = Object.fromEntries(stages.map(key => {
           const values = tail.map(s => s[key]);
           return [key, Number((values.reduce((a,b)=>a+b,0) / values.length).toFixed(3))];
@@ -102,6 +110,9 @@ export function measureSaveIngress(db: NewsroomDatabase) {
         const previous: Record<string, number> = { 'save-only': 0, incumbent: 0, indexed: 0 };
         for (const { previous: name = 'none' } of tail) previous[name] = (previous[name] ?? 0) + 1;
         return [phase, {n: records.length, slowest: {count: tail.length, meanMs: grouped, previous},
+          atP95: { total: boundary.total, pendingSearch: boundary.pendingSearch, previous: boundary.previous,
+            stagesMs: Object.fromEntries(stages.map(k => [k, Number(boundary[k].toFixed(3))])) },
+          aboveReference: { limitMs: limit, count: above.length, overlapping: above.filter(r => r.pendingSearch).length },
           overlappingSaves: records.filter(s=>s.pendingSearch).length,
           minReadersAtIngress: Math.min(...records.map(s => s.httpReaders)),
           fullBursts: records.filter(s => s.httpReaders === 50).length,

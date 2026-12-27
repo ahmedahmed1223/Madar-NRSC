@@ -224,6 +224,8 @@ async function measure(seed: 'legacy' | 'aligned') {
       expect(candidate.search.n).toBe(ownerCount * rounds);
       expect(candidate.save.n).toBe(rounds);
       expect(control.n).toBe(rounds);
+      expect(phases['save-only'].atP95.total).toBe(control.p95);
+      expect(phases.indexed.atP95.total).toBe(candidate.save.p95);
       expect(phases['save-only'].minReadersAtIngress).toBe(0);
       expect(phases.indexed.minReadersAtIngress).toBe(ownerCount);
       expect(phases.indexed.fullBursts).toBe(rounds);
