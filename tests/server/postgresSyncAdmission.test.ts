@@ -76,8 +76,10 @@ pgTest('reads role order, live user and settings together and reauthorizes a pen
 pgTest.each([
   { change: 'password-reset', flag: 1 },
   { change: 'credential-removal', flag: null },
-])('$change after admission blocks the indexed writer', async ({ change, flag }) => {
-  const { db, app, close } = await createTestServer({ EXPERIMENTAL_ASSIGNED_TASK_SEARCH: 'true' });
+].flatMap(scenario => ['training', 'rollout'].map(profile => ({ ...scenario, profile }))))(
+'$change after admission blocks the indexed writer in $profile', async ({ change, flag, profile }) => {
+  const { db, app, close } = await createTestServer(profile === 'training'
+    ? { EXPERIMENTAL_ASSIGNED_TASK_SEARCH: 'true' } : { MADAR_TASK_SEARCH_PERCENT: '100' });
   try {
     const agent = await loginAgent(app, 'admin@akhbar.tv');
     const id = db.findUserIdByEmail('admin@akhbar.tv')!;
@@ -98,6 +100,23 @@ pgTest.each([
     expect(db.getRow('tasks', taskId)).toBeNull();
     expect(check().mustChangePassword).toBe(flag);
     expect(db.syncAccessRows(id).mustChangePassword).toBeUndefined();
+  } finally { close(); }
+});
+
+pgTest.each(['0','100'])('only batches enrolled task upserts within a mixed sync at %s percent', async percent => {
+  const { db, app, close } = await createTestServer({ MADAR_TASK_SEARCH_PERCENT: percent });
+  try {
+    const agent = await loginAgent(app, 'admin@akhbar.tv');
+    const dispatch = vi.spyOn(db, 'dispatchBusiness');
+    const id = 'staged-save';
+    const ops = [task(id), { c: 'news', id: 'staged-news', op: 'upsert',
+      d: { id: 'staged-news', title: 'خبر الاختبار', stationId: 'gaza', status: 'DRAFT' } },
+      { c: 'tasks', id, op: 'delete', baseV: 1 }];
+    const result = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops }).expect(200);
+    expect(result.body.results[0]).toMatchObject({ ok: true, row: { v: 1 } });
+    expect(dispatch.mock.calls.map(([request]) => 'command' in request && request.experimentalTaskSync))
+      .toEqual([percent === '100', false, false]);
+    expect(result.body).toMatchObject({ rev: db.currentRev(), dbId: db.dbId });
   } finally { close(); }
 });
 

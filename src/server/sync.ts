@@ -6,6 +6,7 @@ import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
 import { passwordPolicySnapshot } from './accountSecurity';
+import { taskSearchCohort } from './taskSearchRollout';
 import { BusinessWriteError, sessionChanged, type AccountCredentials, type BusinessCommand, type BusinessResult } from './postgres/businessCommands';
 import { executeBusiness, type Operations } from './postgres/businessOperations';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
@@ -121,7 +122,8 @@ export function createRevCoalescer(flush: (rev: number, collections?: Collection
 
 export class SyncService {
   constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }, private taskBlockedLedger = false,
-    private readonly experimentalTaskSync = false, private readonly graphicsStudioDrafts = false) {}
+    private readonly experimentalTaskSync = false, private readonly graphicsStudioDrafts = false,
+    private readonly taskSearchPercent = 0) {}
 
   personalWorkspace(auth: AuthContext) {
     const read = (collection: 'personalTasks' | 'personalNotes') => this.db.listPrivateRecords(collection, auth.user.id)
@@ -923,8 +925,14 @@ export class SyncService {
   }
 
   async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
+    // Choose from the authenticated writer, never from a search socket or
+    // client-provided scope. Keep the same queue, session locks and receipts.
+    const taskOp = command.kind === 'sync' ? (command.input as BusinessCommand<'sync'>['input']).op : undefined;
+    const stagedTaskSave = taskOp?.c === 'tasks' && taskOp.op === 'upsert' &&
+      taskSearchCohort(auth.user.id, this.taskSearchPercent);
     const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia,
-      taskBlockedLedger: this.taskBlockedLedger, experimentalTaskSync: this.experimentalTaskSync && command.kind === 'sync',
+      taskBlockedLedger: this.taskBlockedLedger, experimentalTaskSync: (this.experimentalTaskSync && command.kind === 'sync') ||
+        stagedTaskSave,
       graphicsStudioDrafts: this.graphicsStudioDrafts };
     const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
       : executeBusiness(this.db, this, request);

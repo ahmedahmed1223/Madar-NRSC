@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { taskSearchCohort } from './taskSearchRollout';
 import type { NextFunction, Request, Response } from 'express';
 import type { SystemSettings, User } from '../types/index';
 import { computeEffectivePermissions, evaluatePermission, findUserRole, RoleDefinition, DEFAULT_ROLE_DEFINITIONS } from '../shared/rbac';
@@ -247,8 +248,9 @@ export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
       db.deleteSession(sessionId);
       return next();
     }
-    const sync = !config.isProduction && config.experimentalAssignedTaskSearch &&
-      req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/sync';
+    const sync = req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/sync' &&
+      ((!config.isProduction && config.experimentalAssignedTaskSearch) ||
+        (db.engine === 'postgresql' && taskSearchCohort(session.userId, config.taskSearchPercent)));
     const { user, authorize } = sessionProfile(db, session.userId, sessionId, sync);
     if (!user || user.isActive === false || user.deletedAt) {
       db.deleteSession(sessionId);

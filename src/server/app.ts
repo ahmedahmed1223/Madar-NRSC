@@ -237,14 +237,14 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
 }) {
   const app = express();
   initializeTrashRetention(db);
-  // The training profile also exercises the supervisor reader and a separate
-  // sync implementation. Neither is enabled by the production read rollout.
+  // The supervisor reader and broad sync pilot remain restricted to training.
   const rehearsal = !config.isProduction && config.experimentalAssignedTaskSearch && db.engine === 'postgresql';
   const staged = !rehearsal && db.engine === 'postgresql' && config.taskSearchPercent > 0;
   const indexedSearch = rehearsal || staged;
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
     config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined,
-    config.experimentalTaskBlockedLedger, rehearsal, config.experimentalGraphicsStudioDrafts);
+    config.experimentalTaskBlockedLedger, rehearsal, config.experimentalGraphicsStudioDrafts,
+    staged ? config.taskSearchPercent : 0);
   const updates = createAppUpdates(config.updates, db);
   const broadcastActive = () => db.listCollection('onAir').some(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(String(row.d?.status)));
   let draining = false;
@@ -943,7 +943,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     const finish = searchSaveGate?.startWrite();
     try {
       const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
-      const markers = rehearsal ? db.syncResponseMetadata() : { rev: db.currentRev(), dbId: db.dbId };
+      const markers = indexedSearch ? db.syncResponseMetadata() : { rev: db.currentRev(), dbId: db.dbId };
       res.json({ success: true, ...markers, results });
     } finally {
       // Give the write response a turn to flush before waking a burst of
