@@ -6,7 +6,7 @@ import { normalizeTaskStatus } from './taskWorkflow';
 import { hasStationScopeRestriction, stationGroupsOf, stationScope, stationsOf, type Station, type StationGroup } from './stations';
 
 /** Evaluate the department and station recorded at submission, even if the employee moves later. */
-export function canManageWorkLogScope(
+function overseesWorkLogScope(
   auth: { user: User; can: (permission: string) => boolean },
   scope: Pick<WorkLogReportEntry, 'departmentId' | 'stationId'>,
   departments: readonly Department[],
@@ -31,6 +31,11 @@ export function canManageWorkLogScope(
     !!stationId && departmentMemberStation(user.stationId, department, departments) === stationId;
 }
 
+/** Account actions never establish supervision. Configuration keeps its own policy. */
+export function canManageWorkLogScope(...args: Parameters<typeof overseesWorkLogScope>): boolean {
+  return args[0].can('workLog.view') && overseesWorkLogScope(...args);
+}
+
 export const CHILD_WORK_LOG_VIEW = 'workLog.view_child_approved';
 export const CHILD_WORK_LOG_APPROVE = 'workLog.approve_child';
 export const CHILD_WORK_LOG_EDIT = 'workLog.edit_child';
@@ -44,7 +49,7 @@ export function directChildWorkLogDepartment(
   settings?: Parameters<typeof canManageWorkLogScope>[3],
 ): Department | undefined {
   const actor = auth.user;
-  if (!actor.isActive || actor.deletedAt || !auth.can(CHILD_WORK_LOG_VIEW) || assignedWorkOnly(auth.can) ||
+  if (!actor.isActive || actor.deletedAt || !auth.can('workLog.view') || !auth.can(CHILD_WORK_LOG_VIEW) || assignedWorkOnly(auth.can) ||
       entry.employeeId === actor.id || !entry.stationId) return;
   const child = departments.find(item => item.id === entry.departmentId && !item.archived);
   if (!child?.headUserId || child.headUserId === actor.id || !child.parentId || child.parentId === child.id) return;
@@ -68,8 +73,8 @@ export function cgWorkDecision(
       !auth.can('tasks.view') || assignedWorkOnly(auth.can) || !task.departmentId ||
       !canManageWorkLogScope(auth, { departmentId: task.departmentId, stationId: task.stationId }, departments, settings)) return;
   const status = normalizeTaskStatus(task.status);
-  if (status === 'IN_REVIEW' && task.cgEvidence.manual) return 'approve';
-  if (status === 'COMPLETED' && task.completedAt) return 'reopen';
+  if (status === 'IN_REVIEW' && task.cgEvidence.manual && auth.can('workLog.approve')) return 'approve';
+  if (status === 'COMPLETED' && task.completedAt && auth.can('workLog.return')) return 'reopen';
 }
 
 export function managesWorkLogFamilies(user: User): boolean {
@@ -83,11 +88,12 @@ export function workLogDepartments(
   settings: Parameters<typeof canManageWorkLogScope>[3],
   configuration = false,
 ): Department[] {
+  if (!configuration && !auth.can('workLog.view')) return [];
   return departments.filter(department => {
     if (department.archived && configuration) return false;
     const stations = departmentStationIds(department, departments) ?? stationsOf(settings).map(item => item.id);
     if (configuration && (auth.user.role === 'ADMIN' || auth.user.role === 'SUPER_ADMIN')) return true;
-    const allows = (stationId: string) => canManageWorkLogScope(auth, { departmentId: department.id, stationId }, departments, settings);
+    const allows = (stationId: string) => overseesWorkLogScope(auth, { departmentId: department.id, stationId }, departments, settings);
     return configuration ? stations.length > 0 && stations.every(allows) : stations.some(allows);
   });
 }

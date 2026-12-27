@@ -3,7 +3,7 @@ import { AlertTriangle, Check, ChevronDown, LockKeyhole, Minus, RotateCcw, Save,
 import { confirmDialog } from '../../services/dialogs';
 import { dataStore } from '../../services/dataStore';
 import { apiFetch } from '../../services/http';
-import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS, departmentGrantAllowed, findUserRole, isRestrictionPermission, PERMISSION_CATEGORIES, permissionDepartments, resolvePermission, type RoleDefinition } from '../../shared/rbac';
+import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS, departmentGrantAllowed, findUserRole, isRestrictionPermission, PERMISSION_CATEGORIES, permissionDepartments, resolvePermission, ROLE_PERMISSIONS, type RoleDefinition } from '../../shared/rbac';
 import { departmentOptionLabel, findDepartmentId } from '../../shared/departments';
 import { stationsOf } from '../../shared/stations';
 import { apiService } from '../../services/api';
@@ -230,10 +230,10 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
     }
   }, [targetOptions, targetId]);
 
-  const visiblePermissions = useMemo(() => ALL_PERMISSIONS.filter(permission =>
+  const visiblePermissions = useMemo(() => (kind === 'user' ? ALL_PERMISSIONS : ROLE_PERMISSIONS).filter(permission =>
     (category === 'ALL' || permission.category === category) &&
     matchesQuery(query, permission.nameAr, permission.nameEn, permission.code, permission.description, accessKeywords(permission.code))
-  ), [query, category]);
+  ), [query, category, kind]);
 
   const selectedPermission = visiblePermissions.find((item) => item.code === selectedCode) ?? visiblePermissions[0];
   useEffect(() => {

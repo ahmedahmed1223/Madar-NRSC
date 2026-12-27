@@ -45,6 +45,20 @@ it('projects approved manual achievements only within work-log, department and s
     const own = await logs(worker);
     expect(own.some((item: { userId: string }) => item.userId !== member.id)).toBe(false);
     expect(own.some((item: { ref: { id: string } }) => item.ref.id === 'member-approved')).toBe(true);
+    const canExportLogs = async () => (await manager.get('/api/v1/data/workload-summary').expect(200)).body.canExportWorkLog;
+    expect(await canExportLogs()).toBe(true);
+    const managerRow = db.getRow('users', head.id)!;
+    const setOverrides = (...overrides: string[]) => db.writeRow('users', head.id, {
+      ...managerRow.d, customPermissions: [...managerRow.d.customPermissions, ...overrides],
+    }, managerRow.p, null);
+    setOverrides('!workLog.export');
+    expect(await canExportLogs()).toBe(false);
+    expect(await logs(manager)).toEqual(rows);
+    setOverrides('!workLog.view', 'workLog.export');
+    expect(await canExportLogs()).toBe(false);
+    expect((await logs(manager)).map((item: { ref: { id: string } }) => item.ref.id)).toEqual(['head-approved']);
+    setOverrides();
+    expect(await canExportLogs()).toBe(true);
     db.writeRow('settings', 'singleton', { ...config, moduleAccess: { tasks: { mode: 'disabled' } } }, settings.p, null);
     expect(await logs(manager)).toEqual([]);
     expect(await logs(worker)).toEqual([]);

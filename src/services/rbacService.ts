@@ -133,6 +133,7 @@ export class RbacService {
     if (nav === 'work-log' || nav === 'work-log-settings' || nav === 'work-log-reports') {
       if (!this.hasPermission(user, 'tasks.view')) return false;
       if (nav === 'work-log') return this.canOpenScreen(user, 'tasks');
+      if (nav === 'work-log-reports' && !this.hasPermission(user, 'workLog.view')) return false;
       const settings = dataStore.get<SystemSettings | null>(COLLECTIONS.settings.storageKey, null);
       const configuration = nav === 'work-log-settings';
       return (configuration && managesWorkLogFamilies(user)) ||

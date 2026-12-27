@@ -17,6 +17,7 @@ type Props = {
   employees: { employeeId: string; name: string }[];
   stations: { id: string; name: string }[];
   applied: string;
+  canExport: boolean;
 };
 const grouping = [
   { id: 'departments', label: 'حسب القسم' }, { id: 'employees', label: 'حسب الموظف' },
@@ -26,7 +27,7 @@ const trend = { days: 'حسب اليوم', weeks: 'حسب الأسبوع', month
 const count = new Intl.NumberFormat('ar', { maximumFractionDigits: 2 });
 const action = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 font-semibold text-blue-800 hover:bg-blue-50';
 
-export function WorkLogReportResults({ report, departments, templates, employees, stations, applied }: Props) {
+export function WorkLogReportResults({ report, departments, templates, employees, stations, applied, canExport }: Props) {
   const { style: uiStyle } = useUiStyle();
   const [selection, setSelection] = useState('days');
   const [numericMetric, setNumericMetric] = useState<'sum' | 'average'>('sum');
@@ -119,14 +120,14 @@ export function WorkLogReportResults({ report, departments, templates, employees
           <option value="sum">المجموع</option><option value="average">المتوسط</option>
         </select>
       </label>}
-      <div className="flex flex-wrap gap-2">
+      {canExport && <div className="flex flex-wrap gap-2">
         <WorkLogExcelExport key={applied} applied={applied} fields={report.excelFields ?? []} nameOfDepartment={nameOfDepartment} />
         <button type="button" className={action} onClick={exportResults}><Download size={16} aria-hidden="true" />تصدير CSV</button>
         <button type="button" className={action} onClick={() => previewWorkspacePage('تقرير سجل العمل', printable.current)}>
           <Printer size={16} aria-hidden="true" />معاينة الطباعة
         </button>
         <p className="basis-full text-xs leading-5 text-slate-600">يشمل Excel تفاصيل الإنجازات والحقول المخصصة، ويعرض CSV ملخص التحليل الحالي وتفاصيل المواد والحركات.</p>
-      </div>
+      </div>}
     </div>
     <section ref={printable} dir="rtl" aria-label="نتائج تقرير سجل العمل" className="grid min-w-0 gap-3 bg-white py-2">
       <h3 className="text-base font-bold">نتائج تقرير سجل العمل</h3>

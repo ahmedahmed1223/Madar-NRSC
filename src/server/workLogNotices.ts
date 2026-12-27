@@ -15,7 +15,7 @@ export function notifyWorkLogReviewers(db: NewsroomDatabase, scope: ReviewScope,
   const eligible = (user: User) => {
     if (user.id === scope.employeeId || user.isActive === false || user.deletedAt) return false;
     const auth = buildAuthContext(db, user, '');
-    return auth.can('tasks.view') && moduleAllowed(auth, 'tasks', scope.stationId) &&
+    return auth.can('tasks.view') && (auth.can('workLog.approve') || auth.can('workLog.return')) && moduleAllowed(auth, 'tasks', scope.stationId) &&
       canManageWorkLogScope(auth, scope, departments, settings);
   };
   const head = headId ? db.getRow('users', headId)?.d as User | undefined : undefined;

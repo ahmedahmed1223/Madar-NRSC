@@ -50,6 +50,27 @@ it('does not enable direct-child work-log access on normal default roles', () =>
     expect(role.permissions).not.toEqual(expect.arrayContaining([expect.stringMatching(/^workLog\.(view_child_approved|approve_child|edit_child|return_child)$/)]));
 });
 
+it('intersects delegated child actions with the account restrictions and cannot replace child delegation with a normal grant', async () => {
+  const delegated = [viewFlag, approveFlag, editFlag, returnFlag];
+  const f = await fixture([...delegated, '!workLog.approve', '!workLog.correct']);
+  try {
+    const row = f.entry('limited-child');
+    const review = api + '/entries/' + row.id + '/review';
+    const edit = api + '/child-achievements/' + row.id + '/edit';
+    const list = () => f.manager.get(api + '/child-achievements');
+    expect((await list().expect(200)).body.items[0]).toMatchObject({ canApprove: false, canReturn: true, canEdit: false });
+    await f.manager.post(review).set(headers).send({ status: 'approved', note: 'مراجعة', version: row.v }).expect(403);
+    await f.manager.get(edit).expect(404);
+    await f.manager.patch(edit).set(headers).send({ version: row.v, reason: 'تصحيح', values: { summary: 'التعديل' } }).expect(404);
+    f.changeFlags([...delegated, '!workLog.view']);
+    await list().expect(403);
+    f.changeFlags(['workLog.view', 'workLog.approve', 'workLog.correct', 'workLog.return']);
+    await list().expect(403);
+    await f.manager.post(review).set(headers).send({ status: 'returned', note: 'مراجعة', version: row.v }).expect(404);
+    expect(f.db.getRow('workLogEntries', row.id)?.v).toBe(row.v);
+  } finally { f.close(); }
+});
+
 it('returns only minimal authorized approved entries unless both privileges are present; keeps regular reports isolated', async () => {
   const f = await fixture([]);
   try {

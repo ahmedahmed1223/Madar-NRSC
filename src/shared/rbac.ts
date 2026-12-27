@@ -97,6 +97,28 @@ export const PERMISSION_CATEGORIES: { key: PermissionCategory; labelAr: string; 
   },
 ];
 
+// Action switches only. The work-log API separately evaluates the recorded
+// department, station, delegated oversight and prohibition on self-review.
+const workLogActions: PermissionDefinition[] = [
+  { code: 'workLog.view', nameAr: 'عرض سجلات العمل ضمن الإشراف', nameEn: 'View supervised work logs',
+    description: 'متابعة إنجازات الموظفين داخل نطاق الإشراف الحالي. يبقى السجل الشخصي متاحًا عند المنع.',
+    category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'MEDIUM' },
+  { code: 'workLog.approve', nameAr: 'اعتماد الإنجازات', nameEn: 'Approve work logs',
+    description: 'اعتماد إنجازات الآخرين المعلّقة داخل نطاق المتابعة.',
+    category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
+  { code: 'workLog.return', nameAr: 'إرجاع الإنجازات للتعديل', nameEn: 'Return work logs for changes',
+    description: 'إعادة الإنجاز إلى الموظف مع توضيح سبب الإرجاع.',
+    category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
+  { code: 'workLog.correct', nameAr: 'تصحيح الإنجازات', nameEn: 'Correct work logs',
+    description: 'تصحيح الإنجازات ونقلها بين الأقسام المسموح بها ضمن المحطة المسجّلة.',
+    category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
+  { code: 'workLog.export', nameAr: 'تصدير تقارير سجل العمل', nameEn: 'Export work log reports',
+    description: 'تصدير إنجازات الموظفين في نطاق المتابعة فقط.',
+    category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
+];
+const workLogActionCodes = new Set(workLogActions.map(p => p.code));
+export const isWorkLogAccountAction = (code: string) => workLogActionCodes.has(code);
+
 export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { code: 'announcements.publish', nameAr: 'نشر التعاميم والإعلانات', nameEn: 'Publish Announcements', description: 'نشر تعميم رسمي ومتابعة تأكيد الاطلاع على التعاميم المنشورة بواسطتك', category: 'ADMINISTRATION', categoryNameAr: 'الإدارة والتعاميم', riskLevel: 'HIGH' },
   { code: 'handover.view', nameAr: 'قراءة تسليم الوردية', nameEn: 'View Shift Handover', description: 'قراءة التسليم للقسم أو الوردية المعيّنة والاستلام الصريح', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'LOW' },
@@ -447,6 +469,7 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     categoryNameAr: 'المهام التحريرية',
     riskLevel: 'MEDIUM',
   },
+  ...workLogActions,
   {
     code: 'workLog.view_child_approved',
     nameAr: 'عرض إنجازات الأقسام الفرعية المباشرة',
@@ -880,6 +903,8 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   },
 ];
 
+export const ROLE_PERMISSIONS = ALL_PERMISSIONS.filter(p => !isWorkLogAccountAction(p.code));
+
 export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
   {
     id: 'role-super-admin',
@@ -891,7 +916,7 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     badgeBg: 'bg-red-50 text-red-700 border-red-200',
     badgeText: 'مدير النظام العام',
     isSystemRole: true,
-    permissions: ALL_PERMISSIONS.map((p) => p.code),
+    permissions: ROLE_PERMISSIONS.map((p) => p.code),
   },
   {
     id: 'role-support-services',
@@ -916,7 +941,7 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     badgeBg: 'bg-purple-50 text-purple-700 border-purple-200',
     badgeText: 'مدير الأخبار',
     isSystemRole: true,
-    permissions: ALL_PERMISSIONS.filter((p) => !['system.database_manage', AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION, 'media.graphics_approve', 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child', 'workLog.edit_child', 'workLog.return_child'].includes(p.code)).map((p) => p.code),
+    permissions: ROLE_PERMISSIONS.filter((p) => !['system.database_manage', AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION, 'media.graphics_approve', 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child', 'workLog.edit_child', 'workLog.return_child'].includes(p.code)).map((p) => p.code),
   },
   {
     id: 'role-editor',
@@ -1383,7 +1408,8 @@ export interface PermissionDecision {
 }
 
 export const departmentGrantAllowed = (code: string) =>
-  !code.startsWith('users.') && !code.startsWith('system.') && !code.startsWith('audit.') && code !== 'cards.manage_shared_templates';
+  !isWorkLogAccountAction(code) && !code.startsWith('users.') && !code.startsWith('system.') &&
+  !code.startsWith('audit.') && code !== 'cards.manage_shared_templates';
 
 /**
  * Flags that restrict scope instead of granting an action. Their absence means "unrestricted",
@@ -1430,11 +1456,20 @@ export function resolvePermission(user: PermissionSubject | undefined | null, pe
   }
   const denied = chain.find(d => d.permissionOverrides?.includes(`!${permissionCode}`));
   if (denied) return { allowed: false, source: 'department-deny', label: `منع من قسم ${denied.name}`, departmentId: denied.id };
+  // Existing roles predate the five switches. An unset switch preserves the
+  // previous operation within the very same scope, including for inherited heads.
+  const workLogAction = isWorkLogAccountAction(permissionCode);
+  if (workLogAction) {
+    const prerequisite = permissionCode === 'workLog.view' ? 'tasks.view' : 'workLog.view';
+    const visibility = resolvePermission(user, prerequisite, roles, departments);
+    if (!visibility.allowed) return visibility;
+  }
   if (user.customPermissions?.includes(permissionCode)) return { allowed: true, source: 'user-grant', label: 'منح خاص بالمستخدم' };
   const granted = departmentGrantAllowed(permissionCode) && chain.find(d => d.permissionOverrides?.includes(permissionCode));
   if (granted) return { allowed: true, source: 'department-grant', label: `منح من قسم ${granted.name}`, departmentId: granted.id };
   const role = findUserRole(user, roles);
   const allowed = !!role?.permissions?.includes(permissionCode);
+  if (workLogAction && !allowed) return { allowed: true, source: 'role', label: 'موروث ضمن نطاق الإشراف الحالي فقط' };
   return { allowed, source: allowed ? 'role' : 'none', label: allowed ? `من الدور: ${role!.nameAr}` : 'غير ممنوحة في الإعداد الأساسي' };
 }
 

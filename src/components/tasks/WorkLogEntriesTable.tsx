@@ -12,6 +12,7 @@ import { appLocale } from '../../shared/dateFormat';
 import { stationWall } from '../../shared/stationTime';
 import type { CompletedWorkLogItem } from '../../shared/workLogCompletedWork';
 import type { RecordEntry } from './WorkLogPanel';
+import type { workLogActions } from './workLogActions';
 import { WORK_LOG_ROW_LABELS, WORK_LOG_SEARCH_LIMIT, moveWorkLogMonth, workLogClock, workLogPeriodBounds,
   type WorkLogPage, type WorkLogPageSize, type WorkLogPeriod, type WorkLogSort } from '../../shared/workLogListFilters';
 import { apiFetch } from '../../services/http';
@@ -66,7 +67,7 @@ function subscribeToWorkLogLayout(update: () => void) {
 }
 
 export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone, reportRange,
-  originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, onDeleteMany, busy, bulkDisabled, actions, initialEntryId }: {
+  originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, onDeleteMany, busy, bulkDisabled, actions, initialEntryId, entryActions }: {
   employeeId?: string;
   reportRange?: { from: string; to: string; reset: (all: boolean) => void };
   initialEntryId?: string | null;
@@ -80,6 +81,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   linkedWork: (entry: RecordEntry) => { path: string; label: string } | undefined;
   onOpenLink: (path: string) => void;
   renderDetails: (entry: RecordEntry) => ReactNode;
+  entryActions: ReturnType<typeof workLogActions>['entry'];
   onEdit: (entry: RecordEntry) => void;
   onDelete: (entry: RecordEntry, title: string) => void;
   onDeleteMany: (entries: RecordEntry[]) => Promise<void>;
@@ -337,10 +339,11 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         const statusStyle = statuses[row.status];
         const linked = row.linkable && row.entry ? linkedWork(row.entry) : undefined;
         const path = row.linkable && row.completion && originalPath(row.completion);
-        const needsReview = row.entry?.canReview && row.status === 'pending';
+        const allowed = entryActions(row.entry);
+        const needsReview = allowed.approve || allowed.return;
         const actionLabel = needsReview ? 'مراجعة' : 'التفاصيل';
         const isExpanded = expanded === row.key;
-        const canCorrect = showReviewFilter && row.entry?.canCorrect;
+        const canCorrect = showReviewFilter && allowed.correct;
         const editLabel = canCorrect ? 'تصحيح الإنجاز' : 'تعديل الإنجاز';
         const activityClock = workLogClock(row.activityAt, zone);
         const timestamp = <><time dateTime={row.workDate}>{arabicDate(row.workDate)}</time>
