@@ -60,7 +60,16 @@ for (const [name, login, role] of roles) {
       await sizeSweep(page,'11',async width=>{
         await expect(ai).toHaveAccessibleName(/محادثة عامة/);
         await expect(editor).toContainText('للنص');
-        await expect(page.locator('[data-ai-tools] summary')).toHaveCount(1);
+        const trigger = page.locator('[data-ai-tools] summary');
+        await trigger.click();
+        const menu = page.locator('[data-ai-tools] ul');
+        await expect(menu).toBeVisible();
+        const rect = await menu.boundingBox();
+        expect(rect!.x).toBeGreaterThanOrEqual(0);
+        expect(rect!.x + rect!.width).toBeLessThanOrEqual(width);
+        await menu.getByRole('button', {name:/اقتراح الشارات/}).click({trial:true});
+        await trigger.click();
+        await expect(menu).toBeHidden();
         await expect(page.locator('.editor-text-actions > [role="group"]')).toHaveCount(0);
         await editor.click({trial:true});
         if (role === 'EDITOR') await page.screenshot({path:info.outputPath('tools-'+width+'.png')});

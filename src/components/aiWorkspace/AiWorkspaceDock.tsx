@@ -916,7 +916,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					}}
 				>
 					<MessageSquarePlus aria-hidden="true" size={21} />
-					<span>مساعد مدار العام</span>
+					<span>مساعد عام</span>
 				</button>
 				{visiblePosition && resetPosition && (
 					<button

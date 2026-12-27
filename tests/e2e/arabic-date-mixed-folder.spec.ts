@@ -12,9 +12,18 @@ test('MDR-021 preserves native calendar editing and the entire mixed-direction d
     await calendar.fill('2026-12-19');
     await calendar.blur();
     await expect(calendar).toHaveValue('2026-12-19');
-    await expect(calendar.locator('..').locator('bdi')).toContainText('ديسمبر');
+    const display = calendar.locator('..').locator('bdi');
+    await expect(display).toBeVisible();
+    await expect(display).toHaveAttribute('data-calendar-label', '19/12/2026');
+    await expect(display).toHaveAttribute('dir', 'ltr');
     await calendar.focus();
+    await expect(calendar).toBeFocused();
+    await calendar.press('ArrowRight');
     await expect(calendar).toHaveCSS('opacity', '1');
+    await expect(display).toHaveCount(0);
+    await calendar.blur();
+    await expect(calendar).toHaveValue('2026-12-19');
+    await expect(display).toHaveAttribute('data-calendar-label', '19/12/2026');
     const endpoint = '**/api/v1/storage/destinations';
     await page.route(endpoint, route => route.fulfill({ json: { data: [{
       id: 'test', label: 'وجهة تجريبية', provider: 'gdrive', root: '', writable: true, binding: 'fixture',

@@ -141,7 +141,7 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
       </div>
 
       {/* Broadcast Helper Tools */}
-      <div className="editor-text-actions flex flex-wrap items-center gap-1.5">
+      <div className="editor-text-actions relative flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
       {canUseEditorialAi && !isMidone && <AssistantEntry />}
       {canUseEditorialAi && (
         <button type="button" aria-expanded={assistantOpen} onClick={onOpenAiCopilot} disabled={!canEditContent || saving}
@@ -152,11 +152,11 @@ export const NewsBroadcastToolsBar: React.FC<NewsBroadcastToolsBarProps> = ({
         </button>
       )}
       {canUseEditorialAi && (onOpenAiTool || (isMidone && openAssistantMode)) && (
-        <details ref={aiToolsRef} onToggle={(event) => setAiToolsOpen(event.currentTarget.open)} className="relative min-w-0" data-ai-tools>
+        <details ref={aiToolsRef} onToggle={(event) => setAiToolsOpen(event.currentTarget.open)} className="min-w-0" data-ai-tools>
           <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
             <Wand2 className="size-4 text-blue-700" aria-hidden="true" /> أدوات النص
           </summary>
-          <ul className="absolute start-0 z-20 mt-1 w-72 max-w-[calc(100vw-2rem)] space-y-0.5 rounded-lg border border-slate-200 bg-white p-1 shadow-lg" aria-label="أدوات الذكاء الاصطناعي">
+          <ul className="absolute start-0 z-20 mt-1 max-h-[60dvh] w-72 max-w-full space-y-0.5 overflow-y-auto overscroll-contain rounded-lg border border-slate-200 bg-white p-1 shadow-lg" aria-label="أدوات الذكاء الاصطناعي">
             {isMidone && openAssistantMode && <>
               <li>
                 <button type="button" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); openAssistantMode('free'); }}
