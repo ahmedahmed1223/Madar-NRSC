@@ -6,7 +6,8 @@
  */
 
 export type Digits = 'latn' | 'arab';
-export type Calendar = 'gregory' | 'islamic-umalqura';
+export const DISPLAY_CALENDARS = ['gregory', 'islamic-umalqura', 'system'] as const;
+export type Calendar = typeof DISPLAY_CALENDARS[number];
 export type HourCycle = 'h23' | 'h12';
 export type DateStyle = 'long' | 'numeric';
 /** 'station': times are shown and entered in the station's zone on every device. */
@@ -38,7 +39,7 @@ export function sanitizeDateSettings(raw: any): DateTimeSettings {
   const p = { ...DEFAULT_DATE_SETTINGS };
   if (raw && typeof raw === 'object') {
     if (raw.digits === 'latn' || raw.digits === 'arab') p.digits = raw.digits;
-    if (raw.calendar === 'gregory' || raw.calendar === 'islamic-umalqura') p.calendar = raw.calendar;
+    if (DISPLAY_CALENDARS.includes(raw.calendar)) p.calendar = raw.calendar;
     if (raw.hourCycle === 'h23' || raw.hourCycle === 'h12') p.hourCycle = raw.hourCycle;
     if (raw.dateStyle === 'long' || raw.dateStyle === 'numeric') p.dateStyle = raw.dateStyle;
     if (typeof raw.clockSeconds === 'boolean') p.clockSeconds = raw.clockSeconds;
@@ -62,6 +63,7 @@ export function validZone(setting: string | undefined): string | undefined {
 let current: DateTimeSettings = { ...DEFAULT_DATE_SETTINGS };
 let stationZone: string | undefined;
 let signature = '';
+let deviceCalendar: { language?: string; value: string } | undefined;
 
 /** Applies the station settings; tells the interface to redraw when something changed. */
 export function configureDateFormat(settings: { dateTime?: unknown; defaultTimezone?: string } | null | undefined) {
@@ -70,6 +72,7 @@ export function configureDateFormat(settings: { dateTime?: unknown; defaultTimez
   const sig = JSON.stringify([next, zone]);
   if (sig === signature) return;
   signature = sig;
+  deviceCalendar = undefined;
   current = next;
   stationZone = zone;
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(DATE_FORMAT_EVENT));
@@ -90,9 +93,20 @@ export function basisZone(settings: DateTimeSettings = current): string | undefi
   return settings.timeBasis === 'station' ? stationZone : undefined;
 }
 
+// Avoid creating one default formatter per cell in a table. The stored setting
+// stays "system" so each browser resolves its own calendar, not the admin's.
+export function resolvedCalendar(settings: DateTimeSettings): string {
+  if (settings.calendar !== 'system') return settings.calendar;
+  const language = globalThis.navigator?.language;
+  if (!deviceCalendar || deviceCalendar.language !== language) {
+    deviceCalendar = { language, value: Intl.DateTimeFormat().resolvedOptions().calendar || 'gregory' };
+  }
+  return deviceCalendar.value;
+}
+
 /** Locale for every Intl/toLocale* call: Arabic with the station's digits, calendar and clock. */
 export function appLocale(settings: DateTimeSettings = current): string {
-  return `ar-EG-u-ca-${settings.calendar}-hc-${settings.hourCycle}-nu-${settings.digits}`;
+  return `ar-EG-u-ca-${resolvedCalendar(settings)}-hc-${settings.hourCycle}-nu-${settings.digits}`;
 }
 
 /** Options to spread into toLocale* calls so instants are shown in the basis zone. */

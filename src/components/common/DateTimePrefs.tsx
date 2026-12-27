@@ -153,11 +153,15 @@ export const StationDateTimeSettings: React.FC<{ canEdit: boolean }> = ({ canEdi
         onPick={pick}
         disabled={!canEdit || saving}
         options={[
-          { value: 'gregory', label: 'ميلادي', hint: formatDay(now, { ...draft, calendar: 'gregory' }) },
+          { value: 'gregory', label: 'ميلادي (الافتراضي)', hint: formatDay(now, { ...draft, calendar: 'gregory' }) },
           { value: 'islamic-umalqura', label: 'هجري (أم القرى)', hint: formatDay(now, { ...draft, calendar: 'islamic-umalqura' }) },
+          { value: 'system', label: 'حسب النظام', hint: formatDay(now, { ...draft, calendar: 'system' }) },
         ]}
       />
-      <p className="text-xs text-slate-600">اختيار التقويم يخص العرض. إدخال التاريخ في النماذج والفلترة يبقى ميلاديًا، مثل 17/12/2026.</p>
+      <p className="text-xs leading-5 text-slate-600">
+        {draft.calendar === 'system' && 'يعرض كل متصفّح التاريخ بتقويم الجهاز مع أرقام المحطة. '}
+        يغيّر التقويم طريقة عرض التاريخ فقط. تحدّد المنطقة الزمنية التوقيت المعتمد، وقد يظهر منتقي التاريخ في المتصفّح بالميلادي حتى عند العرض بالهجري.
+      </p>
       <Choice
         field="dateStyle"
         title="صيغة التاريخ"

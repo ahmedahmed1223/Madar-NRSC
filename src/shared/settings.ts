@@ -2,7 +2,7 @@ import { editorialDefaultsError } from './editorialDefaults';
 import { validAssistance } from './editorialAssistance';
 import { bulletinTypeSettingsError } from './bulletins';
 import type { SystemSettings } from '../types';
-import { validZone } from './dateFormat';
+import { DISPLAY_CALENDARS, validZone } from './dateFormat';
 import { stationGroupsError, stationsArchiveError, stationsError, stationsOf } from './stations';
 import { departmentsError } from './departments';
 import { setupStateError } from './setup';
@@ -72,7 +72,7 @@ export function settingsError(settings: Partial<SystemSettings>, previous?: Part
   if (settings.dateTime !== undefined) {
     const value = settings.dateTime;
     if (!value || typeof value !== 'object' || Array.isArray(value)) return 'إعدادات التاريخ والوقت غير صالحة';
-    const options: Record<string, unknown[]> = { digits: ['latn', 'arab'], calendar: ['gregory', 'islamic-umalqura'], hourCycle: ['h23', 'h12'], dateStyle: ['long', 'numeric'], clockSeconds: [true, false], timeBasis: ['station', 'device'] };
+    const options: Record<string, readonly unknown[]> = { digits: ['latn', 'arab'], calendar: DISPLAY_CALENDARS, hourCycle: ['h23', 'h12'], dateStyle: ['long', 'numeric'], clockSeconds: [true, false], timeBasis: ['station', 'device'] };
     if (Object.entries(value).some(([key, item]) => !options[key]?.includes(item))) return 'خيارات التاريخ والوقت غير صالحة';
   }
   if (settings.stations !== undefined) {
