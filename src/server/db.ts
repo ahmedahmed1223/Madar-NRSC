@@ -194,6 +194,9 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+const syncBoundary = Symbol('syncBoundary');
+export type RowPosition = number | typeof syncBoundary;
+
 function toEntityRow(raw: RawEntityRow): EntityRow {
   const row: EntityRow = {
     c: raw.collection as CollectionName,
@@ -1530,8 +1533,15 @@ export class NewsroomDatabase {
       stationId: row.station_id, actorId: row.actor_id, occurredAt: row.occurred_at } : null;
   }
 
+  /** Only the locked PostgreSQL writer can resolve a collection boundary in the INSERT. */
+  syncInsertPosition(collection: 'tasks' | 'auditLogs'): RowPosition {
+    if (this.experimentalTaskSync && this.transactionDepth && this.db instanceof PostgresDatabase) return syncBoundary;
+    const bounds = this.positionBounds(collection);
+    return collection === 'tasks' ? bounds.max + 1 : bounds.min - 1;
+  }
+
   /** Insert or replace a row, bumping its version. Caller handles concurrency checks. */
-  writeRow(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
+  writeRow(collection: CollectionName, id: string, data: unknown, position: RowPosition, userId: string | null): EntityRow {
     this.referenceRows.delete(collection);
     if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
       data = canonicalTaskPayload(data as Partial<EditorialTask>);
@@ -1542,27 +1552,31 @@ export class NewsroomDatabase {
     return this.writeEntity(collection, id, data, position, userId);
   }
 
-  private writeEntity(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
+  private writeEntity(collection: CollectionName, id: string, data: unknown, position: RowPosition, userId: string | null): EntityRow {
     const now = new Date().toISOString();
     // The outer transaction already holds the revision row lock. Allocate the
     // revision, persist the row and return its canonical database version in
     // one round trip, including when reviving a tombstone.
     if (this.experimentalTaskSync && this.db instanceof PostgresDatabase && (collection === 'tasks' || collection === 'auditLogs')) {
+      const positionSql = position !== syncBoundary ? '$4' : collection === 'tasks'
+        ? "(SELECT COALESCE(MAX(position), 0) FROM entities WHERE collection = 'tasks' AND deleted = 0) + $4::double precision"
+        : "(SELECT COALESCE(MIN(position), 0) FROM entities WHERE collection = 'auditLogs' AND deleted = 0) - $4::double precision";
       const { rows } = this.db.query<RawEntityRow>(`
         WITH revision AS (
           UPDATE meta SET value = (value::bigint + 1)::text WHERE key = 'rev'
           RETURNING value::bigint AS rev
         )
         INSERT INTO entities AS stored (collection, id, data, position, version, rev, deleted, created_at, updated_at, updated_by)
-          SELECT $1, $2, $3, $4, 1, revision.rev, 0, $5, $5, $6 FROM revision
+          SELECT $1, $2, $3, ${positionSql}, 1, revision.rev, 0, $5, $5, $6 FROM revision
           ON CONFLICT (collection, id) DO UPDATE SET
             data = excluded.data, position = excluded.position, version = stored.version + 1,
             rev = excluded.rev, deleted = 0, updated_at = excluded.updated_at, updated_by = excluded.updated_by
           RETURNING collection, id, data, position, version, rev, deleted
-      `, [collection, id, JSON.stringify(data), position, now, userId]);
+      `, [collection, id, JSON.stringify(data), position === syncBoundary ? 1 : position, now, userId]);
       if (!rows[0]) throw new Error('Missing database revision');
       return this.decodeEntityRow(rows[0]);
     }
+    if (position === syncBoundary) throw new Error('Expected an active indexed sync transaction');
     const rev = this.nextRev();
     const json = JSON.stringify(data);
     const existing = this.db.prepare('SELECT version FROM entities WHERE collection = ? AND id = ?').get(collection, id) as

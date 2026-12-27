@@ -140,10 +140,12 @@ async function runRound(entry, samples) {
   }
 }
 for (const entry of schedule.filter(entry => entry.warmup)) await runRound(entry, warmup);
-for (const arm of [warmup.incumbent, warmup.indexed]) {
-  assert.equal(arm.matched, actors.length * warmupRounds);
-  assert.equal(arm.wrong, 0);
-  assert.equal(arm.unavailable, 0);
+for (const name of ['incumbent', 'indexed']) {
+  const arm = warmup[name];
+  const summary = `Warmup ${name}: ${arm.matched} matched, ${arm.wrong} different, ${arm.unavailable} unavailable`;
+  assert.equal(arm.matched, actors.length * warmupRounds, summary);
+  assert.equal(arm.wrong, 0, summary);
+  assert.equal(arm.unavailable, 0, summary);
 }
 assert.equal(warmup.controls.length, warmupRounds);
 const measuredStart = performance.now();

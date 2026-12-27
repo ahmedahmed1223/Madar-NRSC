@@ -633,16 +633,18 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
     const scheduleError = taskScheduleError(after);
     if (scheduleError) return scheduleError;
     const changedDependencies = JSON.stringify(before?.dependsOnTaskIds || []) !== JSON.stringify(after.dependsOnTaskIds || []);
-    if (changedDependencies) {
-      const lookup = list ? (c: CollectionName, id: string) => list(c).find((row: any) => row.id === id) : undefined;
-      if ((after.dependsOnTaskIds || []).some((id: string) => {
-        const record = list?.('tasks').find((row: any) => row.id === id);
-        return !record || !canRead(auth, 'tasks', record, lookup);
-      })) return 'أحد متطلبات المهمة غير متاح ضمن صلاحياتك';
-    }
     const starting = before?.status !== after.status && ['IN_PROGRESS', 'IN_REVIEW', 'COMPLETED', 'DONE'].includes(after.status);
-    if (changedDependencies || starting) {
-      const dependencyError = taskDependencyError(after, list?.('tasks') || [], starting);
+    if (after.dependsOnTaskIds?.length && (changedDependencies || starting)) {
+      // Keep visibility and dependency checks on one snapshot for this decision only.
+      const tasks = list?.('tasks') || [];
+      if (changedDependencies) {
+        const lookup = list ? (c: CollectionName, id: string) => (c === 'tasks' ? tasks : list(c)).find(row => row.id === id) : undefined;
+        if (after.dependsOnTaskIds.some((id: string) => {
+          const record = tasks.find(row => row.id === id);
+          return !record || !canRead(auth, 'tasks', record, lookup);
+        })) return 'أحد متطلبات المهمة غير متاح ضمن صلاحياتك';
+      }
+      const dependencyError = taskDependencyError(after, tasks, starting);
       if (dependencyError) return dependencyError;
     }
     if (after.estimateMinutes != null && (!Number.isSafeInteger(after.estimateMinutes) || after.estimateMinutes < 1 || after.estimateMinutes > 100000)) return 'تقدير المهمة بالدقائق غير صالح';

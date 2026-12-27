@@ -424,7 +424,7 @@ export class SyncService {
       'auditLogs',
       id,
       { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, actionType: action, targetEntity: entity, targetId: after.id, severity, details, ...(typeof stationId === 'string' && stationId && { stationId }), ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
-      this.db.positionBounds('auditLogs').min - 1,
+      this.db.syncInsertPosition('auditLogs'),
       null
     );
   }
@@ -436,7 +436,7 @@ export class SyncService {
         'auditLogs',
         id,
         { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, ...entry, ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
-        this.db.positionBounds('auditLogs').min - 1,
+        this.db.syncInsertPosition('auditLogs'),
         null
       );
     }

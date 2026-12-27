@@ -20,7 +20,7 @@ import { APPEND_ONLY_COLLECTIONS, COLLECTIONS, CollectionName, HISTORY_COLLECTIO
 import { changeBus } from './changeBus';
 import { buildAuthContext, type AuthContext } from './auth';
 import { enqueueBlockedTaskAutomation, taskHasPublishedBlockedAutomation } from './taskAutomationRuntimeWorker';
-import type { NewsroomDatabase } from './db';
+import type { NewsroomDatabase, RowPosition } from './db';
 import { canRead, POLICIES, stationBindingVisible, WriteKind } from './policy';
 import { canonicalLegacyRosterCopy } from '../shared/roster';
 import { airRecoveryWait, recoveryReasonError, type AirControlAction } from '../shared/onair';
@@ -849,9 +849,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (invalid) return { ok: false, code: 'INVALID', message: invalid, current } as SyncOpResult;
         }
 
-        let position = !handover && typeof op.p === 'number' && Number.isFinite(op.p) ? op.p : undefined;
+        let position: RowPosition | undefined = !handover && typeof op.p === 'number' && Number.isFinite(op.p) ? op.p : undefined;
         if (position === undefined) {
           if (current) position = current.p;
+          else if (collection === 'tasks' && !mode) position = context.db.syncInsertPosition('tasks');
           else position = context.db.positionBounds(collection).max + 1;
         }
         if (APPEND_ONLY_COLLECTIONS.has(collection) && !current) {
