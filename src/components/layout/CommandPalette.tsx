@@ -2,6 +2,7 @@ import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'r
 import { Search, FileText, Tv, Video, Users, CheckSquare, X, History, FilePlus2, ArrowUpLeft, ListVideo, ClipboardList, Pin, PinOff } from 'lucide-react';
 import { ApiService, newsMatchUsesContent } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
+import { withRequestDeadline } from '../../services/http';
 import { NewsItem, Program, Episode, Guest, User } from '../../types';
 import { statusLabel } from '../../shared/labels';
 import { useLiveData } from '../../hooks/useLiveData';
@@ -180,7 +181,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const controller = new AbortController();
     setCoverage(undefined);
     const timer = window.setTimeout(() => {
-      void dataStore.prefetchLauncherCatalog(searchTerm, AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]))
+      void withRequestDeadline(4_000, signal => dataStore.prefetchLauncherCatalog(searchTerm, signal), controller.signal)
         .catch(() => undefined).then(sources => {
           if (!controller.signal.aborted) setCoverage({ query: searchTerm, sources: sources ?? [] });
         });

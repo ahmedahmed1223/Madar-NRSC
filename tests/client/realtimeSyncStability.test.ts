@@ -65,6 +65,36 @@ function setup() {
   };
 }
 
+it('leaves a timed-out foreground command unconfirmed without replay on a legacy phone', async () => {
+  vi.stubGlobal('AbortSignal', {});
+  const delayed = deferred<unknown>();
+  const attempts: AbortSignal[] = [];
+  const transport: Transport = async <T>(url: string, init?: RequestInit) => {
+    if (url === '/api/v1/data') return { rev: 1, dbId: 'desk', collections: {} } as T;
+    if (url !== '/api/v1/data/sync') throw new Error(url);
+    attempts.push(init!.signal!);
+    return delayed.promise as Promise<T>;
+  };
+  store = new DataStore(transport, false);
+  await store.start('director');
+  const scope = store.foregroundScope('director')!;
+  const reply = store.sendAirDecision('director', scope, null, {
+    action: 'start', showId: 'show-test', segmentId: 'segment-test',
+  }).catch(error => error);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(attempts).toHaveLength(1);
+  expect(attempts[0].aborted).toBe(true);
+  expect((await reply).message).toContain('لم يصل تأكيد الخادم');
+  delayed.resolve({ dbId: 'desk', results: [{ ok: true, row: {
+    c: 'onAir', id: 'show-test', v: 1, d: { episodeId: 'show-test', status: 'LIVE',
+      currentSegmentId: 'segment-test', operatorId: 'director' },
+  } }] });
+  await store.flush({ force: true });
+  expect(attempts).toHaveLength(1);
+  expect(store.syncState().pending).toBe(0);
+  expect(store.get('nrcs_onair_v1', [])).toEqual([]);
+});
+
 it('opens just one stream when visibility and online events fire during a slow login', async () => {
   const f = setup();
   f.connect(true);

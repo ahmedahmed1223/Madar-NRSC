@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { dataStore, type ReviewedBulkTask } from '../../services/dataStore';
+import { withRequestDeadline } from '../../services/http';
 import { TASK_STATUS_OPTIONS } from '../../services/taskBoard';
 import type { EditorialTask, TaskStatus } from '../../types';
 
@@ -43,30 +44,33 @@ export function BulkStatusPreview({ userId, ids, status, readable, check, onClos
     // request when this panel unmounts or its actor/database scope changes.
     return () => operation.current?.abort();
   }, [authority, onBusyChange, scope]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // A separate signal supports StrictMode effect cleanup without reviving an obsolete request.
+    if (!authority || ids.length > 20) return;
     const read = new AbortController();
-    const signal = AbortSignal.any([read.signal, AbortSignal.timeout(15_000)]);
-    if (authority && ids.length <= 20) void (async () => {
-      try {
-        const reviewed: Row[] = [];
-        for (let i = 0; i < ids.length; i += 4) {
-          reviewed.push(...await Promise.all(ids.slice(i, i + 4).map(async (id): Promise<Row> => {
-            const draft = await dataStore.readBulkTaskReview(userId, id, signal);
-            if (!draft || latest.current.readable.get(id) !== draft.task.title) return unavailable(id);
-            const patch = latest.current.check(draft.task);
-            if (typeof patch === 'string') return { id, draft, state: 'blocked', reason: patch };
-            return { id, draft, state: patch ? 'ready' : 'unchanged' };
-          })));
-        }
-        if (!signal.aborted) setRows(reviewed);
-        else if (!read.signal.aborted) setError('تعذّر إكمال المعاينة في الوقت المحدد.');
-      } catch {
-        if (!read.signal.aborted) setError('تعذّر الحصول على معاينة حديثة. حدّث القائمة ثم أعد المحاولة.');
+    void withRequestDeadline(15_000, async signal => {
+      const reviewed: Row[] = [];
+      for (let i = 0; i < ids.length; i += 4) {
+        // A transport can return after cancellation. Never start the next batch in that case.
+        if (signal.aborted || dataStore.bulkTaskReviewScope(userId) !== scope) return null;
+        reviewed.push(...await Promise.all(ids.slice(i, i + 4).map(async (id): Promise<Row> => {
+          const draft = await dataStore.readBulkTaskReview(userId, id, signal);
+          if (signal.aborted || !draft || latest.current.readable.get(id) !== draft.task.title) return unavailable(id);
+          const patch = latest.current.check(draft.task);
+          if (typeof patch === 'string') return { id, draft, state: 'blocked', reason: patch };
+          return { id, draft, state: patch ? 'ready' : 'unchanged' };
+        })));
       }
-    })();
+      return reviewed;
+    }, read.signal).then(reviewed => {
+      if (reviewed && !read.signal.aborted && dataStore.bulkTaskReviewScope(userId) === scope) setRows(reviewed);
+    }, error => {
+      if (!read.signal.aborted) setError(error?.name === 'TimeoutError'
+        ? 'تعذّر إكمال المعاينة في الوقت المحدد.'
+        : 'تعذّر الحصول على معاينة حديثة. حدّث القائمة ثم أعد المحاولة.');
+    });
     return () => read.abort();
-  }, [authority, ids, userId]);
+  }, [authority, ids, scope, userId]);
 
   // An old result's title is suppressed as soon as the task leaves the current authorized list.
   const visible = authority ? (rows ?? []).map(row => row.draft && readable.get(row.id) === row.draft.task.title ? row : unavailable(row.id)) : [];
@@ -93,16 +97,17 @@ export function BulkStatusPreview({ userId, ids, status, readable, check, onClos
         if (mode === 'verify') {
           try {
             // Reading a matching value cannot establish which request wrote it.
-            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
-            const fresh = await dataStore.readBulkTaskReview(userId, id, signal);
-            if (controller.signal.aborted) return;
+            const fresh = await withRequestDeadline(10_000,
+              signal => dataStore.readBulkTaskReview(userId, id, signal), controller.signal);
+            if (controller.signal.aborted || dataStore.bulkTaskReviewScope(userId) !== draft.scope) return;
             if (!fresh || latest.current.readable.get(id) !== draft.task.title || fresh.task.title !== draft.task.title) next[index] = unavailable(id);
             else next[index] = { ...row, reason: fresh.task.status === status
               ? 'الحالة الحالية مطابقة دون إقرار لهذه المحاولة.'
               : 'الحالة الحالية غير مطابقة؛ لم يصل إقرار لهذه المحاولة.' };
-          } catch {
+          } catch (error) {
             if (controller.signal.aborted) return;
             next[index] = { ...row, reason: 'لم تتوفر قراءة حديثة للحالة.' };
+            if (error instanceof DOMException && error.name === 'TimeoutError') break;
           }
           continue;
         }

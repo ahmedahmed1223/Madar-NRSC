@@ -662,6 +662,14 @@ export class DataStore {
       ? JSON.stringify([userId, dbId, this.lifecycle, this.accessRevision]) : null;
   }
 
+  /** A reviewed action gets one attempt only. A late response cannot confirm it. */
+  private sendForegroundOp(op: SyncOp, syncScope: SyncScope, parent?: AbortSignal) {
+    return withRequestDeadline(10_000, signal =>
+      this.request<{ dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
+        method: 'POST', priority: 'high', json: { ops: [op], syncScope }, signal, cache: 'no-store',
+      }), parent);
+  }
+
   /** Live commands require a foreground decision. Never persist or replay them. */
   async sendAirDecision(userId: string, scope: string, reviewed: EntityRow | null,
     decision: { action: 'start' | 'move'; showId: string; segmentId: string } |
@@ -685,10 +693,7 @@ export class DataStore {
       ...('recoveryReason' in decision && { recoveryReason: decision.recoveryReason }),
     } };
     const uncertain = 'لم يصل تأكيد الخادم. حدّث الشاشة وتحقّق من حالة الهواء قبل أي إجراء.';
-    const reply = await this.request<{ dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
-      method: 'POST', priority: 'high', json: { ops: [op], syncScope: { userId, dbId } },
-      signal: AbortSignal.timeout(10_000), cache: 'no-store',
-    }).catch(() => { throw new Error(uncertain); });
+    const reply = await this.sendForegroundOp(op, { userId, dbId }).catch(() => { throw new Error(uncertain); });
     if (scope !== this.foregroundScope(userId) || reply.dbId !== dbId || reply.results?.length !== 1) throw new Error(uncertain);
     const [result] = reply.results;
     if (result.ok === false) throw new Error(result.message || 'تعذّر تنفيذ الإجراء. حدّث شاشة الهواء.');
@@ -724,7 +729,7 @@ export class DataStore {
     if (!dbId || !current() || this.hasPendingWrite('tasks', id)) return 'blocked';
     let sent = false;
     try {
-      const fresh = await this.readScopedTaskReference(userId, id, AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
+      const fresh = await withRequestDeadline(10_000, read => this.readScopedTaskReference(userId, id, read), signal);
       if (!fresh || !current() || this.hasPendingWrite('tasks', id) ||
           (fresh.v !== reviewed.version && !(retry && fresh.v === reviewed.version + 1 && fresh.d.status === status)))
         return 'blocked';
@@ -733,10 +738,7 @@ export class DataStore {
         d: { ...reviewed.task, status }, requestId: reviewed.requestId,
       };
       sent = true;
-      const reply = await this.request<{ dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
-        method: 'POST', priority: 'high', json: { ops: [op], syncScope: { userId, dbId } },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store',
-      });
+      const reply = await this.sendForegroundOp(op, { userId, dbId }, signal);
       if (!current() || reply.dbId !== dbId || !Array.isArray(reply.results) || reply.results.length !== 1) return 'unconfirmed';
       const [result] = reply.results;
       if (!result.ok) return 'blocked';
@@ -1526,10 +1528,10 @@ export class DataStore {
     try {
       const syncScope = storage ? { userId: storage.scope.userId, dbId: storage.scope.dbId }
         : userId && this.dbId ? { userId, dbId: this.dbId } : undefined;
-      const timeout = signal && typeof window !== 'undefined' ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : signal;
-      const res = await this.request<{ rev: number; dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
-        method: 'POST', priority: 'high', json: { ops, syncScope }, signal: timeout,
-      });
+      const res = await withRequestDeadline(30_000, attempt =>
+        this.request<{ rev: number; dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
+          method: 'POST', priority: 'high', json: { ops, syncScope }, signal: attempt,
+        }), signal);
       if (!this.isCurrent(lifecycle, userId) || storage !== this.pendingStorage) return 'idle';
       if (syncScope && res.dbId && res.dbId !== syncScope.dbId) {
         this.checkDb(res.dbId);

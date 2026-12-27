@@ -98,6 +98,26 @@ async function drain(page: Page) {
   });
 }
 
+test('a phone without static AbortSignal helpers confirms a queued edit exactly once after reconnect', async ({ context, page }) => {
+  const sent = await fixture(context);
+  await page.addInitScript(() => {
+    Object.defineProperty(AbortSignal, 'any', { value: undefined });
+    Object.defineProperty(AbortSignal, 'timeout', { value: undefined });
+  });
+  await start(page);
+  await addGuest(page, 'guest-phone');
+  expect(sent).toHaveLength(0);
+  await page.evaluate(async () => {
+    const { reconnect, store } = window as any;
+    reconnect();
+    await store.flush({ force: true });
+  });
+  expect(sent.flatMap(batch => batch.ops.map(op => op.id))).toEqual(['guest-phone']);
+  expect(await start(page)).toContainEqual(['guest-phone', 'guest-phone']);
+  await drain(page);
+  expect(sent).toHaveLength(1);
+});
+
 test('a legacy interrupted live command never starts a show on reconnect or blocks ordinary edits', async ({ context, page }) => {
   const sent = await fixture(context);
   await page.goto(origin);
