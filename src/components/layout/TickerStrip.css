@@ -26,34 +26,10 @@
 .follow-control:hover { background:var(--color-slate-100); color:var(--color-blue-800); }
 .follow-strip button:focus-visible { outline:2px solid var(--color-blue-600); outline-offset:-2px; }
 .follow-control:last-child { border-inline-start:1px solid var(--color-slate-200); margin-inline-start:.15rem; }
-@media (pointer:coarse) { .follow-control { min-width:44px; height:44px; } }
-@media (max-width:640px) and (min-height:480px) {
-  .follow-strip { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:0 .4rem; }
-  .follow-tag { min-inline-size:0; max-inline-size:100%; justify-self:start; padding-inline:.35rem; }
-  .follow-controls { grid-column:3; grid-row:1; }
-  .follow-strip:has(.follow-control:nth-child(6)) .follow-index { display:none; }
-  .follow-story { grid-column:1/-1; padding:.1rem 0 .35rem; }
-  .follow-control { min-width:44px; height:44px; }
-}
-@media (max-width:400px) and (min-height:480px) {
-  /* A rotating feed has six controls. Share the second row with the headline. */
-  .follow-strip:has(.follow-control:nth-child(6)) {
-    grid-template-columns:fit-content(32%) minmax(0,1fr);
-    & .follow-controls { grid-column:1/-1; justify-content:space-between; }
-    & .follow-tag { grid-row:2; grid-column:1; max-inline-size:32vw; margin-block-end:.25rem; }
-    & .follow-story { grid-row:2; grid-column:2; }
-  }
-}
-@media (max-height:479px) {
-  .follow-strip { gap:.25rem; }
-  .follow-tag { max-inline-size:20vw; }
-  .follow-index { display:none; }
-  .follow-control { min-width:34px; height:36px; }
-}
-/* Midone: keep a single row where the six touch targets and headline fit.
+/* Keep a single row where the six touch targets and headline fit.
  * Narrow screens use a headline row followed by the controls, even in landscape. */
 @media screen and (max-width: 1023px), screen and (any-pointer: coarse) {
-  :root[data-ui-style='midone'] .follow-strip {
+  :root .follow-strip {
     gap: 0 6px;
     padding-inline: 8px;
     & .follow-control { min-inline-size: 44px; block-size: 44px; }
@@ -61,14 +37,14 @@
   }
 }
 @media screen and (min-width: 520px) and (max-width: 640px) {
-  :root[data-ui-style='midone'] .follow-strip {
+  :root .follow-strip {
     display: flex;
     & .follow-tag { max-inline-size: 20vw; }
     & .follow-index { display: none; }
   }
 }
 @media screen and (max-width: 519px) {
-  :root[data-ui-style='midone'] .follow-strip {
+  :root .follow-strip {
     display: grid;
     grid-template-columns: fit-content(30%) minmax(0,1fr);
     & .follow-index { display: none; }

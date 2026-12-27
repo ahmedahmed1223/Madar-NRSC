@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useState, useRef } from 'react';
 import type { PersonalRosterShift } from '../../shared/personalRosterCache';
 import { confirmUnsavedDiscard, useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -195,8 +196,8 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid min-w-0 gap-1 text-sm font-semibold">نوع الإجازة<select className={control} value={type} onChange={e => setType(e.target.value as LeaveType)}>{Object.entries(leaveTypes).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>
         <label className="grid min-w-0 gap-1 text-sm font-semibold">المدة<select className={control} value={partial ? 'partial' : 'whole'} onChange={e => setPartial(e.target.value === 'partial')}><option value="whole">يوم كامل أو عدة أيام</option><option value="partial">وردية أو ساعات محددة</option></select></label>
-        <label className="grid min-w-0 gap-1 text-sm font-semibold">تاريخ البداية<input required className={control} type="date" value={from} onChange={e => { setFrom(e.target.value); if (to < e.target.value) setTo(e.target.value); }} /></label>
-        {!partial && <label className="grid min-w-0 gap-1 text-sm font-semibold">تاريخ النهاية<input required className={control} type="date" min={from} value={to} onChange={e => setTo(e.target.value)} /></label>}
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">تاريخ البداية<GregorianDateField required className={control} type="date" value={from} onChange={e => { setFrom(e.target.value); if (to < e.target.value) setTo(e.target.value); }} /></label>
+        {!partial && <label className="grid min-w-0 gap-1 text-sm font-semibold">تاريخ النهاية<GregorianDateField required className={control} type="date" min={from} value={to} onChange={e => setTo(e.target.value)} /></label>}
         {partial && <><label className="grid min-w-0 gap-1 text-sm font-semibold">من الساعة<input required className={control} type="time" value={start} onChange={e => setStart(e.target.value)} /></label>
           <label className="grid min-w-0 gap-1 text-sm font-semibold">إلى الساعة<input required className={control} type="time" value={end} onChange={e => setEnd(e.target.value)} /></label></>}
       </div>

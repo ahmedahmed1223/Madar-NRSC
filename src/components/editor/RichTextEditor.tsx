@@ -23,6 +23,7 @@ interface RichTextEditorProps {
    * the same figure the story editor shows (shared/readTime).
    */
   readTimeLead?: string;
+  compactTools?: boolean;
   /** Read-only reviewers: proofreading findings become review notes instead of fixes. */
   onProofSuggestion?: (suggestion: ProofSuggestion) => void;
   /** Opens editor AI assistant for selected text without modifying content automatically. */
@@ -75,10 +76,13 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   minHeight = '320px',
   readOnly = false,
   readTimeLead,
+  compactTools = false,
   onProofSuggestion,
   onAiSelectionAction,
 }) => {
   const [isSource, setIsSource] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsId = React.useId();
   const [selectedText, setSelectedText] = useState('');
   const text = useTextSize('story-body');
   const fs = useFullscreenField();
@@ -233,7 +237,16 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       }`}
     >
       {/* Editor Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-1 p-2 bg-slate-50 border-b border-slate-200 text-slate-700">
+      {compactTools && !fs.full && !isSource && <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-2">
+        <button type="button" aria-expanded={toolsOpen} aria-controls={toolsId}
+          onMouseDown={event => event.preventDefault()} onClick={() => setToolsOpen(open => !open)}
+          className="min-h-11 px-1 text-start text-xs font-semibold text-blue-700">
+          {toolsOpen ? 'طيّ أدوات التنسيق' : 'عرض أدوات التنسيق'}
+        </button>
+        {!toolsOpen && <div className="hidden sm:block"><TextSizeControls label={label} text={text} fullscreen={fs} /></div>}
+      </div>}
+      <div id={toolsId} hidden={compactTools && !toolsOpen && !isSource && !fs.full}
+        className="flex flex-wrap items-center justify-between gap-1 p-2 bg-slate-50 border-b border-slate-200 text-slate-700">
         <div role="toolbar" aria-label="تنسيق النص" className={`flex flex-wrap items-center gap-1 ${readOnly ? 'opacity-40' : ''}`} inert={readOnly || undefined}>
           <button
             type="button"

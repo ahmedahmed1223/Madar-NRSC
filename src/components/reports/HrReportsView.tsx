@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, ChevronRight, ClipboardCheck, RefreshCw, Users } from 'lucide-react';
 import type { User } from '../../types';
@@ -191,10 +192,10 @@ export function HrReportsView({ onBack }: { onBack: () => void }) {
             </select>
           </label>
           <label className="grid min-w-0 gap-1 text-xs font-semibold">من يوم
-            <input type="date" aria-label="من يوم" className={field} value={range.from} max={range.to || undefined} onChange={event => setRange(value => ({ ...value, from: event.target.value }))} />
+            <GregorianDateField type="date" aria-label="من يوم" className={field} value={range.from} max={range.to || undefined} onChange={event => setRange(value => ({ ...value, from: event.target.value }))} />
           </label>
           <label className="grid min-w-0 gap-1 text-xs font-semibold">إلى يوم
-            <input type="date" aria-label="إلى يوم" className={field} value={range.to} min={range.from || undefined} onChange={event => setRange(value => ({ ...value, to: event.target.value }))} />
+            <GregorianDateField type="date" aria-label="إلى يوم" className={field} value={range.to} min={range.from || undefined} onChange={event => setRange(value => ({ ...value, to: event.target.value }))} />
           </label>
         </div>
         <div className="flex flex-wrap items-center gap-2">

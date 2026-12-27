@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { assignmentLocationLabels } from '../../shared/assignmentLocation';
 import { PRODUCTION_DUTIES, isProductionDuty, type ProductionDuty } from '../../shared/productionDuties';
 import { useId, useRef, useState } from 'react';
@@ -93,7 +94,7 @@ export function ProductionAssignmentForm({ target }: { target: Target }) {
             </select>
           </label>
           <label className="block">المسؤول عن التكليف<select aria-label="المسؤول عن التكليف" required value={assignee} onChange={e => setAssignee(e.target.value)} className="block w-full min-h-11 border rounded-lg px-3"><option value="">اختر المسؤول</option>{eligibleUsers.map(u => <option key={u.id} value={u.id}>{[u.fullName, location.user(u)].filter(Boolean).join(' — ')}</option>)}</select></label>
-          <label className="block">موعد التسليم<input required type="datetime-local" value={due} onChange={e => setDue(e.target.value)} className="block w-full min-h-11 border rounded-lg px-3" /></label>
+          <label className="block">موعد التسليم<GregorianDateField required type="datetime-local" value={due} onChange={e => setDue(e.target.value)} className="block w-full min-h-11 border rounded-lg px-3" /></label>
           <WorkReminderFields value={reminderOptions} onChange={setReminderOptions} />
           <button type="submit" className="min-h-11 px-4 bg-blue-600 text-white rounded-lg">{saving ? 'جارٍ تأكيد الحفظ...' : 'حفظ التكليف'}</button>
         </fieldset>

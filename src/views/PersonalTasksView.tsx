@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { DraftTextInsertion } from '../components/editor/DraftTextInsertion';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -287,7 +288,7 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
               canEdit={canInsertNotes} onChange={notes => setDraft({ ...draft, notes })} />}
             <p className="text-xs text-slate-600">{zone ? <>التوقيت المعتمد للمواعيد <bdi>{zone}</bdi></> : 'تُعرض المواعيد بتوقيت جهازك.'}</p>
             <label className="block min-w-0 text-sm font-semibold">موعد المهمة
-              <input className={field} type="datetime-local" dir="ltr" value={draft.due} required={draft.mode === 'due'} onChange={event => setDraft({ ...draft, due: event.target.value })} />
+              <GregorianDateField className={field} type="datetime-local" dir="ltr" value={draft.due} required={draft.mode === 'due'} onChange={event => setDraft({ ...draft, due: event.target.value })} />
               <span className="mt-1 flex flex-wrap gap-1">
                 <button type="button" onClick={() => setDueInHours(1)} className="min-h-9 rounded-lg border border-slate-300 px-2 text-xs text-blue-700">+1 ساعة</button>
                 <button type="button" onClick={setDueTomorrow} className="min-h-9 rounded-lg border border-slate-300 px-2 text-xs text-blue-700">غداً 9:00</button>
@@ -301,7 +302,7 @@ export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
               </select>
             </label>
             {draft.mode === 'custom' && <label className="block min-w-0 text-sm font-semibold">موعد التذكير
-              <input className={field} type="datetime-local" dir="ltr" value={draft.reminder} required onChange={event => setDraft({ ...draft, reminder: event.target.value })} />
+              <GregorianDateField className={field} type="datetime-local" dir="ltr" value={draft.reminder} required onChange={event => setDraft({ ...draft, reminder: event.target.value })} />
             </label>}
           </fieldset>
           <FormSaveBar saving={busy}>

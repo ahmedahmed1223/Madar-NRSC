@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useState } from "react";
 import { dataStore } from "../../services/dataStore";
 import type { EditorialTask } from "../../types";
@@ -87,7 +88,7 @@ export function TaskScheduleFields({
 			{recurrence && (
 				<label className="block space-y-1 text-xs font-bold text-slate-700">
 					نهاية التكرار (اختياري)
-					<input
+					<GregorianDateField
 						aria-label="نهاية التكرار"
 						type="date"
 						className={input}

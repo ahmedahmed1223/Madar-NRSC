@@ -1500,7 +1500,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             </div>
           )}
           <AssistantEntryContext.Provider value={assistantAvailable && !isAssistantBlocked(activeNav) ? requestAssistant : null}>
-          <main id="app-main" tabIndex={-1} data-layout={layout}
+          <main id="app-main" tabIndex={-1} data-layout={layout} data-module={activeNav}
             style={workspaceStyle}
             className="workspace-content flex-1 w-full mx-auto pb-12">
             {screenAllowed && activeNav === 'dashboard' && <div ref={setTourOfferSlot} className="mb-4 empty:hidden" />}
@@ -1550,7 +1550,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 </button>
               </nav>
             )}
-            {!sharedTerminalEnabled() && ['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
+            {!sharedTerminalEnabled() && ['personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
               isClassic ? (
                 <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-3">
                   <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel(offlineReadiness)}</span>
@@ -1575,6 +1575,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
             {activeNav === 'dashboard' && (
               <DashboardView
+                offlineWorkspace={!sharedTerminalEnabled() ? { readiness: offlineReadiness, open: () => onOpenOfflineWorkLog('achievements') } : undefined}
                 newsList={newsList}
                 episodes={episodes}
                 programs={programs}
@@ -1814,7 +1815,6 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               </div>
             )}
 
-            {activeNav === 'episode-workspace' && activeEpisode && <ArchiveAttachments key={'episode-archive:' + activeEpisode.id} type="episodes" recordId={activeEpisode.id} />}
             {activeNav === 'episode-workspace' && activeEpisode && (
               <EpisodeWorkspaceView
                 key={activeEpisode.id}

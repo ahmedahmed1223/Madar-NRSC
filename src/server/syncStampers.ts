@@ -8,7 +8,9 @@ import {
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { requestTypeOf } from '../shared/production';
-import { departmentIdOf, type Department } from '../shared/departments';
+import { DEFAULT_DEPARTMENTS, departmentIdOf, type Department } from '../shared/departments';
+import type { Station } from '../shared/stations';
+import { resolveRequestDesk } from '../shared/requestDestinations';
 import {
   approvalStepsOf,
   canActOnStep,
@@ -222,18 +224,20 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 /** Requester, department, history and assignee of a request are decided by the server. */
-export function stampRequest(before: any, after: any, auth: AuthContext, departments?: readonly Department[]) {
+export function stampRequest(before: any, after: any, auth: AuthContext, departments: readonly Department[] = DEFAULT_DEPARTMENTS, stations: readonly Station[] = []) {
   const now = new Date().toISOString();
   const by = { byId: auth.user.id, byName: auth.user.fullName, at: now };
   if (!before) {
+    const type = requestTypeOf(after.type);
+    const stationId = after.stationId || auth.user.stationId;
     const { assigneeId: _a, assigneeName: _n, resultMediaId: _r, proposedById: _proposer, proposedDueAt: _proposal, ...rest } = after;
     return {
       ...rest,
       status: 'OPEN',
       reviewAccepted: false, reviewedAt: undefined, reviewedById: undefined, reviewNote: undefined,
       priority: after.priority === 'URGENT' ? 'URGENT' : 'NORMAL',
-      departmentId: after.type === 'GENERAL' ? after.departmentId : requestTypeOf(after.type)?.departmentId ?? after.departmentId,
-      stationId: after.stationId || auth.user.stationId,
+      departmentId: type ? resolveRequestDesk(type, stationId, departments, stations, after.departmentId) : after.departmentId,
+      stationId,
       requesterId: auth.user.id,
       requesterName: auth.user.fullName,
       requesterDepartmentId: departmentIdOf(auth.user, departments),

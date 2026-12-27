@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useState, type FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
@@ -74,7 +75,7 @@ export function RosterPlanEditor({ original, shifts, employees, minDate, mode, o
           </select>
         </label>
         <label className={rosterLabel}>{revision ? 'تاريخ سريان التعديل' : 'يبدأ التطبيق من'}
-          <input className={rosterInput} dir="ltr" type="date" required min={minDate} value={plan.startsOn} onChange={event => {
+          <GregorianDateField className={rosterInput} dir="ltr" type="date" required min={minDate} value={plan.startsOn} onChange={event => {
             update({ startsOn: event.target.value }); setPreviewDate(event.target.value);
           }} />
         </label>
@@ -84,7 +85,7 @@ export function RosterPlanEditor({ original, shifts, employees, minDate, mode, o
             update({ endsOn: event.target.checked ? plan.endsOn || plan.startsOn : undefined });
           }} />تحديد تاريخ نهاية</label>
           {endLimited && <label className={rosterLabel}>تاريخ النهاية
-            <input className={rosterInput} type="date" dir="ltr" required min={plan.startsOn} value={plan.endsOn ?? ''} onChange={event => update({ endsOn: event.target.value })} />
+            <GregorianDateField className={rosterInput} type="date" dir="ltr" required min={plan.startsOn} value={plan.endsOn ?? ''} onChange={event => update({ endsOn: event.target.value })} />
           </label>}
         </div>
       </fieldset>

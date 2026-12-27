@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { newId } from '../../shared/ids';
 import React, { useEffect, useState } from 'react';
@@ -5,8 +6,9 @@ import { FormPage } from '../common/FormPage';
 import { apiService } from '../../services/api';
 import { assignmentScope } from '../../shared/assignmentScope';
 import { stationsOf } from '../../shared/stations';
-import { departmentsAtStation, departmentsOf, departmentIdOf } from '../../shared/departments';
-import { departmentName } from '../../shared/departments';
+import { departmentName, departmentsOf } from '../../shared/departments';
+import { requestDepartments, requestRecipientMatches } from '../../shared/requestDestinations';
+import { useCollection } from '../../hooks/useCollection';
 import { supportTrack } from '../../shared/trackSupport';
 import { cardWorkflowTrack } from '../../shared/workflowAccess';
 import { supportDestinations } from './supportDestinations';
@@ -45,7 +47,7 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
   const [requestId, setRequestId] = useState('');
   const [type, setType] = useState<RequestType>('MONTAGE');
   const [destinationStation, setDestinationStation] = useState('');
-  const [destinationDepartment, setDestinationDepartment] = useState('production');
+  const [destinationDepartment, setDestinationDepartment] = useState('');
   const [recipientId, setRecipientId] = useState('');
   const [supportCardId, setSupportCardId] = useState('');
   const [supportManagerId, setSupportManagerId] = useState('');
@@ -64,8 +66,8 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
     setRequestId(draft?.id || newId('req'));
     const actor = apiService.getCurrentUser();
     const availableStations = assignmentScope(actor, apiService.getSettings()).stations;
-    setDestinationStation(editing?.stationId || actor.stationId || [...availableStations][0] || '');
-    setDestinationDepartment(editing?.departmentId || 'production');
+    setDestinationStation(editing ? editing.stationId || '' : actor.stationId && availableStations.has(actor.stationId) ? actor.stationId : [...availableStations][0] || '');
+    setDestinationDepartment(editing?.departmentId || '');
     setRecipientId(editing?.addressedToId || '');
     setSupportCardId(editing?.supportCardId || draft?.supportCardId || '');
     setSupportManagerId(editing?.addressedToId || '');
@@ -94,6 +96,14 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
     e.preventDefault();
     if (saving) return;
     setError(null);
+    if (!track && !editing && (!receivingDepartment || (!destinationStation && stations.length) || (destinationStation && !stationScope.has(destinationStation)))) {
+      setError('اختر محطة وقسم تنفيذ متاحين لهذا الطلب.');
+      return;
+    }
+    if (!track && recipientId && recipientId !== editing?.addressedToId && !recipients.some(user => user.id === recipientId)) {
+      setError('تغيّرت أهلية المستلم. اختر زميلًا آخر أو أرسل الطلب إلى قائمة القسم.');
+      return;
+    }
     if (type === 'MONTAGE' && sourceMediaIds.length > 25) { setError('يمكن اختيار 25 ملف مصدر لكل طلب.'); return; }
     if (editing) {
       setSaving(true);
@@ -134,7 +144,7 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
       const req = apiService.createRequest({
         id: draft?.id || requestId,
         type,
-        ...(!supportTrack(type) ? { stationId: destinationStation || undefined, departmentId: type === 'GENERAL' ? destinationDepartment : requestTypeOf(type)?.departmentId, addressedToId: recipientId || undefined } : {}),
+        ...(!track ? { stationId: destinationStation || undefined, departmentId: receivingDepartment, addressedToId: recipientId || undefined } : {}),
         ...(supportTrack(type) ? { supportCardId, addressedToId: supportManagerId } : {}),
         title,
         details,
@@ -165,13 +175,22 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
     (card.ownerId === me.id || card.createdById === me.id) && cardWorkflowTrack(card) !== track) : [];
   const managers = isOpen && track && !editing ? supportDestinations(me, track, true, me.id) : [];
   const canViewMedia = RbacService.canOpenScreen(me, 'media') && (RbacService.hasPermission(me, 'media.view') || RbacService.hasPermission(me, 'media.upload'));
-  const settings = apiService.getSettings();
+  const { settings, users } = useCollection(isOpen ? ['settings', 'roles', 'users'] : [], () => ({
+    settings: apiService.getSettings(), users: isOpen ? apiService.getUsers() : [],
+  }));
   const stationScope = assignmentScope(me, settings).stations;
-  const destinationStations = stationsOf(settings).filter(station => stationScope.has(station.id));
+  const stations = stationsOf(settings);
+  const destinationStations = stations.filter(station => stationScope.has(station.id));
   const labelDepartment = createDepartmentLabeler();
-  const destinationDepartments = departmentsAtStation(destinationStation, departmentsOf(settings));
-  const receivingDepartment = type === 'GENERAL' ? destinationDepartment : target?.departmentId;
-  const recipients = apiService.getUsers().filter(user => user.isActive !== false && !user.deletedAt && RbacService.canOpenScreen(user, 'requests') && departmentIdOf(user) === receivingDepartment && (!destinationStation || !user.stationId || user.stationId === destinationStation));
+  const departments = departmentsOf(settings);
+  const destinationDepartments = target && !track ? requestDepartments(target, destinationStation, departments, stations) : [];
+  const receivingDepartment = editing?.departmentId || (destinationDepartment
+    ? destinationDepartments.find(d => d.id === destinationDepartment)?.id
+    : destinationDepartments.length === 1 ? destinationDepartments[0].id : undefined);
+  const recipients = !track && receivingDepartment ? users.filter(user =>
+    requestRecipientMatches(user, receivingDepartment, destinationStation, departments, settings) &&
+    (user.stationId ? stationScope.has(user.stationId) : me.stationScopeIds == null) &&
+    RbacService.canOpenScreen(user, 'requests')) : [];
   const cardMedia = track && !editing ? supportCards.find(card => card.id === supportCardId)?.mediaIds : undefined;
   const supportSources = cardMedia?.length && canViewMedia ? apiService.getMedia().filter(asset => !asset.deletedAt &&
     !asset.privateMessageMedia && cardMedia.includes(asset.id)) : [];
@@ -194,21 +213,40 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
                 aria-checked={type === t.id}
                 aria-disabled={!!editing && type !== t.id}
                 disabled={!!editing && type !== t.id}
-                onClick={() => { if (type !== t.id) { setType(t.id); setSupportManagerId(''); setSupportCardId(''); setSourceMediaIds([]); setRecipientId(''); } }}
+                onClick={() => { if (type !== t.id) { setType(t.id); setDestinationDepartment(''); setSupportManagerId(''); setSupportCardId(''); setSourceMediaIds([]); setRecipientId(''); } }}
                 className={`px-2 py-2 rounded-xl border font-bold disabled:opacity-40 disabled:cursor-not-allowed ${type === t.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
               >
                 {t.name}
               </button>
             ))}
           </div>
-          {target && !track && <p className="mt-1.5 text-2xs text-slate-500">{editing ? 'لا يتغير نوع الطلب بعد إرساله. ' : ''}يصل الطلب إلى مناوبي قسم «{departmentName(type === 'GENERAL' ? destinationDepartment : target.departmentId)}».</p>}
+          {editing && !track && <p className="mt-1.5 text-xs text-slate-500">لا يتغير نوع الطلب أو قسم التنفيذ بعد الإرسال.</p>}
         </div>
         {!track && <fieldset disabled={saving} className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
           <legend className="px-1 font-bold">جهة التنفيذ</legend>
-          <label className="grid gap-1 font-semibold">محطة التنفيذ<select aria-label="محطة التنفيذ" className="min-h-11 w-full rounded-lg border bg-white px-2" disabled={!!editing} value={destinationStation} onChange={event => { setDestinationStation(event.target.value); setRecipientId(''); }}><option value="">غير محددة · السجلات السابقة</option>{destinationStations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}</select></label>
-          {type === 'GENERAL' ? <label className="grid gap-1 font-semibold">القسم المنفذ<select aria-label="القسم المنفذ" required disabled={!!editing} className="min-h-11 w-full rounded-lg border bg-white px-2" value={destinationDepartment} onChange={event => { setDestinationDepartment(event.target.value); setRecipientId(''); }}><option value="">اختر القسم</option>{destinationDepartments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}</select></label> : <p className="self-center text-sm">القسم المنفذ: {departmentName(receivingDepartment)}</p>}
-          <label className="grid gap-1 font-semibold sm:col-span-2">المستلم<select aria-label="المستلم" className="min-h-11 w-full rounded-lg border bg-white px-2" value={recipientId} onChange={event => setRecipientId(event.target.value)}><option value="">قائمة القسم · يستلمه أحد الزملاء المخوّلين</option>{recipients.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}</select></label>
-          {!recipients.length && <p role="status" className="sm:col-span-2 text-slate-600">لا يوجد زميل نشط في هذا القسم والمحطة. يمكنك إرسال الطلب إلى قائمة القسم.</p>}
+          <label className="grid min-w-0 gap-1 font-semibold">محطة التنفيذ
+            <select aria-label="محطة التنفيذ" className="min-h-11 min-w-0 w-full rounded-lg border bg-white px-2" disabled={!!editing} value={destinationStation}
+              onChange={event => { setDestinationStation(event.target.value); setDestinationDepartment(''); setRecipientId(''); }}>
+              {!destinationStation && <option value="">{editing ? 'غير محددة · السجلات السابقة' : 'لا توجد محطة متاحة'}</option>}
+              {destinationStations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
+            </select>
+          </label>
+          {!editing && (destinationDepartments.length > 1 || (!receivingDepartment && destinationDepartments.length > 0)) ? <label className="grid min-w-0 gap-1 font-semibold">القسم المنفذ
+            <select aria-label="القسم المنفذ" className="min-h-11 min-w-0 w-full rounded-lg border bg-white px-2" value={receivingDepartment || ''}
+              onChange={event => { setDestinationDepartment(event.target.value); setRecipientId(''); }}>
+              <option value="">اختر القسم المنفذ</option>
+              {destinationDepartments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}
+            </select>
+          </label> : receivingDepartment ? <p className="self-center text-sm">القسم المنفذ: {departmentName(receivingDepartment, departments)}</p>
+            : <p role="status" className="self-center text-amber-800">لا يوجد قسم متاح لهذا الاختصاص. راجع إعدادات الأقسام أو اختر محطة أخرى.</p>}
+          <label className="grid min-w-0 gap-1 font-semibold sm:col-span-2">المستلم
+            <select aria-label="المستلم" disabled={!receivingDepartment} className="min-h-11 min-w-0 w-full rounded-lg border bg-white px-2" value={recipientId} onChange={event => setRecipientId(event.target.value)}>
+              <option value="">{receivingDepartment ? 'قائمة القسم · يستلمه أحد الزملاء المخوّلين' : 'اختر القسم أولًا'}</option>
+              {recipientId && !recipients.some(user => user.id === recipientId) && <option value={recipientId} disabled>المستلم السابق غير متاح</option>}
+              {recipients.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
+            </select>
+          </label>
+          {receivingDepartment && !recipients.length && <p role="status" className="sm:col-span-2 text-slate-600">لا يظهر لك مستلم مؤهل في هذا القسم والمحطة. يمكنك إرسال الطلب إلى قائمة القسم.</p>}
         </fieldset>}
         {track && !editing && <div className="grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1 font-semibold">التكليف الأصلي
@@ -264,7 +302,7 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label htmlFor="request-due" className="block font-bold text-slate-700 mb-1">مطلوب قبل</label>
-            <input id="request-due" type="datetime-local" value={dueAt} min={editing ? undefined : toLocalInputValue()} onChange={(e) => setDueAt(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+            <GregorianDateField id="request-due" type="datetime-local" value={dueAt} min={editing ? undefined : toLocalInputValue()} onChange={(e) => setDueAt(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl" />
           </div>
           <label className="flex items-center gap-2 mt-6 font-bold text-slate-700">
             <input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
@@ -277,7 +315,7 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
           <button type="button" onClick={onClose} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl">
             إلغاء
           </button>
-          <button type="submit" disabled={saving} className="px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl">
+          <button type="submit" disabled={saving || (!track && !editing && !receivingDepartment)} className="px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl">
             {saving ? 'جارٍ الحفظ...' : editing ? 'حفظ التعديلات' : 'إرسال الطلب'}
           </button>
         </div>

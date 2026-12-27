@@ -3,7 +3,9 @@
  * Used by the browser (UI) and the server (policies), so both always agree.
  */
 import { bookingStatusOf, guestKey, isBooked, requestMatchesEpisodeSegment, segmentGuests, segmentQuestions, TALK_SEGMENT_TYPES } from './episodePlan';
-import type { DepartmentId } from './departments';
+import type { Department, DepartmentId } from './departments';
+import type { Station } from './stations';
+import { resolveRequestDesk } from './requestDestinations';
 import { guestFollowUpWarnings } from './guestFollowUp';
 import { supportTrack } from './trackSupport';
 
@@ -122,6 +124,8 @@ interface Actor {
   handlesSupport?: boolean;
   handlesRequest?: boolean;
   routesSupport?: boolean;
+  departments?: readonly Department[];
+  stations?: readonly Station[];
 }
 
 const CONTENT_FIELDS = ['title', 'details', 'priority', 'dueAt', 'lines', 'link', 'sourceMediaIds'] as const;
@@ -137,7 +141,12 @@ export function requestChangeError(before: DeptRequest | null, after: DeptReques
   const track = supportTrack(after.type);
   if (track && (!after.supportCardId || !after.addressedToId)) return 'اختر التكليف الأصلي ومدير إعداد المسار المطلوب';
   if (!track && after.supportCardId) return 'ربط التكليف مخصص لطلب مساندة المسار';
-  if (after.type !== 'GENERAL' && after.departmentId !== type.departmentId) return 'القسم لا يطابق نوع الطلب';
+  if (!before && after.type !== 'GENERAL') {
+    const desk = actor.departments
+      ? resolveRequestDesk(type, after.stationId, actor.departments, actor.stations ?? [], after.departmentId)
+      : type.departmentId;
+    if (!desk || after.departmentId !== desk) return 'القسم لا يطابق نوع الطلب ومحطة التنفيذ';
+  }
   if (typeof after.title !== 'string' || !after.title.trim() || after.title.trim().length > 200) return 'عنوان الطلب مطلوب';
   if (!REQUEST_STATUSES.some((s) => s.id === after.status)) return 'حالة الطلب غير معروفة';
   if (after.sourceMediaIds !== undefined && ((!track && after.type !== 'MONTAGE') || !Array.isArray(after.sourceMediaIds) ||

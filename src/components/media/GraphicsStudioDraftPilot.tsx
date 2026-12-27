@@ -487,7 +487,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
 
   return <section dir="rtl" aria-labelledby="madar-graphics-pilot-title" className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
     <div className={template ? 'studio-workspace theme-fixed' : 'space-y-2'}>
-    <header className="flex flex-wrap items-center justify-between gap-2">
+    <header className="studio-action-heading flex flex-wrap items-center justify-between gap-2">
       <div><h1 id="madar-graphics-pilot-title" className={template ? 'no-strap text-lg font-bold' : 'text-lg font-bold'}>{developmentUrl ? 'استوديو الجرافيك التجريبي' : 'استوديو الجرافيك'}</h1>
       </div>
       <GraphicsStudioSections designer reviewer={reviewer} />

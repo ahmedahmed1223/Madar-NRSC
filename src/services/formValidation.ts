@@ -47,7 +47,10 @@ export function installArabicValidation(doc: Document = document) {
         el.setCustomValidity(msg);
         el.dataset.arValidity = '1';
       }
-      el.setAttribute('aria-invalid', 'true');
+      if (el.getAttribute('aria-invalid') !== 'true') {
+        el.dataset.nativeInvalid = '1';
+        el.setAttribute('aria-invalid', 'true');
+      }
     },
     true
   );
@@ -58,7 +61,12 @@ export function installArabicValidation(doc: Document = document) {
       el.setCustomValidity('');
       delete el.dataset.arValidity;
     }
-    if (el.getAttribute('aria-invalid') === 'true' && el.checkValidity()) el.removeAttribute('aria-invalid');
+    // A React form can flag a cross-field error on a natively valid control.
+    // The change event following input must not clear the form's own flag.
+    if (el.dataset.nativeInvalid === '1' && el.validity.valid) {
+      delete el.dataset.nativeInvalid;
+      el.removeAttribute('aria-invalid');
+    }
   };
   doc.addEventListener('input', clear, true);
   doc.addEventListener('change', clear, true);

@@ -306,6 +306,24 @@
 
 /* Opt-in command groups. Touch keeps full-size targets, including landscape tablets. */
 @media screen {
+  :is(.workspace-navigation-action, .workspace-trash, .studio-action-heading button, .midone-toolbar :is(button,select), .editor-text-actions :is(button, summary), button[aria-controls$="-filters"]):focus-visible {
+    outline: 2px solid var(--color-blue-600);
+    outline-offset: 2px;
+  }
+  .workspace-navigation-action, button[aria-controls$="-filters"] {
+    border-radius: .5rem;
+    min-block-size: 2.75rem;
+    max-inline-size: 100%;
+    line-height: 1.4;
+  }
+  .workspace-navigation-action > svg, button[aria-controls$="-filters"] > svg,
+  .workspace-trash > svg { inline-size: 1rem; block-size: 1rem; flex-shrink: 0; }
+  .editor-text-actions > [role="group"] {
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--color-slate-700);
+  }
+  .editor-text-actions > [role="group"] button { min-block-size: 2.75rem; padding-inline: .5rem; }
   .workspace-actions > :is(button, a):not(.workspace-trash) {
     min-block-size: 2.75rem;
     max-inline-size: 100%;
@@ -319,6 +337,7 @@
   }
 }
 @media screen and (min-width: 64rem) and (pointer: fine) {
+  .workspace-navigation-action, button[aria-controls$="-filters"] { min-block-size: 2.25rem; }
   .workspace-heading {
     align-items: center;
     row-gap: 0.5rem;

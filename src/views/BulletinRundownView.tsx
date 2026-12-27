@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { downloadApprovedOgrafPackage } from '../services/ografPackage';
 import { OgrafRundownSummary, useOgrafNames } from '../components/bulletins/OgrafRundownSummary';
 import { linkedGraphicVideos } from '../components/bulletins/ografInstanceDraft';
@@ -1392,7 +1393,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               </label>
               <label className="block text-xs font-bold text-slate-700">
                 التاريخ
-                <input type="date" required value={meta.date} onChange={(e) => setMeta({ ...meta, date: e.target.value })} className="mt-1 w-full px-2 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                <GregorianDateField type="date" required value={meta.date} onChange={(e) => setMeta({ ...meta, date: e.target.value })} className="mt-1 w-full px-2 py-2.5 border border-slate-300 rounded-xl text-xs" />
               </label>
               <label className="block text-xs font-bold text-slate-700">
                 الموعد

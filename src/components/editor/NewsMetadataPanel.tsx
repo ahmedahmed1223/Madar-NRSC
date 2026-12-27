@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import React from 'react';
 import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
 import { breakingPeriod, newsTimeLabel } from '../../services/newsTime';
@@ -203,7 +204,7 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
         </label>
         {/* Category */}
         <div>
-          <label htmlFor="news-category-select" className="block text-xs font-bold text-slate-700 mb-1">تصنيف الخبر *</label>
+          <label htmlFor="news-category-select" className="block text-xs font-bold text-slate-700 mb-1">تصنيف الخبر</label>
           <select
             id="news-category-select"
             disabled={ro}
@@ -211,6 +212,9 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
             onChange={(e) => onCategoryIdChange(e.target.value)}
             className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
           >
+            <option value="">بدون تصنيف</option>
+            {categoryId && !categoryOptions.some(({ category }) => category.id === categoryId) &&
+              <option value={categoryId} disabled>{newsItem?.categoryName || 'تصنيف محفوظ'} (غير متاح)</option>}
             {categoryOptions.map(({ category, path }) => (
               <option key={category.id} value={category.id}>
                 {path}
@@ -221,7 +225,7 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
 
         {/* Source */}
         <div>
-          <label htmlFor="news-source-select" className="block text-xs font-bold text-slate-700 mb-1">مصدر الخبر *</label>
+          <label htmlFor="news-source-select" className="block text-xs font-bold text-slate-700 mb-1">مصدر الخبر</label>
           <select
             id="news-source-select"
             disabled={ro}
@@ -229,6 +233,9 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
             onChange={(e) => onSourceIdChange(e.target.value)}
             className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all font-medium"
           >
+            <option value="">لم يُحدّد المصدر</option>
+            {sourceId && !sources.some(source => source.id === sourceId) &&
+              <option value={sourceId} disabled>{newsItem?.sourceName || 'مصدر محفوظ'} (غير متاح)</option>}
             {sources.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} ({s.type})
@@ -331,7 +338,7 @@ export const NewsMetadataPanel: React.FC<NewsMetadataPanelProps> = ({
                 </div>
               )}
             </div>
-            <input
+            <GregorianDateField
               id="news-event-date-input"
               type="datetime-local"
               value={eventDate}

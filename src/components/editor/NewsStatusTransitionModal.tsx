@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import React from 'react';
 import type { NewsStatus } from '../../types';
 import { toLocalInputValue } from '../../shared/dates';
@@ -68,7 +69,7 @@ export const NewsStatusTransitionModal: React.FC<NewsStatusTransitionModalProps>
         {pendingStatus === 'SCHEDULED' && (
           <div>
             <label htmlFor="schedule-at-input" className="block text-xs font-bold text-slate-700 mb-1">موعد النشر</label>
-            <input
+            <GregorianDateField
               id="schedule-at-input"
               aria-describedby="schedule-clock"
               disabled={statusSubmitting}

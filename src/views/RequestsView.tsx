@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import { handlesSupport, supportRecipient, supportTrack } from '../shared/trackSupport';
 import { supportDestinations } from '../components/requests/supportDestinations';
@@ -21,6 +22,7 @@ import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
 import { assignmentScope } from '../shared/assignmentScope';
 import { mayHandleDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
+import { requestDeskId, requestRecipientMatches } from '../shared/requestDestinations';
 import { stationsOf, stationName } from '../shared/stations';
 import { departmentIdOf, departmentName, departmentHead, departmentsOf } from '../shared/departments';
 import { DeptRequest, isRequestClosed, isVideoReady, requestStatusName, requestTypeOf } from '../shared/production';
@@ -88,13 +90,17 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
   const [statusFilter, setStatusFilter] = useQueueFilter(currentUser.id, 'requests', 'status', 'ALL');
   const labelDepartment = createDepartmentLabeler();
   const [requests, setRequests] = useState<DeptRequest[]>(() => apiService.getRequests());
-  const canSeeDelivery = canManage || REQUEST_TYPES.some(type => type.departmentId === myDept && isMediaDeliveryRequest(type.id));
+  const myDepartment = departments.find(department => department.id === myDept);
+  const mySpecialty = myDepartment && requestDeskId(myDepartment, departments, stations);
+  const showsDeliveryType = (type: typeof REQUEST_TYPES[number]) => isMediaDeliveryRequest(type.id) &&
+    (canManage || type.departmentId === mySpecialty || requests.some(r => r.departmentId === myDept && r.type === type.id));
+  const canSeeDelivery = REQUEST_TYPES.some(showsDeliveryType);
   const [tab, setTab] = useQueueFilter<RequestTab>(currentUser.id, 'requests', 'tab', 'INBOX', ['INBOX', ...(canCreate ? ['SENT'] : []), ...(canBrowseTeams ? ['ALL'] : []), ...(canSeeDelivery ? ['DELIVERY'] : [])]);
   const defaultDept = canManage && !departments.some(dept => dept.id === myDept) ? departments[0]?.id || '' : myDept;
   const [dept, setDept] = useQueueFilter<string>(currentUser.id, 'requests', 'department', defaultDept, canManage ? departments.map(dept => dept.id) : leadsDepartment ? departments.filter(dept => departmentHead(dept.id, departments) === currentUser.id).map(dept => dept.id) : [myDept]);
   const [showClosed, setShowClosed] = useQueueFilter(currentUser.id, 'requests', 'showClosed', false);
   const [query, setQuery] = useQueueFilter(currentUser.id, 'requests', 'query', '');
-  const [typeFilter, setTypeFilter] = useQueueFilter(currentUser.id, 'requests', 'type', 'ALL', REQUEST_TYPES.filter(type => tab !== 'DELIVERY' || (isMediaDeliveryRequest(type.id) && (canManage || type.departmentId === myDept))).map(type => type.id));
+  const [typeFilter, setTypeFilter] = useQueueFilter(currentUser.id, 'requests', 'type', 'ALL', REQUEST_TYPES.filter(type => tab !== 'DELIVERY' || showsDeliveryType(type)).map(type => type.id));
   const [urgentOnly, setUrgentOnly] = useQueueFilter(currentUser.id, 'requests', 'urgentOnly', false);
   const [overdueOnly, setOverdueOnly] = useQueueFilter(currentUser.id, 'requests', 'overdueOnly', false);
   const [from, setFrom] = useQueueFilter(currentUser.id, 'requests', 'createdFrom', '');
@@ -319,7 +325,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           )}
           <select aria-label="نوع الطلب" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="min-h-11 w-full min-w-0 px-1.5 sm:px-3 border border-slate-200 rounded-xl text-sm bg-white">
             <option value="ALL">كل الأنواع</option>
-            {REQUEST_TYPES.filter(type => listTab !== 'DELIVERY' || (isMediaDeliveryRequest(type.id) && (canManage || type.departmentId === myDept))).map((t) => (
+            {REQUEST_TYPES.filter(type => listTab !== 'DELIVERY' || showsDeliveryType(type)).map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name}
               </option>
@@ -366,7 +372,10 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           const track = supportTrack(r.type);
           const managesRequest = canManage || departmentHead(r.departmentId, departmentsOf(settings)) === currentUser.id;
           const isHandler = track ? handlesSupport(r, currentUser) : mayHandleDepartmentRequest(r, currentUser, managesRequest, stationScope, requestDestinationStation(r, allUsers.find(user => user.id === r.requesterId)), departments);
-          const recipients = !track && managesRequest && !isRequestClosed(r.status) ? allUsers.filter(user => user.isActive !== false && !user.deletedAt && departmentIdOf(user, departments) === r.departmentId && (!r.stationId || !user.stationId || user.stationId === r.stationId) && user.id !== r.assigneeId) : [];
+          const recipients = !track && managesRequest && !isRequestClosed(r.status) ? allUsers.filter(user =>
+            user.id !== r.assigneeId && requestRecipientMatches(user, r.departmentId, r.stationId, departments, settings) &&
+            (user.stationId ? stationScope.has(user.stationId) : currentUser.stationScopeIds == null) &&
+            RbacService.canOpenScreen(user, 'requests')) : [];
           const reroute = track && isHandler && r.status === 'OPEN' && supportRecipient(currentUser, track, true)
             ? supportDestinations(currentUser, track, false, r.requesterId) : [];
           const sourceCard = track && r.supportCardId && apiService.getCard(r.supportCardId);
@@ -499,7 +508,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                   if (date) void changeStatus(r, { proposedDueAt: date }, 'أُرسل الموعد البديل').then(saved => { if (saved) setProposalFor(null); });
                 }}>
                   <label className="grid gap-1 text-xs font-semibold">موعد التسليم المقترح
-                    <input required type="datetime-local" value={proposalDate} onChange={event => setProposalDate(event.target.value)} className="min-h-11 rounded-lg border border-slate-300 px-2" />
+                    <GregorianDateField required type="datetime-local" value={proposalDate} onChange={event => setProposalDate(event.target.value)} className="min-h-11 rounded-lg border border-slate-300 px-2" />
                   </label>
                   <button type="submit" className="min-h-11 px-2 font-semibold text-blue-700">إرسال الاقتراح</button>
                   <button type="button" className="min-h-11 px-2 text-slate-700" onClick={() => setProposalFor(null)}>إلغاء</button>

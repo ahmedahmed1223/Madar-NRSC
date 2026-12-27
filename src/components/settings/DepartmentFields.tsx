@@ -1,6 +1,7 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { Archive, ArchiveRestore, Trash2 } from 'lucide-react';
 import { countLabel } from '../../shared/arabicPlural';
-import { DEFAULT_DEPARTMENTS, isDepartmentEscalationDelay, MAX_DEPARTMENT_ESCALATION_MINUTES, type Department } from '../../shared/departments';
+import { DEFAULT_DEPARTMENTS, isDepartmentEscalationDelay, MAX_DEPARTMENT_ESCALATION_MINUTES, REQUEST_DESKS, type Department } from '../../shared/departments';
 import { stationPlacementLabel, type Station } from '../../shared/stations';
 import { isWorkLogStarterFamily } from '../../shared/workLogTemplates';
 
@@ -73,7 +74,7 @@ export function DepartmentFields({ department: d, parents, stations, availableSt
           </select>
         </label>
         {d.actingHead && <label className="mt-2 block text-xs">يتولى صلاحيات رئيس القسم حتى (بتوقيت الجهاز)
-          <input className={INPUT} required type="datetime-local" value={d.actingHead.until
+          <GregorianDateField className={INPUT} required type="datetime-local" value={d.actingHead.until
             ? new Date(Date.parse(d.actingHead.until) - new Date(d.actingHead.until).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''}
             onChange={event => patch(d.id, { actingHead: { userId: d.actingHead!.userId, until: event.target.value ? new Date(event.target.value).toISOString() : '' } })} />
         </label>}
@@ -105,6 +106,15 @@ export function DepartmentFields({ department: d, parents, stations, availableSt
         <option value="photography">التصوير</option>
         {DEFAULT_DEPARTMENTS.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
       </select>
+    </div>
+    <div className="max-w-sm">
+      <label htmlFor={`dept-request-desk-${d.id}`} className="block text-xs font-bold text-slate-700 mb-1">اختصاص تنفيذ طلبات الأقسام</label>
+      <select id={`dept-request-desk-${d.id}`} value={d.requestDeskId || ''}
+        onChange={event => patch(d.id, { requestDeskId: event.target.value || undefined })} className={INPUT}>
+        <option value="">تلقائي حسب نوع القسم</option>
+        {REQUEST_DESKS.map(desk => <option key={desk.id} value={desk.id}>{desk.name}</option>)}
+      </select>
+      <p className="mt-1 text-xs text-slate-600">يخص محطات هذا القسم فقط. عند تعدد الأقسام المتخصصة يختار المرسل جهة التنفيذ.</p>
     </div>
     <div className="max-w-sm">
       <label htmlFor={`dept-escalation-${d.id}`} className="block text-xs font-bold text-slate-700 mb-1">مهلة تصعيد المهام العاجلة (بالدقائق)</label>

@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { SkeletonRows } from '../common/SkeletonRows';
 import { useEffect, useState } from 'react';
 import { ClipboardList, FileText, Radio, Video } from 'lucide-react';
@@ -106,11 +107,11 @@ export function PersonalWorkLogReport({ initialPeriod = 'week' }: { initialPerio
       </label>
       {filters.period === 'custom' && <div className="grid min-w-0 gap-3 sm:col-span-2 sm:grid-cols-2">
         <label className="grid min-w-0 gap-1 font-semibold">من تاريخ
-          <input type="date" className={control} value={filters.from} max={filters.to || undefined} required
+          <GregorianDateField type="date" className={control} value={filters.from} max={filters.to || undefined} required
             onChange={event => setFilters({ ...filters, from: event.target.value })} />
         </label>
         <label className="grid min-w-0 gap-1 font-semibold">إلى تاريخ
-          <input type="date" className={control} value={filters.to} min={filters.from || undefined} required
+          <GregorianDateField type="date" className={control} value={filters.to} min={filters.from || undefined} required
             onChange={event => setFilters({ ...filters, to: event.target.value })} />
         </label>
       </div>}

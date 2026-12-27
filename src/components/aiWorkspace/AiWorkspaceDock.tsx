@@ -899,9 +899,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 							: undefined
 					}
 					type="button"
-					aria-label="فتح مساحة الذكاء الاصطناعي. حرّك الزر بالضغط مع السحب أو باستخدام Alt مع الأسهم."
+					aria-label="فتح مساحة الذكاء الاصطناعي. محادثة عامة مع مساعد مدار. حرّك الزر بالضغط مع السحب أو باستخدام Alt مع الأسهم."
 					aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Home"
-					title="اسحب لتحريك الزر أو استخدم Alt مع الأسهم. اضغط Alt مع Home لإعادته إلى شريط الأدوات"
+					title="مساعد مدار العام · اسحب لتحريك الزر أو استخدم Alt مع الأسهم. اضغط Alt مع Home لإعادته إلى شريط الأدوات"
 					onPointerDown={handleLauncherPointerDown}
 					onPointerMove={handleLauncherPointerMove}
 					onPointerUp={finishLauncherDrag}
@@ -916,7 +916,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 					}}
 				>
 					<MessageSquarePlus aria-hidden="true" size={21} />
-					<span>مساعد مدار</span>
+					<span>مساعد مدار العام</span>
 				</button>
 				{visiblePosition && resetPosition && (
 					<button

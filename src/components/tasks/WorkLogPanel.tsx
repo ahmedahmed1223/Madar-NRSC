@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { SkeletonRows } from '../common/SkeletonRows';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -565,7 +566,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         </div>}
         {configuration && <>
           <label className="grid min-w-0 flex-1 basis-44 gap-1 text-xs font-bold text-slate-700 sm:max-w-[17rem]">تاريخ العمل
-            <input type="date" className={input + ' min-h-11 min-w-0'} disabled={busy || switching}
+            <GregorianDateField type="date" className={input + ' min-h-11 min-w-0'} disabled={busy || switching}
               required value={date} onChange={event => setDate(event.target.value)} />
           </label>
           {!entries.length && addAchievement}
@@ -658,9 +659,9 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           <input type="search" className={input} value={reportFilter.q} maxLength={WORK_LOG_SEARCH_LIMIT}
             placeholder={reportFilter.fieldId ? 'قيمة الحقل' : 'عنوان أو موظف أو محتوى'} onChange={event => setReportFilter({ ...reportFilter, q: event.target.value })} />
         </label>
-        <label className="min-w-0">من تاريخ<input className={input} type="date" max={reportFilter.to || undefined} value={reportFilter.from}
+        <label className="min-w-0">من تاريخ<GregorianDateField className={input} type="date" max={reportFilter.to || undefined} value={reportFilter.from}
           onChange={event => setReportFilter({ ...reportFilter, from: event.target.value })} /></label>
-        <label className="min-w-0">إلى تاريخ<input className={input} type="date" min={reportFilter.from || undefined} value={reportFilter.to}
+        <label className="min-w-0">إلى تاريخ<GregorianDateField className={input} type="date" min={reportFilter.from || undefined} value={reportFilter.to}
           onChange={event => setReportFilter({ ...reportFilter, to: event.target.value })} /></label>
         <div className="grid min-w-0 content-start gap-1"><label htmlFor={reportFilterId + '-department'}>القسم</label>
           <SearchableSelect id={reportFilterId + '-department'} label="القسم" className={input + ' w-full'} value={reportFilter.departmentId}

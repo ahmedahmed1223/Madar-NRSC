@@ -16,6 +16,7 @@ const LEAD_STARTERS = [
 ];
 
 interface NewsStoryFieldsProps {
+  focusedWriting?: boolean;
   title: string;
   shortTitle: string;
   summary: string;
@@ -40,7 +41,7 @@ interface NewsStoryFieldsProps {
 export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
   title, shortTitle, summary, readOnly, canEditContent, canPostReview, isNew, stationId, isBreaking, contentError,
   onTitleChange, onShortTitleChange, onSummaryChange, onApplyProofread, onNoteOnHeadline,
-  onSuggest, onQuick, onOpenGraphics, toolsDisabled,
+  onSuggest, onQuick, onOpenGraphics, toolsDisabled, focusedWriting,
 }) => {
   const headlineRef = useRef<HTMLTextAreaElement>(null);
   const [copiedTitle, setCopiedTitle] = useState(false);
@@ -53,7 +54,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight + 2}px`;
-  }, [title]);
+  }, [title, focusedWriting]);
 
   const handleGenerateShortTitle = () => {
     if (!title.trim()) return;
@@ -69,7 +70,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
   };
 
   return (
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+          <div className={`bg-white rounded-2xl border border-slate-200 shadow-2xs ${focusedWriting ? 'p-2 sm:p-3 sm:space-y-2' : 'p-3 sm:p-5 space-y-4'}`}>
             {copyError && <p role="alert" className="text-sm text-red-700">تعذر نسخ العنوان. حدّده وانسخه يدوياً.</p>}
             {/* Title Input */}
             <div>
@@ -80,7 +81,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                   </label>
                   {onSuggest && <FieldTool icon={WandSparkles} label="اقتراح عنوان الخبر" disabled={toolsDisabled} onClick={() => onSuggest('title')} />}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className={focusedWriting ? 'hidden sm:flex sm:items-center sm:gap-2' : 'flex flex-wrap items-center gap-2'}>
                   <span
                     className={`text-2xs tabular-nums px-2 py-0.5 rounded-md font-semibold transition-colors ${
                       title.length === 0
@@ -146,11 +147,11 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                   {contentError.message}
                 </p>
               )}
-              {!readOnly && isNew && stationId && <CoverageOverlap title={title} stationId={stationId} />}
+              {!focusedWriting && !readOnly && isNew && stationId && <CoverageOverlap title={title} stationId={stationId} />}
             </div>
 
             {/* Short Title & Ticker Simulator */}
-            <div>
+            <div hidden={focusedWriting}>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2">
                 <div className="flex items-center gap-1">
                   <label htmlFor="news-short-title-input" className="text-xs font-bold text-slate-700">
@@ -235,7 +236,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                   {onSuggest && <FieldTool icon={Mic} label="اقتراح مقدمة المذيع" disabled={toolsDisabled} onClick={() => onSuggest('summary')} />}
                   {onQuick && <FieldTool icon={WandSparkles} label="توليد سريع لملخص سطرين" disabled={toolsDisabled} onClick={() => onQuick('/ملخص')} />}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className={focusedWriting ? 'hidden sm:flex sm:items-center sm:gap-2' : 'flex flex-wrap items-center gap-2'}>
                   <span className="text-2xs tabular-nums text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
                     {countLabel((summary.match(/\S+/g) || []).length, { one: 'كلمة واحدة', two: 'كلمتان', few: 'كلمات', many: 'كلمة', zero: '0 كلمة' })}
                   </span>
@@ -252,7 +253,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                 </div>
               </div>
 
-              {canEditContent ? (
+              {!focusedWriting && (canEditContent ? (
                 <div className="flex justify-end mb-1">
                   <ProofreadButton value={`${title}\n${summary}`} onFix={(next) => {
                     const [t, ...rest] = next.split('\n');
@@ -263,10 +264,10 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                 <div className="flex justify-end mb-1">
                   <ProofreadButton value={`${title}\n${summary}`} onSuggest={(sg) => onNoteOnHeadline(sg.excerpt, sg.note)} />
                 </div>
-              )}
+              ))}
               <textarea
                 id="news-summary-textarea"
-                rows={3}
+                rows={focusedWriting ? 2 : 3}
                 lang="ar"
                 spellCheck
                 readOnly={readOnly}
@@ -277,7 +278,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
               />
 
               {/* Quick Lead Templates */}
-              {!summary && !readOnly && (
+              {!focusedWriting && !summary && !readOnly && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <span className="text-2xs text-slate-500 font-bold">بدايات سريعة:</span>
                   {LEAD_STARTERS.map((starter, idx) => (

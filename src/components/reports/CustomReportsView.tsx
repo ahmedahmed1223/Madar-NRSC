@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import {
 	useLayoutEffect,
 	useRef,
@@ -685,7 +686,7 @@ export function CustomReportsView({
 						<>
 							<label className="grid gap-1 min-w-0 text-sm font-semibold">
 								من تاريخ
-								<input
+								<GregorianDateField
 									aria-label="من تاريخ"
 									type="date"
 									className={field}
@@ -696,7 +697,7 @@ export function CustomReportsView({
 							</label>
 							<label className="grid gap-1 min-w-0 text-sm font-semibold">
 								إلى تاريخ
-								<input
+								<GregorianDateField
 									aria-label="إلى تاريخ"
 									type="date"
 									className={field}

@@ -39,7 +39,8 @@ import { notifyBulletinSourceCorrections } from './bulletinSourceCorrectionNotic
 import { stampGuestBookingTimes } from '../shared/coverageOverlap';
 import { updateWorkReminders } from './workReminders';
 import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
-import { departmentIdOf, departmentsOf } from '../shared/departments';
+import { departmentsOf } from '../shared/departments';
+import { requestRecipientMatches } from '../shared/requestDestinations';
 import { supportTrack } from '../shared/trackSupport';
 import { sameApprovedOgrafReference } from '../shared/ografStory';
 import { approvedOgrafReferenceSchema, canAttachApprovedOgraf, isArchivedOgraf } from './graphicsStudioDraftsRouter';
@@ -463,7 +464,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'requests' && !after.deletedAt) {
           const destination = after.addressedToId;
-          after = stampRequest(before, after, auth, departmentsOf(context.db.getRow('settings', SINGLETON_ID)?.d));
+          const requestSettings = context.db.getRow('settings', SINGLETON_ID)?.d;
+          const requestDepartments = departmentsOf(requestSettings);
+          after = stampRequest(before, after, auth, requestDepartments, stationsOf(requestSettings));
+          if (!before && !after.departmentId && after.type !== 'GENERAL') throw new SyncReject('INVALID', 'اختر قسم التنفيذ المتاح لهذا الاختصاص والمحطة ثم أعد إرسال الطلب');
           if (supportTrack(after.type) && (!before || destination !== before.addressedToId)) {
             const member = typeof destination === 'string' ? context.db.getRow('users', destination)?.d : undefined;
             const recipient = member && buildAuthContext(context.db, member, 'support-recipient');
@@ -476,7 +480,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           } else if (after.addressedToId && (!before || destination !== before.addressedToId)) {
             // A named colleague must be a real, active member of the receiving department.
             const member = context.db.getRow('users', String(after.addressedToId))?.d;
-            if (!member || member.isActive === false || departmentIdOf(member, departmentsOf(context.db.getRow('settings', SINGLETON_ID)?.d)) !== after.departmentId) {
+            if (!member || !requestRecipientMatches(member, after.departmentId, after.stationId, requestDepartments, requestSettings)) {
               throw new SyncReject('INVALID', 'الزميل المختار ليس من القسم المنفذ للطلب');
             }
             const recipient = buildAuthContext(context.db, member, 'request-recipient');

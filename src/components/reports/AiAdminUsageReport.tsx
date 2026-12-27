@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AI_USAGE_CLASSIFICATION_LABELS, AI_USAGE_CSV_ENDPOINT, AI_USAGE_MAX_DAYS, AI_USAGE_PDF_CHECK_ENDPOINT,
@@ -255,12 +256,12 @@ export function AiAdminUsageReport() {
       <fieldset disabled={state.kind === 'loading'} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
         <label className="min-w-0 space-y-1 text-sm font-semibold text-slate-700">
           <span>من تاريخ</span>
-          <input className={field} type="date" dir="ltr" required value={from}
+          <GregorianDateField className={field} type="date" dir="ltr" required value={from}
             onChange={event => { setFrom(event.target.value); reset(); }} />
         </label>
         <label className="min-w-0 space-y-1 text-sm font-semibold text-slate-700">
           <span>حتى تاريخ (غير شامل)</span>
-          <input className={field} type="date" dir="ltr" required value={until}
+          <GregorianDateField className={field} type="date" dir="ltr" required value={until}
             onChange={event => { setUntil(event.target.value); reset(); }} />
         </label>
         <button type="submit" className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60">

@@ -1,6 +1,6 @@
 import type { NewsItem, StationEditorialDefaults } from '../types';
 import { newsBodyDenial, plainText, UNTITLED_NEWS } from './newsWorkflow';
-import { readSeconds } from './bulletins';
+import { spokenReadTime } from './readTime';
 
 export const readinessProfiles = { balanced: 'متوازن', sources: 'أولوية توثيق المصدر', production: 'أولوية التجهيز للهواء' };
 export type ReadinessProfile = keyof typeof readinessProfiles;
@@ -42,8 +42,7 @@ function linked(item: Partial<NewsItem>): Check[] {
 export function newsReadiness(item: Partial<NewsItem>, defaults: Defaults, graphic?: GraphicCheck) {
   const urgent = item.isBreaking || item.priority === 'URGENT' || item.priority === 'CRITICAL';
   const title = item.title?.trim() ?? '';
-  const text = plainText(item.content);
-  const seconds = readSeconds(text);
+  const { seconds } = spokenReadTime(item.summary, item.content);
   // Evaluate independently so an incomplete headline doesn't mask an incomplete body.
   const bodyError = newsBodyDenial(item);
   return score(urgent ? defaults.urgentReadiness : defaults.newsReadiness, seconds, [

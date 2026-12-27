@@ -12,7 +12,7 @@ import { readSettingsWorkImpact } from '../../services/settingsWorkImpact';
 import { dataStore } from '../../services/dataStore';
 import { SINGLETON_ID } from '../../shared/collections';
 import { newId } from '../../shared/ids';
-import { departmentOptionLabel, departmentHead, departmentLocationLabel, departmentIdOf, departmentStationIds, departmentsError, departmentsOf, MAX_DEPARTMENTS, type Department } from '../../shared/departments';
+import { departmentOptionLabel, departmentHead, departmentLocationLabel, departmentIdOf, departmentStationIds, departmentsError, departmentsOf, MAX_DEPARTMENTS, REQUEST_DESKS, type Department } from '../../shared/departments';
 import { stationPlacementLabel, stationsOf } from '../../shared/stations';
 import { matchesQuery } from '../../shared/search';
 import { DepartmentChart } from './DepartmentChart';
@@ -185,6 +185,10 @@ export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDep
       for (const old of previous) {
         const next = clean.find(department => department.id === old.id);
         if (!next) continue;
+        if (old.requestDeskId !== next.requestDeskId) {
+          const specialty = (id?: string) => REQUEST_DESKS.find(desk => desk.id === id)?.name || 'تلقائي حسب نوع القسم';
+          changes.push(`توجيه الطلبات الجديدة لقسم «${next.name}» من «${specialty(old.requestDeskId)}» إلى «${specialty(next.requestDeskId)}». تبقى الطلبات الحالية في أقسامها.`);
+        }
         const oldLocation = !old.parentId && old.stationIds?.length === 1 ? old.stationIds[0] : undefined;
         const nextLocation = !next.parentId && next.stationIds?.length === 1 ? next.stationIds[0] : undefined;
         if (old.parentId !== next.parentId || oldLocation !== nextLocation) {
