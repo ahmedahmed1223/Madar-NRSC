@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ExternalLink, FileText, Gavel, LayoutTemplate, Link2, Lock, Paperclip, Pencil, Play, Send, Sparkles, Undo2, UserPlus, Users, X } from 'lucide-react';
 import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
@@ -815,7 +816,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                       {reasonField(`review-reason-${step.id}`, 'سبب الإعادة', 'ما التعديل المطلوب؟')}
                       <label className={LABEL} htmlFor={`review-due-${step.id}`}>الموعد الجديد</label>
                       <p id={`review-zone-${step.id}`}>{zone ? <>بتوقيت المحطة <bdi>{zone}</bdi></> : 'بتوقيت الجهاز'}</p>
-                      <input id={`review-due-${step.id}`} aria-describedby={`review-zone-${step.id}`} type="datetime-local" className={INPUT} value={reviewDueAt} onChange={event => setReviewDueAt(event.target.value)} />
+                      <GregorianDateField id={`review-due-${step.id}`} aria-describedby={`review-zone-${step.id}`} type="datetime-local" className={INPUT} value={reviewDueAt} onChange={event => setReviewDueAt(event.target.value)} />
                       <div className="flex flex-wrap gap-2">
                         <button type="button" disabled={!reason.trim() || !reviewDueAt} onClick={() => returnReviewedStep(step)} className={`${BTN} bg-violet-700 text-white disabled:opacity-50`}>تأكيد الإعادة</button>
                         {cancelButton}

@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Search, FileText, Tv, Video, Users, CheckSquare, X, History, FilePlus2, ArrowUpLeft, ListVideo, ClipboardList, Pin, PinOff } from 'lucide-react';
 import { ApiService, newsMatchUsesContent } from '../../services/api';
@@ -469,8 +470,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               <option value="">كل المسؤولين</option>
               {owners.map(name => <option key={name}>{name}</option>)}
             </select></label>
-            <label>من تاريخ<input type="date" value={filters.from} onChange={event => setFilters({ ...filters, from: event.target.value })} className="block min-h-11 w-full rounded-md border" /></label>
-            <label>إلى تاريخ<input type="date" value={filters.to} onChange={event => setFilters({ ...filters, to: event.target.value })} className="block min-h-11 w-full rounded-md border" /></label>
+            <label>من تاريخ<GregorianDateField type="date" value={filters.from} onChange={event => setFilters({ ...filters, from: event.target.value })} className="block min-h-11 w-full rounded-md border" /></label>
+            <label>إلى تاريخ<GregorianDateField type="date" value={filters.to} onChange={event => setFilters({ ...filters, to: event.target.value })} className="block min-h-11 w-full rounded-md border" /></label>
           </div>
           <p className="my-2">تُطبّق التصفية على السجلات ذات البيانات المعروفة. الفترة تخص الحدث أو البث، ثم آخر تعديل عند غياب الموعد.</p>
           <p>البيانات المحلية · ضمن السجلات المحمّلة فقط</p>

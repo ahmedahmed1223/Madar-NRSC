@@ -1,6 +1,6 @@
 import React from 'react';
 import { Filter, RotateCcw } from 'lucide-react';
-import { GregorianDateReadback } from '../common/GregorianDateReadback';
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import type { Category, NewsSource } from '../../types';
 import { NEWS_COLUMNS, isNewsListDensity, type NewsColumn, type NewsListDensity, type NewsListPreferences } from '../../shared/newsListPreferences';
 
@@ -65,15 +65,13 @@ export const NewsListFilterControls: React.FC<NewsListFilterControlsProps> = ({
       <label className="min-h-11 flex max-w-full min-w-0 items-start gap-2 text-xs text-slate-700">
         <span className="min-h-11 inline-flex items-center shrink-0">من تاريخ:</span>
         <span className="grid min-w-0 gap-1">
-          <input aria-label="من تاريخ:" aria-describedby="news-from-date-readback" type="date" value={fromDate} max={toDate || undefined} onChange={e => onFromDateChange(e.target.value)} className="min-h-11 min-w-0 w-36 max-w-full px-2 border border-slate-300 rounded-lg bg-white" />
-          <GregorianDateReadback id="news-from-date-readback" value={fromDate} />
+          <GregorianDateField readbackId="news-from-date-readback" aria-label="من تاريخ:" aria-describedby="news-from-date-readback" type="date" value={fromDate} max={toDate || undefined} onChange={e => onFromDateChange(e.target.value)} className="min-h-11 min-w-0 w-36 max-w-full px-2 border border-slate-300 rounded-lg bg-white" />
         </span>
       </label>
       <label className="min-h-11 flex max-w-full min-w-0 items-start gap-2 text-xs text-slate-700">
         <span className="min-h-11 inline-flex items-center shrink-0">إلى تاريخ:</span>
         <span className="grid min-w-0 gap-1">
-          <input aria-label="إلى تاريخ:" aria-describedby="news-to-date-readback" type="date" value={toDate} min={fromDate || undefined} onChange={e => onToDateChange(e.target.value)} className="min-h-11 min-w-0 w-36 max-w-full px-2 border border-slate-300 rounded-lg bg-white" />
-          <GregorianDateReadback id="news-to-date-readback" value={toDate} />
+          <GregorianDateField readbackId="news-to-date-readback" aria-label="إلى تاريخ:" aria-describedby="news-to-date-readback" type="date" value={toDate} min={fromDate || undefined} onChange={e => onToDateChange(e.target.value)} className="min-h-11 min-w-0 w-36 max-w-full px-2 border border-slate-300 rounded-lg bg-white" />
         </span>
       </label>
       <div className="flex items-center gap-1.5 text-xs text-slate-600">

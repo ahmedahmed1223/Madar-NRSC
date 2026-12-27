@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { TaskWritingField } from '../tasks/TaskWritingField';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -186,11 +187,11 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
           <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
               <label htmlFor="asg-due" className={LABEL}>موعد التسليم</label>
-              <input id="asg-due" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} className={INPUT} />
+              <GregorianDateField id="asg-due" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} className={INPUT} />
             </div>
             <div>
               <label htmlFor="asg-air" className={LABEL}>موعد البث</label>
-              <input id="asg-air" type="datetime-local" value={airAt} onChange={(e) => setAirAt(e.target.value)} className={INPUT} />
+              <GregorianDateField id="asg-air" type="datetime-local" value={airAt} onChange={(e) => setAirAt(e.target.value)} className={INPUT} />
             </div>
             <div>
               <label htmlFor="asg-owner" className={LABEL}>صاحب القرار</label>

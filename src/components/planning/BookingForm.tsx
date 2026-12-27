@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { appLocale, displayZoneName } from '../../shared/dateFormat';
 import React, { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CalendarPlus, CheckCircle2 } from 'lucide-react';
@@ -202,7 +203,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
             <summary className="cursor-pointer font-bold text-blue-800">{link ? 'مرتبط بالبث · ' + link.title : 'ربط بموعد حلقة أو نشرة'}</summary>
             <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
               <label>يوم البث بتوقيت المحطة
-                <input className="mt-1 block min-h-11 w-full rounded-lg border px-2" type="date" value={scheduleDay}
+                <GregorianDateField className="mt-1 block min-h-11 w-full rounded-lg border px-2" type="date" value={scheduleDay}
                   onChange={e => { setScheduleDay(e.target.value); setLink(undefined); }} />
               </label>
               <label className="min-w-0">اختيار الموعد يضبط بداية الحجز ونهايته، ويمكن تعديلهما
@@ -237,11 +238,11 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
             </label>
             <label className="block text-xs font-bold text-slate-700">
               من
-              <input type="datetime-local" value={start} onChange={(e) => changeSlot(setStart, e.target.value)} required className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+              <GregorianDateField type="datetime-local" value={start} onChange={(e) => changeSlot(setStart, e.target.value)} required className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
             </label>
             <label className="block text-xs font-bold text-slate-700">
               إلى
-              <input type="datetime-local" value={end} onChange={(e) => changeSlot(setEnd, e.target.value)} required className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+              <GregorianDateField type="datetime-local" value={end} onChange={(e) => changeSlot(setEnd, e.target.value)} required className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
             </label>
             <label className="block text-xs font-bold text-slate-700">
               المستخدم / المسؤول

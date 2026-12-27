@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useState } from "react";
 import type { EditorialTask, User } from "../../types";
 import { apiService } from "../../services/api";
@@ -356,7 +357,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 						{item.kind === "step" && (
 							<label className="block text-sm">
 								موعد جديد عند الإعادة
-								<input
+								<GregorianDateField
 									className="ms-2 min-h-11 rounded-lg border p-2"
 									type="datetime-local"
 									value={due}

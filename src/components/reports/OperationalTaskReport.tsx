@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import {
 	TASK_HISTORY_NOTE,
 	TASK_HISTORY_TITLE,
@@ -162,7 +163,7 @@ export function OperationalTaskReport({
 					</label>
 					<label className="min-w-0 text-sm font-semibold text-slate-700">
 						من تاريخ
-						<input
+						<GregorianDateField
 							type="date"
 							required
 							value={draft.from}
@@ -173,7 +174,7 @@ export function OperationalTaskReport({
 					</label>
 					<label className="min-w-0 text-sm font-semibold text-slate-700">
 						إلى تاريخ
-						<input
+						<GregorianDateField
 							type="date"
 							required
 							value={draft.to}

@@ -744,15 +744,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
   };
   const pending = (task: EditorialTask) => movingTasks.has(task.id) || dataStore.hasPendingWrite('tasks', task.id);
   const categoryBadge = (task: EditorialTask) => <TaskCategoryBadge categories={categories} categoryId={task.categoryId} />;
-  const checklistPreview = (task: EditorialTask) => {
+  const checklistPreview = (task: EditorialTask, showAll = false) => {
     if (!task.checklist?.length) return null;
     const done = task.checklist.filter((c) => c.done).length;
     const interactive = canMove(task) && !pending(task);
     return (
       <div className="space-y-1 rounded-lg border border-slate-100 bg-slate-50/70 p-2">
-        <div className="text-2xs font-bold text-slate-600 tabular-nums">قائمة التحقق ({done}/{task.checklist.length})</div>
+        {!showAll && <div className="text-2xs font-bold text-slate-600 tabular-nums">قائمة التحقق ({done}/{task.checklist.length})</div>}
         <ul className="space-y-1">
-          {task.checklist.slice(0, 4).map((item) => (
+          {(showAll ? task.checklist : task.checklist.slice(0, 4)).map((item) => (
             <li key={item.id} className="text-2xs text-slate-700">
               <label className="flex min-h-11 cursor-pointer items-center gap-2">
                 <input
@@ -766,7 +766,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               </label>
             </li>
           ))}
-          {task.checklist.length > 4 && (
+          {!showAll && task.checklist.length > 4 && (
             <li className="text-2xs text-slate-500">+{task.checklist.length - 4} بنود أخرى</li>
           )}
         </ul>

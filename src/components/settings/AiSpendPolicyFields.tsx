@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useId, useState } from 'react';
 import { aiServiceTextTariffs, aiServiceProviders, type AiServicePreferences } from '../../shared/aiServicePreferences';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
@@ -120,7 +121,7 @@ export function AiTextTariffFields({ value, inherited = [], onChange }: {
         </label>
         {([['pricedAt', 'تاريخ بدء التعرفة'], ['validUntil', 'تاريخ نهاية التعرفة']] as const).map(([key, label]) =>
           <label key={key} className="grid gap-1 text-xs font-semibold">{label} UTC
-            <input className={field} type="datetime-local" dir="ltr" value={editor.rate[key].slice(0, 16)}
+            <GregorianDateField className={field} type="datetime-local" dir="ltr" value={editor.rate[key].slice(0, 16)}
               onChange={event => update(key, event.target.value ? event.target.value + ':00.000Z' : '')} />
           </label>)}
         {([['inputPerMillion', 'سعر مليون وحدة إدخال'], ['outputPerMillion', 'سعر مليون وحدة إخراج'],

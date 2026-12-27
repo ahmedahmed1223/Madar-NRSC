@@ -26,7 +26,8 @@ import { DashboardMetrics } from '../components/dashboard/DashboardMetrics';
 import { useDashboardSections } from '../components/dashboard/dashboardSections';
 import { DashboardPreferencesDrawer, dashboardPreferencesId, type DashboardPanelGroup } from '../components/dashboard/DashboardPreferencesDrawer';
 import type { DashboardPanel } from '../shared/dashboardPreferences';
-import { SlidersHorizontal } from 'lucide-react';
+import { CloudDownload, SlidersHorizontal } from 'lucide-react';
+import { offlineReadinessLabel, type OfflineWorkspaceReadiness } from '../services/offlineWorkspacePreference';
 import { AirDayPreview } from '../components/dashboard/AirDayPreview';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { isManagerRole, issuesInScope, managerScope, reviewableNews, stationGroupsOf } from '../shared/managerToday';
@@ -44,6 +45,7 @@ import { cardState, isCardLate, isStepOpen } from '../shared/productionCards';
 import { episodeReadiness, isRequestClosed } from '../shared/production';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 interface DashboardViewProps {
+  offlineWorkspace?: { readiness: OfflineWorkspaceReadiness; open: () => void };
   newsList: NewsItem[];
   breakingNews?: BreakingNews[];
   programs?: Program[];
@@ -71,6 +73,7 @@ const TASK_PRIORITY_LABELS: Record<string, string> = {
 };
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
+  offlineWorkspace,
   newsList = [],
   breakingNews = [],
   programs = [],
@@ -388,8 +391,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const panelGroups = availableGroups.filter(group => authorized.some(tab => tab.id === group.tab));
   const orderedPanels = (keys: readonly DashboardPanel[]) => preferences.panelOrder.filter(key => keys.includes(key));
 
+  const offlineStatus = offlineWorkspace && offlineReadinessLabel(offlineWorkspace.readiness);
+  const prepared = offlineWorkspace?.readiness.startsWith('ready:');
   return (
-    <div className="midone-dashboard-page @container/dashboard min-w-0 space-y-3 sm:space-y-4 max-sm:[&>[data-field-active=true]~*]:hidden">
+    <div className="midone-dashboard-page @container/dashboard min-w-0 space-y-2 max-sm:[&>div:has([data-field-active=true])~*]:hidden">
+      <div className="flex flex-wrap items-center justify-between gap-x-1 mb-1 sm:justify-end">
       <FieldModeDashboard key={fieldScope} scope={fieldScope} today={todayKey} zone={stationZone}
         tasks={canOpen('tasks') ? myOpenTasks : undefined}
         breaking={canOpen('breaking') ? activeBreaking : undefined}
@@ -398,7 +404,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         bulletins={canOpen('bulletins') ? dailyBulletins : undefined}
         report={canOpen('news') && canRequestBreaking(can)} upload={canOpen('media') && can('media.upload')}
         navigate={onNavigate} openEpisode={canOpen('episode-workspace') ? onSelectEpisode : undefined} />
-      <header className="midone-dashboard-heading workspace-heading flex flex-col items-stretch justify-between gap-2.5 border-b border-slate-200/90 pb-3.5 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
+        {offlineWorkspace && <div className="midone-offline-bar flex min-w-0 items-center gap-1 text-xs text-slate-600 sm:gap-2">
+          <span role="status" className={prepared ? 'max-lg:sr-only' : 'min-w-0 text-balance'}>{offlineStatus}</span>
+          <button type="button" onClick={offlineWorkspace.open} aria-label="مساحة العمل دون اتصال" title={offlineStatus}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 font-semibold text-blue-800 hover:bg-blue-50 sm:min-h-9 pointer-coarse:min-h-11">
+            <CloudDownload size={16} aria-hidden="true" />
+            <span><span className="hidden sm:inline">مساحة العمل </span>دون اتصال</span>
+            {prepared && <span className="text-emerald-700 lg:hidden">· جاهز</span>}
+          </button>
+        </div>}
+      </div>
+      <header className="midone-dashboard-heading workspace-heading flex flex-col items-stretch justify-between gap-1.5 border-b border-slate-200/90 pb-2 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
         <div className="min-w-0 flex-none space-y-1 @2xl/dashboard:flex-[1_1_19rem]">
           <h1 className="text-xl font-bold leading-relaxed sm:text-2xl">{greeting}، <bdi>{currentUser.fullName}</bdi></h1>
           {(stationName || departmentName) && <p className="text-sm font-medium text-slate-700">{[stationName, departmentName].filter(Boolean).join(' · ')}</p>}
@@ -420,9 +436,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 مهمة جديدة
               </button>
             )}
-            {canRecordWork && <button type="button" onClick={() => onNavigate('/work-log')} className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50">
+            {canRecordWork && <button type="button" aria-label="تسجيل إنجاز في سجل العمل" onClick={() => onNavigate('/work-log')} className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50">
               <NotebookPen className="size-4 text-blue-600" aria-hidden="true" />
-              تسجيل إنجاز في سجل العمل
+              تسجيل إنجاز
             </button>}
           </div>
           {nextActionDetail && <p id="dashboard-next-action" className="max-w-lg text-sm text-slate-700 [overflow-wrap:anywhere]">{nextActionDetail}</p>}

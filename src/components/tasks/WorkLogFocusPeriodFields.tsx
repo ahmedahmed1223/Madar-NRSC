@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import type { WorkLogFocusPeriod } from '../../shared/workLogFocus';
 
 export const defaultFocusPeriod = { period: 'active' as WorkLogFocusPeriod, from: '', to: '' };
@@ -22,10 +23,10 @@ export function WorkLogFocusPeriodFields({ filter, onChange, input, focus = true
     </label>
     {filter.period === 'custom' && <>
       <label className="grid min-w-0 gap-1 text-sm font-semibold">تاريخ الإنشاء من
-        <input className={input} type="date" value={filter.from} onChange={event => onChange({ ...filter, from: event.target.value })} />
+        <GregorianDateField className={input} type="date" value={filter.from} onChange={event => onChange({ ...filter, from: event.target.value })} />
       </label>
       <label className="grid min-w-0 gap-1 text-sm font-semibold">تاريخ الإنشاء إلى
-        <input className={input} type="date" min={filter.from || undefined} value={filter.to}
+        <GregorianDateField className={input} type="date" min={filter.from || undefined} value={filter.to}
           onChange={event => onChange({ ...filter, to: event.target.value })} />
       </label>
       {invalid && <p role="alert" className="text-sm text-rose-800">تاريخ النهاية يسبق تاريخ البداية.</p>}

@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { stationTimeZone } from '../shared/dates';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Copy, Download, Printer, Scale, Send, X, NotebookPen, ClipboardCheck } from 'lucide-react';
@@ -529,11 +530,11 @@ const WorkloadReport: React.FC<WorkloadViewProps & { headerActions?: React.React
         <div className="col-span-full grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           <div className="grid gap-1 min-w-0">
             <label htmlFor="workload-from-day" className="text-xs text-slate-600">من يوم</label>
-            <input id="workload-from-day" type="date" value={fromDay} max={toDay} onChange={(e) => setFromDay(e.target.value)} className={SELECT} />
+            <GregorianDateField id="workload-from-day" type="date" value={fromDay} max={toDay} onChange={(e) => setFromDay(e.target.value)} className={SELECT} />
           </div>
           <div className="grid gap-1 min-w-0">
             <label htmlFor="workload-to-day" className="text-xs text-slate-600">إلى يوم</label>
-            <input id="workload-to-day" type="date" value={toDay} min={fromDay} onChange={(e) => setToDay(e.target.value)} className={SELECT} />
+            <GregorianDateField id="workload-to-day" type="date" value={toDay} min={fromDay} onChange={(e) => setToDay(e.target.value)} className={SELECT} />
           </div>
         </div>
       )}

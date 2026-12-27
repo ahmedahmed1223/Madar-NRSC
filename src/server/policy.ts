@@ -25,6 +25,7 @@ import { episodeReadiness, requestChangeError } from '../shared/production';
 import { handlesSupport, supportRecipient, supportTrack } from '../shared/trackSupport';
 import { departmentIdOf, departmentHead, departmentsAtStation, departmentsError, departmentsOf, departmentStationIds, departmentWorkScope, findDepartmentId, isDepartmentId, removedDepartmentsInUse } from '../shared/departments';
 import { DEFAULT_ROLE_DEFINITIONS, findUserRole } from '../shared/rbac';
+import { canOpenScreen } from '../shared/screens';
 import { canControlOnAir, isCueForUser, isPresenterAccount, PRESENTER_INSTRUCTION_MS } from '../shared/onair';
 import { bulletinError, findShow, formatError, isApprover, nextApprovalStep, canActOnStep, approvalStepName, plainText, storyError, storyStatusError } from '../shared/bulletins';
 import { rosterEntryError, rosterEntryWindow } from '../shared/roster';
@@ -1262,6 +1263,8 @@ export const POLICIES: Record<CollectionName, Policy> = {
   requests: ({ auth, kind, before, after, list }) => {
     const track = supportTrack(before?.type || after?.type);
     if (track && !any(auth, 'requests.manage', 'requests.create')) return DENIED;
+    if (!track && before && before.requesterId !== auth.user.id &&
+      !canOpenScreen('requests', findUserRole(auth.user, auth.roles), auth.can, auth.user.role === 'SUPER_ADMIN')) return DENIED;
     const settings = list?.('settings')[0];
     const departments = departmentsOf(settings);
     const restricted = assignedWorkOnly(auth.can);
@@ -1288,7 +1291,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
       if ((!before || after.addressedToId !== before.addressedToId) && after.addressedToId) {
         const recipient = list?.('users').find(user => user.id === after.addressedToId);
         if (!recipient || recipient.isActive === false || recipient.deletedAt || departmentIdOf(recipient, departments) !== after.departmentId) return 'الزميل المختار ليس من القسم المنفذ للطلب';
-        if (after.stationId && recipient.stationId && recipient.stationId !== after.stationId) return 'الزميل المختار ليس في محطة الطلب';
+        if (after.stationId && ((recipient.stationId && recipient.stationId !== after.stationId) || !stationInAccountScope(recipient, after.stationId, settings))) return 'الزميل المختار ليس في محطة الطلب';
         if (recipient.stationId ? !scopedStations.has(recipient.stationId) : hasStationScopeRestriction(auth.user)) return 'مستلم الطلب خارج نطاق محطاتك';
       }
     }
@@ -1304,7 +1307,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
           !canRead(auth, 'productionCards', card, (collection, id) => list?.(collection).find(item => item.id === id))) return 'اختر تكليفاً مفتوحاً تملكه في المسار الآخر';
       }
     }
-    const denied = requestChangeError(before, after, { id: auth.user.id, departmentId: departmentIdOf(auth.user, departments), canManage,
+    const denied = requestChangeError(before, after, { id: auth.user.id, departmentId: departmentIdOf(auth.user, departments), canManage, departments, stations: stationsOf(settings),
       handlesRequest, handlesSupport: !!before && handlesSupport(before, auth.user), routesSupport: !!track && supportRecipient(auth.user, track, true) });
     if (denied) return denied;
     if (after.link?.episodeId && changed(before, after, 'link') && !moduleAllowed(auth, 'programmes')) return MODULE_UNAVAILABLE;
@@ -1661,6 +1664,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       return isEditLockTarget(data?.collection) && parentVisible(data.collection, data.entityId);
     case 'requests':
       if (!supportTrack(data?.type)) {
+        if (data?.requesterId !== auth.user.id && !canOpenScreen('requests', findUserRole(auth.user, auth.roles), auth.can, auth.user.role === 'SUPER_ADMIN')) return false;
         if (assignedWorkOnly(auth.can)) {
           return data?.requesterId === auth.user.id || data?.addressedToId === auth.user.id || data?.assigneeId === auth.user.id;
         }

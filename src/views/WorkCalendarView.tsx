@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
 	CollectionCompletenessNotice,
@@ -129,7 +130,7 @@ export function WorkCalendarView({
 		(user) => user.id === newAssignee,
 	)
 		? newAssignee
-		: assignableUsers[0]?.id || "";
+		: "";
 	const days = workCalendarDays(day, mode === "agenda" ? "week" : mode);
 	const data = {
 		users,
@@ -196,6 +197,10 @@ export function WorkCalendarView({
 		const dueAt = fromLocalInputValue(due, timezone);
 		if (!title.trim() || !dueAt) {
 			setFeedback("أدخل العنوان والموعد.");
+			return;
+		}
+		if (createKind === "task" && !effectiveAssignee) {
+			setFeedback("اختر مسؤولًا متاحًا قبل إضافة المهمة.");
 			return;
 		}
 		const id = newId(createKind === "personal" ? "personal-task" : "tsk");
@@ -372,7 +377,7 @@ export function WorkCalendarView({
 				>
 					التالي
 				</button>
-				<input
+				<GregorianDateField
 					className={field}
 					type="date"
 					aria-label="تاريخ التقويم"
@@ -543,7 +548,7 @@ export function WorkCalendarView({
 						value={title}
 						onChange={(e) => setTitle(e.target.value)}
 					/>
-					<input
+					<GregorianDateField
 						className={field}
 						aria-label="موعد المهمة بتوقيت المحطة"
 						type="datetime-local"
@@ -556,7 +561,7 @@ export function WorkCalendarView({
 							<>
 								<label className="text-xs">
 									بداية مخططة
-									<input
+									<GregorianDateField
 										className={field}
 										aria-label="بداية المهمة المخططة"
 										type="datetime-local"
@@ -570,9 +575,10 @@ export function WorkCalendarView({
 									value={effectiveAssignee}
 									onChange={(e) => setNewAssignee(e.target.value)}
 								>
+									<option value="" disabled>اختر المسؤول عن المهمة</option>
 									{assignableUsers.map((user) => (
 										<option key={user.id} value={user.id}>
-											{user.fullName}
+											{user.fullName}{user.id === currentUser.id ? " (أنت)" : ""}
 										</option>
 									))}
 								</select>

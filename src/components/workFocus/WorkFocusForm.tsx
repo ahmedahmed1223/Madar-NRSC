@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { GregorianDateField } from '../common/GregorianDateReadback';
+import { useId, useRef, useState } from 'react';
 import { ApiError } from '../../services/http';
 import { localDateString } from '../../shared/dates';
 import { focusWithinScope, type WorkFocusDraft, type WorkFocusList } from '../../shared/workFocus';
@@ -40,6 +41,9 @@ export function WorkFocusForm({ catalog, initial, focusId, onCancel, onReload, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
+  const endInput = useRef<HTMLInputElement>(null);
+  const rangeErrorId = useId();
+  const reversed = !!draft.endsOn && !!draft.startsOn && draft.endsOn < draft.startsOn;
   const hasChildren = !!focusId && catalog.items.some(item => item.parentId === focusId);
   const topics = catalog.items.filter(item => item.id !== focusId && !item.parentId &&
     (item.id === draft.parentId || (item.state === 'OPEN' && focusWithinScope(draft, item)
@@ -57,7 +61,7 @@ export function WorkFocusForm({ catalog, initial, focusId, onCancel, onReload, o
     setError('');
     if (!draft.title.trim()) { setError('أدخل عنوان المحدد.'); return; }
     if (!draft.startsOn || !draft.endsOn) { setError('حدّد تاريخ البدء والانتهاء.'); return; }
-    if (draft.endsOn < draft.startsOn) { setError('يجب أن يكون تاريخ الانتهاء في يوم البدء أو بعده.'); return; }
+    if (reversed) { endInput.current?.focus(); return; }
     setBusy(true);
     try { await onSave({ ...draft, title: draft.title.trim() }); }
     catch (reason) {
@@ -80,12 +84,21 @@ export function WorkFocusForm({ catalog, initial, focusId, onCancel, onReload, o
     <label className="block space-y-1"><span>النتيجة المتوقعة</span><textarea className={input} rows={2} maxLength={2000} value={draft.expectedOutcome || ''} onChange={event => set('expectedOutcome', event.target.value)} /></label>
     <label className="block space-y-1"><span>الوصف</span><textarea className={input} rows={2} maxLength={4000} value={draft.description || ''} onChange={event => set('description', event.target.value)} /></label>
     <div className="grid gap-3 sm:grid-cols-3">
-      <label className="block space-y-1"><span>تاريخ البدء</span><input className={input} type="date" required value={draft.startsOn} onChange={event => {
+      <label className="block space-y-1"><span>تاريخ البدء</span><GregorianDateField aria-label="تاريخ البدء" className={input} type="date" required value={draft.startsOn} onChange={event => {
         const startsOn = event.target.value;
         setDraft(previous => ({ ...previous, startsOn,
           endsOn: previous.startsOn === previous.endsOn || previous.endsOn < startsOn ? startsOn : previous.endsOn }));
       }} /></label>
-      <label className="block space-y-1"><span>تاريخ الانتهاء</span><input className={input} type="date" required min={draft.startsOn} value={draft.endsOn} onChange={event => set('endsOn', event.target.value)} /></label>
+      <div>
+        <label className="block space-y-1"><span>تاريخ الانتهاء</span>
+          <GregorianDateField ref={endInput} aria-label="تاريخ الانتهاء" className={input} type="date" required
+            aria-invalid={reversed || undefined} aria-describedby={reversed ? rangeErrorId : undefined}
+            value={draft.endsOn} onChange={event => set('endsOn', event.target.value)} />
+        </label>
+        {reversed && <p className="mt-1 text-sm font-semibold text-rose-800" role="alert" id={rangeErrorId}>
+          يجب أن يكون تاريخ الانتهاء في يوم البدء أو بعده.
+        </p>}
+      </div>
       <label className="block space-y-1"><span>الأولوية</span><select className={input} value={draft.priority} onChange={event => set('priority', event.target.value === 'URGENT' ? 'URGENT' : 'NORMAL')}>
         <option value="NORMAL">عادية</option><option value="URGENT">عاجلة</option>
       </select></label>

@@ -19,6 +19,15 @@ interface BreadcrumbsProps {
   actions?: React.ReactNode;
 }
 
+export function WorkspaceBack({ onBack, label = 'رجوع' }: { onBack: () => void; label?: string }) {
+  return <button type="button" onClick={onBack}
+    className="workspace-navigation-action inline-flex min-h-11 items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer border border-slate-300"
+    title={label === 'رجوع' ? 'العودة إلى الشاشة السابقة' : label}>
+    <ArrowRight className="size-4 shrink-0" aria-hidden="true" />
+    <span>{label}</span>
+  </button>;
+}
+
 export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
   items,
   statusBadge,
@@ -30,17 +39,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
     <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1.5 sm:gap-3 border-b border-slate-200 pb-2 mb-3">
       {/* Navigation Breadcrumb Trail */}
       <div className="flex items-center flex-wrap gap-2 min-w-0 max-w-full text-xs">
-        {onBack && (
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex min-h-11 sm:min-h-8 items-center gap-1.5 px-2.5 py-1 bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-semibold rounded-lg transition-colors cursor-pointer border border-slate-200"
-            title="العودة للشاشة السابقة"
-          >
-            <ArrowRight className="w-3.5 h-3.5" />
-            <span>{backLabel}</span>
-          </button>
-        )}
+        {onBack && <WorkspaceBack onBack={onBack} label={backLabel} />}
 
         <nav aria-label="مسار الصفحة" className="min-w-0 max-w-full">
           <ol className="flex items-center flex-wrap gap-1.5 min-w-0 max-w-full text-slate-500">
@@ -53,13 +52,13 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
                   {isLast ? (
                     <span aria-current="page" className="font-bold text-slate-900 min-w-0 max-w-[200px] sm:max-w-xs flex items-center gap-1">
                       {item.icon}
-                      <span className="truncate">{item.label}</span>
+                      <span className="truncate" title={item.label}>{item.label}</span>
                     </span>
                   ) : item.onClick ? (
                     <button
                       type="button"
                       onClick={item.onClick}
-                      className="min-h-11 sm:min-h-8 px-1 rounded-md hover:text-blue-600 hover:bg-slate-100 transition-colors font-medium cursor-pointer flex items-center gap-1"
+                      className="workspace-navigation-action min-h-11 px-2 rounded-lg hover:text-blue-600 hover:bg-slate-100 transition-colors font-medium cursor-pointer flex items-center gap-1"
                     >
                       {item.icon}
                       {item.label}

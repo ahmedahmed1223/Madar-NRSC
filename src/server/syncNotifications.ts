@@ -255,6 +255,15 @@ export function notifyRequest(db: NewsroomDatabase, before: any, after: DeptRequ
   const departments = departmentsOf(settings);
   const type = requestTypeOf(after.type);
   const recipients = new Set<string>();
+  const allowed = new Map<string, boolean>();
+  const mayNotify = (id: string) => {
+    if (!allowed.has(id)) {
+      const user = db.getRow('users', id)?.d;
+      allowed.set(id, !!user && id !== auth.user.id && user.isActive !== false && !user.deletedAt &&
+        canRead(buildAuthContext(db, user, 'request-notice'), 'requests', after, (collection, key) => db.getRow(collection, key)?.d));
+    }
+    return allowed.get(id);
+  };
   let title = '';
   if (!before && after.addressedToId) {
     recipients.add(after.addressedToId);
@@ -270,7 +279,8 @@ export function notifyRequest(db: NewsroomDatabase, before: any, after: DeptRequ
     const today = stationWall(now, zone).date;
     const users = listData(db, 'users');
     const roster = projectDatabaseRoster(db, addDaysIso(today, -1), today, users);
-    const onDuty = onDutyAt(roster, now, after.departmentId, zone).map(entry => entry.userId).filter(atDestination);
+    // A stale shift for a disabled or ineligible user must not silence the whole desk.
+    const onDuty = onDutyAt(roster, now, after.departmentId, zone).map(entry => entry.userId).filter(id => atDestination(id) && mayNotify(id));
     const members = users.filter((u: any) => u.isActive !== false && departmentIdOf(u, departments) === after.departmentId && atDestination(u.id))
       .map((u: any) => u.id);
     (onDuty.length ? onDuty : members).forEach((id) => recipients.add(id));
@@ -298,8 +308,7 @@ export function notifyRequest(db: NewsroomDatabase, before: any, after: DeptRequ
   }
   recipients.delete(auth.user.id);
   for (const userId of recipients) {
-    const user = db.getRow('users', userId)?.d;
-    if (!user || user.isActive === false || user.deletedAt || !canRead(buildAuthContext(db, user, 'request-notice'), 'requests', after, (collection, id) => db.getRow(collection, id)?.d)) continue;
+    if (!mayNotify(userId)) continue;
     writeNotification(db, {
       userId,
       title,

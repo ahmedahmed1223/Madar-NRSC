@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import React, { useRef, useState } from 'react';
 import { Save, RefreshCw } from 'lucide-react';
 import type { EpisodeGuest, User } from '../../types';
@@ -36,7 +37,7 @@ export function GuestFollowUp({ guest, users, canEdit, onSave }: Props) {
       <label className="text-xs font-semibold">نتيجة الاختبار الفني<select disabled={!canEdit || busy} value={value.technicalCheckStatus || 'NOT_REQUIRED'} onChange={e => change({ technicalCheckStatus: e.target.value as EpisodeGuest['technicalCheckStatus'] })} className="block w-full min-h-11 border border-slate-300 rounded px-2 bg-white">
         {technicalCheckStatuses.map(s => <option key={s} value={s}>{labels[s]}</option>)}
       </select></label>
-      <label className="text-xs font-semibold">موعد الاختبار الفني<input disabled={!canEdit || busy} type="datetime-local" value={value.technicalCheckAt ? toLocalInputValue(value.technicalCheckAt) : ''} onChange={e => change({ technicalCheckAt: e.target.value ? fromLocalInputValue(e.target.value) : undefined })} className="block w-full min-h-11 border border-slate-300 rounded px-2 bg-white" /><span className="text-slate-500 font-normal">{guestZoneLabel(basisZone() || Intl.DateTimeFormat().resolvedOptions().timeZone)}</span></label>
+      <label className="text-xs font-semibold">موعد الاختبار الفني<GregorianDateField disabled={!canEdit || busy} type="datetime-local" value={value.technicalCheckAt ? toLocalInputValue(value.technicalCheckAt) : ''} onChange={e => change({ technicalCheckAt: e.target.value ? fromLocalInputValue(e.target.value) : undefined })} className="block w-full min-h-11 border border-slate-300 rounded px-2 bg-white" /><span className="text-slate-500 font-normal">{guestZoneLabel(basisZone() || Intl.DateTimeFormat().resolvedOptions().timeZone)}</span></label>
       <label className="text-xs font-semibold">ملاحظة الاختبار الفني<textarea disabled={!canEdit || busy} rows={2} maxLength={1000} value={value.technicalCheckNote || ''} onChange={e => change({ technicalCheckNote: e.target.value })} className="block w-full border border-slate-300 rounded p-2 bg-white" /></label>
     </div>
     {guestFollowUpWarnings(value).map(w => <p key={w} className="text-xs text-amber-800">{w}</p>)}

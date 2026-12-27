@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, Download, ShieldCheck } from "lucide-react";
 import { apiService } from "../../services/api";
@@ -457,7 +458,7 @@ export function QualityReportsView({ onBack }: { onBack: () => void }) {
 							</label>
 							<label className="grid min-w-0 gap-1 text-sm font-semibold">
 								من تاريخ
-								<input
+								<GregorianDateField
 									aria-label="من تاريخ"
 									type="date"
 									className={input}
@@ -467,7 +468,7 @@ export function QualityReportsView({ onBack }: { onBack: () => void }) {
 							</label>
 							<label className="grid min-w-0 gap-1 text-sm font-semibold">
 								إلى تاريخ
-								<input
+								<GregorianDateField
 									aria-label="إلى تاريخ"
 									type="date"
 									className={input}

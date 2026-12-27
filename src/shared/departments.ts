@@ -18,6 +18,8 @@ export interface Department {
   archived?: boolean;
   /** Shared work-log starter family, independent of station and department name. */
   workLogType?: WorkLogStarterFamily;
+  /** Optional execution specialty. Does not grant membership or access to a department. */
+  requestDeskId?: string;
   /** Missing inherits the global task escalation delay; zero disables it here. */
   taskEscalationMinutes?: number;
   /** Sub-unit of another department (e.g. «المونتاج» under «الإنتاج»). */
@@ -70,6 +72,7 @@ const known: Department[] = DEFAULT_DEPARTMENTS.map((d) => ({ ...d }));
 export const DEPARTMENTS: Department[] = known.filter((d) => !d.archived);
 
 export const DEPARTMENT_IDS: readonly string[] = DEFAULT_DEPARTMENTS.map((d) => d.id);
+export const REQUEST_DESKS = DEFAULT_DEPARTMENTS.filter(d => !['administration', 'newsroom', 'presenters'].includes(d.id));
 
 /** Departments configured for this deployment (the defaults until an administrator edits them). */
 export function departmentsOf(settings: { departments?: Department[] } | null | undefined): Department[] {
@@ -213,6 +216,7 @@ export function departmentsError(value: unknown, ctx: { stationIds?: string[]; u
     }
     if (d.stationIds !== undefined && (!Array.isArray(d.stationIds) || d.stationIds.some((s: unknown) => typeof s !== 'string' || (ctx.stationIds && !ctx.stationIds.includes(s))))) return `محطات قسم «${d.name}» غير موجودة`;
     if (d.workLogType !== undefined && !isWorkLogStarterFamily(d.workLogType)) return `نوع قسم «${d.name}» غير صالح`;
+    if (d.requestDeskId !== undefined && !REQUEST_DESKS.some(desk => desk.id === d.requestDeskId)) return `اختصاص طلبات قسم «${d.name}» غير صالح`;
     if (d.taskEscalationMinutes !== undefined && !isDepartmentEscalationDelay(d.taskEscalationMinutes)) return `مهلة تصعيد قسم «${d.name}» غير صالحة`;
     ids.add(d.id);
   }

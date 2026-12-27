@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { workspaceDraftStorage } from '../../services/sharedTerminal';
 import { HandoverTaskTransfers } from './HandoverTaskTransfers';
 import { OpenNewsPicker, HandoverNewsReview, NewsReferenceFields, type NewsSelection } from './HandoverNews';
@@ -414,9 +415,9 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
             </select>
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block text-sm font-semibold">تاريخ الوردية الصادرة<input className={control} type="date" value={draft.sourceDate} onChange={e => update({ sourceDate: e.target.value })} /></label>
+            <label className="block text-sm font-semibold">تاريخ الوردية الصادرة<GregorianDateField className={control} type="date" value={draft.sourceDate} onChange={e => update({ sourceDate: e.target.value })} /></label>
             <label className="block text-sm font-semibold">الوردية الصادرة<select className={control} value={draft.sourceShift} onChange={e => update({ sourceShift: e.target.value as any })}>{SHIFTS.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-            <label className="block text-sm font-semibold">تاريخ الوردية المستلمة<input className={control} type="date" value={draft.recipientDate} onChange={e => update({ recipientDate: e.target.value })} /></label>
+            <label className="block text-sm font-semibold">تاريخ الوردية المستلمة<GregorianDateField className={control} type="date" value={draft.recipientDate} onChange={e => update({ recipientDate: e.target.value })} /></label>
             <label className="block text-sm font-semibold">الوردية المستلمة<select aria-label="الوردية المستلمة" className={control} value={draft.recipientShift} onChange={e => update({ recipientShift: e.target.value as any })}>{SHIFTS.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">

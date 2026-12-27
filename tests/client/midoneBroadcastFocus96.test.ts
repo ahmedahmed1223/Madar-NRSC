@@ -14,13 +14,17 @@ describe('Madar 9.6 Midone Broadcast Focus expansion', () => {
     expect(resolveUiStyle('midone')).toBe('midone');
   });
 
-  it('scopes all v9.6 select, ticker, KPI, and touch refinements to Midone', () => {
+  it('scopes select styling to Midone and preserves ticker touch targets in every theme', () => {
     const midoneCss = readRepoFile('src/styles/ui-style-midone.css');
     expect(midoneCss).toContain(":root[data-ui-style='midone'] :where(#app-main, .workspace-dialog) select:not([multiple]):not([size])");
     expect(midoneCss).toContain('appearance: none;');
     const tickerCss = readRepoFile('src/components/layout/TickerStrip.css');
-    expect(tickerCss).toContain(":root[data-ui-style='midone'] .follow-strip");
-    expect(tickerCss).toMatch(/min-block-size:\s*(2\.75rem|44px)/);
+    const touch = tickerCss.split('(any-pointer: coarse)')[1]?.split('@media')[0] ?? '';
+    expect(touch).toMatch(/:root \.follow-strip\s*\{/);
+    const control = touch.match(/\.follow-control\s*\{([^}]+)\}/)?.[1] ?? '';
+    expect(control).toMatch(/min-inline-size:\s*44px/);
+    expect(control).toMatch(/\bblock-size:\s*44px/);
+    expect(touch).toMatch(/\.follow-story\s*\{[^}]*min-block-size:\s*(2\.75rem|44px)/);
   });
 
   it('fixes the active Midone news count pill bar and retains IBM Plex Mono in metric value stack', () => {
@@ -72,13 +76,14 @@ describe('Madar 9.6 Midone Broadcast Focus expansion', () => {
     expect(overview).toContain("activeDetail ? ` · ${activeDetail}` : ''");
 
     const newsFilters = readRepoFile('src/components/news/NewsListFilterControls.tsx');
-    expect(newsFilters).toContain('GregorianDateReadback');
+    expect(newsFilters).toContain('<GregorianDateField readbackId="news-from-date-readback"');
     expect(newsFilters).toContain('aria-describedby="news-from-date-readback"');
 
     const guests = readRepoFile('src/views/GuestsView.tsx');
-    expect(guests).toContain('GregorianDateReadback');
-    expect(guests).toContain('withTime');
+    expect(guests).toMatch(/<GregorianDateField readbackId="guest-availability-date-readback"[^>]*type="datetime-local"/);
+    expect(guests).toContain('aria-describedby="guest-availability-date-readback"');
     const dateReadback = readRepoFile('src/components/common/GregorianDateReadback.tsx');
+    expect(dateReadback).toContain("withTime={type === 'datetime-local'}");
     expect(dateReadback).toContain('يوم/شهر/سنة — ساعة:دقيقة');
 
     const newsList = readRepoFile('src/views/NewsListView.tsx');

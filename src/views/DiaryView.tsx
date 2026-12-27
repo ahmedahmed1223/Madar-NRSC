@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { AR, countLabel } from '../shared/arabicPlural';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog } from '../services/dialogs';
@@ -402,7 +403,7 @@ const DiaryEntryPage: React.FC<{
           </label>
           <label className="block text-xs font-bold text-slate-700">
             اليوم
-            <input type="date" value={draft.date || ''} onChange={(e) => set({ date: e.target.value })} required disabled={readOnly} className={field} />
+            <GregorianDateField type="date" value={draft.date || ''} onChange={(e) => set({ date: e.target.value })} required disabled={readOnly} className={field} />
           </label>
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-xs font-bold text-slate-700">

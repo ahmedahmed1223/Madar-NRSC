@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
@@ -44,9 +45,9 @@ export function WorkLogReportPeriod({ period, range, today, onApply }: {
     </div>
     {draft && <form className="grid min-w-0 grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_1fr_auto_auto]"
       onSubmit={event => { event.preventDefault(); onApply('custom', today, draft); setDraft(undefined); }}>
-      <label className="grid min-w-0 gap-1 text-xs">بداية الفترة<input type="date" required className={control}
+      <label className="grid min-w-0 gap-1 text-xs">بداية الفترة<GregorianDateField type="date" required className={control}
         value={draft.from} max={draft.to || undefined} onChange={e => setDraft({ ...draft, from: e.target.value })} /></label>
-      <label className="grid min-w-0 gap-1 text-xs">نهاية الفترة<input type="date" required className={control}
+      <label className="grid min-w-0 gap-1 text-xs">نهاية الفترة<GregorianDateField type="date" required className={control}
         value={draft.to} min={draft.from || undefined} onChange={e => setDraft({ ...draft, to: e.target.value })} /></label>
       <button className="min-h-11 rounded-lg bg-blue-700 px-4 font-bold text-white">تطبيق الفترة</button>
       <button type="button" className={control} onClick={() => setDraft(undefined)}>إلغاء</button>

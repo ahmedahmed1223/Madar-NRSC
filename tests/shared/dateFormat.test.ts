@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { appLocale, configureDateFormat, displayZoneName, formatDay, formatReadingTime, sanitizeDateSettings, zoneOptions } from '../../src/shared/dateFormat';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { appLocale, configureDateFormat, displayZoneName, formatDay, formatReadingTime, getDateSettings, resolvedCalendar, sanitizeDateSettings, zoneOptions } from '../../src/shared/dateFormat';
 import { addDaysIso, arabicDate, fromLocalInputValue, localDateString, toLocalInputValue } from '../../src/shared/dates';
 
 const riyadhUnified = { defaultTimezone: 'Asia/Riyadh (GMT+3)', dateTime: { timeBasis: 'station' } };
@@ -28,6 +28,40 @@ describe('station-wide date and time', () => {
   it('device time stays the default', () => {
     configureDateFormat({ defaultTimezone: 'Asia/Riyadh' });
     expect(zoneOptions()).toEqual({});
+    expect(getDateSettings().calendar).toBe('gregory');
+  });
+
+  it('follows the default Intl calendar without importing the device time format or digits', () => {
+    configureDateFormat({ dateTime: { calendar: 'system' } });
+    const calendar = Intl.DateTimeFormat().resolvedOptions().calendar;
+    expect(resolvedCalendar(getDateSettings())).toBe(calendar);
+    expect(appLocale()).toBe(`ar-EG-u-ca-${calendar}-hc-h23-nu-latn`);
+    expect(zoneOptions()).toEqual({});
+  });
+
+  it('resolves the system calendar locally while keeping the station language, digits, clock and saved choice', () => {
+    const device = new Intl.DateTimeFormat('th-TH').resolvedOptions();
+    const options = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue(device);
+    try {
+      const settings = { ...riyadhUnified, dateTime: { timeBasis: 'station', calendar: 'system', digits: 'arab', hourCycle: 'h12' } };
+      configureDateFormat(JSON.parse(JSON.stringify(settings)));
+      expect(getDateSettings().calendar).toBe('system');
+      expect(resolvedCalendar(getDateSettings())).toBe('buddhist');
+      expect(appLocale()).toBe('ar-EG-u-ca-buddhist-hc-h12-nu-arab');
+      expect(formatDay('2026-09-27')).toMatch(/٢٥٦٩/);
+      expect(zoneOptions()).toEqual({ timeZone: 'Asia/Riyadh' });
+      const instant = '2026-09-27T22:00:00.000Z';
+      expect(localDateString(new Date(instant))).toBe('2026-09-28');
+      expect(toLocalInputValue(instant)).toBe('2026-09-28T01:00');
+      expect(fromLocalInputValue('2026-09-28T01:00')).toBe(instant);
+      for (const calendar of ['gregory', 'islamic-umalqura', 'system']) {
+        configureDateFormat({ ...settings, dateTime: { ...settings.dateTime, calendar } });
+        expect(resolvedCalendar(getDateSettings())).toBe(calendar === 'system' ? 'buddhist' : calendar);
+        expect(getDateSettings().calendar).toBe(calendar);
+      }
+    } finally {
+      options.mockRestore();
+    }
   });
 
   it('digits, calendar and clock follow the settings', () => {
@@ -47,6 +81,6 @@ describe('station-wide date and time', () => {
   });
 
   it('ignores unknown values', () => {
-    expect(sanitizeDateSettings({ digits: 'roman', timeBasis: 'moon', clockSeconds: 'yes' })).toEqual(sanitizeDateSettings(null));
+    expect(sanitizeDateSettings({ digits: 'roman', timeBasis: 'moon', clockSeconds: 'yes', calendar: 'unlisted' })).toEqual(sanitizeDateSettings(null));
   });
 });

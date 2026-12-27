@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useModalFocus } from '../../hooks/useModalFocus';
@@ -446,7 +447,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
         <h2 ref={formTitle} tabIndex={-1} className="text-base font-bold">{draft.error ? 'مراجعة الإنجاز' : 'تسجيل إنجاز'}</h2>
         {draft.error && <p className="text-sm text-rose-800">{draft.error}</p>}
         <label className="grid gap-1 text-sm font-bold">تاريخ العمل
-          <input className={input} type="date" value={draft.workDate} onChange={event => {
+          <GregorianDateField className={input} type="date" value={draft.workDate} onChange={event => {
             setChanged(true); setDraft({ ...draft, workDate: event.target.value });
           }} />
         </label>

@@ -5,7 +5,7 @@ import { TableColumnFilter } from '../common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { taskAssigneeId } from '../../shared/assignedWork';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Edit2, PanelLeftOpen, Paperclip, Trash2 } from 'lucide-react';
+import { ChevronDown, Edit2, ListChecks, PanelLeftOpen, Paperclip, Trash2, UserRound } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { TaskResultsPager, useTaskResultsPage, type TaskPageSize } from './TaskResultsPager';
 import { OverdueBadge, TaskExecution, cmp, compareForBoard, dueTime, explicitTaskOrder, priorityVariant, type TaskSort } from './taskUiHelpers';
@@ -21,6 +21,8 @@ import {
   type TaskPeriod,
 } from '../../services/taskBoard';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
+import { toLocalInputValue } from '../../shared/dates';
+import { GregorianDateReadback } from '../common/GregorianDateReadback';
 import { priorityLabel } from '../../shared/labels';
 import { customFieldsValueError, type TaskCustomFieldDef } from '../../shared/taskCustomization';
 import { isTaskClosed, normalizeTaskStatus, taskOverdueMs, type TaskWorkflowRules } from '../../shared/taskWorkflow';
@@ -67,7 +69,7 @@ interface TaskListTableProps {
   optionsFor: (task: EditorialTask, includeCurrent?: boolean) => { value: TaskStatus; label: string }[];
   assigneeOf: (task: EditorialTask) => string;
   categoryBadge: (task: EditorialTask) => React.ReactNode;
-  checklistPreview: (task: EditorialTask) => React.ReactNode;
+  checklistPreview: (task: EditorialTask, showAll?: boolean) => React.ReactNode;
   relatedChip: (task: EditorialTask) => React.ReactNode;
   movementControl: (task: EditorialTask) => React.ReactNode;
   onSetPeriod: (period: TaskPeriod) => void;
@@ -451,21 +453,17 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
               )}
               <td role="cell" className={`min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 ${cellY} font-bold text-slate-800 wrap-anywhere`}>
                 <TableSizeGrip axis="row" id={t.id} label={t.title} className="lg:@min-[54rem]/task-list:flex" />
-                <div className="task-row-summary space-y-1">
+                <div className={t.checklist?.length ? 'task-row-summary grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-1' : 'task-row-summary space-y-1'}>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onSelectTask(t.id)}
-                      className="text-right hover:text-blue-700 hover:underline @max-[54rem]/task-list:text-sm focus-visible:outline-2 focus-visible:outline-blue-500 rounded"
+                      title={t.title}
+                      className="min-w-0 max-w-full text-start hover:text-blue-700 hover:underline @max-[54rem]/task-list:text-sm focus-visible:outline-2 focus-visible:outline-blue-500 rounded"
                     >
-                      <bdi dir="auto" className="[overflow-wrap:anywhere]">{t.title}</bdi>
+                      <bdi dir="auto" className="line-clamp-2 [overflow-wrap:anywhere]">{t.title}</bdi>
                     </button>
                     {categoryBadge(t)}
-                    {(t.checklist?.length ?? 0) > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-2xs font-semibold text-slate-600 tabular-nums">
-                        ✓ {t.checklist!.filter((c) => c.done).length}/{t.checklist!.length}
-                      </span>
-                    )}
                     {(t.deliverables?.length ?? 0) > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 text-blue-700 px-1.5 py-0.5 text-2xs font-semibold tabular-nums">
                         <Paperclip className="w-3 h-3" aria-hidden="true" />
@@ -476,24 +474,30 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                   {t.description && (
                     <p title={t.description} className="text-2xs font-normal text-slate-500 line-clamp-1">{t.description}</p>
                   )}
-                  {checklistPreview(t)}
+                  {!!t.checklist?.length && <TaskChecklist task={t} render={checklistPreview} />}
                   {relatedChip(t)}
                 </div>
               </td>
-              <td role="cell" className={`@min-[54rem]/task-list:px-3 ${cellY}`}>
+              <td role="cell" className={`@max-[54rem]/task-list:flex @max-[54rem]/task-list:flex-wrap @max-[54rem]/task-list:items-baseline @max-[54rem]/task-list:gap-x-1 @min-[54rem]/task-list:px-3 ${cellY}`}>
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">الأولوية</div>
                 <Badge variant={priorityVariant(t.priority)} size="sm">
                   {priorityLabel(t.priority)}
                 </Badge>
               </td>
-              {optionalColumns.includes('assignee') && <td role="cell" data-task-column="assignee" className={`min-w-0 @min-[54rem]/task-list:px-3 ${cellY} text-slate-700 wrap-anywhere`}>
-                <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">المسؤول المكلف</div>
-                <span className="font-semibold">{assigneeOf(t)}</span>
+              {optionalColumns.includes('assignee') && <td role="cell" data-task-column="assignee" className={`min-w-0 @min-[54rem]/task-list:min-w-27 @min-[54rem]/task-list:px-3 ${cellY} text-slate-700 wrap-anywhere`}>
+                <div className="sr-only @min-[54rem]/task-list:hidden">المسؤول المكلف</div>
+                <span className="flex items-center gap-1">
+                  <UserRound className="shrink-0 text-slate-500 @min-[54rem]/task-list:hidden" size={14} aria-hidden="true" />
+                  <bdi className="line-clamp-2 font-semibold" title={assigneeOf(t)}>{assigneeOf(t)}</bdi>
+                </span>
               </td>}
-              {optionalColumns.includes('due') && <td role="cell" data-task-column="due" className={`@max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-3 ${cellY} tabular-nums text-slate-600`}>
-                <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">تاريخ الاستحقاق</div>
+              {optionalColumns.includes('due') && <td role="cell" data-task-column="due" className={`@max-[54rem]/task-list:col-span-2 @max-[54rem]/task-list:flex @max-[54rem]/task-list:flex-wrap @max-[54rem]/task-list:gap-x-2 @min-[54rem]/task-list:px-3 ${cellY} tabular-nums text-slate-600`}>
+                <div aria-hidden="true" className="text-slate-500 @min-[54rem]/task-list:hidden">تاريخ الاستحقاق</div>
                 <div className="flex flex-wrap items-center gap-1">
-                  <span className={taskOverdueMs(t, now) ? 'text-amber-800 font-semibold' : ''}>{t.dueDate ? new Date(t.dueDate).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' }) : '—'}</span>
+                  {t.dueDate ? <time dateTime={t.dueDate} className={'flex flex-wrap gap-x-1.5 ' + (taskOverdueMs(t, now) ? 'text-amber-800 font-semibold' : '')}>
+                    <GregorianDateReadback value={toLocalInputValue(t.dueDate)} />
+                    <bdi className="whitespace-nowrap">{new Date(t.dueDate).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'short' })}</bdi>
+                  </time> : '—'}
                   <OverdueBadge task={t} now={now} />
                 </div>
                 <TaskExecution task={t} now={now} />
@@ -548,3 +552,21 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
     </div>
   );
 };
+
+function TaskChecklist({ task, render }: { task: EditorialTask; render: TaskListTableProps['checklistPreview'] }) {
+  const [expanded, setExpanded] = useState(false);
+  const listId = React.useId();
+  const items = task.checklist ?? [];
+  const count = items.filter(item => item.done).length;
+  return <>
+    <button type="button" aria-expanded={expanded} aria-controls={listId}
+      aria-label={`قائمة التحقق، أُنجز ${count} من ${items.length}`}
+      onClick={() => setExpanded(value => !value)}
+      className="col-start-2 row-start-1 row-span-2 inline-flex min-h-11 items-center gap-1 rounded-lg bg-blue-50 px-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 @min-[54rem]/task-list:min-h-9 pointer-coarse:min-h-11!">
+      <ListChecks size={16} aria-hidden="true" />
+      <bdi dir="ltr" className="tabular-nums">{count} / {items.length}</bdi>
+      <ChevronDown aria-hidden="true" size={14} className={expanded ? 'rotate-180' : ''} />
+    </button>
+    <div className="col-span-full" id={listId} hidden={!expanded}>{expanded && render(task, true)}</div>
+  </>;
+}

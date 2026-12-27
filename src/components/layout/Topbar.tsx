@@ -449,7 +449,7 @@ export const Topbar: React.FC<TopbarProps> = ({
         >
           <Search className="w-3.5 h-3.5 text-slate-500" />
           <span className="2xl:hidden">بحث…</span>
-          <span className="hidden 2xl:inline">بحث في غرفة الأخبار</span>
+          <span className="hidden 2xl:inline">بحث شامل</span>
           <kbd className={`hidden 2xl:inline whitespace-nowrap bg-white px-1.5 py-0.5 rounded-md border ${isClassic ? 'border-slate-300' : 'border-slate-200'} text-2xs font-mono text-slate-500`} dir="ltr">
             Ctrl + K
           </kbd>

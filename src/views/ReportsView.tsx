@@ -14,7 +14,7 @@ import { downloadCsv } from '../services/csvExport';
 import { previewWorkspacePage } from '../services/documents/printPreview';
 import { navigateTo } from '../services/uiEvents';
 import { isReportSection, REPORT_SECTION_LABELS, type ReportSection } from '../services/router';
-import { Breadcrumbs } from '../components/layout/Breadcrumbs';
+import { Breadcrumbs, WorkspaceBack } from '../components/layout/Breadcrumbs';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { stationName, stationsOf } from '../shared/stations';
@@ -30,7 +30,7 @@ import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { useCompleteCollections, CollectionCompletenessNotice } from '../hooks/useCompleteCollections';
 import type { NewsReport } from '../shared/newsReport';
-import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download, Scale, NotebookPen, Target, Bot, ShieldCheck } from 'lucide-react';
+import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download, Scale, NotebookPen, Target, Bot, ShieldCheck, ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { Episode, Guest, Category } from '../types';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
 import { ReportBarChart } from '../components/reports/ReportBarChart';
@@ -122,13 +122,33 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   const active = requested ?? (canExport ? 'overview' : 'ai');
   const permitted = visible.some(option => option.id === active);
   const activeOption = options.find(option => option.id === active);
-  const buttonClass = 'inline-flex min-h-11 min-w-0 items-center justify-start gap-2 rounded-lg border px-3 py-2 text-xs sm:text-sm font-semibold leading-snug motion-safe:transition-colors';
+  const buttonClass = 'inline-flex min-h-11 lg:min-h-9 pointer-coarse:min-h-11 min-w-0 shrink-0 items-center justify-start gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold leading-snug motion-safe:transition-colors';
+  const [allSections, setAllSections] = useState(false);
+  const rail = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const strip = rail.current;
+    if (!strip || allSections) return;
+    const updateRail = () => {
+      const current = strip.querySelector('[aria-current="page"]');
+      setOverflow(strip.scrollWidth > strip.clientWidth + 1);
+      if (!current) return;
+      const bounds = strip.getBoundingClientRect();
+      const item = current.getBoundingClientRect();
+      if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left;
+      else if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right;
+    };
+    updateRail();
+    const resize = new ResizeObserver(updateRail);
+    resize.observe(strip);
+    return () => resize.disconnect();
+  }, [allSections, active, available, canExport, refresh]);
   let content: React.ReactNode;
   if (active === 'ai' && canRead && (!canExport || requested === 'ai')) {
     content = <div className="space-y-4">
       <div className="workspace-heading">
         <h1 className="text-xl font-bold text-slate-900">التقارير</h1>
-        {canExport && <button type="button" className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50" onClick={back}>العودة إلى التقارير</button>}
+        {canExport && <WorkspaceBack onBack={back} label="العودة إلى التقارير" />}
       </div>
       {available ? <AiAdminUsageReport key={check} /> : <p role="status" className="text-sm text-slate-700">
         {availability?.check !== check ? 'جارٍ التحقق من إتاحة تقرير استخدام المساعد…' : 'تقرير استخدام المساعد غير متاح لحسابك حاليًا.'}
@@ -147,22 +167,29 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   else if (active === 'work-focus') content = <WorkFocusUsageReportView key={scope} onBack={back} canExport={canExport} />;
   else content = <NewsroomReportsView {...props} />;
 
-  return <div className="min-w-0 space-y-4">
+  return <div className="min-w-0 space-y-2">
     <div className="no-print min-w-0">
       <Breadcrumbs items={requested && permitted && activeOption
         ? [{ label: 'التقارير', onClick: back }, { label: activeOption.label }]
         : [{ label: 'التقارير' }]} />
-      {visible.length > 0 && <nav aria-label="أقسام التقارير" className="workspace-actions flex min-w-0 flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-2">
+      {visible.length > 0 && <nav aria-label="أقسام التقارير" className="flex min-w-0 items-start gap-1 rounded-xl border border-slate-200 bg-white p-1">
+        <div ref={rail} id="report-section-rail" className={`flex min-w-0 grow gap-1 ${allSections ? 'flex-wrap' : 'overflow-x-auto'}`}>
         {visible.map(({ id, label, icon: Icon }) => <button type="button" key={id}
           className={buttonClass + (id === active ? ' border-blue-300 bg-blue-50 text-blue-800' : ' border-transparent text-slate-700 hover:border-slate-200 hover:bg-slate-50')}
-          aria-current={id === active ? 'page' : undefined} onClick={() => go(id === 'overview' ? undefined : id)}>
+          aria-current={id === active ? 'page' : undefined} onClick={() => { setAllSections(false); go(id === 'overview' ? undefined : id); }}>
           <Icon size={16} className="shrink-0" aria-hidden="true" /><span className="min-w-0">{label}</span>
         </button>)}
-      </nav>}
-      {canExport && <div role="group" aria-label="تقارير مرتبطة" className="mt-2 flex flex-wrap gap-1.5">
+      {canExport && <div role="group" aria-label="تقارير مرتبطة" className={`flex shrink-0 gap-1 border-s border-slate-200 ps-1 empty:hidden ${allSections ? 'flex-wrap max-w-full' : ''}`}>
         {RbacService.canOpenScreen(currentUser, 'roster') && <button type="button" className={buttonClass + ' border-slate-200 bg-white text-slate-700 hover:bg-slate-50'} onClick={() => navigateTo.emit('/roster')}><Calendar size={16} className="shrink-0" aria-hidden="true"/>جدول الدوام والتغطية</button>}
         {!isClassic && RbacService.canOpenScreen(currentUser, 'workload') && <button type="button" className={buttonClass + ' border-slate-200 bg-white text-slate-700 hover:bg-slate-50'} onClick={() => navigateTo.emit('/workload')}><Scale size={16} className="shrink-0" aria-hidden="true"/>أعباء العمل والأداء</button>}
       </div>}
+        </div>
+        {(overflow || allSections) && <button type="button" aria-label={allSections ? 'طي أقسام التقارير' : 'عرض كل أقسام التقارير'}
+          title={allSections ? 'طي أقسام التقارير' : 'عرض كل أقسام التقارير'} aria-expanded={allSections} aria-controls="report-section-rail"
+          onClick={() => setAllSections(!allSections)} className="inline-flex size-11 lg:size-9 pointer-coarse:size-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-blue-700 hover:bg-blue-50">
+          <ChevronDown size={16} className={allSections ? 'rotate-180' : ''} aria-hidden="true" />
+        </button>}
+      </nav>}
     </div>
     {content}
   </div>;
@@ -179,6 +206,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps> = ({
   const completeness = useCompleteCollections(["productionCards", "episodes", "guests"]);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedStation, setSelectedStation] = useState<string>('ALL');
+  const [filtersOpen, setFiltersOpen] = useState(true);
 
   // Stations this reader follows (all for central management), and the station groups among them.
   const currentUser = apiService.getCurrentUser();
@@ -344,47 +372,49 @@ const NewsroomReportsView: React.FC<ReportsViewProps> = ({
   };
 
   return (
-    <div data-midone-daily="reports" className="space-y-4 sm:space-y-6">
+    <div data-midone-daily="reports" className="space-y-2">
       <CollectionCompletenessNotice state={completeness} label="الحلقات والضيوف والتكليفات" />
       {/* Header with Actions (on paper the sheet heading below replaces it) */}
-      <div className="no-print workspace-heading">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="no-print workspace-heading max-sm:grid! max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-1!">
+        <div className="max-sm:contents">
+          <div className="flex flex-wrap items-center gap-2 max-sm:contents">
             <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
               <BarChart3 className="w-5 h-5 text-blue-600" />
               التقارير
             </h1>
             {!isClassic && report && (
-              <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-slate-600">
+              <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-slate-600 max-sm:col-span-full max-sm:row-start-2">
                 <Clock className="size-3.5 shrink-0" aria-hidden="true" />
                 آخر تحديث {preparedAt} · توقيت الفلاتر {basisZone() || 'توقيت الجهاز'}
               </span>
             )}
           </div>
-          <p className="max-sm:sr-only text-xs text-slate-600 mt-1">
+          <p className="sr-only">
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>
 
         </div>
 
-        <div role="group" aria-label="تصدير وطباعة التقرير" className="workspace-actions grid w-full grid-cols-2 gap-2 sm:w-auto sm:flex sm:flex-wrap [&>button]:justify-center max-sm:[&>button]:px-2">
+        <div role="group" aria-label="تصدير وطباعة التقرير" className="workspace-actions flex flex-wrap gap-2 [&>button]:justify-center max-sm:col-start-2 max-sm:row-start-1 max-sm:[&>button]:w-11 max-sm:[&>button]:px-2">
           <button
             type="button"
             onClick={handleExportCsv}
+            title="تصدير تقرير CSV"
             disabled={!report || completeness.status !== 'ready'}
             className="flex items-center gap-2 min-h-11 px-4 py-2 disabled:opacity-50 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold shadow-2xs transition-colors"
           >
             <Download className="w-4 h-4" />
-            <span>تصدير تقرير CSV</span>
+            <span className="max-sm:sr-only">تصدير تقرير CSV</span>
           </button>
           <button
             type="button"
             onClick={handlePrint}
+            title="طباعة التقرير"
             disabled={!report || completeness.status !== 'ready'}
             className="flex items-center gap-2 min-h-11 px-4 py-2 disabled:opacity-50 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors"
           >
             <Printer className="w-4 h-4" />
-            <span>طباعة التقرير</span>
+            <span className="max-sm:sr-only">طباعة التقرير</span>
           </button>
         </div>
       </div>
@@ -399,7 +429,19 @@ const NewsroomReportsView: React.FC<ReportsViewProps> = ({
       </div>
 
       {/* Filter & Period Toolbar */}
-      <div role="group" aria-label="تصفية التقارير" className="midone-toolbar no-print bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 items-end gap-3 text-xs">
+      <div role="group" aria-label="تصفية التقارير" className="no-print min-w-0 rounded-xl border border-slate-200 bg-white px-2 text-xs">
+        <div className="flex min-w-0 items-center gap-2">
+          <button type="button" className="inline-flex min-h-11 lg:min-h-9 pointer-coarse:min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-1.5 font-semibold text-blue-800 hover:bg-blue-50"
+            aria-controls="report-filters" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+            <SlidersHorizontal size={15} aria-hidden="true" /> الفلاتر <ChevronDown size={14} className={filtersOpen ? 'rotate-180' : ''} aria-hidden="true" />
+          </button>
+          <p className="min-w-0 text-slate-700 [overflow-wrap:anywhere]" aria-label="نطاق التقرير">
+            <strong className="sr-only">نطاق تقرير الأخبار</strong>
+            {stationLabel} · {periodLabel} · {categories.find(category => category.id === selectedCategory)?.nameAr || 'كل التصنيفات'}
+          </p>
+        </div>
+        <div id="report-filters" hidden={!filtersOpen}>
+        <div className="grid grid-cols-2 lg:grid-cols-4 items-end gap-2 pb-2 max-[360px]:[&_select]:ps-1 max-[360px]:[&_select]:text-xs">
         <div className="col-span-full lg:col-span-2 grid gap-1 min-w-0">
           <span id="reports-period-label" className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
             <Calendar className="w-4 h-4 text-slate-500" aria-hidden="true" /> الفترة
@@ -463,20 +505,9 @@ const NewsroomReportsView: React.FC<ReportsViewProps> = ({
           </select>
         </div>
 
-        {!isClassic && (
-          <p className="col-span-full border-t border-slate-100 pt-2.5 text-xs text-slate-600" aria-label="نطاق التقرير">
-            <strong className="me-2 text-slate-800">نطاق تقرير الأخبار</strong>
-            {stationLabel} · {periodLabel} · {categories.find(category => category.id === selectedCategory)?.nameAr || 'كل التصنيفات'}
-          </p>
-        )}
+        </div>
+        </div>
       </div>
-
-      {isClassic && (
-        <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700" aria-label="نطاق التقرير">
-          <strong className="me-2">نطاق تقرير الأخبار</strong>
-          {stationLabel} · {periodLabel} · {categories.find(category => category.id === selectedCategory)?.nameAr || 'كل التصنيفات'}
-        </p>
-      )}
 
       {currentReport?.error && (
         <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">

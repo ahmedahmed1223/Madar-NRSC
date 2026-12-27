@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { GregorianDateReadback } from "../common/GregorianDateReadback";
+import { GregorianDateField } from "../common/GregorianDateReadback";
 import {
 	FileText,
 	Download,
@@ -480,7 +480,7 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
 					<label className="grid gap-1 text-sm font-semibold">
 						من تاريخ
-						<input
+						<GregorianDateField readbackId="usage-from-date"
 							className={field}
 							type="date"
 							lang="en-GB"
@@ -492,11 +492,10 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 								setFilters((v) => ({ ...v, from: e.target.value }))
 							}
 						/>
-						<GregorianDateReadback id="usage-from-date" value={filters.from} />
 					</label>
 					<label className="grid gap-1 text-sm font-semibold">
 						إلى تاريخ
-						<input
+						<GregorianDateField readbackId="usage-to-date"
 							className={field}
 							type="date"
 							lang="en-GB"
@@ -509,7 +508,6 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 								setFilters((v) => ({ ...v, to: e.target.value }))
 							}
 						/>
-						<GregorianDateReadback id="usage-to-date" value={filters.to} />
 					</label>
 					<label className="grid gap-1 text-sm font-semibold">
 						المحطة

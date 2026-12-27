@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { Eye, EyeOff, Plus, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useFormDraft } from "../../hooks/useFormDraft";
@@ -482,7 +483,7 @@ export function AnnouncementComposer({
 					)}
 					<label className="block text-sm font-semibold text-slate-700">
 						تاريخ انتهاء الصلاحية (اختياري)
-						<input
+						<GregorianDateField
 							type="datetime-local"
 							value={value.expiresAt}
 							onChange={(event) =>

@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { ArrowRight, CalendarDays, ChevronLeft, FileSpreadsheet, Pencil, Plus, Search, Tags } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -453,8 +454,8 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
       <label className="space-y-1 text-sm"><span>محطة السجل</span><select className={field} value={station} onChange={event => setStation(event.target.value)}>
         <option value="">كل المحطات المتاحة</option>{catalog.stations.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
       </select></label>
-      <label className="space-y-1 text-sm"><span>من تاريخ السجل</span><input className={field} type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
-      <label className="space-y-1 text-sm"><span>إلى تاريخ السجل</span><input className={field} type="date" value={to} onChange={event => setTo(event.target.value)} /></label>
+      <label className="space-y-1 text-sm"><span>من تاريخ السجل</span><GregorianDateField className={field} type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
+      <label className="space-y-1 text-sm"><span>إلى تاريخ السجل</span><GregorianDateField className={field} type="date" value={to} onChange={event => setTo(event.target.value)} /></label>
     </div>
     {invalidDates ? <p role="alert" className="text-sm text-rose-800">اختر تاريخ نهاية يوافق تاريخ البداية أو يليه.</p> :
       rowsByGroup.size === 0 && <p className="text-sm text-slate-600">لا توجد سجلات مطابقة.</p>}

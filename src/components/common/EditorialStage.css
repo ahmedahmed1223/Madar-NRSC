@@ -3,6 +3,16 @@ body:has([data-editorial-focus=true]) .app-shell > .follow-strip {
   display: none;
 }
 
+/* Keep the exit control, status and save actions in the news editor. Reclaim
+   the outer navigation row for the first lines of copy on smaller screens. */
+@media (max-width: 63.999rem) {
+  body:has(.midone-news-editor[data-editorial-focus=true]) .app-shell .app-topbar,
+  body:has(.midone-news-editor[data-editorial-focus=true]) #workspace-records {
+    display: none;
+  }
+  .midone-news-editor[data-editorial-focus=true] { --workspace-toolbar-height: 0px; }
+}
+
 @media (min-width: 64rem) {
   body:has([data-editorial-focus=true]) #workspace-records,
   body:has([data-editorial-focus=true]) .app-shell :is(#workspace-navigation:not([aria-modal=true]), .app-topbar) {

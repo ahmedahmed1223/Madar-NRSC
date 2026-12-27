@@ -29,6 +29,15 @@ it('requires settings permission and forbids deleting settings', () => {
   expect(POLICIES.settings({ auth: { can: () => true } as any, collection: 'settings', kind: 'delete', before: INITIAL_SETTINGS, after: null })).toBeTruthy();
 });
 
+it('allows administrators to save calendar preferences without storing a device-specific calendar', () => {
+  for (const calendar of ['gregory', 'islamic-umalqura', 'system']) {
+    const patch = { dateTime: { calendar, timeBasis: 'station', digits: 'arab' } };
+    expect(check(patch)).toBeNull();
+    expect(check(patch, false)).toBeTruthy();
+  }
+  for (const calendar of ['buddhist', 'device', '', null]) expect(check({ dateTime: { calendar } })).toBeTruthy();
+});
+
 it('uses system settings authority for department escalation overrides and validates exact minute values', () => {
   const patch = (delay: unknown) => ({ departments: [{ id: 'test-desk', name: 'قسم تجريبي', taskEscalationMinutes: delay }] });
   for (const allowed of [undefined, 0, 45, 43200]) expect(check(patch(allowed))).toBeNull();

@@ -1,11 +1,21 @@
 import { expect, it } from 'vitest';
 import { editorialDefaults, editorialDefaultsError } from '../src/shared/editorialDefaults';
 import { newsReadiness, readinessProfiles, storyReadiness } from '../src/shared/editorialReadiness';
+import { spokenReadTime } from '../src/shared/readTime';
 
 const defaults = editorialDefaults();
 const content = 'افتتحت البلدية مركز الخدمات الجديد صباح اليوم بعد انتهاء الأعمال الميدانية';
 const news = { title: 'افتتاح مركز خدمات', sourceId: 'source', sourceName: 'البلدية', content, keywords: ['الخدمات'] };
 const story = { slug: 'افتتاح', script: content, reads: true, clip: false, timing: { read: 6, total: 6 }, videoReady: false };
+
+it('uses exactly the editor spoken time (lead and visible body) for news without changing rundown timing', () => {
+  const body = '<p>واحد اثنان ثلاثة أربعة خمسة ستة سبعة ثمانية تسعة عشرة</p><p>أحد عشر اثنا عشر ثلاثة عشر أربعة عشر</p>';
+  expect(newsReadiness({ content: body }, defaults).seconds).toBe(8);
+  for (const [summary, content] of [['مقدمة من كلمتين', body], ['عنوان فرعي', '<p>&nbsp;</p>'], ['', ''], ['أول', '<i>ثانٍ</i>']]) {
+    expect(newsReadiness({ title: 'عنوان غير منطوق', summary, content }, defaults).seconds)
+      .toBe(spokenReadTime(summary, content).seconds);
+  }
+});
 
 it('sums only visible weights exactly, including when graphics, video or a linked source are absent', () => {
   for (const profile of Object.keys(readinessProfiles) as (keyof typeof readinessProfiles)[]) {

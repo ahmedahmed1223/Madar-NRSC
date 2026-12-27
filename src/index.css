@@ -211,6 +211,29 @@
     text-align: right;
   }
 
+  /* One visible calendar value, including on browsers that ignore lang=en-GB. */
+  .madar-calendar-field:not([data-editing]) > input { opacity: 0 !important; cursor: pointer; }
+  .madar-calendar-field > input:disabled { cursor: not-allowed; }
+  .madar-calendar-field > input:disabled + .madar-calendar-display { opacity: .65; }
+  .madar-calendar-field > input:focus-visible + .madar-calendar-display {
+    outline: 2px solid var(--color-blue-600);
+    outline-offset: 2px;
+  }
+  .madar-calendar-field > input[aria-invalid="true"] + .madar-calendar-display {
+    border-color: var(--color-rose-600);
+  }
+  .madar-calendar-field > .madar-calendar-display {
+    display: flex !important;
+    max-width: 100%;
+    line-height: 1.4;
+  }
+  .madar-calendar-display > bdi { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .madar-calendar-display > [data-calendar-label]::before { content: attr(data-calendar-label); }
+  @media (forced-colors: active) {
+    .madar-calendar-field:not([data-editing]) > input { opacity: 1 !important; }
+    .madar-calendar-display { visibility: hidden; }
+  }
+
   /* Inputs that contain technical/Latin values default to LTR */
   input[type="url"],
   input[type="email"],

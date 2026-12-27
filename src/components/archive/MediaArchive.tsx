@@ -1,4 +1,4 @@
-import { Archive, Captions, Film, Folder, LockKeyhole, Play, RefreshCcw, X } from 'lucide-react';
+import { Archive, Captions, ChevronDown, Film, Folder, LockKeyhole, Play, RefreshCcw, X } from 'lucide-react';
 import { reviewExcerpts, type ProjectExcerpt } from './reviewExcerpts';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
@@ -782,6 +782,9 @@ export function ArchiveAttachments({ type, recordId }: { type: Target; recordId:
 function AttachmentSection({ type, recordId }: { type: Target; recordId: string }) {
   const { caps } = useArchive();
   const [items, setItems] = useState<Attachment[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [expanded, setExpanded] = useState<boolean>();
+  const sectionId = useId();
   const [editable, setEditable] = useState(false);
   const [notice, setNotice] = useState('');
   const [peek, setPeek] = useState<AttachmentPeek | null>(null);
@@ -802,7 +805,7 @@ function AttachmentSection({ type, recordId }: { type: Target; recordId: string 
     const controller = new AbortController();
     api<{ items: Attachment[]; editable: boolean }>(path, { signal: controller.signal }).then(data => {
       if (controller.signal.aborted) return;
-      setItems(data.items); setEditable(data.editable);
+      setItems(data.items); setEditable(data.editable); setLoaded(true);
     }).catch(error => { if (!controller.signal.aborted) setNotice(message(error)); });
     return () => controller.abort();
   }, [caps, path]);
@@ -834,13 +837,25 @@ function AttachmentSection({ type, recordId }: { type: Target; recordId: string 
   }
   const streamPath = peek && path + '/' + encoded(peek.item.id) + '/stream';
   const playable = peek?.state === 'ready' && peek.file.canPlay === true && caps.play !== false;
-  return <section className="my-3 space-y-2 rounded-xl border border-slate-200 p-3" aria-label="مرفقات الأرشيف">
+  const episode = type === 'episodes';
+  const visible = !episode || (expanded ?? items.length > 0);
+  return <section className={episode ? 'rounded-xl border border-slate-200 bg-white px-3' : 'my-3 space-y-2 rounded-xl border border-slate-200 p-3'} aria-label="مرفقات الأرشيف">
+    {episode && <h3>
+      <button type="button" aria-expanded={visible} aria-controls={sectionId} className="flex min-h-11 w-full items-center gap-2 text-start text-sm font-bold text-slate-900 hover:text-blue-700"
+        onClick={() => { if (visible && peek) { requests.cancel(); setPeek(null); previewOpener.current = null; } setExpanded(!visible); }}>
+        <Archive size={16} aria-hidden="true" /> مرفقات الأرشيف
+        {loaded && <span className="text-xs font-semibold tabular-nums text-slate-600">{items.length}</span>}
+        <ChevronDown size={16} className={visible ? 'ms-auto rotate-180' : 'ms-auto'} aria-hidden="true" />
+      </button>
+    </h3>}
+    {notice && <p role="status" className="pb-2 text-sm">{notice}</p>}
+    <div id={sectionId} hidden={!visible} className={episode ? 'space-y-2 pb-3' : 'space-y-2'}>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-bold">مرفقات الأرشيف</h3>
+      {!episode && <h3 className="font-bold">مرفقات الأرشيف</h3>}
       {editable && <button ref={trigger} type="button" className={button} disabled={busy} onClick={() => setOpen(true)}>إرفاق من الأرشيف</button>}
     </div>
-    {notice && <p role="status">{notice}</p>}
-    {!items.length && <p className="text-sm">لا توجد مرفقات.</p>}
+    {!loaded && !notice && <p role="status" className="text-sm">جارٍ تحميل المرفقات…</p>}
+    {loaded && !items.length && <p className="text-sm">لا توجد مرفقات.</p>}
     <ul>{items.map((item, i) => <li key={item.id} className="flex flex-wrap items-center gap-2 py-1">
       <button type="button" className={button} aria-expanded={item.id === previewedId}
         aria-controls={item.id === previewedId ? previewId : undefined} onClick={event => void openPeek(item, event.currentTarget)}>فتح المرفق {i + 1}</button>
@@ -898,5 +913,6 @@ function AttachmentSection({ type, recordId }: { type: Target; recordId: string 
         }} />
       </>}
     </dialog>
+    </div>
   </section>;
 }

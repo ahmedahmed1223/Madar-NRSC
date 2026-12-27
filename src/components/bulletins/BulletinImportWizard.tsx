@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileSpreadsheet, Upload } from 'lucide-react';
 import { bulletinKindsOf, bulletinStoryChoice, bulletinStoryChoices, bulletinStoryImportChoice, bulletinStoryOptionLabel, mmss, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
@@ -222,7 +223,7 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
       <label>البرنامج<select className={input} value={target.programmeId} onChange={event => setTarget({ ...target, programmeId: event.target.value })}>
         <option value="">بدون برنامج مرتبط</option>{options?.programmes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select></label>
-      <label>اليوم<input className={input} type="date" value={target.date} onChange={event => setTarget({ ...target, date: event.target.value })} /></label>
+      <label>اليوم<GregorianDateField className={input} type="date" value={target.date} onChange={event => setTarget({ ...target, date: event.target.value })} /></label>
       <label>وقت النشرة<input className={input} type="time" value={target.time} onChange={event => setTarget({ ...target, time: event.target.value })} /></label>
       <label>المدة بالدقائق<input className={input} type="number" min={1} max={360} value={target.minutes}
         onChange={event => setTarget({ ...target, minutes: event.target.valueAsNumber })} /></label>

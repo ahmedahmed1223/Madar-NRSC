@@ -246,11 +246,52 @@
       border-radius: var(--midone-panel-radius);
       box-shadow: none;
     }
+    #app-main:is([data-module="programs"], [data-module="cards"], [data-module="reports"], [data-module="episodes"]) {
+      .workspace-heading { gap: .625rem 1rem; align-items: center; }
+      .workspace-heading :is(h1, h2) { line-height: 1.45; text-wrap: balance; }
+      .midone-toolbar {
+        min-inline-size: 0;
+        border-color: var(--midone-rule);
+        border-radius: var(--midone-panel-radius);
+        padding: clamp(.5rem, 1vw, .875rem);
+        gap: .5rem;
+      }
+      .midone-toolbar > :is(label, select, input, button) { min-inline-size: 0; max-inline-size: 100%; }
+      .midone-toolbar :is(select, input:not([type=checkbox],[type=radio]), button) {
+        border-radius: var(--midone-control-radius);
+      }
+    }
+    .studio-action-heading {
+      min-inline-size: 0;
+      padding-block-end: .75rem;
+      border-block-end: 1px solid var(--midone-rule);
+      row-gap: .625rem;
+      & > * { min-inline-size: 0; max-inline-size: 100%; }
+      & :is(button,a) { border-radius: var(--midone-control-radius); min-block-size: 2.75rem; }
+      & > nav { overflow-x: auto; scrollbar-width: thin; }
+    }
     .midone-episode-script > :first-child {
       padding: .625rem;
       border: 1px solid var(--midone-rule);
       border-radius: var(--midone-control-radius);
       background: var(--midone-section);
+    }
+  }
+  :root[data-ui-style='midone'] #app-main[data-layout="broadcast"] .midone-studio-controls {
+    box-shadow: none;
+    border-radius: var(--midone-panel-radius);
+    padding: clamp(.625rem, 1vw, 1rem);
+    gap: .5rem .75rem;
+    & > * { min-inline-size: 0; max-inline-size: 100%; }
+    & :is(button, a) {
+      border-radius: var(--midone-control-radius);
+      min-block-size: 2.75rem;
+    }
+    & :is(button, a):focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
+  }
+  @media (min-width: 64rem) and (pointer: fine) {
+    :root[data-ui-style='midone'] :is(.studio-action-heading, .editor-text-actions) :is(button, summary, a) {
+      min-block-size: 2.25rem;
     }
   }
 }

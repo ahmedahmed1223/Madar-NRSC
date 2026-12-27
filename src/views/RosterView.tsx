@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { LeaveBadge, RosterLeavePanel, useRosterLeaves, useRosterAvailability } from '../components/roster/RosterLeavePanel';
 import { leaveOverlapsShift, leaveActiveAt, type LeaveOffer } from '../shared/rosterLeaves';
 import { confirmUnsavedDiscard } from '../hooks/useUnsavedChangesGuard';
@@ -474,7 +475,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
         {(period === 'day' || period === 'week') && <section aria-label="مناوبات اليوم المختار" className={period === 'week' ? 'lg:hidden space-y-3' : 'space-y-3'}>
           {period === 'day' ? (
             <label className="grid max-w-xs gap-1 text-sm font-semibold">يوم المناوبة
-              <input type="date" value={rosterDate} onChange={event => {
+              <GregorianDateField type="date" value={rosterDate} onChange={event => {
                 if (event.target.value) setRosterDate(event.target.value);
                 setAdding(null);
               }} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" />
@@ -564,7 +565,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
         {custom && <form className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3" onSubmit={async event=>{event.preventDefault(); if(!departmentId || customSaving)return; const row={date:custom.date,departmentId,shift:shiftAtClock(custom.start),userId:custom.userId,startTime:custom.start,endTime:custom.end,shiftLabel:custom.label.trim()};const id=rosterEntryId(row); const existing=apiService.getRoster(addDays(row.date,-1),addDays(row.date,1)); const window=rosterEntryWindow(row,zone); if(existing.some(entry=>entry.userId===row.userId && (entry.id===id || entry.generatedFrom && entry.departmentId===departmentId && entry.date===row.date || (()=>{const other=rosterEntryWindow(entry,zone);return !!window && !!other && other.start<window.end && window.start<other.end;})()))){setMessage({ok:false,text:'تتعارض المناوبة مع جدول الموظف الحالي.'});return;} setCustomSaving(true); try {apiService.addRosterEntry(row); if(await confirmSaved('roster',id,'أضيفت المناوبة المخصصة'))setCustom(undefined); else setMessage({ok:false,text:'لم يؤكد الخادم الحفظ بعد؛ احتُفظ بالمدخلات.'});}catch(err){setMessage({ok:false,text:err instanceof Error?err.message:'تعذر الحفظ'});}finally{setCustomSaving(false);}}}>
           <label className="grid min-w-0 gap-1 text-sm">الموظف<select required className={filterSelectCls} value={custom.userId} onChange={ev=>setCustom({...custom,userId:ev.target.value})}><option value="">اختر الموظف</option>{selectable.map(user=><option key={user.id} value={user.id}>{user.fullName}</option>)}</select></label>
           <label className="grid min-w-0 gap-1 text-sm">اسم المناوبة<input required maxLength={80} className={filterSelectCls} value={custom.label} onChange={ev=>setCustom({...custom,label:ev.target.value})}/></label>
-          <label className="grid min-w-0 gap-1 text-sm">تاريخ المناوبة<input required type="date" className={filterSelectCls} value={custom.date} onChange={ev=>setCustom({...custom,date:ev.target.value})}/></label>
+          <label className="grid min-w-0 gap-1 text-sm">تاريخ المناوبة<GregorianDateField required type="date" className={filterSelectCls} value={custom.date} onChange={ev=>setCustom({...custom,date:ev.target.value})}/></label>
           <label className="grid min-w-0 gap-1 text-sm">البدء<input required type="time" className={filterSelectCls} value={custom.start} onChange={ev=>setCustom({...custom,start:ev.target.value})}/></label>
           <label className="grid min-w-0 gap-1 text-sm">الانتهاء<input required type="time" className={filterSelectCls} value={custom.end} onChange={ev=>setCustom({...custom,end:ev.target.value})}/></label>
           <div className="flex flex-col justify-end gap-1">{custom.end<custom.start && <small>تنتهي في اليوم التالي</small>}<button disabled={customSaving} className="min-h-11 rounded-lg bg-blue-700 px-3 font-semibold text-white disabled:opacity-50" type="submit">{customSaving?'جارٍ الحفظ…':'حفظ المناوبة المخصصة'}</button></div>

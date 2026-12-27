@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useState } from 'react';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
@@ -73,7 +74,7 @@ export function NewsReferenceFields({ user, item, onChange }: { user: User; item
         عرض مسؤولية التحرير على الوردية التالية
       </label>}
     <label className="grid min-w-0 gap-1">الموعد النهائي ({zone()})
-      <input className={control} type="datetime-local" value={inputDate(item.dueAt)}
+      <GregorianDateField className={control} type="datetime-local" value={inputDate(item.dueAt)}
         onChange={event => onChange({ ...item, dueAt: fromLocalInputValue(event.target.value, zone()) || undefined })} />
     </label>
   </div>;

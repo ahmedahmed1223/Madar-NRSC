@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import React, { useEffect, useState } from 'react';
 import { Search, Loader2, ArrowRight, RotateCcw } from 'lucide-react';
@@ -158,7 +159,7 @@ export const NewsArchiveModal: React.FC<NewsArchiveModalProps> = ({ isOpen, onCl
             </label>
             {(['from', 'to'] as const).map((side) => (
               <label key={side} className="min-w-0 text-xs">{side === 'from' ? 'من تاريخ' : 'إلى تاريخ'}
-                <input type="date" value={filters[side] || ''} max={side === 'from' ? filters.to || undefined : undefined} min={side === 'to' ? filters.from || undefined : undefined}
+                <GregorianDateField type="date" value={filters[side] || ''} max={side === 'from' ? filters.to || undefined : undefined} min={side === 'to' ? filters.from || undefined : undefined}
                   onChange={(e) => { setPage(1); setFilters({ ...filters, [side]: e.target.value }); }}
                   className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2" />
               </label>

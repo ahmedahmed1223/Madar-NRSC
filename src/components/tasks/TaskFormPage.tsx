@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { assignmentLocationLabels } from '../../shared/assignmentLocation';
 import { DraftTextInsertion } from '../editor/DraftTextInsertion';
 import { isLockActive, lockIdFor } from '../../shared/collections';
@@ -104,13 +105,11 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
 }) => {
   const bridgeManaged = Boolean(editingTask?.cgOrigin);
   const initialStatus = normalizeTaskStatus(editingTask?.status);
-  const defaultAssigneeId = editingTask
+  // A blank value means the user chose the department pool. Keep it distinct
+  // from not having picked an eligible person or pool yet.
+  const defaultAssigneeId: string | null = editingTask
     ? taskAssigneeId(editingTask) || ''
-    : canCreateOwn
-      ? currentUser.id
-      : teamIds && !teamIds.has(currentUser.id)
-        ? assignableUsers[0]?.id || ''
-        : currentUser.id;
+    : canCreateOwn || assignableUsers.some(user => user.id === currentUser.id) ? currentUser.id : null;
 
   const [title, setTitle] = useState(() => editingTask?.title ?? messageOrigin?.suggestedTitle ?? assignmentOrigin?.proposal?.title ?? assignmentOrigin?.title ?? '');
   const [description, setDescription] = useState(() => editingTask?.description ?? assignmentOrigin?.proposal?.detail ?? '');
@@ -260,7 +259,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const deadline = fromLocalInputValue(dueDate);
   const keepAssignment = bridgeManaged || !!editingTask && effectiveAssigneeId === (originalAssignee ?? '') &&
     (!!originalAssignee || departmentId === (editingTask.departmentId ?? ''));
-  const assigneeError = !assignee && !keepAssignment && !(allowPool && !effectiveAssigneeId) ? 'اختر مسؤولًا نشطًا عن المهمة.' :
+  const poolSelected = allowPool && effectiveAssigneeId === '';
+  const assigneeError = !assignee && !keepAssignment && !poolSelected ? 'اختر مسؤولًا نشطًا عن المهمة.' :
     !assignee && !keepAssignment && teamIds && !activeDepartments.some(department => department.id === departmentId) ? 'اختر قسمًا ضمن نطاق إدارتك.' : '';
   const moveToStep = (next: AssignmentStep) => {
     focusStep.current = true;
@@ -310,7 +310,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       return;
     }
     if (assigneeError) {
-      return invalid(allowPool && !effectiveAssigneeId ? 'task-pool-department' : 'task-assignee-input', assigneeError);
+      return invalid(poolSelected ? 'task-pool-department' : 'task-assignee-input', assigneeError);
     }
     if (!deadline && (!editingTask || !!editingTask.dueDate || !!dueDate)) {
       return invalid('task-due-date-input', 'حدد موعد تسليم صالحًا.');
@@ -520,12 +520,14 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               ) : (
                 <select
                   id="task-assignee-input"
-                  value={assigneeId}
+                  value={assigneeId ?? 'unselected'}
                   {...fields.props('task-assignee-input', 'اختر مسؤولًا نشطًا عن المهمة.')}
                   onChange={(e) => setAssigneeId(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 bg-white"
                 >
-                  {canAssign && workflow?.allowSelfClaim && (
+                  {assigneeId == null && <option value="unselected" disabled>اختر المسؤول عن المهمة</option>}
+                  {!allowPool && assigneeId === '' && <option value="" disabled>بدون مسؤول</option>}
+                  {allowPool && (
                     <option value="">تركها متاحة للاستلام في القسم</option>
                   )}
                   {assigneeId && !assignableUsers.some(user => user.id === assigneeId) && (
@@ -538,12 +540,14 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                   ))}
                 </select>
               )}
+              {!editingTask && !canCreateOwn && effectiveAssigneeId === currentUser.id &&
+                <p className="mt-1 text-xs text-slate-600">أنت المسؤول حاليًا. اختر موظفًا آخر لتفويض المهمة.</p>}
               {fields.hint('task-assignee-input')}
             </div>}
           </div>}
 
           {(!guided || step === 1) && <>
-          {canAssign && !bridgeManaged && workflow?.allowSelfClaim && !assigneeId && activeDepartments.length > 0 && (
+          {!bridgeManaged && poolSelected && activeDepartments.length > 0 && (
             <div>
               <label htmlFor="task-pool-department" className="block text-xs font-bold text-slate-700 mb-1">القسم المستهدف للاستلام</label>
               <select
@@ -617,7 +621,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 {allUsers.filter(user => user.isActive !== false && !user.deletedAt).map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
               </select>
             </label>
-            <label className="grid gap-1 text-xs font-bold">موعد مراجعة العائق<input className="min-h-11 rounded-lg border px-2" type="datetime-local" value={reviewAt} onChange={e => setReviewAt(e.target.value)} /></label>
+            <label className="grid gap-1 text-xs font-bold">موعد مراجعة العائق<GregorianDateField className="min-h-11 rounded-lg border px-2" type="datetime-local" value={reviewAt} onChange={e => setReviewAt(e.target.value)} /></label>
             </div>
           )}
 
@@ -747,7 +751,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 </button>
               </div>
             </div>
-            <input
+            <GregorianDateField
               id="task-due-date-input"
               {...fields.props('task-due-date-input', 'حدد موعد تسليم صالحًا.')}
               type="datetime-local"

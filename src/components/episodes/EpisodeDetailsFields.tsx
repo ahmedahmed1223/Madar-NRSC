@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import React from 'react';
 import { StoryFlagSelect } from '../bulletins/StoryFlagSelect';
 import { ProductionNameField } from '../common/ProductionNameField';
@@ -122,7 +123,7 @@ export const EpisodeDetailsFields: React.FC<EpisodeDetailsFieldsProps> = ({ valu
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label htmlFor={id('broadcast-date-input')} className={labelClass}>تاريخ البث المقرر</label>
-          <input id={id('broadcast-date-input')} {...errorAttributes('broadcast-date-input')} type="date" required value={values.broadcastDate}
+          <GregorianDateField id={id('broadcast-date-input')} {...errorAttributes('broadcast-date-input')} type="date" required value={values.broadcastDate}
             onChange={(e) => onChange({ broadcastDate: e.target.value })} className={`${inputClass} font-mono`} />
           {errorMessage('broadcast-date-input')}
         </div>

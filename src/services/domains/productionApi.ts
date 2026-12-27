@@ -8,6 +8,8 @@ import { newId } from '../../shared/ids';
 import { recalculateRundown } from '../../shared/rundown';
 import { mayHandleDepartmentRequest, requestDestinationStation } from '../../shared/requestScope';
 import { DeptRequest, requestChangeError, requestTypeOf } from '../../shared/production';
+import { resolveRequestDesk } from '../../shared/requestDestinations';
+import { stationsOf } from '../../shared/stations';
 import { handlesSupport, supportRecipient, supportTrack } from '../../shared/trackSupport';
 import { departmentIdOf, departmentHead, departmentsOf, findDepartmentId } from '../../shared/departments';
 import { cardChangeError, cardContextOf, sendBackCard, timeLogMinutes, type CardActor, type CardStep, type ProductionCard } from '../../shared/productionCards';
@@ -589,13 +591,20 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const type = requestTypeOf(data.type);
     if (!type) throw new Error('نوع الطلب غير معروف');
     if (!data.title?.trim()) throw new Error('عنوان الطلب مطلوب');
+    const settings = deps.getSettings();
+    const departments = departmentsOf(settings);
+    const recipient = data.addressedToId && !supportTrack(type.id) ? deps.getUsers().find(user => user.id === data.addressedToId) : undefined;
+    const stationId = data.stationId || me.stationId;
+    const departmentId = resolveRequestDesk(type, stationId, departments, stationsOf(settings),
+      data.departmentId || findDepartmentId(recipient, departments));
+    if (!departmentId) throw new Error('اختر قسم التنفيذ المتاح لهذا الاختصاص والمحطة من طلبات الأقسام');
     const now = new Date().toISOString();
     const req: DeptRequest = {
       id: data.id || newId('req'),
       type: type.id,
       ...(data.supportCardId ? { supportCardId: data.supportCardId } : {}),
-      departmentId: type.id === 'GENERAL' ? data.departmentId || type.departmentId : type.departmentId,
-      stationId: data.stationId || me.stationId,
+      departmentId,
+      stationId,
       title: data.title.trim(),
       details: data.details?.trim() || '',
       priority: data.priority === 'URGENT' ? 'URGENT' : 'NORMAL',

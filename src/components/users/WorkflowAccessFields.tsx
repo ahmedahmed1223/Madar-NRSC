@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { fromLocalInputValue, toLocalInputValue } from '../../shared/dates';
 import {
   WORKFLOW_DELEGATION_LABEL, WORKFLOW_DELEGATION_PERMISSIONS, WORKFLOW_ROLE_LABEL, WORKFLOW_TRACK_LABEL, WORKFLOW_TRACKS,
@@ -73,7 +74,7 @@ export function WorkflowAccessFields({ roles, delegations, onRolesChange, onDele
               {grant && <>
                 <label className="block text-xs font-semibold">
                   انتهاء تفويض {label}
-                  <input
+                  <GregorianDateField
                     type="datetime-local"
                     value={toLocalInputValue(grant.expiresAt)}
                     onChange={event => setDelegation(track, { ...grant, expiresAt: expiryOf(event.target.value) })}

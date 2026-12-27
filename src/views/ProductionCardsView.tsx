@@ -4,6 +4,7 @@ import { useQueueFilter } from '../hooks/useQueueFilter';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
 import { AlertTriangle, ClipboardList, LayoutTemplate, ListChecks, Plus, Radio } from 'lucide-react';
+import { WorkspaceBack } from '../components/layout/Breadcrumbs';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { createDepartmentLabeler } from '../services/departmentLabels';
@@ -414,9 +415,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ trashL
         ) : (
           <div className="max-w-xl mx-auto text-center space-y-3 py-16">
             <p className="text-sm font-bold text-slate-800">هذا التكليف غير موجود أو حُذف.</p>
-            <button type="button" onClick={() => onFocus(null)} className="min-h-11 px-4 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-700">
-              العودة إلى التكليفات
-            </button>
+            <WorkspaceBack onBack={() => onFocus(null)} label="العودة إلى التكليفات" />
           </div>
         )}
         {form}

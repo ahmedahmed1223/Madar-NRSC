@@ -18,6 +18,7 @@ import { categoryBranchIds, categoryTree, resolveCategoryId } from '../shared/ne
 import { filterNewsList } from '../shared/newsListQuery';
 import { canFocus } from '../shared/focus';
 import { confirmDialog } from '../services/dialogs';
+import { attributionIncomplete, NewsAttribution } from '../components/news/NewsAttribution';
 import { canEditNewsContent, isUnderEmbargo, fieldIntake } from '../shared/newsWorkflow';
 import { deskQueues, deskLabels, type DeskFilter } from '../shared/deskQueue';
 import { RevisionRecipient } from '../components/news/RevisionRecipient';
@@ -167,13 +168,17 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     setBulkSubmitting(true);
     try {
       const labels = { APPROVE: 'اعتماد', PUBLISH: 'نشر', ARCHIVE: 'أرشفة', DELETE: 'حذف' };
-      const eligible = action === 'APPROVE' ? eligibleApprovals(ids, apiService.getNews()) : ids;
+      const candidates = action === 'APPROVE' ? apiService.getNews() : [];
+      const eligible = action === 'APPROVE' ? eligibleApprovals(ids, candidates) : ids;
       if (!eligible.length) {
         notify({ type: 'warning', message: 'الاعتماد الجماعي متاح للأخبار قيد المراجعة فقط. لم يتغيّر أي موعد نشر.' });
         return;
       }
+      const selected = new Set(eligible);
+      const incomplete = candidates.filter(item => selected.has(item.id) && attributionIncomplete(item)).length;
+      const warning = incomplete ? ` راجع المصدر والتصنيف قبل التأكيد. عدد الأخبار ذات البيانات الناقصة ${incomplete}.` : '';
       if (!await confirmDialog({ title: `${labels[action]} الأخبار المحددة`,
-        message: action === 'APPROVE' ? `اعتماد ${eligible.length} من ${ids.length} من الأخبار المحددة؟ يشمل القرار الأخبار قيد المراجعة فقط وتحافظ الأخبار المجدولة على مواعيدها.` :
+        message: action === 'APPROVE' ? `اعتماد ${eligible.length} من ${ids.length} من الأخبار المحددة؟ يشمل القرار الأخبار قيد المراجعة فقط وتحافظ الأخبار المجدولة على مواعيدها.${warning}` :
           `تنفيذ ${labels[action]} على ${ids.length} خبر؟ تُنفذ العملية فقط على الأخبار التي تسمح حالتها وصلاحياتك بذلك.`,
         confirmLabel: labels[action], danger: action === 'DELETE', focusCancel: action === 'DELETE' })) return;
       const result = await onBulkAction(eligible, action);
@@ -659,7 +664,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       )}
 
       {/* Status tabs, in workflow order; archive and trash after a divider. */}
-      <div className="midone-news-workbench space-y-3 sm:space-y-4">
+      <div className="midone-news-workbench space-y-2">
       <FilterTabs<ListTab> className="midone-news-status-tabs"
         label="تصفية الأخبار حسب الحالة"
         active={activeTab}
@@ -682,7 +687,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         {isMidone && <button type="button" className="midone-news-queue-toggle hidden min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2 text-start text-sm font-semibold text-slate-800 hover:bg-slate-50"
           aria-expanded={deskQueuesOpen} aria-controls={deskQueuesId} onClick={() => setDeskQueuesOpen(open => !open)}>
           <span className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
-            طوابير سير العمل <span className="rounded-md bg-slate-100 px-1.5 text-xs tabular-nums">{desk.filters.size}</span>
+            طوابير سير العمل
+            {emptyQueues > 0 && <span className="rounded-md bg-slate-100 px-1.5 text-xs tabular-nums">
+              فلاتر فارغة <bdi>{emptyQueues}</bdi>
+            </span>}
             {deskFilter && <span className="rounded-md bg-blue-50 px-2 text-xs font-bold text-blue-700">{deskLabels[deskFilter]}</span>}
           </span>
           <ChevronDown size={16} aria-hidden="true" className={`shrink-0 ${deskQueuesOpen ? 'rotate-180' : ''}`} />
@@ -702,7 +710,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           {emptyQueues > 0 && <button type="button" aria-expanded={showEmptyQueues}
             onClick={() => setShowEmptyQueues(value => !value)}
             className={`inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 ${isMidone ? 'hover:bg-blue-50' : 'sm:hidden'}`}>
-            {showEmptyQueues ? 'إخفاء الفلاتر الفارغة' : 'عرض الفلاتر الفارغة'} ({emptyQueues})
+            {showEmptyQueues ? 'إخفاء الفلاتر الفارغة' : 'عرض الفلاتر الفارغة'} · <bdi>{emptyQueues}</bdi>
             <ChevronDown aria-hidden="true" size={15} className={showEmptyQueues ? 'rotate-180' : ''} />
           </button>}
         </div>
@@ -1352,6 +1360,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             </div>
           </div>
 
+          {targetStatus === 'APPROVED' && !unscheduling && statusModalNews && <NewsAttribution item={statusModalNews} />}
           <div>
             <div className="flex items-center justify-between mb-1">
               <label htmlFor="news-status-comment-textarea" className="block text-xs font-bold text-slate-700">

@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { editorialDefaults } from '../../shared/editorialDefaults';
 import { fromLocalInputValue, toLocalInputValue } from '../../shared/dates';
 import { notify } from '../../services/notify';
@@ -647,7 +648,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
               </div>
               <div>
                 <label htmlFor="report-due" className="block text-2xs font-bold text-slate-700 mb-1">موعد التسليم</label>
-                <input id="report-due" type="datetime-local" value={toLocalInput(report.dueAt)} onChange={(e) => setReport({ ...report, dueAt: fromLocalInputValue(e.target.value) || undefined })} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs" />
+                <GregorianDateField id="report-due" type="datetime-local" value={toLocalInput(report.dueAt)} onChange={(e) => setReport({ ...report, dueAt: fromLocalInputValue(e.target.value) || undefined })} className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs" />
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

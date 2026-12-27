@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { BulletinImportWizard } from '../components/bulletins/BulletinImportWizard';
 import { appLocale } from '../shared/dateFormat';
 import { ManagerWorkQueue, type WorkspaceDestination } from '../components/bulletins/ManagerWorkQueue';
@@ -28,7 +29,6 @@ import { matchesQuery } from '../shared/search';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { stationClock, timingDelta } from '../shared/bulletinReadiness';
 import { AR, countLabel } from '../shared/arabicPlural';
-import { departmentIdOf } from '../shared/departments';
 import {
   Bulletin,
   BULLETIN_STATUSES,
@@ -92,6 +92,8 @@ interface NewForm {
   minutes: string;
   editorId: string;
   anchors: string;
+  editorChosen?: boolean;
+  presentersChosen?: boolean;
   studioName: string;
   start: 'BLANK' | 'FORMAT';
   formatId: string;
@@ -192,7 +194,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
     .filter(f => matchesQuery(query, f.name, f.studioName, f.startTime)).map(format => ({ format, day })));
   const users = apiService.getUsers().filter((u) => u.isActive !== false);
   const editors = users.filter((u) => RbacService.hasPermission(u, 'bulletins.edit') || RbacService.hasPermission(u, 'bulletins.approve'));
-  const presenters = users.filter((u) => departmentIdOf(u) === 'presenters');
+  const defaultEditor = editors.some(u => u.id === currentUser.id) ? currentUser.id : '';
 
   const openNew = () => {
     setCreationIssue('');
@@ -203,10 +205,10 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
       date,
       startTime: '20:00',
       minutes: '30',
-      editorId: currentUser.id,
-      anchors: presenters[0]?.fullName || '',
+      editorId: defaultEditor,
+      anchors: '',
       studioName: '',
-      start: formats.length ? 'FORMAT' : 'BLANK',
+      start: 'BLANK',
       formatId: formats[0]?.id || '',
     });
   };
@@ -221,6 +223,11 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
     setCreationIssue('');
     if (!title && !form.pendingId) {
       fields.report('title', 'أدخل عنوان النشرة.', e.currentTarget.querySelector('#bulletin-title'));
+      return;
+    }
+    if (!form.pendingId && form.editorId && !editors.some(user => user.id === form.editorId)) {
+      setCreationIssue('المحرر المختار غير متاح. اختر محررًا آخر أو اترك النشرة دون مسؤول.');
+      e.currentTarget.querySelector<HTMLSelectElement>('#bulletin-editor')?.focus();
       return;
     }
     const base: Partial<Bulletin> = {
@@ -284,12 +291,13 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
     fields.reset();
     setForm({
       ...form,
+      start: 'FORMAT',
       formatId: id,
       kind: f.kind,
       startTime: f.startTime,
       minutes: String(Math.round(f.plannedSeconds / 60)),
-      editorId: f.editorId || form.editorId,
-      anchors: (f.anchors || []).join('، ') || form.anchors,
+      editorId: form.editorChosen ? form.editorId : f.editorId || defaultEditor,
+      anchors: form.presentersChosen ? form.anchors : (f.anchors || []).join('، '),
       studioName: f.studioName || form.studioName,
       title: form.title || f.name,
     });
@@ -416,7 +424,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <div className="col-span-full flex flex-wrap items-center gap-2">
-                  <input type="date" aria-label="التاريخ" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="flex-1 min-w-0 min-h-11 sm:min-h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white" />
+                  <GregorianDateField type="date" aria-label="التاريخ" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="flex-1 min-w-0 min-h-11 sm:min-h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white" />
                   {date !== today && (
                     <button type="button" onClick={() => setDate(today)} className="min-h-11 sm:min-h-9 px-2 text-sm font-semibold text-blue-700 hover:underline">
                       العودة لليوم
@@ -455,7 +463,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                     <ChevronLeft className="w-4 h-4" />
                   </button>
                 </div>
-                <input type="date" aria-label="التاريخ" value={date} onChange={(e) => e.target.value && setDate(e.target.value)}
+                <GregorianDateField type="date" aria-label="التاريخ" value={date} onChange={(e) => e.target.value && setDate(e.target.value)}
                   className="min-h-11 lg:pointer-fine:min-h-10 min-w-0 max-w-full max-sm:grow px-2 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold bg-slate-50/70 text-slate-800 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500" />
                 {date !== today && (
                   <button type="button" onClick={() => setDate(today)}
@@ -731,8 +739,12 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                     aria-checked={form.start === o.id}
                     disabled={o.disabled}
                     onClick={() => {
-                      setForm({ ...form, start: o.id });
-                      if (o.id === 'FORMAT' && form.formatId) pickFormatForForm(form.formatId);
+                      if (o.id === form.start) return;
+                      if (o.id === 'FORMAT') pickFormatForForm(form.formatId || formats[0]?.id);
+                      else setForm({ ...form, start: 'BLANK',
+                        editorId: form.editorChosen ? form.editorId : defaultEditor,
+                        anchors: form.presentersChosen ? form.anchors : '',
+                      });
                     }}
                     className={`p-2.5 rounded-xl border text-start disabled:opacity-50 ${form.start === o.id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700'}`}
                   >
@@ -776,7 +788,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="block text-xs font-bold text-slate-700">
                 التاريخ
-                <input type="date" required {...fields.props('date', 'حدد تاريخ النشرة.')} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                <GregorianDateField type="date" required {...fields.props('date', 'حدد تاريخ النشرة.')} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
                 {fields.hint('date')}
               </label>
               <label className="block text-xs font-bold text-slate-700">
@@ -793,18 +805,31 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block text-xs font-bold text-slate-700">
                 محرر النشرة المسؤول (يعتمد القصص)
-                <select id="bulletin-editor" value={form.editorId} onChange={(e) => setForm({ ...form, editorId: e.target.value })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white">
+                <select id="bulletin-editor" value={form.editorId} onChange={(e) => {
+                  setCreationIssue('');
+                  setForm({ ...form, editorId: e.target.value, editorChosen: true });
+                }} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white">
                   <option value="">— بدون —</option>
+                  {form.editorId && !editors.some(u => u.id === form.editorId) &&
+                    <option value={form.editorId} disabled>المحرر المحفوظ غير متاح. اختر محررًا آخر</option>}
                   {editors.map((u) => (
                     <option key={u.id} value={u.id}>
                       {u.fullName}
                     </option>
                   ))}
                 </select>
+                {form.editorId === currentUser.id &&
+                  <span className="mt-1 block font-normal text-slate-600">أنت محرر النشرة حاليًا. يمكنك تغيير المسؤول.</span>}
+                {form.editorId && form.editorId !== currentUser.id && form.start === 'FORMAT' && !form.editorChosen &&
+                  <span className="mt-1 block font-normal text-slate-600">اختيار القالب. تأكّد من المحرر قبل الإنشاء.</span>}
               </label>
               <label className="block text-xs font-bold text-slate-700">
                 المذيعون (افصل بفاصلة)
-                <ProductionNameField kind="PRESENTER" label="المذيعون (افصل بفاصلة)" multiple value={form.anchors} onChange={anchors => setForm({ ...form, anchors })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                <ProductionNameField kind="PRESENTER" label="المذيعون (افصل بفاصلة)" multiple value={form.anchors} onChange={anchors => setForm({ ...form, anchors, presentersChosen: true })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
+                <span className="mt-1 block font-normal text-slate-600">{!form.anchors.trim()
+                  ? 'لم يُحدّد مذيع بعد. يمكنك اختياره لاحقًا.'
+                  : form.start === 'FORMAT' && !form.presentersChosen
+                    ? 'أسماء من القالب. راجعها قبل إنشاء النشرة.' : ''}</span>
               </label>
             </div>
             <label className="block text-xs font-bold text-slate-700">

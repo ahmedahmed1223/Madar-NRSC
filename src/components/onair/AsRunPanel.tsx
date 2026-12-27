@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, History } from 'lucide-react';
@@ -79,7 +80,7 @@ export const AsRunPanel: React.FC<{ currentUser: User }> = ({ currentUser }) => 
             <button type="button" onClick={() => setDay(addDays(day, 1))} aria-label="اليوم التالي" className="p-2 rounded-lg border border-slate-200 bg-white">
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <input type="date" aria-label="التاريخ" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} className="px-2 py-1.5 border border-slate-200 rounded-lg text-xs bg-white" />
+            <GregorianDateField type="date" aria-label="التاريخ" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} className="px-2 py-1.5 border border-slate-200 rounded-lg text-xs bg-white" />
           </div>
           <ExportMenu items={[{ id: 'asrun', label: 'سجل البث الفعلي لليوم', hint: `${shows.length} بث — الأوقات الفعلية مقابل المخطط`, build: () => asRunDoc(shows, day, docContext()) }]} />
         </div>
@@ -170,7 +171,7 @@ export const AsRunPanel: React.FC<{ currentUser: User }> = ({ currentUser }) => 
               <ChevronLeft className="w-4 h-4" />
             </button>
           </div>
-          <input type="date" aria-label="التاريخ" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} className="min-h-11 sm:min-h-9 px-3 py-1.5 border border-slate-200 rounded-xl text-xs bg-white font-mono" />
+          <GregorianDateField type="date" aria-label="التاريخ" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} className="min-h-11 sm:min-h-9 px-3 py-1.5 border border-slate-200 rounded-xl text-xs bg-white font-mono" />
         </div>
         <ExportMenu items={[{ id: 'asrun', label: 'سجل البث الفعلي لليوم', hint: `${shows.length} بث — الأوقات الفعلية مقابل المخطط`, build: () => asRunDoc(shows, day, docContext()) }]} />
       </div>

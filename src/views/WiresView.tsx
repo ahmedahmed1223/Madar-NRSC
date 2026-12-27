@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { feedActivity } from '../shared/settingsImpact';
 import { AR, countLabel } from '../shared/arabicPlural';
 import { isHandledBy, MONITOR_MEDIA } from '../shared/wires';
@@ -397,7 +398,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
             </label>
             <label className="text-xs font-bold text-slate-700">
               الوقت
-              <input type="datetime-local" required value={manual.at} max={toLocalInputValue()} onChange={(e) => setManual({ ...manual, at: e.target.value })} className={isClassic ? 'mt-1 w-full min-h-11 px-2 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 px-2.5 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} dir="ltr" />
+              <GregorianDateField type="datetime-local" required value={manual.at} max={toLocalInputValue()} onChange={(e) => setManual({ ...manual, at: e.target.value })} className={isClassic ? 'mt-1 w-full min-h-11 px-2 border border-slate-300 rounded-lg text-sm bg-white' : 'mt-1 w-full min-h-11 px-2.5 border border-slate-200 rounded-xl text-sm bg-slate-50/70 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500'} dir="ltr" />
             </label>
           </div>
           <label className="sm:col-span-2 text-xs font-bold text-slate-700">

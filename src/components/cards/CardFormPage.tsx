@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { TaskWritingField } from '../tasks/TaskWritingField';
 import { representativeTrackKind, WORKFLOW_TRACKS } from '../../shared/workflowTracks';
@@ -316,7 +317,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
         <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
           <div>
             <label htmlFor="card-due" className={LABEL}>موعد التسليم</label>
-            <input id="card-due" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} className={INPUT} />
+            <GregorianDateField id="card-due" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} className={INPUT} />
             <div className="mt-1 flex flex-wrap gap-1" aria-label="اختصارات موعد التسليم">
               <button type="button" onClick={() => setDeadlineInHours(2)} className="min-h-9 rounded-lg border border-slate-200 px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50">+2س</button>
               <button type="button" onClick={() => setDeadlineInHours(6)} className="min-h-9 rounded-lg border border-slate-200 px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50">+6س</button>
@@ -325,7 +326,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
           </div>
           <div>
             <label htmlFor="card-air" className={LABEL}>موعد البث</label>
-            <input id="card-air" type="datetime-local" value={airAt} onChange={(e) => setAirAt(e.target.value)} className={INPUT} />
+            <GregorianDateField id="card-air" type="datetime-local" value={airAt} onChange={(e) => setAirAt(e.target.value)} className={INPUT} />
           </div>
           <div>
             <label htmlFor="card-owner" className={LABEL}>صاحب القرار عند التعطل</label>
@@ -411,7 +412,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
                   </div>
                   <div>
                     <label htmlFor={`step-due-${step.id}`} className={LABEL}>التسليم</label>
-                    <input id={`step-due-${step.id}`} type="datetime-local" value={localInput(step.dueAt)} onChange={(e) => patchStep(step.id, { dueAt: fromInput(e.target.value) })} className={INPUT} />
+                    <GregorianDateField id={`step-due-${step.id}`} type="datetime-local" value={localInput(step.dueAt)} onChange={(e) => patchStep(step.id, { dueAt: fromInput(e.target.value) })} className={INPUT} />
                   </div>
                   <StepExecutionFields step={step} tracks={WORKFLOW_TRACKS.filter(track => apiService.cardActor({ kind: representativeTrackKind(track) }, false).canManage)} choices={steps.map(item => ({ id: item.id, label: item.title || stepTypes.find(type => type.id === item.type)?.name || item.type }))} onChange={changes => patchStep(step.id, changes)} />
                   <div>

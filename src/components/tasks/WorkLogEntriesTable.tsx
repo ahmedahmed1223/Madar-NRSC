@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { SkeletonRows } from '../common/SkeletonRows';
 import { keepAssistantClear } from '../aiWorkspace/useLauncherClearance';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -223,11 +224,11 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
           <FilterTabs<Period> label="عرض سجل العمل" tabs={periods} active={period} onChange={next => { setPeriod(next); setPage(1); }} />
           {period === 'custom' && <div className="grid min-w-0 gap-2 sm:grid-cols-2">
             <label className="grid min-w-0 gap-1 text-xs font-semibold">بداية الفترة
-              <input type="date" className={control} value={custom.from} max={custom.to || undefined}
+              <GregorianDateField type="date" className={control} value={custom.from} max={custom.to || undefined}
                 onChange={event => { setCustom({ ...custom, from: event.target.value }); setPage(1); }} />
             </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold">نهاية الفترة
-              <input type="date" className={control} value={custom.to} min={custom.from || undefined}
+              <GregorianDateField type="date" className={control} value={custom.to} min={custom.from || undefined}
                 onChange={event => { setCustom({ ...custom, to: event.target.value }); setPage(1); }} />
             </label>
           </div>}

@@ -1,3 +1,4 @@
+import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useState, type RefObject } from 'react';
 import type { MediaAsset } from '../../types';
 import { confirmDialog } from '../../services/dialogs';
@@ -146,7 +147,7 @@ export function MediaEditorialPanel({ asset, player, canEdit, canManageRights, o
             <option value="">غير محدد</option>
             {Object.entries(originLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
-          <label>انتهاء الصلاحية <span className="text-slate-500" dir="ltr">{basisZone()}</span><input type="datetime-local" value={expiry} onChange={event => setExpiry(event.target.value)} className={field} /></label>
+          <label>انتهاء الصلاحية <span className="text-slate-500" dir="ltr">{basisZone()}</span><GregorianDateField type="datetime-local" value={expiry} onChange={event => setExpiry(event.target.value)} className={field} /></label>
           <label className="sm:col-span-2">مرجع الترخيص أو شروط الاستخدام<textarea rows={2} maxLength={1000} value={rightsNote} onChange={event => setRightsNote(event.target.value)} className={field} /></label>
         </div>
         <button type="button" disabled={saving} onClick={() => void save({ rights: { status, origin: origin || undefined, expiresAt: expiry ? fromLocalInputValue(expiry) : undefined, note: rightsNote.trim() } })} className={`${button} mt-2`}>حفظ حقوق البث</button>
