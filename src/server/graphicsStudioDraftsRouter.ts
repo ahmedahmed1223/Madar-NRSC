@@ -3,13 +3,15 @@ import { graphicsStudioPolicy, isGraphicsSystemAdmin } from './graphicsStudioSet
 import { recordAuditEntry } from './businessAudit';
 import { readApprovedGrafPoster } from './graphicsApprovedPoster';
 import { createHash, randomUUID } from 'node:crypto';
-import { Router, type Request } from 'express';
+import { raw, Router, type Request } from 'express';
 import { z } from 'zod';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { ografEditorialFieldsSchema } from '../shared/ografEditorialFields';
 import { graphicDefaultsSchema, type GraphicDefaults } from '../shared/ografDefaults';
 import { canRead } from './policy';
+import { studioMediaUpload } from './linkedMedia';
+import { mediaRightsIssue } from '../shared/mediaEditorial';
 import type { ApprovedOgrafReference } from '../shared/ografStory';
 import type { User } from '../types';
 import { currentBusinessActor, requireAuth, requirePermission, type AuthContext } from './auth';
@@ -19,20 +21,16 @@ import { certifyFrozenGraphicsCandidate } from './graphicsCertificationTransfer'
 import { certifyNativeTemplate, nativeFields, nativeFormat, nativeTemplate } from './graphicsBuiltinCertification';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { graphicsPage, graphicsUsage, libraryQuery, managementInput } from './graphicsStudioLibrary';
-import { draftScope, ownerKey, ownsDraft, parseDrafts, storeDraft, summary, withSource } from './graphicsStudioStorage';
+import { draftScope, ownerKey, ownsDraft, parseDrafts, readDraftFile, storeDraft, summary, withSource, type Draft } from './graphicsStudioStorage';
+import { inspectProjectFile, maxProjectFile, quickSourceLimit, studioProject } from './graphicsStudioProjectFile';
 
-const maxSourceBytes = 1024 * 1024;
 const maxDrafts = 512;
 const saveInput = z.strictObject({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
-  source: z.string().min(1).max(maxSourceBytes),
+  source: z.string().min(1).max(quickSourceLimit),
 });
-const projectEnvelope = z.object({
-  id: z.string().min(1).max(128),
-  name: z.string().trim().min(1).max(160),
-  mainCompositionId: z.string().min(1).max(128),
-  compositions: z.array(z.object({ id: z.string().min(1).max(128) })).min(1).max(128),
-});
+const projectQuery = z.strictObject({ revision: z.string().regex(/^(0|[1-9][0-9]{0,15})$/).transform(Number)
+  .pipe(z.int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1)) });
 type Candidate = {
   id: string; draftId: string; revision: number;
   state: 'pending_certification' | 'certifying' | 'verified_evidence' | 'certification_failed' | 'approved' | 'changes_requested';
@@ -141,16 +139,13 @@ export async function readVerifiedGraphicsArtifact(db: NewsroomDatabase, owner: 
 const missing = 'مسودة الجرافيك غير موجودة.';
 
 function readProject(source: string, upstreamPilot: boolean) {
-  if (Buffer.byteLength(source, 'utf8') > maxSourceBytes) return null;
+  if (Buffer.byteLength(source, 'utf8') > quickSourceLimit) return null;
   const document = nativeTemplate(source);
-  if (document) return { name: document.name.trim(), native: true };
+  if (document) return { name: document.name.trim(), native: true, projectId: undefined };
   if (!upstreamPilot) return null;
   try {
-    const result = projectEnvelope.safeParse(JSON.parse(source));
-    if (!result.success) return null;
-    const { mainCompositionId, compositions, name } = result.data;
-    const ids = new Set(compositions.map(({ id }) => id));
-    return ids.size === compositions.length && ids.has(mainCompositionId) ? { name, native: false } : null;
+    const project = studioProject(source);
+    return { name: project.name, native: false, projectId: project.id };
   } catch { return null; }
 }
 
@@ -324,6 +319,38 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       return;
     }
     next();
+  });
+
+  // A design embeds a copy that may be reused across shows. A one-off or
+  // time-limited playout permission cannot authorize a reusable resource.
+  router.get('/design-media/:mediaId', requirePermission('media.graphics_design'), (req, res) => {
+    const actor = req.auth!;
+    if (!upstreamPilot || !graphicsStudioPolicy(db, studioUrl, workerDirectory).enabled) {
+      return res.status(403).json({ error: 'الاستوديو غير متاح.' });
+    }
+    if (!actor.user.stationId) {
+      return res.status(403).json({ error: 'لإدراج مواد من المكتبة، يلزم ربط حساب المصمّم بمحطة أولًا.' });
+    }
+    const mediaId = req.params.mediaId;
+    const asset = typeof mediaId === 'string' && ENTITY_ID_PATTERN.test(mediaId) ? db.getRow('media', mediaId)?.d : null;
+    const unavailable = () => res.status(404).json({ error: 'الملف غير متاح لهذه المحطة أو خارج نطاق الحساب.' });
+    if (!asset || asset.deletedAt || asset.trashedAt || asset.privateMessageMedia || !['IMAGE', 'VIDEO'].includes(asset.mediaType) ||
+        !canRead(actor, 'media', asset, (c, id) => db.getRow(c, id)?.d)) return unavailable();
+    const path = asset.fileUrl || asset.url;
+    const id = typeof path === 'string' ? /^\/api\/v1\/media\/files\/([\w-]+)$/.exec(path)?.[1] : undefined;
+    const source = id && studioMediaUpload(db, actor, id, asset);
+    if (!source) return unavailable();
+    const record = source.upload;
+    const types = asset.mediaType === 'IMAGE' ? ['image/jpeg', 'image/png', 'image/webp'] : ['video/mp4', 'video/webm'];
+    if (!types.includes(record.mimeType.split(';')[0].trim().toLowerCase())) return unavailable();
+    if (source.active.some(item => mediaRightsIssue(item) || item.rights?.origin === 'ONE_TIME' || item.rights?.expiresAt)) {
+      return res.status(409).json({ error: 'يتطلب القالب مادة مسموحًا بإعادة استخدامها دون قيد زمني.' });
+    }
+    const maxDesignSize = (asset.mediaType === 'IMAGE' ? 10 : 20) * 1024 * 1024;
+    if (!Number.isSafeInteger(record.sizeBytes) || record.sizeBytes <= 0 || record.sizeBytes > maxDesignSize) {
+      return res.status(413).json({ error: 'اختر صورة حتى ١٠ ميغابايت أو مقطع فيديو حتى ٢٠ ميغابايت.' });
+    }
+    res.json({ id: record.id, size: record.sizeBytes, mime: record.mimeType });
   });
 
   // A kit refers to frozen approvals. Neither private drafts nor their files are replicated.
@@ -737,6 +764,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
   router.get('/:id', (req, res) => {
     const user = req.auth!.user;
     const item = parseDrafts(db.getMeta(ownerKey(user.id))).find(item => item.id === req.params.id && ownsDraft(user, item));
+    if (item?.fileType) return res.json(summary(item));
     const draft = withSource(db, user.id, item);
     return draft ? res.json({ ...summary(draft), source: draft.source }) : res.status(404).json({ error: missing });
   });
@@ -745,6 +773,22 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
   const draftsFull = { status: 409, error: 'بلغت حدّ المسودات الخاصة، بما فيها الأرشيف والسلة.' } as const;
   const inactive = { status: 409, error: 'استعد المسودة من الأرشيف أو السلة أولًا.' } as const;
   const disabled = { status: 403, error: 'عطّل المدير إنشاء مشاريع OGraf الخارجية.' } as const;
+  const stale = { status: 409, error: 'حُفظت مراجعة أحدث. أعد فتح المسودة قبل الحفظ.' } as const;
+  const damaged = { status: 409, error: 'تعذّر التحقق من ملف المسودة.' } as const;
+  router.get('/:id/project', (req, res) => {
+    const user = req.auth!.user;
+    const query = projectQuery.safeParse(req.query);
+    if (!query.success || !ENTITY_ID_PATTERN.test(req.params.id)) return res.sendStatus(400);
+    const result = db.transaction(() => {
+      const item = parseDrafts(db.getMeta(ownerKey(user.id))).find(item => item.id === req.params.id && ownsDraft(user, item));
+      if (!item) return { status: 404, error: missing } as const;
+      if (item.revision !== query.data.revision) return stale;
+      const bytes = readDraftFile(db, user.id, item);
+      return bytes ? { bytes } : damaged;
+    });
+    if (!('bytes' in result)) return res.status(result.status).json({ error: result.error });
+    return res.type('application/octet-stream').set('Content-Disposition', 'attachment; filename="madar-project.ogs"').send(result.bytes);
+  });
   router.post('/:id/manage', (req, res) => {
     const user = req.auth!.user;
     const key = ownerKey(user.id);
@@ -758,6 +802,15 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
       if (item.revision !== input.revision) return { status: 409, error: 'تغيّرت المراجعة. حدّث القائمة أولًا.' } as const;
       if (input.action === 'duplicate') {
         if (drafts.length >= maxDrafts) return draftsFull;
+        if (item.fileType) {
+          if (!upstreamPilot || studioUrl && !graphicsStudioPolicy(db, studioUrl, workerDirectory, true).enabled) return disabled;
+          if (!readDraftFile(db, user.id, item)) return damaged;
+          // Preserve all embedded template references. Only the private catalogue name changes.
+          const copy = { ...item, id: 'graphics-' + randomUUID(), name: ('نسخة ' + item.name).slice(0, 160),
+            revision: 1, folder: 'active' as const, favorite: false, updatedAt: new Date().toISOString() };
+          if (!storeDraft(db, user.id, drafts, [], copy)) return quotaExceeded;
+          return { status: 201, draft: copy } as const;
+        }
         const original = withSource(db, user.id, item);
         if (!original) return { status: 409, error: 'تعذّر التحقق من ملف المسودة.' } as const;
         const name = ('نسخة ' + item.name).slice(0, 100).replace(/[\uD800-\uDBFF]$/, '');
@@ -778,6 +831,56 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     });
     return 'draft' in result ? res.status(result.status).json(summary(result.draft)) : res.status(result.status).json({ error: result.error });
   });
+  function persist(actor: AuthContext, id: string, revision: number,
+    input: { source: string; name: string; native: boolean; projectId?: string } |
+      (Awaited<ReturnType<typeof inspectProjectFile>> & { bytes: Buffer; native: false })) {
+    return db.transaction(() => {
+      // Upload and ZIP verification can outlive a session, station assignment, or permission.
+      const latest = currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId }, true);
+      if (!latest || !latest.can('media.view') || !latest.can('media.graphics_design') || !moduleAllowed(latest, 'media') ||
+          assignedWorkOnly(latest.can) || latest.user.stationId !== actor.user.stationId || latest.user.departmentId !== actor.user.departmentId) {
+        return { status: 403, error: 'تغيّر الحساب أو نطاق التصميم. احتفظ بنسخة محلية.' } as const;
+      }
+      const user = latest.user;
+      const existing = parseDrafts(db.lockMeta(ownerKey(user.id), '[]'));
+      const current = existing.find(item => item.id === id);
+      if (current ? !ownsDraft(user, current) : revision !== 0) return { status: 404, error: missing } as const;
+      if (current && revision !== current.revision) return stale;
+      if ((current?.folder ?? 'active') !== 'active') return inactive;
+      const kind = 'bytes' in input ? input.fileType : input.native ? 'native' : 'project';
+      if (current) {
+        const source = current.fileType ? undefined : withSource(db, user.id, current)?.source;
+        const previous = source && readProject(source, true);
+        if (!current.fileType && !previous) return damaged;
+        if ((current.fileType ?? (previous && previous.native ? 'native' : 'project')) !== kind ||
+            (current.projectId ?? (previous ? previous.projectId : undefined)) !== input.projectId) {
+          return { status: 409, error: 'تغيّر المشروع أو المجموعة. نزّل الملف وافتحه كمسودة جديدة لحماية الأصل.' } as const;
+        }
+      }
+      // Only allow a final external save of a previously external project after disable.
+      if (!current && !input.native && studioUrl && !graphicsStudioPolicy(db, studioUrl, workerDirectory, true).enabled) return disabled;
+      if (!current && existing.length >= maxDrafts) return draftsFull;
+      const saved: Draft = { scope: draftScope(user), id, revision: revision + 1, state: 'draft', name: input.name,
+        category: current?.category, favorite: current?.favorite, folder: current?.folder, updatedAt: new Date().toISOString(),
+        ...('bytes' in input ? { fileType: input.fileType, projectId: input.projectId, byteLength: input.byteLength, sha256: input.sha256 }
+          : { source: input.source }) };
+      const frozen = current ? parseCandidates(db.getMeta(candidateKey(user.id))) : [];
+      if (!storeDraft(db, user.id, existing, frozen, saved, 'bytes' in input ? input.bytes : undefined)) return quotaExceeded;
+      return { draft: saved } as const;
+    });
+  }
+  router.put('/:id/project', raw({ type: 'application/octet-stream', limit: maxProjectFile, inflate: false }), async (req, res) => {
+    if (!upstreamPilot) return res.status(disabled.status).json({ error: disabled.error });
+    const query = projectQuery.safeParse(req.query);
+    const id = String(req.params.id);
+    if (!query.success || !ENTITY_ID_PATTERN.test(id) || !req.is('application/octet-stream') || !Buffer.isBuffer(req.body)) {
+      return res.status(400).json({ error: 'تحقّق من ملف التصميم ورقم المراجعة.' });
+    }
+    const project = await inspectProjectFile(req.body).catch(() => null);
+    if (!project) return res.status(400).json({ error: 'ملف المشروع أو المجموعة غير صالح أو تالف. بقيت النسخة السابقة كما هي.' });
+    const result = persist(req.auth!, id, query.data.revision, { ...project, bytes: req.body, native: false });
+    return 'draft' in result ? res.json(summary(result.draft)) : res.status(result.status).json({ error: result.error });
+  });
   router.put('/:id', (req, res) => {
     const id = String(req.params.id);
     const input = saveInput.safeParse(req.body);
@@ -785,29 +888,7 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     if (!ENTITY_ID_PATTERN.test(id) || !input.success || !project) {
       return res.status(400).json({ error: 'تحقّق من بنية مسودة الجرافيك وحجمها. الحد الأقصى 1 ميغابايت.' });
     }
-    const { name } = project;
-    const { source, revision } = input.data;
-    const user = req.auth!.user;
-    const result = db.transaction(() => {
-      const existing = parseDrafts(db.lockMeta(ownerKey(user.id), '[]'));
-      const current = existing.find(item => item.id === id);
-      if (current ? !ownsDraft(user, current) : revision !== 0) return { status: 404, error: missing } as const;
-      if (current && revision !== current.revision) {
-        return { status: 409, error: 'حُفظت مراجعة أحدث. أعد فتح المسودة قبل الحفظ.' } as const;
-      }
-      if ((current?.folder ?? 'active') !== 'active') return inactive;
-      // Only allow a final external save of a previously external project after disable.
-      if (!project.native && studioUrl && !graphicsStudioPolicy(db, studioUrl, workerDirectory, true).enabled) {
-        const prior = withSource(db, user.id, current);
-        if (!prior || nativeTemplate(prior.source)) return disabled;
-      }
-      if (!current && existing.length >= maxDrafts) return draftsFull;
-      const saved = { ...current, scope: draftScope(user), id, revision: revision + 1, state: 'draft' as const,
-        name, updatedAt: new Date().toISOString(), source };
-      const frozen = current ? parseCandidates(db.getMeta(candidateKey(user.id))) : [];
-      if (!storeDraft(db, user.id, existing, frozen, saved)) return quotaExceeded;
-      return { draft: saved } as const;
-    });
+    const result = persist(req.auth!, id, input.data.revision, { ...project, source: input.data.source });
     return 'draft' in result ? res.json(summary(result.draft)) : res.status(result.status).json({ error: result.error });
   });
   router.get('/:id/certification-candidates', (req, res) => {
@@ -833,7 +914,9 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     const workerReady = workerDirectory && await graphicsWorkerStatus(workerDirectory) === 'ready';
     const result = db.transaction(() => {
       const drafts = parseDrafts(db.lockMeta(ownerKey(owner)));
-      const current = withSource(db, owner, drafts.find(item => item.id === id && ownsDraft(req.auth!.user, item)));
+      const draft = drafts.find(item => item.id === id && ownsDraft(req.auth!.user, item));
+      if (draft?.fileType) return { status: 400, error: 'يتطلب التصديق مشروعًا منفردًا محفوظًا لا يتجاوز ١ ميغابايت.' } as const;
+      const current = withSource(db, owner, draft);
       if (!current) return { status: 404, error: missing } as const;
       if ((current.folder ?? 'active') !== 'active') return inactive;
       if (current.revision !== parsed.data.revision) {

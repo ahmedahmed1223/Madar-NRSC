@@ -41,6 +41,12 @@
       <label for="cue">الظهور المحدد</label>
       <select id="cue" disabled></select>
       <p id="details"></p>
+      <details id="history" hidden>
+        <summary>سجل الخرج المحلي</summary>
+        <p id="history-state" role="status"></p>
+        <select id="history-events" aria-label="الأوامر السابقة" hidden></select>
+        <button type="button" id="history-restore" disabled hidden>استعادة الحقول للمعاينة فقط</button>
+      </details>
       <div id="fields"></div>
     </section>
     <div id="split" role="separator" tabindex="0" aria-label="عرض لوحة الحقول" aria-controls="field-pane"
@@ -64,6 +70,13 @@
           <h2 id="program-label">نافذة الخرج</h2>
           <p id="program-state" role="status"></p>
         </header>
+        <div id="output-layers" hidden>
+          <label for="active-layer">طبقة الخرج</label>
+          <select id="active-layer"></select>
+          <button type="button" data-action="inspect">فحص الطبقة</button>
+          <button type="button" data-action="cut-all">قطع جميع الطبقات</button>
+          <p id="layer-details"></p>
+        </div>
         <div class="playback">
           <button type="button" data-action="play" disabled>إرسال إلى نافذة الخرج</button>
           <button type="button" data-action="update" disabled>تحديث الخرج</button>

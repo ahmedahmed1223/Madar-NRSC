@@ -10,6 +10,16 @@ const script = (bytes: Buffer) => ({ mime: 'text/javascript; charset=utf-8', byt
 const local = (file: string) => readFile(new URL(file, import.meta.url));
 const prefix = () => '/' + randomUUID() + '/';
 
+// The portable runtime already contains a production bundle of GraphicsCanvas.
+// The source checkout builds the identical trusted code in memory. Never compile
+// a path, document or script supplied by a rehearsal archive.
+async function nativeFrame(packaged: boolean) {
+  if (packaged) return local('rehearsalFrameNative.mjs');
+  const builder = new URL('rehearsalFrameBuild.mjs', import.meta.url).href;
+  const { buildNativeFrame } = await import(builder);
+  return Buffer.from((await buildNativeFrame()).outputFiles[0].contents);
+}
+
 // Two transient loopback origins. Only exact, random paths already held in memory can be read.
 // No file-system mapping, session, upload route, command channel or proxy.
 async function origin(renderer: boolean) {
@@ -48,6 +58,8 @@ export async function startRehearsal(archive: string, expected: string, playerPa
     readPlayer(playerPath), local('rehearsalFrame.mjs'), local('rehearsalFrame.css'), local('rehearsal.html'),
     local('rehearsal.mjs'), local('rehearsal.css'), local('preview.css'),
   ]);
+  const native = [...packages.values()].some(pkg => pkg.kind === 'madar')
+    ? await nativeFrame(!!options.fontDirectory) : undefined;
   const ui = await origin(false);
   let renderer: Awaited<ReturnType<typeof origin>> | undefined;
   function close() { ui.close(); renderer?.close(); }
@@ -60,8 +72,22 @@ export async function startRehearsal(archive: string, expected: string, playerPa
       const domain = renderer.url + base;
       frames.set(file, domain);
       // No allow-same-origin. Each frame has an opaque origin and may only load its own resources.
-      const policy = "sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; " +
-        'frame-ancestors ' + ui.url + '; script-src ' + domain + '; connect-src ' + domain +
+      const sandbox = "sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; " +
+        'frame-ancestors ' + ui.url + '; ';
+      renderer.files.set(base + 'frame.css', { mime: 'text/css', bytes: frameStyle });
+      if (pkg.kind === 'madar') {
+        const policy = sandbox + 'script-src ' + domain + 'frame.mjs; connect-src ' + domain + 'template.json; ' +
+          'style-src ' + domain + "frame.css 'unsafe-inline'; img-src data:";
+        renderer.files.set(base, { mime: 'text/html; charset=utf-8', policy,
+          bytes: '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="frame.css">' +
+            '<body data-kind="madar" data-host="' + ui.url + '">' +
+            '<div id="stage"></div><script type="module" src="frame.mjs"></script>' });
+        renderer.files.set(base + 'frame.mjs', script(native!));
+        renderer.files.set(base + 'template.json', { mime: 'application/json',
+          bytes: JSON.stringify({ document: pkg.document, fields: pkg.fields }) });
+        continue;
+      }
+      const policy = sandbox + 'script-src ' + domain + '; connect-src ' + domain +
         '; style-src ' + domain + " 'unsafe-inline'; img-src " + domain + ' data: blob:; font-src ' +
         domain + ' data:; media-src ' + domain + ' blob:';
       renderer.files.set(base, { mime: 'text/html; charset=utf-8', policy,
@@ -69,11 +95,11 @@ export async function startRehearsal(archive: string, expected: string, playerPa
           '<body data-host="' + ui.url + '" data-manifest="' + pkg.manifest + '">' +
           '<div id="stage"></div><script type="module" src="frame.mjs"></script>' });
       renderer.files.set(base + 'frame.mjs', script(frameScript));
-      renderer.files.set(base + 'frame.css', { mime: 'text/css', bytes: frameStyle });
       renderer.files.set(base + 'ograf-player.js', script(player));
       for (const [name, resource] of pkg.files) renderer.files.set(base + name, resource);
     }
-    const designs = Object.fromEntries([...packages].map(([file, { name, fields, stepCount }]) => [file, { name, fields, stepCount }]));
+    const designs = Object.fromEntries([...packages].map(([file, { name, fields, stepCount, kind }]) =>
+      [file, { name, fields, stepCount, kind }]));
     ui.files.set(path + 'rundown.json', { mime: 'application/json', bytes: JSON.stringify({
       output: options.output === true, independentOutput: options.output === true && options.independentOutput === true,
       designs, cues: cues.map(cue => ({ ...cue, frame: frames.get(cue.file) })),

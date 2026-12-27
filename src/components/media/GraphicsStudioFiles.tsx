@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Download, FileArchive, FolderOpen } from 'lucide-react';
 import { confirmDialog } from '../../services/dialogs';
+import { openGraphicsDraft, type GraphicsDraftSummary } from '../../services/graphicsStudioDraftsApi';
+import { ApiError } from '../../services/http';
+import { safeFileName } from '../../shared/storage';
 
 function download(bytes: BlobPart, name: string, type: string) {
   const url = URL.createObjectURL(new Blob([bytes], { type }));
@@ -11,6 +14,50 @@ function download(bytes: BlobPart, name: string, type: string) {
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+// Restore the exact private revision even without a connected editor. This
+// request must never select a draft, handshake with Studio or reset dirty state.
+export function SavedDraftDownload({ item, action, disabled, refresh }: {
+  item: GraphicsDraftSummary; action: string; disabled: boolean; refresh: () => void;
+}) {
+  const pending = useRef<AbortController | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => () => pending.current?.abort(), []);
+  async function recover() {
+    if (pending.current || disabled) return;
+    const request = new AbortController();
+    pending.current = request;
+    setLoading(true);
+    setError('');
+    try {
+      const draft = await openGraphicsDraft(item.id, request.signal, item.revision);
+      if (request.signal.aborted) return;
+      const name = safeFileName(draft.name).slice(0, 64) + '-v' + draft.revision;
+      if (draft.fileType === 'set' && draft.localBytes) {
+        download(draft.localBytes, name + '.ogs', 'application/zip');
+      } else if (draft.source) {
+        const data = draft.fileType ? undefined : JSON.parse(draft.source);
+        const native = data?.schemaVersion === 1 && Array.isArray(data.layers);
+        download(draft.source, name + (native ? '.madar.json' : '.ogs'), 'application/json');
+      } else throw Error('Missing project');
+    } catch (failure) {
+      if (!request.signal.aborted) setError(failure instanceof ApiError && failure.status === 409 ? failure.message :
+        'تعذّر تنزيل النسخة المحفوظة. تحقّق من الاتصال وصلاحية الوصول.');
+    } finally {
+      pending.current = null;
+      if (!request.signal.aborted) setLoading(false);
+    }
+  }
+  return <div className="flex max-w-full flex-wrap items-center gap-1">
+    <button type="button" className={action + ' gap-1'} disabled={disabled || loading} onClick={recover}
+      aria-label={'تنزيل النسخة المحفوظة · ' + item.name} title="تنزيل هذه المراجعة دون فتحها أو تضمين أي تعديل غير محفوظ">
+      <Download size={16} aria-hidden />{loading ? 'جارٍ التنزيل…' : 'تنزيل النسخة المحفوظة'}
+    </button>
+    {error && <><span role="alert" className="text-sm text-rose-700">{error}</span>
+      <button type="button" className={action} disabled={disabled} onClick={refresh}>تحديث القائمة</button></>}
+  </div>;
 }
 
 export function StudioFilePicker({ action, disabled, open, error }: {
@@ -27,7 +74,7 @@ export function StudioFilePicker({ action, disabled, open, error }: {
       const bytes = await file.arrayBuffer();
       if (bytes.byteLength > 22 && new DataView(bytes).getUint32(0) === 0x504b0304) {
         if (mounted.current && await confirmDialog({ title: 'فتح مجموعة قوالب OGraf',
-          message: 'تُفتح المجموعة في المحرّر المرتبط. نزّل تعديلاتك على جهازك قبل إغلاقها. افتح الملفات الموثوقة فقط.',
+          message: 'ستُفتح المجموعة في المحرّر المرتبط كمسودة جديدة. افتح الملفات الموثوقة فقط.',
           confirmLabel: 'فتح المشروع', focusCancel: true }) && mounted.current) open(bytes);
         return;
       }
@@ -59,18 +106,21 @@ export function StudioFilePicker({ action, disabled, open, error }: {
 
 type DownloadKind = 'zip' | 'ogs' | 'extract';
 
-export function StudioDownloads({ action, frame, origin, session, disabled, dirty, templateSet, packageReady }: {
+export function StudioDownloads({ action, frame, origin, session, disabled, dirty, templateSet, packageReady, projectFiles, largeProject }: {
   action: string; frame: RefObject<HTMLIFrameElement | null>; origin: string;
-  session: { source?: string; revision: number; nonce: string };
-  disabled: boolean; dirty: boolean; templateSet: boolean; packageReady: boolean;
+  session: { source?: string; localBytes?: ArrayBuffer; revision: number; nonce: string };
+  disabled: boolean; dirty: boolean; templateSet: boolean; packageReady: boolean; projectFiles?: boolean; largeProject?: boolean;
 }) {
   const [pending, request] = useState<{ id: string; kind: DownloadKind }>();
   const [error, setError] = useState('');
-  const { nonce, revision, source } = session;
+  const { nonce, revision, source, localBytes } = session;
   const saved = !!source && !!revision && !dirty && !templateSet;
+  const savedSet = templateSet && !!revision && !dirty && !!localBytes;
   function start(kind: DownloadKind) {
     setError('');
-    if (kind === 'ogs' && saved && !packageReady) {
+    if (kind === 'ogs' && savedSet && !packageReady) {
+      download(localBytes!, 'madar-set-v' + revision + '.ogs', 'application/zip');
+    } else if (kind === 'ogs' && saved && !packageReady) {
       download(source!, 'madar-template-v' + revision + '.ogs', 'application/json');
     } else request({ id: crypto.randomUUID(), kind });
   }
@@ -109,7 +159,7 @@ export function StudioDownloads({ action, frame, origin, session, disabled, dirt
   }, [pending, frame, origin, nonce, revision, disabled, packageReady, saved, templateSet]);
   const blocked = disabled || !!pending;
   return <>
-    <button type="button" className={action + ' gap-1'} disabled={blocked || (!packageReady && !saved)}
+    <button type="button" className={action + ' gap-1'} disabled={blocked || (!packageReady && !saved && !savedSet)}
       onClick={() => start('ogs')}>
       <Download size={16} aria-hidden />{templateSet ? 'تنزيل المجموعة' : 'تنزيل المشروع'}</button>
     {templateSet ? <button type="button" className={action + ' gap-1'} disabled={blocked || !packageReady}
@@ -117,9 +167,11 @@ export function StudioDownloads({ action, frame, origin, session, disabled, dirt
       <button type="button" className={action + ' gap-1'} disabled={blocked || !saved || !packageReady}
         onClick={() => start('zip')}><FileArchive size={16} aria-hidden />تصدير OGraf ZIP</button>}
     <small role="status">{pending ? 'جارٍ التصدير…' : templateSet
-      ? 'نزّل المجموعة قبل المغادرة. لحفظ قالب في مدار، استخرجه ثم افتح ملفه واحفظه منفردًا.'
+      ? projectFiles ? 'يشمل حفظ المجموعة كل القوالب حتى ٣٢ ميغابايت. للتصديق، استخرج القالب المطلوب واحفظه منفردًا حتى ١ ميغابايت.'
+        : 'يتطلب حفظ المجموعة محرّر OGraf المحدّث. نزّل نسخة محلية قبل المغادرة.'
       : !packageReady ? 'يتطلب التصدير اتصالًا بمحرّر OGraf Studio المحدّث.'
-      : !saved ? 'التنزيل نسخة محلية. احفظ في مدار لتصدير حزمة التشغيل. حدّ المسودة ١ ميغابايت.'
+      : !saved ? 'التنزيل نسخة محلية. احفظ في مدار لتصدير حزمة التشغيل.' + (projectFiles ? ' حدّ المشروع ٣٢ ميغابايت.' : ' حدّ المسودة ١ ميغابايت.')
+      : largeProject ? 'حُفظ الملف كاملًا. يتطلب التصديق تقليل حجم المشروع إلى ١ ميغابايت.'
       : 'التصدير للمشهد الرئيسي. افحص الخطوط والوسائط على جهاز العرض قبل الاعتماد.'}</small>
     {error && <span role="alert">{error}</span>}
   </>;

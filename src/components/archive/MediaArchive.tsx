@@ -149,7 +149,10 @@ function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds:
   </div>;
 }
 
-type EditorialPreview = { expanded: boolean; generation: number };
+type EditorialPreview = {
+  expanded: boolean; generation: number;
+  onFindLicensedCopy?: (title: string, type: 'IMAGE' | 'VIDEO') => void;
+};
 
 function Browser({ caps, attach, collect, overview, editorial }: {
   collect?: (item: Chosen) => void;
@@ -504,6 +507,10 @@ function Browser({ caps, attach, collect, overview, editorial }: {
         </button>
       </div>
       {detail?.summary && <p className="wrap-anywhere text-sm text-slate-700">{detail.summary}</p>}
+      {editorial?.onFindLicensedCopy && (chosen.storage || detail) && (chosenKind === 'image' || chosenKind === 'video') &&
+        <button type="button" className={button} onClick={() => editorial.onFindLicensedCopy?.(
+          chosen.title, chosenKind === 'image' ? 'IMAGE' : 'VIDEO',
+        )}>البحث عن نسخة في مكتبة المحطة</button>}
       {!chosen.storage && detail && <p className="text-sm">{detail.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</p>}
       {chosenKind === 'image'
         ? (detail?.canThumbnail ?? chosen.canThumbnail) === false

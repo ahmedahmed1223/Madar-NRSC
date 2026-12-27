@@ -80,6 +80,120 @@ test('private Studio frame runs an Arabic in, update, out and replay with no pla
   }
 });
 
+test('approved library image is inserted and replaced in place only on the selected Studio layer', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const site = process.env.E2E_OGRAF_SITE;
+  test.skip(!site, 'Requires the upstream build');
+  const owner = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    const { collections } = await (await owner.page.request.get('/api/v1/data')).json();
+    const user = collections.users.find((row: { id: string }) => row.id === 'usr-2');
+    const update = await owner.page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: {
+      ops: [{ c: 'users', id: user.id, op: 'upsert', baseV: user.v, d: {
+        ...user.d, stationId: 'gaza', departmentId: 'newsroom',
+        customPermissions: ['media.view', 'media.upload', 'media.graphics_design'],
+      } }],
+    } });
+    expect((await update.json()).results).toMatchObject([{ ok: true }]);
+  } finally { await owner.close(); }
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    await serveStudio(page, site!);
+    const libraryImage = async (color: string) => {
+      const png = await page.evaluate(fill => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 96;
+        canvas.height = 64;
+        const context = canvas.getContext('2d')!;
+        context.fillStyle = fill;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL().split(',')[1];
+      }, color);
+      const headers = { 'X-NRCS-Client': 'web' };
+      const upload = await page.request.post('/api/v1/media/upload', {
+        headers: { ...headers, 'Content-Type': 'image/png', 'X-File-Name': 'design.png' },
+        data: Buffer.from(png, 'base64'),
+      });
+      expect(upload.ok()).toBe(true);
+      const { data } = await upload.json();
+      const id = 'studio-source-' + Date.now();
+      const title = 'صورة الاستوديو ' + id;
+      const setup = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+        { c: 'media', op: 'upsert', id, d: { ...data, id, title, fileName: 'design.png', mediaType: 'IMAGE', tags: [] } },
+      ] } });
+      expect((await setup.json()).results[0]).toMatchObject({ ok: true });
+      return { id, title };
+    };
+    const first = await libraryImage('#148657');
+    const second = await libraryImage('#953941');
+    const material = { materialId: 'archive-photo', title: first.title + '.png',
+      state: 'active', mediaKind: 'image', canThumbnail: false, canPlay: false };
+    const unexpectedArchiveRequests: string[] = [];
+    await page.route('**/api/v1/media-archive/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (route.request().method() !== 'GET') unexpectedArchiveRequests.push(path);
+      if (path.endsWith('/capabilities')) return route.fulfill({ json: { enabled: true, play: false } });
+      if (path.endsWith('/facets')) return route.fulfill({ json: { categories: [], tags: [], types: [] } });
+      if (path.endsWith('/materials')) return route.fulfill({ json: { items: [material], total: 1 } });
+      if (path.endsWith('/materials/archive-photo')) return route.fulfill({ json: material });
+      unexpectedArchiveRequests.push(path);
+      return route.abort();
+    });
+    await page.goto('/media/graphics-studio');
+    const editor = page.frameLocator('iframe[title="محرر OGraf Studio"]');
+    await editor.getByRole('button', { name: 'Add Rectangle', exact: true }).click();
+    await expect(editor.getByText(/Layer stack \(1\)/).first()).toBeVisible();
+    await page.getByRole('button', { name: 'صورة أو فيديو من المكتبة' }).click();
+    await expect(page.getByText(/يتطلب التصديق مشروعًا منفردًا/)).toBeVisible();
+    await page.getByRole('button', { name: 'البحث في أرشيف مَشهد' }).click();
+    await page.getByRole('button', { name: 'التفاصيل والمعاينة', exact: true }).click();
+    await page.getByRole('button', { name: 'البحث عن نسخة في مكتبة المحطة' }).click();
+    await expect(page.getByLabel('بحث في مكتبة الوسائط')).toHaveValue(first.title);
+    await expect(page.getByRole('button', { name: 'إضافة نسخة إلى التصميم' })).toBeDisabled();
+    expect(unexpectedArchiveRequests).toEqual([]);
+    await page.getByRole('button', { name: new RegExp(first.title) }).click();
+    await page.getByRole('button', { name: 'إضافة نسخة إلى التصميم' }).click();
+    await expect(page.getByText('أُضيفت الصورة كطبقة في التصميم.')).toBeVisible();
+    await expect(editor.getByText(/Layer stack \(2\)/).first()).toBeVisible();
+    const readImage = async () => {
+      const source = JSON.parse((await download(page, 'تنزيل المشروع', /\.ogs$/)).toString());
+      return source.compositions[0].layers.find((layer: { element: { type: string } }) => layer.element.type === 'image');
+    };
+    const before = await readImage();
+    const replace = page.getByRole('button', { name: 'استبدال الصورة المحددة', exact: true });
+    const chooseReplacement = async (title: string) => {
+      await replace.click();
+      await page.getByRole('button', { name: new RegExp(title) }).click();
+      await page.getByRole('button', { name: 'تأكيد الاستبدال', exact: true }).click();
+    };
+    await chooseReplacement(second.title);
+    await expect(page.getByText('استُبدلت الصورة في الطبقة نفسها.')).toBeVisible();
+    await expect(editor.getByText(/Layer stack \(2\)/).first()).toBeVisible();
+    const replaced = await readImage();
+    expect(replaced.id).toBe(before.id);
+    expect(replaced.element.src).not.toBe(before.element.src);
+    const descriptor = '**/graphics-studio/drafts/design-media/' + first.id;
+    await page.route(descriptor, route => route.fulfill({ status: 404, json: { error: 'missing' } }), { times: 1 });
+    await chooseReplacement(first.title);
+    await expect(page.getByText(/الملف مفقود أو لم يعد متاحًا/)).toBeVisible();
+    expect(await readImage()).toEqual(replaced);
+    let resume!: () => void;
+    let onRequest!: () => void;
+    const release = new Promise<void>(resolve => { resume = resolve; });
+    const started = new Promise<void>(resolve => { onRequest = resolve; });
+    await page.route(descriptor, async route => { onRequest(); await release; await route.continue(); }, { times: 1 });
+    try {
+      await chooseReplacement(first.title);
+      await started;
+      await editor.getByRole('button', { name: 'Add Rectangle', exact: true }).click();
+      await expect(editor.getByText(/Layer stack \(3\)/).first()).toBeVisible();
+    } finally { resume(); }
+    await expect(page.getByText(/تغيّر التصميم أو التحديد/)).toBeVisible();
+    await expect(replace).toBeDisabled();
+    expect(await readImage()).toEqual(replaced);
+  } finally { await close(); }
+});
+
 test('real Studio layers survive saving to Madar and reopening from the library', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   try {
@@ -191,7 +305,7 @@ test('opens and edits a real .ogs before saving and exports only the saved templ
   } finally { await close(); }
 });
 
-test('opens a template set, downloads both members and extracts only the active .ogs without saving the set', async ({ browser }) => {
+test('downloads, saves and reopens both members of a set and extracts only the active .ogs', async ({ browser }) => {
   const site = process.env.E2E_OGRAF_SITE;
   test.skip(!site, 'Needs the pinned adapter build');
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
@@ -213,7 +327,8 @@ test('opens a template set, downloads both members and extracts only the active 
     await openFile(page, await zip.generateAsync({ type: 'nodebuffer' }));
     const extract = page.getByRole('button', { name: 'استخراج القالب النشط', exact: true });
     await expect(extract).toBeEnabled();
-    await expect(page.getByRole('button', { name: 'حفظ المشروع في مدار' })).toBeDisabled();
+    const save = page.getByRole('button', { name: 'حفظ المجموعة في مدار', exact: true });
+    await expect(save).toBeEnabled();
     await expect(page.getByRole('button', { name: 'تصدير OGraf ZIP' })).toHaveCount(0);
     const active = JSON.parse((await download(page, 'استخراج القالب النشط', /\.ogs$/)).toString());
     expect(active.name).toBe('القالب b');
@@ -225,5 +340,51 @@ test('opens a template set, downloads both members and extracts only the active 
       expect(createHash('sha256').update(text).digest('hex')).toBe(sha256);
       expect(JSON.parse(text).id).toBe(projectId);
     }
+    await save.click();
+    await expect(page.getByText('حُفظت المسودة في مدار.', { exact: true })).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: 'مجموعة اختبار · مراجعة 1' }).click();
+    await expect(extract).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'تصدير OGraf ZIP' })).toHaveCount(0);
+    const reloaded = await JSZip.loadAsync(await download(page, 'تنزيل المجموعة', /\.ogs$/), { checkCRC32: true });
+    const manifest = JSON.parse(await reloaded.file('manifest.json')!.async('string'));
+    expect(manifest.templates.map((row: { id: string }) => row.id)).toEqual(['a', 'b']);
+    expect(manifest.activeTemplateId).toBe('b');
+    expect(JSON.parse((await download(page, 'استخراج القالب النشط', /\.ogs$/)).toString()).name).toBe('القالب b');
+  } finally { await close(); }
+});
+
+test('a large Arabic Studio file survives server storage, reloading and an autosaved edit', async ({ browser }) => {
+  const site = process.env.E2E_OGRAF_SITE;
+  test.skip(!site, 'Needs the pinned adapter build');
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    await serveStudio(page, site!);
+    await page.goto('/media/graphics-studio');
+    const project = JSON.parse(await readFile(fixture, 'utf8'));
+    project.name = 'تصميم كبير للاختبار';
+    project.description = 'مادة تجريبية '.repeat(56000);
+    const bytes = Buffer.from(JSON.stringify(project));
+    expect(bytes.length).toBeGreaterThan(1024 * 1024);
+    await openFile(page, bytes);
+    const save = page.getByRole('button', { name: 'حفظ المشروع في مدار', exact: true });
+    const response = page.waitForResponse(res => res.url().includes('/project?revision=0') && res.request().method() === 'PUT');
+    await save.click();
+    expect((await response).status()).toBe(200);
+    await expect(page.getByText('حُفظت المسودة في مدار.', { exact: true })).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: project.name + ' · مراجعة 1' }).click();
+    const editor = page.frameLocator('iframe[title="محرر OGraf Studio"]');
+    await expect(editor.getByText('Layer stack (' + project.compositions[0].layers.length + ')').first()).toBeVisible();
+    const original = JSON.parse((await download(page, 'تنزيل المشروع', /-v1\.ogs$/)).toString());
+    expect(original.description === project.description).toBe(true);
+    await editor.getByRole('button', { name: 'Add Rectangle', exact: true }).click();
+    await expect(page.getByRole('button', { name: project.name + ' · مراجعة 2' })).toBeVisible({ timeout: 15000 });
+    await page.reload();
+    await page.getByRole('button', { name: project.name + ' · مراجعة 2' }).click();
+    await expect(editor.getByText('Layer stack (' + (project.compositions[0].layers.length + 1) + ')').first()).toBeVisible();
+    const modified = JSON.parse((await download(page, 'تنزيل المشروع', /-v2\.ogs$/)).toString());
+    expect(modified.description === project.description).toBe(true);
+    expect(modified.id).toBe(project.id);
   } finally { await close(); }
 });

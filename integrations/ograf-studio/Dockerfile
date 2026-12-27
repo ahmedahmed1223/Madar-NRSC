@@ -6,7 +6,9 @@ ARG MADAR_ORIGIN
 RUN node /adapter/prepare.mjs && git archive --format=tar HEAD -o /source.tar && \
     tar -rf /source.tar apps/editor/src/App.tsx apps/editor/src/main.tsx apps/editor/src/madar.ts apps/editor/src/panels/Menubar.tsx -C / adapter && gzip /source.tar
 RUN npm ci --ignore-scripts --no-audit --no-fund && npm run build --workspace @ograf-editor/ograf-runtime && \
-    cd apps/editor && ../../node_modules/.bin/vite build
+    cd apps/editor && ../../node_modules/.bin/vite build && \
+    grep -qF 'madar.ograf.ready.v1' dist/assets/main-*.js && \
+    grep -qF 'madar.ograf.media-result.v1' dist/assets/main-*.js
 RUN sed "s@MADAR_ORIGIN@$MADAR_ORIGIN@g" /adapter/nginx.conf > /site.conf
 
 FROM nginxinc/nginx-unprivileged:stable-alpine

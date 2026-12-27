@@ -10,6 +10,8 @@ on:
       - 'integrations/ograf-studio/**'
       - 'scripts/graphics-lab/rehearsal*'
       - 'tests/scripts/graphicsRehearsal.browser.mjs'
+      - 'tests/scripts/graphicsMixed.browser.mjs'
+      - 'tests/e2e/graphics-studio-draft-pilot.spec.ts'
       - 'scripts/ograf-studio-version.mjs'
       - 'src/server/graphicsWorkerQueue.ts'
       - 'src/shared/ografStudio*.ts'
@@ -59,6 +61,7 @@ jobs:
           mkdir "$RUNNER_TEMP/studio"
           curl -fsSL --retry 3 "https://codeload.github.com/zerodensity/ograf-studio/tar.gz/$pin" | tar -xz --strip-components=1 -C "$RUNNER_TEMP/studio"
           node --import tsx tests/scripts/graphicsRehearsal.browser.mjs "$RUNNER_TEMP/studio"
+          node --import tsx tests/scripts/graphicsMixed.browser.mjs "$RUNNER_TEMP/studio"
       - name: Old Arabic document, in, update, out, repeat, save and reopen
         env:
           E2E_GRAPHICS_STUDIO_UPSTREAM: 'true'
@@ -67,3 +70,10 @@ jobs:
           APP_URL: https://madar.invalid
           E2E_PORT: '4756'
         run: npx playwright test tests/e2e/graphics-studio-upstream-pilot.spec.ts --workers=1
+      - name: Slow connections and pre-10.1 Studio sessions
+        env:
+          E2E_GRAPHICS_STUDIO_PILOT: 'true'
+          MADAR_OGRAF_STUDIO_URL: https://studio.madar.invalid/
+          APP_URL: https://madar.invalid
+          E2E_PORT: '4772'
+        run: npx playwright test tests/e2e/graphics-studio-draft-pilot.spec.ts --workers=1

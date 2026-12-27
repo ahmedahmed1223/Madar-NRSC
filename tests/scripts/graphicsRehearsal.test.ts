@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import { expect, it } from 'vitest';
 import { buildRundownBundle } from '../../src/services/ografRundownBundle';
+import { certifyNativeTemplate } from '../../src/server/graphicsBuiltinCertification';
 import { readRehearsal, readPlayer } from '../../scripts/graphics-lab/rehearsalBundle';
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -12,6 +13,85 @@ const ref = { candidateId: randomUUID(), revision: 2 };
 const field = { title: 'اسم الضيف', type: 'string', minLength: 1, maxLength: 8 };
 const manifest = { main: 'main.js', name: 'ضيف', supportsRealTime: true, stepCount: 1,
   schema: { type: 'object', properties: { guest: field }, required: ['guest'] } };
+
+const nativeRef = { candidateId: randomUUID(), revision: 6 };
+async function mixedBundle(change?: (pkg: JSZip, manifest: any, doc: any) => void, nativeOnly = false) {
+  const document = { schemaVersion: 1, name: 'تعريف الضيف', aspectRatio: '16:9', layers: [
+    { id: 'strap', kind: 'shape', x: 40, y: 750, width: 1800, height: 200, color: '#123456', startMs: 0, endMs: 9000 },
+    { id: 'guest', kind: 'text', field: 'name', fieldLabel: 'اسم الضيف', fieldMax: 32,
+      x: 110, y: 780, width: 1600, height: 100, value: 'ضيف', direction: 'rtl', alignment: 'right',
+      color: '#ffffff', fontSize: 50, entrance: 'fade', entranceMs: 320, startMs: 0, endMs: 9000 },
+  ] };
+  const source = JSON.stringify(document);
+  const { packageBytes } = await certifyNativeTemplate({ id: nativeRef.candidateId, revision: nativeRef.revision,
+    source, sha256: sha256(Buffer.from(source)) });
+  const pkg = await JSZip.loadAsync(packageBytes);
+  const pin = JSON.parse(await pkg.file('manifest.json')!.async('string'));
+  change?.(pkg, pin, document);
+  pkg.file('manifest.json', JSON.stringify(pin));
+  pkg.file('template.json', JSON.stringify(document));
+  const native = await pkg.generateAsync({ type: 'nodebuffer' });
+  const external = await new JSZip().file('guest.ograf.json', JSON.stringify(manifest))
+    .file('main.js', 'throw Error("no module on the server")').generateAsync({ type: 'nodebuffer' });
+  const stories = [{
+    id: 'news', approvedOgraf: nativeRef, approvedOgrafUsage: { mode: 'static', values: [{ key: 'name', text: 'مريم' }] },
+    ografInstances: [
+      ...nativeOnly ? [] : [{ id: randomUUID(), layer: 3, hidden: false, reference: ref,
+        values: [{ key: 'guest', text: 'سارة' }], startMs: 250, durationMs: 1200 }],
+      { id: randomUUID(), layer: 8, hidden: false, reference: nativeRef,
+        values: [{ key: 'name', text: 'خالد' }], startMs: 500, durationMs: 1000 },
+    ],
+  }];
+  const bytes = await buildRundownBundle(stories as any, new AbortController().signal, async ref => {
+    const data = ref.candidateId === nativeRef.candidateId ? native : external;
+    return { hash: sha256(data), bytes: Uint8Array.from(data).buffer };
+  });
+  return Buffer.from(bytes);
+}
+
+it('retains mixed and native-only appearances, identities, timing, layers and editable fields', async () => {
+  const bytes = await mixedBundle();
+  const { cues, packages } = await readRehearsal(bytes, sha256(bytes));
+  expect(packages.size).toBe(2);
+  expect(cues).toMatchObject([
+    { id: 'primary', kind: 'madar', layer: 0, revision: 6, values: [{ key: 'name', text: 'مريم' }] },
+    { kind: 'ograf', layer: 3, revision: 2, startMs: 250, durationMs: 1200, values: [{ key: 'guest', text: 'سارة' }] },
+    { kind: 'madar', layer: 8, revision: 6, startMs: 500, durationMs: 1000, values: [{ key: 'name', text: 'خالد' }] },
+  ]);
+  expect(cues[0].file).toBe(cues[2].file);
+  expect(packages.get(cues[0].file)).toMatchObject({ name: 'تعريف الضيف', stepCount: 1,
+    fields: [{ key: 'name', label: 'اسم الضيف', maxLength: 32, required: true }] });
+  const native = await mixedBundle(undefined, true);
+  expect((await readRehearsal(native, sha256(native))).cues.map(c => c.kind)).toEqual(['madar', 'madar']);
+});
+
+it.each<[string, (zip: JSZip, pin: any, doc: any) => void]>([
+  ['wrong candidate', (_, pin) => { pin.candidateId = randomUUID(); }],
+  ['wrong revision', (_, pin) => { pin.revision--; }],
+  ['wrong format', (_, pin) => { pin.format = 'other'; }],
+  ['forged source hash', (_, pin) => { pin.sourceSha256 = 'a'.repeat(64); }],
+  ['forged field contract', (_, pin) => { pin.editorialFields[0].required = false; }],
+  ['extra script', zip => { zip.file('main.js', 'alert(1)'); }],
+  ['unresolved media', (_, pin, doc) => {
+    doc.layers[0].kind = 'image';
+    delete doc.layers[0].color;
+    doc.layers[0].mediaId = 'opaque';
+    pin.sourceSha256 = sha256(Buffer.from(JSON.stringify(doc)));
+  }],
+])('refuses the whole mixed rehearsal on a native %s even under a new package hash', async (_, change) => {
+  const bytes = await mixedBundle(change);
+  await expect(readRehearsal(bytes, sha256(bytes))).rejects.toThrow();
+});
+
+it('does not let a second reference reuse another certified native revision', async () => {
+  const zip = await JSZip.loadAsync(await mixedBundle());
+  const data = JSON.parse(await zip.file('rundown.json')!.async('string'));
+  data.designs.push({ ...data.designs[0], revision: 7 });
+  data.rundown[0].cues[2].reference.revision = 7;
+  zip.file('rundown.json', JSON.stringify(data));
+  const bytes = await zip.generateAsync({ type: 'nodebuffer' });
+  await expect(readRehearsal(bytes, sha256(bytes))).rejects.toThrow();
+});
 
 async function bundle(changeDesign?: (zip: JSZip) => void, changeBundle?: (zip: JSZip, data: any) => void) {
   const design = new JSZip().file('guest.ograf.json', JSON.stringify(manifest))

@@ -18,7 +18,10 @@ const reference = { candidateId: randomUUID(), revision: 3 };
 const values = text => [{ key: 'liveTag', text: 'تجربة' }, { key: 'headline', text }, { key: 'location', text: 'القدس' }];
 const bytes = await buildRundownBundle([{
   id: 'news', approvedOgraf: reference, approvedOgrafUsage: { mode: 'static', values: values('الظهور الأول') },
-  ografInstances: [{ id: randomUUID(), layer: 2, hidden: false, reference, values: values('الظهور الثاني') }],
+  ografInstances: [
+    { id: randomUUID(), layer: 2, hidden: false, reference, values: values('الظهور الثاني') },
+    { id: randomUUID(), layer: 2, hidden: false, reference, values: values('ظهور متعارض') },
+  ],
 }], new AbortController().signal, async () => ({ hash, bytes: sample }));
 const root = await mkdtemp(join(tmpdir(), 'Madar OGraf rehearsal '));
 const archive = join(root, 'madar-rehearsal.zip');
@@ -198,23 +201,117 @@ try {
     };
     await page.reload();
     await recovered(page);
+    const layer = n => output.locator('.output-layer[data-layer="' + n + '"]');
+    const liveText = (n, text) => layer(n).frameLocator('iframe').getByText(text, { exact: true });
+    const layerSelector = page.locator('#active-layer');
+    await page.locator('#cue').selectOption('0');
+    await enter('الظهور الأول');
+    assert.equal(await command('إرسال إلى نافذة الخرج').isEnabled(), true, 'another layer can be armed');
+    await command('إرسال إلى نافذة الخرج').click();
+    await command('تأكيد الإرسال').click();
+    await command('الخطوة التالية').click();
+    await liveText(0, 'الظهور الأول').waitFor();
+    await liveText(2, 'بعد عودة التحكم').waitFor();
+    assert.equal(await layerSelector.inputValue(), '0');
+    assert.deepEqual(await output.locator('.output-layer').evaluateAll(nodes =>
+      nodes.map(node => [node.dataset.layer, getComputedStyle(node).zIndex])), [['0', '0'], ['2', '2']]);
+    assert.equal(await mounted.evaluate(frame => frame.isConnected), true);
+    assert.equal(await command('إرسال إلى نافذة الخرج').isDisabled(), true);
+    await exit();
+    await page.locator('#cue').selectOption('2');
+    await enter('ظهور متعارض');
+    assert.equal(await command('إرسال إلى نافذة الخرج').isDisabled(), true, 'occupied layer must not be replaced');
+    assert.match(await page.locator('#program-state').innerText(), /الطبقة 2 مشغولة/);
+    await layerSelector.selectOption('2');
+    assert.equal(await command('تحديث الخرج').isDisabled(), true);
+    await command('فحص الطبقة').click();
+    assert.equal(await page.locator('#cue').inputValue(), '1');
+    assert.equal(await page.getByLabel('Headline').inputValue(), 'بعد عودة التحكم');
+    await enter('بعد عودة التحكم');
+    await page.getByLabel('Headline').fill('تحديث الطبقة الثانية');
+    await update.click();
+    await command('تحديث الخرج').click();
+    await liveText(2, 'تحديث الطبقة الثانية').waitFor();
+    await liveText(0, 'الظهور الأول').waitFor();
+    const lower = await layer(0).locator('iframe').elementHandle();
+    const twoModules = modules();
+    console.log('PASS: two layers in reverse launch order, conflict prevented, selected inspection and update.');
     const cdp = await context.newCDPSession(page);
     // Headless Chromium keeps pages visible, so lifecycle "frozen" alone does not pause timers.
     // Halt the controller's clock only. The actual stage and the replacement keep running.
     await cdp.send('Emulation.setVirtualTimePolicy', { policy: 'pause' });
     await new Promise(done => setTimeout(done, 7100)); // Beyond the previous controller lease.
-    await program.getByText('بعد عودة التحكم', { exact: true }).waitFor();
+    await liveText(2, 'تحديث الطبقة الثانية').waitFor();
+    await liveText(0, 'الظهور الأول').waitFor();
     const replacement = await context.newPage();
     await replacement.goto(independent.url);
-    await recovered(replacement);
+    const active = replacement.locator('#active-layer');
+    const action = name => replacement.locator('[data-action="' + name + '"]');
+    await replacement.locator('#program-state').filter({ hasText: 'الخطوة 2 من 3' }).waitFor();
+    assert.equal(await active.inputValue(), '2');
+    assert.equal(await active.locator('option').count(), 2);
+    assert.equal(await replacement.getByLabel('Headline').inputValue(), 'تحديث الطبقة الثانية');
+    assert.equal(await replacement.locator('iframe').count(), 0);
+    assert.equal(await lower.evaluate(frame => frame.isConnected), true);
+    assert.equal(await mounted.evaluate(frame => frame.isConnected), true);
+    assert.equal(modules(), twoModules, 'recovery must not replay either layer');
     await page.close();
-    await program.getByText('بعد عودة التحكم', { exact: true }).waitFor();
-    await replacement.locator('[data-action=stop]').click();
+    await active.selectOption('0');
+    await action('stop').click();
+    await layer(0).waitFor({ state: 'detached' });
+    await liveText(2, 'تحديث الطبقة الثانية').waitFor();
+    await output.locator('body[data-state=playing]').waitFor();
+    const addLower = async () => {
+      await action('play').click();
+      await action('confirm').click();
+      await layer(0).locator('iframe').waitFor();
+      await action('next').click();
+      await liveText(0, 'الظهور الأول').waitFor();
+    };
+    await replacement.locator('#cue').selectOption('0');
+    await replacement.locator('#play').click();
+    // A failed import on a new layer must not clear existing verified frames.
+    await output.route('**/main.js', route => route.abort(), { times: 1 });
+    await action('play').click();
+    await action('confirm').click();
+    await replacement.locator('#program-state').filter({ hasText: 'تعذّر تأكيد الأمر' }).waitFor();
+    assert.equal(await layer(0).count(), 0);
+    await liveText(2, 'تحديث الطبقة الثانية').waitFor();
+    assert.equal(await mounted.evaluate(frame => frame.isConnected), true);
+    assert.equal(await output.locator('body').getAttribute('data-state'), 'playing');
+    // Cut a pending transition. A late import must not resurrect it.
+    let unpause;
+    const pause = new Promise(resolve => { unpause = resolve; });
+    await output.route('**/main.js', async route => { await pause; await route.continue(); }, { times: 1 });
+    const loading = output.waitForRequest('**/main.js');
+    await action('play').click();
+    await action('confirm').click();
+    await loading;
+    assert.equal(await active.inputValue(), '0', 'a pending cut must clearly target the incoming layer');
+    assert.equal(await active.isDisabled(), true);
+    assert.equal(await action('cut-all').isDisabled(), true);
+    await action('cut').click();
+    unpause();
+    await layer(0).waitFor({ state: 'detached' });
+    await liveText(2, 'تحديث الطبقة الثانية').waitFor();
+    console.log('PASS: failed and interrupted layer imports preserve the running layer.');
+    await addLower();
+    await action('cut').click();
+    await layer(0).waitFor({ state: 'detached' });
+    await liveText(2, 'تحديث الطبقة الثانية').waitFor();
+    await addLower();
+    await action('cut-all').click();
+    assert.equal(await output.locator('iframe').count(), 2, 'all layers wait for a separate confirmation');
+    await action('cancel').click();
+    assert.equal(await output.locator('iframe').count(), 2);
+    await action('cut-all').click();
+    await action('confirm').click();
     await output.locator('body[data-state=stopped]').waitFor();
+    assert.equal(await output.locator('iframe').count(), 0);
     assert.equal(await alphaCoverage(output), 0);
     assert.deepEqual(remote, []);
     assert.deepEqual(errors, []);
-    console.log('PASS: independent output survives control reload, freeze beyond lease and replacement without replay.');
+    console.log('PASS: preserved both layers over control freeze and replacement without replay, selective stop/cut and confirmed cut-all.');
   } catch (error) {
     console.error({ status: page.isClosed() ? 'closed' : await status.textContent(), errors, remote, loaded: loaded.slice(-8) });
     throw error;
