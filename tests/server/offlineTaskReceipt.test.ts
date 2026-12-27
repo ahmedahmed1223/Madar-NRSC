@@ -17,8 +17,8 @@ it('reads both response markers after writes and never reuses a former database 
   } finally { close(); }
 });
 
-it('confirms the same committed task after a lost reply with no extra row revision', async () => {
-  const server = await createTestServer();
+it.each(['0', '100'])('confirms the same committed task after a lost reply with no extra row revision at %s percent', async percent => {
+  const server = await createTestServer({ MADAR_TASK_SEARCH_PERCENT: percent });
   try {
     const agent = await loginAgent(server.app, 'admin@akhbar.tv');
     const id = 'offline-task-replay-proof';

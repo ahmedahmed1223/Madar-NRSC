@@ -194,6 +194,9 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+const syncBoundary = Symbol('syncBoundary');
+export type RowPosition = number | typeof syncBoundary;
+
 function toEntityRow(raw: RawEntityRow): EntityRow {
   const row: EntityRow = {
     c: raw.collection as CollectionName,
@@ -254,6 +257,8 @@ export class NewsroomDatabase {
   private readonly dispatchers = new Map<'business' | 'scheduled' | 'housekeeping', PostgresBusinessDispatcher>();
   private transactionDepth = 0;
   private experimentalTaskSync = false;
+  // null arms one locked authorization read. A settings change or rollback disables reuse.
+  private taskSettings?: RawEntityRow[] | null;
   private writerLease?: PostgresWriterLease;
   private afterCommitCallbacks: (() => void)[] = [];
   private archiveVocabularyCache?: { revision: number; before: string; vocabulary: Vocabulary };
@@ -329,6 +334,7 @@ export class NewsroomDatabase {
   }
 
   importFrom(source: NewsroomDatabase) {
+    this.taskSettings = undefined;
     const target = this.db;
     if (target instanceof PostgresDatabase) {
       return this.transaction(() => {
@@ -361,6 +367,7 @@ export class NewsroomDatabase {
   }
 
   close() {
+    this.taskSettings = undefined;
     this.closeDispatchers();
     void this.readPool?.close().catch(() => {});
     this.readPool = undefined;
@@ -371,7 +378,7 @@ export class NewsroomDatabase {
     if (this.connection instanceof PostgresDatabase || this.connection?.open) this.connection.close();
   }
 
-  transaction<T>(fn: (lockedRevision?: number) => T, options?: { experimentalTaskSync?: boolean }): T {
+  transaction<T>(fn: (lockedRevision?: number) => T, options?: { experimentalTaskSync?: boolean; reuseTaskSettings?: boolean }): T {
     const database: TransferStore = this.db;
     const outer = this.transactionDepth === 0;
     // Different apps can share a worker. Only the outer synchronous transaction
@@ -387,7 +394,10 @@ export class NewsroomDatabase {
           // Take the same row locked by the native login and personal-write commands, before
           // reading a policy or entity that any competing writer could change.
           const lock = database.prepare("SELECT value FROM meta WHERE key = 'rev' FOR UPDATE").get() as { value: string } | undefined;
-          if (this.experimentalTaskSync && lock) lockedRevision = Number(lock.value);
+          if (this.experimentalTaskSync && lock) {
+            lockedRevision = Number(lock.value);
+            if (options?.reuseTaskSettings) this.taskSettings = null;
+          }
           this.referenceRows.clear();
           if (this.mode.businessWorker) this.verifyWriterLease(database, this.mode.businessWorker);
         }
@@ -398,11 +408,15 @@ export class NewsroomDatabase {
         return value;
       })();
     } catch (error) {
+      this.taskSettings = undefined;
       this.afterCommitCallbacks.length = effectsStart;
       throw error;
     } finally {
       this.transactionDepth--;
-      if (outer) this.experimentalTaskSync = false;
+      if (outer) {
+        this.experimentalTaskSync = false;
+        this.taskSettings = undefined;
+      }
       this.referenceRows.clear();
     }
     if (outer) {
@@ -515,6 +529,7 @@ export class NewsroomDatabase {
 
   /** Removes every row of a collection that is no longer part of the product. */
   dropRetiredCollection(collection: string) {
+    if (collection === 'settings') this.taskSettings = undefined;
     return this.db.prepare('DELETE FROM entities WHERE collection = ?').run(collection).changes;
   }
 
@@ -736,20 +751,34 @@ export class NewsroomDatabase {
   // --- Entities ------------------------------------------------------------
 
   getRow(collection: CollectionName, id: string, includeDeleted = false): EntityRow | null {
-    const raw = this.db.prepare('SELECT * FROM entities WHERE collection = ? AND id = ?').get(collection, id) as RawEntityRow | undefined;
+    const database = this.db;
+    const raw = collection === 'settings' && id === 'singleton' && !includeDeleted && this.taskSettings
+      ? this.taskSettings.find(row => row.id === id)
+      : database.prepare('SELECT * FROM entities WHERE collection = ? AND id = ?').get(collection, id) as RawEntityRow | undefined;
     if (!raw || (raw.deleted && !includeDeleted)) return null;
     return this.decodeEntityRow(raw);
   }
 
   /** One snapshot per check. The writer takes its own after acquiring the session lock. */
   syncAccessRows(userId: string) {
+    // Only the pilot writer, after locking the revision and session, needs the
+    // temporary-password flag. Never transfer a password hash or a TOTP secret.
+    const writer = this.experimentalTaskSync && this.db instanceof PostgresDatabase;
+    const capture = writer && this.taskSettings === null;
+    const settingsFilter = capture ? '' : " AND id = 'singleton'";
+    const flag = writer ? ', (SELECT must_change_password FROM user_credentials WHERE user_id = e.id) AS must_change' : '';
+    const empty = writer ? ', NULL AS must_change' : '';
     const raw = this.db.prepare(`
-      SELECT * FROM entities WHERE collection = 'users' AND id = ? AND deleted = 0
-      UNION ALL SELECT * FROM entities WHERE collection = 'settings' AND id = 'singleton' AND deleted = 0
-      UNION ALL SELECT * FROM entities WHERE collection = 'roles' AND deleted = 0
-      ORDER BY position, id`).all(userId) as RawEntityRow[];
-    const rows = raw.map(this.decodeEntityRow);
+      SELECT e.*${flag} FROM entities e WHERE collection = 'users' AND id = ? AND deleted = 0
+      UNION ALL SELECT *${empty} FROM entities WHERE collection = 'settings'${settingsFilter} AND deleted = 0
+      UNION ALL SELECT *${empty} FROM entities WHERE collection = 'roles' AND deleted = 0
+      ORDER BY position, id`).all(userId) as (RawEntityRow & {must_change?: number | null})[];
+    // Historical imports may contain additional settings rows. Keep their list order
+    // and decode fresh copies on demand, but only the singleton defines authority.
+    if (capture) this.taskSettings = raw.filter(row => row.collection === 'settings');
+    const rows = raw.filter(row => row.collection !== 'settings' || row.id === 'singleton').map(this.decodeEntityRow);
     return {
+      mustChangePassword: writer ? raw.find(row => row.collection === 'users')?.must_change : undefined,
       user: rows.find(row => row.c === 'users')?.d,
       settings: rows.find(row => row.c === 'settings')?.d,
       roles: rows.filter(row => row.c === 'roles').map(row => row.d),
@@ -757,8 +786,10 @@ export class NewsroomDatabase {
   }
 
   listCollection(collection: CollectionName, opts: { limit?: number } = {}): EntityRow[] {
+    const database = this.db;
+    if (collection === 'settings' && !opts.limit && this.taskSettings) return this.taskSettings.map(this.decodeEntityRow);
     const sql = `SELECT * FROM entities WHERE collection = ? AND deleted = 0 ORDER BY position ASC, id ASC${opts.limit ? ' LIMIT ?' : ''}`;
-    const stmt = this.db.prepare(sql);
+    const stmt = database.prepare(sql);
     const rows = (opts.limit ? stmt.all(collection, opts.limit) : stmt.all(collection)) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
   }
@@ -1131,14 +1162,14 @@ export class NewsroomDatabase {
     );
   }
 
-  async authenticateIndexedTaskSearch(sessionId: string, userId: string, databaseId: string, admit?: () => Promise<boolean>) {
+  async authenticateIndexedTaskSearch(sessionId: string, userId: string, databaseId: string, admit?: () => Promise<boolean>, staged = false) {
     const pool = this.indexedTaskSearchPool();
     if (!pool) return null;
     const generation = this.generation;
     const isCurrentGeneration = () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused;
     const admitted = await pool.read(session => readIndexedTaskLauncherAuth(session, {
       sessionId, userId, databaseId, isCurrentGeneration,
-    }), 1_200, admit);
+    }, staged), 1_200, admit);
     return admitted && isCurrentGeneration() ? { ...admitted, generation } : null;
   }
 
@@ -1524,8 +1555,16 @@ export class NewsroomDatabase {
       stationId: row.station_id, actorId: row.actor_id, occurredAt: row.occurred_at } : null;
   }
 
+  /** Only the locked PostgreSQL writer can resolve a collection boundary in the INSERT. */
+  syncInsertPosition(collection: 'tasks' | 'auditLogs'): RowPosition {
+    if (this.experimentalTaskSync && this.transactionDepth && this.db instanceof PostgresDatabase) return syncBoundary;
+    const bounds = this.positionBounds(collection);
+    return collection === 'tasks' ? bounds.max + 1 : bounds.min - 1;
+  }
+
   /** Insert or replace a row, bumping its version. Caller handles concurrency checks. */
-  writeRow(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
+  writeRow(collection: CollectionName, id: string, data: unknown, position: RowPosition, userId: string | null): EntityRow {
+    if (collection === 'settings') this.taskSettings = undefined;
     this.referenceRows.delete(collection);
     if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
       data = canonicalTaskPayload(data as Partial<EditorialTask>);
@@ -1536,27 +1575,31 @@ export class NewsroomDatabase {
     return this.writeEntity(collection, id, data, position, userId);
   }
 
-  private writeEntity(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
+  private writeEntity(collection: CollectionName, id: string, data: unknown, position: RowPosition, userId: string | null): EntityRow {
     const now = new Date().toISOString();
     // The outer transaction already holds the revision row lock. Allocate the
     // revision, persist the row and return its canonical database version in
     // one round trip, including when reviving a tombstone.
     if (this.experimentalTaskSync && this.db instanceof PostgresDatabase && (collection === 'tasks' || collection === 'auditLogs')) {
+      const positionSql = position !== syncBoundary ? '$4' : collection === 'tasks'
+        ? "(SELECT COALESCE(MAX(position), 0) FROM entities WHERE collection = 'tasks' AND deleted = 0) + $4::double precision"
+        : "(SELECT COALESCE(MIN(position), 0) FROM entities WHERE collection = 'auditLogs' AND deleted = 0) - $4::double precision";
       const { rows } = this.db.query<RawEntityRow>(`
         WITH revision AS (
           UPDATE meta SET value = (value::bigint + 1)::text WHERE key = 'rev'
           RETURNING value::bigint AS rev
         )
         INSERT INTO entities AS stored (collection, id, data, position, version, rev, deleted, created_at, updated_at, updated_by)
-          SELECT $1, $2, $3, $4, 1, revision.rev, 0, $5, $5, $6 FROM revision
+          SELECT $1, $2, $3, ${positionSql}, 1, revision.rev, 0, $5, $5, $6 FROM revision
           ON CONFLICT (collection, id) DO UPDATE SET
             data = excluded.data, position = excluded.position, version = stored.version + 1,
             rev = excluded.rev, deleted = 0, updated_at = excluded.updated_at, updated_by = excluded.updated_by
           RETURNING collection, id, data, position, version, rev, deleted
-      `, [collection, id, JSON.stringify(data), position, now, userId]);
+      `, [collection, id, JSON.stringify(data), position === syncBoundary ? 1 : position, now, userId]);
       if (!rows[0]) throw new Error('Missing database revision');
       return this.decodeEntityRow(rows[0]);
     }
+    if (position === syncBoundary) throw new Error('Expected an active indexed sync transaction');
     const rev = this.nextRev();
     const json = JSON.stringify(data);
     const existing = this.db.prepare('SELECT version FROM entities WHERE collection = ? AND id = ?').get(collection, id) as
@@ -1755,6 +1798,7 @@ export class NewsroomDatabase {
   }
 
   deleteRow(collection: CollectionName, id: string, userId: string | null): EntityRow | null {
+    if (collection === 'settings') this.taskSettings = undefined;
     this.referenceRows.delete(collection);
     if (this.engine === 'postgresql' && !this.transactionDepth) {
       return this.transaction(() => this.tombstoneEntity(collection, id, userId));
@@ -1793,6 +1837,7 @@ export class NewsroomDatabase {
   }
 
   deleteCollections(collections: CollectionName[]) {
+    if (collections.includes('settings')) this.taskSettings = undefined;
     this.referenceRows.clear();
     const stmt = this.db.prepare('DELETE FROM entities WHERE collection = ?');
     this.transaction(() => {

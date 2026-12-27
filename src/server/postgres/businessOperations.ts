@@ -200,6 +200,7 @@ function execute<K extends keyof Operations>(command: BusinessCommand<K>, contex
 
 export function executeBusiness<K extends keyof Operations>(db: NewsroomDatabase, sync: SyncService, request: BusinessRequest<K>) {
   const experimentalTaskSync = request.experimentalTaskSync === true && request.command.kind === 'sync' && db.engine === 'postgresql';
+  const op = experimentalTaskSync ? (request.command.input as BusinessCommand<'sync'>['input']).op : undefined;
   return db.transaction(lockedRevision => {
     const before = lockedRevision ?? db.currentRev();
     const auth = currentBusinessActor(db, request.actor, true, request.command.kind === 'changeOwnPassword', experimentalTaskSync);
@@ -213,5 +214,5 @@ export function executeBusiness<K extends keyof Operations>(db: NewsroomDatabase
     if (experimentalTaskSync && lockedRevision !== undefined) return { result, ...db.indexedSyncChanges(before) };
     const revision = db.currentRev();
     return { result, revision, collections: revision > before ? db.changedCollectionsSince(before, revision) : [] };
-  }, { experimentalTaskSync });
+  }, { experimentalTaskSync, reuseTaskSettings: op?.c === 'tasks' && op.op === 'upsert' });
 }

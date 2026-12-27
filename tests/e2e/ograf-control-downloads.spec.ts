@@ -1,10 +1,11 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type TestInfo } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { EntityRow } from '../../src/shared/collections';
 import { openBulletinTools, openNav, signIn } from './helpers';
+import { expectTextContrast } from './theme-contrast';
 
 test('تنزيل ترتيب معتمد لبرنامج الكنترول المحلي والتحقق من ملف ويندوز', async ({ browser }, info) => {
   const headers = { 'X-NRCS-Client': 'web' };
@@ -126,23 +127,95 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     await expect(group).toHaveCount(0);
     await control.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption(bulletinId);
     await expect(download).toBeEnabled();
-    await expect(control.getByRole('list', { name: 'القصص المعتمدة بجرافيك ظاهر' })).toContainText(story.slug);
+    const stories = control.getByRole('list', { name: 'القصص المعتمدة بجرافيك ظاهر' });
+    await expect(stories).toContainText(story.slug);
     await expect(control.getByRole('region', { name: 'أجهزة كنترول الجرافيك' })).toHaveCount(0);
     expect(deviceRequests).toEqual([]);
     await page.screenshot({ path: info.outputPath('control-workspace.png') });
+    const storyRow = stories.locator('summary', { hasText: story.slug });
+    await storyRow.click();
+    await expect(stories).toContainText(/مريم.*عمر/s);
+    await expect(stories).not.toContainText('ضيف مخفي');
+    await expect(stories.getByRole('button', { name: /معاينة الجرافيك/ })).toHaveCount(2);
+    await group.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('control-story-downloads.png') });
+    await storyRow.click();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(download).toBeVisible();
     expect(await control.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await page.screenshot({ path: info.outputPath('control-workspace-mobile.png') });
+    await storyRow.click();
+    await group.scrollIntoViewIfNeeded();
+    await expect(stories.getByRole('button', { name: 'معاينة الجرافيك 2' })).toBeVisible();
+    await page.screenshot({ path: info.outputPath('control-downloads-mobile.png') });
     await control.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption('');
     await expect(group).toHaveCount(0);
-    await checkGraphicsDevice(reviewer.page, bulletinId);
+    await checkGraphicsDevice(reviewer.page, bulletinId, info);
     expect(reviewer.errors).toEqual([]);
     expect(author.errors).toEqual([]);
   } finally { await author.close(); await reviewer.close(); }
 });
 
-async function checkGraphicsDevice(page: Page, bulletinId: string) {
+async function checkControlAppearance(page: Page, info: TestInfo) {
+  const control = page.getByRole('region', { name: 'كنترول جرافيك مدار' });
+  const panel = control.getByRole('region', { name: 'أجهزة كنترول الجرافيك' });
+  const station = control.getByRole('combobox', { name: 'نشرات المحطة' });
+  const device = panel.getByRole('combobox', { name: 'جهاز الكنترول' });
+  const assign = panel.getByRole('button', { name: 'تعيين النشرة للجهاز' });
+  const downloads = control.getByRole('group', { name: 'تنزيلات كنترول الجرافيك' });
+  const download = downloads.getByRole('button', { name: 'تنزيل ملف الكنترول' });
+  const desktop = { width: 1366, height: 768 };
+  const mobile = { width: 390, height: 844 };
+  await expect(assign).toBeEnabled();
+  await expect(control).toHaveCSS('direction', 'rtl');
+  let darkSurface: string | undefined;
+  for (const theme of ['dark', 'light'] as const) {
+    await page.setViewportSize(desktop);
+    await page.getByRole('button', { name: /^المظهر:/ }).click();
+    const menu = page.getByRole('menu', { name: 'المظهر' });
+    await menu.getByRole('menuitemradio', { name: theme === 'dark' ? /ليلي/ : /نهاري/ }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('html')).toHaveCSS('color-scheme', theme === 'dark' ? 'dark' : 'normal');
+    await expect(page.locator('html')).not.toHaveClass(/theme-transition/);
+    const surface = await panel.evaluate(el => getComputedStyle(el).backgroundColor);
+    await expect(downloads).toHaveCSS('background-color', surface);
+    if (theme === 'dark') darkSurface = surface;
+    else expect(surface).not.toBe(darkSurface);
+    for (const viewport of [desktop, { width: 768, height: 1024 }, { width: 320, height: 740 }, mobile]) {
+      await page.setViewportSize(viewport);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: info.outputPath(`control-device-${theme}-${viewport.width}.png`), animations: 'disabled' });
+      const label = `${theme} ${viewport.width}px`;
+      expect(await control.evaluate(el => Math.max(el.scrollWidth - el.clientWidth,
+        document.documentElement.scrollWidth - window.innerWidth)), label).toBeLessThanOrEqual(1);
+      for (const target of [station, device, assign, download]) {
+        await expect(target).toBeVisible();
+        await expectTextContrast(target);
+        const box = (await target.boundingBox())!;
+        expect(box.x, label).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, label).toBeLessThanOrEqual(viewport.width);
+        if (viewport.width <= 390) expect(box.height, label).toBeGreaterThanOrEqual(44);
+      }
+      const field = await station.evaluate(el => getComputedStyle(el).backgroundColor);
+      await expect(device).toHaveCSS('background-color', field);
+      const selector = (await station.boundingBox())!;
+      const devices = (await panel.boundingBox())!;
+      if (viewport === desktop) {
+        expect(devices.x + devices.width, label).toBeLessThanOrEqual(selector.x);
+      } else {
+        const handoff = (await downloads.boundingBox())!;
+        expect(devices.y, label).toBeGreaterThanOrEqual(handoff.y + handoff.height);
+      }
+      if (viewport === mobile) {
+        await panel.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: info.outputPath(`control-device-${theme}-mobile-settings.png`), animations: 'disabled' });
+      }
+    }
+  }
+  await page.setViewportSize(desktop);
+}
+
+async function checkGraphicsDevice(page: Page, bulletinId: string, info: TestInfo) {
   const writes: string[] = [];
   page.on('request', req => {
     if (req.method() === 'POST' && /\/graphics-control\/devices|\/ograf-handoff/.test(req.url())) writes.push(new URL(req.url()).pathname);
@@ -162,6 +235,7 @@ async function checkGraphicsDevice(page: Page, bulletinId: string) {
   await panel.getByRole('button', { name: 'تسجيل الجهاز' }).click();
   await expect(panel).toContainText('لم يتصل بعد');
   await page.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption(bulletinId);
+  await checkControlAppearance(page, info);
   const assign = panel.getByRole('button', { name: 'تعيين النشرة للجهاز' });
   const dialog = page.getByRole('alertdialog');
   await assign.click();

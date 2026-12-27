@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { taskSearchCohort } from './taskSearchRollout';
 import type { NextFunction, Request, Response } from 'express';
 import type { SystemSettings, User } from '../types/index';
 import { computeEffectivePermissions, evaluatePermission, findUserRole, RoleDefinition, DEFAULT_ROLE_DEFINITIONS } from '../shared/rbac';
@@ -120,14 +121,18 @@ export function buildAuthContext(db: NewsroomDatabase, user: User, sessionId: st
 
 function sessionProfile(db: NewsroomDatabase, userId: string, sessionId: string, sync: boolean) {
   if (sync && db.engine === 'postgresql') {
-    const { user, roles, settings } = db.syncAccessRows(userId);
-    return { user, authorize: (u: User) => actorContext(db, u, sessionId, roles.length ? roles : DEFAULT_ROLE_DEFINITIONS, settings) };
+    const { user, roles, settings, mustChangePassword } = db.syncAccessRows(userId);
+    return { user, mustChangePassword, authorize: (u: User) => actorContext(db, u, sessionId, roles.length ? roles : DEFAULT_ROLE_DEFINITIONS, settings) };
   }
   return { user: db.getRow('users', userId)?.d, authorize: (u: User) => buildAuthContext(db, u, sessionId) };
 }
 
+type ActorDirectory = {
+  listCollection(collection: 'users' | 'productionCards'): Pick<ReturnType<NewsroomDatabase['listCollection']>[number], 'id' | 'd'>[];
+};
+
 /** Reuse a transaction's role/settings snapshot when evaluating a whole audience. */
-export function actorContext(db: NewsroomDatabase, user: User, sessionId: string, roles: RoleDefinition[], settings?: SystemSettings): AuthContext {
+export function actorContext(db: ActorDirectory, user: User, sessionId: string, roles: RoleDefinition[], settings?: SystemSettings): AuthContext {
   const roleId = findUserRole(user, roles)?.id;
   const departments = departmentsOf(settings);
   const subject = moduleSubject(user, roleId, departments);
@@ -185,8 +190,11 @@ export function actorContext(db: NewsroomDatabase, user: User, sessionId: string
 export function currentBusinessActor(db: NewsroomDatabase, actor: { userId: string; sessionId: string }, holdSession = false, allowTemporaryPassword = false, experimentalTaskSync = false): AuthContext | null {
   const session = db.getSession(actor.sessionId, holdSession);
   if (!session || session.userId !== actor.userId || Date.parse(session.expiresAt) <= Date.now()) return null;
-  const { user, authorize } = sessionProfile(db, actor.userId, session.id, experimentalTaskSync);
-  if (!user || user.isActive === false || user.deletedAt || (!allowTemporaryPassword && db.getCredentials(user.id)?.mustChangePassword)) return null;
+  const { user, authorize, mustChangePassword } = sessionProfile(db, actor.userId, session.id, experimentalTaskSync);
+  if (!user || user.id !== actor.userId || user.isActive === false || user.deletedAt) return null;
+  // Only the indexed writer reads this flag. SQL NULL means the credential disappeared.
+  if (mustChangePassword === null) return null;
+  if (!allowTemporaryPassword && (mustChangePassword ?? db.getCredentials(user.id)?.mustChangePassword)) return null;
   return authorize(user);
 }
 
@@ -240,8 +248,9 @@ export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
       db.deleteSession(sessionId);
       return next();
     }
-    const sync = !config.isProduction && config.experimentalAssignedTaskSearch &&
-      req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/sync';
+    const sync = req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/sync' &&
+      ((!config.isProduction && config.experimentalAssignedTaskSearch) ||
+        (db.engine === 'postgresql' && taskSearchCohort(session.userId, config.taskSearchPercent)));
     const { user, authorize } = sessionProfile(db, session.userId, sessionId, sync);
     if (!user || user.isActive === false || user.deletedAt) {
       db.deleteSession(sessionId);

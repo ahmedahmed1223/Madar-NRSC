@@ -83,14 +83,37 @@ export function measureSaveIngress(db: NewsroomDatabase) {
         if (writer === undefined || written === undefined || writer < start || written < writer)
           throw new Error('Invalid business dispatch timestamps');
         if (end === undefined || start < stamp.start || end < start) throw new Error('Invalid save timestamps');
-        return {phase: stamp.phase, httpReaders: times[i].httpReaders, pendingSearch: times[i].pendingSearch, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
+        return {phase: stamp.phase, previous: stamps[i-1]?.phase, total: stamp.end-stamp.start,
+          httpReaders: times[i].httpReaders, pendingSearch: times[i].pendingSearch, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
           transit: start-stamp.sentAt, server: end-start,
           admission: writer-start, business: written-writer, response: end-written, finishOffset: stamp.end-end};
       });
+      // Compute this after the timed run. Distinguish actual read overlap from
+      // slow commits, including on the exact request at the acceptance boundary.
+      const reference = (phase: string) => p95(pairs.filter(r => r.phase === phase).map(r => r.total));
+      const primaryLimit = reference('save-only') * 1.1;
+      const independentLimit = reference('separate-control') * 1.1;
       return Object.fromEntries(['save-only','incumbent','indexed','separate-control','separate-mixed'].map(phase => {
         const records = pairs.filter(record => record.phase === phase);
         if (!records.length) throw new Error('Missing write phase');
-        return [phase, {n: records.length, overlappingSaves: records.filter(s=>s.pendingSearch).length,
+        // Attribute slow saves to phases of those exact HTTP requests, not
+        // to a sum of unrelated percentiles. No payloads or user identifiers.
+        const tail = records.slice().sort((a,b) => a.total - b.total).slice(Math.ceil(records.length * .95)-1);
+        const stages = ['before','admission','business','response','finishOffset','total'] as const;
+        const boundary = tail[0];
+        const limit = phase.startsWith('separate-') ? independentLimit : primaryLimit;
+        const above = records.filter(r => r.total > limit);
+        const grouped = Object.fromEntries(stages.map(key => {
+          const values = tail.map(s => s[key]);
+          return [key, Number((values.reduce((a,b)=>a+b,0) / values.length).toFixed(3))];
+        }));
+        const previous: Record<string, number> = { 'save-only': 0, incumbent: 0, indexed: 0 };
+        for (const { previous: name = 'none' } of tail) previous[name] = (previous[name] ?? 0) + 1;
+        return [phase, {n: records.length, slowest: {count: tail.length, meanMs: grouped, previous},
+          atP95: { total: boundary.total, pendingSearch: boundary.pendingSearch, previous: boundary.previous,
+            stagesMs: Object.fromEntries(stages.map(k => [k, Number(boundary[k].toFixed(3))])) },
+          aboveReference: { limitMs: limit, count: above.length, overlapping: above.filter(r => r.pendingSearch).length },
+          overlappingSaves: records.filter(s=>s.pendingSearch).length,
           minReadersAtIngress: Math.min(...records.map(s => s.httpReaders)),
           fullBursts: records.filter(s => s.httpReaders === 50).length,
           beforeRequestP95: p95(records.map(s=>s.before)),

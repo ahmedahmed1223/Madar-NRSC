@@ -13,6 +13,7 @@ on:
       - 'src/server/postgres/**'
       - 'src/server/sync.ts'
       - 'src/server/taskLauncherReadFence.ts'
+      - 'src/server/taskSearchRollout.ts'
       - 'src/shared/arabicSearch.ts'
       - 'src/shared/taskLauncherSearch.ts'
       - 'tests/server/indexedTaskLauncher*.mjs'
@@ -33,13 +34,14 @@ concurrency:
 
 jobs:
   measure:
-    name: PostgreSQL 19 search load (${{ matrix.tasks }} tasks)
+    name: PostgreSQL 19 search load (${{ matrix.tasks }} tasks)${{ matrix.profile == 'rollout' && ' rollout' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         tasks: [10000, 50000, 100000, 500000]
+        profile: [training, rollout]
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -71,6 +73,7 @@ jobs:
           MADAR_SEARCH_REHEARSAL_ROUNDS: ${{ (github.event_name == 'pull_request' || inputs.extended) && '300' || '60' }}
           MADAR_SEARCH_ENFORCE_BUDGET: '1'
           MADAR_SEARCH_COMPARE_REVISIONS: '1'
+          MADAR_SEARCH_ROLLOUT_REHEARSAL: ${{ matrix.profile == 'rollout' && '1' || '0' }}
           POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
         run: |
           set -euo pipefail
@@ -80,7 +83,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: search-load-${{ matrix.tasks }}-${{ github.event.pull_request.head.sha || github.sha }}
+          name: search-load-${{ matrix.profile }}-${{ matrix.tasks }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             tested-commit.txt
             search-rehearsal.txt

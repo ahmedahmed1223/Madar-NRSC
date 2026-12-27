@@ -99,7 +99,10 @@ function runPostgresWorker() {
           queryMode: 'extended',
         };
         const { command, rows, rowCount, fields } = await client.query(query);
-        response = { ok: true, result: { command, rows, rowCount: rowCount ?? 0, fields } };
+        // The driver only consumes column names and types. Avoid cloning the
+        // full PostgreSQL field descriptors on every trip across the port.
+        response = { ok: true, result: { command, rows, rowCount: rowCount ?? 0,
+          fields: fields.map(({ name, dataTypeID }) => ({ name, dataTypeID })) } };
       }
     } catch (error) {
       // Database errors can include row values, SQL, and connection metadata.

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, FileDown, MonitorDown, Send, X } from 'lucide-react';
+import { Check, Copy, FileDown, FolderDown, MonitorDown, Send, X } from 'lucide-react';
+import { action, control, primary as workspacePrimary, surface } from '../monitorRoom/styles';
 import { dataStore } from '../../services/dataStore';
 import { copyTextToClipboard } from '../../services/clipboard';
 import { controlRundownFile, controlWindowsFile, issueControlCode, revokeControlFollow, saveControlFile } from '../../services/ografControlDownloads';
@@ -8,11 +9,10 @@ import { rundownTimingIssue, selectOgrafStories } from './ografRundownReadiness'
 
 type Kind = 'rundown' | 'windows' | 'handoff' | 'disconnect';
 const style = 'inline-flex min-h-11 sm:min-h-9 min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 [&>svg]:shrink-0';
-const primary = style + ' bg-blue-700 text-white enabled:hover:bg-blue-800 dark:bg-blue-300 dark:text-slate-950 dark:enabled:hover:bg-blue-200';
-const secondary = style + ' border border-slate-300 bg-white text-slate-800 enabled:hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:enabled:hover:bg-slate-800';
-const subtle = style + ' text-slate-700 enabled:hover:underline dark:text-slate-200';
-
-export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulletin; stories: BulletinStory[] }) {
+export function OgrafControlDownloads({ bulletin, stories, workspace = false }: { bulletin: Bulletin; stories: BulletinStory[]; workspace?: boolean }) {
+  const primary = workspace ? workspacePrimary + ' grow' : style + ' bg-blue-700 text-white enabled:hover:bg-blue-800 dark:bg-blue-300 dark:text-slate-950 dark:enabled:hover:bg-blue-200';
+  const secondary = workspace ? action + ' w-full' : style + ' border border-slate-300 bg-white text-slate-800 enabled:hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:enabled:hover:bg-slate-800';
+  const subtle = workspace ? 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 disabled:opacity-50' : style + ' text-slate-700 enabled:hover:underline dark:text-slate-200';
   const active = useRef<AbortController | null>(null);
   const [pending, setPending] = useState<Kind>();
   const [error, setError] = useState('');
@@ -98,10 +98,13 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
     }
   };
   return <div role="group" aria-label="تنزيلات كنترول الجرافيك"
-    className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-800 [overflow-wrap:anywhere] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-    <div className="min-w-0 grow py-1">
-      <strong className="text-sm">بروفة الجرافيك</strong>
-      <p className="mt-0.5 text-slate-600 dark:text-slate-300">{approved.length
+    className={workspace ? surface + ' midone-work-surface flex min-w-0 flex-wrap items-center gap-2 p-3 text-sm [overflow-wrap:anywhere] sm:p-4'
+      : 'flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-800 [overflow-wrap:anywhere] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100'}>
+    <div className={workspace ? 'flex w-full min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-slate-200 pb-2' : 'min-w-0 grow py-1'}>
+      {workspace ? <h2 className="flex items-center gap-2 text-base font-bold">
+        <FolderDown aria-hidden size={18} className="text-blue-700" />ملف البروفة والتسليم
+      </h2> : <strong className="text-sm">بروفة الجرافيك</strong>}
+      <p className={workspace ? 'text-xs leading-5 text-slate-600' : 'mt-0.5 text-slate-600 dark:text-slate-300'}>{approved.length
         ? <>القصص المعتمدة بجرافيك <bdi className="font-bold tabular-nums">{approved.length}</bdi> · الظهورات <bdi className="font-bold tabular-nums">{cueCount}</bdi></>
         : 'يتاح الملف عند اعتماد قصة تحتوي على جرافيك ظاهر، ويمكن تسليمها برمز مؤقت.'}</p>
       {timingIssue && <p role="alert" className="text-rose-700 dark:text-rose-300">{timingIssue}</p>}
@@ -111,17 +114,17 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
       {pending === 'rundown' ? <X size={16} aria-hidden /> : <FileDown size={16} aria-hidden />}
       {pending === 'rundown' ? 'إلغاء تجهيز الملف' : 'تنزيل ملف الكنترول'}
     </button>
-    {secure && <div className="min-w-0">
-      <label className="flex min-h-9 items-center gap-2 font-bold">
+    {secure && <div className={workspace ? 'min-w-0 grow basis-48 text-xs leading-5' : 'min-w-0'}>
+      <label className={workspace ? 'flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold' : 'flex min-h-9 items-center gap-2 font-bold'}>
         <input type="checkbox" checked={follow} disabled={!!pending} onChange={event => {
           setFollow(event.target.checked); setHandoff(undefined); setNotice('');
         }} />
         متابعة تغييرات النشرة
       </label>
-      <small>رمز الاستلام صالح ٩٠ ثانية {follow ? 'لبدء المتابعة' : 'لتسليم واحد'}.</small>
+      <small className={workspace ? 'text-xs text-slate-600' : undefined}>رمز الاستلام صالح ٩٠ ثانية {follow ? 'لبدء المتابعة' : 'لتسليم واحد'}.</small>
       {follow && <p className="max-w-80 pb-1 leading-relaxed">يتلقى الكنترول التحديثات المعتمدة حتى ٤ ساعات. إنشاء رمز متابعة جديد يوقف المتابعة السابقة من جلستك. يراجع المشغّل التغييرات قبل تطبيقها.</p>}
     </div>}
-    <div className="min-w-0">
+    <div className={workspace ? 'min-w-0 grow' : 'min-w-0'}>
       <button type="button" className={secondary} onClick={() => void download('handoff')}
         disabled={!approved.length || !!timingIssue || (!!pending && pending !== 'handoff')} title={follow ? 'ربط برنامج الكنترول بتحديثات هذه النشرة' : 'لتسليم الجرافيك المعتمد لهذه النشرة مرة واحدة خلال 90 ثانية'}>
         {pending === 'handoff' ? <X size={16} aria-hidden /> : <Send size={16} aria-hidden />}
@@ -153,7 +156,7 @@ export function OgrafControlDownloads({ bulletin, stories }: { bulletin: Bulleti
         <summary className="cursor-pointer py-2 font-medium">إظهار الرمز للنسخ اليدوي</summary>
         <input type="text" aria-label="رمز تسليم الجرافيك" autoComplete="off" spellCheck={false} dir="ltr" readOnly
           value={handoff.code} onFocus={event => event.currentTarget.select()}
-          className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 font-mono text-sm dark:border-slate-600 dark:bg-slate-950" />
+          className={workspace ? control + ' font-mono text-sm' : 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 font-mono text-sm dark:border-slate-600 dark:bg-slate-950'} />
       </details>
     </div>}
     {error && <span role="alert" className="w-full py-1 text-red-700 dark:text-red-300">{error}</span>}

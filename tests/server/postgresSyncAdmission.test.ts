@@ -73,6 +73,53 @@ pgTest('reads role order, live user and settings together and reauthorizes a pen
   } finally { close(); }
 });
 
+pgTest.each([
+  { change: 'password-reset', flag: 1 },
+  { change: 'credential-removal', flag: null },
+].flatMap(scenario => ['training', 'rollout'].map(profile => ({ ...scenario, profile }))))(
+'$change after admission blocks the indexed writer in $profile', async ({ change, flag, profile }) => {
+  const { db, app, close } = await createTestServer(profile === 'training'
+    ? { EXPERIMENTAL_ASSIGNED_TASK_SEARCH: 'true' } : { MADAR_TASK_SEARCH_PERCENT: '100' });
+  try {
+    const agent = await loginAgent(app, 'admin@akhbar.tv');
+    const id = db.findUserIdByEmail('admin@akhbar.tv')!;
+    const credential = db.getCredentials(id)!;
+    const taskId = change + '-after-admission';
+    const check = () => db.transaction(() => db.syncAccessRows(id), { experimentalTaskSync: true });
+    expect(check().mustChangePassword).toBe(0);
+    const dispatch = db.dispatchBusiness.bind(db);
+    vi.spyOn(db, 'dispatchBusiness').mockImplementationOnce(request => {
+      // Keep the admitted session intact so only the credential check can reject it.
+      if (change === 'credential-removal') db.deleteCredentials(id);
+      else db.setPassword(id, 'admin@akhbar.tv', credential.passwordHash, true);
+      return dispatch(request);
+    });
+    const reply = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')
+      .send({ ops: [task(taskId)] }).expect(200);
+    expect(reply.body.results[0]).toMatchObject({ ok: false, code: 'SYNC_SESSION_CHANGED' });
+    expect(db.getRow('tasks', taskId)).toBeNull();
+    expect(check().mustChangePassword).toBe(flag);
+    expect(db.syncAccessRows(id).mustChangePassword).toBeUndefined();
+  } finally { close(); }
+});
+
+pgTest.each(['0','100'])('only batches enrolled task upserts within a mixed sync at %s percent', async percent => {
+  const { db, app, close } = await createTestServer({ MADAR_TASK_SEARCH_PERCENT: percent });
+  try {
+    const agent = await loginAgent(app, 'admin@akhbar.tv');
+    const dispatch = vi.spyOn(db, 'dispatchBusiness');
+    const id = 'staged-save';
+    const ops = [task(id), { c: 'news', id: 'staged-news', op: 'upsert',
+      d: { id: 'staged-news', title: 'خبر الاختبار', stationId: 'gaza', status: 'DRAFT' } },
+      { c: 'tasks', id, op: 'delete', baseV: 1 }];
+    const result = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops }).expect(200);
+    expect(result.body.results[0]).toMatchObject({ ok: true, row: { v: 1 } });
+    expect(dispatch.mock.calls.map(([request]) => 'command' in request && request.experimentalTaskSync))
+      .toEqual([percent === '100', false, false]);
+    expect(result.body).toMatchObject({ rev: db.currentRev(), dbId: db.dbId });
+  } finally { close(); }
+});
+
 pgTest('writes each task and audit row with its revision in one statement under the existing lock', async () => {
   const { db, close } = await createTestServer();
   const statements = vi.spyOn(PostgresDatabase.prototype, 'query');
