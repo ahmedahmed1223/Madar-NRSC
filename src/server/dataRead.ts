@@ -126,6 +126,10 @@ export function dataReadRouter(
 		const departmentScoped = auth.user.stationScopeIds == null && !nativeTestReader && !taskLauncherTestReader &&
 			!assignedWorkOnly(auth.can) && indexedReader?.departmentAppliesTo(auth) === true;
 		if (assignedMode || departmentScoped) {
+			if (assignedMode && indexedReader) {
+				res.locals.taskIndexSelected = true;
+				res.setHeader("Server-Timing", "task-index");
+			}
 			const unavailable = () => {
 				if (!req.aborted && !res.destroyed)
 					res.status(503).json({ success: false, code: "TASK_LAUNCHER_SEARCH_UNAVAILABLE" });

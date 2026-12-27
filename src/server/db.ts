@@ -1137,14 +1137,14 @@ export class NewsroomDatabase {
     );
   }
 
-  async authenticateIndexedTaskSearch(sessionId: string, userId: string, databaseId: string, admit?: () => Promise<boolean>) {
+  async authenticateIndexedTaskSearch(sessionId: string, userId: string, databaseId: string, admit?: () => Promise<boolean>, staged = false) {
     const pool = this.indexedTaskSearchPool();
     if (!pool) return null;
     const generation = this.generation;
     const isCurrentGeneration = () => this.indexedTaskPool === pool && this.generation === generation && !this.maintenance.paused;
     const admitted = await pool.read(session => readIndexedTaskLauncherAuth(session, {
       sessionId, userId, databaseId, isCurrentGeneration,
-    }), 1_200, admit);
+    }, staged), 1_200, admit);
     return admitted && isCurrentGeneration() ? { ...admitted, generation } : null;
   }
 

@@ -1,4 +1,6 @@
-# G03 exact PostgreSQL assigned-task candidate (unmounted)
+# G03 exact PostgreSQL assigned-task candidate
+
+> Historical design and isolated rehearsal below. For the opt-in PostgreSQL 19 rollout, supported accounts, monitoring and rollback in Madar 10.1.1, use the [operator instructions](releases/10.1.1.md). The old training flag is still disabled in production.
 
 Scope: authenticated assigned-only user, explicitly enabled tasks module, an explicitly configured unlinked station or independent root sites with explicit empty cooperation lists and one known station for the actor, no station-dependent task rule. Main sites, hierarchy, managed scopes, station groups and legacy implicit cooperation remain unsupported for multi-site lookup. Without station-dependent policy the canonical assigned-only profile is ownership-based, including legitimately assigned tasks recorded at another station; the candidate must neither filter them by station nor show peer-owned tasks. This is not an alternative to the incumbent for other actors. No central route, package, deployment, schema version, feature flag, or DDL is wired. It depends on the donor launcher search DTO, not present on older #126.
 

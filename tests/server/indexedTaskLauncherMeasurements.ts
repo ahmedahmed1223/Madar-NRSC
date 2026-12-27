@@ -99,8 +99,8 @@ export function measureSaveIngress(db: NewsroomDatabase) {
           const values = tail.map(s => s[key]);
           return [key, Number((values.reduce((a,b)=>a+b,0) / values.length).toFixed(3))];
         }));
-        const previous = Object.fromEntries(['save-only','incumbent','indexed'].map(name =>
-          [name, tail.filter(s => s.previous === name).length]));
+        const previous: Record<string, number> = { 'save-only': 0, incumbent: 0, indexed: 0 };
+        for (const { previous: name = 'none' } of tail) previous[name] = (previous[name] ?? 0) + 1;
         return [phase, {n: records.length, slowest: {count: tail.length, meanMs: grouped, previous},
           overlappingSaves: records.filter(s=>s.pendingSearch).length,
           minReadersAtIngress: Math.min(...records.map(s => s.httpReaders)),

@@ -26,7 +26,7 @@ function sendSearch(url, actor, query, dispatched) {
     const response = fetch(url + searchPath, { method: 'POST', headers: auth, body });
     dispatched?.();
     return response
-      .then(async response => ({status: response.status, hits: (await response.json()).hits}));
+      .then(async response => ({status: response.status, hits: (await response.json()).hits, timing: response.headers.get('server-timing')}));
   }
   return new Promise((resolve, reject) => {
     const outgoing = request({
@@ -38,7 +38,7 @@ function sendSearch(url, actor, query, dispatched) {
       response.on('error', reject);
       response.on('data', chunk => { text += chunk; });
       response.once('end', () => {
-        try { resolve({status: response.statusCode, hits: JSON.parse(text).hits}); }
+        try { resolve({status: response.statusCode, hits: JSON.parse(text).hits, timing: response.headers['server-timing']}); }
         catch (error) { reject(error); }
       });
     });
@@ -59,6 +59,8 @@ async function search(url, actor, query, dispatched) {
   const path = url === candidateUrl ? 'indexed' : 'incumbent';
   try {
     const result = await sendSearch(url, actor, query, dispatched);
+    if (workerData.requireIndexedRoute && url === candidateUrl && result.status === 200)
+      assert.equal(result.timing, 'task-index', 'standard fallback must not count as indexed coverage');
     return { ...result, ms: performance.now() - start };
   } catch (cause) {
     throw new Error(`The ${path} HTTP search could not be measured`, { cause });

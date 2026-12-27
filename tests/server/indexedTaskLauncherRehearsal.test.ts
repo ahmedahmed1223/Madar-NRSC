@@ -134,7 +134,10 @@ async function measure(seed: 'legacy' | 'aligned') {
 
       const canonical = await listen(fixture.app);
       listeners.push(canonical);
-      const configured = createApp(db, { ...config, experimentalAssignedTaskSearch: true }).app;
+      const rollout = process.env.MADAR_SEARCH_ROLLOUT_REHEARSAL === '1';
+      const configured = createApp(db, rollout
+        ? { ...config, experimentalAssignedTaskSearch: false, taskSearchPercent: 100, taskSearchMetrics: true }
+        : { ...config, experimentalAssignedTaskSearch: true }).app;
       const indexed = await listen(configured);
       listeners.push(indexed);
       expect(loadConfig({ NODE_ENV: 'production', EXPERIMENTAL_ASSIGNED_TASK_SEARCH: 'true',
@@ -168,7 +171,7 @@ async function measure(seed: 'legacy' | 'aligned') {
       const driver = new Worker(new URL('./indexedTaskLauncherLoadDriver.mjs', import.meta.url), {
         workerData: {
           baselineUrl: canonical.baseUrl, candidateUrl: indexed.baseUrl, scopeId: db.dbId,
-          actors, queries, writer, rounds,
+          actors, queries, writer, rounds, requireIndexedRoute: rollout,
         },
       });
       let results: LoadResult;
@@ -267,9 +270,12 @@ async function measure(seed: 'legacy' | 'aligned') {
       db.setPassword(actors[3].id, actors[3].email, password, true);
       expect(await search(indexed.baseUrl, actors[3], queries[0])).toMatchObject({ status: 403, hits: undefined });
 
-      // A missing index is an explicit unavailable result, never a silent scan.
+      // Training requires an attested index. Rollout can decline admission
+      // before the first snapshot, in which case ordinary auth runs afresh.
       await sql.query('DROP INDEX ' + assignedTaskSearchReplacementIndexName);
-      expect(await search(indexed.baseUrl, actors[2], queries[0])).toMatchObject({ status: 503, hits: undefined });
+      expect(await search(indexed.baseUrl, actors[2], queries[0])).toMatchObject(rollout
+        ? { status: 200, hits: sample.thirdCommon }
+        : { status: 503, hits: undefined });
       expect((await search(canonical.baseUrl, actors[2], queries[0])).hits).toEqual(sample.thirdCommon);
       // The main trial keeps the index present for all arms. Isolate maintenance
       // after the original gate, identity and rollover measurements are complete.

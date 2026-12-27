@@ -160,18 +160,29 @@ async function principal(s: AsyncReadSession, b: TaskLauncherBinding, withIndex 
   return assignedWorkOnly(auth.can)&&auth.can('tasks.view')&&auth.moduleAllowed?.('tasks')===true&&auth.moduleHasStationLimits?.('tasks')===false?{auth,row,stationConfigured:settings?.stations?.some(site=>site.id===user.stationId)===true}:null;
 }
 /** A positive precheck can use asynchronous request authentication for this narrow route.
- * Unsupported roles and sessions due for presence updates use normal authentication. */
+ * Unsupported roles use normal authentication. A staged reader reports
+ * presence updates to the caller after the generation check. */
 export async function readIndexedTaskLauncherAuth(
-  session: AsyncReadSession, bound: TaskLauncherBinding,
-): Promise<{ auth: AuthContext; databaseId: string } | null> {
-  const current = await principal(session, bound);
+  session: AsyncReadSession, bound: TaskLauncherBinding, staged = false,
+): Promise<{ auth: AuthContext; databaseId: string; touchDue: boolean } | null> {
+  const current = await principal(session, bound, staged);
   const row = current?.row;
   const expiresAt = Date.parse(row?.expires_at ?? '');
+  const seenAt = Date.parse(row?.last_seen_at ?? '');
   if (!current?.stationConfigured || !row || !Number.isFinite(expiresAt) ||
       current.auth.user.isActive !== true || !row.credential_present ||
-      row.must_change_password !== 0 || expiresAt <= row.now_ms ||
-      !(row.now_ms - Date.parse(row.last_seen_at) < SESSION_TOUCH_INTERVAL_MS)) return null;
-  return { auth: current.auth, databaseId: row.db_id };
+      row.must_change_password !== 0 || expiresAt <= row.now_ms || !Number.isFinite(seenAt)) return null;
+  const touchDue = row.now_ms - seenAt >= SESSION_TOUCH_INTERVAL_MS;
+  if (!staged && touchDue) return null;
+  if (staged) {
+    // Select the ordinary authenticated route before admission if a complete
+    // bounded read cannot be guaranteed. Never retry a failed proof as a scan.
+    if (!attestedIndex(row)) return null;
+    const overflow = await session.all(`SELECT 1 FROM entities WHERE ${live} AND ${owner}=?
+      ORDER BY position,id OFFSET ${ROW_BUDGET} LIMIT 1`, bound.userId);
+    if (overflow.length) return null;
+  }
+  return { auth: current.auth, databaseId: row.db_id, touchDue };
 }
 
 async function readOnce(s:AsyncReadSession,b:TaskLauncherBinding,query:string,known?:{auth:AuthContext;row:PrincipalRow}):Promise<Result> {

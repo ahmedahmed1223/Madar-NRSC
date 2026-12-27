@@ -73,24 +73,30 @@ pgTest('reads role order, live user and settings together and reauthorizes a pen
   } finally { close(); }
 });
 
-pgTest('a password reset after admission blocks the indexed writer without reloading credential secrets', async () => {
+pgTest.each([
+  { change: 'password-reset', flag: 1 },
+  { change: 'credential-removal', flag: null },
+])('$change after admission blocks the indexed writer', async ({ change, flag }) => {
   const { db, app, close } = await createTestServer({ EXPERIMENTAL_ASSIGNED_TASK_SEARCH: 'true' });
   try {
     const agent = await loginAgent(app, 'admin@akhbar.tv');
     const id = db.findUserIdByEmail('admin@akhbar.tv')!;
     const credential = db.getCredentials(id)!;
+    const taskId = change + '-after-admission';
     const check = () => db.transaction(() => db.syncAccessRows(id), { experimentalTaskSync: true });
     expect(check().mustChangePassword).toBe(0);
     const dispatch = db.dispatchBusiness.bind(db);
     vi.spyOn(db, 'dispatchBusiness').mockImplementationOnce(request => {
-      db.setPassword(id, 'admin@akhbar.tv', credential.passwordHash, true);
+      // Keep the admitted session intact so only the credential check can reject it.
+      if (change === 'credential-removal') db.deleteCredentials(id);
+      else db.setPassword(id, 'admin@akhbar.tv', credential.passwordHash, true);
       return dispatch(request);
     });
     const reply = await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')
-      .send({ ops: [task('reset-after-admission')] }).expect(200);
+      .send({ ops: [task(taskId)] }).expect(200);
     expect(reply.body.results[0]).toMatchObject({ ok: false, code: 'SYNC_SESSION_CHANGED' });
-    expect(db.getRow('tasks', 'reset-after-admission')).toBeNull();
-    expect(check().mustChangePassword).toBe(1);
+    expect(db.getRow('tasks', taskId)).toBeNull();
+    expect(check().mustChangePassword).toBe(flag);
     expect(db.syncAccessRows(id).mustChangePassword).toBeUndefined();
   } finally { close(); }
 });

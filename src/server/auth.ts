@@ -191,6 +191,8 @@ export function currentBusinessActor(db: NewsroomDatabase, actor: { userId: stri
   if (!session || session.userId !== actor.userId || Date.parse(session.expiresAt) <= Date.now()) return null;
   const { user, authorize, mustChangePassword } = sessionProfile(db, actor.userId, session.id, experimentalTaskSync);
   if (!user || user.id !== actor.userId || user.isActive === false || user.deletedAt) return null;
+  // Only the indexed writer reads this flag. SQL NULL means the credential disappeared.
+  if (mustChangePassword === null) return null;
   if (!allowTemporaryPassword && (mustChangePassword ?? db.getCredentials(user.id)?.mustChangePassword)) return null;
   return authorize(user);
 }
