@@ -18,7 +18,7 @@ import { draftStates, formatGraphicsDate, GraphicsActions, GraphicsFilters } fro
 import { focusGraphicsSection, GraphicsStudioSections, GraphicsStudioWorkflow, type GraphicsReviewer } from './GraphicsStudioWorkflow';
 import { readOgrafStudioArchive } from '../../shared/ografStudioArchiveBridge';
 import { importStudioLayers } from '../../shared/ografStudioImport';
-import { StudioDownloads, StudioFilePicker } from './GraphicsStudioFiles';
+import { SavedDraftDownload, StudioDownloads, StudioFilePicker } from './GraphicsStudioFiles';
 import { useStudioAutosave } from './useStudioAutosave';
 
 type Session = { id: string; nonce: string; revision: number; source?: string; localBytes?: ArrayBuffer; studioUrl?: string };
@@ -386,7 +386,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
           const raw = saved.fileType ? undefined : JSON.parse(saved.source!);
           if (raw?.schemaVersion === 1 && Array.isArray(raw.layers)) document = parseOgrafTemplateDocument(raw);
           else if (!studioUrl) {
-            setError('تتطلب هذه المسودة محرّر OGraf الخارجي الذي أنشأها.');
+            setError('يتطلب تحرير هذه المسودة اتصالًا بمحرّر OGraf. يمكنك تنزيل النسخة المحفوظة من «مسوداتي».');
             return;
           }
         } else if (duplicate) document = { ...duplicate, name: ('نسخة ' + duplicate.name).slice(0, 100) };
@@ -479,6 +479,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
             <p className="break-words text-xs text-slate-600">{draftStates[item.status ?? 'draft']} · {item.fileType === 'set' ? 'مجموعة قوالب · ' : ''}
               {item.category || 'بلا تصنيف'} · {formatGraphicsDate(item.updatedAt)}</p>
           </div>
+          <SavedDraftDownload key={item.revision} item={item} action={action} disabled={busy} refresh={() => setRefresh(value => value + 1)} />
           <GraphicsActions item={item} action={action} busy={busy} canManage onChange={change => void manage(item, change)} />
         </li>)}
       </ul>

@@ -157,6 +157,10 @@ it('uses the stored size and MIME, permitting 20 MiB exactly and refusing empty 
   try {
     f.add('video', { mediaType: 'VIDEO', sizeBytes: 1 }, { mimeType: 'video/mp4', sizeBytes: limit });
     expect((await f.get('video').expect(200)).body).toEqual({ id: 'file-video', size: limit, mime: 'video/mp4' });
+    f.add('photo', {}, { sizeBytes: 10 * 1024 * 1024 });
+    f.add('large-photo', {}, { sizeBytes: 10 * 1024 * 1024 + 1 });
+    await f.get('photo').expect(200);
+    await f.get('large-photo').expect(413);
     f.add('oversize', { sizeBytes: 1 }, { sizeBytes: limit + 1 });
     f.add('empty', {}, { sizeBytes: 0 });
     await f.get('oversize').expect(413);

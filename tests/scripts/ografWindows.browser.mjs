@@ -33,9 +33,10 @@ const directory = await mkdtemp(join(tmpdir(), 'Madar-Portable-'));
 const input = join(directory, 'synthetic.zip');
 await writeFile(input, data);
 let app;
-try {
-  app = await electron.launch({ executablePath: join(runtime, 'OGraf/MadarStudio.exe'),
+const launch = () => electron.launch({ executablePath: join(runtime, 'OGraf/MadarStudio.exe'),
     args: ['--user-data-dir=' + join(directory, 'profile')], timeout: 20000 });
+try {
+  app = await launch();
   const start = await app.firstWindow({ timeout: 15000 });
   app.on('console', message => console.log('main', message.text()));
   app.process().stderr.on('data', bytes => console.log(String(bytes).slice(0, 300)));
@@ -115,6 +116,11 @@ try {
     window.firstScene = document.querySelector('iframe');
     return window.firstScene.src;
   });
+  const guest = stage.frames().find(frame => frame.parentFrame() === stage.mainFrame());
+  assert.ok(guest);
+  assert.equal(await guest.evaluate(() => !!(window.madarLayout || window.madarHistory)), false);
+  assert.equal(await control.evaluate(() => !!window.madarHistory), false);
+  assert.equal(await stage.evaluate(() => !!window.madarLayout), false);
   const url = control.url();
   const cdp = await control.context().newCDPSession(control);
   await cdp.send('Emulation.setVirtualTimePolicy', { policy: 'pause' });
@@ -176,12 +182,72 @@ try {
   await stage.locator('body[data-state=stopped]').waitFor();
   for (let i = 0; i < 20 && await coverage() !== 0; i++) await new Promise(done => setTimeout(done, 100));
   assert.equal(await coverage(), 0);
+  await control.locator('#history-events option').filter({ hasText: 'قطع' }).waitFor({ state: 'attached' });
+  assert.equal(await control.locator('#history-events option').count(), 7, 'control recovery must not duplicate commands');
+  const encrypted = await readFile(join(directory, 'profile', 'output-history-v1.bin'));
+  assert.ok(encrypted.length > 0 && !encrypted.includes(Buffer.from('تصحيح تجريبي')) && !encrypted.includes(Buffer.from('يافا')));
   await app.evaluate(({ BrowserWindow, dialog }, target) => {
     dialog.showMessageBox = async () => ({ response: 1 });
     BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === target).close();
   }, url);
   await start.locator('#choose').waitFor();
-  console.log('PASS Windows, real OGraf, hash rejection, preview, manual send, advance, edit, controller freeze + crash, recovery, layout, native overlay + edit + selective stop, cut, alpha', result);
+  await app.close();
+  app = await launch();
+  const restarted = await app.firstWindow({ timeout: 15000 });
+  await app.evaluate(({ dialog, BrowserWindow }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    for (const window of BrowserWindow.getAllWindows()) window.hide();
+  }, input);
+  await restarted.locator('#choose').click();
+  await restarted.locator('#fingerprint').fill(sha(data));
+  await restarted.locator('#open').click();
+  for (let i = 0; i < 100 && app.windows().filter(p => p.url().startsWith('http://127.0.0.1:')).length < 2; i++) {
+    await new Promise(done => setTimeout(done, 100));
+  }
+  const blank = app.windows().find(p => p.url().endsWith('/output.html'));
+  control = app.windows().find(p => p !== restarted && p !== blank);
+  assert.ok(control && blank, await restarted.locator('#status').textContent());
+  await blank.locator('body[data-state=ready]').waitFor();
+  await control.locator('#history summary').click();
+  const records = control.locator('#history-events');
+  await records.locator('option').first().waitFor({ state: 'attached' });
+  assert.equal(await records.locator('option').count(), 7);
+  assert.equal(await records.locator('option').filter({ hasText: 'جلسة سابقة' }).count(), 7);
+  assert.equal(await control.getByLabel('Headline').inputValue(), 'بروفة ويندوز', 'no automatic restore');
+  assert.equal(await blank.locator('iframe').count(), 0);
+  await control.locator('#history-restore').click();
+  assert.equal(await control.getByLabel('Headline').inputValue(), 'تصحيح تجريبي');
+  const nativeUpdate = records.locator('option').filter({ hasText: /تحديث.*الطبقة 7/ });
+  await records.selectOption({ label: await nativeUpdate.textContent() });
+  await control.locator('#history-restore').click();
+  assert.equal(await control.getByLabel('الموقع').inputValue(), 'يافا');
+  assert.equal(await control.locator('#screen iframe').count(), 0);
+  assert.equal(await control.locator('[data-action="play"]').isDisabled(), true);
+  assert.equal(await blank.locator('iframe').count(), 0);
+  assert.equal(await blank.locator('body').getAttribute('data-state'), 'ready');
+  // Lose the output process while a confirmed graphic is up. Reopening must still require an explicit play.
+  await control.locator('#play').click();
+  await action('play');
+  await action('confirm');
+  await blank.frameLocator('iframe').getByText('يافا', { exact: true }).waitFor();
+  await records.locator('option').first().filter({ hasText: /هذه الجلسة.*دخول/ }).waitFor({ state: 'attached' });
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find(win => win.webContents.isOffscreen()).webContents.forcefullyCrashRenderer();
+  });
+  for (let i = 0; i < 100 && !blank.isClosed(); i++) await new Promise(done => setTimeout(done, 100));
+  assert.ok(blank.isClosed());
+  await restarted.locator('#open').click();
+  for (let i = 0; i < 100 && app.windows().filter(p => p.url().startsWith('http://127.0.0.1:')).length < 2; i++) {
+    await new Promise(done => setTimeout(done, 100));
+  }
+  const newStage = app.windows().find(p => p.url().endsWith('/output.html'));
+  control = app.windows().find(p => p !== restarted && p !== newStage);
+  assert.ok(newStage && control);
+  await newStage.locator('body[data-state=ready]').waitFor();
+  await control.locator('#history-events option').first().filter({ hasText: /جلسة سابقة.*دخول/ }).waitFor({ state: 'attached' });
+  assert.equal(await newStage.locator('iframe').count(), 0);
+  assert.equal(await control.locator('#screen iframe').count(), 0);
+  console.log('PASS Windows, real OGraf, hash rejection, preview, manual send, advance, edit, controller freeze + crash, recovery, layout, native overlay + edit + selective stop, cut, alpha, encrypted history after restart without replay', result);
 } finally {
   await app?.close();
   await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 400 });

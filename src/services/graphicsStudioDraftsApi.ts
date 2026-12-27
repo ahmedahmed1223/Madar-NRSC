@@ -1,4 +1,4 @@
-import { apiFetch, streamApiResponse, withRequestDeadline } from './http';
+import { ApiError, apiFetch, streamApiResponse, withRequestDeadline } from './http';
 import type { GraphicDefaults } from '../shared/ografDefaults';
 import type { OgrafTemplateDocument } from '../shared/ografTemplateDocument';
 
@@ -30,10 +30,15 @@ export const manageGraphicsApproval = (item: GraphicsItem, change: GraphicsChang
   apiFetch<{ ok: true }>(root + '/library/' + encodeURIComponent(item.id) + '/manage',
     { method: 'POST', json: { revision: item.revision, ...change }, signal });
 const projectPath = (id: string, revision: number) => pathOf(id) + '/project?revision=' + revision;
-export async function openGraphicsDraft(id: string, signal?: AbortSignal): Promise<GraphicsDraft> {
-  const draft = await apiFetch<GraphicsDraft>(pathOf(id), { signal, cache: 'no-store' });
+export async function openGraphicsDraft(id: string, signal?: AbortSignal, expectedRevision?: number): Promise<GraphicsDraft> {
+  const draft = await withRequestDeadline(30_000, signal =>
+    apiFetch<GraphicsDraft>(pathOf(id), { signal, cache: 'no-store' }), signal);
+  if (draft.id !== id) throw Error('Invalid draft');
+  if (expectedRevision !== undefined && draft.revision !== expectedRevision) {
+    throw new ApiError(409, 'تغيّرت مراجعة المسودة. حدّث القائمة ثم اختر النسخة المطلوبة.');
+  }
   if (!draft.fileType) return draft;
-  if (draft.id !== id || !draft.byteLength || draft.byteLength > 32 * 1024 * 1024) throw Error('Invalid project');
+  if (!draft.byteLength || draft.byteLength > 32 * 1024 * 1024) throw Error('Invalid project');
   return withRequestDeadline(120_000, async signal => {
     const res = await streamApiResponse(projectPath(id, draft.revision), { signal, cache: 'no-store' });
     const bytes = await res.arrayBuffer();

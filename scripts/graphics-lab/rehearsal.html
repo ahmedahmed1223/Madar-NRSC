@@ -41,6 +41,12 @@
       <label for="cue">الظهور المحدد</label>
       <select id="cue" disabled></select>
       <p id="details"></p>
+      <details id="history" hidden>
+        <summary>سجل الخرج المحلي</summary>
+        <p id="history-state" role="status"></p>
+        <select id="history-events" aria-label="الأوامر السابقة" hidden></select>
+        <button type="button" id="history-restore" disabled hidden>استعادة الحقول للمعاينة فقط</button>
+      </details>
       <div id="fields"></div>
     </section>
     <div id="split" role="separator" tabindex="0" aria-label="عرض لوحة الحقول" aria-controls="field-pane"

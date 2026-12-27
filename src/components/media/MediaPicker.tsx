@@ -4,6 +4,7 @@ import { Check, FileText, Film, Image as ImageIcon, Loader2, Music, RotateCcw, S
 import { MediaThumbnail } from './MediaThumbnail';
 import { Modal } from '../common/Modal';
 import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
 import { ACCEPTED_UPLOAD_TYPES, mediaTypeForMime, uploadMediaFile, type UploadedFile } from '../../services/mediaUpload';
 import { dataStore } from '../../services/dataStore';
 import type { MediaFile } from '../../types';
@@ -36,9 +37,22 @@ interface MediaPickerProps {
   onPick: (ids: string[]) => void;
   canUpload: boolean;
   initialFiles?: File[];
-  resultMode?: 'video' | 'any' | 'design';
+  resultMode?: 'video' | 'any' | 'design' | 'design-image';
   montageSource?: boolean;
   forBroadcast?: boolean;
+}
+
+const DesignArchive = React.lazy(() => import('../archive/MediaArchive').then(m => ({ default: m.ArchiveEditorialBrowser })));
+
+function designIssue(media: MediaFile) {
+  if (media.rights?.origin === 'ONE_TIME' || media.rights?.expiresAt) return 'ترخيص محدود لا يسمح بإعادة الاستخدام';
+  if (!/^\/api\/v1\/media\/files\/[\w-]+$/.test(media.fileUrl || media.url || '')) return 'يلزم ملف مرفوع إلى المكتبة';
+  const image = media.mediaType === 'IMAGE';
+  const mime = media.mimeType?.split(';')[0].trim().toLowerCase();
+  if (mime && !(image ? ['image/png', 'image/jpeg', 'image/webp'] : ['video/mp4', 'video/webm']).includes(mime))
+    return 'صيغة غير مدعومة في التصميم';
+  const size = media.fileSizeBytes ?? media.fileSize;
+  if (size && size > (image ? 10 : 20) * 1024 * 1024) return 'يتجاوز الملف حدّ الحجم';
 }
 
 function queueFiles(files: File[]): QueuedUpload[] {
@@ -53,6 +67,12 @@ export const MediaPicker: React.FC<MediaPickerProps> = ({ isOpen, ...props }) =>
 
 const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, selectedIds, onPick, canUpload, initialFiles = [], resultMode, montageSource, forBroadcast }) => {
   const [query, setQuery] = useState('');
+  const [archive, setArchive] = useState(false);
+  const [reference, setReference] = useState('');
+  const librarySearch = useRef<HTMLInputElement>(null);
+  const canSearchArchive = resultMode === 'design' && RbacService.canOpenScreen(apiService.getCurrentUser(), 'media-archive');
+  const replace = resultMode === 'design-image';
+  const design = resultMode === 'design' || replace;
   const [type, setType] = useState(resultMode === 'video' ? 'VIDEO' : 'ALL');
   const [picked, setPicked] = useState<string[]>(resultMode ? selectedIds.slice(0, 1) : selectedIds);
   const [queue, setQueue] = useState(() => queueFiles(initialFiles));
@@ -68,12 +88,12 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
     return apiService
       .getMedia()
       .filter((m: any) => !m.deletedAt)
-      .filter(m => resultMode !== 'design' || (!m.privateMessageMedia && ['IMAGE', 'VIDEO'].includes(m.mediaType)))
+      .filter(m => !design || (!m.privateMessageMedia && (m.mediaType === 'IMAGE' || (!replace && m.mediaType === 'VIDEO'))))
       .filter(m => !montageSource || m.mediaType === 'VIDEO' || m.mediaType === 'AUDIO')
       .filter((m) => type === 'ALL' || m.mediaType === type || (type === 'DOCUMENT' && m.mediaType === 'PDF'))
       .filter((m) => !q || matchesQuery(q, m.title, m.fileName, m.tags || []));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, type, version, montageSource, resultMode]);
+  }, [query, type, version, montageSource, design, replace]);
 
   const toggle = (id: string) => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : resultMode ? [id] : [...p, id]);
 
@@ -177,13 +197,41 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
   const doneCount = queue.filter((u) => u.status === 'done').length;
 
   return (
-    <Modal isOpen onClose={onClose} title={resultMode === 'design' ? 'إضافة مادة إلى التصميم' : resultMode ? 'اختيار مادة التسليم' : 'إرفاق من مكتبة الوسائط'} subtitle={resultMode === 'design' ? 'اختر صورة أو فيديو صالحًا لإعادة الاستخدام حتى ٢٠ ميغابايت. ستُنسخ المادة داخل القالب.' : resultMode ? 'اختر مادة واحدة للتسليم' : 'اختر مادة أو أكثر، أو ارفع ملفات جديدة'} maxWidth="4xl">
+    <Modal isOpen onClose={onClose} title={replace ? 'استبدال صورة الطبقة المحددة' : design ? 'إضافة مادة إلى التصميم' : resultMode ? 'اختيار مادة التسليم' : 'إرفاق من مكتبة الوسائط'}
+      subtitle={replace ? 'اختر صورة PNG أو JPEG أو WebP حتى ١٠ ميغابايت. سيبقى موضع الطبقة وتوقيتها.' :
+        design ? 'اختر صورة حتى ١٠ ميغابايت أو فيديو حتى ٢٠ ميغابايت بإذن إعادة الاستخدام.' :
+        resultMode ? 'اختر مادة واحدة للتسليم' : 'اختر مادة أو أكثر، أو ارفع ملفات جديدة'} maxWidth="4xl">
       <div className="space-y-3 text-start">
+        {design && <p className="text-xs leading-5">تُنسخ المادة داخل المشروع. يتطلب التصديق مشروعًا منفردًا لا يتجاوز ١ ميغابايت بعد إدراج الوسائط.</p>}
+        {canSearchArchive && <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button type="button" className="min-h-11 rounded-lg border border-slate-300 px-3 font-semibold"
+            aria-expanded={archive} onClick={() => { setArchive(!archive); setPicked([]); }}>
+            {archive ? 'العودة إلى المكتبة' : 'البحث في أرشيف مَشهد'}
+          </button>
+          {archive && <p>عاين المادة ثم ابحث عن نسخة مرخّصة في مكتبة المحطة. لا تُنسخ المعاينة إلى التصميم.</p>}
+          {!archive && reference && <p role="status" className="min-w-0 wrap-anywhere">
+            مرجع الأرشيف · <bdi>{reference}</bdi> · تحقّق من الملف والحقوق قبل الاختيار.
+            <button type="button" className="ms-2 min-h-11 underline" onClick={() => {
+              setReference(''); setQuery(''); setType('ALL'); setPicked([]);
+            }}>مسح المرجع</button>
+          </p>}
+        </div>}
+        {canSearchArchive && archive ? <React.Suspense fallback={<p role="status">جارٍ فتح الأرشيف…</p>}>
+          <DesignArchive expanded generation={1} onFindLicensedCopy={(title, kind) => {
+            setArchive(false);
+            setReference(title);
+            setQuery(title.replace(/\.(png|jpe?g|webp|mp4|webm|mov|mxf)$/i, '').trim());
+            setType(kind);
+            setPicked([]);
+            requestAnimationFrame(() => librarySearch.current?.focus());
+          }} />
+        </React.Suspense> : <>
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
+              ref={librarySearch}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault(); }}
@@ -192,7 +240,7 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
               className="w-full ps-9 pe-3 py-2 border border-slate-300 rounded-xl text-xs"
             />
           </div>
-          {resultMode !== 'video' && <select value={type} onChange={(e) => setType(e.target.value)} aria-label="نوع المادة" className="px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white">
+          {resultMode !== 'video' && !replace && <select value={type} onChange={(e) => setType(e.target.value)} aria-label="نوع المادة" className="px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white">
             <option value="ALL">كل الأنواع</option>
             <option value="VIDEO">فيديو</option>
             {!montageSource && <option value="IMAGE">صور</option>}
@@ -266,8 +314,7 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
           {items.map((m) => {
             const Icon = mediaIcon(m.mediaType);
             const on = picked.includes(m.id);
-            const rightsIssue = mediaRightsIssue(m) || (resultMode === 'design' &&
-              (m.rights?.origin === 'ONE_TIME' || m.rights?.expiresAt) ? 'ترخيص محدود لا يسمح بإعادة الاستخدام' : null);
+            const rightsIssue = mediaRightsIssue(m) || (design && designIssue(m));
             return (
               <button
                 key={m.id}
@@ -278,7 +325,8 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
                 className={`relative text-start rounded-xl border overflow-hidden transition-all ${on ? 'border-blue-500 ring-2 ring-blue-400/50' : 'border-slate-200 hover:border-slate-300'}`}
               >
                 <div className="theme-fixed relative h-24 bg-slate-900 flex items-center justify-center overflow-hidden">
-                  <MediaThumbnail asset={m} icon={<Icon className="size-8 text-slate-400" />} className="h-full w-full object-cover" />
+                  {design && rightsIssue ? <Icon className="size-8 text-slate-400" /> :
+                    <MediaThumbnail asset={m} icon={<Icon className="size-8 text-slate-400" />} className="h-full w-full object-cover" />}
                 </div>
                 <div className="p-2 space-y-0.5">
                   <span className="block text-xs font-bold text-slate-800 truncate" dir="auto">{m.title || m.fileName}</span>
@@ -313,10 +361,11 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
               aria-describedby={uploading || failed ? 'media-picker-queue-help' : undefined}
               className="min-h-11 px-3 py-2 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-50"
             >
-              {resultMode === 'design' ? 'إضافة نسخة إلى التصميم' : resultMode ? 'متابعة التسليم' : 'اعتماد المرفقات'}
+              {replace ? 'تأكيد الاستبدال' : design ? 'إضافة نسخة إلى التصميم' : resultMode ? 'متابعة التسليم' : 'اعتماد المرفقات'}
             </button>
           </div>
         </div>
+        </>}
       </div>
     </Modal>
   );

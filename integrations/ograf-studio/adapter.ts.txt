@@ -2,6 +2,7 @@
 import { useSelectionStore } from './state/selectionStore';
 import { useTimelineStore } from './state/timelineStore';
 import { useProjectStore } from './state/projectStore';
+import { runDiscreteHistoryStep } from './state/historyStore';
 import { prepareAssetImport } from './state/assetImport';
 import { useProjectSetStore } from './state/projectSetStore';
 import { parseProjectSource, parseStudioDocument } from './state/studioDocument';
@@ -14,6 +15,32 @@ let current: { nonce: string; revision: number } | undefined;
 let reply: ((ok: boolean) => void) | undefined;
 let packaging = false;
 let opening = false;
+let mediaTarget: string | undefined;
+let importing: { request: string; abort: AbortController } | undefined;
+
+function selectedImage() {
+  const { selectedLayerId, selectedLayerIds } = useSelectionStore.getState();
+  if (!selectedLayerId || selectedLayerIds.length !== 1 || selectedLayerIds[0] !== selectedLayerId) return;
+  const { project, activeCompositionId } = useProjectStore.getState();
+  const layer = project.compositions.find(c => c.id === activeCompositionId)?.layers.find(l => l.id === selectedLayerId);
+  if (layer && layer.element.type === 'image' && !layer.isLocked) return layer.id;
+}
+
+// A picker opened against an earlier selection must never replace the new one.
+// No project identifiers, source strings or media paths cross this boundary.
+function sendMediaTarget() {
+  if (!current) return;
+  mediaTarget = crypto.randomUUID();
+  const { project, activeCompositionId } = useProjectStore.getState();
+  const scene = project.compositions.find(c => c.id === activeCompositionId);
+  const local = new Set(scene?.assets.filter(asset => asset.dataUri).map(asset => 'asset:' + asset.id));
+  const missing = (src: string) => !src || (src.startsWith('asset:') && !local.has(src));
+  const unresolved = scene?.layers.some(layer => layer.element.type === 'image' && missing(layer.element.src)) ||
+    scene?.mediaCues?.some(cue => cue.sources.some(source => source.kind === 'clip' && missing(source.src)));
+  window.parent.postMessage({ type: 'madar.ograf.media-target.v1', ...current,
+    target: mediaTarget, canReplace: !!selectedImage(), missing: !!unresolved }, host);
+}
+
 const maxLocal = 32 * 1024 * 1024;
 async function editableBytes(activeOnly: boolean) {
   const project = useProjectStore.getState().project;
@@ -136,35 +163,65 @@ export function startMadar(render: () => void) {
     }
     if (rehearsal || opening) return;
     if (current) {
-      if (message?.type === 'madar.ograf.media.v1' && message.nonce === current.nonce &&
-          message.revision === current.revision && typeof message.request === 'string' &&
+      if (message?.type === 'madar.ograf.media-target.v1' && message.nonce === current.nonce &&
+          message.revision === current.revision) {
+        sendMediaTarget();
+        return;
+      }
+      if (message?.type === 'madar.ograf.media-cancel.v1' && message.nonce === current.nonce &&
+          importing && importing.request === message.request) {
+        importing.abort.abort();
+        return;
+      }
+      const replacing = message?.type === 'madar.ograf.replace-image.v1';
+      if ((message?.type === 'madar.ograf.media.v1' || replacing) && message.nonce === current.nonce &&
+          typeof message.request === 'string' &&
           /^[a-f0-9-]{36}$/i.test(message.request)) {
         const answer = { type: 'madar.ograf.media-result.v1', nonce: current.nonce, request: message.request };
         const extensions = new Map([['image/png','png'], ['image/jpeg','jpg'], ['image/webp','webp'],
           ['video/mp4','mp4'], ['video/webm','webm']]);
         const ext = extensions.get(message.mime);
-        if (!ext || reply || packaging || !(message.bytes instanceof ArrayBuffer) ||
+        const replaceLayerId = replacing ? selectedImage() : undefined;
+        const target = mediaTarget;
+        if (message.revision !== current.revision || (replacing && (!replaceLayerId || !target)) ||
+            ((replacing || message.target !== undefined) && message.target !== target)) {
+          window.parent.postMessage({ ...answer, ok: false, stale: true }, host);
+          return;
+        }
+        if (!ext || (replacing && !message.mime.startsWith('image/')) || reply || packaging || !(message.bytes instanceof ArrayBuffer) ||
             !message.bytes.byteLength || message.bytes.byteLength > 20 * 1024 * 1024) {
           window.parent.postMessage({ ...answer, ok: false }, host);
           return;
         }
         packaging = true;
+        const abort = new AbortController();
+        importing = { request: message.request, abort };
+        const state = useProjectStore.getState();
+        const stale = () => abort.signal.aborted || current?.revision !== message.revision ||
+          target !== mediaTarget || state.project !== useProjectStore.getState().project ||
+          state.activeCompositionId !== useProjectStore.getState().activeCompositionId ||
+          (replacing && selectedImage() !== replaceLayerId);
         try {
-          const state = useProjectStore.getState();
           const file = new File([message.bytes], 'Madar-' + message.request.slice(0, 8) + '.' + ext, { type: message.mime });
           if (message.mime.startsWith('image/')) {
-            if (!(await state.placeImageSource([file])).length) throw Error();
+            const ids = await state.placeImageSource([file], {
+              replaceLayerId, signal: abort.signal,
+              commit: mutation => {
+                if (stale()) throw Error();
+                runDiscreteHistoryStep(mutation, replacing ? 'Replace image' : 'Import image');
+              },
+            });
+            if (!ids.length) throw Error();
+            useSelectionStore.getState().selectMany(ids);
           } else {
             const { asset } = await prepareAssetImport(file);
-            const latest = useProjectStore.getState();
-            if (state.project !== latest.project || state.activeCompositionId !== latest.activeCompositionId ||
-                current.revision !== message.revision || asset.kind !== 'media') throw Error();
-            const id = latest.addPreparedAsset(asset);
+            if (stale() || asset.kind !== 'media') throw Error();
+            const id = state.addPreparedAsset(asset);
             useProjectStore.getState().addMediaCueFromAsset(id);
           }
           window.parent.postMessage({ ...answer, ok: true }, host);
-        } catch { window.parent.postMessage({ ...answer, ok: false }, host); }
-        finally { packaging = false; }
+        } catch { window.parent.postMessage({ ...answer, ok: false, stale: stale() }, host); }
+        finally { importing = undefined; packaging = false; }
         return;
       }
       if (message?.type === 'madar.ograf.color.v1' && message.nonce === current.nonce &&
@@ -232,9 +289,15 @@ export function startMadar(render: () => void) {
         }
       });
       useProjectStore.subscribe((state, previous) => {
+        if (mediaTarget && (state.project !== previous.project || state.activeCompositionId !== previous.activeCompositionId))
+          sendMediaTarget();
         if (state.project !== previous.project && current) {
           window.parent.postMessage({ type: 'madar.ograf.changed.v1', nonce: current.nonce }, host);
         }
+      });
+      useSelectionStore.subscribe((state, previous) => {
+        if (mediaTarget && (state.selectedLayerId !== previous.selectedLayerId || state.selectedLayerIds !== previous.selectedLayerIds))
+          sendMediaTarget();
       });
     } catch {
       window.parent.postMessage({ type: 'madar.ograf.open-failed.v1', nonce: message.nonce }, host);

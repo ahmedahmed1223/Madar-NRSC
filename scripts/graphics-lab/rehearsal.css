@@ -1,4 +1,13 @@
 #fields { display: grid; gap: .6rem; margin-block-start: .5rem; min-width: 0; }
+#history { min-width: 0; font-size: .875rem; border-block: 1px solid var(--rule); padding-block: .4rem; }
+#history summary { cursor: pointer; font-weight: 700; }
+#history-state { color: var(--secondary); margin-block: .25rem; }
+#history select { inline-size: 100%; min-width: 0; }
+#history button { margin-block-start: .3rem; font: inherit; border-radius: .5rem; padding: .4rem;
+  color: var(--signal-ink); border: 1px solid currentColor; background: var(--signal-tint); }
+#history button:enabled { cursor: pointer; }
+#history button:disabled { opacity: .6; }
+#history [hidden] { display: none; }
 #fields label { overflow-wrap: anywhere; }
 #fields input {
   display: block; width: 100%; margin-block-start: .2rem; padding: .375rem .625rem;

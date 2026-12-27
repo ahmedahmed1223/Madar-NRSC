@@ -80,7 +80,8 @@ test('private Studio frame runs an Arabic in, update, out and replay with no pla
   }
 });
 
-test('approved library image is inserted into the active Studio project as a new layer', async ({ browser }) => {
+test('approved library image is inserted and replaced in place only on the selected Studio layer', async ({ browser }) => {
+  test.setTimeout(120_000);
   const site = process.env.E2E_OGRAF_SITE;
   test.skip(!site, 'Requires the upstream build');
   const owner = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
@@ -98,37 +99,98 @@ test('approved library image is inserted into the active Studio project as a new
   const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
   try {
     await serveStudio(page, site!);
-    const png = await page.evaluate(() => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 96;
-      canvas.height = 64;
-      const context = canvas.getContext('2d')!;
-      context.fillStyle = '#148657';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL().split(',')[1];
+    const libraryImage = async (color: string) => {
+      const png = await page.evaluate(fill => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 96;
+        canvas.height = 64;
+        const context = canvas.getContext('2d')!;
+        context.fillStyle = fill;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL().split(',')[1];
+      }, color);
+      const headers = { 'X-NRCS-Client': 'web' };
+      const upload = await page.request.post('/api/v1/media/upload', {
+        headers: { ...headers, 'Content-Type': 'image/png', 'X-File-Name': 'design.png' },
+        data: Buffer.from(png, 'base64'),
+      });
+      expect(upload.ok()).toBe(true);
+      const { data } = await upload.json();
+      const id = 'studio-source-' + Date.now();
+      const title = 'صورة الاستوديو ' + id;
+      const setup = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+        { c: 'media', op: 'upsert', id, d: { ...data, id, title, fileName: 'design.png', mediaType: 'IMAGE', tags: [] } },
+      ] } });
+      expect((await setup.json()).results[0]).toMatchObject({ ok: true });
+      return { id, title };
+    };
+    const first = await libraryImage('#148657');
+    const second = await libraryImage('#953941');
+    const material = { materialId: 'archive-photo', title: first.title + '.png',
+      state: 'active', mediaKind: 'image', canThumbnail: false, canPlay: false };
+    const unexpectedArchiveRequests: string[] = [];
+    await page.route('**/api/v1/media-archive/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (route.request().method() !== 'GET') unexpectedArchiveRequests.push(path);
+      if (path.endsWith('/capabilities')) return route.fulfill({ json: { enabled: true, play: false } });
+      if (path.endsWith('/facets')) return route.fulfill({ json: { categories: [], tags: [], types: [] } });
+      if (path.endsWith('/materials')) return route.fulfill({ json: { items: [material], total: 1 } });
+      if (path.endsWith('/materials/archive-photo')) return route.fulfill({ json: material });
+      unexpectedArchiveRequests.push(path);
+      return route.abort();
     });
-    const headers = { 'X-NRCS-Client': 'web' };
-    const upload = await page.request.post('/api/v1/media/upload', {
-      headers: { ...headers, 'Content-Type': 'image/png', 'X-File-Name': 'design.png' },
-      data: Buffer.from(png, 'base64'),
-    });
-    expect(upload.ok()).toBe(true);
-    const { data } = await upload.json();
-    const id = 'studio-source-' + Date.now();
-    const title = 'صورة الاستوديو ' + id;
-    const setup = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [
-      { c: 'media', op: 'upsert', id, d: { ...data, id, title, fileName: 'design.png', mediaType: 'IMAGE', tags: [] } },
-    ] } });
-    expect((await setup.json()).results[0]).toMatchObject({ ok: true });
     await page.goto('/media/graphics-studio');
     const editor = page.frameLocator('iframe[title="محرر OGraf Studio"]');
     await editor.getByRole('button', { name: 'Add Rectangle', exact: true }).click();
     await expect(editor.getByText(/Layer stack \(1\)/).first()).toBeVisible();
     await page.getByRole('button', { name: 'صورة أو فيديو من المكتبة' }).click();
-    await page.getByRole('button', { name: new RegExp(title) }).click();
+    await expect(page.getByText(/يتطلب التصديق مشروعًا منفردًا/)).toBeVisible();
+    await page.getByRole('button', { name: 'البحث في أرشيف مَشهد' }).click();
+    await page.getByRole('button', { name: 'التفاصيل والمعاينة', exact: true }).click();
+    await page.getByRole('button', { name: 'البحث عن نسخة في مكتبة المحطة' }).click();
+    await expect(page.getByLabel('بحث في مكتبة الوسائط')).toHaveValue(first.title);
+    await expect(page.getByRole('button', { name: 'إضافة نسخة إلى التصميم' })).toBeDisabled();
+    expect(unexpectedArchiveRequests).toEqual([]);
+    await page.getByRole('button', { name: new RegExp(first.title) }).click();
     await page.getByRole('button', { name: 'إضافة نسخة إلى التصميم' }).click();
     await expect(page.getByText('أُضيفت الصورة كطبقة في التصميم.')).toBeVisible();
     await expect(editor.getByText(/Layer stack \(2\)/).first()).toBeVisible();
+    const readImage = async () => {
+      const source = JSON.parse((await download(page, 'تنزيل المشروع', /\.ogs$/)).toString());
+      return source.compositions[0].layers.find((layer: { element: { type: string } }) => layer.element.type === 'image');
+    };
+    const before = await readImage();
+    const replace = page.getByRole('button', { name: 'استبدال الصورة المحددة', exact: true });
+    const chooseReplacement = async (title: string) => {
+      await replace.click();
+      await page.getByRole('button', { name: new RegExp(title) }).click();
+      await page.getByRole('button', { name: 'تأكيد الاستبدال', exact: true }).click();
+    };
+    await chooseReplacement(second.title);
+    await expect(page.getByText('استُبدلت الصورة في الطبقة نفسها.')).toBeVisible();
+    await expect(editor.getByText(/Layer stack \(2\)/).first()).toBeVisible();
+    const replaced = await readImage();
+    expect(replaced.id).toBe(before.id);
+    expect(replaced.element.src).not.toBe(before.element.src);
+    const descriptor = '**/graphics-studio/drafts/design-media/' + first.id;
+    await page.route(descriptor, route => route.fulfill({ status: 404, json: { error: 'missing' } }), { times: 1 });
+    await chooseReplacement(first.title);
+    await expect(page.getByText(/الملف مفقود أو لم يعد متاحًا/)).toBeVisible();
+    expect(await readImage()).toEqual(replaced);
+    let resume!: () => void;
+    let onRequest!: () => void;
+    const release = new Promise<void>(resolve => { resume = resolve; });
+    const started = new Promise<void>(resolve => { onRequest = resolve; });
+    await page.route(descriptor, async route => { onRequest(); await release; await route.continue(); }, { times: 1 });
+    try {
+      await chooseReplacement(first.title);
+      await started;
+      await editor.getByRole('button', { name: 'Add Rectangle', exact: true }).click();
+      await expect(editor.getByText(/Layer stack \(3\)/).first()).toBeVisible();
+    } finally { resume(); }
+    await expect(page.getByText(/تغيّر التصميم أو التحديد/)).toBeVisible();
+    await expect(replace).toBeDisabled();
+    expect(await readImage()).toEqual(replaced);
   } finally { await close(); }
 });
 

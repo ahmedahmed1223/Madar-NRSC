@@ -143,14 +143,15 @@ async function openControls() {
   if (!response.ok) throw Error();
   const data = await response.json();
   ({ cues, designs } = data);
-  function restore({ index, values }, inspect = false) {
+  function restore({ index, values }, inspect = false, historical = false) {
     if (pending || (!inspect && shown) || !cues[index]) return;
     if (inspect) reset();
     picker.selectedIndex = index;
     select();
     for (const { input, field } of inputs) input.value = values[field.key] ?? '';
     refresh();
-    report('ready', 'استُعيدت بيانات الخرج. المعاينة متوقفة.');
+    report('ready', historical ? 'استُعيدت الحقول من السجل. المعاينة متوقفة والخرج لم يتغيّر.' :
+      'استُعيدت بيانات الخرج. المعاينة متوقفة.');
   }
   if (data.output) output = (await import('./rehearsalChannel.mjs')).openChannel(cues, designs, restore);
   cues.forEach((cue, index) => {

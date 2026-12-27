@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Download, FileArchive, FolderOpen } from 'lucide-react';
 import { confirmDialog } from '../../services/dialogs';
+import { openGraphicsDraft, type GraphicsDraftSummary } from '../../services/graphicsStudioDraftsApi';
+import { ApiError } from '../../services/http';
+import { safeFileName } from '../../shared/storage';
 
 function download(bytes: BlobPart, name: string, type: string) {
   const url = URL.createObjectURL(new Blob([bytes], { type }));
@@ -11,6 +14,50 @@ function download(bytes: BlobPart, name: string, type: string) {
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+// Restore the exact private revision even without a connected editor. This
+// request must never select a draft, handshake with Studio or reset dirty state.
+export function SavedDraftDownload({ item, action, disabled, refresh }: {
+  item: GraphicsDraftSummary; action: string; disabled: boolean; refresh: () => void;
+}) {
+  const pending = useRef<AbortController | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => () => pending.current?.abort(), []);
+  async function recover() {
+    if (pending.current || disabled) return;
+    const request = new AbortController();
+    pending.current = request;
+    setLoading(true);
+    setError('');
+    try {
+      const draft = await openGraphicsDraft(item.id, request.signal, item.revision);
+      if (request.signal.aborted) return;
+      const name = safeFileName(draft.name).slice(0, 64) + '-v' + draft.revision;
+      if (draft.fileType === 'set' && draft.localBytes) {
+        download(draft.localBytes, name + '.ogs', 'application/zip');
+      } else if (draft.source) {
+        const data = draft.fileType ? undefined : JSON.parse(draft.source);
+        const native = data?.schemaVersion === 1 && Array.isArray(data.layers);
+        download(draft.source, name + (native ? '.madar.json' : '.ogs'), 'application/json');
+      } else throw Error('Missing project');
+    } catch (failure) {
+      if (!request.signal.aborted) setError(failure instanceof ApiError && failure.status === 409 ? failure.message :
+        'تعذّر تنزيل النسخة المحفوظة. تحقّق من الاتصال وصلاحية الوصول.');
+    } finally {
+      pending.current = null;
+      if (!request.signal.aborted) setLoading(false);
+    }
+  }
+  return <div className="flex max-w-full flex-wrap items-center gap-1">
+    <button type="button" className={action + ' gap-1'} disabled={disabled || loading} onClick={recover}
+      aria-label={'تنزيل النسخة المحفوظة · ' + item.name} title="تنزيل هذه المراجعة دون فتحها أو تضمين أي تعديل غير محفوظ">
+      <Download size={16} aria-hidden />{loading ? 'جارٍ التنزيل…' : 'تنزيل النسخة المحفوظة'}
+    </button>
+    {error && <><span role="alert" className="text-sm text-rose-700">{error}</span>
+      <button type="button" className={action} disabled={disabled} onClick={refresh}>تحديث القائمة</button></>}
+  </div>;
 }
 
 export function StudioFilePicker({ action, disabled, open, error }: {

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, safeStorage } from 'electron';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
@@ -6,6 +6,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startRehearsal } from './rehearsal-runtime.mjs';
 import { latestFrame } from './frames.mjs';
+import { openHistory } from './history.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const home = pathToFileURL(join(root, 'home.html')).href;
@@ -18,8 +19,9 @@ app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('disable-component-update');
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
-let launcher, chosen, busy = false, running;
+let launcher, chosen, busy = false, running, history;
 const controllers = new WeakMap();
+const journals = new WeakMap();
 function reject(event) { event.preventDefault(); }
 function lockWindow(win) {
   const wc = win.webContents;
@@ -44,6 +46,8 @@ async function run(archive, expected) {
   const content = await startRehearsal(archive, expected, join(root, 'ograf-player.js'), {
     output: true, independentOutput: true, fontDirectory: root,
   });
+  // The host binds both trusted windows to the *verified* digest, never a renderer-supplied key.
+  const journal = history.session(expected);
   let child, control, stage, pump, timer, disposed = false, recovering = false;
   function finish() {
     if (disposed) return;
@@ -72,6 +76,7 @@ async function run(archive, expected) {
         webPreferences: { ...prefs, preload: join(root, 'layout.cjs') } });
       control = win;
       controllers.set(win.webContents, content.url);
+      journals.set(win.webContents, { journal });
       lockWindow(win);
       // Only a deliberate close of the current control window ends the session.
       let confirming = false;
@@ -124,7 +129,12 @@ async function run(archive, expected) {
     }
     stage = new BrowserWindow({ show: false, frame: false, transparent: true, backgroundColor: '#00000000',
       width: 1920, height: 1080, minWidth: 1920, minHeight: 1080, useContentSize: true, enableLargerThanScreen: true,
-      webPreferences: { ...prefs, offscreen: true } });
+      webPreferences: { ...prefs, offscreen: true, preload: join(root, 'output.cjs') } });
+    journals.set(stage.webContents, { journal, output: content.outputUrl,
+      notify() {
+        if (!disposed && control && !control.isDestroyed()) control.webContents.send('history-changed');
+      },
+    });
     // Windows can clamp the initial size to the work area above the taskbar.
     stage.setContentSize(1920, 1080);
     lockWindow(stage);
@@ -187,9 +197,17 @@ app.on('second-instance', () => {
 if (primary) app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   const file = join(app.getPath('userData'), 'layout-v1.json');
+  history = await openHistory(join(app.getPath('userData'), 'output-history-v1.bin'), safeStorage);
   const trusted = event => event.senderFrame && !event.sender.isDestroyed() &&
     event.senderFrame === event.sender.mainFrame && controllers.get(event.sender) === event.senderFrame.url;
   let pending = Promise.resolve();
+  ipcMain.handle('read-history', event => trusted(event) ? journals.get(event.sender)?.journal.read() : undefined);
+  ipcMain.on('record-output', (event, value) => {
+    const binding = journals.get(event.sender);
+    if (!binding?.output || event.sender.isDestroyed() || !event.senderFrame ||
+        event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== binding.output) return;
+    void binding.journal.record(value).then(binding.notify).catch(() => {});
+  });
   ipcMain.handle('read-layout', async event => {
     if (!trusted(event)) return;
     await pending;

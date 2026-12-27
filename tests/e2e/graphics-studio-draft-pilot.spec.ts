@@ -1,4 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+import JSZip from 'jszip';
 import { signIn } from './helpers';
 
 // Run this spec alone via run-isolated.mjs with E2E_GRAPHICS_STUDIO_PILOT=true,
@@ -8,6 +11,16 @@ const studio = 'https://studio.madar.invalid/';
 const drafts = '/api/v1/graphics-studio/drafts';
 const title = 'شارة تجربة حفظ الجرافيك';
 test.skip(process.env.E2E_GRAPHICS_STUDIO_PILOT !== 'true', 'Opt-in isolated Studio host seam');
+
+async function downloadSaved(page: Page, name: string, expected: Buffer | string, extension = '.ogs') {
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'تنزيل النسخة المحفوظة · ' + name, exact: true }).click(),
+  ]);
+  expect(download.suggestedFilename()).toContain(name);
+  expect(download.suggestedFilename().endsWith('-v1' + extension)).toBe(true);
+  expect((await readFile(await download.path())).equals(Buffer.from(expected))).toBe(true);
+}
 
 function studioFrame(expectedParent: string, mode: 'ready' | 'failed' | 'wrongNonce' | 'missFirst' | 'legacy' = 'ready') {
   return `<!doctype html><meta charset="utf-8"><label>اسم المشروع<input disabled></label>
@@ -252,6 +265,8 @@ test('a late Studio listener can recover the initial session and saved bytes wit
       await page.clock.fastForward(45_000);
       await expect(page.getByRole('alert').filter({ hasText: 'طال تحميل الاستوديو' })).toBeVisible();
       await expect(optIn).toHaveCount(0);
+      await downloadSaved(page, 'مشروع متأخر', source);
+      expect(loads).toBe(1);
     } finally { release!(); }
     const editor = page.frameLocator('iframe[title="محرر OGraf Studio"]');
     await expect(editor.getByLabel('اسم المشروع')).toBeEnabled();
@@ -266,6 +281,68 @@ test('a late Studio listener can recover the initial session and saved bytes wit
     expect((await (await page.request.get(path)).json()).source).toBe(source);
     expect(errors).toEqual([]);
   } finally { await close(); }
+});
+
+test('private saved projects and sets download with Studio disabled without replacing unsaved work', async ({ browser }) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const headers = { 'X-NRCS-Client': 'web' };
+  const settings = '/api/v1/graphics-studio/settings';
+  const initial = await (await page.request.get(settings)).json();
+  const configure = (enabled: boolean, revision: number) => page.request.put(settings, { headers, data: {
+    revision, enabled, certificationEnabled: false, studioUrl: studio,
+  } });
+  let disabledRevision: number | undefined;
+  try {
+    const small = JSON.stringify({ id: 'recover', name: 'المشروع المحفوظ', mainCompositionId: 'one', compositions: [{ id: 'one' }] });
+    const large = Buffer.from(JSON.stringify({ ...JSON.parse(small), name: 'المشروع الكبير', media: 'A'.repeat(1024 * 1024) }));
+    const native = JSON.stringify({ name: 'قالب الأرشيف', schemaVersion: 1, aspectRatio: '16:9',
+      layers: [{ id: 'shape', kind: 'shape', color: '#ffffff', width: 320, height: 48, x: 10, y: 20, startMs: 0, endMs: 1000 }] });
+    const zip = new JSZip();
+    const templatePath = 'templates/one.ogs';
+    zip.file(templatePath, small);
+    zip.file('manifest.json', JSON.stringify({ format: 'ograf-template-set', schemaVersion: 6,
+      id: 'recover-set', name: 'مجموعة التغطية', controls: [], assetSlots: [], assets: [], activeTemplateId: 'one',
+      templates: [{ id: 'one', name: 'المشروع المحفوظ', source: templatePath, projectId: 'recover',
+        sha256: createHash('sha256').update(small).digest('hex') }] }));
+    const set = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    for (const [id, source] of [['small', small], ['native', native]]) {
+      const result = await page.request.put(drafts + '/recover-' + id, { headers, data: { revision: 0, source } });
+      expect(result.status(), await result.text()).toBe(200);
+    }
+    for (const [id, data] of [['large', large], ['set', set]] as const) {
+      const result = await page.request.put(drafts + '/recover-' + id + '/project?revision=0', {
+        headers: { ...headers, 'Content-Type': 'application/octet-stream' }, data,
+      });
+      expect(result.status(), await result.text()).toBe(200);
+    }
+    const off = await configure(false, initial.revision);
+    expect(off.status(), await off.text()).toBe(200);
+    disabledRevision = (await off.json()).revision;
+    const writes: string[] = [];
+    page.on('request', request => {
+      if (request.method() !== 'GET' && request.url().includes(drafts)) writes.push(request.url());
+    });
+    await page.goto('/media/graphics-studio');
+    const name = page.getByLabel('اسم القالب', { exact: true });
+    await name.fill('عمل محلي لم أحفظه');
+    await expect(page.getByRole('button', { name: 'تنزيل النسخة المحفوظة · المشروع المحفوظ', exact: true })).toBeVisible({ timeout: 4_000 });
+    await downloadSaved(page, 'المشروع المحفوظ', small);
+    await downloadSaved(page, 'المشروع الكبير', large);
+    await downloadSaved(page, 'مجموعة التغطية', set);
+    await downloadSaved(page, 'قالب الأرشيف', native, '.madar.json');
+    const changed = await page.request.put(drafts + '/recover-small', { headers, data: { revision: 1, source: small } });
+    expect(changed.status()).toBe(200);
+    const extra: string[] = [];
+    page.on('download', file => extra.push(file.suggestedFilename()));
+    await page.getByRole('button', { name: 'تنزيل النسخة المحفوظة · المشروع المحفوظ', exact: true }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'تغيّرت مراجعة المسودة' })).toBeVisible();
+    await expect(page.locator('iframe[title="محرر OGraf Studio"]')).toHaveCount(0);
+    await expect(name).toHaveValue('عمل محلي لم أحفظه');
+    expect([...extra, ...writes, ...errors]).toEqual([]);
+  } finally {
+    if (disabledRevision !== undefined) await configure(initial.enabled, disabledRevision);
+    await close();
+  }
 });
 
 test('legacy Studio needs operator opt-in and an authenticated change before a bounded manual save', async ({ browser }) => {

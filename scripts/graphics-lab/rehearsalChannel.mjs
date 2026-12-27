@@ -1,4 +1,47 @@
-import { openBus, heartbeat, stale, recent, layerRevision } from './rehearsalStage.mjs';
+import { openBus, heartbeat, stale, recent, layerRevision, cueIdentity } from './rehearsalStage.mjs';
+
+function setupHistory(cues, designs, restore) {
+  const host = window.madarLayout;
+  if (!host?.readHistory) return;
+  document.querySelector('.workspace-heading p').textContent = 'مدار · التشغيل يدوي. لا تغيّر الحقول المحفوظة محليًا ملف الحزمة.';
+  const details = document.getElementById('history');
+  const status = document.getElementById('history-state');
+  const events = document.getElementById('history-events');
+  const button = document.getElementById('history-restore');
+  const labels = { play: 'دخول', next: 'انتقال', update: 'تحديث', stop: 'خروج', cut: 'قطع', 'cut-all': 'قطع الجميع' };
+  let rows = [], blocked = false;
+  function valid(row) {
+    if (row.action === 'cut-all') return true;
+    const cue = cues[row.index];
+    if (!cue || cue.layer !== row.layer || cueIdentity(cue) !== row.identity) return false;
+    if (row.step == null) return !row.values;
+    const design = designs[cue.file];
+    return row.step < design.stepCount && row.values && typeof row.values === 'object' &&
+      Object.entries(row.values).every(([key, value]) => typeof value === 'string' && value.length <= 250 &&
+        design.fields.some(field => field.key === key));
+  }
+  const selected = () => rows[events.selectedIndex];
+  const update = () => { button.disabled = blocked || !selected()?.values; };
+  async function read() {
+    const result = await host.readHistory().catch(() => undefined);
+    rows = result?.ok ? result.events.filter(valid) : [];
+    details.hidden = false;
+    events.hidden = button.hidden = !rows.length;
+    status.textContent = !result?.ok ? 'تعذّر فتح السجل المشفّر. التشغيل متاح دون حفظ السجل.' :
+      !rows.length ? 'لا توجد أوامر محفوظة لهذه الحزمة.' :
+      'سجل سابق لهذه الحزمة فقط. لا يصف الخرج الحالي، ولا تُعاد الأوامر.';
+    events.replaceChildren(...rows.map(row => new Option(
+      (row.previous ? 'جلسة سابقة' : 'هذه الجلسة') + ' · ' + new Date(row.time).toLocaleString('ar') +
+      ' · ' + labels[row.action] + (row.index == null ? '' : ' · الطبقة ' + row.layer + ' · الظهور ' + (row.index + 1)) +
+      (row.step == null ? '' : ' · الخطوة ' + (row.step + 1)))));
+    update();
+  }
+  button.onclick = () => { if (!button.disabled) restore(selected(), true, true); };
+  events.onchange = update;
+  host.onHistory(read);
+  void read();
+  return busy => { blocked = busy; update(); };
+}
 
 export function openChannel(cues, designs, restore) {
   const bus = openBus();
@@ -9,6 +52,7 @@ export function openChannel(cues, designs, restore) {
   const status = document.getElementById('program-state');
   const review = document.getElementById('review');
   const picker = document.getElementById('active-layer');
+  const history = setupHistory(cues, designs, restore);
   const button = action => panel.querySelector('[data-action="' + action + '"]');
   let target, lease, lastSeen, pending, current, preview, reviewed, problem, reconciling, transition, previewBusy;
   let layers = [], sequence = 0, displayed;
@@ -22,6 +66,7 @@ export function openChannel(cues, designs, restore) {
   function refresh() {
     const cue = current && cues[current.index];
     const waiting = !target || !!pending || !!transition;
+    history?.(waiting || !!previewBusy || !!reviewed);
     const conflict = occupied();
     const focus = transition ?? current;
     const revision = layerRevision(layers) + '/' + (transition?.revision ?? '');

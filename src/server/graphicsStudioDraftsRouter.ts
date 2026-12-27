@@ -346,8 +346,9 @@ export function graphicsStudioDraftsRouter(db: NewsroomDatabase, upstreamPilot =
     if (source.active.some(item => mediaRightsIssue(item) || item.rights?.origin === 'ONE_TIME' || item.rights?.expiresAt)) {
       return res.status(409).json({ error: 'يتطلب القالب مادة مسموحًا بإعادة استخدامها دون قيد زمني.' });
     }
-    if (record.sizeBytes <= 0 || record.sizeBytes > 20 * 1024 * 1024) {
-      return res.status(413).json({ error: 'اختر ملفًا لا يتجاوز ٢٠ ميغابايت.' });
+    const maxDesignSize = (asset.mediaType === 'IMAGE' ? 10 : 20) * 1024 * 1024;
+    if (!Number.isSafeInteger(record.sizeBytes) || record.sizeBytes <= 0 || record.sizeBytes > maxDesignSize) {
+      return res.status(413).json({ error: 'اختر صورة حتى ١٠ ميغابايت أو مقطع فيديو حتى ٢٠ ميغابايت.' });
     }
     res.json({ id: record.id, size: record.sizeBytes, mime: record.mimeType });
   });

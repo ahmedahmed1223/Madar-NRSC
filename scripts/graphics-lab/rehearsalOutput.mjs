@@ -1,5 +1,5 @@
 import { createStage } from './rehearsal.mjs';
-import { openBus, heartbeat, stale, recent, layerRevision } from './rehearsalStage.mjs';
+import { openBus, heartbeat, stale, recent, layerRevision, cueIdentity } from './rehearsalStage.mjs';
 
 const stageId = crypto.randomUUID();
 const bus = openBus();
@@ -41,6 +41,15 @@ async function start() {
   if (!response.ok) throw Error();
   const { output, independentOutput, cues, designs } = await response.json();
   if (!output) throw Error();
+  // Only the trusted output window records acknowledged actions. Never journal a preview or a failed command.
+  function record(action, index, current) {
+    if (!window.madarHistory) return;
+    try {
+      const cue = cues[index];
+      window.madarHistory.record(cue ? { action, index, layer: cue.layer, identity: cueIdentity(cue),
+        step: current?.step, values: current?.values } : { action });
+    } catch { /* Local history cannot interrupt output. */ }
+  }
   function release() {
     // Only the dedicated host keeps its verified stage alive without a controller.
     // Do not dispose, remount or reissue a command when replacing that window.
@@ -72,6 +81,7 @@ async function start() {
     if (action === 'cut-all') {
       if (pending || !stages.size || revision !== layerRevision(snapshot())) return reply(id, false);
       clear('stopped');
+      record(action);
       return reply(id, true);
     }
     const cue = Number.isSafeInteger(index) && cues[index];
@@ -84,6 +94,7 @@ async function start() {
       if (!existing || subject?.index !== index || revision !== subject.revision) return reply(id, false);
       remove(layer);
       setState(stages.size ? 'playing' : 'stopped');
+      record(action, index, current);
       return reply(id, true);
     }
     if (pending || !['play', 'update', 'next', 'stop'].includes(action) ||
@@ -104,6 +115,7 @@ async function start() {
           values: action === 'next' ? current.values : values };
       }
       setState(stages.size ? 'playing' : 'stopped');
+      record(action, index, item.current);
       reply(lease === data.lease ? id : undefined, true);
     } catch {
       if (pending?.revision !== id) return;

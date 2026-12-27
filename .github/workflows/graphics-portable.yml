@@ -41,6 +41,7 @@ jobs:
         with:
           node-version: '26.13.1'
       - run: npm ci
+      - run: node --test tools/ograf-windows/history.test.mjs
       - name: Download the pinned runtime and fixture without changing line endings
         shell: pwsh
         run: |
