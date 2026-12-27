@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link2, Monitor, RefreshCw } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Copy, Link2, Monitor, RefreshCw, Unlink } from 'lucide-react';
 import type { Bulletin, BulletinStory } from '../../shared/bulletins';
 import type { User } from '../../types';
 import { apiService } from '../../services/api';
@@ -10,12 +10,14 @@ import { assignGraphicsDevice, canManageGraphicsDevices, deviceTransportAllowed,
   registerGraphicsDevice, revokeGraphicsDevice, type GraphicsDevice } from '../../services/graphicsControlDevices';
 import { readOgrafPreview } from '../bulletins/OgrafReadinessPanel';
 import { rundownTimingIssue, selectOgrafStories } from '../bulletins/ografRundownReadiness';
+import { Badge } from '../common/Badge';
+import { action, control, primary, surface } from '../monitorRoom/styles';
 
 type Props = { user?: User; bulletin?: Bulletin; stories?: BulletinStory[] };
-const button = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 font-bold disabled:opacity-50';
-const secondary = button + ' border border-slate-300 hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800';
-const primary = button + ' bg-blue-700 text-white hover:bg-blue-800 dark:bg-blue-300 dark:text-slate-950';
-const input = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 dark:border-slate-600 dark:bg-slate-900';
+const label = 'grid min-w-0 grid-cols-1 gap-1 font-semibold text-slate-800';
+const input = control + ' block max-w-full truncate font-normal';
+const hint = 'text-xs leading-5 text-slate-600';
+const warning = 'rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900';
 const modeLabel = { lan: 'الشبكة المحلية', internet: 'الإنترنت' };
 
 export function GraphicsControlDevices(props: Props) {
@@ -30,6 +32,7 @@ function Devices({ bulletin, stories }: Props) {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [fingerprint, setFingerprint] = useState('');
+  const fingerprintHint = useId();
   const validPrint = /^[0-9a-f]{64}$/.test(fingerprint);
   const [mode, setMode] = useState<GraphicsDevice['mode']>('lan');
   const [busy, setBusy] = useState(false);
@@ -130,76 +133,116 @@ function Devices({ bulletin, stories }: Props) {
     }
   });
   return <section dir="rtl" aria-label="أجهزة كنترول الجرافيك" aria-busy={busy}
-    className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 text-start text-sm text-slate-800 [overflow-wrap:anywhere] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-    <div className="flex flex-wrap items-center gap-2">
-      <h3 className="flex grow items-center gap-2 font-bold"><Monitor size={18} aria-hidden />أجهزة كنترول الجرافيك</h3>
-      {secure && <button type="button" className={secondary} disabled={busy} onClick={() => void refresh()}>
-        <RefreshCw size={15} aria-hidden />تحديث الأجهزة</button>}
-      {secure && !adding && <button type="button" className={secondary} disabled={busy} onClick={() => setAdding(true)}>
-        <Link2 size={15} aria-hidden />ربط جهاز جديد</button>}
-    </div>
-    {secure && <p className="text-xs leading-5">هذه أجهزة حسابك في المحطة والقسم الحاليين. يستمر الربط دون تجديد رمز التسليم.</p>}
-    {!secure && <p>افتح مدار عبر HTTPS لإدارة الأجهزة. يقتصر HTTP على الجهاز نفسه في وضع الشبكة المحلية.</p>}
-    {adding && <fieldset disabled={busy} className="min-w-0 space-y-2 rounded-lg bg-slate-50 p-3 dark:bg-slate-800">
-      <legend className="font-bold">ربط دائم دون رمز مؤقت</legend>
-      <p>في إعدادات مشغّل ويندوز، أدخل عنوان مدار ثم انسخ البصمة العامة من المشغّل والصقها هنا.</p>
-      <p className="text-xs leading-5">عنوان مدار الحالي <bdi dir="ltr" className="select-all font-mono">{window.location.origin}</bdi>.
-        <button type="button" className={secondary + ' ms-2'} onClick={async()=>{
-          try { await navigator.clipboard.writeText(window.location.origin); setNotice('نُسخ عنوان مدار.'); }
-          catch { setNotice('حدّد العنوان المعروض وانسخه يدويًا.'); }
-        }}>نسخ عنوان مدار</button>
-        {' '}استخدم HTTPS على الشبكة والإنترنت. يقتصر HTTP على عنوان محلي مثل localhost عند تشغيل مدار والمشغّل على الجهاز نفسه.</p>
-      <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-        <label>اسم الجهاز<input className={input} maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label>
-        <label>نطاق الاتصال<select className={input} value={mode} onChange={e => setMode(e.target.value as GraphicsDevice['mode'])}>
-          <option value="lan">الشبكة المحلية فقط</option><option value="internet">عبر الإنترنت</option>
-        </select></label>
+    className={surface + ' midone-work-surface @container min-w-0 space-y-3 p-3 text-start text-sm leading-6 [overflow-wrap:anywhere]'}>
+    <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
+      <div className="min-w-0 grow basis-72">
+        <h3 className="flex items-center gap-2 text-base font-bold">
+          <Monitor size={18} className="shrink-0 text-blue-700" aria-hidden />أجهزة كنترول الجرافيك
+        </h3>
+        {secure && <p className={hint + ' mt-1'}>هذه أجهزة حسابك في المحطة والقسم الحاليين. يستمر الربط دون تجديد رمز التسليم.</p>}
       </div>
-      <p className="text-xs">{mode === 'lan' ? 'يقبل عناوين الشبكة الخاصة والجهاز نفسه فقط.' :
-        'يسمح باتصال الجهاز من الإنترنت أو الشبكة المحلية عبر HTTPS.'}</p>
-      <label className="block">البصمة العامة للجهاز<input className={input + ' font-mono text-xs'} autoComplete="off" spellCheck={false}
-        dir="ltr" aria-invalid={!!fingerprint && !validPrint} placeholder="64 خانة" value={fingerprint} onChange={e => setFingerprint(e.target.value.trim().toLowerCase())} /></label>
-      <div className="flex flex-wrap justify-between gap-2 text-xs" role="status">
-        <span>{validPrint ? 'صيغة البصمة صحيحة' : 'أدخل ٦٤ خانة من 0–9 وa–f دون فواصل.'}</span><bdi dir="ltr">{fingerprint.length}/64</bdi>
-      </div>
-      {!deviceTransportAllowed(mode) && <p role="alert">افتح مدار عبر HTTPS للربط عبر الإنترنت.</p>}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={!deviceTransportAllowed(mode) || !name.trim() || !validPrint}
-          className={primary} onClick={() => void register()}>تسجيل الجهاز</button>
-        <button type="button" className={secondary} onClick={() => setAdding(false)}>إغلاق</button>
+      {secure && <div className="flex w-full min-w-0 flex-wrap gap-2 @xl:w-auto">
+        <button type="button" className={action + ' grow @xl:grow-0'} disabled={busy} onClick={() => void refresh()}>
+          <RefreshCw size={16} aria-hidden />تحديث الأجهزة</button>
+        {!adding && <button type="button" className={action + ' grow @xl:grow-0'} disabled={busy} onClick={() => setAdding(true)}>
+          <Link2 size={16} aria-hidden />ربط جهاز جديد</button>}
+      </div>}
+    </header>
+    {!secure && <p className={warning}>افتح مدار عبر HTTPS لإدارة الأجهزة. يقتصر HTTP على الجهاز نفسه في وضع الشبكة المحلية.</p>}
+    {adding && <fieldset disabled={busy} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3 @2xl:p-4">
+      <legend className="px-1.5 font-bold">ربط دائم دون رمز مؤقت</legend>
+      <div className="flex min-w-0 flex-wrap gap-3 @2xl:gap-4">
+        <div className="min-w-0 grow basis-64 space-y-2 text-slate-700">
+          <p>في إعدادات مشغّل ويندوز، أدخل عنوان مدار ثم انسخ البصمة العامة من المشغّل والصقها هنا.</p>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div className="min-w-0 grow basis-44">
+              <p className={hint}>عنوان مدار الحالي</p>
+              <bdi dir="ltr" className="select-all font-mono text-sm text-slate-900">{window.location.origin}</bdi>
+            </div>
+            <button type="button" className={action} onClick={async()=>{
+              try { await navigator.clipboard.writeText(window.location.origin); setNotice('نُسخ عنوان مدار.'); }
+              catch { setNotice('حدّد العنوان المعروض وانسخه يدويًا.'); }
+            }}><Copy size={16} aria-hidden />نسخ عنوان مدار</button>
+          </div>
+          <p className={hint}>استخدم HTTPS على الشبكة والإنترنت. يقتصر HTTP على عنوان محلي مثل <bdi dir="ltr">localhost</bdi> عند تشغيل مدار والمشغّل على الجهاز نفسه.</p>
+        </div>
+        <div className="min-w-0 grow-[2] basis-96 space-y-2">
+          <div className="grid min-w-0 gap-2 @sm:grid-cols-2">
+            <label className={label}>اسم الجهاز<input className={input} maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label>
+            <label className={label}>نطاق الاتصال<select className={input} value={mode} onChange={e => setMode(e.target.value as GraphicsDevice['mode'])}>
+              <option value="lan">الشبكة المحلية فقط</option><option value="internet">عبر الإنترنت</option>
+            </select></label>
+          </div>
+          <p className={hint}>{mode === 'lan' ? 'يقبل عناوين الشبكة الخاصة والجهاز نفسه فقط.' :
+            'يسمح باتصال الجهاز من الإنترنت أو الشبكة المحلية عبر HTTPS.'}</p>
+          <label className={label}>البصمة العامة للجهاز<input className={input + ' font-mono text-sm aria-invalid:border-rose-600'} autoComplete="off" spellCheck={false}
+            dir="ltr" aria-describedby={fingerprintHint} aria-invalid={!!fingerprint && !validPrint} placeholder="64 خانة" value={fingerprint}
+            onChange={e => setFingerprint(e.target.value.trim().toLowerCase())} /></label>
+          <div id={fingerprintHint} className="flex flex-wrap justify-between gap-2 text-xs leading-5" role="status">
+            <span className={validPrint ? 'text-emerald-800' : fingerprint ? 'text-rose-800' : 'text-slate-600'}>
+              {validPrint ? 'صيغة البصمة صحيحة' : 'أدخل ٦٤ خانة من 0–9 وa–f دون فواصل.'}
+            </span>
+            <bdi dir="ltr" className="font-mono tabular-nums text-slate-700">{fingerprint.length}/64</bdi>
+          </div>
+          {!deviceTransportAllowed(mode) && <p role="alert" className={warning}>افتح مدار عبر HTTPS للربط عبر الإنترنت.</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={!deviceTransportAllowed(mode) || !name.trim() || !validPrint}
+              className={primary} onClick={() => void register()}>تسجيل الجهاز</button>
+            <button type="button" className={action} onClick={() => setAdding(false)}>إغلاق</button>
+          </div>
+        </div>
       </div>
     </fieldset>}
-    {!!items.length && <label className="block">جهاز الكنترول<select className={input} disabled={busy} value={id}
-      onChange={e => { setId(e.target.value); setNotice(''); setError(''); }}>
-      <option value="">اختر الجهاز</option>
-      {items.map(d => <option key={d.id} value={d.id}>{d.name} · {modeLabel[d.mode]} · {d.fingerprint.slice(-8)}</option>)}
-    </select></label>}
+    {!!items.length && <div className="flex min-w-0 flex-wrap items-center gap-2 @2xl:gap-5">
+      <label className={label + ' grow basis-72'}>جهاز الكنترول<select className={input} disabled={busy} value={id}
+        onChange={e => { setId(e.target.value); setNotice(''); setError(''); }}>
+        <option value="">اختر الجهاز</option>
+        {items.map(d => <option key={d.id} value={d.id}>{d.name} · {modeLabel[d.mode]} · {d.fingerprint.slice(-8)}</option>)}
+      </select></label>
+      {selected && <dl className="flex min-w-0 grow basis-80 flex-wrap gap-x-6 gap-y-2">
+        <div className="min-w-0 grow basis-36">
+          <dt className={hint}>آخر اتصال مسجّل</dt>
+          <dd className="font-semibold tabular-nums"><bdi>{selected.lastSeenAt ? new Date(selected.lastSeenAt).toLocaleString('ar') : 'لم يتصل بعد'}</bdi></dd>
+        </div>
+        <div className="min-w-0 grow basis-36">
+          <dt className={hint}>النشرة المعيّنة</dt>
+          <dd className="font-semibold"><bdi>{selected.bulletinTitle || (selected.bulletinId ? 'نشرة مرتبطة' : 'لا توجد')}</bdi></dd>
+        </div>
+      </dl>}
+    </div>}
     {selected && <>
-      <p className="flex flex-wrap gap-2">
-        <strong>{selected.connected ? 'متصل' : selected.connected === false ? 'بانتظار الاتصال' : 'حالة الاتصال غير مؤكّدة'}</strong>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-slate-700">
+        <Badge variant={selected.connected ? 'success' : selected.connected === false ? 'default' : 'warning'}>
+          {selected.connected ? 'متصل' : selected.connected === false ? 'بانتظار الاتصال' : 'حالة الاتصال غير مؤكّدة'}
+        </Badge>
         {selected.connected && selected.state && <>
-          <span>{selected.state.current ? 'النسخة الحالية' : 'نسخة سابقة لدى المشغّل'}</span>
-          <span>{selected.state.mode === 'output' ? 'تشغيل محلي' : 'معاينة'}</span>
-          {!!selected.state.layers.length && <span>الطبقات · <bdi>{selected.state.layers.join('، ')}</bdi></span>}
-          <span className="text-xs">حالة المشغّل لا تؤكد البث.</span>
+          <span className={selected.state.current ? '' : 'font-semibold text-amber-800'}>
+            {selected.state.current ? 'النسخة الحالية' : 'نسخة سابقة لدى المشغّل'}
+          </span>
+          <span className="font-semibold">{selected.state.mode === 'output' ? 'تشغيل محلي' : 'معاينة'}</span>
+          {!!selected.state.layers.length && <span>الطبقات · <bdi className="tabular-nums">{selected.state.layers.join('، ')}</bdi></span>}
+          <span className={hint}>حالة المشغّل لا تؤكد البث.</span>
         </>}
-      </p>
-      <p>آخر اتصال مسجّل · <bdi>{selected.lastSeenAt ? new Date(selected.lastSeenAt).toLocaleString('ar') : 'لم يتصل بعد'}</bdi>
-        {' '}· النشرة المعيّنة · <strong><bdi>{selected.bulletinTitle || (selected.bulletinId ? 'نشرة مرتبطة' : 'لا توجد')}</bdi></strong></p>
-      <details><summary className="cursor-pointer text-xs font-bold">مراجعة البصمة العامة</summary>
-        <bdi dir="ltr" className="select-all font-mono text-xs">{selected.fingerprint}</bdi></details>
-      {stories && !bulletin && <p>اختر نشرة من قائمة المحطة لتعيينها للجهاز.</p>}
-      {bulletin && (!approved.length || timing) && <p>{timing || 'اعتمد قصة بجرافيك ظاهر قبل التعيين.'}</p>}
-      {!deviceTransportAllowed(selected.mode) && <p>افتح مدار عبر HTTPS لإدارة جهاز الإنترنت.</p>}
-      <fieldset disabled={busy || !deviceTransportAllowed(selected.mode)} className="flex min-w-0 flex-wrap gap-2">
-        {stories && <button type="button" className={primary} disabled={!bulletin || !approved.length || !!timing || bulletin.id === selected.bulletinId}
-          onClick={() => void change(selected, 'assign')}>{bulletin && bulletin.id === selected.bulletinId ? 'النشرة معيّنة لهذا الجهاز' : 'تعيين النشرة للجهاز'}</button>}
-        {selected.bulletinId && <button type="button" className={secondary} onClick={() => void change(selected, 'detach')}>فك تعيين النشرة</button>}
-        <button type="button" className={button + ' text-rose-700 dark:text-rose-300'} onClick={() => void change(selected, 'revoke')}>إلغاء ربط الجهاز</button>
-      </fieldset>
+        <details className="min-w-0 max-w-full @xs:ms-auto">
+          <summary className="min-h-11 cursor-pointer rounded-lg py-2.5 text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600">مراجعة البصمة العامة</summary>
+          <bdi dir="ltr" className="block select-all break-all rounded-lg bg-slate-50 px-3 py-2 text-start font-mono text-xs">{selected.fingerprint}</bdi>
+        </details>
+      </div>
+      <div className="space-y-2 border-t border-slate-200 pt-3">
+        {stories && !bulletin && <p className="text-slate-600">اختر نشرة من قائمة المحطة لتعيينها للجهاز.</p>}
+        {bulletin && (!approved.length || timing) && <p className={warning}>{timing || 'اعتمد قصة بجرافيك ظاهر قبل التعيين.'}</p>}
+        {!deviceTransportAllowed(selected.mode) && <p className={warning}>افتح مدار عبر HTTPS لإدارة جهاز الإنترنت.</p>}
+        <fieldset disabled={busy || !deviceTransportAllowed(selected.mode)} className="flex min-w-0 flex-wrap gap-2">
+          {stories && <button type="button" className={primary + ' w-full @xl:w-auto'} disabled={!bulletin || !approved.length || !!timing || bulletin.id === selected.bulletinId}
+            onClick={() => void change(selected, 'assign')}>{bulletin && bulletin.id === selected.bulletinId ? 'النشرة معيّنة لهذا الجهاز' : 'تعيين النشرة للجهاز'}</button>}
+          {selected.bulletinId && <button type="button" className={action + ' grow @xl:grow-0'} onClick={() => void change(selected, 'detach')}>فك تعيين النشرة</button>}
+          <button type="button" className="inline-flex min-h-11 grow items-center justify-center gap-2 rounded-lg px-3 py-2 font-semibold text-rose-700 hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-rose-600 disabled:opacity-50 @xl:ms-auto @xl:grow-0"
+            onClick={() => void change(selected, 'revoke')}><Unlink size={16} aria-hidden />إلغاء ربط الجهاز</button>
+        </fieldset>
+      </div>
     </>}
-    {busy && <p role="status">جارٍ التحقّق…</p>}
-    {error && <p role="alert" className="text-rose-700 dark:text-rose-300">{error}</p>}
-    {notice && <p role="status" className="text-emerald-700 dark:text-emerald-300">{notice}</p>}
+    {busy && <p role="status" className="text-slate-600">جارٍ التحقّق…</p>}
+    {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-800">{error}</p>}
+    {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-800">{notice}</p>}
   </section>;
 }

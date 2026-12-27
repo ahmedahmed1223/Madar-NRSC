@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { ListVideo, MonitorPlay, RefreshCw, TvMinimal } from 'lucide-react';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
@@ -10,6 +11,9 @@ import { OgrafCueList, useOgrafNames } from '../bulletins/OgrafRundownSummary';
 import { selectOgrafStories, storyCues } from '../bulletins/ografRundownReadiness';
 import { canOpenGraphicsControl } from './graphicsStudioNavigation';
 import { GraphicsControlDevices } from './GraphicsControlDevices';
+import { canManageGraphicsDevices } from '../../services/graphicsControlDevices';
+import { Badge } from '../common/Badge';
+import { action, control, surface } from '../monitorRoom/styles';
 
 export function GraphicsControlWorkspace({ user }: { user: User }) {
   useLiveData(['bulletins', 'bulletinStories', 'roles', 'settings', 'users']);
@@ -21,6 +25,7 @@ export function GraphicsControlWorkspace({ user }: { user: User }) {
 }
 
 function StationRundown({ station, scope, user }: { station: string; scope: string; user: User }) {
+  const selectorId = useId();
   const [id, setId] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -28,6 +33,7 @@ function StationRundown({ station, scope, user }: { station: string; scope: stri
     (b.ownerStationId == null || b.ownerStationId === station))
     .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || (b.startTime ?? '').localeCompare(a.startTime ?? ''));
   const bulletin = bulletins.find(b => b.id === id);
+  const status = BULLETIN_STATUSES.find(s => s.id === bulletin?.status)?.name;
   const ready = bulletin && dataStore.collectionContextComplete('bulletins', id);
   const stories = ready ? apiService.getBulletinStories(id) : [];
   const approved = ready ? selectOgrafStories(bulletin, stories) : [];
@@ -43,39 +49,78 @@ function StationRundown({ station, scope, user }: { station: string; scope: stri
     } catch { setError('تعذّر تحميل النشرات. تحقّق من الاتصال وصلاحية الوصول.'); }
     finally { setLoading(false); }
   };
-  const button = 'min-h-11 rounded-lg border border-slate-300 px-3 font-bold text-blue-800 dark:border-slate-600 dark:text-blue-300';
-  return <section dir="rtl" aria-label="كنترول جرافيك مدار" className="min-w-0 space-y-4 text-start text-sm text-slate-800 dark:text-slate-100">
-    <header>
-      <h1 className="text-lg font-bold">كنترول النشرات</h1>
-      <p className="mt-1 text-slate-600 dark:text-slate-300">اختر نشرة لتنزيل المشغّل ومراجعة ترتيب الجرافيك وتسليمه للبروفة. لا يبدأ البث من هذه الصفحة.</p>
+  const devices = canManageGraphicsDevices(user);
+  const panel = surface + ' midone-work-surface min-w-0 space-y-3 p-3 sm:p-4';
+  return <section dir="rtl" aria-label="كنترول جرافيك مدار" className="@container/desk min-w-0 space-y-3 text-start text-sm text-slate-900">
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <h1 className="flex items-center gap-2 text-xl font-bold sm:text-2xl">
+        <MonitorPlay aria-hidden size={22} className="text-blue-700" />كنترول النشرات
+      </h1>
+      <Badge variant="primary">بروفة فقط</Badge>
+      <p className="text-xs leading-5 text-slate-600">راجع الجرافيك وسلّمه للمشغّل. لا يبدأ البث من هذه الصفحة.</p>
     </header>
-    <div className="flex flex-wrap items-end gap-3">
-      <label className="min-w-0 grow basis-64 font-bold">نشرات المحطة
-        <select value={bulletin?.id ?? ''} disabled={loading} onChange={e => void load(e.target.value)}
-          className="mt-1 block min-h-11 w-full truncate rounded-lg border border-slate-300 bg-white px-2 dark:border-slate-600 dark:bg-slate-900">
-          <option value="">{bulletins.length ? 'اختر نشرة لمراجعة الجرافيك المعتمد' : 'لا توجد نشرات متاحة'}</option>
-          {bulletins.map(b => <option key={b.id} value={b.id}>{b.title} · {b.date} · {b.startTime} · {BULLETIN_STATUSES.find(s => s.id === b.status)?.name}</option>)}
-        </select>
-      </label>
-      {dataStore.collectionHasMore('bulletins') && <button type="button" disabled={loading} className={button}
-        onClick={() => void load()}>تحميل المزيد من النشرات</button>}
+    <div className={'grid min-w-0 grid-cols-1 items-start gap-3 ' + (devices ? '@min-[56rem]/desk:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]' : '')}>
+      <div className="min-w-0 space-y-3">
+        <div className={panel}>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-0 grow basis-64">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor={selectorId} className="flex items-center gap-2 text-base font-bold">
+                  <TvMinimal aria-hidden size={18} className="text-blue-700" />نشرات المحطة
+                </label>
+                {bulletin && <span id={selectorId + '-status'} className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                  <bdi dir="ltr" className="tabular-nums">{[bulletin.date, bulletin.startTime].filter(Boolean).join(' · ')}</bdi>
+                  {status && <Badge>{status}</Badge>}
+                </span>}
+              </div>
+              <select id={selectorId} aria-describedby={bulletin ? selectorId + '-status' : undefined} value={bulletin?.id ?? ''} disabled={loading} onChange={e => void load(e.target.value)}
+                className={control + ' block truncate font-medium'}>
+                <option value="">{bulletins.length ? 'اختر نشرة لمراجعة الجرافيك المعتمد' : 'لا توجد نشرات متاحة'}</option>
+                {bulletins.map(b => <option key={b.id} value={b.id}>
+                  {b.id === id ? b.title : [b.title, b.date, b.startTime, BULLETIN_STATUSES.find(s => s.id === b.status)?.name].filter(Boolean).join(' · ')}
+                </option>)}
+              </select>
+            </div>
+            {dataStore.collectionHasMore('bulletins') && <button type="button" disabled={loading} className={action}
+              onClick={() => void load()}>تحميل المزيد من النشرات</button>}
+          </div>
+          {loading && <p role="status">جارٍ تحميل بيانات النشرات…</p>}
+          {error && <p role="alert" className="text-red-700">{error}</p>}
+          {bulletin && !ready && !loading && <button type="button" className={action} onClick={() => void load(id)}>
+            <RefreshCw aria-hidden size={16} />إعادة تحميل النشرة
+          </button>}
+          {!bulletin && !error && !loading && <p className="text-sm leading-6 text-slate-600">
+            {bulletins.length ? 'بعد اختيار النشرة يمكنك معاينة القصص المعتمدة وتنزيل ملف الكنترول وبرنامج ويندوز.' : 'تظهر هنا نشرات محطتك التي تملك صلاحية عرضها.'}
+          </p>}
+        </div>
+        {bulletin && ready && <div key={id} className="min-w-0 space-y-3">
+          <div className={panel}>
+            <h2 className="flex items-center gap-2 text-base font-bold">
+              <ListVideo aria-hidden size={18} className="text-blue-700" />ترتيب الجرافيك
+            </h2>
+            <OgrafReadinessPanel bulletin={bulletin} stories={stories} {...names} />
+            {!!approved.length && <ol aria-label="القصص المعتمدة بجرافيك ظاهر" className="divide-y divide-slate-200 border-t border-slate-200">
+              {approved.map((story, index) => {
+                const cues = storyCues(story).filter(cue => !cue.hidden);
+                return <li key={story.id}>
+                  <details onToggle={event => { if (event.currentTarget.open) names.loadNames(); }}>
+                    <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-lg px-1 py-2 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-500 [&::-webkit-details-marker]:hidden">
+                      <span className="min-w-7 shrink-0 rounded-md bg-slate-100 px-1 py-1 text-center text-xs font-bold tabular-nums text-slate-700">{index + 1}</span>
+                      <bdi className="min-w-0 grow font-bold [overflow-wrap:anywhere]">{story.slug}</bdi>
+                      <Badge variant="primary" className="shrink-0">الظهورات {cues.length}</Badge>
+                    </summary>
+                    <div className="rounded-lg bg-slate-50 p-2 leading-6">
+                      <OgrafCueList cues={cues} names={names.names} previewScope={names.previewScope} duration={story.clipSeconds || story.manualSeconds} />
+                    </div>
+                  </details>
+                </li>;
+              })}
+            </ol>}
+          </div>
+          <OgrafControlDownloads bulletin={bulletin} stories={stories} workspace />
+        </div>}
+      </div>
+      <GraphicsControlDevices user={user} bulletin={ready ? bulletin : undefined} stories={stories} />
     </div>
-    {loading && <p role="status">جارٍ تحميل بيانات النشرات…</p>}
-    {error && <p role="alert" className="text-rose-700 dark:text-rose-300">{error}</p>}
-    {bulletin && !ready && !loading && <button type="button" className={button} onClick={() => void load(id)}>إعادة تحميل النشرة</button>}
-    <GraphicsControlDevices user={user} bulletin={ready ? bulletin : undefined} stories={stories} />
-    {bulletin && ready && <div key={id} className="min-w-0 space-y-3">
-      <OgrafControlDownloads bulletin={bulletin} stories={stories} />
-      <OgrafReadinessPanel bulletin={bulletin} stories={stories} {...names} />
-      {!!approved.length && <ol aria-label="القصص المعتمدة بجرافيك ظاهر" className="divide-y divide-slate-200 dark:divide-slate-700">
-        {approved.map((story, index) => <li key={story.id}>
-          <details className="py-2" onToggle={event => { if (event.currentTarget.open) names.loadNames(); }}>
-            <summary className="cursor-pointer py-2 font-bold [overflow-wrap:anywhere]">{index + 1} · <bdi>{story.slug}</bdi></summary>
-            <OgrafCueList cues={storyCues(story).filter(cue => !cue.hidden)} names={names.names} previewScope={names.previewScope}
-              duration={story.clipSeconds || story.manualSeconds} />
-          </details>
-        </li>)}
-      </ol>}
-    </div>}
   </section>;
 }
