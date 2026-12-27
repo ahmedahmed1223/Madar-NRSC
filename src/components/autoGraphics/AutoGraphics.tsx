@@ -1,15 +1,17 @@
 import { useState, useEffect, useRef, useMemo, type RefObject } from 'react';
-import { Undo2, Redo2, Sparkles, ClipboardCheck, PanelsTopLeft, Clapperboard, ChevronLeft, ChevronRight, FolderOpen, Download, Maximize, Pause, Play, RotateCcw, Save, SlidersHorizontal } from 'lucide-react';
+import { Undo2, Redo2, Sparkles, ClipboardCheck, PanelsTopLeft, Clapperboard, ChevronLeft, ChevronRight, FolderOpen, Download, Maximize2, Pause, Play, RotateCcw, Save, SquareDashed, SlidersHorizontal } from 'lucide-react';
 import { sample, captionFor, projectSchema, sceneKinds, sizes, timeline, type Project } from './project';
 import { StoryboardAssistant } from './StoryboardAssistant';
 import { videoReview } from './storyboardPlan';
 import { slideStyleLabels, slideStyles, type SlidePreset } from './slideStyle';
 import { Scenes } from './Scenes';
+import { SceneOrganizer } from './SceneOrganizer';
 import { Frames } from './Frames';
 import { VideoDelivery } from './VideoDelivery';
 import { DataPanel } from './DataPanel';
 import { AudioPanel } from './AudioPanel';
 import { drawFrame } from './draw';
+import { colorWarning, videoPalette } from './appearance';
 import { download, format, play, voiceDuration, type Tracks } from './transport';
 import { AudioWave } from './AudioWave';
 import { audioProject, readProject } from './projectFile';
@@ -17,20 +19,26 @@ import { mayUseAudio } from './libraryAudio';
 import './autoGraphics.css';
 import './visualStudio.css';
 import { confirmDialog } from '../../services/dialogs';
+import { isEditingTarget, matchesShortcutKey } from '../../shared/keyboard';
 
 const clock = (t: number) => new Date(t * 1000).toISOString().slice(14, 22);
+type HistoryEntry = { project: Project; time: number };
 export default function AutoGraphics({ graphicsLeave, userId }: { userId:string; graphicsLeave: RefObject<(() => Promise<boolean>) | null> }) {
   const [project, setProject] = useState(sample);
   const [opened,setOpened] = useState(0);
   const preference='madar.video.layout.'+userId;
   const [advanced,setAdvanced]=useState(()=>{try{return localStorage.getItem(preference)==='advanced';}catch{return false;}});
   const [assistant,setAssistant]=useState<number|'all'>();
+  const [assistantDirty, setAssistantDirty] = useState(false);
   const [generating,setGenerating]=useState(false);
   const [review,setReview]=useState(false);
   const [scale,setScale]=useState(1);
+  const [guides, setGuides] = useState(false);
+  const palette = videoPalette(project);
+  const contrast = useMemo(() => colorWarning(project), [project]);
   const problems=useMemo(()=>videoReview(project),[project]);
-  const undo=useRef<Project[]>([]);
-  const redo=useRef<Project[]>([]);
+  const undo=useRef<HistoryEntry[]>([]);
+  const redo=useRef<HistoryEntry[]>([]);
   const lastEdit=useRef({key:'',at:0});
   const workspace=useRef<HTMLDivElement>(null);
   function changeMode(next:boolean) {
@@ -72,7 +80,7 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
   }, [library,tracks]);
   const outside = !!tracks.voice && (project.voiceStart ?? 0) >= project.duration;
   const changed = project !== saved || tracks.voice !== savedTracks.voice || tracks.music !== savedTracks.music;
-  const dirty = changed || locked || exporting;
+  const dirty = changed || locked || exporting || assistantDirty;
   const position = Math.min(1, Math.max(0, time / Math.max(project.duration, 1)));
   const shotIndex = shots.findIndex(({ start, end }, i) => time >= start && (time < end || i === shots.length - 1));
   const narration = Math.min(project.duration, project.voiceStart ?? 0);
@@ -103,10 +111,21 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     stop();
     setTime(t);
   }
+  function clearAssistant() {
+    setAssistant(undefined);
+    setAssistantDirty(false);
+  }
+  async function closeAssistant() {
+    if (generating) return;
+    if (assistantDirty && !await confirmDialog({ title: 'تجاهل مسودة مساعد الشرائح؟',
+      message: 'لم تُطبّق المسودة على الفيديو. سيؤدي الإغلاق إلى فقدان النص والمقترحات في المساعد.',
+      confirmLabel: 'تجاهل المسودة', cancelLabel: 'البقاء هنا', danger: true, focusCancel: true })) return;
+    clearAssistant();
+  }
   function remember(key='') {
     const at=Date.now();
     if (!key || key!==lastEdit.current.key || at-lastEdit.current.at>650 || project===saved) {
-      undo.current=[...undo.current.slice(-19),project];
+      undo.current=[...undo.current.slice(-19), { project, time }];
     }
     lastEdit.current={key,at};redo.current=[];
   }
@@ -114,14 +133,15 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     if (locked || exporting) return;
     const previous=(forward ? redo : undo).current.pop();
     if (!previous) return;
-    (forward ? undo : redo).current.push(project);
+    (forward ? undo : redo).current.push({ project, time });
     lastEdit.current={key:'',at:0};
-    stop();setRendered(undefined);setTime(previous.duration*position);
-    setProject(previous);setOpened(x=>x+1);setNotice('');setAssistant(undefined);
+    stop();setRendered(undefined);setTime(previous.time);
+    setProject(previous.project);setOpened(x=>x+1);setNotice('');
+    if (!assistantDirty) clearAssistant();
   }
-  function update(patch: Partial<Project>) {
+  function update(patch: Partial<Project>, historyKey?: string) {
     const [first,...more]=Object.keys(patch);
-    remember(more.length||first==='shots'?'':first);
+    remember(historyKey ?? (more.length||first==='shots'?'':first));
     stop();
     setRendered(undefined);
     setNotice('');
@@ -140,12 +160,13 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
   }, []);
   useEffect(() => {
     if (!dirty) return;
-    graphicsLeave.current = () => delivering ? Promise.resolve(false) : confirmDialog({ title: 'مغادرة الفيديو؟', message: 'ستفقد التعديلات والصوت المحلي غير المحفوظ.',
+    graphicsLeave.current = () => delivering ? Promise.resolve(false) : confirmDialog({ title: 'مغادرة الفيديو؟',
+      message: assistantDirty ? 'ستفقد مسودة المساعد وأي تعديلات وصوت محلي لم تحفظها.' : 'ستفقد التعديلات والصوت المحلي غير المحفوظ.',
       confirmLabel: 'مغادرة الفيديو', cancelLabel: 'البقاء هنا', danger: true, focusCancel: true });
     const guard = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
     window.addEventListener('beforeunload', guard);
     return () => { graphicsLeave.current = null; window.removeEventListener('beforeunload', guard); };
-  }, [graphicsLeave, dirty, delivering]);
+  }, [graphicsLeave, dirty, delivering, assistantDirty]);
   function start(render: boolean) {
     if (!parsed.success || !canvas.current || locked || exporting || outside) return;
     if (!mayUseAudio(tracks,project.duration)) {
@@ -168,7 +189,8 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     });
   }
   async function open(file: File) {
-    if (dirty && !await confirmDialog({ title: 'استبدال الفيديو الحالي؟', message: 'سيحلّ المشروع المختار ومساراته الصوتية محل التعديلات الحالية.',
+    if (dirty && !await confirmDialog({ title: 'استبدال الفيديو الحالي؟',
+      message: 'سيحلّ المشروع المختار ومساراته الصوتية محل التعديلات الحالية.' + (assistantDirty ? ' ستفقد مسودة المساعد أيضًا.' : ''),
       confirmLabel: 'فتح المشروع', cancelLabel: 'إلغاء', danger: true, focusCancel: true })) return;
     stop();
     setBusy(true);
@@ -177,7 +199,7 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
       setRendered(undefined);
       setTracks(audio);
       setSavedTracks(audio);
-      undo.current=[];redo.current=[];setAssistant(undefined);setProject(next);
+      undo.current=[];redo.current=[];clearAssistant();setProject(next);
       setOpened(id => id+1);
       setSaved(next);
       setTime(next.duration / 2);
@@ -185,7 +207,28 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     } catch { setNotice('تعذّر فتح المشروع أو قراءة صوته. بقي المشروع الحالي دون تغيير.'); }
     finally { setBusy(false); }
   }
-  return <div ref={workspace} dir="rtl" className={'ag-work '+(advanced?'ag-advanced':'ag-simple')}>
+  return <div ref={workspace} dir="rtl" className={'ag-work '+(advanced?'ag-advanced':'ag-simple')} onKeyDown={event => {
+    if (locked || exporting || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
+        isEditingTarget(event.target) || document.querySelector('[role=dialog], [role=alertdialog], dialog[open]')) return;
+    if (event.ctrlKey || event.metaKey) {
+      const z = matchesShortcutKey(event.nativeEvent, 'z');
+      if (!z && (event.shiftKey || !matchesShortcutKey(event.nativeEvent, 'y'))) return;
+      event.preventDefault();
+      if (!event.repeat) restore(!z || event.shiftKey);
+      return;
+    }
+    const strip = sceneStrip.current;
+    if (event.shiftKey || !strip || !(event.target instanceof HTMLButtonElement) || event.target.parentElement !== strip) return;
+    const i = Array.from(strip.children).indexOf(event.target);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? shots.length - 1 :
+      event.key === 'ArrowRight' ? i + 1 : event.key === 'ArrowLeft' ? i - 1 : undefined;
+    if (next === undefined) return;
+    event.preventDefault();
+    if (shots[next]) {
+      seek((shots[next].start + shots[next].end) / 2);
+      (strip.children[next] as HTMLButtonElement).focus({ preventScroll: true });
+    }
+  }}>
     <div className="ag-row ag-head">
       <h1>الجرافيك الآلي</h1>
       <span className="ag-tagline">حوّل خبرًا أو أرقامًا أو صورًا إلى فيديو</span>
@@ -214,12 +257,12 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
         <button type="button" aria-pressed={advanced} onClick={()=>changeMode(true)}><Clapperboard size={16}/>متقدّم</button>
       </div>
       <div className="ag-actions">
-        <button type="button" title="تراجع عن آخر تعديل للمشاهد والبيانات" aria-label="تراجع" disabled={!undo.current.length||locked||exporting} onClick={()=>restore(false)}><Undo2 size={17}/></button>
-        <button type="button" title="إعادة التعديل" aria-label="إعادة التعديل" disabled={!redo.current.length||locked||exporting} onClick={()=>restore(true)}><Redo2 size={17}/></button>
+        <button type="button" title="تراجع عن آخر تعديل للمشاهد والبيانات · Ctrl+Z" aria-keyshortcuts="Control+z Meta+z" aria-label="تراجع" disabled={!undo.current.length||locked||exporting} onClick={()=>restore(false)}><Undo2 size={17}/></button>
+        <button type="button" title="إعادة التعديل · Ctrl+Shift+Z" aria-keyshortcuts="Control+Shift+z Meta+Shift+z Control+y" aria-label="إعادة التعديل" disabled={!redo.current.length||locked||exporting} onClick={()=>restore(true)}><Redo2 size={17}/></button>
       </div>
       <button type="button" title="فحص الفيديو" aria-label="فحص الفيديو" aria-expanded={review} onClick={()=>setReview(!review)}><ClipboardCheck size={16}/><span>فحص الفيديو</span>{problems.length?' '+problems.length:''}</button>
       <button title="مساعد الشرائح" aria-label="مساعد الشرائح" className="ag-assist" type="button" disabled={locked||exporting} aria-expanded={assistant!==undefined}
-        onClick={()=>{stop();setAssistant(assistant===undefined?'all':undefined);}}><Sparkles size={16}/><span>مساعد الشرائح</span><b className="ag-assist-short">مساعد</b></button>
+        onClick={()=>{stop();if (assistant === undefined) setAssistant('all'); else void closeAssistant();}}><Sparkles size={16}/><span>مساعد الشرائح</span><b className="ag-assist-short">مساعد</b></button>
     </div>
     {review && <section aria-label="فحص الفيديو" className="ag-panel ag-body ag-review">
       <strong>{problems.length ? 'قبل التسليم' : 'اكتمل فحص النص والمدة'}</strong>
@@ -227,9 +270,9 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
       <small>راجع صحة المصدر وحقوق الصور والصوت يدويًا. يعرض الفحص مؤشرات للقراءة والتوقيت.</small>
     </section>}
     {assistant!==undefined && <StoryboardAssistant key={assistant} project={project} pending={value=>{if(value)stop();setGenerating(value);}}
-      close={()=>setAssistant(undefined)} index={assistant==='all'?undefined:assistant} apply={p=>{
+      onDraft={() => setAssistantDirty(true)} close={()=>void closeAssistant()} index={assistant==='all'?undefined:assistant} apply={p=>{
         remember();stop();setRendered(undefined);setProject(p);setTime(assistant==='all'?0:time);
-        setOpened(v=>v+1);setAssistant(undefined);setNotice('طُبّق اقتراحك على المشروع المحلي. راجع المعاينة ثم احفظ النسخة.');
+        setOpened(v=>v+1);clearAssistant();setNotice('طُبّق اقتراحك على المشروع المحلي. راجع المعاينة ثم احفظ النسخة.');
         workspace.current?.querySelector<HTMLElement>('.ag-middle')?.focus();
       }}/>}
     {!mime && <p role="alert">هذا المتصفح لا يدعم تسجيل الفيديو. احفظ المشروع وافتحه في متصفح حديث.</p>}
@@ -255,17 +298,23 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
       <DataPanel p={project} update={update} locked={busy} onRead={value => { if (value) stop(); setReading(value); }}/>
       <div className="ag-middle" tabIndex={-1}>
         <fieldset disabled={busy} className="ag-panel">
-          <h2>معاينة الفيديو <small dir="ltr">{width} × {height}</small>
+          <h2 className="ag-preview-heading"><span>معاينة الفيديو <small dir="ltr">{width} × {height}</small></span>
             <select dir="ltr" aria-label="أبعاد الفيديو" value={project.aspect ?? '16:9'}
               onChange={e => update({ aspect: e.target.value as Project['aspect'] })}>
               {Object.keys(sizes).map(size => <option key={size}>{size}</option>)}
             </select>
-            {document.fullscreenEnabled && <button type="button" aria-label="تكبير المعاينة" onClick={() => void canvas.current?.requestFullscreen().catch(() => setNotice('تعذّر تكبير المعاينة.'))}><Maximize size={16}/></button>}
+            <button type="button" aria-label="حدود الأمان" title="حدود الأمان للمعاينة فقط" aria-pressed={guides} onClick={() => setGuides(value => !value)}><SquareDashed size={16}/></button>
+            {document.fullscreenEnabled && <button type="button" aria-label="تكبير المعاينة" title="تكبير المعاينة" onClick={() => void canvas.current?.parentElement?.requestFullscreen().catch(() => setNotice('تعذّر تكبير المعاينة.'))}><Maximize2 size={16}/></button>}
           </h2>
           <div className="ag-screen">
             <canvas width={width} height={height} style={{aspectRatio: width + '/' + height}} ref={canvas} aria-label="معاينة الإنفوجرافيك"/>
+            {guides && parsed.success && <svg aria-hidden="true" className="ag-safe" viewBox={'0 0 ' + width + ' ' + height} fill="none">
+              <rect x={width * .05} y={height * .05} width={width * .9} height={height * .9} stroke="#fff" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+              <rect x={width * .1} y={height * .1} width={width * .8} height={height * .8} stroke="#ffd767" vectorEffect="non-scaling-stroke" />
+            </svg>}
             {!parsed.success && <span role="alert">{project.tablePending && shots.some(s=>['bars','rank','trend','result'].includes(s.shot.kind)) ? 'راجع جدول الأرقام واعتمده قبل رسمه.' : usesMap && !project.map ? 'أرفق صورة الخريطة من تحرير المشاهد.' : 'أكمل العنوان والمصدر والبيانات وحدد مدة بين ٦ و٩٠ ثانية.'}</span>}
           </div>
+          {guides && <small className="ag-shortcuts">هوامش إرشادية للصورة ٥٪ وللنص ١٠٪. لا تظهر الخطوط في التصدير.</small>}
           <div className="ag-row ag-player" dir="ltr">
             <button className="ag-primary" type="button" aria-label={mode === 'playing' ? 'إيقاف مؤقت' : 'تشغيل الفيديو'}
               disabled={!parsed.success || outside || busy || audioBlocked} onClick={() => mode === 'playing' ? stop() : start(false)}>
@@ -301,7 +350,7 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
               onClick={()=>trimBoundary(1)}>+١ ث</button>
           </div>}
           <div className="ag-tracks" dir="ltr">
-            <div ref={sceneStrip} className="ag-cuts" style={{gridTemplateColumns: shots.map(s => advanced && scale>1 ? Math.max(68,Math.round(s.shot.seconds*scale*26))+'px' : 'minmax(66px,' + s.shot.seconds + 'fr)').join(' ')}}>
+            <div ref={sceneStrip} className="ag-cuts" role="group" aria-label="شريط توقيت المشاهد" aria-keyshortcuts="ArrowRight ArrowLeft Home End" style={{gridTemplateColumns: shots.map(s => advanced && scale>1 ? Math.max(68,Math.round(s.shot.seconds*scale*26))+'px' : 'minmax(66px,' + s.shot.seconds + 'fr)').join(' ')}}>
               {shots.map(({ shot, start, end }, i) => <button key={i} type="button"
                 aria-pressed={shotIndex === i} title={(shot.heading || sceneKinds[shot.kind]) + ' · ' + clock(start)}
                 onClick={() => seek((start+end)/2)}><span dir="rtl">{shot.heading || sceneKinds[shot.kind]}</span><small>{shot.seconds} ث</small></button>)}
@@ -319,6 +368,9 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
             </div>}
             <i style={{ left: position * 100 + '%', top: 60, bottom: 0, height: 'auto' }}/>
           </div>
+          {advanced && <small className="ag-shortcuts">على شريط المشاهد، استخدم السهمين للتنقّل و<bdi>Home</bdi> و<bdi>End</bdi> للطرفين.</small>}
+          <SceneOrganizer project={project} items={shots} current={shotIndex} seek={seek}
+            apply={({ shots, duration, time }) => { update({ shots, duration }); seek(time); }} />
           <Scenes opened={opened} p={project} update={update} seek={seek} time={time} onRead={value => { if (value) stop(); setReading(value); }}/>
           </fieldset>
           {parsed.success && <Frames p={parsed.data} time={time} busy={locked} toggle={flag => { if (flag) stop(); setBusy(flag); }}/>}
@@ -327,8 +379,25 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
             <fieldset className="ag-body" disabled={busy}>
               <label>أسلوب العرض<select value={project.slideStyle??''} onChange={e=>update({slideStyle:(e.target.value || undefined) as SlidePreset|undefined})}>
                 <option value="">التصميم الأصلي</option>{slideStyles.map(k=><option key={k} value={k}>{slideStyleLabels[k]}</option>)}</select></label>
-              <label>ألوان العرض<select value={project.style} onChange={e => update({ style: e.target.value as Project['style'] })}>
-                <option value="sea">بحري</option><option value="plum">برقوقي</option><option value="blue">أزرق وذهبي</option></select></label>
+              <div className="ag-pair">
+                <label>ألوان العرض<select value={project.style} onChange={e => update({ style: e.target.value as Project['style'], colors: undefined })}>
+                  <option value="sea">بحري</option><option value="plum">برقوقي</option><option value="blue">أزرق وذهبي</option></select></label>
+                <label>خط الفيديو<select value={project.typeface ?? 'classic'} onChange={e => update({ typeface: e.target.value as Project['typeface'] })}>
+                  <option value="classic">كلاسيكي</option><option value="madar">خط مدار العربي</option><option value="serif">نسخ تقليدي</option>
+                </select></label>
+              </div>
+              <div className="ag-pair">
+                {(['accent', 'secondary'] as const).map(key => {
+                  const label = key === 'accent' ? 'اللون البارز' : 'اللون الثانوي';
+                  return <label key={key}>{label}<span className="ag-color">
+                    <input type="color" aria-label={label} value={palette[key]}
+                      onChange={e => update({ colors: { ...project.colors, [key]: e.target.value } }, 'color.' + key)} />
+                    <bdi dir="ltr">{palette[key]}</bdi>
+                  </span></label>;
+                })}
+              </div>
+              {contrast && <p role="alert">{contrast}</p>}
+              {project.colors && <button type="button" onClick={() => update({ colors: undefined })}>استعادة ألوان النمط</button>}
               <label>حركة المشاهد<select value={project.motion ?? 'normal'} onChange={e => update({motion:e.target.value as Project['motion']})}>
                 <option value="normal">عادية</option><option value="gentle">هادئة</option><option value="still">دون حركة</option></select></label>
               {!project.shots && <>

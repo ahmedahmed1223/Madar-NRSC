@@ -6,7 +6,7 @@ import JSZip from 'jszip';
 import { parsePackageManifest, syncPackage } from './package.mjs';
 import { ografVideoFilename } from '../../src/shared/ografMediaFormat.mjs';
 
-async function bounded(stream, limit) {
+export async function bounded(stream, limit) {
   const chunks = [];
   let bytes = 0;
   try {
@@ -19,7 +19,7 @@ async function bounded(stream, limit) {
   } finally { stream.destroy(); }
 }
 
-function readZipEntry(entry, limit) {
+export function readZipEntry(entry, limit) {
   return new Promise((resolve, reject) => {
     const stream = entry.internalStream('nodebuffer');
     const chunks = [];

@@ -4,7 +4,7 @@ import {
   RoleDefinition,
   RolePreset,
   WORK_ONLY_ROLE_PRESETS,
-  ALL_PERMISSIONS,
+  ROLE_PERMISSIONS,
   PERMISSION_CATEGORIES,
   PermissionCategory,
 } from '../../services/rbacService';
@@ -156,7 +156,7 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
     onClose();
   };
 
-  const filteredPermissions = ALL_PERMISSIONS.filter((permission) =>
+  const filteredPermissions = ROLE_PERMISSIONS.filter((permission) =>
     (activeCategory === 'ALL' || permission.category === activeCategory) &&
     matchesQuery(query, permission.nameAr, permission.nameEn, permission.code, permission.description)
   );
@@ -287,7 +287,7 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
             <div>
               <h3 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                 <Shield className="w-4 h-4 text-blue-600" />
-                <span>تعيين الصلاحيات الممنوحة لهذا الدور ({selectedPermissions.length} من {ALL_PERMISSIONS.length})</span>
+                <span>تعيين الصلاحيات الممنوحة لهذا الدور ({selectedPermissions.length} من {ROLE_PERMISSIONS.length})</span>
               </h3>
               <p className="text-2xs text-slate-500">حدد الإجراءات المسموح لأصحاب هذا الدور تنفيذها في النظام</p>
             </div>
@@ -330,11 +330,11 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
               }`}
             >
-              كافة الأقسام ({ALL_PERMISSIONS.length})
+              كافة الأقسام ({ROLE_PERMISSIONS.length})
             </button>
             {PERMISSION_CATEGORIES.map((cat) => {
-              const countInCat = ALL_PERMISSIONS.filter((p) => p.category === cat.key).length;
-              const selectedInCat = ALL_PERMISSIONS.filter(
+              const countInCat = ROLE_PERMISSIONS.filter((p) => p.category === cat.key).length;
+              const selectedInCat = ROLE_PERMISSIONS.filter(
                 (p) => p.category === cat.key && selectedPermissions.includes(p.code)
               ).length;
 

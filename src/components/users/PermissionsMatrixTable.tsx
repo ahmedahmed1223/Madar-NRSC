@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { matchesQuery } from '../../shared/search';
 import { permissionExplanation } from './PermissionAccessGuide';
 import {
-  ALL_PERMISSIONS,
+  ROLE_PERMISSIONS,
   PERMISSION_CATEGORIES,
   PermissionCategory,
   RoleDefinition,
@@ -48,7 +48,7 @@ export const PermissionsMatrixTable: React.FC<PermissionsMatrixTableProps> = ({
     if (ok) onDeleteRole(role.id);
   };
 
-  const filteredPermissions = ALL_PERMISSIONS.filter((perm) => {
+  const filteredPermissions = ROLE_PERMISSIONS.filter((perm) => {
     const matchesSearch = matchesQuery(searchQuery, perm.nameAr, perm.nameEn, perm.code, perm.description);
 
     const matchesCat = selectedCategory === 'ALL' || perm.category === selectedCategory;
@@ -133,7 +133,7 @@ export const PermissionsMatrixTable: React.FC<PermissionsMatrixTableProps> = ({
                     <div className="flex flex-col items-center gap-1">
                       <span className="font-bold text-slate-900">{role.nameAr}</span>
                       <span className="text-3xs font-semibold text-slate-600 font-mono tabular-nums">
-                        {role.roleCode === 'SUPER_ADMIN' ? ALL_PERMISSIONS.length : role.permissions.length} / {ALL_PERMISSIONS.length}
+                        {role.roleCode === 'SUPER_ADMIN' ? ROLE_PERMISSIONS.length : role.permissions.length} / {ROLE_PERMISSIONS.length}
                         <span className="font-sans me-1"> · {role.isSystemRole ? 'نظامي' : 'مخصص'}</span>
                       </span>
                       <div className="flex items-center gap-1">

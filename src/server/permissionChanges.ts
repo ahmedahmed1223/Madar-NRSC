@@ -1,4 +1,4 @@
-import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS, departmentGrantAllowed, evaluatePermission, findUserRole, isRestrictionPermission, permissionDepartments, type PermissionSubject, type RoleDefinition } from '../shared/rbac';
+import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS, departmentGrantAllowed, evaluatePermission, findUserRole, isRestrictionPermission, isWorkLogAccountAction, permissionDepartments, type PermissionSubject, type RoleDefinition } from '../shared/rbac';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { departmentsOf, findDepartmentId, type Department } from '../shared/departments';
 import type { PolicyInput } from './policy';
@@ -10,6 +10,7 @@ export function permissionListError(value: unknown, department = false, role = f
   const seen = new Set<string>();
   for (const entry of value as string[]) {
     const code = entry.startsWith('!') ? entry.slice(1) : entry;
+    if ((role || department) && isWorkLogAccountAction(code)) return 'تُضبط إجراءات سجل العمل لكل حساب على حدة';
     if (!ALL_PERMISSIONS.some(p => p.code === code) || seen.has(code) || (role && entry.startsWith('!'))) return 'صلاحية غير معروفة أو مكررة أو متعارضة';
     if (department && !entry.startsWith('!') && !departmentGrantAllowed(code)) return 'الصلاحيات الإدارية الحساسة لا تُمنح على مستوى القسم';
     // A scope restriction is not an action: denying it would widen access instead.

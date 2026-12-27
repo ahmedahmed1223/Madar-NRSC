@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مدار | بروفة جرافيك النشرة</title>
+<link rel="stylesheet" href="preview.css">
+<link rel="stylesheet" href="rehearsal.css">
+<main>
+  <header class="workspace-heading">
+    <div>
+      <h1>بروفة جرافيك النشرة</h1>
+      <p>مدار · التشغيل يدوي. التعديلات مؤقتة ولا تغيّر الحزمة.</p>
+    </div>
+    <strong class="mode">معاينة خارج الهواء</strong>
+    <div class="tools">
+      <select id="preset" aria-label="تخطيط الكنترول">
+        <option value="balanced">متوازن</option>
+        <option value="preview">معاينة واسعة</option>
+        <option value="editing">تحرير الحقول</option>
+        <option value="compact">لابتوب</option>
+        <option value="custom" disabled>مخصّص</option>
+      </select>
+      <button id="arrange" type="button" aria-expanded="false" aria-controls="layout-options">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M3 10h12"/></svg>
+        تخصيص
+      </button>
+    </div>
+  </header>
+  <div id="layout-options" hidden>
+    <label><input id="flip" type="checkbox"> الحقول على اليسار</label>
+    <label><input id="dense" type="checkbox"> عرض مضغوط</label>
+    <select id="appearance" aria-label="ألوان الواجهة">
+      <option value="auto">ألوان النظام</option><option value="light">فاتح</option><option value="dark">داكن</option>
+    </select>
+    <button type="button" id="reset-layout">التخطيط الافتراضي</button>
+    <span id="layout-save" role="status"></span>
+  </div>
+  <div class="workspace">
+    <section class="controls" id="field-pane" aria-labelledby="list-title">
+      <h2 id="list-title">ترتيب الظهور</h2>
+      <label for="cue">الظهور المحدد</label>
+      <select id="cue" disabled></select>
+      <p id="details"></p>
+      <div id="fields"></div>
+    </section>
+    <div id="split" role="separator" tabindex="0" aria-label="عرض لوحة الحقول" aria-controls="field-pane"
+      aria-orientation="vertical" aria-valuemin="23" aria-valuemax="55" aria-valuenow="32"
+      title="اسحب أو استخدم السهمين لتغيير العرض. انقر مرتين لإعادة العرض المتوازن."></div>
+    <section class="preview" aria-labelledby="name">
+      <header class="preview-header">
+        <h2 id="name">المعاينة</h2>
+        <p id="status" role="status">جارٍ فتح الحزمة…</p>
+      </header>
+      <figure id="screen" aria-label="مساحة البروفة"></figure>
+      <div class="playback" aria-label="التحكم بالظهور">
+        <button type="button" id="play" disabled>دخول</button>
+        <button type="button" id="update" disabled>تحديث النص</button>
+        <button type="button" id="stop" disabled>خروج</button>
+      </div>
+    </section>
+  </div>
+  <section id="program" hidden aria-labelledby="program-label">
+        <header class="preview-header">
+          <h2 id="program-label">نافذة الخرج</h2>
+          <p id="program-state" role="status"></p>
+        </header>
+        <div class="playback">
+          <button type="button" data-action="play" disabled>إرسال إلى نافذة الخرج</button>
+          <button type="button" data-action="update" disabled>تحديث الخرج</button>
+          <button type="button" data-action="next" disabled>الخطوة التالية</button>
+          <button type="button" data-action="stop" disabled>خروج تدريجي</button>
+          <button type="button" data-action="cut" disabled>قطع فوري</button>
+        </div>
+        <div id="review" hidden>
+          <p id="review-message"></p>
+          <div class="playback">
+            <button type="button" data-action="confirm">تأكيد الإرسال</button>
+            <button type="button" data-action="cancel">إلغاء</button>
+          </div>
+        </div>
+  </section>
+</main>
+<script type="module" src="./layout.mjs"></script>
+<script type="module" src="rehearsal.mjs"></script>
+</html>

@@ -76,11 +76,17 @@ async function readSnapshot(
 		throw new Error("invalid source");
 	const ids = new Set(source.users.map((u) => u.id));
 	let work: UsageWork = { available: false };
+	// This preview is the same document used for Word, PDF and print. Other sections
+	// remain exportable even when supervised work-log totals must be omitted.
+	const actor = apiService.getCurrentUser();
+	if (!RbacService.hasPermission(actor, "workLog.view") || !RbacService.hasPermission(actor, "workLog.export"))
+		return { source, work };
 	try {
 		// The authoritative work-log report already provides scoped, deduplicated counts.
 		// No titles, attachments, custom field contents, or private details are retained.
 		const response = await apiFetch<{
 			canReport?: boolean;
+			canExport?: boolean;
 			report?: { employees: UsageWorkRow[] };
 		}>(
 			"/api/v1/work-log?" +
@@ -91,7 +97,7 @@ async function readSnapshot(
 				}),
 			{ signal, cache: "no-store" },
 		);
-		if (response.canReport && Array.isArray(response.report?.employees)) {
+		if (response.canReport && response.canExport === true && Array.isArray(response.report?.employees)) {
 			const rows = response.report.employees.filter((row) => ids.has(row.id));
 			if (rows.every((row) => keys.every((k) => validCount(row[k]))))
 				work = {

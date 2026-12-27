@@ -199,7 +199,10 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await page.getByRole('button', { name: 'حزمة البروفة', exact: true }).click();
     const artifact = await download;
     expect(artifact.suggestedFilename()).toBe('madar-rehearsal.zip');
-    const archive = await JSZip.loadAsync(await readFile(await artifact.path()), { checkCRC32: true });
+    const downloaded = await readFile(await artifact.path());
+    await page.getByText('بصمة حزمة البروفة', { exact: true }).click();
+    await expect(page.locator('code[aria-label="SHA-256"]')).toHaveText(createHash('sha256').update(downloaded).digest('hex'));
+    const archive = await JSZip.loadAsync(downloaded, { checkCRC32: true });
     const manifest = JSON.parse(await archive.file('rundown.json')!.async('string'));
     expect(packages).toEqual([expect.stringMatching('^200 .*' + guest), expect.stringMatching('^200 .*' + title)]);
     expect(Object.keys(archive.files)).toHaveLength(3);

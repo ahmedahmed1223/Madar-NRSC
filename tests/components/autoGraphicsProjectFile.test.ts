@@ -1,9 +1,22 @@
 import { expect, it, vi } from 'vitest';
-import { sample } from '../../src/components/autoGraphics/project';
+import { projectSchema, sample } from '../../src/components/autoGraphics/project';
+import { videoReview } from '../../src/components/autoGraphics/storyboardPlan';
 import { audioProject, readProject } from '../../src/components/autoGraphics/projectFile';
 
 const track = (file: File) => ({ name: file.name, file, buffer: {} as AudioBuffer });
 const decode = async (file: File) => track(file);
+
+it('preserves the chosen typeface and colors in local projects and rejects arbitrary CSS values', async () => {
+  const styled = { ...sample, typeface: 'madar' as const, colors: { accent: '#ffee42', secondary: '#77ddff' } };
+  const file = new Blob([JSON.stringify(styled)]);
+  expect((await readProject(file)).project).toEqual(styled);
+  const withAudio = audioProject(styled, { voice: track(new File(['voice'], 'voice.wav')) });
+  expect((await readProject(withAudio, decode)).project).toEqual(styled);
+  expect(projectSchema.safeParse({ ...styled, typeface: 'unknown' }).success).toBe(false);
+  expect(projectSchema.safeParse({ ...styled, colors: { accent: 'url(incorrect)' } }).success).toBe(false);
+  expect(videoReview(styled).join(' ')).not.toContain('التباين');
+  expect(videoReview({ ...styled, colors: { accent: '#0d2236' } }).join(' ')).toContain('التباين');
+});
 
 it('keeps original audio bytes and timing separate from legacy JSON projects', async () => {
   const legacy = await readProject(new Blob([JSON.stringify(sample)]), decode);

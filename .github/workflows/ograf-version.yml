@@ -8,6 +8,8 @@ on:
       - '.github/workflows/ograf-version.yml'
       - '.github/workflows/ograf-certification-smoke.yml'
       - 'integrations/ograf-studio/**'
+      - 'scripts/graphics-lab/rehearsal*'
+      - 'tests/scripts/graphicsRehearsal.browser.mjs'
       - 'scripts/ograf-studio-version.mjs'
       - 'src/server/graphicsWorkerQueue.ts'
       - 'src/shared/ografStudio*.ts'
@@ -50,6 +52,13 @@ jobs:
           docker cp "$id:/usr/share/nginx/html" "$RUNNER_TEMP/ograf-fixture"
           test -s "$RUNNER_TEMP/ograf-fixture/madar-source.tar.gz"
       - run: npm ci && npm run build && npx playwright install --with-deps chromium
+      - name: Rehearse a verified rundown on the pinned OGraf player
+        run: |
+          pin=$(node -p "require('./integrations/ograf-studio/upstream.json').commit")
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+          mkdir "$RUNNER_TEMP/studio"
+          curl -fsSL --retry 3 "https://codeload.github.com/zerodensity/ograf-studio/tar.gz/$pin" | tar -xz --strip-components=1 -C "$RUNNER_TEMP/studio"
+          node --import tsx tests/scripts/graphicsRehearsal.browser.mjs "$RUNNER_TEMP/studio"
       - name: Old Arabic document, in, update, out, repeat, save and reopen
         env:
           E2E_GRAPHICS_STUDIO_UPSTREAM: 'true'

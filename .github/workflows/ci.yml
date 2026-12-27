@@ -62,7 +62,7 @@ jobs:
           tests/server/requestRouting.test.ts tests/server/chat.test.ts tests/server/postgresReadPool.test.ts tests/server/mediaProjects.test.ts tests/server/graphicsStudioDrafts.test.ts
           tests/server/postgresSyncAdmission.test.ts tests/server/graphicsStudioLibrary.test.ts
           tests/server/aiConversationGovernance.test.ts tests/server/aiStationPolicyAndDocuments.test.ts tests/server/aiWorkspaceSpeech.test.ts
-          tests/server/workLog.test.ts tests/server/taskWorkflowAccess.test.ts tests/server/mediaArchiveIntegration.test.ts
+          tests/server/workLog.test.ts tests/server/workLogAccountActions.test.ts tests/server/taskWorkflowAccess.test.ts tests/server/mediaArchiveIntegration.test.ts
           tests/server/bulletinImport.test.ts tests/server/adminSessions.test.ts tests/server/departmentPermissions.test.ts
           tests/server/workflowPublication.test.ts tests/server/bulletins.test.ts
           tests/server/rosterLeavesOffers.test.ts tests/server/graphicsDesignPermission.test.ts tests/server/ografRundown.test.ts
@@ -82,7 +82,7 @@ jobs:
           DATABASE_ENGINE: postgresql
           POSTGRES_SCHEMA: madar_work_log_browser
           POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
-        run: node tests/e2e/run-isolated.mjs tests/e2e/work-log-department-review.spec.ts
+        run: node tests/e2e/run-isolated.mjs tests/e2e/work-log-department-review.spec.ts tests/e2e/work-log-permission-overrides.spec.ts
       - name: Employee transfer and work-log correction on PostgreSQL
         env:
           DATABASE_ENGINE: postgresql

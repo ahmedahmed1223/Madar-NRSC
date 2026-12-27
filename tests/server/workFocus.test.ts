@@ -260,6 +260,8 @@ it('reports unique visible records across overlapping work focuses, with date, s
   await staff.get(api + '/report').expect(403);
   await admin.get(api + '/report?days=900').expect(400);
   const all = (await admin.get(api + '/report?days=30').expect(200)).body;
+  expect(all.canExportWorkLog).toBe(true);
+  expect((await admin.get(api + '/' + root.id).expect(200)).body.canExportWorkLog).toBe(true);
   expect(all.totals).toMatchObject({ focuses: 3, used: 3, linked: 3, completed: 3, approved: 1 });
   expect(all.rows.find((item: { id: string }) => item.id === root.id)).toMatchObject({ linked: 2, completed: 2 });
   expect(all.rows.find((item: { id: string }) => item.id === child.id)).toMatchObject({ parentTitle: root.title, linked: 2 });
@@ -270,4 +272,12 @@ it('reports unique visible records across overlapping work focuses, with date, s
   expect(stationReport.rows.map((item: { id: string }) => item.id)).not.toContain(hidden.id);
   expect(stationReport.byStation.map((item: { id: string }) => item.id)).not.toContain('beirut');
   await manager.get(api + '/report?station=beirut').expect(403);
+  const supervisor = db.getRow('users', managerRow.id)!;
+  db.writeRow('users', supervisor.id, { ...supervisor.d, customPermissions: ['!workLog.export'] }, supervisor.p, null);
+  const limited = (await manager.get(api + '/report').expect(200)).body;
+  expect(limited.canExportWorkLog).toBe(false);
+  expect(limited.byKind).toContainEqual({ id: 'workLogEntries', count: 1 });
+  const detail = (await manager.get(api + '/' + root.id).expect(200)).body;
+  expect(detail.canExportWorkLog).toBe(false);
+  expect(detail.links.some((link: { kind: string }) => link.kind === 'workLogEntries')).toBe(true);
 });

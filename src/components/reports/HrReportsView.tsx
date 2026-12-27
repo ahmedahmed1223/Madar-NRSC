@@ -64,7 +64,7 @@ async function readHrSnapshot(scope: HrReportScope, zone: string, canLoadWork: b
       if (!response.canManage || !Array.isArray(response.rows)) throw new Error('leave unavailable');
       return summarizeHrLeaves(response.rows, members, scope);
     }),
-    safeSource(center.canReadAchievements, async () => {
+    safeSource(center.canReadAchievements && RbacService.hasPermission(apiService.getCurrentUser(), 'workLog.view'), async () => {
       type Report = Pick<ReturnType<typeof workLogReport>, 'totals' | 'employees'>;
       const response = await apiFetch<{ canReport?: boolean; report?: Report }>('/api/v1/work-log?' + new URLSearchParams({ ...Object.fromEntries(query), includeRows: '0' }), { signal, cache: 'no-store' });
       if (!response.canReport || !finiteNonnegative(response.report?.totals.counted) || !Array.isArray(response.report?.employees)) throw new Error('achievements unavailable');

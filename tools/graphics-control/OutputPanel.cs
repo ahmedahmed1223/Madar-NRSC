@@ -11,7 +11,7 @@ namespace MadarGraphics
         private FrameOutput feed;
         private bool ready, physical, blocked;
         private readonly System.Diagnostics.Stopwatch armed = new System.Diagnostics.Stopwatch();
-        private bool CanArm { get { return !AutomaticPreview && entries.Count > 0 && Allowed && !ConnectionOffline && (session == null || session.Following); } }
+        private bool CanArm { get { return !OgrafRunning && !AutomaticPreview && entries.Count > 0 && Allowed && !ConnectionOffline && (session == null || session.Following); } }
         private readonly Timer outputHealth = new Timer { Interval = 400 };
         private void MonitorOutput()
         {
@@ -179,7 +179,7 @@ namespace MadarGraphics
                     catch (Exception) { hint.Text = "فشل فحص الأجهزة. تحقّق من إصدار Desktop Video وإعدادات البطاقة."; }
                 };
                 ndi.Click += delegate {
-                    if (ConfirmOutput(dialog,"سيصبح مصدر Madar Graphics متاحًا عبر شبكة NDI فورًا.")) StartOutput(token => new NdiOutput(token),true);
+                    if (ConfirmOutput(dialog,"سيصبح مصدر Madar Graphics متاحًا عبر شبكة NDI فورًا.")) StartOutput(token => new PhysicalOutput(()=>new NdiOutput(token)),true);
                     refreshPanel();
                 };
                 sdi.Click += delegate {
@@ -188,7 +188,7 @@ namespace MadarGraphics
                     string warning = keyed ? "سيُفعّل مخرجا DeckLink للصورة وقناع الشفافية فورًا. تأكّد من عزل المنفذين." :
                         "سيبدأ إخراج صورة سوداء كاملة على منفذ DeckLink المحدّد فورًا.";
                     if (target != null && ConfirmOutput(dialog,warning+"\n"+target))
-                        StartOutput(token => new SdiOutput(target,token,keyed),true);
+                        StartOutput(token => new PhysicalOutput(()=>new SdiOutput(target,token,keyed)),true);
                     refreshPanel();
                 };
                 off.Click += delegate { CloseOutput(); RefreshControls(); refreshPanel(); };

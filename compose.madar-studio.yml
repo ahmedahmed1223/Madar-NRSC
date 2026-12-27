@@ -1,0 +1,151 @@
+# Opt-in Git / Raw Compose. See docs/madar-studio-deployment.ar.md.
+# Only non-secret routing and storage identifiers belong in the resource's variables.
+services:
+  nrcs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    expose: ["3000"]
+    networks: [proxy, database]
+    command: ["node", "--env-file=/run/madar.env", "dist-server/server.cjs"]
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DATA_DIR: /data
+      BACKUP_DIRECTORY: /backups
+      COOKIE_SECURE: "true"
+      APP_URL: "https://${MADAR_HOST:?Set the Madar hostname without scheme or path}"
+      MADAR_OGRAF_STUDIO_URL: "https://${OGRAF_STUDIO_HOST:?Set the Studio hostname without scheme or path}/"
+    volumes:
+      - data:/data
+      - backups:/backups
+      - spool:/spool
+      - type: bind
+        source: "${MADAR_RUNTIME_ENV_FILE:?Set the absolute host path of the private Madar runtime file}"
+        target: /run/madar.env
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: ${MADAR_STOP_GRACE_PERIOD:-70s}
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${OGRAF_PROXY_NETWORK:-coolify}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-madar.rule=Host(`${MADAR_HOST:?Set the Madar hostname without scheme or path}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-madar.entrypoints=https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-madar.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-madar.tls.certresolver=${OGRAF_TLS_RESOLVER:-letsencrypt}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-madar.service=${COMPOSE_PROJECT_NAME}-madar"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME}-madar.loadbalancer.server.port=3000"
+      # Require names separately because Coolify validates external names before interpolation.
+      - "org.madar.data=${MADAR_DATA_VOLUME:?Set the existing Madar data volume name}"
+      - "org.madar.backups=${MADAR_BACKUPS_VOLUME:?Set the existing Madar backup volume name}"
+      - "org.madar.spool=${MADAR_OGRAF_SPOOL_VOLUME:?Set the existing Madar spool volume name}"
+      - "org.madar.database=${MADAR_DATABASE_NETWORK:?Set the private database network name}"
+
+  editor:
+    build:
+      context: ./integrations/ograf-studio
+      dockerfile: Dockerfile
+      args:
+        MADAR_ORIGIN: "https://${MADAR_HOST:?Set the Madar hostname without scheme or path}"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+    expose: ["8080"]
+    networks: [proxy]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${OGRAF_PROXY_NETWORK:-coolify}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-studio.rule=Host(`${OGRAF_STUDIO_HOST:?Set the Studio hostname without scheme or path}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-studio.entrypoints=https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-studio.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-studio.tls.certresolver=${OGRAF_TLS_RESOLVER:-letsencrypt}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME}-studio.service=${COMPOSE_PROJECT_NAME}-studio"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME}-studio.loadbalancer.server.port=8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/index.html"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  broker:
+    build:
+      context: .
+      dockerfile: integrations/ograf-studio/Worker.Dockerfile
+      target: broker
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 64
+    cpus: 1
+    volumes:
+      - spool:/spool
+      - channel:/channel
+    healthcheck:
+      test: ["CMD","node","-e","if(Date.now()-require('fs').statSync('/spool/queue/.ograf-ready').mtimeMs>30000)process.exit(1)"]
+      interval: 10s
+      timeout: 4s
+      start_period: 110s
+      retries: 14
+  renderer:
+    build:
+      context: .
+      dockerfile: integrations/ograf-studio/Worker.Dockerfile
+      target: renderer
+    depends_on:
+      broker:
+        condition: service_started
+    network_mode: none
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "65534:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    pids_limit: 256
+    cpus: 2
+    shm_size: 192m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
+    volumes:
+      - channel:/channel:ro
+
+networks:
+  proxy:
+    external: true
+    name: "${OGRAF_PROXY_NETWORK:-coolify}"
+  database:
+    external: true
+    name: "${MADAR_DATABASE_NETWORK}"
+
+volumes:
+  data:
+    external: true
+    name: "${MADAR_DATA_VOLUME}"
+  backups:
+    external: true
+    name: "${MADAR_BACKUPS_VOLUME}"
+  spool:
+    external: true
+    name: "${MADAR_OGRAF_SPOOL_VOLUME}"
+  channel:

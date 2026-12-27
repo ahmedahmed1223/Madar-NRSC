@@ -17,6 +17,7 @@ import { evaluatePermission, resolvePermission } from '../../shared/rbac';
 import { canOpenScreen, SCREEN_GROUPS, screenLabel } from '../../shared/screens';
 import { apiService } from '../../services/api';
 import { PermissionOverridesSection } from './PermissionOverridesSection';
+import { WorkLogPermissionFields } from './WorkLogPermissionFields';
 import { WorkflowAccessFields } from './WorkflowAccessFields';
 import { sameOverrides } from '../../services/permissionOverrides';
 import { workflowScopeError, type WorkflowDelegations, type WorkflowRoles } from '../../shared/workflowTracks';
@@ -688,6 +689,8 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           />
         )}
 
+        {canManageOverrides && <WorkLogPermissionFields value={customPermissions} onChange={setCustomPermissions}
+          locked={role === 'SUPER_ADMIN'} can={previewPermission} />}
         {canManageOverrides && (
           <PermissionOverridesSection
             value={customPermissions}

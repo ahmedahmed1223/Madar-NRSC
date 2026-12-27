@@ -659,6 +659,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     }
     const reviewer = actorContext(db, manager, '', caller.roles, settings);
     if (!reviewer.can('tasks.view')) return reply('no-access', 'المدير لا يملك صلاحية عرض المهام اللازمة لمراجعة الإنجازات.');
+    if (!reviewer.can('workLog.view')) return reply('no-access', 'عرض سجلات الموظفين غير متاح لهذا الحساب.');
     if (!moduleAllowed(reviewer, 'tasks') || !moduleAllowed(reviewer, 'tasks', stationId)) {
       return reply('module', 'وحدة المهام غير متاحة للمدير على حسابه أو في محطة الإنجاز.');
     }
@@ -667,6 +668,10 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     }
     const entry = { employeeId: employee.id, departmentId: department.id, stationId };
     if (reviewable(reviewer, entry, list)) {
+      const { canApprove, canReturn } = reviewActions(reviewer, entry, list);
+      if (!canApprove && !canReturn) return reply('restricted', 'تتاح مشاهدة السجل دون اعتماد الإنجاز أو إعادته.');
+      if (!canApprove) return reply('review', 'يستطيع المدير إعادة الإنجاز للتعديل دون اعتماده.');
+      if (!canReturn) return reply('review', 'يستطيع المدير اعتماد الإنجاز دون إعادته للتعديل.');
       return reply('review', 'يستطيع المدير مراجعة إنجاز جديد ينتظر الاعتماد في قسم الموظف ومحطته الحاليين.');
     }
     if (sharedChildDepartment(reviewer, entry, list, settings)) {
@@ -747,9 +752,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
 
   function childWorkActions(auth: AuthContext) {
     return {
-      approve: auth.can(CHILD_WORK_LOG_APPROVE),
-      edit: auth.can(CHILD_WORK_LOG_EDIT),
-      return: auth.can(CHILD_WORK_LOG_RETURN),
+      approve: auth.can('workLog.approve') && auth.can(CHILD_WORK_LOG_APPROVE),
+      edit: auth.can('workLog.correct') && auth.can(CHILD_WORK_LOG_EDIT),
+      return: auth.can('workLog.return') && auth.can(CHILD_WORK_LOG_RETURN),
     };
   }
 
@@ -786,7 +791,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
 
   router.get('/child-achievements', (req, res) => {
     const auth = req.auth!;
-    if (!auth.can(CHILD_WORK_LOG_VIEW) || assignedWorkOnly(auth.can)) {
+    if (!auth.can('workLog.view') || !auth.can(CHILD_WORK_LOG_VIEW) || assignedWorkOnly(auth.can)) {
       res.status(403).json({ error: 'إنجازات الأقسام الفرعية غير متاحة لهذا الحساب.' }); return;
     }
     const parsed = z.strictObject({ page: paging.page }).safeParse(req.query);
@@ -814,7 +819,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const auth = req.auth!;
     const settings = settingsForWork();
     const row = db.getRow('workLogEntries', String(req.params.id));
-    if (!row || !auth.can(CHILD_WORK_LOG_EDIT) || !sharedChildRecord(auth, row, departmentsOf(settings), settings)) {
+    if (!row || !childWorkActions(auth).edit || !sharedChildRecord(auth, row, departmentsOf(settings), settings)) {
       res.status(404).json({ error: 'الإنجاز غير متاح للتعديل.' }); return;
     }
     res.json({ version: row.v, fields: childEditFields(row.d) });
@@ -1024,6 +1029,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     return entry.employeeId !== auth.user.id && moduleAllowed(auth, 'tasks', entryStation(entry, list)) && canManage(auth, entry, list);
   }
 
+  function reviewActions(auth: AuthContext, entry: Parameters<typeof reviewable>[1], list: Department[]) {
+    const inScope = reviewable(auth, entry, list);
+    const canApprove = inScope && auth.can('workLog.approve');
+    const canReturn = inScope && auth.can('workLog.return');
+    return { canApprove, canReturn, canReview: canApprove || canReturn };
+  }
+
   function pendingGraphicsWork() {
     return db.listCollection('tasks').flatMap(row => pendingCgWorkLog(row.d) ?? []);
   }
@@ -1034,10 +1046,11 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   }, list: readonly Department[]) {
     if (!moduleAllowed(auth, 'tasks', entryStation(entry, list)) || entry.status === 'approved') return false;
     if (entry.employeeId === auth.user.id) return true;
-    return entry.recordedById === auth.user.id && canManage(auth, entry, list);
+    return entry.recordedById === auth.user.id && auth.can('workLog.correct') && canManage(auth, entry, list);
   }
 
   function canCorrectEntry(auth: AuthContext, entry: { employeeId: string; departmentId: string; stationId?: string }, list: Department[]) {
+    if (!auth.can('workLog.correct')) return false;
     if (entry.employeeId !== auth.user.id) return reviewable(auth, entry, list);
     return ['SUPER_ADMIN', 'ADMIN'].includes(auth.user.role) && moduleAllowed(auth, 'tasks', entryStation(entry, list));
   }
@@ -1088,6 +1101,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const timeZone = zone();
     const filters = parsed.data;
     const reportMode = filters.view === 'reports';
+    if (reportMode && !auth.can('workLog.view')) {
+      res.status(403).json({ error: 'عرض سجلات الموظفين غير متاح لهذا الحساب.' }); return;
+    }
     const employeeId = reportMode ? filters.employeeId : filters.employeeId ?? auth.user.id;
     if (!reportMode && employeeId !== auth.user.id &&
       !recipient(auth, lookup('users', employeeId!), list, settingsForWork())) {
@@ -1103,7 +1119,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const requested = filters.entryId ? db.getRow('workLogEntries', filters.entryId) : undefined;
     const manual = (filters.entryId ? requested && !requested.d.deletedAt ? [requested] : [] : db.listCollection('workLogEntries'))
       .filter(row => allowed(row.d));
-    const pending = manual.filter(({ d }) => d.status === 'pending' && reviewable(auth, d, list)).length;
+    const pending = manual.filter(({ d }) => d.status === 'pending' && reviewActions(auth, d, list).canReview).length;
     const hasPhotography = manual.some(({ d }) => d.templateSnapshot?.profile === 'photography');
     const name = (id: string) => lookup('users', id)?.fullName;
     const rowKind = (item: CompletedWorkLogItem) => {
@@ -1123,7 +1139,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           workDate: entry.workDate, activityAt: entry.createdAt, kind: 'manual' as const, status: entry.status,
           employeeId: entry.employeeId, departmentId: entry.departmentId, stationId: entry.stationId, templateId: entry.templateId,
           linkable: linkable(entry.source), entry: { ...entry, version, own: entry.employeeId === auth.user.id,
-            canReview: reviewable(auth, entry, list), canChange: canChangeEntry(auth, entry, list),
+            ...reviewActions(auth, entry, list), canChange: canChangeEntry(auth, entry, list),
             canCorrect: reportMode && canCorrectEntry(auth, stored, list) } };
       }),
       ...(filters.entryId ? [] : completions(auth, allowed)).map(completion => ({
@@ -1158,7 +1174,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const list = departmentsOf(settings);
     const reportDepartments = workLogDepartments(auth, list, settings);
     const excel = req.method === 'POST' ? excelRequest.safeParse(req.body) : undefined;
-    if (excel && reportDepartments.length === 0) {
+    const canExport = reportDepartments.length > 0 && auth.can('workLog.export');
+    if (excel && !canExport) {
       res.status(403).json({ error: 'تصدير سجل العمل متاح لمديري التقارير ضمن نطاقهم.' }); return;
     }
     if (excel && !excel.success) { res.status(400).json({ error: 'خيارات تقرير Excel غير صالحة.' }); return; }
@@ -1172,6 +1189,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       timeZone: zone(),
       canRecordForOthers,
       canReport: reportDepartments.length > 0,
+      canExport,
       reportDepartments: reportDepartments.map(department => ({ departmentId: department.id, name: department.name })),
     };
     if (filters.data.metadataOnly === '1') {
@@ -1201,7 +1219,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const completed = indexed && includeRows === '0' ? [] : completions(auth, entry =>
       moduleAllowed(auth, 'tasks', entryStation(entry, list)) &&
       (entry.employeeId === auth.user.id || (
-        entry.departmentId ? canManage(auth, { departmentId: entry.departmentId, stationId: entry.stationId }, list) : isAdmin
+        entry.departmentId ? canManage(auth, { departmentId: entry.departmentId, stationId: entry.stationId }, list) : isAdmin && auth.can('workLog.view')
       )), id => photoIds.has(id));
     const automaticReportRows = completed.filter(entry => entry.departmentId &&
       moduleAllowed(auth, 'tasks', entryStation(entry, list)) &&
@@ -1317,7 +1335,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       ...userScope,
       manageable: [...families, ...manageable.map(department => ({ ...configFor(department), name: department.name }))],
       entries: filters.data.includeRows === '0' ? [] : entries.map(entry => ({
-        ...entry, own: entry.employeeId === auth.user.id, canReview: reviewable(auth, entry, list),
+        ...entry, own: entry.employeeId === auth.user.id, ...reviewActions(auth, entry, list),
       })), completed: filters.data.includeRows === '0' ? [] : completed, pendingCg,
       reportEmployees, reportTemplates: [...reportTemplates.values()],
       reportStations: stationsOf(settings).filter(station => reportDepartments.some(department =>
@@ -1531,7 +1549,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const { version, reason, values } = parsed.data;
     const result = db.transaction(() => {
       const auth = currentBusinessActor(db, { userId: user.id, sessionId }, true);
-      if (!auth || !moduleAllowed(auth, 'tasks') || !auth.can('tasks.view') || !auth.can(CHILD_WORK_LOG_EDIT)) return { code: 404 };
+      if (!auth || !moduleAllowed(auth, 'tasks') || !auth.can('tasks.view') || !childWorkActions(auth).edit) return { code: 404 };
       const settings = settingsForWork();
       const row = db.getRow('workLogEntries', String(req.params.id));
       if (!row || !sharedChildRecord(auth, row, departmentsOf(settings), settings)) return { code: 404 };
@@ -1649,11 +1667,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   }).strict();
 
   router.patch('/entries/:id/correction', (req, res) => {
-    const auth = req.auth!;
+    const { user, sessionId } = req.auth!;
     const parsed = correctionPayload.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: 'اكتب سبب التصحيح وتحقق من التعديلات.' }); return; }
     const { version, departmentId, values, reason } = parsed.data;
     const result = db.transaction<{ code: number; error?: string; pending?: boolean; departmentName?: string }>(() => {
+      const auth = currentBusinessActor(db, { userId: user.id, sessionId }, true);
+      if (!auth || !moduleAllowed(auth, 'tasks') || !auth.can('tasks.view')) return { code: 404 };
       const list = departments();
       const row = db.getRow('workLogEntries', String(req.params.id));
       if (!row || !canCorrectEntry(auth, row.d, list)) return { code: 404, error: 'الإنجاز غير متاح للتصحيح.' };
@@ -1750,11 +1770,14 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       if (!row) return { code: 404 };
       const delegated = !reviewable(auth, row.d, list);
       if (delegated) {
-        if (!sharedChildRecord(auth, row, list, settings) || ![CHILD_WORK_LOG_APPROVE, CHILD_WORK_LOG_RETURN].some(permission => auth.can(permission))) return { code: 404 };
-        if (!auth.can(status === 'approved' ? CHILD_WORK_LOG_APPROVE : CHILD_WORK_LOG_RETURN) || Object.keys(values).length) {
+        const actions = childWorkActions(auth);
+        if (!sharedChildRecord(auth, row, list, settings) || !(actions.approve || actions.return)) return { code: 404 };
+        if (!(status === 'approved' ? actions.approve : actions.return) || Object.keys(values).length) {
           return { code: 403, error: 'لا تملك صلاحية هذا القرار أو تعديل حقول الإنجاز خلال المراجعة.' };
         }
         if (!note || parsed.data.version === undefined) return { code: 400, error: 'اكتب سبب القرار وحدّث نسخة الإنجاز قبل إرساله.' };
+      } else if (!auth.can(status === 'approved' ? 'workLog.approve' : 'workLog.return')) {
+        return { code: 403, error: 'لا تملك صلاحية هذا القرار في سجل العمل.' };
       }
       if (row.d.status !== 'pending' || (parsed.data.version !== undefined && parsed.data.version !== row.v)) {
         return { code: 409, error: 'تغيّر الإنجاز أو سبق اتخاذ قرار بشأنه. حدّث قائمة المراجعة.' };

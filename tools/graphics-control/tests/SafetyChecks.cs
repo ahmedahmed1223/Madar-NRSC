@@ -77,7 +77,7 @@ namespace MadarGraphics
                 Application.DoEvents();
                 window.CheckOperatorSafety();
             }
-            Console.WriteLine("PASS simulated open cancellation, final clear, close-failure interlock, exact preview/TAKE/Program text, one Esc in editor and review");
+            Console.WriteLine("PASS simulated open cancellation, UI-independent timed output, layout during output, final clear, close-failure interlock, exact preview/TAKE/Program text, one Esc in editor and review");
         }
     }
 
@@ -160,6 +160,18 @@ namespace MadarGraphics
             StartOutput(token=>simulated,true);
             SafetyChecks.Assert(SpinWait.SpinUntil(()=>feed.Ready,3000),"Synthetic output did not arm.");
             MonitorOutput();
+            var original=feed;
+            ExerciseDialog(()=>layoutButton.PerformClick(),dialog=>{
+                ((Button)FindControl(dialog,c=>c.Text=="معاينة أكبر")).PerformClick();
+                ((Button)FindControl(dialog,c=>c.Text=="إلغاء")).PerformClick();
+            });
+            SafetyChecks.Assert(feed==original && physical && feed.Ready && !simulated.Disposed && !simulated.SeenContent,
+                "Layout changed the armed output or published a scene.");
+            int before=feed.Sent;
+            // No message pump on the WinForms thread during this timed scene.
+            feed.Publish((g,r,ms)=>{ if (ms<350) g.Clear(Color.White); },0);
+            SafetyChecks.Assert(SpinWait.SpinUntil(()=>simulated.SeenContent && simulated.Cleared && feed.Sent>=before+4,2500),
+                "Classic output depended on UI messages to play or clear the timed scene.");
             StopPlayback("Synthetic stop");
             SafetyChecks.Assert(simulated.Disposed && blocked && !take.Enabled && !sequence.Enabled,
                 "An unconfirmed physical close allowed playback.");

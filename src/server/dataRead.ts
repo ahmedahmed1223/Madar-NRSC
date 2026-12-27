@@ -105,7 +105,7 @@ export function dataReadRouter(
 		if (!auth.can("workload.view") && !auth.can("workload.view_department") && !auth.can("workload.view_all"))
 			throw error(403, "لا تملك صلاحية عرض تقرير الأعباء");
 		res.setHeader("Cache-Control", "no-store");
-		res.json({ success: true, complete: true, items: sync.workloadSummary(auth) });
+		res.json({ success: true, complete: true, canExportWorkLog: auth.can("workLog.export"), items: sync.workloadSummary(auth) });
 	});
 	router.get("/episode-summaries", requireAuth, (req, res) => {
 		res.setHeader("Cache-Control", "no-store");

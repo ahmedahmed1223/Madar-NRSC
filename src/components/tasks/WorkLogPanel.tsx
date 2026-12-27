@@ -14,6 +14,7 @@ import { WorkLogReportPeriod } from './WorkLogReportPeriod';
 import { WorkLogFormFields, prefillWorkLogFields } from './WorkLogFormFields';
 import { departmentsOf } from '../../shared/departments';
 import { WorkLogEntriesTable } from './WorkLogEntriesTable';
+import { workLogActions } from './workLogActions';
 import { confirmDialog } from '../../services/dialogs';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { useUiStyle } from '../../hooks/useUiStyle';
@@ -51,8 +52,8 @@ function currentRecipientScope() {
 export type Config = WorkLogConfig;
 type EditableEntry = WorkLogDraftEntry & { key: number };
 export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; departmentId?: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
-  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; referenceListLabels?: Record<string, Record<string, string>>; supervisorName?: string; note?: string; own: boolean; canReview?: boolean; canChange?: boolean; canCorrect?: boolean; version?: number };
-export type Data = { canReport: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
+  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; referenceListLabels?: Record<string, Record<string, string>>; supervisorName?: string; note?: string; own: boolean; canReview?: boolean; canApprove?: boolean; canReturn?: boolean; canChange?: boolean; canCorrect?: boolean; version?: number };
+export type Data = { canReport: boolean; canExport?: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
   reportEmployees: { employeeId: string; name: string }[];
   reportStations?: { id: string; name: string }[];
   reportTemplates?: WorkLogReportTemplate[];
@@ -87,6 +88,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const labelDepartment = createDepartmentLabeler();
   const zone = stationTimeZone(settings.defaultTimezone) ?? 'UTC';
   const can = (permission: string) => RbacService.hasPermission(account, permission);
+  const rights = workLogActions(can);
+  const blocked = reportOnly && !rights.view;
   const taskScreen = RbacService.canOpenScreen(account, 'tasks');
   const canAddTask = taskScreen && !!account && (can('tasks.create_assign') ||
     (account.role !== 'ADMIN' && account.role !== 'SUPER_ADMIN' && RbacService.leadsDepartment(account)) ||
@@ -153,7 +156,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     }
   };
   useEffect(() => {
-    if (!isOnline) return;
+    if (!isOnline || blocked) return;
     let active = true;
     let timer = 0;
     const invalidateReport = () => {
@@ -186,7 +189,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       if (reportOnly) window.removeEventListener('offline', invalidateReport);
       window.clearTimeout(timer);
     };
-  }, [dataQuery, isOnline, reportOnly]);
+  }, [dataQuery, isOnline, reportOnly, blocked]);
   const run = async (action: () => Promise<unknown>, success: string, isCurrent = () => true) => {
     setBusy(true); setMessage(''); setError('');
     try {
@@ -337,6 +340,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     return undefined;
   };
   const renderDetails = (entry: RecordEntry) => {
+    const allowed = rights.entry(entry);
     const reviewDraftKey = entry.id + ':' + (entry.version ?? 0);
     const recordedDepartment = departmentsOf(settings).find(department => department.id === entry.departmentId);
     return <div className="grid min-w-0 gap-3">
@@ -357,18 +361,18 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     {entry.recordedByName && entry.recordedById !== entry.employeeId &&
       <p className="text-xs text-slate-600">وثّقه {entry.recordedByName}</p>}
     {entry.note && <p className="whitespace-pre-wrap break-words text-slate-800">{entry.note}</p>}
-    {entry.status === 'pending' && entry.canReview && <div className="grid gap-2 border-t border-slate-200 pt-3">
+    {(allowed.approve || allowed.return) && <div className="grid gap-2 border-t border-slate-200 pt-3">
       {entry.templateSnapshot?.fields?.some(field => field.managerOnly) && <WorkLogFormFields template={entry.templateSnapshot}
         values={{ ...entry.values, ...reviewFields[reviewDraftKey] }} employeeId={entry.employeeId} entryId={entry.id} manager
         onChange={(id, value) => setReviewFields(current => ({ ...current, [reviewDraftKey]: patchWorkLogValues(entry.templateSnapshot, current[reviewDraftKey] ?? {}, id, value) }))} />}
-      <label className="grid min-w-0 gap-1 text-sm font-semibold">سبب الإرجاع
+      {allowed.return && <label className="grid min-w-0 gap-1 text-sm font-semibold">سبب الإرجاع
         <textarea className={input + ' min-h-20 resize-y leading-relaxed'} rows={2} dir="auto" placeholder="أدخل سبب الإرجاع لتفعيل الإرجاع" value={notes[reviewDraftKey] || ''} maxLength={2000} onChange={event => setNotes(current => ({ ...current, [reviewDraftKey]: event.target.value }))} />
-      </label>
+      </label>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={busy} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
-          { status: 'approved', version: entry.version, values: reviewFields[reviewDraftKey] }), 'اعتمد الإنجاز.')}>اعتماد</button>
-        <button type="button" className="min-h-11 rounded-lg border border-rose-200 bg-white px-4 font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50" disabled={busy || !notes[reviewDraftKey]?.trim()} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
-          { status: 'returned', version: entry.version, note: notes[reviewDraftKey], values: reviewFields[reviewDraftKey] }), 'أعيد الإنجاز.')}>إرجاع</button>
+        {allowed.approve && <button type="button" className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={busy} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
+          { status: 'approved', version: entry.version, values: reviewFields[reviewDraftKey] }), 'اعتمد الإنجاز.')}>اعتماد</button>}
+        {allowed.return && <button type="button" className="min-h-11 rounded-lg border border-rose-200 bg-white px-4 font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50" disabled={busy || !notes[reviewDraftKey]?.trim()} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
+          { status: 'returned', version: entry.version, note: notes[reviewDraftKey], values: reviewFields[reviewDraftKey] }), 'أعيد الإنجاز.')}>إرجاع</button>}
       </div>
     </div>}
     </div>;
@@ -384,6 +388,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   };
 
   const reportFilterId = useId();
+  if (blocked) return <p role="status">لا تملك صلاحية عرض سجلات الفريق.</p>;
   const reportFields = data?.reportTemplates?.find(template =>
     template.departmentId === reportFilter.departmentId && template.id === reportFilter.templateId)?.fields ?? [];
   const removeEntry = (entry: RecordEntry) =>
@@ -406,7 +411,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         stations: data.reportStations ?? [],
       } : undefined}
       showReviewFilter={reportOnly} date={listingDate} onDateChange={setListingDate} zone={zone} originalPath={originalPath}
-      onOpenLink={open} linkedWork={linkedWork} renderDetails={renderDetails}
+      onOpenLink={open} linkedWork={linkedWork} renderDetails={renderDetails} entryActions={rights.entry}
       busy={busy} bulkDisabled={!isOnline} onEdit={setEditing} onDeleteMany={removeEntries} onDelete={(entry, title) => void (async () => {
         if (!await confirmDialog({ title: 'حذف الإنجاز', message: 'حذف «' + title + '» من سجل العمل؟',
           confirmLabel: 'حذف الإنجاز', danger: true })) return;
@@ -442,9 +447,9 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       )}
       {reportOnly && !initialEntryId && data?.canReport && <a href="#work-log-analysis" aria-label="الرسوم البيانية والتقرير"
         className={button + (isClassic ? ' inline-flex min-h-11 items-center text-blue-800' : ' inline-flex min-h-11 items-center border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100')}><span className="sm:hidden">التقرير</span><span className="hidden sm:inline">الرسوم البيانية والتقرير</span></a>}
-      {!initialEntryId && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
-        canApprove={can('workLog.approve_child')} canEdit={can('workLog.edit_child')}
-        canReturn={can('workLog.return_child')} online={isOnline} />}
+      {!initialEntryId && rights.view && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
+        canApprove={rights.approve && can('workLog.approve_child')} canEdit={rights.correct && can('workLog.edit_child')}
+        canReturn={rights.return && can('workLog.return_child')} online={isOnline} />}
       {!reportOnly && onOpenOffline && <button type="button" className={button + ' inline-flex min-h-11 items-center gap-2 text-xs text-slate-700 hover:bg-slate-50 sm:text-sm'} onClick={onOpenOffline}><WifiOff size={16} aria-hidden="true" />سجل العمل دون اتصال</button>}
       {initialEntryId && <button type="button" className={button} onClick={() => navigateTo.emit(reportOnly ? '/work-log-reports' : '/work-log')}>عرض كل الإنجازات</button>}
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
@@ -617,7 +622,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           : records}
       </> : <PersonalWorkLogReport initialPeriod={todayReport ? 'today' : 'week'} />}
     </WorkLogTabs>}
-    {editing && <WorkLogEntryEditor key={editing.id} entry={editing} manage={reportOnly && editing.canCorrect} onClose={() => setEditing(undefined)}
+    {editing && (!reportOnly || !editing.canCorrect || rights.correct) && <WorkLogEntryEditor key={editing.id} entry={editing} manage={reportOnly && editing.canCorrect} onClose={() => setEditing(undefined)}
       onSave={async (values, correction) => {
         const path = '/entries/' + encodeURIComponent(editing.id);
         const result = await request<{ pending?: boolean; departmentName?: string }>(path + (correction ? '/correction' : ''),
@@ -635,7 +640,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     {isClassic && reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && <div className="flex flex-wrap gap-2">
       <button type="button" className={button} onClick={() => navigateTo.emit('/workload')}>متابعة المهام والتكليفات</button>
     </div>}
-    {reportOnly && data?.canReport && <CgWorkReview revision={refreshVersion} onApproved={refresh} />}
+    {reportOnly && data?.canReport && rights.approve && <CgWorkReview revision={refreshVersion} onApproved={refresh} />}
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
     {reportOnly && !initialEntryId && data?.canReport ? <section id="work-log-analysis" aria-labelledby="work-log-analysis-title"
       className={isClassic ? 'grid scroll-mt-24 gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5' : 'grid scroll-mt-24 gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs'}>
@@ -699,7 +704,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {!isOnline && <p role="status" className="text-slate-600">يتطلب عرض التقرير والرسوم اتصالًا بالخادم.</p>}
       {isOnline && loadedQuery !== dataQuery && !error && !loadError && <p role="status" className="text-slate-600">جارٍ تحديث التقرير…</p>}
       {isOnline && loadedQuery === dataQuery && !loadError && <WorkLogReportResults report={data.report} departments={data.reportDepartments} templates={data.reportTemplates ?? []}
-        employees={data.reportEmployees} stations={data.reportStations ?? []} applied={appliedReport} />}
+        employees={data.reportEmployees} stations={data.reportStations ?? []} applied={appliedReport} canExport={rights.export && data.canExport === true} />}
     </section> : null}
   </section>;
 }

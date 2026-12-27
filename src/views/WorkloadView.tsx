@@ -165,16 +165,16 @@ const WorkloadReport: React.FC<WorkloadViewProps & { headerActions?: React.React
     return () => window.clearInterval(timer);
   }, []);
   const [projectionAttempt, setProjectionAttempt] = useState(0);
-  const [projection, setProjection] = useState<{ status: "waiting" | "loading" | "ready" | "error"; items: WorkItem[]; error?: string; receivedAt?: string; actorId?: string; sourceRevision?: number }>({ status: "waiting", items: [] });
+  const [projection, setProjection] = useState<{ status: "waiting" | "loading" | "ready" | "error"; items: WorkItem[]; canExportWorkLog?: boolean; error?: string; receivedAt?: string; actorId?: string; sourceRevision?: number }>({ status: "waiting", items: [] });
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
     setProjection(current => ({ ...current, status: "loading", items: [], error: undefined }));
     const timer = window.setTimeout(() => {
-      void apiFetch<{ complete: boolean; items: WorkItem[] }>("/api/v1/data/workload-summary", { signal: controller.signal, cache: "no-store" })
+      void apiFetch<{ complete: boolean; items: WorkItem[]; canExportWorkLog?: boolean }>("/api/v1/data/workload-summary", { signal: controller.signal, cache: "no-store" })
         .then(result => {
           if (!result.complete) throw new Error("لم يكتمل إسقاط بيانات التقرير.");
-          if (active) setProjection({ status: "ready", items: result.items, receivedAt: new Date().toISOString(), actorId: currentUser.id, sourceRevision: version });
+          if (active) setProjection({ status: "ready", items: result.items, canExportWorkLog: result.canExportWorkLog, receivedAt: new Date().toISOString(), actorId: currentUser.id, sourceRevision: version });
         })
         .catch((error: unknown) => {
           if (active && !controller.signal.aborted) setProjection({ status: "error", items: [], error: error instanceof Error ? error.message : "تعذر تحميل تقرير الأعباء" });
@@ -359,6 +359,16 @@ const WorkloadReport: React.FC<WorkloadViewProps & { headerActions?: React.React
   const person = visibleUsers.find((u) => u.id === (personId || fallbackPerson)) || currentUser;
   const file = useMemo(() => employeeFile(items, person, period, stationDay), [items, person, period]);
   const logScope = !hasLog ? '' : includeLog ? 'يشمل إنجازات سجل العمل المعتمدة' : 'دون إنجازات سجل العمل';
+  // Production and shift handover are built independently from cards and tasks.
+  const exportBlocked = (tab === 'LOAD' || tab === 'FILE') && hasLog && includeLog &&
+    (projection.canExportWorkLog !== true || !RbacService.hasPermission(currentUser, 'workLog.export'));
+  const canExport = !!receivedAt && !exportBlocked;
+  const exportNotice = exportBlocked && receivedAt && (
+    <p id="workload-export-note" role="status" className="col-span-full basis-full text-xs leading-relaxed text-amber-800">
+      لا تملك صلاحية تصدير سجل العمل. ألغِ «احتساب إنجازات سجل العمل» لتنزيل التقرير أو طباعته دون هذه الإنجازات.
+    </p>
+  );
+  const exportControls = { disabled: !canExport, 'aria-describedby': exportNotice ? 'workload-export-note' : undefined };
   const logFilter = hasLog && (
     <label className="col-span-full inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 sm:min-h-9">
       <input type="checkbox" role="switch" checked={includeLog} className="peer sr-only"
@@ -531,7 +541,7 @@ const WorkloadReport: React.FC<WorkloadViewProps & { headerActions?: React.React
   );
 
   const printButton = (
-    <button type="button" onClick={() => previewWorkspacePage('متابعة الفرق والتكليفات')} disabled={completeness.status !== 'ready'} className={TOOL}>
+    <button type="button" onClick={() => previewWorkspacePage('متابعة الفرق والتكليفات')} {...exportControls} className={TOOL}>
       <Printer className="w-4 h-4" />
       طباعة / حفظ PDF
     </button>
@@ -610,7 +620,7 @@ const WorkloadReport: React.FC<WorkloadViewProps & { headerActions?: React.React
   );
 
   return (
-    <div data-midone-daily="workload" className="space-y-5">
+    <div data-midone-daily="workload" className={exportBlocked ? 'space-y-5 no-print' : 'space-y-5'}>
       <CollectionCompletenessNotice state={completeness} label="بيانات تقرير الأعباء" />
       {/* On paper each tab prints its own heading (organisation, sheet, filters), so the screen title stays off the sheet. */}
       <div className={uiStyle === 'midone' ? "workspace-heading no-print flex flex-wrap items-center justify-between gap-3" : "workspace-heading no-print"}>
@@ -667,11 +677,12 @@ const WorkloadReport: React.FC<WorkloadViewProps & { headerActions?: React.React
               {logFilter}
               <span className={EXPORT_TOOLS}>
                 {printButton}
-                <button type="button" onClick={exportLoad} disabled={completeness.status !== 'ready'} className={TOOL}>
+                <button type="button" onClick={exportLoad} {...exportControls} className={TOOL}>
                   <Download className="w-4 h-4" />
                   CSV
                 </button>
               </span>
+              {exportNotice}
             </div>
           </div>
 
@@ -993,11 +1004,12 @@ const WorkloadReport: React.FC<WorkloadViewProps & { headerActions?: React.React
               {logFilter}
               <span className={EXPORT_TOOLS}>
                 {printButton}
-                <button type="button" onClick={exportFile} disabled={completeness.status !== 'ready'} className={TOOL}>
+                <button type="button" onClick={exportFile} {...exportControls} className={TOOL}>
                   <Download className="w-4 h-4" />
                   CSV
                 </button>
               </span>
+              {exportNotice}
             </div>
           </div>
 

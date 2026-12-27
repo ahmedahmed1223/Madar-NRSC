@@ -22,6 +22,11 @@ test('editor and advanced cutting preserve state on desktop, tablet and small sc
     for(const width of [1366,768,390,320]){
       await page.setViewportSize({width,height:768});
       await expect.poll(()=>w.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(2);
+      if (await page.evaluate(() => document.fullscreenEnabled)) await expect.poll(async () => {
+        const guides = await w.getByRole('button', { name: 'حدود الأمان' }).boundingBox();
+        const expand = await w.getByRole('button', { name: 'تكبير المعاينة' }).boundingBox();
+        return guides && expand ? Math.abs(guides.y - expand.y) : Infinity;
+      }).toBeLessThanOrEqual(2);
       if(width===1366||width===390) await page.screenshot({path:test.info().outputPath('advanced-'+width+'.png')});
     }
     await w.getByRole('button',{name:'بسيط',exact:true}).click();

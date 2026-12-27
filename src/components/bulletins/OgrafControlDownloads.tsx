@@ -136,6 +136,10 @@ export function OgrafControlDownloads({ bulletin, stories, workspace = false }: 
       {pending === 'windows' ? <X size={16} aria-hidden /> : <MonitorDown size={16} aria-hidden />}
       {pending === 'windows' ? 'إلغاء تنزيل البرنامج' : 'برنامج الكنترول لويندوز'}
     </button>
+    <a className={subtle} href="https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.2.0/MadarGraphics-OGraf-Windows-x64.zip"
+      rel="noopener noreferrer" target="_blank" title="حزمة ويندوز الكاملة لفتح ملف النشرة بعد التحقق من بصمته. يبدأ التشغيل بالمعاينة المحلية.">
+      <MonitorDown size={16} aria-hidden />كنترول OGraf لويندوز (64 بت)
+    </a>
     {secure && <button type="button" className={subtle} disabled={!!pending} onClick={() => void download('disconnect')}>إيقاف المتابعة من جلستي</button>}
     {notice && <span role="status">{notice}</span>}
     {handoff && <div className="flex w-full min-w-0 flex-wrap items-center gap-2 border-t border-slate-200 pt-2 dark:border-slate-700">

@@ -23,7 +23,13 @@ test('work log achievements toggle together in workload totals, drill-down, empl
         title: taskTitle, typeName: 'مهمة تحريرية', points: 2, ref: { nav: 'tasks', id: 'task-1' },
       },
     ];
-    await page.route('**/api/v1/data/workload-summary', route => route.fulfill({ json: { complete: true, items } }));
+    // Keep the real account's export decision. Only the two dated rows are synthetic.
+    await page.route('**/api/v1/data/workload-summary', async route => {
+      const response = await route.fetch();
+      const summary = await response.json();
+      expect(summary.canExportWorkLog).toBe(true);
+      await route.fulfill({ response, json: { ...summary, items } });
+    });
     await page.goto('/workload');
     const toggle = page.getByRole('switch', { name: 'احتساب إنجازات سجل العمل', exact: true });
     const reports = page.getByRole('button', { name: 'الأعباء والأداء', exact: true });

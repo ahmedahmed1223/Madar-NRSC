@@ -4,6 +4,7 @@ import { ALL_PERMISSIONS, PERMISSION_CATEGORIES } from '../../services/rbacServi
 import { OVERRIDE_STATE_LABELS, OverrideState, overrideStateOf, setOverride } from '../../services/permissionOverrides';
 import { matchesQuery } from '../../shared/search';
 import { isRestrictionPermission, type PermissionDecision } from '../../shared/rbac';
+import { isWorkLogChoice } from './WorkLogPermissionFields';
 
 const STATES: OverrideState[] = ['role', 'grant', 'deny'];
 
@@ -23,9 +24,10 @@ export const PermissionOverridesSection: React.FC<{
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const uid = useId();
-  const count = value.length;
+  const count = value.filter(code => !isWorkLogChoice(code)).length;
   const roleHas = (code: string) => allByRole || rolePermissions.includes(code);
-  const visible = ALL_PERMISSIONS.filter((p) => !query.trim() || matchesQuery(query, p.nameAr, p.code, p.description));
+  const visible = ALL_PERMISSIONS.filter(p => !isWorkLogChoice(p.code) &&
+    (!query.trim() || matchesQuery(query, p.nameAr, p.code, p.description)));
 
   return (
     <section className="rounded-lg border border-slate-200">

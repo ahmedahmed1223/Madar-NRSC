@@ -147,6 +147,7 @@ interface Filter {
 }
 interface Snapshot {
 	projection: QualityProjection;
+	canExport: boolean;
 	scope: string;
 	prepared: string;
 }
@@ -167,6 +168,7 @@ async function load(
 	if (!valid(user, f)) throw new Error("اختر نطاقًا مسموحًا وفترة صحيحة.");
 	await checkUser(user, signal);
 	let projection: QualityProjection;
+	let canExport = true;
 	let scope = "";
 	let prepared = new Date().toISOString();
 	const q = new URLSearchParams({ station: f.station, from: f.from, to: f.to });
@@ -203,6 +205,7 @@ async function load(
 		q.set("includeRows", "0");
 		const data = await apiFetch<{
 			canReport: boolean;
+			canExport: boolean;
 			reportStations: { id: string }[];
 			report: { totals: ReturnType<typeof workLogReportTotals> };
 			timeZone: string;
@@ -210,6 +213,7 @@ async function load(
 		if (!data.canReport || !data.reportStations.some((s) => s.id === f.station))
 			throw new ApiError(403, "لا يتاح تقرير سجل العمل لهذه المحطة.");
 		projection = qualityWorkLogMetrics(data.report.totals);
+		canExport = data.canExport === true && RbacService.hasPermission(user, "workLog.export");
 		scope =
 			station +
 			" · " +
@@ -238,7 +242,7 @@ async function load(
 		scope = station + " · " + range + " · " + (basisZone() || "توقيت الجهاز");
 	}
 	await checkUser(user, signal);
-	return { projection, scope, prepared };
+	return { projection, scope, prepared, canExport };
 }
 export function QualityReportsView({ onBack }: { onBack: () => void }) {
 	const user = apiService.getCurrentUser();
@@ -305,7 +309,7 @@ export function QualityReportsView({ onBack }: { onBack: () => void }) {
 		});
 	};
 	async function run(exporting = false) {
-		if (!permitted || busy || (exporting && !visible)) return;
+		if (!permitted || busy || (exporting && !visible?.canExport)) return;
 		controller.current?.abort();
 		const token = new AbortController();
 		controller.current = token;
@@ -322,7 +326,7 @@ export function QualityReportsView({ onBack }: { onBack: () => void }) {
 			if (!active()) return;
 			focusResult.current = !exporting;
 			setResult({ key, snapshot });
-			if (exporting) {
+			if (exporting && snapshot.canExport) {
 				const { projection } = snapshot;
 				downloadCsv("مدار-تقرير-الرقابة-والجودة", [
 					[sourceLabels[filter.source]],
@@ -519,7 +523,7 @@ export function QualityReportsView({ onBack }: { onBack: () => void }) {
 								{visible.projection.note}
 							</p>
 						</div>
-						<button
+						{visible.canExport && <button
 							type="button"
 							className={secondary}
 							onClick={() => void run(true)}
@@ -527,7 +531,7 @@ export function QualityReportsView({ onBack }: { onBack: () => void }) {
 						>
 							<Download size={16} aria-hidden />
 							تصدير تقرير الجودة CSV
-						</button>
+						</button>}
 					</div>
 					<dl className="grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-3">
 						{visible.projection.metrics.map((m) => (
