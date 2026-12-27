@@ -238,7 +238,7 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
     }
     const focuses = catalog().filter(item => scope.visible(item) && (!item.stationIds.length || item.stationIds.some(stationAllowed))).map(identified);
     const report = summarizeWorkFocusUsage(db, scope, record, focuses, focusId => read<FocusTarget>(linksKey(focusId)), { ...filters, days: filters.days ?? 30 }, stationAllowed);
-    res.json({ ...report, stations: report.stations.filter(station => stationAllowed(station.id)),
+    res.json({ ...report, canExportWorkLog: auth.can('workLog.export'), stations: report.stations.filter(station => stationAllowed(station.id)),
       categories: categories.map(({ id, name }) => ({ id, name })) });
   });
   router.get('/:id', (req, res) => {
@@ -255,7 +255,7 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
     }
     const documented = covered(children);
     const unresolved = [...combined.values()].filter(link => !documented.has(targetKey(link)));
-    res.json({ focus: identified(current), links, totals: workFocusLinkTotals(links, scope.today),
+    res.json({ focus: identified(current), links, canExportWorkLog: req.auth!.can('workLog.export'), totals: workFocusLinkTotals(links, scope.today),
       unresolvedOverdue: workFocusLinkTotals(unresolved, scope.today).overdue,
       ...((parent || children.length) && { topic: { ...(parent && { parent: identified(parent) }),
         children: children.map(child => ({ ...identified(child), totals: workFocusLinkTotals(linksFor(child), scope.today) })), totals: workFocusLinkTotals([...combined.values()], scope.today) } }),

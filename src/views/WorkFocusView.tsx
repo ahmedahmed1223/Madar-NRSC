@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, apiFetch } from '../services/http';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { apiService } from '../services/api';
+import { RbacService } from '../services/rbacService';
 import { arabicDate, localDateString } from '../shared/dates';
 import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
@@ -354,6 +355,8 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
       matchesQuery(query, link.title) && (!(from || to) || !!date && (!from || date >= from) && (!to || date <= to));
   });
   const totals = workFocusLinkTotals(matching, localDateString());
+  const exportBlocked = matching.some(link => link.kind === 'workLogEntries') &&
+    (detail.canExportWorkLog !== true || !RbacService.hasPermission(apiService.getCurrentUser(), 'workLog.export'));
   const { linked, completed, approved, overdue } = totals;
   const progress = linked > 0 ? Math.min(100, Math.round(completed / linked * 100)) : 0;
   const groupKey = (link: WorkFocusLink): string => {
@@ -370,11 +373,11 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
     else rowsByGroup.set(label, [link]);
   }
   const kinds = WORK_FOCUS_RECORD_KINDS.filter(recordKind => detail.links.some(link => link.kind === recordKind));
-  return <section aria-labelledby="focus-report-title" className={panel + ' space-y-4'}>
+  return <section aria-labelledby="focus-report-title" className={panel + ' space-y-4' + (exportBlocked ? ' no-print' : '')}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h2 id="focus-report-title" className="text-lg font-bold">التقدم والسجلات المرتبطة</h2>
         <p className="text-sm text-slate-600">تتبع المؤشرات وملف Excel المحطة والنوع والتواريخ المختارة.</p></div>
-      <button type="button" disabled={exporting || invalidDates} className={button} onClick={async () => {
+      <button type="button" disabled={exporting || invalidDates || exportBlocked} className={button} onClick={async () => {
         setExporting(true);
         setExportError('');
         try {
@@ -387,6 +390,9 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
         finally { setExporting(false); }
       }}><FileSpreadsheet size={16} aria-hidden="true" />{exporting ? 'جارٍ إعداد التقرير…' : 'تنزيل تقرير XLSX'}</button>
     </div>
+    {exportBlocked && <p role="status" className="text-sm text-amber-800">
+      لا تملك صلاحية تصدير سجل العمل. يمكنك تنزيل التقرير بعد تصفية النتائج لاستبعاد الإنجازات.
+    </p>}
     {exportError && <p role="alert">{exportError}</p>}
     <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {Object.entries({ 'المرتبطة': linked, 'المكتملة': completed, 'المعتمدة': approved, 'المتأخرة': overdue }).map(([label, value]) =>

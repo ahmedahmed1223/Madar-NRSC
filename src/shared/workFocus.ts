@@ -59,6 +59,7 @@ export type WorkFocusLink = {
 };
 
 export type WorkFocusDetail = {
+  canExportWorkLog?: boolean;
   focus: WorkFocus;
   links: WorkFocusLink[];
   totals: WorkFocusTotals;
@@ -102,6 +103,7 @@ export type WorkFocusReportFilters = {
 };
 
 export type WorkFocusUsageReport = {
+  canExportWorkLog?: boolean;
   from: string;
   to: string;
   rows: ({

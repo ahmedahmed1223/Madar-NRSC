@@ -61,6 +61,46 @@ test('combined reports respect work-log export denial without blocking productio
     await tab('الفرق والأعباء').click();
     await expect(csv).toBeEnabled();
     await expect(print).toBeEnabled();
+    const root = '/api/v1/work-focus';
+    const created = await admin.page.request.post(root, { headers: { 'X-NRCS-Client': 'web' }, data: {
+      title: 'تقرير تجريبي مع إنجاز', stationIds: [], departmentIds: [], startsOn: '2020-01-01',
+      endsOn: '2099-01-01', state: 'OPEN', priority: 'NORMAL',
+    } });
+    expect(created.status()).toBe(201);
+    const { id } = await created.json();
+    await page.route('**' + root + '/' + id, async route => {
+      const response = await route.fetch();
+      const result = await response.json();
+      expect(result.canExportWorkLog).toBe(false);
+      result.links.push({ kind: 'tasks', title: 'مهمة عامة', recordId: 'other' },
+        { kind: 'workLogEntries', title, recordId: 'test' });
+      await route.fulfill({ response, json: result });
+    });
+    await page.goto('/work-focus/' + id);
+    const xlsx = page.getByRole('button', { name: 'تنزيل تقرير XLSX' });
+    await expect(page.getByText(title)).toBeVisible();
+    await expect(xlsx).toBeDisabled();
+    await page.getByRole('combobox', { name: 'نوع السجل', exact: true }).selectOption('tasks');
+    await expect(page.getByText(title)).toHaveCount(0);
+    await expect(xlsx).toBeEnabled();
+    await page.route('**' + root + '/report?*', async route => {
+      const response = await route.fetch();
+      const result = await response.json();
+      expect(result.canExportWorkLog).toBe(false);
+      if (!new URL(route.request().url()).searchParams.has('kind')) result.byKind.push({ id: 'workLogEntries', count: 1 });
+      await route.fulfill({ response, json: result });
+    });
+    await page.goto('/reports');
+    await page.getByRole('button', { name: 'تقرير استخدام المحددات', exact: true }).click();
+    const usage = page.getByRole('region', { name: 'استخدام المحددات', exact: true });
+    const excel = usage.getByRole('button', { name: 'تصدير Excel' });
+    const usagePrint = usage.getByRole('button', { name: 'طباعة الصفحة' });
+    await expect(notice).toBeVisible();
+    await expect(excel).toBeDisabled();
+    await expect(usagePrint).toBeDisabled();
+    await usage.getByRole('combobox', { name: 'نوع السجل', exact: true }).selectOption('tasks');
+    await expect(excel).toBeEnabled();
+    await expect(usagePrint).toBeEnabled();
     expect(errors).toEqual([]);
   } finally {
     await Promise.all(contexts.map(context => context.close()));

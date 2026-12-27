@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Download, GitBranch, ListFilter, Printer, RefreshCw, Search, X } from 'lucide-react';
 import { apiFetch } from '../../services/http';
+import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
 import { notify } from '../../services/notify';
 import { navigateTo } from '../../services/uiEvents';
 import { previewWorkspacePage } from '../../services/documents/printPreview';
@@ -48,6 +50,8 @@ export function WorkFocusUsageReportView({ onBack, canExport }: { onBack: () => 
   const refreshing = snapshot?.key !== key;
   const report = snapshot?.data;
   const ready = !!report && !refreshing;
+  const exportBlocked = report?.byKind.some(bucket => bucket.id === 'workLogEntries' && bucket.count > 0) &&
+    (report.canExportWorkLog !== true || !RbacService.hasPermission(apiService.getCurrentUser(), 'workLog.export'));
   const rows = useMemo(() => {
     const items = [...(report?.rows ?? [])];
     if (sort === 'title') items.sort((a, b) => a.title.localeCompare(b.title, 'ar'));
@@ -80,7 +84,7 @@ export function WorkFocusUsageReportView({ onBack, canExport }: { onBack: () => 
     </label>
   );
   const exportXlsx = async () => {
-    if (!report || !ready || exporting) return;
+    if (!report || !ready || exporting || exportBlocked) return;
     setExporting(true);
     try {
       const { exportWorkFocusUsage } = await import('../../services/workFocusExport');
@@ -99,7 +103,7 @@ export function WorkFocusUsageReportView({ onBack, canExport }: { onBack: () => 
     }
   };
 
-  return <section aria-labelledby="focus-usage-title" className="min-w-0 space-y-4">
+  return <section aria-labelledby="focus-usage-title" className={'min-w-0 space-y-4' + (exportBlocked ? ' no-print' : '')}>
     <header className="workspace-heading">
       <div>
         <h1 id="focus-usage-title" className="flex items-center gap-2 text-xl font-bold text-slate-900"><GitBranch size={20} aria-hidden="true" />استخدام المحددات</h1>
@@ -107,15 +111,18 @@ export function WorkFocusUsageReportView({ onBack, canExport }: { onBack: () => 
       </div>
       <div className="no-print flex flex-wrap gap-2">
         <button type="button" className={styles.button} onClick={onBack}><ArrowRight size={16} aria-hidden="true" />التقارير</button>
-        {canExport && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50" disabled={!ready || exporting} onClick={() => void exportXlsx()}>
+        {canExport && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50" disabled={!ready || exporting || exportBlocked} onClick={() => void exportXlsx()}>
           <Download size={16} aria-hidden="true" />{exporting ? 'جارٍ التصدير…' : 'تصدير Excel'}
         </button>}
-        <button type="button" className={styles.button} disabled={!ready} aria-label="طباعة الصفحة" title="طباعة الصفحة"
+        <button type="button" className={styles.button} disabled={!ready || exportBlocked} aria-label="طباعة الصفحة" title="طباعة الصفحة"
           onClick={() => previewWorkspacePage('مدار · استخدام المحددات')}>
           <Printer size={17} aria-hidden="true" /><span className="hidden sm:inline">طباعة الصفحة</span>
         </button>
       </div>
     </header>
+    {exportBlocked && <p role="status" className="text-sm text-amber-800">
+      لا تملك صلاحية تصدير سجل العمل. اختر نوع سجل آخر لتنزيل التقرير أو طباعته دون الإنجازات.
+    </p>}
 
     <div className="no-print space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
       <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(9rem,1fr)_minmax(0,3fr)_auto] md:items-end">
