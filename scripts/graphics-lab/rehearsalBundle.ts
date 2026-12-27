@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import JSZip from 'jszip';
 import { z } from 'zod';
-import { boundStaticOgrafSchema, ografEditorialValuesMatch, projectOgrafEditorialFields } from '../../src/shared/ografEditorialFields';
+import { nativeFields, nativeFormat, nativeTemplate } from '../../src/server/graphicsBuiltinCertification';
+import { boundStaticOgrafSchema, ografEditorialFieldsSchema, ografEditorialValuesMatch, projectOgrafEditorialFields } from '../../src/shared/ografEditorialFields';
 import { ografInstanceSchema, ografTimingError } from '../../src/shared/ografInstances';
 import { bounded, readZipEntry } from './import-madar-zip.mjs';
 import { demoFiles } from './trusted-demo.mjs';
@@ -17,6 +19,9 @@ const text = new TextDecoder('utf-8', { fatal: true });
 const parse = (bytes: Buffer) => JSON.parse(text.decode(bytes));
 const reference = boundStaticOgrafSchema.shape.reference;
 const design = reference.extend({ file: z.string().regex(/^designs\/[a-f0-9]{64}\.zip$/) });
+const nativeManifest = reference.extend({
+  format: z.literal(nativeFormat), sourceSha256: z.string().regex(/^[a-f0-9]{64}$/), editorialFields: ografEditorialFieldsSchema,
+});
 const primary = boundStaticOgrafSchema.omit({ mode: true }).extend({
   id: z.literal('primary'), startMs: z.int().min(0).max(86400000).optional(), durationMs: z.int().min(1).max(86400000).optional(),
 }).refine(cue => cue.startMs == null ? cue.durationMs == null : !!cue.durationMs && cue.startMs + cue.durationMs <= 86400000);
@@ -83,6 +88,22 @@ const manifestSchema = z.object({
 
 async function loadDesign(bytes: Buffer, remaining: number) {
   const zip = await entries(bytes, 512);
+  // The native format is data-only. Never treat a malformed native package
+  // as an executable template, even if it also contains an OGraf manifest.
+  const pin = zip.file('manifest.json');
+  const source = zip.file('template.json');
+  if (pin || source) {
+    if (!pin || !source || Object.keys(zip.files).length !== 2) throw Error('Unexpected native package files');
+    const header = await readZipEntry(pin, Math.min(remaining, 32 * 1024)) as Buffer;
+    const manifest = nativeManifest.parse(parse(header));
+    const raw = await readZipEntry(source, Math.min(remaining - header.length, MiB)) as Buffer;
+    if (sha256(raw) !== manifest.sourceSha256) throw Error('Native template SHA-256 mismatch');
+    const document = nativeTemplate(text.decode(raw));
+    const fields = document && nativeFields(document);
+    if (!document || !fields || !isDeepStrictEqual(fields, manifest.editorialFields)) throw Error('Invalid native template or fields');
+    return { kind: 'madar' as const, name: document.name, fields, stepCount: 1, document,
+      identity: key(manifest), size: raw.length + header.length };
+  }
   const manifests = zip.file(manifestName);
   if (manifests.length !== 1 || !zip.file('main.js')) throw Error('Expected one OGraf manifest and module');
   const files = new Map<string, { bytes: Buffer; mime: string }>();
@@ -111,7 +132,7 @@ async function loadDesign(bytes: Buffer, remaining: number) {
   }
   const fields = projectOgrafEditorialFields(schema);
   if (!fields) throw Error('Unsupported OGraf fields');
-  return { name, fields, stepCount, manifest: manifests[0].name, files, size };
+  return { kind: 'ograf' as const, name, fields, stepCount, manifest: manifests[0].name, files, size };
 }
 
 // Verify the entire exported file against an out-of-band pin BEFORE trusting its own hashes.
@@ -130,15 +151,18 @@ export async function readRehearsal(bytes: Buffer, expected: string) {
   for (const item of data.designs) {
     if (refs.has(key(item))) throw Error('Duplicate design');
     refs.set(key(item), item.file);
-    if (packages.has(item.file)) continue;
-    const entry = zip.file(item.file);
-    if (!entry) throw Error('Missing design');
-    const raw = await readZipEntry(entry, Math.min(archiveBytes, maxDesign)) as Buffer;
-    archiveBytes -= raw.length;
-    if (item.file !== 'designs/' + sha256(raw) + '.zip') throw Error('Design SHA-256 mismatch');
-    const pkg = await loadDesign(raw, remaining);
-    remaining -= pkg.size;
-    packages.set(item.file, pkg);
+    let pkg = packages.get(item.file);
+    if (!pkg) {
+      const entry = zip.file(item.file);
+      if (!entry) throw Error('Missing design');
+      const raw = await readZipEntry(entry, Math.min(archiveBytes, maxDesign)) as Buffer;
+      archiveBytes -= raw.length;
+      if (item.file !== 'designs/' + sha256(raw) + '.zip') throw Error('Design SHA-256 mismatch');
+      pkg = await loadDesign(raw, remaining);
+      remaining -= pkg.size;
+      packages.set(item.file, pkg);
+    }
+    if (pkg.kind === 'madar' && pkg.identity !== key(item)) throw Error('Native design identity mismatch');
   }
   if (Object.keys(zip.files).length !== packages.size + 1) throw Error('Unexpected rehearsal files');
   const used = new Set<string>();
@@ -157,7 +181,8 @@ export async function readRehearsal(bytes: Buffer, expected: string) {
         throw Error('Invalid cue reference or values');
       }
       used.add(id);
-      return { storyId, file, layer: 'layer' in cue ? cue.layer : 0, revision: cue.reference.revision,
+      return { storyId, id: cue.id, file, kind: packages.get(file)!.kind,
+        layer: 'layer' in cue ? cue.layer : 0, revision: cue.reference.revision,
         startMs: cue.startMs, durationMs: cue.durationMs, values: cue.values };
     });
   });

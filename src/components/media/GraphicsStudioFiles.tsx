@@ -27,7 +27,7 @@ export function StudioFilePicker({ action, disabled, open, error }: {
       const bytes = await file.arrayBuffer();
       if (bytes.byteLength > 22 && new DataView(bytes).getUint32(0) === 0x504b0304) {
         if (mounted.current && await confirmDialog({ title: 'فتح مجموعة قوالب OGraf',
-          message: 'تُفتح المجموعة في المحرّر المرتبط. نزّل تعديلاتك على جهازك قبل إغلاقها. افتح الملفات الموثوقة فقط.',
+          message: 'ستُفتح المجموعة في المحرّر المرتبط كمسودة جديدة. افتح الملفات الموثوقة فقط.',
           confirmLabel: 'فتح المشروع', focusCancel: true }) && mounted.current) open(bytes);
         return;
       }
@@ -59,18 +59,21 @@ export function StudioFilePicker({ action, disabled, open, error }: {
 
 type DownloadKind = 'zip' | 'ogs' | 'extract';
 
-export function StudioDownloads({ action, frame, origin, session, disabled, dirty, templateSet, packageReady }: {
+export function StudioDownloads({ action, frame, origin, session, disabled, dirty, templateSet, packageReady, projectFiles, largeProject }: {
   action: string; frame: RefObject<HTMLIFrameElement | null>; origin: string;
-  session: { source?: string; revision: number; nonce: string };
-  disabled: boolean; dirty: boolean; templateSet: boolean; packageReady: boolean;
+  session: { source?: string; localBytes?: ArrayBuffer; revision: number; nonce: string };
+  disabled: boolean; dirty: boolean; templateSet: boolean; packageReady: boolean; projectFiles?: boolean; largeProject?: boolean;
 }) {
   const [pending, request] = useState<{ id: string; kind: DownloadKind }>();
   const [error, setError] = useState('');
-  const { nonce, revision, source } = session;
+  const { nonce, revision, source, localBytes } = session;
   const saved = !!source && !!revision && !dirty && !templateSet;
+  const savedSet = templateSet && !!revision && !dirty && !!localBytes;
   function start(kind: DownloadKind) {
     setError('');
-    if (kind === 'ogs' && saved && !packageReady) {
+    if (kind === 'ogs' && savedSet && !packageReady) {
+      download(localBytes!, 'madar-set-v' + revision + '.ogs', 'application/zip');
+    } else if (kind === 'ogs' && saved && !packageReady) {
       download(source!, 'madar-template-v' + revision + '.ogs', 'application/json');
     } else request({ id: crypto.randomUUID(), kind });
   }
@@ -109,7 +112,7 @@ export function StudioDownloads({ action, frame, origin, session, disabled, dirt
   }, [pending, frame, origin, nonce, revision, disabled, packageReady, saved, templateSet]);
   const blocked = disabled || !!pending;
   return <>
-    <button type="button" className={action + ' gap-1'} disabled={blocked || (!packageReady && !saved)}
+    <button type="button" className={action + ' gap-1'} disabled={blocked || (!packageReady && !saved && !savedSet)}
       onClick={() => start('ogs')}>
       <Download size={16} aria-hidden />{templateSet ? 'تنزيل المجموعة' : 'تنزيل المشروع'}</button>
     {templateSet ? <button type="button" className={action + ' gap-1'} disabled={blocked || !packageReady}
@@ -117,9 +120,11 @@ export function StudioDownloads({ action, frame, origin, session, disabled, dirt
       <button type="button" className={action + ' gap-1'} disabled={blocked || !saved || !packageReady}
         onClick={() => start('zip')}><FileArchive size={16} aria-hidden />تصدير OGraf ZIP</button>}
     <small role="status">{pending ? 'جارٍ التصدير…' : templateSet
-      ? 'نزّل المجموعة قبل المغادرة. لحفظ قالب في مدار، استخرجه ثم افتح ملفه واحفظه منفردًا.'
+      ? projectFiles ? 'يشمل حفظ المجموعة كل القوالب حتى ٣٢ ميغابايت. للتصديق، استخرج القالب المطلوب واحفظه منفردًا حتى ١ ميغابايت.'
+        : 'يتطلب حفظ المجموعة محرّر OGraf المحدّث. نزّل نسخة محلية قبل المغادرة.'
       : !packageReady ? 'يتطلب التصدير اتصالًا بمحرّر OGraf Studio المحدّث.'
-      : !saved ? 'التنزيل نسخة محلية. احفظ في مدار لتصدير حزمة التشغيل. حدّ المسودة ١ ميغابايت.'
+      : !saved ? 'التنزيل نسخة محلية. احفظ في مدار لتصدير حزمة التشغيل.' + (projectFiles ? ' حدّ المشروع ٣٢ ميغابايت.' : ' حدّ المسودة ١ ميغابايت.')
+      : largeProject ? 'حُفظ الملف كاملًا. يتطلب التصديق تقليل حجم المشروع إلى ١ ميغابايت.'
       : 'التصدير للمشهد الرئيسي. افحص الخطوط والوسائط على جهاز العرض قبل الاعتماد.'}</small>
     {error && <span role="alert">{error}</span>}
   </>;

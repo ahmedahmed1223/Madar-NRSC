@@ -64,6 +64,13 @@
           <h2 id="program-label">نافذة الخرج</h2>
           <p id="program-state" role="status"></p>
         </header>
+        <div id="output-layers" hidden>
+          <label for="active-layer">طبقة الخرج</label>
+          <select id="active-layer"></select>
+          <button type="button" data-action="inspect">فحص الطبقة</button>
+          <button type="button" data-action="cut-all">قطع جميع الطبقات</button>
+          <p id="layer-details"></p>
+        </div>
         <div class="playback">
           <button type="button" data-action="play" disabled>إرسال إلى نافذة الخرج</button>
           <button type="button" data-action="update" disabled>تحديث الخرج</button>

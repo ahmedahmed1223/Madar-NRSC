@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { demoFiles } from '../../scripts/graphics-lab/trusted-demo.mjs';
+import { buildNativeFrame } from '../../scripts/graphics-lab/rehearsalFrameBuild.mjs';
 
 if (process.argv.length !== 4) throw Error('Provide an extracted Windows runtime directory and a pinned Studio checkout.');
 const here = dirname(fileURLToPath(import.meta.url));
@@ -44,8 +45,10 @@ const result = await build({
   bundle: true, metafile: true, outfile: join(dest, 'rehearsal-runtime.mjs'),
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
 });
+const nativeResult = await buildNativeFrame();
+await writeFile(join(dest, 'rehearsalFrameNative.mjs'), nativeResult.outputFiles[0].contents);
 await mkdir(join(dest, 'licenses'), { recursive: true });
-const modules = new Set(Object.keys(result.metafile.inputs)
+const modules = new Set([...Object.keys(result.metafile.inputs), ...Object.keys(nativeResult.metafile.inputs)]
   .filter(name => name.includes('node_modules/'))
   .map(name => name.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)/)[1]));
 for (const path of modules) {

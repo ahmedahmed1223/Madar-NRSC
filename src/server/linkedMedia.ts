@@ -77,6 +77,21 @@ export function downloadableMediaUpload(db: NewsroomDatabase, auth: AuthContext,
   return authorizedUpload(db, auth, upload, db.mediaUploadReferences(MEDIA_FILE_URL_PREFIX + id));
 }
 
+/** Designer copies are reusable. Only import station-owned, active library media. */
+export function studioMediaUpload(db: NewsroomDatabase, auth: AuthContext, id: string,
+  asset: import('../types').MediaAsset & { ownerStationId?: string }) {
+  const upload = db.getUpload(id);
+  if (!upload || upload.scope !== 'media') return null;
+  const station = mediaStation(db, asset, upload.uploadedBy);
+  if (!station || station !== auth.user.stationId || (asset.ownerStationId && asset.ownerStationId !== station) ||
+      (Array.isArray(auth.user.stationScopeIds) && !auth.user.stationScopeIds.includes(station)) ||
+      !moduleAllowed(auth, 'media', station)) return null;
+  const references = db.mediaUploadReferences(MEDIA_FILE_URL_PREFIX + id);
+  if (!authorizedUpload(db, auth, upload, references)) return null;
+  const active = references.filter(ref => !ref.deleted && !ref.trashed).map(ref => ref.media);
+  return active.some(item => item.id === asset.id) ? { upload, active } : null;
+}
+
 /** Request-scoped reads only. Do not retain effective access between requests. */
 export function downloadableMediaUploads(db: NewsroomDatabase, auth: AuthContext, ids: string[]) {
   const uploads = db.uploadsFor(ids);

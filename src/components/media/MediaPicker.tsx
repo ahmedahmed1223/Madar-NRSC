@@ -36,7 +36,7 @@ interface MediaPickerProps {
   onPick: (ids: string[]) => void;
   canUpload: boolean;
   initialFiles?: File[];
-  resultMode?: 'video' | 'any';
+  resultMode?: 'video' | 'any' | 'design';
   montageSource?: boolean;
   forBroadcast?: boolean;
 }
@@ -68,11 +68,12 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
     return apiService
       .getMedia()
       .filter((m: any) => !m.deletedAt)
+      .filter(m => resultMode !== 'design' || (!m.privateMessageMedia && ['IMAGE', 'VIDEO'].includes(m.mediaType)))
       .filter(m => !montageSource || m.mediaType === 'VIDEO' || m.mediaType === 'AUDIO')
       .filter((m) => type === 'ALL' || m.mediaType === type || (type === 'DOCUMENT' && m.mediaType === 'PDF'))
       .filter((m) => !q || matchesQuery(q, m.title, m.fileName, m.tags || []));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, type, version, montageSource]);
+  }, [query, type, version, montageSource, resultMode]);
 
   const toggle = (id: string) => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : resultMode ? [id] : [...p, id]);
 
@@ -176,7 +177,7 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
   const doneCount = queue.filter((u) => u.status === 'done').length;
 
   return (
-    <Modal isOpen onClose={onClose} title={resultMode ? 'اختيار مادة التسليم' : 'إرفاق من مكتبة الوسائط'} subtitle={resultMode ? 'اختر مادة واحدة للتسليم' : 'اختر مادة أو أكثر، أو ارفع ملفات جديدة'} maxWidth="4xl">
+    <Modal isOpen onClose={onClose} title={resultMode === 'design' ? 'إضافة مادة إلى التصميم' : resultMode ? 'اختيار مادة التسليم' : 'إرفاق من مكتبة الوسائط'} subtitle={resultMode === 'design' ? 'اختر صورة أو فيديو صالحًا لإعادة الاستخدام حتى ٢٠ ميغابايت. ستُنسخ المادة داخل القالب.' : resultMode ? 'اختر مادة واحدة للتسليم' : 'اختر مادة أو أكثر، أو ارفع ملفات جديدة'} maxWidth="4xl">
       <div className="space-y-3 text-start">
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
@@ -195,8 +196,8 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
             <option value="ALL">كل الأنواع</option>
             <option value="VIDEO">فيديو</option>
             {!montageSource && <option value="IMAGE">صور</option>}
-            <option value="AUDIO">صوت</option>
-            {!montageSource && <option value="DOCUMENT">مستندات</option>}
+            {resultMode !== 'design' && <option value="AUDIO">صوت</option>}
+            {!montageSource && resultMode !== 'design' && <option value="DOCUMENT">مستندات</option>}
           </select>}
           {canUpload && (
             <>
@@ -265,7 +266,8 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
           {items.map((m) => {
             const Icon = mediaIcon(m.mediaType);
             const on = picked.includes(m.id);
-            const rightsIssue = mediaRightsIssue(m);
+            const rightsIssue = mediaRightsIssue(m) || (resultMode === 'design' &&
+              (m.rights?.origin === 'ONE_TIME' || m.rights?.expiresAt) ? 'ترخيص محدود لا يسمح بإعادة الاستخدام' : null);
             return (
               <button
                 key={m.id}
@@ -311,7 +313,7 @@ const OpenMediaPicker: React.FC<Omit<MediaPickerProps, 'isOpen'>> = ({ onClose, 
               aria-describedby={uploading || failed ? 'media-picker-queue-help' : undefined}
               className="min-h-11 px-3 py-2 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-50"
             >
-              {resultMode ? 'متابعة التسليم' : 'اعتماد المرفقات'}
+              {resultMode === 'design' ? 'إضافة نسخة إلى التصميم' : resultMode ? 'متابعة التسليم' : 'اعتماد المرفقات'}
             </button>
           </div>
         </div>

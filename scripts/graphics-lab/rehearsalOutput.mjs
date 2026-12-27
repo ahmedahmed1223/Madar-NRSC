@@ -1,18 +1,39 @@
 import { createStage } from './rehearsal.mjs';
-import { openBus, heartbeat, stale, recent } from './rehearsalStage.mjs';
+import { openBus, heartbeat, stale, recent, layerRevision } from './rehearsalStage.mjs';
 
-const stage = createStage(document.body);
 const stageId = crypto.randomUUID();
 const bus = openBus();
-let owner, lease, lastContact, pending, current, sequence;
+const stages = new Map();
+let owner, lease, lastContact, pending, selectedLayer, sequence;
 const setState = state => { document.body.dataset.state = state; };
+const snapshot = () => [...stages.values()].map(item => item.current).filter(Boolean).sort((a, b) => a.layer - b.layer);
+function mount(layer) {
+  const node = document.createElement('div');
+  node.className = 'output-layer';
+  node.dataset.layer = String(layer);
+  node.style.zIndex = String(layer);
+  // Inserting a lower layer must never detach and reload a running frame.
+  const above = [...document.querySelectorAll('.output-layer')].find(other => Number(other.dataset.layer) > layer);
+  document.body.insertBefore(node, above ?? null);
+  const item = { node, stage: createStage(node) };
+  stages.set(layer, item);
+  return item;
+}
+function remove(layer) {
+  if (pending?.layer === layer) pending = undefined;
+  const item = stages.get(layer);
+  item.stage.cut();
+  item.node.remove();
+  stages.delete(layer);
+  if (selectedLayer === layer) selectedLayer = snapshot().at(-1)?.layer;
+}
 function clear(state) {
-  pending = current = undefined;
-  stage.cut();
+  for (const layer of stages.keys()) remove(layer);
   setState(state);
 }
 function reply(ack, ok) {
-  bus.postMessage({ stageId, owner, lease, ack, ok, state: document.body.dataset.state, current, time: Date.now() });
+  bus.postMessage({ stageId, owner, lease, ack, ok, state: document.body.dataset.state,
+    layers: snapshot(), selectedLayer, pending, time: Date.now() });
 }
 
 async function start() {
@@ -43,35 +64,51 @@ async function start() {
       reply();
       return;
     }
-    const { action, id, index, values } = data;
+    const { action, id, index, values, layer, revision } = data;
     if (!owner || data.target !== stageId || data.lease !== lease || !id ||
         !Number.isSafeInteger(data.sequence) || data.sequence <= sequence) return;
     sequence = data.sequence;
     if (action === 'release') return release();
-    if (action === 'cut') {
+    if (action === 'cut-all') {
+      if (pending || !stages.size || revision !== layerRevision(snapshot())) return reply(id, false);
       clear('stopped');
-      reply(id, true);
-      return;
+      return reply(id, true);
     }
-    if (pending || !['play', 'update', 'next', 'stop'].includes(action)) return;
-    const cue = cues[index];
-    if (!cue || (action === 'play' ? !!current : current?.index !== index) ||
+    const cue = Number.isSafeInteger(index) && cues[index];
+    if (!cue || layer !== cue.layer) return reply(id, false);
+    const existing = stages.get(layer);
+    const current = existing?.current;
+    if (action === 'cut') {
+      // A cut supersedes a transition on that layer, even before its first frame.
+      const subject = pending ?? current;
+      if (!existing || subject?.index !== index || revision !== subject.revision) return reply(id, false);
+      remove(layer);
+      setState(stages.size ? 'playing' : 'stopped');
+      return reply(id, true);
+    }
+    if (pending || !['play', 'update', 'next', 'stop'].includes(action) ||
+        (action === 'play' ? !!existing : current?.index !== index || current.revision !== revision) ||
         (action === 'next' && current.step + 1 >= designs[cue.file].stepCount)) return reply(id, false);
-    pending = id;
+    pending = { index, layer, revision: id };
     setState('busy');
+    const item = existing ?? mount(layer);
     try {
-      await stage.run(action, cue.frame, values, true);
-      if (pending !== id) return; // A cut takes priority over an earlier command.
-      if (action === 'play') current = { index, step: 0, values };
-      if (action === 'next') current.step++;
-      if (action === 'update') current.values = values;
-      if (action === 'stop') current = undefined;
+      await item.stage.run(action, cue.frame, values, true);
+      if (pending?.revision !== id) return;
       pending = undefined;
-      setState(current ? 'playing' : 'stopped');
+      if (action === 'stop') {
+        remove(layer);
+      } else {
+        selectedLayer = layer;
+        item.current = { index, layer, revision: id, step: action === 'play' ? 0 : current.step + Number(action === 'next'),
+          values: action === 'next' ? current.values : values };
+      }
+      setState(stages.size ? 'playing' : 'stopped');
       reply(lease === data.lease ? id : undefined, true);
     } catch {
-      if (pending !== id) return;
-      clear('error');
+      if (pending?.revision !== id) return;
+      remove(layer);
+      setState(stages.size ? 'playing' : 'error');
       reply(lease === data.lease ? id : undefined, false);
     }
   };

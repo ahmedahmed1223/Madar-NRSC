@@ -10,6 +10,7 @@ on:
       - 'integrations/ograf-studio/**'
       - 'scripts/graphics-lab/rehearsal*'
       - 'tests/scripts/graphicsRehearsal.browser.mjs'
+      - 'tests/scripts/graphicsMixed.browser.mjs'
       - 'scripts/ograf-studio-version.mjs'
       - 'src/server/graphicsWorkerQueue.ts'
       - 'src/shared/ografStudio*.ts'
@@ -59,6 +60,7 @@ jobs:
           mkdir "$RUNNER_TEMP/studio"
           curl -fsSL --retry 3 "https://codeload.github.com/zerodensity/ograf-studio/tar.gz/$pin" | tar -xz --strip-components=1 -C "$RUNNER_TEMP/studio"
           node --import tsx tests/scripts/graphicsRehearsal.browser.mjs "$RUNNER_TEMP/studio"
+          node --import tsx tests/scripts/graphicsMixed.browser.mjs "$RUNNER_TEMP/studio"
       - name: Old Arabic document, in, update, out, repeat, save and reopen
         env:
           E2E_GRAPHICS_STUDIO_UPSTREAM: 'true'

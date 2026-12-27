@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { chromium } from 'playwright';
+import { certifyNativeTemplate } from '../../src/server/graphicsBuiltinCertification.ts';
+import { buildRundownBundle } from '../../src/services/ografRundownBundle.ts';
+import { startRehearsal } from '../../scripts/graphics-lab/rehearsal.ts';
+
+if (!process.argv[2]) throw Error('Pass the path of the pinned OGraf Studio checkout');
+const studio = resolve(process.argv[2]);
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const external = { candidateId: randomUUID(), revision: 2 };
+const native = { candidateId: randomUUID(), revision: 5 };
+const sample = await readFile(join(studio, 'out/news-lower-third/realtime/news-lower-third-realtime.ograf.zip'));
+assert.equal(hash(sample), '9bb2ffae20340dbb301bc8ffc0221475a32500de631387c175ad04eee5b9e956');
+const source = JSON.stringify({ schemaVersion: 1, name: 'شعار الاستوديو', aspectRatio: '16:9', layers: [
+  { id: 'bar', kind: 'shape', x: 50, y: 50, width: 650, height: 100, color: '#08677f', opacity: 50,
+    startMs: 0, endMs: 60000 },
+  { id: 'city', kind: 'text', x: 80, y: 50, width: 590, height: 100, color: '#ffffff', fontSize: 50,
+    direction: 'rtl', alignment: 'right', value: 'الموقع', field: 'city', fieldLabel: 'الموقع',
+    startMs: 0, endMs: 60000, entrance: 'fade', entranceMs: 120, exit: 'slideUp', exitMs: 150 },
+] });
+const { packageBytes } = await certifyNativeTemplate({ id: native.candidateId, revision: native.revision,
+  source, sha256: hash(source) });
+const bytes = await buildRundownBundle([{
+  id: 'story', approvedOgraf: external,
+  approvedOgrafUsage: { mode: 'static', values: [{ key: 'headline', text: 'خبر المساء' },
+    { key: 'liveTag', text: 'تجربة' }, { key: 'location', text: 'القدس' }] },
+  ografInstances: [{ id: randomUUID(), layer: 7, hidden: false, reference: native, values: [{ key: 'city', text: 'غزة' }] }],
+}], new AbortController().signal, async ref => {
+  const bytes = ref.candidateId === native.candidateId ? packageBytes : sample;
+  return { bytes, hash: hash(bytes) };
+});
+const dir = await mkdtemp(join(tmpdir(), 'Madar mixed rehearsal '));
+let server, browser;
+try {
+  const path = join(dir, 'mixed.zip');
+  await writeFile(path, bytes);
+  server = await startRehearsal(path, hash(bytes), join(studio, 'packages/ograf-web-player/ograf-player.js'),
+    { output: true, independentOutput: true });
+  const { cues, designs } = await (await fetch(new URL('rundown.json', server.url))).json();
+  assert.deepEqual(cues.map(c => [c.kind, c.layer, c.revision]), [['ograf', 0, 2], ['madar', 7, 5]]);
+  assert.equal(designs[cues[1].file].stepCount, 1);
+  assert.equal(designs[cues[1].file].document, undefined);
+  const policy = (await fetch(cues[1].frame)).headers.get('content-security-policy');
+  assert.match(policy, /sandbox allow-scripts;/);
+  assert.doesNotMatch(policy, /allow-same-origin|unsafe-eval/);
+  for (const name of ['ograf-player.js', 'main.js', 'manifest.json', 'rundown.json']) {
+    assert.equal((await fetch(new URL(name, cues[1].frame))).status, 404);
+  }
+  assert.equal((await fetch(new URL('template.json', cues[0].frame))).status, 404);
+  assert.notEqual(cues[0].frame, cues[1].frame);
+  browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined });
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, serviceWorkers: 'block' });
+  context.setDefaultTimeout(10000);
+  const errors = [];
+  const origins = new Set([new URL(server.url).origin, server.rendererOrigin]);
+  await context.route('**/*', route => {
+    if (origins.has(new URL(route.request().url()).origin)) return route.continue();
+    errors.push('Non-local resource request');
+    return route.abort();
+  });
+  const page = await context.newPage();
+  const output = await context.newPage();
+  for (const view of [page, output]) {
+    view.on('pageerror', error => errors.push(error.message));
+    view.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  }
+  const action = name => page.locator('[data-action="' + name + '"]');
+  const layer = number => output.locator('.output-layer[data-layer="' + number + '"]');
+  const text = (number, value) => layer(number).frameLocator('iframe').getByText(value, { exact: true });
+  const preview = async (index, value) => {
+    await page.locator('#cue').selectOption(String(index));
+    await page.locator('#play').click();
+    await page.locator('#status[data-state=playing]').waitFor();
+    await page.frameLocator('iframe').getByText(value, { exact: true }).waitFor();
+    await action('play').click();
+    assert.equal(await layer(cues[index].layer).count(), 0, 'No output until confirmation');
+    await action('confirm').click();
+  };
+  const pixel = async () => {
+    const bytes = await output.screenshot({ omitBackground: true, clip: { x: 60, y: 65, width: 1, height: 1 } });
+    return output.evaluate(async base64 => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(1, 1).getContext('2d');
+      canvas.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return [...canvas.getImageData(0, 0, 1, 1).data];
+    }, bytes.toString('base64'));
+  };
+  try {
+    await page.goto(server.url);
+    await output.goto(server.outputUrl);
+    await output.locator('body[data-state=ready]').waitFor();
+    await preview(0, 'خبر المساء');
+    await action('next').click();
+    await text(0, 'خبر المساء').waitFor();
+    const underlying = await layer(0).locator('iframe').elementHandle();
+    assert.equal((await pixel())[3], 0);
+    await page.locator('#stop').click();
+    await page.locator('#status[data-state=stopped]').waitFor();
+    await preview(1, 'غزة');
+    await text(7, 'غزة').waitFor();
+    await text(0, 'خبر المساء').waitFor();
+    assert.equal(await output.locator('iframe').count(), 2);
+    const mounted = await layer(7).locator('iframe').elementHandle();
+    assert.equal(await mounted.evaluate(node => node.contentDocument === null), true);
+    assert.deepEqual(await layer(7).frameLocator('iframe').getByRole('img').evaluate(el => [el.clientWidth, el.clientHeight]),
+      [1920, 1080]);
+    const [red, green, blue, alpha] = await pixel();
+    assert.ok(Math.abs(alpha - 128) <= 1 && Math.abs(red - 8) <= 2 && Math.abs(green - 103) <= 2 &&
+      Math.abs(blue - 127) <= 2, 'native shape must retain color and alpha');
+    assert.equal(await action('next').isDisabled(), true);
+    await page.getByLabel('الموقع').fill('يافا');
+    await page.locator('#update').click();
+    await page.frameLocator('iframe').getByText('يافا', { exact: true }).waitFor();
+    await text(7, 'غزة').waitFor();
+    await action('update').click();
+    await text(7, 'يافا').waitFor();
+    assert.equal(await mounted.evaluate(node => node.isConnected), true, 'update must not remount native graphic');
+    await action('stop').click();
+    await layer(7).waitFor({ state: 'detached' });
+    assert.equal((await pixel())[3], 0);
+    assert.equal(await underlying.evaluate(node => node.isConnected), true);
+    await text(0, 'خبر المساء').waitFor();
+    await action('cut').click();
+    await output.locator('body[data-state=stopped]').waitFor();
+    assert.equal(await output.locator('iframe').count(), 0);
+    assert.deepEqual(errors, []);
+    console.log('PASS mixed Madar + OGraf layers, independent confirmed output, native alpha and updates, selective exit, local-only sandbox.');
+  } catch (error) {
+    console.error({ errors, preview: await page.locator('#status').textContent(), output: await page.locator('#program-state').textContent() });
+    throw error;
+  }
+} finally {
+  await browser?.close();
+  server?.close();
+  await rm(dir, { recursive: true, force: true });
+}

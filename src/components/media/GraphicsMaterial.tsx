@@ -12,7 +12,7 @@ type Props = {
   textureNotice?:string;
 };
 
-async function sourceType(file:File) {
+export async function graphicsSourceType(file:File) {
   if (!file.size || file.size > 100*1024*1024) throw Error('اختر صورة حتى ١٠ ميغابايت أو فيديو حتى ١٠٠ ميغابايت.');
   const bytes = new Uint8Array(await file.slice(0,32).arrayBuffer());
   const head = String.fromCharCode(...bytes);
@@ -137,7 +137,7 @@ export function GraphicsMaterial({layer,onColor,onTexture,onMovingTexture,textur
     const key = serial.current;
     setFile(input.name);
     try {
-      const kind = await sourceType(input);
+      const kind = await graphicsSourceType(input);
       if (key !== serial.current) return;
       if (kind === 'video') {clip.current=input;setUrl(URL.createObjectURL(input));return;}
       const image = await createImageBitmap(input);

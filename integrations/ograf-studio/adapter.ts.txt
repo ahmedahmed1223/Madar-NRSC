@@ -2,6 +2,7 @@
 import { useSelectionStore } from './state/selectionStore';
 import { useTimelineStore } from './state/timelineStore';
 import { useProjectStore } from './state/projectStore';
+import { prepareAssetImport } from './state/assetImport';
 import { useProjectSetStore } from './state/projectSetStore';
 import { parseProjectSource, parseStudioDocument } from './state/studioDocument';
 import { applyOpenedStudioDocument } from './state/openStudioDocument';
@@ -135,6 +136,37 @@ export function startMadar(render: () => void) {
     }
     if (rehearsal || opening) return;
     if (current) {
+      if (message?.type === 'madar.ograf.media.v1' && message.nonce === current.nonce &&
+          message.revision === current.revision && typeof message.request === 'string' &&
+          /^[a-f0-9-]{36}$/i.test(message.request)) {
+        const answer = { type: 'madar.ograf.media-result.v1', nonce: current.nonce, request: message.request };
+        const extensions = new Map([['image/png','png'], ['image/jpeg','jpg'], ['image/webp','webp'],
+          ['video/mp4','mp4'], ['video/webm','webm']]);
+        const ext = extensions.get(message.mime);
+        if (!ext || reply || packaging || !(message.bytes instanceof ArrayBuffer) ||
+            !message.bytes.byteLength || message.bytes.byteLength > 20 * 1024 * 1024) {
+          window.parent.postMessage({ ...answer, ok: false }, host);
+          return;
+        }
+        packaging = true;
+        try {
+          const state = useProjectStore.getState();
+          const file = new File([message.bytes], 'Madar-' + message.request.slice(0, 8) + '.' + ext, { type: message.mime });
+          if (message.mime.startsWith('image/')) {
+            if (!(await state.placeImageSource([file])).length) throw Error();
+          } else {
+            const { asset } = await prepareAssetImport(file);
+            const latest = useProjectStore.getState();
+            if (state.project !== latest.project || state.activeCompositionId !== latest.activeCompositionId ||
+                current.revision !== message.revision || asset.kind !== 'media') throw Error();
+            const id = latest.addPreparedAsset(asset);
+            useProjectStore.getState().addMediaCueFromAsset(id);
+          }
+          window.parent.postMessage({ ...answer, ok: true }, host);
+        } catch { window.parent.postMessage({ ...answer, ok: false }, host); }
+        finally { packaging = false; }
+        return;
+      }
       if (message?.type === 'madar.ograf.color.v1' && message.nonce === current.nonce &&
           message.revision === current.revision && typeof message.color === 'string' &&
           /^#[0-9a-f]{6}$/i.test(message.color)) {
@@ -191,7 +223,7 @@ export function startMadar(render: () => void) {
       current = { nonce: message.nonce, revision: message.revision };
       render();
       const notify = () => window.parent.postMessage({ type: 'madar.ograf.ready.v1', nonce: current?.nonce,
-        packageExport: true, templateSet: !!useProjectSetStore.getState().projectSet }, host);
+        packageExport: true, projectFiles: true, mediaImport: true, templateSet: !!useProjectSetStore.getState().projectSet }, host);
       notify();
       useProjectSetStore.subscribe((state, previous) => {
         if (state.projectSet !== previous.projectSet && current) {
@@ -212,13 +244,22 @@ export function startMadar(render: () => void) {
 }
 
 export async function saveToMadar() {
-  if (!current || reply) throw new Error('انتظر اتصال المحرر بمدار أو اكتمال الحفظ.');
-  if (useProjectSetStore.getState().projectSet) throw new Error('اختر مشروعًا مفردًا للحفظ في مدار.');
-  const bytes = new TextEncoder().encode(JSON.stringify(useProjectStore.getState().project)).buffer;
-  if (bytes.byteLength > 1048576) throw new Error('حجم المشروع يتجاوز حد المسودة البالغ 1 ميغابايت.');
+  if (!current || reply || packaging) throw new Error('انتظر اتصال المحرر بمدار أو اكتمال الحفظ.');
   const { nonce, revision } = current;
+  const project = useProjectStore.getState().project;
+  const { projectSet, activeTemplateId } = useProjectSetStore.getState();
+  let bytes: ArrayBuffer;
+  packaging = true;
+  try {
+    bytes = await editableBytes(false);
+    if (!bytes.byteLength || bytes.byteLength > maxLocal) throw new Error('حجم الملف يتجاوز ٣٢ ميغابايت.');
+    // The ZIP may have taken several seconds. Never acknowledge changes made during compression.
+    const latest = useProjectSetStore.getState();
+    if (project !== useProjectStore.getState().project || projectSet !== latest.projectSet ||
+        activeTemplateId !== latest.activeTemplateId) throw new Error('تغيّر التصميم أثناء تجهيز الملف. أعد الحفظ.');
+  } finally { packaging = false; }
   const ok = await new Promise<boolean>(resolve => {
-    const timer = setTimeout(() => { reply = undefined; resolve(false); }, 30000);
+    const timer = setTimeout(() => { reply = undefined; resolve(false); }, 150000);
     reply = accepted => { clearTimeout(timer); reply = undefined; resolve(accepted); };
     window.parent.postMessage({ type: 'madar.ograf.artifact.v1', nonce, baseRevision: revision,
       kind: 'project', fileName: 'template.ogs', bytes }, host, [bytes]);

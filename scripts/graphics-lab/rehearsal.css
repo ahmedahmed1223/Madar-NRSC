@@ -21,6 +21,22 @@
 #review { padding: .75rem; margin-block-start: .75rem; border: 1px solid var(--error); border-radius: .75rem; }
 body.output { width: 100vw; height: 100vh; background: transparent; margin: 0; overflow: hidden; }
 body.output iframe { width: 100vw; height: 100vh; display: block; border: none; pointer-events: none; }
+body.output .output-layer { position: absolute; inset: 0; pointer-events: none; }
+body.output .output-layer iframe { display: block; width: 100%; height: 100%; border: 0; }
+#output-layers:not([hidden]) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center;
+  gap: .25rem .55rem; margin-block-start: .5rem; font-size: .875rem;
+}
+#output-layers select, #output-layers button { min-height: 2.5rem; min-block-size: 2.5rem; padding-block: .2rem; }
+#output-layers button { border: 1px solid var(--control-rule); border-radius: .65rem; background: var(--paper); color: var(--ink); font: inherit; cursor: pointer; }
+#output-layers button:disabled { cursor: default; opacity: .6; }
+#output-layers [data-action="cut-all"]:enabled { color: var(--error); border-color: currentColor; }
+#layer-details { grid-column: 1 / -1; overflow-y: auto; max-height: 3.2em; }
+#layer-details:empty { display:none; }
+@media (max-width: 40rem) {
+  #output-layers:not([hidden]) { grid-template-columns: 1fr 1fr; }
+  #output-layers select, #output-layers label { grid-column: 1 / -1; }
+}
 :root[data-theme="dark"] {
   color-scheme: dark;
   --ground: #0d141f; --paper: #17212f; --ink: #edf4fb; --secondary: #b4c1d1;

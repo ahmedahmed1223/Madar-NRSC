@@ -1,4 +1,4 @@
-import { apiFetch } from './http';
+import { apiFetch, streamApiResponse, withRequestDeadline } from './http';
 import type { GraphicDefaults } from '../shared/ografDefaults';
 import type { OgrafTemplateDocument } from '../shared/ografTemplateDocument';
 
@@ -8,7 +8,8 @@ export type GraphicsListQuery = {
 };
 type GraphicsItem = { id: string; name: string; revision: number; category?: string; favorite?: boolean; folder?: GraphicsListQuery['folder'] };
 export type GraphicsPage<T> = { items: T[]; total?: number; page?: number; pageSize?: number; categories?: string[] };
-export type GraphicsDraftSummary = GraphicsItem & { state: 'draft'; updatedAt: string; status?: GraphicsListQuery['status'] };
+export type GraphicsDraftSummary = GraphicsItem & { state: 'draft'; updatedAt: string; status?: GraphicsListQuery['status'];
+  fileType?: 'project' | 'set'; byteLength?: number };
 export type GraphicsChange = { action: 'favorite'; favorite: boolean } | { action: 'categorize'; category: string }
   | { action: 'archive' | 'restore' | 'trash' | 'duplicate' };
 const search = (query?: GraphicsListQuery) => {
@@ -17,7 +18,7 @@ const search = (query?: GraphicsListQuery) => {
   for (const [key, value] of Object.entries(query)) if (value) values.set(key, String(value));
   return '?' + values.toString();
 };
-export type GraphicsDraft = GraphicsDraftSummary & { source: string };
+export type GraphicsDraft = GraphicsDraftSummary & { source?: string; localBytes?: ArrayBuffer };
 const root = '/api/v1/graphics-studio/drafts';
 const pathOf = (id: string) => root + '/' + encodeURIComponent(id);
 
@@ -28,8 +29,28 @@ export const manageGraphicsDraft = (item: GraphicsItem, change: GraphicsChange, 
 export const manageGraphicsApproval = (item: GraphicsItem, change: GraphicsChange, signal: AbortSignal) =>
   apiFetch<{ ok: true }>(root + '/library/' + encodeURIComponent(item.id) + '/manage',
     { method: 'POST', json: { revision: item.revision, ...change }, signal });
-export const openGraphicsDraft = (id: string, signal?: AbortSignal) =>
-  apiFetch<GraphicsDraft>(pathOf(id), { signal, cache: 'no-store' });
+const projectPath = (id: string, revision: number) => pathOf(id) + '/project?revision=' + revision;
+export async function openGraphicsDraft(id: string, signal?: AbortSignal): Promise<GraphicsDraft> {
+  const draft = await apiFetch<GraphicsDraft>(pathOf(id), { signal, cache: 'no-store' });
+  if (!draft.fileType) return draft;
+  if (draft.id !== id || !draft.byteLength || draft.byteLength > 32 * 1024 * 1024) throw Error('Invalid project');
+  return withRequestDeadline(120_000, async signal => {
+    const res = await streamApiResponse(projectPath(id, draft.revision), { signal, cache: 'no-store' });
+    const bytes = await res.arrayBuffer();
+    if (bytes.byteLength !== draft.byteLength || bytes.byteLength < 4 ||
+        (draft.fileType === 'set') !== (new DataView(bytes).getUint32(0) === 0x504b0304)) throw Error('Invalid project');
+    return draft.fileType === 'set' ? { ...draft, localBytes: bytes }
+      : { ...draft, source: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
+  }, signal);
+}
+export const saveGraphicsProjectFile = (id: string, revision: number, bytes: ArrayBuffer, signal?: AbortSignal) =>
+  withRequestDeadline(120_000, async signal => {
+    const summary = await apiFetch<GraphicsDraftSummary>(projectPath(id, revision), { method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' }, body: bytes, signal });
+    if (summary?.id !== id || summary.revision !== revision + 1 || summary.byteLength !== bytes.byteLength ||
+        summary.fileType !== (new DataView(bytes).getUint32(0) === 0x504b0304 ? 'set' : 'project')) throw Error('Missing acknowledgement');
+    return summary;
+  }, signal);
 export const saveGraphicsDraft = (id: string, revision: number, source: string, signal?: AbortSignal) =>
   apiFetch<GraphicsDraftSummary>(pathOf(id), { method: 'PUT', json: { revision, source }, signal });
 

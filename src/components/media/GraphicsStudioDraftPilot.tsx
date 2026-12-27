@@ -7,11 +7,12 @@ import { parseOgrafTemplateDocument, type OgrafTemplateDocument } from '../../sh
 import { approvedOgrafStudioUrl } from '../../shared/ografStudioUrl';
 import { newId } from '../../shared/ids';
 import { GraphicsMaterial } from './GraphicsMaterial';
+import { StudioLibraryImport } from './StudioLibraryImport';
 import { GraphicsTemplateEditor, lowerThird } from './GraphicsTemplateEditor';
 import { useDesignerTools } from './GraphicsDesignerTools';
 import { ApiError } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
-import { listGraphicsDrafts, manageGraphicsDraft, openGraphicsDraft, saveGraphicsDraft, type GraphicsChange,
+import { listGraphicsDrafts, manageGraphicsDraft, openGraphicsDraft, saveGraphicsDraft, saveGraphicsProjectFile, type GraphicsChange,
   type GraphicsDraftSummary, type GraphicsListQuery } from '../../services/graphicsStudioDraftsApi';
 import { draftStates, formatGraphicsDate, GraphicsActions, GraphicsFilters } from './GraphicsCatalog';
 import { focusGraphicsSection, GraphicsStudioSections, GraphicsStudioWorkflow, type GraphicsReviewer } from './GraphicsStudioWorkflow';
@@ -63,7 +64,10 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
   const [connection, setConnection] = useState<Connection>('connecting');
   const studioReady = connection === 'ready';
   const [packageReady, setPackageReady] = useState(false);
+  const [mediaReady, setMediaReady] = useState(false);
   const [templateSet, setTemplateSet] = useState(false);
+  const [projectFiles, setProjectFiles] = useState(false);
+  const canSaveStudio = !templateSet || projectFiles;
   const changeSerial = useRef(0);
   const [editSerial, setEditSerial] = useState(0);
   const [fullScreen, setFullScreen] = useState(false);
@@ -81,14 +85,14 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
   };
   const requestStudioSave = () => {
     const current = active.current;
-    if (!current || !handshaken.current || !frame.current?.contentWindow || busy || templateSet ||
+    if (!current || !handshaken.current || !frame.current?.contentWindow || busy || !canSaveStudio ||
         operation.current || switching.current || current.nonce !== session.nonce) return;
     frame.current.contentWindow.postMessage({ type: 'madar.ograf.save.v1', nonce: current.nonce }, origin);
   };
   const [studioDirty, setStudioDirty] = useState(false);
   const dirty = template ? session.source !== JSON.stringify(template) : studioDirty;
   useStudioAutosave({ nonce: session.nonce, revision: session.revision, editSerial, dirty: studioDirty,
-    enabled: !template && studioReady && !templateSet && !busy && !error && !developmentUrl, requestSave: requestStudioSave });
+    enabled: !template && studioReady && canSaveStudio && !busy && !error && !developmentUrl, requestSave: requestStudioSave });
   useUnsavedChangesGuard(dirty || busy);
   useEffect(() => {
     if (active.current?.nonce === session.nonce) focusGraphicsSection('design');
@@ -119,7 +123,9 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     setStudioDirty(unsaved);
     setEditSerial(0);
     setTemplateSet(!!next.localBytes);
+    setProjectFiles(false);
     setPackageReady(false);
+    setMediaReady(false);
     setSavedDraft(saved);
     setTemplate(document);
     setSession(next);
@@ -173,6 +179,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     handshaken.current = false;
     setConnection('connecting');
     setPackageReady(false);
+    setMediaReady(false);
     const bytes = current.localBytes?.slice(0) ?? (current.source === undefined ? undefined : new TextEncoder().encode(current.source).buffer);
     target.postMessage({
       type: 'madar.ograf.session.v1', nonce: current.nonce, revision: current.revision,
@@ -190,7 +197,9 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         handshaken.current = true;
         setConnection('ready');
         setPackageReady(event.data.packageExport === true);
+        setMediaReady(event.data.mediaImport === true);
         setTemplateSet(event.data.templateSet === true);
+        setProjectFiles(event.data.projectFiles === true);
         return;
       }
       if (!handshaken.current) {
@@ -202,7 +211,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         return;
       }
       if (event.data.type === 'madar.ograf.save-failed.v1') {
-        setError(previous => previous || 'لم يتأكد الحفظ. تأكد من فتح مشروع مفرد لا يتجاوز 1 ميغابايت.');
+        setError(previous => previous || 'لم يتأكد الحفظ. أعد المحاولة بعد توقّف التعديل وتحقّق من حدّ ٣٢ ميغابايت وإصدار المحرّر.');
         return;
       }
       if (event.data.type === 'madar.ograf.changed.v1') {
@@ -216,15 +225,16 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
       const serial = changeSerial.current;
       const archive = readOgrafStudioArchive(event, { origin, frame: target, nonce: current.nonce, revision: current.revision });
       if (!archive || archive.kind !== 'project') return;
-      // This pilot stores an editable document, not an exported ZIP or an approval.
+      // Only editable .ogs bytes may travel on this channel. The server checks the archive and identity.
       const reply = (ok: boolean, revision: number) => target.postMessage({
         type: 'madar.ograf.ack.v1', nonce: current.nonce, baseRevision: current.revision, revision, ok,
       }, origin);
-      let source: string;
+      const isSet = archive.bytes.byteLength >= 4 && new DataView(archive.bytes).getUint32(0) === 0x504b0304;
+      let source: string | undefined;
       try {
-        if (archive.bytes.byteLength > 1024 * 1024) throw new Error('Oversize');
-        source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(archive.bytes);
-        if (current.revision > 0 && current.source && JSON.parse(current.source).id !== JSON.parse(source).id) {
+        if (!isSet) source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(archive.bytes);
+        if (current.revision > 0 && (isSet !== !!current.localBytes ||
+            current.source && source && JSON.parse(current.source).id !== JSON.parse(source).id)) {
           reply(false, current.revision);
           setStudioDirty(true);
           setError('تغيّر المشروع داخل المصمّم. نزّل الملف وافتحه كمسودة جديدة لحماية النسخة السابقة.');
@@ -232,7 +242,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         }
       } catch {
         reply(false, current.revision);
-        setError('تعذر قراءة المسودة. استخدم ملفًا نصيًا لا يتجاوز 1 ميغابايت.');
+        setError('تعذّرت قراءة ملف المشروع. احتفظ بنسخة محلية وأعد المحاولة.');
         return;
       }
       const request = new AbortController();
@@ -240,9 +250,12 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
       setBusy(true);
       setStatus('جارٍ حفظ المسودة…');
       setError('');
-      void saveGraphicsDraft(current.id, current.revision, source, request.signal).then(saved => {
+      const save = isSet || archive.bytes.byteLength > 1024 * 1024
+        ? saveGraphicsProjectFile(current.id, current.revision, archive.bytes, request.signal)
+        : saveGraphicsDraft(current.id, current.revision, source!, request.signal);
+      void save.then(saved => {
         if (request.signal.aborted || active.current !== current || frame.current?.contentWindow !== target) return;
-        active.current = { ...current, revision: saved.revision, source, localBytes: undefined };
+        active.current = { ...current, revision: saved.revision, source, localBytes: isSet ? archive.bytes : undefined };
         setSession(active.current);
         setError('');
         rememberSaved(saved);
@@ -254,7 +267,10 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         if (request.signal.aborted || active.current !== current) return;
         reply(false, current.revision);
         setStatus('');
-        setError(failure instanceof ApiError && failure.status === 409 ? failure.message : 'لم يؤكد الخادم حفظ المسودة.');
+        setStudioDirty(true);
+        setError(failure instanceof ApiError && [400, 403, 409].includes(failure.status) ? failure.message :
+          failure instanceof ApiError && failure.status === 413 ? 'يتجاوز الملف حدّ الرفع. نزّل نسخة محلية وقلّل حجم الوسائط.' :
+          'لم يؤكد الخادم حفظ المسودة. نزّل نسخة محلية قبل المغادرة.');
       }).finally(() => {
         if (operation.current !== request) return;
         operation.current = null;
@@ -327,8 +343,8 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         }
         let document: OgrafTemplateDocument | undefined;
         if (saved) {
-          const raw = JSON.parse(saved.source);
-          if (raw.schemaVersion === 1 && Array.isArray(raw.layers)) document = parseOgrafTemplateDocument(raw);
+          const raw = saved.fileType ? undefined : JSON.parse(saved.source!);
+          if (raw?.schemaVersion === 1 && Array.isArray(raw.layers)) document = parseOgrafTemplateDocument(raw);
           else if (!studioUrl) {
             setError('تتطلب هذه المسودة محرّر OGraf الخارجي الذي أنشأها.');
             return;
@@ -338,7 +354,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         const next = { id: saved?.id ?? ('graphics-' + crypto.randomUUID()), nonce: crypto.randomUUID(), revision: saved?.revision ?? 0,
           studioUrl: document ? undefined : studioUrl,
           source: document && !duplicate ? JSON.stringify(document) : saved?.source ?? (typeof externalSource === 'string' ? externalSource : undefined),
-          localBytes: externalSource instanceof ArrayBuffer ? externalSource : undefined };
+          localBytes: saved?.localBytes ?? (externalSource instanceof ArrayBuffer ? externalSource : undefined) };
         activate(next, document, saved ?? undefined, !!externalSource);
       } catch {
         if (!request.signal.aborted) setError('لم أتمكن من فتح المسودة. بقي عملك الحالي مفتوحًا.');
@@ -420,7 +436,8 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
           <div className="min-w-0 space-y-1">
             <button type="button" className={action + ' max-w-full break-words text-start'}
               disabled={busy || (item.folder ?? 'active') !== 'active'} onClick={() => void select(item.id)}>{item.name} · مراجعة {item.revision}</button>
-            <p className="break-words text-xs text-slate-600">{draftStates[item.status ?? 'draft']} · {item.category || 'بلا تصنيف'} · {formatGraphicsDate(item.updatedAt)}</p>
+            <p className="break-words text-xs text-slate-600">{draftStates[item.status ?? 'draft']} · {item.fileType === 'set' ? 'مجموعة قوالب · ' : ''}
+              {item.category || 'بلا تصنيف'} · {formatGraphicsDate(item.updatedAt)}</p>
           </div>
           <GraphicsActions item={item} action={action} busy={busy} canManage onChange={change => void manage(item, change)} />
         </li>)}
@@ -477,18 +494,19 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     {!template && session.studioUrl && <div ref={editor} className={fullScreen ? "relative flex h-dvh w-screen flex-col gap-1 overflow-auto bg-white p-2" : "relative space-y-2"}>
       {studioUrl !== session.studioUrl && <p role="status" className="text-sm">تغيّرت إعدادات الاستوديو. نزّل تعديلاتك قبل تبديل المشروع.</p>}
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        {!developmentUrl && <button type="button" className={action + ' gap-2'} disabled={busy || !studioReady || (!studioDirty && !!session.revision) || templateSet} onClick={requestStudioSave}>
-          <Save aria-hidden="true" size={17}/> حفظ المشروع في مدار
+        {!developmentUrl && <button type="button" className={action + ' gap-2'} disabled={busy || !studioReady || (!studioDirty && !!session.revision) || !canSaveStudio} onClick={requestStudioSave}>
+          <Save aria-hidden="true" size={17}/> {templateSet && projectFiles ? 'حفظ المجموعة في مدار' : 'حفظ المشروع في مدار'}
         </button>}
         {(studioReady || !!session.revision) && <StudioDownloads key={session.nonce + ':' + session.revision} action={action} frame={frame} origin={origin}
-          session={session} disabled={busy} dirty={studioDirty} templateSet={templateSet} packageReady={packageReady} />}
+          session={session} disabled={busy} dirty={studioDirty} templateSet={templateSet} packageReady={packageReady}
+          projectFiles={projectFiles} largeProject={savedDraft?.fileType === 'project'} />}
         {typeof document !== 'undefined' && document.fullscreenEnabled && <button type="button" disabled={!studioReady && !fullScreen} className={action + ' gap-2'} onClick={() => void toggleFullScreen()}>
           {fullScreen ? <Minimize2 aria-hidden="true" size={17}/> : <Maximize2 aria-hidden="true" size={17}/>}
           {fullScreen ? 'العودة إلى مساحة العمل' : 'ملء شاشة التصميم'}
         </button>}
         {fullScreen && status && <span role="status">{status}</span>}
         {fullScreen && error && <span role="alert" className="text-rose-700">{error}</span>}
-        {!developmentUrl && studioReady && !templateSet && !error && <small className="text-xs text-slate-600">
+        {!developmentUrl && studioReady && canSaveStudio && !error && <small className="text-xs text-slate-600">
           {session.revision ? 'حفظ تلقائي بعد توقّف التعديل لخمس ثوانٍ' : 'يبدأ الحفظ التلقائي بعد أول حفظ يدوي'}
         </small>}
         <a className="ms-auto text-xs underline" href={new URL('/madar-source.tar.gz', session.studioUrl).href} target="_blank" rel="noopener noreferrer">مصدر OGraf Studio · AGPL-3.0</a>
@@ -506,6 +524,9 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
         </>}
       </div>}
       {packageReady && <div className="max-h-[42dvh] shrink-0 overflow-auto text-sm">
+        {mediaReady && studioReady && !developmentUrl && origin && <StudioLibraryImport
+          key={session.nonce + ':' + session.revision} frame={frame} origin={origin} nonce={session.nonce}
+          revision={session.revision} busy={busy} />}
         <GraphicsMaterial key={session.nonce} onColor={busy ? undefined : color => {
           setError('');
           frame.current?.contentWindow?.postMessage({ type: 'madar.ograf.color.v1',
@@ -535,7 +556,7 @@ export function GraphicsStudioDraftPilot({ studioUrl: developmentUrl, reviewer, 
     <GraphicsStudioWorkflow action={action} reviewer={reviewer} drafts={drafts} reviewSlot={reviewSlot}
       onDuplicate={busy || !ready ? undefined : document => void select(undefined, document)}
       onRefresh={() => setRefresh(value => value + 1)}
-      draft={busy || dirty || (!template && (!studioReady || (!developmentUrl && !isolatedCertification))) ? undefined : savedDraft} />
+      draft={busy || dirty || savedDraft?.fileType || (!template && (!studioReady || (!developmentUrl && !isolatedCertification))) ? undefined : savedDraft} />
     {isMidone && <MidoneCgPreviewStage template={template} />}
   </section>;
 }
