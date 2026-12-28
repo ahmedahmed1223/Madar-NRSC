@@ -41,7 +41,7 @@ namespace MadarGraphics
                 case "إضافة صف": return Symbol.Plus;
                 case "تكرار الصف": case "لصق صفوف": return Symbol.Copy;
                 case "حذف الصف": return Symbol.Trash;
-                case "معاينة الصف": return Symbol.Eye;
+                case "معاينة الصف": case "حفظ ومعاينة الصف": return Symbol.Eye;
                 case "ضبط الطبقة": case "استوديو OGraf": return Symbol.Layers;
                 case "السابق": case "نقل لأعلى": return Symbol.Up;
                 case "التالي": case "نقل لأسفل": return Symbol.Down;

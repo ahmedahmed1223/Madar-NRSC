@@ -72,6 +72,43 @@ try {
   const stage = app.windows().find(p => p.url().endsWith('/output.html'));
   let control = app.windows().find(p => p !== start && p !== stage);
   assert.ok(control && stage, await start.locator('#status').textContent());
+  const savedRows = () => control.locator('#rows-save[data-state="saved"]').waitFor({ state: 'attached', timeout: 15000 });
+  const selectedCell = key => control.locator('#fields tbody tr[aria-selected="true"] input[data-key="' + key + '"]');
+  const cities = async (values, selected) => {
+    assert.deepEqual(await control.locator('#fields tbody tr').evaluateAll(rows => rows.map(row => ({
+      text: row.querySelector('input[data-key="city"]').value,
+      selected: row.getAttribute('aria-selected') === 'true',
+    }))), values.map((text, index) => ({ text, selected: index === selected })));
+  };
+  async function openSingleList(home, archive, bytes) {
+    await app.evaluate(({ dialog, BrowserWindow }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+      dialog.showMessageBox = async () => ({ response: 1 });
+      for (const window of BrowserWindow.getAllWindows()) window.hide();
+    }, archive);
+    await home.locator('#choose').click();
+    await home.locator('#fingerprint').fill(sha(bytes));
+    await home.locator('#open').click();
+    for (let i = 0; i < 100 && app.windows().filter(p => p.url().startsWith('http://127.0.0.1:')).length < 2; i++) {
+      await new Promise(done => setTimeout(done, 100));
+    }
+    const output = app.windows().find(p => p.url().endsWith('/output.html'));
+    control = app.windows().find(p => p !== home && p !== output);
+    assert.ok(control && output, await home.locator('#status').textContent());
+    await output.locator('body[data-state=ready]').waitFor();
+    await control.locator('#program-state').filter({ hasText: 'نافذة الخرج فارغة' }).waitFor();
+    await control.locator('#history summary').waitFor();
+    assert.equal(await control.locator('#playlist').isHidden(), true);
+    assert.equal(await control.locator('#cue').inputValue(), '0');
+    return output;
+  }
+  const assertIdle = async output => {
+    assert.equal(await control.locator('#history-events option').filter({ hasText: 'هذه الجلسة' }).count(), 0);
+    assert.equal(await control.locator('#screen iframe, #fields tr.is-active').count(), 0);
+    assert.equal(await control.locator('#program [data-action="play"]').isDisabled(), true);
+    assert.equal(await output.locator('iframe').count(), 0);
+    assert.equal(await output.locator('body').getAttribute('data-state'), 'ready');
+  };
   control.setDefaultTimeout(15000);
   stage.setDefaultTimeout(15000);
   await stage.locator('body[data-state=ready]').waitFor();
@@ -162,6 +199,7 @@ try {
   await control.frameLocator('iframe').getByText('تصحيح تجريبي', { exact: true }).waitFor();
   await action('update');
   await stage.frameLocator('iframe').getByText('تصحيح تجريبي', { exact: true }).waitFor();
+  await savedRows();
   // Isolate the actual Windows controller. Freeze it beyond the standard
   // browser lease, then terminate its renderer in this disposable app.
   const original = await stage.evaluate(() => {
@@ -257,6 +295,12 @@ try {
   assert.equal(await control.locator('#history-events option').count(), 7, 'control recovery must not duplicate commands');
   const encrypted = await readFile(join(directory, 'profile', 'output-history-v1.bin'));
   assert.ok(encrypted.length > 0 && !encrypted.includes(Buffer.from('تصحيح تجريبي')) && !encrypted.includes(Buffer.from('يافا')));
+  // Make the unsent local edit distinct from both the archive and the last on-screen version.
+  // A local preview is still mounted, so use the queue to switch cues.
+  await control.locator('#queue [data-index="0"]').click();
+  await selectedCell('headline').fill('مسودة لم تُرسل');
+  await savedRows();
+  assert.equal(await stage.locator('iframe').count(), 0);
   const closed = control.waitForEvent('close');
   await app.evaluate(({ BrowserWindow, dialog }, target) => {
     dialog.showMessageBox = async () => ({ response: 1 });
@@ -267,33 +311,20 @@ try {
   await app.close();
   app = await launch();
   const restarted = await app.firstWindow({ timeout: 15000 });
-  await app.evaluate(({ dialog, BrowserWindow }, path) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
-    for (const window of BrowserWindow.getAllWindows()) window.hide();
-  }, input);
-  await restarted.locator('#choose').click();
-  await restarted.locator('#fingerprint').fill(sha(data));
-  await restarted.locator('#open').click();
-  for (let i = 0; i < 100 && app.windows().filter(p => p.url().startsWith('http://127.0.0.1:')).length < 2; i++) {
-    await new Promise(done => setTimeout(done, 100));
-  }
-  const blank = app.windows().find(p => p.url().endsWith('/output.html'));
-  control = app.windows().find(p => p !== restarted && p !== blank);
-  assert.ok(control && blank, await restarted.locator('#status').textContent());
-  await blank.locator('body[data-state=ready]').waitFor();
+  const blank = await openSingleList(restarted, input, data);
   await control.locator('#history summary').click();
   const records = control.locator('#history-events');
   await records.locator('option').first().waitFor({ state: 'attached' });
   assert.equal(await records.locator('option').count(), 7);
   assert.equal(await records.locator('option').filter({ hasText: 'جلسة سابقة' }).count(), 7);
-  assert.equal(await control.getByLabel('Headline').inputValue(), 'أخبار المساء', 'no automatic restore');
-  assert.equal(await blank.locator('iframe').count(), 0);
+  assert.equal(await selectedCell('headline').inputValue(), 'مسودة لم تُرسل', 'restored draft must not be overwritten by output history');
+  await assertIdle(blank);
   await control.locator('#history-restore').click();
-  assert.equal(await control.getByLabel('Headline').inputValue(), 'تصحيح تجريبي');
+  assert.equal(await selectedCell('headline').inputValue(), 'تصحيح تجريبي');
   const nativeUpdate = records.locator('option').filter({ hasText: /تحديث.*الطبقة 7/ });
   await records.selectOption({ label: await nativeUpdate.textContent() });
   await control.locator('#history-restore').click();
-  assert.equal(await control.getByLabel('الموقع').inputValue(), 'يافا');
+  assert.equal(await selectedCell('city').inputValue(), 'يافا');
   assert.equal(await control.locator('#screen iframe').count(), 0);
   assert.equal(await control.locator('[data-action="play"]').isDisabled(), true);
   assert.equal(await blank.locator('iframe').count(), 0);
@@ -346,15 +377,18 @@ try {
   assert.equal(await control.locator('#history-events option').count(), 0, 'a different group cannot read single-list history');
   await control.locator('#find-cue').fill('القدس');
   await control.locator('#queue [data-index="1"]').click();
-  await control.getByLabel('الموقع').fill('الخليل');
+  await cities(['يافا'], 0);
+  await selectedCell('city').fill('الخليل');
+  await savedRows();
   await control.locator('#play').click();
   await action('play');
   await control.locator('#playlist').selectOption({ index: 1 });
   assert.equal(await control.locator('#review').isVisible(), false, 'switching cancels a pending send');
   assert.equal(await combined.locator('iframe').count(), 0);
   assert.equal(await control.locator('#find-cue').inputValue(), '');
-  assert.equal(await control.getByLabel('الموقع').inputValue(), 'بيت لحم');
-  await control.getByLabel('الموقع').fill('نابلس');
+  await cities(['بيت لحم'], 0);
+  await selectedCell('city').fill('نابلس');
+  await savedRows();
   await control.locator('#play').click();
   await action('play');
   await action('confirm');
@@ -363,18 +397,66 @@ try {
   await control.locator('#playlist').selectOption({ index: 0 });
   assert.equal(await control.locator('#find-cue').inputValue(), 'القدس');
   assert.equal(await control.locator('#cue').inputValue(), '1');
-  assert.equal(await control.getByLabel('الموقع').inputValue(), 'الخليل');
+  await cities(['الخليل'], 0);
   await control.locator('#play').click();
   await control.frameLocator('iframe').getByText('الخليل', { exact: true }).waitFor();
   assert.equal(await control.locator('[data-action=play]').isDisabled(), true, 'same layer cannot be replaced');
   assert.equal(await control.locator('[data-action=update]').isDisabled(), true, 'draft in a different list cannot edit the active layer');
   await action('inspect');
-  assert.equal(await control.getByLabel('الموقع').inputValue(), 'نابلس');
+  await cities(['نابلس'], 0);
   assert.equal(await uninterrupted.evaluate(frame => frame.isConnected), true);
   assert.equal(app.windows().length, 3, 'one shared output and operator, no window per playlist');
   await action('cut');
   await combined.locator('body[data-state=stopped]').waitFor();
   console.log('PASS Windows: two verified playlists, isolated session journal, active layer continuity, per-list searches, selection and drafts.');
+
+  // Same story, template, field and layer in two lists. Pick a middle row so a
+  // fallback to either the first or the last edited row cannot pass this test.
+  await control.locator('#row-copy').click();
+  await selectedCell('city').fill('طولكرم');
+  await control.locator('#row-add').click();
+  await selectedCell('city').fill('جنين');
+  await savedRows();
+  await control.locator('#fields tbody tr').nth(1).getByRole('button').click();
+  await savedRows();
+  await cities(['نابلس', 'طولكرم', 'جنين'], 1);
+  await control.locator('#playlist').selectOption({ index: 0 });
+  await cities(['الخليل'], 0);
+  await control.locator('#row-add').click();
+  await selectedCell('city').fill('رام الله');
+  await savedRows();
+  await cities(['الخليل', 'رام الله'], 1);
+  await control.locator('#playlist').selectOption({ index: 1 });
+  await cities(['نابلس', 'طولكرم', 'جنين'], 1);
+  assert.equal(await combined.locator('iframe').count(), 0);
+  assert.equal(await combined.locator('body').getAttribute('data-state'), 'stopped');
+  await Promise.all([control.waitForEvent('close'), control.locator('#finish').click()]);
+  await restarted.locator('#choose').waitFor();
+  await app.close();
+  for (const bundle of [data, second]) {
+    const stored = await readFile(join(directory, 'profile', 'playlist-rows-v1', sha(bundle) + '.bin'));
+    assert.ok(stored.length > 0);
+    for (const city of ['الخليل', 'رام الله', 'نابلس', 'طولكرم', 'جنين']) {
+      assert.ok(!stored.includes(Buffer.from(city)), 'row text must not be stored as plaintext');
+    }
+  }
+
+  // Restart Electron, not just the renderer. The former group index 2 is now 0.
+  app = await launch();
+  const home = await app.firstWindow({ timeout: 15000 });
+  const standalone = await openSingleList(home, secondInput, second);
+  await cities(['نابلس', 'طولكرم', 'جنين'], 1);
+  assert.equal(await control.locator('#history-events option').count(), 0, 'group output history stays separate');
+  await assertIdle(standalone);
+  await Promise.all([control.waitForEvent('close'), control.locator('#finish').click()]);
+  await home.locator('#choose').waitFor();
+  const firstOnly = await openSingleList(home, input, data);
+  await control.locator('#cue').selectOption('1');
+  await cities(['الخليل', 'رام الله'], 1);
+  await assertIdle(firstOnly);
+  assert.equal(sha(await readFile(input)), sha(data));
+  assert.equal(sha(await readFile(secondInput)), sha(second));
+  console.log('PASS Windows: encrypted per-playlist row edits and selection survive full exit, grouped to standalone, no automatic preview or output, original ZIPs unchanged.');
 } finally {
   await app?.close();
   await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 400 });

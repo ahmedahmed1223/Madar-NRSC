@@ -1,5 +1,5 @@
 import { bySlot, byState, initialValues, liveState, matchesTake, transitionTarget } from './operatorStates.mjs';
-import { markActiveRows, multiRow, openTable, syncTable, tableRow } from './operatorTable.mjs';
+import { markActiveRows, multiRow, openTable, restoreTables, syncTable, tableRow } from './operatorTable.mjs';
 const element = id => document.getElementById(id);
 const picker = element('cue');
 const playlist = element('playlist');
@@ -281,7 +281,7 @@ function refresh() {
   slotPicker.disabled=statePicker.disabled=element('preview-start').disabled=!!pending;
   refreshNavigation();
   element('reset-fields').disabled = !!pending || !changed;
-  element('draft').textContent = changed ? 'تعديل محلي' : '';
+  element('draft').textContent = changed && !window.madarLayout?.readRows ? 'تعديل محلي' : '';
   // While typing, only the selected row can change and it already shows
   // either the selection or its output state. Avoid touching the entire list.
   if (picker.dataset.index !== picker.value || picker.dataset.busy !== String(!!pending)) {
@@ -422,6 +422,18 @@ async function openControls() {
       return { index: list.first + offset, detail, caption, key: searchKey([offset + 1, detail, ...cue.values.map(v => v.text)].join(' ')) };
     });
   }
+  await restoreTables(playlists,(index,key,{rows,selected,slotId,stateId})=>{
+    const values=rows[selected].values;
+    if (slotId==null) drafts.set(index,values);
+    else {
+      if (!stateDrafts.has(index)) stateDrafts.set(index,new Map());
+      stateDrafts.get(index).set(key,values);
+      const memory=selectedStates.get(index) ?? {lanes:new Map()};
+      memory.slotId=slotId;
+      memory.lanes.set(slotId,stateId);
+      selectedStates.set(index,memory);
+    }
+  });
   element('find-cue').oninput = search;
   slotPicker.onchange=()=>select({slotId:slotPicker.value});
   statePicker.onchange=()=>select({slotId:slotPicker.value,stateId:statePicker.value});

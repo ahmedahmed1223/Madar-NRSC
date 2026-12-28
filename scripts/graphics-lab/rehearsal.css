@@ -166,6 +166,9 @@ main > .editor { padding-block:.35rem; }
 #row-tools { display:flex; align-items:center; flex-wrap:wrap; gap:.3rem; }
 #row-tools button { display:grid; place-content:center; min-width:2.2rem; padding-inline:.45rem; }
 #row-count { color:var(--secondary); font-variant-numeric:tabular-nums; }
+#rows-save { color:var(--secondary); }
+#rows-save[data-state="saved"] { color:var(--signal-ink); }
+#rows-save[data-state="error"] { color:var(--error); }
 #paste-note:empty { display:none; }
 #paste-note { color:var(--secondary); }
 #paste-note[data-error=true] { color:var(--error); }

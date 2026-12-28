@@ -31,6 +31,7 @@ namespace MadarGraphics {
         public Data Doc;
         public Dictionary<string,string> Values;
         internal Dictionary<string,CueField> Fields;
+        internal string LocalRowKey;
         public int Layer, Start, Duration;
         public string Title;
     }
@@ -41,7 +42,7 @@ namespace MadarGraphics {
     }
     public sealed class Show {
         public string Title;
-        internal string Snapshot, BulletinId;
+        internal string Snapshot, BulletinId, LocalRowsId;
         internal bool FromFile;
         public readonly List<Story> Stories = new List<Story>();
 
@@ -72,7 +73,11 @@ namespace MadarGraphics {
         public static Show Read(string path) {
             var file = new FileInfo(path);
             Check(!file.FullName.StartsWith(@"\\") && file.Length > 0 && file.Length <= 16*1024*1024);
-            var result = Parse(File.ReadAllText(file.FullName,new UTF8Encoding(false,true)));
+            string json=File.ReadAllText(file.FullName,new UTF8Encoding(false,true));
+            var result = Parse(json);
+            // Never trust a supplied snapshot ID as the local storage identity.
+            // The full document includes all versions, cue order and fields.
+            result.LocalRowsId=LocalRowFingerprint.ForFile(file.FullName,json);
             result.FromFile = true;
             return result;
         }
@@ -116,7 +121,8 @@ namespace MadarGraphics {
                 var ids = new HashSet<string>();
                 foreach (object entry in Rows(row,"cues",51)) {
                     Data raw = Record(entry);
-                    Check(ids.Add(Text(raw,"id",64)));
+                    string cueId=Text(raw,"id",64);
+                    Check(ids.Add(cueId));
                     string key = Pin(Record(raw["reference"]));
                     Check(designs.ContainsKey(key));
                     Data doc = designs[key];
@@ -134,6 +140,7 @@ namespace MadarGraphics {
                     int length = raw.ContainsKey("durationMs") ? Number(raw,"durationMs",1,86400000) : 0;
                     Check(start < 0 || (length > 0 && start + length <= 86400000));
                     story.Cues.Add(new Cue { Doc=doc, Fields=bindings[key], Values=values, Start=start, Duration=length,
+                        LocalRowKey=story.Id+"\n"+cueId+"\n"+key,
                         Layer=raw.ContainsKey("layer") ? Number(raw,"layer",0,99) : 0,
                         Title=Text(doc,"name",240) });
                 }

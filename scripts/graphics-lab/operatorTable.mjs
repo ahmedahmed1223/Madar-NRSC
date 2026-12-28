@@ -1,8 +1,68 @@
-// Per-window data rows. No edits here ever invoke the output channel.
+// Only the trusted Windows controller has a row store. No edits here ever
+// invoke the output channel or change the signed package.
 const element=id=>document.getElementById(id);
 const tables=new Map();
 let current, editing, onSelect, busy=false, activeRows=new Set();
 const maxRows=100;
+const desktop=window.madarLayout;
+const outstanding=new Map();
+const failed=new Set();
+let locations, unavailable=false;
+
+function showSave() {
+  if (!locations) return;
+  const status=element('rows-save');
+  status.hidden=false;
+  status.dataset.state=unavailable || failed.size ? 'error' : outstanding.size ? 'saving' : 'saved';
+  const text=unavailable ? 'تعذّرت قراءة جداول بعض القوائم. لم تُستبدل نسختها المحفوظة.' :
+    failed.size ? 'لم تُحفظ كل الصفوف. راجع البيانات ومساحة التخزين.' :
+    outstanding.size ? 'جارٍ الحفظ…' : 'محفوظ محليًا';
+  if (status.textContent!==text) status.textContent=text;
+  element('rows-retry').hidden=!failed.size;
+}
+function snapshot(table) {
+  return { ...table.location, selected:table.selected, rows:table.rows.map(({id,values})=>({id,values})) };
+}
+async function persist(table) {
+  const request=snapshot(table);
+  outstanding.set(table,request);
+  failed.delete(table);
+  showSave();
+  let ok=false;
+  try { ok=await desktop.saveRows(table.list,request); } catch { /* keep unsaved rows available */ }
+  if (outstanding.get(table)!==request) return;
+  outstanding.delete(table);
+  if (!ok) failed.add(table);
+  showSave();
+}
+function address(key) {
+  const [index,slotId,stateId]=typeof key==='number'?[key]:JSON.parse(key);
+  const {list,cue}=locations[index];
+  return {list,location:{cue,slotId,stateId}};
+}
+export async function restoreTables(playlists,restored) {
+  if (!desktop?.readRows || !desktop.saveRows) return;
+  locations=[];
+  for (const [list,{first,count}] of playlists.entries()) {
+    for (let cue=0;cue<count;cue++) locations[first+cue]={list,cue};
+  }
+  const saved=await desktop.readRows().catch(()=>null);
+  for (const [number,list] of playlists.entries()) {
+    const entry=saved?.[number];
+    if (!entry?.ok) { unavailable=true; continue; }
+    for (const record of entry.tables) {
+      const index=list.first+record.cue;
+      const key=record.slotId==null ? index : JSON.stringify([index,record.slotId,record.stateId]);
+      const table={...address(key),selected:record.selected,
+        rows:record.rows.map((item,i)=>({...item,original:i===0}))};
+      tables.set(key,table);
+      if (entry.unsaved) failed.add(table);
+      restored(index,key,record);
+    }
+  }
+  element('rows-retry').onclick=()=>{ for (const table of [...failed]) void persist(table); };
+  showSave();
+}
 function controls() {
   if (!current) return;
   const row=current.rows[current.selected];
@@ -155,9 +215,10 @@ export function openTable(key,source,values,select) {
   onSelect=select;
   current=tables.get(key);
   if (!current) {
-    current={selected:0,rows:[{id:crypto.randomUUID(),values,original:true}]};
+    current={...(locations ? address(key) : {}),selected:0,rows:[{id:crypto.randomUUID(),values,original:true}]};
     tables.set(key,current);
   }
+  if (locations) current.baseline=JSON.stringify(snapshot(current));
   if (!editing.fields.length) {
     element('fields').textContent='لا توجد حقول قابلة للتعديل في هذا القالب.';
     element('row-tools').hidden=true;
@@ -192,6 +253,13 @@ export function syncTable(inputs,locked) {
     input.title=input.value;
     return input.value;
   });
+  if (locations) {
+    const next=JSON.stringify(snapshot(current));
+    if (next!==current.baseline) {
+      current.baseline=next;
+      void persist(current);
+    }
+  }
   controls();
 }
 export const tableRow=()=>current?.rows[current.selected].id;

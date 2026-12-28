@@ -17,6 +17,7 @@ namespace MadarGraphics
             internal readonly HashSet<Cue> Finished=new HashSet<Cue>();
             internal readonly Dictionary<int,Dictionary<string,string>> Drafts=new Dictionary<int,Dictionary<string,string>>();
             internal readonly Dictionary<int,CueRows> Sheets=new Dictionary<int,CueRows>();
+            internal CueRowStore RowStore;
         }
         private readonly List<LocalPlaylist> openTabs=new List<LocalPlaylist>();
         private LocalPlaylist currentTab;
@@ -47,7 +48,7 @@ namespace MadarGraphics
             closePlaylist.Click+=delegate {
                 if (currentTab==null || ExitRisk) return;
                 var closing=currentTab;
-                bool edited=pendingText.Count>0 || invalidField || sheets.Count>0;
+                bool edited=UnsavedRows();
                 if (edited && MessageBox.Show(this,
                     "ستفقد التعديلات المحلية غير المحفوظة في هذه القائمة فقط. هل تريد إغلاقها؟",
                     "إغلاق القائمة",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,
@@ -121,6 +122,10 @@ namespace MadarGraphics
             // A new remote snapshot starts empty even if the previous file
             // had identical cue titles, identifiers or ordering.
             sheets=tab==null ? new Dictionary<int,CueRows>() : tab.Sheets;
+            if (tab!=null && tab.RowStore==null && devicePath!=null && tab.Document.LocalRowsId!=null) {
+                tab.RowStore=new CueRowStore(devicePath,tab.Document.LocalRowsId);
+                tab.RowStore.Restore(tab,entries);
+            }
             firstLoadedEntry=entries.Count==0 ? null : entries[0];
             editingEntry=null;
             fieldKeys.Clear();

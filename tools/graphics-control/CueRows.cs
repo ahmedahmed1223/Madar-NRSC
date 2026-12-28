@@ -154,6 +154,7 @@ namespace MadarGraphics
         {
             var entry=Selection;
             if (entry==null || AutomaticPreview || invalidField || !tableButton.Enabled) return;
+            var store=currentTab==null ? null : currentTab.RowStore;
             var cue=entry.Cue;
             var keys=new List<string>(cue.Fields.Keys);
             if (keys.Count==0) return;
@@ -182,7 +183,7 @@ namespace MadarGraphics
                 var note=Caption("");
                 panel.Controls.Add(note,0,3);
                 var footer=Grid(new[]{180,110,-100,150},new[]{-100});
-                var previewRow=Action("معاينة الصف");
+                var previewRow=Action(store==null ? "معاينة الصف" : "حفظ ومعاينة الصف");
                 Accent(previewRow,Signal);
                 var cancel=Action("إلغاء");
                 cancel.DialogResult=DialogResult.Cancel;
@@ -210,16 +211,19 @@ namespace MadarGraphics
                     }
                     grid.Rows.Add(row);
                 }
+                bool dirty=false,discard=false;
                 System.Action refreshRows=delegate {
                     int count=grid.Rows.Count;
                     int current=grid.CurrentCell==null ? 0 : grid.CurrentCell.RowIndex+1;
                     position.Text="الصف "+current+" من "+count;
                     add.Enabled=copy.Enabled=paste.Enabled=count<RowLimit;
                     drop.Enabled=count>1;
-                    previewRow.Enabled=count<=RowLimit;
-                    note.ForeColor=count>RowLimit?Red:Pale;
-                    note.Text=count>RowLimit ? "بلغ الجدول الحد الأقصى. احذف صفًا للاحتفاظ بمسودة المعاينة." :
-                        "انقر مرتين للتحرير أو الصق صفوفًا من Excel عبر Ctrl+V. تبقى الصفوف مؤقتة ويُستخدم الصف المحدد للمعاينة فقط.";
+                    previewRow.Enabled=count<=RowLimit && (store==null || !store.Unavailable);
+                    note.ForeColor=previewRow.Enabled?Pale:Red;
+                    note.Text=store!=null && store.Unavailable ? CueRowStore.ReadError :
+                        count>RowLimit ? "بلغ الجدول الحد الأقصى. احذف صفًا للاحتفاظ بمسودة المعاينة." :
+                        store==null ? "الصق صفوفًا عبر Ctrl+V. هذه القائمة غير مرتبطة بملف محلي. صفوفها مؤقتة للمعاينة فقط." :
+                        "الصق صفوفًا عبر Ctrl+V. يُحفظ الجدول والصف المحدّد محليًا لهذه النسخة فقط، دون تغيير الملف أو الخرج.";
                 };
                 System.Action<int> choose=delegate(int index) {
                     for(int i=0;i<grid.Rows.Count;i++) grid.Rows[i].Cells[0].Value=i+1;
@@ -228,8 +232,18 @@ namespace MadarGraphics
                     refreshRows();
                 };
                 grid.CurrentCellChanged+=delegate { refreshRows(); };
+                grid.CellValueChanged+=delegate(object sender,DataGridViewCellEventArgs e) { if (e.ColumnIndex>0) dirty=true; };
                 grid.CellEndEdit+=delegate { refreshRows(); };
                 dialog.Load+=delegate { choose(selected); };
+                cancel.Click+=delegate { discard=true; };
+                dialog.FormClosing+=delegate(object sender,FormClosingEventArgs e) {
+                    if (e.CloseReason!=CloseReason.UserClosing || discard || dialog.Emergency || dialog.DialogResult==DialogResult.OK) return;
+                    if (!dirty && !grid.IsCurrentCellDirty && grid.CurrentCell!=null && grid.CurrentCell.RowIndex==selected) return;
+                    e.Cancel=true;
+                    dialog.DialogResult=DialogResult.None;
+                    note.ForeColor=Red;
+                    note.Text="لديك تعديلات. اختر «"+previewRow.Text+"» للاحتفاظ بها أو «إلغاء» للتجاهل.";
+                };
                 grid.PasteRows=explicitRows=>{
                     string text;
                     try { text=grid.ReadPaste(); }
@@ -244,6 +258,7 @@ namespace MadarGraphics
                     }
                     string error=PasteBlock(text,grid,cue,keys,choose);
                     if (error!=null) { note.ForeColor=Red; note.Text=error; }
+                    else dirty=true;
                     return true;
                 };
                 paste.Click+=delegate { grid.PasteRows(true); };
@@ -253,6 +268,7 @@ namespace MadarGraphics
                     var values=new object[grid.Columns.Count];
                     if (duplicate) for(int i=1;i<values.Length;i++) values[i]=grid.Rows[index].Cells[i].Value;
                     grid.Rows.Insert(index+1,values);
+                    dirty=true;
                     choose(index+1);
                 };
                 add.Click+=delegate { insert(false); };
@@ -261,12 +277,25 @@ namespace MadarGraphics
                     if (!grid.EndEdit() || grid.Rows.Count<=1 || grid.CurrentCell==null) return;
                     int index=grid.CurrentCell.RowIndex;
                     grid.Rows.RemoveAt(index);
+                    dirty=true;
                     choose(Math.Min(index,grid.Rows.Count-1));
                 };
                 CueRows submitted=null;
                 previewRow.Click+=delegate {
                     var result=new CueRows();
                     if (!ReadCueRows(grid,cue,keys,result,note)) return;
+                    if (Selection!=entry || AutomaticPreview) {
+                        note.ForeColor=Red; note.Text="تغيّر العنصر. أعد فتح الجدول من القائمة الحالية."; return;
+                    }
+                    if (store!=null) {
+                        try {
+                            if (!store.Save(sheets,entries,entry.Number,result)) {
+                                note.ForeColor=Red; note.Text="حُفظت نسخة أحدث في نافذة أخرى. انسخ تعديلاتك ثم أعد فتح القائمة."; return;
+                            }
+                        } catch (Exception) {
+                            note.ForeColor=Red; note.Text="تعذّر حفظ الجدول محليًا. بقيت تعديلاتك هنا. افحص مساحة القرص والصلاحيات ثم أعد المحاولة."; return;
+                        }
+                    }
                     submitted=result;
                     dialog.DialogResult=DialogResult.OK;
                 };

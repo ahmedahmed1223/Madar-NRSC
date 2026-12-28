@@ -159,7 +159,7 @@ export async function startRehearsal(archive: string, expected: string, playerPa
         new URL(import.meta.resolve('@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-arabic-' + weight + '-normal.woff2'));
       ui.files.set('/fonts/' + name, { mime: 'font/woff2', bytes: await readFile(font) });
     }
-    return { url: ui.url + path, outputUrl, rendererOrigin: renderer.url, close };
+    return { url: ui.url + path, outputUrl, rendererOrigin: renderer.url, close, playlists, cues, designs };
   } catch (error) { close(); throw error; }
 }
 

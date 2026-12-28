@@ -279,7 +279,9 @@ namespace MadarGraphics
             loading = false;
             ShowPlaylistTabs();
             Filter(tab==null ? 0 : tab.Position);
-            status.Text = "اختر عنصرًا للمعاينة ثم اضغط دخول لإرساله إلى المخرج المحدّد.";
+            status.Text = tab!=null && tab.RowStore!=null && tab.RowStore.Unavailable ? CueRowStore.ReadError :
+                tab!=null && tab.RowStore!=null && sheets.Count>0 ? "استُعيدت جداول البيانات محليًا. راجع الصف المحدّد قبل الدخول." :
+                "اختر عنصرًا للمعاينة ثم اضغط دخول لإرساله إلى المخرج المحدّد.";
         }
 
         private void Filter(int restore=0)
@@ -422,10 +424,12 @@ namespace MadarGraphics
         // emergency stop used in the main window before cancelling the dialog.
         private sealed class OperatorDialog : Form
         {
+            internal bool Emergency;
             private readonly ControlWindow controller;
             internal OperatorDialog(ControlWindow owner) { controller = owner; }
             internal void EmergencyStop()
             {
+                Emergency=true;
                 if (controller.Active || controller.physical) controller.StopPlayback("أُوقف العرض من نافذة التحكم.");
                 DialogResult = DialogResult.Cancel;
             }

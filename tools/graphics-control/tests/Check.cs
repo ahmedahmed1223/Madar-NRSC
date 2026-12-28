@@ -152,6 +152,11 @@ namespace MadarGraphics {
             return session;
         }
         [STAThread] static void Main(string[] args) {
+            if (args.Length==2 && args[0]=="--rows-reopen") {
+                Application.EnableVisualStyles();
+                ControlWindow.VerifyRowRestart(args[1]);
+                return;
+            }
             if (args.Length==1 && args[0]=="--classic-output") { Environment.ExitCode=ClassicProcessChecks.Child(); return; }
             if (args.Length==1 && args[0]=="--classic-process-test") { ClassicProcessChecks.Run(); return; }
             if (args.Length==2 && args[0]=="--classic-soak") { ClassicProcessChecks.Soak(args[1]); return; }
@@ -188,6 +193,7 @@ namespace MadarGraphics {
             }
             Application.EnableVisualStyles();
             ControlWindow.CheckCueRows(args[0]);
+            ControlWindow.CheckStoredRows(args[0]);
             OgrafChecks.Run();
             ControlWindow.CheckLayouts();
             OperatorSettingsChecks.Run(args[0]);

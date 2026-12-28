@@ -61,6 +61,7 @@ namespace MadarGraphics
             {
                 string root=LocalLibrary.Folder(Path.GetDirectoryName(profile),false);
                 cleared+=Clear(root,"*.tmp",ProfileName,cutoff);
+                cleared+=Clear(Path.Combine(root,"CueRows"),"*.tmp",@"\A[.]madar-rows-[0-9a-f]{32}[.]tmp\z",cutoff);
                 string local=Path.Combine(root,"Rundowns");
                 cleared+=Clear(local,"*.tmp",StageName,cutoff);
                 if (File.Exists(Path.Combine(root,"library-folder.txt")))

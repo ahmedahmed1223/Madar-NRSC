@@ -148,7 +148,9 @@ namespace MadarGraphics
                     "أدخل نصًا من "+field.Min+" إلى "+field.Max+" حرفًا في سطر واحد.";
             }
             else if (!editable) fieldHelp.Text="";
-            else if (draft!=null) fieldHelp.Text="تبقى المسودة حتى إغلاق البرنامج أو إعادة تحميل القائمة.";
+            else if (draft!=null && SavedRow(currentTab,Selection.Number,draft))
+                fieldHelp.Text="صف محفوظ محليًا · أنت في المعاينة فقط.";
+            else if (draft!=null) fieldHelp.Text="التعديل مؤقت. لحفظه افتح جدول البيانات في قائمة من ملف محلي.";
             else fieldHelp.Text="يتغيّر نص المعاينة فقط حتى الضغط على دخول أو تطبيق النص.";
         }
     }

@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { maxPlaylists, startRehearsal } from './rehearsal-runtime.mjs';
 import { latestFrame } from './frames.mjs';
 import { openHistory } from './history.mjs';
+import { openPlaylistRows } from './playlistRows.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const home = pathToFileURL(join(root, 'home.html')).href;
@@ -21,6 +22,13 @@ const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
 let launcher, chosen, busy = false, running, history;
 let closeToTray = true;
+let savingRows;
+function settleRows(rows) {
+  if (!rows.dirty()) return savingRows;
+  const task = rows.flush().finally(() => { if (savingRows === task) savingRows = undefined; });
+  savingRows = task;
+  return task;
+}
 const controllers = new WeakMap();
 const journals = new WeakMap();
 function reject(event) { event.preventDefault(); }
@@ -68,6 +76,9 @@ async function run([{ archive, expected }, ...additional]) {
   const digest = additional.length === 0 ? expected : createHash('sha256')
     .update('madar.playlists.v1:' + [expected, ...additional.map(item => item.expected)].join(':')).digest('hex');
   const journal = history.session(digest);
+  await savingRows;
+  const rows = await openPlaylistRows(join(app.getPath('userData'), 'playlist-rows-v1'),
+    [expected, ...additional.map(item => item.expected)], safeStorage, content);
   let child, control, stage, pump, tray, timer, disposed = false, recovering = false;
   let hidden = false, confirming = false;
   function restore() {
@@ -86,16 +97,26 @@ async function run([{ archive, expected }, ...additional]) {
       const { response } = await dialog.showMessageBox(owner, {
         type: 'warning', title: 'إنهاء التشغيل',
         message: 'إنهاء الجلسة يوقف محرّك الصورة ويفصل المخرج المتصل.',
-        detail: 'ستنتهي تعديلات المعاينة المؤقتة. اختر متابعة التشغيل لإبقاء المشهد الحالي.',
+        detail: 'يُحفظ جدول البيانات محليًا مع قائمته. اختر متابعة التشغيل لإبقاء المشهد الحالي.',
         buttons: ['متابعة التشغيل', 'إيقاف وإغلاق'], defaultId: 0, cancelId: 0, noLink: true,
       });
-      if (response === 1 && control === owner) finish();
+      if (response !== 1 || control !== owner || disposed) return;
+      if (!await rows.flush()) {
+        const warning = await dialog.showMessageBox(owner, {
+          type: 'warning', title: 'تعذّر حفظ الصفوف',
+          message: 'قد تفقد التعديلات الأخيرة إذا أغلقت الجلسة الآن.',
+          buttons: ['متابعة العمل', 'إغلاق دون حفظ التعديلات الأخيرة'], defaultId: 0, cancelId: 0, noLink: true,
+        });
+        if (warning.response !== 1) return;
+      }
+      if (control === owner) finish();
     } catch { /* The window may have been replaced. Never assume consent. */ }
     finally { confirming = false; }
   }
   function finish() {
     if (disposed) return;
     disposed = true;
+    settleRows(rows);
     clearInterval(timer);
     tray?.destroy();
     pump?.stop();
@@ -121,7 +142,7 @@ async function run([{ archive, expected }, ...additional]) {
         webPreferences: { ...prefs, preload: join(root, 'layout.cjs') } });
       control = win;
       controllers.set(win.webContents, content.url);
-      journals.set(win.webContents, { journal });
+      journals.set(win.webContents, { journal, rows });
       lockWindow(win);
       win.on('close', event => {
         if (disposed || !running || win !== control) return;
@@ -253,6 +274,9 @@ if (primary) app.whenReady().then(async () => {
   ipcMain.on('request-end', event => { if (active(event)) void running.confirmEnd(); });
   let pending = Promise.resolve();
   ipcMain.handle('read-history', event => trusted(event) ? journals.get(event.sender)?.journal.read() : undefined);
+  ipcMain.handle('read-rows', event => trusted(event) ? journals.get(event.sender)?.rows.read() : undefined);
+  ipcMain.handle('save-rows', (event, list, table) =>
+    active(event) ? journals.get(event.sender).rows.save(list, table) : false);
   ipcMain.on('record-output', (event, value) => {
     const binding = journals.get(event.sender);
     if (!binding?.output || event.sender.isDestroyed() || !event.senderFrame ||
@@ -318,4 +342,10 @@ if (primary) app.whenReady().then(async () => {
   await launcher.loadURL(home);
   launcher.show();
 });
-app.on('before-quit', () => running?.finish());
+app.on('before-quit', event => {
+  running?.finish();
+  if (savingRows) {
+    event.preventDefault();
+    void savingRows.finally(() => app.quit());
+  }
+});
