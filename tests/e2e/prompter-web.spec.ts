@@ -2,7 +2,9 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { openBulletinTools, signIn } from './helpers';
+import express from 'express';
+import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
+import { openBulletinTools, signIn, stationDay } from './helpers';
 import { browserBuildDir } from './buildDir';
 
 async function openControls(page: Page) {
@@ -211,6 +213,114 @@ test('the built web control opens the selected break and can import the same fil
     await expect(blank.locator('#count')).toHaveText('6');
   } finally { await page.context().close(); }
 });
+
+async function selectMadarShow(page: Page, kind: 'bulletin' | 'episode', date: string, id: string) {
+  const catalog = page.locator('dialog#catalog');
+  await expect(catalog).toBeVisible();
+  await catalog.locator('#kind').selectOption(kind);
+  await catalog.locator('#date').fill(date);
+  await catalog.locator('#find').click();
+  await catalog.locator('#shows').selectOption(id);
+  return catalog;
+}
+
+test('Madar catalog opens the presenter copy of the demo bulletin and still accepts a local file', async ({ browser }) => {
+  // The shared demo has no station binding. Scope only this fresh SQLite copy, keeping the presenter role intact.
+  const instance = await createTestServer({ DATABASE_ENGINE: 'sqlite' });
+  instance.app.use(express.static(browserBuildDir));
+  const http = await listen(instance.app);
+  const context = await browser.newContext({ baseURL: http.baseUrl, serviceWorkers: 'block' });
+  try {
+    const { db } = instance;
+    const presenter = db.getRow('users', 'usr-5')!;
+    const bulletin = db.getRow('bulletins', 'bul-demo-main')!;
+    db.writeRow('users', presenter.id, { ...presenter.d, stationId: 'gaza' }, presenter.p, null);
+    db.writeRow('bulletins', bulletin.id, { ...bulletin.d, stationId: 'gaza' }, bulletin.p, null);
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const login = await context.request.post('/api/v1/auth/login', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { email: 'presenter@akhbar.tv', password: DEMO_PASSWORD },
+    });
+    expect(login.ok()).toBe(true);
+    const date = await stationDay(page);
+    await page.goto('/prompter/index.html');
+    await page.locator('#madar').click();
+    const catalog = await selectMadarShow(page, 'bulletin', date, 'bul-demo-main');
+    await expect(catalog.locator('#shows option:checked')).toContainText('نشرة الثامنة');
+    const [response] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/prompter/script'),
+      catalog.locator('#receive').click(),
+    ]);
+    expect(response.request().method()).toBe('GET');
+    expect(Object.fromEntries(new URL(response.url()).searchParams)).toMatchObject({ date, kind: 'bulletin', id: 'bul-demo-main' });
+    expect(response.ok()).toBe(true);
+    const script = await response.json();
+    expect(script).toMatchObject({ version: 1, active: 0, title: expect.stringContaining('نشرة الثامنة') });
+    expect(script.items.map((item: { id: string }) => item.id)).toEqual(['bst-demo-1', 'bst-demo-2', 'bst-demo-3', 'bst-demo-4', 'bst-demo-5', 'bst-demo-7']);
+    expect(script.items[2].text).toContain('بانتظار اعتماد');
+    expect(JSON.stringify(script)).not.toMatch(/SNG-2|ننتقل إلى الزميلة|فيصل العتيبي|تقرير ليلى|غداً|أسعار النفط/);
+    await expect(catalog).toBeHidden();
+    await expect(page.locator('#program')).toHaveText(script.title);
+    await expect(page.locator('#title')).toHaveText('العناوين');
+    await expect(page.locator('#paper')).toContainText('انطلاق أعمال القمة');
+    await page.locator('#chooseMadar').click();
+    await catalog.locator('#useLocal').click();
+    await page.locator('#file').setInputFiles({
+      name: 'local.txt', mimeType: 'text/plain', buffer: Buffer.from('قراءة من ملف محلي'),
+    });
+    await page.locator('#editor button[type=submit]').click();
+    await expect(page.locator('#paper')).toHaveText('قراءة من ملف محلي');
+    await expect(page.locator('#count')).toHaveText('1');
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+    await http.close();
+    instance.close();
+  }
+});
+
+test('Madar catalog preserves the current local paragraph when an episode is refused and allows retry', async ({ browser }) => {
+  const page = await browser.newPage({ serviceWorkers: 'block' });
+  try {
+    await verifyEpisodeRetry(page);
+  } finally { await page.close(); }
+});
+
+async function verifyEpisodeRetry(page: Page) {
+  const date = '2030-07-16';
+  const episode = { id: 'ep-demo-42', title: 'حلقة الميدان', time: '14:00' };
+  let attempts = 0;
+  await page.route('**/api/v1/prompter/**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const match = request.method() === 'GET' && url.searchParams.get('kind') === 'episode' && url.searchParams.get('date') === date;
+    if (url.pathname === '/api/v1/prompter/catalog') return route.fulfill({ json: { items: match ? [episode] : [] } });
+    if (!match || url.pathname !== '/api/v1/prompter/script' || url.searchParams.get('id') !== episode.id) return route.abort();
+    if (++attempts === 1) return route.fulfill({ status: 403, json: { error: 'لا تملك صلاحية قراءة الحلقة' } });
+    return route.fulfill({ json: {
+      version: 1, active: 0, title: episode.title, items: [{ id: 'segment-1', title: 'المقدمة', text: 'مرحبًا بكم في الميدان' }],
+    } });
+  });
+  await page.goto('/prompter/index.html');
+  await page.locator('#import').click();
+  await page.locator('#copy').fill('مقدمة محلية\n\nالفقرة المحلية الثانية');
+  await page.locator('#editor button[type=submit]').click();
+  await page.locator('#next').click();
+  await expect(page.locator('#paper')).toHaveText('الفقرة المحلية الثانية');
+  await page.locator('#chooseMadar').click();
+  const catalog = await selectMadarShow(page, 'episode', date, episode.id);
+  await expect(catalog.locator('#shows option:checked')).toHaveText(episode.time + ' · ' + episode.title);
+  await catalog.locator('#receive').click();
+  await expect(catalog.locator('#catalogNote')).toContainText('لا تسمح صلاحياتك بفتح هذا النص');
+  await expect(page.locator('#paper')).toHaveText('الفقرة المحلية الثانية');
+  await expect(page.locator('#count')).toHaveText('2');
+  await catalog.locator('#receive').click();
+  await expect(catalog).toBeHidden();
+  await expect(page.locator('#program')).toHaveText(episode.title);
+  await expect(page.locator('#paper')).toHaveText('مرحبًا بكم في الميدان');
+  expect(attempts).toBe(2);
+}
 
 test('the reader follows the controller on different screens without showing control tools', async ({ page }) => {
   await page.goto('/prompter/index.html');

@@ -93,6 +93,7 @@ import { firstMediaRightsBlocker, plannedMediaAirAt, segmentMediaIds } from '../
 import { isApprover, type Bulletin, type BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { prompterSessionPath, prompterSessions } from './prompterSessions';
+import { prompterCatalog } from './prompterCatalog';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { approvedOgrafExportError, ografMaxVideoBytes, ografVideoMime, type OgrafExportTicket } from '../shared/ografExport';
 import { bulletinClipUploadId, bulletinMediaReviewIssue } from '../shared/bulletinMediaReview';
@@ -300,10 +301,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       next();
     });
   }
+  app.use('/api/v1/prompter', (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
   // The private reader link must stay out of request logs, including rejected requests.
   app.use(prompterSessionPath, (_req, res, next) => {
     res.locals.prompterSession = true;
-    res.set('Cache-Control', 'private, no-store');
     next();
   });
   // Request logging with correlation id.
@@ -464,6 +468,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api', (req, res, next) => req.auth && verifiedIndexedDatabaseId(req.auth) ? next() : checkPasswordChange(req, res, next));
   app.use('/api', apiLimiter);
   app.use(prompterSessionPath, prompterSessions(db));
+  app.use('/api/v1/prompter', prompterCatalog(db));
 
   const audit = (
     actor: Pick<User, 'id' | 'fullName' | 'role'> | null,

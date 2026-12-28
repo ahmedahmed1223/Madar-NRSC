@@ -33,11 +33,36 @@ namespace MadarPrompterTests
                 while ((key = Console.ReadLine()) != null && key != "exit")
                 {
                     if (window.Visible) throw new Exception("Unexpected visible window");
+                    var current = state.GetType().GetMethod("Read", Internal).Invoke(state, null);
+                    var generation = current.GetType().GetField("Generation", Internal).GetValue(current);
+                    // Acknowledge the real local endpoint without ever opening a login window.
+                    if (key == "picker")
+                    {
+                        var accepted = state.GetType().GetMethod("TakePickerRequest", Internal)
+                            .Invoke(state, new object[] { generation });
+                        Console.WriteLine((bool)accepted ? "picker" : "missing");
+                        continue;
+                    }
+                    if (key == "load" || key == "invalid")
+                    {
+                        var script = new { version = 1, active = key == "invalid" ? 7 : 0, title = "نشرة تجريبية", items = new[] {
+                            new { id = "test", title = "نص من مدار", text = "عبارة خاصة من اختبار النسخة المصرح بها" } } };
+                        var accepted = state.GetType().GetMethod("EnqueueScript", Internal)
+                            .Invoke(state, new object[] { script, generation });
+                        Console.WriteLine((bool)accepted ? key : "rejected");
+                        continue;
+                    }
+                    if (key == "close")
+                    {
+                        var handle = window.Handle;
+                        window.Close();
+                        Console.WriteLine(!window.IsDisposed && !window.Visible ? "tray" : "unexpected");
+                        continue;
+                    }
                     window.GetType().GetMethod("Sync", Internal).Invoke(window, null);
                     var button = window.Controls[key];
                     if (key == "online")
                     {
-                        var current = state.GetType().GetMethod("Read", Internal).Invoke(state, null);
                         Console.WriteLine((bool)current.GetType().GetField("Connected", Internal).GetValue(current) ? "yes" : "no");
                         continue;
                     }

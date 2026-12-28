@@ -24,7 +24,7 @@ namespace MadarPrompter
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            bool primary = Action == "play" || Action == "pause";
+            bool primary = Action == "play" || Action == "pause" || Action == "madar";
             bool hover = Enabled && ClientRectangle.Contains(PointToClient(Cursor.Position));
             var fill = !Enabled ? Color.FromArgb(18, 29, 41) :
                 primary ? (hover ? Color.FromArgb(111, 236, 229) : Color.FromArgb(84, 221, 213)) :
@@ -71,6 +71,9 @@ namespace MadarPrompter
                         break;
                     case "web":
                         g.DrawRectangle(pen,2,3,16,11); g.DrawLine(pen,6,18,14,18); g.DrawLine(pen,10,14,10,18); break;
+                    case "madar":
+                        g.DrawArc(pen,2,2,16,16,32,296); g.FillEllipse(brush,7,7,6,6);
+                        g.DrawLine(pen,17,10,12,10); break;
                     case "tray":
                         g.DrawLine(pen,3,17,17,17); g.DrawLine(pen,10,2,10,12);
                         g.DrawLine(pen,5,7,10,12); g.DrawLine(pen,10,12,15,7); break;

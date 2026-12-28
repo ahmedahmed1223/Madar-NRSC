@@ -17,7 +17,10 @@ namespace MadarPrompter
         private readonly Timer refresh = new Timer { Interval = 150 };
         private readonly List<CommandButton> transport = new List<CommandButton>();
         private readonly Label title, status, speed;
-        private readonly CommandButton toggle, blank, up, down;
+        private readonly CommandButton toggle, blank, up, down, madar;
+        private readonly MadarClient client = new MadarClient();
+        private MadarPicker picker;
+        private bool exiting;
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly NotifyIcon tray = new NotifyIcon();
         private Status shown;
@@ -34,7 +37,7 @@ namespace MadarPrompter
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(442, 313);
+            ClientSize = new Size(442, 327);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             RightToLeft = RightToLeft.Yes;
@@ -60,16 +63,15 @@ namespace MadarPrompter
             up = Add("faster", "تسريع", 151, 169, 88, 43);
             blank = Add("black", "حجب الشاشة", 16, 169, 127, 43);
 
-            var hint = Caption("افتح النص وشاشة المذيع من صفحة التحكم.", 16, 219, 410, 29, Muted);
-            hint.Font = new Font(Font.FontFamily, 10);
-            Add("web", "فتح صفحة التحكم", 245, 255, 181, 42);
-            Add("tray", "تصغير للدرج", 115, 255, 122, 42);
-            Add("quit", "إنهاء", 16, 255, 91, 42);
+            madar = Add("madar", "فتح من مدار", 225, 221, 201, 42);
+            Add("web", "فتح صفحة التحكم", 16, 221, 201, 42);
+            Add("tray", "تصغير للدرج", 225, 272, 201, 40);
+            Add("quit", "إنهاء", 16, 272, 201, 40);
 
             menu.RightToLeft = RightToLeft.Yes;
             menu.Items.Add("إظهار ملقّن مدار", null, delegate { Restore(); });
             menu.Items.Add("فتح صفحة التحكم", null, delegate { OpenPage(); });
-            menu.Items.Add("إنهاء", null, delegate { Close(); });
+            menu.Items.Add("إنهاء", null, delegate { ExitProgram(); });
             tray.Text = "ملقّن مدار";
             tray.Icon = Icon;
             tray.ContextMenuStrip = menu;
@@ -97,13 +99,14 @@ namespace MadarPrompter
                 {
                     case "web": OpenPage(); break;
                     case "tray": Hide(); break;
-                    case "quit": Close(); break;
+                    case "quit": ExitProgram(); break;
+                    case "madar": OpenMadar(shown.Generation); break;
                     default:
                         if (!controller.Enqueue(button.Action, shown.Generation)) Sync();
                         break;
                 }
             };
-            if (action != "web" && action != "tray" && action != "quit") transport.Add(button);
+            if (action != "web" && action != "tray" && action != "quit" && action != "madar") transport.Add(button);
             Controls.Add(button);
             return button;
         }
@@ -111,8 +114,14 @@ namespace MadarPrompter
         internal void Sync()
         {
             var state = controller.Read();
+            if (controller.TakePickerRequest(state.Generation))
+            {
+                OpenMadar(state.Generation);
+                return;
+            }
             if (state == shown) return;
             shown = state;
+            madar.Enabled = state.Connected;
             status.ForeColor = !state.Connected ? Muted : state.Blank ? Amber : Accent;
             status.Text = !state.Connected ? "بانتظار صفحة التحكم" :
                 (state.Playing ? "قيد القراءة" : "متوقف") + (state.Blank ? " · الشاشة محجوبة" : " · متصل");
@@ -134,6 +143,37 @@ namespace MadarPrompter
             Activate();
         }
 
+        private void OpenMadar(long generation)
+        {
+            if (picker != null) { picker.Activate(); return; }
+            var state = controller.Read();
+            if (!state.Connected || state.Generation != generation) { Sync(); return; }
+            Restore();
+            using (picker = new MadarPicker(client, controller, generation))
+            {
+                try { picker.ShowDialog(this); }
+                finally { picker = null; }
+            }
+            if (exiting) Close();
+        }
+
+        private void ExitProgram()
+        {
+            exiting = true;
+            if (picker != null) picker.Close();
+            else Close();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!exiting && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+            }
+            base.OnFormClosing(e);
+        }
+
         private void OpenPage()
         {
             if (controller.Read().Connected && MessageBox.Show(this,
@@ -153,6 +193,7 @@ namespace MadarPrompter
                 tray.Visible = false;
                 tray.Dispose();
                 menu.Dispose();
+                client.Dispose();
             }
             base.Dispose(disposing);
         }

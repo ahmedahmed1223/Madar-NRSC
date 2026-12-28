@@ -14,6 +14,8 @@
   const portable =
     location.hostname === "127.0.0.1" && new URLSearchParams(location.search).get("portable") === "1";
   const icons = {
+    station: "M4 4h16v16H4zM8 8h8M8 12h8M8 16h5",
+    refresh: "M4 10a8 8 0 1 1 1 7M4 4v6h6",
     file: "M3 18V5h7l2 3h9v10zM7 12h9m-9 3h6",
     save: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
     monitor: "M2 4h20v13H2zM8 21h8m-4-4v4M7 9h10m-8 4h8",
@@ -214,6 +216,8 @@
     for (const key of ["restart", "up", "down", "speed", "blank", "advance"]) $(key).disabled = locked;
     for (const key of ["toggle", "seek"]) $(key).disabled = locked || !count || blank;
     $("open").disabled = follower();
+    $("chooseMadar").hidden = !data || fileMode;
+    $("chooseMadar").disabled = follower();
     $("display").disabled = !data;
     $("save").disabled = !data;
     for (const el of document.querySelectorAll("nav button")) {
@@ -248,7 +252,7 @@
     if (local && remote) disconnect();
     data = script;
     playing = false;
-    blank = false;
+    // Loading another script must not unblank a glass the operator has hidden.
     for (const nav of [$("list"), $("mobileList")]) {
       nav.replaceChildren();
       data.items.forEach((row, n) => {
@@ -610,9 +614,127 @@
       if (remote === s) disconnect("لم يبدأ الربط. راجع اتصالك بمدار.");
     }
   }
+  // Hosted reads use the signed-in browser session. The portable window
+  // handles its own login and passes only the selected copy to the page.
+  function catalog() {
+    const form = $("catalogForm"),
+      panel = $("catalog"),
+      list = $("shows"),
+      note = $("catalogNote");
+    let current = null;
+    const reset = () => {
+      current?.abort();
+      current = null;
+      $("login").hidden = true;
+      $("find").disabled = false;
+      list.replaceChildren();
+      list.disabled = $("receive").disabled = true;
+      note.textContent = "اضغط تحديث لعرض القائمة.";
+    };
+    const query = async (script) => {
+      if (!panel.open || follower() || (script && !list.value)) return;
+      if (!form.reportValidity()) return;
+      if (!script) reset();
+      const request = new AbortController();
+      current?.abort();
+      current = request;
+      const timeout = setTimeout(() => request.abort(), 15000);
+      const params = new URLSearchParams({ date: $("date").value, kind: $("kind").value });
+      if (script) params.set("id", list.value);
+      list.disabled = $("find").disabled = $("receive").disabled = true;
+      $("login").hidden = true;
+      note.textContent = script ? "جارٍ جلب النص…" : "جارٍ جلب القائمة…";
+      try {
+        const response = await fetch("/api/v1/prompter/" + (script ? "script?" : "catalog?") + params, {
+          signal: request.signal,
+          cache: "no-store",
+          redirect: "error",
+          credentials: "same-origin",
+        });
+        if (!response.ok) throw Object.assign(new Error("catalog"), { status: response.status });
+        const value = await response.json();
+        if (current !== request || !panel.open || follower()) return;
+        if (script) {
+          load(value);
+          panel.close();
+          return;
+        }
+        if (!Array.isArray(value.items)) throw new Error("bad catalog");
+        for (const item of value.items) {
+          const title = [item.time, item.title].filter(Boolean).join(" · ");
+          const option = new Option(title, item.id);
+          option.title = title;
+          list.add(option);
+        }
+        if (list.length) list.selectedIndex = 0;
+        note.textContent = list.length
+          ? "افتح النص مجددًا عند تعديله في مدار."
+          : "لا توجد مواد متاحة لهذا التاريخ. جرّب يومًا آخر أو افتح نسخة محلية.";
+      } catch (err) {
+        if (current !== request || !panel.open) return;
+        $("login").hidden = err.status !== 401;
+        note.textContent =
+          {
+            401: "سجّل الدخول إلى مدار في المتصفح ثم اضغط تحديث.",
+            403: "لا تسمح صلاحياتك بفتح هذا النص. راجع المحطة وصلاحيات الملقّن.",
+            404: "المادة غير متاحة أو لا يوجد نص معتمد للقراءة. حدّث القائمة.",
+            429: "طلبات كثيرة. انتظر قليلًا ثم أعد المحاولة.",
+          }[err.status] || "تعذّر جلب البيانات من مدار. تحقّق من الاتصال أو افتح نسخة محلية.";
+      } finally {
+        clearTimeout(timeout);
+        if (current === request) {
+          current = null;
+          $("find").disabled = false;
+          list.disabled = !list.length;
+          $("receive").disabled = !list.value;
+        }
+      }
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      void query(false);
+    };
+    list.onchange = () => {
+      $("receive").disabled = !list.value;
+    };
+    $("date").oninput = $("kind").onchange = reset;
+    $("receive").onclick = () => query(true);
+    $("useLocal").onclick = () => {
+      panel.close();
+      files();
+    };
+    panel.onclose = reset;
+    $("madar").onclick = $("chooseMadar").onclick = () => {
+      if (follower()) return;
+      if (playing) command("pause");
+      if (!$("date").value) {
+        const day = new Date();
+        day.setMinutes(day.getMinutes() - day.getTimezoneOffset());
+        $("date").value = day.toISOString().slice(0, 10);
+      }
+      $("replaceNote").hidden = !data;
+      panel.showModal();
+      void query(false);
+    };
+  }
   function desktop() {
     const client = crypto.randomUUID();
     let ack = 0;
+    $("madar").onclick = $("chooseMadar").onclick = async () => {
+      try {
+        const res = await fetch("./open-madar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ client }),
+          redirect: "error",
+          signal: AbortSignal.timeout(3000),
+        });
+        if (!res.ok) throw new Error("desktop");
+        notice("اختر النشرة أو الحلقة في نافذة برنامج ويندوز.");
+      } catch {
+        notice("تعذّر فتح نافذة مدار. استخدم «فتح من مدار» في برنامج ويندوز أو افتح نسخة محلية.");
+      }
+    };
     async function receive() {
       if (closing) return;
       try {
@@ -630,7 +752,15 @@
         if (!r.ok) throw new Error("desktop");
         for (const entry of (await r.json()).commands) {
           if (!Number.isSafeInteger(entry.id) || entry.id <= ack) continue;
-          command(entry.action);
+          if (entry.action === "load") {
+            try {
+              load(entry.script);
+              $("notice").hidden = true;
+              document.querySelector("dialog[open]")?.close();
+            } catch {
+              notice("تعذّر فتح النسخة من مدار. تحقّق من النص ثم أعد المحاولة.");
+            }
+          } else command(entry.action);
           ack = entry.id;
         }
         netLabel("كنترول ويندوز");
@@ -774,6 +904,13 @@
       drag = null;
     };
     if (portable) desktop();
+    else if (!fileMode) catalog();
+    else {
+      $("madar").hidden = true;
+      $("intro").textContent =
+        "افتح ملف الملقّن أو الصق النص. لجلب نشرة مباشرة شغّل برنامج ويندوز أو افتح الملقّن داخل مدار.";
+      $("import").classList.add("primary");
+    }
     window.addEventListener("pagehide", () => {
       closing = true;
       disconnect();

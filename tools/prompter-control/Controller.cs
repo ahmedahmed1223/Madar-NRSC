@@ -20,13 +20,19 @@ namespace MadarPrompter
         private readonly HashSet<string> retired = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<Command> queue = new List<Command>();
         private string owner;
+        private bool picker;
         private long lastSeen, generation, nextId, issued, acknowledged;
         private Status latest = new Status();
 
-        private sealed class Command
+        private class Command
         {
             public long id;
             public string action;
+        }
+
+        private sealed class LoadCommand : Command
+        {
+            public object script;
         }
 
         internal Controller(Func<long> clock) { milliseconds = clock; }
@@ -35,6 +41,7 @@ namespace MadarPrompter
         {
             if (!latest.Connected || milliseconds() - lastSeen < 2100) return;
             queue.Clear();
+            picker = false;
             latest = new Status();
         }
 
@@ -60,14 +67,56 @@ namespace MadarPrompter
             }
         }
 
+        internal int RequestPicker(string body)
+        {
+            var values = Parse(body);
+            object client;
+            if (values == null || values.Count != 1 || !values.TryGetValue("client", out client) || !(client is string)) return 400;
+            lock (gate)
+            {
+                Expire();
+                if (!latest.Connected || owner != (string)client) return 409;
+                picker = true;
+                return 200;
+            }
+        }
+
+        internal bool TakePickerRequest(long expectedGeneration)
+        {
+            lock (gate)
+            {
+                Expire();
+                if (!picker || !latest.Connected || generation != expectedGeneration) return false;
+                picker = false;
+                return true;
+            }
+        }
+
+        internal bool EnqueueScript(object script, long expectedGeneration)
+        {
+            lock (gate)
+            {
+                Expire();
+                if (!latest.Connected || generation != expectedGeneration) return false;
+                // Commands intended for the previous script cannot apply to its replacement.
+                queue.Clear();
+                queue.Add(new LoadCommand { id = ++nextId, action = "load", script = script });
+                return true;
+            }
+        }
+
+        private static Dictionary<string,object> Parse(string body)
+        {
+            var serializer = new JavaScriptSerializer { MaxJsonLength = 16384, RecursionLimit = 4 };
+            try { return serializer.DeserializeObject(body) as Dictionary<string,object>; }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+        }
+
         internal int Poll(string body, out string response)
         {
             response = "";
-            var serializer = new JavaScriptSerializer { MaxJsonLength = 16384, RecursionLimit = 4 };
-            Dictionary<string,object> values;
-            try { values = serializer.DeserializeObject(body) as Dictionary<string,object>; }
-            catch (ArgumentException) { return 400; }
-            catch (InvalidOperationException) { return 400; }
+            var values = Parse(body);
             object name, client, playing, blank, speed, ack;
             if (values == null || values.Count != 6 ||
                 !values.TryGetValue("title", out name) || !(name is string) ||
@@ -91,6 +140,7 @@ namespace MadarPrompter
                     if (received != 0 || retired.Count >= 1024) return 409;
                     if (owner != null) retired.Add(owner);
                     queue.Clear();
+                    picker = false;
                     issued = acknowledged = 0;
                     owner = id;
                     latest = new Status();
@@ -105,6 +155,7 @@ namespace MadarPrompter
                 latest = new Status { Generation = generation, Connected = true,
                     Title = title, Wpm = (int)speed, Playing = (bool)playing, Blank = (bool)blank };
                 if (queue.Count != 0) issued = queue[queue.Count - 1].id;
+                var serializer = new JavaScriptSerializer { MaxJsonLength = 6 * 1024 * 1024, RecursionLimit = 12 };
                 response = serializer.Serialize(new { commands = queue });
                 return 200;
             }

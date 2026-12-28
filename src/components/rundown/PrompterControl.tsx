@@ -23,18 +23,24 @@ function readerText(source: string) {
   return (body.textContent || '').replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+function spokenText(source: string) {
+  return readerText(source).replace(/\[[^\]]*(?:\]|$)/gu, ' ').replace(/[^\S\n]+/gu, ' ').replace(/ *\n */g, '\n').trim();
+}
+
 // Use the same already-scoped sequence as the prompter. Never serialize segment metadata or drafts.
 function readerScript({ title, active, segments }: ReaderCopy) {
   if (!segments[active]) throw new Error('لا توجد فقرة معروضة لإرسالها.');
   if (segments.length > 500) throw new Error('يتسع القارئ لـ 500 فقرة كحد أقصى.');
-  const name = readerText(title);
+  const name = spokenText(title);
   if (name.length > 300) throw new Error('يتجاوز عنوان النص 300 حرف.');
   let length = 0;
   const items = segments.map((segment, index) => {
     const id = segment.id;
-    const heading = readerText(segment.title) || 'فقرة ' + (index + 1);
+    const fallback = 'فقرة ' + (index + 1);
+    const heading = segment.notApproved ? fallback : spokenText(segment.title) || fallback;
     if (!id?.trim() || id.length > 256 || heading.length > 300) throw new Error('راجع معرّف الفقرة ' + (index + 1) + ' وطول عنوانها.');
-    const text = segment.notApproved ? '⟨القصة بانتظار اعتماد محرر النشرة⟩' : readerText(segment.scriptText || segment.script || '');
+    const text = segment.notApproved ? '⟨القصة بانتظار اعتماد محرر النشرة⟩' :
+      spokenText(segment.scriptText ?? segment.script ?? '');
     if (text.length > 40_000) throw new Error('يتجاوز نص الفقرة ' + (index + 1) + ' حد 40 ألف حرف.');
     length += text.length;
     if (length > 500_000) throw new Error('يتجاوز مجموع النصوص 500 ألف حرف.');

@@ -342,6 +342,113 @@ time {
 #empty h2 {
   font-size: 24px;
 }
+.sourceActions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+#catalog {
+  width: min(610px, 95vw);
+}
+#catalog .filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+#catalog input,
+#catalog select {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  border-radius: 6px;
+  border: 1px solid #4b617a;
+  padding: 8px;
+  background: #081323;
+  color: inherit;
+  font: inherit;
+}
+#catalog option {
+  padding: 7px;
+  white-space: normal;
+}
+#shows {
+  height: clamp(92px, 23dvh, 210px);
+}
+#login {
+  color: var(--accent);
+}
+#catalogNote {
+  min-height: 1.5em;
+}
+@media (max-width: 760px) {
+  header #chooseMadar {
+    font-size: 0;
+    gap: 0;
+  }
+}
+@media (max-width: 510px) {
+  #catalog {
+    padding: 14px;
+  }
+  #catalog .filters {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  #catalog .filters > :first-child {
+    grid-column: 1 / -1;
+  }
+  #catalog .actions button {
+    flex: 1;
+  }
+  #empty > svg {
+    display: none;
+  }
+  header #chooseMadar:not([hidden]) ~ #display {
+    font-size: 0;
+    gap: 0;
+  }
+}
+@media (max-height: 610px) {
+  #catalog h2, #catalog .actions {
+    margin-block: 0;
+  }
+  #catalog label, #catalog p {
+    margin-block: 4px;
+    font-size: 14px;
+  }
+  #catalog .filters {
+    gap: 6px;
+  }
+  #catalog .actions {
+    gap: 6px;
+    position: sticky;
+    bottom: 0;
+    background: #121f30;
+    padding-block: 4px;
+  }
+  #catalog .actions button {
+    font-size: 14px;
+    padding: 4px;
+    gap: 4px;
+  }
+  #catalog #shows {
+    height: 92px;
+  }
+  #catalog option {
+    padding: 4px;
+  }
+  #empty {
+    padding: 6px;
+  }
+  #empty > svg,
+  #empty p {
+    display: none;
+  }
+  #empty h2 {
+    font-size: 18px;
+  }
+}
 #progress {
   padding: 2px 16px;
   background: #0b131e;

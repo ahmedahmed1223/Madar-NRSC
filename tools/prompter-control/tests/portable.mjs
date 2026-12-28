@@ -33,6 +33,7 @@ try {
   assert.equal(url.hostname, '127.0.0.1');
   assert.equal(url.search, '?portable=1');
   const service = new URL('./control', url).href;
+  const picker = new URL('./open-madar', url).href;
   browser = await chromium.launch({ executablePath: existsSync(shell) ? shell : undefined, headless: true,
     args: ['--disable-component-update', '--disable-background-networking', '--disable-sync', '--no-first-run',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--proxy-server=127.0.0.1:1', '--proxy-bypass-list=127.0.0.1'] });
@@ -50,6 +51,10 @@ try {
     }
     if (request.method() === 'POST') {
       const state = request.postDataJSON();
+      if (request.url() === picker) {
+        if (Object.keys(state).join(',') !== 'client' || !clients.has(state.client)) errors.push('Invalid picker request');
+        return route.continue();
+      }
       if (request.url() !== service || Object.keys(state).sort().join(',') !== 'ack,blank,client,playing,title,wpm' ||
           request.postData().includes('عبارة خاصة')) errors.push('Unexpected controller data');
       clients.add(state.client);
@@ -59,13 +64,20 @@ try {
   const control = await context.newPage();
   control.on('response', response => {
     const target = new URL(response.url());
-    if (target.href !== service) assets.set(target.pathname.split('/').pop(), response.body());
+    if (response.request().method() === 'GET') assets.set(target.pathname.split('/').pop(), response.body());
   });
   await control.goto(url.href);
   for (const name of ['index.html', 'app.js', 'app.css']) {
     assert.deepEqual(await assets.get(name), await readFile(join(source, name)), 'Embedded ' + name + ' differs from web files');
   }
   await control.locator('#connection').filter({ hasText: 'كنترول ويندوز' }).waitFor();
+  async function requestPicker(selector) {
+    const result = control.waitForResponse(r => r.url() === picker);
+    await control.locator(selector).click();
+    assert.equal((await result).status(), 200);
+    assert.equal(await key('picker'), 'picker');
+  }
+  await requestPicker('#madar');
   const story = { version: 1, title: 'نشرة اختبار محلية', active: 0, items: [
     {id:'A', title:'العنوان الأول', text:'عبارة خاصة في نص الاختبار '.repeat(12)},
     {id:'B', title:'العنوان الثاني', text:'فقرة أخرى '.repeat(12)},
@@ -90,6 +102,8 @@ try {
     await ack;
   }
   await click('play', 'play', data => data.playing);
+  assert.equal(await key('close'), 'tray');
+  await control.waitForResponse(r => r.url() === service && r.request().postDataJSON().playing);
   await control.waitForFunction(() => Number(document.getElementById('seek').value) > 0);
   await click('play', 'pause', data => !data.playing);
   await click('restart', 'restart', data => !data.playing);
@@ -101,8 +115,14 @@ try {
   await click('slower', 'slower', data => data.wpm === 130);
   await click('black', 'black', data => data.blank);
   await screen.locator('body.black').waitFor({state:'attached'});
+  await requestPicker('#chooseMadar');
+  await click('invalid', 'invalid', data => data.blank && data.title === story.items[0].title);
+  await control.locator('#notice').filter({hasText:'تعذّر فتح النسخة'}).waitFor();
+  await click('load', 'load', data => data.blank && !data.playing && data.title === 'نص من مدار');
+  assert.equal(await screen.locator('body.black').count(), 1);
   await click('black', 'show', data => !data.blank);
   await screen.locator('body.black').waitFor({state:'detached'});
+  await screen.locator('#paper').filter({hasText:'النسخة المصرح بها'}).waitFor();
   await control.screenshot({path: join(out, 'controller.png')});
   await screen.screenshot({path: join(out, 'screen.png')});
   assert.equal(clients.size, 1, 'The display must not poll commands');
@@ -117,7 +137,7 @@ try {
   assert.equal(await key('online'), 'no', 'No old tab can reacquire the session');
   assert.deepEqual(errors, []);
   await context.close();
-  console.log('PASS portable EXE: 3 exact embedded assets, Arabic import, 9 WinForms actions, display, tab handoff, no remote traffic');
+  console.log('PASS portable EXE: embedded assets, both Madar launchers, synthetic load while blank, rejected load, Arabic file, X during reading, 9 WinForms actions, display, tab handoff, local only');
 } finally {
   await browser?.close();
   host.stdin.end('exit\n');

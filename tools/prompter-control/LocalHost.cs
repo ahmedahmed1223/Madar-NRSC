@@ -142,7 +142,7 @@ namespace MadarPrompter
                 }
                 return 200;
             }
-            if (request[0] != "POST" || path != "control") return 404;
+            if (request[0] != "POST" || (path != "control" && path != "open-madar")) return 404;
             if (origin == null) return 403;
             string type, length;
             if (!fields.TryGetValue("Content-Type", out type) ||
@@ -163,8 +163,9 @@ namespace MadarPrompter
                 offset += read;
             }
             if (closing) return 409;
-            string json;
-            int status = controller.Poll(new UTF8Encoding(false, true).GetString(data), out json);
+            string json = "{}";
+            string payload = new UTF8Encoding(false, true).GetString(data);
+            int status = path == "open-madar" ? controller.RequestPicker(payload) : controller.Poll(payload, out json);
             body = Encoding.UTF8.GetBytes(json);
             mime = "application/json";
             return status;

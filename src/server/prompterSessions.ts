@@ -34,12 +34,14 @@ type Session = z.infer<typeof payload> & {
 const unavailable = { error: 'جلسة الملقّن غير متاحة. تحقّق من الرابط ونسخة النص.' };
 const invalid = { error: 'راجع بيانات موضع القراءة.' };
 
-function canUsePrompter(actor: AuthContext, station: string) {
+export function canUsePrompter(actor: AuthContext, station: string, kind?: 'bulletin' | 'episode') {
   if (actor.user.stationId !== station || !stationInAccountScope(actor.user, station, actor.accountScopeSettings) ||
       assignedWorkOnly(actor.can) || !actor.can('rundown.view')) return false;
   const presenter = actor.can('rundown.presenter_teleprompter');
-  return (moduleAllowed(actor, 'bulletins', station) && (presenter || actor.can('bulletins.manage') || actor.can('bulletins.approve'))) ||
-    (moduleAllowed(actor, 'programmes', station) && (presenter || actor.can('episodes.edit') || actor.can('rundown.edit')));
+  return (kind !== 'episode' && moduleAllowed(actor, 'bulletins', station) &&
+      (presenter || actor.can('bulletins.manage') || actor.can('bulletins.approve'))) ||
+    (kind !== 'bulletin' && moduleAllowed(actor, 'programmes', station) &&
+      (presenter || actor.can('episodes.edit') || actor.can('rundown.edit')));
 }
 
 // One app instance, no persisted script, show ID or control over the on-air session.

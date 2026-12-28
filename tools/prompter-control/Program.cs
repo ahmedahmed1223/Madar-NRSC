@@ -15,6 +15,7 @@ namespace MadarPrompter
         [STAThread]
         private static void Main()
         {
+            System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var timer = Stopwatch.StartNew();

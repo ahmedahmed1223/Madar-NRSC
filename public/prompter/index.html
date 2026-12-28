@@ -14,6 +14,7 @@
     <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 6h24v18H4zM10 28h12M10 12h12m-10 6h10"/></svg>ملقّن مدار</h1>
     <span class="separator"></span><b id="program">جلسة محلية</b>
     <span id="connection" role="status"></span>
+    <button id="chooseMadar" data-icon="station" hidden>من مدار</button>
     <button id="open" data-icon="file">النص</button>
     <button id="options" data-icon="settings" title="إعدادات العرض" aria-label="إعدادات العرض"></button>
     <button id="connect" data-icon="link">مزامنة</button>
@@ -34,8 +35,11 @@
         <div id="empty" hidden>
           <svg viewBox="0 0 64 44" aria-hidden="true"><path d="M5 2h54v34H5zM20 42h24M20 12h27m-24 7h24m-19 7h19"/><path class="signal" d="m5 14 8 5-8 5"/></svg>
           <h2>افتح نص المذيع</h2>
-          <p>اختر ملفًا من مدار أو الصق النص هنا. السطر الفارغ يفصل بين الفقرات.</p>
-          <button class="primary" id="import" data-icon="file">فتح ملف أو لصق نص</button>
+          <p id="intro">اختر نشرة أو حلقة من مدار، أو افتح نسخة محلية دون اتصال.</p>
+          <div class="sourceActions">
+            <button class="primary" id="madar" data-icon="station">فتح من مدار</button>
+            <button id="import" data-icon="file">فتح ملف أو لصق نص</button>
+          </div>
         </div>
       </div>
       <div id="progress"><span>الفقرة الحالية</span><input id="seek" type="range" aria-label="موضع القراءة في الفقرة" min="0" max="1000" value="0"><output id="percent" dir="ltr">0%</output></div>
@@ -58,6 +62,29 @@
     <button id="blank" data-icon="eye" aria-pressed="false">حجب الشاشة</button>
   </footer>
   <div id="notice" role="alert" hidden></div>
+  <dialog id="catalog" aria-labelledby="catalogTitle">
+    <h2 id="catalogTitle">فتح من مدار <button class="close" data-icon="close" aria-label="إغلاق"></button></h2>
+    <form id="catalogForm">
+      <div class="filters">
+        <div><label for="kind">المحتوى</label>
+          <select id="kind"><option value="bulletin">نشرة أخبار</option><option value="episode">حلقة برنامج</option></select>
+        </div>
+        <div><label for="date">تاريخ العرض بالمحطة</label>
+          <input id="date" type="date" required dir="ltr">
+        </div>
+        <button id="find" type="submit" data-icon="refresh">تحديث</button>
+      </div>
+      <label for="shows">المتاح لحسابك</label>
+      <select id="shows" size="5" disabled></select>
+      <p id="catalogNote" role="status"></p>
+      <a href="/" target="_blank" rel="noopener noreferrer" id="login" hidden>تسجيل الدخول إلى مدار</a>
+      <p id="replaceNote" hidden>سيحلّ النص الجديد محل النسخة المفتوحة وتنتهي مزامنتها. لن يتغيّر الأصل في مدار.</p>
+      <div class="actions">
+        <button id="receive" type="button" class="primary" data-icon="monitor" disabled>فتح للقراءة</button>
+        <button id="useLocal" type="button" data-icon="file">نسخة محلية</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="files">
     <form id="editor">
       <h2>نص الجلسة <button class="close" type="button" data-icon="close" aria-label="إغلاق"></button></h2>
