@@ -101,11 +101,22 @@ export function PrompterControl(copy: ReaderCopy) {
   useLayoutEffect(() => {
     if (!open) return;
     const outside = (e: Event) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
+    // WebKit can leave focus on the reading surface after a tap. Dismiss only
+    // this open panel before the enclosing prompter handles the same key.
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus({ preventScroll: true });
+    };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('focusin', outside);
+    document.addEventListener('keydown', escape, true);
     return () => {
       document.removeEventListener('pointerdown', outside);
       document.removeEventListener('focusin', outside);
+      document.removeEventListener('keydown', escape, true);
     };
   }, [open]);
 
@@ -175,13 +186,7 @@ export function PrompterControl(copy: ReaderCopy) {
   };
 
   const empty = !copy.activeId;
-  return <div ref={root} className="relative shrink-0" onKeyDownCapture={event => {
-    if (!open || event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    setOpen(false);
-    trigger.current?.focus();
-  }}>
+  return <div ref={root} className="relative shrink-0">
     <button ref={trigger} type="button" aria-expanded={open} aria-controls={open ? id : undefined}
       className="inline-flex items-center gap-1.5 rounded-md border border-zinc-600 bg-zinc-800 px-2.5 text-xs font-bold text-zinc-100 hover:bg-zinc-700"
       onClick={() => setOpen(!open)}>

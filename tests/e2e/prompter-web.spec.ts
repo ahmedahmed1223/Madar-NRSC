@@ -114,6 +114,7 @@ test('mobile controls keep the prompter usable on blocked popup, missing install
     await page.keyboard.press('Escape');
     await expect(panel).toBeHidden();
     await expect(modal).toBeVisible();
+    await expect(trigger).toBeFocused();
     await trigger.click();
     const installer = join(browserBuildDir, 'downloads', 'MadarPrompter.exe');
     const windows = panel.getByRole('button', { name: /تنزيل.*ويندوز/ });
