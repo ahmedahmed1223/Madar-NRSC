@@ -7,8 +7,19 @@ import { offlineAirManifest } from './src/build/offlineAirManifest.ts';
 import { appAssetsManifest } from './src/build/appAssetsManifest.ts';
 
 export default defineConfig(() => {
+  const imports = new Map<string, readonly string[]>();
   return {
     plugins: [
+      {
+        name: 'madar-static-imports',
+        enforce: 'pre',
+        generateBundle(_, bundle) {
+          imports.clear();
+          for (const chunk of Object.values(bundle)) {
+            if (chunk.type === 'chunk') imports.set(chunk.fileName, chunk.imports);
+          }
+        },
+      },
       {
         name: 'app-version-meta',
         transformIndexHtml(html) {
@@ -21,6 +32,21 @@ export default defineConfig(() => {
       appAssetsManifest(),
     ],
     build: {
+      modulePreload: {
+        // A running JS host already loaded its static dependencies. Keep the
+        // entry hints, CSS, dynamic imports and all genuinely new dependencies.
+        resolveDependencies(_url, deps, { hostType, hostId }) {
+          if (hostType !== 'js' || !imports.has(hostId)) return deps;
+          const loaded = new Set<string>();
+          function visit(id: string) {
+            if (loaded.has(id)) return;
+            loaded.add(id);
+            imports.get(id)?.forEach(visit);
+          }
+          visit(hostId);
+          return deps.filter(id => !loaded.has(id));
+        },
+      },
       rolldownOptions: {
         input: { app: path.resolve(import.meta.dirname, 'index.html'), offlineAir: path.resolve(import.meta.dirname, 'offline-air.html') },
         output: {

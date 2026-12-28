@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useMemo, type RefObject } from 'react';
 import { Undo2, Redo2, Sparkles, ClipboardCheck, PanelsTopLeft, Clapperboard, ChevronLeft, ChevronRight, FolderOpen, Download, Maximize2, Pause, Play, RotateCcw, Save, SquareDashed, SlidersHorizontal } from 'lucide-react';
 import { sample, captionFor, projectSchema, sceneKinds, sizes, timeline, type Project } from './project';
 import { StoryboardAssistant } from './StoryboardAssistant';
+import { Image as Picture } from 'lucide-react';
+import { PosterStudio } from './PosterStudio';
 import { videoReview } from './storyboardPlan';
 import { slideStyleLabels, slideStyles, type SlidePreset } from './slideStyle';
 import { Scenes } from './Scenes';
@@ -25,6 +27,8 @@ const clock = (t: number) => new Date(t * 1000).toISOString().slice(14, 22);
 type HistoryEntry = { project: Project; time: number };
 export default function AutoGraphics({ graphicsLeave, userId }: { userId:string; graphicsLeave: RefObject<(() => Promise<boolean>) | null> }) {
   const [project, setProject] = useState(sample);
+  const [photos,setPhotos] = useState(false);
+  const [posterDirty,setPosterDirty] = useState(false);
   const [opened,setOpened] = useState(0);
   const preference='madar.video.layout.'+userId;
   const [advanced,setAdvanced]=useState(()=>{try{return localStorage.getItem(preference)==='advanced';}catch{return false;}});
@@ -159,14 +163,17 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     return () => { document.removeEventListener('visibilitychange', hide); cancel.current?.(); };
   }, []);
   useEffect(() => {
-    if (!dirty) return;
-    graphicsLeave.current = () => delivering ? Promise.resolve(false) : confirmDialog({ title: 'مغادرة الفيديو؟',
+    if (!dirty && !posterDirty) return;
+    graphicsLeave.current = () => delivering ? Promise.resolve(false) : posterDirty ? confirmDialog({
+      title:'مغادرة الجرافيك الآلي؟',message:'ستفقد مسودة الصور وأي تغييرات غير محفوظة في الفيديو. نزّل عملك قبل المغادرة.',
+      confirmLabel:'مغادرة',cancelLabel:'البقاء هنا',danger:true,focusCancel:true,
+    }) : confirmDialog({ title: 'مغادرة الفيديو؟',
       message: assistantDirty ? 'ستفقد مسودة المساعد وأي تعديلات وصوت محلي لم تحفظها.' : 'ستفقد التعديلات والصوت المحلي غير المحفوظ.',
       confirmLabel: 'مغادرة الفيديو', cancelLabel: 'البقاء هنا', danger: true, focusCancel: true });
     const guard = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
     window.addEventListener('beforeunload', guard);
     return () => { graphicsLeave.current = null; window.removeEventListener('beforeunload', guard); };
-  }, [graphicsLeave, dirty, delivering, assistantDirty]);
+  }, [graphicsLeave, dirty, posterDirty, delivering, assistantDirty]);
   function start(render: boolean) {
     if (!parsed.success || !canvas.current || locked || exporting || outside) return;
     if (!mayUseAudio(tracks,project.duration)) {
@@ -208,7 +215,7 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     finally { setBusy(false); }
   }
   return <div ref={workspace} dir="rtl" className={'ag-work '+(advanced?'ag-advanced':'ag-simple')} onKeyDown={event => {
-    if (locked || exporting || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
+    if (photos || locked || exporting || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
         isEditingTarget(event.target) || document.querySelector('[role=dialog], [role=alertdialog], dialog[open]')) return;
     if (event.ctrlKey || event.metaKey) {
       const z = matchesShortcutKey(event.nativeEvent, 'z');
@@ -231,6 +238,14 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
   }}>
     <div className="ag-row ag-head">
       <h1>الجرافيك الآلي</h1>
+      <div className="ag-switch" role="group" aria-label="نوع التصميم">
+        <button type="button" aria-pressed={!photos} onClick={()=>setPhotos(false)}><Clapperboard size={16}/>الفيديو</button>
+        <button type="button" aria-pressed={photos} disabled={locked||exporting} onClick={()=>{stop();setPhotos(true);}}><Picture size={16}/>الصور</button>
+      </div>
+    </div>
+    {(photos || posterDirty) && <div hidden={!photos}><PosterStudio onDirty={setPosterDirty} userId={userId}/></div>}
+    <div hidden={photos}>
+    <div className="ag-row ag-head">
       <span className="ag-tagline">حوّل خبرًا أو أرقامًا أو صورًا إلى فيديو</span>
       <small><span>مشروع محلي · </span>{changed ? 'تغييرات غير محفوظة' : project.sample ? 'مثال تدريبي' : 'نسخة محلية'}</small>
       <label className="ag-file"><FolderOpen size={16}/>فتح<input aria-label="فتح مشروع" type="file" accept=".json,.madarav" disabled={exporting || locked}
@@ -412,5 +427,6 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
         change={(key, track, script) => { stop(); setRendered(undefined); setTracks(old => ({ ...old, [key]: track })); if (script) update({ script }); }}/>
     </fieldset>
     <small>ملف JSON يحفظ المشروع دون الصوت. يجمع «حفظ مع الصوت» المشروع ومرفقاته في ملف محلي واحد. لا تشاركه دون إذن أصحاب المواد.</small>
+    </div>
   </div>;
 }
