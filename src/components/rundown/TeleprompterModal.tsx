@@ -357,7 +357,8 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
       {/* Studio Prompter Top Bar */}
       <div className="p-3 bg-zinc-950 border-b border-zinc-700 flex flex-wrap gap-3 items-center justify-between shrink-0">
         <div className="flex items-center gap-3 min-w-0 flex-1 basis-full md:basis-auto">
-          {currentUser.id === userId && <PrompterControl title={episodeTitle} active={segments.indexOf(activeSegment)} segments={segments} />}
+          {currentUser.id === userId && <PrompterControl showId={episodeId} kind={isBulletin ? 'bulletin' : 'episode'}
+            userId={userId} activeId={activeSegment?.id} />}
           <div className="min-w-0 truncate">
             <h2 className="text-sm font-bold text-slate-100">{episodeTitle}</h2>
             <div className="text-xs text-zinc-300">

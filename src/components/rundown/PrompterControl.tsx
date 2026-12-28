@@ -1,11 +1,15 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, FileDown, FilePlus2, MonitorDown, SlidersHorizontal } from 'lucide-react';
 import { saveControlFile } from '../../services/ografControlDownloads';
+import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
+import { byRank, STORY_TYPES } from '../../shared/bulletins';
+import { approvedEpisode, approvedStory, prompterAccess, reviewed, visible, type ReaderVisibility } from '../../shared/prompterCopy';
 import type { RundownSegment } from '../../types';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 
 type ReaderSegment = Pick<RundownSegment, 'id' | 'title' | 'scriptText' | 'script'> & { notApproved?: boolean };
-type ReaderCopy = { title: string; segments: readonly ReaderSegment[]; active: number };
+type ReaderCopy = { showId?: string; userId: string; activeId?: string; kind: 'bulletin' | 'episode' };
 const webPath = '/prompter/index.html';
 const action = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-sm font-semibold hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-amber-300 disabled:opacity-50';
 
@@ -27,8 +31,39 @@ function spokenText(source: string) {
   return readerText(source).replace(/\[[^\]]*(?:\]|$)/gu, ' ').replace(/[^\S\n]+/gu, ' ').replace(/ *\n */g, '\n').trim();
 }
 
-// Use the same already-scoped sequence as the prompter. Never serialize segment metadata or drafts.
-function readerScript({ title, active, segments }: ReaderCopy) {
+// Resolve the current, scoped records again on handoff. The on-screen reader may
+// still hold an older copy while a correction is waiting for approval.
+function readerScript({ showId, userId, kind, activeId }: ReaderCopy) {
+  const user = apiService.getCurrentUser();
+  if (!showId || user?.id !== userId || !prompterAccess(key => RbacService.hasPermission(user, key),
+    module => RbacService.canUseModule(user, module), kind)) {
+    throw new Error('نقل النص غير متاح لحسابك. يمكنك فتح كنترول فارغ.');
+  }
+  const station = user.stationId;
+  const segments: ReaderSegment[] = [];
+  let title: string;
+  if (kind === 'bulletin') {
+    const b = apiService.getBulletins().find(row => row.id === showId);
+    if (!b || !visible(b, station) || !reviewed(b as ReaderVisibility)) throw new Error('النشرة غير متاحة للقراءة.');
+    title = b.title;
+    for (const s of apiService.getBulletinStories(b.id).slice().sort(byRank)) {
+      const type = STORY_TYPES.find(t => t.id === s.type);
+      if (type && visible(s, station)) segments.push({ id: s.id, title: s.slug, scriptText: type.read ? s.script : '',
+        notApproved: !approvedStory(b, s) });
+    }
+  } else {
+    const ep = apiService.getEpisodes().find(row => row.id === showId);
+    const program = ep && apiService.getProgramById(ep.programId);
+    if (!ep || !program || !visible(program, station) || !visible(ep, station) || !reviewed(ep) || !approvedEpisode(ep)) {
+      throw new Error('يتاح نقل نص الحلقة بعد اعتمادها للعرض.');
+    }
+    title = ep.title;
+    for (const s of (ep.rundown ?? ep.rundownSegments ?? []) as (RundownSegment & ReaderVisibility)[]) {
+      if (s.episodeId && s.episodeId !== ep.id) throw new Error('راجع ارتباط الفقرات بالحلقة.');
+      if (visible(s, station) && String(s.segmentType) !== 'GROUP') segments.push({ ...s, notApproved: !reviewed(s) });
+    }
+  }
+  const active = segments.findIndex(s => s.id === activeId);
   if (!segments[active]) throw new Error('لا توجد فقرة معروضة لإرسالها.');
   if (segments.length > 500) throw new Error('يتسع القارئ لـ 500 فقرة كحد أقصى.');
   const name = spokenText(title);
@@ -46,6 +81,9 @@ function readerScript({ title, active, segments }: ReaderCopy) {
     if (length > 500_000) throw new Error('يتجاوز مجموع النصوص 500 ألف حرف.');
     return { id, title: heading, text };
   });
+  if (!items.some((item, index) => item.text && !segments[index].notApproved)) {
+    throw new Error('لا يوجد نص معتمد للقراءة بعد.');
+  }
   return { version: 1, title: name || 'الملقّن', active, items };
 }
 
@@ -136,7 +174,7 @@ export function PrompterControl(copy: ReaderCopy) {
     }
   };
 
-  const empty = !copy.segments.length;
+  const empty = !copy.activeId;
   return <div ref={root} className="relative shrink-0" onKeyDownCapture={event => {
     if (!open || event.key !== 'Escape') return;
     event.preventDefault();

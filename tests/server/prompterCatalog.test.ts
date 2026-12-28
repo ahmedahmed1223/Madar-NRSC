@@ -81,6 +81,21 @@ it('returns a time-sorted metadata-only catalog and signed presenter copy in run
   expect(server.db.currentRev()).toBe(rev);
 });
 
+it('preserves comparisons and decodes visible entities exactly once in the presenter copy', async () => {
+  patch('bulletins', 'noon', { title: 'الأرقام 2 < 4 ثم 6 > 1' });
+  patch('bulletinStories', 'lead', {
+    slug: '<b>5 &lt; 10 و20 &gt; 3</b>',
+    script: '<p>2 < 4 ثم 6 > 1</p><p>5 &#60; 10 و20 &#62; 3<br>الرمزان &amp;lt; و&amp;gt;</p>' +
+      '<span data-comment>سرّي &lt; 9</span><aside>سرّي</aside><div hidden><p>سرّي</p></div>',
+  });
+  const list = await presenter.get(catalog).query(day).expect(200);
+  expect(list.body.items[0].title).toBe('الأرقام 2 < 4 ثم 6 > 1');
+  const result = await presenter.get(script).query(show).expect(200);
+  expect(result.body.items).toEqual([
+    { id: 'lead', title: '5 < 10 و20 > 3', text: '2 < 4 ثم 6 > 1\n5 < 10 و20 > 3\nالرمزان &lt; و&gt;' },
+  ]);
+});
+
 it('rechecks same-station visibility and approvals when the chosen row is opened', async () => {
   const unknown = await presenter.get(script).query({ ...show, id: 'missing' }).expect(404);
   for (const [id, attrs] of Object.entries({ foreign: { stationId: 'beirut' }, orphan: { stationId: undefined },

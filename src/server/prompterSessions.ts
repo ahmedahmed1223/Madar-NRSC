@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { assignedWorkOnly } from '../shared/assignedWork';
+import { prompterAccess } from '../shared/prompterCopy';
 import { stationsOf } from '../shared/stations';
 import { stationInAccountScope } from './accountStationScope';
 import { currentBusinessActor, requireAuth, type AuthContext } from './auth';
@@ -35,13 +35,8 @@ const unavailable = { error: 'جلسة الملقّن غير متاحة. تحق�
 const invalid = { error: 'راجع بيانات موضع القراءة.' };
 
 export function canUsePrompter(actor: AuthContext, station: string, kind?: 'bulletin' | 'episode') {
-  if (actor.user.stationId !== station || !stationInAccountScope(actor.user, station, actor.accountScopeSettings) ||
-      assignedWorkOnly(actor.can) || !actor.can('rundown.view')) return false;
-  const presenter = actor.can('rundown.presenter_teleprompter');
-  return (kind !== 'episode' && moduleAllowed(actor, 'bulletins', station) &&
-      (presenter || actor.can('bulletins.manage') || actor.can('bulletins.approve'))) ||
-    (kind !== 'bulletin' && moduleAllowed(actor, 'programmes', station) &&
-      (presenter || actor.can('episodes.edit') || actor.can('rundown.edit')));
+  return actor.user.stationId === station && stationInAccountScope(actor.user, station, actor.accountScopeSettings) &&
+    prompterAccess(actor.can, module => moduleAllowed(actor, module, station), kind);
 }
 
 // One app instance, no persisted script, show ID or control over the on-air session.

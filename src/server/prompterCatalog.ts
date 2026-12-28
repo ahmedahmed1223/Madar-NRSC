@@ -1,8 +1,8 @@
 import { Router, type RequestHandler } from 'express';
 import sanitizeHtml from 'sanitize-html';
 import { z } from 'zod';
-import { episodeAiReviewPending, type AiReviewFields } from '../shared/aiHumanReview';
-import { byRank, nextApprovalStep, plainText, STORY_TYPES, type Bulletin, type BulletinStory } from '../shared/bulletins';
+import { approvedEpisode, approvedStory, reviewed, stationMatches, visible, type ReaderVisibility } from '../shared/prompterCopy';
+import { byRank, STORY_TYPES, type Bulletin, type BulletinStory } from '../shared/bulletins';
 import { ENTITY_ID_PATTERN, type CollectionName, type EntityRow } from '../shared/collections';
 import { stationsOf } from '../shared/stations';
 import type { Episode, RundownSegment } from '../types';
@@ -15,10 +15,6 @@ const day = z.strictObject({ date: z.iso.date(), kind: z.enum(['bulletin', 'epis
 const selection = day.extend({ id: z.string().regex(ENTITY_ID_PATTERN) });
 type Day = z.infer<typeof day>;
 type Copy = { id: string; title: string; text: string };
-type Binding = { stationId?: string; ownerStationId?: string };
-type Visibility = Binding & AiReviewFields & {
-  deletedAt?: string | null; hidden?: boolean; notApproved?: boolean; killed?: boolean; floated?: boolean;
-};
 const unavailable = { error: 'لم يتوفر نص معتمد للقراءة في هذا الموعد.' };
 const pending = '⟨القصة بانتظار اعتماد محرر النشرة⟩';
 
@@ -41,16 +37,14 @@ function readerText(value: unknown): string {
       },
     },
   });
-  return plainText(clean).replace(/<[^>]*>/gu, '').replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n').trim();
+  // Only paragraph boundaries and breaks survive as tags. Decode the sanitizer's
+  // text escapes last so comparisons stay visible and literal entities survive.
+  return clean.replace(/<[^>]+>/g, tag => tag.startsWith('</') || tag.startsWith('<br') ? '\n' : '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    .replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 const spoken = (value: unknown) => readerText(value).replace(/\[[^\]]*(?:\]|$)/gu, ' ')
   .replace(/[^\S\n]+/gu, ' ').replace(/ *\n */g, '\n').trim();
-const stationMatches = (data: Binding, station: string) =>
-  (!data.stationId || data.stationId === station) && (!data.ownerStationId || data.ownerStationId === station);
-function visible(data: Visibility, station: string) {
-  return stationMatches(data, station) && !data.deletedAt && !data.hidden && !data.killed && !data.floated;
-}
-const reviewed = (data: Visibility) => !data.notApproved && (!data.aiAssisted || !!data.aiReview);
 
 function source(db: NewsroomDatabase, actor: AuthContext, show: EntityRow, query: Day, catalogOnly: boolean) {
   const station = actor.user.stationId!;
@@ -78,17 +72,13 @@ function source(db: NewsroomDatabase, actor: AuthContext, show: EntityRow, query
           !visible(s, station) || !canRead(actor, 'bulletinStories', s, lookup)) continue;
       const type = STORY_TYPES.find(t => t.id === s.type);
       if (!type) continue;
-      // Before multi-step approvals, signed copies had no approvals array.
-      const signed = s.approvals == null ? !b.approvalSteps?.length :
-        Array.isArray(s.approvals) && !nextApprovalStep(b, s);
-      const approved = s.status === 'APPROVED' && !!s.approvedById && !!s.approvedAt && signed && reviewed(s);
-      add(s.id, s.slug, type.read ? s.script : '', approved);
+      add(s.id, s.slug, type.read ? s.script : '', approvedStory(b, s));
       if (catalogOnly && readable) break;
     }
   } else {
     const ep = show.d as Episode;
     if (show.c !== 'episodes' || typeof ep.broadcastDate !== 'string' || ep.broadcastDate.slice(0, 10) !== query.date ||
-        !['READY_FOR_BROADCAST', 'ON_AIR'].includes(ep.status) || episodeAiReviewPending(ep) ||
+        !approvedEpisode(ep) ||
         typeof ep.programId !== 'string' || !ep.programId) return;
     // The parent programme determines the station. Neither its reusable template nor
     // a draft introduction or a list of questions is an approved rundown segment.
@@ -99,7 +89,7 @@ function source(db: NewsroomDatabase, actor: AuthContext, show: EntityRow, query
     const segments = ep.rundown ?? ep.rundownSegments;
     if (!Array.isArray(segments)) return;
     const ids = new Set<string>();
-    for (const s of segments as (RundownSegment & Visibility)[]) {
+    for (const s of segments as (RundownSegment & ReaderVisibility)[]) {
       if (!s || typeof s.id !== 'string' || !s.id.trim() || s.id.length > 256 || /[<>\x00-\x1f\x7f]/u.test(s.id) ||
           ids.has(s.id) || (s.episodeId && s.episodeId !== ep.id)) return;
       ids.add(s.id);
