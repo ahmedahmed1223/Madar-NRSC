@@ -78,6 +78,7 @@ namespace MadarGraphics
                 window.Show();
                 window.LoadShow(Show.Read(sample));
                 Application.DoEvents();
+                window.CheckDirectActions();
                 window.CheckOperatorSafety();
             }
             Console.WriteLine("PASS simulated open cancellation, UI-independent timed output, layout during output, final clear, close-failure interlock, exact preview/TAKE/Program text, one Esc in editor and review");
@@ -123,8 +124,38 @@ namespace MadarGraphics
             SafetyChecks.Assert(control.PreProcessMessage(ref message),"Esc was not handled.");
         }
 
+        internal void CheckDirectActions()
+        {
+            SafetyChecks.Assert(!options.ConfirmSingle && !Active && !physical && feed==null,"Unexpected automatic arm.");
+            ExerciseDialog(()=>sequence.PerformClick(),d=>d.DialogResult=DialogResult.Cancel);
+            SafetyChecks.Assert(!Active,"Batch sequence skipped review.");
+            var simulated=new SafetyChecks.FakeSink();
+            StartOutput(token=>simulated,true);
+            SafetyChecks.Assert(SpinWait.SpinUntil(()=>feed.Ready,3000),"Synthetic output did not arm.");
+            MonitorOutput();
+            SafetyChecks.Assert(take.Focus(),"Cannot focus TAKE.");
+            var enter=Message.Create(take.Handle,0x100,(IntPtr)Keys.Enter,IntPtr.Zero);
+            SafetyChecks.Assert(take.PreProcessMessage(ref enter) && !Active,"Enter triggered TAKE.");
+            var held=new IntPtr(0x40000000);
+            SafetyChecks.Assert(OperatorShortcut(Keys.F5,held) && !Active,"Repeated TAKE key fired.");
+            SafetyChecks.Assert(OperatorShortcut(Keys.F5,IntPtr.Zero) && Active && physical && running.Count==1,
+                "Deliberate TAKE shortcut did not run immediately.");
+            var old=running[0];
+            inlineDraft.Text="إيمان";
+            queue.Focus();
+            SafetyChecks.Assert(OperatorShortcut(Keys.F5,held) && running[0]==old && old.Values["guest"]=="مريم",
+                "Repeated shortcut applied an unpublished edit.");
+            take.PerformClick();
+            SafetyChecks.Assert(running.Count==1 && running[0].Values["guest"]=="إيمان" && running[0].Begin==old.Begin,
+                "Direct update duplicated or restarted an existing layer.");
+            StopPlayback("end");
+            SafetyChecks.Assert(!physical && simulated.Disposed && feed==null && !Active,"Direct stop did not release test output.");
+            Console.WriteLine("PASS direct TAKE and PATCH, Enter and repeated F5 suppressed, batch review retained, simulated sink released.");
+        }
+
         internal void CheckOperatorSafety()
         {
+            options.ConfirmSingle=true;
             ExerciseDialog(EditPreview,dialog=>{
                 var input = (TextBox)FindControl(dialog,c=>c is TextBox);
                 input.Text = "نورا";

@@ -14,9 +14,10 @@ function normalize(value) {
   return {
     width: Number.isFinite(value?.width) ? clamp(value.width) : widths.balanced,
     dense: value?.dense === true, flip: value?.flip === true,
-    theme: ['light', 'dark', 'auto'].includes(value?.theme) ? value.theme : desktop ? 'dark' : 'auto',
+    theme: ['light', 'dark', 'auto'].includes(value?.theme) ? value.theme : 'dark',
     background: ['black', 'gray'].includes(value?.background) ? value.background : 'grid',
     locked: value?.locked === true, tray: value?.tray !== false, shortcuts: value?.shortcuts !== false,
+    confirmTakes: value?.confirmTakes === true, autoCue: value?.autoCue === true,
   };
 }
 function redraw() {
@@ -33,7 +34,7 @@ function redraw() {
   el('background').value = current.background;
   document.body.dataset.grid = current.background;
   document.body.dataset.shortcuts = String(current.shortcuts);
-  for (const id of ['tray', 'shortcuts', 'locked']) el(id).checked = current[id];
+  for (const id of ['tray', 'shortcuts', 'locked','confirmTakes','autoCue']) el(id).checked = current[id];
   for (const id of ['preset', 'dense', 'flip', 'reset-layout']) el(id).disabled = current.locked;
   divider.setAttribute('aria-disabled', String(current.locked));
   divider.tabIndex = current.locked ? -1 : 0;
@@ -76,7 +77,7 @@ if (desktop?.end) {
 el('undo-layout').onclick = () => apply(before);
 el('appearance').onchange = event => apply({ theme: event.target.value });
 el('background').onchange = event => apply({ background: event.target.value });
-for (const name of ['dense', 'flip', 'locked', 'tray', 'shortcuts']) el(name).onchange = event => apply({ [name]: event.target.checked });
+for (const name of ['dense', 'flip', 'locked', 'tray', 'shortcuts','confirmTakes','autoCue']) el(name).onchange = event => apply({ [name]: event.target.checked });
 el('reset-layout').onclick = () => apply({ width: widths.balanced, dense: false, flip: false });
 divider.ondblclick = () => { if (!current.locked) apply({ width: widths.balanced }); };
 divider.onkeydown = event => {

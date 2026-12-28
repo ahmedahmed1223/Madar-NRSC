@@ -187,6 +187,7 @@ namespace MadarGraphics {
                 Require(rejected);
             }
             Application.EnableVisualStyles();
+            ControlWindow.CheckCueRows(args[0]);
             OgrafChecks.Run();
             ControlWindow.CheckLayouts();
             OperatorSettingsChecks.Run(args[0]);

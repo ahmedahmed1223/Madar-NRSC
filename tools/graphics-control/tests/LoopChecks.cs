@@ -35,6 +35,7 @@ namespace MadarGraphics
         {
             var cue = Selected;
             motionMode.SelectedIndex = 1;
+            options.ConfirmSingle=true;
             ExerciseDialog(()=>take.PerformClick(),dialog=>{
                 ((Button)FindControl(dialog,c=>c is Button && c.Text=="تأكيد الدخول")).PerformClick();
             });

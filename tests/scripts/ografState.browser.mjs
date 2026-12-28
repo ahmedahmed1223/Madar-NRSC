@@ -36,6 +36,9 @@ export async function loopingRundown(sample) {
 }
 
 export async function checkStateActions(control, output) {
+  await control.locator('#arrange').click();
+  await control.locator('#confirmTakes').uncheck();
+  await control.locator('#arrange').click();
   const command = action => control.locator('#program [data-action="' + action + '"]');
   const state = step => control.locator('#program-state').filter({ hasText: 'الخطوة ' + step + ' من 3' });
   const frame = output.frameLocator('iframe');
@@ -63,8 +66,7 @@ export async function checkStateActions(control, output) {
   }
   async function show() {
     await command('play').click();
-    assert.equal(await output.locator('iframe').count(), 0);
-    await command('confirm').click();
+    assert.equal(await control.locator('#review').isVisible(),false);
     await state(1).waitFor();
     await graphic.evaluate(element => {
       const stop = element.stopAction.bind(element);
@@ -104,7 +106,6 @@ export async function checkStateActions(control, output) {
   assert.equal(outputActions.length, 2, 'CUT must not run the animated exit');
   output.off('console', log);
   await command('play').click();
-  await command('confirm').click();
   await state(1).waitFor();
   await graphic.evaluate(element => {
     const play = element.playAction.bind(element);

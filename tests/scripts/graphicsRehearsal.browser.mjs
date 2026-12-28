@@ -102,6 +102,23 @@ try {
   }
   try {
     await page.goto(host.href);
+    const rows = page.locator('#fields tbody tr');
+    const original = await rows.first().locator('input').first().inputValue();
+    await page.locator('#row-copy').click();
+    assert.equal(await rows.nth(1).locator('input').first().inputValue(), original);
+    await rows.nth(1).locator('input').first().fill('مدخل مستقل');
+    await rows.nth(1).locator('input').first().press('Enter');
+    assert.equal(await rows.count(),3);
+    await rows.first().locator('input').first().press('ArrowDown');
+    assert.equal(await rows.nth(1).getAttribute('aria-selected'),'true');
+    await page.locator('#row-remove').click();
+    assert.equal(await rows.count(),2);
+    await page.locator('#row-undo').click();
+    assert.equal(await rows.nth(1).locator('input').first().inputValue(),'مدخل مستقل');
+    assert.equal(await rows.first().locator('input').first().inputValue(),original);
+    assert.equal(await page.locator('iframe').count(),0);
+    await page.reload();
+    console.log('PASS: editable cue table, arrow navigation, independent copies, insert and undo without output.');
     assert.equal(await page.getByRole('button', { name: 'إرسال إلى نافذة الخرج' }).count(), 0);
     const search = page.locator('#find-cue');
     await search.fill('الظهور الاول');
@@ -133,6 +150,18 @@ try {
     await enter('الظهور الثاني');
     await exit();
     await page.reload();
+    await page.locator('#page-number').fill('٢');
+    await page.locator('#page-number').press('Enter');
+    await stage.getByText('الظهور الثاني', { exact:true }).waitFor();
+    await page.locator('#cue-prev').click();
+    await stage.getByText('الظهور الأول', { exact:true }).waitFor();
+    await exit();
+    await page.locator('#preview-start').selectOption('first');
+    await play.click();
+    await page.locator('#preview-next:enabled').click();
+    await stage.getByText('الظهور الأول', {exact:true}).waitFor();
+    await exit();
+    await page.locator('#preview-start').selectOption('end');
     await enter('الظهور الأول');
     await exit();
     for (const width of [320, 390, 768, 1024, 1366, 1920, 1100]) {
@@ -153,6 +182,10 @@ try {
     const program = output.frameLocator('iframe');
     const command = name => page.getByRole('button', { name, exact: true });
     await page.goto(portable.url);
+    await page.locator('#arrange').click();
+    assert.equal(await page.locator('#confirmTakes').isChecked(),false);
+    await page.locator('#confirmTakes').check();
+    await page.locator('#arrange').click();
     await output.goto(portable.outputUrl);
     await output.locator('body[data-state=ready]').waitFor();
     assert.equal(await alphaCoverage(output), 0);
@@ -170,6 +203,13 @@ try {
     await program.getByText('الظهور الأول', { exact: true }).waitFor();
     const coverage = await alphaCoverage(output);
     assert.ok(coverage > 0.001 && coverage < 0.85, 'graphic over transparent background');
+    await page.locator('#fields tr.is-active').waitFor();
+    await page.locator('#program-step').selectOption('0');
+    await page.locator('#go-step').click();
+    await page.locator('#program-state').filter({hasText:/الخطوة 1 من/}).waitFor();
+    await page.locator('#program-step').selectOption('1');
+    await page.locator('#go-step').click();
+    await page.locator('#program-state').filter({hasText:/الخطوة 2 من/}).waitFor();
     await page.getByLabel('Headline').fill('نص معدل');
     await update.click();
     await stage.getByText('نص معدل', { exact: true }).waitFor();
@@ -198,12 +238,29 @@ try {
     assert.deepEqual(remote, []);
     assert.deepEqual(errors, []);
     console.log('PASS: explicit confirmed stage, acknowledged enter, next, independent update, stop, cut, idle on reload.');
+    await page.locator('#arrange').click();
+    await page.locator('#autoCue').check();
+    await page.locator('#confirmTakes').uncheck();
+    await page.locator('#arrange').click();
+    await page.locator('#page-number').fill('1');
+    await page.locator('#page-number').press('Enter');
+    await page.locator('[data-action=play]:enabled').click();
+    await output.locator('body[data-state=playing]').waitFor();
+    await stage.getByText('الظهور الثاني', {exact:true}).waitFor();
+    assert.equal(await page.locator('#review').isVisible(),false);
+    assert.equal(await output.locator('iframe').count(),1,'preparing the next item should not play it');
+    await command('قطع فوري').click();
+    await output.locator('body[data-state=stopped]').waitFor();
+    console.log('PASS: numeric recall, preview steps and auto-cue on successful direct TAKE only.');
     await page.locator('#playlist').selectOption({ index: 1 });
     await checkStateActions(page, output);
 
     origins.add(new URL(independent.url).origin);
     origins.add(independent.rendererOrigin);
     await page.goto(independent.url);
+    await page.locator('#arrange').click();
+    await page.locator('#confirmTakes').check();
+    await page.locator('#arrange').click();
     await output.goto(independent.outputUrl);
     await page.locator('#cue').selectOption({ index: 1 });
     await enter('الظهور الثاني');

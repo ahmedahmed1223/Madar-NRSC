@@ -118,8 +118,7 @@ namespace MadarGraphics
 
         private void ApplyLiveText(Run expected, Dictionary<string,string> values)
         {
-            if (expected == null || expected != EditableRun() || !Allowed || blocked ||
-                (physical && !CanArm) || (feed != null && !feed.Ready)) return;
+            if (expected == null || expected != EditableRun() || !CanPlay) return;
             var updated = expected.Copy();
             updated.Values = new Dictionary<string,string>(values);
             Audit("text",expected);

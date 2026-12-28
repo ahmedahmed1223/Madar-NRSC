@@ -1,5 +1,6 @@
 import { createStage } from './rehearsal.mjs';
 import { openBus, heartbeat, stale, recent, layerRevision, cueIdentity } from './rehearsalStage.mjs';
+import { byState, stateData, validControl, liveState, initialValues, matchesTake } from './operatorStates.mjs';
 
 const stageId = crypto.randomUUID();
 const bus = openBus();
@@ -42,12 +43,13 @@ async function start() {
   const { output, independentOutput, cues, designs } = await response.json();
   if (!output) throw Error();
   // Only the trusted output window records acknowledged actions. Never journal a preview or a failed command.
-  function record(action, index, current) {
+  function record(action, index, current, control) {
     if (!window.madarHistory) return;
     try {
       const cue = cues[index];
       window.madarHistory.record(cue ? { action, index, layer: cue.layer, identity: cueIdentity(cue),
-        step: current?.step, values: current?.values } : { action });
+        step: current?.step, values: current?.values, slotId: control?.payload?.slotId,
+        stateId: control?.payload?.stateId, groupId: control?.payload?.groupId } : { action });
     } catch { /* Local history cannot interrupt output. */ }
   }
   function release() {
@@ -97,33 +99,66 @@ async function start() {
       record(action, index, current);
       return reply(id, true);
     }
-    if (pending || !['play', 'update', 'next', 'stop'].includes(action) ||
+    const design = designs[cue.file];
+    if (pending || !['play', 'update', 'next', 'goto', 'stop', 'control'].includes(action) ||
         (action === 'play' ? !!existing : current?.index !== index || current.revision !== revision) ||
-        (action === 'next' && current.step + 1 >= designs[cue.file].stepCount)) return reply(id, false);
+        (current?.uncertain && action!=='stop') ||
+        (action==='goto' && (design.catalog || !Number.isSafeInteger(values?.step) || values.step<0 || values.step>=design.stepCount)) ||
+        (action === 'next' && current.step + 1 >= design.stepCount) ||
+        (design.catalog && (action === 'next' || action === 'update')) ||
+        (design.catalog && action === 'play' && !stateData(byState(design.catalog,values?.slotId,values?.stateId),values?.data)) ||
+        (action === 'control' && !validControl(design,current,values))) return reply(id, false);
     pending = { index, layer, revision: id };
     setState('busy');
     const item = existing ?? mount(layer);
     try {
-      const reported = await item.stage.run(action, cue.frame, values, true);
+      const input = design.catalog && action === 'play' ? initialValues(values) : values;
+      const slotId=action==='control' && design.catalog ? values.payload.slotId : null;
+      const expectedSlot=slotId ? {slotId,stateId:current.slots[slotId]?.stateId ?? null} : undefined;
+      const result = await item.stage.run(action, cue.frame, input, true,expectedSlot);
       if (pending?.revision !== id) return;
+      const reported=result.currentStep;
       // Studio templates may hold or skip steps. The runtime's zero-based
       // acknowledgement wins when present. Legacy templates can omit it.
       if (reported !== undefined && (!Number.isSafeInteger(reported) || reported < 0 ||
           reported >= designs[cue.file].stepCount)) throw Error('Invalid OGraf step');
-      pending = undefined;
+      let ok=true;
       if (action === 'stop') {
         remove(layer);
       } else {
         selectedLayer = layer;
-        const step = action === 'update' ? current.step : reported ?? (action === 'play' ? 0 : current.step + 1);
-        item.current = { index, layer, revision: id, step,
-          values: action === 'next' ? current.values : values };
+        const step = action === 'update' || action === 'control' ? current.step :
+          reported ?? (action === 'play' ? 0 : action==='goto' ? values.step : current.step + 1);
+        item.current = { index, layer, revision: id, step, ...liveState(design,current,action,values,result.feedback) };
+        const rowId=typeof data.rowId==='string' && data.rowId.length<=64 ? data.rowId : undefined;
+        if (!design.catalog) item.current.rowId=action==='play'||action==='update' ? rowId : current.rowId;
+        if (design.catalog) {
+          const requested=action==='play' ? values : values.id.startsWith('transition.') ? values.payload : null;
+          ok=!requested || matchesTake(item.current,requested);
+          if (ok && requested?.stateId) item.current.slots[requested.slotId].rowId=rowId;
+          if (!item.current.feedback.slots.some(slot=>slot.stateId)) remove(layer);
+        }
       }
+      pending = undefined;
       setState(stages.size ? 'playing' : 'stopped');
-      record(action, index, item.current);
-      reply(lease === data.lease ? id : undefined, true);
-    } catch {
+      if (ok) record(action==='control' ? values.id : action, index, item.current,
+        action==='control' ? values : design.catalog && action==='play' ? {payload:values} : null);
+      reply(lease === data.lease ? id : undefined, ok);
+    } catch (error) {
       if (pending?.revision !== id) return;
+      // A rejected state change must not tear down sibling slots. Acknowledge
+      // the failure and invalidate every pending review for this revision.
+      if (['control','goto'].includes(action) && current && existing) {
+        pending=undefined;
+        item.current={...current, revision:id, uncertain:true};
+        if (error.feedback) {
+          try {
+            item.current={...current, revision:id, ...liveState(design,current,'control',{id:'failed'},error.feedback)};
+          } catch { /* keep unverified until the operator clears the layer */ }
+        }
+        setState('playing');
+        return reply(lease===data.lease ? id : undefined,false);
+      }
       remove(layer);
       setState(stages.size ? 'playing' : 'error');
       reply(lease === data.lease ? id : undefined, false);
@@ -131,5 +166,9 @@ async function start() {
   };
   setInterval(expire, heartbeat);
 }
-window.addEventListener('pagehide', () => { clear('stopped'); bus.close(); });
+window.addEventListener('pagehide', () => {
+  clear('stopped');
+  if (owner && lease) bus.postMessage({ stageId, owner, lease, closing:true, time:Date.now() });
+  bus.close();
+});
 void start().catch(() => clear('error'));

@@ -37,7 +37,7 @@ for (const weight of [400, 700]) {
 for (const name of ['main.mjs', 'preload.cjs', 'layout.cjs', 'frames.mjs', 'history.mjs', 'output.cjs', 'home.html', 'home.js', 'home.css']) {
   await copyFile(join(here, name), join(dest, name));
 }
-for (const name of ['rehearsal.html', 'rehearsal.mjs', 'layout.mjs', 'rehearsal.css', 'preview.css', 'rehearsalFrame.mjs',
+for (const name of ['rehearsal.html', 'rehearsal.mjs', 'operatorStates.mjs', 'operatorTable.mjs', 'layout.mjs', 'rehearsal.css', 'preview.css', 'rehearsalFrame.mjs',
   'rehearsalFrame.css', 'rehearsalOutput.html', 'rehearsalChannel.mjs', 'rehearsalOutput.mjs', 'rehearsalStage.mjs']) {
   await copyFile(join(lab, name), join(dest, name));
 }

@@ -79,6 +79,7 @@ namespace MadarGraphics
             LoadShow(prior);
             SafetyChecks.Assert(draft==null && inlineDraft.Text=="مريم","Reload retained stale draft");
             inlineDraft.Text="سلمى";
+            options.ConfirmSingle=true;
             ExerciseDialog(()=>take.PerformClick(),dialog=>{
                 SafetyChecks.Assert(FindControl(dialog,c=>c is TextBox).Text.Contains("سلمى"),"Review ignored inline preview");
                 ((Button)FindControl(dialog,c=>c.Text=="تأكيد الدخول")).PerformClick();

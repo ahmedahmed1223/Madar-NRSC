@@ -43,10 +43,12 @@ namespace MadarGraphics
         {
             var panel=Grid(new[]{-100},new[]{39,35,34,-100});
             panel.BackColor=Card;
-            var title=Grid(new[]{-100,108},new[]{-100});
+            var title=Grid(new[]{-100,125,103},new[]{-100});
             title.Controls.Add(inlineHint,0,0);
-            edit.Margin=new Padding(4,3,4,3);
-            title.Controls.Add(edit,1,0);
+            edit.Margin=tableButton.Margin=new Padding(3,3,3,3);
+            tableButton.Click+=delegate { EditRows(); };
+            title.Controls.Add(tableButton,1,0);
+            title.Controls.Add(edit,2,0);
             panel.Controls.Add(title,0,0);
             var fields=Grid(new[]{-100,94},new[]{-100});
             DarkList(fieldChooser);
@@ -70,7 +72,7 @@ namespace MadarGraphics
                     var changed=new Dictionary<string,string>(PreviewValues());
                     if (value.Length==0) changed.Remove(key);
                     else changed[key]=value;
-                    // The same immutable draft goes through the existing review for TAKE or UPDATE.
+                    // Editing a draft never triggers TAKE or UPDATE.
                     draft=changed;
                 }
                 syncingField=true;
@@ -127,11 +129,15 @@ namespace MadarGraphics
                 finally { syncingField=false; }
             }
             inlineDraft.Enabled=editable;
+            tableButton.Enabled=editable && !invalidField;
             fieldChooser.Enabled=editable && !invalidField;
             inlineReset.Enabled=!AutomaticPreview && (invalidField || draft!=null);
             inlineHint.ForeColor=invalidField ? Red : draft==null ? Pale : Mint;
             inlineHint.Text=invalidField ? "صحّح النص أو تراجع" : AutomaticPreview ? "معاينة تلقائية" :
                 !editable ? "لا حقول للتحرير" : draft!=null ? "تعديل مؤقت للمعاينة" : "حقول المعاينة";
+            CueRows rows;
+            if (tableButton.Enabled && sheets.TryGetValue(Selection.Number,out rows) && rows.Values.Count>1)
+                inlineHint.Text="صفوف البيانات  ·  "+rows.Values.Count;
             fieldHelp.ForeColor=invalidField ? Red : Pale;
             if (invalidField)
             {
@@ -143,7 +149,7 @@ namespace MadarGraphics
             }
             else if (!editable) fieldHelp.Text="";
             else if (draft!=null) fieldHelp.Text="تبقى المسودة حتى إغلاق البرنامج أو إعادة تحميل القائمة.";
-            else fieldHelp.Text="يتغيّر نص المعاينة فقط حتى تأكيد العرض.";
+            else fieldHelp.Text="يتغيّر نص المعاينة فقط حتى الضغط على دخول أو تطبيق النص.";
         }
     }
 }

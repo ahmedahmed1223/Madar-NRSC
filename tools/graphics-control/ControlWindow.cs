@@ -279,7 +279,7 @@ namespace MadarGraphics
             loading = false;
             ShowPlaylistTabs();
             Filter(tab==null ? 0 : tab.Position);
-            status.Text = "اختر عنصرًا للمعاينة ثم أكّد الدخول إلى الخرج المحلي.";
+            status.Text = "اختر عنصرًا للمعاينة ثم اضغط دخول لإرساله إلى المخرج المحدّد.";
         }
 
         private void Filter(int restore=0)
@@ -355,7 +355,7 @@ namespace MadarGraphics
             replay.Enabled = Selected != null && !Chasing;
             edit.Enabled = !AutomaticPreview && Selected != null && Selected.Fields.Count > 0;
             bool occupied = Selected != null && running.Exists(r => r.Cue.Layer == Selected.Layer);
-            bool readyToPlay = !AutomaticPreview && !blocked && Allowed && (!physical || CanArm) && (feed == null || feed.Ready);
+            bool readyToPlay = CanPlay;
             bool updating = EditableRun() != null;
             take.Enabled = readyToPlay && Selected != null && !timed && (!occupied || updating);
             take.Text = updating ? "تطبيق النص" : occupied ? "مشغولة  " + Selected.Layer : "دخول  TAKE";
@@ -546,43 +546,58 @@ namespace MadarGraphics
             }
         }
 
+        // Also check the physical arming deadline between output-health ticks.
+        private bool CanPlay
+        {
+            get { return !AutomaticPreview && !blocked && Allowed &&
+                (feed!=null ? feed.Ready && !feed.Failed : screens.SelectedIndex>=0) &&
+                (!physical || (feed!=null && CanArm && (Active || armed.ElapsedMilliseconds<60000))); }
+        }
+
         private void BeginPlayback(bool all)
         {
-            if (Selection == null || !Allowed || (all ? !sequence.Enabled : !take.Enabled)) return;
+            if (Selection == null || !CanPlay || (all ? !sequence.Enabled : !take.Enabled)) return;
             var batch = all ? Selection.Story.Cues.FindAll(c => c.Start >= 0) : new List<Cue> { Selected };
             if (batch.Count == 0) return;
             var confirmedValues = all ? null : new Dictionary<string,string>(draft ?? Selected.Values);
             var toUpdate = all ? null : EditableRun();
             LoopRange loop = null;
             if (!all && toUpdate==null && !TryMotion(out loop)) return;
+            var confirmedFeed = feed;
+            bool offline = ConnectionOffline;
+            if ((all || offline || options.ConfirmSingle) &&
+                !ReviewPlayback(all,batch,confirmedValues,toUpdate!=null,loop,offline)) return;
+            if (!CanPlay || feed != confirmedFeed || (ConnectionOffline && !offline)) { RefreshControls(); return; }
+            if (toUpdate != null) { ApplyLiveText(toUpdate, confirmedValues); return; }
+            StartConfirmed(batch, all, confirmedValues, loop);
+            if (workMode.SelectedIndex==1 && !all && running.Exists(r=>r.Cue == batch[0])) MoveBy(1);
+        }
+
+        private bool ReviewPlayback(bool all,List<Cue> batch,Dictionary<string,string> confirmedValues,
+            bool updating,LoopRange loop,bool offline)
+        {
             string message = (all ? "تشغيل كل عناصر الخبر المؤقّتة (" + batch.Count + ")" :
-                toUpdate != null ? "تحديث نص العنصر المعروض دون إعادة الدخول على الطبقة " + Selected.Layer :
+                updating ? "تحديث نص العنصر المعروض دون إعادة الدخول على الطبقة " + Selected.Layer :
                 "إدخال العنصر على الطبقة " + Selected.Layer) +
                 " على " + (feed == null ? screens.Text : feed.Name) + "؟\n" +
                 (physical ? "هذا مخرج فعلي. تحقق من عزل المسار. " : "") + "اضغط Esc لإيقافها.";
             var details = new System.Text.StringBuilder(Selection.Story.Title);
             foreach (var cue in batch)
                 details.Append("\r\n\r\nالطبقة ").Append(cue.Layer).Append(" · ").Append(LabelOf(cue,confirmedValues,true));
-            var confirmedFeed = feed;
-            bool offline = ConnectionOffline;
             if (loop != null) message += loop.Hold ? "\nثبات بعد الدخول حتى الخروج أو القطع." : "\nتكرار مستمر حتى الخروج أو القطع.";
-            if (UrgentMode && toUpdate==null) message += "\nأولوية العاجل فوق الطبقات العاديّة.";
+            if (UrgentMode && !updating) message += "\nأولوية العاجل فوق الطبقات العاديّة.";
             if (channels.Count>0 || recording!=null) message+="\nقنوات محلية "+channels.Count+(recording==null?"":" · تسجيل PNG");
             if (draft != null) message += "\nباستخدام النصوص المحلية المعدّلة في المعاينة.";
             if (offline) message += "\nالاتصال مقطوع. ستستخدم آخر نسخة محلية وقد تكون قديمة.";
-            if (!ConfirmPlayback(message,details.ToString(),toUpdate != null)) return;
-            if (!Allowed || feed != confirmedFeed || (ConnectionOffline && !offline)) { RefreshControls(); return; }
-            if (toUpdate != null) { ApplyLiveText(toUpdate, confirmedValues); return; }
-            StartConfirmed(batch, all, confirmedValues, loop);
-            if (workMode.SelectedIndex==1 && !all && running.Exists(r=>r.Cue == batch[0])) MoveBy(1);
+            return ConfirmPlayback(message,details.ToString(),updating);
         }
 
-        // Called only after the local confirmation. The selection is never a playback clock.
+        // Called only for an explicit TAKE. The selection is never a playback clock.
         internal void StartConfirmed(List<Cue> batch, bool all, Dictionary<string,string> confirmedValues = null, LoopRange loop = null)
         {
-            if (AutomaticPreview || (UrgentMode && all)) return;
+            if (!CanPlay || (UrgentMode && all)) return;
             if (loop != null && (all || !loop.Valid)) return;
-            if (blocked || !Allowed || (physical && !CanArm) || (feed != null && !feed.Ready) || batch.Count == 0 || timed || (all && Active) || (!all && (batch.Count != 1 ||
+            if (batch.Count == 0 || timed || (all && Active) || (!all && (batch.Count != 1 ||
                 running.Exists(r => r.Cue.Layer == batch[0].Layer)))) return;
             try
             {
@@ -709,6 +724,8 @@ namespace MadarGraphics
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            // A stale focus after a mouse click must never make Enter a TAKE.
+            if ((keyData & Keys.KeyCode)==Keys.Enter && (take.ContainsFocus || sequence.ContainsFocus)) return true;
             if (keyData == Keys.Escape && (Active || physical)) { StopPlayback("توقف العرض."); return true; }
             if (keyData == Keys.Escape && AutomaticPreview) { workMode.SelectedIndex=0; return true; }
             if (OperatorShortcut(keyData,msg.LParam)) return true;

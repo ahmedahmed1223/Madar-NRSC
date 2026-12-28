@@ -90,7 +90,7 @@ namespace MadarGraphics
                 FollowLiveStory();
                 RefreshControls();
                 if (!AutomaticPreview && !Active) status.Text = UrgentMode ? "العاجل يتكرّر فوق الطبقات العادية حتى OUT أو CUT." :
-                    workMode.SelectedIndex==1 ? "بعد الدخول اليدوي تنتقل المعاينة إلى العنصر التالي." : "وضع يدوي · راجع العنصر وأكّد الدخول.";
+                    workMode.SelectedIndex==1 ? "بعد الدخول اليدوي تنتقل المعاينة إلى العنصر التالي." : "وضع يدوي · راجع العنصر ثم اضغط دخول.";
             };
         }
 

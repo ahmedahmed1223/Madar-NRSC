@@ -13,12 +13,19 @@ namespace MadarGraphics
             string profile=Path.Combine(dir,"device.dpapi"), prefs=Path.Combine(dir,"operator-v1.txt");
             try {
                 var opt=OperatorPreferences.Read(profile);
-                SafetyChecks.Assert(opt.Valid()&&opt.Close==0,"Expected close to tray.");
-                opt.Close=2; opt.Save(profile);
-                SafetyChecks.Assert(OperatorPreferences.Read(profile).Close==2,"Exit choice was not persisted.");
+                SafetyChecks.Assert(opt.Valid()&&opt.Close==0&&!opt.ConfirmSingle,"Expected close to tray and direct single actions.");
+                opt.Close=2; opt.ConfirmSingle=true; opt.Save(profile);
+                var savedOpt=OperatorPreferences.Read(profile);
+                SafetyChecks.Assert(savedOpt.Close==2 && savedOpt.ConfirmSingle,"Playback or exit choice was not persisted.");
+                foreach(string old in new[]{"1,0,0,0,4,5,6,7,0","1,0,0,0,4,5,6,7,0,2"}) {
+                    File.WriteAllText(prefs,old);
+                    var prior=OperatorPreferences.Read(profile);
+                    SafetyChecks.Assert(prior.Close==1 && !prior.ConfirmSingle && prior.Headline==(old.EndsWith(",2")?2:0),
+                        "Old preferences lost during upgrade.");
+                }
                 opt.KeysForAction[0]=5;
                 SafetyChecks.Assert(!opt.Valid(),"Accepted duplicate function keys.");
-                foreach(string bad in new[]{"x", "1,0,0,0,4,4,5,0,0","1,0,0,0,4,5,0,7,77",new string('0',150)}) {
+                foreach(string bad in new[]{"x", "1,0,0,0,4,4,5,0,0","1,0,0,0,4,5,0,7,77","1,0,0,0,4,5,6,7,0,1,2",new string('0',150)}) {
                     File.WriteAllText(prefs,bad);
                     SafetyChecks.Assert(OperatorPreferences.Read(profile).Close==0,"Malformed operator profile did not fall back.");
                 }
@@ -27,7 +34,7 @@ namespace MadarGraphics
                     w.ExerciseOperatorSettings(Show.Read(sample));
                 }
                 var saved=OperatorPreferences.Read(profile);
-                SafetyChecks.Assert(saved.KeysForAction[0]==9 && saved.Speed==1 && saved.Close==0,"Changes lost after reopen.");
+                SafetyChecks.Assert(saved.KeysForAction[0]==9 && saved.Speed==1 && saved.Close==0 && saved.ConfirmSingle,"Changes lost after reopen.");
                 SafetyChecks.Assert(!File.Exists(profile),"Operator settings touched device account.");
                 Console.WriteLine("PASS operator close-to-tray, single-instance restore, save/cancel preferences, shortcuts, hidden playback and exit.");
             } finally {
@@ -42,13 +49,15 @@ namespace MadarGraphics
         {
             ExerciseDialog(()=>operatorSettings.PerformClick(),d=>{
                 ((ComboBox)FindControl(d,c=>c.AccessibleName=="إغلاق النافذة")).SelectedIndex=2;
+                ((CheckBox)FindControl(d,c=>c.AccessibleName=="تأكيد الدخول وتطبيق النص")).Checked=true;
                 ((Button)FindControl(d,c=>c.Text=="إلغاء")).PerformClick();
             });
-            SafetyChecks.Assert(options.Close==0,"Cancelled close choice applied.");
+            SafetyChecks.Assert(options.Close==0 && !options.ConfirmSingle,"Cancelled choice applied.");
             ExerciseDialog(()=>operatorSettings.PerformClick(),d=>{
                 var menu=(ListBox)FindControl(d,c=>c.AccessibleName=="أقسام إعدادات الكنترول");
                 ((ComboBox)FindControl(d,c=>c.AccessibleName=="تحديث المعاينة")).SelectedIndex=1;
                 ((ComboBox)FindControl(d,c=>c.AccessibleName=="خط عناوين القائمة")).SelectedIndex=2;
+                ((CheckBox)FindControl(d,c=>c.AccessibleName=="تأكيد الدخول وتطبيق النص")).Checked=true;
                 foreach(int page in new[]{0,1,2,3,4}) {
                     menu.SelectedIndex=page;
                     d.Update();

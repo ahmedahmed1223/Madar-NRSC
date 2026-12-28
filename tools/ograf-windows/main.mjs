@@ -274,6 +274,7 @@ if (primary) app.whenReady().then(async () => {
     closeToTray = value.tray !== false;
     const json = JSON.stringify({ width: value.width, theme: value.theme, flip: value.flip === true, dense: value.dense === true,
       tray: closeToTray, locked: value.locked === true, shortcuts: value.shortcuts !== false,
+      confirmTakes: value.confirmTakes === true, autoCue: value.autoCue === true,
       background: ['black', 'gray'].includes(value.background) ? value.background : 'grid' });
     pending = pending.then(async () => {
       await writeFile(file + '.part', json);
@@ -291,7 +292,7 @@ if (primary) app.whenReady().then(async () => {
     busy = true;
     try {
       const result = await dialog.showOpenDialog(launcher, { properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'Madar ZIP', extensions: ['zip'] }] });
+        filters: [{ name: 'Madar / OGraf ZIP', extensions: ['zip'] }] });
       if (result.canceled || !result.filePaths[0]) return;
       const next = append === true && chosen ? [...chosen, ...result.filePaths] : result.filePaths;
       if (next.length > maxPlaylists) return { error: 'يمكن فتح ثماني قوائم معًا كحد أقصى.' };

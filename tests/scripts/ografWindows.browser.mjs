@@ -99,6 +99,8 @@ try {
   await control.locator('#preset').selectOption('editing');
   await control.locator('#arrange').click();
   await control.locator('#flip').check();
+  assert.equal(await control.locator('#confirmTakes').isChecked(),false);
+  await control.locator('#confirmTakes').check();
   await control.locator('#appearance').selectOption('dark');
   await control.locator('#split').press('ArrowRight');
   assert.equal(await control.locator('#split').getAttribute('aria-valuenow'), '47');
@@ -123,6 +125,9 @@ try {
   });
   assert.match(await control.locator('#queue .current').innerText(), /في الخرج/);
   assert.equal(await control.locator('#confidence').isVisible(), true);
+  assert.deepEqual(await control.locator('.preview .playback button:visible').evaluateAll(buttons =>
+    buttons.filter(button=>button.scrollWidth>button.clientWidth+1).map(button=>button.id)),
+    [], 'preview transport controls do not clip when the list pane is wide');
   const controlUrl = control.url();
   if (process.env.MADAR_TEST_SCREEN) {
     await control.screenshot({ path: process.env.MADAR_TEST_SCREEN.replace(/\.png$/i, '-active.png') });

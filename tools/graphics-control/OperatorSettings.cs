@@ -56,7 +56,8 @@ namespace MadarGraphics
             queue.Invalidate();
             var controls=CommandButtons();
             for(int i=0;i<controls.Length;i++) if (controls[i]!=null)
-                shortcuts.SetToolTip(controls[i],OperatorPreferences.Commands[i]+(options.KeysForAction[i]==0?"":"  ·  F"+options.KeysForAction[i]));
+                shortcuts.SetToolTip(controls[i],OperatorPreferences.Commands[i]+(options.KeysForAction[i]==0?"":"  ·  F"+options.KeysForAction[i])+
+                    (controls[i]!=take ? "" : options.ConfirmSingle ? "  ·  مع مراجعة" : "  ·  تنفيذ فوري عند الاتصال"));
             shortcuts.SetToolTip(operatorSettings,"إعدادات الكنترول  ·  Ctrl + ,");
             ApplyTheme();
         }
@@ -129,14 +130,17 @@ namespace MadarGraphics
                 };
                 var content=new Panel { Dock=DockStyle.Fill,BackColor=Card,Padding=new Padding(12) };
                 pages.Controls.Add(nav,0,0); pages.Controls.Add(content,1,0);
-                var general=Grid(new[]{-40,-60},new[]{50,50,50,50,-100});
+                var general=Grid(new[]{-40,-60},new[]{46,46,46,46,40,-100});
                 var close=Choice("إغلاق النافذة",new[]{"إخفاء بجوار الساعة","السؤال عند الإغلاق","إنهاء بعد فحص الخرج"},options.Close);
                 var theme=Choice("مظهر مساحة العمل",new[]{"داكن","إطار فاتح وشاشات داكنة","حسب ألوان نافذة ويندوز"},options.Appearance);
                 var cadence=Choice("تحديث المعاينة",new[]{"متوازن · 25 إطارًا/ث","اقتصادي · 15 إطارًا/ث","سلس · 30 إطارًا/ث"},options.Speed);
                 Field(general,close.AccessibleName,close,0); Field(general,theme.AccessibleName,theme,1); Field(general,cadence.AccessibleName,cadence,2);
                 var headline=Choice("خط عناوين القائمة",new[]{"عادي","كبير","كبير وعريض"},options.Headline);
                 Field(general,headline.AccessibleName,headline,3);
-                SectionNote(general,"يستمر الخرج عند الإخفاء بجوار الساعة. اضغط أيقونة مدار لاستعادة الكنترول. تخصيص القائمة والمعاينة لا يغيّر النص المرسل أو توقيت الجهاز.",4);
+                var confirmSingle=new CheckBox { Text="طلب التأكيد عند كل دخول أو تطبيق للنص", Checked=options.ConfirmSingle,
+                    AccessibleName="تأكيد الدخول وتطبيق النص", ForeColor=Color.White,Dock=DockStyle.Fill,Margin=new Padding(8,4,8,0) };
+                general.Controls.Add(confirmSingle,0,4); general.SetColumnSpan(confirmSingle,2);
+                SectionNote(general,"عند إلغاء التأكيد يُنفَّذ الأمر فورًا بالزر أو الاختصار. يبقى تأكيد تفعيل الجهاز وتتابع الخبر والعمل بنسخة قديمة إلزاميًا.",5);
                 var view=Grid(new[]{-40,-60},new[]{54,54,52,52,-100});
                 var preset=Choice("تخطيط الجلسة",new[]{"احتفظ بالحالي","نشرة","رياضة","برامج","محمول"},0);
                 preset.Enabled=!splitLocked;
@@ -160,6 +164,7 @@ namespace MadarGraphics
                 Button redirect=null;
                 bool dirty=false;
                 var feedback=Caption("لا يؤدي حفظ التفضيلات إلى تفعيل أي مخرج.");
+                confirmSingle.CheckedChanged+=delegate {dirty=true;feedback.Text="تعديلات غير محفوظة";};
                 layout.Controls.Add(feedback,0,2);
                 Action<Button,Button> link=(btn,target)=>{
                     btn.Click+=delegate {
@@ -200,13 +205,14 @@ namespace MadarGraphics
                 var cancel=Action("إلغاء");cancel.DialogResult=DialogResult.Cancel;dialog.CancelButton=cancel;
                 var save=Action("حفظ الإعدادات"); Accent(save,Signal);
                 save.Click+=delegate {
-                    var change=new OperatorPreferences {Close=close.SelectedIndex,Appearance=theme.SelectedIndex,Speed=cadence.SelectedIndex,Density=density.SelectedIndex,Headline=headline.SelectedIndex};
+                    var change=new OperatorPreferences {Close=close.SelectedIndex,Appearance=theme.SelectedIndex,Speed=cadence.SelectedIndex,Density=density.SelectedIndex,Headline=headline.SelectedIndex,ConfirmSingle=confirmSingle.Checked};
                     for(int i=0;i<choices.Length;i++)change.KeysForAction[i]=OperatorPreferences.Available[choices[i].SelectedIndex];
                     if(!change.Valid()){nav.SelectedIndex=2;feedback.Text="اختر مفتاحًا مختلفًا لكل إجراء.";feedback.ForeColor=Red;return;}
                     try { if(devicePath!=null)change.Save(devicePath); }
                     catch(Exception){feedback.Text="تعذّر حفظ الإعدادات. تحقّق من إمكانية الكتابة في ملفك المحلي.";feedback.ForeColor=Red;return;}
                     options=change;
                     ApplyOptions();
+                    RefreshControls();
                     if(preset.SelectedIndex>0)ApplyOperatorLayout(OperatorPreferences.Presets[preset.SelectedIndex]);
                     dialog.DialogResult=DialogResult.OK;
                 };

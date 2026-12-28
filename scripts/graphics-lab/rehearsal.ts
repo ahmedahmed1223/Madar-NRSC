@@ -129,8 +129,9 @@ export async function startRehearsal(archive: string, expected: string, playerPa
       renderer.files.set(base + 'ograf-player.js', script(player));
       for (const [name, resource] of pkg.files) renderer.files.set(base + name, resource);
     }
-    const designs = Object.fromEntries([...packages].map(([file, { name, fields, stepCount, kind }]) =>
-      [file, { name, fields, stepCount, kind }]));
+    const designs = Object.fromEntries([...packages].map(([file, pkg]) =>
+      [file, { name: pkg.name, fields: pkg.fields, stepCount: pkg.stepCount, kind: pkg.kind,
+        catalog: 'catalog' in pkg ? pkg.catalog : undefined, tools: 'tools' in pkg ? pkg.tools : undefined }]));
     ui.files.set(path + 'rundown.json', { mime: 'application/json', bytes: JSON.stringify({
       output: options.output === true, independentOutput: options.output === true && options.independentOutput === true,
       designs, playlists, cues: cues.map(cue => ({ ...cue, frame: frames.get(cue.file) })),
@@ -139,6 +140,8 @@ export async function startRehearsal(archive: string, expected: string, playerPa
       policy: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; " +
         "style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-src " + renderer.url });
     ui.files.set(path + 'rehearsal.mjs', script(controls));
+    ui.files.set(path + 'operatorStates.mjs', script(await local('operatorStates.mjs')));
+    ui.files.set(path + 'operatorTable.mjs', script(await local('operatorTable.mjs')));
     ui.files.set(path + 'layout.mjs', script(await local('layout.mjs')));
     ui.files.set(path + 'rehearsal.css', { mime: 'text/css', bytes: style });
     ui.files.set(path + 'preview.css', { mime: 'text/css', bytes: labStyle });

@@ -118,7 +118,8 @@ namespace MadarGraphics
                 hide=choice==DialogResult.Yes;
             }
             if(hide) { e.Cancel=true; HideOperator(); return; }
-            bool edits=pendingText.Count!=0 || invalidField || openTabs.Exists(t=>t!=currentTab && t.Drafts.Count!=0);
+            bool edits=pendingText.Count!=0 || invalidField || sheets.Count!=0 ||
+                openTabs.Exists(t=>t!=currentTab && (t.Drafts.Count!=0 || t.Sheets.Count!=0));
             if (ExitRisk || edits) {
                 RevealOperator();
                 string effect=(ExitRisk?"سيتوقّف العرض والمخارج والتسجيل التابعة لهذه النافذة. ":"")+
