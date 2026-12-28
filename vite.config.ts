@@ -49,14 +49,31 @@ export default defineConfig(() => {
       },
       rolldownOptions: {
         input: { app: path.resolve(import.meta.dirname, 'index.html'), offlineAir: path.resolve(import.meta.dirname, 'offline-air.html') },
+        optimization: { inlineConst: true },
         output: {
           // Shared imports are repeated across many screens. Keep the named lazy
           // entries for diagnostics and the service worker's name-hash contract.
           chunkFileNames: chunk => chunk.isDynamicEntry || chunk.isEntry
             ? 'assets/[name]-[hash].js'
             : 'assets/c-[hash].js',
-          manualChunks(id) {
-            if (id.includes('node_modules/lucide-react')) return 'lucide-icons';
+          // Group only reused controls. Pulling entire directories (or their
+          // dependencies) into these groups also loads editors in the air shell.
+          codeSplitting: {
+            groups: [
+              { name: 'lucide-icons', test: /node_modules\/lucide-react/ },
+              {
+                name: 'table-controls', minShareCount: 2, includeDependenciesRecursively: false,
+                test: /\/src\/components\/common\/(SortHeader|CollectionPager|RowHighlightToggle|HierarchyOrderButtons|TableColumnFilter|SizedTable|SearchableSelect)\./,
+              },
+              {
+                name: 'form-controls', minShareCount: 2, includeDependenciesRecursively: false,
+                test: /\/src\/components\/common\/(WorkReminderFields|EditLeaseNotice|ProductionNameField|QueueDateRange|GregorianDateReadback|ArabicDateInput)\./,
+              },
+              {
+                name: 'media-controls', minShareCount: 2, includeDependenciesRecursively: false,
+                test: /\/src\/components\/media\/(OfflineMediaQueuePanel|MediaDestinations|MediaStorageControls|MediaStoragePlace|MediaEditorialPanel)\./,
+              },
+            ],
           },
         },
       },
