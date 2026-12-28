@@ -1,0 +1,131 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace MadarPrompter
+{
+    // The portable listener gets a different origin each run. Only these display
+    // settings may follow it. Never serialize the request envelope or player state.
+    internal sealed class DisplayPrefs
+    {
+        internal const int MaxBytes = 2048;
+        private readonly object writes = new object();
+        private readonly string directory, file;
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+
+        internal static string DefaultDirectory
+        {
+            get
+            {
+                var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                return String.IsNullOrEmpty(root) ? null : Path.Combine(root, "Madar", "Prompter");
+            }
+        }
+
+        internal DisplayPrefs(string folder)
+        {
+            directory = folder;
+            if (!String.IsNullOrEmpty(folder)) file = Path.Combine(folder, "display-prefs.json");
+        }
+
+        private static bool InRange(object value, int min, int max)
+        {
+            return value is int && (int)value >= min && (int)value <= max;
+        }
+
+        private static bool Allowed(string key, object value)
+        {
+            switch (key)
+            {
+                case "size": return InRange(value, 24, 180);
+                case "marker": return InRange(value, 20, 65);
+                case "width": return InRange(value, 55, 92);
+                case "lineGap": return InRange(value, 130, 210);
+                case "font": case "guide": case "ink": return InRange(value, 0, 2);
+                case "wpm": return InRange(value, 60, 240);
+                case "mirror": case "vertical": case "advance": case "manual": case "bold": return value is bool;
+                default: return false;
+            }
+        }
+
+        private static Dictionary<string, object> Parse(string json)
+        {
+            var codec = new JavaScriptSerializer { MaxJsonLength = MaxBytes, RecursionLimit = 4 };
+            try { return codec.DeserializeObject(json) as Dictionary<string, object>; }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            catch (FormatException) { return null; }
+            catch (OverflowException) { return null; }
+        }
+
+        private static string Sanitize(Dictionary<string, object> values)
+        {
+            if (values == null) return null;
+            foreach (var pair in values) if (!Allowed(pair.Key, pair.Value)) return null;
+            return new JavaScriptSerializer().Serialize(values);
+        }
+
+        internal string Read()
+        {
+            if (file == null || !File.Exists(file)) return "{}";
+            try
+            {
+                using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                {
+                    if (stream.Length > MaxBytes) return "{}";
+                    using (var reader = new StreamReader(stream, Utf8, false))
+                        return Sanitize(Parse(reader.ReadToEnd())) ?? "{}";
+                }
+            }
+            catch (IOException) { return "{}"; }
+            catch (UnauthorizedAccessException) { return "{}"; }
+            catch (SecurityException) { return "{}"; }
+            catch (DecoderFallbackException) { return "{}"; }
+        }
+
+        internal int Save(Controller controller, string payload, out string response)
+        {
+            response = "{}";
+            object client, prefs;
+            var request = Parse(payload);
+            if (request == null || request.Count != 2 ||
+                !request.TryGetValue("client", out client) || !(client is string) ||
+                !request.TryGetValue("prefs", out prefs)) return 400;
+            var json = Sanitize(prefs as Dictionary<string, object>);
+            if (json == null) return 400;
+            lock (writes)
+            {
+                if (!controller.IsCurrentClient((string)client)) return 409;
+                int result = Write(json, controller, (string)client);
+                if (result == 200) response = json;
+                return result;
+            }
+        }
+
+        private int Write(string json, Controller controller, string client)
+        {
+            if (file == null) return 503;
+            var pending = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(directory);
+                try
+                {
+                    File.WriteAllText(pending, json, Utf8);
+                    bool replace = File.Exists(file);
+                    return controller.IsCurrentClient(client, delegate {
+                        if (replace) File.Replace(pending, file, null);
+                        else File.Move(pending, file);
+                    }) ? 200 : 409;
+                }
+                finally { if (File.Exists(pending)) File.Delete(pending); }
+            }
+            catch (IOException) { return 503; }
+            catch (UnauthorizedAccessException) { return 503; }
+            catch (SecurityException) { return 503; }
+        }
+    }
+}

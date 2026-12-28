@@ -19,8 +19,10 @@ namespace MadarPrompter
         private readonly HashSet<TcpClient> peers = new HashSet<TcpClient>();
         private readonly Thread accept;
         private readonly Controller controller;
+        private readonly DisplayPrefs display;
         private readonly string authority, prefix;
         private readonly byte[] html = Resource("index.html"), js = Resource("app.js"), css = Resource("app.css");
+        private readonly byte[] icon = Resource("prompter.svg");
         private volatile bool closing;
         internal string Url { get { return "http://" + authority + prefix + "index.html?portable=1"; } }
 
@@ -35,9 +37,12 @@ namespace MadarPrompter
             }
         }
 
-        internal LocalHost(Controller state)
+        internal LocalHost(Controller state) : this(state, DisplayPrefs.DefaultDirectory) { }
+
+        internal LocalHost(Controller state, string preferencesDirectory)
         {
             controller = state;
+            display = new DisplayPrefs(preferencesDirectory);
             byte[] token = new byte[24];
             using (var random = RandomNumberGenerator.Create()) random.GetBytes(token);
             prefix = "/" + BitConverter.ToString(token).Replace("-", "").ToLowerInvariant() + "/";
@@ -138,11 +143,13 @@ namespace MadarPrompter
                     case "": case "index.html": body = html; mime = "text/html"; break;
                     case "app.js": body = js; mime = "application/javascript"; break;
                     case "app.css": body = css; mime = "text/css"; break;
+                    case "display-prefs": body = Encoding.UTF8.GetBytes(display.Read()); mime = "application/json"; break;
+                    case "prompter.svg": body = icon; mime = "image/svg+xml"; break;
                     default: return 404;
                 }
                 return 200;
             }
-            if (request[0] != "POST" || (path != "control" && path != "open-madar")) return 404;
+            if (request[0] != "POST" || (path != "control" && path != "open-madar" && path != "display-prefs")) return 404;
             if (origin == null) return 403;
             string type, length;
             if (!fields.TryGetValue("Content-Type", out type) ||
@@ -150,7 +157,7 @@ namespace MadarPrompter
             int count;
             if (!fields.TryGetValue("Content-Length", out length) ||
                 !Int32.TryParse(length, NumberStyles.None, CultureInfo.InvariantCulture, out count) ||
-                count < 1 || count > 16384) return 400;
+                count < 1 || count > (path == "display-prefs" ? DisplayPrefs.MaxBytes : 16384)) return 400;
             var data = new byte[count];
             int offset = size - end - 4;
             if (offset > count) return 400;
@@ -165,7 +172,8 @@ namespace MadarPrompter
             if (closing) return 409;
             string json = "{}";
             string payload = new UTF8Encoding(false, true).GetString(data);
-            int status = path == "open-madar" ? controller.RequestPicker(payload) : controller.Poll(payload, out json);
+            int status = path == "display-prefs" ? display.Save(controller, payload, out json) :
+                path == "open-madar" ? controller.RequestPicker(payload) : controller.Poll(payload, out json);
             body = Encoding.UTF8.GetBytes(json);
             mime = "application/json";
             return status;
@@ -176,7 +184,7 @@ namespace MadarPrompter
             data = data ?? new byte[0];
             var line = status == 200 ? "200 OK" : status == 403 ? "403 Forbidden" :
                 status == 404 ? "404 Not Found" : status == 409 ? "409 Conflict" :
-                status == 415 ? "415 Unsupported Media Type" : "400 Bad Request";
+                status == 415 ? "415 Unsupported Media Type" : status == 503 ? "503 Service Unavailable" : "400 Bad Request";
             var head = Encoding.ASCII.GetBytes("HTTP/1.1 " + line + "\r\nContent-Type: " + mime +
                 "; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nReferrer-Policy: same-origin" +
                 "\r\nCross-Origin-Resource-Policy: same-origin\r\nX-Content-Type-Options: nosniff" +

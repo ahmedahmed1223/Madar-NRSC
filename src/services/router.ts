@@ -238,6 +238,7 @@ const TITLES: Record<string, string> = {
   guests: 'الضيوف',
   'on-air': 'وضع الهواء',
   'studio-screen': 'شاشة الاستديو',
+  'prompter-control': 'ملقّن مدار',
   wallboard: 'شاشة غرفة الأخبار',
   media: 'مكتبة الوسائط',
   'media-storage': 'مجلدات التخزين',

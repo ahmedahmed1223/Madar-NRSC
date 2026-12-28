@@ -20,7 +20,7 @@ function textValues(fields: OgrafEditorialFields, input: unknown) {
   });
 }
 
-async function play(input: unknown) {
+async function play(input: unknown, startedAt?: number) {
   const response = await fetch('template.json', { credentials: 'omit', redirect: 'error' });
   if (!response.ok) throw Error('Missing document');
   // Only normalized documents and field definitions are served by the verifier.
@@ -34,7 +34,10 @@ async function play(input: unknown) {
   }));
   const container = document.getElementById('stage')!;
   const root = createRoot(container);
-  const start = performance.now();
+  // Each opaque iframe owns a different time origin. Rebase the preview
+  // animation clock once, then keep running on the local monotonic clock.
+  const start = startedAt === undefined ? performance.now() : startedAt - performance.timeOrigin;
+  if (!Number.isFinite(start) || start > performance.now()) throw Error('Invalid preview clock');
   const end = Math.max(...design.layers.map(layer => layer.endMs));
   const boundaries = design.layers.flatMap(layer => [layer.startMs, layer.endMs, layer.endMs - (layer.exitMs ?? 0)])
     .sort((a, b) => a - b);
@@ -66,6 +69,7 @@ async function play(input: unknown) {
   }
   tick();
   return {
+    startedAt: performance.timeOrigin + start,
     update(next: unknown) { values = textValues(fields, next); draw(); },
     async stop() {
       freeze();
@@ -97,14 +101,14 @@ function connect(event: MessageEvent) {
     if (pending || typeof id !== 'string') return port.postMessage({ id, ok: false });
     pending = true;
     try {
-      if (action === 'play' && !current) current = await play(values);
+      if (action === 'play' && !current) current = await play(values, data.start?.mode === 'preview' ? data.start.startedAt : undefined);
       else if (action === 'update' && current) current.update(values);
       else if (action === 'stop' && current) {
         await current.stop();
         current.dispose();
         current = undefined;
       } else throw Error('Invalid native command');
-      port.postMessage({ id, action, ok: true });
+      port.postMessage({ id, action, ok: true, startedAt: current?.startedAt });
     } catch { port.postMessage({ id, ok: false }); }
     finally { pending = false; }
   };

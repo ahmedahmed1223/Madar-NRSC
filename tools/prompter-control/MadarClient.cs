@@ -22,16 +22,23 @@ namespace MadarPrompter
         public override string ToString() { return String.IsNullOrEmpty(Time) ? Title : Time + "   ·   " + Title; }
     }
 
-    // One native, in-memory session. No shared browser cookies, configurable URL or proxy through localhost.
+    // One native, in-memory session bound to the destination confirmed in the picker.
     internal sealed class MadarClient : IDisposable
     {
-        internal const string Origin = "https://aqwork.tech";
-        private const string Api = Origin + "/api/v1/";
+        private readonly MadarServer server;
+        private readonly object selection = new object();
+        private string origin;
+        private bool chosen, signingIn;
+        internal string Origin { get { lock (selection) return origin ?? (origin = server.Read()); } }
+        private string Api { get { return Origin + "/api/v1/"; } }
+        internal bool RememberFailed { get; private set; }
         private const int Limit = 6 * 1024 * 1024;
         private readonly Func<HttpWebRequest, byte[], Reply> send;
+        private readonly Func<string, string, string, string, string, byte[]> readDevice;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = Limit, RecursionLimit = 20 };
         private CookieContainer cookies = new CookieContainer();
         internal bool SignedIn { get; private set; }
+        internal bool UsingDevice { get; private set; }
 
         internal sealed class Reply
         {
@@ -39,8 +46,52 @@ namespace MadarPrompter
             internal string Body;
         }
 
-        internal MadarClient() : this(Send) { }
-        internal MadarClient(Func<HttpWebRequest, byte[], Reply> transport) { send = transport; }
+        internal MadarClient() : this(Send, DisplayPrefs.DefaultDirectory, MadarStudioDevice.Read) { }
+        internal MadarClient(Func<HttpWebRequest, byte[], Reply> transport, string directory = null,
+            Func<string, string, string, string, string, byte[]> device = null)
+        {
+            send = transport;
+            readDevice = device;
+            server = new MadarServer(directory);
+        }
+
+        internal bool SelectServer(string address)
+        {
+            lock (selection)
+            {
+                string canonical;
+                if (SignedIn || signingIn || !MadarServer.TryOrigin(address, out canonical)) return false;
+                cookies = new CookieContainer();
+                origin = canonical;
+                chosen = true;
+                RememberFailed = false;
+                return true;
+            }
+        }
+
+        internal bool ForgetServer()
+        {
+            lock (selection)
+            {
+                var initial = MadarServer.Initial();
+                if (SignedIn || signingIn || !server.Save(initial)) return false;
+                cookies = new CookieContainer();
+                origin = initial;
+                chosen = RememberFailed = false;
+                return true;
+            }
+        }
+
+        internal void DiscardSelection()
+        {
+            lock (selection)
+            {
+                if (SignedIn || signingIn || !chosen) return;
+                cookies = new CookieContainer();
+                origin = null;
+                chosen = RememberFailed = false;
+            }
+        }
 
         private static Reply Send(HttpWebRequest request, byte[] payload)
         {
@@ -84,6 +135,7 @@ namespace MadarPrompter
         {
             var request = (HttpWebRequest)WebRequest.Create(Api + path);
             request.CookieContainer = cookies;
+            if (request.RequestUri.IsLoopback) request.Proxy = null;
             request.AllowAutoRedirect = false;
             request.UseDefaultCredentials = false;
             request.CachePolicy = new RequestCachePolicy(RequestCacheLevel.NoCacheNoStore);
@@ -102,13 +154,7 @@ namespace MadarPrompter
             Reply result;
             try { result = send(request, payload); }
             finally { if (payload != null) Array.Clear(payload, 0, payload.Length); }
-            Json data = null;
-            if (result.Body != null && result.Body.Length <= Limit)
-            {
-                try { data = json.DeserializeObject(result.Body) as Json; }
-                catch (ArgumentException) { }
-                catch (InvalidOperationException) { }
-            }
+            Json data = Decode(result.Body);
             string code = Value(data, "code") as string;
             if (result.Status != 200 || Object.Equals(Value(data, "success"), false))
             {
@@ -117,6 +163,14 @@ namespace MadarPrompter
             }
             if (data == null) throw Invalid();
             return data;
+        }
+
+        private Json Decode(string body)
+        {
+            if (body == null || body.Length > Limit) return null;
+            try { return json.DeserializeObject(body) as Json; }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
         }
 
         private static object Value(Json data, string key)
@@ -160,33 +214,100 @@ namespace MadarPrompter
 
         private bool HasSession()
         {
-            return cookies.GetCookies(new Uri(Api))["nrcs_sid"] != null;
+            return cookies.Count != 0 && cookies.GetCookies(new Uri(Api))["nrcs_sid"] != null;
         }
 
-        internal void Login(string email, string password, string totp)
+        private void BeginLogin(string expectedOrigin)
         {
-            if (SignedIn) throw Invalid();
-            if (HasSession()) Logout();
+            lock (selection)
+            {
+                if (SignedIn || signingIn || (expectedOrigin != null && Origin != expectedOrigin)) throw Invalid();
+                signingIn = true;
+            }
+        }
+
+        private void AcceptLogin(bool device)
+        {
+            UsingDevice = device;
+            SignedIn = true;
+            RememberFailed = chosen && !server.Save(Origin);
+            chosen = RememberFailed;
+        }
+
+        internal void Login(string email, string password, string totp, string expectedOrigin = null)
+        {
+            BeginLogin(expectedOrigin);
             try
             {
+                if (HasSession()) Logout();
                 var data = Request("auth/login", new { email = email.Trim(), password, totp = totp.Trim(), rememberMe = false });
                 if (Object.Equals(Value(data, "mustChangePassword"), true)) throw Failure(403, "PASSWORD_CHANGE_REQUIRED");
                 if (!Object.Equals(Value(data, "success"), true) || !HasSession()) throw Invalid();
-                SignedIn = true;
+                AcceptLogin(false);
             }
-            finally { if (!SignedIn && HasSession()) Logout(); }
+            finally
+            {
+                if (!SignedIn && HasSession()) Logout();
+                lock (selection) signingIn = false;
+            }
         }
 
-        private string Filter(DateTime date, string kind)
+        // The first catalog is itself the authorization check. No access token
+        // or employee cookie is cached for subsequent device requests.
+        internal CatalogEntry[] OpenStudio(string expectedOrigin, DateTime date, string kind)
         {
-            if (!SignedIn || !HasSession()) { SignedIn = false; throw Failure(401, null); }
+            if (String.IsNullOrEmpty(expectedOrigin) || readDevice == null) throw Invalid();
+            BeginLogin(expectedOrigin);
+            try
+            {
+                cookies = new CookieContainer();
+                var rows = ParseCatalog(ReadCopy(date, kind, null, true));
+                AcceptLogin(true);
+                return rows;
+            }
+            finally { lock (selection) signingIn = false; }
+        }
+
+        private Json ReadCopy(DateTime date, string kind, string id, bool openDevice = false)
+        {
             if (kind != "bulletin" && kind != "episode") throw Invalid();
-            return "?date=" + date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "&kind=" + kind;
+            string day = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (!openDevice && !SignedIn) throw Failure(401, null);
+            if (openDevice || UsingDevice)
+            {
+                try
+                {
+                    byte[] bytes = readDevice(Origin, id == null ? "prompterCatalog" : "script", kind, day, id);
+                    if (bytes == null || bytes.Length == 0 || bytes.Length > Limit) throw Invalid();
+                    var data = Decode(new UTF8Encoding(false, true).GetString(bytes));
+                    if (data == null || Object.Equals(Value(data, "success"), false)) throw Invalid();
+                    return data;
+                }
+                catch (DecoderFallbackException) { throw Invalid(); }
+                catch (MadarStudioDevice.Error error)
+                {
+                    if (error.Status == 401 || error.Status == 403)
+                    {
+                        SignedIn = UsingDevice = false;
+                        throw new MadarError("DEVICE_DENIED", "تحقّق من الخادم وربط الجهاز في MadarGraphics.exe وموافقة المدير.");
+                    }
+                    if (error.Status == 409) throw new MadarError("DEVICE_CHANGED", "تغيّرت بيانات مدار. حدّث القائمة وأعد اختيار المادة.");
+                    if (error.Status == 503) throw new MadarError("DEVICE_UNAVAILABLE", "تعذّر جلب بيانات الجهاز من مدار. تحقّق من الاتصال وأعد المحاولة.");
+                    throw Failure(error.Status, null);
+                }
+            }
+            if (!HasSession()) { SignedIn = false; throw Failure(401, null); }
+            string filter = "?date=" + day + "&kind=" + kind;
+            return Request(id == null ? "prompter/catalog" + filter : "prompter/script" + filter + "&id=" + Uri.EscapeDataString(id));
         }
 
         internal CatalogEntry[] Catalog(DateTime date, string kind)
         {
-            var data = Request("prompter/catalog" + Filter(date, kind));
+            return ParseCatalog(ReadCopy(date, kind, null));
+        }
+
+        private static CatalogEntry[] ParseCatalog(Json data)
+        {
             var entries = Value(data, "items") as object[];
             if (entries == null) throw Invalid();
             var result = new List<CatalogEntry>();
@@ -203,7 +324,8 @@ namespace MadarPrompter
 
         internal object Script(DateTime date, string kind, string id)
         {
-            var data = Request("prompter/script" + Filter(date, kind) + "&id=" + Uri.EscapeDataString(id));
+            if (String.IsNullOrWhiteSpace(id) || id.Length > 256) throw Invalid();
+            var data = ReadCopy(date, kind, id);
             var entries = Value(data, "items") as object[];
             var active = Value(data, "active");
             if (!Object.Equals(Value(data, "version"), 1) || entries == null || entries.Length == 0 ||
@@ -224,7 +346,7 @@ namespace MadarPrompter
 
         internal void Logout()
         {
-            SignedIn = false;
+            SignedIn = UsingDevice = false;
             try { if (HasSession()) Request("auth/logout", new { }); }
             catch (Exception) { /* Local sign-out must still complete when offline. */ }
             finally { cookies = new CookieContainer(); }

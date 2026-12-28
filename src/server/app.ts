@@ -45,7 +45,8 @@ import { aqTasksAdminRouter } from './aqTasksAdminRouter';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { newsDeliveryRouter } from './newsDelivery';
 import { graphicsStudioDraftsRouter } from './graphicsStudioDraftsRouter';
-import { ografRundown } from './ografRundown';
+import { ografRundown, ografStudioControl } from './ografRundown';
+import { downloadOgrafInstaller } from './ografInstaller';
 import { ografHandoff } from './ografHandoff';
 import { ografDevices } from './ografDevices';
 import { graphicsStudioSettingsRouter } from './graphicsStudioSettings';
@@ -615,6 +616,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   if (config.experimentalGraphicsStudioDrafts) {
     app.use('/api/v1', ografHandoff(db, config));
     app.use('/api/v1/graphics-control/devices', ografDevices(db));
+    app.get('/api/v1/graphics-control/ograf/installer', requireAuth, requireModule('bulletins'), requireModule('media'),
+      requirePermission('rundown.view'), requirePermission('media.view'), downloadOgrafInstaller(config.appUrl));
+    app.use('/api/v1/graphics-control/ograf', requireAuth, requireModule('bulletins'), requireModule('media'),
+      requirePermission('rundown.view'), requirePermission('media.view'), ografStudioControl(db));
     app.get('/api/v1/bulletins/:id/ograf-rundown', requireAuth, requireModule('bulletins'), requireModule('media'),
       requirePermission('rundown.view'), requirePermission('media.view'), ografRundown(db));
     app.use('/api/v1/graphics-studio/settings', graphicsStudioSettingsRouter(db, config.graphicsStudioUrl, config.graphicsWorkerQueue,

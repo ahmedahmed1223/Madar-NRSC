@@ -58,7 +58,7 @@ import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 
 import { DashboardView, WiresView, MonitorRoomView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
-import { CgNewsroomView, PreparationStudioView, WorkFocusView, WorkLogView } from './components/layout/appViews';
+import { CgNewsroomView, PreparationStudioView, PrompterView, WorkFocusView, WorkLogView } from './components/layout/appViews';
 import { isSettingsSection, type SettingsSection } from './shared/settingsNavigation';
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
@@ -2004,6 +2004,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
 
             {activeNav === 'studio-screen' && <StudioScreenView currentUser={currentUser} selectedShowId={studioEpisodeId} onSelectShow={setStudioEpisodeId} />}
+            {activeNav === 'prompter-control' && <PrompterView currentUser={currentUser} />}
 
             {activeNav === 'help' && (
               <HelpView key={focusId ?? 'index'} articleId={focusId} currentUser={currentUser} onOpenWhatsNew={() => setActiveNav('whats-new')} onOpenShortcuts={() => setIsKeyboardShortcutsOpen(true)} />

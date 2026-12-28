@@ -161,6 +161,7 @@ interface PendingWrite {
   id: string;
   op: SyncOp['op'];
   baseV?: number;
+  upcomingAirStartedAt?: string;
   sent?: SyncOp;
 }
 
@@ -1187,7 +1188,7 @@ export class DataStore {
   }
 
   /** Queues an edit against the confirmed revision opened by the form. */
-  queueVersionedRow(row: EntityRow) {
+  queueVersionedRow(row: EntityRow, upcomingAirStartedAt?: string) {
     const { c, id, v, d } = row;
     if (!this.ready) throw new Error('البيانات لم تُحمّل بعد من الخادم');
     const current = this.meta.get(c)?.get(id);
@@ -1195,7 +1196,7 @@ export class DataStore {
     if (this.hasPendingWrite(c, id)) throw new Error('انتظر تأكيد الحفظ السابق لهذه القصة');
     if (!this.allowsLocalRecord(c, id, d)) throw new Error(MODULE_UNAVAILABLE);
     this.replaceLocal(c, { ...row, p: current.p });
-    this.markDirty(c, id, 'upsert');
+    this.markDirty(c, id, 'upsert', undefined, upcomingAirStartedAt);
     this.afterLocalChange(c);
   }
 
@@ -1303,10 +1304,11 @@ export class DataStore {
     this.emit({ type: 'data-changed', collections: [c], remote: false });
   }
 
-  private markDirty(c: CollectionName, id: string, op: 'upsert' | 'delete', baseV?: number) {
+  private markDirty(c: CollectionName, id: string, op: 'upsert' | 'delete', baseV?: number, upcomingAirStartedAt?: string) {
     const key = keyOf(c, id);
     const predecessorToken = this.inFlight.get(key)?.token ?? this.dirty.get(key)?.predecessorToken;
-    this.dirty.set(key, { token: newOutboxToken(), c, id, op, baseV, predecessorToken });
+    const guard = op === 'upsert' ? upcomingAirStartedAt ?? this.dirty.get(key)?.upcomingAirStartedAt : undefined;
+    this.dirty.set(key, { token: newOutboxToken(), c, id, op, baseV, predecessorToken, upcomingAirStartedAt: guard });
   }
 
   // --- Push -----------------------------------------------------------------
@@ -1431,14 +1433,15 @@ export class DataStore {
     this.emitStatus();
   }
 
-  private buildOp(c: CollectionName, id: string, op: 'upsert' | 'delete', explicitBaseV?: number): SyncOp {
+  private buildOp(c: CollectionName, id: string, op: 'upsert' | 'delete', explicitBaseV?: number, upcomingAirStartedAt?: string): SyncOp {
     const m = this.meta.get(c)?.get(id);
     if (op === 'delete') {
       const baseV = explicitBaseV ?? this.dirty.get(keyOf(c, id))?.baseV ?? (m && m.v > 0 ? m.v : undefined);
       return { c, op, id, baseV };
     }
     const baseV = m && m.v > 0 ? m.v : undefined;
-    return { c, op, id, d: m ? JSON.parse(m.json) : undefined, p: m?.p, baseV };
+    return { c, op, id, d: m ? JSON.parse(m.json) : undefined, p: m?.p, baseV,
+      ...(upcomingAirStartedAt !== undefined ? { upcomingAirStartedAt } : {}) };
   }
 
   /**
@@ -1526,7 +1529,7 @@ export class DataStore {
     const entries = [...this.dirty.entries()].slice(0, this.singleOps > 0 ? 1 : BATCH_SIZE);
     if (entries.length === 0) return 'idle';
 
-    const ops = entries.map(([, e]) => ({ ...this.buildOp(e.c, e.id, e.op, e.baseV), requestId: e.token }));
+    const ops = entries.map(([, e]) => ({ ...this.buildOp(e.c, e.id, e.op, e.baseV, e.upcomingAirStartedAt), requestId: e.token }));
     entries.forEach(([k, e], i) => {
       this.dirty.delete(k);
       this.inFlight.set(k, { ...e, sent: ops[i] });
@@ -1965,7 +1968,7 @@ export class DataStore {
     ].filter(entry => entry.c !== 'editLocks' || entry.op === 'delete');
     const current = new Map<string, OutboxEntry>(writes.map(entry => [entry.token, {
       token: entry.token,
-      op: entry.sent ?? this.buildOp(entry.c, entry.id, entry.op, entry.baseV),
+      op: entry.sent ?? this.buildOp(entry.c, entry.id, entry.op, entry.baseV, entry.upcomingAirStartedAt),
       predecessorToken: entry.predecessorToken,
     }]));
     storage.writes = storage.writes.then(async () => {
@@ -2062,7 +2065,8 @@ export class DataStore {
       } else {
         this.replaceLocal(op.c, { c: op.c, id: op.id, v: op.baseV ?? 0, p: op.p ?? known?.p ?? 0, d: op.d });
       }
-      this.dirty.set(key, { token, predecessorToken, c: op.c, id: op.id, op: op.op, baseV: op.baseV ?? (op.op === 'delete' ? known?.v : undefined) });
+      this.dirty.set(key, { token, predecessorToken, c: op.c, id: op.id, op: op.op, upcomingAirStartedAt: op.upcomingAirStartedAt,
+        baseV: op.baseV ?? (op.op === 'delete' ? known?.v : undefined) });
       touched.add(op.c);
     }
     if (touched.size) this.emit({ type: 'data-changed', collections: [...touched], remote: false });

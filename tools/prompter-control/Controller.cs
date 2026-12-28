@@ -8,7 +8,7 @@ namespace MadarPrompter
     {
         internal string Title = "";
         internal int Wpm;
-        internal bool Connected, Playing, Blank;
+        internal bool Connected, Playing, Blank, Manual, SupportsMotion;
         internal long Generation;
     }
 
@@ -30,10 +30,23 @@ namespace MadarPrompter
             public string action;
         }
 
-        private sealed class LoadCommand : Command
+        private class LoadCommand : Command
         {
             public object script;
         }
+        private sealed class LinkedCommand : LoadCommand
+        {
+            public string selection;
+        }
+        internal sealed class BulletinLink
+        {
+            internal readonly string Token = Guid.NewGuid().ToString("N");
+            internal readonly string Id;
+            internal readonly DateTime Date;
+            internal readonly long LoadId;
+            internal BulletinLink(DateTime date, string id, long loadId) { Date = date; Id = id; LoadId = loadId; }
+        }
+        private BulletinLink linked;
 
         internal Controller(Func<long> clock) { milliseconds = clock; }
 
@@ -41,6 +54,7 @@ namespace MadarPrompter
         {
             if (!latest.Connected || milliseconds() - lastSeen < 2100) return;
             queue.Clear();
+            linked = null;
             picker = false;
             latest = new Status();
         }
@@ -50,18 +64,35 @@ namespace MadarPrompter
             lock (gate) { Expire(); return latest; }
         }
 
+        private static bool Motion(string action) { return action == "manual" || action == "auto"; }
+        private static bool Line(string action) { return action == "lineUp" || action == "lineDown"; }
+        private static bool Extended(string action)
+        {
+            return Motion(action) || Line(action) || action == "fontUp" || action == "fontDown";
+        }
+
         internal bool Enqueue(string action, long expectedGeneration)
         {
             switch (action)
             {
                 case "play": case "pause": case "prev": case "next": case "restart":
                 case "faster": case "slower": case "black": case "show": break;
-                default: return false;
+                default:
+                    if (!Extended(action)) return false;
+                    break;
             }
             lock (gate)
             {
                 Expire();
                 if (!latest.Connected || generation != expectedGeneration || queue.Count >= 32) return false;
+                if (!latest.SupportsMotion && Extended(action)) return false;
+                bool automatic = action == "play" || action == "faster" || action == "slower";
+                if (automatic && latest.Manual) return false;
+                if (Line(action) && (!latest.Manual || latest.Blank)) return false;
+                if (Motion(action) && latest.Manual == (action == "manual")) return false;
+                // Until the browser acknowledges a mode change, a stale click must
+                // neither switch twice nor start reading in the new mode.
+                if ((Motion(action) || automatic || Line(action)) && queue.Exists(item => Motion(item.action))) return false;
                 queue.Add(new Command { id = ++nextId, action = action });
                 return true;
             }
@@ -81,6 +112,19 @@ namespace MadarPrompter
             }
         }
 
+        // Check ownership again when publishing a staged change. Keep potentially
+        // slow preparation off the lock used by playback commands.
+        internal bool IsCurrentClient(string client, Action publish = null)
+        {
+            lock (gate)
+            {
+                Expire();
+                if (!latest.Connected || owner != client) return false;
+                if (publish != null) publish();
+                return true;
+            }
+        }
+
         internal bool TakePickerRequest(long expectedGeneration)
         {
             lock (gate)
@@ -94,13 +138,49 @@ namespace MadarPrompter
 
         internal bool EnqueueScript(object script, long expectedGeneration)
         {
+            return EnqueueMadarScript(script, expectedGeneration, DateTime.MinValue, null, null);
+        }
+
+        internal bool EnqueueMadarScript(object script, long expectedGeneration, DateTime date, string kind, string id)
+        {
             lock (gate)
             {
                 Expire();
                 if (!latest.Connected || generation != expectedGeneration) return false;
                 // Commands intended for the previous script cannot apply to its replacement.
                 queue.Clear();
-                queue.Add(new LoadCommand { id = ++nextId, action = "load", script = script });
+                long load = ++nextId;
+                linked = kind == "bulletin" && !String.IsNullOrWhiteSpace(id) ? new BulletinLink(date, id, load) : null;
+                if (linked == null) queue.Add(new LoadCommand { id = load, action = "load", script = script });
+                else queue.Add(new LinkedCommand { id = load, action = "load", script = script, selection = linked.Token });
+                return true;
+            }
+        }
+
+        internal BulletinLink LinkedBulletin(long expectedGeneration)
+        {
+            lock (gate) {
+                Expire();
+                return latest.Connected && generation == expectedGeneration ? linked : null;
+            }
+        }
+
+        internal void UnlinkBulletin()
+        {
+            lock (gate) {
+                linked = null;
+                queue.RemoveAll(item => item is LinkedCommand);
+            }
+        }
+
+        internal bool EnqueueRefresh(object script, long expectedGeneration, string token)
+        {
+            lock (gate) {
+                Expire();
+                if (!latest.Connected || generation != expectedGeneration || linked == null || linked.Token != token ||
+                    acknowledged < linked.LoadId || queue.Count >= 32 || queue.Exists(item => item is LoadCommand)) return false;
+                // A refresh must neither replace the current script nor drop pending presenter controls.
+                queue.Add(new LinkedCommand { id = ++nextId, action = "refreshUpcoming", script = script, selection = token });
                 return true;
             }
         }
@@ -117,8 +197,13 @@ namespace MadarPrompter
         {
             response = "";
             var values = Parse(body);
-            object name, client, playing, blank, speed, ack;
-            if (values == null || values.Count != 6 ||
+            if (values == null) return 400;
+            object name, client, playing, blank, speed, ack, manual;
+            bool supportsMotion = values.TryGetValue("manual", out manual);
+            object selection;
+            bool linkedLoad = values.TryGetValue("selection", out selection);
+            if (linkedLoad && (!(selection is string) || ((string)selection).Length != 32)) return 400;
+            if (values.Count != (supportsMotion ? 7 : 6) + (linkedLoad ? 1 : 0) || (supportsMotion && !(manual is bool)) ||
                 !values.TryGetValue("title", out name) || !(name is string) ||
                 !values.TryGetValue("client", out client) || !(client is string) ||
                 !values.TryGetValue("playing", out playing) || !(playing is bool) ||
@@ -140,6 +225,7 @@ namespace MadarPrompter
                     if (received != 0 || retired.Count >= 1024) return 409;
                     if (owner != null) retired.Add(owner);
                     queue.Clear();
+                    linked = null;
                     picker = false;
                     issued = acknowledged = 0;
                     owner = id;
@@ -149,11 +235,13 @@ namespace MadarPrompter
                 // An old in-flight response must not roll state back.
                 if (received < acknowledged) return 409;
                 acknowledged = received;
-                queue.RemoveAll(item => item.id <= received);
+                if (linked != null && received >= linked.LoadId && !Object.Equals(linked.Token, selection)) UnlinkBulletin();
+                queue.RemoveAll(item => item.id <= received || (!supportsMotion && Extended(item.action)));
                 if (!latest.Connected) generation++;
                 lastSeen = milliseconds();
-                latest = new Status { Generation = generation, Connected = true,
-                    Title = title, Wpm = (int)speed, Playing = (bool)playing, Blank = (bool)blank };
+                bool isManual = supportsMotion && (bool)manual;
+                latest = new Status { Generation = generation, Connected = true, SupportsMotion = supportsMotion,
+                    Manual = isManual, Title = title, Wpm = (int)speed, Playing = !isManual && (bool)playing, Blank = (bool)blank };
                 if (queue.Count != 0) issued = queue[queue.Count - 1].id;
                 var serializer = new JavaScriptSerializer { MaxJsonLength = 6 * 1024 * 1024, RecursionLimit = 12 };
                 response = serializer.Serialize(new { commands = queue });

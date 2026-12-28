@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { RequestHandler } from 'express';
+import { Router, type Request, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { bulletinClipUploadId, bulletinMediaReviewIssue } from '../shared/bulletinMediaReview';
@@ -40,7 +40,7 @@ export function hasGraphicsRundownScope(actor: AuthContext) {
 }
 
 function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z.infer<typeof input>,
-  selector?: ControlSelection) {
+  selector?: ControlSelection, collectPackages = false) {
   const station = actor.user.stationId;
   if (!station || !hasGraphicsRundownScope(actor)) {
     return { status: 403, error: 'لا تتاح رسومات النشرة ضمن نطاق حسابك.' };
@@ -119,20 +119,20 @@ function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z
   // The package hashes pin the same designs whether documents are embedded or fetched separately.
   const snapshot = createHash('sha256').update(JSON.stringify(data)).digest('hex');
   if (query.snapshot && query.snapshot !== snapshot) return stale();
-  const receipts = [];
+  const receipts = query.includeDocuments || collectPackages ? [...definitions.values()].map(d => d.receipt) : [];
   if (query.includeDocuments) {
     for (const [index, design] of [...definitions.values()].entries()) {
       Object.assign(designs[index], { document: design.document });
-      receipts.push(design.receipt);
     }
   }
   return { data: { ...data, snapshot }, receipts };
 }
 
-export function controlCatalog(db: NewsroomDatabase, actor: AuthContext, date: string) {
+export function controlCatalog(db: NewsroomDatabase, actor: AuthContext, date: string, studioKind?: ControlSelection['kind']) {
   const items = [];
   for (const collection of ['bulletins', 'episodes'] as const) {
     const kind = collection === 'episodes' ? 'episode' : 'bulletin';
+    if (studioKind && kind !== studioKind) continue;
     for (const row of db.listBroadcastDates(collection, date, date)) {
       const selection = controlSelection.safeParse({ kind, id: row.id, date });
       if (!selection.success) continue;
@@ -140,7 +140,7 @@ export function controlCatalog(db: NewsroomDatabase, actor: AuthContext, date: s
       // A selection runs full verification again, including the stored artifact checks.
       const result = manifest(db, actor, row.id, { version: row.v }, selection.data);
       if ('error' in result || !result.data.rundown.length ||
-          result.data.designs.some(pin => pin.format !== 'madar-template-v1')) continue;
+          (!studioKind && result.data.designs.some(pin => pin.format !== 'madar-template-v1'))) continue;
       const time = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(row.d.startTime) ? row.d.startTime.slice(0, 5) : '';
       items.push({ kind, id: row.id, title: result.data.bulletinTitle, time, version: row.v });
     }
@@ -170,6 +170,78 @@ export async function verifiedRundown(db: NewsroomDatabase, actor: AuthContext, 
   }
   if (Buffer.byteLength(JSON.stringify({ data: result.data })) > maxBytes) return large();
   return { data: result.data };
+}
+
+/** Share only approved, read-only exports between operators and explicitly granted studio devices. */
+export function ografStudioControl(db: NewsroomDatabase, recheckDevice?: (request: Request) => AuthContext | null) {
+  const router = Router();
+  const day = controlSelection.omit({ id: true });
+  const selected = controlSelection.extend({ version: input.shape.version });
+  let building = 0;
+  router.use((req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!hasGraphicsRundownScope(req.auth!)) return res.sendStatus(403);
+    next();
+  });
+  router.get('/catalog', (req, res) => {
+    const parsed = day.safeParse(req.query);
+    if (!parsed.success) return res.sendStatus(400);
+    return res.json(controlCatalog(db, req.auth!, parsed.data.date, parsed.data.kind));
+  });
+  router.get('/playlist', async (req, res) => {
+    const parsed = selected.safeParse(req.query);
+    if (!parsed.success) return res.sendStatus(400);
+    const { version, ...selector } = parsed.data;
+    const actor = req.auth!;
+    const result = manifest(db, actor, selector.id, { version }, selector, true);
+    if ('error' in result) return res.status(result.status).json({ error: result.error });
+    const { designs, rundown, snapshot } = result.data;
+    if (!rundown.length || !designs.length) return res.sendStatus(409);
+    if (building >= 2) return res.set('Retry-After', '3').sendStatus(429);
+    building++;
+    try {
+      const { default: JSZip } = await import('jszip');
+      const zip = new JSZip();
+      // Identical approved content must have a stable identity across sessions so
+      // reopening the API selection can recover its private layer/row preferences.
+      const entry = { createFolders: false, date: new Date('2000-01-01T00:00:00Z') };
+      const index = {
+        schemaVersion: 1, purpose: 'REHEARSAL_ONLY',
+        designs: designs.map(({ candidateId, revision, packageSha256 }) =>
+          ({ candidateId, revision, file: 'designs/' + packageSha256 + '.zip' })),
+        rundown: rundown.map(({ storyId, cues }) => ({ storyId,
+          cues: cues.map(cue => cue.id === 'primary' ? cue : { ...cue, hidden: false }) })),
+      };
+      const json = JSON.stringify(index);
+      if (Buffer.byteLength(json) > maxBytes) return res.sendStatus(413);
+      let remaining = 96 * 1024 * 1024;
+      for (const [i, { artifactRef, packageSize, packageSha256 }] of result.receipts.entries()) {
+        if (res.destroyed) return;
+        const file = index.designs[i].file;
+        if (zip.file(file)) continue;
+        if (packageSize > 32 * 1024 * 1024 || (remaining -= packageSize) < 0) return res.sendStatus(413);
+        const bytes = await readGraphicsCertificationArtifact(db.dataDir, artifactRef, packageSize, packageSha256);
+        zip.file(file, bytes, entry);
+      }
+      zip.file('rundown.json', json, entry);
+      const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+      if (bytes.length > 100 * 1024 * 1024) return res.sendStatus(413);
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      // Recheck scope, approval, script pins and content after the last async read.
+      const current = recheckDevice ? recheckDevice(req) :
+        currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId });
+      if (!current) return res.sendStatus(401);
+      const check = manifest(db, current, selector.id, { version, snapshot }, selector, true);
+      if ('error' in check) return res.status(check.status).json({ error: check.error });
+      if (JSON.stringify(check.receipts) !== JSON.stringify(result.receipts)) return res.sendStatus(409);
+      res.set('X-Madar-Package-Sha256', digest);
+      res.set('X-Content-Type-Options', 'nosniff');
+      return res.type('application/zip').send(bytes);
+    } catch {
+      if (!res.destroyed) return res.status(409).json({ error: 'تعذّر التحقق من حزمة الجرافيك المعتمدة. أعد قراءة القائمة.' });
+    } finally { building--; }
+  });
+  return router;
 }
 
 export function ografRundown(db: NewsroomDatabase): RequestHandler {

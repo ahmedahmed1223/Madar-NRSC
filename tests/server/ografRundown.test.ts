@@ -7,6 +7,7 @@ import * as graphics from '../../src/server/graphicsStudioDraftsRouter';
 import * as artifacts from '../../src/server/graphicsCertificationArtifacts';
 import { createTestServer, loginAgent } from '../helpers';
 import { createApp } from '../../src/server/app';
+import { readRehearsal } from '../../scripts/graphics-lab/rehearsalBundle';
 
 const id = 'graphic-bulletin';
 const path = '/api/v1/bulletins/' + id + '/ograf-rundown';
@@ -97,6 +98,111 @@ async function fixture() {
     return { app, db, dir, config, close, operator, reviewer, get, candidate, reference, packageSha256, instances, write, cue };
   } catch (error) { close(); throw error; }
 }
+
+it('opens approved graphics from the station catalog in the real player without a local file or manual hash', async () => {
+  const { db, close, operator, reference, write, cue } = await fixture();
+  const root = '/api/v1/graphics-control/ograf';
+  const date = '2026-12-28';
+  const selection = { kind: 'bulletin', date, id, version: 2 };
+  const open = () => operator.get(root + '/playlist').query(selection);
+  const read = () => open().buffer(true).parse((res, done) => {
+    const bytes: Buffer[] = [];
+    res.on('data', part => bytes.push(Buffer.from(part)));
+    res.on('end', () => done(null, Buffer.concat(bytes)));
+  }).expect('Content-Type', /application\/zip/).expect(200);
+  try {
+    const b = db.getRow('bulletins', id)!;
+    db.writeRow('bulletins', id, { ...b.d, date, startTime: '18:20' }, 0, null);
+    const list = (kind: string) => operator.get(root + '/catalog').query({ date, kind });
+    expect((await list('bulletin').expect(200)).body.items).toEqual([
+      { id, kind: 'bulletin', title: 'أخبار المساء', time: '18:20', version: 2 },
+    ]);
+    await list('other').expect(400);
+    await operator.get(root + '/catalog').query({ date, kind: 'bulletin', stationId: 'beirut' }).expect(400);
+    await operator.get(root + '/playlist').query({ ...selection, version: 1 }).expect(409);
+    await operator.get(root + '/playlist').query({ ...selection, date: '2026-12-29' }).expect(404);
+    const first = await read();
+    expect(first.headers['cache-control']).toContain('no-store');
+    const sha = first.headers['x-madar-package-sha256'];
+    const parsed = await readRehearsal(first.body, sha);
+    expect(parsed.packages.size).toBe(1);
+    expect(parsed.cues.map(c => c.storyId)).toEqual(['first', 'story', 'story']);
+    expect(first.body.toString()).not.toContain('خاص');
+    expect((await read()).headers['x-madar-package-sha256']).toBe(sha);
+    db.writeRow('programs', 'programme', { id: 'programme', stationId: 'gaza', title: 'برنامج' }, 0, null);
+    db.writeRow('episodes', 'e1', { id: 'e1', programId: 'programme', title: 'حوار', status: 'READY_FOR_BROADCAST',
+      broadcastDate: date, startTime: '19:00', rundown: [{ id: 'intro', title: 'تقديم', durationSeconds: 20,
+        approvedOgraf: reference, approvedOgrafUsage: { reference, mode: 'static', values: [{ key: 'guest', text: 'ضيف' }] } }] }, 0, null);
+    const shows = (await list('episode').expect(200)).body.items;
+    expect(shows.map((s: { id: string }) => s.id)).toEqual(['e1']);
+    await operator.get(root + '/playlist').query({ kind: 'episode', date, id: 'e1', version: 1 }).expect(200);
+    const readFile = artifacts.readGraphicsCertificationArtifact;
+    vi.spyOn(artifacts, 'readGraphicsCertificationArtifact').mockImplementationOnce(async (...args) => {
+      const bytes = await readFile(...args);
+      write({ ografInstances: [cue('تغيّر النص', 0)] });
+      return bytes;
+    });
+    await open().expect(409);
+    const user = db.getRow('users', (await operator.get('/api/v1/auth/me')).body.user.id)!;
+    db.writeRow('users', user.id, { ...user.d, stationId: 'beirut' }, user.p, null);
+    expect((await list('bulletin').expect(200)).body.items).toEqual([]);
+    await open().expect(404);
+  } finally { vi.restoreAllMocks(); close(); }
+});
+
+it('a Windows device can be granted each studio reader separately and revoked even during transfer', async () => {
+  const { app, db, close, reviewer, operator } = await fixture();
+  const root = '/api/v1/graphics-control/devices';
+  const date = '2026-12-28';
+  const kind = 'bulletin';
+  const headers = { Host: 'desk.example.test', 'X-Forwarded-Proto': 'https' };
+  const browser = { ...headers, ...header, Origin: 'https://desk.example.test' };
+  const token = createHash('sha256').update(randomUUID()).digest('hex');
+  const fingerprint = createHash('sha256').update(token).digest('hex');
+  const get = (route: string) => request(app).get(root + '/studio/' + route)
+    .set(headers).set('Authorization', 'MadarDevice ' + token).query({ date, kind });
+  try {
+    const b = db.getRow('bulletins', id)!;
+    db.writeRow('bulletins', id, { ...b.d, date, startTime: '15:00' }, 0, null);
+    const owner = db.getRow('users', (await reviewer.get('/api/v1/auth/me')).body.user.id)!;
+    db.writeRow('users', owner.id, { ...owner.d, customPermissions: ['rundown.view', 'media.view',
+      'media.graphics_approve', 'rundown.presenter_teleprompter'] }, owner.p, null);
+    const { device } = (await reviewer.post(root).set(browser).send({ name: 'تجربة استوديو', fingerprint, mode: 'internet' }).expect(201)).body;
+    const endpoint = root + '/' + device.id;
+    const access = endpoint + '/studio-access';
+    const options = { revision: 1, allowOgraf: false, allowPrompter: true };
+    await get('prompter/catalog').expect(403);
+    await get('ograf/catalog').expect(403);
+    await operator.post(access).set(browser).send(options).expect(403);
+    await reviewer.post(access).set(browser).send(options).expect(200);
+    expect((await get('prompter/catalog').expect(200)).body.items).toEqual([expect.objectContaining({ id })]);
+    const script = await get('prompter/script').query({ id }).expect(200);
+    expect(script.body.items.some((s: { id: string }) => s.id === 'story')).toBe(true);
+    expect(script.text).not.toContain(token);
+    await get('prompter/catalog').set('Cookie', 'test=yes').expect(403);
+    await get('prompter/catalog').set('Origin', 'https://desk.example.test').expect(403);
+    await get('prompter/catalog').set('Authorization', 'MadarDevice ' + fingerprint).expect(403);
+    await get('prompter/sessions').expect(403);
+    await get('ograf/catalog').expect(403);
+    await reviewer.post(access).set(browser).send(options).expect(409);
+    const grant = await reviewer.post(access).set(browser).send({ ...options, revision: 2, allowOgraf: true }).expect(200);
+    expect(grant.body.device).toMatchObject({ revision: 3, allowCatalog: false, allowOgraf: true, allowPrompter: true });
+    expect((await get('ograf/catalog').expect(200)).body.items).toHaveLength(1);
+    await get('ograf/playlist').query({ id, version: 2 }).expect(200);
+    await get('prompter/script').query({ id }).expect(200);
+    await reviewer.post(access).set(browser).send({ revision: 3, allowOgraf: true, allowPrompter: false }).expect(200);
+    await get('prompter/catalog').expect(403);
+    await request(app).post(root + '/catalog').set(headers).send({ token, date }).expect(403);
+    const readFile = artifacts.readGraphicsCertificationArtifact;
+    vi.spyOn(artifacts, 'readGraphicsCertificationArtifact').mockImplementationOnce(async (...args) => {
+      const bytes = await readFile(...args);
+      await reviewer.post(endpoint + '/revoke').set(browser).send({ revision: 4 }).expect(200);
+      return bytes;
+    });
+    await get('ograf/playlist').query({ id, version: 2 }).expect(401);
+    await get('ograf/catalog').expect(403);
+  } finally { vi.restoreAllMocks(); close(); }
+});
 
 it('shares only approved brand starters in the current department and keeps concurrent updates independent', async () => {
   const { db, close, reviewer, operator, reference } = await fixture();

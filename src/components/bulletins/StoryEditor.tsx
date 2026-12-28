@@ -9,6 +9,7 @@ import { AiNewsCoPilotModal } from '../editor/AiNewsCoPilotModal';
 import { FieldUndo } from '../editor/AiFieldActions';
 import type { FieldCommand } from '../../shared/aiFieldCommands';
 import { StoryRundownPanel, type StoryRundownContext } from './StoryRundownPanel';
+import { BulletinAirStrip, upcomingSaveIssue } from './BulletinAirStrip';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { storyReadiness, type GraphicCheck } from '../../shared/editorialReadiness';
 import { KnowledgeInsert } from '../preparation/KnowledgeInsert';
@@ -161,6 +162,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const advisory = apiService.getSettings().editorialLockMode === 'warn' && !!lock.holder && !lock.holder.revokedAt && mayEdit;
   const lockedByOther = lock.status === 'locked' && !advisory;
   const canEdit = mayEdit && !lockedByOther;
+  const upcomingAirStartedAt = rundown?.upcomingAirStartedAt;
+  const upcomingIssue = upcomingSaveIssue(rundown?.follow, story?.id, upcomingAirStartedAt);
   const canDesignOgraf = RbacService.hasPermission(currentUser, 'bulletins.manage') ||
     RbacService.hasPermission(currentUser, 'system.settings');
   const ografDesigner = canDesignOgraf ? {
@@ -523,7 +526,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const aiReviewPending = aiAssisted && (needsSaveBeforeReview || !aiReviewVersion || aiReviewVersion !== base?.v);
   useEffect(() => { if (needsSaveBeforeReview) setAiReviewVersion(undefined); }, [needsSaveBeforeReview]);
   const save = async (statusChange?: BulletinStory['status'], extra: Partial<BulletinStory> = {}) => {
-    if (saving || !canEdit || !validateGraphics()) return;
+    if (saving || upcomingIssue || !canEdit || !validateGraphics()) return;
     if (statusChange === 'APPROVED' && aiReviewPending) return;
     if (statusChange === 'APPROVED' && montageNeedsSave) { setError('احفظ المونتاج ثم راجع النسخة المحفوظة لاعتمادها.'); return; }
     if (meta.clip && detectingClip) { setError('انتظر اكتمال كشف مدة اللقطة أو أدخلها يدويًا.'); return; }
@@ -616,7 +619,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
       } else {
         const saved = apiService.saveBulletinStory(aiAssisted && statusChange === 'APPROVED'
           ? { id, bulletinId: bulletin.id, status: 'APPROVED', aiReviewVersion }
-          : { ...fields, ...placement, ...(statusChange ? { status: statusChange } : {}), ...extra }, saveBase ?? undefined);
+          : { ...fields, ...placement, ...(statusChange ? { status: statusChange } : {}), ...extra },
+          saveBase ?? undefined, upcomingAirStartedAt);
         id = saved.id;
         if (isNew) setPendingId(id);
         accepted = (await confirmStoryWrite(saved.id)).d;
@@ -817,6 +821,10 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     <FormPage isOpen={isOpen} onClose={() => { if (saving) return false; onClose(); }} draft={recovery} title={isNew ? (insertBefore ? 'إدراج قصة في النشرة' : 'قصة جديدة في النشرة') : `قصة: ${slug.trim() || story?.slug || ''}`}
       subtitle={isNew && insertBefore ? bulletin.title + ' · قبل «' + insertBefore.slug + '»' : bulletin.title} maxWidth={!storyView || showRundown || showAssistant ? "6xl" : "4xl"}>
       <div className="@container" data-editorial-focus={focusStory}>
+      {!saving && <BulletinAirStrip follow={rundown?.follow} />}
+      {upcomingAirStartedAt && !upcomingIssue && !saving && <p className="my-2 text-sm text-blue-900">
+        تعديل قبل البث · قد يحتاج النص المعدّل إلى اعتماد جديد قبل ظهوره للمذيع.
+      </p>}
       <div className={'grid min-w-0 items-start gap-4 [--news-assistant-top:var(--workspace-toolbar-height,1rem)] ' +
         (showAssistant && storyView ? (showRundown
           ? 'lg:@[38rem]:grid-cols-[minmax(0,1fr)_minmax(18rem,32%)] lg:@[65rem]:grid-cols-[27%_minmax(0,1fr)_30%]'
@@ -1257,15 +1265,16 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           </div>
           <FormSaveBar draft={recovery} error={error ?? undefined} saving={saving}>
             <div id="story-approval" tabIndex={-1} className="flex min-w-0 flex-wrap items-center gap-2">
+              {upcomingIssue && !saving && <span role="alert" className="text-xs font-bold text-amber-900">{upcomingIssue}</span>}
               {montageNeedsSave && canEdit && (approverNow || !!progress?.done || status === 'APPROVED') &&
                 <span className="text-xs text-amber-800">يتطلب تعديل المونتاج حفظ القصة ثم اعتمادها من جديد.</span>}
               {canSend && (
-                <button type="button" onClick={() => save('READY')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold">
+                <button type="button" disabled={!!upcomingIssue} onClick={() => save('READY')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold disabled:opacity-50">
                   <Send className="w-4 h-4" /> حفظ وإرسال للاعتماد
                 </button>
               )}
               {approverNow && !lockedByOther && !savedStory?.killed && (status !== 'APPROVED' || progress?.next) && (
-                <button type="button" disabled={aiReviewPending || montageNeedsSave} onClick={() => save('APPROVED')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50">
+                <button type="button" disabled={!!upcomingIssue || aiReviewPending || montageNeedsSave} onClick={() => save('APPROVED')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50">
                   <CheckCircle2 className="w-4 h-4" />
                   {progress && progress.total - progress.done > 1 ? `اعتمادي (${progress.nextName})` : 'حفظ واعتماد للهواء'}
                 </button>
@@ -1278,7 +1287,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                 </span>
               )}
               {canReturn && !isNew && (
-                <button type="button" onClick={() => void changeStatus('DRAFT')} className="flex items-center gap-1 px-3 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-50">
+                <button type="button" disabled={!!upcomingIssue} onClick={() => void changeStatus('DRAFT')} className="flex items-center gap-1 px-3 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-50 disabled:opacity-50">
                   <Undo2 className="w-4 h-4" /> إعادة للتعديل
                 </button>
               )}
@@ -1288,7 +1297,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                 إغلاق
               </button>
               {canEdit && (
-                <button type="submit" className="px-5 py-2 text-xs font-bold bg-blue-600 text-white rounded-xl">
+                <button type="submit" disabled={!!upcomingIssue} className="px-5 py-2 text-xs font-bold bg-blue-600 text-white rounded-xl disabled:opacity-50">
                   حفظ
                 </button>
               )}

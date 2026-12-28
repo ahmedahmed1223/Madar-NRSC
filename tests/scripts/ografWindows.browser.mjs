@@ -96,7 +96,7 @@ try {
     control = app.windows().find(p => p !== home && p !== output);
     assert.ok(control && output, await home.locator('#status').textContent());
     await output.locator('body[data-state=ready]').waitFor();
-    await control.locator('#program-state').filter({ hasText: 'نافذة الخرج فارغة' }).waitFor();
+    await control.locator('#program-state').filter({ hasText: 'نافذة العرض فارغة' }).waitFor();
     await control.locator('#history summary').waitFor();
     assert.equal(await control.locator('#playlist').isHidden(), true);
     assert.equal(await control.locator('#cue').inputValue(), '0');
@@ -160,7 +160,7 @@ try {
     const pixels = canvas.getContext('2d').getImageData(0, 0, 384, 216).data;
     return pixels.some((v, i) => i % 4 === 3 && v > 0);
   });
-  assert.match(await control.locator('#queue .current').innerText(), /في الخرج/);
+  assert.match(await control.locator('#queue .current').innerText(), /محاكاة الهواء/);
   assert.equal(await control.locator('#confidence').isVisible(), true);
   assert.deepEqual(await control.locator('.preview .playback button:visible').evaluateAll(buttons =>
     buttons.filter(button=>button.scrollWidth>button.clientWidth+1).map(button=>button.id)),

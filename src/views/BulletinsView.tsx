@@ -19,6 +19,7 @@ import { ProductionNameField } from '../components/common/ProductionNameField';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
+import { useAirConnection } from '../hooks/useAirConnection';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useFieldIssues } from '../hooks/useFieldIssues';
 import { useUiStyle } from '../hooks/useUiStyle';
@@ -110,6 +111,7 @@ const STATUS_TONE: Record<string, string> = {
 export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenBulletin }) => {
   const { isClassic } = useUiStyle();
   useLiveData(['bulletins', 'bulletinStories', 'bulletinFormats', 'onAir', 'settings', 'roles', 'users']);
+  const connected = useAirConnection();
   const settings = apiService.getSettings();
   const canManage = RbacService.hasPermission(currentUser, 'bulletins.manage');
   const canImport = RbacService.hasPermission(currentUser, 'bulletins.import_excel') &&
@@ -343,8 +345,9 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
   const setDraftStory = (i: number, patch: Partial<FormatDraft['stories'][number]>) =>
     formatDraft && setFormatDraft({ ...formatDraft, stories: formatDraft.stories.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
 
-  const onAirIds = new Set(apiService.getOnAirStates().filter((s) => s.status === 'LIVE').map((s) => s.episodeId));
-  const statusOf = (bulletin: Bulletin): BulletinStatus => onAirIds.has(bulletin.id) ? 'ON_AIR' : bulletin.status;
+  const broadcasts = new Map(apiService.getOnAirStates().map(s => [s.episodeId, s]));
+  const statusOf = (bulletin: Bulletin): BulletinStatus =>
+    broadcasts.get(bulletin.id)?.status === 'LIVE' ? 'ON_AIR' : bulletin.status;
   const dayLoading = dayRead?.date !== rangeKey;
   const dayFailed = dayRead?.date === rangeKey && !dayRead.ok;
   const dayFiltered = Boolean(query.trim() || status);
@@ -542,8 +545,14 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                 const live = stories.filter((s) => !s.floated && !s.killed);
                 const approved = live.filter((s) => s.status === 'APPROVED').length;
                 const ready = live.filter((s) => s.status === 'READY').length;
-                const isLive = onAirIds.has(b.id);
                 const status = statusOf(b);
+                const isLive = status === 'ON_AIR';
+                const broadcast = broadcasts.get(b.id);
+                // A day card may have only part of the rundown. Use the last logged title, never a partial index.
+                const take = broadcast?.log?.at(-1);
+                const current = connected && b.status === 'ON_AIR' && broadcast?.status === 'LIVE' &&
+                  !dataStore.hasPendingWrite('onAir', b.id) && !dataStore.hasPendingWrite('bulletins', b.id) &&
+                  take?.segmentId === broadcast.currentSegmentId && !take?.endedAt ? take?.title : undefined;
                 const delta = timingDelta(timing.overUnder);
                 const pct = live.length ? (approved / live.length) * 100 : 0;
                 return (
@@ -572,10 +581,11 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                           ? 'mt-1 text-sm font-bold leading-snug text-slate-900 [overflow-wrap:anywhere]'
                           : 'mt-1.5 text-base font-bold leading-snug text-slate-900 [overflow-wrap:anywhere]'} title={b.title}>{b.title}</h3>
                       </div>
-                      <span className={`text-2xs font-bold px-2.5 py-0.5 rounded-full shrink-0 ${STATUS_TONE[status]}`}>
-                        {status === 'ON_AIR' ? 'على الهواء' : status === 'DONE' ? 'أُذيعت' : 'قيد الإعداد'}
+                      <span className={`text-2xs font-bold px-2.5 py-0.5 rounded-full shrink-0 ${isLive && !current ? 'bg-amber-50 text-amber-900' : STATUS_TONE[status]}`}>
+                        {isLive ? current ? 'على الهواء' : 'البث غير مؤكّد' : status === 'DONE' ? 'أُذيعت' : 'قيد الإعداد'}
                       </span>
                     </div>
+                    {current && <p className="text-xs font-bold text-red-800 [overflow-wrap:anywhere]">الآن · {current}</p>}
                     {isClassic ? (
                       <div className="text-2xs text-slate-500 space-y-0.5">
                         <p>المحرر: <strong className="text-slate-700">{b.editorName || '—'}</strong></p>

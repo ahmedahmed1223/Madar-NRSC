@@ -119,7 +119,7 @@ try {
     assert.equal(await page.locator('iframe').count(),0);
     await page.reload();
     console.log('PASS: editable cue table, arrow navigation, independent copies, insert and undo without output.');
-    assert.equal(await page.getByRole('button', { name: 'إرسال إلى نافذة الخرج' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'عرض في المحاكاة' }).count(), 0);
     const search = page.locator('#find-cue');
     await search.fill('الظهور الاول');
     assert.equal(await page.locator('#queue button').count(), 1, 'Arabic query with a bare alef');
@@ -214,22 +214,49 @@ try {
     await update.click();
     await stage.getByText('نص معدل', { exact: true }).waitFor();
     await program.getByText('الظهور الأول', { exact: true }).waitFor();
-    await command('تحديث الخرج').click();
+    await command('تحديث العرض').click();
     await program.getByText('نص معدل', { exact: true }).waitFor();
     await command('خروج تدريجي').click();
     await output.locator('body[data-state=stopped]').waitFor();
     assert.equal(await output.locator('iframe').count(), 0);
     assert.equal(await alphaCoverage(output), 0);
-    await command('إرسال إلى نافذة الخرج').click();
+    const launchMode = page.locator('#take-mode');
+    assert.equal(await launchMode.inputValue(), 'restart');
+    assert.equal(await page.locator('#program-label').innerText(), 'محاكاة الهواء');
+    assert.equal(await command('عرض على الهواء').count(), 0);
+    await command('عرض في المحاكاة').click();
+    assert.match(await page.locator('#review-message').innerText(), /تشغيل من البداية/);
+    await launchMode.selectOption('preview');
+    assert.equal(await page.locator('#review').isVisible(), false, 'mode change must invalidate the review');
+    assert.equal(await output.locator('iframe').count(), 0);
+    await command('عرض في المحاكاة').click();
+    await page.getByLabel('Headline').fill('نسخة النقل');
+    assert.equal(await page.locator('#review').isVisible(), false, 'editing the draft must invalidate the review');
+    assert.equal(await command('عرض في المحاكاة').isDisabled(), true);
+    await update.click();
+    await stage.getByText('نسخة النقل', { exact:true }).waitFor();
+    await command('عرض في المحاكاة').click();
+    assert.match(await page.locator('#review-message').innerText(), /الخطوة 3/);
     await command('تأكيد الإرسال').click();
     await output.locator('body[data-state=playing]').waitFor();
+    await page.locator('#program-state').filter({hasText:/الخطوة 3 من 3/}).waitFor();
+    await program.getByText('نسخة النقل', { exact:true }).waitFor();
+    assert.equal(await command('الخطوة التالية').isDisabled(), true);
+    if (process.env.MADAR_GFX_EVIDENCE) {
+      await page.screenshot({path:join(process.env.MADAR_GFX_EVIDENCE, 'preview-take.png')});
+      await output.screenshot({path:join(process.env.MADAR_GFX_EVIDENCE, 'memory-pgm.png'),omitBackground:true});
+    }
     await command('قطع فوري').click();
     await output.locator('body[data-state=stopped]').waitFor();
     assert.equal(await output.locator('iframe').count(), 0);
     assert.equal(await alphaCoverage(output), 0);
-    await command('إرسال إلى نافذة الخرج').click();
+    await launchMode.selectOption('restart');
+    await command('عرض في المحاكاة').click();
     await command('تأكيد الإرسال').click();
     await output.locator('body[data-state=playing]').waitFor();
+    await page.locator('#program-state').filter({hasText:/الخطوة 1 من 3/}).waitFor();
+    assert.equal(await command('الخطوة التالية').isEnabled(), true);
+    console.log('PASS: TAKE keeps reviewed text and step 3, restart enters at step 1, stale mode and draft confirmations cancelled.');
     await page.reload();
     await output.locator('body[data-state=stopped]').waitFor();
     await output.reload();
@@ -264,13 +291,13 @@ try {
     await output.goto(independent.outputUrl);
     await page.locator('#cue').selectOption({ index: 1 });
     await enter('الظهور الثاني');
-    await command('إرسال إلى نافذة الخرج').click();
+    await command('عرض في المحاكاة').click();
     await command('تأكيد الإرسال').click();
     await command('الخطوة التالية').click();
     await program.getByText('الظهور الثاني', { exact: true }).waitFor();
     await page.getByLabel('Headline').fill('بعد عودة التحكم');
     await update.click();
-    await command('تحديث الخرج').click();
+    await command('تحديث العرض').click();
     await program.getByText('بعد عودة التحكم', { exact: true }).waitFor();
     const mounted = await output.locator('iframe').elementHandle();
     const modules = () => loaded.filter(path => path.endsWith('/main.js')).length;
@@ -292,8 +319,8 @@ try {
     const layerSelector = page.locator('#active-layer');
     await page.locator('#cue').selectOption('0');
     await enter('الظهور الأول');
-    assert.equal(await command('إرسال إلى نافذة الخرج').isEnabled(), true, 'another layer can be armed');
-    await command('إرسال إلى نافذة الخرج').click();
+    assert.equal(await command('عرض في المحاكاة').isEnabled(), true, 'another layer can be armed');
+    await command('عرض في المحاكاة').click();
     await command('تأكيد الإرسال').click();
     await command('الخطوة التالية').click();
     await liveText(0, 'الظهور الأول').waitFor();
@@ -302,21 +329,23 @@ try {
     assert.deepEqual(await output.locator('.output-layer').evaluateAll(nodes =>
       nodes.map(node => [node.dataset.layer, getComputedStyle(node).zIndex])), [['0', '0'], ['2', '2']]);
     assert.equal(await mounted.evaluate(frame => frame.isConnected), true);
-    assert.equal(await command('إرسال إلى نافذة الخرج').isDisabled(), true);
+    assert.equal(await command('عرض في المحاكاة').isDisabled(), true);
     await exit();
     await page.locator('#cue').selectOption('2');
     await enter('ظهور متعارض');
-    assert.equal(await command('إرسال إلى نافذة الخرج').isDisabled(), true, 'occupied layer must not be replaced');
+    assert.equal(await command('عرض في المحاكاة').isDisabled(), true, 'occupied layer must not be replaced');
     assert.match(await page.locator('#program-state').innerText(), /الطبقة 2 مشغولة/);
     await layerSelector.selectOption('2');
-    assert.equal(await command('تحديث الخرج').isDisabled(), true);
+    assert.equal(await command('تحديث العرض').isDisabled(), true);
+    assert.equal(await page.locator('#layer-strip [data-layer="2"] [data-layer-action="update"]').isDisabled(), true,
+      'A conflicting cue on the same layer must not update it');
     await command('فحص الطبقة').click();
     assert.equal(await page.locator('#cue').inputValue(), '1');
     assert.equal(await page.getByLabel('Headline').inputValue(), 'بعد عودة التحكم');
     await enter('بعد عودة التحكم');
     await page.getByLabel('Headline').fill('تحديث الطبقة الثانية');
     await update.click();
-    await command('تحديث الخرج').click();
+    await command('تحديث العرض').click();
     await liveText(2, 'تحديث الطبقة الثانية').waitFor();
     await liveText(0, 'الظهور الأول').waitFor();
     const lower = await layer(0).locator('iframe').elementHandle();
@@ -386,14 +415,116 @@ try {
     await layer(0).waitFor({ state: 'detached' });
     await liveText(2, 'تحديث الطبقة الثانية').waitFor();
     await addLower();
+
+    // The replacement controller has a confirmed preview of cue 0 and two
+    // running layers. Exercise the row shortcuts independently of global focus.
+    const strip = replacement.locator('#layer-strip');
+    const shortcut = (n, op) => strip.locator('[data-layer="' + n + '"] [data-layer-action="' + op + '"]');
+    const previewText = text => replacement.frameLocator('iframe').getByText(text, { exact:true });
+    const guestRows = replacement.locator('#fields tbody tr');
+    const guest = row => guestRows.nth(row).locator('input[data-key="headline"]');
+    const topPlayer = await layer(2).frameLocator('iframe').locator('.ograf-web-player-stage > *').elementHandle();
+    const firstPlayer = await layer(0).frameLocator('iframe').locator('.ograf-web-player-stage > *').elementHandle();
+    const firstPreview = await replacement.locator('iframe').elementHandle();
+    const verifyUpper = async () => {
+      assert.equal(await mounted.evaluate(el => el.isConnected), true, 'Second layer iframe was replaced');
+      assert.equal(await topPlayer.evaluate(el => el.isConnected), true, 'Second layer player was replayed');
+      await liveText(2, 'تحديث الطبقة الثانية').waitFor();
+    };
+    const evidence = async name => {
+      if (process.env.MADAR_GFX_EVIDENCE) {
+        await strip.scrollIntoViewIfNeeded();
+        await replacement.screenshot({path:join(process.env.MADAR_GFX_EVIDENCE, name + '.png')});
+      }
+    };
+    const focusUpper = async () => {
+      await shortcut(2, 'select').click();
+      assert.equal(await active.inputValue(), '2');
+      assert.equal(await replacement.locator('#cue').inputValue(), '0', 'Selecting PGM must not recall it into PVW');
+    };
+    await shortcut(0, 'select').waitFor();
+    for (const n of [0, 2]) {
+      for (const op of ['select','prepare','update','stop','cut']) assert.equal(await shortcut(n, op).count(), 1);
+    }
+    assert.equal(await strip.locator('[data-action]').count(), 0, 'Global shortcuts must stay unambiguous');
+    await focusUpper();
+    assert.equal(await firstPreview.evaluate(el => el.isConnected), true, 'Selection replaced the preview');
+    await previewText('الظهور الأول').waitFor();
+    assert.equal(await shortcut(2, 'update').isDisabled(), true, 'Cannot update a different cue from the current PVW');
+    const originalSize = replacement.viewportSize();
+    for (const [width, height] of [[1366,768],[768,1024]]) {
+      await replacement.setViewportSize({width,height});
+      assert.equal(await strip.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth),
+        true, 'Layer shortcuts overflow horizontally at ' + width);
+      await evidence('layers-' + width);
+    }
+    await replacement.setViewportSize(originalSize);
+    await guest(0).fill('أحمد مروان');
+    assert.equal(await shortcut(0, 'update').isDisabled(), true, 'Unreviewed copy must not reach the layer');
+    await replacement.locator('#update').click();
+    await previewText('أحمد مروان').waitFor();
+    await liveText(0, 'الظهور الأول').waitFor();
+    await shortcut(0, 'update').click();
+    await liveText(0, 'أحمد مروان').waitFor();
+    await verifyUpper();
+    await focusUpper();
+    await guest(0).fill('مسودة تحرير محلية');
+    await shortcut(0, 'prepare').click();
+    assert.equal(await active.inputValue(), '2', 'Preparing the next guest must not retarget global controls');
+    assert.equal(await replacement.locator('iframe').count(), 0, 'A prepared row requires a fresh local preview');
+    assert.equal(await guestRows.count(), 2);
+    assert.equal(await guest(0).inputValue(), 'مسودة تحرير محلية', 'Preparing a guest overwrote the existing draft');
+    assert.equal(await guest(1).inputValue(), 'أحمد مروان', 'The new row must use the acknowledged PGM values');
+    assert.equal(await guestRows.nth(1).getAttribute('aria-selected'), 'true');
+    assert.equal(await guest(1).isEditable(), true);
+    await guest(1).fill('نور الحسن');
+    assert.equal(await shortcut(0, 'update').isDisabled(), true);
+    await liveText(0, 'أحمد مروان').waitFor();
+    await verifyUpper();
+    await replacement.locator('#play').click();
+    await replacement.locator('#status[data-state=playing]').waitFor();
+    await previewText('نور الحسن').waitFor();
+    await focusUpper();
+    await liveText(0, 'أحمد مروان').waitFor();
+    await evidence('guest-prepared');
+    await shortcut(0, 'update').click();
+    await liveText(0, 'نور الحسن').waitFor();
+    await replacement.locator('#fields tbody tr:nth-child(2).is-active').waitFor();
+    assert.equal(await firstPlayer.evaluate(el => el.isConnected), true, 'UPDATE restarted the first layer');
+    await verifyUpper();
+    await evidence('guest-applied');
+
+    const takeGuest = async () => {
+      await replacement.locator('#take-mode').selectOption('preview');
+      await action('play').click();
+      assert.equal(await layer(0).count(), 0, 'Layer shortcuts must not bypass review');
+      await action('confirm').click();
+      await liveText(0, 'نور الحسن').waitFor();
+    };
+    for (const op of ['stop', 'cut']) {
+      await focusUpper();
+      await shortcut(0, op).click();
+      await layer(0).waitFor({state:'detached'});
+      await shortcut(0, 'select').waitFor({state:'detached'});
+      await verifyUpper();
+      assert.equal(await active.inputValue(), '2');
+      await previewText('نور الحسن').waitFor();
+      await evidence('layer-' + op);
+      await takeGuest();
+    }
+    await verifyUpper();
+    console.log('PASS: layer selection leaves preview intact, prepare clones confirmed values, UPDATE, OUT and CUT target the clicked layer only.');
     await action('cut-all').click();
     assert.equal(await output.locator('iframe').count(), 2, 'all layers wait for a separate confirmation');
+    assert.equal(await strip.locator('[data-layer-action]:enabled').count(), 0, 'Layer actions must respect a pending cut-all review');
     await action('cancel').click();
     assert.equal(await output.locator('iframe').count(), 2);
+    assert.equal(await shortcut(2, 'select').isEnabled(), true);
     await action('cut-all').click();
     await action('confirm').click();
     await output.locator('body[data-state=stopped]').waitFor();
     assert.equal(await output.locator('iframe').count(), 0);
+    await strip.waitFor({state:'hidden'});
     assert.equal(await alphaCoverage(output), 0);
     assert.deepEqual(remote, []);
     assert.deepEqual(errors, []);

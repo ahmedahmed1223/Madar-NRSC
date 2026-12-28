@@ -154,6 +154,7 @@ namespace MadarGraphics {
     static class Program {
         [STAThread]
         static int Main(string[] args) {
+            if (args.Length==1 && args[0]=="--studio-read") return MadarStudioDevice.Run();
             if (args.Length==1 && args[0]=="--ndi-monitor") return ControlWindow.RunReturnMonitor();
             if (args.Length==1 && args[0]=="--classic-output") return ControlWindow.RunClassicOutput();
             if (args.Length>0 && args[0]=="--ograf-output")

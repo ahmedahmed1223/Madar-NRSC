@@ -16,7 +16,7 @@ namespace MadarPrompter
         }
         internal void SetAction(string action, string label)
         {
-            if (action == Action) return;
+            if (action == Action && Text == label) return;
             Text = AccessibleName = label;
             Action = action;
             Invalidate();
@@ -24,13 +24,13 @@ namespace MadarPrompter
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            bool primary = Action == "play" || Action == "pause" || Action == "madar";
+            bool primary = Name == "play" || Action == "madar";
             bool hover = Enabled && ClientRectangle.Contains(PointToClient(Cursor.Position));
             var fill = !Enabled ? Color.FromArgb(18, 29, 41) :
                 primary ? (hover ? Color.FromArgb(111, 236, 229) : Color.FromArgb(84, 221, 213)) :
                 hover ? Color.FromArgb(34, 53, 73) : Color.FromArgb(22, 34, 48);
             var ink = !Enabled ? Color.FromArgb(117, 135, 152) :
-                primary ? Color.FromArgb(3, 36, 45) : Action == "show" ? Color.FromArgb(255, 209, 81) :
+                primary ? Color.FromArgb(3, 36, 45) : Action == "show" || Action == "auto" ? Color.FromArgb(255, 209, 81) :
                 Action == "quit" ? Color.FromArgb(255, 171, 171) : ForeColor;
             g.Clear(fill);
             using (var outline = new Pen(Focused ? Color.FromArgb(255, 209, 81) :
@@ -62,7 +62,25 @@ namespace MadarPrompter
                         g.DrawLine(pen,3,10,17,10);
                         if (Action == "faster") g.DrawLine(pen,10,3,10,17);
                         break;
-                    case "restart":
+                    case "lineUp": case "lineDown":
+                        if (Action == "lineUp") { g.TranslateTransform(0,20); g.ScaleTransform(1,-1); }
+                        g.DrawLine(pen,10,3,10,16);
+                        g.DrawLines(pen,new[] {new Point(4,10),new Point(10,16),new Point(16,10)});
+                        break;
+                    case "manual": case "auto":
+                        g.DrawArc(pen,1,4,12,12,90,180); g.DrawArc(pen,7,4,12,12,-90,180);
+                        g.DrawLine(pen,7,4,13,4); g.DrawLine(pen,7,16,13,16);
+                        g.FillEllipse(brush,Action == "auto" ? 10 : 4,7,6,6);
+                        break;
+                    case "fontUp": case "fontDown":
+                        g.DrawLine(pen,1,4,11,4); g.DrawLine(pen,6,4,6,17);
+                        g.DrawLine(pen,11,12,19,12);
+                        if (Action == "fontUp") g.DrawLine(pen,15,8,15,16);
+                        break;
+                case "refreshUpcoming":
+                    g.DrawArc(pen,2,2,16,16,295,295);
+                    g.DrawLines(pen,new[] {new Point(1,5),new Point(3,0),new Point(7,4)}); break;
+                case "restart":
                         g.DrawArc(pen,3,3,14,14,215,285); g.DrawLine(pen,3,2,3,8); g.DrawLine(pen,3,8,9,8); break;
                     case "black": case "show":
                         g.DrawBezier(pen,1,10,6,1,14,1,19,10); g.DrawBezier(pen,1,10,6,19,14,19,19,10);

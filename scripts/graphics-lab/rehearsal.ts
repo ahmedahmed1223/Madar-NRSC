@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readBundleFile, readPlayer } from './rehearsalBundle';
+import { readBundleFile, readPlayer, readRehearsal } from './rehearsalBundle';
 
 type Asset = { mime: string; bytes: Buffer | string; policy?: string };
 const script = (bytes: Buffer) => ({ mime: 'text/javascript; charset=utf-8', bytes });
@@ -51,7 +51,7 @@ async function origin(renderer: boolean) {
   };
 }
 
-type Playlist = { archive: string; expected: string };
+type Playlist = { archive: string; expected: string; bytes?: Buffer };
 export const maxPlaylists = 8;
 
 // Verify every ZIP before creating either loopback origin. The host supplies
@@ -66,8 +66,8 @@ async function openPlaylists(inputs: Playlist[]) {
   const cues: Bundle['cues'] = [];
   const playlists = [];
   let remaining = 160 * 1024 * 1024;
-  for (const { archive, expected } of inputs) {
-    const bundle = await readBundleFile(archive, expected);
+  for (const { archive, expected, bytes } of inputs) {
+    const bundle = bytes ? await readRehearsal(bytes, expected, false) : await readBundleFile(archive, expected);
     if (inputs.length > 1 && cues.length + bundle.cues.length > 5000) throw Error('playlist-size');
     for (const [name, design] of bundle.packages) {
       // A validated filename includes the exact SHA-256 of the design.
@@ -83,8 +83,17 @@ async function openPlaylists(inputs: Playlist[]) {
 }
 
 export async function startRehearsal(archive: string, expected: string, playerPath: string,
-  options: { output?: boolean; independentOutput?: boolean; fontDirectory?: string; additional?: Playlist[] } = {}) {
-  const { packages, cues, playlists } = await openPlaylists([{ archive, expected }, ...(options.additional ?? [])]);
+  options: { output?: boolean; independentOutput?: boolean; requireDeviceStatus?: boolean; fontDirectory?: string; additional?: Playlist[]; bytes?: Buffer;
+    chooseLayers?: (content: Awaited<ReturnType<typeof openPlaylists>>) => Promise<number[]> } = {}) {
+  const { packages, cues, playlists } = await openPlaylists([{ archive, expected, bytes: options.bytes }, ...(options.additional ?? [])]);
+  // An optional local host review happens after ZIP checks and before any UI,
+  // renderer or output exists. Both windows receive the same fixed cue list.
+  if (options.chooseLayers) {
+    const layers = await options.chooseLayers({ packages, cues, playlists });
+    if (!Array.isArray(layers) || layers.length !== cues.length ||
+        cues.some((_, i) => !Number.isInteger(layers[i]) || layers[i] < 0 || layers[i] > 99)) throw Error('playlist-layers');
+    cues.forEach((cue, i) => { cue.layer = layers[i]; });
+  }
   const [player, frameScript, frameStyle, page, controls, style, labStyle] = await Promise.all([
     readPlayer(playerPath), local('rehearsalFrame.mjs'), local('rehearsalFrame.css'), local('rehearsal.html'),
     local('rehearsal.mjs'), local('rehearsal.css'), local('preview.css'),
@@ -134,6 +143,7 @@ export async function startRehearsal(archive: string, expected: string, playerPa
         catalog: 'catalog' in pkg ? pkg.catalog : undefined, tools: 'tools' in pkg ? pkg.tools : undefined }]));
     ui.files.set(path + 'rundown.json', { mime: 'application/json', bytes: JSON.stringify({
       output: options.output === true, independentOutput: options.output === true && options.independentOutput === true,
+      requireDeviceStatus: options.requireDeviceStatus === true,
       designs, playlists, cues: cues.map(cue => ({ ...cue, frame: frames.get(cue.file) })),
     }) });
     ui.files.set(path, { bytes: page, mime: 'text/html; charset=utf-8',

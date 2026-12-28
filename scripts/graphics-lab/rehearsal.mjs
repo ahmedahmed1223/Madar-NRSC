@@ -1,5 +1,5 @@
 import { bySlot, byState, initialValues, liveState, matchesTake, transitionTarget } from './operatorStates.mjs';
-import { markActiveRows, multiRow, openTable, restoreTables, syncTable, tableRow } from './operatorTable.mjs';
+import { canPrepareRow, markActiveRows, multiRow, openTable, prepareRow, restoreTables, syncTable, tableRow } from './operatorTable.mjs';
 const element = id => document.getElementById(id);
 const picker = element('cue');
 const playlist = element('playlist');
@@ -34,7 +34,7 @@ function markQueue() {
     row.setAttribute('aria-pressed', String(selected));
     row.classList.toggle('current', active);
     row.disabled = !!pending;
-    const label = active ? 'في الخرج' : selected ? 'محدد' : drafts.has(index) || stateDrafts.get(index)?.size ? 'مسودة' : '';
+    const label = active ? element('program-label').textContent : selected ? 'محدد' : drafts.has(index) || stateDrafts.get(index)?.size ? 'مسودة' : '';
     if (row.lastChild.textContent !== label) row.lastChild.textContent = label;
   }
 }
@@ -107,6 +107,33 @@ function prepareRelative(direction) {
   const at=matches.findIndex(item=>item.index===selectedIndex());
   if (at>=0 && matches[at+direction]) prepare(matches[at+direction].index);
 }
+function preparationTarget(layer) {
+  const cue=cues[layer?.index];
+  if (pending || !cue || layer.uncertain || layer.layer!==cue.layer) return;
+  const design=designs[cue.file];
+  if (!design.catalog) return canPrepareRow(layer.index,design,layer) ? {} : undefined;
+  const slots=Object.entries(layer.slots??{}).filter(([id])=>!layer.slotId || id===layer.slotId);
+  if (slots.length!==1) return;
+  const [slotId,{stateId}]=slots[0];
+  const state=byState(design.catalog,slotId,stateId);
+  const key=JSON.stringify([layer.index,slotId,stateId]);
+  if (state && canPrepareRow(key,state,layer)) return {slotId,stateId};
+}
+// Deliberately separate from cue navigation: staging a guest never starts
+// playback, even when the operator has enabled automatic cue advancement.
+function prepareNext(layer) {
+  const target=preparationTarget(layer);
+  if (!target) return false;
+  output?.cancelReview();
+  reset();
+  switchList(cues[layer.index].list);
+  picker.value=String(layer.index);
+  select(target);
+  if (!prepareRow()) return false;
+  report('ready','عَدّل الصف الجديد ثم عاينه. العرض الحالي لم يتغيّر.');
+  return true;
+}
+prepareNext.available=layer=>!!preparationTarget(layer);
 function search() {
   const term = searchKey(element('find-cue').value.trim());
   matches = term ? entries.filter(item => item.key.includes(term)) : entries;
@@ -207,11 +234,11 @@ export function createStage(container) {
     }
     if (data.ok !== true || data.action !== command.action) return cut();
     clearTimeout(command.timer);
-    command.resolve({currentStep:data.currentStep, feedback:data.feedback});
+    command.resolve({currentStep:data.currentStep, feedback:data.feedback, startedAt:data.startedAt});
     command = undefined;
     if (data.action === 'stop') cut();
   }
-  function run(action, frameUrl, values, firstStep = false, expectedSlot) {
+  function run(action, frameUrl, values, firstStep = false, expectedSlot, start) {
     if (command || (!!port === (action === 'play'))) throw Error('Stage unavailable');
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID();
@@ -238,7 +265,7 @@ export function createStage(container) {
         }, { once: true });
         container.replaceChildren(frame);
       }
-      port.postMessage({ id, action, values, firstStep, expectedSlot });
+      port.postMessage({ id, action, values, firstStep, expectedSlot, start });
     });
   }
   return { run, cut };
@@ -341,7 +368,7 @@ function select(target) {
     saved??(state??design).fields.map(field=>fieldValue(state??cue,field)),cells=>{
       inputs=cells;
       refresh();
-    });
+    },prepareNext);
   refresh();
   report('ready', state && shown ? 'عاين الحالة المختارة قبل الإرسال' : 'جاهز للدخول');
 }
@@ -370,7 +397,10 @@ async function send(action) {
       if (!Number.isSafeInteger(step) || step<0 || step>=design.stepCount) throw Error('Invalid preview step');
       const info=liveState(design,shown,kind,command ? (shown ? command : command.payload) : values,result.feedback);
       if (command && !matchesTake(info,command.payload)) throw Error('Transition not confirmed');
-      shown={index,step,...info,...target,rowId:kind==='next'?shown.rowId:tableRow(),values:kind==='next' ? shown.values : values};
+      const confirmedStep = design.stepCount === 1 || !!target || result.currentStep !== undefined ||
+        (kind === 'update' && shown.confirmedStep);
+      shown={index,step,...info,...target,confirmedStep,startedAt:result.startedAt,
+        rowId:kind==='next'?shown.rowId:tableRow(),values:kind==='next' ? shown.values : values};
       report('playing', target ? 'معاينة · '+selectedState().name : design.stepCount>1 ?
         'معاينة · الخطوة '+(step+1)+' من '+design.stepCount : action === 'play' ? 'يظهر في المعاينة' : 'تحدّث النص في المعاينة');
     }
@@ -405,8 +435,8 @@ async function openControls() {
     const preserved=!historical && (slotId ? stateDrafts.get(index)?.has(draftKey(selectedState())) : drafts.has(index));
     if (!preserved) for (const { input, field } of inputs) input.value = values[field.key] ?? '';
     refresh();
-    report('ready',preserved ? 'احتفظنا بالمسودة المحلية.' : historical ? 'استُعيدت الحقول من السجل. المعاينة متوقفة والخرج لم يتغيّر.' :
-      'استُعيدت بيانات الخرج. المعاينة متوقفة.');
+    report('ready',preserved ? 'احتفظنا بالمسودة المحلية.' : historical ? 'استُعيدت الحقول من السجل. المعاينة متوقفة والعرض لم يتغيّر.' :
+      'استُعيدت بيانات الطبقة. المعاينة متوقفة.');
   }
   playlists = data.playlists;
   playlist.hidden = playlists.length === 1;
@@ -455,15 +485,15 @@ async function openControls() {
   };
   switchList(playlists[0]);
   if (data.output) {
-    output = (await import('./rehearsalChannel.mjs')).openChannel(cues, designs, restore, layers => {
+    output = (await import('./rehearsalChannel.mjs')).openChannel(cues, designs, restore, (layers,waiting) => {
       nowShowing = new Set(layers.map(item => item.index));
-      markActiveRows(layers);
+      markActiveRows(layers,waiting);
       markQueue();
     }, index=>{
       if (pending || !element('autoCue').checked || selectedIndex()!==index || shown?.index!==index || activeDesign().catalog ||
           inputs.some(({input,field})=>input.value.trim()!==(shown.values[field.key]??''))) return;
       prepareRelative(1);
-    });
+    },prepareNext);
     monitorEngine();
   }
   element('reset-fields').onclick = () => {

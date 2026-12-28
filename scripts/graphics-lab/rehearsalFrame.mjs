@@ -109,7 +109,7 @@ function checkAction(definitions, actionId, data) {
   }
 }
 
-async function control({ id, payload }, expectedSlot) {
+async function control({ id, payload }, expectedSlot, start) {
   if (!object(payload)) throw Error();
   const { slotId, stateId, data, groupId } = payload;
   // Studio rules and timers can change a lane while the operator is looking
@@ -160,7 +160,7 @@ async function control({ id, payload }, expectedSlot) {
     selection(slotId, stateId, data);
     if (id === 'transition.patch' && (!Object.keys(data).length || expectedSlot.stateId !== stateId)) throw Error();
   } else if (!['transition.out', 'transition.clear'].includes(id) || !only(payload, ['slotId'])) throw Error();
-  await player.action(id, payload);
+  await player.action(id, payload, id === 'transition.take' && start?.mode === 'preview' ? { skipAnimation:true } : {});
 }
 
 window.addEventListener('pagehide', () => { void player?.dispose().catch(() => {}); });
@@ -168,7 +168,7 @@ function connect(event) {
   if (event.source !== parent || event.origin !== host || event.data !== 'madar.rehearsal' || !event.ports[0]) return;
   window.removeEventListener('message', connect);
   const port = event.ports[0];
-  port.onmessage = async ({ data: { action, values, id, firstStep, expectedSlot } }) => {
+  port.onmessage = async ({ data: { action, values, id, firstStep, expectedSlot, start } }) => {
     try {
       let currentStep;
       if (action === 'play' && !player) {
@@ -185,8 +185,10 @@ function connect(event) {
           renderCharacteristics: { accessToPublicInternet: false }, data });
         const { width, height } = player.renderCharacteristics.resolution;
         container.style.maxWidth = (100 * width / height) + 'vh';
-        const goto = firstStep || catalog ? 0 : stepCount - 1;
-        currentStep = (await player.play({ goto, skipAnimation: false }))?.currentStep;
+        const skipAnimation = start?.mode === 'preview';
+        const goto = skipAnimation ? start.step : firstStep || catalog ? 0 : stepCount - 1;
+        if (!Number.isSafeInteger(goto) || goto < 0 || goto >= stepCount || (catalog && goto !== 0)) throw Error();
+        currentStep = (await player.play({ goto, skipAnimation }))?.currentStep;
         resetLoops();
         if (catalog && feedback().slots.some(slot => slot.status !== (data.slots[slot.slotId].stateId ? 'on' : 'off') ||
           (slot.stateId ?? '') !== data.slots[slot.slotId].stateId)) throw Error();
@@ -194,7 +196,7 @@ function connect(event) {
         port.postMessage({ id, action, ok: true, feedback: feedback() });
         return;
       } else if (action === 'control' && player) {
-        await control(values, expectedSlot);
+        await control(values, expectedSlot, start);
       } else if (action === 'next' && player && !catalog) {
         currentStep = (await player.next())?.currentStep;
         resetLoops();

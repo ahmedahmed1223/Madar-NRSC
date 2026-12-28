@@ -1,8 +1,10 @@
 // Only the trusted Windows controller has a row store. No edits here ever
 // invoke the output channel or change the signed package.
+import { stateData } from './operatorStates.mjs';
 const element=id=>document.getElementById(id);
 const tables=new Map();
-let current, editing, onSelect, busy=false, activeRows=new Set();
+const activeRows=new Map();
+let current, currentKey, editing, onSelect, busy=false;
 const maxRows=100;
 const desktop=window.madarLayout;
 const outstanding=new Map();
@@ -63,21 +65,54 @@ export async function restoreTables(playlists,restored) {
   element('rows-retry').onclick=()=>{ for (const table of [...failed]) void persist(table); };
   showSave();
 }
+function preparationBlock(key,source) {
+  const active=activeRows.get(key);
+  if (!active) return 'اختر القالب والمسار المعروضين أولًا.';
+  if (busy || active.waiting) return 'انتظر تأكيد العرض وانتهاء الأمر الحالي.';
+  if (active.uncertain || !stateData(source,active.values)) return 'تعذّر تأكيد بيانات العرض. افحص الطبقة أولًا.';
+  if (!source.fields.length) return 'لا توجد حقول قابلة للتحرير.';
+  if (tables.get(key)?.rows.length>=maxRows) return 'الجدول ممتلئ. الحد الأقصى 100 صف.';
+  return '';
+}
+export function canPrepareRow(key,source,layer) {
+  const active=activeRows.get(key);
+  return !!active && active.layer===layer.layer && active.revision===layer.revision &&
+    !preparationBlock(key,source);
+}
 function controls() {
   if (!current) return;
   const row=current.rows[current.selected];
   const locked=busy || !editing.fields.length;
+  const active=activeRows.get(currentKey);
+  const live=active && current.rows.find(item=>item.id===active.rowId);
+  const prepare=element('row-prepare');
+  if (prepare) {
+    const reason=preparationBlock(currentKey,editing);
+    prepare.disabled=!!reason;
+    prepare.title=reason || 'نسخ بيانات العرض المؤكدة إلى صف جديد دون تغيير الطبقة المعروضة';
+  }
   element('row-add').disabled=element('row-copy').disabled=locked || current.rows.length>=maxRows;
-  element('row-remove').disabled=locked || row.original || activeRows.has(row.id);
+  element('row-remove').disabled=locked || row.original || row===live;
   element('row-undo').hidden=!current.undo;
   element('row-undo').disabled=locked || current.rows.length>=maxRows;
-  element('row-count').textContent=editing.fields.length ? 'الصف '+(current.selected+1)+' من '+current.rows.length : '';
+  const confirmed=active && !active.uncertain && !active.waiting && active.values;
+  const changed=confirmed && live && editing.fields.some((field,i)=>
+    (live.values[i]??'').trim()!==(active.values[field.key]??''));
+  const label=!active ? 'الصف '+(current.selected+1)+' من '+current.rows.length :
+    !confirmed ? 'العرض غير مؤكّد · الصف '+(current.selected+1) :
+    (live?'المعروض '+(current.rows.indexOf(live)+1):'المعروض بلا رقم') +
+      (row!==live?' · المجهّز '+(current.selected+1):changed?' · تعديل محلي':'');
+  const count=element('row-count');
+  if (count.textContent!==label) count.textContent=label;
   for (const item of current.rows) {
-    const active=activeRows.has(item.id);
-    item.tr.classList.toggle('is-active',active);
+    const displayed=!!confirmed && item===live;
+    const prepared=!!confirmed && item===row && item!==live;
+    item.tr.classList.toggle('is-active',displayed);
+    item.tr.classList.toggle('is-prepared',prepared);
     item.tr.setAttribute('aria-selected',String(item===row));
     item.pick.disabled=busy;
-    item.pick.title=active?'هذا الصف في الخرج':'اختيار للتحرير والمعاينة';
+    item.pick.title=displayed ? changed?'صف العرض مع تعديلات محلية لم تُرسل':'هذا الصف معروض' :
+      prepared?'هذا الصف مجهّز للمعاينة':'اختيار للتحرير والمعاينة';
     for (const {input} of item.cells) input.disabled=busy;
   }
 }
@@ -208,10 +243,23 @@ function insert(copy,column=0) {
   update(column);
 }
 
-export function openTable(key,source,values,select) {
+// An edited local row can differ from the last confirmed output. Never use it
+// as the source, and never replace an earlier draft or a sibling slot.
+export function prepareRow() {
+  if (preparationBlock(currentKey,editing)) return false;
+  const active=activeRows.get(currentKey);
+  const values=editing.fields.map(field=>active.values[field.key]??'');
+  current.selected=current.rows.length;
+  current.rows.push({id:crypto.randomUUID(),values});
+  update(Math.max(0,editing.fields.findIndex(field=>field.key==='name')));
+  return true;
+}
+
+export function openTable(key,source,values,select,prepareNext) {
   element('paste-note').textContent='';
   element('fields').scrollLeft=0;
   editing=source;
+  currentKey=key;
   onSelect=select;
   current=tables.get(key);
   if (!current) {
@@ -225,6 +273,10 @@ export function openTable(key,source,values,select) {
     return [];
   }
   element('row-tools').hidden=false;
+  const prepare=element('row-prepare');
+  if (prepare) prepare.onclick=()=>{
+    if (!prepare.disabled) prepareNext?.(activeRows.get(currentKey));
+  };
   element('row-add').onclick=()=>insert(false);
   element('row-copy').onclick=()=>insert(true);
   element('row-remove').onclick=()=>{
@@ -264,7 +316,14 @@ export function syncTable(inputs,locked) {
 }
 export const tableRow=()=>current?.rows[current.selected].id;
 export const multiRow=()=>current?.rows.length>1;
-export function markActiveRows(layers) {
-  activeRows=new Set(layers.flatMap(layer=>[layer.rowId,...Object.values(layer.slots??{}).map(slot=>slot.rowId)]).filter(Boolean));
+export function markActiveRows(layers,waiting=false) {
+  activeRows.clear();
+  for (const layer of layers) {
+    if (!layer.slots) activeRows.set(layer.index,{...layer,waiting});
+    for (const [slotId,slot] of Object.entries(layer.slots??{})) {
+      const key=JSON.stringify([layer.index,slotId,slot.stateId]);
+      activeRows.set(key,{...layer,slotId,waiting,rowId:slot.rowId,values:slot.data});
+    }
+  }
   if (editing?.fields.length) controls();
 }

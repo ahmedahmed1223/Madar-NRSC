@@ -37,6 +37,7 @@ import {
   storyStatusError,
 } from '../../shared/bulletins';
 import { scheduledBulletinExists } from '../../shared/bulletinReadiness';
+import { isUpcomingStory } from '../../shared/bulletinAirProgress';
 import { dataStore } from '../dataStore';
 import { apiFetch } from '../http';
 import { RbacService } from '../rbacService';
@@ -446,7 +447,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
     setStored(COLLECTIONS.bulletins.storageKey, all.map((b) => (b.id === id ? { ...b, deletedAt: new Date().toISOString() } : b)));
   }
 
-  function saveBulletinStory(data: Partial<BulletinStory> & { bulletinId: string }, base?: EntityRow): BulletinStory {
+  function saveBulletinStory(data: Partial<BulletinStory> & { bulletinId: string }, base?: EntityRow, upcomingAirStartedAt?: string): BulletinStory {
     const all = getStored<BulletinStory[]>(COLLECTIONS.bulletinStories.storageKey, []);
     const now = new Date().toISOString();
     const me = deps.getCurrentUser();
@@ -456,6 +457,10 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const bulletin = getBulletins().find((b) => b.id === data.bulletinId);
     const actor = bulletinActor();
     const siblings = getBulletinStories(data.bulletinId);
+    if (upcomingAirStartedAt !== undefined && (!base || !data.id || !bulletin ||
+        !isUpcomingStory(bulletin, siblings, deps.getOnAirStates().find(s => s.id === bulletin.id), data.id, upcomingAirStartedAt))) {
+      throw new Error('تغيّر سير النشرة. لم يُطبّق التعديل. راجع الفقرة الحالية قبل المتابعة.');
+    }
     const next: BulletinStory = {
       ...(before || {
         rank: rankBetween(siblings[siblings.length - 1]?.rank),
@@ -490,7 +495,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
     next.approvals = approvals;
     if (next.status === 'APPROVED' && before?.status !== 'APPROVED') Object.assign(next, { approvedById: me.id, approvedByName: me.fullName, approvedAt: now });
     if (next.status !== 'APPROVED') Object.assign(next, { approvedById: undefined, approvedByName: undefined, approvedAt: undefined });
-    if (base) dataStore.queueVersionedRow({ ...base, d: next });
+    if (base) dataStore.queueVersionedRow({ ...base, d: next }, upcomingAirStartedAt);
     else {
       if (idx >= 0) all[idx] = next;
       else all.push(next);

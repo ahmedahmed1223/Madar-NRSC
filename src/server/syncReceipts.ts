@@ -11,5 +11,6 @@ export function syncReceiptKey(actorId: string, op: SyncOp): string | undefined 
 }
 
 export const syncReceiptDigest = (op: SyncOp) => createHash('sha256')
-  .update(JSON.stringify([op.c, op.id, op.op, op.baseV, op.p, op.d])).digest('hex');
+  .update(JSON.stringify([op.c, op.id, op.op, op.baseV, op.p, op.d,
+    ...(op.upcomingAirStartedAt === undefined ? [] : [op.upcomingAirStartedAt])])).digest('hex');
 export const syncReceiptExpiration = () => new Date(Date.now() + RECEIPT_WINDOW_MS).toISOString();

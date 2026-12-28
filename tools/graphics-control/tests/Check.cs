@@ -77,8 +77,26 @@ namespace MadarGraphics {
                 Require(rejected);
             }
         }
+        static void CheckTransparentLayer() {
+            // Reuse a deliberately contaminated, premultiplied surface just
+            // as the local output does. Do not instantiate or show a form.
+            using (var bitmap = new Bitmap(80,40,System.Drawing.Imaging.PixelFormat.Format32bppPArgb)) {
+                using (var g = Graphics.FromImage(bitmap)) g.Clear(Color.Magenta);
+                LocalOutput.PaintLayer(bitmap, (g,b,t) => {
+                    using (var ink = new SolidBrush(Color.FromArgb(128,0,255,255))) g.FillRectangle(ink,0,0,20,20);
+                },0);
+                var pixel = bitmap.GetPixel(10,10);
+                Require(pixel.A == 128 && pixel.R == 0 && pixel.G >= 254 && pixel.B >= 254);
+                Require(bitmap.GetPixel(60,30).ToArgb() == 0);
+                LocalOutput.PaintLayer(bitmap, (g,b,t) => g.FillRectangle(Brushes.Red,50,20,20,20),1);
+                Require(bitmap.GetPixel(10,10).ToArgb() == 0 && bitmap.GetPixel(60,30).ToArgb() == Color.Red.ToArgb());
+                LocalOutput.PaintLayer(bitmap, (g,b,t) => {},2);
+                for (int y=0; y<bitmap.Height; y++) for(int x=0; x<bitmap.Width; x++) Require(bitmap.GetPixel(x,y).ToArgb()==0);
+            }
+        }
         static void CheckBrowser(bool interactive) {
-            if (IntPtr.Size == 8) Require(System.Runtime.InteropServices.Marshal.SizeOf(typeof(NdiOutput.Video)) == 72);
+            CheckTransparentLayer();
+            if (!interactive && IntPtr.Size == 8) Require(System.Runtime.InteropServices.Marshal.SizeOf(typeof(NdiOutput.Video)) == 72);
             using (var engine = new FrameOutput(token => new BrowserOutput()))
             using (var browser = new WebClient { Proxy = null }) {
                 Require(SpinWait.SpinUntil(()=>engine.Ready,5000));
@@ -96,13 +114,43 @@ namespace MadarGraphics {
                     Require(bitmap.Width==1920 && bitmap.Height==1080 && bitmap.GetPixel(10,10).A==0 &&
                         bitmap.GetPixel(100,100).R==255 && bitmap.GetPixel(100,100).A==255);
                 }
-                if (interactive) { Console.WriteLine(url); Console.ReadLine(); }
+                if (interactive) {
+                    Console.WriteLine(url);
+                    Console.ReadLine();
+                    using (var blocked = new ManualResetEvent(false))
+                    using (var resume = new ManualResetEvent(false)) {
+                        int stall = 0;
+                        engine.Publish((g,rect,t) => {
+                            if (Volatile.Read(ref stall) != 0) { blocked.Set(); resume.WaitOne(10000); }
+                            using (var ink = new SolidBrush(Color.FromArgb(128,0,255,255)))
+                                g.FillRectangle(ink,1600,800,100,100);
+                        },0);
+                        Console.ReadLine();
+                        Volatile.Write(ref stall,1);
+                        Require(blocked.WaitOne(5000));
+                        Console.WriteLine("STALLED");
+                        Console.ReadLine();
+                        int beforeCut = engine.Sent;
+                        engine.Publish(null,0);
+                        resume.Set();
+                        Require(SpinWait.SpinUntil(() => engine.Sent > beforeCut,5000));
+                    }
+                }
                 engine.Publish(null,0);
                 Require(SpinWait.SpinUntil(()=>{
                     using (var stream=new MemoryStream(browser.DownloadData(url+"frame.png")))
                     using (var bitmap=new Bitmap(stream)) return bitmap.GetPixel(100,100).A==0;
                 },5000));
-                if (interactive) { Console.WriteLine("CLEARED"); Console.ReadLine(); }
+                if (interactive) {
+                    Console.WriteLine("CLEARED");
+                    Console.ReadLine();
+                    engine.Publish((g,rect,t) => g.FillRectangle(Brushes.Red,50,50,100,100),0);
+                    Console.ReadLine();
+                    engine.Publish(null,0);
+                    Console.ReadLine();
+                    engine.Publish((g,rect,t) => g.FillRectangle(Brushes.Red,50,50,100,100),0);
+                    Console.ReadLine();
+                }
             }
         }
         static FollowSession CheckFollow(Show show, string data) {

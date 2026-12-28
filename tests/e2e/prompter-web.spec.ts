@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import express from 'express';
+import JSZip from 'jszip';
 import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
 import { openBulletinTools, signIn, stationDay } from './helpers';
 import { browserBuildDir } from './buildDir';
@@ -120,8 +121,10 @@ test('mobile controls keep the prompter usable on blocked popup, missing install
     const windows = panel.getByRole('button', { name: /تنزيل.*ويندوز/ });
     if (existsSync(installer)) {
       const [download] = await Promise.all([page.waitForEvent('download'), windows.click()]);
-      expect(download.suggestedFilename()).toBe('MadarPrompter.exe');
-      expect((await readFile(await download.path())).equals(await readFile(installer))).toBe(true);
+      expect(download.suggestedFilename()).toBe('MadarPrompter-Portable.zip');
+      const archive = await JSZip.loadAsync(await readFile(await download.path()));
+      expect((await archive.file('MadarPrompter.exe')!.async('nodebuffer')).equals(await readFile(installer))).toBe(true);
+      expect(JSON.parse(await archive.file('madar-origin.json')!.async('text'))).toEqual({ version: 1, origin: new URL(page.url()).origin });
       await trigger.click();
     }
     await page.route('**/downloads/MadarPrompter.exe', route => route.fulfill({ contentType: 'text/html', body: '<html/>' }));

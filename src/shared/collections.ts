@@ -218,6 +218,8 @@ export interface SyncOp {
   requestId?: string;
   /** Version the client based its edit on; omitted for new rows. */
   baseV?: number;
+  /** A future-story edit is valid only while still upcoming in this live session. Never part of the story. */
+  upcomingAirStartedAt?: string;
 }
 
 export type SyncOpResult =

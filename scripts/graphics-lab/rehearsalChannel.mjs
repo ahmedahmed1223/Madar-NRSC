@@ -30,7 +30,7 @@ function setupHistory(cues, designs, restore) {
     events.hidden = button.hidden = !rows.length;
     status.textContent = !result?.ok ? 'تعذّر فتح السجل المشفّر. التشغيل متاح دون حفظ السجل.' :
       !rows.length ? 'لا توجد أوامر محفوظة لهذه الحزمة.' :
-      'سجل سابق لهذه الحزمة فقط. لا يصف الخرج الحالي، ولا تُعاد الأوامر.';
+      'سجل سابق لهذه الحزمة فقط. لا يصف العرض الحالي، ولا تُعاد الأوامر.';
     events.replaceChildren(...rows.map(row => new Option(
       (row.previous ? 'جلسة سابقة' : 'هذه الجلسة') + ' · ' + new Date(row.time).toLocaleString('ar') +
       ' · ' + labels[row.action] + (row.index == null ? '' : ' · الطبقة ' + row.layer + ' · الظهور ' + cues[row.index].order) +
@@ -44,10 +44,10 @@ function setupHistory(cues, designs, restore) {
   return busy => { blocked = busy; update(); };
 }
 
-export function openChannel(cues, designs, restore, markLayers, afterTake) {
+export function openChannel(cues, designs, restore, markLayers, afterTake, prepareNext) {
   const bus = openBus();
   const controller = crypto.randomUUID();
-  document.querySelector('.mode').textContent = 'المعاينة مستقلة عن الخرج';
+  const badge = document.querySelector('.mode');
   const panel = document.getElementById('program');
   panel.hidden = false;
   const status = document.getElementById('program-state');
@@ -59,6 +59,10 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
   const groups = el('loop-group');
   const tools = el('tool-select');
   const preference=el('confirmTakes');
+  const mode=el('take-mode');
+  const strip=el('layer-strip');
+  const layerControls=new Map();
+  let route;
   let selected, loopRevision, renderedSlots;
   let toolKey, toolList=[], toolInputs=[];
   let target, lease, lastSeen, pending, current, preview, reviewed, problem, reconciling, transition, previewBusy;
@@ -180,26 +184,130 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
       (design.catalog ? ' · مسارات نشطة '+item.feedback.slots.filter(slot=>slot.stateId).length :
         ' · الخطوة ' + (item.step + 1) + ' من ' + design.stepCount);
   }
+  // Keep each shortcut tied to the layer the operator actually saw, including
+  // its revision. Selection alone must never recall a cue or replace PVW.
+  function pickLayer(item) {
+    current=item;
+    reviewed=null;
+    refresh();
+  }
+  function forPreparation(item) {
+    return selected?.index===item.index ? {...item,slotId:selected.slotId} : item;
+  }
+  function canUpdate(item) {
+    const design=designs[cues[item.index].file];
+    return !item.uncertain && !design.catalog && !!design.fields.length &&
+      preview?.index===item.index && !previewBusy;
+  }
+  function quickAction(version,action) {
+    if (!target || pending || transition || reviewed) return;
+    if (performance.now()-lastSeen>stale) return disconnected();
+    const item=layers.find(candidate=>candidate.layer===version.layer &&
+      candidate.index===version.index && candidate.revision===version.revision);
+    if (!item) return;
+    if (action==='select') return pickLayer(item);
+    if (action==='prepare') {
+      if (!route || item.uncertain || previewBusy || !prepareNext?.available(forPreparation(item))) return;
+      // This is PVW-only. Do not retarget the selected output's main controls.
+      return prepareNext(forPreparation(item));
+    }
+    if (action==='update' && (!route || !canUpdate(item))) return;
+    if (!['update','stop','cut'].includes(action)) return;
+    current=item;
+    send(action);
+  }
+  function renderLayerStrip(busy) {
+    const singleScene=layers.length===1 && designs[cues[layers[0].index].file].catalog;
+    strip.hidden=!layers.length || !!singleScene;
+    for (const [id,entry] of layerControls) {
+      if (strip.hidden || !layers.some(item=>item.layer===id && item.revision===entry.revision)) {
+        entry.node.remove();
+        layerControls.delete(id);
+      }
+    }
+    if (strip.hidden) return;
+    for (const [position,item] of layers.entries()) {
+      const cue=cues[item.index], design=designs[cue.file];
+      const label='الطبقة '+item.layer+' · '+design.name;
+      let entry=layerControls.get(item.layer);
+      if (!entry) {
+        const node=el('layer-controls').content.firstElementChild.cloneNode(true);
+        const actions={};
+        node.dataset.layer=String(item.layer);
+        node.setAttribute('aria-label',label);
+        node.querySelector('.layer-number').textContent=String(item.layer);
+        node.querySelector('strong').textContent=design.name;
+        const labels={
+          select:'تحديد '+label+' دون تغيير المعاينة',
+          prepare:'تجهيز الصف التالي من '+label+' في المحرّر',
+          update:'تحديث '+label+' من المعاينة دون إعادة الدخول',
+          stop:'خروج تدريجي من '+label+' فقط',
+          cut:'قطع فوري على '+label+' فقط'
+        };
+        for (const control of node.querySelectorAll('[data-layer-action]')) {
+          const action=control.dataset.layerAction;
+          control.setAttribute('aria-label',labels[action]);
+          control.title=labels[action];
+          control.onclick=()=>{ if (!control.disabled) quickAction(item,action); };
+          actions[action]=control;
+        }
+        entry={node,actions,revision:item.revision};
+        layerControls.set(item.layer,entry);
+        strip.insertBefore(node,strip.children[position] ?? null);
+      }
+      const {node,actions}=entry;
+      const fields=item.values??{};
+      const important=['name','guest','headline','title'].find(key=>fields[key]);
+      const copy=important ? [fields[important],...Object.entries(fields).filter(([key])=>key!==important).map(([,v])=>v)] :
+        Object.values(fields);
+      const detail=item.uncertain?'الحالة غير مؤكّدة':!route?'تحقّق من الإشارة':
+        copy.filter(Boolean).join(' · ') || summary(item);
+      const caption=node.querySelector('small');
+      if (caption.textContent!==detail) caption.textContent=detail;
+      actions.select.title=label+' — '+detail;
+      const focused=current?.layer===item.layer;
+      node.classList.toggle('selected',focused);
+      node.classList.toggle('uncertain',!!item.uncertain || !route);
+      actions.select.setAttribute('aria-pressed',String(focused));
+      const locked=busy || !!reviewed;
+      actions.stop.disabled=actions.cut.disabled=actions.select.disabled=locked;
+      actions.prepare.hidden=!prepareNext || (!design.catalog && !design.fields.length);
+      actions.prepare.disabled=locked || !route || !!previewBusy || !!item.uncertain ||
+        !prepareNext?.available(forPreparation(item));
+      actions.prepare.title=actions.prepare.disabled && design.catalog ?
+        'اختر مسارًا معروضًا له حقول قابلة للتعديل' : actions.prepare.getAttribute('aria-label');
+      actions.update.hidden=!!design.catalog || !design.fields.length;
+      actions.update.disabled=locked || !route || !canUpdate(item);
+      actions.update.title=actions.update.disabled ? 'عاين بيانات هذا الظهور أولًا وتحقّق من جاهزية الإشارة' :
+        actions.update.getAttribute('aria-label');
+    }
+  }
   function refresh() {
     const cue = current && cues[current.index];
-    const waiting = !target || !!pending || !!transition;
+    const busy = !target || !!pending || !!transition;
+    const waiting = busy || !route;
+    const live = route?.startsWith('live:');
+    panel.dataset.route = !route ? 'unknown' : live ? 'live' : 'local';
+    el('program-label').textContent = !route ? 'بانتظار الإشارة' : live ? 'على الهواء' : 'محاكاة الهواء';
+    badge.textContent = !route ? 'حالة الجهاز غير مؤكّدة' : live ? 'LIVE · الإرسال مفعّل' : 'معاينة محلية';
     const design=cue && designs[cue.file];
     history?.(waiting || !!previewBusy || !!reviewed);
     const conflict = occupied();
     const focus = transition ?? current;
-    const revision = layerRevision(layers) + '/' + (transition?.revision ?? '');
+    const revision = layerRevision(layers) + '/' + (transition?.revision ?? '') + '/' + route + '/' + !!pending;
     // Preserve focus and the open native menu during the stage heartbeat.
     if (displayed !== revision) {
       displayed = revision;
-      markLayers(layers);
+      markLayers(layers, !route || busy);
       picker.replaceChildren(...layers.map(item => new Option(summary(item), String(item.layer))));
       if (transition && !layers.some(item => item.layer === transition.layer)) {
         picker.add(new Option('الطبقة ' + transition.layer + ' · قيد التنفيذ', String(transition.layer)));
       }
     }
+    renderLayerStrip(busy);
     document.getElementById('output-layers').hidden = !focus || (!!design?.catalog && layers.length===1 && !transition);
     if (focus) picker.value = String(focus.layer);
-    picker.disabled = waiting;
+    picker.disabled = busy;
     document.getElementById('layer-details').textContent = transition ?
       'القطع الفوري يلغي الأمر ويزيل الطبقة ' + transition.layer + ' وحدها.' :
       cue ? 'القصة ' + cue.storyId + ' · ' + Object.values(current.values).join(' · ') : '';
@@ -211,15 +319,32 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
       lane.blockWhileActive.some(id=>replacing && bySlot(current,id)));
     phaseControls(design,waiting);
     showTools(design,waiting);
-    button('play').disabled = waiting || (!!conflict && !replacing) || !preview || !!reviewed || !!dependency ||
-      (replacing && !!current.uncertain);
-    button('play').textContent=lane ? (replacing && bySlot(current,state.slotId)?.stateId===state.stateId ? 'تحديث ' :
-      replacing && bySlot(current,state.slotId) ? 'تبديل ' : 'دخول ') + lane.name :
-      'إرسال إلى نافذة الخرج';
-    button('play').title=preview ? 'الطبقة '+cues[preview.index].layer+' · F5' : 'عاين العنصر أولًا';
+    const patch = replacing && bySlot(current,state.slotId)?.stateId===state.stateId;
+    const sameCue = conflict && conflict.index===preview.index && !replacing;
+    const native = preview && designs[cues[preview.index].file].kind === 'madar';
+    const take = mode.value === 'preview';
+    mode.hidden = !!patch;
+    mode.disabled = !!pending || !!transition || !!previewBusy;
+    const unavailable = !route ? 'بانتظار تأكيد جاهزية العرض.' :
+      !preview ? 'عاين الصف والبيانات الحالية أولًا.' :
+      sameCue && canUpdate(conflict) ? 'حدّث الطبقة '+conflict.layer+' من شريط الطبقات لتطبيق المعاينة دون إعادة الدخول.' :
+      conflict && !replacing ? 'الطبقة '+conflict.layer+' مشغولة. أوقف ظهورها قبل إرسال البديل.' :
+      dependency ? 'راجع المسارات المطلوبة والمتعارضة قبل دخول هذه الحالة.' :
+      replacing && current.uncertain ? 'حالة المسار غير مؤكّدة.' :
+      !patch && take && !preview.confirmedStep ? 'لم يؤكّد القالب خطوة المعاينة. اختر التشغيل من البداية.' : '';
+    const description = !preview ? '' : patch ? 'تحديث المسار دون إعادة الدخول' :
+      !take ? 'تشغيل من البداية مع حركة الدخول' :
+      native ? 'متابعة توقيت المعاينة والبيانات الحالية' :
+      lane ? 'نقل الحالة المعاينة للمسار المحدد فقط' :
+      'نقل بيانات المعاينة والخطوة '+(preview.step+1)+' دون إعادة الدخول. تبدأ الحلقات بتوقيت جديد';
+    el('take-hint').textContent = unavailable || 'الطبقة '+cues[preview.index].layer+' · '+(lane ? lane.name+' · ' : '')+description;
+    button('play').disabled = waiting || !!unavailable || !!previewBusy || !!reviewed;
+    button('play').textContent=patch ? 'تحديث '+lane.name : !route ? 'عرض' : live ? 'عرض على الهواء' : 'عرض في المحاكاة';
+    button('play').title=el('take-hint').textContent+(button('play').disabled ? '' : ' · F5');
     button('update').hidden=!!design?.catalog;
     button('next').hidden=!!design?.catalog;
-    button('update').disabled = waiting || !cue || preview?.index !== current.index || !design.fields.length;
+    button('update').disabled = waiting || !!reviewed || !cue || !canUpdate(current);
+    button('update').title=cue ? 'تحديث الطبقة '+cue.layer+' من بيانات المعاينة المطابقة' : '';
     button('next').disabled = waiting || !cue || current.step + 1 >= designs[cue.file].stepCount;
     const steps=el('program-step');
     el('step-nav').hidden=!cue || !!design.catalog || design.stepCount<2;
@@ -232,12 +357,12 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
     }
     steps.disabled=waiting || el('step-nav').hidden || !!current?.uncertain || !!reviewed;
     el('go-step').disabled=steps.disabled || steps.value===String(current?.step);
-    button('stop').disabled = waiting || !cue;
+    button('stop').disabled = busy || !cue;
     button('stop').textContent=design?.catalog ? 'خروج الطبقة '+cue.layer : 'خروج تدريجي';
     button('cut').textContent=design?.catalog ? 'قطع الطبقة '+cue.layer : 'قطع فوري';
     button('cut').disabled = !target || !!pending?.cutting || (!cue && !transition);
     button('cut').title = focus ? 'قطع الطبقة ' + focus.layer + ' وحدها' : '';
-    button('cut-all').disabled = waiting || !layers.length || !!reviewed;
+    button('cut-all').disabled = busy || !layers.length || !!reviewed;
     const openingReview = review.hidden && !!reviewed;
     review.hidden = !reviewed;
     button('confirm').textContent = reviewed?.action === 'cut-all' ? 'تأكيد قطع جميع الطبقات' : 'تأكيد الإرسال';
@@ -247,18 +372,18 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
       button('cancel').focus({ preventScroll: true });
       review.scrollIntoView({ block: 'nearest' });
     }
-    const collision = conflict && !replacing ?
+    const collision = conflict && !replacing && !sameCue ?
       'الطبقة ' + conflict.layer + ' مشغولة. أوقف ظهورها قبل إرسال البديل. ' : '';
-    status.textContent = problem || (!target ? 'بانتظار نافذة الخرج' : transition ?
-      'بانتظار تأكيد الطبقة ' + transition.layer + '…' : pending ? 'بانتظار تأكيد نافذة الخرج…' :
+    status.textContent = problem || (!target ? 'بانتظار نافذة العرض' : transition ?
+      'بانتظار تأكيد الطبقة ' + transition.layer + '…' : pending ? 'بانتظار تأكيد نافذة العرض…' :
       dependency ? 'راجع المسارات المطلوبة والمتعارضة قبل دخول هذه الحالة.' :
-      current?.uncertain ? 'حالة الطبقة غير مؤكدة. تحقّق من الخرج قبل المتابعة.' :
-      cue ? collision + summary(current) : 'نافذة الخرج فارغة. عاين الظهور أولًا ثم أرسله.');
+      current?.uncertain ? 'حالة الطبقة غير مؤكدة. تحقّق من العرض قبل المتابعة.' :
+      cue ? collision + summary(current) : 'نافذة العرض فارغة. عاين الظهور أولًا ثم أرسله.');
   }
   function disconnected() {
-    target = lease = current = pending = reviewed = transition = undefined;
+    target = lease = current = pending = reviewed = transition = route = undefined;
     layers = [];
-    problem = 'انقطع الاتصال بنافذة الخرج. تحقّق منها قبل إعادة الإرسال.';
+    problem = 'انقطع الاتصال بنافذة العرض. تحقّق منها قبل إعادة الإرسال.';
     refresh();
   }
   bus.onmessage = ({ data }) => {
@@ -275,6 +400,11 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
     }
     target = data.stageId;
     lastSeen = performance.now();
+    if (route !== data.route) {
+      route = data.route;
+      reviewed = undefined;
+      refresh();
+    }
     if (data.ack && data.ack !== pending?.id) return;
     if (pending && !data.ack) return;
     const took = data.ok && pending?.action==='play' && pending.preview===preview ? pending.index : null;
@@ -290,7 +420,7 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
       if (current) restore(current);
     }
     if (data.ok === false || data.state === 'error') {
-      problem = 'تعذّر تأكيد الأمر في نافذة الخرج. راجع النافذة قبل المتابعة.';
+      problem = 'تعذّر تأكيد الأمر في نافذة العرض. راجع النافذة قبل المتابعة.';
     } else if (data.ok || !current) problem = '';
     refresh();
     if (took!=null) afterTake(took);
@@ -304,21 +434,22 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
     const layer = cues[index]?.layer;
     if (action==='control' && !validControl(designs[cues[index].file],current,command)) return;
     const revision = action === 'cut-all' ? reviewed.revision : subject?.revision;
+    const entering = action === 'play' || action === 'control' && command?.id === 'transition.take';
+    const start = entering ? mode.value === 'preview' ?
+      {mode:'preview',step:preview.slotId ? 0 : preview.step,startedAt:preview.startedAt} :
+      {mode:'restart',step:0} : undefined;
     problem = '';
     const cutting = action === 'cut' || action === 'cut-all';
     pending = { id, action, index, preview, cutting, time: performance.now() };
     transition = cutting || action === 'release' ? undefined : { index, layer, revision: id };
     bus.postMessage({ controller, target, lease, sequence: ++sequence, time: Date.now(), id, action, index, layer, revision,
-      rowId:preview?.rowId,
+      rowId:preview?.rowId, route, start,
       values: action==='control' || action==='goto' ? command : action === 'play' || action === 'update' ? targetState() || preview.values : undefined });
     reviewed = null;
     refresh();
   }
-  picker.onchange = () => {
-    current = layers.find(item => String(item.layer) === picker.value);
-    reviewed = null;
-    refresh();
-  };
+  picker.onchange = () => pickLayer(layers.find(item => String(item.layer) === picker.value));
+  mode.onchange=()=>{ reviewed=null; refresh(); };
   el('program-step').onchange=refresh;
   el('go-step').onclick=()=>{
     if (!el('go-step').disabled) send('goto',{step:Number(el('program-step').value)});
@@ -329,7 +460,7 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
   };
   function execute(action,command,message) {
     if (preference.checked) {
-      reviewed={action,command,preview,revision:layerRevision(layers)};
+      reviewed={action,command,preview,mode:mode.value,route,revision:layerRevision(layers)};
       el('review-message').textContent=message;
       refresh();
     } else send(action,command);
@@ -341,9 +472,10 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
       if (!state || current!==occupied() || current.index!==preview.index) return;
       const catalog=designs[cues[current.index].file].catalog;
       const command=transitionTarget(catalog,current,state.slotId,state.stateId,state.data);
-      execute('control',command,button('play').textContent+' · '+byState(catalog,state.slotId,state.stateId).name+'؟');
-    } else execute('play',null,'إرسال الظهور ' + cues[preview.index].order +
-      ' على الطبقة ' + cues[preview.index].layer + ' من الخطوة الأولى إلى نافذة الخرج؟ قد يصل إلى مخرج متصل.');
+      execute('control',command,button('play').textContent+' · '+byState(catalog,state.slotId,state.stateId).name+
+        ' · '+el('take-hint').textContent+'؟');
+    } else execute('play',null,button('play').textContent+' · الظهور '+cues[preview.index].order+
+      ' · '+el('take-hint').textContent+'؟');
   };
   for (const operation of ['out','clear']) el('slot-'+operation).onclick=()=>{
     const slot=selectedSlot();
@@ -365,13 +497,14 @@ export function openChannel(cues, designs, restore, markLayers, afterTake) {
   };
   button('cut-all').onclick = () => {
     reviewed = { action: 'cut-all', revision: layerRevision(layers) };
-    document.getElementById('review-message').textContent = 'قطع جميع طبقات الخرج فورًا؟ الطبقات النشطة هي ' +
+    document.getElementById('review-message').textContent = 'قطع جميع الطبقات المعروضة فورًا؟ الطبقات النشطة هي ' +
       layers.map(item => item.layer).join('، ') + '.';
     refresh();
   };
   button('confirm').onclick = () => {
     if (!reviewed || reviewed.revision !== layerRevision(layers)) return;
     if (reviewed.action === 'cut-all') send('cut-all');
+    else if (reviewed.mode!==mode.value || !route || route!==reviewed.route) { reviewed=null; refresh(); }
     else if (reviewed.action==='control' && reviewed.preview===preview) send('control',reviewed.command);
     else if (reviewed.preview === preview && !occupied()) send('play');
   };

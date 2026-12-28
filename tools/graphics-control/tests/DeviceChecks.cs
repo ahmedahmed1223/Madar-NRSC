@@ -85,8 +85,77 @@ namespace MadarGraphics
             }
         }
 
+        internal static Task ReadyResponse(TcpListener server,int code,string body,string type="application/json")
+        {
+            return Task.Run(delegate {
+                using (var peer=server.AcceptTcpClient())
+                using (var stream=peer.GetStream())
+                using (var reader=new StreamReader(stream,Encoding.ASCII))
+                {
+                    peer.ReceiveTimeout=4000;
+                    Require(reader.ReadLine()=="GET /api/ready HTTP/1.1");
+                    string header;
+                    while (!String.IsNullOrEmpty(header=reader.ReadLine()))
+                    {
+                        string key=header.Split(':')[0].ToLowerInvariant();
+                        Require(key!="cookie" && key!="authorization" && key!="content-length" &&
+                            key!="proxy-authorization" && key!="x-nrcs-client" && key!="transfer-encoding");
+                    }
+                    string redirect=code==302 ? "Location: /unexpected\r\n" : "";
+                    var bytes=Encoding.ASCII.GetBytes("HTTP/1.1 "+code+" Synthetic\r\n"+redirect+
+                        "Content-Type: "+type+"\r\nConnection: close\r\nContent-Length: "+body.Length+"\r\n\r\n"+body);
+                    stream.Write(bytes,0,bytes.Length);
+                }
+            });
+        }
+
+        internal static void CheckReadiness(string sample)
+        {
+            var server=new TcpListener(IPAddress.Loopback,0);
+            server.Start();
+            try
+            {
+                var origin=new Uri("http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port);
+                string ready="{\"status\":\"ready\",\"database\":true}";
+                Func<int,string,string,ServerProbe.Result> probe=(code,body,type)=>{
+                    var request=new ServerProbe(origin);
+                    Require(!server.Pending());
+                    var sent=ReadyResponse(server,code,body,type);
+                    var result=request.Check();
+                    sent.GetAwaiter().GetResult();
+                    Require(!server.Pending());
+                    return result;
+                };
+                Require(probe(200,ready,"application/json; charset=utf-8")==ServerProbe.Result.Ready);
+                Require(probe(200,ready,"text/html")==ServerProbe.Result.Unexpected);
+                Require(probe(200,"{\"status\":\"ready\",\"database\":false}","application/json")==ServerProbe.Result.Unexpected);
+                Require(probe(200,"{\"status\":\"ready\"}","application/json")==ServerProbe.Result.Unexpected);
+                Require(probe(503,"{\"status\":\"unavailable\",\"database\":false}","application/json")==ServerProbe.Result.Unavailable);
+                Require(probe(302,ready,"application/json")==ServerProbe.Result.Redirect);
+                Require(probe(200,ready+new string(' ',4096),"application/json")==ServerProbe.Result.Unexpected);
+                var connection=new DeviceConnection(DeviceProfile.Create(origin,true));
+                Require(!connection.LastConfirmed.HasValue);
+                connection.Observe(200,Show.Parse(File.ReadAllText(sample)));
+                var confirmed=connection.LastConfirmed;
+                Require(confirmed.HasValue && connection.Connected);
+                Require(connection.Describe(connection.Message,confirmed.Value.AddSeconds(31)).Contains("قديمة"));
+                Require(!connection.Describe(connection.Message,confirmed.Value.AddSeconds(20)).Contains("قديمة"));
+                connection.Observe(-1,null);
+                Require(connection.Offline && connection.LastConfirmed==confirmed && !connection.Connected);
+                Require(connection.Describe(connection.Message,DateTime.UtcNow).Contains("محلية"));
+                connection.Observe(403,null);
+                Require(!connection.Connected && !connection.Offline && connection.Latest==null);
+                Require(connection.Describe(connection.Message,DateTime.UtcNow).Contains("صلاحية"));
+                using (var window=new ControlWindow()) window.CheckDeviceSettings(server,origin,ready);
+                Require(!server.Pending());
+            }
+            finally { server.Stop(); }
+            Console.WriteLine("PASS anonymous readiness, no redirects or credentials, pairing and offline states, isolated settings");
+        }
+
         private static void RunIsolated(string sample)
         {
+            CheckReadiness(sample);
             Uri origin;
             foreach (var valid in new[] { "https://madar.example.org", "https://192.168.1.2:9443/", "https://[2001:db8::2]",
                 "http://localhost:3010","http://127.0.0.1:3010","http://[::1]:3010" })
@@ -149,6 +218,29 @@ namespace MadarGraphics
 
     public sealed partial class ControlWindow
     {
+        internal void CheckDeviceSettings(TcpListener server,Uri origin,string ready)
+        {
+            using (var dialog=DeviceDialog())
+            {
+                var address=(TextBox)FindControl(dialog,c=>c.AccessibleName=="عنوان خادم مدار");
+                var enabled=(CheckBox)FindControl(dialog,c=>c is CheckBox);
+                var probe=(Button)FindControl(dialog,c=>c.Text=="فحص الخادم");
+                var sync=(Button)FindControl(dialog,c=>c.Text=="مزامنة الآن");
+                var hint=(Label)FindControl(dialog,c=>c.AccessibleName=="نتيجة فحص الخادم");
+                DeviceChecks.Require(!enabled.Checked && !probe.Enabled && !sync.Enabled);
+                address.Text=origin.AbsoluteUri;
+                DeviceChecks.Require(probe.Enabled && !sync.Enabled && !server.Pending());
+                var sent=DeviceChecks.ReadyResponse(server,200,ready);
+                typeof(Button).GetMethod("OnClick",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(probe,new object[]{EventArgs.Empty});
+                DeviceChecks.Until(()=>sent.IsCompleted && probe.Enabled);
+                sent.GetAwaiter().GetResult();
+                DeviceChecks.Require(hint.Text.Contains("الخادم جاهز") && device==null && loaded==null && !Active);
+                address.Text=origin.AbsoluteUri+"private";
+                DeviceChecks.Require(!probe.Enabled && !hint.Text.Contains("الخادم جاهز"));
+            }
+        }
+
         internal void CheckInitialSync(Task first,TcpListener server,DeviceProfile profile,string data,string sample)
         {
             DeviceChecks.Until(()=>first.IsCompleted && device!=null && !device.Busy && deviceTimer.Enabled);

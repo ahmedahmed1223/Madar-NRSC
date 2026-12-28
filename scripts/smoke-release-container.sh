@@ -45,7 +45,10 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 10.3.1 ]]; then
+  if [[ "$RELEASE_VERSION" == 10.4.0 ]]; then
+    pinned_tag="v10.3.1"
+    pinned_commit="fc7452d1000477f08003e95a7fa25232861ffafc"
+  elif [[ "$RELEASE_VERSION" == 10.3.1 ]]; then
     pinned_tag="v10.3.0"
     pinned_commit="b17cb9f945a144a99a7b846ad150b881cc4ea426"
   elif [[ "$RELEASE_VERSION" == 10.3.0 ]]; then
@@ -212,6 +215,7 @@ done
 curl -fsS "$endpoint/news" >/dev/null
 curl -fsS "$endpoint/offline-air.html" >/dev/null
 curl -fsS "$endpoint/prompter/index.html" | grep -F 'src="./app.js"' >/dev/null
+curl -fsS "$endpoint/prompter/prompter.svg" | cmp - public/prompter/prompter.svg
 curl -fsS "$endpoint/downloads/MadarPrompter.exe" | node -e '
   const exe = require("node:fs").readFileSync(0);
   if (exe.length < 64 || exe.readUInt16BE(0) !== 0x4d5a ||

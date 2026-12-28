@@ -30,6 +30,7 @@ import {
   FolderGit2,
   Flame,
   MonitorPlay,
+  MonitorUp,
   BookOpen,
   BookOpenText,
   ArrowLeftRight,
@@ -132,7 +133,7 @@ export interface SidebarProps {
   };
 }
 
-const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'media-storage', 'media-archive', 'media-projects', ...GRAPHICS_ROUTES, 'help']);
+const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'media-storage', 'media-archive', 'media-projects', ...GRAPHICS_ROUTES, 'help']);
 
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
@@ -297,6 +298,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     guests: { id: 'guests', label: 'الضيوف', icon: Users, badge: null },
     'on-air': { id: 'on-air', label: 'وضع الهواء', icon: Radio, badge: liveCount > 0 ? 'مباشر' : null, badgeColor: ON_AIR, count: liveCount },
     'studio-screen': { id: 'studio-screen', label: 'شاشة الاستديو', icon: MonitorPlay, badge: null },
+    'prompter-control': { id: 'prompter-control', label: 'ملقّن مدار', icon: MonitorUp, badge: null },
     wallboard: { id: 'wallboard', label: 'شاشة غرفة الأخبار', icon: MonitorPlay, badge: null },
     media: { id: 'media', label: 'مكتبة الوسائط', icon: ImageIcon, badge: null },
     'media-storage': { id: 'media-storage', label: 'مجلدات التخزين', icon: Archive, badge: null },

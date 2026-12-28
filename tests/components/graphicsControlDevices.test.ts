@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GraphicsControlDevices } from '../../src/components/media/GraphicsControlDevices';
 import { assignGraphicsDevice, canManageGraphicsDevices, deviceTransportAllowed, listGraphicsDevices,
-  registerGraphicsDevice, revokeGraphicsDevice, setGraphicsCatalogAccess, type GraphicsDevice } from '../../src/services/graphicsControlDevices';
+  registerGraphicsDevice, revokeGraphicsDevice, setGraphicsCatalogAccess, setStudioAccess, type GraphicsDevice } from '../../src/services/graphicsControlDevices';
 import { RbacService } from '../../src/services/rbacService';
 import type { User } from '../../src/types';
 
@@ -99,4 +99,22 @@ it('changes catalog access explicitly on the selected device revision only', asy
   expect(fetch.mock.calls[0][0]).toBe(root + '/dev/catalog-access');
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ revision: device.revision, allowCatalog: true });
   await expect(setGraphicsCatalogAccess(updated, false, signal)).rejects.toThrow('التصفّح');
+});
+
+it('saves the two studio grants together without writing catalog access, and refuses an unrelated or stale reply', async () => {
+  const before = { ...device, allowCatalog: true };
+  const after = { ...before, revision: 3, allowPrompter: true, allowOgraf: false };
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ items: [before] }))
+    .mockResolvedValueOnce(Response.json({ device: after })).mockResolvedValueOnce(Response.json({ items: [after] }));
+  vi.stubGlobal('fetch', fetch);
+  expect(await listGraphicsDevices(signal)).toEqual([before]);
+  expect(await setStudioAccess(before, true, false, signal)).toEqual(after);
+  expect(await listGraphicsDevices(signal)).toEqual([after]);
+  expect(fetch.mock.calls[1][0]).toBe(root + '/dev/studio-access');
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ revision: 2, allowPrompter: true, allowOgraf: false });
+  for (const patch of [{ id: 'other' }, { revision: 2 }, { fingerprint: 'f'.repeat(64) }, { allowOgraf: true },
+    { allowPrompter: false }, { allowCatalog: false }]) {
+    fetch.mockResolvedValueOnce(Response.json({ device: { ...after, ...patch } }));
+    await expect(setStudioAccess(before, true, false, signal)).rejects.toThrow('صلاحيات الجهاز');
+  }
 });

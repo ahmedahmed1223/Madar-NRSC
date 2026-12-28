@@ -7,7 +7,7 @@ import { authClient } from '../../services/authClient';
 import { ApiError } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { assignGraphicsDevice, canManageGraphicsDevices, deviceTransportAllowed, listGraphicsDevices,
-  registerGraphicsDevice, revokeGraphicsDevice, setGraphicsCatalogAccess, type GraphicsDevice } from '../../services/graphicsControlDevices';
+  registerGraphicsDevice, revokeGraphicsDevice, setGraphicsCatalogAccess, setStudioAccess, type GraphicsDevice } from '../../services/graphicsControlDevices';
 import { readOgrafPreview } from '../bulletins/OgrafReadinessPanel';
 import { rundownTimingIssue, selectOgrafStories } from '../bulletins/ografRundownReadiness';
 import { Badge } from '../common/Badge';
@@ -24,6 +24,35 @@ export function GraphicsControlDevices(props: Props) {
   const user = props.user ?? (authClient.getSession() ? apiService.getCurrentUser() : undefined);
   if (!user || !canManageGraphicsDevices(user)) return null;
   return <Devices key={JSON.stringify([user.id, user.stationId, user.departmentId])} {...props} />;
+}
+
+function StudioAccess({ device, disabled, onSave }: {
+  device: GraphicsDevice; disabled: boolean; onSave: (prompter: boolean, ograf: boolean) => void;
+}) {
+  const [prompter, setPrompter] = useState(!!device.allowPrompter);
+  const [ograf, setOgraf] = useState(!!device.allowOgraf);
+  const changed = prompter !== !!device.allowPrompter || ograf !== !!device.allowOgraf;
+  return <fieldset disabled={disabled} className="min-w-0 space-y-2 rounded-xl border border-slate-200 bg-slate-50 px-3 pb-3">
+    <legend className="px-1 font-bold">صلاحيات قراءة جهاز الاستديو</legend>
+    <p className={hint}>تستخدم الأداتان البصمة نفسها من <bdi dir="ltr">MadarGraphics.exe</bdi>. اختر أداة واحدة أو كلتيهما دون تغيير تصفّح قوائم الجرافيك.</p>
+    <div className="grid min-w-0 gap-2 @md:grid-cols-2">
+      <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+        <input type="checkbox" className="size-4 shrink-0" aria-label="ملقّن مدار" checked={prompter}
+          onChange={event => setPrompter(event.target.checked)} />
+        <span><b className="block">ملقّن مدار</b><span className={hint}>قراءة النصوص المعتمدة</span></span>
+      </label>
+      <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+        <input type="checkbox" className="size-4 shrink-0" aria-label="كنترول OGraf" checked={ograf}
+          onChange={event => setOgraf(event.target.checked)} />
+        <span><b className="block">كنترول <bdi>OGraf</bdi></b><span className={hint}>قراءة قوائم الجرافيك المعتمد</span></span>
+      </label>
+    </div>
+    <p className={hint}>لا تمنح هذه الخيارات صلاحية التحرير أو البث. يحرّر الموظفون المواد بحساباتهم المعتادة.</p>
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className={action} disabled={!changed} onClick={() => onSave(prompter, ograf)}>حفظ صلاحيات الجهاز</button>
+      {changed && <span className="text-xs font-bold text-amber-800">تغييرات لم تُحفظ</span>}
+    </div>
+  </fieldset>;
 }
 
 function Devices({ bulletin, stories }: Props) {
@@ -115,6 +144,17 @@ function Devices({ bulletin, stories }: Props) {
     setItems(old => old.map(d => d.id === updated.id ? updated : d));
     setNotice(enable ? 'يمكن الآن اختيار نشرة أو حلقة من جهاز الكنترول.' : 'أُوقف تصفّح القوائم من الجهاز.');
   });
+  const changeStudio = (device: GraphicsDevice, prompter: boolean, ograf: boolean) => run(async signal => {
+    const grants = 'ملقّن مدار ' + (prompter ? 'مفعّل' : 'متوقّف') + '، وكنترول OGraf ' + (ograf ? 'مفعّل' : 'متوقّف');
+    if (!await confirmDialog({ title: 'تأكيد صلاحيات القراءة · ' + device.name, confirmLabel: 'تأكيد الصلاحيات', focusCancel: true,
+      message: 'للجهاز ذي البصمة المنتهية بـ ' + device.fingerprint.slice(-8) + '، ستكون الصلاحيات بعد الحفظ كما يلي. ' +
+        grants + '. يبقى تصفّح قوائم الجرافيك وتعيين النشرة كما هما. لا يمنح هذا التغيير صلاحية تحرير أو بث.' })) return;
+    signal.throwIfAborted();
+    const updated = await setStudioAccess(device, prompter, ograf, signal);
+    signal.throwIfAborted();
+    setItems(old => old.map(d => d.id === updated.id ? updated : d));
+    setNotice('حُفظت صلاحيات الجهاز · ' + grants + '.');
+  });
   const change = (device: GraphicsDevice, action: 'assign' | 'detach' | 'revoke') => run(async signal => {
     const assign = action === 'assign';
     const preview = assign && bulletin && stories ? await readOgrafPreview(bulletin, stories, signal) : undefined;
@@ -166,7 +206,8 @@ function Devices({ bulletin, stories }: Props) {
       <legend className="px-1.5 font-bold">ربط دائم دون رمز مؤقت</legend>
       <div className="flex min-w-0 flex-wrap gap-3 @2xl:gap-4">
         <div className="min-w-0 grow basis-64 space-y-2 text-slate-700">
-          <p>في إعدادات مشغّل ويندوز، أدخل عنوان مدار ثم انسخ البصمة العامة من المشغّل والصقها هنا.</p>
+          <p>افتح إعدادات <bdi dir="ltr">MadarGraphics.exe</bdi> على جهاز الاستديو. تحقّق من عنوان مدار ثم انسخ البصمة العامة والصقها هنا.</p>
+          <p className={hint}>بعد التسجيل، اختر صلاحيات الملقّن وكنترول <bdi>OGraf</bdi> لهذا الجهاز. تبقى متوقّفة حتى تؤكدها.</p>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <div className="min-w-0 grow basis-44">
               <p className={hint}>عنوان مدار الحالي</p>
@@ -242,12 +283,15 @@ function Devices({ bulletin, stories }: Props) {
           <bdi dir="ltr" className="block select-all break-all rounded-lg bg-slate-50 px-3 py-2 text-start font-mono text-xs">{selected.fingerprint}</bdi>
         </details>
       </div>
+      <StudioAccess key={JSON.stringify([selected.id, selected.revision])} device={selected}
+        disabled={busy || !deviceTransportAllowed(selected.mode)}
+        onSave={(prompter, ograf) => void changeStudio(selected, prompter, ograf)} />
       <div className="space-y-2 border-t border-slate-200 pt-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 grow basis-64">
             <p className="font-semibold">تصفّح النشرات والحلقات حسب التاريخ · {selected.allowCatalog ? 'مسموح' : 'متوقّف'}</p>
             <p className={hint}>{selected.allowCatalog ? 'يختار المشغّل قائمة ضمن صلاحياتك دون تغيير التعيين.' :
-              'يمكن للجهاز متابعة النشرة المعيّنة فقط.'}</p>
+              'يتابع مشغّل الجرافيك النشرة المعيّنة فقط. صلاحيات الأداتين أعلاه مستقلة.'}</p>
           </div>
           <button type="button" className={action + ' grow @xl:grow-0'} disabled={busy || !deviceTransportAllowed(selected.mode)}
             onClick={() => void toggleCatalog(selected)}><CalendarDays size={16} aria-hidden />

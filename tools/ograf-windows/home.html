@@ -6,16 +6,78 @@
 <link rel="stylesheet" href="home.css">
 <main>
   <header><b>مدار</b> / كنترول الجرافيك <span>مشغّل OGraf المحلي</span></header>
-  <h1>فتح قوائم التشغيل</h1>
-  <p>اختر حتى ثماني قوائم تشغيل من مدار أو حزم <bdi>.ograf.zip</bdi> من الاستوديو. طابق بصمة كل حزمة مع البصمة التي سلّمها المصمّم أو عرضتها شاشة التنزيل.</p>
-  <form>
-    <button id="choose" type="button"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7V4h7l2 3h10v4M2 7v13h16l4-10H6l-4 10"/></svg>اختيار ملفات <bdi>ZIP</bdi></button>
+  <div class="heading">
+    <h1>فتح قوائم التشغيل</h1>
+    <div class="actions" id="source">
+    <button id="remote-tab" type="button" aria-pressed="true">من مدار</button>
+    <button id="choose" type="button" aria-pressed="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7V4h7l2 3h10v4M2 7v13h16l4-10H6l-4 10"/></svg>ملف محلي</button>
+    </div>
+  </div>
+  <section id="remote">
+    <form id="login" autocomplete="off">
+      <div id="accounts" class="actions" role="group" aria-label="طريقة الدخول">
+        <button id="staff-account" type="button" aria-pressed="true">حساب موظف</button>
+        <button id="device-account" type="button" aria-pressed="false">حساب جهاز الاستوديو</button>
+      </div>
+      <p id="staff-help">سجّل الدخول لاختيار نشرة أو حلقة من مدار. تنتهي جلسة الدخول عند فتح المعاينة.</p>
+      <p id="device-help" hidden>اربط الجهاز مرة واحدة عبر «اتصال مدار» في <bdi>MadarGraphics</bdi>. يحدّد المدير القوائم المتاحة ويمكنه إلغاء الربط.</p>
+      <details id="settings">
+        <summary>إعدادات الاتصال <bdi id="origin" dir="ltr"></bdi></summary>
+        <label for="server">خادم مدار الموثوق به لهذه الجلسة</label>
+        <div class="line">
+          <input id="server" dir="ltr" spellcheck="false" maxlength="320">
+          <button type="button" id="default-server">استعادة الافتراضي</button>
+        </div>
+      </details>
+      <div class="line" id="staff-fields">
+        <label>البريد الإلكتروني<input id="email" type="email" dir="ltr" maxlength="320" required></label>
+        <label>كلمة المرور<input id="password" type="password" dir="ltr" maxlength="4096" autocomplete="off" required></label>
+      </div>
+      <div class="line">
+        <label id="totp-field">رمز التحقق إن طُلب<input id="totp" inputmode="numeric" dir="ltr" maxlength="16" spellcheck="false"></label>
+        <button type="submit" id="sign-in">دخول وعرض القوائم</button>
+      </div>
+    </form>
+    <form id="catalog" hidden>
+      <div class="identity"><span id="account-name"></span> · <bdi dir="ltr" id="account-server"></bdi></div>
+      <div class="line">
+        <label>النوع<select id="kind"><option value="bulletin">النشرات</option><option value="episode">الحلقات</option></select></label>
+        <label>التاريخ<input id="date" type="date" required dir="ltr"></label>
+        <button id="refresh" type="submit">تحديث</button>
+        <button id="logout" type="button">تسجيل الخروج</button>
+      </div>
+      <label for="items" id="result-label">القوائم المتاحة</label>
+      <select id="items" size="4"></select>
+      <div class="actions">
+        <button id="remote-open" type="button" disabled>فتح المعاينة</button>
+        <button id="remote-layers" type="button" disabled aria-haspopup="dialog">توزيع الطبقات…</button>
+      </div>
+    </form>
+  </section>
+  <form id="local-form" hidden>
+    <p>اختر حتى ثماني قوائم تشغيل أو حزم <bdi>.ograf.zip</bdi> من الاستوديو. طابق بصمة كل حزمة مع البصمة التي سلّمها المصمّم أو عرضتها شاشة التنزيل.</p>
     <button id="add" type="button" hidden><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 12h16"/></svg>إضافة قائمة أخرى</button>
     <div id="bundles" aria-label="بصمات قوائم التشغيل"></div>
-    <div role="status" id="status"></div>
     <button id="open" type="submit" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 12l3 3 5-6"/></svg>التحقق وفتح المعاينة</button>
+    <button id="layers" type="submit" disabled aria-haspopup="dialog">توزيع الطبقات…</button>
   </form>
-  <footer>تبدأ الجلسة بمعاينة محلية خارج الهواء. يخفي زر × الكنترول بجوار الساعة افتراضيًا. لإيقاف الخرج اختر «إنهاء الجلسة».</footer>
+  <div role="status" id="status"></div>
+  <dialog id="layer-dialog" aria-labelledby="layer-title" aria-describedby="layer-help">
+    <h2 id="layer-title">توزيع الطبقات</h2>
+    <p id="layer-help">اختر رقمًا من 0 إلى 99 لكل تصميم في قائمته. يسري الرقم على جميع مرات ظهوره. اترك الحقل فارغًا للاحتفاظ بطبقة كل ظهور في الحزمة.</p>
+    <div id="layer-lists"></div>
+    <div class="actions">
+      <button id="split-layers" type="button">فصل الطبقات تلقائيًا</button>
+      <button id="reset-layers" type="button">استعادة طبقات الحزم</button>
+    </div>
+    <p id="layer-status" role="status"></p>
+    <div class="actions">
+      <button id="save-layers" type="button">حفظ وفتح المعاينة</button>
+      <button id="apply-layers" type="button">فتح لهذه الجلسة فقط</button>
+      <button id="cancel-layers" type="button">إلغاء</button>
+    </div>
+  </dialog>
+  <footer>تبدأ الجلسة بمعاينة محلية خارج الهواء. يخفي زر × الكنترول بجوار الساعة افتراضيًا. لإيقاف العرض اختر «إنهاء الجلسة».</footer>
 </main>
 <script src="home.js"></script>
 </html>

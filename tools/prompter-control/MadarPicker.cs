@@ -1,5 +1,7 @@
 using System;
 using System.Drawing;
+using System.Globalization;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -10,14 +12,16 @@ namespace MadarPrompter
         private readonly MadarClient client;
         private readonly Controller controller;
         private readonly long generation;
-        private readonly Panel login, catalog;
-        private readonly TextBox email, password, code;
+        private readonly Panel login, catalog, settings;
+        private readonly TextBox email, password, code, serverAddress, destination, search;
         private readonly DateTimePicker date;
-        private readonly ComboBox kind;
+        private readonly ComboBox kind, serverMode, schedule;
         private readonly ListBox list;
-        private readonly Label message;
-        private readonly Button signIn, refresh, load;
-        private bool busy, cancel;
+        private readonly Label message, heading, serverHint, summary;
+        private readonly Button signIn, studio, refresh, load, logout, changeServer, applyServer, forgetServer, cancelServer;
+        private readonly Button today, clearFilters, closePicker;
+        private CatalogEntry[] rows;
+        private bool busy, cancel, editingServer;
         private string Kind { get { return kind.SelectedIndex == 1 ? "episode" : "bulletin"; } }
 
         internal MadarPicker(MadarClient api, Controller state, long target)
@@ -33,42 +37,101 @@ namespace MadarPrompter
             MaximizeBox = MinimizeBox = ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
-            ClientSize = new Size(476, 423);
+            ClientSize = new Size(476, 500);
             BackColor = Color.FromArgb(11, 19, 30);
             ForeColor = Color.White;
-            var heading = Add(this, new Label { Text = MadarClient.Origin, RightToLeft = RightToLeft.No,
-                TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.FromArgb(84, 221, 213) }, 20, 8, 436, 31);
-            heading.Font = new Font(Font.FontFamily, 12, FontStyle.Bold);
-            login = Add(this, new Panel(), 20, 44, 436, 312);
-            email = Input("البريد الإلكتروني", 4, false);
-            password = Input("كلمة المرور", 77, true);
-            code = Input("رمز التحقق عند تفعيل التحقق بخطوتين", 150, true);
-            signIn = Action(login, "تسجيل الدخول", 0, 234, 436, true);
-            signIn.Click += async delegate { await Login(); };
+            heading = Add(this, new Label { ForeColor = Color.FromArgb(84, 221, 213) }, 20, 8, 436, 27);
+            destination = Add(this, new TextBox { AccessibleName = "خادم مدار الحالي", ReadOnly = true,
+                TabStop = false, BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No,
+                BackColor = BackColor, ForeColor = Color.White }, 158, 42, 298, 32);
+            changeServer = Action(this, "تغيير الخادم", 20, 34, 126, false);
+            changeServer.Click += delegate { EditServer(); };
+            settings = Add(this, new Panel(), 20, 103, 436, 312);
+            Add(settings, new Label { Text = "نوع الاتصال" }, 0, 4, 436, 26);
+            serverMode = Add(settings, new ComboBox { AccessibleName = "نوع الاتصال",
+                DropDownStyle = ComboBoxStyle.DropDownList }, 0, 31, 436, 33);
+            serverMode.Items.AddRange(new object[] { "خادم مدار عبر HTTPS", "هذا الجهاز فقط عبر HTTP" });
+            Add(settings, new Label { Text = "عنوان خادم مدار" }, 0, 75, 436, 26);
+            serverAddress = Add(settings, new TextBox { AccessibleName = "عنوان خادم مدار", RightToLeft = RightToLeft.No,
+                BackColor = Color.FromArgb(22, 34, 48), ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle,
+                AutoCompleteMode = AutoCompleteMode.None }, 0, 102, 436, 33);
+            serverHint = Add(settings, new Label { ForeColor = Color.FromArgb(190, 207, 224) }, 0, 146, 436, 74);
+            serverMode.SelectedIndexChanged += delegate {
+                bool local = serverMode.SelectedIndex == 1;
+                serverAddress.Text = local ? "http://127.0.0.1:" : "https://";
+                serverAddress.Select(serverAddress.TextLength, 0);
+                serverHint.Text = local ? "أضف منفذ خادم مدار على هذا الجهاز. رابط صفحة الملقّن مخصّص للتحكم في القراءة." :
+                    "استخدم العنوان الذي زوّدتك به المحطة. اكتب اسم الخادم والمنفذ فقط دون مسار أو رمز دخول.";
+            };
+            applyServer = Action(settings, "اعتماد العنوان", 282, 232, 154, true);
+            cancelServer = Action(settings, "إلغاء", 162, 232, 110, false);
+            forgetServer = Action(settings, "مسح المحفوظ", 0, 232, 152, false);
+            applyServer.Click += delegate { ApplyServer(); };
+            cancelServer.Click += delegate { ReturnToLogin("لم يتغيّر خادم مدار."); };
+            forgetServer.Click += delegate {
+                if (!editingServer || busy) return;
+                if (client.ForgetServer()) ReturnToLogin("مُسح العنوان المحفوظ وعاد الخادم الافتراضي.");
+                else message.Text = "تعذّر مسح العنوان المحفوظ. راجع صلاحيات مجلد الإعدادات.";
+            };
+            login = Add(this, new Panel(), 20, 86, 436, 344);
+            email = Input("البريد الإلكتروني", 0, false);
+            password = Input("كلمة المرور", 68, true);
+            code = Input("رمز التحقق عند تفعيل التحقق بخطوتين", 136, true);
+            signIn = Action(login, "دخول الموظف", 227, 209, 209, true);
+            studio = Action(login, "حساب جهاز الاستوديو", 0, 209, 217, false);
+            Add(login, new Label { ForeColor = Color.FromArgb(190, 207, 224), Text =
+                "للدخول بحساب الجهاز، اربطه مرة واحدة من MadarGraphics.exe بحساب ويندوز نفسه، ثم اطلب موافقة المدير." },
+                0, 261, 436, 81);
+            signIn.Click += async delegate { await Login(false); };
+            studio.Click += async delegate { await Login(true); };
 
-            catalog = Add(this, new Panel(), 20, 44, 436, 312);
-            date = Add(catalog, new DateTimePicker { Format = DateTimePickerFormat.Custom,
-                CustomFormat = "yyyy-MM-dd", RightToLeft = RightToLeft.No }, 268, 5, 168, 34);
-            kind = Add(catalog, new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }, 126, 5, 132, 34);
+            catalog = Add(this, new Panel(), 20, 86, 436, 344);
+            date = Add(catalog, new DateTimePicker { AccessibleName = "تاريخ العرض", Format = DateTimePickerFormat.Custom,
+                CustomFormat = "yyyy-MM-dd", RightToLeft = RightToLeft.No }, 286, 6, 150, 34);
+            today = Action(catalog, "اليوم", 208, 0, 70, false);
+            kind = Add(catalog, new ComboBox { AccessibleName = "نوع العرض", DropDownStyle = ComboBoxStyle.DropDownList }, 102, 6, 98, 34);
             kind.Items.AddRange(new object[] { "نشرة", "حلقة" });
             kind.SelectedIndex = 0;
-            refresh = Action(catalog, "عرض القائمة", 0, 0, 116, false);
-            list = Add(catalog, new ListBox { BackColor = Color.FromArgb(22, 34, 48), ForeColor = ForeColor,
+            refresh = Action(catalog, "تحديث", 0, 0, 94, false);
+            Add(catalog, new Label { Text = "بحث" }, 389, 58, 47, 28);
+            search = Add(catalog, new TextBox { AccessibleName = "بحث بالعنوان أو الموعد", MaxLength = 300,
+                BackColor = Color.FromArgb(22, 34, 48), ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle }, 191, 56, 194, 33);
+            schedule = Add(catalog, new ComboBox { AccessibleName = "تصفية حسب الموعد",
+                DropDownStyle = ComboBoxStyle.DropDownList }, 68, 56, 115, 33);
+            schedule.Items.AddRange(new object[] { "كل المواعيد", "بموعد", "دون موعد" });
+            schedule.SelectedIndex = 0;
+            clearFilters = Action(catalog, "مسح", 0, 50, 60, false);
+            clearFilters.AccessibleName = "مسح البحث وتصفية الموعد";
+            summary = Add(catalog, new Label { ForeColor = heading.ForeColor, UseMnemonic = false }, 0, 99, 436, 26);
+            list = Add(catalog, new ListBox { AccessibleName = "المواد المتاحة للقراءة", FormattingEnabled = true,
+                BackColor = Color.FromArgb(22, 34, 48), ForeColor = ForeColor,
                 IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle, ItemHeight = 28,
-                HorizontalScrollbar = true }, 0, 54, 436, 196);
-            load = Action(catalog, "فتح النص في الملقّن", 160, 264, 276, true);
+                HorizontalScrollbar = true }, 0, 127, 436, 162);
+            list.Format += delegate(object sender, ListControlConvertEventArgs e) { e.Value = EntryName((CatalogEntry)e.ListItem); };
+            load = Action(catalog, "فتح النص في الملقّن", 218, 300, 218, true);
             load.Enabled = false;
-            var logout = Action(catalog, "تسجيل الخروج", 0, 264, 150, false);
+            closePicker = Action(catalog, "إلغاء", 140, 300, 70, false);
+            logout = Action(catalog, "تسجيل الخروج", 0, 300, 132, false);
+            today.Click += async delegate { date.Value = DateTime.Today; await Run(FetchList); };
+            closePicker.Click += delegate { Close(); };
             date.ValueChanged += delegate { ResetList(); };
             kind.SelectedIndexChanged += delegate { ResetList(); };
-            list.SelectedIndexChanged += delegate { load.Enabled = list.SelectedItem != null; };
+            search.TextChanged += delegate { FilterList(); };
+            schedule.SelectedIndexChanged += delegate { FilterList(); };
+            clearFilters.Click += delegate { search.Clear(); schedule.SelectedIndex = 0; search.Focus(); };
+            list.SelectedIndexChanged += delegate {
+                var selected = list.SelectedItem as CatalogEntry;
+                load.Enabled = selected != null;
+                if (selected != null) message.Text = EntryName(selected);
+            };
             refresh.Click += async delegate { await Run(FetchList); };
             load.Click += async delegate { await Run(LoadSelection); };
             logout.Click += async delegate {
+                controller.UnlinkBulletin();
                 await Run(async delegate { await Task.Run((Action)client.Logout); message.Text = "انتهت جلسة البرنامج."; });
             };
             message = Add(this, new Label { TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false,
-                ForeColor = Color.FromArgb(255, 209, 81) }, 20, 360, 436, 53);
+                ForeColor = Color.FromArgb(255, 209, 81) }, 20, 435, 436, 57);
             SetPage();
             Shown += async delegate { if (client.SignedIn) await Run(FetchList); };
         }
@@ -96,19 +159,146 @@ namespace MadarPrompter
         }
         private void SetPage()
         {
-            login.Visible = !client.SignedIn;
+            bool local = client.Origin.StartsWith("http://", StringComparison.Ordinal);
+            heading.Text = (client.UsingDevice ? "حساب جهاز الاستوديو" : local ? "خادم محلي على هذا الجهاز" : "خادم مدار عبر HTTPS") +
+                (client.SignedIn ? " · سجّل الخروج لتغييره" : "");
+            destination.Text = client.Origin;
+            destination.Select(0, 0);
+            changeServer.Enabled = !client.SignedIn && !busy && !editingServer;
+            settings.Visible = editingServer;
+            login.Visible = login.Enabled = !editingServer && !client.SignedIn;
             catalog.Visible = client.SignedIn;
-            if (!client.SignedIn) { list.Items.Clear(); load.Enabled = false; }
-            AcceptButton = client.SignedIn ? refresh : signIn;
+            if (!client.SignedIn) ClearCatalog(true);
+            AcceptButton = editingServer ? applyServer : client.SignedIn ? null : signIn;
+            CancelButton = client.SignedIn ? closePicker : null;
+        }
+        private void ClearCredentials()
+        {
+            foreach (var input in new[] { email, password, code })
+            {
+                input.Clear();
+                input.ClearUndo();
+            }
+        }
+        private void EditServer()
+        {
+            if (busy || client.SignedIn || editingServer) return;
+            ClearCredentials();
+            editingServer = true;
+            serverMode.SelectedIndex = client.Origin.StartsWith("http://", StringComparison.Ordinal) ? 1 : 0;
+            serverAddress.Text = client.Origin;
+            message.Text = "يُحفظ عنوان الخادم فقط عند نجاح تسجيل الدخول.";
+            SetPage();
+            serverAddress.Focus();
+            serverAddress.SelectAll();
+        }
+        private void ApplyServer()
+        {
+            if (!editingServer || busy) return;
+            string origin;
+            bool local = serverMode.SelectedIndex == 1;
+            if (!MadarServer.TryOrigin(serverAddress.Text.Trim(), out origin) ||
+                local != origin.StartsWith("http://", StringComparison.Ordinal) || !client.SelectServer(origin))
+            {
+                message.Text = local ? "استخدم عنوانًا محليًا مثل http://127.0.0.1:3010 دون مسار." :
+                    "استخدم عنوانًا مثل https://madar.example.org دون مسار أو بيانات دخول.";
+                return;
+            }
+            ReturnToLogin("تحقّق من عنوان الخادم أعلاه قبل إدخال بيانات حسابك.");
+        }
+        private void ReturnToLogin(string status)
+        {
+            ClearCredentials();
+            editingServer = false;
+            serverAddress.Clear();
+            serverAddress.ClearUndo();
+            message.Text = status;
+            SetPage();
+            email.Focus();
         }
         private void ResetList()
         {
-            list.Items.Clear();
-            load.Enabled = false;
-            message.Text = "اضغط «عرض القائمة» للتاريخ والنوع المحدّدين.";
+            ClearCatalog(true);
+            message.Text = "اضغط «تحديث» لعرض المواد المتاحة لهذا التاريخ والنوع.";
         }
-        private async Task Login()
+        private void ClearCatalog(bool resetFilters)
         {
+            rows = null;
+            list.Items.Clear();
+            summary.Text = "";
+            search.Enabled = schedule.Enabled = clearFilters.Enabled = load.Enabled = false;
+            if (resetFilters)
+            {
+                search.Clear();
+                search.ClearUndo();
+                schedule.SelectedIndex = 0;
+            }
+        }
+        private static string EntryName(CatalogEntry item)
+        {
+            string time = String.IsNullOrWhiteSpace(item.Time) ? "دون موعد" : "\u200e" + item.Time + "\u200e";
+            return time + "   ·   " + item.Title.Replace('\r', ' ').Replace('\n', ' ');
+        }
+        private static string SearchKey(string value)
+        {
+            var key = new StringBuilder(value.Length);
+            foreach (char ch in value)
+            {
+                if (ch == 'ـ' || Char.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark) continue;
+                if (ch >= '٠' && ch <= '٩') key.Append((char)('0' + ch - '٠'));
+                else if (ch >= '۰' && ch <= '۹') key.Append((char)('0' + ch - '۰'));
+                else if ("أإآٱ".IndexOf(ch) >= 0) key.Append('ا');
+                else key.Append(ch);
+            }
+            return key.ToString();
+        }
+        private string CatalogName()
+        {
+            string day = date.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            return (Kind == "bulletin" ? "نشرات " : "حلقات ") + "\u200e" + day + "\u200e";
+        }
+        private void FilterList()
+        {
+            if (rows == null) return;
+            string query = SearchKey(search.Text.Trim());
+            int filter = schedule.SelectedIndex;
+            search.Enabled = schedule.Enabled = rows.Length != 0;
+            clearFilters.Enabled = filter != 0 || search.Text.Length > 0;
+            list.BeginUpdate();
+            try
+            {
+                list.Items.Clear();
+                foreach (var item in rows)
+                {
+                    bool timed = !String.IsNullOrWhiteSpace(item.Time);
+                    if (filter == 1 && !timed || filter == 2 && timed) continue;
+                    if (query.Length > 0 && SearchKey(item.Title + " " + item.Time).IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    list.Items.Add(item);
+                }
+                list.SelectedIndex = -1;
+                load.Enabled = false;
+            }
+            finally { list.EndUpdate(); }
+            summary.Text = CatalogName() + "   ·   " + list.Items.Count + " من " + rows.Length;
+            message.Text = rows.Length == 0 ? "لا توجد مواد متاحة للقراءة. اختر تاريخًا أو نوعًا آخر." :
+                list.Items.Count == 0 ? "لا توجد مواد تطابق البحث. اضغط «مسح» لعرض كل المواد." :
+                "ابحث بالعنوان أو الموعد، ثم حدّد المادة لفتح نصّها.";
+        }
+        private async Task Login(bool device)
+        {
+            if (busy || editingServer || client.SignedIn) return;
+            string endpoint = destination.Text;
+            if (endpoint != client.Origin)
+            {
+                ReturnToLogin("تغيّر الخادم. راجع العنوان وأدخل بياناتك مجددًا.");
+                return;
+            }
+            if (device)
+            {
+                ClearCredentials();
+                await Run(() => FetchList(endpoint));
+                return;
+            }
             string name = email.Text.Trim(), secret = password.Text, otp = code.Text;
             if (name.Length == 0 || secret.Length == 0)
             {
@@ -116,24 +306,27 @@ namespace MadarPrompter
                 return;
             }
             code.Clear();
+            code.ClearUndo();
             await Run(async delegate {
-                await Task.Run(() => client.Login(name, secret, otp));
-                email.Clear(); password.Clear();
+                await Task.Run(() => client.Login(name, secret, otp, endpoint));
+                ClearCredentials();
                 if (cancel) return;
                 SetPage();
                 await FetchList();
             });
         }
-        private async Task FetchList()
+        private Task FetchList() { return FetchList(null); }
+        private async Task FetchList(string studioOrigin)
         {
             var day = date.Value.Date;
             var type = Kind;
-            list.Items.Clear();
-            load.Enabled = false;
-            var rows = await Task.Run(() => client.Catalog(day, type));
-            list.Items.AddRange(rows);
-            list.SelectedIndex = -1;
-            message.Text = rows.Length == 0 ? "لا توجد مواد متاحة لهذا التاريخ والنوع." : "حدّد المادة ثم اضغط «فتح النص في الملقّن».";
+            ClearCatalog(false);
+            var result = await Task.Run(() => studioOrigin == null ? client.Catalog(day, type) :
+                client.OpenStudio(studioOrigin, day, type));
+            if (cancel || day != date.Value.Date || type != Kind) return;
+            rows = result;
+            FilterList();
+            if (client.RememberFailed) message.Text = "تم الاتصال. تعذّر حفظ العنوان للجلسة القادمة.";
         }
         private async Task LoadSelection()
         {
@@ -142,15 +335,21 @@ namespace MadarPrompter
             var day = date.Value.Date;
             var type = Kind;
             var script = await Task.Run(() => client.Script(day, type, item.Id));
-            if (cancel) return;
+            if (cancel || day != date.Value.Date || type != Kind || list.SelectedItem != item) return;
             Deliver(script, delegate {
-                return MessageBox.Show(this, "هل تريد إيقاف القراءة واستبدال النص الحالي بالمادة المحدّدة؟",
+                return MessageBox.Show(this, CatalogName() + "\n" + EntryName(item) +
+                    "\n\nهل تريد إيقاف القراءة واستبدال النص الحالي بهذه المادة؟",
                     Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2,
                     MessageBoxOptions.RightAlign | MessageBoxOptions.RtlReading) == DialogResult.Yes;
-            });
+            }, day, type, item.Id);
         }
 
         internal void Deliver(object script, Func<bool> confirm)
+        {
+            Deliver(script, confirm, default(DateTime), null, null);
+        }
+
+        internal void Deliver(object script, Func<bool> confirm, DateTime day, string type, string id)
         {
             var state = controller.Read();
             if (state.Connected && state.Generation == generation &&
@@ -159,19 +358,23 @@ namespace MadarPrompter
                 message.Text = "بقي النص الحالي في الملقّن.";
                 return;
             }
-            if (controller.EnqueueScript(script, generation)) cancel = true;
+            bool delivered = id == null ? controller.EnqueueScript(script, generation)
+                : controller.EnqueueMadarScript(script, generation, day, type, id);
+            if (delivered) cancel = true;
             else message.Text = "تغيّرت صفحة التحكم أو انقطع الاتصال. أغلق النافذة وأعد فتحها من الصفحة المتصلة.";
         }
         private async Task Run(Func<Task> work)
         {
             if (busy) return;
             busy = true;
-            login.Enabled = catalog.Enabled = false;
+            changeServer.Enabled = login.Enabled = catalog.Enabled = false;
             message.Text = "جارٍ الاتصال بمدار…";
             bool retryCode = false;
             try { await work(); }
             catch (MadarError error)
             {
+                if (!client.SignedIn) controller.UnlinkBulletin();
+                if (error.Code == "DEVICE_CHANGED") ClearCatalog(false);
                 retryCode = error.Code == "TOTP_REQUIRED" || error.Code == "TOTP_INVALID";
                 message.Text = error.Message;
             }
@@ -183,7 +386,7 @@ namespace MadarPrompter
             {
                 busy = false;
                 login.Enabled = catalog.Enabled = true;
-                if (!retryCode) password.Clear();
+                if (!retryCode) { password.Clear(); password.ClearUndo(); }
                 SetPage();
                 if (retryCode) code.Focus();
                 if (cancel) Close();
@@ -197,8 +400,9 @@ namespace MadarPrompter
                 cancel = e.Cancel = true;
                 message.Text = "جارٍ إغلاق النافذة…";
             }
-            else { email.Clear(); password.Clear(); code.Clear(); }
+            else ClearCredentials();
             base.OnFormClosing(e);
+            if (!e.Cancel) client.DiscardSelection();
         }
     }
 }
