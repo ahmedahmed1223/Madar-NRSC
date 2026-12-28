@@ -37,6 +37,7 @@ namespace MadarGraphics
         private bool Fresh { get { return !Ended && age.IsRunning && age.ElapsedMilliseconds<=1000; } }
         internal int Ticket { get { lock (picture) return Fresh ? generation : 0; } }
         internal bool Armed { get { lock (devices) return output!=null; } }
+        internal FrameOutput CurrentOutput { get { lock (devices) return output; } }
         internal string Description
         {
             get { lock (devices) return output==null ? "" : output.Name+" · "+output.Sent+" إطار · تأخير "+output.Late; }
@@ -144,7 +145,7 @@ namespace MadarGraphics
             lock (devices)
             {
                 if (output==null) return;
-                if (Ticket!=armedGeneration || output.Failed)
+                if (!output.CheckDeviceProgress() || Ticket!=armedGeneration)
                 {
                     Lost=true;
                     Stop();

@@ -9,6 +9,11 @@ on:
       - '.github/workflows/ograf-certification-smoke.yml'
       - 'integrations/ograf-studio/**'
       - 'scripts/graphics-lab/rehearsal*'
+      - 'scripts/graphics-lab/operatorStates.mjs'
+      - 'scripts/graphics-lab/operatorTable.mjs'
+      - 'scripts/graphics-lab/ografCatalog.ts'
+      - 'tests/scripts/ografCoordinated*.mjs'
+      - 'tests/scripts/ografState.browser.mjs'
       - 'tests/scripts/graphicsRehearsal.browser.mjs'
       - 'tests/scripts/graphicsMixed.browser.mjs'
       - 'tests/e2e/graphics-studio-draft-pilot.spec.ts'
@@ -32,6 +37,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ograf-studio-version.mjs --latest
+  coordinated:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Prepare Chromium and the exact Studio revision
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/playwright install --with-deps chromium
+          pin=$(node -p "require('./integrations/ograf-studio/upstream.json').commit")
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+          studio="$RUNNER_TEMP/studio"
+          git init -q "$studio"
+          git -C "$studio" fetch --depth=1 https://github.com/zerodensity/ograf-studio.git "$pin"
+          git -C "$studio" checkout --detach FETCH_HEAD
+          test "$(git -C "$studio" rev-parse HEAD)" = "$pin"
+          cd "$studio"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build --workspace @ograf-editor/ograf-runtime
+      - name: Export Studio News and control two coordinated slots over loopback
+        run: node --import tsx tests/scripts/ografCoordinated.browser.mjs "$RUNNER_TEMP/studio"
   round-trip:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

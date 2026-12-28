@@ -1,4 +1,5 @@
-param([string]$Screenshot, [string]$OutputDirectory, [switch]$Browser, [switch]$OgrafOnly)
+param([string]$Screenshot, [string]$OutputDirectory, [switch]$Browser, [switch]$OgrafOnly,
+      [ValidateRange(0,28800)][int]$ClassicSoakSeconds=0)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $root '..\..\dist\downloads' }
@@ -9,6 +10,12 @@ $sample = Join-Path $PSScriptRoot 'sample.madar.json'
 try {
   & $compiler /nologo /langversion:5 /codepage:65001 /target:exe /main:MadarGraphics.CheckPortable "/out:$exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll "$root\*.cs" "$PSScriptRoot\*.cs"
   if ($LASTEXITCODE -ne 0) { throw 'Cannot build checks' }
+  if ($ClassicSoakSeconds -gt 0) {
+    if ($OgrafOnly -or $Browser -or $Screenshot) { throw 'Run synthetic soak separately.' }
+    & $exe --classic-soak $ClassicSoakSeconds
+    if ($LASTEXITCODE -ne 0) { throw 'Synthetic classic output soak failed' }
+    return
+  }
   if ($OgrafOnly) {
     & $exe --ograf-test
     if ($LASTEXITCODE -ne 0) { throw 'OGraf frame checks failed' }

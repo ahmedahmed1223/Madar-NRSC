@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import request from 'supertest';
 import { expect, it, vi } from 'vitest';
 import * as graphics from '../../src/server/graphicsStudioDraftsRouter';
+import * as artifacts from '../../src/server/graphicsCertificationArtifacts';
 import { createTestServer, loginAgent } from '../helpers';
 import { createApp } from '../../src/server/app';
 
@@ -207,6 +208,113 @@ it('pairs a persistent device by fingerprint, follows only its assigned bulletin
     await reviewer.post(root).set(browser).send({ ...setup, mode: 'lan' }).expect(201);
     await request(app).post(root + '/sync').set(tls).set('X-Forwarded-For', '203.0.113.12').send({ token }).expect(403);
     await request(app).post(root + '/sync').set(tls).set('X-Forwarded-For', '192.168.1.23').send({ token }).expect(409);
+  } finally { vi.restoreAllMocks(); close(); }
+});
+
+it('lets only opted-in devices select verified local-day bulletins and episodes without changing the assignment', async () => {
+  const { app, db, close, operator, reviewer, get, cue, reference } = await fixture();
+  const root = '/api/v1/graphics-control/devices';
+  const tls = { ...header, Host: 'desk.example.test', 'X-Forwarded-Proto': 'https' };
+  const browser = { ...tls, Origin: 'https://desk.example.test' };
+  const token = createHash('sha256').update(randomUUID()).digest('hex');
+  const fingerprint = createHash('sha256').update(token).digest('hex');
+  const date = '2026-10-25'; // repeated local hour in Europe/Berlin
+  const selector = { date, kind: 'episode', id: 'episode-1' };
+  const call = (path: string, input: object) => request(app).post(root + '/' + path).set(tls).send({ token, ...input });
+  const select = (args = {}) => call('select', { ...selector, version: 1, ...args });
+  try {
+    const owner = db.getRow('users', (await reviewer.get('/api/v1/auth/me')).body.user.id)!;
+    const permissions = ['rundown.view', 'media.view', 'media.graphics_approve', 'programs.view', '!onair.control'];
+    const account = { ...owner.d, customPermissions: permissions };
+    db.writeRow('users', owner.id, account, owner.p, null);
+    const settings = db.getRow('settings', 'singleton')!;
+    const config = { ...settings.d, defaultTimezone: 'Europe/Berlin' };
+    db.writeRow('settings', settings.id, config, settings.p, null);
+    const bulletin = db.getRow('bulletins', id)!;
+    const { data: approved } = (await get().expect(200)).body;
+    const { device } = (await reviewer.post(root).set(browser).send({ name: 'استوديو ٢', mode: 'internet', fingerprint }).expect(201)).body;
+    const path = root + '/' + device.id;
+    expect(device.allowCatalog).toBe(false);
+    await reviewer.post(path + '/assign').set(browser).send({ revision: 1, bulletinId: id, version: 1, snapshot: approved.snapshot }).expect(200);
+    db.writeRow('bulletins', id, { ...bulletin.d, date, startTime: '23:59' }, 0, null);
+    db.writeRow('programs', 'programme', { id: 'programme', stationId: 'gaza', title: 'برنامج' }, 0, null);
+    const episode = { id: selector.id, programId: 'programme', title: '<b>حوار</b>', status: 'READY_FOR_BROADCAST',
+      broadcastDate: date, startTime: '02:30:00', rundown: [
+        { id: 'intro', title: 'تقديم', durationSeconds: 20, approvedOgraf: reference, scriptText: 'PRIVATE SCRIPT',
+          approvedOgrafUsage: { reference, mode: 'static', values: [{ key: 'guest', text: 'ضيف الحلقة' }] } },
+        { id: 'guest', title: 'حوار', durationSeconds: 30, ografInstances: [
+          cue('سؤال', 0), { ...cue('HIDDEN', 0), hidden: true }] },
+      ] };
+    db.writeRow('episodes', selector.id, episode, 0, null);
+    for (const [extra, change] of Object.entries({ draft: { status: 'IN_PREPARATION' }, foreign: { stationId: 'other' },
+      past: { broadcastDate: '2026-10-24' }, mismatch: { ownerStationId: 'beirut' }, missing: { programId: 'deleted' } })) {
+      db.writeRow('episodes', extra, { ...episode, id: extra, title: 'PRIVATE', ...change }, 0, null);
+    }
+    await call('catalog', { date }).expect(403);
+    await select().expect(403);
+    await call('sync', { selector }).expect(403);
+    await operator.post(path + '/catalog-access').set(browser).send({ revision: 2, allowCatalog: true }).expect(403);
+    const toggle = (revision: number, allowCatalog: boolean) =>
+      reviewer.post(path + '/catalog-access').set(browser).send({ revision, allowCatalog });
+    await toggle(1, true).expect(409);
+    const enabled = await toggle(2, true).expect(200);
+    expect(enabled.body.device).toMatchObject({ allowCatalog: true, revision: 3, bulletinId: id });
+    await call('catalog', { date: '2026-02-30' }).expect(400);
+    await call('catalog', { date, station: 'other' }).expect(400);
+    await request(app).post(root + '/catalog').set(browser).send({ date, token }).expect(403);
+    await call('catalog', { date, token: fingerprint }).expect(403);
+    const catalog = await call('catalog', { date }).expect(200);
+    expect(catalog.headers['cache-control']).toContain('no-store');
+    expect(catalog.body).toEqual({ date, timeZone: 'Europe/Berlin', items: [
+      { kind: 'episode', id: selector.id, title: 'حوار', time: '02:30', version: 1 },
+      { kind: 'bulletin', id, title: 'أخبار المساء', time: '23:59', version: 2 },
+    ] });
+    await select({ version: 2 }).expect(409);
+    await select({ date: '2026-10-24' }).expect(409);
+    await select({ status: 'ON_AIR' }).expect(400);
+    for (const invalid of ['draft', 'foreign', 'past', 'mismatch', 'missing']) await select({ id: invalid }).expect(409);
+    const bulletinShow = await select({ kind: 'bulletin', id, version: 2 }).expect(200);
+    expect(bulletinShow.body).toMatchObject({ bulletinId: id, purpose: 'REHEARSAL_ONLY' });
+    const episodeShow = (await select().expect(200)).body;
+    expect(episodeShow).toMatchObject({ purpose: 'REHEARSAL_ONLY', bulletinId: 'episode:episode-1', bulletinTitle: 'حوار',
+      designs: [{ document: template }], rundown: [{ storyId: 'intro', cues: [{ id: 'primary', values: [{ text: 'ضيف الحلقة' }] }] },
+        { storyId: 'guest', cues: [{ layer: 4, startMs: 0, durationMs: 3000 }] }] });
+    expect(JSON.stringify(episodeShow)).not.toMatch(/PRIVATE|HIDDEN|artifactRef|sourceSha256/);
+    expect(db.getRow('onAir', selector.id)).toBeNull();
+    expect(db.getRow('episodes', selector.id)?.v).toBe(1);
+    const now = Date.now();
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now);
+    await call('sync', { selector, snapshot: episodeShow.snapshot,
+      state: { mode: 'preview', bulletinId: episodeShow.bulletinId, snapshot: episodeShow.snapshot, layers: [4] } }).expect(204);
+    const active = (await reviewer.get(root).set(browser).expect(200)).body.items[0];
+    expect(active).toMatchObject({ bulletinId: id, revision: 3, state: { mode: 'preview', layers: [4], current: true, fromCatalog: true } });
+    time.mockReturnValue(now + 3000);
+    await call('sync', { snapshot: bulletinShow.body.snapshot }).expect(204);
+    db.writeRow('episodes', selector.id, { ...episode, title: 'حوار جديد' }, 0, null);
+    time.mockReturnValue(now + 6000);
+    await call('sync', { selector, snapshot: episodeShow.snapshot }).expect(200)
+      .expect(res => expect(res.body.bulletinTitle).toBe('حوار جديد'));
+    db.writeRow('settings', settings.id, { ...config, moduleAccess: {
+      programmes: { mode: 'everyone', scopes: [{ stationId: 'gaza', mode: 'disabled' }] },
+    } }, settings.p, null);
+    time.mockReturnValue(now + 9000);
+    await call('sync', { selector }).expect(409);
+    db.writeRow('settings', settings.id, config, settings.p, null);
+    db.writeRow('users', owner.id, { ...account, customPermissions: [...permissions, '!programs.view', '!programs.manage'] }, owner.p, null);
+    await call('catalog', { date }).expect(200).expect(res => expect(res.body.items).toEqual([catalog.body.items[1]]));
+    db.writeRow('users', owner.id, account, owner.p, null);
+    const load = artifacts.readGraphicsCertificationArtifact;
+    vi.spyOn(artifacts, 'readGraphicsCertificationArtifact').mockImplementationOnce(async (...args) => {
+      const bytes = await load(...args);
+      db.writeRow('users', owner.id, { ...account, departmentId: 'another-desk' }, owner.p, null);
+      return bytes;
+    });
+    await select({ version: 2 }).expect(403);
+    db.writeRow('users', owner.id, account, owner.p, null);
+    await toggle(3, false).expect(200);
+    await call('sync', { selector }).expect(403);
+    await call('catalog', { date }).expect(403);
+    await call('sync', { snapshot: bulletinShow.body.snapshot }).expect(204);
   } finally { vi.restoreAllMocks(); close(); }
 });
 

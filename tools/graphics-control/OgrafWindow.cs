@@ -62,6 +62,7 @@ namespace MadarGraphics
                     status.Text="أُغلق استوديو OGraf.";
                 }
                 launch.Enabled=CanOpenOgraf;
+                fromMadar.Enabled=devicePath!=null && !ExitRisk && !OgrafRunning;
             };
             Disposed+=delegate { if (OgrafRunning) ografStudio.Dispose(); };
         }
@@ -87,6 +88,8 @@ namespace MadarGraphics
             private readonly OgrafFrames frames=new OgrafFrames();
             private readonly Timer update=new Timer { Interval=40 };
             private readonly Surface monitor=new Surface();
+            private readonly ReturnSession ndiReturn=new ReturnSession();
+            private readonly Button watch=Action("عودة NDI");
             private readonly Label signal=Strong("بانتظار الصورة",Mint,12);
             private readonly Label detail=Caption("لم يُفعَّل أي مخرج. اختر جهازًا معزولًا ثم أكّد الإرسال.");
             private readonly Button scan=Action("فحص أجهزة SDI"), send=Action("تفعيل المخرج"), stop=Action("مسح وفصل  Esc");
@@ -103,6 +106,7 @@ namespace MadarGraphics
             internal OgrafWindow()
             {
                 Text="مدار | معاينة ومخارج OGraf";
+                Icon=ApplicationIcon;
                 StartPosition=FormStartPosition.CenterScreen;
                 Font=new Font("Segoe UI",10);
                 AutoScaleMode=AutoScaleMode.Dpi;
@@ -115,8 +119,10 @@ namespace MadarGraphics
                 Size=new Size(1000,720);
                 var layout=Grid(new[]{-100},new[]{48,-100,52,50,48});
                 Controls.Add(layout);
-                var title=Grid(new[]{-100,260},new[]{-100});
+                var title=Grid(new[]{-100,216,136},new[]{-100});
                 title.Controls.Add(signal,0,0);
+                title.Controls.Add(watch,2,0);
+                watch.Click+=delegate { ndiReturn.Toggle(frames.CurrentOutput); };
                 title.Controls.Add(Caption("OGraf   ·   1920 × 1080   ·   25 fps"),1,0);
                 layout.Controls.Add(title,0,0);
                 monitor.Paint+=DrawPreview;
@@ -157,7 +163,7 @@ namespace MadarGraphics
                 update.Tick+=delegate {
                     if (frames.Ended) { Close(); return; }
                     UpdateState();
-                    monitor.Invalidate();
+                    if(WindowState!=FormWindowState.Minimized)monitor.Invalidate();
                 };
                 UpdateState();
             }
@@ -191,6 +197,10 @@ namespace MadarGraphics
 
             private void UpdateState()
             {
+                var current=frames.CurrentOutput;
+                ndiReturn.Refresh(current);
+                watch.Enabled=ndiReturn.Available(current);
+                watch.Text=ndiReturn.Running?"إغلاق العودة":"عودة NDI";
                 bool active=frames.Armed, idle=!active && !frames.Blocked;
                 bool live=frames.Ticket!=0;
                 route.Enabled=idle;
@@ -233,9 +243,16 @@ namespace MadarGraphics
                 return base.ProcessCmdKey(ref msg,keyData);
             }
 
+            protected override void OnFormClosing(FormClosingEventArgs e)
+            {
+                base.OnFormClosing(e);
+                if(!e.Cancel && e.CloseReason==CloseReason.UserClosing && frames.Armed && !frames.Ended)
+                    e.Cancel=MessageBox.Show(this,"سيؤدي الإغلاق إلى فصل المخرج الفعلي. هل تريد الفصل؟",
+                        "تأكيد فصل الجهاز",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes;
+            }
             protected override void Dispose(bool disposing)
             {
-                if (disposing) { update.Dispose(); frames.Dispose(); }
+                if (disposing) { update.Dispose(); ndiReturn.Dispose(); frames.Dispose(); }
                 base.Dispose(disposing);
             }
         }

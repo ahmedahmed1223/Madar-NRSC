@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Copy, Link2, Monitor, RefreshCw, Unlink } from 'lucide-react';
+import { CalendarDays, Copy, Link2, Monitor, RefreshCw, Unlink } from 'lucide-react';
 import type { Bulletin, BulletinStory } from '../../shared/bulletins';
 import type { User } from '../../types';
 import { apiService } from '../../services/api';
@@ -7,7 +7,7 @@ import { authClient } from '../../services/authClient';
 import { ApiError } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { assignGraphicsDevice, canManageGraphicsDevices, deviceTransportAllowed, listGraphicsDevices,
-  registerGraphicsDevice, revokeGraphicsDevice, type GraphicsDevice } from '../../services/graphicsControlDevices';
+  registerGraphicsDevice, revokeGraphicsDevice, setGraphicsCatalogAccess, type GraphicsDevice } from '../../services/graphicsControlDevices';
 import { readOgrafPreview } from '../bulletins/OgrafReadinessPanel';
 import { rundownTimingIssue, selectOgrafStories } from '../bulletins/ografRundownReadiness';
 import { Badge } from '../common/Badge';
@@ -101,6 +101,19 @@ function Devices({ bulletin, stories }: Props) {
     setItems(old => [device, ...old.filter(d => d.id !== device.id)]);
     setId(device.id); setAdding(false); setName(''); setFingerprint('');
     setNotice('سُجّل الجهاز. تحقّق من آخر اتصال بعد تشغيله.');
+  });
+  const toggleCatalog = (device: GraphicsDevice) => run(async signal => {
+    const enable = !device.allowCatalog;
+    const label = enable ? 'السماح بالتصفّح' : 'إيقاف التصفّح';
+    if (!await confirmDialog({ title: label + ' · ' + device.name, confirmLabel: label, focusCancel: true,
+      message: enable
+        ? 'سيتمكّن المشغّل من اختيار جرافيك النشرات والحلقات الجاهزة حسب التاريخ ضمن صلاحياتك في هذه المحطة. تظلّ النشرة المعيّنة كما هي، ولا يمنح التصفّح صلاحية البث.'
+        : 'ستتوقّف قراءة القوائم المختارة من الجهاز عند المزامنة التالية. يبقى تعيين النشرة والملفات المحفوظة محليًا دون تغيير.' })) return;
+    signal.throwIfAborted();
+    const updated = await setGraphicsCatalogAccess(device, enable, signal);
+    signal.throwIfAborted();
+    setItems(old => old.map(d => d.id === updated.id ? updated : d));
+    setNotice(enable ? 'يمكن الآن اختيار نشرة أو حلقة من جهاز الكنترول.' : 'أُوقف تصفّح القوائم من الجهاز.');
   });
   const change = (device: GraphicsDevice, action: 'assign' | 'detach' | 'revoke') => run(async signal => {
     const assign = action === 'assign';
@@ -216,6 +229,7 @@ function Devices({ bulletin, stories }: Props) {
           {selected.connected ? 'متصل' : selected.connected === false ? 'بانتظار الاتصال' : 'حالة الاتصال غير مؤكّدة'}
         </Badge>
         {selected.connected && selected.state && <>
+          {selected.state.fromCatalog && <span className="font-semibold">قائمة اختارها المشغّل من الجهاز</span>}
           <span className={selected.state.current ? '' : 'font-semibold text-amber-800'}>
             {selected.state.current ? 'النسخة الحالية' : 'نسخة سابقة لدى المشغّل'}
           </span>
@@ -229,6 +243,16 @@ function Devices({ bulletin, stories }: Props) {
         </details>
       </div>
       <div className="space-y-2 border-t border-slate-200 pt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-0 grow basis-64">
+            <p className="font-semibold">تصفّح النشرات والحلقات حسب التاريخ · {selected.allowCatalog ? 'مسموح' : 'متوقّف'}</p>
+            <p className={hint}>{selected.allowCatalog ? 'يختار المشغّل قائمة ضمن صلاحياتك دون تغيير التعيين.' :
+              'يمكن للجهاز متابعة النشرة المعيّنة فقط.'}</p>
+          </div>
+          <button type="button" className={action + ' grow @xl:grow-0'} disabled={busy || !deviceTransportAllowed(selected.mode)}
+            onClick={() => void toggleCatalog(selected)}><CalendarDays size={16} aria-hidden />
+            {selected.allowCatalog ? 'إيقاف التصفّح' : 'السماح بالتصفّح'}</button>
+        </div>
         {stories && !bulletin && <p className="text-slate-600">اختر نشرة من قائمة المحطة لتعيينها للجهاز.</p>}
         {bulletin && (!approved.length || timing) && <p className={warning}>{timing || 'اعتمد قصة بجرافيك ظاهر قبل التعيين.'}</p>}
         {!deviceTransportAllowed(selected.mode) && <p className={warning}>افتح مدار عبر HTTPS لإدارة جهاز الإنترنت.</p>}

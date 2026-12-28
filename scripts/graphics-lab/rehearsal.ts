@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readBundleFile, readPlayer } from './rehearsalBundle';
 
@@ -51,9 +51,40 @@ async function origin(renderer: boolean) {
   };
 }
 
+type Playlist = { archive: string; expected: string };
+export const maxPlaylists = 8;
+
+// Verify every ZIP before creating either loopback origin. The host supplies
+// file paths, never the renderer. Cue indices are global within this session,
+// even if the same story and layer occur in more than one playlist.
+async function openPlaylists(inputs: Playlist[]) {
+  if (inputs.length > maxPlaylists || new Set(inputs.map(item => item.expected.toLowerCase())).size !== inputs.length) {
+    throw Error('playlist-count');
+  }
+  type Bundle = Awaited<ReturnType<typeof readBundleFile>>;
+  const packages: Bundle['packages'] = new Map();
+  const cues: Bundle['cues'] = [];
+  const playlists = [];
+  let remaining = 160 * 1024 * 1024;
+  for (const { archive, expected } of inputs) {
+    const bundle = await readBundleFile(archive, expected);
+    if (inputs.length > 1 && cues.length + bundle.cues.length > 5000) throw Error('playlist-size');
+    for (const [name, design] of bundle.packages) {
+      // A validated filename includes the exact SHA-256 of the design.
+      if (packages.has(name)) continue;
+      remaining -= design.size;
+      if (remaining < 0 || packages.size >= 256) throw Error('playlist-size');
+      packages.set(name, design);
+    }
+    playlists.push({ name: basename(archive), first: cues.length, count: bundle.cues.length });
+    for (const cue of bundle.cues) cues.push(cue);
+  }
+  return { packages, cues, playlists };
+}
+
 export async function startRehearsal(archive: string, expected: string, playerPath: string,
-  options: { output?: boolean; independentOutput?: boolean; fontDirectory?: string } = {}) {
-  const { packages, cues } = await readBundleFile(archive, expected);
+  options: { output?: boolean; independentOutput?: boolean; fontDirectory?: string; additional?: Playlist[] } = {}) {
+  const { packages, cues, playlists } = await openPlaylists([{ archive, expected }, ...(options.additional ?? [])]);
   const [player, frameScript, frameStyle, page, controls, style, labStyle] = await Promise.all([
     readPlayer(playerPath), local('rehearsalFrame.mjs'), local('rehearsalFrame.css'), local('rehearsal.html'),
     local('rehearsal.mjs'), local('rehearsal.css'), local('preview.css'),
@@ -98,16 +129,19 @@ export async function startRehearsal(archive: string, expected: string, playerPa
       renderer.files.set(base + 'ograf-player.js', script(player));
       for (const [name, resource] of pkg.files) renderer.files.set(base + name, resource);
     }
-    const designs = Object.fromEntries([...packages].map(([file, { name, fields, stepCount, kind }]) =>
-      [file, { name, fields, stepCount, kind }]));
+    const designs = Object.fromEntries([...packages].map(([file, pkg]) =>
+      [file, { name: pkg.name, fields: pkg.fields, stepCount: pkg.stepCount, kind: pkg.kind,
+        catalog: 'catalog' in pkg ? pkg.catalog : undefined, tools: 'tools' in pkg ? pkg.tools : undefined }]));
     ui.files.set(path + 'rundown.json', { mime: 'application/json', bytes: JSON.stringify({
       output: options.output === true, independentOutput: options.output === true && options.independentOutput === true,
-      designs, cues: cues.map(cue => ({ ...cue, frame: frames.get(cue.file) })),
+      designs, playlists, cues: cues.map(cue => ({ ...cue, frame: frames.get(cue.file) })),
     }) });
     ui.files.set(path, { bytes: page, mime: 'text/html; charset=utf-8',
       policy: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; " +
         "style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-src " + renderer.url });
     ui.files.set(path + 'rehearsal.mjs', script(controls));
+    ui.files.set(path + 'operatorStates.mjs', script(await local('operatorStates.mjs')));
+    ui.files.set(path + 'operatorTable.mjs', script(await local('operatorTable.mjs')));
     ui.files.set(path + 'layout.mjs', script(await local('layout.mjs')));
     ui.files.set(path + 'rehearsal.css', { mime: 'text/css', bytes: style });
     ui.files.set(path + 'preview.css', { mime: 'text/css', bytes: labStyle });
@@ -125,7 +159,7 @@ export async function startRehearsal(archive: string, expected: string, playerPa
         new URL(import.meta.resolve('@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-arabic-' + weight + '-normal.woff2'));
       ui.files.set('/fonts/' + name, { mime: 'font/woff2', bytes: await readFile(font) });
     }
-    return { url: ui.url + path, outputUrl, rendererOrigin: renderer.url, close };
+    return { url: ui.url + path, outputUrl, rendererOrigin: renderer.url, close, playlists, cues, designs };
   } catch (error) { close(); throw error; }
 }
 

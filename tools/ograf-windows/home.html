@@ -5,18 +5,17 @@
 <title>مدار • كنترول OGraf</title>
 <link rel="stylesheet" href="home.css">
 <main>
-  <header><b>مدار</b> / كنترول الجرافيك <span>مخارج الأجهزة متوقفة</span></header>
-  <h1>فتح نشرة للبروفة</h1>
-  <p>نزّل «حزمة البروفة» من أدوات النشرة في مدار. انسخ بصمتها من الشاشة نفسها للتحقق من الملف على هذا الجهاز.</p>
+  <header><b>مدار</b> / كنترول الجرافيك <span>مشغّل OGraf المحلي</span></header>
+  <h1>فتح قوائم التشغيل</h1>
+  <p>اختر حتى ثماني قوائم تشغيل من مدار أو حزم <bdi>.ograf.zip</bdi> من الاستوديو. طابق بصمة كل حزمة مع البصمة التي سلّمها المصمّم أو عرضتها شاشة التنزيل.</p>
   <form>
-    <button id="choose" type="button">اختيار حزمة النشرة <bdi>ZIP</bdi></button>
-    <bdi id="name"></bdi>
-    <label for="fingerprint">بصمة الحزمة <bdi>SHA-256</bdi></label>
-    <input id="fingerprint" dir="ltr" placeholder="64 hexadecimal characters" spellcheck="false" autocomplete="off" maxlength="68" required>
+    <button id="choose" type="button"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7V4h7l2 3h10v4M2 7v13h16l4-10H6l-4 10"/></svg>اختيار ملفات <bdi>ZIP</bdi></button>
+    <button id="add" type="button" hidden><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 12h16"/></svg>إضافة قائمة أخرى</button>
+    <div id="bundles" aria-label="بصمات قوائم التشغيل"></div>
     <div role="status" id="status"></div>
-    <button id="open" type="submit" disabled>التحقق وفتح المعاينة</button>
+    <button id="open" type="submit" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 12l3 3 5-6"/></svg>التحقق وفتح المعاينة</button>
   </form>
-  <footer>ملف محلي فقط • تنتهي تعديلات البروفة عند إغلاقها. اختبر المخارج على أجهزة معزولة عن البث.</footer>
+  <footer>تبدأ الجلسة بمعاينة محلية خارج الهواء. يخفي زر × الكنترول بجوار الساعة افتراضيًا. لإيقاف الخرج اختر «إنهاء الجلسة».</footer>
 </main>
 <script src="home.js"></script>
 </html>

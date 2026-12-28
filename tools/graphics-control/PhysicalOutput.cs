@@ -6,7 +6,7 @@ namespace MadarGraphics
 {
     // Both controllers can be opened independently. Hold a single session-local
     // handle for the lifetime of any native sink, including a blocked driver call.
-    internal sealed class PhysicalOutput : IFrameSink
+    internal sealed class PhysicalOutput : IFrameSink, INdiFeedback
     {
         private readonly Mutex lease;
         private readonly IFrameSink device;
@@ -28,6 +28,12 @@ namespace MadarGraphics
         public string Name { get { return device.Name; } }
         public int Interval { get { return device.Interval; } }
         public void Present(Bitmap frame) { device.Present(frame); }
+        public void ReadNdiStatus(out string sourceName,out int connections)
+        {
+            var sender=device as INdiFeedback;
+            if (sender==null) { sourceName=""; connections=-1; return; }
+            sender.ReadNdiStatus(out sourceName,out connections);
+        }
         public void Dispose()
         {
             try { device.Dispose(); }

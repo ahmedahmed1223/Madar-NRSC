@@ -9,7 +9,7 @@ namespace MadarGraphics
     {
         private readonly Timer timer;
         private int busy;
-        private const string ProfileName = @"\A[.]madar-(device|folder|layout)-[0-9a-f]{32}[.]tmp\z";
+        private const string ProfileName = @"\A[.]madar-(device|folder|layout|operator)-[0-9a-f]{32}[.]tmp\z";
         internal const string StageName = @"\A[.]madar-(playlist|stage)-[0-9a-f]{32}[.]tmp\z";
         private const string RecordingName = @"\A[0-9]{8}-[0-9]{6}-[0-9a-f]{10}\z";
         private const string FrameName = @"\A[0-9]{7}[.]png[.]part\z";
@@ -61,6 +61,7 @@ namespace MadarGraphics
             {
                 string root=LocalLibrary.Folder(Path.GetDirectoryName(profile),false);
                 cleared+=Clear(root,"*.tmp",ProfileName,cutoff);
+                cleared+=Clear(Path.Combine(root,"CueRows"),"*.tmp",@"\A[.]madar-rows-[0-9a-f]{32}[.]tmp\z",cutoff);
                 string local=Path.Combine(root,"Rundowns");
                 cleared+=Clear(local,"*.tmp",StageName,cutoff);
                 if (File.Exists(Path.Combine(root,"library-folder.txt")))

@@ -4,7 +4,9 @@ import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 // One bounded encrypted file per Windows profile, never a copy of the ZIP, a path or a device selection.
 const maxEvents = 50;
 const maxBytes = 2 * 1024 * 1024;
-const actions = new Set(['play', 'update', 'next', 'stop', 'cut', 'cut-all']);
+const actions = new Set(['play', 'update', 'next', 'stop', 'cut', 'cut-all',
+  'template.action', 'graphic.action', 'goto',
+  'transition.take','transition.patch','transition.out','transition.clear','loop.pause','loop.resume','loop.next']);
 function valid(event) {
   if (!actions.has(event?.action) || Buffer.byteLength(JSON.stringify(event)) > 32768) return false;
   if (event.action === 'cut-all') return true;

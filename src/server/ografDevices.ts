@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { type AuthContext, buildAuthContext, currentBusinessActor, requireAuth } from './auth';
 import { recordAuditEntry } from './businessAudit';
 import type { NewsroomDatabase } from './db';
-import { hasGraphicsRundownScope, verifiedRundown } from './ografRundown';
+import { controlSelection } from './ografControlSource';
+import { controlCatalog, hasGraphicsRundownScope, verifiedRundown } from './ografRundown';
 import { canRead } from './policy';
 import { createRateLimiter } from './rateLimit';
 
@@ -17,14 +18,20 @@ const registration = z.strictObject({
   fingerprint: hex, mode: z.enum(['lan', 'internet']),
 });
 const revision = z.strictObject({ revision: z.int().positive() });
+const catalogAccess = revision.extend({ allowCatalog: z.boolean() });
 const assignment = z.union([revision.extend({ bulletinId: z.null() }),
   revision.extend({ bulletinId: z.string().min(1).max(200), version: z.int().positive(), snapshot: hex })]);
 const report = z.strictObject({ bulletinId: z.string().min(1).max(512), snapshot: hex,
   mode: z.enum(['preview', 'output']), layers: z.array(z.int().min(0).max(99)).max(100) });
-const sync = z.strictObject({ token: hex, snapshot: hex.optional(), state: report.optional() });
+const machineRequest = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('/sync'), body: z.strictObject({ token: hex, snapshot: hex.optional(),
+    state: report.optional(), selector: controlSelection.optional() }) }),
+  z.object({ action: z.literal('/catalog'), body: z.strictObject({ token: hex, date: z.iso.date() }) }),
+  z.object({ action: z.literal('/select'), body: controlSelection.extend({ token: hex, version: z.int().positive() }) }),
+]);
 const devices = z.array(registration.extend({
   id: z.uuid(), createdAt: z.iso.datetime(), owner: z.string(), station: z.string(), department: z.string(),
-  revision: z.int().positive(), bulletinId: z.string().optional(),
+  revision: z.int().positive(), bulletinId: z.string().optional(), allowCatalog: z.boolean().optional(),
 })).max(256);
 type Device = z.infer<typeof devices>[number];
 const permitted = (actor: AuthContext | null): actor is AuthContext =>
@@ -50,7 +57,9 @@ export function ografDevices(db: NewsroomDatabase) {
   const router = Router();
   const active = new Set<string>();
   const seen = new Map<string, number>();
-  const reported = new Map<string, { mode: 'output' | 'preview'; layers: number[]; current: boolean; revision: number }>();
+  const lastSync = new Map<string, number>();
+  const reported = new Map<string, { mode: 'output' | 'preview'; layers: number[]; current: boolean;
+    revision: number; at: number; fromCatalog: boolean }>();
   const read = (lock = false) => devices.parse(JSON.parse((lock ? db.lockMeta(registry, '[]') : db.getMeta(registry)) ?? '[]'));
   function present(actor: AuthContext, d: Device) {
     const last = seen.get(d.id);
@@ -61,18 +70,21 @@ export function ografDevices(db: NewsroomDatabase) {
       (!b.ownerStationId || b.ownerStationId === d.station) && canRead(actor, 'bulletins', b);
     return { id: d.id, name: d.name, mode: d.mode, fingerprint: d.fingerprint, revision: d.revision,
       createdAt: d.createdAt, lastSeenAt: last ? new Date(last).toISOString() : undefined, connected,
-      ...(accessible && connected && live?.revision === d.revision && {
-        state: { mode: live.mode, layers: live.layers, current: live.current },
+      allowCatalog: d.allowCatalog === true,
+      ...(connected && live?.revision === d.revision && Date.now() - live.at < 35000 &&
+        (live.fromCatalog ? d.allowCatalog : accessible) && {
+        state: { mode: live.mode, layers: live.layers, current: live.current, fromCatalog: live.fromCatalog },
       }),
       ...(accessible && b ? { bulletinId: d.bulletinId, bulletinTitle: b.title } : {}) };
   }
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
-  router.post('/sync', createRateLimiter({ windowMs: 60_000, max: 300, key: req => req.ip ?? 'unknown',
+  router.post(['/sync', '/catalog', '/select'], createRateLimiter({ windowMs: 60_000, max: 300, key: req => req.ip ?? 'unknown',
     message: 'انتظر قبل تحديث قائمة التشغيل.' }), async (req, res) => {
     if (req.get('Origin') || req.get('Cookie') || (!req.secure && !loopback(req))) return res.sendStatus(403);
-    const input = sync.safeParse(req.body);
+    const input = machineRequest.safeParse({ action: req.path.replace(/\/$/, ''), body: req.body });
     if (!input.success || !req.is('application/json') || Object.keys(req.query).length) return res.sendStatus(400);
-    const fingerprint = createHash('sha256').update(input.data.token, 'utf8').digest('hex');
+    const command = input.data;
+    const fingerprint = createHash('sha256').update(command.body.token, 'utf8').digest('hex');
     const device = read().find(d => d.fingerprint === fingerprint);
     if (!device || (device.mode === 'lan' ? !lan(req) : !req.secure)) return res.sendStatus(403);
     const generation = db.generation;
@@ -86,21 +98,28 @@ export function ografDevices(db: NewsroomDatabase) {
       return permitted(actor) && owned(actor, d) ? actor : null;
     }
     const actor = resolve(device);
-    if (!actor) return res.sendStatus(403);
+    const sync = command.action === '/sync' ? command.body : null;
+    if (!actor || ((!sync || sync.selector) && device.allowCatalog !== true)) return res.sendStatus(403);
     if (active.has(device.id)) return res.set('Retry-After', '5').sendStatus(429);
     const now = Date.now();
-    if (now - (seen.get(device.id) ?? 0) < 1500) return res.set('Retry-After', '2').sendStatus(429);
+    if (sync && now - (lastSync.get(device.id) ?? 0) < 1500) return res.set('Retry-After', '2').sendStatus(429);
+    if (sync) lastSync.set(device.id, now);
     seen.set(device.id, now);
+    if (command.action === '/catalog') return res.json(controlCatalog(db, actor, command.body.date));
     reported.delete(device.id);
-    const id = device.bulletinId;
-    const version = id && db.getRow('bulletins', id)?.v;
+    const selector = command.action === '/select' ? { date: command.body.date, kind: command.body.kind, id: command.body.id }
+      : command.body.selector;
+    const id = selector?.id ?? device.bulletinId;
+    const version = id && db.getRow(selector?.kind === 'episode' ? 'episodes' : 'bulletins', id)?.v;
     if (!id || !version) return res.sendStatus(409);
+    if (command.action === '/select' && version !== command.body.version) return res.sendStatus(409);
     const fresh = () => generation === db.generation &&
-      read().some(d => d.id === device.id && d.revision === device.revision && d.fingerprint === fingerprint && d.bulletinId === id)
+      read().some(d => d.id === device.id && d.revision === device.revision && d.fingerprint === fingerprint &&
+        (selector ? d.allowCatalog === true : d.bulletinId === id))
       ? resolve(device) : null;
     active.add(device.id);
     try {
-      const result = await verifiedRundown(db, actor, id, { version, includeDocuments: '1' }, fresh);
+      const result = await verifiedRundown(db, actor, id, { version, includeDocuments: '1' }, fresh, selector);
       const current = fresh();
       if (!current) return res.sendStatus(403);
       if ('error' in result || !result.data.rundown.length) return res.sendStatus(409);
@@ -113,12 +132,13 @@ export function ografDevices(db: NewsroomDatabase) {
           canRead(current, 'onAir', air, (kind, key) => db.getRow(kind, key)?.d)) {
         res.set('X-Madar-Live-Story', encodeURIComponent(story));
       }
-      const state = input.data.state;
-      if (state?.bulletinId === id) {
+      const state = sync?.state;
+      if (state?.bulletinId === result.data.bulletinId) {
         reported.set(device.id, { mode: state.mode, layers: [...new Set(state.layers)],
-          current: state.snapshot === result.data.snapshot, revision: device.revision });
+          current: state.snapshot === result.data.snapshot, revision: device.revision,
+          fromCatalog: !!selector, at: now });
       }
-      if (input.data.snapshot === result.data.snapshot) return res.status(204).end();
+      if (sync?.snapshot === result.data.snapshot) return res.status(204).end();
       return res.json(result.data);
     } finally { active.delete(device.id); }
   });
@@ -152,9 +172,11 @@ export function ografDevices(db: NewsroomDatabase) {
     if (!saved) return res.status(409).json({ error: 'الجهاز أو الاسم مستخدم، أو بلغت حد الأجهزة. راجع القائمة.' });
     return res.status(201).json({ device: saved });
   });
-  router.post(['/:id/assign', '/:id/revoke'], async (req, res) => {
-    const remove = req.path.replace(/\/$/, '').endsWith('/revoke');
-    const parsed = remove ? revision.safeParse(req.body) : assignment.safeParse(req.body);
+  router.post(['/:id/assign', '/:id/revoke', '/:id/catalog-access'], async (req, res) => {
+    const path = req.path.replace(/\/$/, '').toLowerCase();
+    const remove = path.endsWith('/revoke');
+    const parsed = remove ? revision.safeParse(req.body) : path.endsWith('/catalog-access') ?
+      catalogAccess.safeParse(req.body) : assignment.safeParse(req.body);
     if (!parsed.success) return res.status(400).json(bad);
     const input = parsed.data;
     const initial = req.auth!;
@@ -163,6 +185,7 @@ export function ografDevices(db: NewsroomDatabase) {
     if (!before) return res.status(404).json(denied);
     if (before.revision !== input.revision) return res.status(409).json(changed);
     const generation = db.generation;
+    const access = 'allowCatalog' in input ? input as z.infer<typeof catalogAccess> : null;
     const link = 'bulletinId' in input ? input as z.infer<typeof assignment> : null;
     if (link && 'version' in link) {
       const result = await verifiedRundown(db, initial, link.bulletinId,
@@ -178,17 +201,21 @@ export function ografDevices(db: NewsroomDatabase) {
       if (!device || device.revision !== input.revision) return false;
       if (remove) records.splice(records.indexOf(device), 1);
       else {
-        device.bulletinId = link?.bulletinId ?? undefined;
+        if (access) device.allowCatalog = access.allowCatalog;
+        else device.bulletinId = link?.bulletinId ?? undefined;
         device.revision++;
       }
       db.setMeta(registry, JSON.stringify(records));
-      recordAuditEntry(db, actor.user, remove ? 'GRAPHICS_DEVICE_REVOKED' : 'GRAPHICS_DEVICE_ASSIGNED',
+      if (access) recordAuditEntry(db, actor.user, 'GRAPHICS_DEVICE_CATALOG', 'settings', id, 'INFO',
+        access.allowCatalog ? 'السماح للجهاز بتصفح قوائم الجرافيك' : 'إيقاف تصفح قوائم الجرافيك للجهاز', req.ip);
+      else recordAuditEntry(db, actor.user, remove ? 'GRAPHICS_DEVICE_REVOKED' : 'GRAPHICS_DEVICE_ASSIGNED',
         'settings', id, 'INFO', remove ? 'إلغاء ربط جهاز الجرافيك' : link?.bulletinId ? 'تعيين نشرة لجهاز الجرافيك' : 'فك تعيين النشرة', req.ip);
       return remove ? { ok: true } : { device: present(actor, device) };
     });
     if (updated === null) return res.status(403).json(denied);
     if (!updated) return res.status(409).json(changed);
     if (remove) seen.delete(id);
+    lastSync.delete(id);
     reported.delete(id);
     return res.json(updated);
   });

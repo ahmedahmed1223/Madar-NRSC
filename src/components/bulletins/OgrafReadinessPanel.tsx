@@ -51,13 +51,13 @@ function Preview({ bulletin, stories, names, previewScope }: Omit<Props, 'loadNa
   return <div className="space-y-1">
     <button type="button" onClick={() => void verify()} disabled={busy}
       className="min-h-11 rounded-lg border border-slate-300 px-3 font-bold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 disabled:opacity-60 sm:min-h-9 dark:border-slate-600 dark:text-blue-300 dark:hover:bg-slate-800">
-      {busy ? 'جارٍ التحقق…' : preview || error ? 'إعادة التحقق من الترتيب' : 'تحقّق من ترتيب البروفة'}
+      {busy ? 'جارٍ التحقق…' : preview || error ? 'إعادة التحقق من الترتيب' : 'تحقّق من ترتيب قائمة التشغيل'}
     </button>
     {error && <p role="alert" className="text-rose-700 dark:text-rose-300">{error}</p>}
     {preview && <>
-      <p role="status">تحقّق الخادم من ترتيب البروفة · القصص {preview.rows.length} · الظهورات {preview.rows.reduce((n, row) => n + row.cues.length, 0)}</p>
+      <p role="status">تحقّق الخادم من ترتيب قائمة التشغيل · القصص {preview.rows.length} · الظهورات {preview.rows.reduce((n, row) => n + row.cues.length, 0)}</p>
       {preview.external && <p className="text-amber-800 dark:text-amber-300">يحتوي الترتيب على قالب خارجي. يحتاج ملف الكنترول المحلي إلى قوالب مدار الأصلية.</p>}
-      <ol aria-label="ترتيب البروفة المتحقق منه" className="max-h-72 list-decimal space-y-2 overflow-auto ps-6">
+      <ol aria-label="ترتيب قائمة التشغيل المتحقق منه" className="max-h-72 list-decimal space-y-2 overflow-auto ps-6">
         {preview.rows.map(row => <li key={row.storyId}>
           <strong><bdi>{row.slug}</bdi></strong>
           <OgrafCueList cues={row.cues} names={names} previewScope={previewScope} />

@@ -10,7 +10,7 @@ namespace MadarGraphics
 {
     // Encrypt the origin and enabled flag with the secret. Editing a plaintext
     // server address must never redirect an existing device's credentials.
-    internal sealed class DeviceProfile
+    internal sealed partial class DeviceProfile
     {
         private static readonly byte[] Purpose = Encoding.UTF8.GetBytes("Madar.Graphics.Device.v1");
         private readonly string token;
@@ -106,10 +106,10 @@ namespace MadarGraphics
             finally { Array.Clear(data,0,data.Length); }
         }
 
-        internal Transfer Sync(HttpWebRequest request,string snapshot,string state)
+        internal Transfer Sync(HttpWebRequest request,string snapshot,string state,string selector=null)
         {
             if (request.RequestUri != new Uri(Origin,"/api/v1/graphics-control/devices/sync")) throw new InvalidOperationException();
-            return Transfer.Fetch(request,token,snapshot,state);
+            return Transfer.Fetch(request,token,snapshot,state,selector);
         }
     }
 
@@ -118,12 +118,14 @@ namespace MadarGraphics
     internal sealed class DeviceConnection
     {
         internal readonly DeviceProfile Profile;
+        internal readonly CatalogEntry Selection;
         private HttpWebRequest active;
         private bool stopped;
         internal Show Latest { get; private set; }
         internal string LiveStory { get; private set; }
         internal int Delay { get; private set; }
         internal int Status { get; private set; }
+        internal int Denials { get; private set; }
         internal bool Connected { get { return !stopped && Profile.Enabled && (Status == 200 || Status == 204); } }
         internal bool Offline { get { return !stopped && Profile.Enabled && (Status == -1 || Status >= 500 || Status == 429); } }
         internal bool Busy { get { return active != null; } }
@@ -132,20 +134,23 @@ namespace MadarGraphics
             get
             {
                 if (!Profile.Enabled || stopped) return "اتصال مدار معطّل على هذا الجهاز.";
-                if (Status == 403) return "الجهاز غير مسجّل أو أُلغي ربطه. راجع البصمة في إعدادات مدار.";
+                if (Status == 403) return "الجهاز غير مسجّل أو لا يملك صلاحية الوصول. راجع إعداداته في مدار.";
+                if (Selection!=null && (Status==409 || Status==404)) return "القائمة المختارة لم تعد متاحة. اختر قائمة أخرى من مدار.";
                 if (Status == 409) return "متصل بمدار · بانتظار نشرة معتمدة لهذا الجهاز.";
                 if (Connected) return "متصل بمدار · " + Latest.Title;
                 if (Status == 0) return "جارٍ الاتصال بمدار…";
                 return (Offline ? "الاتصال متعذّر" : "تعذّر التحقق من ردّ مدار") + " · إعادة المحاولة بعد " + Delay/1000 + " ث";
             }
         }
-        internal DeviceConnection(DeviceProfile profile) { Profile = profile; Delay = 10000; }
+        internal DeviceConnection(DeviceProfile profile,CatalogEntry selection=null) { Profile=profile; Selection=selection; Delay=10000; }
         internal void Observe(int status,Show incoming,string live=null)
         {
             if (stopped || !Profile.Enabled) return;
             if (status == 200 && (incoming == null || incoming.BulletinId == null)) status = 422;
+            if (status == 200 && Selection!=null && incoming.BulletinId!=Selection.Key) status=422;
             if (status == 204 && Latest == null) status = 422;
             Status = status;
+            if(status==403)Denials++;
             if (status == 200) Latest = incoming;
             else if (status != 204 && !Offline) Latest = null;
             LiveStory = null;
@@ -183,7 +188,7 @@ namespace MadarGraphics
         {
             try
             {
-                var result = Profile.Sync(request,snapshot,state);
+                var result = Profile.Sync(request,snapshot,state,Selection==null?null:Selection.Selector);
                 return new Reply(result.Show == null ? 204 : 200,result.Show,result.LiveStory);
             }
             catch (WebException e)

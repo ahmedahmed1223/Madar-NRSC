@@ -145,10 +145,10 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
     await value.fill('سالم');
     await group.getByLabel('الطبقة').fill('2');
     await expect(group.getByText(/يتداخل عنصران/)).toHaveCount(0);
-    const sequence = group.getByText(/بروفة التتابع خارج الهواء/);
+    const sequence = group.getByText(/معاينة التتابع خارج الهواء/);
     await sequence.click();
     await group.getByRole('button', { name: 'تشغيل التتابع' }).click();
-    await expect(group.getByRole('slider', { name: 'موضع بروفة التتابع' })).not.toHaveValue('0');
+    await expect(group.getByRole('slider', { name: 'موضع معاينة التتابع' })).not.toHaveValue('0');
     await group.getByRole('button', { name: 'إعادة التتابع للبداية' }).click();
     await sequence.click();
     await group.getByRole('button', { name: 'إخفاء العنصر' }).click();
@@ -196,11 +196,11 @@ test('تكرار عناصر الجرافيك وإعادة ترتيبها وحف�
       if (response.url().includes('/package?revision=1')) packages.push(response.status() + ' ' + response.url());
     });
     const download = page.waitForEvent('download', { timeout: 15_000 });
-    await page.getByRole('button', { name: 'حزمة البروفة', exact: true }).click();
+    await page.getByRole('button', { name: 'حزمة قائمة التشغيل', exact: true }).click();
     const artifact = await download;
-    expect(artifact.suggestedFilename()).toBe('madar-rehearsal.zip');
+    expect(artifact.suggestedFilename()).toBe('madar-playlist.zip');
     const downloaded = await readFile(await artifact.path());
-    await page.getByText('بصمة حزمة البروفة', { exact: true }).click();
+    await page.getByText('بصمة حزمة قائمة التشغيل', { exact: true }).click();
     await expect(page.locator('code[aria-label="SHA-256"]')).toHaveText(createHash('sha256').update(downloaded).digest('hex'));
     const archive = await JSZip.loadAsync(downloaded, { checkCRC32: true });
     const manifest = JSON.parse(await archive.file('rundown.json')!.async('string'));

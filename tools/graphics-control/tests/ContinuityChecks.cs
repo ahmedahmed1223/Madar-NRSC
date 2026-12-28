@@ -102,8 +102,7 @@ namespace MadarGraphics
             DeviceChecks.Until(()=>channels[-1].Ready && channels[other.Layer].Ready && feed.Ready);
             int sent=channels[-1].Sent;
             workMode.SelectedIndex=1;
-            ExerciseDialog(()=>take.PerformClick(),dialog=>
-                ((Button)FindControl(dialog,c=>c is Button && c.Text=="تأكيد الدخول")).PerformClick());
+            take.PerformClick();
             SafetyChecks.Assert(Active && Selected!=cue && running[0].Cue==cue,"Program mode failed to advance.");
             DeviceChecks.Until(()=>recorder.Failed || !Active || (channels[-1].Sent>=sent+4 && recorder.Sent>=3));
             SafetyChecks.Assert(!recorder.Failed && recording!=null && feed==primary,"Recorder failed: "+recorder.Failure+" / "+primary.Failure+" / "+status.Text);

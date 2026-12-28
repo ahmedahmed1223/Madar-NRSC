@@ -73,8 +73,9 @@ namespace MadarGraphics
                     status.Text="أوقف العرض وأغلق التعديل أولًا. تتطلب متابعة الخبر نشرة محمّلة من الجهاز المرتبط.";
                     return;
                 }
-                if (AutomaticPreview) { previewClock.Reset(); repeat.Checked=false; }
-                repeat.Checked=UrgentMode;
+                previewClock.Reset();
+                previewRange=null;
+                motionCue=null;
                 if (Chasing)
                 {
                     using (var dialog=new OpenFileDialog { Title="توقيت الخبر من ملف محلي · HH:mm:ss:ff / 25",Filter="Timecode (*.txt)|*.txt",RestoreDirectory=true })
@@ -89,7 +90,7 @@ namespace MadarGraphics
                 FollowLiveStory();
                 RefreshControls();
                 if (!AutomaticPreview && !Active) status.Text = UrgentMode ? "العاجل يتكرّر فوق الطبقات العادية حتى OUT أو CUT." :
-                    workMode.SelectedIndex==1 ? "بعد الدخول اليدوي تنتقل المعاينة إلى العنصر التالي." : "وضع يدوي · راجع العنصر وأكّد الدخول.";
+                    workMode.SelectedIndex==1 ? "بعد الدخول اليدوي تنتقل المعاينة إلى العنصر التالي." : "وضع يدوي · راجع العنصر ثم اضغط دخول.";
             };
         }
 

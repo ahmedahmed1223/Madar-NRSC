@@ -9,6 +9,7 @@ import { nativeFields, nativeFormat, nativeTemplate } from '../../src/server/gra
 import { boundStaticOgrafSchema, ografEditorialFieldsSchema, ografEditorialValuesMatch, projectOgrafEditorialFields } from '../../src/shared/ografEditorialFields';
 import { ografInstanceSchema, ografTimingError } from '../../src/shared/ografInstances';
 import { bounded, readZipEntry } from './import-madar-zip.mjs';
+import { graphicTools, studioCatalog, textDefaults } from './ografCatalog';
 import { demoFiles } from './trusted-demo.mjs';
 
 const MiB = 1024 * 1024;
@@ -51,7 +52,8 @@ export async function readPlayer(path: string) {
 }
 
 export async function readBundleFile(path: string, expected: string) {
-  return readRehearsal(await localFile(path, maxBundle), expected);
+  const standalone = /\.ograf\.zip$/i.test(path);
+  return readRehearsal(await localFile(path, standalone ? maxDesign : maxBundle), expected, standalone);
 }
 
 // The Studio and Madar writers emit ordinary single-disk ZIPs with no comment.
@@ -63,9 +65,27 @@ async function entries(bytes: Buffer, maxFiles: number) {
   const count = bytes.readUInt16LE(end + 10);
   if (!count || count > maxFiles || bytes.readUInt16LE(end + 8) !== count || bytes.readUInt32LE(end + 12) > count * 1024 ||
       bytes.readUInt32LE(end + 12) + bytes.readUInt32LE(end + 16) !== end) throw Error('Unexpected directory size');
+  // JSZip normalizes directory names and prefers local names on mismatch.
+  // Both ZIP indexes must identify exactly the same canonical resources.
+  const names = new Map<string, string>();
+  const central = bytes.readUInt32LE(end + 16);
+  let offset = central;
+  for (let i = 0; i < count; i++) {
+    if (offset + 46 > end || bytes.readUInt32LE(offset) !== 0x02014b50) throw Error('Invalid ZIP directory');
+    const length = bytes.readUInt16LE(offset + 28);
+    const local = bytes.readUInt32LE(offset + 42);
+    const name = bytes.toString('latin1', offset + 46, offset + 46 + length);
+    if (length > 256 || !/^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\/?$/.test(name) ||
+        names.has(name.toLowerCase()) || local + 30 + length > central || bytes.readUInt32LE(local) !== 0x04034b50 ||
+        bytes.readUInt16LE(local + 26) !== length || bytes.toString('latin1', local + 30, local + 30 + length) !== name ||
+        (bytes.readUInt16LE(offset + 40) & 0xf000) === 0xa000) throw Error('Invalid or ambiguous ZIP path');
+    names.set(name.toLowerCase(), name);
+    offset += 46 + length + bytes.readUInt16LE(offset + 30) + bytes.readUInt16LE(offset + 32);
+  }
+  if (offset !== end) throw Error('Inconsistent ZIP directory');
   const zip = await JSZip.loadAsync(bytes);
   const files = Object.values(zip.files);
-  if (files.length !== count || files.some(file => file.name.length > 256 ||
+  if (files.length !== count || files.some(file => names.get(file.name.toLowerCase()) !== file.name ||
     (!file.dir && file.unsafeOriginalName !== file.name))) throw Error('Unexpected or duplicate ZIP path');
   return zip;
 }
@@ -75,9 +95,10 @@ const mime = new Map(Object.entries({
   mp4: 'video/mp4', webm: 'video/webm', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
 }));
 const manifestName = /^[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.ograf\.json$/;
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
 const resource = /^(?:(?:assets|fonts)\/(?:[a-zA-Z0-9_-]+\/)*)?[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.([a-z0-9]+)$/i;
 const manifestSchema = z.object({
-  name: z.string().trim().min(1).max(256), main: z.literal('main.js'), supportsRealTime: z.literal(true),
+  name: z.string().trim().min(1).max(256).regex(/^[^\u0000-\u001f\u007f]+$/), main: z.literal('main.js'), supportsRealTime: z.literal(true),
   stepCount: z.int().min(1).max(1000).default(1),
   renderRequirements: z.array(z.object({
     accessToPublicInternet: z.union([z.literal(false), z.object({ exact: z.literal(false) })]).optional(),
@@ -86,13 +107,14 @@ const manifestSchema = z.object({
   schema: z.object({ type: z.literal('object'), properties: z.record(z.string(), z.unknown()) }).passthrough().optional(),
 });
 
-async function loadDesign(bytes: Buffer, remaining: number) {
+async function loadDesign(bytes: Buffer, remaining: number, standalone = false) {
   const zip = await entries(bytes, 512);
   // The native format is data-only. Never treat a malformed native package
   // as an executable template, even if it also contains an OGraf manifest.
   const pin = zip.file('manifest.json');
   const source = zip.file('template.json');
   if (pin || source) {
+    if (standalone) throw Error('Standalone archives must be OGraf');
     if (!pin || !source || Object.keys(zip.files).length !== 2) throw Error('Unexpected native package files');
     const header = await readZipEntry(pin, Math.min(remaining, 32 * 1024)) as Buffer;
     const manifest = nativeManifest.parse(parse(header));
@@ -102,15 +124,26 @@ async function loadDesign(bytes: Buffer, remaining: number) {
     const fields = document && nativeFields(document);
     if (!document || !fields || !isDeepStrictEqual(fields, manifest.editorialFields)) throw Error('Invalid native template or fields');
     return { kind: 'madar' as const, name: document.name, fields, stepCount: 1, document,
-      identity: key(manifest), size: raw.length + header.length };
+      identity: key(manifest), size: raw.length + header.length, catalog: undefined, tools: undefined };
   }
   const manifests = zip.file(manifestName);
   if (manifests.length !== 1 || !zip.file('main.js')) throw Error('Expected one OGraf manifest and module');
   const files = new Map<string, { bytes: Buffer; mime: string }>();
   const limit = Math.min(remaining, 64 * MiB);
   let size = 0;
+  let studioNotices = false;
   for (const file of Object.values(zip.files)) {
     if (file.dir && /^(assets|fonts)\/([a-zA-Z0-9_-]+\/)*$/.test(file.name)) continue;
+    // Studio includes notices in the export. Validate and account for their
+    // size without adding them to the player's list of served resources.
+    if (file.dir && file.name === 'licenses/') { studioNotices = true; continue; }
+    if (!file.dir && (file.name === 'README.md' || /^licenses\/[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.txt$/.test(file.name))) {
+      const notice = await readZipEntry(file, Math.min(limit - size, 256 * 1024)) as Buffer;
+      text.decode(notice);
+      studioNotices = true;
+      size += notice.length;
+      continue;
+    }
     const manifest = file.name === manifests[0].name;
     const type = manifest ? 'application/json' : file.name === 'main.js' ? 'text/javascript'
       : mime.get(resource.exec(file.name)?.[1].toLowerCase());
@@ -120,8 +153,18 @@ async function loadDesign(bytes: Buffer, remaining: number) {
     size += data.length;
     files.set(file.name, { bytes: data, mime: type });
   }
-  const { schema, name, stepCount, thumbnails } = manifestSchema.parse(parse(files.get(manifests[0].name)!.bytes));
+  const raw = parse(files.get(manifests[0].name)!.bytes);
+  const { schema, name, stepCount, thumbnails } = manifestSchema.parse(raw);
   if (thumbnails?.some(({ file }) => !files.get(file)?.mime.startsWith('image/'))) throw Error('Missing thumbnail');
+  if (studioNotices && raw.v_ografDiscovery === undefined) throw Error('Unexpected resources outside a Studio package');
+  const catalog = studioCatalog(raw, path => {
+    const file = files.get(path);
+    return file?.mime === 'image/png' && file.bytes.length <= 256 * 1024 &&
+      file.bytes.subarray(0, pngSignature.length).equals(pngSignature);
+  });
+  const common = { kind: 'ograf' as const, name, stepCount, manifest: manifests[0].name, files, size, catalog,
+    tools: catalog ? undefined : graphicTools(raw.customActions) };
+  if (catalog) return { ...common, fields: [], values: [] };
   // The official News Lower Third sample also has an optional read-only theme flag.
   // Keep its default in the player, never expose it as an editable text field.
   if (schema) {
@@ -132,19 +175,32 @@ async function loadDesign(bytes: Buffer, remaining: number) {
   }
   const fields = projectOgrafEditorialFields(schema);
   if (!fields) throw Error('Unsupported OGraf fields');
-  return { kind: 'ograf' as const, name, fields, stepCount, manifest: manifests[0].name, files, size };
+  const values = standalone ? textDefaults(fields, Object.fromEntries(
+    Object.entries(schema?.properties ?? {}).map(([key, value]) => [key,
+      value && typeof value === 'object' && 'default' in value ? value.default : undefined]),
+  )) : [];
+  return { ...common, fields, values };
 }
 
 // Verify the entire exported file against an out-of-band pin BEFORE trusting its own hashes.
 // Nothing is written to disk, imported as code on the server, or exposed before all checks pass.
-export async function readRehearsal(bytes: Buffer, expected: string) {
+export async function readRehearsal(bytes: Buffer, expected: string, standalone = false) {
   if (!bytes.length || bytes.length > maxBundle || !/^[a-f0-9]{64}$/i.test(expected) ||
       sha256(bytes) !== expected.toLowerCase()) throw Error('Madar rehearsal SHA-256 mismatch');
+  const packages = new Map<string, Awaited<ReturnType<typeof loadDesign>>>();
+  if (standalone) {
+    if (bytes.length > maxDesign) throw Error('Unexpected standalone archive size');
+    const pkg = await loadDesign(bytes, 64 * MiB, true);
+    if (pkg.kind !== 'ograf') throw Error('Expected an OGraf package');
+    const file = 'designs/' + expected.toLowerCase() + '.zip';
+    packages.set(file, pkg);
+    return { packages, cues: [{ storyId: pkg.name, id: 'primary', file, kind: pkg.kind, layer: 0,
+      revision: 1, startMs: undefined, durationMs: undefined, values: pkg.values }] };
+  }
   const zip = await entries(bytes, 257);
   const index = zip.file('rundown.json');
   if (!index) throw Error('Missing Madar rundown');
   const data = rundown.parse(parse(await readZipEntry(index, 12 * MiB) as Buffer));
-  const packages = new Map<string, Awaited<ReturnType<typeof loadDesign>>>();
   const refs = new Map<string, string>();
   let remaining = 160 * MiB;
   let archiveBytes = 96 * MiB;

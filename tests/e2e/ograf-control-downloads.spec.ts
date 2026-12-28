@@ -56,6 +56,8 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     await page.goto('/bulletins/' + bulletinId);
     await openBulletinTools(page);
     const group = page.getByRole('group', { name: 'تنزيلات كنترول الجرافيك' });
+    await expect(group.getByRole('link', { name: 'كنترول OGraf لويندوز (64 بت)' })).toHaveAttribute('href',
+      'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.3.0/MadarGraphics-OGraf-Windows-x64.zip');
     const download = group.getByRole('button', { name: 'تنزيل ملف الكنترول' });
     await expect(download).toBeEnabled();
     const details = page.locator('details').filter({ has: page.locator('summary', { hasText: 'مراجعة الترتيب' }) });
@@ -63,11 +65,11 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     await details.locator('summary').click();
     await expect(details).toContainText('ضيف مخفي');
     const requested = page.waitForRequest(request => request.url().includes('/ograf-rundown?version='));
-    await details.getByRole('button', { name: 'تحقّق من ترتيب البروفة' }).click();
+    await details.getByRole('button', { name: 'تحقّق من ترتيب قائمة التشغيل' }).click();
     const previewRequest = await requested;
     expect(previewRequest.method()).toBe('GET');
     expect(previewRequest.url()).not.toContain('includeDocuments');
-    const preview = details.getByRole('list', { name: 'ترتيب البروفة المتحقق منه' });
+    const preview = details.getByRole('list', { name: 'ترتيب قائمة التشغيل المتحقق منه' });
     await expect(preview).toContainText('متابعة ميدانية');
     await expect(preview).toContainText('ضيوف النشرة');
     await expect(preview).toContainText(/مريم.*عمر/s);
@@ -124,6 +126,7 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     await expect(section.locator('[aria-current="page"]')).toHaveText('كنترول النشرات');
     await expect(section.getByRole('button', { name: 'الجرافيك الآلي' })).toBeVisible();
     const control = page.getByRole('region', { name: 'كنترول جرافيك مدار' });
+    await expect(control).toContainText('معاينة محلية خارج الهواء');
     await expect(group).toHaveCount(0);
     await control.getByRole('combobox', { name: 'نشرات المحطة' }).selectOption(bulletinId);
     await expect(download).toBeEnabled();
@@ -248,10 +251,22 @@ async function checkGraphicsDevice(page: Page, bulletinId: string, info: TestInf
   await expect(panel).toContainText('نشرة المساء');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  const enable = panel.getByRole('button', { name: 'السماح بالتصفّح', exact: true });
+  await enable.click();
+  await dialog.getByRole('button', { name: 'إلغاء', exact: true }).click();
+  expect(writes.map(path => path.split('/').at(-1))).toEqual(['devices', 'assign']);
+  for (const action of ['السماح بالتصفّح', 'إيقاف التصفّح']) {
+    await panel.getByRole('button', { name: action, exact: true }).click();
+    await dialog.getByRole('button', { name: action, exact: true }).click();
+    await expect(panel).toContainText(action === 'السماح بالتصفّح' ? 'يمكن الآن اختيار نشرة' : 'أُوقف تصفّح القوائم');
+    await page.reload();
+    await expect(panel).toContainText('نشرة المساء');
+    await expect(panel).toContainText(action === 'السماح بالتصفّح' ? 'حسب التاريخ · مسموح' : 'حسب التاريخ · متوقّف');
+  }
   for (const action of ['فك تعيين النشرة', 'إلغاء ربط الجهاز']) {
     await panel.getByRole('button', { name: action, exact: true }).click();
     await dialog.getByRole('button', { name: action, exact: true }).click();
     await expect(panel).toContainText(action === 'فك تعيين النشرة' ? 'فُكّ تعيين النشرة' : 'أُلغي ربط الجهاز');
   }
-  expect(writes.map(path => path.split('/').at(-1))).toEqual(['devices', 'assign', 'assign', 'revoke']);
+  expect(writes.map(path => path.split('/').at(-1))).toEqual(['devices', 'assign', 'catalog-access', 'catalog-access', 'assign', 'revoke']);
 }

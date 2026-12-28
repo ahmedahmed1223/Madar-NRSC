@@ -76,6 +76,7 @@ try {
     await page.locator('#play').click();
     await page.locator('#status[data-state=playing]').waitFor();
     await page.frameLocator('iframe').getByText(value, { exact: true }).waitFor();
+    assert.equal(await layer(cues[index].layer).count(), 0, 'Preview must leave this output layer empty');
     await action('play').click();
     assert.equal(await layer(cues[index].layer).count(), 0, 'No output until confirmation');
     await action('confirm').click();
@@ -92,6 +93,11 @@ try {
   };
   try {
     await page.goto(server.url);
+    await page.locator('#arrange').click();
+    assert.equal(await page.locator('#confirmTakes').isChecked(), false, 'Direct TAKE is the default');
+    // This scenario verifies the optional review gate on both renderer types.
+    await page.locator('#confirmTakes').check();
+    await page.locator('#arrange').click();
     await output.goto(server.outputUrl);
     await output.locator('body[data-state=ready]').waitFor();
     await preview(0, 'خبر المساء');

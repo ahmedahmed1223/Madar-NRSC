@@ -334,13 +334,13 @@ namespace MadarGraphics
                     try
                     {
                         var snapshot = LocalLibrary.Open(folder, row.Name);
-                        if ((session != null || (loaded != null && !loaded.FromFile) || draft != null) &&
-                            MessageBox.Show(dialog, "فتح نسخة محلية يستبدل الترتيب الحالي ويلغي تعديل المعاينة المؤقت وينهي جلسة المتابعة بالرمز إن وجدت. تبقى مزامنة الجهاز كما هي. هل تريد المتابعة؟",
+                        if ((session != null || (loaded != null && !loaded.FromFile) || invalidField) &&
+                            MessageBox.Show(dialog, "فتح قائمة محلية ينهي متابعة الوارد ويلغي أي حقل غير صالح. تبقى تعديلات القوائم المحلية السليمة عند التبديل. هل تريد المتابعة؟",
                                 "فتح نسخة بلا اتصال", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                         if (Active || physical) return;
                         LoadShow(snapshot);
-                        status.Text = "نسخة محلية بلا اتصال · راجع الترتيب والنصوص قبل البروفة.";
+                        status.Text = "نسخة محلية بلا اتصال · راجع الترتيب والنصوص قبل التشغيل.";
                         dialog.DialogResult = DialogResult.OK;
                     }
                     catch { hint.Text = "تعذّر فتح النسخة. تحقّق من وجود الملف وسلامته ثم حدّث القائمة."; }

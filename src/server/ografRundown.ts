@@ -3,8 +3,8 @@ import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { bulletinClipUploadId, bulletinMediaReviewIssue } from '../shared/bulletinMediaReview';
-import { byRank, nextApprovalStep, plainText, storyTypeOf, type BulletinStory } from '../shared/bulletins';
-import type { CollectionName } from '../shared/collections';
+import { plainText, storyTypeOf } from '../shared/bulletins';
+import { stationTimeZone } from '../shared/dates';
 import { ografEditorialUsageSchema, ografEditorialValuesMatch } from '../shared/ografEditorialFields';
 import { ografInstancesSchema, ografTimingError, type OgrafInstance } from '../shared/ografInstances';
 import { stationInAccountScope } from './accountStationScope';
@@ -13,6 +13,7 @@ import type { NewsroomDatabase } from './db';
 import { readGraphicsCertificationArtifact } from './graphicsCertificationArtifacts';
 import { approvedOgrafReferenceSchema, approvedRundownDesign } from './graphicsStudioDraftsRouter';
 import { moduleAllowed } from './moduleAccess';
+import { controlSelection, controlSource, type ControlSelection } from './ografControlSource';
 import { canRead } from './policy';
 import { anchorIssue, scriptCues } from '../shared/ografScript';
 
@@ -38,31 +39,24 @@ export function hasGraphicsRundownScope(actor: AuthContext) {
       actor.moduleScopeAllowed?.(key, station) !== false);
 }
 
-function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z.infer<typeof input>) {
+function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z.infer<typeof input>,
+  selector?: ControlSelection) {
   const station = actor.user.stationId;
   if (!station || !hasGraphicsRundownScope(actor)) {
     return { status: 403, error: 'لا تتاح رسومات النشرة ضمن نطاق حسابك.' };
   }
-  const bulletin = db.getRow('bulletins', id);
-  if (!bulletin || bulletin.d.deletedAt || bulletin.d.id !== bulletin.id ||
-      (bulletin.d.stationId ?? bulletin.d.ownerStationId) !== station ||
-      (bulletin.d.ownerStationId != null && bulletin.d.ownerStationId !== station) ||
-      !canRead(actor, 'bulletins', bulletin.d)) {
+  const show = db.getRow(selector?.kind === 'episode' ? 'episodes' : 'bulletins', id);
+  const source = show && controlSource(db, actor, show, selector);
+  if (!show || !source) {
     return { status: 404, error: 'النشرة غير متاحة.' };
   }
-  if (bulletin.v !== query.version) return stale();
-  const lookup = (collection: CollectionName, id: string) =>
-    collection === 'bulletins' && id === bulletin.id ? bulletin.d : db.getRow(collection, id)?.d;
+  if (show.v !== query.version) return stale();
+  const { lookup } = source;
   const designs: Pin[] = [];
   const definitions = new Map<string, Design>();
   const rundown: { storyId: string; slug: string; version: number; cues: Cue[] }[] = [];
   let bytes = 0;
-  const stories = db.listBulletinStories(bulletin.id).sort((a, b) => byRank(a.d, b.d));
-  for (const row of stories) {
-    const story = row.d as BulletinStory;
-    if (story.bulletinId !== bulletin.id || story.id !== row.id || story.deletedAt || story.killed || story.floated ||
-        story.status !== 'APPROVED' || !story.approvedById || !story.approvedAt || nextApprovalStep(bulletin.d, story) ||
-        !canRead(actor, 'bulletinStories', story, lookup)) continue;
+  for (const story of source.rows) {
     const items = ografInstancesSchema.safeParse(story.ografInstances ?? []);
     if (!items.success) return stale();
     const timing = ografTimingError(items.data, story.clipSeconds || story.manualSeconds, story.approvedOgraf ? story.approvedOgrafUsage : null);
@@ -78,7 +72,7 @@ function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z
         const { uploadId, inMs, outMs } = usage.data;
         const clip = story.clipMediaId && lookup('media', story.clipMediaId);
         const file = db.getUpload(uploadId);
-        if (!storyTypeOf(story.type).clip || story.clipUrl || !clip || clip.deletedAt || clip.trashedAt ||
+        if (!story.type || !storyTypeOf(story.type).clip || story.clipUrl || !clip || clip.deletedAt || clip.trashedAt ||
             clip.privateMessageMedia || clip.mediaType !== 'VIDEO' || !canRead(actor, 'media', clip, lookup) ||
             bulletinClipUploadId(clip) !== uploadId || bulletinMediaReviewIssue(story.mediaReview, story.clipMediaId, clip) ||
             !file || file.scope !== 'media' || !file.mimeType.startsWith('video/') || file.sizeBytes <= 0 ||
@@ -97,7 +91,7 @@ function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z
       if (!design) {
         // Keep the control manifest within the same row limits as Show.Parse on Windows.
         if (definitions.size >= 256) return { status: 413, error: 'يتجاوز عدد التصاميم المختلفة في ملف الكنترول 256 تصميمًا.' };
-        design = approvedRundownDesign(db, actor, reference, bulletin.d, !!query.includeDocuments);
+        design = approvedRundownDesign(db, actor, reference, { stationId: station }, !!query.includeDocuments);
         if (!design) return stale();
         if (query.includeDocuments && !design.document) {
           return { status: 409, error: 'يتطلب ملف الكنترول المحلي قوالب مدار الأصلية. يتضمن هذا الترتيب قالبًا خارجيًا.' };
@@ -114,14 +108,14 @@ function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z
     }
     if (cues.length) {
       if (rundown.length >= 5000) return { status: 413, error: 'يتجاوز عدد قصص الجرافيك في ملف الكنترول 5000 قصة.' };
-      const entry = { storyId: row.id, slug: label(story.slug, row.id), version: row.v, cues };
+      const entry = { storyId: story.id, slug: label(story.slug, story.id), version: story.version, cues };
       bytes += Buffer.byteLength(JSON.stringify(entry));
       if (bytes > maxBytes) return large();
       rundown.push(entry);
     }
   }
-  const data = { schemaVersion: 1, purpose: 'REHEARSAL_ONLY', bulletinId: bulletin.id, version: bulletin.v,
-    bulletinTitle: label(bulletin.d.title, bulletin.id), designs, rundown };
+  const data = { schemaVersion: 1, purpose: 'REHEARSAL_ONLY', bulletinId: source.showId, version: show.v,
+    bulletinTitle: label(source.title, show.id), designs, rundown };
   // The package hashes pin the same designs whether documents are embedded or fetched separately.
   const snapshot = createHash('sha256').update(JSON.stringify(data)).digest('hex');
   if (query.snapshot && query.snapshot !== snapshot) return stale();
@@ -135,9 +129,31 @@ function manifest(db: NewsroomDatabase, actor: AuthContext, id: string, query: z
   return { data: { ...data, snapshot }, receipts };
 }
 
+export function controlCatalog(db: NewsroomDatabase, actor: AuthContext, date: string) {
+  const items = [];
+  for (const collection of ['bulletins', 'episodes'] as const) {
+    const kind = collection === 'episodes' ? 'episode' : 'bulletin';
+    for (const row of db.listBroadcastDates(collection, date, date)) {
+      const selection = controlSelection.safeParse({ kind, id: row.id, date });
+      if (!selection.success) continue;
+      // The listing never reads package files or returns scripts, field values or template references.
+      // A selection runs full verification again, including the stored artifact checks.
+      const result = manifest(db, actor, row.id, { version: row.v }, selection.data);
+      if ('error' in result || !result.data.rundown.length ||
+          result.data.designs.some(pin => pin.format !== 'madar-template-v1')) continue;
+      const time = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(row.d.startTime) ? row.d.startTime.slice(0, 5) : '';
+      items.push({ kind, id: row.id, title: result.data.bulletinTitle, time, version: row.v });
+    }
+  }
+  items.sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99') || a.id.localeCompare(b.id));
+  const timeZone = stationTimeZone(db.getRow('settings', 'singleton')?.d.defaultTimezone) ?? 'UTC';
+  return { date, timeZone, items };
+}
+
 export async function verifiedRundown(db: NewsroomDatabase, actor: AuthContext, id: string, query: z.infer<typeof input>,
-  reauthorize = () => currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId })) {
-  const result = manifest(db, actor, id, query);
+  reauthorize = () => currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId }),
+  selector?: ControlSelection) {
+  const result = manifest(db, actor, id, query, selector);
   if ('error' in result) return result;
   if (result.receipts.length) {
     try {
@@ -148,7 +164,7 @@ export async function verifiedRundown(db: NewsroomDatabase, actor: AuthContext, 
     // A permission or story change while reading the artifacts must win.
     const current = reauthorize();
     if (!current) return { status: 401, error: 'انتهت جلسة المستخدم.' };
-    const latest = manifest(db, current, id, { ...query, snapshot: result.data.snapshot });
+    const latest = manifest(db, current, id, { ...query, snapshot: result.data.snapshot }, selector);
     if ('error' in latest) return latest;
     if (JSON.stringify(latest.receipts) !== JSON.stringify(result.receipts)) return stale();
   }

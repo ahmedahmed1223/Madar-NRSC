@@ -102,8 +102,8 @@ export function OgrafControlDownloads({ bulletin, stories, workspace = false }: 
       : 'flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-800 [overflow-wrap:anywhere] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100'}>
     <div className={workspace ? 'flex w-full min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-slate-200 pb-2' : 'min-w-0 grow py-1'}>
       {workspace ? <h2 className="flex items-center gap-2 text-base font-bold">
-        <FolderDown aria-hidden size={18} className="text-blue-700" />ملف البروفة والتسليم
-      </h2> : <strong className="text-sm">بروفة الجرافيك</strong>}
+        <FolderDown aria-hidden size={18} className="text-blue-700" />قائمة التشغيل والتسليم
+      </h2> : <strong className="text-sm">قائمة تشغيل الجرافيك</strong>}
       <p className={workspace ? 'text-xs leading-5 text-slate-600' : 'mt-0.5 text-slate-600 dark:text-slate-300'}>{approved.length
         ? <>القصص المعتمدة بجرافيك <bdi className="font-bold tabular-nums">{approved.length}</bdi> · الظهورات <bdi className="font-bold tabular-nums">{cueCount}</bdi></>
         : 'يتاح الملف عند اعتماد قصة تحتوي على جرافيك ظاهر، ويمكن تسليمها برمز مؤقت.'}</p>
@@ -136,8 +136,8 @@ export function OgrafControlDownloads({ bulletin, stories, workspace = false }: 
       {pending === 'windows' ? <X size={16} aria-hidden /> : <MonitorDown size={16} aria-hidden />}
       {pending === 'windows' ? 'إلغاء تنزيل البرنامج' : 'برنامج الكنترول لويندوز'}
     </button>
-    <a className={subtle} href="https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.2.0/MadarGraphics-OGraf-Windows-x64.zip"
-      rel="noopener noreferrer" target="_blank" title="حزمة ويندوز الكاملة لفتح ملف النشرة بعد التحقق من بصمته. يبدأ التشغيل بالمعاينة المحلية.">
+    <a className={subtle} href="https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.3.0/MadarGraphics-OGraf-Windows-x64.zip"
+      rel="noopener noreferrer" target="_blank" title="حزمة ويندوز الكاملة لفتح قوائم التشغيل بعد التحقق من بصمة كل ملف. تبدأ الجلسة بمعاينة محلية خارج الهواء.">
       <MonitorDown size={16} aria-hidden />كنترول OGraf لويندوز (64 بت)
     </a>
     {secure && <button type="button" className={subtle} disabled={!!pending} onClick={() => void download('disconnect')}>إيقاف المتابعة من جلستي</button>}

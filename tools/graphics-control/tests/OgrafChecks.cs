@@ -22,9 +22,11 @@ namespace MadarGraphics
             public int Interval { get { return 40; } }
             public string Name { get { return "synthetic"; } }
             public volatile bool Alpha, Cleared, Closed, Changed;
+            public bool Stall;
             public int Count;
             public void Present(Bitmap frame)
             {
+                if (Stall && Count==1) Thread.Sleep(2700);
                 Color first = frame.GetPixel(0,0), last = frame.GetPixel(1919,1079);
                 if (first.A==128 && first.R>=253 && first.G==0 && first.B==0 &&
                     last.A==255 && last.B==191 && frame.GetPixel(1,0).A==0) Alpha=true;
@@ -110,7 +112,18 @@ namespace MadarGraphics
                 Require(pipe.ReadOne(new Fragments(bytes)),"initial frame missing");
                 Require(!pipe.ReadOne(Stream.Null) && pipe.Ended && !pipe.Armed,"clean EOF ignored");
             }
-            Console.WriteLine("PASS OGraf fragmented 1080p BGRA, straight alpha, latest preview, exclusive output, frozen preview continuity, stall clear, explicit re-arm, truncated and clean EOF. Synthetic sinks only.");
+            using (var pipe = new OgrafFrames())
+            {
+                var stalled=new Probe { Stall=true };
+                Require(pipe.ReadOne(new Fragments(bytes)) && pipe.Arm(pipe.Ticket,token=>stalled),"stall setup failed");
+                for(int i=0;i<55 && !pipe.Lost;i++) {
+                    Thread.Sleep(90);
+                    Require(pipe.ReadOne(new Fragments(bytes)),"unrelated input failure during output stall");
+                }
+                Require(pipe.Lost && !pipe.Armed && pipe.Blocked,"fresh input concealed a stalled sender");
+                Require(!pipe.Arm(pipe.Ticket,token=>new Probe()),"automatic re-arm after failed output");
+            }
+            Console.WriteLine("PASS OGraf fragmented 1080p BGRA, straight alpha, latest preview, exclusive output, frozen preview continuity, stall clear, blocked driver, explicit re-arm, truncated and clean EOF. Synthetic sinks only.");
         }
     }
 }

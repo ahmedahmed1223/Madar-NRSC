@@ -152,6 +152,14 @@ namespace MadarGraphics {
             return session;
         }
         [STAThread] static void Main(string[] args) {
+            if (args.Length==2 && args[0]=="--rows-reopen") {
+                Application.EnableVisualStyles();
+                ControlWindow.VerifyRowRestart(args[1]);
+                return;
+            }
+            if (args.Length==1 && args[0]=="--classic-output") { Environment.ExitCode=ClassicProcessChecks.Child(); return; }
+            if (args.Length==1 && args[0]=="--classic-process-test") { ClassicProcessChecks.Run(); return; }
+            if (args.Length==2 && args[0]=="--classic-soak") { ClassicProcessChecks.Soak(args[1]); return; }
             if (args.Length==1 && args[0]=="--ograf-test") { OgrafChecks.Run(); return; }
             if (args.Length==1 && args[0]=="--browser-test") { CheckBrowser(true); return; }
             Uri server;
@@ -184,13 +192,18 @@ namespace MadarGraphics {
                 Require(rejected);
             }
             Application.EnableVisualStyles();
+            ControlWindow.CheckCueRows(args[0]);
+            ControlWindow.CheckStoredRows(args[0]);
             OgrafChecks.Run();
             ControlWindow.CheckLayouts();
+            OperatorSettingsChecks.Run(args[0]);
+            ClassicProcessChecks.Run();
             SafetyChecks.Run(args[0]);
             DeviceChecks.Run(args[0]);
             LibraryChecks.Run(args[0]);
             LoopChecks.Run(args[0]);
             LayerChecks.Run(args[0]);
+            PlaylistTabsChecks.Run(args[0]);
             DesignerChecks.Run();
             ClipChecks.Run();
             ContinuityChecks.Run(args[0]);

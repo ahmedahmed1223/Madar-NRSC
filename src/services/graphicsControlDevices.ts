@@ -14,7 +14,9 @@ const device = registration.extend({
   id: z.string().min(1), revision: z.int().nonnegative(), createdAt: z.string(),
   lastSeenAt: z.string().nullish(), bulletinId: z.string().nullish(), bulletinTitle: z.string().nullish(),
   connected: z.boolean().optional(),
-  state: z.object({ mode: z.enum(['preview','output']), layers: z.array(z.number()), current: z.boolean() }).optional(),
+  allowCatalog: z.boolean().optional(),
+  state: z.object({ mode: z.enum(['preview','output']), layers: z.array(z.number()), current: z.boolean(),
+    fromCatalog: z.boolean().optional() }).optional(),
 });
 export type GraphicsDevice = z.infer<typeof device>;
 type Registration = z.infer<typeof registration>;
@@ -69,4 +71,13 @@ export async function assignGraphicsDevice(item: GraphicsDevice, selection: Assi
 export async function revokeGraphicsDevice(item: GraphicsDevice, signal: AbortSignal) {
   const data = await postDevice(path(item) + '/revoke', { revision: item.revision }, item.mode, signal);
   z.object({ ok: z.literal(true) }).parse(data);
+}
+
+export async function setGraphicsCatalogAccess(item: GraphicsDevice, allowCatalog: boolean, signal: AbortSignal) {
+  const data = await postDevice(path(item) + '/catalog-access', { revision: item.revision, allowCatalog }, item.mode, signal);
+  const saved = z.object({ device }).parse(data).device;
+  if (saved.id !== item.id || saved.revision !== item.revision + 1 || saved.allowCatalog !== allowCatalog) {
+    throw new Error('تعذّر التحقّق من صلاحية التصفّح. حدّث قائمة الأجهزة.');
+  }
+  return saved;
 }
