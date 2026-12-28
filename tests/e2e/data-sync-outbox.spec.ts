@@ -334,6 +334,36 @@ test('keeps the unsent suffix durable when a session changes mid-batch', async (
   ]);
 });
 
+test('a late pre-save revision cannot resume a batch stopped by a session change', async ({ context, page }) => {
+  const sent = await fixture(context, undefined, 1);
+  await start(page);
+  for (const id of ['guest-first', 'guest-unsent']) {
+    expect(await addGuest(page, id)).toMatchObject({ queued: true });
+  }
+  // Reconnection starts the read and the write together. Hold revision 1 until
+  // the first row has committed at revision 2 and the session has ended.
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/v1/data/changes?*', async route => {
+    await delayed;
+    await route.fulfill({json: { rev: 1, dbId: 'db-1', reset: false, changes: [] }});
+  }, {times: 1});
+  const read = page.waitForRequest('**/api/v1/data/changes?*');
+  try {
+    await Promise.all([read, drain(page)]);
+    expect(sent).toHaveLength(1);
+  } finally { release(); }
+  await page.waitForFunction(() => !(window as any).store.pulling);
+  await page.evaluate(() => (window as any).store.flush());
+  expect(sent).toHaveLength(1);
+  expect(await page.evaluate(() => (window as any).store.pendingCount())).toBe(1);
+  expect(await page.evaluate(() => (window as any).store.awaitWrite('guests','guest-unsent')))
+    .toMatchObject({ok:false,queued:true,message:expect.stringContaining('الحساب الأصلي')});
+  await page.evaluate(() => (window as any).store.flush({force:true}));
+  expect(sent.map(batch => batch.ops.map(op => op.id))).toEqual([['guest-first','guest-unsent'],['guest-unsent']]);
+  expect(await page.evaluate(() => (window as any).store.pendingCount())).toBe(0);
+});
+
 test('resolves a waiting form with the confirmation recorded by a peer tab', async ({ context, page }) => {
   let started!: () => void;
   const received = new Promise<void>(resolve => { started = resolve; });

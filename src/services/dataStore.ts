@@ -345,14 +345,15 @@ export class DataStore {
     if (this.pendingStorage?.scope.memoryOnly) {
       return { ok: false, pending: true, message: 'التغييرات في هذه الصفحة فقط. أبقها مفتوحة حتى يؤكد الخادم الحفظ.' };
     }
-    return this.pendingStorageFailed
-      ? { ok: false, pending: true, message: PENDING_STORAGE_WARNING }
+    if (this.pendingStorageFailed) return { ok: false, pending: true, message: PENDING_STORAGE_WARNING };
+    return this.lastFailure === 'auth'
+      ? { ...QUEUED_OUTCOME, message: 'محفوظ على جهازك. سجّل الدخول بالحساب الأصلي لاستكمال المزامنة.' }
       : { ...QUEUED_OUTCOME };
   }
 
-  /** True while writes cannot reach the server: the browser is offline or the last attempt hit the network. */
+  /** A stopped session also keeps new edits queued until the owner returns or retries. */
   private waitingForConnection() {
-    return !this.connectivity.isOnline() || (this.retryTimer !== null && this.lastFailure === 'network');
+    return this.lastFailure === 'auth' || !this.connectivity.isOnline() || (this.retryTimer !== null && this.lastFailure === 'network');
   }
 
   private checkDb(dbId: unknown) {
@@ -1372,8 +1373,11 @@ export class DataStore {
    * Starts one sync request unless one is already in flight (then returns that one).
    * There is never more than one request at a time; what follows it is decided in `afterAttempt`.
    */
-  private runOnce(): Promise<void> {
+  private runOnce(force = false): Promise<void> {
     if (this.syncing) return this.syncing;
+    // A reconnect read may complete behind a partially accepted write. Neither
+    // a revision rewind nor a queued timer proves the original session is back.
+    if (!force && this.lastFailure === 'auth') return Promise.resolve();
     if (!this.ready || this.dbSwitched || (this.dirty.size === 0 && !this.pendingStorage)) return Promise.resolve();
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
@@ -1448,7 +1452,7 @@ export class DataStore {
         await this.syncing;
         continue;
       }
-      if (this.waitingForConnection() || this.lastFailure === 'auth') return false;
+      if (this.waitingForConnection()) return false;
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       if (this.flushTimer || this.retryTimer) {
@@ -1467,10 +1471,13 @@ export class DataStore {
    * `force` is set (an explicit "retry now" from the user).
    */
   async flush(opts: { force?: boolean } = {}): Promise<void> {
-    if (this.syncing) await this.syncing;
+    if (this.syncing) {
+      await this.syncing;
+      if (this.lastFailure === 'auth') return;
+    }
     if (!this.ready || this.dbSwitched || (this.dirty.size === 0 && !this.pendingStorage)) return;
     if (!opts.force && (!this.connectivity.isOnline() || this.retryTimer)) return;
-    await this.runOnce();
+    await this.runOnce(opts.force);
   }
 
   private async syncOutbox(lifecycle: number, userId: string | null, signal?: AbortSignal): Promise<AttemptResult> {
