@@ -8,6 +8,15 @@ COPY tools/graphics-control/*.cs ./
 COPY tools/graphics-control/MadarGraphics.ico ./
 RUN mcs -langversion:5 -target:winexe -win32icon:MadarGraphics.ico -optimize+ -out:MadarGraphics.exe -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions -r:System.Security *.cs
 
+# Reuse the existing Mono toolchain and Madar application icon.
+FROM graphics-control AS prompter-control
+WORKDIR /prompter
+COPY tools/prompter-control/*.cs ./
+COPY public/prompter/index.html public/prompter/app.css public/prompter/app.js ./
+RUN mcs -langversion:5 -target:winexe -win32icon:/player/MadarGraphics.ico -optimize+ -out:MadarPrompter.exe \
+    -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions \
+    -resource:index.html,index.html -resource:app.css,app.css -resource:app.js,app.js *.cs
+
 # ---- Build: compile the SPA and bundle the server --------------------------
 FROM node:26.13.1-trixie-slim AS build
 WORKDIR /app
@@ -30,6 +39,7 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=graphics-control /player/MadarGraphics.exe ./dist/downloads/MadarGraphics.exe
+COPY --from=prompter-control /prompter/MadarPrompter.exe ./dist/downloads/MadarPrompter.exe
 COPY --from=build /app/dist-server ./dist-server
 # «جسر مدار», downloaded from the storage settings and run on a computer inside the station's network.
 COPY --from=build /app/bridge ./bridge

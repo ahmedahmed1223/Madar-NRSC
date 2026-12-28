@@ -92,6 +92,7 @@ import { evaluateBulletinReadiness } from '../shared/bulletinReadiness';
 import { firstMediaRightsBlocker, plannedMediaAirAt, segmentMediaIds } from '../shared/mediaEditorial';
 import { isApprover, type Bulletin, type BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
+import { prompterSessionPath, prompterSessions } from './prompterSessions';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { approvedOgrafExportError, ografMaxVideoBytes, ografVideoMime, type OgrafExportTicket } from '../shared/ografExport';
 import { bulletinClipUploadId, bulletinMediaReviewIssue } from '../shared/bulletinMediaReview';
@@ -299,6 +300,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       next();
     });
   }
+  // The private reader link must stay out of request logs, including rejected requests.
+  app.use(prompterSessionPath, (_req, res, next) => {
+    res.locals.prompterSession = true;
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
   // Request logging with correlation id.
   app.use('/api', (req, res, next) => {
     const started = Date.now();
@@ -309,7 +316,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       logger.info('request', {
         requestId,
         method: req.method,
-        path: req.originalUrl.split('?')[0],
+        path: res.locals.prompterSession ? prompterSessionPath : req.originalUrl.split('?')[0],
         status: res.statusCode,
         ms: Date.now() - started,
         user: req.auth?.user.id,
@@ -366,6 +373,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     res.setHeader('Cache-Control', 'no-store').status(503)
       .json({ success: false, code: 'TASK_LAUNCHER_SEARCH_UNAVAILABLE' });
   });
+  app.use(prompterSessionPath, express.json({ limit: '1kb' }));
   app.use('/api', express.json({ limit: '5mb' }));
   // Express 5 leaves req.body undefined without a JSON body; handlers validate an empty object instead.
   app.use('/api', (req, _res, next) => { if (req.body === undefined) req.body = {}; next(); });
@@ -455,6 +463,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   // The scoped PostgreSQL precheck also requires current credentials and no temporary password.
   app.use('/api', (req, res, next) => req.auth && verifiedIndexedDatabaseId(req.auth) ? next() : checkPasswordChange(req, res, next));
   app.use('/api', apiLimiter);
+  app.use(prompterSessionPath, prompterSessions(db));
 
   const audit = (
     actor: Pick<User, 'id' | 'fullName' | 'role'> | null,
@@ -2027,7 +2036,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       sendErrorAfterDrain(req, res, 400, { success: false, error: 'صيغة JSON غير صالحة', code: 'BAD_JSON' });
       return;
     }
-    logger.error('unhandled error', { path: req.path, error: String(err?.stack || err) });
+    logger.error('unhandled error', { path: res.locals.prompterSession ? prompterSessionPath : req.path, error: String(err?.stack || err) });
     sendErrorAfterDrain(req, res, 500, { success: false, error: 'حدث خطأ داخلي في الخادم', code: 'INTERNAL' });
   });
 

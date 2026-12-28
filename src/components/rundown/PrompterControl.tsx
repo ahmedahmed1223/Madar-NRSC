@@ -1,0 +1,165 @@
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, ExternalLink, FileDown, FilePlus2, MonitorDown, SlidersHorizontal } from 'lucide-react';
+import { saveControlFile } from '../../services/ografControlDownloads';
+import type { RundownSegment } from '../../types';
+import { sanitizeHtml } from '../../utils/sanitizeHtml';
+
+type ReaderSegment = Pick<RundownSegment, 'id' | 'title' | 'scriptText' | 'script'> & { notApproved?: boolean };
+type ReaderCopy = { title: string; segments: readonly ReaderSegment[]; active: number };
+const webPath = '/prompter/index.html';
+const action = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-sm font-semibold hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-amber-300 disabled:opacity-50';
+
+function readerText(source: string) {
+  if (!/[<&]/.test(source)) return source.trim();
+  const template = document.createElement('template');
+  template.innerHTML = sanitizeHtml(source);
+  const body = template.content;
+  body.querySelectorAll('template, [hidden], [aria-hidden="true"], [data-comment], .sr-only, .hidden').forEach(node => node.remove());
+  body.querySelectorAll<HTMLElement>('[style]').forEach(node => {
+    const { display, visibility, opacity } = node.style;
+    if (display === 'none' || visibility === 'hidden' || opacity === '0') node.remove();
+  });
+  body.querySelectorAll('br, p, div, li, h1, h2, h3, h4, h5, h6').forEach(node => node.after('\n'));
+  return (body.textContent || '').replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// Use the same already-scoped sequence as the prompter. Never serialize segment metadata or drafts.
+function readerScript({ title, active, segments }: ReaderCopy) {
+  if (!segments[active]) throw new Error('لا توجد فقرة معروضة لإرسالها.');
+  if (segments.length > 500) throw new Error('يتسع القارئ لـ 500 فقرة كحد أقصى.');
+  const name = readerText(title);
+  if (name.length > 300) throw new Error('يتجاوز عنوان النص 300 حرف.');
+  let length = 0;
+  const items = segments.map((segment, index) => {
+    const id = segment.id;
+    const heading = readerText(segment.title) || 'فقرة ' + (index + 1);
+    if (!id?.trim() || id.length > 256 || heading.length > 300) throw new Error('راجع معرّف الفقرة ' + (index + 1) + ' وطول عنوانها.');
+    const text = segment.notApproved ? '⟨القصة بانتظار اعتماد محرر النشرة⟩' : readerText(segment.scriptText || segment.script || '');
+    if (text.length > 40_000) throw new Error('يتجاوز نص الفقرة ' + (index + 1) + ' حد 40 ألف حرف.');
+    length += text.length;
+    if (length > 500_000) throw new Error('يتجاوز مجموع النصوص 500 ألف حرف.');
+    return { id, title: heading, text };
+  });
+  return { version: 1, title: name || 'الملقّن', active, items };
+}
+
+export function PrompterControl(copy: ReaderCopy) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const latest = useRef(copy);
+  const request = useRef<AbortController | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<'web' | 'windows'>();
+  const [error, setError] = useState('');
+  useLayoutEffect(() => { latest.current = copy; });
+  useLayoutEffect(() => () => request.current?.abort(), []);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+    };
+  }, [open]);
+
+  const run = async (kind: 'file' | 'windows' | 'web') => {
+    if (request.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    request.current = controller;
+    setError('');
+    const finish = (message = '') => {
+      if (signal.aborted) return;
+      controller.abort();
+      request.current = null;
+      setBusy(undefined);
+      setError(message);
+      setOpen(!!message);
+    };
+    try {
+      if (kind === 'windows') {
+        setBusy(kind);
+        const response = await fetch('/downloads/MadarPrompter.exe', { signal, cache: 'no-store', redirect: 'error' });
+        const missing = 'برنامج القارئ غير متاح على هذا الخادم. يمكنك استخدام كنترول الويب.';
+        if (response.status !== 200 || /html|json|^text\//i.test(response.headers.get('content-type') || '')) {
+          await response.body?.cancel();
+          throw new Error(missing);
+        }
+        const file = await response.blob();
+        const header = new DataView(await file.slice(0, 64).arrayBuffer());
+        if (header.byteLength < 64 || header.getUint16(0) !== 0x4d5a) throw new Error(missing);
+        const pe = header.getUint32(60, true);
+        if (pe < 64 || pe + 4 > file.size || new DataView(await file.slice(pe, pe + 4).arrayBuffer()).getUint32(0) !== 0x50450000) {
+          throw new Error(missing);
+        }
+        signal.throwIfAborted();
+        saveControlFile(file, 'MadarPrompter.exe');
+        return finish();
+      }
+      const script = readerScript(copy);
+      if (kind === 'file') {
+        saveControlFile(new Blob([JSON.stringify(script)], { type: 'application/json' }), 'Madar.prompter.json');
+        return finish();
+      }
+      if (!crypto.randomUUID) return finish('يتطلب فتح النص اتصال HTTPS. يمكنك تنزيل ملف النص وفتحه محليًا.');
+      const nonce = crypto.randomUUID();
+      const origin = window.location.origin;
+      const target = window.open(webPath + '#load=' + nonce, '_blank');
+      if (!target) return finish('حظر المتصفح فتح الكنترول. اسمح بالنوافذ المنبثقة لهذا الموقع وأعد المحاولة.');
+      setBusy(kind);
+      const deadline = Date.now() + 12_000;
+      const expire = () => finish('انتهت مهلة انتظار الكنترول. أعد المحاولة أو نزّل ملف النص.');
+      const timer = window.setTimeout(expire, 12_000);
+      signal.addEventListener('abort', () => window.clearTimeout(timer));
+      window.addEventListener('message', event => {
+        if (event.origin !== origin || event.source !== target || event.data?.type !== 'madar:prompter:ready' || event.data.nonce !== nonce) return;
+        if (Date.now() >= deadline || target.closed) return expire();
+        try {
+          if (JSON.stringify(readerScript(latest.current)) !== JSON.stringify(script)) {
+            return finish('تغيّرت نسخة القراءة أثناء فتح الكنترول. راجع الفقرة وأعد المحاولة.');
+          }
+          target.postMessage({ type: 'madar:prompter:load', nonce, script }, origin);
+          finish();
+        } catch { finish('تعذّر تسليم النص للكنترول. أعد المحاولة.'); }
+      }, { signal });
+    } catch (e) {
+      finish(e instanceof Error && /^[\u0600-\u06ff]/.test(e.message) ? e.message : 'تعذّرت العملية. أعد المحاولة.');
+    }
+  };
+
+  const empty = !copy.segments.length;
+  return <div ref={root} className="relative shrink-0" onKeyDownCapture={event => {
+    if (!open || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(false);
+    trigger.current?.focus();
+  }}>
+    <button ref={trigger} type="button" aria-expanded={open} aria-controls={open ? id : undefined}
+      className="inline-flex items-center gap-1.5 rounded-md border border-zinc-600 bg-zinc-800 px-2.5 text-xs font-bold text-zinc-100 hover:bg-zinc-700"
+      onClick={() => setOpen(!open)}>
+      <SlidersHorizontal size={16} aria-hidden /> تحكم القارئ <ChevronDown size={14} aria-hidden />
+    </button>
+    {open && <div id={id} role="group" aria-label="تحكم القارئ"
+      className="absolute start-0 top-full z-40 mt-1 grid max-h-[max(10rem,calc(100dvh-14rem))] w-72 max-w-[calc(100vw-1.5rem)] gap-1 overflow-y-auto rounded-xl border border-zinc-600 bg-zinc-950 p-2 text-white shadow-xl">
+      <button type="button" disabled={!!busy || empty} className={action + ' bg-amber-400 text-black enabled:hover:bg-amber-300'} onClick={() => void run('web')}>
+        <ExternalLink size={17} aria-hidden /> فتح كنترول الويب من هنا
+      </button>
+      <p className="px-3 text-xs leading-5 text-zinc-300">{empty ? 'لا توجد فقرات لنقلها.' : 'يفتح نسخة من النص في تبويب جديد عند الفقرة الحالية. لا تتحدّث النسخة تلقائيًا.'}</p>
+      <button type="button" disabled={!!busy || empty} className={action} onClick={() => void run('file')}>
+        <FileDown size={17} aria-hidden /> تنزيل ملف النص <bdi className="text-xs text-zinc-300">JSON</bdi>
+      </button>
+      <button type="button" disabled={!!busy} className={action} onClick={() => void run('windows')}>
+        <MonitorDown size={17} aria-hidden /> تنزيل برنامج القارئ لويندوز
+      </button>
+      <a href={webPath} target="_blank" rel="noopener noreferrer" className={action + ' border-t border-zinc-700'}>
+        <FilePlus2 size={17} aria-hidden /> فتح كنترول فارغ لاستيراد ملف
+      </a>
+      {busy && <p role="status" className="px-3 text-xs text-amber-300">{busy === 'web' ? 'بانتظار جاهزية الكنترول…' : 'جارٍ تنزيل البرنامج…'}</p>}
+      {error && <p role="alert" className="px-3 pb-2 text-sm text-red-300">{error}</p>}
+    </div>}
+  </div>;
+}

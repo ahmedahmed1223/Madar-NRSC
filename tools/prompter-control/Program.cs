@@ -1,0 +1,34 @@
+using System;
+using System.Diagnostics;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("ملقّن مدار")]
+[assembly: AssemblyProduct("Madar Prompter")]
+[assembly: AssemblyDescription("لوحة التحكم المحلية بملقّن مدار")]
+
+namespace MadarPrompter
+{
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            var timer = Stopwatch.StartNew();
+            var controller = new Controller(delegate { return timer.ElapsedMilliseconds; });
+            try
+            {
+                using (var host = new LocalHost(controller))
+                using (var window = new ControlWindow(host, controller)) Application.Run(window);
+            }
+            catch (SocketException)
+            {
+                MessageBox.Show("تعذّر تشغيل الاتصال المحلي على هذا الجهاز. أغلق البرنامج وأعد المحاولة.",
+                    "ملقّن مدار", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+    }
+}

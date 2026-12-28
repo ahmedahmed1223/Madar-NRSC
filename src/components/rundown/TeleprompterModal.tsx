@@ -10,6 +10,7 @@ import { usePresenterPaces } from '../../hooks/usePresenterPaces';
 import { anchorScriptWords, presenterKey } from '../../shared/presenterTiming';
 import { readingSeconds } from '../../shared/readTime';
 import { PronunciationPanel } from './PronunciationPanel';
+import { PrompterControl } from './PrompterControl';
 import { matchingPronunciations } from '../../shared/pronunciation';
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
@@ -284,7 +285,7 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       if (e.key === 'Tab') {
-          const items = Array.from(modalRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input, select, summary, [tabindex="0"]') || []).filter(el => el.getClientRects().length);
+          const items = Array.from(modalRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input, select, summary, [tabindex="0"]') || []).filter(el => el.getClientRects().length);
         const first = items[0], last = items[items.length - 1];
         if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
@@ -356,9 +357,7 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
       {/* Studio Prompter Top Bar */}
       <div className="p-3 bg-zinc-950 border-b border-zinc-700 flex flex-wrap gap-3 items-center justify-between shrink-0">
         <div className="flex items-center gap-3 min-w-0 flex-1 basis-full md:basis-auto">
-          <span className="shrink-0 px-2.5 py-1 bg-zinc-800 border border-zinc-600 text-zinc-100 text-xs font-bold rounded-md">
-            الملقّن
-          </span>
+          {currentUser.id === userId && <PrompterControl title={episodeTitle} active={segments.indexOf(activeSegment)} segments={segments} />}
           <div className="min-w-0 truncate">
             <h2 className="text-sm font-bold text-slate-100">{episodeTitle}</h2>
             <div className="text-xs text-zinc-300">

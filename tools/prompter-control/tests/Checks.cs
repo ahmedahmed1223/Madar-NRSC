@@ -1,0 +1,160 @@
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Web.Script.Serialization;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace MadarPrompter
+{
+    // Run with tests/check.ps1. No Application.Run, tray or browser is launched.
+    internal static class Checks
+    {
+        private static int checks;
+        private static void Expect(bool condition, string description)
+        {
+            if (!condition) throw new Exception(description);
+            checks++;
+        }
+        private static string Json(string client, int ack)
+        {
+            return new JavaScriptSerializer().Serialize(new { client, ack, title = "أخبار المساء", blank = false, playing = true, wpm = 165 });
+        }
+        private static string Request(Uri uri, string method, string path, string headers, string body = "")
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(method + " " + path + " HTTP/1.1\r\n" + headers +
+                "Content-Length: " + Encoding.UTF8.GetByteCount(body) + "\r\nConnection: close\r\n\r\n" + body);
+            using (var client = new TcpClient())
+            {
+                client.Connect(IPAddress.Loopback, uri.Port);
+                client.ReceiveTimeout = 3000;
+                using (var stream = client.GetStream())
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                    using (var reader = new StreamReader(stream, Encoding.UTF8)) return reader.ReadToEnd();
+                }
+            }
+        }
+        private static bool Status(string response, int status)
+        {
+            return response.StartsWith("HTTP/1.1 " + status + " ", StringComparison.Ordinal);
+        }
+        private static string Body(string response)
+        {
+            return response.Substring(response.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4);
+        }
+        private static void Click(Form form, string key)
+        {
+            var button = (Button)form.Controls[key];
+            Expect(button.Enabled, "enabled action " + key);
+            // PerformClick ignores invisible buttons. Raise their genuine Click
+            // event directly so the OS desktop and default browser stay untouched.
+            typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(button, new object[] { EventArgs.Empty });
+        }
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            long clock = 0;
+            var state = new Controller(delegate { return clock; });
+            var host = new LocalHost(state);
+            var uri = new Uri(host.Url);
+            const string a = "test-client-a", b = "test-client-b";
+            string path = new Uri(uri, "./").AbsolutePath;
+            string headers = "Host: " + uri.Authority + "\r\n";
+            string origin = "Origin: http://" + uri.Authority + "\r\n";
+            const string type = "Content-Type: application/json; charset=UTF-8\r\n";
+            Func<string, string> post = body => Request(uri, "POST", path + "control", headers + origin + type, body);
+            try
+            {
+                Expect(uri.Host == "127.0.0.1" && path.Length >= 34 && uri.Query == "?portable=1", "ephemeral local address and secret");
+                foreach (string item in new[] { "index.html", "app.js", "app.css" })
+                {
+                    var response = Request(uri, "GET", path + item + (item == "index.html" ? uri.Query : ""), headers);
+                    Expect(Status(response, 200), "embedded asset " + item);
+                    Expect(Body(response) == File.ReadAllText(Path.Combine(args[0], item)), "exact UTF-8 " + item);
+                    Expect(response.Contains("Cache-Control: no-store") && response.Contains("frame-ancestors 'none'"), "local policy");
+                }
+                Expect(Status(Request(uri, "GET", path + "?portable=1&display=1", headers), 200), "display URL");
+                Expect(Status(Request(uri, "GET", "/", headers), 404), "no root listing");
+                Expect(Status(Request(uri, "GET", path + "../app.js", headers), 404), "strict asset names");
+                Expect(Status(Request(uri, "GET", path, "Host: localhost\r\n"), 403), "only assigned host");
+                Expect(Status(Request(uri, "POST", path + "control", headers + type, Json(a, 0)), 403), "missing Origin");
+                Expect(Status(Request(uri, "POST", path + "control", headers + "Origin: null\r\n" + type, Json(a, 0)), 403), "wrong Origin");
+                Expect(Status(Request(uri, "POST", path + "control", headers + origin, Json(a, 0)), 415), "only JSON");
+                Expect(Status(post("{"), 400) && Status(post("{}"), 400), "incomplete status");
+                Expect(Status(post(Json(a, 0).Replace("165", "false")), 400), "invalid speed");
+                Expect(!state.Read().Connected && !state.Enqueue("next", 0), "offline buttons");
+                Expect(Body(post(Json(a, 0))) == "{\"commands\":[]}", "initial response");
+                var active = state.Read();
+                Expect(active.Connected && active.Title == "أخبار المساء" && active.Playing && !active.Blank && active.Wpm == 165, "display state");
+                Expect(!state.Enqueue("unknown", active.Generation) && state.Enqueue("next", active.Generation) &&
+                    state.Enqueue("pause", active.Generation), "only supported actions");
+                string pending = Body(post(Json(a, 0)));
+                Expect(pending == "{\"commands\":[{\"id\":1,\"action\":\"next\"},{\"id\":2,\"action\":\"pause\"}]}", "ordered commands only");
+                Expect(Body(post(Json(a, 0))) == pending, "retry unacknowledged commands");
+                Expect(Body(post(Json(a, 1))) == "{\"commands\":[{\"id\":2,\"action\":\"pause\"}]}", "partial acknowledgment");
+                Expect(Status(post(Json(a, 9999)), 400), "reject future acknowledgments");
+                Expect(Body(post(Json(b, 0))) == "{\"commands\":[]}", "replacement resets queue");
+                Expect(Status(post(Json(a, 0)), 409), "retired tab cannot reclaim");
+                Expect(!state.Enqueue("next", active.Generation), "no stale window input");
+                Expect(state.Enqueue("prev", state.Read().Generation) && Body(post(Json(b, 0))).Contains("\"id\":3"), "monotonic IDs across clients");
+                clock += 3000;
+                Expect(!state.Read().Connected && state.Read().Title == "" && !state.Enqueue("play", 0), "expired status cleared");
+                Expect(Body(post(Json(b, 0))) == "{\"commands\":[]}", "no replay after loss");
+                Expect(Status(post(Json(a, 0)), 409), "retired client stays retired");
+                using (var form = new ControlWindow(host, state))
+                using (var image = new Bitmap(form.ClientSize.Width, form.ClientSize.Height))
+                {
+                    form.Sync();
+                    Expect(!form.Visible, "hidden form test");
+                    // Windows omits children of invisible forms in DrawToBitmap.
+                    using (Graphics g = Graphics.FromImage(image)) g.Clear(form.BackColor);
+                    foreach (Control child in form.Controls)
+                    {
+                        Expect(form.ClientRectangle.Contains(child.Bounds), "control clipped: " + child.Text);
+                        child.DrawToBitmap(image, child.Bounds);
+                    }
+                    image.Save(Path.Combine(args[1], "window.png"));
+                    foreach (var key in new[] { "play", "prev", "next", "restart", "slower", "faster", "black" })
+                        Click(form, key);
+                    var actions = Body(post(Json(b, 0)));
+                    foreach (var expected in new[] { "pause", "prev", "next", "restart", "slower", "faster", "black" })
+                        Expect(actions.Contains("\"action\":\"" + expected + "\""), "wired " + expected);
+                    var paused = Json(b, 10).Replace("\"blank\":false", "\"blank\":true")
+                        .Replace("\"playing\":true", "\"playing\":false");
+                    Expect(Body(post(paused)) == "{\"commands\":[]}", "acknowledged all buttons");
+                    form.Sync();
+                    Expect(!form.Controls["play"].Enabled, "no play while blank");
+                    Click(form, "black");
+                    Expect(Body(post(paused)) == "{\"commands\":[{\"id\":11,\"action\":\"show\"}]}", "unblank follows web state");
+                    var ready = Json(b, 11).Replace("\"playing\":true", "\"playing\":false");
+                    Expect(Body(post(ready)) == "{\"commands\":[]}", "acknowledge unblank");
+                    form.Sync();
+                    Click(form, "play");
+                    Expect(Body(post(ready)) == "{\"commands\":[{\"id\":12,\"action\":\"play\"}]}", "play after unblank");
+                    Expect(Status(post(Json(b, 12).Replace("أخبار المساء", "")), 200), "web connected without a script");
+                    form.Sync();
+                    Expect(!form.Controls["play"].Enabled && !form.Controls["next"].Enabled, "no action before import");
+                    clock += 3000;
+                    form.Sync();
+                    Expect(!form.Controls["play"].Enabled && !form.Controls["black"].Enabled, "offline controls disabled");
+                    Expect(form.Controls["web"].Enabled, "can reopen browser while disconnected");
+                }
+            }
+            finally { host.Dispose(); host.Dispose(); }
+            try { Request(uri, "GET", path, headers); throw new Exception("listener still active"); }
+            catch (SocketException) { checks++; }
+            using (var reopened = new LocalHost(new Controller(delegate { return clock; })))
+            {
+                var next = new Uri(reopened.Url);
+                Expect(next.AbsolutePath != uri.AbsolutePath, "secret rotates on reopen");
+                Expect(Status(Request(next, "GET", path, "Host: " + next.Authority + "\r\n"), 404), "old URL blocked");
+            }
+            Console.WriteLine("PASS " + checks + " local prompter checks");
+        }
+    }
+}
