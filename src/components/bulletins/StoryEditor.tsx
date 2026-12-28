@@ -29,6 +29,8 @@ import { ENTITY_ID_PATTERN, type EntityRow } from '../../shared/collections';
 import { BulletinGuestFields } from './BulletinGuestFields';
 import { StoryMediaReview } from './StoryMediaReview';
 import { StoryHistory } from './StoryHistory';
+import { MontageTextDelivery } from './MontageTextDelivery';
+import { montageRequestForStory } from '../../shared/montageRequests';
 import { StoryFlagSelect } from './StoryFlagSelect';
 import { AssistantEntry } from '../aiWorkspace/AssistantEntry';
 import { StoryTitleInsertion } from './StoryTitleInsertion';
@@ -77,6 +79,9 @@ import {
   bulletinStoryChoices,
   bulletinStoryOptionLabel,
   bulletinStoryPresentation,
+  MONTAGE_GRAPHIC_TEXT_MAX,
+  montageGraphicTextChanged,
+  isOovGraphic,
   isApprover,
   mmss,
   nextApprovalStep,
@@ -175,6 +180,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const [anchorName, setAnchorName] = useState('');
   const [knowledgeRefs, setKnowledgeRefs] = useState<KnowledgeLink[]>([]);
   const [script, setScript] = useState('');
+  const [montageGraphicText, setMontageGraphicText] = useState('');
+  const [montageTextExpanded, setMontageTextExpanded] = useState(false);
   const [clipMediaId, setClipMediaId] = useState<string | undefined>();
   const [clipUrl, setClipUrl] = useState('');
   const [editorTab, setEditorTab] = useState<'story' | 'montage' | 'graphics'>('story');
@@ -299,6 +306,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     setRemoteGuest(value.remoteGuest);
     setAnchorName(value.anchorName || '');
     setScript(value.script || '');
+    setMontageGraphicText(value.montageGraphicText ?? '');
+    setMontageTextExpanded(false);
     setKnowledgeRefs(value.knowledgeRefs ?? []);
     setClipMediaId(value.clipMediaId);
     setClipUrl(value.clipUrl || '');
@@ -340,6 +349,10 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const fieldType = storyKindId || type;
   const customFields = editorialSettings.bulletinStoryFields?.[fieldType] ?? [];
   const meta = bulletinStoryPresentation({ type, storyKindId }, editorialSettings);
+  const montageStory: BulletinStory | undefined = base && base.id === (storyId || pendingId) && base.d?.bulletinId === bulletin.id
+    ? base.d : undefined;
+  const showMontageText = montageTextExpanded || !!montageGraphicText || !!savedStory?.montageGraphicText || isOovGraphic(meta) ||
+    !!(montageStory && montageRequestForStory(apiService.getRequests(), bulletin.id, montageStory.id));
   const wordsPerMinute = rundown?.presenterPace(storyPresenter(bulletin, { anchorName }));
   const parsedClipSeconds = clipSeconds.trim() ? parseBulletinDuration(clipSeconds) : undefined;
   const invalidClipSeconds = Boolean(clipSeconds.trim()) && parsedClipSeconds === undefined;
@@ -355,7 +368,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     clipUrl: meta.clip && !clipMediaId ? clipUrl.trim() || undefined : undefined,
     clipSeconds: meta.clip ? parsedClipSeconds : undefined,
   };
-  const cutNeedsSave = !isNew && storyTimelineChanged(savedStory, { ...clipFields, mediaTimeline });
+  const montageNeedsSave = !isNew && (storyTimelineChanged(savedStory, { ...clipFields, mediaTimeline }) ||
+    montageGraphicTextChanged(savedStory, { montageGraphicText }));
   const timelineSources = (): TimelineSource[] => {
     const sources: TimelineSource[] = [];
     const canReadMedia = RbacService.hasPermission(currentUser, 'media.view');
@@ -424,6 +438,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
     remoteGuest: type === 'LIVE' || type === 'PHONE' ? remoteGuest : undefined,
     anchorName: anchorName.trim() || undefined,
     script,
+    ...(montageGraphicText || savedStory?.montageGraphicText ? { montageGraphicText } : {}),
     ...(knowledgeRefs.length || savedStory?.knowledgeRefs?.length ? { knowledgeRefs } : {}),
     ...clipFields,
     ...(mediaTimeline.length || savedStory?.mediaTimeline?.length ? { mediaTimeline } : {}),
@@ -436,12 +451,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || (insertBefore ? bulletin.id + ':before:' + insertBefore.id : bulletin.id)}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { aiAssisted, slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, knowledgeRefs, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, mediaTimeline, manualSeconds, graphics, ografCue: ografCue ?? null, ...(studioPilot ? { approvedOgraf, grafDraft, ografInstances: instances.saved } : {}), directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
+    { aiAssisted, slug, type, storyKindId, editorialFlagId: editorialFlagId || '', customFieldValues, script, montageGraphicText, knowledgeRefs, anchorName, clipMediaId: clipMediaId || '', clipUrl, clipSeconds, mediaTimeline, manualSeconds, graphics, ografCue: ografCue ?? null, ...(studioPilot ? { approvedOgraf, grafDraft, ografInstances: instances.saved } : {}), directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
       if (value.aiAssisted) setAiAssisted(true);
       setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setKnowledgeRefs(value.knowledgeRefs ?? value.base?.d.knowledgeRefs ?? []); setAnchorName(value.anchorName);
       if (value.editorialFlagId !== undefined) setEditorialFlagId(value.editorialFlagId || undefined);
       if (value.customFieldValues) setCustomFieldValues(value.customFieldValues);
+      if (typeof value.montageGraphicText === 'string') setMontageGraphicText(value.montageGraphicText);
       cancelClipDetection();
       setClipMediaId(value.clipMediaId || undefined); setClipSeconds(value.clipSeconds); setManualSeconds(value.manualSeconds);
       setClipUrl(value.clipUrl || '');
@@ -468,7 +484,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
         setPendingId(typeof value.pendingId === 'string' && ENTITY_ID_PATTERN.test(value.pendingId) ? value.pendingId : undefined);
         setBase(null);
       }
-    }, ['base', 'pendingId', 'ografCue', 'approvedOgraf', 'grafDraft', 'ografInstances', 'aiAssisted', 'mediaTimeline']);
+    }, ['base', 'pendingId', 'ografCue', 'approvedOgraf', 'grafDraft', 'ografInstances', 'aiAssisted', 'mediaTimeline', 'montageGraphicText']);
   const mayExportOgraf = actor.canEdit || actor.canApprove ||
     RbacService.hasPermission(currentUser, 'bulletins.manage') || RbacService.hasPermission(currentUser, 'onair.control');
   const mediaApproved = base?.d.mediaReview?.state === 'APPROVED' && base.d.mediaReview.mediaId === clipMediaId &&
@@ -509,7 +525,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
   const save = async (statusChange?: BulletinStory['status'], extra: Partial<BulletinStory> = {}) => {
     if (saving || !canEdit || !validateGraphics()) return;
     if (statusChange === 'APPROVED' && aiReviewPending) return;
-    if (statusChange === 'APPROVED' && cutNeedsSave) { setError('احفظ المونتاج ثم راجع النسخة المحفوظة لاعتمادها.'); return; }
+    if (statusChange === 'APPROVED' && montageNeedsSave) { setError('احفظ المونتاج ثم راجع النسخة المحفوظة لاعتمادها.'); return; }
     if (meta.clip && detectingClip) { setError('انتظر اكتمال كشف مدة اللقطة أو أدخلها يدويًا.'); return; }
     if (meta.clip && invalidClipSeconds) {
       setError('أدخل مدة اللقطة بالثواني أو بصيغة دقائق:ثوانٍ مثل 04:30.');
@@ -916,6 +932,10 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           {latest?.d && <section aria-label="أحدث نسخة محفوظة" className="space-y-2 rounded-lg border border-amber-300 p-3 text-sm">
             <p className="font-semibold">النسخة المحفوظة الآن ({latest.v}) · {latest.d.slug}</p>
             <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{plainText(latest.d.script || '') || 'لا نص في هذه النسخة.'}</p>
+            {(latest.d.montageGraphicText || montageGraphicText) && <div>
+              <strong>نص الجرافيك للمونتاج</strong>
+              <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{latest.d.montageGraphicText || 'لا يوجد نص للمونتاج في هذه النسخة.'}</p>
+            </div>}
             <button type="button" onClick={async () => {
               if (recovery.dirty && !await confirmDialog({ title: 'تحميل النسخة المحفوظة', message: 'سيُستبدل النص الموجود في الحقول. انسخ تعديلك أولاً إن أردت الاحتفاظ به.', confirmLabel: 'تحميل النسخة' })) return;
               recovery.clearDraft();
@@ -1057,6 +1077,34 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                 setKnowledgeRefs(previous => [...previous, link]);
               }} onUnlink={id => setKnowledgeRefs(previous => previous.filter(row => row.id !== id))} />}
             </div>
+          )}
+
+          {showMontageText ? (
+            <section className="min-w-0 space-y-2 rounded-xl border border-slate-200 p-3" aria-labelledby="story-montage-copy-label">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label id="story-montage-copy-label" htmlFor="story-montage-graphic-text" className="text-sm font-bold text-slate-800">
+                  نص الجرافيك للمونتاج
+                </label>
+                <bdi dir="ltr" className="text-xs tabular-nums text-slate-600">{montageGraphicText.length} / {MONTAGE_GRAPHIC_TEXT_MAX}</bdi>
+              </div>
+              <p id="story-montage-copy-help" className="text-xs leading-relaxed text-slate-600">
+                يُستخدم هذا النص عند إعداد الفيديو. لا يظهر في الملقّن أو شارات البث ولا يُحتسب في زمن القراءة.
+              </p>
+              <textarea id="story-montage-graphic-text" dir="auto" rows={5} maxLength={MONTAGE_GRAPHIC_TEXT_MAX}
+                aria-describedby="story-montage-copy-help" readOnly={!canEdit} value={montageGraphicText}
+                onChange={event => setMontageGraphicText(event.target.value)}
+                placeholder="اكتب النص كما سيظهر على الفيديو، مع فواصل الأسطر."
+                className="block w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2 text-base leading-7" />
+              <MontageTextDelivery key={montageStory?.id} story={montageStory} bulletin={bulletin} text={montageGraphicText} canEdit={canEdit} />
+            </section>
+          ) : canEdit && (
+            <button type="button" className="flex min-h-11 items-center gap-1.5 text-xs font-bold text-blue-700 hover:underline"
+              onClick={() => {
+                setMontageTextExpanded(true);
+                requestAnimationFrame(() => editorForm.current?.querySelector<HTMLTextAreaElement>('#story-montage-graphic-text')?.focus());
+              }}>
+              <Plus aria-hidden className="size-4" /> إضافة نص الجرافيك للمونتاج
+            </button>
           )}
 
           {meta.clip && (
@@ -1209,7 +1257,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
           </div>
           <FormSaveBar draft={recovery} error={error ?? undefined} saving={saving}>
             <div id="story-approval" tabIndex={-1} className="flex min-w-0 flex-wrap items-center gap-2">
-              {cutNeedsSave && canEdit && (approverNow || !!progress?.done || status === 'APPROVED') &&
+              {montageNeedsSave && canEdit && (approverNow || !!progress?.done || status === 'APPROVED') &&
                 <span className="text-xs text-amber-800">يتطلب تعديل المونتاج حفظ القصة ثم اعتمادها من جديد.</span>}
               {canSend && (
                 <button type="button" onClick={() => save('READY')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold">
@@ -1217,7 +1265,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, rundown, story, current
                 </button>
               )}
               {approverNow && !lockedByOther && !savedStory?.killed && (status !== 'APPROVED' || progress?.next) && (
-                <button type="button" disabled={aiReviewPending || cutNeedsSave} onClick={() => save('APPROVED')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50">
+                <button type="button" disabled={aiReviewPending || montageNeedsSave} onClick={() => save('APPROVED')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50">
                   <CheckCircle2 className="w-4 h-4" />
                   {progress && progress.total - progress.done > 1 ? `اعتمادي (${progress.nextName})` : 'حفظ واعتماد للهواء'}
                 </button>

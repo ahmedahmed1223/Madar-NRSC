@@ -7,7 +7,7 @@ import { localDateString } from '../../shared/dates';
 import { newId } from '../../shared/ids';
 import { recalculateRundown } from '../../shared/rundown';
 import { mayHandleDepartmentRequest, requestDestinationStation } from '../../shared/requestScope';
-import { DeptRequest, requestChangeError, requestTypeOf } from '../../shared/production';
+import { activeStoryRequest, DeptRequest, requestChangeError, requestTypeOf, storyCopyOnTransition } from '../../shared/production';
 import { resolveRequestDesk } from '../../shared/requestDestinations';
 import { stationsOf } from '../../shared/stations';
 import { handlesSupport, supportRecipient, supportTrack } from '../../shared/trackSupport';
@@ -32,6 +32,7 @@ import {
   rankBetween,
   scheduledBulletinId,
   storyContentChanged,
+  montageGraphicTextChanged,
   storyError,
   storyStatusError,
 } from '../../shared/bulletins';
@@ -473,7 +474,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const err = storyError(next, deps.getSettings(), before) || storyStatusError(before, next, bulletin, actor) || (!actor.canEdit && !isApprover(bulletin, actor) ? 'صلاحياتك لا تسمح بتعديل قصص النشرة' : null);
     if (err) throw new Error(err);
     let approvals = [...(before?.approvals || [])];
-    if (storyTimelineChanged(before, next) || approvedOgrafRevisionChanged(before, next) || (before && storyContentChanged(before, next) && (next.aiAssisted || !isApprover(bulletin, actor, before)))) {
+    if (montageGraphicTextChanged(before, next) || storyTimelineChanged(before, next) || approvedOgrafRevisionChanged(before, next) || (before && storyContentChanged(before, next) && (next.aiAssisted || !isApprover(bulletin, actor, before)))) {
       delete next.aiReview;
       approvals = [];
       if (next.status === 'APPROVED') next.status = 'READY';
@@ -606,7 +607,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
       departmentId,
       stationId,
       title: data.title.trim(),
-      details: data.details?.trim() || '',
+      ...(data.storyCopy ? { storyCopy: data.storyCopy, details: data.details } : { details: data.details?.trim() || '' }),
       priority: data.priority === 'URGENT' ? 'URGENT' : 'NORMAL',
       status: 'OPEN',
       requesterId: me.id,
@@ -621,6 +622,14 @@ export function createProductionApi(deps: ApiDomainDeps) {
       updatedAt: now,
     };
     const all = getStored<DeptRequest[]>(COLLECTIONS.requests.storageKey, []);
+    if (req.storyCopy) {
+      const { storyId } = req.storyCopy;
+      if (all.some(r => activeStoryRequest(r, storyId, req.type))) throw new Error('للقصة طلب قائم لهذا الاختصاص. افتح الطلب لإرسال التحديث.');
+      const error = requestChangeError(null, req, {
+        id: me.id, departmentId: departmentIdOf(me, departments), canManage: false, departments, stations: stationsOf(settings),
+      });
+      if (error) throw new Error(error);
+    }
     setStored(COLLECTIONS.requests.storageKey, [req, ...all]);
     return req;
   }
@@ -632,6 +641,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
     if (idx === -1) throw new Error('الطلب غير موجود');
     const before = all[idx];
     const after: DeptRequest = { ...before, ...changes };
+    if (before.storyCopy) after.storyCopy = storyCopyOnTransition(before, after);
     const settings = deps.getSettings();
     const departments = departmentsOf(settings);
     if (changes.status === 'ACCEPTED' && before.status === 'OPEN') {

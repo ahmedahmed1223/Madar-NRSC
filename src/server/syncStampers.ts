@@ -7,7 +7,7 @@ import {
 } from '../shared/collections';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { requestTypeOf } from '../shared/production';
+import { requestTypeOf, storyCopyOnTransition } from '../shared/production';
 import { DEFAULT_DEPARTMENTS, departmentIdOf, type Department } from '../shared/departments';
 import type { Station } from '../shared/stations';
 import { resolveRequestDesk } from '../shared/requestDestinations';
@@ -17,6 +17,7 @@ import {
   isApprover,
   nextApprovalStep,
   storyContentChanged,
+  montageGraphicTextChanged,
   type StoryApproval,
 } from '../shared/bulletins';
 import { localStamp } from './notifications';
@@ -261,6 +262,15 @@ export function stampRequest(before: any, after: any, auth: AuthContext, departm
     addressedToName: before.addressedToName,
     proposedById: before.proposedById,
   };
+  if (before.storyCopy && Number.isSafeInteger(after.storyCopy?.revision)) {
+    next.storyCopy = storyCopyOnTransition(before, after);
+    const revision = next.storyCopy.revision;
+    if (revision !== before.storyCopy.revision) {
+      next.history = [...next.history, { status: after.status, ...by, note: 'أرسل نسخة النص رقم ' + revision }];
+    } else if (before.status === after.status && next.storyCopy.acknowledgedRevision !== before.storyCopy.acknowledgedRevision) {
+      next.history = [...next.history, { status: after.status, ...by, note: 'أكّد استلام نسخة النص رقم ' + revision }];
+    }
+  }
   next.reviewAccepted = after.status === 'DONE' ? after.reviewAccepted === true : false;
   next.reviewedAt = before.reviewedAt; next.reviewedById = before.reviewedById;
   const priorRounds = next.history.reduce((max: number, record: { reviewRound?: number }) => Math.max(max, record.reviewRound || 0), before.status === 'DONE' ? 1 : 0);
@@ -361,8 +371,8 @@ export function stampBulletinStory(before: any, after: any, auth: AuthContext, b
   let approvals: StoryApproval[] = [...(before?.approvals || [])].filter((a: StoryApproval) => steps.some((s) => s.id === a.stepId));
   let status: string = before ? after.status : after.status === 'APPROVED' ? 'DRAFT' : after.status || 'DRAFT';
 
-  // Changing an approved graphic or rough cut restarts review, even for an approver.
-  if (storyTimelineChanged(before, after) || approvedOgrafRevisionChanged(before, after) || (before && (before.newsUpdatedAt !== after.newsUpdatedAt ||
+  // Changing montage copy, an approved graphic or a rough cut restarts review, even for an approver.
+  if (montageGraphicTextChanged(before, after) || storyTimelineChanged(before, after) || approvedOgrafRevisionChanged(before, after) || (before && (before.newsUpdatedAt !== after.newsUpdatedAt ||
       (after.aiAssisted && (!before.aiAssisted || before.newsId !== after.newsId)) ||
       (storyContentChanged(before, after) && (after.aiAssisted || !isApprover(bulletin, actor, before)))))) {
     approvals = [];

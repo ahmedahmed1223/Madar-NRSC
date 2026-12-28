@@ -8,6 +8,8 @@ import type { Station } from './stations';
 import { resolveRequestDesk } from './requestDestinations';
 import { guestFollowUpWarnings } from './guestFollowUp';
 import { supportTrack } from './trackSupport';
+import { ENTITY_ID_PATTERN } from './collections';
+import { MONTAGE_GRAPHIC_TEXT_MAX } from './bulletins';
 
 // ---------------------------------------------------------------------------
 // Video workflow
@@ -74,6 +76,8 @@ export interface RequestLink {
 }
 
 export interface DeptRequest {
+  /** Only the explicitly sent text is copied into details. Saving the story alone never changes it. */
+  storyCopy?: { bulletinId: string; storyId: string; revision: number; acknowledgedRevision?: number };
   /** Originating assignment. Viewing it still requires its own permissions. */
   supportCardId?: string;
   messageOrigin?: import('./messageActions').MessageActionOrigin;
@@ -131,6 +135,64 @@ interface Actor {
 const CONTENT_FIELDS = ['title', 'details', 'priority', 'dueAt', 'lines', 'link', 'sourceMediaIds'] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+export function activeStoryRequest(request: DeptRequest, storyId: string, type: RequestType) {
+  return !request.deletedAt && request.type === type && request.storyCopy?.storyId === storyId &&
+    (!isRequestClosed(request.status) || (request.status === 'DONE' && !request.reviewAccepted));
+}
+
+/** Taking the job confirms the displayed revision. A release must not confirm it for the next operator. */
+export function storyCopyOnTransition(before: DeptRequest, after: DeptRequest) {
+  if (!after.storyCopy) return after.storyCopy;
+  if (before.status === 'OPEN' && after.status === 'ACCEPTED') {
+    return { ...after.storyCopy, acknowledgedRevision: after.storyCopy.revision };
+  }
+  if (before.status === 'ACCEPTED' && after.status === 'OPEN') {
+    return { ...after.storyCopy, acknowledgedRevision: undefined };
+  }
+  return after.storyCopy;
+}
+
+function storyCopyError(before: DeptRequest | null, after: DeptRequest, actor: Actor): string | null {
+  const prior = before?.storyCopy, copy = after.storyCopy;
+  if (!copy || !['MONTAGE', 'GRAPHICS'].includes(after.type) || !after.stationId ||
+      (after.addressedToId !== undefined && (typeof after.addressedToId !== 'string' || !ENTITY_ID_PATTERN.test(after.addressedToId))) ||
+      ![copy.bulletinId, copy.storyId].every(id => typeof id === 'string' && ENTITY_ID_PATTERN.test(id)) ||
+      Object.keys(copy).some(key => !['bulletinId', 'storyId', 'revision', 'acknowledgedRevision'].includes(key)) ||
+      !Number.isSafeInteger(copy.revision) || copy.revision < 1 ||
+      (copy.acknowledgedRevision !== undefined && copy.acknowledgedRevision !== copy.revision) ||
+      typeof after.details !== 'string' || !after.details.trim() || after.details.length > MONTAGE_GRAPHIC_TEXT_MAX ||
+      after.link || after.lines || after.sourceMediaIds || after.messageOrigin || after.supportCardId ||
+      (after.resolution !== undefined && typeof after.resolution !== 'string')) {
+    return 'تحقّق من نص القصة وبيانات نسخته';
+  }
+  if (!before) return copy.revision === 1 && copy.acknowledgedRevision === undefined && !after.resolution ? null : 'تبدأ نسخة النص بالرقم 1 دون استلام';
+  if (!prior || prior.storyId !== copy.storyId || prior.bulletinId !== copy.bulletinId ||
+      before.addressedToId !== after.addressedToId || before.title !== after.title) return 'لا يمكن تغيير مصدر طلب القصة أو وجهته';
+  if (before.details !== after.details) {
+    if (actor.id !== before.requesterId || isRequestClosed(before.status) || before.status !== after.status ||
+        copy.revision !== prior.revision + 1 || copy.acknowledgedRevision !== undefined) {
+      return 'يرسل صاحب الطلب النسخة التالية من القصة قبل التسليم';
+    }
+  } else if (prior.revision !== copy.revision) return 'تغيّرت نسخة النص. افتح آخر نسخة للطلب';
+  else if (copy.acknowledgedRevision !== prior.acknowledgedRevision &&
+      !(before.status === 'OPEN' && after.status === 'ACCEPTED') &&
+      !(before.status === 'ACCEPTED' && after.status === 'OPEN')) {
+    if (before.status !== 'ACCEPTED' || after.status !== 'ACCEPTED' || actor.id !== before.assigneeId ||
+        actor.handlesRequest !== true || copy.acknowledgedRevision !== copy.revision) return 'تأكيد النص المحدّث للمنفّذ الحالي قبل التسليم';
+  }
+  if (before.status === 'DONE' && before.reviewAccepted && after.status === 'DONE' && !after.reviewAccepted) {
+    return 'أعد فتح الطلب للمراجعة قبل تعديل تسليم مقبول';
+  }
+  if (!same(after.resultMediaId, before.resultMediaId) && !(before.status === 'ACCEPTED' && after.status === 'DONE')) {
+    return 'أرفق نتيجة التنفيذ عند تسليم أحدث نسخة فقط';
+  }
+  if (after.status === 'DONE' && before.status !== 'DONE' &&
+      (before.status !== 'ACCEPTED' || actor.id !== before.assigneeId || prior.acknowledgedRevision !== prior.revision || after.reviewAccepted)) {
+    return 'استلم الطلب وأكّد قراءة أحدث نسخة للنص قبل التسليم';
+  }
+  return null;
+}
+
 /**
  * Who may move a request between states. Returns an error message, or null when allowed.
  * Handlers are members of the target department; requesters may edit or cancel their own requests.
@@ -155,6 +217,10 @@ export function requestChangeError(before: DeptRequest | null, after: DeptReques
 
   if (after.details != null && (typeof after.details !== 'string' || after.details.length > 8000)) return 'تفاصيل الطلب بحد أقصى 8000 حرف';
   if (after.dueAt && (typeof after.dueAt !== 'string' || !Number.isFinite(Date.parse(after.dueAt)))) return 'موعد التسليم غير صالح';
+  if (before?.storyCopy || after.storyCopy !== undefined) {
+    const error = storyCopyError(before, after, actor);
+    if (error) return error;
+  }
   if (!before) return after.status === 'OPEN' && !after.proposedDueAt ? null : 'الطلب الجديد يبدأ بحالة «جديد» ويمكن اقتراح موعد بديل بعد إرساله';
 
   const isRequester = before.requesterId === actor.id;

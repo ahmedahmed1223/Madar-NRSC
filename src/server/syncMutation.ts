@@ -41,6 +41,7 @@ import { updateWorkReminders } from './workReminders';
 import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { departmentsOf } from '../shared/departments';
 import { requestRecipientMatches } from '../shared/requestDestinations';
+import { checkStoryCopyRequest } from './storyCopyRequest';
 import { supportTrack } from '../shared/trackSupport';
 import { sameApprovedOgrafReference } from '../shared/ografStory';
 import { approvedOgrafReferenceSchema, canAttachApprovedOgraf, isArchivedOgraf } from './graphicsStudioDraftsRouter';
@@ -239,7 +240,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             !context.visible(auth, current, true)) {
           return { ok: false, code: 'FORBIDDEN', message: 'هذا السجل خارج نطاق إشرافك' } as SyncOpResult;
         }
-        if (current && PRODUCTION_READ_BOUND.has(collection) && !context.visible(auth, current, restore || purgeTrash)) {
+        if (current && (PRODUCTION_READ_BOUND.has(collection) || (collection === 'requests' && before?.storyCopy)) &&
+            !context.visible(auth, current, restore || purgeTrash)) {
           return { ok: false, code: 'FORBIDDEN', message: 'هذه المادة الإنتاجية غير متاحة لك' } as SyncOpResult;
         }
         // This exact retry is a read of a committed receipt. It must not wait
@@ -337,6 +339,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         let incoming: any = writeOp.d;
         if (collection === 'bulletinStories' && before?.customFieldValues && !Object.hasOwn(incoming, 'customFieldValues')) {
           incoming = { ...incoming, customFieldValues: before.customFieldValues };
+        }
+        // Older clients omit this field. Only an explicit empty string clears the copy.
+        if (collection === 'bulletinStories' && before?.montageGraphicText !== undefined && !Object.hasOwn(incoming, 'montageGraphicText')) {
+          incoming = { ...incoming, montageGraphicText: before.montageGraphicText };
         }
         if (current && op.baseV !== undefined && op.baseV !== current.v && MERGE_COLLECTIONS.has(collection)) {
           const base = cardPartialBase(context.db, op, current);
@@ -461,6 +467,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           const now = new Date().toISOString();
           after = { id, term: after.term, pronunciation: after.pronunciation, note: after.note, enabled: after.enabled,
             createdBy: before?.createdBy || auth.user.id, createdAt: before?.createdAt || now, updatedBy: auth.user.id, updatedAt: now };
+        }
+        if (collection === 'requests' && (before?.storyCopy || after.storyCopy !== undefined) &&
+            (after.deletedAt || (before && (before.departmentId !== after.departmentId || before.addressedToId !== after.addressedToId)))) {
+          throw new SyncReject('INVALID', 'لا يمكن تغيير وجهة طلب القصة أو نقله إلى سجل محذوف');
         }
         if (collection === 'requests' && !after.deletedAt) {
           const destination = after.addressedToId;
@@ -788,6 +798,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         const policyBefore = collection === 'media' && before ? canonicalMediaAsset(before) : before;
         const denied = POLICIES[collection]({ auth, collection, kind, before: policyBefore, after: policyAfter, list: context.listData, verifiedAirHandover: !!handover });
         if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
+        if (collection === 'requests' && after.storyCopy) checkStoryCopyRequest(context.db, auth, before, after);
 
         if (collection === 'tasks') {
           if (!after.deletedAt) after = stampTaskContextSnapshot(context.db, before, after, auth);
