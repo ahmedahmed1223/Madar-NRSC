@@ -91,6 +91,14 @@ describe('user guide content', () => {
 });
 
 describe('user guide search', () => {
+  it('finds the editor, recipient and prompter workflows by their on-screen labels', () => {
+    expect(ids('OOVGRAPH')).toContain('howto-montage-text');
+    expect(ids('تأكيد استلام النص المحدّث')).toContain('howto-montage-text');
+    expect(ids('تحكم القارئ')).toContain('howto-prompter');
+    expect(ids('بدء مشاركة الموضع')).toContain('howto-prompter');
+    expect(ids('MadarPrompter')).toContain('howto-prompter');
+  });
+
   it('finds Arabic variants: plural, article, hamza and taa marbuta', () => {
     expect(ids('تكليفات')).toContain('screen-cards');
     expect(ids('التكليفات').length).toBeGreaterThan(0);

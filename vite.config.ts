@@ -24,6 +24,11 @@ export default defineConfig(() => {
       rolldownOptions: {
         input: { app: path.resolve(import.meta.dirname, 'index.html'), offlineAir: path.resolve(import.meta.dirname, 'offline-air.html') },
         output: {
+          // Shared imports are repeated across many screens. Keep the named lazy
+          // entries for diagnostics and the service worker's name-hash contract.
+          chunkFileNames: chunk => chunk.isDynamicEntry || chunk.isEntry
+            ? 'assets/[name]-[hash].js'
+            : 'assets/c-[hash].js',
           manualChunks(id) {
             if (id.includes('node_modules/lucide-react')) return 'lucide-icons';
           },

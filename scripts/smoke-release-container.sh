@@ -45,7 +45,10 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 10.3.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 10.3.1 ]]; then
+    pinned_tag="v10.3.0"
+    pinned_commit="b17cb9f945a144a99a7b846ad150b881cc4ea426"
+  elif [[ "$RELEASE_VERSION" == 10.3.0 ]]; then
     pinned_tag="v10.2.0"
     pinned_commit="5a7daa4a939c40363a20dfc7772fe031162dc0f3"
   elif [[ "$RELEASE_VERSION" == 10.2.0 ]]; then
@@ -208,6 +211,14 @@ for private_asset in server.cjs server.cjs.map business-worker.cjs business-work
 done
 curl -fsS "$endpoint/news" >/dev/null
 curl -fsS "$endpoint/offline-air.html" >/dev/null
+curl -fsS "$endpoint/prompter/index.html" | grep -F 'src="./app.js"' >/dev/null
+curl -fsS "$endpoint/downloads/MadarPrompter.exe" | node -e '
+  const exe = require("node:fs").readFileSync(0);
+  if (exe.length < 64 || exe.readUInt16BE(0) !== 0x4d5a ||
+      exe.readUInt32BE(exe.readUInt32LE(60)) !== 0x50450000) {
+    throw new Error("Missing or invalid Windows prompter download in the candidate image");
+  }
+'
 assert_engine postgresql
 curl -fsS -b "$credentials" "$endpoint/api/v1/admin/overview" | node -e '
   const overview = JSON.parse(require("node:fs").readFileSync(0, "utf8")).data;
