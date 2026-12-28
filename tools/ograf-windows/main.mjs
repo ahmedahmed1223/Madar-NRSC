@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, safeStorage, Tray } from 'electron';
 import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -8,10 +9,14 @@ import { maxPlaylists, startRehearsal } from './rehearsal-runtime.mjs';
 import { latestFrame } from './frames.mjs';
 import { openHistory } from './history.mjs';
 import { openPlaylistRows } from './playlistRows.mjs';
+import { planPlaylistLayers } from './playlistLayers.mjs';
+import { initialMadarOrigin, MadarClient, MadarError } from './madarClient.mjs';
+import { studioReader, verifyNative } from './studioReader.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const home = pathToFileURL(join(root, 'home.html')).href;
 const helper = join(dirname(process.execPath), '..', 'MadarGraphics.exe');
+const nativePin = join(root, 'native.sha256');
 const common = { sandbox: true, contextIsolation: true, nodeIntegration: false,
   webSecurity: true, webviewTag: false, backgroundThrottling: false, devTools: false };
 app.enableSandbox();
@@ -21,6 +26,12 @@ app.commandLine.appendSwitch('disable-component-update');
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
 let launcher, chosen, busy = false, running, history;
+const madar = new MadarClient(studioReader(helper, nativePin, spawn));
+let signingOut;
+function signOut() {
+  if (!signingOut && madar.signedIn) signingOut = madar.logout().finally(() => { signingOut = undefined; });
+  return signingOut;
+}
 let closeToTray = true;
 let savingRows;
 function settleRows(rows) {
@@ -46,9 +57,40 @@ function privateSession() {
   profile.on('will-download', reject);
   return profile;
 }
-function fromLauncher(event) {
+function fromLauncher(event, reviewing = false) {
   return launcher && !launcher.isDestroyed() && event.sender === launcher.webContents &&
-    event.senderFrame === launcher.webContents.mainFrame && event.senderFrame.url === home && !busy && !running;
+    event.senderFrame === launcher.webContents.mainFrame && event.senderFrame.url === home && busy === reviewing && !running;
+}
+
+async function chooseLayers(content, digests, review) {
+  const plan = await planPlaylistLayers(join(app.getPath('userData'), 'playlist-layers-v1'), digests, safeStorage, content);
+  if (!review && !plan.hasSaved && !plan.readError) return content.cues.map(cue => cue.layer);
+  if (launcher.isDestroyed()) throw Error('layer-cancel');
+  // Only this pending, verified launch accepts a choice. The handler is gone
+  // before a controller, a preview server or a native output can be created.
+  const token = randomUUID();
+  let cancel, saving = false;
+  try {
+    return await new Promise((resolve, reject) => {
+      cancel = () => reject(Error('layer-cancel'));
+      launcher.once('closed', cancel);
+      launcher.webContents.once('render-process-gone', cancel);
+      ipcMain.handle('assign-layers', async (event, session, values, remember) => {
+        if (!fromLauncher(event, true) || session !== token || saving) return 'أعد فتح توزيع الطبقات.';
+        if (values === null) { cancel(); return ''; }
+        saving = true;
+        const result = await plan.apply(values, remember);
+        if (result.error) { saving = false; return result.error; }
+        resolve(result.layers);
+        return '';
+      });
+      launcher.webContents.send('review-layers', token, plan.lists, plan.canSave);
+    });
+  } finally {
+    ipcMain.removeHandler('assign-layers');
+    launcher.removeListener('closed', cancel);
+    if (!launcher.isDestroyed()) launcher.webContents.removeListener('render-process-gone', cancel);
+  }
 }
 
 function operatorTray(restore, end) {
@@ -67,18 +109,36 @@ function operatorTray(restore, end) {
   } catch (error) { tray.destroy(); throw error; }
 }
 
-async function run([{ archive, expected }, ...additional]) {
+function openingError(error, remote) {
+  if (error instanceof MadarError) return error.message;
+  if (error.message === 'layer-cancel') return 'أُلغِي الفتح. لم تبدأ جلسة عرض.';
+  if (error.message === 'playlist-layers') return 'تعذّر اعتماد توزيع الطبقات. راجع الأرقام ثم أعد المحاولة.';
+  if (error.message === 'native') return 'لم تتطابق نسخة الكنترول. فكّ الحزمة الكاملة في مجلد جديد.';
+  if (error.message === 'playlist-count') return 'تتضمن المجموعة بصمة مكررة. استخدم بصمة مستقلة لكل قائمة.';
+  if (error.message === 'playlist-size') return 'تجاوزت المجموعة سعة الجلسة. اختر عددًا أقل من القوائم.';
+  if (remote) return 'تعذّر فتح قائمة مدار. حدّث النتائج وتحقّق من توافق القوالب.';
+  return 'تعذّر فتح قائمة التشغيل. تحقّق من بصمة كل ملف ومن توافق القوالب.';
+}
+
+async function run([{ archive, expected, bytes }, ...additional], review) {
+  const digests = [expected, ...additional.map(item => item.expected)];
   const content = await startRehearsal(archive, expected, join(root, 'ograf-player.js'), {
-    output: true, independentOutput: true, fontDirectory: root, additional,
+    output: true, independentOutput: true, requireDeviceStatus: true, fontDirectory: root, additional,
+    bytes,
+    chooseLayers: async content => {
+      const layers = await chooseLayers(content, digests, review);
+      if (bytes) await signOut();
+      if (launcher.isDestroyed()) throw Error('layer-cancel');
+      return layers;
+    },
   });
   // A combined journal is only readable after the exact same ordered group
   // has been verified. Single-bundle history stays compatible with 10.2.
   const digest = additional.length === 0 ? expected : createHash('sha256')
-    .update('madar.playlists.v1:' + [expected, ...additional.map(item => item.expected)].join(':')).digest('hex');
+    .update('madar.playlists.v1:' + digests.join(':')).digest('hex');
   const journal = history.session(digest);
   await savingRows;
-  const rows = await openPlaylistRows(join(app.getPath('userData'), 'playlist-rows-v1'),
-    [expected, ...additional.map(item => item.expected)], safeStorage, content);
+  const rows = await openPlaylistRows(join(app.getPath('userData'), 'playlist-rows-v1'), digests, safeStorage, content);
   let child, control, stage, pump, tray, timer, disposed = false, recovering = false;
   let hidden = false, confirming = false;
   function restore() {
@@ -189,6 +249,11 @@ async function run([{ archive, expected }, ...additional]) {
       width: 1920, height: 1080, minWidth: 1920, minHeight: 1080, useContentSize: true, enableLargerThanScreen: true,
       webPreferences: { ...prefs, offscreen: true, preload: join(root, 'output.cjs') } });
     journals.set(stage.webContents, { journal, output: content.outputUrl,
+      bindScene(route) {
+        if (disposed || !pump) return;
+        pump.bindScene(route);
+        stage.webContents.invalidate();
+      },
       notify() {
         if (!disposed && control && !control.isDestroyed()) control.webContents.send('history-changed');
       },
@@ -204,10 +269,19 @@ async function run([{ archive, expected }, ...additional]) {
     if (disposed || launcher.isDestroyed()) throw Error('closed');
     // The helper is a sibling pinned by the packaging step. No path, executable
     // name, device or command is read from a project or passed by the web UI.
-    const pin = (await readFile(join(root, 'native.sha256'), 'utf8')).trim();
-    if (createHash('sha256').update(await readFile(helper)).digest('hex') !== pin) throw Error('native');
+    await verifyNative(helper, nativePin);
     if (disposed || launcher.isDestroyed()) throw Error('closed');
-    child = spawn(helper, ['--ograf-output'], { shell: false, windowsHide: false, stdio: ['pipe', 'ignore', 'ignore'] });
+    child = spawn(helper, ['--ograf-output'], { shell: false, windowsHide: false, stdio: ['pipe', 'pipe', 'ignore'] });
+    // Only the pinned device helper can assert a live route. No commands
+    // travel on this pipe and no device identifiers enter the renderer.
+    child.stdout.on('error', () => { /* The helper can exit before the stream closes. */ });
+    const telemetry = createInterface({ input: child.stdout });
+    telemetry.on('error', () => { /* Missing device status expires without interrupting the frame pump. */ });
+    telemetry.on('line', line => {
+      if (!disposed && !stage.isDestroyed() && /^\d{13} (?:unknown|(?:live|local):\d+:\d+)$/.test(line)) {
+        stage.webContents.send('device-route', line);
+      }
+    });
     child.once('error', () => { console.error('Output unavailable'); finish(); });
     child.once('exit', code => { if (code) console.error('Output exited', code); finish(); });
     pump = latestFrame(child.stdin, finish);
@@ -277,11 +351,16 @@ if (primary) app.whenReady().then(async () => {
   ipcMain.handle('read-rows', event => trusted(event) ? journals.get(event.sender)?.rows.read() : undefined);
   ipcMain.handle('save-rows', (event, list, table) =>
     active(event) ? journals.get(event.sender).rows.save(list, table) : false);
-  ipcMain.on('record-output', (event, value) => {
+  const outputBinding = event => {
     const binding = journals.get(event.sender);
     if (!binding?.output || event.sender.isDestroyed() || !event.senderFrame ||
         event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== binding.output) return;
-    void binding.journal.record(value).then(binding.notify).catch(() => {});
+    return binding;
+  };
+  ipcMain.on('bind-scene', (event, route) => outputBinding(event)?.bindScene(route));
+  ipcMain.on('record-output', (event, value) => {
+    const binding = outputBinding(event);
+    if (binding) void binding.journal.record(value).then(binding.notify).catch(() => {});
   });
   ipcMain.handle('read-layout', async event => {
     if (!trusted(event)) return;
@@ -311,6 +390,25 @@ if (primary) app.whenReady().then(async () => {
     backgroundColor: '#101a25', webPreferences: { ...common, session: privateSession(), preload: join(root, 'preload.cjs') } });
   lockWindow(launcher);
   launcher.on('closed', () => { running?.finish(); app.quit(); });
+  const suggested = await initialMadarOrigin(dirname(helper));
+  ipcMain.handle('madar-origin', event => fromLauncher(event) ? suggested : undefined);
+  ipcMain.handle('madar-rundown', async (event, action, first, second) => {
+    if (!fromLauncher(event)) return;
+    busy = true;
+    try {
+      let data;
+      if (action === 'login') await madar.login(first, second);
+      else if (action === 'device') data = await madar.deviceCatalog(first, second?.date, second?.kind);
+      else if (action === 'catalog') data = await madar.catalog(first, second);
+      else if (action === 'logout') await signOut();
+      else if (action === 'open') await run([await madar.playlist(first)], second === true);
+      else return;
+      return { signedIn: madar.signedIn, data };
+    } catch (error) {
+      return { signedIn: madar.signedIn, error: openingError(error, true),
+        refresh: error instanceof MadarError && [403, 404, 409].includes(error.code) };
+    } finally { busy = false; }
+  });
   ipcMain.handle('choose-local-rundown', async (event, append) => {
     if (!fromLauncher(event)) return;
     busy = true;
@@ -321,31 +419,29 @@ if (primary) app.whenReady().then(async () => {
       const next = append === true && chosen ? [...chosen, ...result.filePaths] : result.filePaths;
       if (next.length > maxPlaylists) return { error: 'يمكن فتح ثماني قوائم معًا كحد أقصى.' };
       if (new Set(next).size < next.length) return { error: 'تتضمن المجموعة ملفًا مكررًا. اختر قائمة أخرى.' };
+      await signOut();
       chosen = next;
       return { names: chosen.map(path => basename(path)), maximum: maxPlaylists };
     } finally { busy = false; }
   });
-  ipcMain.handle('open-local-rundown', async (event, hashes) => {
+  ipcMain.handle('open-local-rundown', async (event, hashes, review) => {
     if (!fromLauncher(event) || !chosen || !Array.isArray(hashes) || hashes.length !== chosen.length ||
         !chosen.every((_file, i) => typeof hashes[i] === 'string' && /^[a-f0-9]{64}$/.test(hashes[i]))) {
       return 'اختر قوائم التشغيل وأدخل بصمة كل ملف كاملة.';
     }
     busy = true;
-    try { await run(chosen.map((archive, index) => ({ archive, expected: hashes[index] }))); return ''; }
-    catch (error) {
-      if (error.message === 'native') return 'لم تتطابق نسخة الكنترول. فكّ الحزمة الكاملة في مجلد جديد.';
-      if (error.message === 'playlist-count') return 'تتضمن المجموعة بصمة مكررة. استخدم بصمة مستقلة لكل قائمة.';
-      if (error.message === 'playlist-size') return 'تجاوزت المجموعة سعة الجلسة. اختر عددًا أقل من القوائم.';
-      return 'تعذّر فتح قائمة التشغيل. تحقّق من بصمة كل ملف ومن توافق القوالب.';
-    } finally { busy = false; }
+    try { await run(chosen.map((archive, index) => ({ archive, expected: hashes[index] })), review === true); return ''; }
+    catch (error) { return openingError(error, false); }
+    finally { busy = false; }
   });
   await launcher.loadURL(home);
   launcher.show();
 });
 app.on('before-quit', event => {
   running?.finish();
-  if (savingRows) {
+  if (!signingOut) madar.cancel();
+  if (signOut() || savingRows) {
     event.preventDefault();
-    void savingRows.finally(() => app.quit());
+    void Promise.allSettled([signingOut, savingRows]).then(() => app.quit());
   }
 });

@@ -3,7 +3,8 @@ import { Check, Copy, FileDown, FolderDown, MonitorDown, Send, X } from 'lucide-
 import { action, control, primary as workspacePrimary, surface } from '../monitorRoom/styles';
 import { dataStore } from '../../services/dataStore';
 import { copyTextToClipboard } from '../../services/clipboard';
-import { controlRundownFile, controlWindowsFile, issueControlCode, revokeControlFollow, saveControlFile } from '../../services/ografControlDownloads';
+import { controlRundownFile, issueControlCode, revokeControlFollow, saveControlFile } from '../../services/ografControlDownloads';
+import { downloadMadarControl } from '../../services/controlInstaller';
 import type { Bulletin, BulletinStory } from '../../shared/bulletins';
 import { rundownTimingIssue, selectOgrafStories } from './ografRundownReadiness';
 
@@ -63,9 +64,8 @@ export function OgrafControlDownloads({ bulletin, stories, workspace = false }: 
         setHandoff(current => current?.follow ? undefined : current);
         setNotice(result.revoked ? 'أُلغيت متابعة هذه النشرة من جلستك.' : 'لا توجد متابعة نشطة لهذه النشرة من جلستك.');
       } else if (kind === 'windows') {
-        const file = await controlWindowsFile(request.signal);
-        request.signal.throwIfAborted();
-        saveControlFile(file, 'MadarGraphics.exe');
+        await downloadMadarControl('graphics', request.signal);
+        setNotice('فكّ الضغط وشغّل MadarGraphics.exe من المجلد نفسه. سيظهر عنوان هذا الموقع في إعدادات الاتصال.');
       } else {
         const selection = {
           bulletinId: bulletin.id, version: dataStore.confirmedRow('bulletins', bulletin.id)?.v ?? 0,
@@ -136,8 +136,8 @@ export function OgrafControlDownloads({ bulletin, stories, workspace = false }: 
       {pending === 'windows' ? <X size={16} aria-hidden /> : <MonitorDown size={16} aria-hidden />}
       {pending === 'windows' ? 'إلغاء تنزيل البرنامج' : 'برنامج الكنترول لويندوز'}
     </button>
-    <a className={subtle} href="https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.3.0/MadarGraphics-OGraf-Windows-x64.zip"
-      rel="noopener noreferrer" target="_blank" title="حزمة ويندوز الكاملة لفتح قوائم التشغيل بعد التحقق من بصمة كل ملف. تبدأ الجلسة بمعاينة محلية خارج الهواء.">
+    <a className={subtle} href="/api/v1/graphics-control/ograf/installer"
+      rel="noopener noreferrer" target="_blank" title="فكّ الضغط وشغّل OGraf/MadarStudio.exe، ثم سجّل الدخول إلى مدار لاختيار النشرة أو الحلقة.">
       <MonitorDown size={16} aria-hidden />كنترول OGraf لويندوز (64 بت)
     </a>
     {secure && <button type="button" className={subtle} disabled={!!pending} onClick={() => void download('disconnect')}>إيقاف المتابعة من جلستي</button>}

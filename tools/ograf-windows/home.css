@@ -2,16 +2,37 @@
 @font-face{font-family:plex;font-weight:700;src:url("ibm-plex-arabic-700.woff2")}
 *{box-sizing:border-box}
 body{margin:0;background:#0b0f14;color:#edf4fb;font:16px/1.6 plex,sans-serif}
-main{max-width:730px;padding:22px 32px;margin:auto}
-header{border-bottom:1px solid #33455b;padding-bottom:17px}
+main{max-width:730px;padding:15px 24px;margin:auto}
+header{border-bottom:1px solid #33455b;padding-bottom:10px}
 button svg{vertical-align:middle;margin-inline-end:.45rem;pointer-events:none}
 header b{font-size:22px;color:#59dbc7}
 header span{float:left;color:#c6d6e8;font-size:14px;margin-top:7px}
-h1{font-size:26px;margin:28px 0 5px}
-p,footer{color:#bdcddd;margin:0 0 22px}
-footer{font-size:14px;margin-top:28px}
-label{display:block;margin:20px 0 6px}
-button,input{font:inherit;color:inherit;border:1px solid #53677c;border-radius:8px;background:#20344a;padding:9px 16px}
+h1{font-size:24px;margin:13px 0}
+p,footer{color:#bdcddd;margin:0 0 12px}
+footer{font-size:14px;border-top:1px solid #33455b;padding-top:9px}
+.heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+#source button,#remote button{font-size:15px}
+button[aria-pressed=true]{border-color:#5fd9c3;background:#10372f;color:#86e6d5}
+#accounts{margin:4px 0 10px}
+#accounts button{flex:1;padding:5px 10px}
+#login p,.identity{font-size:15px}
+.identity{color:#aad9d3;overflow-wrap:anywhere}
+#device-help:not([hidden])~.line #sign-in{margin-top:12px}
+#settings{font-size:15px;background:#14202e;border-radius:8px;padding:8px 14px}
+#settings summary{cursor:pointer;color:#86e6d5;font-weight:700;overflow-wrap:anywhere}
+#origin{font:14px monospace;margin-right:12px;color:#dcebfb}
+label:not([hidden]){display:block;margin:10px 0 5px}
+button,input,select{font:inherit;color:inherit;border:1px solid #53677c;border-radius:8px;background:#20344a;padding:8px 14px}
+.line:not([hidden]){display:flex;gap:10px;align-items:flex-end}
+.line label,.line>input{flex:1;min-width:0;margin-bottom:0}
+.line label input,.line label select{display:block;margin-top:4px;height:43px}
+.line button{min-height:43px}
+#sign-in{flex:1}
+select{background:#0c141e;width:100%;padding:4px 8px}
+#items{padding:4px;margin-bottom:10px;height:132px}
+#items option{padding:3px 8px;overflow:hidden;text-overflow:ellipsis}
+#items option:checked{background:#1b574f;color:#fff}
+#date{color-scheme:dark}
 button{cursor:pointer;font-weight:700}
 button:hover{background:#2f4963}
 input{width:100%;background:#0c141e;font:14px/24px monospace;padding:10px}
@@ -21,6 +42,22 @@ input::placeholder{font-family:plex,sans-serif;text-align:right;color:#b4c1d1}
 #bundles label{overflow-wrap:anywhere;margin-top:10px}
 #bundles label bdi{color:#b4c1d1}
 input[aria-invalid=true]{border-color:#ff9884}
-#open{background:#5fd9c3;color:#092620;border:none}
+#open,#save-layers,#sign-in,#remote-open{background:#5fd9c3;color:#092620;border:none}
 button:disabled{opacity:.5;cursor:default}
+dialog{width:min(660px,94vw);background:#101a25;color:inherit;border:1px solid #53677c;border-radius:12px;padding:18px}
+dialog[open]{display:flex;flex-direction:column;max-height:94dvh;gap:9px}
+dialog::backdrop{background:#050a10b8}
+dialog h2,dialog h3,dialog p{margin:0}
+dialog h2{font-size:21px}
+dialog h3{font-size:16px;color:#7ee6d2;overflow-wrap:anywhere}
+dialog p,dialog button{font-size:14px}
+dialog button{padding:7px 11px}
+#layer-lists{overflow-y:auto;padding:6px;min-height:6rem}
+#layer-lists section+section{margin-top:14px}
+#layer-lists label{margin:0;display:grid;grid-template-columns:minmax(0,1fr) 104px;align-items:center;gap:0 12px;padding:8px 0;border-bottom:1px solid #33455b;overflow-wrap:anywhere}
+#layer-lists small{color:#b4c1d1;grid-column:1}
+#layer-lists input{grid-column:2;grid-row:1/3;text-align:center;padding:6px}
+#reset-layers{color:#bde7ff;background:transparent}
+#layer-status{color:#ffdca1}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
 #status{min-height:40px;padding:7px 0;color:#ffdca1}

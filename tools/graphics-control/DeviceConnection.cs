@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 
 namespace MadarGraphics
 {
@@ -19,7 +21,7 @@ namespace MadarGraphics
         internal readonly bool Enabled;
         internal static string DefaultPath
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MadarGraphics","device.dpapi"); }
+            get { return MadarStudioDevice.ProfilePath; }
         }
         private static string Hex(byte[] bytes) { return BitConverter.ToString(bytes).Replace("-","").ToLowerInvariant(); }
 
@@ -92,24 +94,93 @@ namespace MadarGraphics
 
         internal static DeviceProfile Load(string path)
         {
-            if (!File.Exists(path)) return null;
-            if (new FileInfo(path).Length > 16384) throw new InvalidDataException();
-            byte[] data = ProtectedData.Unprotect(File.ReadAllBytes(path),Purpose,DataProtectionScope.CurrentUser);
-            try
-            {
-                string[] pieces = new UTF8Encoding(false,true).GetString(data).Split('\n');
-                Uri parsed;
-                if (pieces.Length != 3 || (pieces[0] != "0" && pieces[0] != "1") || !Transfer.Hex(pieces[2]) ||
-                    !TryOrigin(pieces[1],out parsed)) throw new InvalidDataException();
-                return new DeviceProfile(parsed,pieces[2],pieces[0] == "1");
-            }
-            finally { Array.Clear(data,0,data.Length); }
+            string[] pieces = MadarStudioDevice.ReadProfile(path);
+            if (pieces == null) return null;
+            Uri parsed;
+            if (!TryOrigin(pieces[1],out parsed)) throw new InvalidDataException();
+            return new DeviceProfile(parsed,pieces[2],pieces[0] == "1");
         }
 
         internal Transfer Sync(HttpWebRequest request,string snapshot,string state,string selector=null)
         {
             if (request.RequestUri != new Uri(Origin,"/api/v1/graphics-control/devices/sync")) throw new InvalidOperationException();
             return Transfer.Fetch(request,token,snapshot,state,selector);
+        }
+    }
+
+    // Anonymous, operator-initiated readiness only. No reference to a stored
+    // profile, sync state, device credentials, playlist or output controller.
+    internal sealed class ServerProbe
+    {
+        internal enum Result { Ready, Unavailable, Redirect, Unexpected, Certificate, Network }
+        private readonly HttpWebRequest request;
+        internal ServerProbe(Uri address)
+        {
+            Uri origin;
+            if (address==null || !DeviceProfile.TryOrigin(address.OriginalString,out origin)) throw new InvalidDataException();
+            ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+            request=(HttpWebRequest)WebRequest.Create(new Uri(origin,"/api/ready"));
+            request.Method="GET";
+            request.AllowAutoRedirect=false;
+            request.UseDefaultCredentials=false;
+            request.CookieContainer=null;
+            request.KeepAlive=false;
+            request.Timeout=request.ReadWriteTimeout=5000;
+            request.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+            if (origin.IsLoopback) request.Proxy=null;
+        }
+        internal void Cancel() { request.Abort(); }
+        internal Result Check()
+        {
+            try
+            {
+                using (var timeout=new System.Threading.Timer(_=>Cancel(),null,6500,-1))
+                {
+                    HttpWebResponse response;
+                    try { response=(HttpWebResponse)request.GetResponse(); }
+                    catch (WebException error)
+                    {
+                        response=error.Response as HttpWebResponse;
+                        if (response==null) return error.Status==WebExceptionStatus.TrustFailure ||
+                            error.Status==WebExceptionStatus.SecureChannelFailure ? Result.Certificate : Result.Network;
+                    }
+                    using (response) return Parse(response);
+                }
+            }
+            catch (IOException) { return Result.Network; }
+            catch (Exception) { return Result.Unexpected; }
+        }
+        private static Result Parse(HttpWebResponse response)
+        {
+            int code=(int)response.StatusCode;
+            if (code>=300 && code<400) return Result.Redirect;
+            if ((code!=200 && code!=503) || response.ContentLength>4096 ||
+                !String.Equals(response.ContentType.Split(';')[0].Trim(),"application/json",StringComparison.OrdinalIgnoreCase))
+                return Result.Unexpected;
+            byte[] bytes=new byte[4097];
+            int length=0, n;
+            using (var input=response.GetResponseStream())
+                while ((n=input.Read(bytes,length,bytes.Length-length))!=0)
+                    if ((length+=n)>4096) return Result.Unexpected;
+            var json=new UTF8Encoding(false,true).GetString(bytes,0,length);
+            var body=new JavaScriptSerializer { RecursionLimit=4 }.DeserializeObject(json) as Dictionary<string,object>;
+            object status, database;
+            if (body==null || !body.TryGetValue("status",out status) || !body.TryGetValue("database",out database) ||
+                !(database is bool)) return Result.Unexpected;
+            if (code==200 && status as string=="ready" && (bool)database) return Result.Ready;
+            return code==503 && status as string=="unavailable" && !(bool)database ? Result.Unavailable : Result.Unexpected;
+        }
+        internal static string Explain(Result state)
+        {
+            switch(state)
+            {
+                case Result.Ready: return "الخادم جاهز. راجع ربط الجهاز بالمحطة وصلاحياته في مدار.";
+                case Result.Unavailable: return "وصلنا إلى الخادم وهو غير جاهز حاليًا. أعد الفحص لاحقًا.";
+                case Result.Redirect: return "أعاد الخادم التوجيه. أدخل العنوان الأساسي النهائي مباشرة.";
+                case Result.Certificate: return "تعذّر تأمين الاتصال. راجع شهادة الخادم واسمه مع مسؤول الشبكة.";
+                case Result.Network: return "تعذّر الوصول إلى الخادم. راجع الشبكة والعنوان والمنفذ.";
+                default: return "لم يصل ردّ جاهزية صالح من مدار. تحقّق من العنوان.";
+            }
         }
     }
 
@@ -125,10 +196,20 @@ namespace MadarGraphics
         internal string LiveStory { get; private set; }
         internal int Delay { get; private set; }
         internal int Status { get; private set; }
+        internal DateTime? LastConfirmed { get; private set; }
         internal int Denials { get; private set; }
         internal bool Connected { get { return !stopped && Profile.Enabled && (Status == 200 || Status == 204); } }
         internal bool Offline { get { return !stopped && Profile.Enabled && (Status == -1 || Status >= 500 || Status == 429); } }
         internal bool Busy { get { return active != null; } }
+        internal string Describe(string current,DateTime now)
+        {
+            if (!Profile.Enabled || stopped) return "المزامنة معطّلة. بعد تسجيل البصمة فعّل المزامنة واحفظ الإعدادات.";
+            if (Offline) current="الجهاز بلا اتصال. تعذّر تأكيد القائمة الحالية. استخدم نسخة محلية عند الحاجة.";
+            if (!LastConfirmed.HasValue) return current;
+            if (Connected && now-LastConfirmed.Value>TimeSpan.FromSeconds(30))
+                current="قراءة المزامنة قديمة. أعد المزامنة قبل الاعتماد عليها.";
+            return current+"\r\nآخر تأكيد للقائمة "+LastConfirmed.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+        }
         internal string Message
         {
             get
@@ -150,6 +231,7 @@ namespace MadarGraphics
             if (status == 200 && Selection!=null && incoming.BulletinId!=Selection.Key) status=422;
             if (status == 204 && Latest == null) status = 422;
             Status = status;
+            if (Connected) LastConfirmed=DateTime.UtcNow;
             if(status==403)Denials++;
             if (status == 200) Latest = incoming;
             else if (status != 204 && !Offline) Latest = null;

@@ -6,13 +6,21 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { openHistory } from './history.mjs';
 import { openPlaylistRows } from './playlistRows.mjs';
+import { planPlaylistLayers } from './playlistLayers.mjs';
 import { frameBytes, latestFrame } from './frames.mjs';
 
 test('PGM monitor samples straight RGBA once per frame without an extra full-sized copy or a queued write', () => {
   let flush, writes = 0, copies = 0;
   const pump = latestFrame({
     on() {}, end() {},
-    write(bytes, done) { writes++; flush = done; assert.equal(bytes.length, frameBytes); },
+    write(bytes, done) {
+      if (!done) {
+        assert.equal(bytes.toString('ascii', 0, 4), 'MDG1');
+        assert.equal(bytes.readInt32LE(4), -1);
+        return;
+      }
+      writes++; flush = done; assert.equal(bytes.length, frameBytes);
+    },
   }, () => {});
   const bitmap = Buffer.alloc(frameBytes);
   bitmap.set([32, 16, 64, 128, 0], (1920 * 2 + 2) * 4);
@@ -33,6 +41,32 @@ test('PGM monitor samples straight RGBA once per frame without an extra full-siz
   assert.equal(pump.monitor(result.version), null);
 });
 
+test('BGRA scopes never relabel cached rehearsal frames for an armed session', () => {
+  const scopes = [];
+  const pump = latestFrame({
+    on() {}, end() {},
+    write(bytes, done) {
+      if (done) { assert.equal(bytes.length, frameBytes); done(); return; }
+      assert.equal(bytes.length, 8);
+      assert.equal(bytes.toString('ascii', 0, 4), 'MDG1');
+      scopes.push(bytes.readInt32LE(4));
+    },
+  }, () => {});
+  const frame = Buffer.alloc(frameBytes);
+  const paint = () => pump.paint({ getSize: () => ({width:1920,height:1080}), toBitmap: () => frame });
+  paint(); pump.tick();
+  pump.bindScene('local:1:0'); pump.tick(); // pending, no first paint
+  paint(); pump.tick();
+  pump.bindScene('live:1:1'); pump.tick(); // stale local frame
+  paint(); pump.tick();
+  pump.bindScene('live:1:2'); pump.tick(); // re-armed
+  paint(); pump.tick();
+  pump.bindScene(null); pump.tick();
+  paint(); pump.tick();
+  assert.deepEqual(scopes, [-1,0,0,0,1,0,2,0,-1]);
+  pump.stop();
+});
+
 // A fake vault keeps payloads in memory. The packaged Windows test exercises real safeStorage.
 function vault() {
   const memory = new Map();
@@ -44,6 +78,83 @@ function vault() {
 }
 const digest = 'a'.repeat(64);
 const other = 'b'.repeat(64);
+async function localLayers(t) {
+  const folder=await mkdtemp(join(tmpdir(),'Madar-playlist-layers-'));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const storage=vault();
+  const file='designs/'+ 'e'.repeat(64)+'.zip', second='designs/'+ 'f'.repeat(64)+'.zip';
+  const packages=new Map([[file,{name:'العنوان'}],[second,{name:'الاسم'}]]);
+  const cues=[
+    {file,layer:0,storyId:'P01',startMs:100,durationMs:500},
+    {file:second,layer:1,storyId:'P01',startMs:350,durationMs:500},
+    {file,layer:4,storyId:'P01',startMs:600,durationMs:500},
+  ];
+  const open=(digests=[digest],vaultForUser=storage)=>planPlaylistLayers(folder,digests,vaultForUser,{
+    packages,
+    playlists:digests.map((_,i)=>({first:i*3,count:3,name:'قائمة'})),
+    cues:digests.flatMap(()=>cues),
+  });
+  return {open,folder,cues};
+}
+
+test('layer assignments use the verified design per playlist and never rewrite the source cues', async t=>{
+  const {open,cues}=await localLayers(t);
+  const plan=await open([digest,other]);
+  assert.equal(plan.hasSaved,false);
+  assert.deepEqual(plan.lists[0].designs[0].original,[0,4]);
+  assert.deepEqual(await plan.apply([null,null,null,null],false),{layers:[0,1,4,0,1,4]});
+  assert.deepEqual(await plan.apply([99,0,12,null],true),{layers:[99,0,99,12,1,12]});
+  assert.deepEqual(cues.map(cue=>cue.layer),[0,1,4]);
+  const reopened=await open([other,digest]);
+  assert.equal(reopened.hasSaved,true);
+  assert.deepEqual(reopened.lists.flatMap(list=>list.designs.map(d=>d.preferred)),[12,null,99,0]);
+  await reopened.apply([null,null,2,3],false);
+  assert.deepEqual((await open()).lists[0].designs.map(d=>d.preferred),[99,0]);
+  await (await open()).apply([null,null],true);
+  assert.equal((await open()).hasSaved,false);
+  assert.equal((await open([other])).hasSaved,true);
+});
+
+test('an invalid layer or overlap is rejected before saving any preferences', async t=>{
+  const {open}=await localLayers(t);
+  const plan=await open([digest,other]);
+  for (const invalid of [-1,100,3.5,'1',true,undefined,NaN,{layer:2}]) {
+    assert.ok((await plan.apply([9,null,invalid,null],true)).error);
+  }
+  assert.ok((await plan.apply([1],true)).error);
+  assert.ok((await plan.apply(Array(4),true)).error);
+  assert.match((await plan.apply([3,null,8,8],true)).error,/8/);
+  assert.equal((await open()).hasSaved,false);
+  assert.deepEqual(await plan.apply([0,99,0,99],false),{layers:[0,99,0,0,99,0]});
+});
+
+test('leaving layer fields blank preserves sequential designs sharing one layer in the same story', async t=>{
+  const folder=await mkdtemp(join(tmpdir(),'Madar-shared-layer-'));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const plan=await planPlaylistLayers(folder,[digest],vault(),{
+    playlists:[{first:0,count:2,name:'افتتاحية'}],
+    packages:new Map([['title',{name:'العنوان'}],['reporter',{name:'المراسل'}]]),
+    cues:[{storyId:'P1',file:'title',layer:8,startMs:0,durationMs:500},
+      {storyId:'P1',file:'reporter',layer:8,startMs:500,durationMs:100}],
+  });
+  assert.deepEqual(await plan.apply([null,null],false),{layers:[8,8]});
+});
+
+test('a swapped encrypted layer file cannot change another playlist or be overwritten', async t=>{
+  const {folder,open}=await localLayers(t);
+  await (await open()).apply([23,null],true);
+  const bytes=await readFile(join(folder,digest+'.bin'));
+  await writeFile(join(folder,other+'.bin'),bytes);
+  const blocked=await open([other]);
+  assert.equal(blocked.canSave,false);
+  assert.equal(blocked.readError,true);
+  assert.equal(blocked.hasSaved,false);
+  assert.ok((await blocked.apply([11,22],true)).error);
+  assert.deepEqual(await blocked.apply([11,22],false),{layers:[11,22,11]});
+  assert.deepEqual(await readFile(join(folder,other+'.bin')),bytes);
+  assert.equal((await open([digest],vault())).canSave,false);
+  await assert.rejects(open(['../other']));
+});
 const entry = (name, id=randomUUID()) => ({ id, values: [name] });
 const makeTable = (cue=0) => ({ cue, selected: 1, rows: [entry('الأصل'),entry('اسم محلي')] });
 const localRows = async t => {

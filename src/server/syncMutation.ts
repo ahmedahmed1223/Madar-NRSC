@@ -46,6 +46,7 @@ import { supportTrack } from '../shared/trackSupport';
 import { sameApprovedOgrafReference } from '../shared/ografStory';
 import { approvedOgrafReferenceSchema, canAttachApprovedOgraf, isArchivedOgraf } from './graphicsStudioDraftsRouter';
 import { findShow } from '../shared/bulletins';
+import { isUpcomingStory } from '../shared/bulletinAirProgress';
 import { bookingScheduleConflict, showBookingConflict } from './bookingSchedule';
 import { alertCoverageFollowers } from './coverageFollowUp';
 import { alertForNewsKeywords } from './notifications';
@@ -210,6 +211,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           return { ok: false, code: 'FORBIDDEN', message: 'استخدم الحذف النهائي من سلة المحذوفات' } as SyncOpResult;
         } else if (!current && op.op === 'upsert' && typeof op.baseV === 'number' && op.baseV > 0 && isTrashCollection(collection)) {
           // A stale edit must not re-create a purged record.
+          if (collection === 'bulletinStories' && op.upcomingAirStartedAt !== undefined) {
+            return { ok: false, code: 'CONFLICT', message: 'لم تعد هذه القصة متاحة في النشرة. لم يُطبّق التعديل.' } as SyncOpResult;
+          }
           return { ok: false, code: 'NOT_FOUND', message: 'لم يعد السجل موجوداً' } as SyncOpResult;
         }
         const module = moduleForRecord(collection, id, before, key => !!context.lookup('episodes', key)) ??
@@ -243,6 +247,26 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (current && (PRODUCTION_READ_BOUND.has(collection) || (collection === 'requests' && before?.storyCopy)) &&
             !context.visible(auth, current, restore || purgeTrash)) {
           return { ok: false, code: 'FORBIDDEN', message: 'هذه المادة الإنتاجية غير متاحة لك' } as SyncOpResult;
+        }
+        // Check the director's current position in the write transaction, including
+        // queued offline edits. Never derive air status from a presenter's scroll.
+        if (op.upcomingAirStartedAt !== undefined) {
+          if (collection !== 'bulletinStories' || op.op !== 'upsert' || !Number.isSafeInteger(op.baseV) ||
+              typeof op.upcomingAirStartedAt !== 'string' || op.upcomingAirStartedAt.length > 64 ||
+              !isPlainObject(op.d) || (before && op.d.bulletinId !== before.bulletinId)) {
+            return { ok: false, code: 'INVALID', message: 'طلب تعديل الخبر القادم غير صالح' } as SyncOpResult;
+          }
+          const bulletin = before?.bulletinId ? context.lookup('bulletins', before.bulletinId) : undefined;
+          const live = bulletin && context.lookup('onAir', bulletin.id);
+          if ((bulletin && !canRead(auth, 'bulletins', bulletin, context.lookup)) ||
+              (live && !canRead(auth, 'onAir', live, context.lookup))) {
+            return { ok: false, code: 'FORBIDDEN', message: 'متابعة هذه النشرة غير متاحة لك' } as SyncOpResult;
+          }
+          if (!current || current.deleted || !bulletin || !live ||
+              !isUpcomingStory(bulletin, context.listData('bulletinStories'), live, id, op.upcomingAirStartedAt)) {
+            return { ok: false, code: 'CONFLICT', message: 'تغيّر سير النشرة. لم يُطبّق التعديل. راجع الفقرة الحالية قبل المتابعة.',
+              ...(current ? { current: context.readableRow(auth, current) } : {}) } as SyncOpResult;
+          }
         }
         // This exact retry is a read of a committed receipt. It must not wait
         // for a desk editor's lock, take it over or replace the edited story.

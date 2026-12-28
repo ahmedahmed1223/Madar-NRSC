@@ -605,7 +605,9 @@ export class ApiService {
   static getBulletinFormats(): BulletinFormat[] { return productionApi.getBulletinFormats(); }
   static saveBulletin(data: Partial<Bulletin>): Bulletin { return productionApi.saveBulletin(data); }
   static deleteBulletin(id: string): void { return productionApi.deleteBulletin(id); }
-  static saveBulletinStory(data: Partial<BulletinStory> & { bulletinId: string }, base?: EntityRow): BulletinStory { return productionApi.saveBulletinStory(data, base); }
+  static saveBulletinStory(data: Partial<BulletinStory> & { bulletinId: string }, base?: EntityRow, upcomingAirStartedAt?: string): BulletinStory {
+    return productionApi.saveBulletinStory(data, base, upcomingAirStartedAt);
+  }
   static deleteBulletinStory(id: string): void { return productionApi.deleteBulletinStory(id); }
   static moveBulletinStory(id: string, dir: -1 | 1): void { return productionApi.moveBulletinStory(id, dir); }
   static copyStoriesToBulletin(storyIds: string[], bulletinId: string): number { return productionApi.copyStoriesToBulletin(storyIds, bulletinId); }

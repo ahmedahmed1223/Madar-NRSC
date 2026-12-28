@@ -91,6 +91,7 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'guests', label: 'الضيوف', anyPermission: ['guests.view', 'guests.manage'] },
   { nav: 'on-air', label: 'وضع الهواء', keywords: 'بث مباشر' },
   { nav: 'studio-screen', label: 'شاشة الاستديو' },
+  { nav: 'prompter-control', label: 'ملقّن مدار', keywords: 'الملقن التلقين الأوتوكيو المذيع prompter autocue', permission: 'rundown.view' },
   { nav: 'wallboard', label: 'شاشة غرفة الأخبار', keywords: 'عرض الجدار wallboard', permission: 'news.view' },
   { nav: 'media', label: 'مكتبة الوسائط', keywords: 'صور فيديو', anyPermission: ['media.view', 'media.upload'] },
   { nav: 'media-storage', label: 'مجلدات التخزين', keywords: 'مستكشف الملفات وجهات FTP FTPS SMB Drive Dropbox', permission: 'media.view' },

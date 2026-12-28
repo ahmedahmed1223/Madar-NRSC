@@ -23,6 +23,9 @@ export function thumbnail(frame) {
 
 export function latestFrame(stream, halt) {
   let closed = false, writing = false, frame;
+  // -1 is an idle stage, 0 is local only, positive values identify one
+  // manually armed device session. Never relabel a cached local picture.
+  let scope = -1, captured = -1;
   let version = 0, lastWrite = -Infinity;
   function stop() {
     if (closed) return;
@@ -33,6 +36,10 @@ export function latestFrame(stream, halt) {
   }
   stream.on('error', stop);
   return {
+    bindScene(route) {
+      scope = route === null ? -1 : /^live:\d+:\d+$/.test(route) ? Number(route.split(':')[2]) : 0;
+      if (!Number.isSafeInteger(scope) || scope > 0x7fffffff) scope = 0;
+    },
     paint(image) {
       if (closed) return;
       const size = image.getSize();
@@ -45,6 +52,7 @@ export function latestFrame(stream, halt) {
         return stop();
       }
       frame = bitmap;
+      captured = scope;
       version++;
     },
     monitor(previous) {
@@ -54,6 +62,10 @@ export function latestFrame(stream, halt) {
     tick() {
       if (closed || writing || !frame) return;
       writing = true;
+      const header = Buffer.alloc(8);
+      header.write('MDG1');
+      header.writeInt32LE(captured === scope || (captured === -1 && scope > 0) ? captured : 0, 4);
+      stream.write(header);
       stream.write(frame, error => {
         writing = false;
         if (error) stop();

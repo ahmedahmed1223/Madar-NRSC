@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, ExternalLink, FileDown, FilePlus2, MonitorDown, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, Download, ExternalLink, FileDown, FilePlus2, MonitorDown, SlidersHorizontal } from 'lucide-react';
+import { downloadMadarControl } from '../../services/controlInstaller';
 import { saveControlFile } from '../../services/ografControlDownloads';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
@@ -10,7 +11,7 @@ import { sanitizeHtml } from '../../utils/sanitizeHtml';
 
 type ReaderSegment = Pick<RundownSegment, 'id' | 'title' | 'scriptText' | 'script'> & { notApproved?: boolean };
 type ReaderCopy = { showId?: string; userId: string; activeId?: string; kind: 'bulletin' | 'episode' };
-const webPath = '/prompter/index.html';
+export const webPath = '/prompter/index.html';
 const action = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-sm font-semibold hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-amber-300 disabled:opacity-50';
 
 function readerText(source: string) {
@@ -87,6 +88,48 @@ function readerScript({ showId, userId, kind, activeId }: ReaderCopy) {
   return { version: 1, title: name || 'الملقّن', active, items };
 }
 
+/** The modal and the navigation entry offer the same site-bound desktop package. */
+export function PrompterSetup({ compact = false, disabled = false, onDownloaded, onError }: {
+  compact?: boolean; disabled?: boolean; onDownloaded?: () => void; onError?: (message: string) => void;
+}) {
+  const request = useRef<AbortController | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState('');
+  const report = onError ?? setError;
+  useLayoutEffect(() => () => request.current?.abort(), []);
+  const download = async () => {
+    if (disabled || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setDownloading(true);
+    report('');
+    try {
+      await downloadMadarControl('prompter', controller.signal);
+      if (!controller.signal.aborted) onDownloaded?.();
+    } catch (err) {
+      if (!controller.signal.aborted) report(err instanceof Error && /^[\u0600-\u06ff]/.test(err.message)
+        ? err.message : 'تعذّر تنزيل برنامج الملقّن. أعد المحاولة أو افتح نسخة الويب.');
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setDownloading(false);
+    }
+  };
+  const style = compact ? action :
+    'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
+  return <>
+    <a href={webPath + '?install=1'} target="_blank" rel="noopener noreferrer" className={style}>
+      <Download size={17} aria-hidden /> تثبيت الملقّن
+    </a>
+    <button type="button" disabled={disabled || downloading} className={style} onClick={() => void download()}>
+      <MonitorDown size={17} aria-hidden /> {downloading ? 'جارٍ تجهيز الحزمة…' : 'تنزيل برنامج القارئ لويندوز'}
+    </button>
+    <p className={compact ? 'px-3 text-xs leading-5 text-zinc-300' : 'basis-full text-sm leading-6 text-slate-600'}>
+      فكّ ضغط الحزمة وشغّل <bdi dir="ltr">MadarPrompter.exe</bdi> بجوار <bdi dir="ltr">madar-origin.json</bdi> ليتعرّف على موقع مدار تلقائيًا.
+    </p>
+    {error && <p role="alert" className={compact ? 'px-3 pb-2 text-sm text-red-300' : 'basis-full text-sm text-red-800'}>{error}</p>}
+  </>;
+}
+
 export function PrompterControl(copy: ReaderCopy) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -94,7 +137,7 @@ export function PrompterControl(copy: ReaderCopy) {
   const latest = useRef(copy);
   const request = useRef<AbortController | null>(null);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState<'web' | 'windows'>();
+  const [busy, setBusy] = useState<'web'>();
   const [error, setError] = useState('');
   useLayoutEffect(() => { latest.current = copy; });
   useLayoutEffect(() => () => request.current?.abort(), []);
@@ -120,7 +163,7 @@ export function PrompterControl(copy: ReaderCopy) {
     };
   }, [open]);
 
-  const run = async (kind: 'file' | 'windows' | 'web') => {
+  const run = async (kind: 'file' | 'web') => {
     if (request.current) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -135,25 +178,6 @@ export function PrompterControl(copy: ReaderCopy) {
       setOpen(!!message);
     };
     try {
-      if (kind === 'windows') {
-        setBusy(kind);
-        const response = await fetch('/downloads/MadarPrompter.exe', { signal, cache: 'no-store', redirect: 'error' });
-        const missing = 'برنامج القارئ غير متاح على هذا الخادم. يمكنك استخدام كنترول الويب.';
-        if (response.status !== 200 || /html|json|^text\//i.test(response.headers.get('content-type') || '')) {
-          await response.body?.cancel();
-          throw new Error(missing);
-        }
-        const file = await response.blob();
-        const header = new DataView(await file.slice(0, 64).arrayBuffer());
-        if (header.byteLength < 64 || header.getUint16(0) !== 0x4d5a) throw new Error(missing);
-        const pe = header.getUint32(60, true);
-        if (pe < 64 || pe + 4 > file.size || new DataView(await file.slice(pe, pe + 4).arrayBuffer()).getUint32(0) !== 0x50450000) {
-          throw new Error(missing);
-        }
-        signal.throwIfAborted();
-        saveControlFile(file, 'MadarPrompter.exe');
-        return finish();
-      }
       const script = readerScript(copy);
       if (kind === 'file') {
         saveControlFile(new Blob([JSON.stringify(script)], { type: 'application/json' }), 'Madar.prompter.json');
@@ -201,13 +225,11 @@ export function PrompterControl(copy: ReaderCopy) {
       <button type="button" disabled={!!busy || empty} className={action} onClick={() => void run('file')}>
         <FileDown size={17} aria-hidden /> تنزيل ملف النص <bdi className="text-xs text-zinc-300">JSON</bdi>
       </button>
-      <button type="button" disabled={!!busy} className={action} onClick={() => void run('windows')}>
-        <MonitorDown size={17} aria-hidden /> تنزيل برنامج القارئ لويندوز
-      </button>
+      <PrompterSetup compact disabled={!!busy} onDownloaded={() => setOpen(false)} onError={setError} />
       <a href={webPath} target="_blank" rel="noopener noreferrer" className={action + ' border-t border-zinc-700'}>
         <FilePlus2 size={17} aria-hidden /> فتح كنترول فارغ لاستيراد ملف
       </a>
-      {busy && <p role="status" className="px-3 text-xs text-amber-300">{busy === 'web' ? 'بانتظار جاهزية الكنترول…' : 'جارٍ تنزيل البرنامج…'}</p>}
+      {busy && <p role="status" className="px-3 text-xs text-amber-300">بانتظار جاهزية الكنترول…</p>}
       {error && <p role="alert" className="px-3 pb-2 text-sm text-red-300">{error}</p>}
     </div>}
   </div>;

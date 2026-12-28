@@ -2,6 +2,7 @@
 // HiddenHost.exe. Run the browser with a disposable profile and local origin only.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -15,32 +16,48 @@ const source = fileURLToPath(new URL('../../../public/prompter/', import.meta.ur
 process.env.TMP = process.env.TEMP = process.env.TMPDIR = out;
 const { chromium } = await import('playwright');
 const shell = join(process.env.USERPROFILE, 'AppData/Local/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-win64/chrome-headless-shell.exe');
-const host = spawn(join(out, 'HiddenHost.exe'), [], { cwd: out, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
-const exit = once(host, 'exit');
-const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
-async function read() {
-  const { value, done } = await lines.next();
-  assert(!done, 'The local executable host stopped unexpectedly');
-  return value;
-}
-async function key(name) {
-  host.stdin.write(name + '\n');
-  return read();
-}
-let browser;
-try {
+const fixture = randomUUID();
+const hosts = [];
+async function startHost() {
+  // HiddenHost maps this ID to one disposable settings folder under the test output.
+  const host = spawn(join(out, 'HiddenHost.exe'), [fixture], { cwd: out, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
+  const exit = once(host, 'exit');
+  hosts.push(async () => {
+    if (host.exitCode == null) host.stdin.end('exit\n');
+    assert.equal((await exit)[0], 0);
+  });
+  const lines = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
+  async function read() {
+    const { value, done } = await lines.next();
+    assert(!done, 'The local executable host stopped unexpectedly');
+    return value;
+  }
   const url = new URL(await read());
+  assert.equal(url.protocol, 'http:');
   assert.equal(url.hostname, '127.0.0.1');
   assert.equal(url.search, '?portable=1');
+  assert.match(url.pathname, /^\/[a-f0-9]{48}\/index\.html$/);
+  return { url, key(name) {
+    host.stdin.write(name + '\n');
+    return read();
+  }};
+}
+const numeric = { size:[24,180], marker:[20,65], width:[55,92], lineGap:[130,210], font:[0,2], guide:[0,2], ink:[0,2], wpm:[60,240] };
+const flags = ['mirror', 'vertical', 'advance', 'manual', 'bold'];
+function validPrefs(prefs) {
+  return prefs && Object.keys(prefs).length === flags.length + Object.keys(numeric).length &&
+    flags.every(k => typeof prefs[k] === 'boolean') &&
+    Object.entries(numeric).every(([k,[min,max]]) => Number.isInteger(prefs[k]) && prefs[k] >= min && prefs[k] <= max);
+}
+const errors = [];
+async function isolatedContext(browser, url) {
+  const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+  context.setDefaultTimeout(9000);
+  const clients = new Set(), writes = [];
+  const fault = { remaining:0 };
   const service = new URL('./control', url).href;
   const picker = new URL('./open-madar', url).href;
-  browser = await chromium.launch({ executablePath: existsSync(shell) ? shell : undefined, headless: true,
-    args: ['--disable-component-update', '--disable-background-networking', '--disable-sync', '--no-first-run',
-      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--proxy-server=127.0.0.1:1', '--proxy-bypass-list=127.0.0.1'] });
-  const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
-  context.setDefaultTimeout(7000);
-  const errors = [], clients = new Set();
-  const assets = new Map();
+  const display = new URL('./display-prefs', url).href;
   context.on('page', page => page.on('pageerror', err => errors.push(err.message)));
   await context.route('**/*', route => {
     const request = route.request();
@@ -51,26 +68,48 @@ try {
     }
     if (request.method() === 'POST') {
       const state = request.postDataJSON();
+      const keys = Object.keys(state).sort().join(',');
       if (request.url() === picker) {
-        if (Object.keys(state).join(',') !== 'client' || !clients.has(state.client)) errors.push('Invalid picker request');
-        return route.continue();
-      }
-      if (request.url() !== service || Object.keys(state).sort().join(',') !== 'ack,blank,client,playing,title,wpm' ||
-          request.postData().includes('عبارة خاصة')) errors.push('Unexpected controller data');
-      clients.add(state.client);
+        if (keys !== 'client' || !clients.has(state.client)) errors.push('Invalid picker request');
+      } else if (request.url() === display) {
+        if (keys !== 'client,prefs' || !clients.has(state.client) || !validPrefs(state.prefs)) errors.push('Unexpected display data');
+        writes.push(state.prefs);
+      } else if (request.url() === service && keys === 'ack,blank,client,manual,playing,title,wpm' &&
+          typeof state.manual === 'boolean' && !request.postData().includes('عبارة خاصة')) {
+        clients.add(state.client);
+        if (fault.remaining>0) {
+          fault.remaining--;
+          return route.abort('failed');
+        }
+      } else errors.push('Unexpected controller data');
     }
     return route.continue();
   });
+  return { context, clients, writes, service, picker, display, fault };
+}
+let browser;
+try {
+  const {url, key} = await startHost();
+  browser = await chromium.launch({ executablePath: existsSync(shell) ? shell : undefined, headless: true,
+    args: ['--disable-component-update', '--disable-background-networking', '--disable-sync', '--no-first-run',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--proxy-server=127.0.0.1:1', '--proxy-bypass-list=127.0.0.1'] });
+  const {context, clients, writes, service, picker, display, fault} = await isolatedContext(browser, url);
+  const assets = new Map();
   const control = await context.newPage();
   control.on('response', response => {
     const target = new URL(response.url());
     if (response.request().method() === 'GET') assets.set(target.pathname.split('/').pop(), response.body());
   });
+  const initial = control.waitForResponse(r => r.url() === display && r.request().method() === 'GET');
   await control.goto(url.href);
+  assert.deepEqual(await (await initial).json(), {}, 'First launch must use a new test folder');
   for (const name of ['index.html', 'app.js', 'app.css']) {
     assert.deepEqual(await assets.get(name), await readFile(join(source, name)), 'Embedded ' + name + ' differs from web files');
   }
   await control.locator('#connection').filter({ hasText: 'كنترول ويندوز' }).waitFor();
+  assert.equal(await control.locator('#motion').getAttribute('aria-pressed'), 'false');
+  assert.equal(await control.locator('#speed').inputValue(), '130');
+  assert.equal(writes.length, 0, 'Opening the controller must not overwrite preferences');
   async function requestPicker(selector) {
     const result = control.waitForResponse(r => r.url() === picker);
     await control.locator(selector).click();
@@ -105,6 +144,21 @@ try {
   assert.equal(await key('close'), 'tray');
   await control.waitForResponse(r => r.url() === service && r.request().postDataJSON().playing);
   await control.waitForFunction(() => Number(document.getElementById('seek').value) > 0);
+  // A single lost loopback poll must not stop the presenter mid-sentence.
+  fault.remaining = 1;
+  await control.waitForEvent('requestfailed', r => r.url() === service);
+  const recovered = await control.waitForResponse(r => r.url() === service && r.ok());
+  assert.equal(recovered.request().postDataJSON().playing,true);
+  assert.equal(recovered.request().postDataJSON().ack,id);
+  fault.remaining = Infinity;
+  await control.locator('#connection').filter({hasText:'انقطع'}).waitFor();
+  assert.equal(await control.locator('#mode').textContent(),'متوقف');
+  fault.remaining = 0;
+  await control.locator('#notice').filter({hasText:'عاد الاتصال'}).waitFor();
+  const stoppedPosition=await control.locator('#seek').inputValue();
+  await control.waitForResponse(r=>r.url()===service && !r.request().postDataJSON().playing);
+  assert.equal(await control.locator('#seek').inputValue(),stoppedPosition,'A confirmed outage must stay paused');
+  await click('play','play',d=>d.playing);
   await click('play', 'pause', data => !data.playing);
   await click('restart', 'restart', data => !data.playing);
   assert.equal(await control.locator('#seek').inputValue(), '0');
@@ -113,6 +167,42 @@ try {
   await click('prev', 'prev', data => data.title === story.items[0].title);
   await click('faster', 'faster', data => data.wpm === 135);
   await click('slower', 'slower', data => data.wpm === 130);
+
+  // The native mode switch must pause an already moving script. The glass
+  // follows the same word offset even when its line breaks differ.
+  await click('play', 'play', data => data.playing && !data.manual);
+  const pausedManual = data => data.manual && !data.playing && data.wpm === 130;
+  await click('mode', 'manual', pausedManual);
+  assert.equal(await control.locator('#motion').getAttribute('aria-pressed'), 'true');
+  await click('restart', 'restart', pausedManual);
+  const position = () => control.locator('#seek').inputValue().then(Number);
+  const follows = value => screen.waitForFunction(n => Number(document.querySelector('#seek').value) === n, value);
+  assert.equal(await position(), 0);
+  await follows(0);
+  const top = await screen.locator('#paper').evaluate(paper => paper.style.transform);
+  await click('play', 'lineDown', pausedManual);
+  const oneLine = await position();
+  assert.ok(oneLine > 0, 'Play in manual mode must advance exactly one line');
+  await follows(oneLine);
+  assert.notEqual(await screen.locator('#paper').evaluate(paper => paper.style.transform), top);
+  await click('lineDown', 'lineDown', pausedManual);
+  const twoLines = await position();
+  assert.ok(twoLines > oneLine);
+  await follows(twoLines);
+  await click('lineUp', 'lineUp', pausedManual);
+  assert.equal(await position(), oneLine);
+  await follows(oneLine);
+  const size = Number(await control.locator('#size').inputValue());
+  const screenSize = value => screen.waitForFunction(n => parseFloat(getComputedStyle(document.querySelector('#paper')).fontSize) === n, value);
+  await click('fontUp', 'fontUp', pausedManual);
+  assert.equal(Number(await control.locator('#size').inputValue()), size + 4);
+  await screenSize(size + 4);
+  await click('fontDown', 'fontDown', pausedManual);
+  assert.equal(Number(await control.locator('#size').inputValue()), size);
+  await screenSize(size);
+  assert.equal(await position(), oneLine, 'Changing type size must preserve the reading position');
+  await click('mode', 'auto', data => !data.playing && !data.manual);
+  assert.equal(await control.locator('#motion').getAttribute('aria-pressed'), 'false');
   await click('black', 'black', data => data.blank);
   await screen.locator('body.black').waitFor({state:'attached'});
   await requestPicker('#chooseMadar');
@@ -126,6 +216,41 @@ try {
   await control.screenshot({path: join(out, 'controller.png')});
   await screen.screenshot({path: join(out, 'screen.png')});
   assert.equal(clients.size, 1, 'The display must not poll commands');
+
+  // Change real controls without waiting between adjacent range input events.
+  // Only the last value from a fast drag should reach the local settings file.
+  await click('faster', 'faster', data => data.wpm === 135 && !data.manual);
+  await control.locator('#options').click();
+  await control.locator('#presenterControl').check();
+  await screen.locator('body.canDrive').waitFor({state:'attached'});
+  await control.locator('#advance').check();
+  await control.locator('#mirror').check();
+  await control.locator('#ink').selectOption('1');
+  await control.locator('#guideStyle').selectOption('1');
+  const changed = control.waitForResponse(r => r.url() === display && r.request().method() === 'POST' &&
+    r.request().postDataJSON().prefs.marker === 42);
+  await control.locator('#marker').evaluate(input => {
+    for (const value of [40, 41, 42]) {
+      input.value = String(value);
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+    }
+  });
+  assert.equal((await changed).status(), 200);
+  assert.deepEqual(writes.filter(p => p.marker >= 40).map(p => p.marker), [42]);
+  await control.locator('#settings .close.primary').click();
+  const finalSave = control.waitForResponse(r => r.url() === display && r.request().method() === 'POST' &&
+    r.request().postDataJSON().prefs.manual === true);
+  await click('manual', 'manual', data => data.manual && data.wpm === 135 && !data.playing);
+  const saved = await finalSave;
+  assert.equal(saved.status(), 200);
+  // Chromium may discard a keepalive POST response body the page never reads.
+  // Check what the Windows host actually committed in this test's private folder.
+  const directory = join(out, 'test-display-' + fixture.replaceAll('-', ''));
+  const expected = JSON.parse(await readFile(join(directory, 'display-prefs.json'), 'utf8'));
+  assert.deepEqual(expected, writes.at(-1));
+  assert.ok(validPrefs(expected) && expected.advance && expected.manual && expected.mirror &&
+    expected.marker === 42 && expected.wpm === 135 && expected.guide === 1 && expected.ink === 1);
+  assert.equal(await control.evaluate(() => localStorage.getItem('madar.prompter.display.v1')), null);
   const fresh = await context.newPage();
   const stale = control.waitForResponse(r => r.url() === service && r.status() === 409);
   await fresh.goto(url.href);
@@ -135,12 +260,39 @@ try {
   await fresh.close();
   await delay(2600);
   assert.equal(await key('online'), 'no', 'No old tab can reacquire the session');
-  assert.deepEqual(errors, []);
   await context.close();
-  console.log('PASS portable EXE: embedded assets, both Madar launchers, synthetic load while blank, rejected load, Arabic file, X during reading, 9 WinForms actions, display, tab handoff, local only');
+
+  // Keep the disconnected listener bound until the next one starts so Windows
+  // must allocate a different port. The second browser has no storage in common.
+  const next = await startHost();
+  assert.notEqual(next.url.port, url.port);
+  assert.notEqual(next.url.pathname, url.pathname);
+  const second = await isolatedContext(browser, next.url);
+  const reopened = await second.context.newPage();
+  const restored = reopened.waitForResponse(r => r.url() === second.display && r.request().method() === 'GET');
+  const report = reopened.waitForResponse(r => r.url() === second.service && r.status() === 200 &&
+    r.request().postDataJSON().manual && r.request().postDataJSON().wpm === 135);
+  await reopened.goto(next.url.href);
+  assert.deepEqual(await (await restored).json(), expected, 'Portable settings must survive changing the port and origin');
+  const state = (await report).request().postDataJSON();
+  assert.equal(state.title, '');
+  assert.equal(state.playing || state.blank, false);
+  assert.equal(await reopened.locator('#motion').getAttribute('aria-pressed'), 'true');
+  assert.equal(await reopened.locator('#presenterControl').isChecked(), false, 'Presenter control must be granted again each session');
+  assert.equal(await reopened.locator('#paper').textContent(), '');
+  for (const name of flags.filter(k => k !== 'manual')) {
+    assert.equal(await reopened.locator('#' + name).isChecked(), expected[name], name);
+  }
+  for (const name of Object.keys(numeric)) {
+    const id = {guide:'guideStyle', wpm:'speed'}[name] || name;
+    assert.equal(Number(await reopened.locator('#' + id).inputValue()), expected[name], name);
+  }
+  assert.equal(second.writes.length, 0, 'Restoring display preferences should not trigger another save');
+  assert.equal(await next.key('online'), 'yes');
+  await second.context.close();
+  assert.deepEqual(errors, []);
+  console.log('PASS portable EXE: local only, embedded assets, both Madar launchers, blank and rejected loads, Arabic file, X during reading, manual and automatic WinForms commands, line and font changes on the glass, tab handoff, display preferences across ports');
 } finally {
   await browser?.close();
-  host.stdin.end('exit\n');
-  const [code] = await exit;
-  assert.equal(code, 0);
+  await Promise.all(hosts.map(stop => stop()));
 }

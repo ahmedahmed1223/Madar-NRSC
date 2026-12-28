@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
-import { Router, type Request } from 'express';
+import { Router, type Request, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { type AuthContext, buildAuthContext, currentBusinessActor, requireAuth } from './auth';
 import { recordAuditEntry } from './businessAudit';
 import type { NewsroomDatabase } from './db';
 import { controlSelection } from './ografControlSource';
-import { controlCatalog, hasGraphicsRundownScope, verifiedRundown } from './ografRundown';
+import { controlCatalog, hasGraphicsRundownScope, ografStudioControl, verifiedRundown } from './ografRundown';
+import { prompterCatalog } from './prompterCatalog';
 import { canRead } from './policy';
 import { createRateLimiter } from './rateLimit';
 
@@ -19,6 +20,7 @@ const registration = z.strictObject({
 });
 const revision = z.strictObject({ revision: z.int().positive() });
 const catalogAccess = revision.extend({ allowCatalog: z.boolean() });
+const studioAccess = revision.extend({ allowOgraf: z.boolean(), allowPrompter: z.boolean() });
 const assignment = z.union([revision.extend({ bulletinId: z.null() }),
   revision.extend({ bulletinId: z.string().min(1).max(200), version: z.int().positive(), snapshot: hex })]);
 const report = z.strictObject({ bulletinId: z.string().min(1).max(512), snapshot: hex,
@@ -32,6 +34,7 @@ const machineRequest = z.discriminatedUnion('action', [
 const devices = z.array(registration.extend({
   id: z.uuid(), createdAt: z.iso.datetime(), owner: z.string(), station: z.string(), department: z.string(),
   revision: z.int().positive(), bulletinId: z.string().optional(), allowCatalog: z.boolean().optional(),
+  allowOgraf: z.boolean().optional(), allowPrompter: z.boolean().optional(),
 })).max(256);
 type Device = z.infer<typeof devices>[number];
 const permitted = (actor: AuthContext | null): actor is AuthContext =>
@@ -71,6 +74,7 @@ export function ografDevices(db: NewsroomDatabase) {
     return { id: d.id, name: d.name, mode: d.mode, fingerprint: d.fingerprint, revision: d.revision,
       createdAt: d.createdAt, lastSeenAt: last ? new Date(last).toISOString() : undefined, connected,
       allowCatalog: d.allowCatalog === true,
+      allowOgraf: d.allowOgraf === true, allowPrompter: d.allowPrompter === true,
       ...(connected && live?.revision === d.revision && Date.now() - live.at < 35000 &&
         (live.fromCatalog ? d.allowCatalog : accessible) && {
         state: { mode: live.mode, layers: live.layers, current: live.current, fromCatalog: live.fromCatalog },
@@ -78,6 +82,39 @@ export function ografDevices(db: NewsroomDatabase) {
       ...(accessible && b ? { bulletinId: d.bulletinId, bulletinTitle: b.title } : {}) };
   }
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
+  function resolve(d: Device) {
+    const user = db.getRow('users', d.owner)?.d;
+    const credentials = db.getCredentials(d.owner);
+    if (!user || user.deletedAt || user.isActive === false || !credentials || credentials.mustChangePassword ||
+        (credentials.lockedUntil && Date.parse(credentials.lockedUntil) > Date.now())) return null;
+    const actor = buildAuthContext(db, user, 'graphics-device:' + d.id);
+    return permitted(actor) && owned(actor, d) ? actor : null;
+  }
+  // Bind a device to four read routes only. Neither a browser session nor a
+  // device allowed to browse the legacy graphics catalog grants these rights.
+  const recheck = new WeakMap<Request, () => AuthContext | null>();
+  const studio = (grant: 'allowOgraf' | 'allowPrompter'): RequestHandler => (req, res, next) => {
+    const token = /^MadarDevice ([a-f0-9]{64})$/.exec(req.get('Authorization') ?? '')?.[1];
+    const paths = grant === 'allowPrompter' ? ['/catalog', '/script'] : ['/catalog', '/playlist'];
+    if (req.method !== 'GET' || !paths.includes(req.path) || !token || req.auth || req.get('Cookie') ||
+        req.get('Origin') || (!req.secure && !loopback(req))) return res.sendStatus(403);
+    const fingerprint = createHash('sha256').update(token, 'utf8').digest('hex');
+    const device = read().find(d => d.fingerprint === fingerprint);
+    if (!device?.[grant] || (device.mode === 'lan' ? !lan(req) : !req.secure)) return res.sendStatus(403);
+    const actor = resolve(device);
+    if (!actor) return res.sendStatus(403);
+    const generation = db.generation;
+    recheck.set(req, () => generation === db.generation && read().some(d => d.id === device.id &&
+      d.revision === device.revision && d.fingerprint === fingerprint && d[grant]) ? resolve(device) : null);
+    seen.set(device.id, Date.now());
+    req.auth = actor;
+    next();
+  };
+  const limiter = createRateLimiter({ windowMs: 60_000, max: 120, key: req => req.ip ?? 'unknown',
+    message: 'انتظر قبل تحديث مواد الاستوديو.' });
+  router.use('/studio/prompter', limiter, studio('allowPrompter'), prompterCatalog(db), (_req, res) => res.sendStatus(404));
+  router.use('/studio/ograf', limiter, studio('allowOgraf'), ografStudioControl(db, req => recheck.get(req)?.() ?? null),
+    (_req, res) => res.sendStatus(404));
   router.post(['/sync', '/catalog', '/select'], createRateLimiter({ windowMs: 60_000, max: 300, key: req => req.ip ?? 'unknown',
     message: 'انتظر قبل تحديث قائمة التشغيل.' }), async (req, res) => {
     if (req.get('Origin') || req.get('Cookie') || (!req.secure && !loopback(req))) return res.sendStatus(403);
@@ -88,15 +125,6 @@ export function ografDevices(db: NewsroomDatabase) {
     const device = read().find(d => d.fingerprint === fingerprint);
     if (!device || (device.mode === 'lan' ? !lan(req) : !req.secure)) return res.sendStatus(403);
     const generation = db.generation;
-    function resolve(d: Device) {
-      const user = db.getRow('users', d.owner)?.d;
-      const credentials = db.getCredentials(d.owner);
-      if (!user || user.deletedAt || user.isActive === false || !credentials || credentials.mustChangePassword ||
-          (credentials.lockedUntil && Date.parse(credentials.lockedUntil) > Date.now())) return null;
-      // Scoped exclusively to manifest reads. This identifier is never a web session.
-      const actor = buildAuthContext(db, user, 'graphics-device:' + d.id);
-      return permitted(actor) && owned(actor, d) ? actor : null;
-    }
     const actor = resolve(device);
     const sync = command.action === '/sync' ? command.body : null;
     if (!actor || ((!sync || sync.selector) && device.allowCatalog !== true)) return res.sendStatus(403);
@@ -172,10 +200,11 @@ export function ografDevices(db: NewsroomDatabase) {
     if (!saved) return res.status(409).json({ error: 'الجهاز أو الاسم مستخدم، أو بلغت حد الأجهزة. راجع القائمة.' });
     return res.status(201).json({ device: saved });
   });
-  router.post(['/:id/assign', '/:id/revoke', '/:id/catalog-access'], async (req, res) => {
+  router.post(['/:id/assign', '/:id/revoke', '/:id/catalog-access', '/:id/studio-access'], async (req, res) => {
     const path = req.path.replace(/\/$/, '').toLowerCase();
     const remove = path.endsWith('/revoke');
-    const parsed = remove ? revision.safeParse(req.body) : path.endsWith('/catalog-access') ?
+    const parsed = remove ? revision.safeParse(req.body) : path.endsWith('/studio-access') ?
+      studioAccess.safeParse(req.body) : path.endsWith('/catalog-access') ?
       catalogAccess.safeParse(req.body) : assignment.safeParse(req.body);
     if (!parsed.success) return res.status(400).json(bad);
     const input = parsed.data;
@@ -186,6 +215,7 @@ export function ografDevices(db: NewsroomDatabase) {
     if (before.revision !== input.revision) return res.status(409).json(changed);
     const generation = db.generation;
     const access = 'allowCatalog' in input ? input as z.infer<typeof catalogAccess> : null;
+    const grant = 'allowPrompter' in input ? input as z.infer<typeof studioAccess> : null;
     const link = 'bulletinId' in input ? input as z.infer<typeof assignment> : null;
     if (link && 'version' in link) {
       const result = await verifiedRundown(db, initial, link.bulletinId,
@@ -201,12 +231,16 @@ export function ografDevices(db: NewsroomDatabase) {
       if (!device || device.revision !== input.revision) return false;
       if (remove) records.splice(records.indexOf(device), 1);
       else {
-        if (access) device.allowCatalog = access.allowCatalog;
+        if (grant) { device.allowPrompter = grant.allowPrompter; device.allowOgraf = grant.allowOgraf; }
+        else if (access) device.allowCatalog = access.allowCatalog;
         else device.bulletinId = link?.bulletinId ?? undefined;
         device.revision++;
       }
       db.setMeta(registry, JSON.stringify(records));
-      if (access) recordAuditEntry(db, actor.user, 'GRAPHICS_DEVICE_CATALOG', 'settings', id, 'INFO',
+      if (grant) recordAuditEntry(db, actor.user, 'GRAPHICS_DEVICE_STUDIO_ACCESS', 'settings', id, 'INFO',
+        'قراءة جهاز الاستوديو، الملقّن ' + (grant.allowPrompter ? 'مفعّل' : 'متوقف') +
+          '، كنترول OGraf ' + (grant.allowOgraf ? 'مفعّل' : 'متوقف'), req.ip);
+      else if (access) recordAuditEntry(db, actor.user, 'GRAPHICS_DEVICE_CATALOG', 'settings', id, 'INFO',
         access.allowCatalog ? 'السماح للجهاز بتصفح قوائم الجرافيك' : 'إيقاف تصفح قوائم الجرافيك للجهاز', req.ip);
       else recordAuditEntry(db, actor.user, remove ? 'GRAPHICS_DEVICE_REVOKED' : 'GRAPHICS_DEVICE_ASSIGNED',
         'settings', id, 'INFO', remove ? 'إلغاء ربط جهاز الجرافيك' : link?.bulletinId ? 'تعيين نشرة لجهاز الجرافيك' : 'فك تعيين النشرة', req.ip);

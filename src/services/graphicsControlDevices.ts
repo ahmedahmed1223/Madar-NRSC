@@ -15,6 +15,8 @@ const device = registration.extend({
   lastSeenAt: z.string().nullish(), bulletinId: z.string().nullish(), bulletinTitle: z.string().nullish(),
   connected: z.boolean().optional(),
   allowCatalog: z.boolean().optional(),
+  allowPrompter: z.boolean().optional(),
+  allowOgraf: z.boolean().optional(),
   state: z.object({ mode: z.enum(['preview','output']), layers: z.array(z.number()), current: z.boolean(),
     fromCatalog: z.boolean().optional() }).optional(),
 });
@@ -78,6 +80,17 @@ export async function setGraphicsCatalogAccess(item: GraphicsDevice, allowCatalo
   const saved = z.object({ device }).parse(data).device;
   if (saved.id !== item.id || saved.revision !== item.revision + 1 || saved.allowCatalog !== allowCatalog) {
     throw new Error('تعذّر التحقّق من صلاحية التصفّح. حدّث قائمة الأجهزة.');
+  }
+  return saved;
+}
+
+export async function setStudioAccess(item: GraphicsDevice, allowPrompter: boolean, allowOgraf: boolean, signal: AbortSignal) {
+  const data = await postDevice(path(item) + '/studio-access', { revision: item.revision, allowPrompter, allowOgraf }, item.mode, signal);
+  const saved = z.object({ device }).parse(data).device;
+  if (saved.id !== item.id || saved.mode !== item.mode || saved.fingerprint !== item.fingerprint ||
+      saved.revision !== item.revision + 1 || saved.allowPrompter !== allowPrompter || saved.allowOgraf !== allowOgraf ||
+      !!saved.allowCatalog !== !!item.allowCatalog) {
+    throw new Error('تعذّر التحقّق من صلاحيات الجهاز. حدّث قائمة الأجهزة.');
   }
   return saved;
 }

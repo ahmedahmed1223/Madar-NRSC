@@ -817,10 +817,10 @@ export class SyncService {
     };
   }
 
-  private hasLivePartialCardReceipt(key: string) {
+  private hasBoundProductionReceipt(key: string) {
     const value = this.db.getMeta(key);
     const receipt = value ? JSON.parse(value) as SyncReceipt : undefined;
-    return receipt?.partialCard === true && receipt.expiresAt > new Date().toISOString();
+    return (receipt?.partialCard === true || receipt?.c === 'bulletinStories') && receipt.expiresAt > new Date().toISOString();
   }
 
   /**
@@ -830,13 +830,14 @@ export class SyncService {
   apply(auth: AuthContext, ops: SyncOp[], ip?: string, publish = true, sqliteTaskReceipts = false): SyncOpResult[] {
     const beforeRevision = publish ? this.db.currentRev() : 0;
     const results = ops.map((op): SyncOpResult => {
-      // A live partial token is bound before routing: changing the collection or
+      // A live production token is bound before routing: changing the collection or
       // verb cannot move it into a path that omits receipts. New generic SQLite
       // writes retain their existing behavior.
       const key = sqliteTaskReceipts && (op?.op === 'upsert' || op?.op === 'delete') ? syncReceiptKey(auth.user.id, op) : undefined;
       const cardBase = op?.c === 'productionCards' ? cardPartialBase(this.db, op) : undefined;
       const receiptOp = cardBase && !auth.can('media.view') ? restoreHiddenCardMedia(cardBase, op) : op;
-      const receiptPath = key && (this.hasLivePartialCardReceipt(key) ||
+      const receiptPath = key && (this.hasBoundProductionReceipt(key) ||
+        (op.c === 'bulletinStories' && op.upcomingAirStartedAt !== undefined) ||
         (op.op === 'upsert' && (op.c === 'tasks' || cardPartialAppend(cardBase, receiptOp))));
       const result = receiptPath
         ? executeBusiness(this.db, this, {
@@ -910,9 +911,9 @@ export class SyncService {
         const results: SyncOpResult[] = [];
         for (const op of ops) {
           if (isPersonalSyncOp(op)) {
-            // The private fast path cannot redeem a token already bound to a card append.
+            // The private fast path cannot redeem a token bound to a production write.
             const key = syncReceiptKey(auth.user.id, op);
-            if (!key || !this.hasLivePartialCardReceipt(key)) {
+            if (!key || !this.hasBoundProductionReceipt(key)) {
               results.push(await this.applyPersonalOperation(auth, op));
               continue;
             }

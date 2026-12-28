@@ -212,6 +212,7 @@ done
 curl -fsS "$endpoint/news" >/dev/null
 curl -fsS "$endpoint/offline-air.html" >/dev/null
 curl -fsS "$endpoint/prompter/index.html" | grep -F 'src="./app.js"' >/dev/null
+curl -fsS "$endpoint/prompter/prompter.svg" | cmp - public/prompter/prompter.svg
 curl -fsS "$endpoint/downloads/MadarPrompter.exe" | node -e '
   const exe = require("node:fs").readFileSync(0);
   if (exe.length < 64 || exe.readUInt16BE(0) !== 0x4d5a ||

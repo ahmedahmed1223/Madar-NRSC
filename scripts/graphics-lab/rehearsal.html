@@ -50,7 +50,7 @@
     <section class="controls" id="field-pane" aria-labelledby="list-title">
       <header>
         <h2 id="list-title">قائمة التشغيل</h2><span id="count"></span>
-        <select hidden id="playlist" aria-label="اختيار قائمة التشغيل" title="تغيير القائمة يوقف المعاينة المحلية فقط ويبقي طبقات الخرج"></select>
+        <select hidden id="playlist" aria-label="اختيار قائمة التشغيل" title="تغيير القائمة يوقف المعاينة المحلية فقط ويبقي الطبقات المعروضة"></select>
       </header>
       <div class="queue-tools">
         <input type="search" id="find-cue" aria-label="بحث في قائمة التشغيل" placeholder="قصة، شارة، طبقة" autocomplete="off">
@@ -62,7 +62,7 @@
       <select id="cue" aria-label="الظهور المحدد" disabled></select>
       <p id="details"></p>
       <details id="history" hidden>
-        <summary>سجل الخرج المحلي</summary>
+        <summary>سجل العرض المحلي</summary>
         <p id="history-state" role="status"></p>
         <select id="history-events" aria-label="الأوامر السابقة" hidden></select>
         <button type="button" id="history-restore" disabled hidden>استعادة الحقول للمعاينة فقط</button>
@@ -82,12 +82,12 @@
       <div class="playback" aria-label="التحكم بالمعاينة فقط">
         <button id="preview-next" type="button" hidden disabled title="خطوة المعاينة التالية · F3">خطوة</button>
         <button type="button" id="play" title="معاينة فقط · F2" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4 20 12 6 20Z"/></svg>دخول</button>
-        <button type="button" id="update" title="تحديث المعاينة دون تغيير الخرج · F4" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9a8 8 0 1 0 0 6M20 4v5h-5"/></svg>تحديث النص</button>
-        <button type="button" id="stop" title="إغلاق المعاينة دون إيقاف الخرج" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v14H5Z"/></svg>خروج</button>
+        <button type="button" id="update" title="تحديث المعاينة دون تغيير العرض · F4" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9a8 8 0 1 0 0 6M20 4v5h-5"/></svg>تحديث النص</button>
+        <button type="button" id="stop" title="إغلاق المعاينة دون إيقاف العرض" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v14H5Z"/></svg>خروج</button>
       </div>
     </section>
     <section id="confidence" hidden aria-labelledby="engine-title">
-      <header class="preview-header"><h2 id="engine-title">خرج المحرّك <bdi>PGM</bdi></h2><span id="signal">بانتظار الصورة</span></header>
+      <header class="preview-header"><h2 id="engine-title">صورة العرض <bdi>PGM</bdi></h2><span id="signal">بانتظار الصورة</span></header>
       <figure><canvas id="monitor" width="384" height="216" aria-label="صورة مصغّرة مباشرة من محرّك الجرافيك"></canvas></figure>
       <p>قبل الإرسال · تحقّق من الإشارة على جهاز الاستقبال</p>
     </section>
@@ -97,7 +97,10 @@
         <small id="rows-save" role="status" hidden></small>
         <button type="button" id="rows-retry" hidden>إعادة الحفظ</button>
         <div id="row-tools" aria-label="صفوف القالب">
-          <small id="row-count"></small>
+          <small id="row-count" role="status"></small>
+          <button id="row-prepare" type="button" disabled aria-label="تجهيز الصف التالي" title="ابدأ من بيانات العرض الحالي في صف جديد دون تغيير ما يُعرض">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="7" rx="1"/><path d="M3 14h9M3 19h6M17 13v9m-4-4.5h8"/></svg>تجهيز التالي
+          </button>
           <button id="row-add" title="أضف بعد المحدد أو الصق عدة صفوف من Excel في خلية عبر Ctrl+V" type="button">+ صف</button>
           <button id="row-copy" title="نسخ الصف المحدد" aria-label="نسخ الصف المحدد" type="button"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg></button>
           <button id="row-remove" title="إزالة الصف المحلي الإضافي" aria-label="إزالة الصف المحلي" type="button"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="M3 6h18M9 3h6M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg></button>
@@ -118,22 +121,43 @@
   </div>
   <section id="program" hidden aria-labelledby="program-label">
         <header class="preview-header">
-          <h2 id="program-label">نافذة الخرج</h2>
+          <h2 id="program-label">بانتظار الإشارة</h2>
+          <p id="take-hint"></p>
           <p id="program-state" role="status"></p>
         </header>
+        <div id="layer-strip" role="group" aria-label="تحكّم مستقل بالطبقات المعروضة" hidden></div>
+        <template id="layer-controls">
+          <div class="layer-row" role="group">
+            <button type="button" data-layer-action="select" aria-pressed="false">
+              <b class="layer-number"></b><span><strong></strong><small></small></span>
+            </button>
+            <button type="button" data-layer-action="prepare">
+              <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="1"/><path d="M3 14h9M3 19h6M17 13v9m-4-4.5h8"/></svg>
+            </button>
+            <button type="button" data-layer-action="update">
+              <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg><span>تحديث</span>
+            </button>
+            <button type="button" data-layer-action="stop">
+              <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h5l10 14h2M4 19h4"/></svg><span>خروج</span>
+            </button>
+            <button type="button" data-layer-action="cut">
+              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>
+            </button>
+          </div>
+        </template>
         <div id="output-layers" hidden>
-          <label for="active-layer">طبقة الخرج</label>
+          <label for="active-layer">الطبقة المعروضة</label>
           <select id="active-layer"></select>
           <button type="button" data-action="inspect"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0ZM15 15l6 6"/></svg>فحص الطبقة</button>
           <button type="button" data-action="cut-all">قطع جميع الطبقات</button>
           <p id="layer-details"></p>
           <div id="step-nav" hidden>
-            <select id="program-step" aria-label="خطوة الخرج المطلوبة"></select>
+            <select id="program-step" aria-label="خطوة العرض المطلوبة"></select>
             <button id="go-step" type="button" disabled>انتقال</button>
           </div>
         </div>
         <div id="slot-panel" hidden>
-          <div id="slot-status" aria-label="حالات المسارات في الخرج"></div>
+          <div id="slot-status" aria-label="حالات المسارات المعروضة"></div>
           <button type="button" id="slot-out" disabled>خروج المسار</button>
           <button type="button" id="slot-clear" disabled>قطع المسار</button>
         </div>
@@ -150,8 +174,12 @@
           <button type="button" id="tool-run" disabled>تنفيذ الأمر</button>
         </div>
         <div class="playback">
-          <button type="button" data-action="play" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2h10v5H7ZM3 11h18v10H3ZM9 16h6"/></svg>إرسال إلى نافذة الخرج</button>
-          <button type="button" data-action="update" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9a8 8 0 1 0 0 6M20 4v5h-5"/></svg>تحديث الخرج</button>
+          <select id="take-mode" aria-label="بدء العرض" aria-describedby="take-hint">
+            <option value="restart">تشغيل من البداية</option>
+            <option value="preview">من المعاينة · TAKE</option>
+          </select>
+          <button type="button" data-action="play" aria-describedby="take-hint" disabled>عرض في المحاكاة</button>
+          <button type="button" data-action="update" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9a8 8 0 1 0 0 6M20 4v5h-5"/></svg>تحديث العرض</button>
           <button type="button" data-action="next" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 4 7 12l11 8ZM4 4v16"/></svg>الخطوة التالية</button>
           <button type="button" data-action="stop" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h5l10 14h2M4 19h4"/></svg>خروج تدريجي</button>
           <button type="button" data-action="cut" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v14H5ZM9 9l6 6m0-6-6 6"/></svg>قطع فوري</button>

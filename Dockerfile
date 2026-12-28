@@ -8,14 +8,15 @@ COPY tools/graphics-control/*.cs ./
 COPY tools/graphics-control/MadarGraphics.ico ./
 RUN mcs -langversion:5 -target:winexe -win32icon:MadarGraphics.ico -optimize+ -out:MadarGraphics.exe -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions -r:System.Security *.cs
 
-# Reuse the existing Mono toolchain and Madar application icon.
+# Reuse the Mono toolchain. The reader has its own shell and browser icons.
 FROM graphics-control AS prompter-control
 WORKDIR /prompter
-COPY tools/prompter-control/*.cs ./
-COPY public/prompter/index.html public/prompter/app.css public/prompter/app.js ./
-RUN mcs -langversion:5 -target:winexe -win32icon:/player/MadarGraphics.ico -optimize+ -out:MadarPrompter.exe \
+COPY tools/graphics-control/MadarInstall.cs tools/graphics-control/MadarStudioDevice.cs ./
+COPY tools/prompter-control/*.cs tools/prompter-control/MadarPrompter.ico ./
+COPY public/prompter/index.html public/prompter/app.css public/prompter/app.js public/prompter/prompter.svg ./
+RUN mcs -langversion:5 -target:winexe -win32icon:MadarPrompter.ico -optimize+ -out:MadarPrompter.exe -r:System.Security \
     -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions \
-    -resource:index.html,index.html -resource:app.css,app.css -resource:app.js,app.js *.cs
+    -resource:index.html,index.html -resource:app.css,app.css -resource:app.js,app.js -resource:prompter.svg,prompter.svg *.cs
 
 # ---- Build: compile the SPA and bundle the server --------------------------
 FROM node:26.13.1-trixie-slim AS build

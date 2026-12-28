@@ -6,6 +6,7 @@ const stageId = crypto.randomUUID();
 const bus = openBus();
 const stages = new Map();
 let owner, lease, lastContact, pending, selectedLayer, sequence;
+let route, sceneRoute;
 const setState = state => { document.body.dataset.state = state; };
 const snapshot = () => [...stages.values()].map(item => item.current).filter(Boolean).sort((a, b) => a.layer - b.layer);
 function mount(layer) {
@@ -26,6 +27,10 @@ function remove(layer) {
   item.stage.cut();
   item.node.remove();
   stages.delete(layer);
+  if (!stages.size) {
+    sceneRoute = undefined;
+    window.madarHistory?.bindScene?.(null);
+  }
   if (selectedLayer === layer) selectedLayer = snapshot().at(-1)?.layer;
 }
 function clear(state) {
@@ -34,14 +39,23 @@ function clear(state) {
 }
 function reply(ack, ok) {
   bus.postMessage({ stageId, owner, lease, ack, ok, state: document.body.dataset.state,
-    layers: snapshot(), selectedLayer, pending, time: Date.now() });
+    layers: snapshot(), selectedLayer, pending, route: route(), time: Date.now() });
 }
 
 async function start() {
   const response = await fetch('rundown.json', { credentials: 'omit', redirect: 'error' });
   if (!response.ok) throw Error();
-  const { output, independentOutput, cues, designs } = await response.json();
+  const { output, independentOutput, requireDeviceStatus, cues, designs } = await response.json();
   if (!output) throw Error();
+  // Browser rehearsals have no hardware. The desktop must positively
+  // identify the same route at review and execution, including re-arms.
+  route = () => {
+    const value = requireDeviceStatus ? window.madarHistory?.route?.() ?? null : 'local';
+    // An old composition can be cleared after disconnect but must never
+    // join a new device session via a subsequent update or another layer.
+    if (sceneRoute && sceneRoute !== value && !(sceneRoute.startsWith('local:') && value?.startsWith('local:'))) return null;
+    return value;
+  };
   // Only the trusted output window records acknowledged actions. Never journal a preview or a failed command.
   function record(action, index, current, control) {
     if (!window.madarHistory) return;
@@ -75,13 +89,13 @@ async function start() {
       reply();
       return;
     }
-    const { action, id, index, values, layer, revision } = data;
+    const { action, id, index, values, layer, revision, start } = data;
     if (!owner || data.target !== stageId || data.lease !== lease || !id ||
         !Number.isSafeInteger(data.sequence) || data.sequence <= sequence) return;
     sequence = data.sequence;
     if (action === 'release') return release();
     if (action === 'cut-all') {
-      if (pending || !stages.size || revision !== layerRevision(snapshot())) return reply(id, false);
+      if (pending || !stages.size || data.route !== route() || revision !== layerRevision(snapshot())) return reply(id, false);
       clear('stopped');
       record(action);
       return reply(id, true);
@@ -100,7 +114,15 @@ async function start() {
       return reply(id, true);
     }
     const design = designs[cue.file];
+    const entering = action === 'play' || action === 'control' && values?.id === 'transition.take';
+    const fromPreview = start?.mode === 'preview';
+    if (entering && (!start || (!fromPreview && start.mode !== 'restart') ||
+        !Number.isSafeInteger(start.step) || start.step < 0 || start.step >= design.stepCount ||
+        ((!fromPreview || design.catalog) && start.step !== 0) ||
+        (fromPreview && design.kind === 'madar' && (!Number.isFinite(start.startedAt) || start.startedAt <= 0 ||
+          start.startedAt > performance.timeOrigin + performance.now())))) return reply(id, false);
     if (pending || !['play', 'update', 'next', 'goto', 'stop', 'control'].includes(action) ||
+        (action !== 'stop' && (!data.route || data.route !== route())) ||
         (action === 'play' ? !!existing : current?.index !== index || current.revision !== revision) ||
         (current?.uncertain && action!=='stop') ||
         (action==='goto' && (design.catalog || !Number.isSafeInteger(values?.step) || values.step<0 || values.step>=design.stepCount)) ||
@@ -110,18 +132,28 @@ async function start() {
         (action === 'control' && !validControl(design,current,values))) return reply(id, false);
     pending = { index, layer, revision: id };
     setState('busy');
+    if (!stages.size) {
+      sceneRoute = data.route;
+      window.madarHistory?.bindScene?.(sceneRoute);
+    }
     const item = existing ?? mount(layer);
+    // Suppress intermediate frames until a newly mounted TAKE confirms
+    // the preview step. Never hide an existing layer or a sibling slot.
+    if (!existing && fromPreview) item.node.style.visibility = 'hidden';
     try {
       const input = design.catalog && action === 'play' ? initialValues(values) : values;
       const slotId=action==='control' && design.catalog ? values.payload.slotId : null;
       const expectedSlot=slotId ? {slotId,stateId:current.slots[slotId]?.stateId ?? null} : undefined;
-      const result = await item.stage.run(action, cue.frame, input, true,expectedSlot);
+      const result = await item.stage.run(action, cue.frame, input, true, expectedSlot, entering ? start : undefined);
       if (pending?.revision !== id) return;
+      if (action === 'play' && data.route !== route()) throw Error('Device status changed during entry');
       const reported=result.currentStep;
       // Studio templates may hold or skip steps. The runtime's zero-based
       // acknowledgement wins when present. Legacy templates can omit it.
       if (reported !== undefined && (!Number.isSafeInteger(reported) || reported < 0 ||
           reported >= designs[cue.file].stepCount)) throw Error('Invalid OGraf step');
+      if (action === 'play' && fromPreview && !design.catalog && design.stepCount > 1 &&
+          reported !== start.step) throw Error('Preview step was not acknowledged');
       let ok=true;
       if (action === 'stop') {
         remove(layer);
@@ -135,10 +167,12 @@ async function start() {
         if (design.catalog) {
           const requested=action==='play' ? values : values.id.startsWith('transition.') ? values.payload : null;
           ok=!requested || matchesTake(item.current,requested);
+          if (!existing && !ok) throw Error('Initial state was not acknowledged');
           if (ok && requested?.stateId) item.current.slots[requested.slotId].rowId=rowId;
           if (!item.current.feedback.slots.some(slot=>slot.stateId)) remove(layer);
         }
       }
+      if (!existing && fromPreview) item.node.style.visibility = '';
       pending = undefined;
       setState(stages.size ? 'playing' : 'stopped');
       if (ok) record(action==='control' ? values.id : action, index, item.current,

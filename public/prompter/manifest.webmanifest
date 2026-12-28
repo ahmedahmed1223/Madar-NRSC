@@ -1,0 +1,17 @@
+{
+  "id": "/prompter/",
+  "name": "ملقّن مدار",
+  "short_name": "ملقّن مدار",
+  "description": "تحكّم بنص القراءة وسرعته وشاشة المذيع في النشرات والحلقات.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/prompter/index.html",
+  "scope": "/prompter/",
+  "display": "standalone",
+  "background_color": "#091528",
+  "theme_color": "#111c29",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

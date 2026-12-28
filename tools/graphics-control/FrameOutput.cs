@@ -141,12 +141,14 @@ namespace MadarGraphics
                             if (archive && snapshot==null) { wake.WaitOne(); next=clock.ElapsedMilliseconds; continue; }
                             using (var canvas = Graphics.FromImage(image))
                             {
-                                canvas.Clear(Color.Transparent);
+                                canvas.Clear(web == null ? Color.Transparent : Color.FromArgb(0));
                                 if (snapshot != null) snapshot.Draw(canvas,rect,snapshot.Start + snapshot.Age.ElapsedMilliseconds);
                             }
                             if (snapshot != current || closing || Failed) continue;
                             presenting=true;
-                            sink.Present(image);
+                            if (web == null) sink.Present(image);
+                            else if (snapshot == null) web.Clear();
+                            else web.Present(image, () => snapshot == current && !closing && !Failed);
                             presenting=false;
                             Interlocked.Exchange(ref lastFrame,Stopwatch.GetTimestamp());
                             Sent++;
@@ -194,32 +196,86 @@ namespace MadarGraphics
         private readonly TcpListener listener = new TcpListener(IPAddress.Loopback,0);
         private readonly string path = "/" + Guid.NewGuid().ToString("N") + "/";
         private readonly string host;
-        private volatile byte[] pixels;
+        // A successful HTTP poll says nothing about the renderer. Expire its last
+        // picture even when the loopback listener is still serving requests.
+        private sealed class Picture
+        {
+            internal readonly Stopwatch Age = Stopwatch.StartNew();
+            internal byte[] Png;
+            internal Func<bool> Current;
+        }
+        private volatile Picture pixels;
+        private readonly string source = Guid.NewGuid().ToString("N");
+        private readonly byte[] page;
+        private static readonly byte[] Blank = EmptyFrame();
         private volatile bool closing;
         private int inflight;
         internal string Url { get { return "http://" + host + path; } }
         public string Name { get { return "متصفح محلي شفاف"; } }
         public int Interval { get { return 80; } }
-        private static readonly byte[] Page = Encoding.UTF8.GetBytes(
-            "<!doctype html><meta charset=utf-8><title>Madar Graphics</title><style>body,html{margin:0;background:transparent;overflow:hidden}img{display:block;width:100vw;height:100vh;object-fit:contain}</style><img alt=''><script src='view.js'></script>");
-        private static readonly byte[] Script = Encoding.UTF8.GetBytes(
-            "const img=document.querySelector('img');let url='',last=0;function clear(){img.removeAttribute('src');URL.revokeObjectURL(url);url=''}"+
-            "async function frame(){const c=new AbortController(),t=setTimeout(()=>c.abort(),1500);try{const r=await fetch('frame.png',{cache:'no-store',signal:c.signal});"+
-            "if(!r.ok)throw Error();const next=URL.createObjectURL(await r.blob());img.src=next;URL.revokeObjectURL(url);url=next;last=Date.now()}"+
-            "catch(e){clear()}finally{clearTimeout(t);setTimeout(frame,65)}}setInterval(()=>{if(Date.now()-last>1600)clear()},400);frame();");
+        private static readonly byte[] Script = Encoding.UTF8.GetBytes(@"
+const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d',{alpha:true});
+const source=canvas.dataset.source;
+let last=0, generation=0;
+function clear(){ctx.clearRect(0,0,1920,1080);last=0}
+async function frame(){
+  const request=new AbortController(), timer=setTimeout(()=>request.abort(),1500);
+  const start=performance.now(), current=generation;
+  let image;
+  try {
+    const response=await fetch('frame.png',{cache:'no-store',mode:'same-origin',credentials:'omit',redirect:'error',signal:request.signal});
+    if(response.status!==200 || response.headers.get('X-Madar-Source')!==source ||
+       response.headers.get('Content-Type')!=='image/png')throw Error();
+    const png=await response.blob(), head=new DataView(await png.slice(0,26).arrayBuffer());
+    if(head.getUint32(0)!==0x89504e47 || head.getUint32(4)!==0x0d0a1a0a ||
+       head.getUint32(8)!==13 || head.getUint32(12)!==0x49484452 ||
+       head.getUint32(16)!==1920 || head.getUint32(20)!==1080 ||
+       head.getUint8(24)!==8 || head.getUint8(25)!==6)throw Error();
+    image=await createImageBitmap(png);
+    if(request.signal.aborted || current!==generation || performance.now()-start>1500 ||
+       image.width!==1920 || image.height!==1080)throw Error();
+    ctx.globalCompositeOperation='copy';
+    ctx.drawImage(image,0,0);
+    last=performance.now();
+  } catch {clear()}
+  finally {if(image)image.close();clearTimeout(timer);setTimeout(frame,65)}
+}
+addEventListener('pagehide',()=>{generation++;clear()});
+setInterval(()=>{if(last && performance.now()-last>1600)clear()},400);
+frame();");
         internal BrowserOutput()
         {
+            page = Encoding.UTF8.GetBytes(
+                "<!doctype html><meta charset=utf-8><title>Madar Graphics</title>" +
+                "<style>body,html{margin:0;background:transparent;overflow:hidden}canvas{display:block;width:100vw;height:100vh;object-fit:contain}</style>" +
+                "<canvas width=1920 height=1080 data-source='" + source + "'></canvas><script src='view.js'></script>");
             listener.Start(8);
             host = "127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
             new Thread(Accept) { IsBackground = true }.Start();
         }
-        public void Present(Bitmap image)
+        private static byte[] EmptyFrame()
+        {
+            using (var blank = new Bitmap(1920,1080,PixelFormat.Format32bppArgb)) return Encode(blank);
+        }
+        private static byte[] Encode(Bitmap image)
         {
             using (var stream = new MemoryStream())
             {
                 image.Save(stream, ImageFormat.Png);
-                pixels = stream.ToArray();
+                return stream.ToArray();
             }
+        }
+        public void Present(Bitmap image) { Present(image, null); }
+        internal void Present(Bitmap image, Func<bool> current)
+        {
+            pixels = new Picture { Png = Encode(image), Current = current };
+        }
+        internal void Clear() { pixels = null; }
+        private byte[] CurrentFrame()
+        {
+            var frame = pixels;
+            return frame == null || frame.Age.ElapsedMilliseconds > 1600 ||
+                (frame.Current != null && !frame.Current()) ? Blank : frame.Png;
         }
         private void Accept()
         {
@@ -271,14 +327,15 @@ namespace MadarGraphics
                     string prefix = "GET " + path;
                     string type = "text/plain";
                     byte[] body = null;
-                    if (rows[0] == prefix + " HTTP/1.1") { body = Page; type = "text/html"; }
+                    if (rows[0] == prefix + " HTTP/1.1") { body = page; type = "text/html"; }
                     if (rows[0] == prefix + "view.js HTTP/1.1") { body = Script; type = "application/javascript"; }
-                    if (rows[0] == prefix + "frame.png HTTP/1.1") { body = pixels; type = "image/png"; }
+                    if (rows[0] == prefix + "frame.png HTTP/1.1") { body = CurrentFrame(); type = "image/png"; }
                     string status = body == null ? "404 Not Found" : "200 OK";
                     body = body ?? new byte[0];
                     byte[] header = Encoding.ASCII.GetBytes("HTTP/1.1 " + status + "\r\nContent-Type: " + type +
                         "\r\nCache-Control: no-store\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff" +
-                        "\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src blob:; connect-src 'self'; script-src 'self'; frame-ancestors 'none'" +
+                        (type == "image/png" ? "\r\nX-Madar-Source: " + source : "") +
+                        "\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'" +
                         "\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Length: " + body.Length + "\r\n\r\n");
                     stream.Write(header,0,header.Length);
                     stream.Write(body,0,body.Length);

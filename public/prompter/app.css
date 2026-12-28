@@ -277,7 +277,7 @@ time {
 #paper {
   position: absolute;
   top: var(--guide);
-  inset-inline: 7%;
+  inset-inline: var(--margin, 10%);
   font:
     700 52px / 1.64 "Al Watan Live",
     "Al Watan",
@@ -381,6 +381,12 @@ time {
 }
 #catalogNote {
   min-height: 1.5em;
+}
+@media (max-width: 1200px) {
+  header #refreshNext {
+    font-size: 0;
+    gap: 0;
+  }
 }
 @media (max-width: 760px) {
   header #chooseMadar {
@@ -637,9 +643,6 @@ input::file-selector-button {
     max-width: 84px;
     line-height: 1.2;
   }
-  #stage #paper {
-    inset-inline: 9%;
-  }
   #guide::before {
     border-right-width: 13px;
   }
@@ -804,4 +807,111 @@ body:has(#stage:fullscreen) {
 #stage:fullscreen {
   width: 100vw;
   height: 100vh;
+}
+#paper[data-font="1"] {
+  font-family: "IBM Plex Sans Arabic", "Segoe UI", sans-serif;
+}
+#paper[data-font="2"] {
+  font-family: system-ui, sans-serif;
+}
+.presenter #guide {
+  top: var(--screen-guide, var(--guide));
+}
+#guide[data-style="1"] {
+  height: var(--row-height);
+  transform: translateY(-50%);
+  background: rgb(255 209 81 / 10%);
+  border-block: 1px solid rgb(255 209 81 / 30%);
+}
+#guide[data-style="1"]::before, #guide[data-style="1"]::after {
+  top: calc(50% - 13px);
+}
+#guide[data-style="2"] { visibility: hidden; }
+.typeTools, .distances, .styles, .sliders {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.typeTools {
+  grid-template-columns: auto 4ch auto;
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 9px;
+  gap: 4px;
+}
+.typeTools button {
+  font-size: 18px;
+  padding: 0 5px;
+  border-color: transparent;
+  background: transparent;
+}
+.typeTools button:hover:enabled { background: var(--line); }
+#fontDown { font-size: 15px; }
+#quickSize { text-align: center; font-variant-numeric: tabular-nums; }
+#motion {
+  padding-inline: 10px;
+  min-width: 64px;
+  border-color: #41827f;
+  color: var(--accent);
+}
+#motion[aria-pressed="true"] { color: var(--amber); border-color: #9f803c; }
+.manual .speed input, .manual .speed label { display: none; }
+.manual .speed { justify-content: center; }
+#settings {
+  width: min(520px, 98vw);
+  max-height: 95dvh;
+  margin: auto auto auto max(8px, 1.5vw);
+  padding: 14px 20px 0;
+}
+#settings::backdrop { background: rgb(0 0 0 / 22%); }
+#settings h2 { margin-bottom: 10px; }
+#settings .actions {
+  position: sticky;
+  bottom: 0;
+  margin: 12px 0 0;
+  padding: 12px 0;
+  background: #121f30;
+  border-top: 1px solid var(--line);
+}
+#settings .actions .primary { flex: 1; }
+#settings .distances [aria-pressed="true"] {
+  background: #14373f;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+#settings .sliders {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+  margin-block-start: 8px;
+}
+#settings .sliders label { justify-content: space-between; margin-bottom: 0; }
+#settings .sliders input { display: block; height: 38px; }
+#settings .styles label { flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; }
+#settings select { min-width: 0; width: 100%; font: inherit; background: var(--bg); color: inherit; border: 1px solid #42546a; border-radius: 6px; padding: 4px; min-height: 40px; }
+#settings input[type="checkbox"] { margin: 0; }
+#settings > label { cursor: pointer; min-height: 35px; margin-block: 2px; }
+#settings summary { color: var(--accent); cursor: pointer; }
+#fitNote { color: var(--amber); margin: 0; }
+@media (max-width: 960px) {
+  footer .speed { gap: 4px; }
+  #blank { min-width: 44px; font-size: 0; gap: 0; }
+}
+@media (max-width: 610px) {
+  #settings { margin: auto; padding-inline: 12px; max-height: 92dvh; }
+  #settings .sliders { gap: 0 14px; font-size: 14px; }
+  #settings label { gap: 4px; }
+  #progress { gap: 4px; padding: 0 8px; }
+  #motion { min-width: 52px; padding-inline: 4px; }
+  .speed output { min-width: 74px; font-size: 14px; }
+  .typeTools { padding-inline-start: 4px; }
+  .buttons { min-width: 0; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  #progress { display: flex; height: 38px; }
+  #progress span, #quickSize { display: none; }
+  .typeTools { display: flex; }
+  #progress button, #progress input { min-height: 34px; height: 34px; }
+  footer { gap: 4px; padding-inline: 4px; }
+  footer .buttons, footer .speed { gap: 2px; }
+  footer button { padding-inline: 4px; }
 }

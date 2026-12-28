@@ -1,9 +1,13 @@
 import { useEffect, useRef } from 'react';
 import { ListOrdered } from 'lucide-react';
+import { StoryAirBadge, storyAirLabel, type BulletinAirFollow } from './BulletinAirStrip';
 import { airStories, bulletinStoryPresentation, mmss, storyStatusName, type BulletinStory, type BulletinTypeSettings, type bulletinTiming } from '../../shared/bulletins';
 
 export interface StoryRundownContext {
   stories: BulletinStory[];
+  follow?: BulletinAirFollow;
+  /** Only the explicit pre-air shortcut pins an editing session. */
+  upcomingAirStartedAt?: string;
   timing: ReturnType<typeof bulletinTiming>;
   onSelect: (story: BulletinStory) => void;
   presenterPace: (name: string) => number | undefined;
@@ -60,7 +64,9 @@ export function StoryRundownPanel({ rundown, currentId, settings, draftSeconds, 
           if (next) onSelect(next);
         }}>
         {!current && <option value={currentId}>قصة خارج التوقيت</option>}
-        {active.map((row, index) => <option key={row.id} value={row.id}>{index + 1}. {row.slug} · {storyStatusName(row.status)}</option>)}
+        {active.map((row, index) => <option key={row.id} value={row.id}>{index + 1}. {
+          [row.slug, storyStatusName(row.status), storyAirLabel(rundown.follow, row.id)].filter(Boolean).join(' · ')
+        }</option>)}
       </select>
     </header>
     <div className={'hidden max-h-[60dvh] overflow-y-auto overscroll-contain ' + (assistantOpen ? 'lg:@[65rem]:block' : '@[46rem]:block')} ref={viewport}>
@@ -76,6 +82,7 @@ export function StoryRundownPanel({ rundown, currentId, settings, draftSeconds, 
               <button type="button" disabled={disabled} aria-current={selected} onClick={() => { if (!selected) onSelect(row); }}
                 className="block min-h-11 w-full p-2 text-start focus-visible:outline-offset-[-3px] [overflow-wrap:anywhere]">
                 <b className="block leading-5">{index + 1}. {row.slug}</b>
+                <StoryAirBadge follow={rundown.follow} storyId={row.id} />
                 <span className="text-slate-600"><bdi>{kind.code || kind.name}</bdi>{row.writerName && ' · ' + row.writerName}</span>
               </button>
             </td>

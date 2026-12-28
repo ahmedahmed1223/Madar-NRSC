@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import JSZip from 'jszip';
 import type { EntityRow } from '../../src/shared/collections';
 import { openBulletinTools, openNav, signIn } from './helpers';
 import { expectTextContrast } from './theme-contrast';
@@ -57,7 +58,7 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
     await openBulletinTools(page);
     const group = page.getByRole('group', { name: 'تنزيلات كنترول الجرافيك' });
     await expect(group.getByRole('link', { name: 'كنترول OGraf لويندوز (64 بت)' })).toHaveAttribute('href',
-      'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.3.0/MadarGraphics-OGraf-Windows-x64.zip');
+      '/api/v1/graphics-control/ograf/installer');
     const download = group.getByRole('button', { name: 'تنزيل ملف الكنترول' });
     await expect(download).toBeEnabled();
     const details = page.locator('details').filter({ has: page.locator('summary', { hasText: 'مراجعة الترتيب' }) });
@@ -91,8 +92,10 @@ test('تنزيل ترتيب معتمد لبرنامج الكنترول المح�
       const pending = page.waitForEvent('download', { timeout: 10000 });
       await windows.click();
       const app = await pending;
-      expect(app.suggestedFilename()).toBe('MadarGraphics.exe');
-      expect((await readFile(await app.path())).equals(await readFile(exe))).toBe(true);
+      expect(app.suggestedFilename()).toBe('MadarGraphics-Portable.zip');
+      const bundle = await JSZip.loadAsync(await readFile(await app.path()));
+      expect((await bundle.file('MadarGraphics.exe')!.async('nodebuffer')).equals(await readFile(exe))).toBe(true);
+      expect(JSON.parse(await bundle.file('madar-origin.json')!.async('string'))).toEqual({ version: 1, origin: new URL(page.url()).origin });
     }
     await page.screenshot({ path: info.outputPath('desktop.png') });
     await page.setViewportSize({ width: 390, height: 844 });

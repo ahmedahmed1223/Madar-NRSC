@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace MadarPrompter
@@ -17,7 +18,10 @@ namespace MadarPrompter
         private readonly Timer refresh = new Timer { Interval = 150 };
         private readonly List<CommandButton> transport = new List<CommandButton>();
         private readonly Label title, status, speed;
-        private readonly CommandButton toggle, blank, up, down, madar;
+        private readonly CommandButton toggle, blank, up, down, mode, fontUp, fontDown, madar;
+        private readonly CommandButton updateCopy;
+        private bool checking;
+        private string checkMessage = "";
         private readonly MadarClient client = new MadarClient();
         private MadarPicker picker;
         private bool exiting;
@@ -37,7 +41,7 @@ namespace MadarPrompter
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(442, 327);
+            ClientSize = new Size(442, 426);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             RightToLeft = RightToLeft.Yes;
@@ -63,10 +67,15 @@ namespace MadarPrompter
             up = Add("faster", "تسريع", 151, 169, 88, 43);
             blank = Add("black", "حجب الشاشة", 16, 169, 127, 43);
 
-            madar = Add("madar", "فتح من مدار", 225, 221, 201, 42);
-            Add("web", "فتح صفحة التحكم", 16, 221, 201, 42);
-            Add("tray", "تصغير للدرج", 225, 272, 201, 40);
-            Add("quit", "إنهاء", 16, 272, 201, 40);
+            mode = Add("mode", "قراءة آلية", 283, 221, 143, 43);
+            fontUp = Add("fontUp", "تكبير الخط", 150, 221, 125, 43);
+            fontDown = Add("fontDown", "تصغير الخط", 16, 221, 126, 43);
+
+            madar = Add("madar", "فتح من مدار", 225, 273, 201, 42);
+            Add("web", "فتح صفحة التحكم", 16, 273, 201, 42);
+            updateCopy = Add("refreshUpcoming", "تحديث الأخبار التالية", 16, 323, 410, 40);
+            Add("tray", "تصغير للدرج", 225, 370, 201, 40);
+            Add("quit", "إنهاء", 16, 370, 201, 40);
 
             menu.RightToLeft = RightToLeft.Yes;
             menu.Items.Add("إظهار ملقّن مدار", null, delegate { Restore(); });
@@ -101,12 +110,13 @@ namespace MadarPrompter
                     case "tray": Hide(); break;
                     case "quit": ExitProgram(); break;
                     case "madar": OpenMadar(shown.Generation); break;
+                    case "refreshUpcoming": RefreshUpcoming(); break;
                     default:
                         if (!controller.Enqueue(button.Action, shown.Generation)) Sync();
                         break;
                 }
             };
-            if (action != "web" && action != "tray" && action != "quit" && action != "madar") transport.Add(button);
+            if (action != "web" && action != "tray" && action != "quit" && action != "madar" && action != "refreshUpcoming") transport.Add(button);
             Controls.Add(button);
             return button;
         }
@@ -114,26 +124,68 @@ namespace MadarPrompter
         internal void Sync()
         {
             var state = controller.Read();
-            if (controller.TakePickerRequest(state.Generation))
+            if (!checking && controller.TakePickerRequest(state.Generation))
             {
                 OpenMadar(state.Generation);
                 return;
             }
             if (state == shown) return;
             shown = state;
-            madar.Enabled = state.Connected;
+            madar.Enabled = state.Connected && !checking;
+            var link = controller.LinkedBulletin(state.Generation);
+            updateCopy.Enabled = link != null && client.SignedIn && !checking;
+            updateCopy.SetAction("refreshUpcoming", checking ? "جارٍ جلب الأخبار التالية…" :
+                checkMessage.Length > 0 ? checkMessage : "تحديث الأخبار التالية");
             status.ForeColor = !state.Connected ? Muted : state.Blank ? Amber : Accent;
             status.Text = !state.Connected ? "بانتظار صفحة التحكم" :
                 (state.Playing ? "قيد القراءة" : "متوقف") + (state.Blank ? " · الشاشة محجوبة" : " · متصل");
             title.Text = !state.Connected ? "افتح صفحة التحكم للاتصال" :
                 state.Title.Length == 0 ? "بانتظار نص المذيع" : state.Title;
-            speed.Text = state.Connected ? state.Wpm + " كلمة/د" : "—";
-            toggle.SetAction(state.Playing ? "pause" : "play", state.Playing ? "إيقاف" : "تشغيل");
+            speed.Text = !state.Connected ? "—" : state.Manual ? "سطر بسطر" : state.Wpm + " كلمة/د";
+            mode.SetAction(state.Manual ? "auto" : "manual", state.Manual ? "قراءة يدوية" : "قراءة آلية");
+            mode.AccessibleName = state.Manual ? "تبديل إلى القراءة الآلية" : "تبديل إلى القراءة اليدوية";
+            down.SetAction(state.Manual ? "lineUp" : "slower", state.Manual ? "أعلى" : "إبطاء");
+            up.SetAction(state.Manual ? "lineDown" : "faster", state.Manual ? "أسفل" : "تسريع");
+            if (state.Manual) toggle.SetAction("lineDown", "سطر تالٍ");
+            else toggle.SetAction(state.Playing ? "pause" : "play", state.Playing ? "إيقاف" : "تشغيل");
             blank.SetAction(state.Blank ? "show" : "black", state.Blank ? "إظهار الشاشة" : "حجب الشاشة");
             bool ready = state.Connected && state.Title.Length != 0;
             foreach (var button in transport)
-                button.Enabled = ready && (button != toggle || !state.Blank) &&
-                    (button != up || state.Wpm < 240) && (button != down || state.Wpm > 60);
+            {
+                bool allowed = ready;
+                if (button == toggle) allowed &= !state.Blank;
+                if (button == up) allowed &= state.Manual ? !state.Blank : state.Wpm < 240;
+                if (button == down) allowed &= state.Manual ? !state.Blank : state.Wpm > 60;
+                if (button == mode || button == fontUp || button == fontDown) allowed &= state.SupportsMotion;
+                button.Enabled = allowed;
+            }
+        }
+
+        private async void RefreshUpcoming()
+        {
+            var generation = shown.Generation;
+            var link = controller.LinkedBulletin(generation);
+            if (checking || picker != null || link == null || !client.SignedIn) return;
+            checking = true;
+            checkMessage = "";
+            shown = null;
+            Sync();
+            try {
+                var script = await Task.Run(() => client.Script(link.Date, "bulletin", link.Id));
+                if (!exiting && !controller.EnqueueRefresh(script, generation, link.Token))
+                    checkMessage = "تغيّر الاتصال. راجع النشرة";
+            }
+            catch (Exception) {
+                checkMessage = client.SignedIn ? "تعذّر التحديث · إعادة المحاولة" : "انتهت الجلسة · افتح من مدار";
+                if (!client.SignedIn) controller.UnlinkBulletin();
+            }
+            finally {
+                checking = false;
+                if (!IsDisposed) {
+                    if (exiting) Close();
+                    else { shown = null; Sync(); }
+                }
+            }
         }
 
         private void Restore()
@@ -145,6 +197,8 @@ namespace MadarPrompter
 
         private void OpenMadar(long generation)
         {
+            if (checking) return;
+            checkMessage = "";
             if (picker != null) { picker.Activate(); return; }
             var state = controller.Read();
             if (!state.Connected || state.Generation != generation) { Sync(); return; }
@@ -160,6 +214,7 @@ namespace MadarPrompter
         private void ExitProgram()
         {
             exiting = true;
+            if (checking) return;
             if (picker != null) picker.Close();
             else Close();
         }

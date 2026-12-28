@@ -81,6 +81,8 @@ import { Modal } from '../components/common/Modal';
 import { FormPage } from '../components/common/FormPage';
 import { TeleprompterModal } from '../components/rundown/TeleprompterModal';
 import { StoryEditor } from '../components/bulletins/StoryEditor';
+import { BulletinAirStrip, followBulletinAir, StoryAirBadge } from '../components/bulletins/BulletinAirStrip';
+import { useAirConnection } from '../hooks/useAirConnection';
 import { ExportMenu, docContext } from '../components/common/ExportMenu';
 import { DropEvent, SortableItem, SortableList, SortableScope } from '../components/dnd/Sortable';
 import { notify } from '../services/notify';
@@ -171,6 +173,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   const settings = apiService.getSettings();
   const bulletin = apiService.getBulletins().find((b) => b.id === bulletinId);
   const all = apiService.getBulletinStories(bulletinId);
+  const connected = useAirConnection();
   const [toolsOpen, setToolsOpen] = useState(false);
   const [highlightApproved, setHighlightApproved] = useRowHighlight(currentUser.id, 'bulletins');
   const [compact, setCompact] = useState(() => window.matchMedia(SHORT_DESKTOP).matches);
@@ -202,7 +205,10 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   const [approvalStepFilter, setApprovalStepFilter] = useState<string | null>(null);
   useEffect(() => setApprovalStepFilter(null), [bulletinId]);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'READY' | 'APPROVED'>('ALL');
-  const [editing, setEditing] = useState<Partial<BulletinStory> | null>(null);
+  const [editor, openEditor] = useState<{ story: Partial<BulletinStory>; upcomingAirStartedAt?: string } | null>(null);
+  const editing = editor?.story ?? null;
+  const setEditing = (story: Partial<BulletinStory> | null, upcomingAirStartedAt?: string) =>
+    openEditor(story ? { story, upcomingAirStartedAt } : null);
   const [insertBeforeStory, setInsertBeforeStory] = useState<Pick<BulletinStory, 'id' | 'slug'>>();
   const [editorFocus, setEditorFocus] = useState<string>();
   const openReadiness = () => {
@@ -620,6 +626,22 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   const staffStation = (userId?: string) => stations.find(station => station.id === directory.find(user => user.id === userId)?.stationId)?.name;
   const editorStation = staffStation(bulletin.editorId);
   const show = bulletinAsShow(bulletin, all, liveId || undefined, settings);
+  const follow = followBulletinAir(show, onAir, {
+    connected,
+    synchronized: !onAir || !!dataStore.synchronizedVersions(currentUser.id, [
+      { collection: 'bulletins', id: bulletin.id },
+      ...all.map(row => ({ collection: 'bulletinStories' as const, id: row.id })),
+    ], { collection: 'onAir', id: bulletin.id }),
+    mayEdit: id => canEdit && !batchApproval.busy && (!lockOf(id) || settings.editorialLockMode === 'warn'),
+    pendingApproval: id => readinessIssues.some(issue => issue.storyId === id && issue.code === 'APPROVAL'),
+  });
+  const editUpcoming = (id: string) => {
+    const target = all.find(row => row.id === id);
+    if (!target || !follow?.startedAt || !follow.editable.has(id)) return;
+    setInsertBeforeStory(undefined);
+    setEditorFocus('SCRIPT');
+    setEditing(target, follow.startedAt);
+  };
   const delta = timingDelta(timing.overUnder, RUNDOWN_TOLERANCE_SECONDS);
 
   return (
@@ -641,8 +663,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               <h1 className="text-lg sm:text-xl font-bold text-slate-800">{bulletin.title}</h1>
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-2xs text-slate-500">
                 <span className="font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800">{bulletinKindName(bulletin.kind, settings)}</span>
-                {onAir?.status === 'LIVE' && <span className="font-bold px-2 py-0.5 rounded bg-red-600 text-white">على الهواء</span>}
-                {bulletin.status === 'DONE' && <span className="font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">أُذيعت</span>}
+                {bulletin.status === 'DONE' && !follow?.current && <span className="font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">أُذيعت</span>}
                 <span>
                   المحرر: <strong className="text-slate-700">{bulletin.editorName || '—'}{editorStation && ` · ${editorStation}`}</strong> · التقديم: <strong className="text-slate-700">{bulletin.anchors.join('، ') || '—'}</strong>
                   {bulletin.studioName ? ` · ${bulletin.studioName}` : ''}
@@ -743,7 +764,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
             { label: 'المخطط', value: mmss(timing.planned) },
             { label: 'المجموع', value: mmss(timing.total) },
             { label: delta.state === 'ON_TIME' ? 'ضمن الهامش' : `${delta.verdict} عن المخطط`, value: (timing.overUnder > 0 ? '+' : '') + mmss(timing.overUnder), rtl: false, tone: delta.state === 'ON_TIME' ? 'text-emerald-700' : delta.state === 'OVER' ? 'text-rose-600' : 'text-amber-700' },
-            { label: 'حتى الهواء', value: toAir === null ? '—' : toAir > 0 ? clockOf(toAir) : onAir?.status === 'LIVE' ? 'على الهواء' : '—', tone: toAir !== null && toAir > 0 && toAir < 900 ? 'text-amber-700' : '' },
+            { label: 'حتى الهواء', value: follow?.current ? 'على الهواء' : toAir !== null && toAir > 0 ? clockOf(toAir) : '—', tone: toAir !== null && toAir > 0 && toAir < 900 ? 'text-amber-700' : '' },
           ].map((c) => (
             <div key={c.label} className={compact ? 'lg:flex lg:flex-wrap lg:items-center lg:justify-center lg:gap-x-2' : ''}>
               <div className="text-2xs text-slate-500 font-sans">{c.label}</div>
@@ -923,6 +944,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
       )}
 
       {/* Rundown */}
+      <BulletinAirStrip follow={follow} onEdit={editUpcoming} />
       <div className="grid min-w-0 items-start gap-3 min-[112rem]:grid-cols-[minmax(0,3fr)_minmax(14rem,1fr)]">
       <SortableScope onDrop={dropStory} disabled={!canEdit}>
       <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto px-px">
@@ -976,7 +998,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               const changed = !!news && !!s.newsUpdatedAt && news.updatedAt > s.newsUpdatedAt;
               const lock = lockOf(s.id);
               const approvalBlocked = showSelection ? isUnavailable(s) : null;
-              const isLive = liveId === s.id;
+              const isLive = follow?.current?.id === s.id;
+              const isUpcoming = follow?.editable.has(s.id);
               const highlight = highlightApproved && s.status === 'APPROVED' && !isLive && !s.killed && !s.floated
                 && !batchApproval.selection.has(s.id) && !blockedStories.has(s.id) && !dataStore.hasPendingWrite('bulletinStories', s.id);
               const idx = all.findIndex((x) => x.id === s.id);
@@ -988,7 +1011,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                   label={s.slug}
                   disabled={!canEdit}
                   key={s.id}
-                  className={`border-t border-slate-100 ${isLive ? 'bg-red-50' : s.killed ? 'bg-slate-50 line-through text-slate-500' : s.floated ? 'bg-slate-50/70 text-slate-500' : highlight ? 'bg-emerald-50 hover:bg-emerald-100' : 'hover:bg-blue-50/30'}`}
+                  className={`border-t border-slate-100 ${isLive ? 'bg-red-50' : s.killed ? 'bg-slate-50 line-through text-slate-500' : s.floated ? 'bg-slate-50/70 text-slate-500' : isUpcoming ? 'bg-blue-50 hover:bg-blue-100' : highlight ? 'bg-emerald-50 hover:bg-emerald-100' : 'hover:bg-blue-50/30'}`}
                 >
                   {({ handle }) => (
                   <>
@@ -1012,7 +1035,6 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                     <div className="flex min-w-0 items-center justify-between gap-1 max-sm:flex-wrap">
                     <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`}
                       className="min-w-0 max-w-full text-start font-bold text-slate-800 [overflow-wrap:anywhere] hover:text-blue-700">
-                      {isLive && <span className="text-red-600 me-1" aria-label="على الهواء">●</span>}
                       {highlight && <CheckCircle2 className="me-1 inline size-4 text-emerald-700" aria-hidden />}
                       {s.slug}
                     </button>
@@ -1025,6 +1047,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                     )}
                     </div>
                     <div className="flex flex-wrap gap-1 mt-0.5">
+                      <StoryAirBadge follow={follow} storyId={s.id} onEdit={editUpcoming} />
                       <AiReviewBadge item={s} />
                       {copies.filter((r, i) => copies.findIndex(peer => peer.type === r.type) === i).map(r => {
                         const pending = dataStore.hasPendingWrite('requests', r.id);
@@ -1209,7 +1232,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               }}><Trash2 className="size-4" aria-hidden />حذف القصة</button>}
         </div>
       </Modal>}
-      <StoryEditor bulletin={bulletin} onExportOgraf={downloadApprovedOgrafPackage} rundown={{ stories: all, timing,
+      <StoryEditor bulletin={bulletin} onExportOgraf={downloadApprovedOgrafPackage} rundown={{ stories: all, timing, follow,
+        upcomingAirStartedAt: editor?.upcomingAirStartedAt,
         presenterPace: name => bulletin.readingWpm ?? paces.get(presenterKey(name))?.wpm,
         onSelect: next => {
           if (focusStoryId && editing?.id === focusStoryId) onClearFocusStory?.();

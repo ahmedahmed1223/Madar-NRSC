@@ -128,7 +128,7 @@ namespace MadarGraphics
                 monitor.Paint+=DrawPreview;
                 layout.Controls.Add(monitor,0,1);
                 var options=Grid(new[]{265,155,-100},new[]{-100});
-                route.Items.AddRange(new string[]{"معاينة فقط","NDI · صورة وشفافية","DeckLink SDI · خلفية سوداء","DeckLink SDI · Fill/Key"});
+                route.Items.AddRange(new string[]{"معاينة محلية","NDI · صورة وشفافية","DeckLink SDI · خلفية سوداء","DeckLink SDI · Fill/Key"});
                 route.SelectedIndex=0;
                 card.RightToLeft=RightToLeft.No;
                 options.Controls.Add(route,0,0);
@@ -173,6 +173,28 @@ namespace MadarGraphics
                 base.OnShown(e);
                 update.Start();
                 new Thread(ReadInput) { IsBackground=true, Name="Madar OGraf BGRA" }.Start();
+                if (GetFileType(GetStdHandle(-11))==3)
+                    new Thread(ReportRoute) { IsBackground=true, Name="Madar OGraf status" }.Start();
+            }
+
+            // Read-only telemetry on a separate pipe. A stalled reader cannot
+            // block the frame pump, emergency stop, or device watchdog.
+            private void ReportRoute()
+            {
+                try
+                {
+                    using (var writer=new StreamWriter(Console.OpenStandardOutput(),System.Text.Encoding.ASCII))
+                    {
+                        writer.AutoFlush=true;
+                        while (!frames.Ended)
+                        {
+                            string state=frames.Route;
+                            writer.WriteLine((DateTime.UtcNow.Ticks-621355968000000000L)/10000L+" "+state);
+                            Thread.Sleep(200);
+                        }
+                    }
+                }
+                catch (IOException) { /* The controller treats missing telemetry as unverified. */ }
             }
 
             private void ReadInput()
@@ -205,11 +227,14 @@ namespace MadarGraphics
                 bool live=frames.Ticket!=0;
                 route.Enabled=idle;
                 scan.Enabled=card.Enabled=idle && route.SelectedIndex>=2 && SdiOutput.Installed;
-                send.Enabled=live && idle && (route.SelectedIndex==1 ? NdiOutput.Installed : card.Enabled && card.SelectedIndex>=0);
+                bool clear=frames.ArmTicket!=0;
+                send.Enabled=clear && idle && (route.SelectedIndex==1 ? NdiOutput.Installed : card.Enabled && card.SelectedIndex>=0);
                 stop.Enabled=active;
                 signal.Text=frames.Blocked ? "تعذّر تأكيد فصل الجهاز · افحص المخرج قبل إعادة التشغيل" :
-                    active ? frames.Description : !live ? "بانتظار إطارات كاملة · المخارج متوقفة" :
-                    frames.Lost ? "عادت الصورة · أعد تأكيد المخرج يدويًا" : "معاينة فقط · المخارج متوقفة";
+                    active ? (frames.Route.StartsWith("live:") ? "LIVE · " : "بانتظار الجهاز · ")+frames.Description :
+                    !live ? "بانتظار إطارات كاملة · المخارج متوقفة" :
+                    !clear ? "محاكاة الهواء · أوقف الطبقات المعروضة قبل تفعيل الإرسال" :
+                    frames.Lost ? "عادت الصورة · أعد تأكيد المخرج يدويًا" : "معاينة محلية · المخارج متوقفة";
                 signal.ForeColor=active || frames.Blocked ? Red : Mint;
                 if (frames.Blocked) detail.Text="توقّف المخرج أو تعذّر فتحه. لم يُفعّل مخرج بديل.";
                 else if (active) detail.Text="المخرج مفعّل. اضغط Esc لمسح الصورة وفصل الجهاز فورًا.";
@@ -218,7 +243,7 @@ namespace MadarGraphics
 
             private void ConfirmAndArm()
             {
-                int permit=frames.Ticket, selected=route.SelectedIndex;
+                int permit=frames.ArmTicket, selected=route.SelectedIndex;
                 string target=card.SelectedItem as string;
                 if (!send.Enabled || permit==0 || selected<1 || (selected>=2 && target==null)) return;
                 string effect=selected==1 ? "ستظهر الصورة والشفافية على شبكة NDI باسم Madar Graphics." :

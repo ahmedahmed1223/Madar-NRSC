@@ -79,13 +79,20 @@ namespace MadarGraphics
             catch { Dispose(); throw; }
         }
 
+        // Keep the same clear-and-draw operation testable without opening a
+        // window, acquiring a desktop DC, or calling UpdateLayeredWindow.
+        internal static void PaintLayer(Bitmap target, Action<Graphics, Rectangle, long> draw, long time)
+        {
+            using (var g = Graphics.FromImage(target))
+            {
+                g.Clear(Color.FromArgb(0));
+                draw(g, new Rectangle(0, 0, target.Width, target.Height), time);
+            }
+        }
+
         public void Present(Action<Graphics, Rectangle, long> draw, long time)
         {
-            using (var g = Graphics.FromImage(buffer))
-            {
-                g.Clear(Color.Transparent);
-                draw(g, new Rectangle(0, 0, buffer.Width, buffer.Height), time);
-            }
+            PaintLayer(buffer,draw,time);
             var point = Location;
             var size = buffer.Size;
             var origin = Point.Empty;

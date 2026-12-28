@@ -34,7 +34,7 @@ await copyFile(join(fonts, 'LICENSE'), join(dest, 'LICENSE-Fonts'));
 for (const weight of [400, 700]) {
   await copyFile(join(fonts, 'files/ibm-plex-sans-arabic-arabic-' + weight + '-normal.woff2'), join(dest, 'ibm-plex-arabic-' + weight + '.woff2'));
 }
-for (const name of ['main.mjs', 'preload.cjs', 'layout.cjs', 'frames.mjs', 'history.mjs', 'playlistRows.mjs', 'output.cjs', 'home.html', 'home.js', 'home.css']) {
+for (const name of ['main.mjs', 'preload.cjs', 'layout.cjs', 'frames.mjs', 'history.mjs', 'playlistRows.mjs', 'playlistLayers.mjs', 'madarClient.mjs', 'studioReader.mjs', 'output.cjs', 'home.html', 'home.js', 'home.css']) {
   await copyFile(join(here, name), join(dest, name));
 }
 for (const name of ['rehearsal.html', 'rehearsal.mjs', 'operatorStates.mjs', 'operatorTable.mjs', 'layout.mjs', 'rehearsal.css', 'preview.css', 'rehearsalFrame.mjs',

@@ -32,7 +32,8 @@ namespace MadarGraphics
                 case "لوحة المفاتيح": return Symbol.Keyboard;
                 case "المخارج": case "الاتصال والمخارج": case "المخارج والتسجيل": case "فتح شاشة مراقبة مستقلة":
                 case "مراقبة عودة NDI": case "عودة NDI": case "فتح قناة": return Symbol.Screen;
-                case "فحص الاتصال الآن": case "فحص أجهزة SDI": case "تشخيص الخرج": return Symbol.Diagnostics;
+                case "مزامنة الآن": return Symbol.Refresh;
+                case "فحص الخادم": case "فحص أجهزة SDI": case "تشخيص الخرج": return Symbol.Diagnostics;
                 case "معاينة": case "معاينة فقط": case "معاينة التعديل": return Symbol.Eye;
                 case "دخول  TAKE": return Symbol.Play;
                 case "تتابع الخبر": return Symbol.NextCue;

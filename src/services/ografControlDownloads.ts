@@ -1,7 +1,6 @@
 import { apiFetch } from './http';
 
 export const controlProgramPath = '/downloads/MadarGraphics.exe';
-const missingProgram = 'برنامج الكنترول غير متاح على هذا الخادم. اطلب من مسؤول المحطة نشر نسخة ويندوز.';
 const stale = 'تغيّر ترتيب الجرافيك أو إحدى القصص. حدّث النشرة ثم أعد التنزيل.';
 
 export type ControlSelection = {
@@ -65,8 +64,11 @@ export async function revokeControlFollow(bulletinId: string, signal: AbortSigna
 }
 
 // Static hosting can return the application HTML with HTTP 200 for an unpublished executable.
-export async function controlWindowsFile(signal: AbortSignal) {
-  const response = await fetch(controlProgramPath, { signal, cache: 'no-store', redirect: 'error', credentials: 'same-origin' });
+export async function controlWindowsFile(signal: AbortSignal, kind: 'graphics' | 'prompter' = 'graphics') {
+  const missingProgram = kind === 'graphics' ? 'برنامج الكنترول غير متاح على هذا الخادم. اطلب من مسؤول المحطة نشر نسخة ويندوز.'
+    : 'برنامج القارئ غير متاح على هذا الخادم. يمكنك استخدام كنترول الويب.';
+  const response = await fetch(kind === 'graphics' ? controlProgramPath : '/downloads/MadarPrompter.exe',
+    { signal, cache: 'no-store', redirect: 'error', credentials: 'same-origin' });
   if (response.status !== 200 || /html|json|^text\//i.test(response.headers.get('content-type') || '')) {
     await response.body?.cancel();
     throw new Error(missingProgram);

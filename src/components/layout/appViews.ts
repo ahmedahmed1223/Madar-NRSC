@@ -77,6 +77,9 @@ export const TestingView = lazyWithRetry(() =>
 export const OnAirView = lazyWithRetry(() =>
 	import("../../views/OnAirView").then((m) => ({ default: m.OnAirView })),
 );
+export const PrompterView = lazyWithRetry(() =>
+	import("../../views/PrompterView").then((m) => ({ default: m.PrompterView })),
+);
 export const StudioScreenView = lazyWithRetry(() =>
 	import("../../views/StudioScreenView").then((m) => ({
 		default: m.StudioScreenView,

@@ -12,6 +12,7 @@ import { managesWorkLogFamilies, workLogDepartments } from '../shared/workLogSco
 import { canOpenAiUsageReport, canOpenScreen } from '../shared/screens';
 import { departmentsLedBy, departmentsOf } from '../shared/departments';
 import { assignedWorkOnly } from '../shared/assignedWork';
+import { prompterAccess } from '../shared/prompterCopy';
 import { COLLECTIONS } from '../shared/collections';
 import { dataStore } from './dataStore';
 import { roleInUseError } from './roleUsage';
@@ -102,7 +103,7 @@ export class RbacService {
 
   static isScreenModuleAvailable(user: User | undefined | null, nav: string): boolean {
     if (nav === 'on-air' && !this.canUseModule(user, 'air')) return false;
-    if (['on-air', 'studio-screen', 'calendar'].includes(nav)) {
+    if (['on-air', 'studio-screen', 'calendar', 'prompter-control'].includes(nav)) {
       return this.canUseModule(user, 'programmes') || this.canUseModule(user, 'bulletins');
     }
     const module = moduleForScreen(nav);
@@ -126,9 +127,16 @@ export class RbacService {
       canOpenAiUsageReport(findUserRole(user, this.getRoleDefinitions()), permission => this.hasPermission(user, permission), user.role === 'SUPER_ADMIN');
   }
 
+  /** Inherit the source screen and module for each kind, without a separate permission or role migration. */
+  static canOpenPrompter(user: User, kind?: 'bulletin' | 'episode'): boolean {
+    return prompterAccess(permission => this.hasPermission(user, permission),
+      module => this.canOpenScreen(user, module === 'bulletins' ? 'bulletins' : 'episodes'), kind);
+  }
+
   /** Whether the user's role opens a screen (the sidebar, the search and the address bar all ask here). */
   static canOpenScreen(user: User | undefined | null, nav: string, includeDepartmentWork = true): boolean {
     if (!user || !this.isScreenModuleAvailable(user, nav)) return false;
+    if (nav === 'prompter-control') return this.canOpenPrompter(user);
     const roles = this.getRoleDefinitions();
     if (nav === 'work-log' || nav === 'work-log-settings' || nav === 'work-log-reports') {
       if (!this.hasPermission(user, 'tasks.view')) return false;

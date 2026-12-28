@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="referrer" content="same-origin">
   <title>ملقّن مدار</title>
+  <link rel="icon" type="image/svg+xml" href="./prompter.svg">
   <link rel="stylesheet" href="./app.css">
   <script src="./app.js" defer></script>
 </head>
@@ -15,6 +16,7 @@
     <span class="separator"></span><b id="program">جلسة محلية</b>
     <span id="connection" role="status"></span>
     <button id="chooseMadar" data-icon="station" hidden>من مدار</button>
+    <button id="refreshNext" data-icon="refresh" hidden>تحديث الأخبار التالية</button>
     <button id="open" data-icon="file">النص</button>
     <button id="options" data-icon="settings" title="إعدادات العرض" aria-label="إعدادات العرض"></button>
     <button id="connect" data-icon="link">مزامنة</button>
@@ -39,10 +41,20 @@
           <div class="sourceActions">
             <button class="primary" id="madar" data-icon="station">فتح من مدار</button>
             <button id="import" data-icon="file">فتح ملف أو لصق نص</button>
+            <button id="installOpen" data-icon="save" hidden>تثبيت الملقّن</button>
           </div>
         </div>
       </div>
-      <div id="progress"><span>الفقرة الحالية</span><input id="seek" type="range" aria-label="موضع القراءة في الفقرة" min="0" max="1000" value="0"><output id="percent" dir="ltr">0%</output></div>
+      <div id="progress">
+        <span>الفقرة الحالية</span>
+        <input id="seek" type="range" aria-label="موضع القراءة في الفقرة" min="0" max="1000" value="0">
+        <output id="percent" dir="ltr">0%</output>
+        <div class="typeTools" role="group" aria-label="حجم نص المذيع">
+          <button id="fontDown" title="تصغير النص (−)" aria-label="تصغير النص">أ−</button>
+          <output id="quickSize" dir="ltr"></output>
+          <button id="fontUp" title="تكبير النص (+)" aria-label="تكبير النص">أ+</button>
+        </div>
+      </div>
     </section>
   </main>
   <footer>
@@ -53,6 +65,7 @@
       <button id="next" data-icon="next" title="الفقرة التالية (←)" aria-label="الفقرة التالية"></button>
     </div>
     <div class="speed">
+      <button id="motion" aria-pressed="false" title="تبديل حركة النص بين الآلي واليدوي">آلي</button>
       <label for="speed">السرعة</label>
       <button id="down" data-icon="minus" aria-label="إبطاء"></button>
       <input id="speed" type="range" min="60" max="240" value="130" step="1" dir="ltr">
@@ -62,6 +75,16 @@
     <button id="blank" data-icon="eye" aria-pressed="false">حجب الشاشة</button>
   </footer>
   <div id="notice" role="alert" hidden></div>
+  <dialog id="installGuide" aria-labelledby="installTitle">
+    <h2 id="installTitle">تثبيت الملقّن <button class="close" data-icon="close" aria-label="إغلاق"></button></h2>
+    <p id="installStatus" role="status">إذا لم يظهر زر التثبيت، استخدم قائمة المتصفح إن كان يدعم تثبيت هذه الصفحة.</p>
+    <button class="primary" id="installNow" data-icon="save" hidden>تثبيت الملقّن</button>
+    <div id="installSteps">
+      <p>على الهاتف اختر «إضافة إلى الشاشة الرئيسية» من قائمة المتصفح أو من زر المشاركة في سفاري.</p>
+      <p>على الحاسوب ابحث عن «تثبيت التطبيق» في شريط العنوان أو قائمة المتصفح. يمكنك حفظ الصفحة في المفضلة إذا غاب الخيار.</p>
+    </div>
+    <p>يتطلب جلب النصوص من مدار اتصالًا وتسجيل دخول. لا يتضمّن التثبيت نصوص النشرات أو الحلقات.</p>
+  </dialog>
   <dialog id="catalog" aria-labelledby="catalogTitle">
     <h2 id="catalogTitle">فتح من مدار <button class="close" data-icon="close" aria-label="إغلاق"></button></h2>
     <form id="catalogForm">
@@ -97,19 +120,38 @@
       <p>عند الاستبدال تتوقف القراءة وتنتهي المزامنة. لن تتغيّر المادة في مدار.</p>
     </form>
   </dialog>
-  <dialog id="settings">
+  <dialog id="settings" aria-label="إعدادات العرض">
     <h2>إعدادات العرض <button class="close" data-icon="close" aria-label="إغلاق"></button></h2>
-    <label for="size">حجم الخط <output id="px"></output></label>
-    <input type="range" id="size" min="24" max="112" step="2">
-    <label for="marker">موضع سطر القراءة <output id="mark"></output></label>
-    <input type="range" id="marker" min="20" max="62">
+    <div class="distances" role="group" aria-label="مسافة المذيع عن الشاشة">
+      <button data-distance="near">قريب</button><button data-distance="studio">استوديو</button><button data-distance="far">بعيد</button>
+    </div>
+    <div class="sliders">
+      <div><label for="size">حجم الخط <output id="px" dir="ltr"></output></label>
+        <input type="range" id="size" min="24" max="180" step="2" dir="ltr"></div>
+      <div><label for="width">عرض النص <output id="column" dir="ltr"></output></label>
+        <input type="range" id="width" min="55" max="92" dir="ltr"></div>
+      <div><label for="lineGap">تباعد الأسطر <output id="spacing" dir="ltr"></output></label>
+        <input type="range" id="lineGap" min="130" max="210" step="5" dir="ltr"></div>
+      <div><label for="marker">موضع القراءة <output id="mark" dir="ltr"></output></label>
+        <input type="range" id="marker" min="20" max="65" dir="ltr"></div>
+    </div>
+    <p id="fitNote" hidden></p>
+    <div class="styles">
+      <label>الخط<select id="font"><option value="0">وطن</option><option value="1">IBM Plex Arabic</option><option value="2">النظام</option></select></label>
+      <label>النص<select id="ink"><option value="0">أبيض</option><option value="1">عاجي</option><option value="2">أصفر</option></select></label>
+      <label>المؤشر<select id="guideStyle"><option value="0">سهمان</option><option value="1">سطر مظلّل</option><option value="2">مخفي</option></select></label>
+    </div>
+    <label><input type="checkbox" id="bold"> خط عريض</label>
+    <label><input type="checkbox" id="presenterControl"> السماح للمذيع بتحريك النص على شاشة العرض المحلية</label>
+    <p id="presenterHelp" hidden>للجلسة الحالية فقط. استخدم السحب أو العجلة، والمسافة للتشغيل والإيقاف. في الوضع اليدوي ينقلك السهمان ↑ و↓ سطرًا سطرًا.</p>
     <label><input type="checkbox" id="advance"> الانتقال تلقائيًا إلى الفقرة التالية</label>
     <label><input type="checkbox" id="mirror"> عكس شاشة المذيع أفقيًا للزجاج</label>
     <label><input type="checkbox" id="vertical"> عكس شاشة المذيع رأسيًا</label>
     <p>المرآة تخص شاشات المذيع المحلية. اضغط مرتين على شاشة المذيع لملء الشاشة.</p>
-    <h3>التحكم السريع</h3>
-    <p>مسافة للتشغيل والإيقاف. ↑ و↓ للسرعة. ← للفقرة التالية و→ للسابقة. اسحب النص أو حرّك العجلة لضبط السطر. يوقف السحب التمرير التلقائي.</p>
-    <button class="close primary">تم</button>
+    <details><summary>اختصارات التحكم</summary>
+      <p>مسافة للتشغيل والإيقاف، وM لتبديل حركة النص. ↑ و↓ للسرعة أو للتحريك اليدوي. ← للفقرة التالية و→ للسابقة. اسحب النص أو حرّك العجلة لضبط السطر. يتوقف التمرير الآلي عند السحب.</p>
+    </details>
+    <div class="actions"><button class="close primary">تم</button><button id="resetLayout">استعادة الإعدادات</button></div>
   </dialog>
   <dialog id="sync">
     <h2>مزامنة القراءة <button class="close" data-icon="close" aria-label="إغلاق"></button></h2>
