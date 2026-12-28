@@ -17,6 +17,13 @@ namespace MadarGraphics
         string Name { get; }
     }
 
+    // Optional sender diagnostics. Only the thread owning the native handle
+    // invokes this, never a UI callback, receiver or disposal callback.
+    internal interface INdiFeedback
+    {
+        void ReadNdiStatus(out string sourceName,out int connections);
+    }
+
     // Rendering, PNG compression and native sends are off the control thread. A new
     // scene supersedes any unsent one. No playback or queue commands come from sinks.
     internal sealed class FrameOutput : IDisposable
@@ -40,7 +47,44 @@ namespace MadarGraphics
         internal volatile string Name = "جارٍ التجهيز";
         internal volatile string Address;
         internal volatile int Sent, Late;
+        private long lastFrame = Stopwatch.GetTimestamp();
         internal bool Ready { get { return !closing && !Failed && Sent > 0; } }
+        // Only continuously clocked physical sinks call this check. A browser
+        // or recorder is allowed to idle with no content. Pipe heartbeats and
+        // inbound OGraf pixels are not proof that the driver is returning.
+        internal bool CheckDeviceProgress()
+        {
+            if (closing || Failed) return false;
+            int limitSeconds=Sent==0 ? 10 : 2;
+            long stamp=Interlocked.Read(ref lastFrame);
+            if (Stopwatch.GetTimestamp()-stamp < Stopwatch.Frequency*limitSeconds ||
+                stamp!=Interlocked.Read(ref lastFrame)) return true;
+            Failure="FrameStall";
+            Failed=true;
+            return false;
+        }
+        internal volatile string NdiSourceName;
+        internal volatile int NdiConnections=-1;
+        private int ndiRequested;
+        internal bool NdiStatusPending { get { return Ready && Volatile.Read(ref ndiRequested)!=0; } }
+        internal bool RequestNdiStatus()
+        {
+            return Ready && Address==null && Interlocked.CompareExchange(ref ndiRequested,1,0)==0;
+        }
+        internal void CompleteNdiStatus(string name,int count)
+        {
+            NdiSourceName=name ?? "";
+            NdiConnections=count;
+            Volatile.Write(ref ndiRequested,0);
+        }
+        private void ReadNdiStatus(IFrameSink sink)
+        {
+            var status=sink as INdiFeedback;
+            string name=""; int count=-1;
+            try { if (status!=null) status.ReadNdiStatus(out name,out count); }
+            catch (Exception) { name=""; count=-1; } // optional diagnostics cannot disable output
+            CompleteNdiStatus(name,count);
+        }
 
         internal FrameOutput(Func<CancellationToken,IFrameSink> create)
         {
@@ -49,6 +93,20 @@ namespace MadarGraphics
             worker.SetApartmentState(ApartmentState.MTA);
             worker.Start();
         }
+
+        // This constructor is a client for the classic device worker. Unlike the
+        // in-process browser / recording sinks, it never renders or sends pixels.
+        internal FrameOutput(Action<FrameOutput,CancellationToken,WaitHandle> relay)
+        {
+            worker = new Thread(new ThreadStart(delegate {
+                try { relay(this,cancel.Token,wake); }
+                catch (OperationCanceledException) { if (!closing) Failed=true; }
+                catch (Exception error) { Failure=error.GetType().Name; Failed=true; }
+            })) { IsBackground=true, Name="Madar output control" };
+            worker.Start();
+        }
+
+        internal void Signal() { wake.Set(); }
 
         internal void Publish(Action<Graphics,Rectangle,long> draw, long ms)
         {
@@ -74,30 +132,42 @@ namespace MadarGraphics
                     var clock = Stopwatch.StartNew();
                     var rect = new Rectangle(Point.Empty,image.Size);
                     long next = 0;
-                    while (!closing)
+                    bool presenting=false;
+                    try
                     {
-                        Scene snapshot = current;
-                        if (archive && snapshot==null) { wake.WaitOne(); next=clock.ElapsedMilliseconds; continue; }
-                        using (var canvas = Graphics.FromImage(image))
+                        while (!closing && !Failed)
                         {
-                            canvas.Clear(Color.Transparent);
-                            if (snapshot != null) snapshot.Draw(canvas,rect,snapshot.Start + snapshot.Age.ElapsedMilliseconds);
+                            Scene snapshot = current;
+                            if (archive && snapshot==null) { wake.WaitOne(); next=clock.ElapsedMilliseconds; continue; }
+                            using (var canvas = Graphics.FromImage(image))
+                            {
+                                canvas.Clear(Color.Transparent);
+                                if (snapshot != null) snapshot.Draw(canvas,rect,snapshot.Start + snapshot.Age.ElapsedMilliseconds);
+                            }
+                            if (snapshot != current || closing || Failed) continue;
+                            presenting=true;
+                            sink.Present(image);
+                            presenting=false;
+                            Interlocked.Exchange(ref lastFrame,Stopwatch.GetTimestamp());
+                            Sent++;
+                            if (closing || Failed) break;
+                            if (NdiStatusPending) ReadNdiStatus(sink);
+                            next += sink.Interval;
+                            long wait = next - clock.ElapsedMilliseconds;
+                            if (wait < 0) { Late++; next = clock.ElapsedMilliseconds; }
+                            if (wake.WaitOne(web != null && snapshot == null ? Timeout.Infinite : (int)Math.Max(0,wait)))
+                                next = clock.ElapsedMilliseconds;
                         }
-                        if (snapshot != current || closing) continue;
-                        sink.Present(image);
-                        Sent++;
-                        next += sink.Interval;
-                        long wait = next - clock.ElapsedMilliseconds;
-                        if (wait < 0) { Late++; next = clock.ElapsedMilliseconds; }
-                        if (wake.WaitOne(web != null && snapshot == null ? Timeout.Infinite : (int)Math.Max(0,wait)))
-                            next = clock.ElapsedMilliseconds;
                     }
-                    // An opening cancelled before its first frame must never send
-                    // a black frame. Only clear a source that already sent frames.
-                    if (Sent > 0 && !TimedOut && !archive)
+                    finally
                     {
-                        using (var canvas = Graphics.FromImage(image)) canvas.Clear(Color.Transparent);
-                        sink.Present(image);
+                        // Clear an established source even if drawing threw. Never
+                        // retry a driver that threw in Present, stalled, or timed out.
+                        if (Sent > 0 && !presenting && !Failed && !TimedOut && !archive)
+                        {
+                            using (var canvas = Graphics.FromImage(image)) canvas.Clear(Color.Transparent);
+                            sink.Present(image);
+                        }
                     }
                 }
             }

@@ -10,7 +10,7 @@ namespace MadarGraphics
 {
     // Load the installed x64 NDI Tools runtime from Program Files only. No probing
     // the working directory, no bundled vendor code and no initialize on launch.
-    internal sealed class NdiOutput : IFrameSink
+    internal sealed class NdiOutput : IFrameSink, INdiFeedback
     {
         internal static readonly string Runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             @"NDI\NDI 6 Tools\Runtime\Processing.NDI.Lib.x64.dll");
@@ -39,32 +39,50 @@ namespace MadarGraphics
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void Send(IntPtr source,ref Video frame);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void Destroy(IntPtr source);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void Shutdown();
-        private IntPtr library, source, name;
-        private bool initialized;
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr SourceInfo(IntPtr sender);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int CountConnections(IntPtr sender,uint timeout);
+        internal sealed class NdiRuntime : IDisposable
+        {
+            private IntPtr library;
+            private Shutdown shutdown;
+            internal NdiRuntime()
+            {
+                if (!Installed) throw new FileNotFoundException();
+                library = LoadLibraryEx(Runtime,IntPtr.Zero,0x100|0x800);
+                if (library==IntPtr.Zero) throw new DllNotFoundException();
+                try {
+                    var close=Function<Shutdown>("destroy");
+                    if (Function<Init>("initialize")()==0)throw new InvalidOperationException();
+                    shutdown=close;
+                } catch {Dispose();throw;}
+            }
+            internal T Function<T>(string function) where T:class
+            {
+                IntPtr address=GetProcAddress(library,"NDIlib_"+function);
+                if(address==IntPtr.Zero)throw new EntryPointNotFoundException();
+                return (T)(object)Marshal.GetDelegateForFunctionPointer(address,typeof(T));
+            }
+            public void Dispose()
+            {
+                if(shutdown!=null){ shutdown(); shutdown=null; }
+                if(library!=IntPtr.Zero){ FreeLibrary(library); library=IntPtr.Zero; }
+            }
+        }
+        private IntPtr source, name;
         private Send send;
         private Destroy destroy;
-        private Shutdown shutdown;
-        private T Function<T>(string function) where T:class
-        {
-            IntPtr address = GetProcAddress(library,"NDIlib_" + function);
-            if (address == IntPtr.Zero) throw new EntryPointNotFoundException();
-            return (T)(object)Marshal.GetDelegateForFunctionPointer(address,typeof(T));
-        }
+        private NdiRuntime runtime;
         internal NdiOutput(CancellationToken token)
         {
             if (!Installed) throw new FileNotFoundException();
             try
             {
                 token.ThrowIfCancellationRequested();
-                library = LoadLibraryEx(Runtime,IntPtr.Zero,0x100|0x800);
-                if (library == IntPtr.Zero) throw new DllNotFoundException();
-                send = Function<Send>("send_send_video_v2");
-                destroy = Function<Destroy>("send_destroy");
-                shutdown = Function<Shutdown>("destroy");
-                var create = Function<Create>("send_create");
                 token.ThrowIfCancellationRequested();
-                initialized = Function<Init>("initialize")() != 0;
-                if (!initialized) throw new InvalidOperationException();
+                runtime=new NdiRuntime();
+                send=runtime.Function<Send>("send_send_video_v2");
+                destroy=runtime.Function<Destroy>("send_destroy");
+                var create=runtime.Function<Create>("send_create");
                 name = Marshal.StringToHGlobalAnsi("Madar Graphics");
                 var config = new Settings { Name = name };
                 token.ThrowIfCancellationRequested();
@@ -75,6 +93,26 @@ namespace MadarGraphics
             catch { Dispose(); throw; }
         }
         public void Present(Bitmap frame) { SendFrame(frame,source,send); }
+        public void ReadNdiStatus(out string sourceName,out int connections)
+        {
+            // NDIlib_source_t starts with p_ndi_name (UTF-8). Copy before the
+            // next SDK call; never export the source address or enumerate peers.
+            sourceName=""; connections=-1;
+            if (source==IntPtr.Zero) return;
+            var info=runtime.Function<SourceInfo>("send_get_source_name")(source);
+            if (info==IntPtr.Zero) return;
+            var text=Marshal.ReadIntPtr(info);
+            if (text==IntPtr.Zero) return;
+            int size=0;
+            while (size<1024 && Marshal.ReadByte(text,size)!=0) size++;
+            if (size==0 || size==1024) return;
+            var bytes=new byte[size];
+            Marshal.Copy(text,bytes,0,size);
+            var exact=new System.Text.UTF8Encoding(false,true).GetString(bytes);
+            foreach (char c in exact) if (Char.IsControl(c)) return;
+            sourceName=exact;
+            connections=runtime.Function<CountConnections>("send_get_no_connections")(source,0);
+        }
         // The SDK consumes straight BGRA bytes synchronously. Keep the lock for
         // the complete call, with an explicit alpha channel even on clear frames.
         internal static void SendFrame(Bitmap frame,IntPtr source,Send send)
@@ -96,8 +134,7 @@ namespace MadarGraphics
         {
             if (source != IntPtr.Zero) { destroy(source); source = IntPtr.Zero; }
             if (name != IntPtr.Zero) { Marshal.FreeHGlobal(name); name = IntPtr.Zero; }
-            if (initialized) { shutdown(); initialized = false; }
-            if (library != IntPtr.Zero) { FreeLibrary(library); library = IntPtr.Zero; }
+            if(runtime!=null){runtime.Dispose();runtime=null;}
         }
     }
 

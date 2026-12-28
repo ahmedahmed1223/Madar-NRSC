@@ -5,6 +5,32 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { openHistory } from './history.mjs';
+import { frameBytes, latestFrame } from './frames.mjs';
+
+test('PGM monitor samples straight RGBA once per frame without an extra full-sized copy or a queued write', () => {
+  let flush, writes = 0, copies = 0;
+  const pump = latestFrame({
+    on() {}, end() {},
+    write(bytes, done) { writes++; flush = done; assert.equal(bytes.length, frameBytes); },
+  }, () => {});
+  const bitmap = Buffer.alloc(frameBytes);
+  bitmap.set([32, 16, 64, 128, 0], (1920 * 2 + 2) * 4);
+  const image = { getSize: () => ({ width: 1920, height: 1080 }), toBitmap() { copies++; return bitmap; } };
+  assert.equal(pump.monitor(-1), null);
+  pump.paint(image);
+  pump.tick();
+  pump.tick();
+  assert.equal(writes, 1);
+  assert.equal(pump.monitor(-1), null);
+  flush();
+  const result = pump.monitor(-1);
+  assert.equal(result.pixels.length, 384 * 216 * 4);
+  assert.deepEqual([...result.pixels.subarray(0, 8)], [128, 32, 64, 128, 0, 0, 0, 0]);
+  assert.deepEqual(pump.monitor(result.version), { version: result.version });
+  assert.equal(copies, 1);
+  pump.stop();
+  assert.equal(pump.monitor(result.version), null);
+});
 
 // A fake vault keeps payloads in memory. The packaged Windows test exercises real safeStorage.
 function vault() {

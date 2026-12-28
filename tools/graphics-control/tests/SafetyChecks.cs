@@ -15,12 +15,15 @@ namespace MadarGraphics
         {
             public int Sent;
             public volatile bool SeenContent, Cleared;
-            public bool Disposed, FailOnClose;
+            public bool Disposed, FailOnClose, FailOnContent;
             public string Name { get { return "test"; } }
             public int Interval { get { return 40; } }
             public void Present(Bitmap frame) {
                 Sent++;
-                if (frame.GetPixel(0,0).A != 0) SeenContent = true;
+                if (frame.GetPixel(0,0).A != 0) {
+                    SeenContent = true;
+                    if (FailOnContent) throw new InvalidOperationException("Synthetic driver error");
+                }
                 else if (SeenContent) Cleared = true;
             }
             public void Dispose() {

@@ -10,28 +10,57 @@ namespace MadarGraphics
         private static Color Rgb(int rgb) { return Color.FromArgb(255, Color.FromArgb(rgb)); }
         private static readonly Color Ink = Rgb(0x0b121c), Card = Rgb(0x131f2d), Border = Rgb(0x304458),
             Mint = Rgb(0x4ce5cd), Signal = Rgb(0x007888), Red = Rgb(0xff8193), Pale = Rgb(0xabc3d9);
-        private readonly TableLayoutPanel body = Grid(new[] { -100 }, new[] { 54, 48, 0, -63, 54, -37, 33 });
+        private readonly TableLayoutPanel body = Grid(new[] { -31,7,-69 }, new[] { 46,44,0,-63,52,-37,36 });
         internal readonly TableLayoutPanel followBar = Grid(new[] { -100, 155, 155 }, new[] { -100 });
-        private readonly Label heading = Caption("بروفة الجرافيك في مدار"), now = Clock(), counter = Clock(), previewCounter = Clock();
-        private readonly Label mode = Strong("●  بروفة محلية", Mint, 10);
-        private readonly Label status = Caption("استلم النشرة من مدار أو افتح ملف بروفة محفوظًا."), connection = Caption("");
+        private readonly Label heading = Caption("قائمة تشغيل الجرافيك"), now = Clock(), counter = Clock(), previewCounter = Clock();
+        private readonly Label mode = Strong("●  معاينة محلية", Mint, 10);
+        private readonly Label status = Caption("استلم النشرة من مدار أو افتح قائمة تشغيل محفوظة."), connection = Caption("");
         private readonly Label programInfo = Caption(""), previewInfo = Caption(""), queueCount = Caption("ترتيب التشغيل");
-        private readonly Button receive = Action("استلام من مدار"), open = Action("فتح ملف البروفة");
+        private readonly Button receive = Action("استلام برمز"), open = Action("فتح ملف"), fromMadar=Action("من مدار");
         internal readonly Button apply = Action("تطبيق التحديث"), disconnect = Action("قطع الاتصال");
-        internal readonly Button previous = Action("السابق  ↑"), next = Action("التالي  ↓"), replay = Action("معاينة");
+        internal readonly Button previous = Action("السابق"), next = Action("التالي"), replay = Action("معاينة");
         internal readonly Button take = Action("دخول  TAKE"), sequence = Action("تتابع الخبر"), remove = Action("خروج  OUT"), stop = Action("إيقاف الكل   Esc");
-        private readonly Button edit = Action("تحديث النص");
+        private readonly Button edit = Action("كل الحقول");
         private readonly Label destination = Caption("");
-        internal readonly ListBox queue = Rows("ترتيب تشغيل العناصر"), layers = Rows("حالة طبقات البروفة");
+        internal readonly ListBox queue = Rows("ترتيب تشغيل العناصر"), layers = Rows("حالة الطبقات");
         internal readonly TextBox search = new TextBox { AccessibleName = "بحث في القائمة", Dock = DockStyle.Fill,
             BackColor = Ink, ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(5, 8, 5, 0) };
-        private readonly ComboBox screens = new ComboBox { AccessibleName = "شاشة البروفة", Dock = DockStyle.Fill,
+        private readonly ComboBox screens = new ComboBox { AccessibleName = "شاشة المعاينة", Dock = DockStyle.Fill,
             DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Card, ForeColor = Color.White, Margin = new Padding(4, 10, 4, 0) };
         private readonly Surface program = new Surface(), preview = new Surface();
 
         private sealed class Surface : Panel
         {
+            private Bitmap background;
+            private int cached=-1;
+            internal string PaintWarning;
             public Surface() { DoubleBuffered = ResizeRedraw = true; BackColor = Ink; Dock = DockStyle.Fill; Margin = Padding.Empty; }
+            internal void PaintBackdrop(Graphics g,Rectangle frame,int style)
+            {
+                if (background==null || cached!=style || background.Size!=frame.Size)
+                {
+                    if (background!=null) { background.Dispose(); background=null; }
+                    cached=-1;
+                    background=new Bitmap(frame.Width,frame.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                    using (var bg=Graphics.FromImage(background))
+                    {
+                        bg.Clear(style==1 ? Color.Black : style==2 ? Rgb(0xbfc7d0) : Rgb(0x202a35));
+                        if (style==3) Landscape(bg,new Rectangle(Point.Empty,frame.Size),false);
+                        if (style==0)
+                            using(var brush=new SolidBrush(Rgb(0x171e27)))
+                                for (int y=0;y<frame.Height;y+=14)
+                                    for(int x=(y/14)%2*14;x<frame.Width;x+=28)
+                                        bg.FillRectangle(brush,x,y,14,14);
+                    }
+                    cached=style;
+                }
+                g.DrawImageUnscaled(background,frame.Location);
+            }
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && background!=null) { background.Dispose(); background=null; }
+                base.Dispose(disposing);
+            }
         }
 
         private static ListBox Rows(string name)
@@ -65,17 +94,6 @@ namespace MadarGraphics
             return label;
         }
 
-        private sealed class OperatorButton : Button
-        {
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                if (Enabled) { base.OnPaint(e); return; }
-                e.Graphics.Clear(Card);
-                TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,Rgb(0x8da4bc),
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.RightToLeft);
-            }
-        }
-
         private static Button Action(string text)
         {
             var button = new OperatorButton { Text = text, Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat, ForeColor = Color.White,
@@ -103,13 +121,15 @@ namespace MadarGraphics
         private TableLayoutPanel Monitor(bool outputPane)
         {
             Color color = outputPane ? Red : Mint;
-            var panel = Grid(new[] { -100 }, new[] { 38, -100 });
-            panel.Margin = outputPane ? new Padding(0, 0, 7, 0) : new Padding(7, 0, 0, 0);
+            var panel = Grid(new[] { -100 }, new[] { 33, -100 });
+            panel.RightToLeft=RightToLeft.Yes;
             panel.BackColor = outputPane ? Rgb(0x893848) : Rgb(0x118b82);
-            panel.Padding = new Padding(1);
-            var strip = Grid(new[] { 155, -100, 105 }, new[] { -100 });
+            panel.Padding = new Padding(1,3,1,1);
+            var strip = Grid(new[] { 103, -100, 93 }, new[] { -100 });
             strip.BackColor = Card;
-            strip.Controls.Add(Strong(outputPane ? "● الخرج  PROGRAM" : "◉ المعاينة  PREVIEW", color, 10), 0, 0);
+            var title=Strong(outputPane ? "الخرج PGM" : "المعاينة PVW",color,9);
+            title.Margin=new Padding(3,0,3,0);
+            strip.Controls.Add(title,0,0);
             strip.Controls.Add(outputPane ? programInfo : previewInfo, 1, 0);
             strip.Controls.Add(outputPane ? counter : previewCounter, 2, 0);
             panel.Controls.Add(strip, 0, 0);
@@ -120,9 +140,15 @@ namespace MadarGraphics
             return panel;
         }
 
+        private void FullRow(Control control, int row)
+        {
+            body.Controls.Add(control,0,row);
+            body.SetColumnSpan(control,3);
+        }
+
         private void BuildLayout()
         {
-            Text = "مدار | كنترول الجرافيك · بروفة محلية";
+            Text = "مدار | كنترول الجرافيك · معاينة محلية";
             Font = new Font("Segoe UI", 10F);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96,96);
@@ -130,31 +156,56 @@ namespace MadarGraphics
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Ink;
             ForeColor = Color.White;
-            Padding = new Padding(16,0,16,0);
+            Padding = new Padding(8,0,8,0);
             MinimumSize = new Size(940, 630);
             Size = new Size(Math.Min(1440, Screen.PrimaryScreen.WorkingArea.Width), Math.Min(920, Screen.PrimaryScreen.WorkingArea.Height));
             KeyPreview = true;
             Controls.Add(body);
-            var header = Grid(new[] { 68, -100, 110, 133, 85, 108, 92, 135, 114 }, new[] { -100 });
+            var widths=new[] { 58,-100,108,83,69,91,85,74,73,84,96 };
+            var header = Grid(widths,new[] { -100 });
+            header.SizeChanged+=delegate {
+                // Share surplus space with action labels while leaving the clock
+                // readable at the smallest size. Preserve Windows DPI scaling.
+                float scale=header.ClientSize.Height/46f;
+                if (scale<=0) return;
+                int extra=(int)Math.Min(28*scale,Math.Max(0,header.ClientSize.Width-908*scale)/8);
+                header.SuspendLayout();
+                for(int i=3;i<widths.Length;++i)
+                    header.ColumnStyles[i].Width=(float)Math.Floor(widths[i]*scale)+extra;
+                header.ResumeLayout();
+            };
             header.BackColor = Rgb(0x0e2235);
-            header.Controls.Add(Strong("مدار", Color.White, 18), 0, 0);
-            header.Controls.Add(Strong("كنترول الجرافيك", Color.White, 11), 1, 0);
+            var brand=Strong("مدار",Mint,15);
+            brand.Margin=mode.Margin=now.Margin=new Padding(4,0,4,0);
+            header.Controls.Add(brand, 0, 0);
+            header.Controls.Add(now, 1, 0);
             header.Controls.Add(mode, 2, 0);
+            outputs.Text="المخارج";
+            outputs.AccessibleName="المخارج والفحص";
             header.Controls.Add(outputs, 3, 0);
             header.Controls.Add(playlist, 4, 0);
             header.Controls.Add(deviceSettings, 5, 0);
-            open.Text = "فتح ملف";
-            header.Controls.Add(open, 6, 0);
-            header.Controls.Add(localLibrary, 7, 0);
-            receive.Text = "استلام برمز";
-            header.Controls.Add(receive, 8, 0);
-            body.Controls.Add(header, 0, 0);
+            header.Controls.Add(fromMadar, 6, 0);
+            header.Controls.Add(open, 7, 0);
+            localLibrary.Text="المكتبة";
+            localLibrary.AccessibleName="حفظ وفتح محلي";
+            header.Controls.Add(localLibrary, 8, 0);
+            header.Controls.Add(receive, 9, 0);
+            header.Controls.Add(operatorSettings,10,0);
+            foreach (Control b in header.Controls)
+                if (b is Button) b.Margin=new Padding(3,5,3,5);
+            FullRow(header,0);
 
-            var context = Grid(new[] { -100, 100, 280, 112, 140 }, new[] { -100 });
-            heading.Font = new Font(Font.FontFamily, 13F, FontStyle.Bold);
+            var context = Grid(new[] { -100, 178, 98, 217, 118 }, new[] { -100 });
+            heading.Font = new Font(Font.FontFamily, 11F, FontStyle.Bold);
+            heading.Margin = new Padding(8,7,8,7);
             heading.ForeColor = Color.White;
             context.Controls.Add(heading, 0, 0);
-            context.Controls.Add(Caption("مكان العرض"), 1, 0);
+            workMode.DropDownWidth=250;
+            context.Controls.Add(workMode, 1, 0);
+            context.Controls.Add(Caption("مكان العرض"), 2, 0);
+            screens.DropDownWidth=350;
+            DarkList(screens);
             screens.Items.Add("داخل المعاينة فقط");
             for (int i = 0; i < displays.Length; ++i)
                 screens.Items.Add("شاشة " + (i+1) + (displays[i].Primary ? " · نافذة شفافة صغيرة" : " · شفافة بملء الشاشة"));
@@ -164,71 +215,99 @@ namespace MadarGraphics
             place.Padding = new Padding(0,10,0,0);
             place.Controls.Add(screens);
             place.Controls.Add(destination);
-            context.Controls.Add(place, 2, 0);
-            context.Controls.Add(now, 3, 0);
+            context.Controls.Add(place, 3, 0);
             context.Controls.Add(repeat, 4, 0);
             AddOgrafLauncher(context);
-            body.Controls.Add(context, 0, 1);
+            FullRow(context,1);
             followBar.Controls.Add(connection, 0, 0);
             followBar.Controls.Add(apply, 1, 0);
             followBar.Controls.Add(disconnect, 2, 0);
             followBar.Visible = false;
-            body.Controls.Add(followBar, 0, 2);
+            FullRow(followBar,2);
+            pair.RightToLeft=RightToLeft.No;
             pair.Controls.Add(Monitor(true), 0, 0);
-            pair.Controls.Add(Monitor(false), 1, 0);
-            body.Controls.Add(pair, 0, 3);
-            var controls = Grid(new[] { 82, 82, 88, 114, 111, 113, 112, -100, 146 }, new[] { -100 });
+            pair.Controls.Add(Monitor(false), 2, 0);
+            body.Controls.Add(pair, 2, 3);
+            var controls = Grid(new[] { -14,-18,-16,-16,-16,-20 }, new[] { -100 });
             Accent(take, Signal); Accent(apply, Signal); Accent(stop, Rgb(0xb23551));
+            remove.FlatAppearance.BorderColor=Rgb(0x944756);
+            remove.ForeColor=Red;
+            remove.AccessibleName="قطع فوري للطبقة المحددة";
+            animateOut.AccessibleName="خروج بحركة للطبقة المحددة";
             int column = 0;
-            foreach (Button b in new[] { previous, next, replay, take, edit, sequence, remove }) controls.Controls.Add(b, column++, 0);
-            controls.Controls.Add(stop, 8, 0);
-            body.Controls.Add(controls, 0, 4);
-            var tables = Grid(new[] { -74,-26 }, new[] { -100 });
-            var list = Grid(new[] { -100 }, new[] { 44,-100 });
+            foreach (Button b in new[] { replay, take, sequence, animateOut, remove, stop }) controls.Controls.Add(b,column++,0);
+            var compactFont=new Font(Font.FontFamily,9F);
+            controls.Disposed+=delegate{compactFont.Dispose();};
+            controls.SizeChanged+=delegate{ controls.Font=controls.ClientSize.Width<685?compactFont:Font; };
+            body.Controls.Add(controls, 2, 4);
+            var tables = Grid(new[] { -56,-44 }, new[] { -100 });
+            var list = Grid(new[] { -100 }, new[] { 33,37,37,-100,45 });
             list.BackColor = Card;
-            list.Margin = new Padding(0,0,7,0);
-            var tools = Grid(new[] { -100, 206, 94, 152 }, new[] { -100 });
+            var tools = Grid(new[] { 61, -100 }, new[] { -100 });
             queueCount.Font = new Font(Font, FontStyle.Bold);
             queueCount.ForeColor = Color.White;
-            tools.Controls.Add(queueCount,0,0);
-            tools.Controls.Add(workMode,1,0);
-            tools.Controls.Add(Caption("بحث"),2,0);
-            tools.Controls.Add(search,3,0);
-            list.Controls.Add(tools,0,0);
-            list.Controls.Add(queue,0,1);
-            tables.Controls.Add(list,0,0);
-            var stack = Grid(new[] { -100 }, new[] { 44,-100 });
+            list.Controls.Add(queueCount,0,0);
+            list.Controls.Add(BuildPlaylistTabs(),0,1);
+            tools.Controls.Add(Caption("بحث"),0,0);
+            search.Margin=new Padding(7,4,4,0);
+            tools.Controls.Add(search,1,0);
+            list.Controls.Add(tools,0,2);
+            queue.ItemHeight=58;
+            list.Controls.Add(queue,0,3);
+            var step=Grid(new[]{-50,-50},new[]{-100});
+            step.Controls.Add(previous,0,0);
+            step.Controls.Add(next,1,0);
+            list.Controls.Add(step,0,4);
+            body.Controls.Add(list,0,3);
+            body.SetRowSpan(list,3);
+            tables.Controls.Add(BuildInlinePreview(),0,0);
+            var stack = Grid(new[] { -100 }, new[] { 39,-100 });
             stack.BackColor = Card;
-            stack.Margin = new Padding(7,0,0,0);
-            var layerBar = Grid(new[] { -100, 112 }, new[] { -100 });
-            layerBar.Controls.Add(layerTools,0,0);
+            stack.Margin = new Padding(0,0,7,0);
+            var layerBar = Grid(new[] { -100, 119 }, new[] { -100 });
+            layerBar.Controls.Add(Strong("الطبقات",Color.White,10),0,0);
+            layerTools.Margin=new Padding(4,3,4,3);
+            layerBar.Controls.Add(layerTools,1,0);
             layerTools.Click += delegate { LayerPanel(); };
             layers.DoubleClick += delegate { LayerPanel(); };
             layers.KeyDown += delegate(object sender, KeyEventArgs e) {
                 if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; LayerPanel(); }
             };
-            layerBar.Controls.Add(animateOut,1,0);
             animateOut.Click += delegate { AnimatedExit(); };
             stack.Controls.Add(layerBar,0,0);
+            layers.ItemHeight=34;
             stack.Controls.Add(layers,0,1);
             tables.Controls.Add(stack,1,0);
-            body.Controls.Add(tables,0,5);
-            var footer = Grid(new[] { -100, 235, 290, 105 }, new[] { -100 });
+            body.Controls.Add(tables,2,5);
+            var footer = Grid(new[] { -50,-20,-30,105 }, new[] { -100 });
             footer.Controls.Add(status,0,0);
             footer.Controls.Add(continuity,1,0);
             footer.Controls.Add(outputIndicator,2,0);
             layoutButton.Margin = new Padding(3,2,3,2);
             layoutButton.Click += delegate { EditLayout(); };
             footer.Controls.Add(layoutButton,3,0);
-            body.Controls.Add(footer,0,6);
+            FullRow(footer,6);
+            SetupDividers();
             RestoreLayout();
             queue.DrawItem += DrawQueue;
             layers.DrawItem += DrawLayer;
         }
 
-        private void Cell(Graphics g, string text, Rectangle rect, Color color, bool center)
+        private void DarkList(ComboBox box)
         {
-            TextRenderer.DrawText(g, text, Font, rect, color, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis |
+            box.DrawMode=DrawMode.OwnerDrawFixed;
+            box.DrawItem+=delegate(object sender,DrawItemEventArgs e) {
+                if(e.Index<0)return;
+                bool highlighted=(e.State & DrawItemState.Selected)!=0;
+                using(var fill=new SolidBrush(highlighted?Signal:Ink))e.Graphics.FillRectangle(fill,e.Bounds);
+                Cell(e.Graphics,box.GetItemText(box.Items[e.Index]),e.Bounds,box.Enabled?Color.White:Pale,false);
+                e.DrawFocusRectangle();
+            };
+        }
+
+        private void Cell(Graphics g, string text, Rectangle rect, Color color, bool center,Font face=null)
+        {
+            TextRenderer.DrawText(g, text, face ?? Font, rect, color, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis |
                 TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.RightToLeft |
                 (center ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Right));
         }
@@ -252,7 +331,7 @@ namespace MadarGraphics
 
         private void DrawQueue(object sender, DrawItemEventArgs e)
         {
-            if (e.Index < 0 || e.Index >= queue.Items.Count) return;
+            if (e.Index < 0 || e.Index >= queue.Items.Count || e.Bounds.Bottom<=0 || e.Bounds.Top>=queue.ClientSize.Height) return;
             var entry = (Entry)queue.Items[e.Index];
             var cue = entry.Cue;
             bool chosen = entry == Selection;
@@ -260,14 +339,23 @@ namespace MadarGraphics
             bool live = run != null;
             PaintRow(e,chosen);
             var b = e.Bounds;
-            int x = 90, y = b.Y, h = b.Height;
-            Chip(e.Graphics,b,live ? run.Hidden ? "مخفيّ" : "الخرج" : chosen ? "معاينة" : completed.Contains(cue) ? "انتهى" : "جاهز",live ? Red : chosen ? Mint : Pale);
-            Cell(e.Graphics,cue.Duration == 0 ? "مستمر" : TimeLabel(cue.Duration),new Rectangle(x,y,86,h),Color.White,true);
-            Cell(e.Graphics,"طبقة " + cue.Layer,new Rectangle(x+88,y,66,h),Pale,true);
-            int split = (b.Width - 300) * 3 / 5;
-            Cell(e.Graphics,LabelOf(cue,live ? run.Values : chosen ? draft : null),new Rectangle(250,y,split,h),Color.White,false);
-            Cell(e.Graphics,entry.Story.Title,new Rectangle(255+split,y,b.Width-305-split,h),Color.White,false);
-            Cell(e.Graphics,entry.Number.ToString("00"),new Rectangle(b.Width-48,y,42,h),Pale,true);
+            int y=b.Y, h=b.Height/2;
+            System.Collections.Generic.Dictionary<string,string> pending=null;
+            if(!AutomaticPreview) pendingText.TryGetValue(entry,out pending);
+            var values=live ? run.Values : chosen ? draft : pending;
+            var label=LabelOf(cue,values);
+            if (label.StartsWith(cue.Title+" · ",StringComparison.Ordinal)) label=label.Substring(cue.Title.Length+3);
+            Cell(e.Graphics,entry.Number.ToString("00"),new Rectangle(b.Width-39,y,31,h),Pale,true);
+            Cell(e.Graphics,label,new Rectangle(82,y,b.Width-121,h),Color.White,false,headlineFont);
+            Cell(e.Graphics,TimeLabelOrHold(cue),new Rectangle(4,y,79,h),Pale,true);
+            Cell(e.Graphics,"طبقة "+cue.Layer+"  ·  "+entry.Story.Title,new Rectangle(85,y+h,b.Width-96,h),Pale,false);
+            Cell(e.Graphics,live ? LayerBadge(run,clock.ElapsedMilliseconds) : chosen ? "معاينة" : pending!=null ? "مسودة" : completed.Contains(cue) ? "انتهى" : "جاهز",
+                new Rectangle(5,y+h,77,h),live?Red:chosen || pending!=null?Mint:Pale,true);
+        }
+
+        private static string TimeLabelOrHold(Cue cue)
+        {
+            return cue.Duration==0?"مستمر":TimeLabel(cue.Duration);
         }
 
         private void DrawLayer(object sender, DrawItemEventArgs e)
@@ -325,27 +413,42 @@ namespace MadarGraphics
             finally { g.Restore(state); }
         }
 
-        private void PaintMonitor(Graphics g, Rectangle rect, bool isProgram)
+        private void PaintMonitor(Graphics g, Rectangle rect, bool isProgram,Surface surface=null)
         {
             if (rect.Width < 2 || rect.Height < 2) return;
+            var panel=surface ?? (isProgram?program:preview);
             try
             {
                 int w = Math.Min(rect.Width, rect.Height*16/9), h = Math.Min(rect.Height, rect.Width*9/16);
                 var frame = new Rectangle((rect.Width-w)/2,(rect.Height-h)/2,w,h);
                 if (isProgram ? !Active : Selected == null)
                 {
-                    Cell(g,isProgram ? "الخرج المحلي متوقف" : "اختر عنصرًا من ترتيب التشغيل",rect,Pale,true);
+                    Cell(g,isProgram ? "الخرج المحلي متوقف" : entries.Count==0 ? "افتح ملفًا أو استلم قائمة من مدار" :
+                        search.TextLength>0 ? "لا نتائج · غيّر عبارة البحث" : "اختر عنصرًا من ترتيب التشغيل",rect,Pale,true);
                     return;
                 }
-                Landscape(g,frame,isProgram);
+                if (frame.Width==0 || frame.Height==0) return;
+                panel.PaintBackdrop(g,frame,backdrop);
                 if (isProgram) DrawBatch(g,frame,clock.ElapsedMilliseconds);
                 else if (Chasing) DrawTimecodePreview(g,frame);
                 else Renderer.Draw(g,frame,Selected.Doc,PreviewValues(),previewClock.IsRunning ? previewClock.ElapsedMilliseconds : 1000);
+                if (safeGuide)
+                    using (var pen=new Pen(Color.FromArgb(140,Color.White)) { DashStyle=DashStyle.Dash })
+                        g.DrawRectangle(pen,Rectangle.Inflate(frame,-frame.Width/10,-frame.Height/10));
+                if (panel.PaintWarning!=null)
+                {
+                    if (status.Text==panel.PaintWarning) status.Text="عادت صورة المراقبة.";
+                    panel.PaintWarning=null;
+                }
             }
             catch (Exception)
             {
-                if (isProgram) FailedPlayback();
-                else status.Text = "تعذّرت معاينة العنصر. تحقّق من القالب.";
+                // These are confidence monitors. A failed UI repaint cannot clear
+                // a running scene or disarm an output. Output faults remain in TickPlayback.
+                panel.PaintWarning=!isProgram ? "تعذّرت معاينة العنصر. تحقّق من القالب." :
+                    panel==program ? "تعذّر رسم شاشة المراقبة. تحقّق من المخرج." :
+                    "تعذّر رسم شاشة المراقبة المنفصلة. تحقّق من المخرج.";
+                status.Text=panel.PaintWarning;
             }
         }
     }

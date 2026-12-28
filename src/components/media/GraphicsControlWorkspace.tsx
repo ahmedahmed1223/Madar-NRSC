@@ -56,7 +56,7 @@ function StationRundown({ station, scope, user }: { station: string; scope: stri
       <h1 className="flex items-center gap-2 text-xl font-bold sm:text-2xl">
         <MonitorPlay aria-hidden size={22} className="text-blue-700" />كنترول النشرات
       </h1>
-      <Badge variant="primary">بروفة فقط</Badge>
+      <Badge variant="primary">معاينة محلية خارج الهواء</Badge>
       <p className="text-xs leading-5 text-slate-600">راجع الجرافيك وسلّمه للمشغّل. لا يبدأ البث من هذه الصفحة.</p>
     </header>
     <div className={'grid min-w-0 grid-cols-1 items-start gap-3 ' + (devices ? '@min-[56rem]/desk:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]' : '')}>

@@ -9,7 +9,8 @@ namespace MadarGraphics
         private readonly Button outputs = Action("المخارج والفحص"), playlist = Action("قائمتي");
         private readonly Label outputIndicator = Caption("المخارج الاختيارية متوقفة");
         private FrameOutput feed;
-        private bool ready, physical, blocked;
+        private ClassicLink deviceLink;
+        private bool ready, physical, blocked, scanningDevices;
         private readonly System.Diagnostics.Stopwatch armed = new System.Diagnostics.Stopwatch();
         private bool CanArm { get { return !OgrafRunning && !AutomaticPreview && entries.Count > 0 && Allowed && !ConnectionOffline && (session == null || session.Following); } }
         private readonly Timer outputHealth = new Timer { Interval = 400 };
@@ -44,6 +45,11 @@ namespace MadarGraphics
         {
             PushChannels();
             if (feed == null) return;
+            if (deviceLink != null)
+            {
+                deviceLink.Publish(feed,Active ? running.ToArray() : new Run[0],clock.ElapsedMilliseconds);
+                return;
+            }
             if (!Active) { feed.Publish(null,0); return; }
             Run[] runs = running.ToArray();
             feed.Publish(delegate(Graphics g, Rectangle bounds, long ms) {
@@ -53,6 +59,7 @@ namespace MadarGraphics
 
         private void CloseOutput()
         {
+            ndiReturn.Dispose();
             outputHealth.Stop();
             if (feed != null) feed.Dispose();
             // The native worker can return promptly yet fail to disable the device.
@@ -60,20 +67,22 @@ namespace MadarGraphics
             if (feed != null && (feed.TimedOut || (physical && feed.Failed))) blocked = true;
             bool failed = feed != null && feed.Failed;
             feed = null;
+            deviceLink = null;
             physical = ready = false;
             armed.Reset();
-            mode.Text = blocked ? "افحص الجهاز" : "●  بروفة محلية";
+            mode.Text = blocked ? "افحص الجهاز" : "●  معاينة محلية";
             mode.ForeColor = blocked ? Red : Mint;
             outputIndicator.Text = blocked ? "افحص المخرج قبل إعادة تشغيل البرنامج" :
                 failed ? "تعذّر تشغيل المخرج المحلي" : "المخارج الاختيارية متوقفة";
             outputIndicator.ForeColor = blocked || failed ? Red : Pale;
         }
 
-        private void StartOutput(Func<System.Threading.CancellationToken,IFrameSink> factory, bool device)
+        private void StartOutput(Func<System.Threading.CancellationToken,IFrameSink> factory, bool device, ClassicLink link=null)
         {
             if (blocked || feed != null || Active || (device && !CanArm)) return;
             screens.SelectedIndex = 0;
-            feed = new FrameOutput(factory);
+            deviceLink = link;
+            feed = link == null ? new FrameOutput(factory) : new FrameOutput(link.Relay);
             Audit(device?"external_requested":"browser_requested");
             physical = device;
             if (device) armed.Restart();
@@ -155,7 +164,7 @@ namespace MadarGraphics
                     bool idle = !blocked && feed == null && !Active;
                     web.Enabled = idle;
                     ndi.Enabled = idle && NdiOutput.Installed && CanArm;
-                    scan.Enabled = idle && SdiOutput.Installed;
+                    scan.Enabled = idle && !scanningDevices && SdiOutput.Installed;
                     key.Enabled = cards.Enabled = scan.Enabled;
                     sdi.Enabled = scan.Enabled && cards.SelectedIndex >= 0 && CanArm;
                     off.Enabled = feed != null;
@@ -169,17 +178,32 @@ namespace MadarGraphics
                     hint.Text = "أضف الرابط كمصدر متصفّح على الجهاز نفسه بأبعاد 1920 × 1080. ينتهي الرابط عند فصل المخرج.";
                     refreshPanel();
                 };
-                scan.Click += delegate {
+                scan.Click += async delegate {
+                    if (scanningDevices || !scan.Enabled) return;
+                    scanningDevices=true;
+                    bool keyed=key.Checked;
                     cards.Items.Clear();
+                    hint.Text="جارٍ فحص أجهزة DeckLink دون تفعيل الخرج…";
+                    refreshPanel();
                     try
                     {
-                        cards.Items.AddRange(SdiOutput.Available(key.Checked));
+                        var available=await System.Threading.Tasks.Task.Run(()=>SdiOutput.Available(keyed));
+                        if (dialog.IsDisposed || !dialog.Visible || key.Checked!=keyed || feed!=null) return;
+                        cards.Items.AddRange(available);
                         hint.Text = cards.Items.Count == 0 ? "لم يُعثر على مخرج SDI خالٍ يدعم النمط المطلوب." : "اختر الجهاز بالاسم والمعرّف. لم يبدأ إرسال أي صورة.";
                     }
-                    catch (Exception) { hint.Text = "فشل فحص الأجهزة. تحقّق من إصدار Desktop Video وإعدادات البطاقة."; }
+                    catch (Exception) {
+                        if (!dialog.IsDisposed && dialog.Visible && feed==null)
+                            hint.Text = "فشل فحص الأجهزة. تحقّق من إصدار Desktop Video وإعدادات البطاقة.";
+                    }
+                    finally
+                    {
+                        scanningDevices=false;
+                        if (!dialog.IsDisposed && dialog.Visible) refreshPanel();
+                    }
                 };
                 ndi.Click += delegate {
-                    if (ConfirmOutput(dialog,"سيصبح مصدر Madar Graphics متاحًا عبر شبكة NDI فورًا.")) StartOutput(token => new PhysicalOutput(()=>new NdiOutput(token)),true);
+                    if (ConfirmOutput(dialog,"سيصبح مصدر Madar Graphics متاحًا عبر شبكة NDI فورًا.")) StartOutput(null,true,new ClassicLink("",false));
                     refreshPanel();
                 };
                 sdi.Click += delegate {
@@ -188,7 +212,7 @@ namespace MadarGraphics
                     string warning = keyed ? "سيُفعّل مخرجا DeckLink للصورة وقناع الشفافية فورًا. تأكّد من عزل المنفذين." :
                         "سيبدأ إخراج صورة سوداء كاملة على منفذ DeckLink المحدّد فورًا.";
                     if (target != null && ConfirmOutput(dialog,warning+"\n"+target))
-                        StartOutput(token => new PhysicalOutput(()=>new SdiOutput(target,token,keyed)),true);
+                        StartOutput(null,true,new ClassicLink(target,keyed));
                     refreshPanel();
                 };
                 off.Click += delegate { CloseOutput(); RefreshControls(); refreshPanel(); };

@@ -17,6 +17,8 @@ namespace MadarGraphics
                 window.Show();
                 window.LoadShow(Show.Read(sample));
                 Application.DoEvents();
+                window.CheckInlineDraft();
+                window.CheckMonitorIsolation();
                 window.CheckLayerTools();
                 window.LoadShow(Show.Read(Path.Combine(Path.GetDirectoryName(sample),"studio.madar.json")));
                 window.CheckRowFocus();
@@ -28,6 +30,66 @@ namespace MadarGraphics
 
     public sealed partial class ControlWindow
     {
+        internal void CheckMonitorIsolation()
+        {
+            StartConfirmed(new List<Cue>{Selected},false,null,Renderer.Range(Selected.Doc));
+            var original=running[0];
+            using (var separate=new Surface())
+            using (var bitmap=new Bitmap(320,180))
+            {
+                var rect=new Rectangle(Point.Empty,bitmap.Size);
+                var lost=Graphics.FromImage(bitmap);
+                lost.Dispose();
+                foreach(var panel in new[]{separate,program,preview})
+                {
+                    PaintMonitor(lost,rect,panel!=preview,panel);
+                    SafetyChecks.Assert(Active && RunningCount==1 && running[0]==original && clock.IsRunning &&
+                        status.Text.Contains("تعذّر"),"Monitor paint failure interrupted playback or failed silently");
+                    using (var fresh=Graphics.FromImage(bitmap))
+                    {
+                        fresh.Clear(Color.Transparent);
+                        PaintMonitor(fresh,rect,panel!=preview,panel);
+                        SafetyChecks.Assert(bitmap.GetPixel(0,0).A==255,"Monitor failed to repaint");
+                    }
+                }
+            }
+            StopPlayback("done");
+            Console.WriteLine("PASS main, detached and preview monitor drawing failures leave playback active and recover on repaint.");
+        }
+        internal void CheckInlineDraft()
+        {
+            SafetyChecks.Assert(inlineDraft.Text=="مريم" && inlineDraft.Enabled,"Preview did not follow selection");
+            inlineDraft.Text="";
+            RefreshControls();
+            SafetyChecks.Assert(!take.Enabled && !sequence.Enabled && !edit.Enabled && fieldHelp.Text.Contains("مطلوب"),
+                "Empty required field permitted a stale TAKE or lacked guidance");
+            inlineDraft.Text="سلمى";
+            SafetyChecks.Assert(draft["guest"]=="سلمى" && take.Enabled && !Active && Selected.Values["guest"]=="مريم" &&
+                !fieldHelp.Text.Contains("مطلوب"),
+                "Inline edit changed the original or started playback");
+            search.Text="غير موجود في التجربة";
+            SafetyChecks.Assert(Selection==null && draft==null && !take.Enabled,"Filtering left a stale TAKE");
+            search.Clear();
+            SafetyChecks.Assert(draft["guest"]=="سلمى" && inlineDraft.Text=="سلمى","Draft lost after search");
+            next.PerformClick();
+            SafetyChecks.Assert(draft==null && inlineDraft.Text=="عمر","Draft leaked into another entry");
+            previous.PerformClick();
+            SafetyChecks.Assert(draft["guest"]=="سلمى" && inlineDraft.Text=="سلمى" && !Active,"Draft lost on return");
+            var prior=loaded;
+            LoadShow(prior);
+            SafetyChecks.Assert(draft==null && inlineDraft.Text=="مريم","Reload retained stale draft");
+            inlineDraft.Text="سلمى";
+            ExerciseDialog(()=>take.PerformClick(),dialog=>{
+                SafetyChecks.Assert(FindControl(dialog,c=>c is TextBox).Text.Contains("سلمى"),"Review ignored inline preview");
+                ((Button)FindControl(dialog,c=>c.Text=="تأكيد الدخول")).PerformClick();
+            });
+            inlineDraft.Text="هبة";
+            SafetyChecks.Assert(Active && running[0].Values["guest"]=="سلمى" && draft["guest"]=="هبة","Live text changed without approval");
+            inlineReset.PerformClick();
+            SafetyChecks.Assert(inlineDraft.Text=="سلمى" && !take.Enabled && draft==null,"Reset lost current on-screen text");
+            StopPlayback("done");
+            SafetyChecks.Assert(inlineDraft.Text=="مريم","Preview retained expired overlay");
+        }
         private static bool HasInk(Run item,long time)
         {
             using (var buffer = new Bitmap(320,180))

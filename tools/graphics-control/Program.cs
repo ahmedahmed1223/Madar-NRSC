@@ -147,6 +147,8 @@ namespace MadarGraphics {
     static class Program {
         [STAThread]
         static int Main(string[] args) {
+            if (args.Length==1 && args[0]=="--ndi-monitor") return ControlWindow.RunReturnMonitor();
+            if (args.Length==1 && args[0]=="--classic-output") return ControlWindow.RunClassicOutput();
             if (args.Length>0 && args[0]=="--ograf-output")
                 return args.Length==1 ? ControlWindow.RunOgrafOutput() : 2;
             if (args.Length==2 && args[0]=="--validate") {
@@ -154,14 +156,22 @@ namespace MadarGraphics {
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            using (var instance = OperatorInstance.Open()) {
+            if (!instance.First) {
+                instance.Reveal();
+                if (args.Length!=0) MessageBox.Show("الكنترول مفتوح بالفعل. اختر فتح ملف من نافذته بعد مراجعة الخرج الحالي.", "مدار جرافيك");
+                return 0;
+            }
             using (var housekeeping = new TemporaryFiles(DeviceProfile.DefaultPath))
             using (var form = new ControlWindow(DeviceProfile.DefaultPath)) {
+                form.EnableOperatorTray(instance);
                 form.EnableJournal(Path.GetDirectoryName(DeviceProfile.DefaultPath));
                 if (args.Length==1) {
                     try { form.LoadShow(Show.Read(args[0])); }
                     catch { MessageBox.Show("تعذر فتح الحزمة. تحقق من الملف وإصداره.", "مدار جرافيك"); }
                 }
                 Application.Run(form);
+            }
             }
             return 0;
         }

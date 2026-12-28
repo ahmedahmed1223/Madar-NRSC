@@ -156,7 +156,7 @@ export function OgrafInstancesEditor({ items, onChange, context, type, programId
     ografEditorialValuesMatch({ mode: 'static', values: primaryCue.values }, primaryFields, true));
   const sequence = !error && readiness === 'complete' && (primaryReady
     ? <OgrafSequence items={items} primary={primaryCue ?? undefined} definitions={definitions} />
-    : <p>تحقّق من حقول القالب الأساسي وتوقيته قبل بروفة التتابع.</p>);
+    : <p>تحقّق من حقول القالب الأساسي وتوقيته قبل معاينة التتابع.</p>);
   const rows = selected &&
       <ol className="max-h-72 space-y-1 overflow-y-auto">
         {items.map((item, i) => {

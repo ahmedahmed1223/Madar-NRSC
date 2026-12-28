@@ -1,10 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, safeStorage, Tray } from 'electron';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { startRehearsal } from './rehearsal-runtime.mjs';
+import { maxPlaylists, startRehearsal } from './rehearsal-runtime.mjs';
 import { latestFrame } from './frames.mjs';
 import { openHistory } from './history.mjs';
 
@@ -20,6 +20,7 @@ app.commandLine.appendSwitch('disable-component-update');
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
 let launcher, chosen, busy = false, running, history;
+let closeToTray = true;
 const controllers = new WeakMap();
 const journals = new WeakMap();
 function reject(event) { event.preventDefault(); }
@@ -42,17 +43,61 @@ function fromLauncher(event) {
     event.senderFrame === launcher.webContents.mainFrame && event.senderFrame.url === home && !busy && !running;
 }
 
-async function run(archive, expected) {
+function operatorTray(restore, end) {
+  const icon = nativeImage.createFromPath(join(root, 'MadarGraphics.ico'));
+  if (icon.isEmpty()) throw Error('Missing application icon');
+  const tray = new Tray(icon);
+  try {
+    tray.setToolTip('مدار • كنترول OGraf | راجع حالة المخارج في نافذة الجهاز');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'إظهار كنترول OGraf', click: restore },
+      { type: 'separator' },
+      { label: 'إنهاء الجلسة وفصل المخارج…', click: end },
+    ]));
+    tray.on('click', restore);
+    return tray;
+  } catch (error) { tray.destroy(); throw error; }
+}
+
+async function run([{ archive, expected }, ...additional]) {
   const content = await startRehearsal(archive, expected, join(root, 'ograf-player.js'), {
-    output: true, independentOutput: true, fontDirectory: root,
+    output: true, independentOutput: true, fontDirectory: root, additional,
   });
-  // The host binds both trusted windows to the *verified* digest, never a renderer-supplied key.
-  const journal = history.session(expected);
-  let child, control, stage, pump, timer, disposed = false, recovering = false;
+  // A combined journal is only readable after the exact same ordered group
+  // has been verified. Single-bundle history stays compatible with 10.2.
+  const digest = additional.length === 0 ? expected : createHash('sha256')
+    .update('madar.playlists.v1:' + [expected, ...additional.map(item => item.expected)].join(':')).digest('hex');
+  const journal = history.session(digest);
+  let child, control, stage, pump, tray, timer, disposed = false, recovering = false;
+  let hidden = false, confirming = false;
+  function restore() {
+    hidden = false;
+    if (!control || control.isDestroyed()) return;
+    if (control.isMinimized()) control.restore();
+    control.show();
+    control.focus();
+  }
+  async function confirmEnd() {
+    if (disposed || confirming || !control || control.isDestroyed()) return;
+    const owner = control;
+    confirming = true;
+    restore();
+    try {
+      const { response } = await dialog.showMessageBox(owner, {
+        type: 'warning', title: 'إنهاء التشغيل',
+        message: 'إنهاء الجلسة يوقف محرّك الصورة ويفصل المخرج المتصل.',
+        detail: 'ستنتهي تعديلات المعاينة المؤقتة. اختر متابعة التشغيل لإبقاء المشهد الحالي.',
+        buttons: ['متابعة التشغيل', 'إيقاف وإغلاق'], defaultId: 0, cancelId: 0, noLink: true,
+      });
+      if (response === 1 && control === owner) finish();
+    } catch { /* The window may have been replaced. Never assume consent. */ }
+    finally { confirming = false; }
+  }
   function finish() {
     if (disposed) return;
     disposed = true;
     clearInterval(timer);
+    tray?.destroy();
     pump?.stop();
     if (child && !child.stdin.writableEnded) child.stdin.end();
     for (const win of [control, stage]) if (win && !win.isDestroyed()) win.destroy();
@@ -71,29 +116,21 @@ async function run(archive, expected) {
     const prefs = { ...common, session: profile };
     let bounds = { width: 1230, height: 800 }, recoveryTimer;
     const openControls = async () => {
-      const win = new BrowserWindow({ title: 'مدار • بروفة النشرة', show: false, ...bounds,
+      const win = new BrowserWindow({ title: 'مدار • قوائم تشغيل الجرافيك', icon: join(root, 'MadarGraphics.ico'), show: false, ...bounds,
         minWidth: 670, minHeight: 580, backgroundColor: '#101a25',
         webPreferences: { ...prefs, preload: join(root, 'layout.cjs') } });
       control = win;
       controllers.set(win.webContents, content.url);
       journals.set(win.webContents, { journal });
       lockWindow(win);
-      // Only a deliberate close of the current control window ends the session.
-      let confirming = false;
-      win.on('close', async event => {
+      win.on('close', event => {
         if (disposed || !running || win !== control) return;
         event.preventDefault();
         if (confirming) return;
-        confirming = true;
-        try {
-          const { response } = await dialog.showMessageBox(win, {
-            type: 'warning', title: 'إنهاء التشغيل',
-            message: 'إغلاق الكنترول يوقف محرّك الصورة ويفصل المخرج المتصل.',
-            detail: 'يمكنك تصغير النافذة لمتابعة التشغيل في الخلفية.',
-            buttons: ['متابعة التشغيل', 'إيقاف وإغلاق'], defaultId: 0, cancelId: 0, noLink: true,
-          });
-          if (response === 1 && control === win) finish();
-        } finally { confirming = false; }
+        if (closeToTray && tray && !tray.isDestroyed()) {
+          hidden = true;
+          win.hide();
+        } else void confirmEnd();
       });
       win.once('closed', () => { if (win === control) finish(); });
       win.webContents.once('render-process-gone', () => recover(win));
@@ -116,7 +153,7 @@ async function run(archive, expected) {
         try {
           await openControls();
           if (!disposed && !control.isDestroyed() && !control.webContents.isCrashed()) {
-            control.show();
+            if (!hidden) control.show();
             break;
           }
         } catch { /* The native stop button remains available during recovery. */ }
@@ -184,15 +221,25 @@ async function run(archive, expected) {
       }
       pump.tick();
     }, 40);
-    running = { finish, get control() { return control; } };
+    try { tray = operatorTray(restore, confirmEnd); }
+    catch { console.warn('Tray unavailable. Close will prompt before disconnecting.'); }
+    let lastRequest = -Infinity;
+    running = { finish, restore, confirmEnd, get control() { return control; },
+      monitor(previous) {
+        const now = performance.now();
+        if (disposed || hidden || !control?.isVisible() || control.isMinimized() || now - lastRequest < 100) return null;
+        lastRequest = now;
+        return pump.monitor(previous);
+      },
+    };
     launcher.hide();
     control.show();
   } catch (error) { finish(); throw error; }
 }
 
 app.on('second-instance', () => {
-  const target = running ? running.control : launcher;
-  if (target && !target.isDestroyed()) { target.show(); target.focus(); }
+  if (running) running.restore();
+  else if (launcher && !launcher.isDestroyed()) { launcher.show(); launcher.focus(); }
 });
 if (primary) app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
@@ -200,6 +247,10 @@ if (primary) app.whenReady().then(async () => {
   history = await openHistory(join(app.getPath('userData'), 'output-history-v1.bin'), safeStorage);
   const trusted = event => event.senderFrame && !event.sender.isDestroyed() &&
     event.senderFrame === event.sender.mainFrame && controllers.get(event.sender) === event.senderFrame.url;
+  const active = event => trusted(event) && running?.control?.webContents === event.sender;
+  ipcMain.handle('read-monitor', (event, previous) =>
+    active(event) && Number.isSafeInteger(previous) ? running.monitor(previous) : null);
+  ipcMain.on('request-end', event => { if (active(event)) void running.confirmEnd(); });
   let pending = Promise.resolve();
   ipcMain.handle('read-history', event => trusted(event) ? journals.get(event.sender)?.journal.read() : undefined);
   ipcMain.on('record-output', (event, value) => {
@@ -211,12 +262,19 @@ if (primary) app.whenReady().then(async () => {
   ipcMain.handle('read-layout', async event => {
     if (!trusted(event)) return;
     await pending;
-    try { return JSON.parse(await readFile(file, 'utf8')); } catch { return; }
+    try {
+      const saved = JSON.parse(await readFile(file, 'utf8'));
+      closeToTray = saved.tray !== false;
+      return saved;
+    } catch { return; }
   });
   ipcMain.handle('save-layout', (event, value) => {
     if (!trusted(event) || !Number.isInteger(value?.width) || value.width < 23 || value.width > 55 ||
       !['light', 'dark', 'auto'].includes(value.theme)) return false;
-    const json = JSON.stringify({ width: value.width, theme: value.theme, flip: value.flip === true, dense: value.dense === true });
+    closeToTray = value.tray !== false;
+    const json = JSON.stringify({ width: value.width, theme: value.theme, flip: value.flip === true, dense: value.dense === true,
+      tray: closeToTray, locked: value.locked === true, shortcuts: value.shortcuts !== false,
+      background: ['black', 'gray'].includes(value.background) ? value.background : 'grid' });
     pending = pending.then(async () => {
       await writeFile(file + '.part', json);
       await rename(file + '.part', file);
@@ -224,27 +282,36 @@ if (primary) app.whenReady().then(async () => {
     }).catch(() => false);
     return pending;
   });
-  launcher = new BrowserWindow({ width: 750, height: 610, minWidth: 620, minHeight: 560, show: false,
+  launcher = new BrowserWindow({ icon: join(root, 'MadarGraphics.ico'), width: 750, height: 610, minWidth: 620, minHeight: 560, show: false,
     backgroundColor: '#101a25', webPreferences: { ...common, session: privateSession(), preload: join(root, 'preload.cjs') } });
   lockWindow(launcher);
   launcher.on('closed', () => { running?.finish(); app.quit(); });
-  ipcMain.handle('choose-local-rundown', async event => {
-    if (!fromLauncher(event)) return '';
+  ipcMain.handle('choose-local-rundown', async (event, append) => {
+    if (!fromLauncher(event)) return;
     busy = true;
     try {
-      const result = await dialog.showOpenDialog(launcher, { properties: ['openFile'], filters: [{ name: 'Madar ZIP', extensions: ['zip'] }] });
-      if (result.canceled || !result.filePaths[0]) return '';
-      chosen = result.filePaths[0];
-      return basename(chosen);
+      const result = await dialog.showOpenDialog(launcher, { properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Madar ZIP', extensions: ['zip'] }] });
+      if (result.canceled || !result.filePaths[0]) return;
+      const next = append === true && chosen ? [...chosen, ...result.filePaths] : result.filePaths;
+      if (next.length > maxPlaylists) return { error: 'يمكن فتح ثماني قوائم معًا كحد أقصى.' };
+      if (new Set(next).size < next.length) return { error: 'تتضمن المجموعة ملفًا مكررًا. اختر قائمة أخرى.' };
+      chosen = next;
+      return { names: chosen.map(path => basename(path)), maximum: maxPlaylists };
     } finally { busy = false; }
   });
-  ipcMain.handle('open-local-rundown', async (event, digest) => {
-    if (!fromLauncher(event) || !chosen || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) return 'اختر الملف وأدخل البصمة كاملة.';
+  ipcMain.handle('open-local-rundown', async (event, hashes) => {
+    if (!fromLauncher(event) || !chosen || !Array.isArray(hashes) || hashes.length !== chosen.length ||
+        !chosen.every((_file, i) => typeof hashes[i] === 'string' && /^[a-f0-9]{64}$/.test(hashes[i]))) {
+      return 'اختر قوائم التشغيل وأدخل بصمة كل ملف كاملة.';
+    }
     busy = true;
-    try { await run(chosen, digest); return ''; }
+    try { await run(chosen.map((archive, index) => ({ archive, expected: hashes[index] }))); return ''; }
     catch (error) {
       if (error.message === 'native') return 'لم تتطابق نسخة الكنترول. فكّ الحزمة الكاملة في مجلد جديد.';
-      return 'تعذّر فتح البروفة. تحقّق من بصمة الملف ومن وجود حزم OGraf المتوافقة في النشرة.';
+      if (error.message === 'playlist-count') return 'تتضمن المجموعة بصمة مكررة. استخدم بصمة مستقلة لكل قائمة.';
+      if (error.message === 'playlist-size') return 'تجاوزت المجموعة سعة الجلسة. اختر عددًا أقل من القوائم.';
+      return 'تعذّر فتح قائمة التشغيل. تحقّق من بصمة كل ملف ومن توافق القوالب.';
     } finally { busy = false; }
   });
   await launcher.loadURL(home);

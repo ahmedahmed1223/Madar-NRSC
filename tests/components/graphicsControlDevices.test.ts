@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GraphicsControlDevices } from '../../src/components/media/GraphicsControlDevices';
 import { assignGraphicsDevice, canManageGraphicsDevices, deviceTransportAllowed, listGraphicsDevices,
-  registerGraphicsDevice, revokeGraphicsDevice, type GraphicsDevice } from '../../src/services/graphicsControlDevices';
+  registerGraphicsDevice, revokeGraphicsDevice, setGraphicsCatalogAccess, type GraphicsDevice } from '../../src/services/graphicsControlDevices';
 import { RbacService } from '../../src/services/rbacService';
 import type { User } from '../../src/types';
 
@@ -87,4 +87,16 @@ it('refuses invalid fingerprints, names, snapshots, aborted requests and conflic
   expect(fetch).not.toHaveBeenCalled();
   await expect(assignGraphicsDevice(device, selection, signal)).rejects.toThrow('تغيّر ربط الجهاز');
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('changes catalog access explicitly on the selected device revision only', async () => {
+  const updated = { ...device, revision: device.revision + 1, allowCatalog: true };
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ device: updated }))
+    .mockResolvedValueOnce(Response.json({ device: updated }));
+  vi.stubGlobal('fetch', fetch);
+  const saved = await setGraphicsCatalogAccess(device, true, signal);
+  expect(saved).toEqual(updated);
+  expect(fetch.mock.calls[0][0]).toBe(root + '/dev/catalog-access');
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ revision: device.revision, allowCatalog: true });
+  await expect(setGraphicsCatalogAccess(updated, false, signal)).rejects.toThrow('التصفّح');
 });

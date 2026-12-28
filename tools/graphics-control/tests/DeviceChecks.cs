@@ -29,7 +29,7 @@ namespace MadarGraphics
             Require(ready());
         }
 
-        internal static Task Serve(TcpListener server,DeviceProfile profile,string snapshot,int status,string json,string expectedState=null,string live=null)
+        internal static Task Serve(TcpListener server,DeviceProfile profile,string snapshot,int status,string json,string expectedState=null,string live=null,string endpoint="sync",string extra=null)
         {
             return Task.Run(delegate {
                 using (var peer = server.AcceptTcpClient())
@@ -37,7 +37,7 @@ namespace MadarGraphics
                 using (var reader = new StreamReader(stream,Encoding.ASCII))
                 {
                     peer.ReceiveTimeout = 5000;
-                    Require(reader.ReadLine()=="POST /api/v1/graphics-control/devices/sync HTTP/1.1");
+                    Require(reader.ReadLine()=="POST /api/v1/graphics-control/devices/"+endpoint+" HTTP/1.1");
                     bool header=false, contentType=false;
                     int length=0;
                     string row;
@@ -61,6 +61,7 @@ namespace MadarGraphics
                     string token = payload.Substring(10,64);
                     string expected = Transfer.Payload(token,snapshot);
                     if (expectedState != null) expected = expected.TrimEnd('}') + ",\"state\":" + expectedState + "}";
+                    if(extra!=null)expected=expected.Substring(0,expected.Length-1)+","+extra+"}";
                     Require(payload==expected);
                     using (var hash=SHA256.Create())
                         Require(BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(token))).Replace("-","").ToLowerInvariant()==profile.Fingerprint);
@@ -125,6 +126,7 @@ namespace MadarGraphics
                     window.Opacity=0; window.ShowInTaskbar=false;
                     window.Show();
                     window.CheckInitialSync(first,server,profile,data,sample);
+                    window.CheckCatalog(server,profile,data);
                 }
                 profile.Configure(origin,false).Save(path);
                 Require(!DeviceProfile.Load(path).Enabled && DeviceProfile.Load(path).Fingerprint==profile.Fingerprint);

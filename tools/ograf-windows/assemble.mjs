@@ -18,13 +18,14 @@ const digest = data => createHash('sha256').update(data).digest('hex');
 const player = await readFile(join(studio, 'packages/ograf-web-player/ograf-player.js'));
 if (digest(player) !== demoFiles['ograf-player.js']) throw Error('Verify the pinned Studio web player before packaging.');
 await mkdir(dest, { recursive: true });
+await copyFile(join(repo, 'tools/graphics-control/MadarGraphics.ico'), join(dest, 'MadarGraphics.ico'));
 await writeFile(join(dest, 'ograf-player.js'), player);
-await writeFile(join(dest, 'package.json'), JSON.stringify({ name: 'madar-ograf', main: 'main.mjs', version: '10.2.0' }));
+await writeFile(join(dest, 'package.json'), JSON.stringify({ name: 'madar-ograf', main: 'main.mjs', version: '10.3.0' }));
 await writeFile(join(dest, 'native.sha256'), digest(await readFile(join(runtime, '../MadarGraphics.exe'))));
 await writeFile(join(dest, 'NOTICE.txt'), [
   'OGraf Studio web player ' + pin.version + ' (unmodified JavaScript source, AGPL-3.0-only).',
   'https://github.com/zerodensity/ograf-studio/tree/' + pin.commit + '/packages/ograf-web-player',
-  'https://github.com/ahmedahmed1223/Madar-NRSC/tree/v10.2.0/tools/ograf-windows',
+  'https://github.com/ahmedahmed1223/Madar-NRSC/tree/v10.3.0/tools/ograf-windows',
   'See LICENSE-OGraf, LICENSE-Fonts and licenses/ for the bundled dependencies.',
 ].join('\n'));
 await copyFile(join(studio, 'LICENSE'), join(dest, 'LICENSE-OGraf'));

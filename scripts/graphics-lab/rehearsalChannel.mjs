@@ -3,7 +3,7 @@ import { openBus, heartbeat, stale, recent, layerRevision, cueIdentity } from '.
 function setupHistory(cues, designs, restore) {
   const host = window.madarLayout;
   if (!host?.readHistory) return;
-  document.querySelector('.workspace-heading p').textContent = 'مدار · التشغيل يدوي. لا تغيّر الحقول المحفوظة محليًا ملف الحزمة.';
+  document.querySelector('.workspace-heading p').textContent = 'تعديلات المعاينة لا تغيّر ملف الحزمة.';
   const details = document.getElementById('history');
   const status = document.getElementById('history-state');
   const events = document.getElementById('history-events');
@@ -32,7 +32,7 @@ function setupHistory(cues, designs, restore) {
       'سجل سابق لهذه الحزمة فقط. لا يصف الخرج الحالي، ولا تُعاد الأوامر.';
     events.replaceChildren(...rows.map(row => new Option(
       (row.previous ? 'جلسة سابقة' : 'هذه الجلسة') + ' · ' + new Date(row.time).toLocaleString('ar') +
-      ' · ' + labels[row.action] + (row.index == null ? '' : ' · الطبقة ' + row.layer + ' · الظهور ' + (row.index + 1)) +
+      ' · ' + labels[row.action] + (row.index == null ? '' : ' · الطبقة ' + row.layer + ' · الظهور ' + cues[row.index].order) +
       (row.step == null ? '' : ' · الخطوة ' + (row.step + 1)))));
     update();
   }
@@ -43,7 +43,7 @@ function setupHistory(cues, designs, restore) {
   return busy => { blocked = busy; update(); };
 }
 
-export function openChannel(cues, designs, restore) {
+export function openChannel(cues, designs, restore, markLayers) {
   const bus = openBus();
   const controller = crypto.randomUUID();
   document.querySelector('.mode').textContent = 'المعاينة مستقلة عن الخرج';
@@ -60,7 +60,7 @@ export function openChannel(cues, designs, restore) {
   const occupied = () => preview && layers.find(item => item.layer === cues[preview.index].layer);
   function summary(item) {
     const design = designs[cues[item.index].file];
-    return 'الطبقة ' + item.layer + ' · الظهور ' + (item.index + 1) + ' · ' + design.name +
+    return 'الطبقة ' + item.layer + ' · الظهور ' + cues[item.index].order + ' · ' + design.name +
       ' · الخطوة ' + (item.step + 1) + ' من ' + design.stepCount;
   }
   function refresh() {
@@ -73,6 +73,7 @@ export function openChannel(cues, designs, restore) {
     // Preserve focus and the open native menu during the stage heartbeat.
     if (displayed !== revision) {
       displayed = revision;
+      markLayers(layers);
       picker.replaceChildren(...layers.map(item => new Option(summary(item), String(item.layer))));
       if (transition && !layers.some(item => item.layer === transition.layer)) {
         picker.add(new Option('الطبقة ' + transition.layer + ' · قيد التنفيذ', String(transition.layer)));
@@ -92,8 +93,15 @@ export function openChannel(cues, designs, restore) {
     button('cut').disabled = !target || !!pending?.cutting || (!cue && !transition);
     button('cut').title = focus ? 'قطع الطبقة ' + focus.layer + ' وحدها' : '';
     button('cut-all').disabled = waiting || !layers.length || !!reviewed;
+    const openingReview = review.hidden && !!reviewed;
     review.hidden = !reviewed;
     button('confirm').textContent = reviewed?.action === 'cut-all' ? 'تأكيد قطع جميع الطبقات' : 'تأكيد الإرسال';
+    if (openingReview) {
+      // Bring the review into view even on a short display. Accidental Enter
+      // cancels it and cannot put a graphic on a connected output.
+      button('cancel').focus({ preventScroll: true });
+      review.scrollIntoView({ block: 'nearest' });
+    }
     const collision = conflict && conflict.index !== preview.index ?
       'الطبقة ' + conflict.layer + ' مشغولة. أوقف ظهورها قبل إرسال البديل. ' : '';
     status.textContent = problem || (!target ? 'بانتظار نافذة الخرج' : transition ?
@@ -162,7 +170,7 @@ export function openChannel(cues, designs, restore) {
   };
   button('play').onclick = () => {
     reviewed = { action: 'play', preview, revision: layerRevision(layers) };
-    document.getElementById('review-message').textContent = 'إرسال الظهور ' + (preview.index + 1) +
+    document.getElementById('review-message').textContent = 'إرسال الظهور ' + cues[preview.index].order +
       ' على الطبقة ' + cues[preview.index].layer + ' من الخطوة الأولى إلى نافذة الخرج؟ قد يصل إلى مخرج متصل.';
     refresh();
   };
@@ -192,7 +200,7 @@ export function openChannel(cues, designs, restore) {
   });
   ping();
   refresh();
-  return { preview(next, busy) {
+  return { cancelReview() { reviewed = null; refresh(); }, preview(next, busy) {
     if (reviewed?.action === 'play' && reviewed.preview !== next) reviewed = null;
     preview = next;
     previewBusy = busy;

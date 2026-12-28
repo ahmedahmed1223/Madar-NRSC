@@ -43,6 +43,7 @@ namespace MadarGraphics
         }
         private void ConnectControls()
         {
+            fromMadar.Click+=delegate { BrowseMadar(); };
             localLibrary.Click += delegate { LibraryPanel(); };
             deviceSettings.Click += delegate { ConfigureDevice(); };
             deviceTimer.Tick += delegate { PollDevice(); };
@@ -106,6 +107,7 @@ namespace MadarGraphics
 
         private void RefreshDeviceBar()
         {
+            fromMadar.Enabled=devicePath!=null && !ExitRisk && !OgrafRunning;
             bool visible = session != null || device != null || invalidProfile || sourceFingerprint != null;
             followBar.Visible = visible;
             body.RowStyles[2].Height = visible ? 44 : 0;
@@ -125,7 +127,7 @@ namespace MadarGraphics
             var request = device;
             var candidate = request.Latest;
             string warning = session != null && session.Following ? "سيُفصل التسليم السابق. " : "";
-            string message = warning + "استبدال القائمة المفتوحة بالنشرة الواردة؟ لن يبدأ التشغيل ولن تتغير ملفاتك المحلية.";
+            string message = warning + "تحميل قائمة التشغيل الواردة؟ لن يبدأ التشغيل ولن تتغير ملفاتك المحلية.";
             var details = new StringBuilder(candidate.Title);
             foreach (var story in candidate.Stories)
             {
@@ -138,7 +140,7 @@ namespace MadarGraphics
                     break;
                 }
             }
-            using (var dialog = new OperatorDialog(this) { Text="مراجعة نشرة مدار", StartPosition=FormStartPosition.CenterParent,
+            using (var dialog = new OperatorDialog(this) { Text="مراجعة قائمة التشغيل من مدار", StartPosition=FormStartPosition.CenterParent,
                 RightToLeft=RightToLeft.Yes, RightToLeftLayout=true, Font=Font, BackColor=Ink, ClientSize=new Size(670,410) })
             {
                 var layout = Grid(new[] { -100 },new[] { 64,-100,54 });
@@ -148,7 +150,7 @@ namespace MadarGraphics
                 layout.Controls.Add(new TextBox { AccessibleName="النشرة الواردة", ReadOnly=true, Multiline=true,
                     Dock=DockStyle.Fill, ScrollBars=ScrollBars.Vertical, ForeColor=Color.White, BackColor=Card, Text=details.ToString() },0,1);
                 var buttons = Grid(new[] { -50,-50 },new[] { -100 });
-                Button confirm=Action("تحميل النشرة دون تشغيل"), cancel=Action("الاحتفاظ بالقائمة الحالية");
+                Button confirm=Action("تحميل القائمة دون تشغيل"), cancel=Action("الاحتفاظ بالقائمة الحالية");
                 Accent(confirm,Signal);
                 confirm.DialogResult=DialogResult.OK;
                 cancel.DialogResult=DialogResult.Cancel;

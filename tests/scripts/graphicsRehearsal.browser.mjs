@@ -98,6 +98,24 @@ try {
   try {
     await page.goto(host.href);
     assert.equal(await page.getByRole('button', { name: 'إرسال إلى نافذة الخرج' }).count(), 0);
+    const search = page.locator('#find-cue');
+    await search.fill('الظهور الاول');
+    assert.equal(await page.locator('#queue button').count(), 1, 'Arabic query with a bare alef');
+    await search.fill('');
+    await page.getByLabel('Headline').fill('محفوظ في الجلسة');
+    await page.locator('#queue [data-index="1"]').click();
+    await page.locator('#queue [data-index="0"]').click();
+    assert.equal(await page.getByLabel('Headline').inputValue(), 'محفوظ في الجلسة');
+    await page.locator('#reset-fields').click();
+    await page.getByLabel('Headline').press('F2');
+    assert.equal(await page.locator('iframe').count(), 0, 'typing never triggers preview commands');
+    await page.locator('#arrange').click();
+    await page.locator('#locked').check();
+    await page.locator('#split').press('ArrowLeft');
+    assert.equal(await page.locator('#split').getAttribute('aria-valuenow'), '32');
+    await page.locator('#undo-layout').click();
+    assert.equal(await page.locator('#locked').isChecked(), false);
+    await page.locator('#arrange').click();
     await enter('الظهور الأول');
     await page.getByLabel('Headline').fill('تعديل فوري');
     await update.click();
@@ -112,7 +130,7 @@ try {
     await page.reload();
     await enter('الظهور الأول');
     await exit();
-    for (const width of [320, 390, 1100]) {
+    for (const width of [320, 390, 768, 1024, 1366, 1920, 1100]) {
       await page.setViewportSize({ width, height: 780 });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
@@ -135,7 +153,11 @@ try {
     assert.equal(await alphaCoverage(output), 0);
     await enter('الظهور الأول');
     assert.equal(await output.locator('iframe').count(), 0);
-    await command('إرسال إلى نافذة الخرج').click();
+    await page.locator('#program [data-action="play"]:enabled').waitFor();
+    await page.locator('#play').evaluate(element => element.blur());
+    await page.keyboard.press('F5');
+    await command('تأكيد الإرسال').waitFor();
+    assert.equal(await page.locator('#review [data-action=cancel]').evaluate(button => button === document.activeElement), true);
     assert.equal(await output.locator('iframe').count(), 0);
     await command('تأكيد الإرسال').click();
     await output.locator('body[data-state=playing]').waitFor();

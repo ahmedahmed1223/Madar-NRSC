@@ -20,7 +20,7 @@ namespace MadarGraphics {
         private readonly Button submit = new Button { Text = "استلام", Enabled = false, Dock = DockStyle.Fill };
         private HttpWebRequest active;
         internal TransferDialog() {
-            Text = "استلام بروفة من مدار";
+            Text = "استلام قائمة تشغيل من مدار";
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = MaximizeBox = false;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -101,7 +101,7 @@ namespace MadarGraphics {
                     hint.Text = status == 410 ? "انتهى الرمز أو استُخدم. انسخ رمزًا جديدًا من النشرة." :
                         status == 409 ? "تغيّرت النشرة. حدّثها في مدار وانسخ رمزًا جديدًا." :
                         status == 403 ? "راجع صلاحيات النشرة وعنوان مدار المعتمد." :
-                        "تعذّر استلام البروفة. افحص الاتصال واطلب رمزًا جديدًا أو افتح ملف البروفة.";
+                        "تعذّر استلام القائمة. افحص الاتصال واطلب رمزًا جديدًا أو افتح ملف قائمة التشغيل.";
                 }
                 code.Enabled = true;
                 code.Focus();
@@ -129,16 +129,22 @@ namespace MadarGraphics {
             if (!Hex(token) || (snapshot != null && !Hex(snapshot))) throw new InvalidDataException();
             return "{\"token\":\"" + token + "\"" + (snapshot == null ? "" : ",\"snapshot\":\"" + snapshot + "\"") + "}";
         }
-        internal static Transfer Fetch(HttpWebRequest request, string token, string snapshot, string state = null) {
+        internal static Transfer Fetch(HttpWebRequest request, string token, string snapshot, string state = null, string selector = null) {
             string json = Payload(token, snapshot);
             if (state != null) json = json.Substring(0,json.Length-1) + ",\"state\":" + state + "}";
+            if (selector != null) json = json.Substring(0,json.Length-1) + ",\"selector\":" + selector + "}";
+            string live,session;
+            var raw=Post(request,json,snapshot!=null,16*1024*1024,out live,out session);
+            return new Transfer {Show=raw==null?null:MadarGraphics.Show.Parse(raw),Session=session,LiveStory=live};
+        }
+        internal static string Post(HttpWebRequest request, string json, bool unchanged, int max, out string live, out string session) {
             var payload = Encoding.UTF8.GetBytes(json);
             request.ContentLength = payload.Length;
             using (var output = request.GetRequestStream()) output.Write(payload, 0, payload.Length);
             using (var response = (HttpWebResponse)request.GetResponse()) {
-                string live = response.Headers["X-Madar-Live-Story"];
-                if (response.StatusCode == HttpStatusCode.NoContent && snapshot != null) return new Transfer { LiveStory=live };
-                const int max = 16*1024*1024;
+                live = response.Headers["X-Madar-Live-Story"];
+                session = response.Headers["X-Madar-Graphics-Session"];
+                if (response.StatusCode == HttpStatusCode.NoContent && unchanged) return null;
                 if (response.StatusCode != HttpStatusCode.OK || response.ContentLength > max ||
                     !String.Equals(response.ContentType.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException();
@@ -150,10 +156,7 @@ namespace MadarGraphics {
                         if (buffer.Length + n > max) throw new InvalidDataException();
                         buffer.Write(block, 0, n);
                     }
-                    return new Transfer {
-                        Show = MadarGraphics.Show.Parse(new UTF8Encoding(false,true).GetString(buffer.GetBuffer(), 0, (int)buffer.Length)),
-                        Session = response.Headers["X-Madar-Graphics-Session"], LiveStory=live
-                    };
+                    return new UTF8Encoding(false,true).GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
                 }
             }
         }

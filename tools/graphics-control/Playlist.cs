@@ -89,10 +89,10 @@ namespace MadarGraphics
     {
         private bool localSource;
         private readonly Playlist collection = new Playlist();
-        private string playlistTitle = "قائمة البروفة";
+        private string playlistTitle = "قائمة التشغيل";
         private void PlaylistPanel()
         {
-            using (var dialog = new Form { Text = "قائمتي · بروفة مستقلة", Font=Font, BackColor=Ink, RightToLeft=RightToLeft.Yes,
+            using (var dialog = new Form { Text = "إعداد قائمة تشغيل محلية", Font=Font, BackColor=Ink, RightToLeft=RightToLeft.Yes,
                 RightToLeftLayout=true, StartPosition=FormStartPosition.CenterParent, ClientSize=new Size(740,540), MinimumSize=new Size(660,420) })
             {
                 var layout = Grid(new[] { -100 }, new[] { 48,52,-100,52,60,52 });
