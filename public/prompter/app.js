@@ -1085,8 +1085,9 @@
           if (!Number.isSafeInteger(entry.id) || entry.id <= ack) continue;
           if (entry.action === "load") {
             try {
+              // Echo Windows' compact GUID or a legacy hyphenated GUID exactly as supplied.
               const selection = typeof entry.selection === "string" &&
-                /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(entry.selection) ? entry.selection : null;
+                /^(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(entry.selection) ? entry.selection : null;
               load(entry.script, true, selection ? { selection } : null);
               $("notice").hidden = true;
               document.querySelector("dialog[open]")?.close();

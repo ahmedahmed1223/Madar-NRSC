@@ -119,4 +119,3 @@ test('reject overlapping requests and cancel only the pending private helper', a
   assert.equal(s.calls.length,1);
   assert.equal(s.client.signedIn,false);
 });
-

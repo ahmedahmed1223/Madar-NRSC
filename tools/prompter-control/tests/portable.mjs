@@ -50,7 +50,7 @@ function validPrefs(prefs) {
     Object.entries(numeric).every(([k,[min,max]]) => Number.isInteger(prefs[k]) && prefs[k] >= min && prefs[k] <= max);
 }
 const errors = [];
-async function isolatedContext(browser, url) {
+async function isolatedContext(browser, url, allowSelection = false) {
   const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
   context.setDefaultTimeout(9000);
   const clients = new Set(), writes = [];
@@ -74,7 +74,9 @@ async function isolatedContext(browser, url) {
       } else if (request.url() === display) {
         if (keys !== 'client,prefs' || !clients.has(state.client) || !validPrefs(state.prefs)) errors.push('Unexpected display data');
         writes.push(state.prefs);
-      } else if (request.url() === service && keys === 'ack,blank,client,manual,playing,title,wpm' &&
+      } else if (request.url() === service &&
+          (keys === 'ack,blank,client,manual,playing,title,wpm' ||
+           (allowSelection && keys === 'ack,blank,client,manual,playing,selection,title,wpm' && /^[a-f0-9]{32}$/.test(state.selection))) &&
           typeof state.manual === 'boolean' && !request.postData().includes('عبارة خاصة')) {
         clients.add(state.client);
         if (fault.remaining>0) {
@@ -267,7 +269,7 @@ try {
   const next = await startHost();
   assert.notEqual(next.url.port, url.port);
   assert.notEqual(next.url.pathname, url.pathname);
-  const second = await isolatedContext(browser, next.url);
+  const second = await isolatedContext(browser, next.url, true);
   const reopened = await second.context.newPage();
   const restored = reopened.waitForResponse(r => r.url() === second.display && r.request().method() === 'GET');
   const report = reopened.waitForResponse(r => r.url() === second.service && r.status() === 200 &&
@@ -276,6 +278,7 @@ try {
   assert.deepEqual(await (await restored).json(), expected, 'Portable settings must survive changing the port and origin');
   const state = (await report).request().postDataJSON();
   assert.equal(state.title, '');
+  assert.equal(state.selection, undefined);
   assert.equal(state.playing || state.blank, false);
   assert.equal(await reopened.locator('#motion').getAttribute('aria-pressed'), 'true');
   assert.equal(await reopened.locator('#presenterControl').isChecked(), false, 'Presenter control must be granted again each session');
@@ -289,9 +292,41 @@ try {
   }
   assert.equal(second.writes.length, 0, 'Restoring display preferences should not trigger another save');
   assert.equal(await next.key('online'), 'yes');
+
+  // Use the real Windows controller's selection and ACK, without credentials or a server.
+  const desktopAck = id => reopened.waitForResponse(r => r.url() === second.service && r.ok() &&
+    r.request().postDataJSON().ack === id).then(r => r.request().postDataJSON());
+  const loadAck = desktopAck(1);
+  assert.equal(await next.key('linkedLoad'), 'linkedLoad');
+  const { selection } = await loadAck;
+  assert.match(selection, /^[a-f0-9]{32}$/, 'The browser must return the native selection with the load ACK');
+  assert.equal(await reopened.locator('#paper').textContent(), 'فقرة ثابتة');
+  assert.equal(await reopened.locator('#list span').last().textContent(), 'التالي');
+  const refreshAck = desktopAck(2);
+  assert.equal(await next.key('linkedRefresh'), 'linkedRefresh');
+  assert.equal((await refreshAck).selection, selection);
+  assert.equal(await reopened.locator('#paper').textContent(), 'فقرة ثابتة');
+  assert.equal(await reopened.locator('#list span').last().textContent(), 'التالي المعدل');
+  await reopened.locator('#next').click();
+  assert.equal(await reopened.locator('#paper').textContent(), 'تعديل جديد');
+  await reopened.close();
+
+  // A legacy host may send a hyphenated UUID. Echo it verbatim and reject malformed IDs.
+  const legacy = await second.context.newPage();
+  const uuid = randomUUID();
+  const queued = [{ id:1, action:'load', selection:uuid, script:story }];
+  await legacy.route(second.service, route => route.fulfill({json:{commands:queued.splice(0)}}));
+  const legacyAck = id => legacy.waitForRequest(r => r.url() === second.service &&
+    r.postDataJSON().ack === id).then(r => r.postDataJSON());
+  const oldLoad = legacyAck(1);
+  await legacy.goto(next.url.href);
+  assert.equal((await oldLoad).selection, uuid);
+  const malformed = legacyAck(2);
+  queued.push({ id:2, action:'load', selection:'x'.repeat(32), script:story });
+  assert.equal((await malformed).selection, undefined);
   await second.context.close();
   assert.deepEqual(errors, []);
-  console.log('PASS portable EXE: local only, embedded assets, both Madar launchers, blank and rejected loads, Arabic file, X during reading, manual and automatic WinForms commands, line and font changes on the glass, tab handoff, display preferences across ports');
+  console.log('PASS portable EXE: local only, embedded assets, both Madar launchers, blank and rejected loads, Arabic file, X during reading, manual and automatic WinForms commands, line and font changes on the glass, tab handoff, display preferences across ports, native linked refresh, legacy and malformed selection IDs');
 } finally {
   await browser?.close();
   await Promise.all(hosts.map(stop => stop()));

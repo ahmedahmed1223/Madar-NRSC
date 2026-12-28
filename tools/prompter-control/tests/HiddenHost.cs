@@ -54,6 +54,27 @@ namespace MadarPrompterTests
                         Console.WriteLine((bool)accepted ? key : "rejected");
                         continue;
                     }
+                    if (key == "linkedLoad" || key == "linkedRefresh")
+                    {
+                        bool refresh = key == "linkedRefresh";
+                        var script = new { version = 1, active = 0, title = "نشرة اختبار", items = new[] {
+                            new { id = "first", title = "الحالي", text = refresh ? "تغيير لا يعرض" : "فقرة ثابتة" },
+                            new { id = "second", title = refresh ? "التالي المعدل" : "التالي", text = refresh ? "تعديل جديد" : "نص قديم" } } };
+                        if (!refresh)
+                        {
+                            var accepted = state.GetType().GetMethod("EnqueueMadarScript", Internal)
+                                .Invoke(state, new object[] { script, generation, new DateTime(2026, 11, 29), "bulletin", "fixture" });
+                            Console.WriteLine((bool)accepted ? key : "rejected");
+                            continue;
+                        }
+                        var linked = state.GetType().GetMethod("LinkedBulletin", Internal).Invoke(state, new[] { generation });
+                        if (linked == null) { Console.WriteLine("unlinked"); continue; }
+                        var token = linked.GetType().GetField("Token", Internal).GetValue(linked);
+                        var queued = state.GetType().GetMethod("EnqueueRefresh", Internal)
+                            .Invoke(state, new object[] { script, generation, token });
+                        Console.WriteLine((bool)queued ? key : "rejected");
+                        continue;
+                    }
                     if (key == "close")
                     {
                         var handle = window.Handle;

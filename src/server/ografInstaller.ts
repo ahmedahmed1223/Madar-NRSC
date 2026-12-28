@@ -8,8 +8,8 @@ import { installOrigin } from '../shared/controlOrigin';
 // matching release may be rebundled, whether mirrored locally or served by GitHub.
 const filename = 'MadarGraphics-OGraf-Windows-x64.zip';
 const release = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.4.0/' + filename;
-const digest = 'f9c35b7dc01d42d7cb750ab090e2499ed26b51721b499a3989e47234a98fad91';
-const size = 163446761;
+const digest = '649f018d600e4777601b6238ed3ec4ed5ca15b7638678294be4b6aedbe171ec4';
+const size = 163446763;
 
 async function releaseBytes(signal: AbortSignal) {
   const local = await open('dist/downloads/' + filename, 'r').catch(error => {
