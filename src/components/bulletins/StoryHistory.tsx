@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AiReviewBadge } from '../editor/AiHumanReview';
-import { plainText, storyStatusName, type BulletinStory } from '../../shared/bulletins';
+import { montageGraphicTextChanged, plainText, storyStatusName, type BulletinStory } from '../../shared/bulletins';
 import type { EntityRow } from '../../shared/collections';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { confirmDialog } from '../../services/dialogs';
@@ -40,6 +40,7 @@ const changedGroups: [string, (keyof BulletinStory)[]][] = [
   ['النوع', ['type', 'storyKindId']], ['الترتيب', ['rank']],
   ['الفيديو', ['clipMediaId', 'clipUrl', 'mediaReview']], ['المدة', ['clipSeconds', 'manualSeconds']],
   ['المونتاج', ['mediaTimeline']],
+  ['نص الجرافيك للمونتاج', ['montageGraphicText']],
   ['الجرافيك', ['graphics', 'ografCue', 'approvedOgraf', 'approvedOgrafUsage', 'ografInstances']],
   ['ملاحظات المخرج', ['directorNotes']], ['الضيف', ['remoteGuest']],
   ['المصادر', ['newsId', 'newsUpdatedAt', 'wireId', 'knowledgeRefs']], ['الحقول المخصصة', ['customFieldValues']],
@@ -48,6 +49,7 @@ const changedGroups: [string, (keyof BulletinStory)[]][] = [
 function storyChanges(before: BulletinStory, after: BulletinStory) {
   return changedGroups.filter(([, fields]) => fields.some(key =>
     key === 'mediaTimeline' ? !sameMediaTimeline(before.mediaTimeline, after.mediaTimeline) :
+    key === 'montageGraphicText' ? montageGraphicTextChanged(before, after) :
     JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null)
   )).map(([label]) => label);
 }
@@ -94,6 +96,10 @@ function StoryComparison({ before, current }: { before: BulletinStory; current: 
   const [expanded, setExpanded] = useState(false);
   return <div className="space-y-2 border-t border-slate-200 pt-2 text-sm">
     <p>{changes.length ? 'الفروق مع النسخة الحالية في ' + changes.join('، ') : 'لا فرق في الحقول المعروضة.'}</p>
+    {montageGraphicTextChanged(before, current) && <section>
+      <h4 className="font-semibold">نص الجرافيك للمونتاج في النسخة الحالية</h4>
+      <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{current.montageGraphicText || 'لا يوجد نص للمونتاج في النسخة الحالية.'}</p>
+    </section>}
     {(before.slug !== current.slug || plainText(before.script) !== plainText(current.script)) &&
       <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
         <summary className="min-h-11 cursor-pointer py-3 font-bold text-blue-700">مقارنة النص بالنسخة الحالية</summary>
@@ -166,6 +172,10 @@ export function StoryHistory({ bulletinId, storyId, allowRestore, onClose, onRes
           <p className="text-sm text-slate-600">{stage(preview)} · ترتيب {preview.rank}</p>
           {preview.status === 'DRAFT' && preview.returnNote && <EditorialReturnNote note={preview.returnNote} reviewer={preview.returnedByName} at={preview.returnedAt} />}
           <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words">{plainText(preview.script || '') || 'لا نص في هذه النسخة.'}</p>
+          {preview.montageGraphicText && <section>
+            <h4 className="text-sm font-semibold">نص الجرافيك للمونتاج</h4>
+            <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{preview.montageGraphicText}</p>
+          </section>}
           {selected && <StoryComparison before={selected.data} current={record.current.d} />}
         </section>
       </div>}

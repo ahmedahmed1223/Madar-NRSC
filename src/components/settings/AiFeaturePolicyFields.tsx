@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { aiImageModels } from '../../shared/aiImageModels';
 import { aiServiceFeatureModes, aiServiceProviders, type AiServiceFeatureStatus,
   type AiServicePreferences, type AiServiceTextRoute } from '../../shared/aiServicePreferences';
 
@@ -40,6 +41,7 @@ export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChan
 }) {
   const routerModels = useId();
   const { assistant, transcription, speech } = routes;
+  const images = routes.images ?? [];
   const update = (workspace: Workspace, mode: Mode, route: AiServiceTextRoute | null | undefined) => {
     const next: AiServiceFeatureStatus = { ...routes[workspace] };
     if (route === undefined) delete next[mode]; else next[mode] = route;
@@ -94,6 +96,28 @@ export function AiFeaturePolicyFields({ routes, models, enabledProviders, onChan
         <input className={field} dir="ltr" maxLength={120} value={transcription.model}
           onChange={event => onChange({ ...routes, transcription: { provider: 'gemini', model: event.target.value } })} />
       </label>}
+      <details className="space-y-2 sm:col-span-2">
+        <summary className="cursor-pointer">صور الجرافيك الآلي · {images.length ? images[0].model : 'تصميم محلي فقط'}</summary>
+        <p className="font-normal">اختر نماذج الصور المسموحة. يلزم تفعيل القياس واتصال المزوّد في الخزنة والسماح به في المحادثة. تتطلب مشاركة الصورة إذن إرسال السياق.</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {aiImageModels.map(({provider,model,label}) => {
+            const selected = images.some(item => item.provider === provider && item.model === model);
+            return <label key={provider+model} className="flex items-center gap-2">
+              <input type="checkbox" checked={selected} disabled={!enabledProviders[provider] && !selected}
+                onChange={() => onChange({...routes, images: selected ?
+                  images.filter(item => item.provider !== provider || item.model !== model) : [...images,{provider,model}]})}/>
+              <bdi>{label}</bdi>
+            </label>;
+          })}
+        </div>
+        {images.length > 0 && <label className="grid gap-1">نموذج الصور الافتراضي
+          <select className={field} value="0" onChange={event => {
+            const ordered = images.slice();
+            ordered.unshift(...ordered.splice(Number(event.target.value),1));
+            onChange({...routes,images:ordered});
+          }}>{images.map((item,i) => <option key={item.provider+item.model} value={i}>{item.provider} · {item.model}</option>)}</select>
+        </label>}
+      </details>
       <label className="grid min-w-0 gap-1">قراءة ردود المساعد
         <select className={field} value={speech === null ? 'disabled' : speech ?? 'browser'}
           onChange={event => onChange({ ...routes, speech: event.target.value === 'disabled' ? null :

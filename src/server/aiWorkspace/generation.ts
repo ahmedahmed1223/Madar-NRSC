@@ -34,6 +34,7 @@ import { z } from 'zod';
 import { localStageLease, validateStageLease } from './agentRuns';
 import { workspaceTurnJournal } from './turnJournal';
 import { canOfferWorkspaceSpeech, workspaceSpeech } from './speech';
+import { workspaceImages } from './images';
 
 const feature = 'GENERAL_CHAT';
 const disabled = () => new BusinessWriteError(503, 'المحادثة المحلية غير مفعّلة. راجع إعدادات الذكاء الاصطناعي.');
@@ -473,6 +474,8 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
   }
 
   const limit = options.rateLimiter ? [options.rateLimiter] : [];
+  router.get('/images', workspaceImages(db, appConfig));
+  router.post('/images', ...limit, workspaceImages(db, appConfig));
   router.post('/threads/:id/speech', ...limit, workspaceSpeech(db, appConfig));
   router.post('/threads/:id/review', ...limit, generate);
   router.post('/temporary/review', ...limit, generate);

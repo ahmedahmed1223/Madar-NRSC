@@ -1,0 +1,82 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Windows.Forms;
+
+namespace MadarPrompterTests
+{
+    // Invoke only the built application's listener and hidden control window.
+    // Never enter Main or Show(), which would open the user's default browser.
+    internal static class HiddenHost
+    {
+        private const BindingFlags Internal = BindingFlags.NonPublic | BindingFlags.Instance;
+        private static readonly Assembly App = Assembly.LoadFrom(Path.Combine(
+            AppDomain.CurrentDomain.BaseDirectory, "MadarPrompter.exe"));
+        private static object Create(string name, params object[] args)
+        {
+            return Activator.CreateInstance(App.GetType("MadarPrompter." + name, true), Internal, null, args, null);
+        }
+
+        [STAThread]
+        private static void Main()
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            var watch = Stopwatch.StartNew();
+            var state = Create("Controller", new Func<long>(() => watch.ElapsedMilliseconds));
+            using (var host = (IDisposable)Create("LocalHost", state))
+            using (var window = (Form)Create("ControlWindow", host, state))
+            {
+                Console.WriteLine(host.GetType().GetProperty("Url", Internal).GetValue(host, null));
+                string key;
+                while ((key = Console.ReadLine()) != null && key != "exit")
+                {
+                    if (window.Visible) throw new Exception("Unexpected visible window");
+                    var current = state.GetType().GetMethod("Read", Internal).Invoke(state, null);
+                    var generation = current.GetType().GetField("Generation", Internal).GetValue(current);
+                    // Acknowledge the real local endpoint without ever opening a login window.
+                    if (key == "picker")
+                    {
+                        var accepted = state.GetType().GetMethod("TakePickerRequest", Internal)
+                            .Invoke(state, new object[] { generation });
+                        Console.WriteLine((bool)accepted ? "picker" : "missing");
+                        continue;
+                    }
+                    if (key == "load" || key == "invalid")
+                    {
+                        var script = new { version = 1, active = key == "invalid" ? 7 : 0, title = "نشرة تجريبية", items = new[] {
+                            new { id = "test", title = "نص من مدار", text = "عبارة خاصة من اختبار النسخة المصرح بها" } } };
+                        var accepted = state.GetType().GetMethod("EnqueueScript", Internal)
+                            .Invoke(state, new object[] { script, generation });
+                        Console.WriteLine((bool)accepted ? key : "rejected");
+                        continue;
+                    }
+                    if (key == "close")
+                    {
+                        var handle = window.Handle;
+                        window.Close();
+                        Console.WriteLine(!window.IsDisposed && !window.Visible ? "tray" : "unexpected");
+                        continue;
+                    }
+                    window.GetType().GetMethod("Sync", Internal).Invoke(window, null);
+                    var button = window.Controls[key];
+                    if (key == "online")
+                    {
+                        Console.WriteLine((bool)current.GetType().GetField("Connected", Internal).GetValue(current) ? "yes" : "no");
+                        continue;
+                    }
+                    switch (key)
+                    {
+                        case "play": case "next": case "prev": case "restart":
+                        case "faster": case "slower": case "black": break;
+                        default: throw new InvalidDataException("Not a local playback key");
+                    }
+                    if (button == null || !button.Enabled) throw new InvalidOperationException("Not enabled: " + key);
+                    typeof(Button).GetMethod("OnClick", Internal).Invoke(button, new object[] { EventArgs.Empty });
+                    Console.WriteLine(button.GetType().GetProperty("Action", Internal).GetValue(button, null));
+                }
+            }
+        }
+    }
+}

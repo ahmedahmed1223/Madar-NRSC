@@ -72,6 +72,7 @@ import { apiService } from '../services/api';
 import { saveConfirmedBulletinFormat } from '../services/bulletinFormatSave';
 import { newId } from '../shared/ids';
 import { navigateTo } from '../services/uiEvents';
+import { copyFilters, copyMatches, copyProgress, requestsForBulletin, type CopyFilter } from '../shared/montageRequests';
 import { ProductionNameField } from '../components/common/ProductionNameField';
 import { RbacService } from '../services/rbacService';
 import { editorialDefaults } from '../shared/editorialDefaults';
@@ -186,6 +187,18 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   const batchApproval = useRundownApproval(bulletinId);
   const [rowQuery, setRowQuery] = useState('');
   const [storyKind, setStoryKind] = useState('ALL');
+  const [copyFilter, setCopyFilter] = useState<CopyFilter>('ALL');
+  const [copyClock, setCopyClock] = useState(Date.now);
+  const requests = RbacService.canOpenScreen(currentUser, 'requests') ? apiService.getRequests() : [];
+  const deliveries = requestsForBulletin(requests, bulletinId);
+  const tracking = deliveries.size > 0;
+  useEffect(() => {
+    setCopyFilter('ALL');
+    if (!tracking) return;
+    setCopyClock(Date.now());
+    const timer = window.setInterval(() => setCopyClock(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [bulletinId, tracking]);
   const [approvalStepFilter, setApprovalStepFilter] = useState<string | null>(null);
   useEffect(() => setApprovalStepFilter(null), [bulletinId]);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'READY' | 'APPROVED'>('ALL');
@@ -354,16 +367,18 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   const filteredStep = approvalStepFilter && approvalCounts.has(approvalStepFilter) ? approvalStepFilter : null;
   const kindOptions = bulletinStoryChoices(settings).map(({ id, code, name }) => ({ value: id, label: code ? code + ' · ' + name : name }));
   const graphicNames = new Map(bulletinGraphicKindsOf(settings).map(k => [k.id, k.name]));
-  const filtersActive = Boolean(rowQuery.trim() || statusFilter !== 'ALL' || storyKind !== 'ALL' || filteredStep);
+  const filtersActive = Boolean(rowQuery.trim() || statusFilter !== 'ALL' || storyKind !== 'ALL' || filteredStep || copyFilter !== 'ALL');
   const clearFilters = () => {
     setRowQuery('');
     setStatusFilter('ALL');
+    setCopyFilter('ALL');
     setStoryKind('ALL');
     setApprovalStepFilter(null);
   };
   const visible = all.filter(
     (s) => (!filteredStep || (!s.killed && s.status === 'READY' && nextApprovalStep(bulletin, s)?.id === filteredStep)) &&
       (showKilled || !s.killed) && (statusFilter === 'ALL' || s.status === statusFilter) &&
+      (copyFilter === 'ALL' || deliveries.get(s.id)?.some(r => !dataStore.hasPendingWrite('requests', r.id) && copyMatches(r, copyFilter, currentUser.id, copyClock))) &&
       (storyKind === 'ALL' || s.type === storyKind || s.storyKindId === storyKind) && matchesQuery(rowQuery, s.slug, s.script, s.anchorName, s.writerName, bulletinStoryName(s, settings))
   );
   const air = all.filter((s) => !s.floated && !s.killed);
@@ -792,6 +807,13 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               {kindOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
+          {tracking && <label className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-700">
+            نص الجرافيك
+            <select value={copyFilter} onChange={event => setCopyFilter(event.target.value as CopyFilter)}
+              className="min-h-11 max-w-48 min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-sm sm:min-h-9">
+              {copyFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>}
           {mine.length > 0 && (
             <button type="button" disabled={batchApproval.busy}
               onClick={async () => {
@@ -945,6 +967,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
             )}
             {visible.map((s) => {
               const pace = paceFor(s);
+              const copies = deliveries.get(s.id) ?? [];
               const st = storyTiming(s, bulletin.readingWpm ?? pace?.wpm);
               const row = timing.rows.get(s.id);
               const n = air.findIndex((x) => x.id === s.id);
@@ -1003,6 +1026,16 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                     </div>
                     <div className="flex flex-wrap gap-1 mt-0.5">
                       <AiReviewBadge item={s} />
+                      {copies.filter((r, i) => copies.findIndex(peer => peer.type === r.type) === i).map(r => {
+                        const pending = dataStore.hasPendingWrite('requests', r.id);
+                        const late = !pending && copyMatches(r, 'LATE', currentUser.id, copyClock);
+                        return <button key={r.id} type="button" disabled={pending}
+                          onClick={() => navigateTo.emit('/requests/' + encodeURIComponent(r.id))}
+                          className={'inline-flex min-h-11 max-w-full items-center rounded-md border px-2 text-start text-xs font-semibold hover:underline focus-visible:ring-2 sm:pointer-fine:min-h-7 ' +
+                            (late ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-slate-50 text-slate-700')}>
+                          {pending ? 'بانتظار تأكيد الطلب' : copyProgress(r, copyClock)}
+                        </button>;
+                      })}
                       <OgrafRundownSummary source={s} duration={s.clipSeconds || s.manualSeconds}
                         getVideos={() => linkedGraphicVideos(signalsContext.media, s.clipMediaId ? [s.clipMediaId] : [])}
                         reason={graphicsScope ? storyGraphicsStatus(bulletin, s).reason : undefined} {...ografNames} />

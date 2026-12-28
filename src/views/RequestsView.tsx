@@ -12,6 +12,7 @@ import { QueueDateRange } from '../components/common/QueueDateRange';
 import { inDayRange } from '../services/logFilters';
 import { matchesQuery } from '../shared/search';
 import { REQUEST_TYPES } from '../shared/production';
+import { copyNeedsAck } from '../shared/montageRequests';
 import { isMediaDeliveryRequest, mediaDeliveryQueue } from '../shared/productionWorkQueues';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQueueFilter } from '../hooks/useQueueFilter';
@@ -24,10 +25,11 @@ import { assignmentScope } from '../shared/assignmentScope';
 import { mayHandleDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
 import { requestDeskId, requestRecipientMatches } from '../shared/requestDestinations';
 import { stationsOf, stationName } from '../shared/stations';
-import { departmentIdOf, departmentName, departmentHead, departmentsOf } from '../shared/departments';
+import { departmentIdOf, departmentName, departmentHead, departmentMemberStation, departmentsOf } from '../shared/departments';
 import { DeptRequest, isRequestClosed, isVideoReady, requestStatusName, requestTypeOf } from '../shared/production';
 import { RequestFormPage } from '../components/requests/RequestFormPage';
 import { RequestEpisodeReference } from '../components/requests/RequestEpisodeReference';
+import { RequestGraphicText } from '../components/requests/RequestGraphicText';
 import { MediaPicker } from '../components/media/MediaPicker';
 import { MediaEditRanges } from '../components/media/MediaEditorialPanel';
 import { MessageOriginLabel } from '../components/messages/MessageOriginLabel';
@@ -165,7 +167,8 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
 
   const assertCurrent = (request: DeptRequest) => {
     const current = apiService.getRequests().find(item => item.id === request.id);
-    if (!current || current.status !== request.status || current.updatedAt !== request.updatedAt || dataStore.hasPendingWrite('requests', request.id)) {
+    if (!current || current.status !== request.status || current.updatedAt !== request.updatedAt ||
+        current.storyCopy?.revision !== request.storyCopy?.revision || dataStore.hasPendingWrite('requests', request.id)) {
       throw new Error('تغير الطلب. راجع النسخة الحالية قبل تنفيذ الإجراء.');
     }
   };
@@ -372,7 +375,15 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           const track = supportTrack(r.type);
           const managesRequest = canManage || departmentHead(r.departmentId, departmentsOf(settings)) === currentUser.id;
           const isHandler = track ? handlesSupport(r, currentUser) : mayHandleDepartmentRequest(r, currentUser, managesRequest, stationScope, requestDestinationStation(r, allUsers.find(user => user.id === r.requesterId)), departments);
-          const recipients = !track && managesRequest && !isRequestClosed(r.status) ? allUsers.filter(user =>
+          const copy = r.storyCopy;
+          const needsAcknowledgment = copyNeedsAck(r);
+          const desk = copy && departments.find(d => d.id === r.departmentId);
+          const canClaim = isHandler && r.status === 'OPEN' && (!r.addressedToId || r.addressedToId === currentUser.id || canManage)
+            && (!copy || (desk && departmentMemberStation(currentUser.stationId, desk, departments) === r.stationId));
+          const isCopyAssignee = isHandler && r.assigneeId === currentUser.id;
+          const canComplete = copy ? isCopyAssignee && r.status === 'ACCEPTED' && !needsAcknowledgment
+            : isHandler && ((!track && r.status === 'OPEN') || r.status === 'ACCEPTED');
+          const recipients = !track && !copy && managesRequest && !isRequestClosed(r.status) ? allUsers.filter(user =>
             user.id !== r.assigneeId && requestRecipientMatches(user, r.departmentId, r.stationId, departments, settings) &&
             (user.stationId ? stationScope.has(user.stationId) : currentUser.stationScopeIds == null) &&
             RbacService.canOpenScreen(user, 'requests')) : [];
@@ -389,21 +400,23 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           const linkedEpisode = link?.kind === 'segment' && link.episodeId && ENTITY_ID_PATTERN.test(link.episodeId) ? episodesById.get(link.episodeId) : undefined;
           const canOpenEpisode = linkedEpisode && (link?.kind !== 'segment' || linkedEpisode.rundown?.some(segment => segment.id === link.segmentId));
           const resultMedia = !pendingWrite && r.resultMediaId ? mediaById.get(r.resultMediaId) : undefined;
+          const statusLabel = copy && r.status === 'DONE' && !r.reviewAccepted ? 'بانتظار المراجعة' : requestStatusName(r.status);
           const nextAction = pendingWrite ? 'بانتظار استلام الخادم للتغيير' :
             isRequestClosed(r.status) ? '' :
             r.status === 'OPEN' ? 'استلام الطلب' :
+            needsAcknowledgment ? 'مراجعة النص المحدّث وتأكيد استلامه قبل التسليم' :
             r.proposedDueAt ? 'البتّ في الموعد البديل' :
             isMediaDeliveryRequest(r.type) && resultMedia ? 'متابعة تسليم المادة' :
             r.status === 'ACCEPTED' ? 'تنفيذ المطلوب وتسليم النتيجة' : '';
           const nextOwner = r.status === 'OPEN' ? r.addressedToName || departmentName(r.departmentId, departments) :
-            r.proposedDueAt ? r.requesterName : r.assigneeName || departmentName(r.departmentId, departments);
+            r.proposedDueAt && !needsAcknowledgment ? r.requesterName : r.assigneeName || departmentName(r.departmentId, departments);
           return (
             <article key={r.id} className={`midone-request-card bg-white border rounded-2xl p-4 space-y-2 shadow-2xs transition-colors ${r.priority === 'URGENT' && !isRequestClosed(r.status) ? 'border-red-300' : 'border-slate-200/90 hover:border-slate-300'}`}>
               <div className="flex flex-wrap items-center gap-2 text-2xs">
                 <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 font-bold">{type?.name}</span>
                 <span className="text-slate-500">إلى: {departmentName(r.departmentId, departments)}</span>
                 {r.priority === 'URGENT' && <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">عاجل</span>}
-                <span className={`px-2 py-0.5 rounded-md border font-bold ${pendingWrite ? STATUS_STYLE.ACCEPTED : STATUS_STYLE[r.status]}`}>{pendingWrite ? 'بانتظار تأكيد الخادم' : requestStatusName(r.status)}</span>
+                <span className={`px-2 py-0.5 rounded-md border font-bold ${pendingWrite ? STATUS_STYLE.ACCEPTED : STATUS_STYLE[r.status]}`}>{pendingWrite ? 'بانتظار تأكيد الخادم' : statusLabel}</span>
                 {overdue && <span className="px-2 py-0.5 rounded-md border border-amber-200 bg-amber-50 text-amber-800 font-bold">متأخر</span>}
                 <span className="text-slate-500 ms-auto">{when(r.createdAt)}</span>
               </div>
@@ -412,7 +425,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                 <strong className="me-2">الإجراء التالي</strong>{nextAction}{!pendingWrite && nextOwner && <> · <bdi>{nextOwner}</bdi></>}
               </p>}
               <MessageOriginLabel origin={r.messageOrigin} />
-              {r.details && <p className="text-xs text-slate-600 whitespace-pre-line break-words">{r.details}</p>}
+              {copy ? <RequestGraphicText key={copy.revision} text={r.details || ''} revision={copy.revision}
+                updated={needsAcknowledgment} acknowledged={!pendingWrite && copy.acknowledgedRevision === copy.revision} />
+                : r.details && <p className="text-xs text-slate-600 whitespace-pre-line break-words">{r.details}</p>}
               {!!r.sourceMediaIds?.length && <div className="space-y-1.5">
                 <h3 className="text-xs font-bold text-slate-700">{track ? 'المواد المطلوبة للمساندة' : 'ملفات المصدر وعلامات المونتاج'}</h3>
                 {r.sourceMediaIds.map(id => {
@@ -424,7 +439,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                   </div>;
                 })}
               </div>}
-              {r.lines && r.lines.length > 0 && (
+              {!copy && r.lines && r.lines.length > 0 && (
                 <ul className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-2 ps-6 space-y-0.5 font-bold text-slate-700 list-disc marker:text-slate-400">
                   {r.lines.map((l, i) => (
                     <li key={i} dir="auto">{l}</li>
@@ -470,6 +485,12 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
               </details>}
 
               <fieldset disabled={busyRow || !isOnline} className="flex flex-wrap gap-2 pt-1 min-w-0 disabled:opacity-60">
+                {needsAcknowledgment && isCopyAssignee && (
+                  <button type="button" onClick={() => changeStatus(r, { storyCopy: { ...copy, acknowledgedRevision: copy.revision } }, 'أكّدت استلام النص المحدّث')}
+                    className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold">
+                    تأكيد استلام النص المحدّث
+                  </button>
+                )}
                 {reroute.length > 0 && <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
                   event.preventDefault();
                   const id = new FormData(event.currentTarget).get('destination');
@@ -513,12 +534,12 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                   <button type="submit" className="min-h-11 px-2 font-semibold text-blue-700">إرسال الاقتراح</button>
                   <button type="button" className="min-h-11 px-2 text-slate-700" onClick={() => setProposalFor(null)}>إلغاء</button>
                 </form> : <button type="button" className="min-h-11 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700" onClick={() => { setProposalFor(r.id); setProposalDate(''); }}>اقتراح موعد بديل</button>)}
-                {isHandler && r.status === 'OPEN' && (!r.addressedToId || r.addressedToId === currentUser.id || canManage) && (
+                {canClaim && (
                   <button type="button" onClick={() => changeStatus(r, { status: 'ACCEPTED' }, 'استلمت الطلب')} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold">
                     استلام الطلب
                   </button>
                 )}
-                {isHandler && ((!track && r.status === 'OPEN') || r.status === 'ACCEPTED') && (
+                {canComplete && (
                   <button
                     type="button"
                     onClick={() => complete(r)}
@@ -528,7 +549,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                     تم الإنجاز
                   </button>
                 )}
-                {isHandler && !isRequestClosed(r.status) && isMediaDeliveryRequest(r.type) && (canSeeMedia ? (
+                {canComplete && isMediaDeliveryRequest(r.type) && (canSeeMedia ? (
                   <button type="button" onClick={() => setDoneFor(r)} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-blue-700">إرفاق مادة وتسليمها</button>
                 ) : <span className="self-center text-xs text-slate-600">إرفاق النتيجة يحتاج صلاحية مكتبة الوسائط.</span>)}
                 {isHandler && r.status === 'ACCEPTED' && (
@@ -553,7 +574,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                     إلغاء الطلب
                   </button>
                 )}
-                {(isRequester || canManage) && r.status === 'OPEN' && (
+                {!copy && (isRequester || canManage) && r.status === 'OPEN' && (
                   <button type="button" onClick={() => { setEditing(r); setFormOpen(true); }} className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">
                     <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
                     تعديل
@@ -579,7 +600,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                     إعادة فتح
                   </button>
                 )}
-                {(isRequester || managesRequest) && ['REJECTED', 'CANCELLED'].includes(r.status) && (
+                {!copy && (isRequester || managesRequest) && ['REJECTED', 'CANCELLED'].includes(r.status) && (
                   <button type="button" onClick={() => changeStatus(r, { status: 'OPEN' }, 'أُعيد فتح الطلب')} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">
                     إعادة فتح
                   </button>

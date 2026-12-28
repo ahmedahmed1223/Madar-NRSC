@@ -250,7 +250,11 @@ function validGraphicFields(fields: unknown): fields is string[] {
     new Set(fields.map(field => normalizeArabic(field).trim())).size === fields.length;
 }
 export const BULLETIN_STORY_CODE_MAX = 20;
+export const MONTAGE_GRAPHIC_TEXT_MAX = 4000;
 export const normalizeBulletinStoryCode = (value: string) => value.trim().toUpperCase();
+export function isOovGraphic({ code, name }: { code: string; name: string }) {
+  return [code, name].some(value => normalizeBulletinStoryCode(value).replace(/[\s/._-]+/g, '') === 'OOVGRAPH');
+}
 const validStoryCode = (value: unknown): value is string => typeof value === 'string' && value.length <= BULLETIN_STORY_CODE_MAX &&
   /^[A-Z0-9]+(?:[ /._-][A-Z0-9]+)*$/.test(value);
 
@@ -408,6 +412,8 @@ export interface BulletinStory extends AiReviewFields {
   anchorName?: string;
   /** What the anchor reads (intro / link / full reader). */
   script: string;
+  /** Plain copy for video editing only, separate from the anchor and live CG. */
+  montageGraphicText?: string;
   clipMediaId?: string;
   /** An operator-opened web link, mutually exclusive with a library asset. */
   clipUrl?: string;
@@ -576,7 +582,11 @@ export function rankBetween(before?: number, after?: number): number {
 
 const CONTENT_FIELDS = ['slug', 'type', 'storyKindId', 'script', 'clipMediaId', 'clipUrl', 'clipSeconds', 'manualSeconds', 'graphics', 'knowledgeRefs', 'anchorName'] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+type MontageCopy = Pick<BulletinStory, 'montageGraphicText'>;
+export const montageGraphicTextChanged = (before: MontageCopy | null | undefined, after: MontageCopy) =>
+  !!before && (before.montageGraphicText ?? '') !== (after.montageGraphicText ?? '');
 export const storyContentChanged = (before: any, after: any) =>
+  montageGraphicTextChanged(before, after) ||
   !sameMediaTimeline(before?.mediaTimeline, after?.mediaTimeline) ||
   CONTENT_FIELDS.some((k) => !same(before?.[k], after?.[k])) || ografRevisionChanged(before, after) ||
   !same(before?.customFieldValues ?? {}, after?.customFieldValues ?? {}) ||
@@ -733,6 +743,10 @@ export function storyError(s: any, settings?: BulletinCatalog, before?: Partial<
   if (!STORY_STATUSES.some((t) => t.id === s.status)) return 'حالة القصة غير معروفة';
   if (typeof s.rank !== 'number' || !Number.isFinite(s.rank)) return 'ترتيب القصة غير صالح';
   if (typeof s.script !== 'string' || s.script.length > 20000) return 'نص القصة غير صالح';
+  if (s.montageGraphicText !== undefined && (typeof s.montageGraphicText !== 'string' ||
+      s.montageGraphicText.length > MONTAGE_GRAPHIC_TEXT_MAX || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s.montageGraphicText))) {
+    return 'نص الجرافيك للمونتاج غير صالح أو يتجاوز الحد المسموح';
+  }
   if (s.remoteGuest && (!['LIVE', 'PHONE'].includes(s.type) || typeof s.remoteGuest.guestId !== 'string' ||
       !/^[\w.:-]{1,128}$/.test(s.remoteGuest.guestId) || typeof s.remoteGuest.confirmed !== 'boolean')) return 'بيانات ضيف النشرة غير صالحة';
   if (s.graphics !== undefined && (!Array.isArray(s.graphics) || s.graphics.length > 20 || s.graphics.some((g: any) => !GRAPHIC_KINDS.some((k) => k.id === g?.kind) || !Array.isArray(g.lines))))

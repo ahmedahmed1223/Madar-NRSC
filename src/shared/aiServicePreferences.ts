@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { aiImageModels } from './aiImageModels';
 import { aiFinOpsPolicySchema, aiMoneySchema as money, defaultAiFinOpsPolicy } from './aiFinOps';
 
 export const aiHostedServiceProviders = ['gemini', 'openai', 'openrouter', 'anthropic', 'deepseek'] as const;
@@ -91,6 +92,10 @@ export const aiServicePreferencesSchema = z.strictObject({
     ollama: z.boolean().default(true), custom: z.boolean().default(true),
   }).default({ openai: true, gemini: true, openrouter: true, anthropic: true, deepseek: true, ollama: true, custom: true }),
   featureRoutes: z.strictObject({
+    // The first permitted model is the default. Existing installations are local-only.
+    images: z.array(z.strictObject({ provider: z.enum(['openai','gemini','openrouter']), model: z.string().max(120) })
+      .refine(item => aiImageModels.some(m => m.provider === item.provider && m.model === item.model)))
+      .max(24).refine(rows => new Set(rows.map(r => r.provider + ':' + r.model)).size === rows.length).optional(),
     assistant: textRoute.nullable().optional(),
     transcription: z.discriminatedUnion('provider', [
       z.strictObject({ provider: z.literal('openai'), model: z.literal('whisper-1') }),

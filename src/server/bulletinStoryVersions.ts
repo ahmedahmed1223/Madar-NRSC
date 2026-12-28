@@ -12,7 +12,7 @@ const RESTORE_FIELDS = ['slug', 'type', 'storyKindId', 'anchorName', 'script', '
 /** Changes between the form's starting revision and its submitted content. */
 export function reconcileBulletinStory(base: Record<string, unknown>, current: Record<string, unknown>, incoming: Record<string, unknown>): { data: Record<string, unknown>; rankOnly: boolean } | null {
   const keys = [...new Set([...Object.keys(base), ...Object.keys(incoming)])]
-    .filter(key => !SERVER_FIELDS.has(key) && (!['customFieldValues', 'approvedOgrafUsage', 'ografInstances', 'mediaTimeline'].includes(key) || Object.hasOwn(incoming, key)) && !isDeepStrictEqual(base[key], incoming[key]));
+    .filter(key => !SERVER_FIELDS.has(key) && (!['customFieldValues', 'approvedOgrafUsage', 'ografInstances', 'mediaTimeline', 'montageGraphicText'].includes(key) || Object.hasOwn(incoming, key)) && !isDeepStrictEqual(base[key], incoming[key]));
   const conflicts = keys.some(key => !isDeepStrictEqual(base[key], current[key]) && !isDeepStrictEqual(incoming[key], current[key]));
   // An editorial decision is about the script and sign-offs the editor actually reviewed.
   const approvalChanged = keys.includes('status') && (storyContentChanged(base, current) ||
@@ -52,5 +52,6 @@ export function restoreBulletinStoryDraft(current: BulletinStory, historical: Bu
     // Restoring a revision without graphics intentionally clears newer appearances.
     ografInstances: historical.ografInstances ?? [],
     mediaTimeline: historical.mediaTimeline ?? [],
+    montageGraphicText: historical.montageGraphicText ?? '',
     customFieldValues: historical.customFieldValues ?? {}, ...source, status: 'DRAFT', returnNote: current.status === 'DRAFT' ? current.returnNote : 'استعادة نسخة سابقة للمراجعة' };
 }

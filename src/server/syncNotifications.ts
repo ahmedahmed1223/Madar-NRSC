@@ -265,14 +265,20 @@ export function notifyRequest(db: NewsroomDatabase, before: any, after: DeptRequ
     return allowed.get(id);
   };
   let title = '';
-  if (!before && after.addressedToId) {
+  const revisionTitle = before && after.storyCopy && before.storyCopy?.revision !== after.storyCopy.revision
+    ? 'نسخة نص محدّثة رقم ' + after.storyCopy.revision + ' لطلب ' + type?.name : '';
+  const recipient = after.assigneeId || after.addressedToId;
+  if (revisionTitle && recipient) {
+    recipients.add(recipient);
+    title = revisionTitle;
+  } else if (!before && after.addressedToId) {
     recipients.add(after.addressedToId);
     title = `${after.priority === 'URGENT' ? 'عاجل — ' : ''}تكليف ${type?.name || ''} باسمك`;
   } else if (before && before.addressedToId !== after.addressedToId && after.addressedToId) {
     recipients.add(after.addressedToId);
     recipients.add(after.requesterId);
     title = `أُعيد توجيه الطلب إلى ${after.addressedToName}`;
-  } else if (!before) {
+  } else if (!before || revisionTitle) {
     const atDestination = (id: string) => { const member = db.getRow('users', id)?.d; return !after.stationId || !member?.stationId || member.stationId === after.stationId; };
     const now = Date.now();
     const zone = stationTimeZone(settings?.defaultTimezone) || 'UTC';
@@ -287,11 +293,14 @@ export function notifyRequest(db: NewsroomDatabase, before: any, after: DeptRequ
     // The head of the department (or of the department above it) always hears about new requests.
     const head = departmentHead(after.departmentId, departments);
     if (head && db.getRow('users', head)?.d?.isActive !== false) recipients.add(head);
-    title = `${after.priority === 'URGENT' ? 'عاجل — ' : ''}طلب ${type?.name || ''} جديد`;
+    title = revisionTitle || `${after.priority === 'URGENT' ? 'عاجل — ' : ''}طلب ${type?.name || ''} جديد`;
   } else if (before.status !== after.status) {
     recipients.add(after.requesterId);
     if ((after.status === 'CANCELLED' || (before.status === 'DONE' && after.status === 'ACCEPTED')) && after.assigneeId) recipients.add(after.assigneeId);
     title = `طلب ${type?.name || ''}: ${requestStatusName(after.status)}`;
+  } else if (after.storyCopy && after.storyCopy.acknowledgedRevision !== before.storyCopy?.acknowledgedRevision) {
+    recipients.add(after.requesterId);
+    title = 'أكّد المنفّذ استلام نسخة النص رقم ' + after.storyCopy.revision;
   } else if (after.reviewAccepted && !before.reviewAccepted) {
     if (after.assigneeId) recipients.add(after.assigneeId);
     title = 'قُبل تسليم الطلب';
