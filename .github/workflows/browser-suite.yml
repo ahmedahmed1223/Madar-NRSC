@@ -15,13 +15,14 @@ concurrency:
 jobs:
   browser-shard:
     runs-on: ubuntu-24.04
-    # Shard 1 includes the full SQLite suite, PostgreSQL editorial subset, and WebKit.
-    # Keep all cases and test-level limits unchanged; allow runner/setup variance.
+    # Eight smaller groups keep the per-job time limit and all browser cases.
+    # Shard 1 additionally runs the PostgreSQL editorial subset and WebKit.
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -47,7 +48,7 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
       - name: Complete isolated browser file shard
         env:
-          E2E_FILE_SHARD: ${{ matrix.shard }}/4
+          E2E_FILE_SHARD: ${{ matrix.shard }}/8
           E2E_FILE_WORKERS: '2'
           POSTGRES_URL: postgresql://madar_browser:madar_browser@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_browser
           DATABASE_ENGINE: sqlite
