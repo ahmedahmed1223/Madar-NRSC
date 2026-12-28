@@ -70,9 +70,59 @@ namespace MadarGraphics
                 white.Dispose(); clear.Dispose(); released.Dispose();
             }
         }
+        // Real renderer, private child process, no hardware. The white patch
+        // marks visibility, the grey patch encodes template time in its alpha,
+        // and an editable text field changes its width on update.
+        private sealed class MotionProbe : IFrameSink
+        {
+            readonly EventWaitHandle loop, changed, cleared, held, cut;
+            int initial, stable;
+            bool edited, faded, ended;
+            public int Interval { get { return 40; } }
+            public string Name { get { return "synthetic-motion"; } }
+            internal MotionProbe(string id)
+            {
+                loop=EventWaitHandle.OpenExisting(id+"-loop");
+                changed=EventWaitHandle.OpenExisting(id+"-changed");
+                cleared=EventWaitHandle.OpenExisting(id+"-cleared");
+                held=EventWaitHandle.OpenExisting(id+"-held");
+                cut=EventWaitHandle.OpenExisting(id+"-cut");
+            }
+            public void Present(Bitmap frame)
+            {
+                int opacity=frame.GetPixel(80,80).A, phase=frame.GetPixel(300,80).A;
+                if (opacity==0) {
+                    if (initial==0 || phase!=0) return;
+                    if (!ended && edited && faded) { ended=true; cleared.Set(); }
+                    else if (stable>=8) cut.Set();
+                    return;
+                }
+                if (ended) {
+                    // At 1000 ms the linear 10..100% marker is 32.5% opaque.
+                    if (opacity!=255 || phase<82 || phase>84) throw new InvalidDataException("Hold drifted");
+                    if (++stable==8) held.Set();
+                    return;
+                }
+                if (edited) { if (opacity<255) faded=true; return; }
+                int lastInk=0;
+                for (int x=600;x<1100;x+=3) if (frame.GetPixel(x,80).A>100) lastInk=x;
+                if (opacity!=255 || lastInk==0) throw new InvalidDataException("Interrupted loop");
+                if (initial==0) {
+                    if (phase<100 || phase>150 || lastInk>=730) throw new InvalidDataException("Invalid initial loop");
+                    initial=phase;
+                    loop.Set();
+                } else if (lastInk>800) {
+                    if (phase<initial || phase>initial+55) throw new InvalidDataException("Update reset the clock");
+                    edited=true;
+                    changed.Set();
+                }
+            }
+            public void Dispose() { loop.Dispose(); changed.Dispose(); cleared.Dispose(); held.Dispose(); cut.Dispose(); }
+        }
         internal static int Child()
         {
-            return ControlWindow.RunClassicOutput((target,key,token)=>new Probe(target));
+            return ControlWindow.RunClassicOutput((target,key,token)=>target.StartsWith("MadarTest-Motion-",StringComparison.Ordinal)
+                ? (IFrameSink)new MotionProbe(target) : new Probe(target));
         }
         internal static void Run()
         {
@@ -95,6 +145,7 @@ namespace MadarGraphics
             SafetyChecks.Assert(broken.Disposed && broken.SeenContent && !broken.Cleared,
                 "A driver that threw received a second send");
             ControlWindow.TestClassicDriverStall();
+            ControlWindow.TestMotionProtocol();
             ControlWindow.TestClassicOutputProcess();
             ControlWindow.TestClassicHandshake(false);
             ControlWindow.TestClassicHandshake(true);
@@ -111,6 +162,51 @@ namespace MadarGraphics
 
     public sealed partial class ControlWindow
     {
+        internal static void TestMotionProtocol()
+        {
+            var plate=new Data {{"id","plate"},{"kind","shape"},{"color","#ffffff"},{"x",0},{"y",0},{"width",200},
+                {"height",180},{"startMs",0},{"endMs",4000},{"entrance","fade"},{"entranceMs",1000},
+                {"exit","fade"},{"exitMs",800},{"easing","linear"}};
+            var marker=new Data {{"id","marker"},{"kind","shape"},{"color","#888888"},{"x",250},{"y",0},{"width",150},
+                {"height",180},{"startMs",0},{"endMs",4000},{"easing","linear"},{"opacity",10},
+                {"frames",new[]{new Data {{"at",100},{"x",250},{"y",0},{"opacity",100}}}}};
+            var text=new Data {{"id","caption"},{"kind","text"},{"color","#ffffff"},{"x",600},{"y",0},{"width",1000},
+                {"height",160},{"startMs",0},{"endMs",4000},{"fontSize",100},{"direction","ltr"},{"alignment","left"},
+                {"field","guest"},{"value","UNBOUND"}};
+            var doc=new Data {{"schemaVersion",1},{"name","motion"},{"aspectRatio","16:9"},{"layers",new[]{plate,marker,text}}};
+            Renderer.Validate(doc);
+            var run=new Run {Cue=new Cue {Doc=doc,Layer=2}, Values=new Dictionary<string,string>{{"guest","I"}},
+                Begin=900, End=long.MaxValue, Loop=Renderer.Range(doc)};
+            string id="MadarTest-Motion-"+Guid.NewGuid().ToString("N");
+            var link=new ClassicLink(id,false);
+            using (var loop=new EventWaitHandle(false,EventResetMode.ManualReset,id+"-loop"))
+            using (var changed=new EventWaitHandle(false,EventResetMode.ManualReset,id+"-changed"))
+            using (var cleared=new EventWaitHandle(false,EventResetMode.ManualReset,id+"-cleared"))
+            using (var held=new EventWaitHandle(false,EventResetMode.ManualReset,id+"-held"))
+            using (var cut=new EventWaitHandle(false,EventResetMode.ManualReset,id+"-cut"))
+            using (var output=new FrameOutput(link.Relay))
+            {
+                SafetyChecks.Assert(SpinWait.SpinUntil(()=>output.Ready,5000),"Motion sink failed to start");
+                long at=run.Begin+4*(run.Loop.End-run.Loop.Start)+1400;
+                var clock=Stopwatch.StartNew();
+                link.Publish(output,new[]{run},at);
+                SafetyChecks.Assert(loop.WaitOne(2000),"Wrong pixels after four loop periods");
+                var edit=run.Copy(); edit.Values=new Dictionary<string,string>{{"guest","MMMMMM"}};
+                link.Publish(output,new[]{edit},at+clock.ElapsedMilliseconds);
+                SafetyChecks.Assert(changed.WaitOne(2000),"Text update failed or replayed entrance");
+                var exiting=edit.Copy(); exiting.ExitAt=at+clock.ElapsedMilliseconds;
+                exiting.End=exiting.ExitAt+exiting.Loop.Tail;
+                link.Publish(output,new[]{exiting},exiting.ExitAt);
+                SafetyChecks.Assert(cleared.WaitOne(2500),"OUT did not fade and clear");
+                var hold=edit.Copy(); hold.Loop=run.Loop.AsHold();
+                link.Publish(output,new[]{hold},at);
+                SafetyChecks.Assert(held.WaitOne(2000),"HOLD did not freeze the first post-entrance frame");
+                link.Publish(output,new Run[0],at+clock.ElapsedMilliseconds);
+                SafetyChecks.Assert(cut.WaitOne(1200) && output.Ready,"CUT did not clear the held frame");
+            }
+            Console.WriteLine("PASS native subprocess pixels: LOOP, live text with continuous clock, OUT, HOLD and CUT");
+        }
+
         internal static void TestClassicDriverStall()
         {
             string id="MadarTest-Stall-"+Guid.NewGuid().ToString("N");

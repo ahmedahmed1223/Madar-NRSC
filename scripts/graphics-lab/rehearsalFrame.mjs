@@ -11,6 +11,7 @@ function connect(event) {
   const port = event.ports[0];
   port.onmessage = async ({ data: { action, values, id, firstStep } }) => {
     try {
+      let currentStep;
       if (action === 'play' && !player) {
         const response = await fetch(manifestUrl, { credentials: 'omit', redirect: 'error' });
         if (!response.ok) throw Error();
@@ -21,9 +22,10 @@ function connect(event) {
           renderCharacteristics: { accessToPublicInternet: false }, data: { ...defaults, ...values } });
         const { width, height } = player.renderCharacteristics.resolution;
         container.style.maxWidth = (100 * width / height) + 'vh';
-        await player.play({ goto: firstStep ? 0 : (graphic.stepCount ?? 1) - 1, skipAnimation: false });
+        const goto = firstStep ? 0 : (graphic.stepCount ?? 1) - 1;
+        currentStep = (await player.play({ goto, skipAnimation: false }))?.currentStep;
       } else if (action === 'next' && player) {
-        await player.next();
+        currentStep = (await player.next())?.currentStep;
       } else if (action === 'update' && player) {
         await player.update({ ...defaults, ...values });
       } else if (action === 'stop' && player) {
@@ -31,7 +33,7 @@ function connect(event) {
         await player.dispose();
         player = null;
       } else throw Error();
-      port.postMessage({ id, action, ok: true });
+      port.postMessage({ id, action, ok: true, currentStep });
     } catch { port.postMessage({ id, ok: false }); }
   };
 }

@@ -196,7 +196,7 @@ namespace MadarGraphics
                 if (b is Button) b.Margin=new Padding(3,5,3,5);
             FullRow(header,0);
 
-            var context = Grid(new[] { -100, 178, 98, 217, 118 }, new[] { -100 });
+            var context = Grid(new[] { -100, 178, 98, 207, 152 }, new[] { -100 });
             heading.Font = new Font(Font.FontFamily, 11F, FontStyle.Bold);
             heading.Margin = new Padding(8,7,8,7);
             heading.ForeColor = Color.White;
@@ -216,7 +216,8 @@ namespace MadarGraphics
             place.Controls.Add(screens);
             place.Controls.Add(destination);
             context.Controls.Add(place, 3, 0);
-            context.Controls.Add(repeat, 4, 0);
+            InitMotion();
+            context.Controls.Add(motionMode, 4, 0);
             AddOgrafLauncher(context);
             FullRow(context,1);
             followBar.Controls.Add(connection, 0, 0);
@@ -431,7 +432,7 @@ namespace MadarGraphics
                 panel.PaintBackdrop(g,frame,backdrop);
                 if (isProgram) DrawBatch(g,frame,clock.ElapsedMilliseconds);
                 else if (Chasing) DrawTimecodePreview(g,frame);
-                else Renderer.Draw(g,frame,Selected.Doc,PreviewValues(),previewClock.IsRunning ? previewClock.ElapsedMilliseconds : 1000);
+                else Renderer.Draw(g,frame,Selected.Doc,PreviewValues(),PreviewTime());
                 if (safeGuide)
                     using (var pen=new Pen(Color.FromArgb(140,Color.White)) { DashStyle=DashStyle.Dash })
                         g.DrawRectangle(pen,Rectangle.Inflate(frame,-frame.Width/10,-frame.Height/10));

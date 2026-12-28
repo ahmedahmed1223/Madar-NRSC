@@ -26,7 +26,7 @@ namespace MadarGraphics
                 long seconds = (run.ExitAt - now + 999) / 1000;
                 return (run.Hidden ? "مخفيّة " : "") + seconds + " ث";
             }
-            return run.Hidden ? "مخفيّة" : run.Loop != null ? "تكرار" : "الخرج";
+            return MotionPhase(run,now);
         }
 
         private void RefreshLayerClock(long now)

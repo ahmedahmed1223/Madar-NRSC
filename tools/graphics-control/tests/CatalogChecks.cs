@@ -73,6 +73,30 @@ namespace MadarGraphics
             }
             device.Observe(200,MadarGraphics.Show.Parse(sample));
             DeviceChecks.Require(!Allowed && !take.Enabled && device.Latest==null);
+            device.Observe(200,loaded);
+            RefreshControls();
+            DeviceChecks.Require(Allowed);
+            var old=device;
+            var rejected=DeviceChecks.Serve(server,profile,null,403,null,null,null,"catalog",date);
+            using(var wait=new Timer {Interval=45}) {
+                var limit=System.Diagnostics.Stopwatch.StartNew();
+                wait.Tick+=delegate {
+                    var d=Application.OpenForms[Application.OpenForms.Count-1] as ProgramCatalogDialog;
+                    if(d!=null && (old!=device || limit.ElapsedMilliseconds>6000))d.Close();
+                };
+                wait.Start();
+                fromMadar.PerformClick();
+            }
+            DeviceChecks.Require(rejected.IsCompleted && old!=device);
+            rejected.GetAwaiter().GetResult();
+            deviceTimer.Stop();
+            old.Finish(new DeviceConnection.Reply(200,loaded));
+            device.Observe(-1,null);
+            DeviceChecks.Require(!Allowed && !take.Enabled && old.Latest==null && device.Latest==null && !Active);
+            device=new DeviceConnection(profile);
+            device.Observe(200,loaded);
+            RejectCatalog(device,403,null);
+            DeviceChecks.Require(device.Connected && Allowed);
             Console.WriteLine("PASS authorized date catalog, filter, episode selection, sync, permission withdrawal, wrong-list rejection.");
         }
     }

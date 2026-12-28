@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { buildRundownBundle } from '../../src/services/ografRundownBundle.ts';
 import { startRehearsal } from '../../scripts/graphics-lab/rehearsal.ts';
+import { loopingRundown, checkStateActions } from './ografState.browser.mjs';
 
 if (!process.argv[2]) throw Error('Pass the path of the pinned OGraf Studio checkout');
 const studio = resolve(process.argv[2]);
@@ -45,7 +46,11 @@ try {
   await assert.rejects(startRehearsal(archive, 'f'.repeat(64), player), /SHA-256/);
   server = await startRehearsal(archive, sha256(bytes), player);
   assert.equal(server.outputUrl, undefined);
-  portable = await startRehearsal(archive, sha256(bytes), player, { output: true });
+  const payload = await loopingRundown(sample);
+  const loop = join(root, 'loop.zip');
+  await writeFile(loop, payload);
+  portable = await startRehearsal(archive, sha256(bytes), player, { output: true,
+    additional: [{ archive: loop, expected: sha256(payload) }] });
   independent = await startRehearsal(archive, sha256(bytes), player, { output: true, independentOutput: true });
   await rm(archive);
   const host = new URL(server.url);
@@ -193,6 +198,8 @@ try {
     assert.deepEqual(remote, []);
     assert.deepEqual(errors, []);
     console.log('PASS: explicit confirmed stage, acknowledged enter, next, independent update, stop, cut, idle on reload.');
+    await page.locator('#playlist').selectOption({ index: 1 });
+    await checkStateActions(page, output);
 
     origins.add(new URL(independent.url).origin);
     origins.add(independent.rendererOrigin);

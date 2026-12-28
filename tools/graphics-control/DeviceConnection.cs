@@ -125,6 +125,7 @@ namespace MadarGraphics
         internal string LiveStory { get; private set; }
         internal int Delay { get; private set; }
         internal int Status { get; private set; }
+        internal int Denials { get; private set; }
         internal bool Connected { get { return !stopped && Profile.Enabled && (Status == 200 || Status == 204); } }
         internal bool Offline { get { return !stopped && Profile.Enabled && (Status == -1 || Status >= 500 || Status == 429); } }
         internal bool Busy { get { return active != null; } }
@@ -149,6 +150,7 @@ namespace MadarGraphics
             if (status == 200 && Selection!=null && incoming.BulletinId!=Selection.Key) status=422;
             if (status == 204 && Latest == null) status = 422;
             Status = status;
+            if(status==403)Denials++;
             if (status == 200) Latest = incoming;
             else if (status != 204 && !Offline) Latest = null;
             LiveStory = null;

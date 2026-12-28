@@ -217,7 +217,7 @@ namespace MadarGraphics
             layers.SelectedIndexChanged += delegate { if (!loading) RefreshExit(); };
             previous.Click += delegate { MoveBy(-1); };
             next.Click += delegate { MoveBy(1); };
-            replay.Click += delegate { previewClock.Restart(); timer.Start(); };
+            replay.Click += delegate { ReplayMotion(); };
             edit.Click += delegate { EditPreview(); };
             take.Click += delegate { BeginPlayback(false); };
             sequence.Click += delegate { BeginPlayback(true); };
@@ -359,7 +359,7 @@ namespace MadarGraphics
             bool updating = EditableRun() != null;
             take.Enabled = readyToPlay && Selected != null && !timed && (!occupied || updating);
             take.Text = updating ? "تطبيق النص" : occupied ? "مشغولة  " + Selected.Layer : "دخول  TAKE";
-            repeat.Enabled = !AutomaticPreview && !UrgentMode && Selected != null && !timed && !occupied;
+            RefreshMotion(occupied);
             sequence.Enabled = readyToPlay && !UrgentMode && !Active && draft == null && Selection != null && Selection.Story.Cues.Exists(c => c.Start >= 0);
             stop.Enabled = Active || physical;
             disconnect.Enabled = session != null && session.Following;
@@ -553,12 +553,8 @@ namespace MadarGraphics
             if (batch.Count == 0) return;
             var confirmedValues = all ? null : new Dictionary<string,string>(draft ?? Selected.Values);
             var toUpdate = all ? null : EditableRun();
-            LoopRange loop = !all && toUpdate == null && (repeat.Checked || UrgentMode) ? Renderer.Range(Selected.Doc) : null;
-            if (loop != null && !loop.Valid)
-            {
-                status.Text = "لا توجد فترة مشتركة كافية بين الدخول والخروج. ألغِ التكرار أو عدّل التوقيت.";
-                return;
-            }
+            LoopRange loop = null;
+            if (!all && toUpdate==null && !TryMotion(out loop)) return;
             string message = (all ? "تشغيل كل عناصر الخبر المؤقّتة (" + batch.Count + ")" :
                 toUpdate != null ? "تحديث نص العنصر المعروض دون إعادة الدخول على الطبقة " + Selected.Layer :
                 "إدخال العنصر على الطبقة " + Selected.Layer) +
@@ -569,7 +565,7 @@ namespace MadarGraphics
                 details.Append("\r\n\r\nالطبقة ").Append(cue.Layer).Append(" · ").Append(LabelOf(cue,confirmedValues,true));
             var confirmedFeed = feed;
             bool offline = ConnectionOffline;
-            if (loop != null) message += "\nتكرار مستمر حتى الخروج أو القطع، بدل مدة العنصر.";
+            if (loop != null) message += loop.Hold ? "\nثبات بعد الدخول حتى الخروج أو القطع." : "\nتكرار مستمر حتى الخروج أو القطع.";
             if (UrgentMode && toUpdate==null) message += "\nأولوية العاجل فوق الطبقات العاديّة.";
             if (channels.Count>0 || recording!=null) message+="\nقنوات محلية "+channels.Count+(recording==null?"":" · تسجيل PNG");
             if (draft != null) message += "\nباستخدام النصوص المحلية المعدّلة في المعاينة.";
@@ -613,7 +609,7 @@ namespace MadarGraphics
                 }
                 running.Sort((a, b) => a.Priority != b.Priority ? a.Priority.CompareTo(b.Priority) : a.Cue.Layer.CompareTo(b.Cue.Layer));
                 layers.SelectedItem = batch[0].Layer;
-                if (!all) { draft = null; repeat.Checked = UrgentMode; }
+                if (!all) { draft = null; motionCue = null; }
                 PushScene();
                 RefreshControls();
                 timer.Start();
@@ -622,14 +618,21 @@ namespace MadarGraphics
             catch (Exception) { FailedPlayback(); }
         }
 
+        private long nextPhase = Int64.MaxValue;
         private void DescribeProgram(long ms)
         {
+            nextPhase = Int64.MaxValue;
             nextTransition = Int64.MaxValue;
             var names = new List<string>();
             foreach (var run in running)
             {
-                if (run.Current(ms)) names.Add("الطبقة " + run.Cue.Layer + " · " + run.Cue.Title +
-                    (run.Hidden ? " · مخفيّة" : run.Exiting(ms) ? " · خروج" : run.Priority ? " · عاجل" : run.Loop != null ? " · تكرار" : ""));
+                if (run.Current(ms))
+                {
+                    names.Add("الطبقة " + run.Cue.Layer + (run.Priority ? " · عاجل" : "") + " · " +
+                        MotionPhase(run,ms) + " · " + run.Cue.Title);
+                    if (run.Loop!=null && ms-run.Begin<run.Loop.Start)
+                        nextPhase=Math.Min(nextPhase,run.Begin+run.Loop.Start);
+                }
                 else if (run.Begin > ms) nextTransition = Math.Min(nextTransition, run.Begin);
                 if (run.ExitAt > ms) nextTransition = Math.Min(nextTransition, run.ExitAt);
                 nextTransition = Math.Min(nextTransition, run.End);
@@ -648,7 +651,8 @@ namespace MadarGraphics
         {
             if (previewClock.IsRunning)
             {
-                if (Selected == null || previewClock.ElapsedMilliseconds >= (Selected.Duration > 0 ? Selected.Duration : 30000))
+                if (Selected == null || (previewRange==null || AutomaticPreview) &&
+                    previewClock.ElapsedMilliseconds >= (Selected.Duration > 0 ? Selected.Duration : 30000))
                 {
                     previewClock.Reset();
                     previewCounter.Text = Selected == null ? "00:00.00" : Selected.Duration == 0 ? "مستمر" : TimeLabel(Selected.Duration);
@@ -671,6 +675,7 @@ namespace MadarGraphics
                     PushScene();
                     RefreshControls();
                 }
+                if (ms>=nextPhase) { DescribeProgram(ms); layers.Invalidate(); }
                 counter.Text = TimeLabel(ms);
                 RefreshLayerClock(ms);
                 if (output != null) output.Present(DrawBatch, ms);

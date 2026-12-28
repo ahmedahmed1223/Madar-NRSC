@@ -83,6 +83,21 @@ namespace MadarGraphics
 
     public sealed partial class ControlWindow
     {
+        // Reject a catalog list immediately. Replacing the connection prevents
+        // a late 204 or a transient network failure from restoring its rights.
+        // The default assignment has its own, independent authorization.
+        private void RejectCatalog(DeviceConnection expected,int code,CatalogEntry item)
+        {
+            if(expected!=device || expected.Selection==null)return;
+            if(code==409 && (item==null || expected.Selection.Selector!=item.Selector))return;
+            if(code!=403 && code!=409)return;
+            StopDevice();
+            device=new DeviceConnection(expected.Profile,expected.Selection);
+            device.Observe(code,null);
+            RefreshControls();
+            deviceTimer.Interval=device.Delay;
+            deviceTimer.Start();
+        }
         private void BrowseMadar()
         {
             if(ExitRisk || OgrafRunning || devicePath==null)return;
@@ -92,7 +107,7 @@ namespace MadarGraphics
             var profile=original.Profile;
             var picker=new ProgramCatalogDialog(this,profile);
             using(picker) {
-                if(picker.ShowDialog(this)!=DialogResult.OK || original!=device || ExitRisk || OgrafRunning)return;
+                if(picker.ShowDialog(this)!=DialogResult.OK || device==null || device.Profile!=profile || ExitRisk || OgrafRunning)return;
                 if(picker.DefaultAssignment) {
                     InstallDevice(profile);
                     status.Text="استُعيدت متابعة التعيين من إعدادات مدار. راجع الوارد قبل تحميله.";
@@ -111,6 +126,7 @@ namespace MadarGraphics
 
         private sealed class ProgramCatalogDialog : Form
         {
+            private readonly ControlWindow console;
             private readonly DeviceProfile profile;
             private readonly ListBox rows=new ListBox {Dock=DockStyle.Fill,AccessibleName="النشرات والحلقات",IntegralHeight=false,
                 BackColor=Card,ForeColor=Color.White,BorderStyle=BorderStyle.None,ItemHeight=40,DrawMode=DrawMode.OwnerDrawFixed};
@@ -130,6 +146,7 @@ namespace MadarGraphics
 
             internal ProgramCatalogDialog(ControlWindow owner,DeviceProfile connection)
             {
+                console=owner;
                 profile=connection;
                 Text="قوائم التشغيل من مدار"; Icon=ApplicationIcon; Font=owner.Font; StartPosition=FormStartPosition.CenterParent;
                 ClientSize=new Size(780,496); MinimumSize=new Size(668,414);
@@ -206,6 +223,8 @@ namespace MadarGraphics
                 load.Enabled=false;
                 message.Text=selecting?"جارٍ التحقق من إصدار القائمة وصلاحياتها…":"جارٍ تحميل قوائم المحطة…";
                 string day=date.Value.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+                var requester=console.device;
+                int refused=requester.Denials;
                 HttpWebRequest request=null;
                 try {
                     request=pending=profile.CatalogRequest(selecting);
@@ -214,6 +233,11 @@ namespace MadarGraphics
                     if(selecting) {
                         var value=await Task.Run(()=>MadarGraphics.Show.Parse(text));
                         if(pending!=request || IsDisposed)return;
+                        if(requester!=console.device || requester.Denials!=refused) {
+                            catalog=null; rows.Items.Clear(); zone.Text="";
+                            message.Text="تغيّر إذن الجهاز أثناء التحميل. أعد التحقّق من القوائم.";
+                            return;
+                        }
                         if(value.BulletinId!=selection.Key || value.Stories.Count==0)throw new InvalidDataException();
                         Selected=selection; Result=value; DialogResult=DialogResult.OK;
                     } else {
@@ -225,6 +249,10 @@ namespace MadarGraphics
                     using(var response=error.Response as HttpWebResponse) {
                         if(IsDisposed || pending!=request)return;
                         int code=response==null?0:(int)response.StatusCode;
+                        if(code==403 || code==409) {
+                            catalog=null; rows.Items.Clear(); zone.Text="";
+                            console.RejectCatalog(requester,code,selection);
+                        }
                         message.Text=code==403?"التصفّح غير مفعّل لهذا الجهاز أو خارج صلاحياته. راجع إعدادات أجهزة الجرافيك في مدار.":
                             code==409?"تغيّر الإصدار أو لا توجد رسومات معتمدة قابلة للتحميل. حدّث القائمة.":
                             code==429?"طلبات كثيرة. انتظر قليلًا ثم حدّث القائمة.":

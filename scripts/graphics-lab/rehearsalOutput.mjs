@@ -104,14 +104,19 @@ async function start() {
     setState('busy');
     const item = existing ?? mount(layer);
     try {
-      await item.stage.run(action, cue.frame, values, true);
+      const reported = await item.stage.run(action, cue.frame, values, true);
       if (pending?.revision !== id) return;
+      // Studio templates may hold or skip steps. The runtime's zero-based
+      // acknowledgement wins when present. Legacy templates can omit it.
+      if (reported !== undefined && (!Number.isSafeInteger(reported) || reported < 0 ||
+          reported >= designs[cue.file].stepCount)) throw Error('Invalid OGraf step');
       pending = undefined;
       if (action === 'stop') {
         remove(layer);
       } else {
         selectedLayer = layer;
-        item.current = { index, layer, revision: id, step: action === 'play' ? 0 : current.step + Number(action === 'next'),
+        const step = action === 'update' ? current.step : reported ?? (action === 'play' ? 0 : current.step + 1);
+        item.current = { index, layer, revision: id, step,
           values: action === 'next' ? current.values : values };
       }
       setState(stages.size ? 'playing' : 'stopped');

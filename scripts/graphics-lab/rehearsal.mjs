@@ -151,9 +151,9 @@ export function createStage(container) {
   }
   function complete({ data }) {
     if (!command || data?.id !== command.id) return;
-    if (data.ok !== true) return cut();
+    if (data.ok !== true || data.action !== command.action) return cut();
     clearTimeout(command.timer);
-    command.resolve();
+    command.resolve(data.currentStep);
     command = undefined;
     if (data.action === 'stop') cut();
   }
@@ -161,7 +161,7 @@ export function createStage(container) {
     if (command || (!!port === (action === 'play'))) throw Error('Stage unavailable');
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID();
-      command = { id, resolve, reject, timer: setTimeout(cut, 15000) };
+      command = { id, action, resolve, reject, timer: setTimeout(cut, 15000) };
       if (action === 'play') {
         const frame = document.createElement('iframe');
         frame.setAttribute('sandbox', 'allow-scripts');

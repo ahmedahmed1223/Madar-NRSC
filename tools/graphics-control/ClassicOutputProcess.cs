@@ -134,7 +134,7 @@ namespace MadarGraphics
                     command.Write(run.End);
                     command.Write(run.ExitAt);
                     command.Write(run.Hidden);
-                    command.Write(run.Loop!=null);
+                    command.Write((byte)(run.Loop==null ? 0 : run.Loop.Hold ? 2 : 1));
                     command.Write(run.Values.Count);
                     foreach (var pair in run.Values)
                     {
@@ -257,7 +257,14 @@ namespace MadarGraphics
                     var run=new Run {Cue=new Cue {Doc=doc}, Begin=command.ReadInt64(), End=command.ReadInt64(),
                         ExitAt=command.ReadInt64(), Hidden=command.ReadBoolean(), Values=new Dictionary<string,string>()};
                     if (run.Begin<0 || run.End<run.Begin || run.ExitAt< -1) throw new InvalidDataException();
-                    if (command.ReadBoolean()) run.Loop=Renderer.Range(doc);
+                    byte motion=command.ReadByte();
+                    if (motion>2) throw new InvalidDataException();
+                    if (motion!=0)
+                    {
+                        run.Loop=Renderer.Range(doc);
+                        if (motion==2) run.Loop=run.Loop.AsHold();
+                        if (!run.Loop.Valid) throw new InvalidDataException();
+                    }
                     int fields=command.ReadInt32();
                     if (fields<0 || fields>16) throw new InvalidDataException();
                     for (int n=0;n<fields;n++) run.Values.Add(ReadBounded(command,64),ReadBounded(command,1024));

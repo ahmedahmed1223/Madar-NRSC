@@ -18,11 +18,20 @@ namespace MadarGraphics
     internal sealed class LoopRange
     {
         internal readonly int Start, End, Tail;
-        internal LoopRange(int start, int end, int tail) { Start = start; End = end; Tail = tail; }
+        internal readonly bool Hold;
+        private readonly int holdStart;
+        internal LoopRange(int start, int end, int tail, int? holdAt=null, bool hold=false)
+        {
+            Start = start; End = end; Tail = tail; Hold = hold;
+            holdStart = holdAt ?? start;
+        }
+        internal LoopRange AsHold() { return new LoopRange(holdStart,End,Tail,holdStart,true); }
         internal bool Valid { get { return End - Start >= 40; } }
         internal long At(long elapsed)
         {
-            return elapsed < End || !Valid ? elapsed : Start + (elapsed - Start) % (End - Start);
+            if (!Valid) return elapsed;
+            if (Hold) return Math.Min(elapsed,Start);
+            return elapsed < End ? elapsed : Start + (elapsed - Start) % (End - Start);
         }
     }
 
@@ -402,14 +411,18 @@ namespace MadarGraphics
         {
             Scene scene;
             lock (Scenes) scene = Scenes.GetValue(doc, Parse);
-            int start = 0, end = scene.End, exit = 0;
+            int start = 0, end = scene.End, exit = 0, holdAt = 0;
             foreach (Layer layer in scene.Layers)
             {
                 start = Math.Max(start, layer.Start + layer.Duration);
+                // A word reveal must finish before holding. A moving ticker has
+                // no complete static frame, so require normal or looping playback.
+                if (layer.TextMode == "words") holdAt = Math.Max(holdAt,layer.Start + layer.TextMs);
+                if (layer.TextMode == "ticker") holdAt = scene.End;
                 end = Math.Min(end, layer.End - layer.ExitMs);
                 exit = Math.Max(exit, layer.ExitMs == 0 ? 320 : layer.ExitMs);
             }
-            return new LoopRange(start, end, exit);
+            return new LoopRange(start, end, exit, Math.Max(start,holdAt));
         }
 
         // Compose on the caller's surface without clearing previously drawn layers.
