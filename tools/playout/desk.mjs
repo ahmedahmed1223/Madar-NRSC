@@ -1179,13 +1179,18 @@ function wire(s) {
   const before = output.state;
   output = s;
   const running = ['starting', 'sending'].includes(s.state);
+  const ndi = running && (s.mode === 'ndi' || s.mode === 'ndiTest');
+  const verify = t('افحص الصورة والصوت في المستقبل قبل النقل. العدّاد للمرسل فقط.');
+  $('routes').title = ndi ? verify : t('توجيه خرج البرنامج');
+  if (ndi && s.state === 'sending' && before !== 'sending') say(verify);
   $('wire').textContent = running
-    ? routeNames[s.mode] + (s.state === 'starting' ? ' …' : ' · ' + s.frames)
+    ? routeNames[s.mode] + (s.state === 'starting' ? ' …' : ndi && s.frames < 150 ? t(' · افحص الاستقبال') : ' · ' + s.frames)
     : t('خرج محلي');
   $('routes').classList.toggle('hot', running && s.mode !== 'test');
   if ($('routeStatus')) {
     $('routeStatus').textContent = running
-      ? routeNames[s.mode] + (s.state === 'starting' ? t(' · انتظار الصورة') : ' · ' + s.frames + t(' إطارًا في المرسل'))
+      ? routeNames[s.mode] + (s.state === 'starting' ? t(' · انتظار الصورة') : ' · ' + s.frames + t(' إطارًا في المرسل')) +
+        (ndi ? ' — ' + verify : '')
       : t(s.message) || t('لا يوجد إرسال');
     $('routeForm').hidden = running;
     $('endRoute').hidden = !running;

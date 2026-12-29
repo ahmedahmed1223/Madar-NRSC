@@ -1,5 +1,7 @@
 // Match operator interface strings exactly. Keep editorial copy and filenames verbatim.
 export const english = {
+  'افحص الصورة والصوت في المستقبل قبل النقل. العدّاد للمرسل فقط.':'Check video and audio at the receiver before TAKE. Frames are counted at the sender only.',
+  '· افحص الاستقبال':'· Check return',
   'تخطيطات الواجهة':'Workspace layouts',
   'تم تغيير لغة الواجهة.':'Interface language changed.',
   'تعذّر حفظ لغة الواجهة.':'Could not save the interface language.',

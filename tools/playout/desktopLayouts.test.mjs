@@ -78,4 +78,12 @@ export default async function ({desktop,engine,dir}) {
   assert.equal(await js('desk.layouts().then(s=>s.custom.length)'),0);
   await click('[data-view=plan]');
   await screen(1366,768,'schedule');
+  // Only a synthetic sender report. No transport action or hardware.
+  desktop.desk.webContents.send('transport-state',{mode:'ndiTest',state:'sending',frames:5});
+  await until('document.querySelector("#wire").textContent.includes("Check return")');
+  assert.equal(await js('desk.transport({action:"status"}).then(s=>s.state)'),'off');
+  await screen(1024,700,'pre-roll');
+  desktop.desk.webContents.send('transport-state',{mode:'ndiTest',state:'sending',frames:160});
+  await until('document.querySelector("#wire").textContent.includes("160")');
+  assert(await js('document.querySelector("#routes").title.includes("receiver")'));
 }
