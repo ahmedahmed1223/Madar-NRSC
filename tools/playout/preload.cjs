@@ -11,6 +11,7 @@ function listen(channel, callback) {
 
 contextBridge.exposeInMainWorld('desk', {
   training: () => ipcRenderer.invoke('training'),
+  graphics: address => ipcRenderer.invoke('graphics-link',address),
   onReport: fn => listen('report',fn),
   onOutput: fn => listen('output-mode',fn),
   onSchedule: fn => listen('schedule-state',fn),

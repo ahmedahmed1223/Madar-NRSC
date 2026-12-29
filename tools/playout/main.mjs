@@ -10,6 +10,7 @@ import { createScheduler } from './automation.mjs';
 import { createMadarLink } from './madar.mjs';
 import { createCache } from './cache.mjs';
 import { createTransport } from './transport.mjs';
+import { createGraphicsLink } from './graphicsLink.mjs';
 import { freshState, freshList, slot } from './model.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -20,6 +21,7 @@ const local = new Map(
     'index.html',
     'desk.mjs',
     'model.mjs',
+    'rundown.mjs',
     'desk.css',
     'icons.mjs',
     'playout.ico',
@@ -189,7 +191,7 @@ async function start() {
   function send(input) {
     const command = cleanCommand(input, library);
     if (!command) return false;
-    if (command.type === 'stop') scheduler.disarm();
+    if (command.type === 'stop') { scheduler.disarm(); graphics.stop(); }
     return dispatch(command);
   }
   const scheduler = createScheduler({
@@ -198,6 +200,7 @@ async function start() {
     notify: (state) => publish('schedule-state', state),
   });
   const link = createMadarLink();
+  const graphics = createGraphicsLink(dispatch);
   const cache = createCache({
     root: data,
     link,
@@ -257,6 +260,7 @@ async function start() {
       ready = false;
       engine = undefined;
       scheduler.disarm();
+      graphics.stop();
       void stopTransport();
       lastReport = offline();
       publish('report', lastReport);
@@ -304,6 +308,7 @@ async function start() {
     if (exiting) return;
     exiting = true;
     scheduler.disarm();
+    graphics.stop();
     cache.stop();
     await Promise.allSettled([
       library.flush(),
@@ -350,6 +355,10 @@ async function start() {
   handle('command', send);
   handle('schedule', (payload) => (payload === undefined ? scheduler.snapshot() : scheduler.configure(payload)));
   handle('training', () => training);
+  handle('graphics-link', async address => {
+    if (address === null) { graphics.stop(); return true; }
+    return !training && ready && graphics.connect(address);
+  });
   handle('madar', (action, params) =>
     !training && ['login', 'logout', 'catalog', 'rundown'].includes(action)
       ? link(action, params)

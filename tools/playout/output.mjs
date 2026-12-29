@@ -11,6 +11,31 @@
   let thumbnail = black, encoding = false, revision = 0, lastPicture = -1;
   let current, cue, following = [], state = 'idle', message = '', muted = true;
   let audio, main, bedBus, master, bed, logo, recording;
+  let graphicsImage, graphicsSession, graphicsAt=0, graphicsTicket=0;
+  function forgetGraphics(){
+    graphicsTicket++;
+    graphicsImage?.close();
+    graphicsImage=null;
+    graphicsSession=null;
+    draw();
+    report();
+  }
+  async function graphicsFrame(cmd){
+    if(!cmd.session)return forgetGraphics();
+    graphicsAt=performance.now();
+    if(!cmd.bytes)return;
+    const ticket=++graphicsTicket;
+    try{
+      const image=await createImageBitmap(new Blob([cmd.bytes],{type:'image/png'}));
+      if(ticket!==graphicsTicket){image.close();return;}
+      if(image.width!==1920||image.height!==1080){image.close();forgetGraphics();return;}
+      graphicsImage?.close();
+      graphicsSession=cmd.session;
+      graphicsImage=image;
+      draw();
+      report();
+    }catch{if(ticket===graphicsTicket)forgetGraphics();}
+  }
   let meters=[];
   const peak = ({node,samples}) => {
     node.getFloatTimeDomainData(samples);
@@ -46,6 +71,7 @@
         cueId: cue?.row.id ?? null, cueAuto: !!cue?.auto, cueState: cue?.status ?? 'empty', muted, thumbnail,
         cueToken: cue?.status === 'ready' && !cue.taking ? cue.cueToken : null,
         taking: cue?.status === 'loading' ? cue.immediate : !!cue?.taking && cue.status === 'ready',
+        graphicsLinked: !!graphicsSession,
         message: message || cue?.error || '', meters:meters.map(peak), mix: { ...mix, overlay: { ...mix.overlay } } });
     } catch { /* The control window can be closed and attached again. */ }
   }
@@ -122,6 +148,7 @@
       contain(current.el, 0, 0, 1920, 1080);
     }
     graphics();
+    if(graphicsImage)ctx.drawImage(graphicsImage,0,0);
     revision++;
   }
 
@@ -387,6 +414,7 @@
     bed = logo = null;
     mix.bedSrc = '';
     mix.overlay = emptyOverlay();
+    forgetGraphics();
     message = '';
     draw();
     thumbnail = black;
@@ -514,6 +542,7 @@
         break;
       case 'bed': setBed(cmd.src); break;
       case 'overlay': setOverlay(cmd); break;
+      case 'graphicsFrame': void graphicsFrame(cmd); break;
       case 'stream': stream(cmd); break;
     }
   }
@@ -521,6 +550,7 @@
   draw();
   bridge.onCommand(command);
   setInterval(() => {
+    if(graphicsSession && performance.now()-graphicsAt>1600)forgetGraphics();
     if (recording || (current?.row.kind === 'video' && state === 'playing')) draw();
   }, 40);
   setInterval(() => { snapshot(); report(); }, 200);

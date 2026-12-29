@@ -55,6 +55,7 @@
   <div class="toolbar">
     <select aria-label="قائمة التشغيل" id="lists"></select><button id="new" aria-label="قائمة جديدة" title="قائمة جديدة"><i data-i="Plus"></i></button>
     <button id="editList" aria-label="إدارة القائمة" title="إدارة القائمة"><i data-i="Pencil"></i></button>
+    <button id="localList" title="استيراد نشرة محلية · JSON"><i data-i="ListPlus"></i> نشرة محلية</button>
     <span id="counts"></span><div class="spacer"></div>
     <button id="downloads" hidden><i data-i="CloudDownload"></i>تجهيز الناقص</button>
     <label id="find"><i data-i="Search"></i><input id="query" type="search" aria-label="بحث في المواد" placeholder="بحث في القائمة"></label>
@@ -62,7 +63,7 @@
   </div>
   <section id="list" class="workspace" aria-label="المواد">
     <div id="empty"><div class="glyph"><i data-i="ListPlus"></i></div><b>ابدأ قائمة التشغيل</b><span>اسحب ملفات الفيديو والصوت والصور هنا، أو اختر نشرة من مدار.</span>
-    <div><button id="emptyLocal"><i data-i="FolderOpen"></i> اختر ملفات</button> <button id="emptyMadar"><i data-i="Network"></i> استيراد من مدار</button></div></div>
+    <div><button id="emptyLocal"><i data-i="FolderOpen"></i> اختر ملفات</button> <button id="emptyRundown"><i data-i="ListPlus"></i> نشرة محلية</button> <button id="emptyMadar"><i data-i="Network"></i> استيراد من مدار</button></div></div>
     <table id="grid" hidden>
       <thead><tr><th>#</th><th>المادة</th><th>الحالة</th><th>الدخول</th><th>الخروج</th><th>المدة</th><th>عند النهاية</th><th>إجراءات</th></tr></thead>
       <tbody id="rows"></tbody>
@@ -77,7 +78,7 @@
       <label>مستوى الخلفية <output id="bedValue"></output><input type="range" id="bed" value="25" dir="ltr"></label>
       <div class="line"><button id="playBed">تشغيل الخلفية</button><button id="stopBed">إيقافها</button></div>
     </div>
-    <div class="cg"><h2>طبقة الجرافيك</h2>
+    <div class="cg"><div class="line"><h2>طبقة الجرافيك</h2><span class="spacer"></span><button id="cgLink"><i data-i="Layers3"></i><span>ربط الكنترول</span></button></div>
       <input id="headline" placeholder="العنوان الرئيسي" aria-label="العنوان الرئيسي" maxlength="100">
       <input id="subtitle" placeholder="السطر الثاني" aria-label="السطر الثاني" maxlength="130">
       <select id="logo" aria-label="شعار من القائمة"></select>

@@ -15,7 +15,7 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Use a new output directory' }
 $files = @('main.mjs','desktop.mjs','desktopWindow.mjs','preload.cjs','engine-preload.cjs','playout.ico',
     'index.html','desk.mjs','model.mjs','desk.css','icons.mjs','output.html','output.mjs','output.css',
-    'automation.mjs','madar.mjs','cache.mjs','ffmpeg.mjs','transport.mjs')
+    'automation.mjs','madar.mjs','cache.mjs','ffmpeg.mjs','transport.mjs','graphicsLink.mjs','rundown.mjs')
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'output-stream.mjs')) { $files += 'output-stream.mjs' }
 foreach ($name in $files) {
   if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $name) -PathType Leaf)) { throw "Missing application file: $name" }
@@ -56,11 +56,16 @@ $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().Comput
 if ($hash -ne '04E1674739A9533D5E398CE627C966DFAF18F4792FD3881E4C850A5C15A12316') { throw 'Unexpected Electron runtime contents' }
 $electron = Join-Path $output 'electron.exe'
 if ((Get-Item -LiteralPath $electron).VersionInfo.FileVersion -ne '45.8.2') { throw 'Unexpected Electron version' }
+if ((Get-FileHash -LiteralPath $electron -Algorithm SHA256).Hash -ne '6c5e608d5ad6aabc47d95d1ff1769187f511c8d25a3c825ea8c06f47a2063391') { throw 'Unexpected Electron executable' }
 Rename-Item -LiteralPath $electron -NewName 'MadarPlayout.exe'
 $app = Join-Path $output 'resources/app'
 $assets = Join-Path $app 'assets'
 [void][IO.Directory]::CreateDirectory($assets)
 foreach ($name in $files) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $app }
+if (-not ('MadarPlayout.DesktopIcon' -as [type])) {
+  Add-Type -Path (Join-Path $PSScriptRoot 'desktopIcon.cs')
+}
+[MadarPlayout.DesktopIcon]::Embed((Join-Path $output 'MadarPlayout.exe'), (Join-Path $app 'playout.ico'))
 $manifest = @{name='madar-playout';productName='Madar Playout';version=$Version;main='main.mjs';private=$true}
 Set-Content -LiteralPath (Join-Path $app 'package.json') -Encoding Ascii -Value ($manifest | ConvertTo-Json -Compress)
 $fonts = Join-Path $repo 'node_modules/@fontsource/ibm-plex-sans-arabic'
@@ -81,6 +86,7 @@ if (Test-Path -LiteralPath $guide) { Copy-Item -LiteralPath $guide -Destination 
 if ($DemoDirectory) {
   $demo = Join-Path $output 'Demo'
   [void][IO.Directory]::CreateDirectory($demo)
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'studio.madar.json') -Destination $demo
   $samples = @{'opening.mp4'='57E2ED8886E1D760679938E2545113974CC5902FF70501BC96E7504FCA507CDE'
     'background.png'='4D61BABFD11E920F9230F31B87A49A3F14AD4A6A4664CCB3448D00052573B15F'
     'silence.wav'='B62771D89884ED59ECE20A74D359CF41CCE83DB32579230E9F9C58A63D2EACB2'}

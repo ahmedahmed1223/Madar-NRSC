@@ -5,12 +5,13 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { PassThrough, Writable } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createCache } from './cache.mjs';
 import { ffmpegPath } from './ffmpeg.mjs';
-import { createTransport, outputArgs } from './transport.mjs';
+import { createTransport, outputArgs, ndiFrames } from './transport.mjs';
 
 const root = fileURLToPath(new URL('../../artifacts/playout/engine/', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -186,6 +187,89 @@ test('SRT, DeckLink and NDI argument generation only, never opened',()=>{
     {mode:'decklink',device:'other'},{mode:'unknown'}]) assert.throws(()=>outputArgs(bad,caps));
   for(const bad of [target,{mode:'ndi'},{mode:'decklink',device:caps.devices[0]}]) {
     assert.throws(()=>outputArgs(bad,{srt:false,ndi:false,devices:[]}));
+  }
+});
+
+const pictureBytes = 1920 * 1080 * 2, soundBytes = 1920 * 4;
+function pairedFixture(stall = false) {
+  const stdout = new PassThrough(), stderr = new PassThrough();
+  const chunks = [], progress = [], failures = [], pending = [];
+  const stdin = new Writable({
+    highWaterMark: 1024,
+    write(chunk, encoding, done) {
+      chunks.push(chunk);
+      if (stall) pending.push(done);
+      else done();
+    },
+  });
+  ndiFrames({stdout,stderr},{stdin},()=>!failures.length,n=>progress.push(n),()=>failures.push(true));
+  return {stdout,stderr,stdin,progress,failures,chunks,release() {
+    stall = false;
+    for (const done of pending.splice(0)) done();
+  }};
+}
+
+test('NDI bursty PCM and fragmented video produce strictly ordered complete 40ms pairs across backpressure', async () => {
+  const f = pairedFixture(true);
+  const pcm = Buffer.concat(Array.from({length:12},(_,i)=>Buffer.alloc(soundBytes, 30+i)));
+  f.stderr.write(pcm.subarray(0,3));
+  f.stderr.write(pcm.subarray(3));
+  await wait(0);
+  assert.equal(f.chunks.length,0);
+  for (let i=0; i<12; i++) {
+    const v = Buffer.alloc(pictureBytes, 50+i);
+    f.stdout.write(v.subarray(0, 135));
+    f.stdout.write(v.subarray(135));
+  }
+  await wait(0);
+  assert.equal(f.progress.length,1,'bounded by one blocked pair');
+  f.release();
+  await wait(0);
+  assert.deepEqual(f.failures,[]);
+  assert.deepEqual(f.progress,[1,2,3,4,5,6,7,8,9,10,11,12]);
+  const wire = Buffer.concat(f.chunks);
+  let at = 0;
+  for (let i=0; i<12; i++) {
+    for (const [tag,size,value] of [[118,pictureBytes,50+i],[97,soundBytes,30+i]]) {
+      assert.equal(wire[at],tag);
+      assert.equal(wire.readUInt32LE(at+1),size);
+      assert.equal(wire[at+5],value);
+      assert.equal(wire[at+size+4],value);
+      at += 5 + size;
+    }
+  }
+  assert.equal(at,wire.length);
+});
+
+test('NDI waits for the final PCM sample and never sends unmatched video', async () => {
+  const f = pairedFixture();
+  f.stdout.write(Buffer.alloc(pictureBytes*2));
+  f.stderr.write(Buffer.alloc(soundBytes-1));
+  await wait(0);
+  assert.equal(f.chunks.length,0);
+  f.stderr.write(Buffer.alloc(1));
+  await wait(0);
+  assert.deepEqual(f.progress,[1]);
+  assert.equal(Buffer.concat(f.chunks).length,pictureBytes+soundBytes+10);
+  f.stderr.write(Buffer.alloc(soundBytes));
+  await wait(0);
+  assert.deepEqual(f.progress,[1,2]);
+});
+
+test('NDI refuses a missing stream, truncated frame, runaway lead or broken output without leaking late pairs', async () => {
+  for (const breakPipe of [
+    f=>f.stderr.end(),
+    f=>f.stdout.end(Buffer.alloc(100)),
+    f=>f.stderr.write(Buffer.alloc(soundBytes * 64)),
+    f=>f.stdout.destroy(new Error('broken video pipe')),
+    f=>f.stdin.destroy(new Error('broken helper pipe')),
+  ]) {
+    const f = pairedFixture();
+    breakPipe(f);
+    await wait(0);
+    assert.equal(f.failures.length,1);
+    assert.equal(f.chunks.length,0);
+    assert.equal(f.progress.length,0);
   }
 });
 

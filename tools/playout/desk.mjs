@@ -1,4 +1,5 @@
 import { icons } from './icons.mjs';
+import { parseRundown } from './rundown.mjs';
 import {
   freshState,
   freshList,
@@ -63,6 +64,9 @@ if (await api.training()) {
   $('server').textContent = 'تدريب محلي';
   $('server').classList.add('training');
   $('emptyMadar').hidden = true;
+  $('cgLink').disabled = true;
+  $('cgLink').title = 'لفتح قناة الكنترول المحلي شغّل MadarPlayout.exe خارج وضع التدريب.';
+  $('cgLink').querySelector('span').textContent = 'الربط خارج التدريب';
   say('التدريب معزول عن خادم مدار وعن مخارج البث.');
 }
 let selected,
@@ -78,6 +82,7 @@ let seen = 0,
 const active = () => state.lists.find((l) => l.id === state.activeId);
 const row = (id) => findRow(state, id);
 const selectedRow = () => active().rows.find((r) => r.id === selected);
+const matchesSearch = (r) => norm(r.title + ' ' + (r.mediaName || '')).includes(norm($('query').value.trim()));
 const locked = (r) =>
   r.id === stage.currentId ||
   (stage.taking && r.id === stage.cueId) ||
@@ -129,9 +134,7 @@ function armRow(id, direct = false) {
 }
 function render() {
   $('lists').innerHTML = state.lists.map((l) => option(l.id, l.title, l.id === state.activeId)).join('');
-  const list = active(),
-    q = norm($('query').value.trim()),
-    visible = list.rows.filter((r) => norm(r.title + ' ' + (r.mediaName || '')).includes(q));
+  const list = active(), q = $('query').value.trim(), visible = list.rows.filter(matchesSearch);
   const gaps = list.rows.filter((r) => !playable(r)).length;
   $('counts').textContent =
     'المواد ' +
@@ -219,7 +222,7 @@ function render() {
           esc(r.title) +
           '</span></button>',
       )
-      .join('') || 'أضف مواد إلى القائمة أولًا.';
+      .join('') || (q ? 'لا توجد مواد مطابقة. امسح البحث لعرض جميع المصادر.' : 'أضف مواد إلى القائمة أولًا.');
   const options = (kind, source, label) =>
     option('', label, !source) +
     state.lists
@@ -230,7 +233,7 @@ function render() {
   $('bedList').innerHTML = options('audio', state.bedSrc, 'اختر ملف صوت');
   $('logo').innerHTML = options('image', state.overlay.logo, 'دون شعار');
   const s = selectedRow();
-  $('cue').disabled = !playable(s);
+  $('cue').disabled = !playable(s) || !matchesSearch(s);
   $('trim').disabled = !s || locked(s);
   if (view === 'plan') renderPlan();
   if (view === 'mix') draft();
@@ -331,6 +334,11 @@ function report(s) {
   $('mute').setAttribute('aria-label', $('mute').title);
   $('stopBed').disabled = !s.mix?.bedSrc;
   $('clearOverlay').disabled = !s.mix?.overlay?.visible;
+  if (s.graphicsLinked!==before.graphicsLinked) {
+    $('cgLink').classList.toggle('primary',!!s.graphicsLinked);
+    $('cgLink').querySelector('span').textContent=s.graphicsLinked?'فصل الكنترول':'ربط الكنترول';
+    if(before.graphicsLinked&&!s.graphicsLinked)say('فُصلت طبقة كنترول الجرافيك.');
+  }
   $('overlay').textContent = s.mix?.overlay?.visible ? 'تحديث الشارة' : 'إظهار الشارة';
   if (s.message && s.message !== before.message) say(s.message);
   // Follow automatic preparation only when the operator is still looking at
@@ -461,6 +469,98 @@ function inspectFile(file) {
   });
 }
 let importing = false;
+function linkSlot(row, info) {
+  const slotInfo = slot(row, info);
+  if (!row.src && !info.error && row.duration > 0) {
+    if (info.kind === 'image') slotInfo.duration = row.duration;
+    slotInfo.outSec = Math.min(row.duration, slotInfo.duration);
+  }
+  return slotInfo;
+}
+
+// Only operator-picked files can be linked. The rundown has no path, session,
+// download or scheduling authority, even if it also contains graphics or text.
+$('localList').onclick = $('emptyRundown').onclick = () => {
+  if (importing || job) return say('انتظر اكتمال العملية الحالية.');
+  dialog('استيراد نشرة محلية',
+    '<form class="form" id="localForm"><label>ملف النشرة<input type="file" id="manifest" accept=".json" required></label>' +
+    '<small>اختر ملف JSON. للتجربة افتح studio.madar.json من مجلد Demo.</small>' +
+    '<div id="localReview" hidden><strong id="localSummary"></strong>' +
+    '<p id="localInfo"></p>' + btn('pickMedia','FolderOpen','اختيار وسائط النشرة') +
+    '<p>تُفتح قائمة مستقلة دون تشغيل. تبقى المواد الناقصة في ترتيبها حتى تربطها يدويًا.</p>' +
+    '<button class="primary">استيراد القائمة</button></div></form>');
+  const form = $('localForm'), input = $('manifest');
+  let draft, reading = false;
+  const here = () => form.isConnected && modal.open;
+  function review() {
+    const ready = draft.rows.filter(playable).length;
+    $('localSummary').textContent = draft.title + ' · ' + draft.rows.length + ' مواد';
+    $('localInfo').textContent = 'جاهز ' + ready + ' · يحتاج مراجعة ' + (draft.rows.length - ready);
+    $('localReview').hidden = false;
+  }
+  input.onchange = async () => {
+    draft = null;
+    problem('');
+    $('localReview').hidden = true;
+    const file = input.files[0];
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) return problem('حجم ملف النشرة يتجاوز ٤ ميغابايت.');
+    try {
+      const data = parseRundown(await file.text());
+      if (!here() || input.files[0] !== file) return;
+      draft = freshList(data.title, data.rows.map(r => ({
+        ...r, id: crypto.randomUUID(), src: '', inSec: 0, outSec: r.duration,
+      })));
+      review();
+    } catch (error) {
+      if (here() && input.files[0] === file) problem(error.message || 'تعذّرت قراءة النشرة.');
+    }
+  };
+  $('pickMedia').onclick = async () => {
+    if (!draft || reading) return;
+    reading = input.disabled = true;
+    const controls = form.querySelectorAll('button');
+    controls.forEach(b => b.disabled = true);
+    try {
+      const files = await api.openFiles();
+      if (!here() || !files.length) return;
+      const index = new Map();
+      for (const f of files) {
+        const key = f.title.toLowerCase();
+        index.set(key, index.has(key) ? null : f);
+      }
+      const inspected = new Map();
+      let ambiguous = false;
+      for (const row of draft.rows) {
+        const f = index.get(row.mediaName.toLowerCase());
+        if (f === null) ambiguous = true;
+        if (!f || f.kind !== row.kind) continue;
+        if (!inspected.has(f.src)) {
+          $('localInfo').textContent = 'فحص ' + f.title;
+          inspected.set(f.src, await inspectFile(f));
+          if (!here()) return;
+        }
+        Object.assign(row, linkSlot(row, inspected.get(f.src)));
+      }
+      review();
+      problem(ambiguous ? 'تكرّر اسم ملف في اختيارك. اختر نسخة واحدة فقط للربط.' : '');
+    } catch {
+      if (here()) problem('تعذّر فحص الوسائط. أعد اختيار الملفات المحلية.');
+    } finally {
+      reading = input.disabled = false;
+      controls.forEach(b => b.disabled = false);
+    }
+  };
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (!draft || reading || !here() || job || importing) return;
+    state.lists.push(draft);
+    switchList(draft.id);
+    showView('list');
+    modal.close();
+    say('استُوردت النشرة محليًا. راجع المواد قبل التجهيز.');
+  };
+};
 async function insert(files, target) {
   const list = active();
   if (importing || heldList() || !files?.length || job)
@@ -481,7 +581,7 @@ async function insert(files, target) {
         break;
       if (target) {
         unlinkCue(target);
-        Object.assign(target, slot(target, info));
+        Object.assign(target, linkSlot(target, info));
         first = target;
       } else {
         const r = slot({}, info);
@@ -849,7 +949,7 @@ function draft() {
   $('draft').hidden = view !== 'mix' || (!state.overlay.title && !state.overlay.subtitle);
   $('draftTitle').textContent = state.overlay.title;
   $('draftSub').textContent = state.overlay.subtitle;
-  $('direct').disabled = !playable(selectedRow());
+  $('direct').disabled = !playable(selectedRow()) || !matchesSearch(selectedRow());
 }
 $('sources').onclick = (e) => {
   const b = e.target.closest('button');
@@ -889,6 +989,29 @@ $('overlay').onclick = () => {
   command({ type: 'overlay', ...state.overlay, logo: $('logo').value, visible: true });
 };
 $('clearOverlay').onclick = () => command({ type: 'overlay', title: '', subtitle: '', logo: '', visible: false });
+$('cgLink').onclick = async () => {
+  if(stage.graphicsLinked)return api.graphics(null);
+  if(await api.training())return say('الربط متاح في وضع التشغيل العادي فقط.');
+  dialog('كنترول الجرافيك على هذا الجهاز',
+    '<form class="form" id="cgForm"><label>عنوان الخرج الشفاف<input id="cgAddress" type="password" dir="ltr" required autocomplete="off" placeholder="http://127.0.0.1:…"></label>'+
+    '<p>انسخ رابط المتصفح المحلي من كنترول الجرافيك. سيظهر ما يعرضه الكنترول فوق صورة البرنامج فور الربط. يُفصل عند إيقاف الكل.</p>'+
+    '<button class="primary">ربط بالبرنامج</button></form>');
+  $('cgForm').onsubmit = async e => {
+    e.preventDefault();
+    const form=e.target,button=form.querySelector('button');
+    if(button.disabled)return;
+    button.disabled=true;
+    const cancel=()=>{ void api.graphics(null); };
+    modal.addEventListener('close',cancel,{once:true});
+    const pending=api.graphics($('cgAddress').value.trim());
+    $('cgAddress').value='';
+    const ok=await pending.catch(()=>false);
+    modal.removeEventListener('close',cancel);
+    if(!form.isConnected||!modal.open)return;
+    if(ok){modal.close();say('ارتبطت طبقة الكنترول المحلي.');}
+    else {button.disabled=false;problem('تعذّر قراءة الخرج. شغّل الخرج الشفاف وانسخ رابط الجلسة الحالية.');}
+  };
+};
 const outcomes = {
   sent: 'أُرسل إلى المحرك',
   busy: 'تخطي لحماية البرنامج',
@@ -1029,7 +1152,7 @@ api.onSchedule((s) => {
   render();
 });
 
-const routeNames = { test: 'اختبار محلي', ndi: 'NDI', srt: 'SRT', decklink: 'DeckLink SDI' };
+const routeNames = { test: 'اختبار محلي', ndiTest:'NDI · اختبار', ndi: 'NDI', srt: 'SRT', decklink: 'DeckLink SDI' };
 function wire(s) {
   const before = output.state;
   output = s;
@@ -1069,7 +1192,7 @@ $('routes').onclick = async () => {
     '<label>المخرج<select id="dest">' +
     Object.entries(routeNames)
       .map(([id, n]) => {
-        const available = id === 'test' || (id === 'decklink' ? caps.devices.length : caps[id]);
+        const available = id === 'test' || (id === 'decklink' ? caps.devices.length : caps[id==='ndiTest'?'ndi':id]);
         return (
           '<option value="' +
           id +
@@ -1095,6 +1218,7 @@ $('routes').onclick = async () => {
       test: 'فك الصورة والصوت محليًا دون إرسال أو حفظ ملف.',
       srt: 'SRT Caller غير مشفّر. استخدمه داخل شبكة موثوقة فقط.',
       ndi: 'سيظهر المصدر على شبكة الاستوديو.',
+      ndiTest: 'مصدر مستقل باسم Madar TEST 105 في مجموعة MadarTEST105. يظهر على الشبكة ويتوقف تلقائيًا خلال أربع دقائق.',
       decklink: 'تأكّد من تخصيص البطاقة وإعداد نمط 1080p25.',
     }[d];
     $('send').textContent = d === 'test' ? 'بدء الاختبار المحلي' : 'بدء الإرسال عبر ' + routeNames[d];

@@ -54,7 +54,7 @@ export function outputArgs(target, caps) {
   const video = ['-map', '0:v:0', '-vf', 'fps=25,scale=1920:1080:flags=fast_bilinear,setsar=1'];
   const sound = ['-map', '0:a:0', '-ar', '48000', '-ac', '2'];
   if (target.mode === 'test') return [...input, ...video, ...sound, '-progress', 'pipe:1', '-f', 'null', '-'];
-  if (target.mode === 'ndi' && caps.ndi)
+  if (['ndi','ndiTest'].includes(target.mode) && caps.ndi)
     return [
       ...input,
       ...video,
@@ -133,33 +133,58 @@ export function outputArgs(target, caps) {
   throw Error('المخرج أو عنوان الاستقبال غير متاح.');
 }
 
-function ndiFrames(proc, sink, alive, progress) {
-  let count = 0;
-  const pipes = [proc.stdout, proc.stderr];
-  for (const [stream, size, label] of [
-    [proc.stdout, 1920 * 1080 * 2, 118],
-    [proc.stderr, 1920 * 4, 97],
-  ]) {
-    let frame = Buffer.allocUnsafe(size + 5),
-      used = 0;
-    stream.on('data', (chunk) => {
-      for (let offset = 0; alive() && offset < chunk.length; ) {
-        const bytes = chunk.copy(frame, 5 + used, offset, offset + size - used);
-        used += bytes;
-        offset += bytes;
-        if (used !== size) continue;
-        frame[0] = label;
-        frame.writeUInt32LE(size, 1);
-        if (!sink.stdin.write(frame)) {
-          pipes.forEach((p) => p.pause());
-          sink.stdin.once('drain', () => pipes.forEach((p) => p.resume()));
-        }
-        if (label === 118) progress(++count);
-        frame = Buffer.allocUnsafe(size + 5);
-        used = 0;
-      }
-    });
+export function ndiFrames(proc, sink, alive, progress, fail) {
+  const out = sink.stdin;
+  const pictureBytes = 1920 * 1080 * 2, soundBytes = (48000 / 25) * 4;
+  const video = [], audio = [];
+  function header(tag, size) {
+    const bytes = Buffer.alloc(5, tag);
+    bytes.writeUInt32LE(size, 1);
+    return bytes;
   }
+  const v = header('v', pictureBytes), a = header('a', soundBytes);
+  let count = 0, failed = false;
+  function abort() {
+    if (failed || !alive()) return;
+    failed = true;
+    fail();
+  }
+  function pump() {
+    try {
+      // Pull both pipes. Blocking only the leading pipe could prevent FFmpeg from
+      // writing the other one. Stop on excessive skew rather than dropping media.
+      while (!failed && alive() && !out.writableNeedDrain) {
+        const pixels = proc.stdout.read(pictureBytes);
+        const pcm = proc.stderr.read(soundBytes);
+        if (!pixels && !pcm) return;
+        if ((pixels && pixels.length !== pictureBytes) || (pcm && pcm.length !== soundBytes)) return abort();
+        if (pixels) video.push(pixels);
+        if (pcm) audio.push(pcm);
+        if (video.length && audio.length) {
+          if (!out.writable) return abort();
+          // One ordered write batch per clock tick, without a second 4 MB copy.
+          out.cork();
+          out.write(v);
+          out.write(video.shift());
+          out.write(a);
+          out.write(audio.shift());
+          out.uncork();
+          progress(++count);
+        }
+        // 480 ms of video or 1.28 s of PCM. Includes room for recorder bursts.
+        if (video.length > 12 || audio.length > 32) return abort();
+      }
+    } catch { abort(); }
+  }
+  for (const input of [proc.stdout, proc.stderr]) {
+    input.on('readable', pump);
+    input.on('error', abort);
+    input.once('end', abort);
+    input.once('close', abort);
+  }
+  out.on('drain', pump);
+  out.on('error', abort);
+  out.once('close', abort);
 }
 export function createTransport({ send, notify }) {
   let run,
@@ -177,6 +202,7 @@ export function createTransport({ send, notify }) {
     run = undefined;
     if (old) {
       clearInterval(old.guard);
+      clearTimeout(old.expiry);
       try {
         Promise.resolve(send({ type: 'stream', session: old.id, value: false })).catch(() => {});
       } catch {}
@@ -222,12 +248,18 @@ export function createTransport({ send, notify }) {
           push({ mode: p.mode, state: 'sending', frames: frame });
         }
       };
-      if (p.mode === 'ndi') {
-        session.ndi = spawn(ndiTool, [], options);
+      if (p.mode === 'ndi' || p.mode === 'ndiTest') {
+        const exercise = p.mode === 'ndiTest';
+        session.ndi = spawn(ndiTool, exercise ? ['--test-105'] : [], options);
+        if (exercise) session.expiry=setTimeout(()=>{if(active())stop();}, 235000);
         bind(session.ndi);
         session.ndi.stderr.resume();
-        session.ndi.stdout.resume();
-        ndiFrames(proc, session.ndi, active, progress);
+        let acknowledged=false;
+        session.ndi.stdout.once('data',bytes=>{
+          if(active() && bytes.toString('ascii').trim()==='ready')acknowledged=true;
+          else fail();
+        });
+        ndiFrames(proc, session.ndi, active, count=>{if(acknowledged)progress(count);}, fail);
       } else {
         proc.stderr.resume();
         proc.stdout.on('data', (b) => {
