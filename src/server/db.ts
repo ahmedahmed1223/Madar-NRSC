@@ -824,6 +824,15 @@ export class NewsroomDatabase {
     return database.query<RawEntityRow>(assignedTaskLauncherCandidatesSql, [assigneeId]).rows.map(this.decodeEntityRow);
   }
 
+  workLogEntriesForEmployee(employeeId: string, departmentId: string): EntityRow[] {
+    const match = this.db instanceof PostgresDatabase
+      ? "(data::json ->> 'employeeId') = ? AND (data::json ->> 'departmentId') = ?"
+      : "json_extract(data, '$.employeeId') = ? AND json_extract(data, '$.departmentId') = ?";
+    const rows = this.db.prepare("SELECT * FROM entities WHERE collection = 'workLogEntries' AND deleted = 0 AND " + match)
+      .all(employeeId, departmentId) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   workLogEntriesForFocusField(focusId: string): EntityRow[] {
     const postgres = this.db instanceof PostgresDatabase;
     const match = postgres ? "(data::jsonb -> 'workFocusIds') @> ?::jsonb" :

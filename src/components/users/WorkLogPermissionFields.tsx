@@ -3,6 +3,7 @@ import { overrideStateOf, setOverride, type OverrideState } from '../../services
 const permissions = new Map([
   ['workLog.view', 'العرض'], ['workLog.approve', 'الاعتماد'], ['workLog.return', 'الإرجاع للتعديل'],
   ['workLog.correct', 'التصحيح'], ['workLog.export', 'التصدير'],
+  ['workLog.delete_duplicate', 'حذف الإنجازات المكررة'],
 ]);
 export const isWorkLogChoice = (code: string) => permissions.has(code.replace(/^!/, ''));
 
@@ -16,7 +17,7 @@ export function WorkLogPermissionFields({ value, onChange, locked, can }: {
         'تُطبّق الخيارات على السجلات ضمن نطاق الإشراف الحالي فقط. يظل سجل الموظف الشخصي متاحًا.'}
     </p>
     {!locked && !can('workLog.view') && <p role="status" className="text-xs text-amber-800">
-      عرض سجلات الفريق غير متاح. لن تسري إجراءات المراجعة والتصدير حتى يُسمح بالعرض.
+      عرض سجلات الفريق غير متاح. لن تسري إجراءات المتابعة حتى يُسمح بالعرض.
     </p>}
     <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {Array.from(permissions, ([code, label]) => (

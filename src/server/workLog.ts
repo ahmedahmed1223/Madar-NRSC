@@ -13,7 +13,7 @@ import { workLogEntryTitle } from '../shared/workLogEntryTitle';
 import { confirmedDeliveryKeys, filterWorkLogReportEntries, workLogReport, workLogReportTotals, type WorkLogReportEntry, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
 import { WORK_LOG_EXCEL_DEFAULT_COLUMNS, workLogExcelFields } from '../shared/workLogExcel';
 import { makeWorkLogExport } from './workLogExport';
-import type { CollectionName } from '../shared/collections';
+import type { CollectionName, EntityRow } from '../shared/collections';
 import { completedTaskWorkLog, completedCardStepWorkLog, pendingCgWorkLog, reviewedStepDelivery, type CompletedWorkLogItem } from '../shared/workLogCompletedWork';
 import { actorContext, buildAuthContext, currentBusinessActor, type AuthContext } from './auth';
 import { canOpenScreen } from '../shared/screens';
@@ -1055,6 +1055,21 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     return ['SUPER_ADMIN', 'ADMIN'].includes(auth.user.role) && moduleAllowed(auth, 'tasks', entryStation(entry, list));
   }
 
+  type ManualEntry = Parameters<typeof reviewable>[1] & { status: WorkLogReviewStatus; deletedAt?: string };
+  function duplicateScope(auth: AuthContext, entry: ManualEntry, list: Department[]) {
+    return auth.can('workLog.delete_duplicate') && !!entry.employeeId && !!entry.departmentId &&
+      !entry.deletedAt && reviewable(auth, entry, list);
+  }
+  function removable(entry: ManualEntry) {
+    return entry.status === 'recorded' || entry.status === 'pending' || entry.status === 'returned';
+  }
+  function matchingOriginal(auth: AuthContext, target: EntityRow, candidate: EntityRow, list: Department[]) {
+    return candidate.id !== target.id && candidate.d.employeeId === target.d.employeeId &&
+      candidate.d.departmentId === target.d.departmentId &&
+      entryStation(candidate.d, list) === entryStation(target.d, list) &&
+      (candidate.d.status === 'approved' || removable(candidate.d)) && duplicateScope(auth, candidate.d, list);
+  }
+
   function correctionDepartmentAllowed(auth: AuthContext, department: Department, stationId: string | undefined, list: Department[]) {
     const stations = departmentStationIds(department, list);
     return !department.archived && (!stations || !!stationId && stations.includes(stationId)) &&
@@ -1135,11 +1150,14 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const rows = [
       ...manual.map(({ d: stored, v: version }) => {
         const entry = redactReferenceFields(auth, stored, list, findFocus);
+        const duplicate = reportMode && duplicateScope(auth, stored, list);
         return { key: 'entry:' + entry.id, title: workLogEntryTitle(entry), subtitle: entry.employeeName,
           workDate: entry.workDate, activityAt: entry.createdAt, kind: 'manual' as const, status: entry.status,
           employeeId: entry.employeeId, departmentId: entry.departmentId, stationId: entry.stationId, templateId: entry.templateId,
           linkable: linkable(entry.source), entry: { ...entry, version, own: entry.employeeId === auth.user.id,
             ...reviewActions(auth, entry, list), canChange: canChangeEntry(auth, entry, list),
+            canDeleteDuplicate: duplicate && removable(stored),
+            canReturnDuplicate: duplicate && stored.status === 'approved' && auth.can('workLog.return'),
             canCorrect: reportMode && canCorrectEntry(auth, stored, list) } };
       }),
       ...(filters.entryId ? [] : completions(auth, allowed)).map(completion => ({
@@ -1734,6 +1752,68 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     } : { error: result.error });
   });
 
+  // The supervisor selects the surviving entry. No guessed match and no automatic or bulk deletion.
+  router.get('/entries/:id/duplicate-candidates', (req, res) => {
+    const auth = req.auth!;
+    const list = departments();
+    const target = db.getRow('workLogEntries', String(req.params.id));
+    if (!target || !duplicateScope(auth, target.d, list)) {
+      res.status(404).json({ error: 'الإنجاز غير متاح لحذف التكرار.' }); return;
+    }
+    if (!removable(target.d)) {
+      res.status(409).json({ error: 'أعد الإنجاز المعتمد للتعديل أولًا.' }); return;
+    }
+    const findFocus = makeWorkFocusLookup(db);
+    const items = db.workLogEntriesForEmployee(target.d.employeeId, target.d.departmentId)
+      .filter(row => matchingOriginal(auth, target, row, list))
+      .map(({ id, v, d }) => ({
+        id, version: v, workDate: d.workDate, createdAt: d.createdAt, status: d.status,
+        title: d.templateSnapshot ? workLogEntryTitle(redactReferenceFields(auth, d, list, findFocus)) : 'إنجاز سابق',
+      }))
+      .sort((a, b) => Number(b.workDate === target.d.workDate) - Number(a.workDate === target.d.workDate) ||
+        String(b.workDate).localeCompare(String(a.workDate)) || String(b.createdAt).localeCompare(String(a.createdAt)) ||
+        a.id.localeCompare(b.id));
+    res.json({ items });
+  });
+
+  const duplicatePayload = z.object({
+    version: entryVersion, originalId: id, originalVersion: entryVersion,
+    reason: z.string().trim().min(3).max(500).transform(value => value.replace(/\s+/g, ' ')),
+  }).strict();
+  router.post('/entries/:id/delete-duplicate', (req, res) => {
+    const { user, sessionId } = req.auth!;
+    const parsed = duplicatePayload.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'حدّد الإنجاز الأصلي واكتب سبب الحذف من 3 إلى 500 حرف.' }); return;
+    }
+    const { version, originalId, originalVersion, reason } = parsed.data;
+    const result = db.transaction(() => {
+      const auth = currentBusinessActor(db, { userId: user.id, sessionId }, true);
+      const unavailable = { code: 404, error: 'تعذّر التحقق من السجلين ضمن نطاق إشرافك.' };
+      if (!auth || !moduleAllowed(auth, 'tasks') || !auth.can('tasks.view')) return unavailable;
+      const list = departments();
+      const target = db.getRow('workLogEntries', String(req.params.id));
+      if (!target || !duplicateScope(auth, target.d, list)) return unavailable;
+      const original = db.getRow('workLogEntries', originalId);
+      if (!original || !matchingOriginal(auth, target, original, list)) return unavailable;
+      if (target.v !== version || original.v !== originalVersion)
+        return { code: 409, error: 'تغيّر أحد السجلين. حدّث القائمة ثم راجع اختيارك.' };
+      if (!removable(target.d)) return { code: 409, error: 'أعد الإنجاز المعتمد للتعديل أولًا.' };
+      const data = target.d;
+      db.recordHistory('workLogEntries', target.id, target.v, data, auth.user.id, auth.user.fullName);
+      db.deleteRow('workLogEntries', target.id, auth.user.id);
+      const details = [
+        'حُذف المكرّر ' + target.id, 'بقي الأصل ' + original.id,
+        'الموظف ' + data.employeeId, 'القسم ' + data.departmentId, 'المحطة ' + (entryStation(data, list) || 'غير محدّدة'),
+        'تاريخ الإنجاز ' + data.workDate, 'السبب ' + reason,
+      ].join(' · ');
+      recordAuditEntry(db, auth.user, 'WORK_LOG_DUPLICATE_DELETED', 'WORK_LOG', target.id, 'INFO', details, req.ip);
+      return { code: 200, error: undefined };
+    });
+    if (result.code === 200) changed();
+    res.status(result.code).json(result.code === 200 ? { success: true, originalId } : { error: result.error });
+  });
+
   router.delete('/entries/:id', (req, res) => {
     const auth = req.auth!;
     const parsed = deleteEntry.safeParse(req.body);
@@ -1756,11 +1836,15 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   router.post('/entries/:id/review', (req, res) => {
     const { user, sessionId } = req.auth!;
     const parsed = z.object({ status: z.enum(['approved', 'returned']), note: z.string().trim().max(2000).optional(),
-      values: fieldValues.optional(), version: entryVersion.optional() }).safeParse(req.body);
+      values: fieldValues.optional(), version: entryVersion.optional(), reopenDuplicate: z.boolean().optional() }).safeParse(req.body);
     if (!parsed.success || (parsed.data.status === 'returned' && !parsed.data.note)) {
       res.status(400).json({ error: 'حدد القرار واكتب سبب الإرجاع.' }); return;
     }
-    const { status, note, values = {} } = parsed.data;
+    const { status, note, values = {}, reopenDuplicate } = parsed.data;
+    if (reopenDuplicate && (status !== 'returned' || !parsed.data.version || !note || note.length < 3 || note.length > 500 ||
+      Object.keys(values).length)) {
+      res.status(400).json({ error: 'اكتب سبب إرجاع الإنجاز المعتمد من 3 إلى 500 حرف دون تغيير الحقول.' }); return;
+    }
     const result = db.transaction(() => {
       const auth = currentBusinessActor(db, { userId: user.id, sessionId }, true);
       if (!auth || !moduleAllowed(auth, 'tasks') || !auth.can('tasks.view')) return { code: 404 };
@@ -1769,6 +1853,10 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const row = db.getRow('workLogEntries', String(req.params.id));
       if (!row) return { code: 404 };
       const delegated = !reviewable(auth, row.d, list);
+      if (reopenDuplicate && delegated) return { code: 404 };
+      if (reopenDuplicate && !duplicateScope(auth, row.d, list)) {
+        return { code: 403, error: 'لا تملك صلاحية إرجاع هذا الإنجاز المكرّر.' };
+      }
       if (delegated) {
         const actions = childWorkActions(auth);
         if (!sharedChildRecord(auth, row, list, settings) || !(actions.approve || actions.return)) return { code: 404 };
@@ -1779,12 +1867,17 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       } else if (!auth.can(status === 'approved' ? 'workLog.approve' : 'workLog.return')) {
         return { code: 403, error: 'لا تملك صلاحية هذا القرار في سجل العمل.' };
       }
-      if (row.d.status !== 'pending' || (parsed.data.version !== undefined && parsed.data.version !== row.v)) {
+      if (row.d.status !== (reopenDuplicate ? 'approved' : 'pending') ||
+        (parsed.data.version !== undefined && parsed.data.version !== row.v)) {
         return { code: 409, error: 'تغيّر الإنجاز أو سبق اتخاذ قرار بشأنه. حدّث قائمة المراجعة.' };
+      }
+      if (reopenDuplicate && !db.workLogEntriesForEmployee(row.d.employeeId, row.d.departmentId)
+        .some(other => matchingOriginal(auth, row, other, list))) {
+        return { code: 409, error: 'لم نجد إنجازًا أصليًا آخر لهذا الموظف في المحطة والقسم نفسيهما. لم يتغيّر الاعتماد.' };
       }
       const snapshot = row.d.templateSnapshot as WorkLogTemplate;
       if (delegated && !snapshot?.id) return { code: 409, error: 'تعذّر التحقق من نموذج الإنجاز.' };
-      const reviewFields = delegated && status === 'returned' ? [] : (snapshot?.fields ?? []).filter(field => field.managerOnly);
+      const reviewFields = reopenDuplicate || (delegated && status === 'returned') ? [] : (snapshot?.fields ?? []).filter(field => field.managerOnly);
       if (Object.keys(values).some(key => !reviewFields.some(field => field.id === key))) {
         return { code: 403, error: 'يمكن تعديل حقول المراجعة فقط.' };
       }
@@ -1803,21 +1896,21 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         prepared = prepareFields(auth, buildAuthContext(db, employee, auth.sessionId), snapshot, merged, list, 'review', row.d.workDate);
         if ('error' in prepared) return { code: 403, error: delegated ? 'تعذّر التحقق من حقول مراجعة القسم.' : prepared.error };
       }
-      if (delegated && status === 'returned') db.recordHistory('workLogEntries', row.id, row.v, row.d, auth.user.id, auth.user.fullName);
+      if (reopenDuplicate || (delegated && status === 'returned')) db.recordHistory('workLogEntries', row.id, row.v, row.d, auth.user.id, auth.user.fullName);
       db.writeRow('workLogEntries', row.id, { ...row.d, status, note, reviewedBy: auth.user.id,
-        reviewedByName: auth.user.fullName, ...(!delegated && {
+        reviewedByName: auth.user.fullName, ...(!delegated && !reopenDuplicate && {
           values: { ...row.d.values, ...prepared?.values },
           referenceLabels: { ...row.d.referenceLabels, ...prepared?.referenceLabels },
           referenceListLabels: { ...row.d.referenceListLabels, ...prepared?.referenceListLabels },
         }),
         reviewedAt: new Date().toISOString() }, 0, auth.user.id);
       notifyWorkLogDecision(db, row.d.employeeId, auth.user.id, status,
-        [snapshot.title, row.d.workDate, note].filter(Boolean).join(' · '));
+        [snapshot?.title, row.d.workDate, note].filter(Boolean).join(' · '));
       const reviewAuditId = newId('aud');
       db.writeRow('auditLogs', reviewAuditId, {
         id: reviewAuditId, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role,
         actionType: 'WORK_LOG_REVIEW', targetEntity: 'WORK_LOG', targetId: row.id, severity: 'INFO',
-        details: `${delegated ? (status === 'approved' ? 'اعتماد من رئيس القسم الرئيسي بالنيابة' : 'إرجاع من رئيس القسم الرئيسي بالنيابة') : status === 'approved' ? 'اعتماد' : 'إعادة للتعديل'} إنجاز ${row.d.employeeName || ''} (${row.d.workDate})${note ? ` — ${note}` : ''}`,
+        details: `${reopenDuplicate ? 'إرجاع معتمد لفحص تكرار' : delegated ? (status === 'approved' ? 'اعتماد من رئيس القسم الرئيسي بالنيابة' : 'إرجاع من رئيس القسم الرئيسي بالنيابة') : status === 'approved' ? 'اعتماد' : 'إعادة للتعديل'} إنجاز ${row.d.employeeName || ''} (${row.d.workDate})${note ? ` — ${note}` : ''}`,
         ipAddress: req.ip || 'unknown', timestamp: new Date().toISOString(),
       }, db.positionBounds('auditLogs').min - 1, auth.user.id);
       return { code: 200 };
