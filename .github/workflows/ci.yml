@@ -81,6 +81,8 @@ jobs:
         run: npm run bench:gate -- --postgres
       - name: Install browsers for workflow tests
         run: npx playwright install --with-deps chromium webkit
+      - name: Playout operator actions, table sizing and layout presets
+        run: node --test --test-concurrency=1 tools/playout/columns.test.mjs tools/playout/deskCue.test.mjs
       - name: Department work-log approval across stations on PostgreSQL
         env:
           DATABASE_ENGINE: postgresql

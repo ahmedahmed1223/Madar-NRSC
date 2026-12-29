@@ -1,9 +1,11 @@
 import { t, setLanguage, localizeShell } from './language.mjs';
-import { factory, resolveLayout, validateLayouts } from './layouts.mjs';
+import { factory, resolveLayout, rowHeights, sameLayout, validateLayouts } from './layouts.mjs';
+import { setupColumns } from './columns.mjs';
+import { setupRanges } from './rangeControls.mjs';
 import { icons } from './icons.mjs';
 import { parseRundown } from './rundown.mjs';
 import { attachAvi, inspectAvi } from './avi.mjs';
-import { playTiming, clockTime } from './timing.mjs';
+import { playTiming, clockTime, rundownTiming } from './timing.mjs';
 import {
   freshState,
   freshList,
@@ -14,12 +16,36 @@ import {
   scheduledItems,
   duration,
   length,
+  loopIndex,
   slot,
   importedList,
   norm,
 } from './model.mjs';
 const api = window.desk,
   $ = (id) => document.getElementById(id);
+// Restore the desk appearance before the first asynchronous desktop call.
+const themeKey='madar.playout.theme';
+let dayMode=api.initialTheme==='day';
+try {
+  const cached=localStorage.getItem(themeKey);
+  if (cached==='day' || cached==='night') dayMode=cached==='day';
+} catch { /* The desktop profile still works when browser storage is disabled. */ }
+function paintTheme() {
+  document.documentElement.dataset.theme=dayMode?'day':'night';
+  $('theme').setAttribute('aria-pressed',String(dayMode));
+  $('theme').title=dayMode?t('التبديل إلى المظهر الليلي'):t('التبديل إلى المظهر النهاري');
+  $('themeSun').toggleAttribute('hidden',dayMode);
+  $('themeMoon').toggleAttribute('hidden',!dayMode);
+}
+paintTheme();
+$('theme').onclick=async()=>{
+  dayMode=!dayMode;
+  paintTheme();
+  const value=document.documentElement.dataset.theme;
+  try { localStorage.setItem(themeKey,value); } catch { /* Keep the current appearance. */ }
+  if (api.theme && await api.theme(value).catch(()=>false)!==value && document.documentElement.dataset.theme===value)
+    say(t('تغيّر المظهر لهذه الجلسة فقط. تعذّر حفظه على الجهاز.'));
+};
 const esc = (value) =>
   String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -86,6 +112,26 @@ let studioPending = false, studioRevision = 0;
 let language = setLanguage(await api.language());
 let layouts = await api.layouts();
 let activeLayout = layouts.preferred;
+const columns=setupColumns({grid:$('grid'),button:$('columns'),dialog,icon,say,saveLayout:()=>$('layouts').click()});
+const rowScales=Object.keys(rowHeights);
+function rowPixels(scale) {
+  return rowHeights[scale]+' '+t('بكسل');
+}
+function applyScale(scale) {
+  const index=rowScales.indexOf(scale);
+  document.documentElement.dataset.density=scale;
+  $('rowPixels').value=rowPixels(scale);
+  $('smallerRows').disabled=index===0;
+  $('largerRows').disabled=index===rowScales.length-1;
+}
+function stepScale(delta) {
+  const next=rowScales[rowScales.indexOf(document.documentElement.dataset.density)+delta];
+  if (!next) return;
+  applyScale(next);
+  columns.size();
+}
+$('smallerRows').onclick=()=>stepScale(-1);
+$('largerRows').onclick=()=>stepScale(1);
 let saving = 'جارٍ استعادة القوائم';
 let backupAlert = '';
 function saveLabel(key) {
@@ -95,6 +141,9 @@ function saveLabel(key) {
 }
 function updateLanguage() {
   translateShell();
+  paintTheme();
+  columns.translate();
+  applyScale(document.documentElement.dataset.density || factory.density);
   const toggle = $('language');
   toggle.lang = language === 'ar' ? 'en' : 'ar';
   toggle.textContent = language === 'ar' ? 'EN' : 'عربي';
@@ -135,8 +184,17 @@ const itemTags = [
 let tagFilters = {};
 const tagValue = (r, key) => typeof r[key] === 'string' ? r[key].trim().slice(0, 48) : '';
 const hasFilters = () => !!(tagFilters.group || tagFilters.category || $('query').value.trim());
-const matchesSearch = (r) => itemTags.every(({key}) => !tagFilters[key] || tagFilters[key] === tagValue(r, key)) &&
-  norm([r.title, r.mediaName, tagValue(r, 'group'), tagValue(r, 'category')].join(' ')).includes(norm($('query').value.trim()));
+function matchesSearch(r,index) {
+  if (!itemTags.every(({key}) => !tagFilters[key] || tagFilters[key] === tagValue(r,key))) return false;
+  const query=norm($('query').value.trim());
+  if (!query) return true;
+  const number=/^#?\s*(\d+)$/.exec(query);
+  if (number) {
+    const exact=Number(number[1])===(index ?? active().rows.indexOf(r))+1;
+    if (exact || query.startsWith('#')) return exact;
+  }
+  return norm([r.title,r.fileName,r.mediaName,tagValue(r,'group'),tagValue(r,'category')].join(' ')).includes(query);
+}
 function tagOptions(key) {
   const values = new Set(active().rows.map(r => tagValue(r, key)).filter(Boolean));
   return [...values].map(v => option(v, v, tagFilters[key] === v)).join('');
@@ -147,7 +205,36 @@ function tagBadges(r) {
     return text ? '<bdi class="rowTag clip ' + key + '" title="' + label() + ' · ' + esc(text) + '">' + esc(text) + '</bdi>' : '';
   }).join('');
 }
+function titleHint(r) {
+  const tags = itemTags.filter(({key}) => tagValue(r,key))
+    .map(({key,label}) => label() + ' · ' + tagValue(r,key));
+  return [...new Set([r.title,r.fileName,r.mediaName,...tags].filter(Boolean))].join(' — ');
+}
+const loopBusy = list => !!list.loops?.some?.(loop => loop &&
+  (stage.currentRange?.id===loop.id || stage.cueRange?.id===loop.id));
+const loopOrderAllowed = (list,rows) => !!loopIndex(list,rows);
+const loopEnd = entry=>entry.index===entry.loop.rowIds.length-1 ? entry.loop.after : 'next';
+const listedSeconds=(r,loops)=> {
+  if (r.disabled) return 0;
+  const count=loops?.get(r.id)?.loop.count;
+  return count===0 ? Infinity : length(r)*(count || 1);
+};
+function loopMark(entry) {
+  if (!entry) return '';
+  const {index,first,loop}=entry;
+  const total=loop.rowIds.length;
+  const edge=index===0 || index===total-1;
+  const title=t('نطاق التكرار')+' · '+(first+1)+'–'+(first+total)+' × '+(loop.count || '∞');
+  return '<bdi class="rangeMark'+(edge?' rangeEdge':'')+'" title="'+esc(title)+'">'+
+    (index===0 ? '↻ ×'+(loop.count || '∞') : edge ? '↲' : '│')+'</bdi>';
+}
+function insideLoop(list,index) {
+  return !!list.loops?.length && loopIndex(list)?.get(list.rows[index]?.id)?.index>0;
+}
+const loopLocked = r => !!(stage.currentRange || stage.cueRange) &&
+  state.lists.some(list=>loopBusy(list) && list.rows.includes(r));
 const locked = (r) =>
+  loopLocked(r) ||
   r.id === stage.currentId ||
   (stage.taking && r.id === stage.cueId) ||
   r.id === job ||
@@ -196,6 +283,7 @@ async function command(cmd) {
 }
 let pendingCue = null;
 async function armRow(id, direct = false) {
+  if (loopIndex(active())?.get(id)?.index>0) return say(t('جهّز أول مادة في نطاق التكرار.'));
   const [first, ...following] = block(active(), id);
   if (!first) return say(t('المادة غير جاهزة. اربط ملفًا محليًا قابلًا للقراءة.'));
   if (direct) return command({ type: 'switch', row: first, following });
@@ -217,16 +305,112 @@ async function armRow(id, direct = false) {
 }
 // A staged or pending CUE must survive unrelated selection/playlist changes.
 const itemReserved = r => locked(r) || r.id === stage.cueId || r.id === pendingCue?.id;
+// The preview still has one target. The batch is a transient selection on
+// this playlist only, never a second ordering or a set of transport targets.
+let batchIds = new Set(), batchAnchor;
+const batchHelp = () => t('Ctrl مع النقر لمواد متفرقة · Shift مع النقر أو الأسهم لتحديد نطاق · Esc للتحديد الفردي');
+function clearBatch() {
+  batchIds = new Set();
+  batchAnchor = undefined;
+}
+function selectedBatch() {
+  if (batchIds.size < 2 || view !== 'list' || hasFilters()) return [];
+  const items = active().rows.filter(r => batchIds.has(r.id));
+  return items.length === batchIds.size ? items : [];
+}
+function focusSelected() {
+  const el = rows.children[active().rows.indexOf(selectedRow())];
+  el?.focus({preventScroll:true});
+  el?.scrollIntoView({block:'nearest'});
+}
+function pickBatchItem(target, event) {
+  if (!target || view !== 'list' || modal.open || importing || job) return;
+  if (hasFilters()) return say(t('أزل التصفية قبل تحديد عدة مواد.'));
+  const list = active().rows, current = selectedRow();
+  const anchor = event.shiftKey ? (batchAnchor || current?.id) : target.id;
+  const next = new Set(batchIds.size ? batchIds : current && !itemReserved(current) ? [current.id] : []);
+  if (event.shiftKey) {
+    const start = Math.max(0, list.findIndex(r => r.id === anchor)), end = list.indexOf(target);
+    if (!event.ctrlKey) next.clear();
+    for (let i = Math.min(start,end); i <= Math.max(start,end); i++) next.add(list[i].id);
+  } else if (next.has(target.id)) {
+    if (next.size === 1) return;
+    next.delete(target.id);
+  } else next.add(target.id);
+  const picked = list.filter(r => next.has(r.id));
+  if (picked.some(itemReserved)) return say(t('يتضمن التحديد مادة محمية. اختر مواد متاحة.'));
+  const primary = next.has(target.id) ? target : picked.at(-1);
+  batchIds = next.size > 1 ? next : new Set();
+  batchAnchor = next.has(anchor) ? anchor : primary.id;
+  if (primary.id !== selected) choose(primary.id, false, true);
+  else render();
+  focusSelected();
+}
+$('clearBatch').onclick = () => {
+  clearBatch();
+  render();
+  focusSelected();
+};
 function visibleItem() {
   const r = selectedRow();
   return view === 'list' && r && matchesSearch(r) ? r : undefined;
 }
+// Locate without changing the operator's selection, filters, preview or transport.
+const findTargets = {findLive:()=>stage.currentId, findCued:()=>stage.cueId, findSelected:()=>selected};
+let clearLocate;
+for (const [id,target] of Object.entries(findTargets)) {
+  $(id).onclick = () => {
+    const key=target(), item=row(key);
+    if (!item || view!=='list') return;
+    const owner=state.lists.find(list=>list.rows.includes(item));
+    if (owner!==active()) return say(t('المادة في قائمة أخرى')+' · '+owner.title);
+    const el=Array.from(rows.rows).find(tr=>tr.dataset.id===key);
+    if (!el) return say(t('المادة مخفية بالتصفية. أزل الفلتر لإظهارها.'));
+    clearTimeout(clearLocate);
+    rows.querySelector('.located')?.classList.remove('located');
+    el.classList.add('located');
+    const list=$('list'), head=$('grid').tHead.offsetHeight;
+    list.scrollTop+=el.getBoundingClientRect().top-list.getBoundingClientRect().top
+      -Math.max(head,(list.clientHeight+head-el.offsetHeight)/2);
+    clearLocate=setTimeout(()=>el.classList.remove('located'),1600);
+  };
+}
+const renderLoopTools=setupRanges({active,selectedRow,selectedBatch,clearBatch,
+  stage:()=>stage,option,dialog,problem,modal,command,say,choose,change,
+  busy:list=>list!==active() || importing || !!job || requestingPlan || heldList() || loopBusy(list) ||
+    stage.taking || list.rows.some(itemReserved)});
+let endTarget, revealing=false;
+const cachedOriginal=r=>r.originalCached || (r.digest && !r.originalSrc);
+async function revealItem(r) {
+  if (revealing || !r.src || visibleItem()!==r) return;
+  revealing=true;
+  renderItemTools();
+  try {
+    const result=await api.reveal(active().id,r.id);
+    if (result==='shown') say(cachedOriginal(r)
+      ? t('طُلب تحديد النسخة المحلية في المستكشف. لا يوجد رابط مستقل للملف الأصلي.')
+      : t('طُلب تحديد الملف الأصلي في المستكشف.'));
+    else if (result==='offline') say(t('تحقّق من اتصال قرص الشبكة وتعيينه الصحيح ثم أعد المحاولة.'));
+    else if (result==='missing') say(cachedOriginal(r)
+      ? t('النسخة المحلية غير متاحة. أعد تنزيلها أو اربط ملفًا آخر.')
+      : t('الملف الأصلي غير متاح. أعده إلى موضعه أو اربط ملفًا آخر.'));
+    else if (result==='stale') say(t('تحقّق من حفظ القائمة ثم حدّد المادة مجددًا.'));
+    else throw Error();
+  } catch { say(t('تعذّر تحديد الملف في المستكشف. تحقّق من صلاحيّات القراءة.')); }
+  finally { revealing=false; renderItemTools(); }
+}
 function renderItemTools() {
   const tools = $('itemTools'), list = active().rows;
-  tools.hidden = view !== 'list' || !list.length;
+  $('quickBar').hidden = tools.hidden = view !== 'list' || !list.length;
+  const batch = selectedBatch();
+  $('batchTools').hidden = !batch.length;
+  $('quickBar').classList.toggle('batch', !!batch.length);
+  $('batchCount').textContent = String(batch.length);
+  renderLoopTools();
   if (tools.hidden) return;
+  for (const [id,target] of Object.entries(findTargets)) $(id).disabled=!row(target());
   const r = visibleItem(), index = list.indexOf(r);
-  const busy = !r || itemReserved(r) || !!job || importing;
+  const busy = !!batch.length || !r || itemReserved(r) || !!job || importing;
   const [tone, label] = r ? status(r) : ['', ''];
   const title = r ? r.title : t('اختر مادة من نتائج البحث');
   $('itemTitle').title = title;
@@ -235,30 +419,62 @@ function renderItemTools() {
   $('itemState').textContent = label;
   $('itemState').className = 'status ' + tone;
   $('itemLinkLabel').textContent = r?.src && !r.missing ? t('استبدال الملف') : t('ربط ملف');
+  $('itemLink').title = $('itemLinkLabel').textContent;
+  $('itemLink').setAttribute('aria-label',$('itemLinkLabel').textContent);
+  const reveal=$('itemReveal');
+  reveal.disabled=!!batch.length || !r?.src || revealing || importing || !!job || typeof api.reveal!=='function';
+  reveal.title=!r ? t('اختر مادة من نتائج البحث') : !r.src ? t('اربط ملفًا محليًا أولًا.')
+    : cachedOriginal(r) ? t('إظهار النسخة المحلية في مستكشف Windows') : t('إظهار الملف الأصلي في مستكشف Windows');
+  reveal.setAttribute('aria-label',reveal.title);
+  const end=$('itemEnd');
+  if (end.dataset.language!==language) {
+    end.innerHTML=Object.entries(endNames).map(([v,n])=>option(v,n)).join('');
+    end.dataset.language=language;
+  }
+  const loop=loopIndex(active())?.get(r?.id);
+  end.value=loop ? loopEnd(loop) : r?.end || '';
+  end.disabled=busy || !!loop;
   $('itemToggle').textContent = r?.disabled ? t('إعادة التفعيل') : t('تعطيل');
   $('itemToggle').title = r?.disabled ? t('إعادة المادة إلى تسلسل التشغيل.') : t('تخطّي المادة في التشغيل مع إبقائها في القائمة.');
   $('itemToggle').classList.toggle('restore', !!r?.disabled);
   $('itemPrepare').disabled = busy || !canTranscode(r);
   $('itemEdit').disabled = $('itemLink').disabled = $('itemRemove').disabled = $('itemToggle').disabled = busy;
-  $('itemUp').disabled = busy || !canMove(index, index - 1);
-  $('itemDown').disabled = busy || !canMove(index, index + 1);
+  if (loop) {
+    $('itemToggle').disabled=$('itemRemove').disabled=true;
+    $('itemToggle').title=$('itemRemove').title=t('فك التكرار قبل تعطيل هذه المادة أو إزالتها.');
+  } else $('itemRemove').title=t('إزالة من قائمة التشغيل فقط. يبقى الملف على الجهاز.');
+  for (const [id, step, label] of [
+    ['itemUp', -1, batch.length ? t('نقل المحدّد لأعلى') : t('نقل لأعلى')],
+    ['itemDown', 1, batch.length ? t('نقل المحدّد لأسفل') : t('نقل لأسفل')],
+  ]) {
+    $(id).title = label;
+    $(id).setAttribute('aria-label', label);
+    $(id).disabled = batch.length ? !batchOrder(step) : busy || !canMove(index, index + step);
+  }
 }
 function render() {
   $('lists').innerHTML = state.lists.map((l) => option(l.id, l.defaultName ? t('قائمة التشغيل ') + '1' : l.title, l.id === state.activeId)).join('');
   const list = active(), q = hasFilters(), visible = list.rows.filter(matchesSearch);
+  $('clearSearch').hidden=!$('query').value;
+  $('searchCount').hidden=!q;
+  $('searchCount').value=q ? visible.length+'/'+list.rows.length : '';
+  if (q || view !== 'list' || (batchIds.size && !selectedBatch().length)) clearBatch();
+  const multiple = batchIds.size > 1;
+  const loops=loopIndex(list);
   const filters = itemTags.filter(({key}) => tagFilters[key]);
   const filterButton = $('itemFilter');
-  filterButton.hidden = view === 'plan' || (!filters.length && !list.rows.some(r => r.group || r.category));
+  filterButton.hidden = view === 'plan' || !list.rows.length;
   filterButton.classList.toggle('active', !!filters.length);
   filterButton.querySelector('span').textContent = filters.length || '';
-  filterButton.title = [t('تصفية حسب المجموعة والتصنيف'), ...filters.map(({key, label}) => label() + ' · ' + tagFilters[key])].join(' — ');
+  filterButton.title = [t('المجموعات والتصفية'), ...filters.map(({key, label}) => label() + ' · ' + tagFilters[key])].join(' — ');
   filterButton.setAttribute('aria-label', filterButton.title);
   const gaps = list.rows.filter((r) => !r.disabled && !playable(r)).length;
+  const total = list.rows.reduce((n,r)=>n+listedSeconds(r,loops),0);
   $('counts').textContent =
     t('المواد ') +
     list.rows.length +
     ' · ' +
-    duration(list.rows.reduce((n, r) => r.disabled ? n : n + length(r), 0)) +
+    (total===Infinity ? '∞' : duration(total)) +
     (gaps ? t(' · غير جاهز ') + gaps : '');
   $('empty').hidden = list.rows.length > 0;
   $('grid').hidden = !visible.length;
@@ -266,12 +482,15 @@ function render() {
   $('downloads').hidden = !list.rows.some((r) => (!r.src || r.missing) && r.downloadable);
   $('downloads').disabled = !!job || heldList();
   $('open').disabled = heldList() || !!job;
+  const positions = q ? new Map(list.rows.map((r,i)=>[r,i])) : undefined;
   $('rows').innerHTML = visible
-    .map((r) => {
+    .map((r, position) => {
       const [tone, label] = status(r),
-        i = list.rows.indexOf(r);
-      const edit = locked(r);
-      const up = canMove(i, i - 1), down = canMove(i, i + 1);
+        i = positions?.get(r) ?? position;
+      const picked = batchIds.has(r.id), edit = locked(r);
+      const loop=loops?.get(r.id);
+      const up = !multiple && canMove(i, i - 1, loops), down = !multiple && canMove(i, i + 1, loops);
+      const draggable = multiple ? picked && !itemReserved(r) && !stage.taking && !job && !importing : up || down;
       const tool =
         r.downloadable && (!r.src || r.missing)
           ? action('fetch', 'CloudDownload', t('تنزيل من مدار'))
@@ -280,44 +499,48 @@ function render() {
         '<tr data-id="' +
         esc(r.id) +
         '" tabindex="0" aria-selected="' +
-        (selected === r.id) +
+        (picked || selected === r.id) +
         '" class="' +
-        tone +
+        tone + (picked ? ' batch' : '') +
         '" draggable="' +
-        (up || down) +
-        '"><td class="digits" title="' + (up || down ? t('اسحب لتغيير ترتيب المادة') : '') + '">' +
+        draggable +
+        '"><td class="digits" title="' + (draggable ? t('اسحب لتغيير ترتيب المادة') + ' · ' : '') + batchHelp() + '">' +
         String(i + 1).padStart(2, '0') +
         '</td>' +
         '<td title="' +
-        esc(r.mediaName || r.title) +
+        esc(titleHint(r)) +
         '"><div class="inline"><i>' +
         icon(kinds[r.kind]) +
-        '</i><span dir="auto">' +
+        '</i>'+loopMark(loop)+'<span dir="auto">' +
         esc(r.title) +
         '</span>' + tagBadges(r) + '</div></td>' +
-        '<td><span class="status ' +
+        '<td title="' + esc(label) + '"><span class="status ' +
         tone +
         '">' +
         label +
         '</span></td>' +
         [r.inSec, r.outSec, length(r)]
-          .map((t) => '<td class="digits">' + (t === 0 || t ? duration(t, true) : '—') + '</td>')
+          .map((t) => {
+            const text=Number.isFinite(t) ? duration(t,true) : '—';
+            return '<td class="digits'+(text.length>8?' hours':'')+'" title="'+text+'">'+text+'</td>';
+          })
           .join('') +
         '<td><select aria-label="' + t('نهاية المادة ') +
         (i + 1) +
         '" ' +
-        (edit ? 'disabled' : '') +
+        (edit || multiple || loop ? 'disabled' : '') +
         '>' +
         Object.entries(endNames)
-          .map(([v, n]) => option(v, n, v === r.end))
+          .map(([v, n]) => option(v, n, v === (loop ? loopEnd(loop) : r.end)))
           .join('') +
         '</select></td>' +
+        '<td class="airTimes" data-field="times"><span></span><span></span></td>' +
         '<td>' +
-        (r.error && canTranscode(r)
+        (multiple ? '' : r.error && canTranscode(r)
           ? action('prepare', 'RefreshCw', t('تهيئة نسخة محلية للتشغيل مع إبقاء الملف الأصلي.'), !!job || importing)
           : '<button data-act="cue" class="stage" ' + (!playable(r) ? 'disabled' : '') + '>CUE</button>') +
         ' ' +
-        (edit
+        (multiple ? '' : edit
           ? icon('LockKeyhole')
           : tool +
             action('edit', 'Pencil', t('تعديل المادة')) +
@@ -327,6 +550,8 @@ function render() {
       );
     })
     .join('');
+  observeTimings();
+  columns.refresh();
   $('sources').innerHTML =
     visible
       .map(
@@ -354,15 +579,15 @@ function render() {
   $('bedList').innerHTML = options('audio', state.bedSrc, t('اختر ملف صوت'));
   $('logo').innerHTML = options('image', state.overlay.logo, t('دون شعار'));
   const s = selectedRow();
-  $('cue').disabled = !playable(s) || !matchesSearch(s);
-  $('trim').disabled = !s || !matchesSearch(s) || locked(s);
+  $('cue').disabled = multiple || !playable(s) || !matchesSearch(s);
+  $('trim').disabled = multiple || !s || !matchesSearch(s) || locked(s);
   renderItemTools();
   if (view === 'plan') renderPlan();
   if (view === 'mix') draft();
 }
 function change(list = active()) {
   // An explicit cue is a promise about a particular cut. Invalidate stale edits.
-  if (stage.scheduledTail) {
+  if (stage.scheduledTail || stage.currentRange || stage.cueRange) {
     // Keep the frozen scheduled sequence, including its last hold.
   } else if ((!stage.cueId || stage.cueAuto) && list.rows.some((r) => r.id === stage.currentId)) {
     command({ type: 'following', rows: block(list, stage.currentId).slice(1) });
@@ -375,7 +600,8 @@ function change(list = active()) {
 }
 const preview = $('preview');
 let previewStream;
-function choose(id, scroll = false) {
+function choose(id, scroll = false, keepBatch = false) {
+  if (!keepBatch) clearBatch();
   previewStream?.abort();
   selected = id;
   const r = selectedRow();
@@ -388,7 +614,8 @@ function choose(id, scroll = false) {
   $('previewBlank').textContent = r
     ? r.error || (!playable(r) ? t('اربط ملفًا صالحًا للمعاينة') : t('معاينة صوتية صامتة'))
     : t('اختر مادة للمعاينة');
-  $('pvTime').textContent = duration(r?.inSec);
+  $('pvTime').textContent = duration(0);
+  $('pvDuration').textContent = playable(r) ? duration(length(r),true) : '—';
   $('scrub').disabled = $('previewPlay').disabled = !playable(r) || r.kind === 'image';
   if (playable(r)) {
     if (r.kind === 'image') {
@@ -420,7 +647,7 @@ preview.ontimeupdate = () => {
   if (!s || !preview.getAttribute('src')) return;
   if (preview.currentTime >= s.outSec) preview.pause();
   $('scrub').value = preview.currentTime;
-  $('pvTime').textContent = duration(preview.currentTime, true);
+  $('pvTime').textContent = duration(preview.currentTime-s.inSec, true);
 };
 $('previewPlay').onclick = () => {
   if (!preview.paused) return preview.pause();
@@ -455,8 +682,13 @@ function report(s) {
   $('pgmFlag').textContent = s.state === 'playing' ? 'ON AIR' : 'PGM';
   $('pgmStatus').textContent = modes[s.state] || t('الاتصال بالمحرّك منقطع');
   $('pgm').classList.toggle('active', !!current);
-  $('remaining').textContent = duration(current ? current.outSec - s.position : 0, true);
-  $('remaining').classList.toggle('warn', !!current && current.outSec - s.position <= 5);
+  const left = current ? Math.max(0,current.outSec-s.position) : 0;
+  $('remaining').textContent = duration(left,true);
+  $('remaining').classList.toggle('hours',$('remaining').textContent.length>8);
+  $('timeLeftLabel').hidden = !current;
+  $('remaining').classList.toggle('warn', !!current && left <= 10 && left > 5);
+  $('remaining').classList.toggle('critical', !!current && left <= 5);
+  $('airDuration').textContent = current ? duration(length(current),true) : '—';
   $('played').value = current ? time / length(current) : 0;
   $('elapsed').textContent = duration(time, true);
   $('blank').hidden = !!s.thumbnail;
@@ -490,6 +722,7 @@ function report(s) {
     s.cueAuto &&
     s.cueId !== before.cueId &&
     current?.id === selected &&
+    !batchIds.size &&
     active().rows.includes(cue) &&
     !modal.open &&
     view === 'list' &&
@@ -502,7 +735,10 @@ function report(s) {
     s.cueId !== before.cueId ||
     s.cueState !== before.cueState ||
     s.taking !== before.taking ||
-    s.autoTake !== before.autoTake
+    s.autoTake !== before.autoTake ||
+    s.currentRange?.pass!==before.currentRange?.pass ||
+    s.currentRange?.exiting!==before.currentRange?.exiting ||
+    s.currentRange?.id!==before.currentRange?.id || s.cueRange?.id!==before.cueRange?.id
   ) {
     if (s.currentId !== before.currentId && (before.currentId || current))
       log(current ? t('بدأ تشغيل ') + current.title : t('توقّف البرنامج'));
@@ -532,13 +768,153 @@ $('cue').onclick = () => armRow(selected);
 $('show').onclick = () => api.output(mode === 'hide' ? 'show' : 'hide');
 $('full').onclick = () => api.output(mode === 'fullscreen' ? 'show' : 'fullscreen');
 $('query').oninput = render;
+function clearSearch() {
+  $('query').value='';
+  render();
+  $('query').focus();
+}
+$('clearSearch').onclick=clearSearch;
+$('query').onkeydown=e=>{
+  if (e.isComposing || !['Escape','Enter'].includes(e.key)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key==='Escape') return clearSearch();
+  const id=rows.rows[0]?.dataset.id;
+  if (!id || !hasFilters()) return;
+  if (selected!==id) choose(id);
+  if (view==='list') $('findSelected').click();
+};
+// Groups are playlist metadata. Never insert display rows into the rundown,
+// sort the queue, or change a prepared clip to edit its classification.
+function playlistGroups(list) {
+  const groups = new Map();
+  const loops=loopIndex(list);
+  list.rows.forEach((r, index) => {
+    const name = tagValue(r, 'group');
+    if (!name) return;
+    if (!groups.has(name)) groups.set(name, { first:index, count:0, seconds:0, skipped:0, incomplete:0, items:[] });
+    const group = groups.get(name);
+    group.last = index;
+    group.count++;
+    if (r.disabled) return group.skipped++;
+    group.items.push(r);
+    if (playable(r)) {
+      group.seconds += listedSeconds(r,loops);
+      if (loops?.has(r.id)) group.looped=true;
+    }
+    else group.incomplete++;
+  });
+  return groups;
+}
+function refreshGroups(rows, now) {
+  const panel = $('groupSummary');
+  if (!modal.open || !panel || !rows) return;
+  for (const field of panel.querySelectorAll('.groupTime')) {
+    const group = panel.groups.get(field.dataset.name);
+    if (!group || group.incomplete || group.looped || group.count !== group.last - group.first + 1) continue;
+    const times = group.items.map(r => rows.get(r.id));
+    const continuous = times.length && times.every((time,i) => Number.isFinite(time?.start) &&
+      Number.isFinite(time?.end) && time.end > time.start && (!i || times[i-1].end === time.start));
+    const label = continuous ? '≈' + clockTime(times[0].start, now) + ' – ' + clockTime(times.at(-1).end, now) : '';
+    field.title = !label ? '' : stage.state === 'idle' && !plan.armed ? t('لو بدأت الآن') : t('توقيت تقديري');
+    if (field.textContent !== label) field.textContent = label;
+  }
+}
+function groupOverview([name, group]) {
+  const title = esc(name);
+  const counts = [t('المواد ') + group.count];
+  if (group.skipped) counts.push(t('معطّلة') + ' ' + group.skipped);
+  if (group.incomplete) counts.push(t('مدة غير مكتملة') + ' ' + group.incomplete);
+  return '<div class="groupCard"><button type="button" class="groupOverview" data-group="' + title +
+    '" title="' + t('عرض مواد المجموعة') + ' · ' + title + '"><bdi class="clip">' + title +
+    '</bdi><bdi dir="ltr" class="groupDuration digits">' + (group.seconds===Infinity?'∞':duration(group.seconds, true)) +
+    '</bdi><small class="' + (group.incomplete ? 'incomplete' : '') + '">' + counts.join(' · ') +
+    '</small><bdi class="groupTime digits" dir="ltr" data-name="' + title + '"></bdi></button>' +
+    '<button type="button" data-add="' + title + '" title="' + t('إدراج ملفات بعد آخر مادة في المجموعة') +
+    '" aria-label="' + t('إضافة ملفات') + ' · ' + title + '">' + icon('ListPlus') + t('إضافة ملفات') + '</button></div>';
+}
+function groupManager(list) {
+  const panel = $('groupSummary'), groups = panel.groups = playlistGroups(list);
+  panel.innerHTML = [...groups].map(groupOverview).join('');
+  const available = () => active() === list && !heldList() && !job && !importing;
+  const changed = () => problem(t('تغيّرت حالة المواد. أعد فتح المجموعات وراجع اختيارك.'));
+  panel.onclick = async event => {
+    const button = event.target.closest('button');
+    if (!button || active() !== list) return;
+    if (button.dataset.group) {
+      tagFilters = {group:button.dataset.group};
+      $('query').value = '';
+      modal.close();
+      render();
+      $('list').scrollTop = 0;
+      return;
+    }
+    const name = button.dataset.add, group = groups.get(name);
+    if (!group || !available()) return changed();
+    const index = group.last + 1;
+    if (!canInsert(index)) return problem(t('يتعذّر الإدراج هنا أثناء التشغيل أو التجهيز.'));
+    const before = list.rows[index];
+    const selection = await selectMedia();
+    if (!modal.open || !panel.isConnected) return;
+    if (!selection.files.length) return problem(selection.warning);
+    if (!available() || !canInsert(index) || list.rows[index] !== before) return changed();
+    modal.close();
+    await insert(selection, null, before, name);
+  };
+  const details = $('groupPick');
+  details.ontoggle = () => {
+    if (!details.open || !details.isConnected || $('groupMembers').childElementCount) return;
+    $('groupMembers').innerHTML = list.rows.map((r,index) => !matchesSearch(r) ? '' :
+      '<label class="groupCheck"><input type="checkbox" value="' + index + '"' +
+      (itemReserved(r) || !available() ? ' disabled' : '') + '><bdi class="digits">' +
+      String(index+1).padStart(2,'0') + '</bdi><bdi class="clip">' + esc(r.title) +
+      '</bdi><small class="clip">' + esc(tagValue(r,'group')) + '</small></label>').join('');
+    $('checkMembers').checked = false;
+  };
+  $('checkMembers').onchange = e => {
+    for (const input of $('groupMembers').querySelectorAll('input:enabled')) input.checked = e.target.checked;
+  };
+  $('groupMembers').onchange = () => {
+    const inputs = [...$('groupMembers').querySelectorAll('input:enabled')];
+    const checked = inputs.filter(input => input.checked).length;
+    $('checkMembers').checked = !!checked && checked === inputs.length;
+    $('checkMembers').indeterminate = checked > 0 && checked < inputs.length;
+  };
+  $('groupForm').onsubmit = e => {
+    e.preventDefault();
+    const values = [...$('groupMembers').querySelectorAll('input:checked')].map(input => list.rows[Number(input.value)]);
+    if (!values.length) return problem(t('اختر المواد أولًا.'));
+    const clear = e.submitter?.id === 'ungroup', name = $('groupName').value.trim();
+    if (!clear && !name) return problem(t('أدخل اسم المجموعة.'));
+    if (!available() || values.some(r => !r || itemReserved(r) || !matchesSearch(r))) return changed();
+    for (const r of values) {
+      if (clear) delete r.group;
+      else r.group = name;
+    }
+    modal.close();
+    persist();
+    render();
+    say(t('تجميع دون تغيير ترتيب التشغيل.'));
+  };
+  if (!groups.size) details.open = true;
+  clock();
+}
 $('itemFilter').onclick = () => {
   const fields = itemTags.map(({key,label}) => '<label>' + label() + '<select id="filter-' + key + '">' +
     option('', t('عرض الكل'), !tagFilters[key]) + tagOptions(key) + '</select></label>').join('');
-  dialog(t('تصفية حسب المجموعة والتصنيف'), '<form class="form" id="filterForm">' + fields +
+  dialog(t('المجموعات والتصفية'), '<div id="groupManager"><div id="groupSummary"></div>' +
+    '<details id="groupPick"><summary>' + t('تجميع مواد من القائمة') + '</summary>' +
+    '<form id="groupForm" class="form"><label>' + t('المجموعة') +
+    '<input id="groupName" list="groupNames" dir="auto" maxlength="48" placeholder="' + t('اختر مجموعة أو أدخل اسمًا جديدًا') +
+    '"><datalist id="groupNames">' + tagOptions('group') + '</datalist></label><label class="groupCheck">' +
+    '<input type="checkbox" id="checkMembers">' + t('تحديد كل المواد المتاحة في العرض') + '</label>' +
+    '<div id="groupMembers"></div><div class="line"><button class="primary" id="assignGroup">' + t('إسناد إلى المجموعة') +
+    '</button><button id="ungroup">' + t('إخراج من المجموعة') + '</button></div></form></details></div>' +
+    '<form class="form" id="filterForm"><div class="line">' + fields + '</div>' +
     '<small>' + t('التصفية تغيّر العرض فقط. يبقى ترتيب التشغيل كما هو.') + '</small><div class="line">' +
     btn('clearTags', 'X', t('مسح التصفية')) + '<div class="spacer"></div><button class="primary">' +
     t('تطبيق التصفية') + '</button></div></form>');
+  groupManager(active());
   $('filterForm').onsubmit = e => {
     e.preventDefault();
     for (const { key } of itemTags) tagFilters[key] = $('filter-' + key).value;
@@ -564,6 +940,8 @@ function showView(v) {
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === v);
   for (const id of ['list', 'mix', 'plan']) $(id).hidden = id !== v;
   $('find').hidden = v === 'plan';
+  $('columns').hidden = v !== 'list';
+  $('rowScale').hidden = v !== 'list';
   draft();
   render();
 }
@@ -752,7 +1130,7 @@ $('localList').onclick = $('emptyRundown').onclick = () => {
     say(t('استُوردت النشرة محليًا. راجع المواد قبل التجهيز.'));
   };
 };
-async function insert({ files, warning }, target, before) {
+async function insert({ files, warning }, target, before, group) {
   if (!files.length) {
     if (warning) say(warning);
     return;
@@ -788,7 +1166,7 @@ async function insert({ files, warning }, target, before) {
           say(t('تغيّر موضع الإدراج. راجع القائمة وأعد الإفلات.'));
           break;
         }
-        const r = slot({}, info);
+        const r = slot(group ? {group} : {}, info);
         first ??= r;
         list.rows.splice(index, 0, r);
       }
@@ -797,7 +1175,7 @@ async function insert({ files, warning }, target, before) {
     if (first) {
       change(list);
       if (active() === list) {
-        tagFilters = {};
+        tagFilters = group ? {group} : {};
         $('query').value = '';
         choose(first.id, true);
       }
@@ -823,23 +1201,64 @@ const rows = $('rows');
 // nor the keyboard buttons may displace a live or prepared item indirectly.
 function canShift(from, to) {
   const list = active().rows;
-  if (stage.taking || heldList() || from < 0 || to >= list.length) return false;
+  if (stage.taking || heldList() || loopBusy(active()) || from < 0 || to >= list.length) return false;
   for (let i = from; i <= to; i++) {
-    const id = list[i].id;
-    if (id === stage.currentId || id === stage.cueId || id === pendingCue?.id || id === job) return false;
+    if (itemReserved(list[i])) return false;
   }
   return true;
 }
 function canInsert(index) {
-  return canShift(index, active().rows.length - 1);
+  return !insideLoop(active(), index) && canShift(index, active().rows.length - 1);
 }
-function canMove(from, to) {
-  return from !== to && !importing && !job && !hasFilters() &&
-    canShift(Math.min(from, to), Math.max(from, to));
+function canMove(from, to, renderedRanges) {
+  if (from === to || importing || job || hasFilters() ||
+      !canShift(Math.min(from, to), Math.max(from, to))) return false;
+  const list = active();
+  if (!list.loops?.length) return true;
+  // Painting the adjacent-arrow hints for every row must not build and
+  // re-index a complete copy per button. Every move still validates on commit.
+  if (renderedRanges && Math.abs(from - to) === 1)
+    return !renderedRanges.has(list.rows[from].id) && !renderedRanges.has(list.rows[to].id);
+  const next = list.rows.slice();
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return loopOrderAllowed(list, next);
+}
+// Arrows move each run one slot, retaining gaps. Dropping packs the picked
+// items at one insertion point, always in playlist order, not click order.
+function batchOrder(step, insertion) {
+  if (job || importing) return;
+  const picked = selectedBatch(), list = active(), items = list.rows;
+  if (!picked.length) return;
+  const first = items.indexOf(picked[0]), last = items.indexOf(picked.at(-1));
+  let next;
+  if (step) {
+    if (!canShift(Math.min(first, first + step), Math.max(last, last + step))) return;
+    next = items.slice();
+    for (let i = step < 0 ? first : last; i >= first && i <= last; i -= step) {
+      if (batchIds.has(items[i].id)) [next[i], next[i+step]] = [next[i+step], next[i]];
+    }
+  } else {
+    if (!Number.isInteger(insertion) || insertion < 0 || insertion > items.length ||
+        !canShift(Math.min(first, insertion), Math.max(last, insertion-1))) return;
+    const rest = r => !batchIds.has(r.id);
+    next = [...items.slice(0, insertion).filter(rest), ...picked, ...items.slice(insertion).filter(rest)];
+    if (next.every((r,i) => r === items[i])) return;
+  }
+  if (loopOrderAllowed(list, next)) return next;
+}
+function moveBatch(step, insertion, control) {
+  if (modal.open) return;
+  const next = batchOrder(step, insertion);
+  if (!next) return;
+  active().rows = next;
+  change();
+  focusSelected();
+  if (control && !control.disabled) control.focus({preventScroll:true});
 }
 function move(r, to, button) {
   const items = active().rows, from = items.indexOf(r);
-  if (modal.open || !canMove(from, to)) return;
+  if (batchIds.size || modal.open || !canMove(from, to)) return;
   items.splice(from, 1);
   items.splice(to, 0, r);
   change();
@@ -865,8 +1284,8 @@ rows.ondragstart = (e) => {
   const node = e.target.closest('tr');
   if (!node?.draggable || modal.open) return e.preventDefault();
   const list = active(), item = list.rows.find(r => r.id === node.dataset.id);
-  if (!item) return e.preventDefault();
-  dragging = { node, list, item, token: crypto.randomUUID() };
+  if (!item || (batchIds.size && !batchIds.has(item.id))) return e.preventDefault();
+  dragging = { node, list, item, selection:batchIds, token: crypto.randomUUID() };
   e.dataTransfer.setData(rowType, dragging.token);
   e.dataTransfer.effectAllowed = 'move';
   node.classList.add('moving');
@@ -878,7 +1297,7 @@ document.ondragleave = e => {
 function dropTarget(e) {
   const list = active(), files = e.dataTransfer.types.includes('Files');
   if (modal.open || importing || job || heldList() || stage.taking) return;
-  if (!files && (!dragging || !dragging.node.isConnected || dragging.list !== list ||
+  if (!files && (!dragging || !dragging.node.isConnected || dragging.list !== list || dragging.selection !== batchIds ||
       !e.dataTransfer.types.includes(rowType) || !$('list').contains(e.target))) return;
   let node, side, index = list.rows.length;
   if ($('list').contains(e.target) && !hasFilters() && list.rows.length) {
@@ -892,6 +1311,10 @@ function dropTarget(e) {
   }
   if (files) {
     if (canInsert(index)) return { node, side, list, before: list.rows[index], effect: 'copy' };
+    return;
+  }
+  if (batchIds.size) {
+    if (batchOrder(0, index)) return { node, side, index, effect: 'move' };
     return;
   }
   const from = list.rows.indexOf(dragging.item);
@@ -913,7 +1336,9 @@ document.ondrop = async e => {
   endDrag();
   if (!target) return;
   if (target.effect === 'move') {
-    if (e.dataTransfer.getData(rowType) === source.token) move(source.item, target.to);
+    if (e.dataTransfer.getData(rowType) !== source.token) return;
+    if (batchIds.size) moveBatch(0, target.index);
+    else move(source.item, target.to);
     return;
   }
   const files = [...e.dataTransfer.files];
@@ -929,17 +1354,24 @@ document.ondrop = async e => {
   if (modal.open || active() !== target.list) return;
   await insert(items, null, target.before);
 };
-rows.onchange = (e) => {
-  const r = row(e.target.closest('tr')?.dataset.id);
-  if (!r || locked(r) || !Object.hasOwn(endNames, e.target.value)) return;
+function changeEnd(r,value) {
+  if (!r || locked(r) || loopIndex(active())?.has(r.id) || !Object.hasOwn(endNames,value) || r.end===value) return;
   unlinkCue(r);
-  r.end = e.target.value;
+  r.end = value;
   change();
+}
+rows.onchange = (e) => changeEnd(row(e.target.closest('tr')?.dataset.id),e.target.value);
+$('itemEnd').onpointerdown = $('itemEnd').onfocus = () => { endTarget=visibleItem(); };
+$('itemEnd').onchange = (event) => {
+  const r=visibleItem();
+  if (!r || r!==endTarget || itemReserved(r) || modal.open || importing || job) return renderItemTools();
+  changeEnd(r,event.target.value);
 };
 rows.onclick = (e) => {
   const r = row(e.target.closest('tr')?.dataset.id);
   if (!r || e.target.closest('select')) return;
   const act = e.target.closest('button')?.dataset.act;
+  if (!act && (e.ctrlKey || e.shiftKey)) return pickBatchItem(r, e);
   if (!act || act === 'cue') {
     choose(r.id);
     if (act) armRow(r.id);
@@ -947,13 +1379,19 @@ rows.onclick = (e) => {
   }
   return runItemAction(r, act);
 };
-let itemPress;
-$('itemTools').onpointerdown = () => { itemPress = visibleItem(); };
+let itemPress, batchPress;
+$('itemTools').onpointerdown = () => { itemPress = visibleItem(); batchPress = batchIds; };
 $('itemTools').onclick = (event) => {
   const control = event.target.closest('button'), r = visibleItem();
-  if (!control || control.disabled || !r || modal.open || itemReserved(r) || importing || job) return;
+  if (!control || control.disabled || !r || modal.open || importing || job) return;
   // A transition may change the selection between pointer down and click.
-  if (event.detail && r !== itemPress) return;
+  if (event.detail && (r !== itemPress || batchIds !== batchPress)) return;
+  if (control.id==='itemReveal') return revealItem(r);
+  if (itemReserved(r)) return;
+  if (batchIds.size) {
+    if (control === $('itemUp') || control === $('itemDown')) moveBatch(control === $('itemUp') ? -1 : 1, undefined, control);
+    return;
+  }
   return runItemAction(r, control.dataset.command, control);
 };
 async function runItemAction(r, act, control) {
@@ -970,7 +1408,7 @@ async function runItemAction(r, act, control) {
   if (act === 'prepare' && canTranscode(r)) prepare([r], 'prepare');
   if (act === 'fetch') prepare([r], 'fetch');
   if (act === 'edit') editRow(r);
-  if (act === 'toggle' && !itemReserved(r)) {
+  if (act === 'toggle' && !itemReserved(r) && !loopIndex(active())?.has(r.id)) {
     r.disabled = !r.disabled;
     change();
     choose(r.id);
@@ -979,7 +1417,7 @@ async function runItemAction(r, act, control) {
 }
 function removeRow(r) {
   const list = active(), visible = list.rows.filter(matchesSearch), index = visible.indexOf(r);
-  if (index < 0 || itemReserved(r)) return;
+  if (index < 0 || itemReserved(r) || loopIndex(list)?.has(r.id)) return;
   list.rows = list.rows.filter((m) => m !== r);
   // A removed first row must never silently retarget a bounded schedule.
   state.events = state.events.filter((e) => e.rowId !== r.id || e.scope === 'single' || e.scope === 'range');
@@ -1073,7 +1511,7 @@ function editRow(r) {
     modal.close();
     await insert(selection, r);
   };
-  $('deleteRow').disabled = itemReserved(r);
+  $('deleteRow').disabled = itemReserved(r) || !!loopIndex(active())?.has(r.id);
   $('deleteRow').onclick = () => {
     if (itemReserved(r)) return problem(t('المادة محجوزة للتشغيل.'));
     removeRow(r);
@@ -1135,7 +1573,7 @@ async function prepare(items, action) {
         start = r.inSec,
         end = r.outSec;
       unlinkCue(r);
-      Object.assign(r, slot(r, info), { digest: result.digest });
+      Object.assign(r, slot(r, info, { action, digest: result.digest }));
       if (was && action === 'prepare' && start < info.duration) {
         r.inSec = start;
         r.outSec = Math.min(info.duration, end);
@@ -1360,7 +1798,10 @@ function planSummary(selection, scope) {
   if (selection.error) return planIssue(selection.error);
   const { rows, start } = selection;
   const label = index => (start + index + 1) + ' · ' + titleOf(rows[index]);
-  if (!scope || scope === 'playlist') return label(0);
+  if (!scope || scope === 'playlist') {
+    const loops=rows.filter(r=>r.range?.index===0);
+    return [label(0),...loops.map(r=>t('نطاق التكرار')+' · '+r.title+' × '+(r.range.count||'∞'))].join(' · ');
+  }
   const seconds = rows.reduce((sum, r) => sum + length(r), 0);
   const range = scope === 'range' ? ' ' + t('حتى') + ' ' + label(rows.length - 1) + ' · ' +
     t('المواد ') + rows.length : '';
@@ -1704,7 +2145,7 @@ $('logBtn').onclick = () =>
 $('shortcuts').onclick = () =>
   dialog(
     t('اختصارات لوحة المفاتيح'),
-    '<p>' + t('↑ و ↓ لاختيار مادة · Enter لتجهيزها') + '</p><p>' + t('F9 لنقل المادة المجهّزة إلى البرنامج · مسافة لإيقاف مؤقت أو استئناف') + '</p><p>' + t('Ctrl + O لإضافة ملفات · Ctrl + F للبحث · Ctrl + Shift + X لإيقاف الكل وإلغاء الجدولة') + '</p>',
+    '<p>' + t('↑ و ↓ لاختيار مادة · Enter لتجهيزها') + '</p><p>' + batchHelp() + '</p><p>' + t('F9 لنقل المادة المجهّزة إلى البرنامج · مسافة لإيقاف مؤقت أو استئناف') + '</p><p>' + t('Ctrl + O لإضافة ملفات · Ctrl + F للبحث · Ctrl + Shift + X لإيقاف الكل وإلغاء الجدولة') + '</p>',
   );
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.code === 'KeyS') {
@@ -1712,11 +2153,19 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
+  if (e.ctrlKey && e.code==='KeyF' && !modal.open && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    if (view==='plan') showView('list');
+    $('query').focus();
+    $('query').select();
+    return;
+  }
   if (e.repeat || modal.open || e.altKey || e.metaKey || e.target.closest('input,textarea,select,[contenteditable]'))
     return;
-  if (e.ctrlKey) {
-    if (e.code === 'KeyF' && view !== 'plan') $('query').focus();
-    else if (e.code === 'KeyO') $('open').click();
+  if (e.key === 'Escape' && batchIds.size) $('clearBatch').click();
+  else if (e.ctrlKey && e.code === 'Space' && e.target.matches('#rows tr')) pickBatchItem(row(e.target.dataset.id), e);
+  else if (e.ctrlKey) {
+    if (e.code === 'KeyO') $('open').click();
     else if (e.shiftKey && e.code === 'KeyX') $('stop').click();
     else return;
   } else if (e.code === 'F9') $('take').click();
@@ -1726,16 +2175,72 @@ document.addEventListener('keydown', (e) => {
   else if (view === 'list' && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
     const ids = [...rows.children].map((el) => el.dataset.id);
     const idx = ids.indexOf(selected);
-    choose(ids[Math.max(0, Math.min(ids.length - 1, idx + (e.key === 'ArrowUp' ? -1 : 1)))], true);
+    const id = ids[Math.max(0, Math.min(ids.length - 1, idx + (e.key === 'ArrowUp' ? -1 : 1)))];
+    if (e.shiftKey) pickBatchItem(row(id), e);
+    else choose(id, true);
   } else return;
   e.preventDefault();
 });
+// Keep focus, pointer targets and drag handles stable on every clock tick.
+const timeCells = new Set();
+const timeObserver = new IntersectionObserver(entries=>{
+  for (const {target,isIntersecting} of entries) {
+    if (isIntersecting && target.isConnected) timeCells.add(target);
+    else timeCells.delete(target);
+  }
+  updateAirTimes(Date.now());
+},{root:$('list'),rootMargin:'90px'});
+function observeTimings() {
+  timeObserver.disconnect();
+  timeCells.clear();
+  for (const cell of $('rows').querySelectorAll('.airTimes')) timeObserver.observe(cell);
+}
+function updateAirTimes(now) {
+  const list = active();
+  const planned = requestingPlan ? null : plan;
+  const whatIf = !requestingPlan && !planned?.armed && stage.state === 'idle' && !stage.taking;
+  const previewId = whatIf ? stage.cueId || list.rows.find(r=>!r.disabled)?.id : undefined;
+  const {rows:times,finish} = rundownTiming({state,stage,plan:planned,now,list,previewId});
+  const notes = {manual:t('ينتظر TAKE'),skipped:t('معطّلة'),gap:t('غير جاهز'),loop:t('تكرار'),paused:t('توقّف مؤقت')};
+  const put = (el,value) => { if (el.textContent !== value) el.textContent = value; };
+  const shortTime = value => clockTime(value,now).slice(-8);
+  for (const cell of timeCells) {
+    const value = times.get(cell.parentElement?.dataset.id);
+    if (!value) continue;
+    const {mode,start,end} = value;
+    const known = Number.isFinite(start);
+    const note = notes[mode] || '—';
+    const prefix = mode === 'scheduled' ? '' : '≈';
+    const startText = known ? prefix + shortTime(start) : note;
+    const endText = Number.isFinite(end) ? shortTime(end) : note;
+    if (cell.dataset.mode !== mode) cell.dataset.mode = mode;
+    cell.toggleAttribute('data-note',!known);
+    cell.children[0].toggleAttribute('data-time',known);
+    cell.children[1].toggleAttribute('data-time',known && Number.isFinite(end));
+    put(cell.children[0],startText);
+    put(cell.children[1],known ? endText : '');
+    const title = known ? (whatIf ? t('لو بدأت الآن') : mode === 'scheduled' ? t('موعد') : t('توقيت تقديري'))+
+      ' · '+clockTime(start,now)+' – '+(Number.isFinite(end) ? clockTime(end,now) : note) : note;
+    if (cell.title !== title) cell.title = title;
+  }
+  const info = times.get(selected);
+  const entry = Number.isFinite(info?.start) && selected!==stage.currentId
+    ? (whatIf ? t('لو بدأت الآن') : info.mode==='scheduled' ? t('موعد') : t('دخول ≈')) + ' ' + shortTime(info.start)
+    : info && selected!==stage.currentId ? notes[info.mode] || '' : '';
+  put($('previewEntry'),entry);
+  put($('listFinishLabel'),t('نهاية القائمة'));
+  put($('listFinishAt'),Number.isFinite(finish) ? '≈'+shortTime(finish) : '—');
+  $('listFinish').title = Number.isFinite(finish)
+    ? (whatIf ? t('لو بدأت الآن') : t('توقيت تقديري'))+' · '+clockTime(finish,now)
+    : t('تتحدد النهاية بعد اكتمال مسار التشغيل.');
+  if ($('groupSummary')) refreshGroups(times,now);
+}
 const clock = () => {
   const now = Date.now();
   const hint = playTiming({ state, stage, selected, plan:requestingPlan ? null : plan, now });
   const [label, help] = {
-    start:[t('بدء ≈'),t('بدء المادة المحددة تقديريًا')],
-    finish:[t('نهاية ≈'),t('نهاية المادة الجارية تقديريًا')],
+    start:[t('بدء المحدد ≈'),t('بدء المادة المحددة تقديريًا')],
+    finish:[t('نهاية الحالية ≈'),t('نهاية المادة الجارية تقديريًا')],
     scheduled:[t('موعد'),t('موعد المادة المحددة في الجدول المفعّل')],
     protect:[t('مشروط'),t('يُتخطّى الموعد إذا كان المشغل مشغولًا')],
     cut:[t('موعد قطع'),t('موعد قطع مجدول قبل نهاية المسار')],
@@ -1748,7 +2253,9 @@ const clock = () => {
   $('timing').dataset.mode = hint.mode;
   $('timingMode').textContent = label;
   $('timingAt').textContent = time;
+  $('timingAt').classList.toggle('nextDay',time.length>8);
   $('timing').title = detail;
+  updateAirTimes(now);
 };
 setInterval(clock, 500);
 clock();
@@ -1807,7 +2314,8 @@ function applyLayout(layout) {
   const root = document.documentElement;
   root.style.setProperty('--monitor-height', layout.height + 'vh');
   root.dataset.pgm = layout.position;
-  root.dataset.density = layout.density;
+  applyScale(layout.density);
+  columns.apply(layout.columns,layout.times);
   showView(layout.home);
 }
 $('layouts').onclick = () => {
@@ -1816,41 +2324,50 @@ $('layouts').onclick = () => {
       t('تعذّر فتح التخطيطات المحفوظة. نستخدم تخطيط المصنع مؤقتًا. تحقّق من ملف التخطيطات ثم أعد فتح البرنامج.') + '</p>');
     return;
   }
+  const scaleNames={studio:t('استوديو'),compact:t('مضغوط'),normal:t('عادي'),large:t('واسع')};
   dialog(t('تخطيطات الواجهة'),
-    '<form class="form" id="layoutForm"><label>' + t('التخطيطات المحفوظة') + '<select id="preset"></select></label>' +
-    '<label>' + t('اسم التخطيط') + '<input id="layoutName" dir="auto" maxlength="48"></label>' +
+    '<form class="form" id="layoutForm"><div class="line"><label>' + t('التخطيطات المحفوظة') + '<select id="preset"></select></label>' +
+    '<label>' + t('اسم التخطيط') + '<input id="layoutName" dir="auto" maxlength="48"></label></div>' +
     '<label>' + t('ترتيب الشاشتين') + '<select id="pgmSide">' +
     option('left',t('المعاينة يمينًا · على الهواء يسارًا')) +
     option('right',t('المعاينة يسارًا · على الهواء يمينًا')) + '</select></label>' +
     '<div class="line"><label>' +
-    t('ارتفاع الصفوف') + '<select id="rowSize">' + option('normal',t('عادي')) + option('compact',t('مضغوط')) +
-    option('large',t('واسع')) + '</select></label><label>' + t('مساحة البدء') + '<select id="homeView">' +
-    option('list',t('التشغيل')) + option('mix',t('المازج')) + option('plan',t('الجدولة')) + '</select></label></div>' +
-    '<label>' + t('مساحة الشاشتين') + ' <output id="sizeText"></output><input type="range" id="screenHeight" min="30" max="55" dir="ltr"></label>' +
+    t('ارتفاع الصفوف') + '<select id="rowSize">' +
+    rowScales.map(scale=>option(scale, scaleNames[scale]+' · '+rowPixels(scale))).join('') +
+    '</select></label><label>' + t('مساحة البدء') + '<select id="homeView">' +
+    option('list',t('التشغيل')) + option('mix',t('المازج')) + option('plan',t('الجدولة')) + '</select></label>' +
+    '<label>' + t('أعمدة الوقت') + '<select id="timeColumns">' +
+    option('auto',t('تلقائي')) + option('split',t('عمودان')) + option('compact',t('عمود موحّد')) +
+    option('hidden',t('مخفية')) + '</select></label></div>' +
+    '<label><span>' + t('مساحة الشاشتين') + ' <output id="sizeText"></output></span><input type="range" id="screenHeight" min="30" max="55" dir="ltr"></label>' +
     '<label class="presetDefault"><input type="checkbox" id="makeDefault">' + t('اجعله الافتراضي عند الفتح') + '</label>' +
     '<div class="line">' + btn('factory','RefreshCw',t('تخطيط المصنع')) + btn('eraseLayout','Trash2',t('حذف التخطيط')) +
     '<span class="spacer"></span><button class="primary" id="useLayout"></button></div></form>');
   const form=$('layoutForm'), preset=$('preset'), name=$('layoutName'), height=$('screenHeight');
+  let tableColumns;
   function label(id, title) { return id === layouts.preferred ? '★ ' + title : title; }
   preset.innerHTML = option('factory',label('factory', t('تخطيط المصنع')), activeLayout === 'factory') +
     layouts.custom.map(item=>option(item.name,label(item.name,item.name),activeLayout===item.name)).join('');
   const update = () => {
     const original = resolveLayout(layouts,preset.value);
-    const changing = ['height','position','density','home'].some(key=>fields()[key]!==original[key]);
+    const changing = !sameLayout(fields(),original);
     $('sizeText').textContent = height.value + '%';
     $('useLayout').textContent = name.value.trim() !== (original.name || '') ? t('حفظ وتطبيق')
       : changing ? t('حفظ التغييرات') : t('تطبيق');
   };
   function fields() {
-    return {height:Number(height.value),position:$('pgmSide').value,density:$('rowSize').value,home:$('homeView').value};
+    return {height:Number(height.value),position:$('pgmSide').value,density:$('rowSize').value,
+      home:$('homeView').value,times:$('timeColumns').value,columns:tableColumns};
   }
-  function load() {
+  function load(useCurrent=false) {
     const item=resolveLayout(layouts,preset.value);
     name.value=item.name||'';
     height.value=item.height;
     $('pgmSide').value=item.position;
-    $('rowSize').value=item.density;
+    $('rowSize').value=useCurrent ? document.documentElement.dataset.density : item.density;
     $('homeView').value=item.home;
+    $('timeColumns').value=useCurrent ? document.documentElement.dataset.times : item.times;
+    tableColumns=useCurrent ? structuredClone(columns.current) : item.columns;
     $('makeDefault').checked=preset.value===layouts.preferred;
     $('eraseLayout').hidden=item===factory;
     problem('');
@@ -1872,7 +2389,7 @@ $('layouts').onclick = () => {
     applyLayout(resolveLayout(layouts,id));
     say(t('تم تطبيق التخطيط.'));
   }
-  preset.onchange=load;
+  preset.onchange=()=>load();
   form.oninput=update;
   $('factory').onclick=()=>{preset.value='factory';load();};
   $('eraseLayout').onclick=()=>{
@@ -1885,7 +2402,7 @@ $('layouts').onclick = () => {
     e.preventDefault();
     const next=structuredClone(layouts);
     const item=fields(), title=name.value.trim();
-    const builtIn=!title && Object.keys(factory).every(k=>factory[k]===item[k]);
+    const builtIn=!title && sameLayout(factory,item);
     if(!builtIn && !title) return problem(t('أدخل اسمًا لحفظ التخطيط المخصّص.'));
     const id=builtIn?'factory':title;
     if (!builtIn) {
@@ -1899,7 +2416,7 @@ $('layouts').onclick = () => {
     if(!validateLayouts(next))return problem(t('اختر اسمًا مميزًا. الحد الأقصى ٢٤ تخطيطًا.'));
     save(next,id);
   };
-  load();
+  load(true);
 };
 
 function updateStorage(info) {

@@ -39,12 +39,52 @@ export function clip(r) {
     : studioIdentity(r.sync?.showId, r.sync?.storyId);
   return { id, title, src, kind, inSec, outSec, end, ...(sync && { sync }), ...(r.avi && {avi:r.avi}) };
 }
+// Group membership is stored once by row ID. The transport receives a single
+// pass and never duplicates media, even for an unbounded loop.
+export function loopIndex(list, rows=list.rows) {
+  const map=new Map();
+  if (list.loops===undefined) return map;
+  if (!Array.isArray(list.loops)) return null;
+  if (!list.loops.length) return map;
+  const positions=new Map(rows.map((item,i)=>[item.id,i]));
+  const known=new Set();
+  for (const loop of list.loops) {
+    if (!loop || typeof loop.id!=='string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(loop.id) ||
+      known.has(loop.id) || !Number.isInteger(loop.count) || loop.count<0 || loop.count>999 ||
+      !['hold','next'].includes(loop.after) || !Array.isArray(loop.rowIds) ||
+      loop.rowIds.length<2 || loop.rowIds.length>500) return null;
+    known.add(loop.id);
+    const first=positions.get(loop.rowIds[0]);
+    for (const [index,id] of loop.rowIds.entries()) {
+      if (map.has(id) || positions.get(id)!==first+index) return null;
+      map.set(id,{loop,index,first});
+    }
+  }
+  return map;
+}
+export function loopLength(loop,rows) {
+  const ids=new Set(loop.rowIds);
+  return rows.reduce((sum,r)=>sum+(ids.has(r.id) ? length(r) : 0),0);
+}
 // Don't skip missing stories. Reaching a gap must stop automation.
 export function block(list, id) {
   const start = list.rows.findIndex((r) => r.id === id);
   const result = [];
+  const loops=loopIndex(list);
+  if (!loops || loops.get(id)?.index>0) return [];
   for (let i = start; i >= 0 && i < list.rows.length; i++) {
     const row = list.rows[i];
+    const range=loops.get(row.id);
+    if (range) {
+      const {loop}=range, size=loop.rowIds.length;
+      const items=list.rows.slice(i,i+size);
+      if (!items.every(playable)) break;
+      items.forEach((item,index)=>result.push({...clip(item),
+        end:index===size-1 ? loop.after : 'next',
+        range:{id:loop.id,index,size,count:loop.count,pass:1}}));
+      i+=size-1;
+      continue;
+    }
     if (i !== start && row.disabled === true) continue;
     if (!playable(row)) break;
     result.push(clip(row));
@@ -94,13 +134,19 @@ export function scheduledItems(list, event) {
   }
   return { rows, start };
 }
-export function slot(row, info) {
+export function slot(row, info, cache) {
   const duration = info.duration;
+  const prepared=cache?.action==='prepare';
   const retain = row.src === info.src && Number.isFinite(row.inSec) && Number.isFinite(row.outSec) &&
     row.inSec >= 0 && row.inSec < row.outSec && row.outSec <= duration;
   return {
     ...row,
     ...info,
+    // Keep the first source through repeated transcodes. A manual relink replaces it.
+    fileName: prepared ? row.fileName || row.mediaName || row.title : cache ? row.mediaName : info.title,
+    originalSrc: prepared ? row.originalSrc || row.src : undefined,
+    originalCached: prepared ? !!(row.originalCached || (row.digest && !row.originalSrc)) : cache?.action==='fetch',
+    digest: cache?.digest,
     missing: false,
     error: info.error || '',
     id: row.id || crypto.randomUUID(),
@@ -147,6 +193,7 @@ export const norm = (s) =>
   String(s)
     .toLowerCase()
     .normalize('NFKD')
+    .replace(/[٠-٩۰-۹]/g, digit=>String(digit.charCodeAt(0) & 15))
     .replace(/[\u064b-\u065fـ]/g, '')
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي');

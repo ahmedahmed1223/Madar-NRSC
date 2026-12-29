@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>مدار • تشغيل الوسائط</title>
 <link rel="stylesheet" href="desk.css">
-<script type="module" src="desk.mjs"></script>
+<script type="module" src="desk.mjs" blocking="render"></script>
 </head>
 <body>
 <header>
@@ -22,8 +22,9 @@
   <button id="layouts" title="تخطيطات الواجهة" aria-label="تخطيطات الواجهة"><i data-i="Layers3"></i></button>
   <button id="shortcuts" title="اختصارات المفاتيح" aria-label="اختصارات المفاتيح"><i data-i="Keyboard"></i></button>
   <div class="desk-time">
-    <div><span>الجهاز</span><time id="clock" class="digits">00:00:00</time></div>
     <div id="timing"><span id="timingMode"></span><span class="digits" id="timingAt"></span></div>
+    <div id="deviceClock"><span>ساعة الجهاز</span><time id="clock" class="digits">00:00:00</time></div>
+    <div id="listFinish"><span id="listFinishLabel"></span><time class="digits" id="listFinishAt">—</time></div>
   </div>
 </header>
 <section class="monitors" aria-label="شاشتا البرنامج والمعاينة">
@@ -33,10 +34,10 @@
       <div class="meters" dir="ltr"><meter id="left" aria-label="مستوى اليسار" min="0" max="60" low="48" high="57" optimum="30"></meter><meter id="right" aria-label="مستوى اليمين" min="0" max="60" low="48" high="57" optimum="30"></meter></div>
     </div>
     <div class="pgm-bar"><button id="show" title="شاشة الخرج المنفصلة"><i data-i="Monitor"></i><span>شاشة الخرج</span></button>
-      <button id="full" title="ملء شاشة الخرج" aria-label="ملء شاشة الخرج"><i data-i="Maximize"></i></button><progress id="played" max="1" value="0" dir="ltr"></progress><span class="digits" id="elapsed">00:00</span></div>
+      <button id="full" title="ملء شاشة الخرج" aria-label="ملء شاشة الخرج"><i data-i="Maximize"></i></button><progress id="played" max="1" value="0" dir="ltr" aria-label="تقدّم المادة"></progress><span class="cut-time"><span class="time-label">المنقضي</span><bdi class="digits" dir="ltr"><span id="elapsed">00:00</span> / <span id="airDuration">00:00</span></bdi></span></div>
   </article>
   <div class="controls">
-    <div class="rem"><span id="pgmStatus">بانتظار التشغيل</span><output id="remaining" class="digits">00:00.0</output></div>
+    <div class="rem"><span><span id="pgmStatus">بانتظار التشغيل</span><span id="timeLeftLabel" hidden> · المتبقي</span></span><output id="remaining" class="digits" aria-live="off" aria-label="الوقت المتبقي">00:00.0</output></div>
     <div class="cue-summary"><div id="ready" class="clip">لا توجد مادة مجهّزة</div>
       <button id="autoTake" aria-pressed="false" disabled dir="ltr" title="تشغيل المادة المجهّزة عند النهاية">AUTO</button>
     </div>
@@ -49,13 +50,13 @@
     </div>
   </div>
   <article id="pvw">
-    <div class="strip"><strong><span class="dot"></span> المعاينة</strong><span id="previewTitle" class="clip">اختر مادة</span><small>PVW</small></div>
+    <div class="strip"><strong><span class="dot"></span> المعاينة</strong><span id="previewTitle" class="clip">اختر مادة</span><span id="previewEntry"></span><small>PVW</small></div>
     <div class="picture">
       <video id="preview" preload="auto" muted playsinline hidden></video><img id="still" alt="معاينة الصورة" hidden>
       <div id="previewBlank"><i data-i="Clapperboard"></i>لا توجد معاينة</div>
       <div id="draft" hidden><b id="draftTitle"></b><span id="draftSub"></span></div>
     </div>
-    <div class="pgm-bar"><button id="previewPlay" disabled title="تشغيل المعاينة بصمت" aria-label="تشغيل المعاينة"><i data-i="Play"></i></button><input type="range" id="scrub" min="0" max="1" value="0" step="0.04" dir="ltr" aria-label="موضع المعاينة" disabled><span class="digits" id="pvTime">00:00</span><button id="trim" title="تعديل نقاط القص" disabled><i data-i="Scissors"></i> قصّ</button></div>
+    <div class="pgm-bar"><button id="previewPlay" disabled title="تشغيل المعاينة بصمت" aria-label="تشغيل المعاينة"><i data-i="Play"></i></button><input type="range" id="scrub" min="0" max="1" value="0" step="0.04" dir="ltr" aria-label="موضع المعاينة" disabled><span class="cut-time"><span class="time-label">بعد القص</span><bdi class="digits" dir="ltr"><span id="pvTime">00:00</span> / <span id="pvDuration">00:00</span></bdi></span><button id="trim" title="تعديل نقاط القص" disabled><i data-i="Scissors"></i> قصّ</button></div>
   </article>
 </section>
 <main>
@@ -65,27 +66,50 @@
     <button id="localList" title="استيراد نشرة محلية · JSON"><i data-i="ListPlus"></i> نشرة محلية</button>
     <span id="counts"></span><div class="spacer"></div>
     <button id="downloads" hidden><i data-i="CloudDownload"></i>تجهيز الناقص</button>
-    <button id="itemFilter" hidden aria-haspopup="dialog" title="تصفية حسب المجموعة والتصنيف" aria-label="تصفية حسب المجموعة والتصنيف"><i data-i="Layers3"></i><span></span></button>
-    <label id="find"><i data-i="Search"></i><input id="query" type="search" aria-label="بحث في المواد" placeholder="بحث في القائمة"></label>
+    <button id="columns" aria-haspopup="dialog" title="أعمدة القائمة" aria-label="أعمدة القائمة"><i data-i="Settings2"></i></button>
+    <button id="itemFilter" hidden aria-haspopup="dialog" title="المجموعات والتصفية" aria-label="المجموعات والتصفية"><i data-i="Layers3"></i><b>المجموعات</b><span></span></button>
+    <div id="find" role="search">
+      <label for="query"><i data-i="Search"></i></label>
+      <input id="query" type="search" aria-label="بحث في المواد" placeholder="بحث في القائمة" aria-keyshortcuts="Control+f" aria-controls="rows" title="Ctrl+F للبحث بالعنوان أو الملف أو المجموعة أو التصنيف. اكتب # ثم رقم الصف. Enter لتحديد أول نتيجة وEsc لمسح البحث.">
+      <output id="searchCount" for="query" aria-label="نتائج البحث" dir="ltr" hidden></output>
+      <button id="clearSearch" title="مسح البحث" aria-label="مسح البحث" hidden><i data-i="X"></i></button>
+    </div>
     <button id="open" class="primary"><i data-i="FolderOpen"></i> إضافة ملفات</button>
+  </div>
+  <div id="quickBar" hidden>
+  <div id="locators" role="group" aria-label="العثور على مادة في القائمة">
+    <span>انتقال</span>
+    <button id="findLive" title="انتقل لصف المادة على الهواء" aria-label="انتقل لصف المادة على الهواء" disabled>PGM</button>
+    <button id="findCued" title="انتقل لصف المادة المجهّزة" aria-label="انتقل لصف المادة المجهّزة" disabled>CUE</button>
+    <button id="findSelected" title="انتقل للصف المحدد" aria-label="انتقل للصف المحدد" disabled>SEL</button>
+  </div>
+  <button type="button" id="loops" title="تكرار نطاق من المواد" aria-label="تكرار نطاق من المواد" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 12V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-2v3a3 3 0 0 1-3 3H3"/></svg><span></span></button>
+  <button type="button" id="exitLoop" title="الخروج عند نهاية الدورة الجارية" hidden>إنهاء التكرار</button>
+  <div id="batchTools" role="group" aria-label="إجراءات التحديد المتعدد" hidden>
+    <strong aria-live="polite" aria-atomic="true">المحدّد <bdi id="batchCount" class="digits"></bdi></strong>
+    <button type="button" id="makeLoop">تكرار المجموعة</button>
+    <button type="button" id="clearBatch" aria-keyshortcuts="Escape" title="العودة للتحديد الفردي (Esc)">إلغاء التحديد المتعدد</button>
   </div>
   <div id="itemTools" role="group" aria-label="إجراءات المادة المحددة" hidden>
     <div class="itemIdentity" aria-live="polite" aria-atomic="true">
       <span id="itemNumber" class="digits"></span><bdi id="itemTitle" class="clip"></bdi><span id="itemState"></span>
     </div>
-    <button id="itemEdit" data-command="edit"><i data-i="Pencil"></i>تعديل المادة</button>
+    <label id="endControl"><span>عند النهاية</span><select id="itemEnd" aria-label="عند نهاية المادة المحددة" disabled></select></label>
+    <button id="itemEdit" data-command="edit" title="تعديل المادة" aria-label="تعديل المادة"><i data-i="Pencil"></i><span>تعديل المادة</span></button>
     <button id="itemLink" data-command="link"><i data-i="Link2"></i><span id="itemLinkLabel"></span></button>
-    <button id="itemPrepare" data-command="prepare" title="تهيئة نسخة محلية للتشغيل مع إبقاء الملف الأصلي."><i data-i="RefreshCw"></i>تهيئة</button>
+    <button id="itemReveal" data-command="reveal" title="إظهار الملف الأصلي في مستكشف Windows" aria-label="إظهار الملف الأصلي في مستكشف Windows" disabled><i data-i="FolderOpen"></i></button>
+    <button id="itemPrepare" data-command="prepare" aria-label="تهيئة" title="تهيئة نسخة محلية للتشغيل مع إبقاء الملف الأصلي."><i data-i="RefreshCw"></i><span>تهيئة</span></button>
     <button id="itemUp" data-command="up" title="نقل لأعلى" aria-label="نقل لأعلى"><i data-i="ChevronUp"></i></button>
     <button id="itemDown" data-command="down" title="نقل لأسفل" aria-label="نقل لأسفل"><i data-i="ChevronDown"></i></button>
     <button id="itemToggle" data-command="toggle"></button>
-    <button id="itemRemove" data-command="remove" title="إزالة من قائمة التشغيل فقط. يبقى الملف على الجهاز."><i data-i="Trash2"></i>إزالة من القائمة</button>
+    <button id="itemRemove" data-command="remove" aria-label="إزالة من القائمة" title="إزالة من قائمة التشغيل فقط. يبقى الملف على الجهاز."><i data-i="Trash2"></i><span>إزالة من القائمة</span></button>
+  </div>
   </div>
   <section id="list" class="workspace" aria-label="المواد">
     <div id="empty"><div class="glyph"><i data-i="ListPlus"></i></div><b>ابدأ قائمة التشغيل</b><span>اسحب ملفات الفيديو والصوت والصور هنا، أو اختر نشرة من مدار.</span>
     <div><button id="emptyLocal"><i data-i="FolderOpen"></i> اختر ملفات</button> <button id="emptyRundown"><i data-i="ListPlus"></i> نشرة محلية</button> <button id="emptyMadar"><i data-i="Network"></i> استيراد من مدار</button></div></div>
     <table id="grid" hidden>
-      <thead><tr><th>#</th><th>المادة</th><th>الحالة</th><th>الدخول</th><th>الخروج</th><th>المدة</th><th>عند النهاية</th><th>إجراءات</th></tr></thead>
+      <thead><tr><th data-field="index">#</th><th data-field="title">المادة</th><th data-field="status">الحالة</th><th data-field="in">الدخول</th><th data-field="out">الخروج</th><th data-field="duration">المدة</th><th data-field="end">عند النهاية</th><th data-field="times"><span>البدء</span><span>النهاية</span></th><th data-field="actions">إجراءات</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div id="notFound" hidden>لا توجد نتائج بهذا الاسم.</div>
@@ -113,6 +137,15 @@
 </main>
 <footer><button id="playlistBackups" aria-haspopup="dialog" title="الحفظ التلقائي والاستعادة"><i data-i="RotateCcw"></i><span id="saveStatus">جارٍ استعادة القوائم</span></button><span id="message" role="status" class="clip"></span><button id="cancelJob" hidden>إلغاء التجهيز</button><div class="spacer"></div>
 <button id="studioSync" aria-haspopup="dialog" disabled><i data-i="Link2"></i><span id="studioLabel">مزامنة الاستوديو</span></button>
+<button id="theme" aria-label="المظهر النهاري" aria-pressed="false" title="التبديل إلى المظهر النهاري">
+  <svg id="themeSun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"></path></svg>
+  <svg id="themeMoon" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"></path></svg>
+</button>
+<div id="rowScale" role="group" dir="ltr" title="ارتفاع صفوف القائمة" aria-label="ارتفاع صفوف القائمة">
+  <button id="smallerRows" title="تقليل ارتفاع الصفوف" aria-label="تقليل ارتفاع الصفوف">−</button>
+  <output id="rowPixels" dir="auto" aria-live="polite"></output>
+  <button id="largerRows" title="زيادة ارتفاع الصفوف" aria-label="زيادة ارتفاع الصفوف">+</button>
+</div>
 <button id="logBtn"><i data-i="Clock3"></i> سجل التشغيل</button><button id="settings"><i data-i="Settings2"></i> المتطلبات</button></footer>
 <dialog id="modal"><div class="dialogTitle"><h2 id="title"></h2><button aria-label="إغلاق" id="close"><i data-i="X"></i></button></div><div id="content"></div><p role="alert" id="problem"></p></dialog>
 <div id="drop" hidden>أفلت لإضافة المواد إلى القائمة</div>

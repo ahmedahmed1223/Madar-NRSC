@@ -39,6 +39,32 @@ test('Windows local media only, with no paths or arbitrary file access in protoc
     assert.equal((await mediaReply(new Request(forbidden),lib)).status,404);
   }
 });
+test('reveal resolves only an active saved item, retains the original through preparation and never opens the proxy by mistake',async t=>{
+  const {lib,sound,logo,open,audio,image}=await setup(t);
+  const row={...logo,id:'clip',originalSrc:sound.src};
+  const state={version:1,activeId:'show',lists:[{id:'show',rows:[row]}]};
+  assert(await lib.save(state));
+  const reopened=await open(),shown=[];
+  const reveal=(id,list='show')=>reopened.reveal(list,id,path=>shown.push(path));
+  for (const id of [audio,sound.src,'missing',null,{id:'clip'}]) assert.equal(await reveal(id),'stale');
+  assert.equal(await reveal('clip','other'),'stale');
+  assert.deepEqual(shown,[]);
+  assert.equal(await reveal('clip'),'shown');
+  assert.deepEqual(shown,[audio]);
+  await rename(audio,audio+'.gone');
+  assert.equal((await reopened.load()).lists[0].rows[0].missing,undefined);
+  assert.equal(await reveal('clip'),'missing');
+  assert.deepEqual(shown,[audio]);
+  delete row.originalSrc;
+  assert(await reopened.save(state));
+  assert.equal(await reveal('clip'),'shown');
+  assert.deepEqual(shown,[audio,image]);
+  assert.equal(await reopened.reveal('show','clip',()=>{throw Error(image);}), 'failed');
+  row.originalSrc=audio;
+  assert.equal(await reopened.save(state),false);
+  assert.equal(await reveal('clip'),'stale');
+});
+
 test('mapped Windows media is pinned to the selected share across disconnect, re-open and drive remapping', async t => {
   const {dir} = await setup(t);
   const file = 'Y:\\نشرة اليوم\\report.mp4';
@@ -65,22 +91,29 @@ test('mapped Windows media is pinned to the selected share across disconnect, re
   assert.equal((await lib.add([file]))[0].src,clip.src);
   assert.equal(await lib.checkedPath(clip.src),file);
   assert.doesNotMatch(JSON.stringify(clip),/studio|video\$|Y:|نشرة اليوم/);
-  const state={version:1,activeId:'show',lists:[{id:'show',rows:[clip]}]};
+  const state={version:1,activeId:'show',lists:[{id:'show',rows:[{...clip,id:'first'}]}]};
   assert.equal(await lib.save(state),true);
   assert.doesNotMatch(await readFile(snapshot,'utf8'),/studio|video\$|Y:|نشرة اليوم/);
   mapping = null;
   const reopened = await reopen();
+  const shown=[];
+  const reveal=()=>reopened.reveal('show','first',path=>shown.push(path));
   assert.equal(reopened.readError,false);
   assert.equal((await reopened.load()).lists[0].rows[0].missing,true);
   offline = true;
+  assert.equal(await reveal(),'offline');
   assert.equal((await reopened.load()).lists[0].rows[0].missing,true);
   offline = false;
   mapping = '\\\\studio\\replacement';
+  assert.equal(await reveal(),'offline');
+  assert.deepEqual(shown,[]);
   assert.equal(await reopened.checkedPath(clip.src),undefined);
   const [other] = await reopened.add([file]);
   assert.notEqual(other.src,clip.src);
   assert.equal(await reopened.checkedPath(clip.src),undefined);
   mapping = root;
+  assert.equal(await reveal(),'shown');
+  assert.deepEqual(shown,[file]);
   assert.deepEqual(await reopened.load(),state);
   assert.equal(await reopened.checkedPath(other.src),undefined);
   redirect = true;

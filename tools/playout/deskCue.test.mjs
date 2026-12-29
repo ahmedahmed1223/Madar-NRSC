@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { freshState } from './model.mjs';
 
-async function openDesk(t, kind = 'image') {
+async function openDesk(t, kind = 'image', overrides = []) {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -21,9 +21,12 @@ async function openDesk(t, kind = 'image') {
     });
   });
   const state = freshState();
-  state.lists[0].rows = ['first','same','other'].map(id => ({
-    id, title:id, kind, src:kind === 'image' ? '/synthetic.png' : '/synthetic.mp4', inSec:0, outSec:10, duration:10, end:'next',
-  }));
+  const ids = ['first','same','other'];
+  state.lists[0].rows = Array.from({length:Math.max(ids.length,overrides.length)},(_,index) => {
+    const id = ids[index] ?? 'item-'+index;
+    return {id, title:id, kind, src:kind === 'image' ? '/synthetic.png' : '/synthetic.mp4',
+      inSec:0, outSec:10, duration:10, end:'next', ...overrides[index]};
+  });
   await page.addInitScript(data => {
     window.sent = [];
     window.desk = {
@@ -48,6 +51,219 @@ async function openDesk(t, kind = 'image') {
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true', undefined, { timeout:3000 });
   return { page, errors };
 }
+
+test('multiple playlist selection moves runs with arrows, packs in list order on drop and clears without a transport action', async t => {
+  const { page, errors } = await openDesk(t,'image',Array.from({length:7},(_,i)=>({id:String(i+1)})));
+  page.setDefaultTimeout(4000);
+  await page.setViewportSize({width:900,height:580});
+  const ids = (suffix='') => page.locator('#rows tr'+suffix).evaluateAll(rows=>rows.map(el=>el.dataset.id));
+  const picked = () => ids('[aria-selected=true]');
+  const title = id => page.locator('#rows tr[data-id="'+id+'"] td[data-field=title]');
+  await title(2).click();
+  await title(4).click({modifiers:['Shift']});
+  assert.deepEqual(await picked(),['2','3','4']);
+  await page.keyboard.press('Shift+ArrowUp');
+  assert.deepEqual(await picked(),['2','3']);
+  await page.keyboard.press('Shift+ArrowDown');
+  assert.deepEqual(await picked(),['2','3','4']);
+  assert.equal(await page.locator('#batchCount').textContent(),'3');
+  for (const id of ['cue','trim','itemEdit','itemLink','itemToggle','itemRemove','itemEnd']) {
+    assert.equal(await page.locator('#'+id).isDisabled(),true,id);
+  }
+  await page.locator('#itemUp').click();
+  assert.deepEqual(await ids(),['2','3','4','1','5','6','7']);
+  assert.equal(await page.locator('#itemUp').isDisabled(),true);
+  await page.locator('#itemDown').click();
+  assert.deepEqual(await ids(),['1','2','3','4','5','6','7']);
+  await title(3).click({modifiers:['Control']});
+  assert.deepEqual(await picked(),['2','4']);
+  await page.locator('#itemDown').click();
+  assert.deepEqual(await ids(),['1','3','2','5','4','6','7']);
+  await page.locator('#itemUp').click();
+  for (const lang of ['ar','en']) {
+    if (lang==='en') await page.locator('#language').click();
+    assert.equal(await page.locator('#makeLoop').textContent(),lang==='en'?'Loop range':'تكرار المجموعة');
+    for (const [width,height] of [[1366,768],[900,580]]) {
+      await page.setViewportSize({width,height});
+      assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#batchTools,#itemTools,#quickBar')]
+        .filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.id)),[],lang+' '+width);
+      await page.locator('#clearBatch').click({trial:true});
+      await page.locator('#itemDown').click({trial:true});
+    }
+  }
+  // Pick the later item first. The drop must preserve the order in the rundown.
+  await title(4).click();
+  await title(2).click({modifiers:['Control']});
+  await title(4).dragTo(title(5), {targetPosition:{x:10,y:3}});
+  assert.deepEqual(await ids(),['1','3','2','4','5','6','7']);
+  assert.deepEqual(await picked(),['2','4']);
+  await page.waitForFunction(()=>window.saved?.lists[0].rows[2].id==='2' && window.saved.lists[0].rows[3].id==='4');
+  await page.locator('#clearBatch').click();
+  assert.deepEqual(await picked(),['2']);
+  assert.equal(await page.locator('#batchTools').isHidden(),true);
+  await page.locator('#rows tr[data-id="5"]').focus();
+  await page.keyboard.press('Control+Space');
+  assert.deepEqual(await picked(),['2','5']);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await picked(),['5']);
+  assert.equal(await page.locator('#itemEdit').isEnabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('multiple playlist selection respects filters and cannot reorder through prepared, live or scheduled rows',async t=>{
+  const {page,errors}=await openDesk(t,'image',Array.from({length:7},(_,i)=>({id:String(i+1),title:'item '+(i+1)})));
+  page.setDefaultTimeout(4000);
+  const title = id => page.locator('#rows tr[data-id="'+id+'"] td[data-field=title]');
+  const count = () => page.locator('#rows tr[aria-selected=true]').count();
+  const blocked = async () => {
+    assert.equal(await page.locator('#itemUp').isDisabled(),true);
+    assert.equal(await page.locator('#itemDown').isDisabled(),true);
+  };
+  await title(4).click();
+  await title(5).click({modifiers:['Shift']});
+  await page.locator('#query').fill('item');
+  assert.equal(await page.locator('#batchTools').isHidden(),true);
+  assert.equal(await count(),1);
+  await title(6).click({modifiers:['Control']});
+  assert.equal(await count(),1);
+  await blocked();
+  await page.locator('#query').clear();
+  assert.equal(await count(),1);
+  await title(4).click();
+  await title(5).click({modifiers:['Shift']});
+  await page.evaluate(()=>window.emit({state:'playing',position:0,currentId:'3',cueId:'6',cueState:'ready',cueToken:'protected'}));
+  assert.equal(await count(),2);
+  await blocked();
+  await title(4).dragTo(title(2));
+  await title(5).dragTo(title(7));
+  await title(3).click({modifiers:['Control']});
+  await title(6).click({modifiers:['Shift']});
+  assert.equal(await count(),2);
+  await page.evaluate(async()=>{
+    window.emit({state:'idle'});
+    window.showPlan({armed:true,recent:[],events:[{listId:(await window.desk.load()).activeId}]});
+  });
+  await blocked();
+  assert.equal(await page.locator('#rows tr[draggable=true]').count(),0);
+  assert.deepEqual(await page.locator('#rows tr').evaluateAll(items=>items.map(r=>r.dataset.id)),['1','2','3','4','5','6','7']);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('multiple playlist selection keeps a loop intact and freezes movement during an active range in both languages',async t=>{
+  const {page,errors}=await openDesk(t,'image',Array.from({length:7},(_,i)=>({id:String(i+1),title:'item '+(i+1)})));
+  page.setDefaultTimeout(4000);
+  await page.setViewportSize({width:900,height:580});
+  const title = id => page.locator('#rows tr[data-id="'+id+'"] td[data-field=title]');
+  await title(2).click();
+  await title(4).click({modifiers:['Shift']});
+  await page.locator('#makeLoop').click();
+  assert.equal(await page.locator('#rangeStart').inputValue(),'2');
+  assert.equal(await page.locator('#rangeEnd').inputValue(),'4');
+  await page.locator('#rangeInfinite').check();
+  await page.locator('#saveRange').click();
+  await page.waitForFunction(()=>window.saved?.lists[0].loops?.length===1);
+  assert.equal(await page.locator('#batchTools').isHidden(),true);
+  await title(3).click();
+  assert.equal(await page.locator('#itemUp').isDisabled(),true);
+  assert.equal(await page.locator('#itemDown').isDisabled(),true);
+  await title(4).click({modifiers:['Shift']});
+  assert.equal(await page.locator('#itemUp').isDisabled(),true);
+  assert.equal(await page.locator('#itemDown').isDisabled(),true);
+  await title(2).click({modifiers:['Control']});
+  await page.locator('#itemDown').click();
+  await page.waitForFunction(()=>window.saved?.lists[0].rows[1].id==='5');
+  const loop = await page.evaluate(()=>window.saved.lists[0].loops[0]);
+  assert.deepEqual(loop.rowIds,['2','3','4']);
+  await page.evaluate(range=>window.emit({state:'playing',position:1,currentId:'2',currentRange:{...range,pass:1}}),loop);
+  for (const lang of ['ar','en']) {
+    if (lang==='en') await page.locator('#language').click();
+    for (const [width,height] of [[1366,768],[900,580]]) {
+      await page.setViewportSize({width,height});
+      assert.equal(await page.locator('#itemUp').isDisabled(),true);
+      assert.equal(await page.locator('#itemDown').isDisabled(),true);
+      await page.locator('#exitLoop').click({trial:true});
+      assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#quickBar,#itemTools,#batchTools')]
+        .filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.id)),[],lang+' '+width);
+    }
+    if (lang==='ar') await page.locator('#clearBatch').click();
+  }
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('loop controls store one range, validate overlap, expose passes and exit without cutting the live item',async t=>{
+  const {page,errors}=await openDesk(t);
+  page.setDefaultTimeout(3500);
+  const find=id=>page.locator('#'+id);
+  const click=id=>find(id).click();
+  await page.setViewportSize({width:900,height:580});
+  await click('loops');
+  await find('rangeCount').fill('3');
+  await find('rangeAfter').selectOption('next');
+  assert.match(await find('rangeSummary').innerText(),/01:00/);
+  await click('saveRange');
+  await page.waitForFunction(()=>window.saved?.lists[0].loops?.length===1);
+  const loop=await page.evaluate(()=>window.saved.lists[0].loops[0]);
+  assert.deepEqual(loop.rowIds,['first','same']);
+  assert.equal(loop.count,3);
+  assert.equal(await find('itemToggle').isDisabled(),true);
+  assert.equal(await find('itemRemove').isDisabled(),true);
+  assert.match(await find('counts').textContent(),/01:10/);
+  await click('loops');
+  await find('rangePreset').selectOption('');
+  await find('rangeStart').selectOption('same');
+  await find('rangeEnd').selectOption('other');
+  assert(await find('saveRange').isDisabled());
+  assert.match(await find('problem').innerText(),/يتداخل/);
+  await click('close');
+  await click('cue');
+  const cmd=await page.evaluate(()=>window.sent.at(-1));
+  assert.equal(cmd.row.range.id,loop.id);
+  assert.equal(cmd.following.length,2);
+  assert.equal(cmd.following[0].range.index,1);
+  const playing={state:'playing',currentId:'first',position:3,currentEnd:'next',cueId:'same',cueState:'ready',cueAuto:true,
+    currentRange:{...cmd.row.range,pass:2},cueRange:{...cmd.following[0].range,pass:2}};
+  await page.evaluate(value=>window.emit(value),playing);
+  assert.match(await find('loops').textContent(),/2\/3/);
+  await click('exitLoop');
+  assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{type:'exitRange',id:loop.id,pass:2});
+  await page.evaluate(()=>window.emit({state:'idle'}));
+  await click('loops');
+  await click('unlinkRange');
+  await page.waitForFunction(()=>window.saved.lists[0].loops.length===0);
+  assert.equal(await find('itemRemove').isEnabled(),true);
+  assert.equal(await page.evaluate(()=>window.sent.some(c=>c.type==='take'||c.type==='switch')),false);
+  assert.deepEqual(errors,[]);
+});
+
+test('shared end action targets only the selected available item and long timers stay inside the desk',async t=>{
+  const {page,errors}=await openDesk(t,'image',[{duration:7215,outSec:7215}]);
+  const control=page.locator('#itemEnd');
+  await control.focus();
+  await control.selectOption('loop');
+  await page.waitForFunction(()=>window.saved?.lists[0].rows[0].end==='loop');
+  assert.deepEqual(await page.evaluate(()=>window.saved.lists[0].rows.map(r=>r.end)),['loop','next','next']);
+  await page.evaluate(()=>window.emit({state:'playing',currentId:'first',position:0,cueId:'same',cueState:'ready'}));
+  assert.equal(await control.isDisabled(),true);
+  assert.equal(await page.locator('#remaining').innerText(),'02:00:15.0');
+  for (const [width,height] of [[900,580],[1366,768],[1920,1000]]) {
+    await page.setViewportSize({width,height});
+    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll(
+      '#quickBar,#itemTools,#deviceClock,.controls,.pgm-bar,td.hours'
+    )].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.id||el.className)),[],String(width));
+  }
+  await page.locator('#rows tr:nth-child(2) td[data-field=title]').click();
+  assert.equal(await control.isDisabled(),true);
+  await page.locator('#rows tr:last-child td[data-field=title]').click();
+  assert.equal(await control.isEnabled(),true);
+  await control.focus();
+  await control.selectOption('hold');
+  await page.waitForFunction(()=>window.saved.lists[0].rows[2].end==='hold');
+  assert.deepEqual(await page.evaluate(()=>window.saved.lists[0].rows.map(r=>r.end)),['loop','next','hold']);
+  assert.deepEqual(errors,[]);
+});
 
 test('clock reflects AUTO and guards recovery while active or armed, including an already open dialog',async t=>{
   const {page, errors} = await openDesk(t);
@@ -153,12 +369,82 @@ test('selected item controls track the visible row, preserve its source on skip 
   assert.deepEqual(errors, []);
 });
 
+test('playlist search matches numbers, source names and Arabic labels, and Enter only locates a result', async t=>{
+  const {page,errors}=await openDesk(t,'image',[
+    {title:'تمهيد'},
+    {title:'أخبـارُ النَّشرة',fileName:'نشرة_أخبار_۱۲٣.MOV',group:'التَّقارير',category:'مَحَلِّيَّة'},
+    {title:'نشرة مسائية',mediaName:'other.mp4'},
+  ]);
+  await page.setViewportSize({width:900,height:580});
+  const search=page.locator('#query');
+  const result=()=>page.locator('#rows tr').evaluateAll(rows=>rows.map(r=>r.dataset.id));
+  await page.keyboard.press('Control+f');
+  assert(await search.evaluate(el=>document.activeElement===el));
+  for (const term of ['#٠٢','۰۲','اخبار النشره','التقارير','محليه','اخبار_123.mov']) {
+    await search.fill(term);
+    assert.deepEqual(await result(),['same'],term);
+    assert.equal(await page.locator('#searchCount').innerText(),'1/3');
+  }
+  await search.fill('نشره');
+  assert.deepEqual(await result(),['same','other']);
+  assert.equal(await page.locator('#searchCount').innerText(),'2/3');
+  await search.press('Enter');
+  assert.equal(await page.locator('#rows tr.located').getAttribute('data-id'),'same');
+  assert(await search.evaluate(el=>document.activeElement===el));
+  await search.press('Escape');
+  assert.deepEqual(await result(),['first','same','other']);
+  assert.equal(await page.locator('#searchCount').isVisible(),false);
+  await search.fill('unmatched');
+  await search.press('Enter');
+  assert.equal(await page.locator('#searchCount').innerText(),'0/3');
+  await page.locator('#clearSearch').click();
+  assert.equal(await search.inputValue(),'');
+  assert.equal(await page.locator('#rows tr[aria-selected=true]').getAttribute('data-id'),'same');
+  await page.locator('#language').click();
+  await search.fill('OTHER.MP4');
+  assert.deepEqual(await result(),['other']);
+  await page.evaluate(()=>{
+    document.getElementById('exitLoop').hidden=false;
+    document.getElementById('downloads').hidden=false;
+  });
+  for (const selector of ['#find','.toolbar','#itemTools','#quickBar'])
+    assert(await page.locator(selector).evaluate(el=>el.scrollWidth<=el.clientWidth+1),selector);
+  assert(await search.evaluate(input=>input.clientWidth>=46));
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('reveal sends only the selected list and row IDs, explains missing files and labels cache copies',async t=>{
+  const {page,errors}=await openDesk(t,'image',[
+    {digest:'proxy',originalSrc:'opaque-original',missing:true},
+    {digest:'local-copy',originalCached:true},
+    {src:''},
+  ]);
+  await page.evaluate(()=>{
+    window.reveals=[];
+    window.desk.reveal=async (...args)=>{window.reveals.push(args);return 'offline';};
+  });
+  const button=page.locator('#itemReveal');
+  await page.locator('#language').click();
+  assert.match(await button.getAttribute('aria-label'),/original file/i);
+  await button.click();
+  assert.match(await page.locator('#message').textContent(),/mapped drive/i);
+  assert.deepEqual(await page.evaluate(()=>window.reveals),[[await page.evaluate(async()=>(await desk.load()).activeId),'first']]);
+  await page.locator('#rows tr:nth-child(2) td[data-field=title]').click();
+  assert.match(await button.getAttribute('title'),/local copy/i);
+  await page.locator('#rows tr:nth-child(3) td[data-field=title]').click();
+  assert(await button.isDisabled());
+  assert.match(await button.getAttribute('title'),/link/i);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
 test('group and category suggestions, exact filters and search keep Arabic labels, safe rendering and rundown order', async t => {
   const { page, errors } = await openDesk(t);
   const click = selector => page.locator(selector).click({ timeout:3000 });
   const ids = () => page.locator('#rows tr').evaluateAll(rows => rows.map(row => row.dataset.id));
   const group = 'نشرة المساء', category = '<b>News</b>';
-  assert.equal(await page.locator('#itemFilter').isVisible(), false);
+  assert.equal(await page.locator('#itemFilter').isVisible(), true);
   await click('#itemEdit');
   assert.match(await page.locator('#editor').textContent(), /المجموعة/);
   await page.locator('#row-group').fill('  ' + group + ' ');
@@ -174,7 +460,7 @@ test('group and category suggestions, exact filters and search keep Arabic label
   await click('#editor .primary');
   await click('#language');
   await click('#itemFilter');
-  assert.match(await page.locator('#title').textContent(), /Filter by group and category/);
+  assert.match(await page.locator('#title').textContent(), /Groups and filters/);
   assert.equal(await page.locator('#filter-group option').count(), 2);
   await page.locator('#filter-group').selectOption(group);
   await click('#filterForm .primary');
@@ -198,6 +484,144 @@ test('group and category suggestions, exact filters and search keep Arabic label
   assert.equal(rows[0].category, category);
   assert.deepEqual(await page.evaluate(() => window.sent), []);
   assert.deepEqual(errors, []);
+});
+
+test('grouping visible items preserves playback order, excludes skipped durations and adds files at the exact group boundary', async t => {
+  const { page, errors } = await openDesk(t, 'image', [{inSec:1.5, outSec:8},{disabled:true}]);
+  page.setDefaultTimeout(3000);
+  await page.setViewportSize({width:900,height:580});
+  await page.clock.setFixedTime(new Date(2026,11,29,18,0,0));
+  const click = selector => page.locator(selector).click();
+  const group = 'تقارير & فواصل';
+  await click('#itemFilter');
+  await page.locator('#groupName').fill(group);
+  await click('#groupMembers input[value="0"]');
+  await click('#groupMembers input[value="1"]');
+  await click('#assignGroup');
+  const saved = () => page.evaluate(() => window.saved.lists[0].rows.map(r=>[r.title,r.group]));
+  assert.deepEqual(await saved(), [['first',group],['same',group],['other',undefined]]);
+  await click('#itemFilter');
+  assert.match(await page.locator('.groupOverview').textContent(), /المواد 2.*معطّلة 1/);
+  assert.equal(await page.locator('.groupDuration').textContent(),'00:06.5');
+  assert.match(await page.locator('.groupTime').textContent(), /18:00:00.*18:00:06/);
+  await click('.groupOverview');
+  assert.equal(await page.locator('#rows tr').count(),2);
+  assert.equal(await page.locator('#itemDown').isDisabled(),true);
+  await click('#language');
+  await click('#itemFilter');
+  await page.evaluate(() => {
+    window.desk.openFiles = async () => ({
+      selected:1, files:[{title:'new file',kind:'image',src:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='}],
+    });
+  });
+  await click('.groupCard [data-add]');
+  await page.waitForFunction(() => window.saved.lists[0].rows.length===4);
+  assert.deepEqual(await saved(), [['first',group],['same',group],['new file',group],['other',undefined]]);
+  await click('#itemFilter');
+  assert.match(await page.locator('.groupOverview').textContent(), /Items 3.*Skipped 1/);
+  assert.equal(await page.locator('.groupDuration').textContent(),'00:11.5');
+  await click('#groupPick summary');
+  await page.waitForSelector('#groupMembers input');
+  assert.equal(await page.locator('#groupMembers input').count(),3);
+  await click('#checkMembers');
+  await click('#ungroup');
+  assert.deepEqual((await saved()).map(pair=>pair[1]), [undefined,undefined,undefined,undefined]);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('groups surface incomplete material, omit disjoint times and reject a lock gained during bulk selection', async t => {
+  const { page, errors } = await openDesk(t, 'image', [{group:'A'},{group:'B',missing:true},{group:'A'}]);
+  page.setDefaultTimeout(3000);
+  await page.locator('#language').click();
+  await page.locator('#itemFilter').click();
+  assert.equal(await page.locator('[data-group="A"] .groupTime').textContent(),'');
+  assert.match(await page.locator('[data-group="B"] .incomplete').textContent(), /Incomplete duration/);
+  await page.locator('#groupPick summary').click();
+  await page.locator('#groupName').fill('new');
+  await page.locator('#checkMembers').check();
+  await page.evaluate(()=>window.emit({state:'playing',currentId:'first',cueId:'same',position:1,cueState:'ready',cueToken:'ok'}));
+  await page.locator('#assignGroup').click();
+  assert.match(await page.locator('#problem').textContent(),/availability changed/);
+  assert.deepEqual(await page.evaluate(()=>window.saved.lists[0].rows.map(r=>r.group)),['A','B','A']);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('locate live, cued and selected items only scrolls and flashes the target, preserving selection and filters', async t => {
+  const { page, errors } = await openDesk(t,'image',Array.from({length:36},()=>({})));
+  page.setDefaultTimeout(6000);
+  await page.setViewportSize({width:900,height:580});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.locator('#rows tr[data-id="item-17"] td[data-field="title"]').click();
+  await page.evaluate(()=>window.emit({state:'playing',currentId:'first',position:3,cueId:'item-35',
+    cueState:'ready',cueToken:'test-token',cueAuto:false,autoTake:false,mayOverrideEnd:true}));
+  const nav = [['findLive','first'],['findCued','item-35'],['findSelected','item-17']];
+  const snapshot = () => page.evaluate(()=>({
+    preview:document.getElementById('previewTitle').textContent,
+    ready:document.getElementById('ready').textContent,
+    takeEnabled:!document.getElementById('take').disabled,
+    saves:window.saves, commands:window.sent,
+  }));
+  const baseline = await snapshot();
+  assert.equal(baseline.preview,'item-17');
+  assert.ok(baseline.takeEnabled);
+  assert.deepEqual(baseline.commands,[]);
+  for (const [control,id] of nav) {
+    await page.locator('#'+control).click();
+    await page.waitForFunction(id=>{
+      const row = document.querySelector('#rows tr.located');
+      if (row?.dataset.id !== id) return false;
+      const list = document.getElementById('list').getBoundingClientRect();
+      const headerBottom = Math.max(...Array.from(document.querySelectorAll('#grid th'),th=>th.getBoundingClientRect().bottom));
+      const rect = row.getBoundingClientRect();
+      return rect.top >= Math.max(list.top,headerBottom)-1 && rect.bottom <= list.bottom+1;
+    },id);
+    assert.equal(await page.locator('#rows tr[aria-selected=true]').getAttribute('data-id'),'item-17');
+    assert.deepEqual(await snapshot(),baseline);
+  }
+  await page.waitForSelector('#rows tr.located',{state:'detached',timeout:4500});
+  await page.locator('#query').fill('other');
+  for (const [control] of nav) {
+    await page.evaluate(()=>{document.getElementById('message').textContent='';});
+    await page.locator('#'+control).click();
+    assert.ok((await page.locator('#message').textContent()).trim(),'show why '+control+' is hidden');
+    assert.equal(await page.locator('#query').inputValue(),'other');
+    assert.equal(await page.locator('#rows tr').getAttribute('data-id'),'other');
+    assert.equal(await page.locator('#rows tr.located').count(),0);
+    assert.deepEqual(await snapshot(),baseline);
+  }
+  await page.locator('#query').clear();
+  assert.equal(await page.locator('#rows tr[aria-selected=true]').getAttribute('data-id'),'item-17');
+  assert.deepEqual(errors,[]);
+});
+
+test('group controls, membership and active filters survive row scaling and RTL/LTR changes', async t => {
+  const {page, errors} = await openDesk(t,'image',[{group:'A'},{group:'A'},{group:'B'}]);
+  page.setDefaultTimeout(6000);
+  await page.setViewportSize({width:900,height:580});
+  const click = selector => page.locator(selector).click();
+  await click('#itemFilter');
+  await click('[data-group="A"]');
+  for (const [control,density] of [['largerRows','compact'],['largerRows','normal'],['largerRows','large'],
+    ['smallerRows','normal'],['smallerRows','compact'],['smallerRows','studio']]) {
+    if (density==='large') await click('#language');
+    await click('#'+control);
+    assert.equal(await page.locator('html').getAttribute('data-density'),density);
+    assert.deepEqual(await page.locator('#rows tr').evaluateAll(rows=>rows.map(r=>r.dataset.id)),['first','same']);
+    assert.equal(await page.locator('#rows tr[aria-selected=true]').getAttribute('data-id'),'first');
+    assert.equal(await page.locator('#itemDown').isDisabled(),true);
+    await click('#itemFilter');
+    assert.equal(await page.locator('#filter-group').inputValue(),'A');
+    assert.equal(await page.locator('[data-group="A"] .groupDuration').textContent(),'00:20.0');
+    await page.locator('[data-add="A"]').click({trial:true});
+    await click('#groupPick summary');
+    await page.waitForSelector('#groupMembers input');
+    assert.equal(await page.locator('#groupMembers input').count(),2);
+    await click('#close');
+  }
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
 });
 
 test('selected controls lock on pending CUE, staged, live and scheduled items and reject stale pointer actions', async t => {

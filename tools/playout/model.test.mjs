@@ -1,10 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { freshState, freshList, importedList, findRow, slot, duration, block, norm, playable,
-  scheduleSelection, scheduledItems } from './model.mjs';
+  scheduleSelection, scheduledItems, loopIndex } from './model.mjs';
 
 const media = {src:'studio-1',kind:'video',duration:15,title:'الفاصل'};
 const clip=()=>slot({},media);
+test('range loops carry one pass, keep bounded schedules immutable and reject splits or overlapping rows',()=>{
+  const list=freshList('A',[clip(),clip(),clip()]);
+  const [a,b,c]=list.rows;
+  const pin={...scheduleSelection(list,'range',a.id,b.id),id:'bounded'};
+  const loop={id:'test',rowIds:[a.id,b.id],count:999,after:'next'};
+  list.loops=[loop];
+  const clips=block(list,a.id);
+  assert.deepEqual(clips.map(x=>[x.id,x.end,x.range?.index]),[[a.id,'next',0],[b.id,'next',1],[c.id,'hold',undefined]]);
+  assert.deepEqual(clips[0].range,{id:'test',index:0,size:2,count:999,pass:1});
+  assert.equal(scheduledItems(list,pin).rows[1].end,'hold');
+  assert.ok(!scheduledItems(list,pin).rows.some(x=>x.range));
+  assert.equal(scheduledItems(list,{...pin,scope:'playlist'}).rows[0].range.count,999);
+  assert.equal(loopIndex(list,[a,c,b]),null);
+  assert.deepEqual(block(list,b.id),[]);
+  for (const patch of [{count:-1},{count:1000},{count:1.1},{after:'cut'},{rowIds:[a.id]},{rowIds:[b.id,a.id]}])
+    assert.equal(loopIndex({...list,loops:[{...loop,...patch}]}),null);
+  assert.equal(loopIndex({...list,loops:[loop,{...loop,id:'other',rowIds:[b.id,c.id]}]}),null);
+  b.missing=true;
+  assert.deepEqual(block(list,a.id),[]);
+  delete b.missing;
+  list.loops=[];
+  assert.equal(block(list,a.id)[0].end,'hold');
+});
 test('explicit skips bypass only selected disabled items, never a gap or a changed scheduled range',()=>{
   const first={...clip(),end:'next'},skip={...clip(),disabled:true,missing:true},last=clip();
   const list=freshList('Evening',[first,skip,last]);
@@ -58,8 +81,27 @@ test('reimport creates independent rows and exposes only the two bulletin IDs to
     assert(!Object.hasOwn(block({rows:[invalid]},row.id)[0],'sync'));
   }
 });
+test('preparation preserves a searchable original, relink replaces it and downloads remain identified',()=>{
+  const source=slot({title:'Edited title'},media);
+  assert.equal(source.fileName,media.title);
+  const proxy=slot(source,{...media,src:'copy',title:'copy.mp4'},{action:'prepare',digest:'d'});
+  assert.equal(proxy.originalSrc,media.src);
+  assert.equal(proxy.fileName,media.title);
+  const again=slot(proxy,{...media,src:'copy2'},{action:'prepare',digest:'e'});
+  assert.equal(again.originalSrc,media.src);
+  assert(!Object.hasOwn(block(freshList('Test',[proxy]),proxy.id)[0],'originalSrc'));
+  const replacement=slot(again,{...media,src:'new',title:'replacement.mp4'});
+  assert.equal(replacement.originalSrc,undefined);
+  assert.equal(replacement.digest,undefined);
+  assert.equal(replacement.fileName,'replacement.mp4');
+  const cached=slot({mediaName:'download.mp4'},media,{action:'fetch',digest:'g'});
+  assert.equal(cached.fileName,'download.mp4');
+  assert.equal(cached.originalCached,true);
+  assert.equal(slot(cached,{...media,src:'proxy'},{action:'prepare',digest:'g'}).originalCached,true);
+});
 test('Arabic newsroom search and time labels',()=>{
   assert.equal(norm('أخْبـارُ القَاهِرَة'),norm('اخبار القاهره'));
+  assert.equal(norm('القُدْس ٠١٢٣٤٥٦٧٨٩ ۱۲۳۴۵۶۷۸۹۰'),norm('القدس 0123456789 1234567890'));
   assert.equal(duration(3640.2,true),'01:00:40.2');
   assert.equal(duration(-.1),'00:00');
 });

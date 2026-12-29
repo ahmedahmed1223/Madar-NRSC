@@ -48,7 +48,7 @@ async function chosenFile(file, fs) {
     if (info.isFile() && info.size > 0) return {path,share};
   } catch { /* Offline media remains linked by ID for later checks. */ }
 }
-function referenced(state) {
+function referenced(state,includeOriginals=true) {
   if (state?.version !== 1 || !Array.isArray(state.lists) || typeof state.activeId !== 'string' ||
       !state.lists.some(list=>list?.id === state.activeId)) throw Error('Invalid playlist');
   const files = new Set();
@@ -61,7 +61,10 @@ function referenced(state) {
   keep(state.overlay?.logo);
   for (const list of state.lists) {
     if (!Array.isArray(list?.rows)) throw Error('Invalid rows');
-    for (const row of list.rows) keep(row.src);
+    for (const row of list.rows) {
+      keep(row.src);
+      if (includeOriginals) keep(row.originalSrc);
+    }
   }
   return files;
 }
@@ -106,6 +109,33 @@ export async function createLibrary(file, storage, fs = mediaFs, write = atomicW
     // A remapped letter must not play a different station's identically named file.
     if (current && key(current) === key(link)) return link.path;
   }
+  // The renderer can identify a saved playlist row, never a path or media URL.
+  let revealing=false;
+  async function reveal(listId,rowId,show) {
+    const valid=id=>typeof id==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+    if (!valid(listId) || !valid(rowId)) return 'stale';
+    if (revealing) return 'busy';
+    const target=()=>{
+      if (state?.activeId!==listId) return;
+      const item=state.lists.find(list=>list.id===listId)?.rows.find(row=>row.id===rowId);
+      return item?.originalSrc || item?.src;
+    };
+    let timer;
+    revealing=true;
+    try {
+      if (await writes===false) return 'stale';
+      const src=target();
+      if (!src || !paths.has(src)) return 'stale';
+      // A late filesystem result must not open Explorer after the operator has timed out.
+      const path=await Promise.race([checkedPath(src),
+        new Promise(resolve=>{timer=setTimeout(resolve,fs.restoreTimeout ?? 4000);})]);
+      if (!path) return paths.get(src).share ? 'offline' : 'missing';
+      if (await writes===false || target()!==src) return 'stale';
+      show(path);
+      return 'shown';
+    } catch { return 'failed'; }
+    finally { clearTimeout(timer); revealing=false; }
+  }
   let found = false;
   try {
     const info = await stat(file);
@@ -141,7 +171,8 @@ export async function createLibrary(file, storage, fs = mediaFs, write = atomicW
     const copy = structuredClone(state);
     const available = new Map();
     const mapped = [];
-    for (const src of referenced(copy)) {
+    // An offline original should never block a prepared local playback copy.
+    for (const src of referenced(copy,false)) {
       if (paths.get(src)?.share) mapped.push(src);
       else available.set(src, !!await checkedPath(src));
     }
@@ -165,6 +196,10 @@ export async function createLibrary(file, storage, fs = mediaFs, write = atomicW
     for (const list of copy.lists) {
       for (const row of list.rows) {
         if (!row.src) continue;
+        if (!row.fileName && !row.digest && row.title) {
+          const file=(fs.windows ? win32.basename : basename)(paths.get(row.src).path);
+          if (file!==row.title) row.fileName=file;
+        }
         if (!available.get(row.src)) row.missing = true;
         else delete row.missing;
       }
@@ -193,7 +228,7 @@ export async function createLibrary(file, storage, fs = mediaFs, write = atomicW
     }).catch(() => false);
     return writes;
   }
-  return {add,load,save,readError:damaged,flush:()=>writes,kind:src=>kindOf(paths.get(src)?.path),checkedPath};
+  return {add,load,save,reveal,readError:damaged,flush:()=>writes,kind:src=>kindOf(paths.get(src)?.path),checkedPath};
 }
 
 function segment(value, size) {
@@ -245,10 +280,42 @@ export function cleanCommand(cmd,library) {
     ['next','hold','loop','cue'].includes(row.end);
   // Keep an unlinked following item in its original position: the engine must
   // report the gap and hold there instead of silently skipping to another story.
-  const validateRows = rows => Array.isArray(rows) && rows.length <= maxFiles &&
-    rows.every(row=>validRow(row) || (row?.src === '' && short(row.id) && !!row.id));
+  const rangeId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(value);
+  function validateRows(rows, first) {
+    if (!Array.isArray(rows) || rows.length > maxFiles) return false;
+    const groups = new Set(), members = new Set();
+    let group, index, scheduled = false;
+    // Validate a complete, contiguous pass before replacing anything in the
+    // engine. Later passes and effective end actions are engine-owned.
+    for (let i=first ? -1 : 0; i<rows.length; i++) {
+      const row = i < 0 ? first : rows[i];
+      const usable = validRow(row);
+      if (!usable && !(row?.src === '' && short(row.id) && row.id)) return false;
+      if (row.scheduledId !== undefined) scheduled = true;
+      const marker = row.range;
+      if (!group && marker === undefined) continue;
+      if (!usable || row.disabled || row.missing || row.error || !marker || marker.pass !== 1) return false;
+      if (!group) {
+        if (!rangeId(marker.id) || groups.has(marker.id) ||
+            !Number.isInteger(marker.size) || marker.size < 2 || marker.size > 500 ||
+            !Number.isInteger(marker.count) || marker.count < 0 || marker.count > 999) return false;
+        groups.add(marker.id);
+        group = marker;
+        index = 0;
+      }
+      if (marker.id !== group.id || marker.size !== group.size || marker.count !== group.count ||
+          marker.index !== index || members.has(row.id)) return false;
+      members.add(row.id);
+      const last = ++index === group.size;
+      if (row.end !== 'next' && !(last && row.end === 'hold')) return false;
+      if (last) group = undefined;
+    }
+    return !group && !(scheduled && groups.size);
+  }
   switch (type) {
     case 'clearCue': case 'pause': case 'resume': case 'stop': return {type};
+    case 'exitRange': return rangeId(cmd.id) && Number.isSafeInteger(cmd.pass) && cmd.pass > 0
+      ? {type,id:cmd.id,pass:cmd.pass} : null;
     case 'mute': return typeof cmd.value === 'boolean' ? {type,value:cmd.value} : null;
     case 'autoTake': return typeof cmd.enabled === 'boolean' && short(cmd.cueToken) && cmd.cueToken
       ? {type,enabled:cmd.enabled,cueToken:cmd.cueToken} : null;
@@ -256,7 +323,7 @@ export function cleanCommand(cmd,library) {
       ? {type,id:cmd.id,cueToken:cmd.cueToken} : null;
     case 'following': return validateRows(cmd.rows) ? {type,rows:cmd.rows} : null;
     case 'switch': case 'cue':
-      return validRow(cmd.row) && validateRows(cmd.following) ? {
+      return validRow(cmd.row) && validateRows(cmd.following,cmd.row) ? {
         type,row:cmd.row,following:cmd.following,...(type==='switch' && cmd.protect===true ? {protect:true} : {}),
       } : null;
     case 'mix': return gain(cmd.mainGain) && gain(cmd.bedGain) ? {type,mainGain:cmd.mainGain,bedGain:cmd.bedGain} : null;

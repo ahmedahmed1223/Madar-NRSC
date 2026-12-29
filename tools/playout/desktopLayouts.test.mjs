@@ -37,9 +37,15 @@ export default async function ({desktop,engine,dir}) {
   }
   await until('document.querySelector("#saveStatus").textContent==="قائمة محلية"');
   assert.equal(await js('desk.language("de")'),false);
+  const themeFile=join(dir,'profile','operator-theme.txt');
+  assert.equal(await js('desk.theme("custom")'),false);
+  assert.equal(await js('document.documentElement.dataset.theme'),'night');
   assert.equal(await js('desk.layouts({custom:[],preferred:"unknown"})'),false);
   await screen(1024,700,'ar');
   await monitors('rtl','left');
+  await click('#theme');
+  assert.equal(await js('desk.theme()'),'day');
+  assert.equal(await readFile(themeFile,'utf8'),'day');
   await click('#layouts');
   assert.deepEqual(await choices(),[['left','المعاينة يمينًا · على الهواء يسارًا'],['right','المعاينة يسارًا · على الهواء يمينًا']]);
   await js('document.querySelector("#modal").close()');
@@ -77,11 +83,18 @@ export default async function ({desktop,engine,dir}) {
   await click('#language');
   await until('document.documentElement.lang==="en"');
   await until('desk.load().then(s=>s.lists[0].rows.length===1)');
+  // Discard the renderer cache so restoration must use the saved desktop preference.
+  await js('localStorage.removeItem("madar.playout.theme")');
   desktop.desk.destroy();
   await wait(200);
   desktop.restore();
   await wait(450);
   await until('document.documentElement.lang==="en" && !document.querySelector("#mix").hidden');
+  assert.equal(await js('desk.initialTheme'),'day');
+  assert.equal(await js('document.documentElement.dataset.theme'),'day');
+  await click('#theme');
+  assert.equal(await js('desk.theme()'),'night');
+  assert.equal(await readFile(themeFile,'utf8'),'night');
   await monitors('ltr','right');
   await click('#layouts');
   await click('#factory');

@@ -66,6 +66,15 @@ export default defineConfig(() => {
             groups: [
               // All JSX screens use the React runtime already imported by Lucide.
               { name: 'react-icons', test: /node_modules\/(lucide-react|react)\// },
+              // Keep small controls used together in one request per workspace.
+              // The offline air shell and individual editor entry points remain independent.
+              sharedChunk('studio-downloads', /\/src\/(services|shared|components\/media)\/(studioApps|graphicsStudioNavigation|controlInstaller|controlOrigin|ografControlDownloads)\./),
+              sharedChunk('rundown-checks', /\/src\/(components\/(bulletins|rundown)|shared)\/(ReadinessPanel|StoryFlagSelect|RundownSignals|rundownReadiness)\./),
+              sharedChunk('rundown-graphics', /\/src\/(components\/(bulletins|rundown)|shared)\/(OgrafReadinessPanel|OgrafRundownSummary|ografRundownReadiness|ApprovedOgrafPicker)\./),
+              sharedChunk('task-fields', /\/src\/components\/tasks\/(TaskCustomFieldInput|TaskWritingField|ContextualAssignmentButton)\./),
+              sharedChunk('task-planning', /\/src\/shared\/(workload|taskWorkloadForecast|reviewDeadlines|productionWorkQueues)\./),
+              sharedChunk('assistant-controls', /\/src\/components\/(workspace|aiWorkspace|editor)\/(AssistantStationChecks|useLauncherClearance|AiHumanReview|ClaimReview)\./),
+              sharedChunk('report-export', /\/src\/(services|shared)\/(csv|csvExport)\./),
               sharedChunk('table-controls', /\/src\/components\/common\/(SortHeader|CollectionPager|RowHighlightToggle|HierarchyOrderButtons|TableColumnFilter|SizedTable|SearchableSelect)\./),
               sharedChunk('form-controls', /\/src\/components\/common\/(WorkReminderFields|EditLeaseNotice|ProductionNameField|QueueDateRange|GregorianDateReadback|ArabicDateInput)\./),
               sharedChunk('media-controls', /\/src\/components\/media\/(OfflineMediaQueuePanel|MediaDestinations|MediaStorageControls|MediaStoragePlace|MediaEditorialPanel)\./),

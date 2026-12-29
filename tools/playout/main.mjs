@@ -8,7 +8,7 @@ import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanCommand, mediaReply, origin } from './desktop.mjs';
 import { canRecover, createPlaylistStorage } from './playlistStorage.mjs';
-import { chooseFiles, present, recoveryWarning, setup, trayMenu } from './desktopWindow.mjs';
+import { chooseFiles, present, recoveryWarning, revealFile, setup, trayMenu } from './desktopWindow.mjs';
 import { createScheduler } from './automation.mjs';
 import { createMadarLink } from './madar.mjs';
 import { createCache } from './cache.mjs';
@@ -27,6 +27,8 @@ const local = new Map(
     'desk.mjs',
     'avi.mjs',
     'timing.mjs',
+    'columns.mjs',
+    'rangeControls.mjs',
     'model.mjs',
     'rundown.mjs',
     'language.mjs',
@@ -123,18 +125,19 @@ function isolatedSession(library) {
   return partition;
 }
 
-function windowFor(output, partition) {
+function windowFor(output, partition, theme='night') {
   const win = new BrowserWindow({
     title: output ? t('مدار • خرج التشغيل') : t('مدار • كنترول التشغيل'),
     icon,
     show: false,
-    backgroundColor: output ? '#000000' : '#101923',
+    backgroundColor: output ? '#000000' : theme==='day' ? '#e6ebf1' : '#101923',
     autoHideMenuBar: true,
     ...(output
       ? { width: 1280, height: 720, useContentSize: true }
       : { width: 1500, height: 900, minWidth: 900, minHeight: 580 }),
     webPreferences: {
       session: partition,
+      additionalArguments: !output && theme==='day' ? ['--madar-playout-day'] : [],
       preload: join(root, output ? 'engine-preload.cjs' : 'preload.cjs'),
       sandbox: true,
       contextIsolation: true,
@@ -159,6 +162,9 @@ async function start() {
   const data = app.getPath('userData');
   const languageFile = join(data,'operator-language.txt');
   let language = setLanguage(await readFile(languageFile,'utf8').catch(()=>'ar'));
+  const themeFile = join(data,'operator-theme.txt');
+  let theme = (await readFile(themeFile,'utf8').catch(()=>'night'))==='day' ? 'day' : 'night';
+  let themeWrite = Promise.resolve();
   const layoutFile = join(data,'operator-layouts.json');
   async function readLayoutFile() {
     try { return await readFile(layoutFile, 'utf8'); }
@@ -326,7 +332,7 @@ async function start() {
       present(desk);
       return;
     }
-    const win = windowFor(false, deskSession);
+    const win = windowFor(false, deskSession, theme);
     desk = win;
     win.on('close', (event) => {
       if (!exiting) {
@@ -360,6 +366,7 @@ async function start() {
     graphics.stop();
     cache.stop();
     await Promise.allSettled([
+      themeWrite,
       library.flush().then(() => Promise.race([playlists.flush(),new Promise(resolve=>setTimeout(resolve,1500))])),
       stopTransport(),
       Promise.race([link('logout'), new Promise((resolve) => setTimeout(resolve, 1500))]),
@@ -405,6 +412,7 @@ async function start() {
     }
   });
   handle('load', library.load);
+  handle('reveal-item', (listId,rowId)=>library.reveal(listId,rowId,revealFile));
   handle('save', library.save);
   handle('playlist-storage', async (action,id) => {
     const snapshot = () => ({ ...playlists.status(), readError:library.readError });
@@ -464,6 +472,17 @@ async function start() {
       layouts = next;
       return true;
     } finally { savingLayout = false; }
+  });
+  handle('operator-theme', async value => {
+    if (value===undefined) { await themeWrite; return theme; }
+    if (value!=='day' && value!=='night') return false;
+    // Keep rapid switches in order without persisting the isolated desk session.
+    themeWrite=themeWrite.then(async()=>{
+      await writeFile(themeFile,value,'utf8');
+      theme=value;
+      return theme;
+    }).catch(()=>false);
+    return themeWrite;
   });
   handle('operator-language', async value => {
     if(value === undefined) return language;

@@ -67,13 +67,51 @@
   }
 
   const scheduledTail = () => !!(cue && !cue.auto ? cue.row : current?.row)?.scheduledId;
+  function repeatPass(deck) {
+    const marker = deck?.row.range;
+    return marker && !deck.segment?.exiting && (marker.count === 0 || deck.pass < marker.count);
+  }
+  function effectiveEnd(deck) {
+    return repeatPass(deck) ? 'next' : deck?.row.end;
+  }
+  function reportedRange(deck) {
+    const marker = deck?.row.range;
+    if (marker) return { ...marker, pass:deck.pass, exiting:!!deck.segment?.exiting };
+  }
+  function abandonRange(deck) {
+    if (!deck?.row.range) return;
+    // The deck owns its row. Leave the original cuts and editor list intact.
+    delete deck.row.range;
+    deck.segment = undefined;
+  }
+  function preloadNext(deck) {
+    const marker = deck.row.range;
+    if (marker) {
+      const { clips } = deck.segment;
+      if (marker.index + 1 < marker.size)
+        return prepare(clips[marker.index+1], true, false, deck.segment, deck.pass);
+      if (repeatPass(deck)) return prepare(clips[0], true, false, deck.segment, deck.pass+1);
+    }
+    prepare(following.shift(), true);
+  }
+  function exitRange(cmd) {
+    if (!['playing','paused'].includes(state) || !repeatPass(current) ||
+        current.row.range.id !== cmd.id || current.pass !== cmd.pass ||
+        !cue?.auto || cue.taking || cue.segment !== current.segment) return;
+    current.segment.exiting = true;
+    // If we have already prepared a wrap, revoke its token and load the
+    // original tail exactly once. An earlier exit keeps this pass intact.
+    if (cue.pass !== current.pass) preloadNext(current);
+    else report();
+  }
   function mayOverrideEnd() {
     return !!current && ['playing','paused'].includes(state) && current.row.end !== 'loop' &&
-      !current.row.scheduledId && !scheduledTail() && cue?.status === 'ready' && !cue.taking;
+      !current.row.range && !current.row.scheduledId && !scheduledTail() && cue?.status === 'ready' && !cue.taking;
   }
   function autoTake() {
     if (!current || cue?.status !== 'ready' || cue.taking) return false;
-    return cue.autoTake ?? (current.row.end === 'cue' || (current.row.end === 'next' && cue.auto));
+    const end = effectiveEnd(current);
+    return cue.autoTake ?? (end === 'cue' || (end === 'next' && cue.auto));
   }
 
   function report() {
@@ -84,6 +122,8 @@
         cueToken: cue?.status === 'ready' && !cue.taking ? cue.cueToken : null,
         taking: cue?.status === 'loading' ? cue.immediate : !!cue?.taking && cue.status === 'ready',
         graphicsLinked: !!graphicsSession, scheduledTail: scheduledTail(),
+        scheduledId: current?.row.scheduledId, currentEnd: effectiveEnd(current), cueEnd: effectiveEnd(cue),
+        currentRange: reportedRange(current), cueRange: reportedRange(cue),
         mayOverrideEnd: mayOverrideEnd(), autoTake: autoTake() && ['playing','paused'].includes(state),
         message: message || cue?.error || '', meters:meters.map(peak), mix: { ...mix, overlay: { ...mix.overlay } } });
     } catch { /* The control window can be closed and attached again. */ }
@@ -255,6 +295,11 @@
 
   function failCue(deck, reason) {
     if (deck !== cue) return;
+    if (deck.row.range || current?.row.range) {
+      abandonRange(current);
+      abandonRange(deck);
+      following = [];
+    }
     release(deck);
     deck.status = 'error';
     deck.error = reason;
@@ -262,11 +307,12 @@
     report();
   }
 
-  function prepare(row, auto = false, immediate = false) {
+  function prepare(row, auto = false, immediate = false, segment, pass = 1) {
     release(cue);
     cue = null;
     if (!row && auto) { report(); return; }
-    const deck = cue = { row: { ...row }, status: 'loading', auto, immediate, cueToken:crypto.randomUUID(), abort: new AbortController() };
+    const deck = cue = { row: { ...row }, status: 'loading', auto, immediate, segment, pass,
+      cueToken:crypto.randomUUID(), abort: new AbortController() };
     const src = source(row?.src);
     if (!src || !row?.id) return failCue(deck,'ملف المادة غير موجود أو غير مسجّل على هذا الجهاز.');
     const {kind, inSec, outSec, end} = row;
@@ -328,6 +374,12 @@
 
   function failedPlayback(deck) {
     if (current !== deck) return;
+    if (deck.row.range) {
+      abandonRange(deck);
+      release(cue);
+      cue = null;
+      following = [];
+    }
     clearTimeout(deck.endTimer);
     deck.el.pause();
     state = 'error';
@@ -376,7 +428,7 @@
       el.currentTime = Math.max(row.inSec, row.outSec - .001);
     }
     if (autoTake()) { take(cue.row.id,cue.cueToken); return; }
-    if (row.end === 'next' || row.end === 'cue') {
+    if (effectiveEnd(deck) === 'next' || row.end === 'cue') {
       message = cue?.status === 'ready'
         ? 'ثُبّتت اللقطة الأخيرة. اضغط TAKE لنقل التجهيز اليدوي.'
         : cue?.error || 'المادة التالية غير جاهزة. ثُبّتت اللقطة الأخيرة حتى تأخذ المادة يدويًا.';
@@ -407,13 +459,20 @@
       current = deck;
       studioTake++;
       cue = null;
+      if (deck.row.range && !deck.segment) {
+        // cleanCommand has validated the entire run. Consume the group once,
+        // retain a single copy, and leave the remaining playlist queued.
+        const clips = following.splice(0,deck.row.range.size-1);
+        clips.unshift(deck.row);
+        deck.segment = { clips, exiting:false };
+      }
       if (deck.node) deck.el.muted = false;
       deck.offset = deck.row.inSec;
       message = '';
       begin(deck);
       // Start preloading before painting and encoding the desk thumbnail.
       // Short slides can otherwise lose a large fraction of their cue window.
-      prepare(following.shift(), true);
+      preloadNext(deck);
       draw();
       snapshot();
     };
@@ -530,26 +589,29 @@
           break;
         }
         message = '';
+        abandonRange(current);
         following = Array.isArray(cmd.following) ? cmd.following.slice() : [];
         prepare(cmd.row, false, cmd.type === 'switch');
         break;
       case 'following': {
         // A scheduled range is an immutable snapshot. Editing the desk list
         // must not extend it or replace its deliberately held final frame.
-        if (scheduledTail()) break;
-        following = cmd.rows.slice();
+        if (scheduledTail() || current?.row.range || cue?.row.range || cue?.taking) break;
         if (cue && !cue.auto) {
-          if (following[0]?.id === cue.row.id) following.shift();
+          if (cmd.rows[0]?.id === cue.row.id && !cmd.rows[0].range) following = cmd.rows.slice(1);
           break;
         }
         if (!current) break;
+        following = cmd.rows.slice();
         const next = following.shift();
-        if (cue && next && ['id','src','kind','inSec','outSec','end'].every(k=>cue.row[k]===next[k]) &&
+        if (cue && next && !next.range && ['id','src','kind','inSec','outSec','end'].every(k=>cue.row[k]===next[k]) &&
             cue.row.sync?.showId===next.sync?.showId && cue.row.sync?.storyId===next.sync?.storyId) break;
         prepare(next,true);
         break;
       }
+      case 'exitRange': exitRange(cmd); break;
       case 'clearCue':
+        abandonRange(current);
         release(cue);
         cue = null;
         following = [];

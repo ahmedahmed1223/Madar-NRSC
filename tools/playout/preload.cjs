@@ -12,6 +12,8 @@ function listen(channel, callback) {
 contextBridge.exposeInMainWorld('desk', {
   training: () => ipcRenderer.invoke('training'),
   language: value => ipcRenderer.invoke('operator-language',value),
+  initialTheme: typeof process!=='undefined' && process.argv.includes('--madar-playout-day') ? 'day' : 'night',
+  theme: value => ipcRenderer.invoke('operator-theme',value),
   layouts: value => ipcRenderer.invoke('layouts',value),
   graphics: address => ipcRenderer.invoke('graphics-link',address),
   studioSync: value => {
@@ -32,6 +34,7 @@ contextBridge.exposeInMainWorld('desk', {
   onTransport: fn => listen('transport-state',fn),
   command: cmd => ipcRenderer.invoke('command',cmd),
   openFiles: withCount => ipcRenderer.invoke('open-files', withCount === true),
+  reveal: (listId,rowId) => ipcRenderer.invoke('reveal-item',listId,rowId),
   setup: () => ipcRenderer.invoke('setup'),
   dropFiles: files => {
     if (!Array.isArray(files)) return Promise.resolve([]);
