@@ -314,8 +314,14 @@
         if (current === deck && state === 'playing' && el.ended) atEnd(deck);
       }, options);
       el.addEventListener('seeked', () => { if (current === deck) draw(); }, options);
-      el.src = src;
-      el.load();
+      if (kind === 'video' && row.avi) {
+        import('./avi.mjs').then(({attachAvi})=>{
+          attachAvi(el,src,row.avi,inSec,options.signal);
+        }).catch(()=>{if (!options.signal.aborted) el.dispatchEvent(new Event('error'));});
+      } else {
+        el.src = src;
+        el.load();
+      }
     }
     report();
   }

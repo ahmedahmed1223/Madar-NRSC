@@ -21,7 +21,10 @@
   <button id="language" lang="en" title="English" aria-label="English">EN</button>
   <button id="layouts" title="تخطيطات الواجهة" aria-label="تخطيطات الواجهة"><i data-i="Layers3"></i></button>
   <button id="shortcuts" title="اختصارات المفاتيح" aria-label="اختصارات المفاتيح"><i data-i="Keyboard"></i></button>
-  <time id="clock" class="digits">00:00:00</time>
+  <div class="desk-time">
+    <div><span>الجهاز</span><time id="clock" class="digits">00:00:00</time></div>
+    <div id="timing"><span id="timingMode"></span><span class="digits" id="timingAt"></span></div>
+  </div>
 </header>
 <section class="monitors" aria-label="شاشتا البرنامج والمعاينة">
   <article id="pgm">
@@ -62,8 +65,21 @@
     <button id="localList" title="استيراد نشرة محلية · JSON"><i data-i="ListPlus"></i> نشرة محلية</button>
     <span id="counts"></span><div class="spacer"></div>
     <button id="downloads" hidden><i data-i="CloudDownload"></i>تجهيز الناقص</button>
+    <button id="itemFilter" hidden aria-haspopup="dialog" title="تصفية حسب المجموعة والتصنيف" aria-label="تصفية حسب المجموعة والتصنيف"><i data-i="Layers3"></i><span></span></button>
     <label id="find"><i data-i="Search"></i><input id="query" type="search" aria-label="بحث في المواد" placeholder="بحث في القائمة"></label>
     <button id="open" class="primary"><i data-i="FolderOpen"></i> إضافة ملفات</button>
+  </div>
+  <div id="itemTools" role="group" aria-label="إجراءات المادة المحددة" hidden>
+    <div class="itemIdentity" aria-live="polite" aria-atomic="true">
+      <span id="itemNumber" class="digits"></span><bdi id="itemTitle" class="clip"></bdi><span id="itemState"></span>
+    </div>
+    <button id="itemEdit" data-command="edit"><i data-i="Pencil"></i>تعديل المادة</button>
+    <button id="itemLink" data-command="link"><i data-i="Link2"></i><span id="itemLinkLabel"></span></button>
+    <button id="itemPrepare" data-command="prepare" title="تهيئة نسخة محلية للتشغيل مع إبقاء الملف الأصلي."><i data-i="RefreshCw"></i>تهيئة</button>
+    <button id="itemUp" data-command="up" title="نقل لأعلى" aria-label="نقل لأعلى"><i data-i="ChevronUp"></i></button>
+    <button id="itemDown" data-command="down" title="نقل لأسفل" aria-label="نقل لأسفل"><i data-i="ChevronDown"></i></button>
+    <button id="itemToggle" data-command="toggle"></button>
+    <button id="itemRemove" data-command="remove" title="إزالة من قائمة التشغيل فقط. يبقى الملف على الجهاز."><i data-i="Trash2"></i>إزالة من القائمة</button>
   </div>
   <section id="list" class="workspace" aria-label="المواد">
     <div id="empty"><div class="glyph"><i data-i="ListPlus"></i></div><b>ابدأ قائمة التشغيل</b><span>اسحب ملفات الفيديو والصوت والصور هنا، أو اختر نشرة من مدار.</span>
@@ -95,7 +111,7 @@
     <div id="events"></div>
   </section>
 </main>
-<footer><span class="dot"></span><span id="saveStatus">جارٍ استعادة القوائم</span><span id="message" role="status" class="clip"></span><button id="cancelJob" hidden>إلغاء التجهيز</button><div class="spacer"></div>
+<footer><button id="playlistBackups" aria-haspopup="dialog" title="الحفظ التلقائي والاستعادة"><i data-i="RotateCcw"></i><span id="saveStatus">جارٍ استعادة القوائم</span></button><span id="message" role="status" class="clip"></span><button id="cancelJob" hidden>إلغاء التجهيز</button><div class="spacer"></div>
 <button id="studioSync" aria-haspopup="dialog" disabled><i data-i="Link2"></i><span id="studioLabel">مزامنة الاستوديو</span></button>
 <button id="logBtn"><i data-i="Clock3"></i> سجل التشغيل</button><button id="settings"><i data-i="Settings2"></i> المتطلبات</button></footer>
 <dialog id="modal"><div class="dialogTitle"><h2 id="title"></h2><button aria-label="إغلاق" id="close"><i data-i="X"></i></button></div><div id="content"></div><p role="alert" id="problem"></p></dialog>

@@ -6,11 +6,13 @@ import { setLanguage, t } from './language.mjs';
 
 test('layouts default to factory and save only view properties',()=>{
   assert.deepEqual(resolveLayout(initialLayouts()),factory);
-  const station = { name:'Desk A', ...factory, height:47, home:'mix', position:'left' };
+  assert.equal(factory.position,'left');
+  const station = { name:'Desk A', ...factory, height:47, home:'mix', position:'right' };
   const record = { preferred:station.name, custom:[{...station,armed:true,output:'ndi',schedule:[{}]}] };
   const safe = validateLayouts(JSON.parse(JSON.stringify(record)));
   assert.deepEqual(resolveLayout(safe),station);
   assert.deepEqual(resolveLayout(safe,'factory'),factory);
+  assert.deepEqual(resolveLayout(validateLayouts({...safe,preferred:'factory'}),station.name),station);
   assert.equal(validateLayouts({...record,preferred:'missing'}),null);
   assert.equal(validateLayouts({...record,custom:[station,{...station,name:'desk a'}]}),null);
   for (const x of [{name:'  '},{name:'<script>'},{name:'factory'},{density:'hidden'},{height:100},{position:'middle'},{home:'air'}])
@@ -22,6 +24,8 @@ test('Arabic and English operator messages and labels cover workspace and native
   assert.equal(t('تثبيت'),'تثبيت');
   setLanguage('en');
   assert.equal(t('تثبيت'),'Hold');
+  assert.equal(t('المعاينة يمينًا · على الهواء يسارًا'),'On Air left · Preview right');
+  assert.equal(t('المعاينة يسارًا · على الهواء يمينًا'),'Preview left · On Air right');
   const missing=[];
   for (const file of ['desk.mjs','desktopWindow.mjs','index.html']) {
     const src=await readFile(new URL(file,import.meta.url),'utf8');

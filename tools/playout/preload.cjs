@@ -31,7 +31,7 @@ contextBridge.exposeInMainWorld('desk', {
   onCache: fn => listen('cache-state',fn),
   onTransport: fn => listen('transport-state',fn),
   command: cmd => ipcRenderer.invoke('command',cmd),
-  openFiles: () => ipcRenderer.invoke('open-files'),
+  openFiles: withCount => ipcRenderer.invoke('open-files', withCount === true),
   setup: () => ipcRenderer.invoke('setup'),
   dropFiles: files => {
     if (!Array.isArray(files)) return Promise.resolve([]);
@@ -46,6 +46,13 @@ contextBridge.exposeInMainWorld('desk', {
   },
   load: () => ipcRenderer.invoke('load'),
   save: state => ipcRenderer.invoke('save',state),
+  playlistStorage: (action,id) => {
+    if (['status','pick','default'].includes(action)) return ipcRenderer.invoke('playlist-storage',action);
+    if (action === 'recover' && typeof id === 'string' && id.length < 40)
+      return ipcRenderer.invoke('playlist-storage',action,id);
+    return Promise.reject(new TypeError('Invalid storage action'));
+  },
+  onPlaylistState: fn => listen('playlist-state',fn),
   output: mode => ipcRenderer.invoke('output',mode),
   madar: (action,params) => ipcRenderer.invoke('madar',action,params),
   schedule: payload => ipcRenderer.invoke('schedule',payload),

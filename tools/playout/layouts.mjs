@@ -1,4 +1,4 @@
-export const factory = Object.freeze({height:39, position:'right', density:'normal', home:'list'});
+export const factory = Object.freeze({height:39, position:'left', density:'normal', home:'list'});
 export const initialLayouts = () => ({preferred:'factory',custom:[]});
 export function validateLayouts(data) {
   if (!data || !Array.isArray(data.custom) || data.custom.length > 24) return null;

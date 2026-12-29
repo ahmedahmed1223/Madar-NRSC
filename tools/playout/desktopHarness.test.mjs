@@ -48,6 +48,15 @@ await writeFile(join(target,'hidden.mjs'),[
   'async function run(){',
   'const desktop=await (await import("./main.mjs")).desktop;',
   'const {desk,engine}=desktop;await Promise.all([loaded(desk),loaded(engine)]);',
+  // did-finish-load may precede the operator module's top-level await.
+  'await desk.webContents.executeJavaScript(`new Promise((resolve,reject)=>{',
+  '  const until=Date.now()+10000;',
+  '  (function ready(){',
+  '    if(document.documentElement.dataset.ready==="true")return resolve(true);',
+  '    if(Date.now()>until)return reject(Error("Operator controls did not initialize"));',
+  '    setTimeout(ready,40);',
+  '  })();',
+  '})`);',
   'const run='+(process.argv[2] ? '(await import('+JSON.stringify(entry)+')).default' : '('+check.toString()+')')+';',
   'await run({desk,engine,desktop,files,dir:'+JSON.stringify(dir)+'});',
   'writeFileSync(result,JSON.stringify({ok:true}));await desktop.exit();',
@@ -57,7 +66,8 @@ await writeFile(join(target,'hidden.mjs'),[
 await writeFile(join(target,'package.json'),JSON.stringify({...manifest,main:'hidden.mjs'}));
 const env = {...process.env,TMP:dir,TEMP:dir,TMPDIR:dir,APPDATA:user,LOCALAPPDATA:user,USERPROFILE:user,
   ProgramFiles:user, ELECTRON_ENABLE_LOGGING:'1'};
-const testDecoder = process.argv[2] && resolve(process.argv[2]) === fileURLToPath(new URL('./desktopDesk.test.mjs',import.meta.url))
+const testDecoder = process.argv[2] && ['desktopDesk','desktopAvi'].some(name =>
+  resolve(process.argv[2]) === fileURLToPath(new URL('./'+name+'.test.mjs',import.meta.url)))
   ? await (await import('./ffmpeg.mjs')).ffmpegPath() : undefined;
 if(testDecoder) {
   await mkdir(join(isolated,'tools'),{recursive:true});

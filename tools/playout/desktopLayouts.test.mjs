@@ -14,6 +14,17 @@ export default async function ({desktop,engine,dir}) {
       await wait(80);
     }
   };
+  async function monitors(dir,side) {
+    const actual=await js(`(() => {
+      const root=document.documentElement;
+      const pgm=document.getElementById('pgm').getBoundingClientRect();
+      const pvw=document.getElementById('pvw').getBoundingClientRect();
+      return [root.dir,root.dataset.pgm,pgm.width>0 && pvw.width>0,
+        pgm.right<=pvw.left?'left':pvw.right<=pgm.left?'right':'overlap'];
+    })()`);
+    assert.deepEqual(actual,[dir,side,true,side]);
+  }
+  const choices=()=>js('Array.from(document.querySelector("#pgmSide").options, o=>[o.value,o.textContent])');
   async function screen(width,height,id) {
     const win=desktop.desk;
     win.setContentSize(width,height);
@@ -28,6 +39,10 @@ export default async function ({desktop,engine,dir}) {
   assert.equal(await js('desk.language("de")'),false);
   assert.equal(await js('desk.layouts({custom:[],preferred:"unknown"})'),false);
   await screen(1024,700,'ar');
+  await monitors('rtl','left');
+  await click('#layouts');
+  assert.deepEqual(await choices(),[['left','المعاينة يمينًا · على الهواء يسارًا'],['right','المعاينة يسارًا · على الهواء يمينًا']]);
+  await js('document.querySelector("#modal").close()');
   await click('#open');
   await until('!!document.querySelector("#rows .ready")');
   await click('[data-act=edit]');
@@ -41,17 +56,21 @@ export default async function ({desktop,engine,dir}) {
   assert(await js('document.querySelector("#rows").textContent.includes("تثبيت")'));
   assert(await js('!document.querySelector("#take").disabled'));
   await screen(1024,700,'en');
+  await monitors('ltr','left');
   await click('#layouts');
-  await js('document.querySelector("#layoutName").value="Studio A";document.querySelector("#pgmSide").value="left";document.querySelector("#rowSize").value="compact";document.querySelector("#homeView").value="mix";document.querySelector("#screenHeight").value=46;document.querySelector("#makeDefault").checked=true;document.querySelector("#layoutForm").dispatchEvent(new Event("input"))');
+  assert.deepEqual(await choices(),[['left','On Air left · Preview right'],['right','Preview left · On Air right']]);
+  await js('document.querySelector("#layoutName").value="Studio A";document.querySelector("#pgmSide").value="right";document.querySelector("#rowSize").value="compact";document.querySelector("#homeView").value="mix";document.querySelector("#screenHeight").value=46;document.querySelector("#makeDefault").checked=true;document.querySelector("#layoutForm").dispatchEvent(new Event("input"))');
   await screen(1366,768,'preset');
   await click('#useLayout');
   await until('!document.querySelector("#modal").open && document.documentElement.dataset.density==="compact"');
   await screen(1024,700,'mix');
+  await monitors('ltr','right');
   assert.equal(await js('desk.layouts().then(s=>s.preferred)'),'Studio A');
   await click('#take');
   await until('document.querySelector("#current").textContent==="تثبيت"');
   await click('#language');
   await until('document.documentElement.lang==="ar"');
+  await monitors('rtl','right');
   assert.equal(await js('document.querySelector("#current").textContent'),'تثبيت');
   assert.equal(desktop.engine,engine);
   await click('#stop');
@@ -63,16 +82,18 @@ export default async function ({desktop,engine,dir}) {
   desktop.restore();
   await wait(450);
   await until('document.documentElement.lang==="en" && !document.querySelector("#mix").hidden');
-  assert.equal(await js('document.documentElement.dataset.pgm'),'left');
+  await monitors('ltr','right');
   await click('#layouts');
   await click('#factory');
   await js('document.querySelector("#makeDefault").checked=true');
   await click('#useLayout');
-  await until('!document.querySelector("#modal").open && document.documentElement.dataset.pgm==="right"');
+  await until('!document.querySelector("#modal").open && document.documentElement.dataset.pgm==="left"');
+  await monitors('ltr','left');
   assert.equal(await js('desk.layouts().then(s=>s.preferred)'),'factory');
   assert.equal(await js('desk.layouts().then(s=>s.custom.length)'),1);
   await click('#layouts');
   await js('document.querySelector("#preset").value="Studio A";document.querySelector("#preset").dispatchEvent(new Event("change"))');
+  assert.equal(await js('document.querySelector("#pgmSide").value'),'right');
   await click('#eraseLayout');
   await until('!document.querySelector("#modal").open');
   assert.equal(await js('desk.layouts().then(s=>s.custom.length)'),0);

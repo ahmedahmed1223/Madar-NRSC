@@ -5,6 +5,20 @@ import { freshState, freshList, importedList, findRow, slot, duration, block, no
 
 const media = {src:'studio-1',kind:'video',duration:15,title:'الفاصل'};
 const clip=()=>slot({},media);
+test('explicit skips bypass only selected disabled items, never a gap or a changed scheduled range',()=>{
+  const first={...clip(),end:'next'},skip={...clip(),disabled:true,missing:true},last=clip();
+  const list=freshList('Evening',[first,skip,last]);
+  assert.equal(playable(skip),false);
+  assert.deepEqual(block(list,skip.id),[]);
+  assert.deepEqual(block(list,first.id).map(r=>r.id),[first.id,last.id]);
+  const range={...scheduleSelection(list,'range',first.id,last.id),id:'cue-set'};
+  assert.deepEqual(scheduledItems(list,range).rows.map(r=>r.id),[first.id,last.id]);
+  assert.deepEqual(scheduledItems(list,scheduleSelection(list,'playlist',first.id)).rows.map(r=>r.id),[first.id,last.id]);
+  skip.disabled=false;
+  assert.ok(scheduledItems(list,range).error);
+  assert.equal(scheduledItems(list,scheduleSelection(list,'playlist',first.id)).error,'gap');
+  assert.deepEqual(block(list,first.id).map(r=>r.id),[first.id]);
+});
 test('missing, unprepared and invalid cuts are hard gaps for sequenced playback',()=>{
   const head=clip(),end=clip();
   const list=freshList('الظهيرة',[head,clip(),end]);
@@ -19,6 +33,10 @@ test('missing, unprepared and invalid cuts are hard gaps for sequenced playback'
   assert.equal(block(list,'unknown').length,0);
 });
 test('same-source repair preserves valid marks and changed media resets both ends',()=>{
+  const broken=slot({},{...media,duration:0,error:'no decoder'});
+  const repaired=slot(broken,media);
+  assert.equal(playable(repaired),true);
+  assert.deepEqual([repaired.inSec,repaired.outSec],[0,media.duration]);
   const previous={...clip(),inSec:2,outSec:8,end:'loop',missing:true};
   const restored=slot(previous,media);
   assert.equal(restored.inSec,2);assert.equal(restored.outSec,8);assert.equal(restored.missing,false);

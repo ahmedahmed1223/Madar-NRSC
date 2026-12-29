@@ -39,6 +39,62 @@ test('Windows local media only, with no paths or arbitrary file access in protoc
     assert.equal((await mediaReply(new Request(forbidden),lib)).status,404);
   }
 });
+test('mapped Windows media is pinned to the selected share across disconnect, re-open and drive remapping', async t => {
+  const {dir} = await setup(t);
+  const file = 'Y:\\نشرة اليوم\\report.mp4';
+  const root = '\\\\studio\\video$';
+  let mapping = root, redirect = false, offline = false;
+  const media = {
+    windows:true,
+    restoreTimeout:100,
+    async realpath(path) {
+      if (offline) return new Promise(()=>{});
+      if (!mapping) throw Error('Disconnected');
+      if (path === 'Y:\\') return mapping;
+      if (path !== file) throw Error('Unknown selection');
+      return (redirect ? '\\\\other\\unexpected' : mapping) + path.slice(2);
+    },
+    async stat() { return {isFile:()=>true,size:1024}; },
+  };
+  const snapshot = join(dir,'network.json');
+  const reopen = () => createLibrary(snapshot,{encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()},media);
+  const lib = await reopen();
+  const [clip] = await lib.add([file]);
+  assert.equal(clip?.title,'report.mp4');
+  assert.equal(clip.kind,'video');
+  assert.equal((await lib.add([file]))[0].src,clip.src);
+  assert.equal(await lib.checkedPath(clip.src),file);
+  assert.doesNotMatch(JSON.stringify(clip),/studio|video\$|Y:|نشرة اليوم/);
+  const state={version:1,activeId:'show',lists:[{id:'show',rows:[clip]}]};
+  assert.equal(await lib.save(state),true);
+  assert.doesNotMatch(await readFile(snapshot,'utf8'),/studio|video\$|Y:|نشرة اليوم/);
+  mapping = null;
+  const reopened = await reopen();
+  assert.equal(reopened.readError,false);
+  assert.equal((await reopened.load()).lists[0].rows[0].missing,true);
+  offline = true;
+  assert.equal((await reopened.load()).lists[0].rows[0].missing,true);
+  offline = false;
+  mapping = '\\\\studio\\replacement';
+  assert.equal(await reopened.checkedPath(clip.src),undefined);
+  const [other] = await reopened.add([file]);
+  assert.notEqual(other.src,clip.src);
+  assert.equal(await reopened.checkedPath(clip.src),undefined);
+  mapping = root;
+  assert.deepEqual(await reopened.load(),state);
+  assert.equal(await reopened.checkedPath(other.src),undefined);
+  redirect = true;
+  assert.deepEqual(await reopened.add([file]),[]);
+  assert.equal(await reopened.checkedPath(clip.src),undefined);
+  redirect = false;
+  for (mapping of ['\\\\?\\GLOBALROOT','\\\\.\\device','\\\\server','\\\\server\\bad:share']) {
+    assert.deepEqual(await reopened.add([file]),[],mapping);
+  }
+  mapping = 'Y:';
+  assert.equal(await reopened.checkedPath(clip.src),undefined);
+  redirect = true; // local drive with a junction into a remote share
+  assert.deepEqual(await reopened.add([file]),[]);
+});
 test('streaming requests support closed, suffix and open ranges; no multipart or out-of-bounds access',async t=>{
   const {lib,sound} = await setup(t);
   const stream = (range,method='GET') => mediaReply(new Request(sound.src,{method,headers:range ? {Range:range} : {}}),lib);

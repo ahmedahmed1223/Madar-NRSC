@@ -6,7 +6,8 @@ import { validateLayouts, initialLayouts } from './layouts.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanCommand, createLibrary, mediaReply, origin } from './desktop.mjs';
+import { cleanCommand, mediaReply, origin } from './desktop.mjs';
+import { canRecover, createPlaylistStorage } from './playlistStorage.mjs';
 import { chooseFiles, present, recoveryWarning, setup, trayMenu } from './desktopWindow.mjs';
 import { createScheduler } from './automation.mjs';
 import { createMadarLink } from './madar.mjs';
@@ -14,6 +15,7 @@ import { createCache } from './cache.mjs';
 import { createTransport } from './transport.mjs';
 import { createGraphicsLink } from './graphicsLink.mjs';
 import { createStudioSync } from './studioSync.mjs';
+import { aviReply } from './aviSource.mjs';
 import { freshState, freshList, slot } from './model.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -23,6 +25,8 @@ const local = new Map(
   [
     'index.html',
     'desk.mjs',
+    'avi.mjs',
+    'timing.mjs',
     'model.mjs',
     'rundown.mjs',
     'language.mjs',
@@ -48,7 +52,7 @@ const mime = {
 };
 const csp =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
-  "img-src 'self' data: blob:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; " +
+  "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; " +
   "form-action 'none'; object-src 'none'; base-uri 'none'";
 const reject = (event) => event.preventDefault();
 const alive = (win) => !!win && !win.isDestroyed() && !win.webContents.isDestroyed();
@@ -95,10 +99,12 @@ function isolatedSession(library) {
   partition.on('will-download', reject);
   partition.webRequest.onBeforeRequest(({ url, resourceType }, done) => {
     const image = resourceType === 'image' && /^(?:data:image\/|blob:madar-playout:\/\/app\/)/.test(url);
-    done({ cancel: !image && !url.startsWith(origin) });
+    const media = resourceType === 'media' && url.startsWith('blob:' + origin);
+    done({ cancel: !image && !media && !url.startsWith(origin) });
   });
   partition.protocol.handle(scheme, async (request) => {
     if (request.url.startsWith(origin + 'media/')) return mediaReply(request, library);
+    if (request.url.startsWith(origin + 'avi/')) return aviReply(request, library);
     const file = local.get(request.url);
     if (!file || request.method !== 'GET') return new Response(null, { status: 404 });
     try {
@@ -169,7 +175,11 @@ async function start() {
   } catch { layouts = null; }
   if (!layouts) layouts = {...initialLayouts(), readOnly:true};
   let savingLayout = false;
-  const library = await createLibrary(join(data, 'playout-v1.json'), safeStorage);
+  let desk, recovering = false, busyJobs = 0;
+  const playlists = await createPlaylistStorage({
+    data, storage:safeStorage, notify: value => publish('playlist-state',value),
+  });
+  const { library } = playlists;
   if (training && !library.readError && !(await library.load())) {
     const examples = await library.add(
       ['opening.mp4', 'background.png', 'silence.wav'].map((name) => join(dirname(process.execPath), 'Demo', name)),
@@ -194,22 +204,21 @@ async function start() {
   // Separate sessions keep the playout process alive even when the desk crashes.
   const deskSession = isolatedSession(library),
     outputSession = isolatedSession(library);
-  let desk,
-    engine,
+  let engine,
     tray,
     ready = false,
     exiting = false,
     choosing = false,
     setupOpen = false;
   let lastReport = offline(),
-    lastTransport;
+    lastTransport = {state:'off'};
   const outputMode = () =>
     !alive(engine) || !engine.isVisible() ? 'hide' : engine.isFullScreen() ? 'fullscreen' : 'show';
   function publish(channel, value) {
     if (alive(desk) && desk.webContents.getURL() === origin + 'index.html') desk.webContents.send(channel, value);
   }
   function dispatch(command) {
-    if (exiting || !ready || !alive(engine)) return false;
+    if (exiting || recovering || !ready || !alive(engine)) return false;
     engine.webContents.send('play', command);
     return true;
   }
@@ -351,7 +360,7 @@ async function start() {
     graphics.stop();
     cache.stop();
     await Promise.allSettled([
-      library.flush(),
+      library.flush().then(() => Promise.race([playlists.flush(),new Promise(resolve=>setTimeout(resolve,1500))])),
       stopTransport(),
       Promise.race([link('logout'), new Promise((resolve) => setTimeout(resolve, 1500))]),
     ]);
@@ -360,21 +369,27 @@ async function start() {
   }
   function handle(channel, fn) {
     ipcMain.handle(channel, async (event, ...args) => {
-      if (exiting || !trusted(desk, event, 'index.html')) return false;
+      if (exiting || recovering || !trusted(desk, event, 'index.html')) return false;
+      const job = ['cache','transport','graphics-link'].includes(channel);
+      if (job) busyJobs++;
       try {
         return await fn(...args);
       } catch {
         throw Error(t('تعذر تنفيذ الطلب. راجع إعداداته وأعد المحاولة.'));
-      }
+      } finally { if (job) busyJobs--; }
     });
   }
-  handle('open-files', async () => {
-    if (choosing) return [];
+  handle('open-files', async (withCount) => {
+    const empty = withCount ? { files: [], selected: 0 } : [];
+    if (choosing) return empty;
     choosing = true;
     const owner = desk;
     try {
       const chosen = await chooseFiles(owner);
-      return owner === desk && alive(owner) ? await library.add(chosen) : [];
+      if (owner !== desk || !alive(owner) || !chosen.length) return empty;
+      const files = await library.add(chosen);
+      // Count skipped files without handing the renderer their paths.
+      return withCount ? { files, selected: chosen.length } : files;
     } finally {
       choosing = false;
     }
@@ -391,6 +406,45 @@ async function start() {
   });
   handle('load', library.load);
   handle('save', library.save);
+  handle('playlist-storage', async (action,id) => {
+    const snapshot = () => ({ ...playlists.status(), readError:library.readError });
+    if (action === 'status') return snapshot();
+    if (choosing || !alive(desk) || !['pick','default','recover'].includes(action)) return false;
+    const owner = desk;
+    const current = () => !exiting && owner === desk && alive(owner);
+    const idle = () => current() && !busyJobs && !setupOpen && ready &&
+      canRecover(lastReport,scheduler.snapshot().armed,lastTransport?.state);
+    if (!idle()) return {busy:true};
+    choosing = true;
+    try {
+      if (action === 'recover') {
+        const info = snapshot();
+        const item = info.backups.find(entry => entry.id === id);
+        if (!item && !(id === 'external' && info.folder && !info.copying)) return false;
+        const result = await dialog.showMessageBox(owner, {
+          type:'warning', title:t('استعادة قوائم التشغيل'),
+          message:t('استبدال القوائم الحالية وإعادة فتح المشغّل؟'),
+          detail:(item ? new Date(item.at).toLocaleString('en-GB') : info.folder) + '\n' +
+            t('سنحتفظ بالملف السابق. تفقد التعديلات غير المحفوظة، ولن يبدأ التشغيل تلقائيًا.'),
+          buttons:[t('إلغاء'),t('استعادة وإعادة الفتح')], defaultId:0, cancelId:0, noLink:true,
+        });
+        if (result.response !== 1) return snapshot();
+        if (!idle()) return {busy:true};
+        recovering = true;
+        await playlists.recover(id,idle);
+        app.relaunch();
+        void exit();
+        return {restarting:true};
+      }
+      if (action === 'pick') {
+        const result = await dialog.showOpenDialog(owner, {properties:['openDirectory','dontAddToRecent']});
+        if (result.canceled || !result.filePaths[0] || !current()) return snapshot();
+        if (!idle()) return {busy:true};
+        await playlists.select(result.filePaths[0]);
+      } else await playlists.select(null);
+      return snapshot();
+    } finally { choosing = false; if (!exiting) recovering = false; }
+  });
   handle('output', output);
   handle('command', send);
   handle('schedule', (payload) => (payload === undefined ? scheduler.snapshot() : scheduler.configure(payload)));

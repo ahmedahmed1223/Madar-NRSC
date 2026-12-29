@@ -16,6 +16,7 @@ export const length = (r) => r.outSec - r.inSec;
 export function playable(row) {
   return !!(
     row?.src &&
+    row.disabled !== true &&
     !row.error &&
     !row.missing &&
     [row.duration, row.inSec, row.outSec].every(Number.isFinite) &&
@@ -36,13 +37,18 @@ export function clip(r) {
   const sync = r.source
     ? r.source.kind === 'bulletin' && studioIdentity(r.source.id, r.source.itemId)
     : studioIdentity(r.sync?.showId, r.sync?.storyId);
-  return { id, title, src, kind, inSec, outSec, end, ...(sync && { sync }) };
+  return { id, title, src, kind, inSec, outSec, end, ...(sync && { sync }), ...(r.avi && {avi:r.avi}) };
 }
 // Don't skip missing stories. Reaching a gap must stop automation.
 export function block(list, id) {
   const start = list.rows.findIndex((r) => r.id === id);
   const result = [];
-  for (let i = start; i >= 0 && i < list.rows.length && playable(list.rows[i]); i++) result.push(clip(list.rows[i]));
+  for (let i = start; i >= 0 && i < list.rows.length; i++) {
+    const row = list.rows[i];
+    if (i !== start && row.disabled === true) continue;
+    if (!playable(row)) break;
+    result.push(clip(row));
+  }
   return result;
 }
 // Pinned ranges record opaque library handles and marks, never paths. Legacy
@@ -53,7 +59,8 @@ export function scheduleSelection(list, scope, rowId, lastId) {
   const start = list.rows.findIndex(r => r.id === rowId);
   const last = scope === 'single' ? start : list.rows.findIndex(r => r.id === lastId);
   const chosen = start < 0 || last < start ? [] : list.rows.slice(start, last + 1);
-  return { ...event, rowIds: chosen.map(r => r.id), cuts: chosen.map(r => [r.src, r.inSec, r.outSec]) };
+  return { ...event, rowIds: chosen.map(r => r.id), cuts: chosen.map(r =>
+    r.disabled === true ? [r.src, r.inSec, r.outSec, true] : [r.src, r.inSec, r.outSec]) };
 }
 export function scheduledItems(list, event) {
   const stale = { error: 'stale' };
@@ -62,7 +69,8 @@ export function scheduledItems(list, event) {
   if (start < 0) return stale;
   if (event.scope === undefined || event.scope === 'playlist') {
     const rows = block(list, event.rowId);
-    if (!rows.length || (rows.at(-1).end === 'next' && start + rows.length < list.rows.length)) return { error: 'gap' };
+    if (!rows.length || (rows.at(-1).end === 'next' &&
+        rows.length < list.rows.slice(start).filter(r => r.disabled !== true).length)) return { error: 'gap' };
     if (rows.length > 500) return { error: 'limit' };
     if (rows.some(r => r.end === 'cue')) return { error: 'cue' };
     return { rows, start };
@@ -78,15 +86,18 @@ export function scheduledItems(list, event) {
   for (let i = 0; i < rowIds.length; i++) {
     const r = list.rows[start + i], cut = cuts[i];
     if (!r || r.id !== rowIds[i]) return stale;
-    if (!playable(r)) return { error: 'gap' };
     if (!cut || cut[0] !== r.src || cut[1] !== r.inSec || cut[2] !== r.outSec) return stale;
+    if ((cut[3] === true) !== (r.disabled === true)) return stale;
+    if (r.disabled === true && i > 0 && i < rowIds.length - 1) continue;
+    if (!playable(r)) return { error: 'gap' };
     rows.push({ ...clip(r), end: i === rowIds.length - 1 ? 'hold' : 'next', scheduledId: event.id });
   }
   return { rows, start };
 }
 export function slot(row, info) {
   const duration = info.duration;
-  const same = row.src === info.src;
+  const retain = row.src === info.src && Number.isFinite(row.inSec) && Number.isFinite(row.outSec) &&
+    row.inSec >= 0 && row.inSec < row.outSec && row.outSec <= duration;
   return {
     ...row,
     ...info,
@@ -95,8 +106,8 @@ export function slot(row, info) {
     id: row.id || crypto.randomUUID(),
     title: row.title || info.title,
     duration,
-    inSec: same && row.inSec < duration ? row.inSec : 0,
-    outSec: same && row.outSec <= duration ? row.outSec : duration,
+    inSec: retain ? row.inSec : 0,
+    outSec: retain ? row.outSec : duration,
     end: row.end || 'hold',
   };
 }
