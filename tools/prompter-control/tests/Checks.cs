@@ -640,6 +640,7 @@ namespace MadarPrompter
             string response;
             state.Poll(Json("reader", 0, false), out response);
             string token = SelectionToken(response);
+            Expect(state.LinkedBulletin(generation) == null, "pending load cannot offer an early refresh");
             Expect(!state.EnqueueRefresh(new object(), generation, token), "do not update before the reader acknowledges the load");
             Expect(state.Poll(LinkedJson(1, "invalid"), out response) == 400, "reject malformed selection");
             Expect(state.Poll(LinkedJson(1, token), out response) == 200 && response == "{\"commands\":[]}",
@@ -799,6 +800,52 @@ namespace MadarPrompter
                     "an obsolete link cannot send updates after " + reason);
             }
         }
+        private static void TestDelayedScriptReceipt(string folder)
+        {
+            long now = 0;
+            var state = new Controller(() => now);
+            using (var host = new LocalHost(state, folder))
+            using (var form = new ControlWindow(host, state))
+            {
+                string response;
+                // Older clients without motion support still use load and ack.
+                state.Poll(Json("reader", 0), out response);
+                var generation = state.Read().Generation;
+                form.Sync();
+                Expect(state.EnqueueScript(new { version = 1 }, generation), "queue a second script");
+                Expect(!state.Enqueue("next", generation), "stale click cannot skip the new script's first story");
+                state.Poll(Json("reader", 0), out response);
+                var sent = response;
+                form.Sync();
+                Expect(!form.Controls["play"].Enabled && !form.Controls["next"].Enabled,
+                    "do not target the replacement while waiting for its acknowledgement");
+                Expect(state.Poll(Json("reader", 0), out response) == 200 && response == sent,
+                    "lost incoming acknowledgement never duplicates replacement commands");
+                state.Poll(Json("reader", 1), out response);
+                form.Sync();
+                Expect(form.Controls["next"].Enabled, "acknowledgement restores transport even for an identical title");
+                state.EnqueueScript(new { version = 1 }, generation);
+                state.Poll(Json("reader", 1), out response);
+                state.Poll(Json("reader", 2), out response);
+                Click(form, "next");
+                Expect(state.Poll(Json("reader", 2), out response) == 200 && response == "{\"commands\":[]}",
+                    "old native window action ignored between acknowledgement and next refresh");
+                form.Sync();
+                Click(form, "next");
+                state.Poll(Json("reader", 2), out response);
+                Expect(response.Contains("\"action\":\"next\""), "fresh click accepted");
+                state.Poll(Json("reader", 3), out response);
+                var cached = state.Read();
+                now += 1900;
+                Expect(state.Poll(Json("reader", 3), out response) == 200 && Object.ReferenceEquals(cached,state.Read()),
+                    "identical heartbeats refresh the lease without invalidating the native window");
+                now += 1000;
+                Expect(state.Read().Connected, "cached status did not suppress heartbeat");
+                state.Poll(Json("reader", 3).Replace("165","160"), out response);
+                Expect(state.Read().Wpm == 160 && !Object.ReferenceEquals(cached,state.Read()), "a real change refreshes the window");
+            }
+        }
+
         private static void TestMadar()
         {
             var expected = "/auth/login";
@@ -1057,6 +1104,38 @@ namespace MadarPrompter
                 image.Save(path);
             }
         }
+        private static void TestStudioFollow(string folder)
+        {
+            string prefs = Path.Combine(folder,"sync-"+Guid.NewGuid().ToString("N"));
+            Expect(StudioOptions.Read(prefs) == "", "studio disabled on first use");
+            foreach (string bad in new[] { " ", "http://example", @"..\studio", @"\studio", @"C:\..\folder",
+                @"\\.\C:\studio", @"\\?\UNC\a\b", @"\\noShare", @"\\user@server\folder", "Z:\\share\n" })
+                Expect(!StudioOptions.ValidPath(bad) && !StudioOptions.Write(prefs,bad),"reject malformed studio path");
+            Expect(StudioOptions.ValidPath(@"\\newsroom\share\بروفة") && StudioOptions.ValidPath(@"Z:\News"),
+                "UNC and mapped drives accepted without touching the network");
+            Expect(StudioOptions.Write(prefs,StudioOptions.Local) && StudioOptions.Read(prefs)==StudioOptions.Local,"save local mode");
+            Expect(StudioOptions.Write(prefs,prefs) && StudioOptions.Read(prefs)==prefs,"save existing studio folder");
+            var state = new Controller(()=>0);
+            using (var host = new LocalHost(state,prefs))
+            using (var window = new ControlWindow(host,state))
+            {
+                string reply;
+                var follow = (CheckBox)window.Controls["followStudio"];
+                Expect(follow.Enabled && !follow.Checked && window.Controls["studioSource"].Enabled,
+                    "restoring a folder never auto-enables tracking");
+                string poll = Json("studio",0,false);
+                Expect(state.Poll(poll,out reply)==200 && reply=="{\"commands\":[]}","off keeps legacy wire contract");
+                follow.Checked = true;
+                Expect(!window.Controls["studioSource"].Enabled && state.Poll(poll,out reply)==200 &&
+                    reply.Contains("\"studio\":null") && !reply.Contains(prefs),"enabled but offline, path private");
+                Expect(state.Poll(poll.TrimEnd('}')+",\"studio\":\"start\"}",out reply)==400,"status cannot carry a command");
+                follow.Checked = false;
+                Expect(state.Poll(poll,out reply)==200 && reply=="{\"commands\":[]}","operator opt-out immediate");
+            }
+            File.WriteAllText(Path.Combine(prefs,"studio-folder.txt"),@"\\server");
+            Expect(StudioOptions.Read(prefs)=="","corrupt saved path ignored");
+        }
+
         private static void TestMotion(string folder, string prefs)
         {
             long time = 0;
@@ -1245,7 +1324,9 @@ namespace MadarPrompter
                 Expect(next.AbsolutePath != uri.AbsolutePath, "secret rotates on reopen");
                 Expect(Status(Request(next, "GET", path, "Host: " + next.Authority + "\r\n"), 404), "old URL blocked");
             }
+            TestDelayedScriptReceipt(prefsDirectory);
             TestMotion(args[1], prefsDirectory);
+            TestStudioFollow(args[1]);
             File.Delete(Path.Combine(prefsDirectory, "ui-language.txt"));
             TestDisplayPrefs(prefsDirectory);
             TestMadar();

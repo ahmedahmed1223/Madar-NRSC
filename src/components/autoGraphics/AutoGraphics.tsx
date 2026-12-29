@@ -4,6 +4,7 @@ import { sample, captionFor, projectSchema, sceneKinds, sizes, timeline, type Pr
 import { StoryboardAssistant } from './StoryboardAssistant';
 import { Image as Picture } from 'lucide-react';
 import { PosterStudio } from './PosterStudio';
+import { FreeStudio } from './FreeStudio';
 import { videoReview } from './storyboardPlan';
 import { slideStyleLabels, slideStyles, type SlidePreset } from './slideStyle';
 import { Scenes } from './Scenes';
@@ -29,6 +30,9 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
   const [project, setProject] = useState(sample);
   const [photos,setPhotos] = useState(false);
   const [posterDirty,setPosterDirty] = useState(false);
+  const [free,setFree] = useState(false);
+  const [freeDirty,setFreeDirty] = useState(false);
+  const [freeBusy,setFreeBusy] = useState(false);
   const [opened,setOpened] = useState(0);
   const preference='madar.video.layout.'+userId;
   const [advanced,setAdvanced]=useState(()=>{try{return localStorage.getItem(preference)==='advanced';}catch{return false;}});
@@ -163,9 +167,9 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     return () => { document.removeEventListener('visibilitychange', hide); cancel.current?.(); };
   }, []);
   useEffect(() => {
-    if (!dirty && !posterDirty) return;
-    graphicsLeave.current = () => delivering ? Promise.resolve(false) : posterDirty ? confirmDialog({
-      title:'مغادرة الجرافيك الآلي؟',message:'ستفقد مسودة الصور وأي تغييرات غير محفوظة في الفيديو. نزّل عملك قبل المغادرة.',
+    if (!dirty && !posterDirty && !freeDirty) return;
+    graphicsLeave.current = () => delivering ? Promise.resolve(false) : posterDirty || freeDirty ? confirmDialog({
+      title:'مغادرة الجرافيك الآلي؟',message:'ستفقد مسوداتك وأي تغييرات غير محفوظة في الفيديو والصور. نزّل عملك قبل المغادرة.',
       confirmLabel:'مغادرة',cancelLabel:'البقاء هنا',danger:true,focusCancel:true,
     }) : confirmDialog({ title: 'مغادرة الفيديو؟',
       message: assistantDirty ? 'ستفقد مسودة المساعد وأي تعديلات وصوت محلي لم تحفظها.' : 'ستفقد التعديلات والصوت المحلي غير المحفوظ.',
@@ -173,7 +177,18 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     const guard = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
     window.addEventListener('beforeunload', guard);
     return () => { graphicsLeave.current = null; window.removeEventListener('beforeunload', guard); };
-  }, [graphicsLeave, dirty, posterDirty, delivering, assistantDirty]);
+  }, [graphicsLeave, dirty, posterDirty, freeDirty, delivering, assistantDirty]);
+  async function applyFree(next:Project){
+    if(locked || exporting || freeBusy)return;
+    if((changed||assistantDirty||!project.sample)&&!await confirmDialog({
+      title:'فتح المشاهد في محرّر الفيديو؟',
+      message:'ستحل المشاهد محل الفيديو الحالي ومسودة مساعده. يمكنك التراجع عن تغيير المشاهد. تبقى مسارات الصوت المرفقة.',
+      confirmLabel:'فتح للتحرير',focusCancel:true,
+    }))return;
+    remember();stop();clearAssistant();setRendered(undefined);setTime(0);
+    setProject(next);setOpened(v=>v+1);setFree(false);
+    setNotice(hasAudio?'راجع توافق الصوت المرفق مع المشاهد الجديدة.':'راجع المشاهد ثم احفظ المشروع أو صدّر الفيديو.');
+  }
   function start(render: boolean) {
     if (!parsed.success || !canvas.current || locked || exporting || outside) return;
     if (!mayUseAudio(tracks,project.duration)) {
@@ -215,7 +230,7 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     finally { setBusy(false); }
   }
   return <div ref={workspace} dir="rtl" className={'ag-work '+(advanced?'ag-advanced':'ag-simple')} onKeyDown={event => {
-    if (photos || locked || exporting || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
+    if (free || photos || locked || exporting || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
         isEditingTarget(event.target) || document.querySelector('[role=dialog], [role=alertdialog], dialog[open]')) return;
     if (event.ctrlKey || event.metaKey) {
       const z = matchesShortcutKey(event.nativeEvent, 'z');
@@ -239,12 +254,15 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     <div className="ag-row ag-head">
       <h1>الجرافيك الآلي</h1>
       <div className="ag-switch" role="group" aria-label="نوع التصميم">
-        <button type="button" aria-pressed={!photos} onClick={()=>setPhotos(false)}><Clapperboard size={16}/>الفيديو</button>
-        <button type="button" aria-pressed={photos} disabled={locked||exporting} onClick={()=>{stop();setPhotos(true);}}><Picture size={16}/>الصور</button>
+        <button type="button" aria-pressed={!photos&&!free} disabled={freeBusy} onClick={()=>{setPhotos(false);setFree(false);}}><Clapperboard size={16}/>الفيديو</button>
+        <button type="button" aria-pressed={photos} disabled={freeBusy||locked||exporting} onClick={()=>{stop();setPhotos(true);setFree(false);}}><Picture size={16}/>الصور</button>
+        <button type="button" aria-pressed={free} disabled={locked||exporting} onClick={()=>{stop();setFree(true);setPhotos(false);}}><Sparkles size={16}/>الوضع الحر</button>
       </div>
     </div>
     {(photos || posterDirty) && <div hidden={!photos}><PosterStudio onDirty={setPosterDirty} userId={userId}/></div>}
-    <div hidden={photos}>
+    {(free||freeDirty)&&<div hidden={!free}><FreeStudio userId={userId} onBusy={setFreeBusy} onDirty={setFreeDirty}
+      visible={free} apply={next=>void applyFree(next)}/></div>}
+    <div hidden={photos||free}>
     <div className="ag-row ag-head">
       <span className="ag-tagline">حوّل خبرًا أو أرقامًا أو صورًا إلى فيديو</span>
       <small><span>مشروع محلي · </span>{changed ? 'تغييرات غير محفوظة' : project.sample ? 'مثال تدريبي' : 'نسخة محلية'}</small>

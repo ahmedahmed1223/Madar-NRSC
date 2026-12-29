@@ -4,7 +4,7 @@ import { DEMO_PASSWORD, signIn } from './helpers';
 import { expectTextContrast } from './theme-contrast';
 
 const title = 'تطبيقات الاستوديو';
-const release = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.5.0/';
+const release = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.6.0/';
 const setup = release + 'MadarStudioSetup-Windows-x64.exe';
 const apps = [
   ['تشغيل المواد', 'MadarPlayout.exe', release + 'MadarPlayout-Windows-x64.zip'],
@@ -124,6 +124,12 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 
         const windows = main.getByRole('button', { name: 'تنزيل برنامج القارئ لويندوز', exact: true });
         await expect(windows).toBeEnabled();
         await fits(windows, viewport.width);
+        const sync = main.locator('details').filter({ hasText: 'كيف أزامن الفقرات بين البرامج؟' });
+        await expect(sync).toHaveJSProperty('open', false);
+        await sync.locator('summary').click();
+        await expect(sync).toHaveJSProperty('open', true);
+        await expect(sync.getByText(/من «مزامنة الاستوديو» في Playout/)).toBeVisible();
+        await checkWidth();
         await screenshot('expanded');
         for (const summary of await main.locator('details summary').all()) await summary.click();
         await expect(main.locator('details[open]')).toHaveCount(0);

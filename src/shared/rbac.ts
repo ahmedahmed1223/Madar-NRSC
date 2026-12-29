@@ -470,6 +470,10 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'MEDIUM',
   },
   ...workLogActions,
+  // Unlike legacy account overrides, deletion requires an explicit role or account grant.
+  { code: 'workLog.delete_duplicate', nameAr: 'حذف الإنجازات المكررة', nameEn: 'Delete duplicate work logs',
+    description: 'حذف إنجاز مكرّر غير معتمد ضمن نطاق الإشراف بعد تحديد الأصل وتوثيق السبب في سجل التدقيق.',
+    category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
   {
     code: 'workLog.view_child_approved',
     nameAr: 'عرض إنجازات الأقسام الفرعية المباشرة',
@@ -1408,7 +1412,7 @@ export interface PermissionDecision {
 }
 
 export const departmentGrantAllowed = (code: string) =>
-  !isWorkLogAccountAction(code) && !code.startsWith('users.') && !code.startsWith('system.') &&
+  !isWorkLogAccountAction(code) && code !== 'workLog.delete_duplicate' && !code.startsWith('users.') && !code.startsWith('system.') &&
   !code.startsWith('audit.') && code !== 'cards.manage_shared_templates';
 
 /**
@@ -1459,7 +1463,7 @@ export function resolvePermission(user: PermissionSubject | undefined | null, pe
   // Existing roles predate the five switches. An unset switch preserves the
   // previous operation within the very same scope, including for inherited heads.
   const workLogAction = isWorkLogAccountAction(permissionCode);
-  if (workLogAction) {
+  if (workLogAction || permissionCode === 'workLog.delete_duplicate') {
     const prerequisite = permissionCode === 'workLog.view' ? 'tasks.view' : 'workLog.view';
     const visibility = resolvePermission(user, prerequisite, roles, departments);
     if (!visibility.allowed) return visibility;

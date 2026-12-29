@@ -1,18 +1,22 @@
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isIPv4 } from 'node:net';
+import { createServer, isIPv4 } from 'node:net';
+import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { ffmpegPath, inspect, ndiTool } from './ffmpeg.mjs';
 
 export async function capabilities() {
   const exe = await ffmpegPath();
-  if (!exe) return { ffmpeg: false, srt: false, ndi: false, devices: [] };
+  if (!exe) return { ffmpeg: false, srt: false, rtmp: false, rtmps: false, ndi: false, devices: [] };
   const [formats, protocols, encoders] = await Promise.all(
     ['-devices', '-protocols', '-encoders'].map((arg) => inspect(exe, [arg])),
   );
-  const srt =
-    /^\s*srt\s*$/m.test(protocols.split('Output:').pop()) && encoders.includes('libx264') && /\baac\s/.test(encoders);
+  const av = encoders.includes('libx264') && /\baac\s/.test(encoders);
+  const outputs = new Set(protocols.split('Output:').pop().split(/\s+/));
+  const srt = av && outputs.has('srt');
+  const rtmp = av && process.platform==='win32' && outputs.has('rtmp');
+  const rtmps = av && process.platform==='win32' && outputs.has('rtmps') && outputs.has('tls');
   const ndi =
     process.platform === 'win32' &&
     (await Promise.all(
@@ -35,9 +39,55 @@ export async function capabilities() {
     .split(/\r?\n/)
     .map((line) => /^\s*[* ]?\s*(.+?)\s+\[.*\]/.exec(line)?.[1]?.trim())
     .filter((v) => v && !v.startsWith('-') && v.length < 180 && !/[\u0000-\u001f]/.test(v));
-  return { ffmpeg: true, srt, ndi, devices };
+  return { ffmpeg: true, srt, rtmp, rtmps, ndi, devices };
 }
-export function outputArgs(target, caps) {
+const ndiOutput = mode => mode === 'ndi' || mode === 'ndiTest';
+
+const rtmpOutput = mode => mode === 'rtmp' || mode === 'rtmps';
+function networkPreset(target) {
+  if (rtmpOutput(target.mode)) {
+    if (typeof target.streamKey!=='string'||!/^[a-zA-Z0-9_.~%:/=+?&@-]{1,768}$/.test(target.streamKey))
+      throw Error('Invalid publishing key');
+    return 'rtmp_playpath='+target.streamKey+'\n';
+  }
+  if (target.mode==='srt' && (target.encrypted===true || target.passphrase!==undefined && target.passphrase!=='')) {
+    if (typeof target.passphrase!=='string'||!/^[\x21-\x7e]{10,79}$/.test(target.passphrase))
+      throw Error('Invalid SRT passphrase');
+    return 'passphrase='+target.passphrase+'\n';
+  }
+  return '';
+}
+function publishServer(target) {
+  const raw=target.server;
+  if (typeof raw!=='string' || raw.length>380 ||
+      !/^rtmps?:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/[A-Za-z0-9_-]{1,96}\/?$/.test(raw))throw Error('Invalid endpoint');
+  const url=new URL(raw);
+  if (url.protocol!==target.mode+':' || url.port==='0' || url.hostname==='0.0.0.0')throw Error('Invalid endpoint');
+  return raw.replace(/\/$/,'');
+}
+// FFmpeg reads its credential at startup from a one-use, local named pipe.
+// No key material appears in argv, preset files, engine state, events or logs.
+async function presetPipe(text) {
+  if (!text) return;
+  if (process.platform!=='win32') throw Error('Protected output requires Windows');
+  const path='\\\\.\\pipe\\MadarPlayout-'+randomUUID();
+  const server=createServer(socket=>{
+    server.close();
+    socket.on('error',()=>{});
+    socket.setTimeout(3000,()=>socket.destroy());
+    socket.end(text);
+    text='';
+  });
+  server.maxConnections=1;
+  server.listen({path,exclusive:true,readableAll:false,writableAll:false});
+  await once(server,'listening');
+  function close(){text='';if(server.listening)server.close()}
+  server.on('error',close);
+  return {path,close};
+}
+
+export function outputArgs(target, caps, preset) {
+  const rawPair = ndiOutput(target.mode);
   const input = [
     '-nostdin',
     '-loglevel',
@@ -45,17 +95,26 @@ export function outputArgs(target, caps) {
     '-probesize',
     '2000000',
     '-analyzeduration',
-    '500000',
+    rawPair ? '50000' : '500000',
+    // Only the internal WebM recorder feeds these pipes. Bound decoder
+    // lookahead on many-core desks instead of waiting for a large frame pool.
+    ...(rawPair ? ['-threads:v', '2'] : []),
     '-f',
     'webm',
     '-i',
     'pipe:0',
   ];
-  const video = ['-map', '0:v:0', '-vf', 'fps=25,scale=1920:1080:flags=fast_bilinear,setsar=1'];
+  // MediaRecorder can start the tracks at different timestamps. The NDI
+  // pipes lose timestamps and pair by index, so align them before splitting.
+  const fps = rawPair ? 'fps=25:start_time=0' : 'fps=25';
+  const video = ['-map', '0:v:0', '-vf', fps + ',scale=1920:1080:flags=fast_bilinear,setsar=1'];
   const sound = ['-map', '0:a:0', '-ar', '48000', '-ac', '2'];
   if (target.mode === 'test') return [...input, ...video, ...sound, '-progress', 'pipe:1', '-f', 'null', '-'];
-  if (['ndi','ndiTest'].includes(target.mode) && caps.ndi)
+  if (rawPair && caps.ndi)
     return [
+      // Keep WebM's zero origin. Rebasing on negative Opus preroll would
+      // insert a second encoder delay after the decoder trims the priming.
+      '-copyts',
       ...input,
       ...video,
       '-pix_fmt',
@@ -66,6 +125,8 @@ export function outputArgs(target, caps) {
       'rawvideo',
       'pipe:1',
       ...sound,
+      '-af',
+      'aresample=48000:async=1:first_pts=0',
       '-c:a',
       'pcm_s16le',
       '-f',
@@ -89,14 +150,21 @@ export function outputArgs(target, caps) {
       'decklink',
       target.device,
     ];
-  if (
+  const rtmp=rtmpOutput(target.mode) && caps[target.mode];
+  const latency=target.latency===undefined?250:target.latency;
+  if (rtmp || (
     target.mode === 'srt' &&
     caps.srt &&
     isIPv4(target.host) &&
     Number.isInteger(target.port) &&
     target.port > 0 &&
-    target.port <= 65535
-  ) {
+    target.port <= 65535 &&
+    Number.isInteger(latency) && latency>=20 && latency<=5000
+  )) {
+    const secret=!!networkPreset(target);
+    if(secret && !/^\\\\\.\\pipe\\MadarPlayout-[a-f0-9-]{36}$/.test(preset||''))throw Error('Missing protected preset');
+    const url=rtmp?publishServer(target):'srt://'+target.host+':'+target.port+
+      '?mode=caller&transtype=live&latency='+(latency*1000)+'&pkt_size=1316'+(secret?'&pbkeylen=32&enforced_encryption=1':'');
     return [
       ...input,
       ...video,
@@ -125,9 +193,12 @@ export function outputArgs(target, caps) {
       '192k',
       '-progress',
       'pipe:1',
+      ...(secret?['-fpre',preset]:[]),
+      ...(target.mode==='rtmps'?['-tls_verify','1','-verifyhost',new URL(url).hostname]:[]),
+      ...(rtmp?['-flvflags','no_duration_filesize']:[]),
       '-f',
-      'mpegts',
-      'srt://' + target.host + ':' + target.port + '?mode=caller&transtype=live&latency=250000&pkt_size=1316',
+      rtmp?'flv':'mpegts',
+      url,
     ];
   }
   throw Error('المخرج أو عنوان الاستقبال غير متاح.');
@@ -203,6 +274,7 @@ export function createTransport({ send, notify }) {
     if (old) {
       clearInterval(old.guard);
       clearTimeout(old.expiry);
+      old.pipe?.close();
       try {
         Promise.resolve(send({ type: 'stream', session: old.id, value: false })).catch(() => {});
       } catch {}
@@ -218,15 +290,21 @@ export function createTransport({ send, notify }) {
     if (p.action !== 'start' || starting || run || p.confirm !== true) return last;
     starting = true;
     const version = ++generation;
+    let pipe;
     try {
       const caps = await capabilities(),
         exe = await ffmpegPath();
       if (version !== generation) return last;
       if (!exe || !caps.ffmpeg) return push({ state: 'error', message: 'افحص تثبيت FFmpeg.' });
-      const args = outputArgs(p, caps);
-      const options = { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] };
+      const mode=p.mode;
+      pipe = await presetPipe(networkPreset(p));
+      if (version !== generation) {pipe?.close();return last}
+      const args = outputArgs(p, caps, pipe?.path);
+      const env={...process.env};
+      for (const key of Object.keys(env)) if(key.toUpperCase()==='FFREPORT')delete env[key];
+      const options = { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env };
       const proc = spawn(exe, args, options);
-      const session = (run = { id: randomUUID(), mode: p.mode, proc, updated: Date.now() });
+      const session = (run = { id: randomUUID(), mode, proc, pipe, updated: Date.now() });
       const active = () => run === session;
       const fail = () => {
         if (active()) stop('توقّف المخرج. افحص المستقبل والترميز والصوت قبل إعادة المحاولة.');
@@ -245,11 +323,11 @@ export function createTransport({ send, notify }) {
         session.updated = Date.now();
         if (session.updated - posted >= 500) {
           posted = session.updated;
-          push({ mode: p.mode, state: 'sending', frames: frame });
+          push({ mode, state: 'sending', frames: frame });
         }
       };
-      if (p.mode === 'ndi' || p.mode === 'ndiTest') {
-        const exercise = p.mode === 'ndiTest';
+      if (ndiOutput(mode)) {
+        const exercise = mode === 'ndiTest';
         session.ndi = spawn(ndiTool, exercise ? ['--test-105'] : [], options);
         if (exercise) session.expiry=setTimeout(()=>{if(active())stop();}, 235000);
         bind(session.ndi);
@@ -270,10 +348,11 @@ export function createTransport({ send, notify }) {
       session.guard = setInterval(() => {
         if (Date.now() - session.updated > (frame ? 5000 : 12000)) fail();
       }, 1000);
-      push({ mode: p.mode, state: 'starting' });
-      if ((await send({ type: 'stream', value: true, session: session.id })) === false) fail();
+      push({ mode, state: 'starting' });
+      if ((await send({ type: 'stream', value: true, session: session.id, lowLatency: ndiOutput(mode) })) === false) fail();
       return last;
     } catch {
+      pipe?.close();
       if (version !== generation) return last;
       return stop('تعذّر فتح المخرج. تحقق من إعداداته ومتطلباته.');
     } finally {

@@ -53,7 +53,8 @@ function currentRecipientScope() {
 export type Config = WorkLogConfig;
 type EditableEntry = WorkLogDraftEntry & { key: number };
 export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; departmentId?: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
-  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; referenceListLabels?: Record<string, Record<string, string>>; supervisorName?: string; note?: string; own: boolean; canReview?: boolean; canApprove?: boolean; canReturn?: boolean; canChange?: boolean; canCorrect?: boolean; version?: number };
+  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; referenceListLabels?: Record<string, Record<string, string>>; supervisorName?: string; note?: string; own: boolean; canReview?: boolean; canApprove?: boolean; canReturn?: boolean; canChange?: boolean; canCorrect?: boolean; version?: number;
+  canDeleteDuplicate?: boolean; canReturnDuplicate?: boolean };
 export type Data = { canReport: boolean; canExport?: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
   reportEmployees: { employeeId: string; name: string }[];
   reportStations?: { id: string; name: string }[];
@@ -412,7 +413,11 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         stations: data.reportStations ?? [],
       } : undefined}
       showReviewFilter={reportOnly} date={listingDate} onDateChange={setListingDate} zone={zone} originalPath={originalPath}
-      onOpenLink={open} linkedWork={linkedWork} renderDetails={renderDetails} entryActions={rights.entry}
+      onOpenLink={open} linkedWork={linkedWork} renderDetails={renderDetails} rights={rights}
+      onDuplicateResolved={success => {
+        setError(''); setMessage(success);
+        void refresh().catch(() => setLoadError('حُفظ التغيير على الخادم. تعذّر تحديث القائمة.'));
+      }}
       busy={busy} bulkDisabled={!isOnline} onEdit={setEditing} onDeleteMany={removeEntries} onDelete={(entry, title) => void (async () => {
         if (!await confirmDialog({ title: 'حذف الإنجاز', message: 'حذف «' + title + '» من سجل العمل؟',
           confirmLabel: 'حذف الإنجاز', danger: true })) return;

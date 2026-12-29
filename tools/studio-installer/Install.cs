@@ -10,7 +10,7 @@ namespace MadarStudioSetup
 {
     internal sealed class Package
     {
-        internal const string Version = "10.5.0";
+        internal const string Version = "10.6.0";
         internal const string Release = "https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v" + Version + "/";
         internal readonly string App, Archive, Digest;
         internal readonly long Bytes;
@@ -21,12 +21,12 @@ namespace MadarStudioSetup
         }
         internal static readonly Package[] All = {
             new Package("Playout", "MadarPlayout-Windows-x64.zip",
-                "09e4bc09278caba7b932ff4b916b77cde14bb87991dfc4748f1807a4687c00fd", 183302410, "MadarPlayout.exe"),
+                "8537e4e321e4ada28a9c4d362cc14e52a644e3a235fa393bd5de9a3e486904b1", 187727691, "MadarPlayout.exe"),
             new Package("Graphics", "MadarGraphics-OGraf-Windows-x64.zip",
-                "0965b08a5bf345cec54eb04eb67a6b4ff114734430973584327bf95edcc75835", 163471273,
+                "d96095e367af54c3dd8f3df7a97c8cb154ecf72ff8142378621ebfde70866e5f", 163479028,
                 "MadarGraphics.exe", @"OGraf\MadarStudio.exe"),
             new Package("Prompter", "MadarPrompter-Portable.zip",
-                "a0787753360c0b82a42c8cc955ddb81a2850b479a101a24cc9eb134c6a37db0a", 176306, "MadarPrompter.exe")
+                "2bd023cca8bad4c955f61e4e039b363fe543adca949bfbd6bbcb70c4f93a29dd", 187406, "MadarPrompter.exe")
         };
     }
 

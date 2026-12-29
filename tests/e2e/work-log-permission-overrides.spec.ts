@@ -55,7 +55,9 @@ test('independent work-log overrides persist and limit the department head’s a
       await expect(editor).toHaveCount(0);
     };
     await open();
-    await expect(section.getByRole('combobox')).toHaveCount(5);
+    await expect(section.getByRole('combobox')).toHaveCount(6);
+    await expect(choice('حذف الإنجازات المكررة')).toHaveValue('role');
+    await choice('حذف الإنجازات المكررة').selectOption('grant');
     await choice('الاعتماد').selectOption({ label: 'منع' });
     await choice('الإرجاع للتعديل').selectOption({ label: 'سماح' });
     await choice('التصحيح').selectOption({ label: 'منع' });
@@ -65,6 +67,7 @@ test('independent work-log overrides persist and limit the department head’s a
     await expect(choice('العرض')).toHaveValue('role');
     await expect(choice('الاعتماد')).toHaveValue('deny');
     await expect(choice('الإرجاع للتعديل')).toHaveValue('grant');
+    await expect(choice('حذف الإنجازات المكررة')).toHaveValue('grant');
     const manager = await signIn(browser, head.d.email);
     contexts.push(manager.page.context());
     const review = async () => {
@@ -84,6 +87,7 @@ test('independent work-log overrides persist and limit the department head’s a
     await choice('الإرجاع للتعديل').selectOption('deny');
     await choice('التصحيح').selectOption('role');
     await choice('التصدير').selectOption('role');
+    await choice('حذف الإنجازات المكررة').selectOption('deny');
     await save();
     const next = await review();
     await expect(action('اعتماد')).toBeVisible();
@@ -92,6 +96,8 @@ test('independent work-log overrides persist and limit the department head’s a
     await expect(next.getByRole('button', { name: 'تصحيح الإنجاز' })).toBeVisible();
     await expect(action('تصدير Excel')).toBeVisible();
     await open();
+    await expect(choice('حذف الإنجازات المكررة')).toHaveValue('deny');
+    await choice('حذف الإنجازات المكررة').selectOption('role');
     await choice('العرض').selectOption('deny');
     await save();
     const permissions = (await (await page.request.get('/api/v1/admin/permissions')).json()).data;

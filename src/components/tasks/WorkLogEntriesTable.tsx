@@ -19,6 +19,7 @@ import { WORK_LOG_ROW_LABELS, WORK_LOG_SEARCH_LIMIT, moveWorkLogMonth, workLogCl
 import { apiFetch } from '../../services/http';
 import { WorkLogPagination } from './WorkLogPagination';
 import { WorkLogTimeFields } from './WorkLogTimeFields';
+import { WorkLogDuplicateDialog } from './WorkLogDuplicateDialog';
 import { FilterTabs } from '../common/FilterTabs';
 
 type Period = WorkLogPeriod;
@@ -68,7 +69,7 @@ function subscribeToWorkLogLayout(update: () => void) {
 }
 
 export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone, reportRange,
-  originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, onDeleteMany, busy, bulkDisabled, actions, initialEntryId, entryActions }: {
+  originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, onDeleteMany, busy, bulkDisabled, actions, initialEntryId, rights, onDuplicateResolved }: {
   employeeId?: string;
   reportRange?: { from: string; to: string; reset: (all: boolean) => void };
   initialEntryId?: string | null;
@@ -82,7 +83,8 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   linkedWork: (entry: RecordEntry) => { path: string; label: string } | undefined;
   onOpenLink: (path: string) => void;
   renderDetails: (entry: RecordEntry) => ReactNode;
-  entryActions: ReturnType<typeof workLogActions>['entry'];
+  rights: ReturnType<typeof workLogActions>;
+  onDuplicateResolved: (success: string) => void;
   onEdit: (entry: RecordEntry) => void;
   onDelete: (entry: RecordEntry, title: string) => void;
   onDeleteMany: (entries: RecordEntry[]) => Promise<void>;
@@ -146,6 +148,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   const pageRows = pageData?.items ?? [];
   const [selection, setSelection] = useState<{ scope: string; keys: string[] }>();
   const [deleting, setDeleting] = useState(false);
+  const [duplicate, setDuplicate] = useState<{ entry: RecordEntry; title: string }>();
   const scope = request + '|' + refreshVersion;
   const selected = selection?.scope === scope ? selection.keys : [];
   const eligible = current?.data?.items.flatMap(row => row.entry?.canChange && row.entry.version !== undefined ? [row.entry] : []) ?? [];
@@ -340,7 +343,8 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         const statusStyle = statuses[row.status];
         const linked = row.linkable && row.entry ? linkedWork(row.entry) : undefined;
         const path = row.linkable && row.completion && originalPath(row.completion);
-        const allowed = entryActions(row.entry);
+        const allowed = rights.entry(row.entry);
+        const duplicateAction = showReviewFilter && row.kind === 'manual' && rights.duplicate(row.entry);
         const needsReview = allowed.approve || allowed.return;
         const actionLabel = needsReview ? 'مراجعة' : 'التفاصيل';
         const isExpanded = expanded === row.key;
@@ -393,6 +397,11 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
                 {row.entry?.canChange && row.entry.version !== undefined &&
                   <button type="button" className={iconAction.replace('text-blue-800 hover:bg-blue-50', 'text-rose-700 hover:bg-rose-50')} disabled={busy || deleting} aria-label="حذف الإنجاز" title="حذف الإنجاز"
                     onClick={() => onDelete(row.entry!, row.title)}><Trash2 size={17} aria-hidden="true" /></button>}
+                {duplicateAction && <button type="button" disabled={selectionBusy}
+                  className="min-h-11 rounded-lg px-1 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                  onClick={() => setDuplicate({ entry: row.entry!, title: row.title })}>
+                  {duplicateAction === 'return' ? 'إرجاع قبل الحذف' : 'حذف التكرار'}
+                </button>}
                 {path && <button type="button" className={iconAction} aria-label="فتح الأصل" title="فتح الأصل"
                   onClick={() => onOpenLink(path)}><Link2 size={18} aria-hidden="true" /></button>}
               </div>
@@ -415,5 +424,8 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         {!canQuery ? 'اختر موظفًا لعرض سجل إنجازاته.' : initialEntryId ? 'الإنجاز المطلوب غير متاح ضمن نطاق صلاحياتك.' : 'لا توجد أعمال تطابق الفترة أو عوامل التصفية المحددة.'}
       </p>)}
     {pageData && <WorkLogPagination pagination={pageData.pagination} busy={!current} onChange={changePage} />}
+    {showReviewFilter && duplicate && rights.duplicate(duplicate.entry) && <WorkLogDuplicateDialog
+      {...duplicate} zone={zone} statuses={statuses} offline={!!bulkDisabled} onClose={() => setDuplicate(undefined)}
+      onResolved={success => { setDuplicate(undefined); onDuplicateResolved(success); }} />}
   </section>;
 }

@@ -11,7 +11,7 @@ import type { AiReviewFields } from './aiHumanReview';
 /**
  * News bulletins, modelled on how newsroom systems (Octopus, iNEWS) run a newscast:
  * a rundown of stories with professional story types, read time from the anchor script
- * plus clip time, front/back timing against a hard out, float/kill, and editor approval.
+ * and clip cues, front/back timing against a hard out, float/kill, and editor approval.
  * Shared by the client and the server so both apply the same rules.
  */
 
@@ -525,7 +525,10 @@ export function storyTiming(s: Pick<BulletinStory, 'type' | 'script' | 'clipSeco
   const read = t.read ? readSeconds(s.script, wpm) : 0;
   const clip = t.clip ? durationSeconds(s.clipSeconds) : 0;
   const manual = t.manual ? durationSeconds(s.manualSeconds) : 0;
-  return { read, clip, manual, total: read + clip + manual };
+  // A VO starts under the presenter's first word. Other clips (including the
+  // soundbite in VO/SOT) follow the read. Never truncate a longer narration.
+  const clipOffset = t.clip && t.id !== 'VO' ? read : 0;
+  return { read, clip, manual, clipOffset, total: Math.max(read, clipOffset + clip) + manual };
 }
 
 export const byRank = <T extends { rank: number }>(a: T, b: T) => a.rank - b.rank;

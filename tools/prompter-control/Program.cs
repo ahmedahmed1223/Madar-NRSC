@@ -6,9 +6,9 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("ملقّن مدار")]
 [assembly: AssemblyProduct("Madar Prompter")]
-[assembly: AssemblyVersion("10.5.0.0")]
-[assembly: AssemblyFileVersion("10.5.0.0")]
-[assembly: AssemblyInformationalVersion("10.5.0")]
+[assembly: AssemblyVersion("10.6.0.0")]
+[assembly: AssemblyFileVersion("10.6.0.0")]
+[assembly: AssemblyInformationalVersion("10.6.0")]
 [assembly: AssemblyDescription("لوحة التحكم المحلية بملقّن مدار")]
 
 namespace MadarPrompter

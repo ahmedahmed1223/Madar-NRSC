@@ -75,6 +75,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   WORK_LOG_REVIEW: 'مراجعة إنجاز',
   CG_WORK_APPROVED: 'اعتماد إنجاز الجرافيك', CG_WORK_REOPENED: 'إعادة إنجاز الجرافيك للمراجعة',
   WORK_LOG_CORRECTED: 'تصحيح إنجاز',
+  WORK_LOG_DUPLICATE_DELETED: 'حذف إنجاز مكرّر',
   WORK_LOG_CONFIG: 'تعديل نماذج سجل العمل',
   MONITOR_ROOM_SETTINGS: 'تعديل مصادر غرفة المراقبة',
   INTAKE_LINK_ISSUED: 'إنشاء رابط استلام خارجي', INTAKE_UPLOAD_RECEIVED: 'استلام ملف خارجي',

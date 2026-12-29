@@ -31,6 +31,7 @@ const training = entry === new URL('./desktopTraining.test.mjs',import.meta.url)
 await writeFile(join(target,'desktopWindow.mjs'),[
   'export function present(win) { if (win.isVisible()) throw Error("Unexpected visible window"); }',
   'export async function setup() {return false;}',
+  'export function revealFile(file) { globalThis.revealedFile=file; }',
   'export function recoveryWarning() { globalThis.sawWarning = true; }',
   'export async function chooseFiles() {return '+ JSON.stringify(files)+';}',
   'export function trayMenu() {return {destroy(){}};}',
@@ -48,6 +49,15 @@ await writeFile(join(target,'hidden.mjs'),[
   'async function run(){',
   'const desktop=await (await import("./main.mjs")).desktop;',
   'const {desk,engine}=desktop;await Promise.all([loaded(desk),loaded(engine)]);',
+  // did-finish-load may precede the operator module's top-level await.
+  'await desk.webContents.executeJavaScript(`new Promise((resolve,reject)=>{',
+  '  const until=Date.now()+10000;',
+  '  (function ready(){',
+  '    if(document.documentElement.dataset.ready==="true")return resolve(true);',
+  '    if(Date.now()>until)return reject(Error("Operator controls did not initialize"));',
+  '    setTimeout(ready,40);',
+  '  })();',
+  '})`);',
   'const run='+(process.argv[2] ? '(await import('+JSON.stringify(entry)+')).default' : '('+check.toString()+')')+';',
   'await run({desk,engine,desktop,files,dir:'+JSON.stringify(dir)+'});',
   'writeFileSync(result,JSON.stringify({ok:true}));await desktop.exit();',
@@ -57,7 +67,8 @@ await writeFile(join(target,'hidden.mjs'),[
 await writeFile(join(target,'package.json'),JSON.stringify({...manifest,main:'hidden.mjs'}));
 const env = {...process.env,TMP:dir,TEMP:dir,TMPDIR:dir,APPDATA:user,LOCALAPPDATA:user,USERPROFILE:user,
   ProgramFiles:user, ELECTRON_ENABLE_LOGGING:'1'};
-const testDecoder = process.argv[2] && resolve(process.argv[2]) === fileURLToPath(new URL('./desktopDesk.test.mjs',import.meta.url))
+const testDecoder = process.argv[2] && ['desktopDesk','desktopAvi','desktopTrimPreview','liveInputDesktop','desktopMixerFailover'].some(name =>
+  resolve(process.argv[2]) === fileURLToPath(new URL('./'+name+'.test.mjs',import.meta.url)))
   ? await (await import('./ffmpeg.mjs')).ffmpegPath() : undefined;
 if(testDecoder) {
   await mkdir(join(isolated,'tools'),{recursive:true});
@@ -131,6 +142,8 @@ async function check({desk,engine,desktop}) {
     assert.equal(row.id,'test');
     const absent=process.env.MADAR_CHECK_PHASE==='missing';
     assert.equal(!!row.missing,absent);
+    assert.equal(await run('desk.reveal("a","test")'),absent?'missing':'shown');
+    assert.equal(globalThis.revealedFile===undefined,absent);
     assert.equal(await run('fetch("'+row.src+'",{method:"HEAD"}).then(r=>r.status)'),absent?404:200);
     await wait(450);
     const report=await run('new Promise(r=>desk.onReport(s=>r(s.state)))');
@@ -152,6 +165,11 @@ async function check({desk,engine,desktop}) {
     events:[],log:[],overlay:{title:'',subtitle:'',logo:''},bedSrc:''};
   assert.equal(await run('desk.save('+JSON.stringify(state)+')'),true);
   assert.deepEqual(await run('desk.load()'),state);
+  for(const blocked of [sound.src,'C:/outside.mp4','../sample.wav'])
+    assert.equal(await run('desk.reveal("a",'+JSON.stringify(blocked)+')'),'stale');
+  assert.equal(globalThis.revealedFile,undefined);
+  assert.equal(await run('desk.reveal("a","test")'),'shown');
+  assert.match(globalThis.revealedFile,/sample\.wav$/);
   assert.equal(await run('desk.command('+JSON.stringify({type:'switch',row,following:[]})+')'),true);
   const capture = win=>win.webContents.executeJavaScript('new Promise(r=>window.desk.onReport(s=>r({state:s.state,id:s.currentId,position:s.position})))');
   let snapshot;

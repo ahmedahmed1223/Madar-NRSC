@@ -7,26 +7,38 @@ import { storyboardRoutes, requestStoryboard, type StoryboardRoute } from './sto
 import { confirmDialog } from '../../services/dialogs';
 import { drawFrame } from './draw';
 
-type Props={project:Project; index?:number; close:()=>void; apply:(p:Project)=>void; pending:(v:boolean)=>void; onDraft:()=>void};
+type Props={project:Project; index?:number; free?:boolean; close:()=>void; apply:(p:Project)=>void; pending:(v:boolean)=>void; onDraft:()=>void};
 const styles:SlideStyle[]=['infographic','news','chronology','quote','social','program'];
-function Preview({p}:{p:Project}) {
+export function Preview({p,animate=false}:{p:Project;animate?:boolean}) {
   const canvas=useRef<HTMLCanvasElement>(null);
   const [time,setTime]=useState(timeline(p)[0].end / 2);
   const [w,h]=sizes[p.aspect??'16:9'];
   const frame=Math.min(time,p.duration-.01);
   useEffect(()=>{ if (canvas.current) drawFrame(canvas.current,p,frame); },[p,frame]);
+  const [playing,setPlaying]=useState(false);
+  useEffect(()=>{
+    if(!playing || !animate)return;
+    const start=performance.now();
+    const timer=window.setInterval(()=>{
+      const next=(performance.now()-start)/1000;
+      if(document.hidden || next>=p.duration){setPlaying(false);window.clearInterval(timer);}
+      setTime(Math.min(next,p.duration));
+    },40);
+    return ()=>window.clearInterval(timer);
+  },[playing,animate,p]);
   return <div className="ag-plan-preview">
     <canvas ref={canvas} width={w} height={h} aria-label="معاينة الشرائح المختارة"/>
     <input type="range" dir="ltr" aria-label="موضع معاينة الاقتراح" min={0} max={p.duration} step={.1}
-      value={frame} onChange={e=>setTime(+e.target.value)}/>
+      value={frame} onChange={e=>{setPlaying(false);setTime(+e.target.value);}}/>
+    {animate&&<button type="button" onClick={()=>setPlaying(!playing)}>{playing?'إيقاف المعاينة':'تشغيل المعاينة'}</button>}
   </div>;
 }
 
-export function StoryboardAssistant({project,index,close,apply,pending,onDraft}:Props) {
+export function StoryboardAssistant({project,index,free,close,apply,pending,onDraft}:Props) {
   const [base]=useState(project);
   const original=index===undefined ? undefined : timeline(base)[index]?.shot;
   const [input,setInput]=useState<Brief>({title:base.sample?'':base.title,source:base.sample?'':base.source,
-    content:'',request:'',duration:original?.seconds ?? base.duration,style:slideStyleFor(base),aspect:base.aspect??'16:9',original});
+    content:free?base.storyboard?.text||'':'',request:'',duration:original?.seconds ?? base.duration,style:slideStyleFor(base),aspect:base.aspect??'16:9',original});
   const [models,setModels]=useState<StoryboardRoute[]>();
   const [chosen,choose]=useState('');
   const [waiting,wait]=useState(false);
@@ -81,6 +93,7 @@ export function StoryboardAssistant({project,index,close,apply,pending,onDraft}:
     Number.isInteger(input.duration) && input.duration>=(original ? 1 : 6) && input.duration<=90;
   async function accept() {
     if (!candidate || stale || !reviewed || waiting) return;
+    if(free){apply(candidate);return;}
     if (await confirmDialog({title:original?'استبدال المشهد الحالي؟':'تطبيق الشرائح المحددة؟',
       message:original?'سيتغيّر هذا المشهد فقط. يبقى توقيت المشروع والتعليق العام كما هما.':
         'ستحل الشرائح المحددة ونص التعليق محل المشاهد الحالية. تبقى مسارات الصوت المرفقة، فراجع توافقها مع التوقيت الجديد. يمكنك التراجع.',

@@ -23,7 +23,10 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   asset('movie.webm', ...['red','lime','blue'].flatMap(c=>['-f','lavfi','-i','color='+c+':s=160x90:d=1:r=25']),
     '-filter_complex','[0][1][2]concat=n=3:v=1:a=0','-c:v','libvpx','-g','10','-threads','2');
   const files = new Map();
-  for (const [name,type] of [['output.html','text/html'],['output.mjs','text/javascript'],['output.css','text/css']]) {
+  for(const name of ['mixTransition.mjs','mixEngine.mjs','mixScene.mjs','mixAudio.mjs','liveInputPlayer.mjs']){
+    files.set('/'+name,['text/javascript',await readFile(new URL(name,import.meta.url))]);
+  }
+  for (const [name,type] of [['output.html','text/html'],['output.mjs','text/javascript'],['model.mjs','text/javascript'],['output.css','text/css']]) {
     files.set('/'+name, [type, await readFile(new URL(name,import.meta.url))]);
   }
   for (const [key,name,type] of [['still','picture.png','image/png'],['music','bed.wav','audio/wav'],['movie','movie.webm','video/webm']]) {
@@ -76,6 +79,10 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
     // The transport closes its pipe immediately at STOP. Also collect the
     // final browser-only chunk so ffprobe can check a complete test file.
     window.MediaRecorder=class extends MediaRecorder {
+      start(sliceMs) {
+        window.lastRecorderSlice=sliceMs;
+        return super.start(sliceMs);
+      }
       constructor(...args) {
         super(...args);
         if (window.finishedClip) return;
@@ -86,6 +93,12 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
           resolve(Array.from(new Uint8Array(await file.arrayBuffer())));
         }));
       }
+    };
+    const requestFrame = CanvasCaptureMediaStreamTrack.prototype.requestFrame;
+    window.ticks = 0;
+    CanvasCaptureMediaStreamTrack.prototype.requestFrame = function() {
+      window.ticks++;
+      return requestFrame.call(this);
     };
     window.engine={
       onCommand: fn => { window.dispatchCommand=fn; },
@@ -121,9 +134,53 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   await wait(()=>window.latest?.state==='idle');
   assert.equal((await status()).muted,true);
   assert.deepEqual(await pixel(),[0,0,0]);
+  const nextStill=row('same-source');
+  await command('switch',{row:{...row('small-still'),scalePercent:50},following:[nextStill]});
+  await wait(()=>window.latest.currentId==='small-still' && window.latest.cueState==='ready');
+  assert.deepEqual(await pixel(500),[0,0,0]);
+  assert.ok((await pixel(620))[0]>200);
+  assert.deepEqual(await pixel(960,250),[0,0,0]);
+  const defaultCue=(await status()).cueToken;
+  await command('following',{rows:[{...nextStill,scaleMode:'fit',scalePercent:100}]});
+  assert.equal((await status()).cueToken,defaultCue,'explicit defaults preserve the prepared cut');
+  await command('following',{rows:[{...nextStill,scaleMode:'fill'}]});
+  await ready();
+  const filledCue=(await status()).cueToken;
+  assert.notEqual(filledCue,defaultCue);
+  await command('following',{rows:[{...nextStill,scaleMode:'fill',scalePercent:125}]});
+  await ready();
+  const enlargedCue=(await status()).cueToken;
+  assert.notEqual(enlargedCue,filledCue);
+  await command('take',{id:nextStill.id,cueToken:filledCue});
+  assert.equal((await status()).currentId,'small-still','a stale size cannot be taken');
+  assert.deepEqual(await pixel(500),[0,0,0]);
+  await command('take',{id:nextStill.id,cueToken:enlargedCue});
+  await wait(()=>window.latest.currentId==='same-source');
+  assert.ok((await pixel(5,10))[0]>200,'a 4:3 still covers the HD output');
+  await command('cue',{row:{...row('small-video','movie','video','hold',0,.7),scaleMode:'native',scalePercent:200}});
+  await ready();
+  assert.ok((await pixel(5,10))[0]>200,'cue leaves PGM unchanged');
+  await command('take',{id:'small-video',cueToken:(await status()).cueToken});
+  await wait(()=>window.latest.currentId==='small-video');
+  await held();
+  assert.deepEqual(await pixel(790),[0,0,0]);
+  assert.ok((await pixel(810))[0]>200,'native 160x90 video doubled to 320x180');
+  assert.deepEqual(await pixel(960,440),[0,0,0]);
+  await command('stop');
   // Only the explicit cue end mode or the operator's one-shot switch may
   // follow a manually prepared item. Recue invalidates the switch even when
   // the ID and source have not changed.
+  await command('switch',{row:row('station','still','image','cue',0,1),following:[row('planned')]});
+  await wait(()=>window.latest.currentId==='station' && window.latest.cueState==='ready');
+  await command('cue',{row:row('bulletin'),manualTake:true});
+  await ready();
+  assert.equal((await status()).autoTake,false);
+  await held();
+  assert.equal((await status()).currentId,'station');
+  assert.equal((await status()).cueId,'bulletin');
+  await command('take',{id:'bulletin',cueToken:(await status()).cueToken});
+  await wait(()=>window.latest.currentId==='bulletin');
+  await command('stop');
   await command('switch',{row:row('start','still','image','cue',0,.55),following:[row('planned')]});
   await wait(()=>window.latest.currentId==='start');
   await command('cue',{row:row('live-update')});
@@ -147,7 +204,7 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   await wait(()=>window.latest.currentId==='manual-once');
   await command('stop');
   await command('switch',{row:{...row('first-slot','still','image','next',0,.65),scheduledId:'event'},
-    following:[{...row('last-slot','still','image','hold',0,.45),scheduledId:'event'}]});
+    following:[{...row('last-slot','still','image','hold',0,.45),scheduledId:'event',scaleMode:'native'}]});
   await wait(()=>window.latest.currentId==='first-slot' && window.latest.cueState==='ready');
   await command('following',{rows:[row('outside')]});
   await bind(false);
@@ -156,6 +213,8 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   await held();
   assert.equal((await status()).cueId,null);
   assert.equal((await status()).currentId,'last-slot');
+  assert.deepEqual(await pixel(870),[0,0,0]);
+  assert.ok((await pixel(890))[0]>200);
   await command('stop');
   await command('switch',{row:row('scheduled','still','image','next',0,.65),following:[row('automatic')]});
   await wait(()=>window.latest.currentId==='scheduled' && window.latest.cueState==='ready');
@@ -194,7 +253,8 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   assert.ok((await pixel())[1]>200,'hold final green frame before blue');
   assert.equal((await status()).position,2);
   for (const bad of [row('bad','corrupt','video'), {...row('missing'),src:''}, {...row('external'),src:'https://invalid.example/media/test'},
-    row('bounds','movie','video','hold',4,8), row('range','movie','video','hold',1,1)]) {
+    row('bounds','movie','video','hold',4,8), row('range','movie','video','hold',1,1),
+    {...row('bad-size'),scalePercent:401}, {...row('bad-mode'),scaleMode:'zoom'}]) {
     await command('switch',{row:bad});
     await wait(()=>window.latest.cueState==='error');
     assert.ok((await status()).message);
@@ -220,8 +280,10 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   assert.equal((await status()).currentId,'stop-here');
   assert.ok((await pixel())[0]>200);
   assert.deepEqual(await pixel(0,540),[0,0,0]);
-  await command('switch',{row:row('move','movie','video','loop',.1,2.7)});
+  await command('switch',{row:{...row('move','movie','video','loop',.1,2.7),scalePercent:50}});
   await wait(()=>window.latest.currentId==='move');
+  assert.deepEqual(await pixel(460),[0,0,0]);
+  assert.ok(Math.max(...await pixel(500))>200,'looping video at half frame size');
   await command('mix',{mainGain:.4,bedGain:.2});
   await command('mute',{value:false});
   await command('bed',{src:base+'/media/music'});
@@ -230,11 +292,14 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   assert.equal((await status()).mix.mainGain,.4);
   assert.equal((await status()).mix.bedGain,.2);
   assert.equal(chunks.length,0);
-  await command('stream',{value:true,session:'demo'});
+  await command('stream',{value:true,session:'demo',lowLatency:true});
+  assert.equal(await page.evaluate(()=>window.lastRecorderSlice),80);
   await sleep(1100);
   await command('mute',{value:true});
   await sleep(950);
   await page.screenshot({path:join(dir,'mixed.png')});
+  assert.deepEqual(await pixel(460),[0,0,0]);
+  assert.ok((await pixel(1680,120))[0]>200,'logo remains at full size outside the reduced picture');
   assert.match((await status()).thumbnail,/^data:image\/jpeg;base64,/);
   const thumbnail = await page.evaluate(async () => {
     const image=new Image();
@@ -249,7 +314,10 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   assert.deepEqual(thumbnail.slice(0,2),[320,180]);
   assert.ok(thumbnail[2]>180 && thumbnail[3]<70,'logo is included in the program thumbnail');
   await command('stream',{value:false,session:'demo'});
+  const ticks = await page.evaluate(()=>window.ticks);
+  assert.ok(ticks>=25,'the program clock drives frame capture for NDI');
   await sleep(350);
+  assert.equal(await page.evaluate(()=>window.ticks),ticks,'no capture after stopping');
   assert.ok(chunks.length>=3,'recording chunks delivered');
   const clip=join(dir,'mixed.webm');
   const complete=Buffer.from(await page.evaluate(()=>window.finishedClip));
@@ -278,19 +346,22 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   assert.equal((await status()).mix.bedSrc,'');
   assert.equal((await status()).mix.overlay.visible,true);
   await command('stream',{value:true,session:'reject'});
+  assert.equal(await page.evaluate(()=>window.lastRecorderSlice),200);
   await wait(()=>window.latest.message?.includes('التسجيل'));
   const initial=await transport.request({action:'start',mode:'test',confirm:true});
   assert.equal(initial.state,'starting');
   await sleep(1150);
   assert.ok(await page.evaluate(()=>window.events.filter(event=>performance.now()-event.at<=1100).length>=4),
     'engine heartbeat continues when holding a static image');
-  await command('switch',{row:row('move','movie','video','loop',.1,2.7)});
+  await command('switch',{row:{...row('move','movie','video','loop',.1,2.7),scaleMode:'native',scalePercent:300}});
   await wait(()=>window.latest.currentId==='move');
   const deadline=Date.now()+9500;
   while (Date.now()<deadline && (progress.at(-1)?.frames||0)<50 && progress.at(-1)?.state!=='error') await sleep(100);
   const sent=progress.filter(event=>event.state==='sending');
   assert.ok(sent.length>=2 && sent.at(-1).frames>=50,JSON.stringify(progress));
   assert.ok(sent.every((event,i)=>!i || event.frames>sent[i-1].frames));
+  assert.deepEqual(await pixel(710),[0,0,0]);
+  assert.ok(Math.max(...await pixel(730))>200,'the null sink captures the 480px-wide native zoom');
   assert.equal((await transport.request({action:'stop'})).state,'off');
   assert.equal((await status()).currentId,'move');
   console.log('FFmpeg null sink progress',sent.map(event=>event.frames));
@@ -305,6 +376,32 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   assert.equal(stopped.mix.overlay.visible,false);
   assert.equal(stopped.mix.bedSrc,'');
   assert.deepEqual(await pixel(),[0,0,0]);
+  // Dissolve two different framings of the same file. A fresh CUE shares
+  // neither the outgoing decoder nor the scene preview.
+  const fade={kind:'dissolve',frames:16,audio:'link',audioFrames:16};
+  await command('switch',{row:{...row('wide','still','image','next',0,2),scalePercent:50},
+    following:[{...row('full','still','image','hold',0,3),transition:fade}]});
+  await wait(()=>window.latest.currentId==='wide'&&window.latest.cueState==='ready');
+  await wait(()=>window.latest.currentId==='full'&&window.latest.transitionActive);
+  await wait(()=>{const x=document.querySelector('canvas').getContext('2d').getImageData(500,540,1,1).data[0];
+    return x>10 && x<242;});
+  await wait(()=>!window.latest.transitionActive);
+  assert.ok((await pixel(500))[0]>240);
+  const rev=(await status()).mixer.revision;
+  const scene={name:'synthetic',layers:[{source:'program',x:400,y:400,w:300,h:300}],background:'#0000ff'};
+  await command('sceneTake',{scene,revision:rev,transition:fade,manual:true});
+  await command('sceneFader',{revision:rev,value:.5});
+  await wait(()=>window.latest.mixer.progress===.5);
+  const half=await pixel();
+  assert.ok(half[0]>90 && half[2]>90,JSON.stringify(half));
+  await command('sceneFader',{revision:rev,value:1});
+  await wait(()=>window.latest.mixer.owned);
+  assert.ok((await pixel())[2]>240);
+  await command('sceneTake',{scene:null,revision:rev,transition:fade});
+  assert.ok((await status()).mixer.owned,'stale TAKE must not return to playlist');
+  await command('sceneTake',{scene:null,revision:rev+1,transition:{...fade,kind:'cut'}});
+  assert.ok((await pixel())[0]>240);
+  await command('stop');
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
   console.log('Local fixture and recording:',dir);

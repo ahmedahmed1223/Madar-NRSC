@@ -20,6 +20,7 @@ namespace MadarPrompter
         private readonly Thread accept;
         private readonly Controller controller;
         private readonly DisplayPrefs display;
+        internal readonly string PreferencesDirectory;
         internal string Language { get { return display.Language; } }
         internal bool SwitchLanguage() { return display.SetLanguage(Language == "ar" ? "en" : "ar") == 200; }
         private readonly string authority, prefix;
@@ -44,6 +45,7 @@ namespace MadarPrompter
         internal LocalHost(Controller state, string preferencesDirectory)
         {
             controller = state;
+            PreferencesDirectory = preferencesDirectory;
             display = new DisplayPrefs(preferencesDirectory);
             byte[] token = new byte[24];
             using (var random = RandomNumberGenerator.Create()) random.GetBytes(token);

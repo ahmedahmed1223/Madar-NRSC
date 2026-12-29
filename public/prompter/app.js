@@ -263,6 +263,13 @@
     ["تعذّر تحديث الأخبار التالية. بقي النص كما هو.", "Could not refresh upcoming stories. The script is unchanged."],
     ["تغيّرت النسخة المفتوحة. لم تُحدّث الأخبار التالية.", "The open copy changed. Upcoming stories were not updated."],
     ["كنترول ويندوز", "Windows controller"],
+    ["بانتظار التشغيل", "Waiting for Playout"],
+    ["تحقّق من النشرة", "Check bulletin"],
+    ["المتابعة معلّقة", "Follow on hold"],
+    ["متابعة التشغيل", "Following Playout"],
+    ["الفقرة غير متاحة", "Story unavailable"],
+    ["جاهز للمتابعة", "Ready to follow"],
+    ["أوقف متابعة الفقرات في ويندوز لاستخدام الانتقال التلقائي.", "Turn off Follow stories in Windows to use automatic advance."],
     ["عاد الاتصال. توقّفت القراءة لحماية موضعك. اضغط تشغيل للمتابعة.", "Reconnected. Scrolling paused to keep your place. Select Play to continue."],
     ["انقطع كنترول ويندوز", "Windows controller disconnected"],
     ["نُسخ معرّف الجلسة.", "Session ID copied."],
@@ -440,6 +447,65 @@
   }
   // Only a successful bulletin import establishes a refresh source. It never travels in a script.
   let bulletinSource = null, refreshRequest = null;
+  // The native app alone can enable Playout. The clock carries identifiers,
+  // never copy, scroll positions, credentials or a request to unblank.
+  let studioCopy, studioCursor, studioStatus, studioArmed = false;
+  const studioAdvance = () => Boolean(studioCopy && studioStatus);
+  const studioId = value => typeof value === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
+  function identifyCopy(raw, items, selection) {
+    const ids = [raw.showId,raw.bulletinId,raw.id].filter(id => id !== undefined);
+    if (!selection && (!studioId(ids[0]) || ids.some(id => id !== ids[0]))) return;
+    const stories = new Map();
+    for (const [i,row] of items.entries()) {
+      if (!studioId(row.id) || stories.has(row.id)) return;
+      stories.set(row.id,i);
+    }
+    return { showId:selection ? undefined : ids[0], selection, stories };
+  }
+  function releaseStudio() {
+    studioArmed = false;
+    studioCursor = null;
+  }
+  function followStudio(frame) {
+    if (!frame || !studioCopy || remote || screenId || closing) {
+      releaseStudio();
+      return frame === undefined ? undefined : !frame ? "offline" : "script";
+    }
+    if (!Number.isSafeInteger(frame.link) || !/^[a-f0-9]{32}$/.test(frame.session) ||
+        !/^\d{1,19}$/.test(frame.take) || !/^\d{1,19}$/.test(frame.sequence) ||
+        !["idle","paused","held","playing"].includes(frame.state)) {
+      releaseStudio();
+      return "offline";
+    }
+    const prior = studioCursor;
+    const same = prior && prior.link === frame.link && prior.session === frame.session;
+    if (same && (BigInt(frame.take) < BigInt(prior.take) || BigInt(frame.sequence) < BigInt(prior.sequence))) {
+      releaseStudio();
+      return "offline";
+    }
+    // Consume every take, even those ignored while paused or in another
+    // bulletin. A reconnect, new session or user action always re-baselines.
+    studioCursor = frame;
+    const matches = studioCopy.selection ? frame.selection === studioCopy.selection : frame.showId === studioCopy.showId;
+    if (!matches && !(frame.state === "idle" && frame.showId === "")) {
+      studioArmed = false;
+      return "script";
+    }
+    if (!same) studioArmed = false;
+    if (blank || settings.manual) studioArmed = false;
+    else if (playing) studioArmed = true;
+    if (!studioArmed) return "manual";
+    if (frame.state !== "playing") return "waiting";
+    const dest = studioCopy.stories.get(frame.storyId);
+    if (dest === undefined || !narration(data.items[dest].text)) return "story";
+    if (same && BigInt(frame.sequence) > BigInt(prior.sequence) && BigInt(frame.take) > BigInt(prior.take)) {
+      command("select",dest);
+      command("play");
+      studioCursor = frame;
+      studioArmed = playing;
+    }
+    return "ready";
+  }
   let data = null,
     count = 0,
     lines = [],
@@ -690,7 +756,8 @@
     $("prev").disabled = locked || !index;
     $("next").disabled = locked || index >= data.items.length - 1;
     for (const key of ["restart", "up", "down", "speed", "blank", "advance"]) $(key).disabled = locked;
-    $("advance").disabled = locked || manual;
+    $("advance").disabled = locked || manual || studioAdvance();
+    $("advance").parentElement.title = studioAdvance() ? tr("أوقف متابعة الفقرات في ويندوز لاستخدام الانتقال التلقائي.") : "";
     for (const key of ["toggle", "seek"]) $(key).disabled = locked || !count || blank;
     $("open").disabled = follower();
     $("chooseMadar").hidden = !data || fileMode;
@@ -751,6 +818,8 @@
   }
   function load(raw, local = true, source = null) {
     const script = validate(raw);
+    releaseStudio();
+    studioCopy = portable && local && !screenId ? identifyCopy(source || raw,script.items,source?.selection) : undefined;
     refreshRequest?.abort();
     refreshRequest = null;
     bulletinSource = source;
@@ -793,6 +862,7 @@
     }
     // Recheck the combined copy against the normal limits. Never rebuild the running paper or reset the clock.
     data = validate({ ...data, active: index, items: [...prefix, ...tail] });
+    if (portable) studioCopy = identifyCopy(bulletinSource,data.items,bulletinSource.selection);
     scriptNumber++;
     buildLists();
     controls();
@@ -817,6 +887,7 @@
   }
   function setMotion(manual) {
     if (follower() || settings.manual === manual) return;
+    releaseStudio();
     settings.manual = manual;
     playing = false;
     remember({manual});
@@ -842,6 +913,7 @@
     if (action === "manual" || action === "auto") return setMotion(action === "manual");
     if (action === "fontUp" || action === "fontDown") return resizeText(action === "fontUp" ? 4 : -4);
     if (!data || follower()) return;
+    if (!["speed","faster","slower"].includes(action)) releaseStudio();
     if (action === "lineUp" || action === "lineDown") {
       if (blank) return;
       value = linePosition(action === "lineUp" ? -1 : 1);
@@ -879,7 +951,7 @@
       const progressed = word + (Math.max(0, now - tick) * wpm) / 60000;
       word = Math.min(count, progressed);
       if (word >= count) {
-        if (!follower() && settings.advance && index + 1 < data.items.length) {
+        if (!follower() && !studioAdvance() && settings.advance && index + 1 < data.items.length) {
           const carry = Math.min(progressed - count, wpm / 60);
           setStory(index + 1);
           word = Math.min(count, carry);
@@ -1401,6 +1473,8 @@
     }
   }
   function desktop() {
+    const studioLabels = {offline:"بانتظار التشغيل",script:"تحقّق من النشرة",manual:"المتابعة معلّقة",
+      ready:"متابعة التشغيل",story:"الفقرة غير متاحة",waiting:"جاهز للمتابعة"};
     const client = crypto.randomUUID();
     let ack = 0, saving = false, pending, saveTimer, interrupted = false;
     let connected = false;
@@ -1478,7 +1552,7 @@
     async function poll() {
       const started = clock();
       const payload = JSON.stringify({ client, ack, playing, blank, wpm, manual: settings.manual,
-        title: data ? storyName(index) : "", selection: bulletinSource?.selection });
+        title: data ? storyName(index) : "", selection: bulletinSource?.selection, studio:studioStatus });
       const request = timeout => fetch("./control", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: payload, signal: AbortSignal.timeout(timeout), redirect: "error"
@@ -1497,6 +1571,7 @@
       // Wait for each response before scheduling the next poll.
       let delay = 300;
       try {
+        const started = clock();
         const r = await poll();
         if (r.status === 409) {
           command("pause");
@@ -1512,7 +1587,8 @@
           flush();
         }
         if (!changingLanguage) setLanguage(r.headers.get("X-Prompter-Language"));
-        for (const entry of (await r.json()).commands) {
+        const reply = await r.json();
+        for (const entry of reply.commands) {
           if (!Number.isSafeInteger(entry.id) || entry.id <= ack) continue;
           if (entry.action === "load") {
             try {
@@ -1539,13 +1615,17 @@
           } else command(entry.action);
           ack = entry.id;
         }
-        netLabel(tr("كنترول ويندوز"));
+        const linked = studioAdvance();
+        studioStatus = followStudio(clock()-started > 500 && reply.studio ? null : reply.studio);
+        if (linked !== studioAdvance()) controls();
+        netLabel(studioStatus ? tr(studioLabels[studioStatus]) : tr("كنترول ويندوز"));
         if (interrupted) {
           interrupted=false;
           if (!playing) notice(tr("عاد الاتصال. توقّفت القراءة لحماية موضعك. اضغط تشغيل للمتابعة."));
         }
         delay = 100;
       } catch {
+        releaseStudio();
         if (playing) {
           interrupted=true;
           command("pause");
@@ -1674,7 +1754,7 @@
       if (!data) return;
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ ...data, active: index })], { type: "application/json" }),
+        new Blob([JSON.stringify({ ...data, active: index, showId:studioCopy?.showId })], { type: "application/json" }),
       );
       a.download = "Madar.prompter.json";
       a.click();

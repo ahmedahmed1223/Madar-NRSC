@@ -4,14 +4,15 @@ import { expect, it } from 'vitest';
 import { WorkLogPermissionFields } from '../../src/components/users/WorkLogPermissionFields';
 import { workLogActions } from '../../src/components/tasks/workLogActions';
 
-it('shows all five work-log choices and preserves independent role settings', () => {
+it('shows all six work-log choices and preserves independent role settings', () => {
   const render = (locked: boolean) => renderToStaticMarkup(React.createElement(WorkLogPermissionFields, {
     value: ['news.create', '!workLog.approve', 'workLog.return'], onChange() {}, locked, can: key => key !== 'workLog.approve',
   }));
   const html = render(false);
   expect(html).toContain('صلاحيات سجل العمل');
-  expect(html.match(/<select/g)).toHaveLength(5);
-  expect(html.match(/selected="">حسب الدور/g)).toHaveLength(3);
+  expect(html).toContain('حذف الإنجازات المكررة');
+  expect(html.match(/<select/g)).toHaveLength(6);
+  expect(html.match(/selected="">حسب الدور/g)).toHaveLength(4);
   expect(html.match(/selected="">سماح/g)).toHaveLength(1);
   expect(html.match(/selected="">منع/g)).toHaveLength(1);
   expect(render(true)).toContain('disabled=""');

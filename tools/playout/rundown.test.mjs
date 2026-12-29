@@ -36,6 +36,22 @@ test('the CG bulletin title works with an explicit playout section only', () => 
   assert.equal(result.rows[0].mediaName, '');
 });
 
+test('only explicit, unambiguous bulletin IDs connect a local story to studio followers', () => {
+  const row = (data) => parseRundown(JSON.stringify({title:'نشرة',playout:[clip],...data})).rows[0];
+  const sync = {showId:'edition-2',storyId:'s1'};
+  assert.deepEqual(row({bulletinId:'edition-2'}).sync,sync);
+  assert.deepEqual(row({showId:'edition-2'}).sync,sync);
+  assert.deepEqual(row({playout:{showId:'edition-2',items:[clip]}}).sync,sync);
+  for(const data of [{}, {showId:'../other'}, {showId:3}, {showId:'x'.repeat(129)},
+    {showId:'edition-2',bulletinId:'edition-3'}, {showId:'edition-2',kind:'episode'},
+    {showId:'edition-2',kind:'EPISODE'}, {showId:'edition-2',episodeId:'edition-2'},
+    {playout:{showId:'edition-2',kind:'episode',items:[clip]}},
+    {showId:'edition-2',playout:[{...clip,id:''}]}, {showId:'edition-2',playout:[{...clip,id:'x'.repeat(129)}]},
+    {playout:[{...clip,sync,source:{kind:'bulletin',id:'edition-2'}}]}]) {
+    assert(!Object.hasOwn(row(data),'sync'));
+  }
+});
+
 test('playout API items retain compound IDs, ignoring download authority and rejecting prompter or mixed rows', () => {
   const data = { title: 'حلقة', kind: 'episode', items: [{
     id: 'intro:asset-1', title: 'فاصل', mediaName: 'فاصل.mov', kind: 'video', duration: 20,

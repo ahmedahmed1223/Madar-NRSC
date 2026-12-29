@@ -25,8 +25,8 @@ export function slideStyleFor(p: Project): SlideStyle {
 
 // Keep explicit shot instructions intact. Split prose at a sentence, then clause,
 // then word boundary. A date/speaker remains attached to every part of its copy.
-function splitLine(line:string, target:number) {
-  const separator = line.indexOf('|');
+function splitLine(line:string, target:number, literal:boolean) {
+  const separator = literal ? -1 : line.indexOf('|');
   if (separator === 0 || separator > 96 || line.indexOf('|',separator+1) >= 0) {
     if (line.length > 300) throw Error('قسّم المشهد المنسّق إلى أسطر لا يتجاوز كل منها ٣٠٠ حرف.');
     return [line];
@@ -54,12 +54,12 @@ function splitLine(line:string, target:number) {
   return lines;
 }
 
-export function splitSlideLines(text:string): string[] {
+export function splitSlideLines(text:string,literal=false): string[] {
   if (!text.trim() || text.length > 6000) throw Error('اكتب مادة من حرف واحد إلى ٦٠٠٠ حرف.');
   const lines = text.trim().split(/\r?\n/u).map(l => l.trim()).filter(Boolean);
   // Leave room for the automatic opening shot in the 24-shot project.
   for (const target of [145,205,270,300]) {
-    const result = lines.flatMap(line => splitLine(line,target));
+    const result = lines.flatMap(line => splitLine(line,target,literal));
     if (result.length <= 23) return result;
   }
   throw Error('قسّم المادة إلى أكثر من فيديو. الحدّ ٢٣ مشهدًا مع مشهد افتتاح إضافي.');

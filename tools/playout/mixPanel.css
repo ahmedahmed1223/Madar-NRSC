@@ -1,0 +1,21 @@
+.fxTag{font:600 11px Plex,sans-serif;color:var(--aqua);letter-spacing:.25px}
+#transitionTool {height:25px;padding:0 7px;margin-inline:4px;font:600 12px/1.1 Plex,sans-serif;direction:ltr}
+#transitionTool.setFx {border-color:var(--aqua);color:var(--aqua)}
+#mix {grid-template-rows:auto minmax(min-content,1fr);align-content:start}
+#mixTabs,#mixAction,#mixScenes,#mixInputs,#mixChannels {grid-column:1/-1;min-width:0}
+#mixTabs,#mixAction,.fxFields {display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#mixTabs {border-bottom:1px solid var(--line);padding-bottom:7px}
+#mixTabs button,#mixAction button {min-height:30px;height:30px;padding:0 12px}
+#mixTabs [aria-pressed=true],#autoScene {color:var(--aqua);border-color:var(--aqua);background:color-mix(in srgb,var(--aqua) 10%,var(--panel))}
+#mixTally {color:var(--soft);margin-inline-start:auto;max-width:28%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#mixTally.owned,#cutScene {color:var(--red);border-color:var(--red)}
+#mix:has(#mixAction:not([hidden])) {grid-template-rows:auto auto minmax(min-content,1fr)}
+#mixAction {align-items:flex-end}
+#mix #mixAction label,.fxFields label {font-size:12px;gap:2px;display:flex;flex-direction:column;color:var(--soft);min-width:0}
+#mixAction input,#mixAction select,.fxFields input,.fxFields select {height:30px;font-size:14px;width:auto;max-width:145px;min-width:0;color:var(--ink)}
+#mixAction input[type=number],.fxFields input[type=number]{width:65px}
+#mixAction #sceneLever {width:auto;min-width:98px;flex:1;height:30px;accent-color:var(--aqua)}
+.fxFields {align-items:end}
+.durationFx {align-self:end;line-height:30px;color:var(--aqua);font-size:13px;min-width:55px}
+#fxHint {color:var(--soft);max-width:52ch}
+@media(max-width:1180px){#quickBar #locators>span {display:none}#mixAction select {max-width:120px}#mixTabs button {padding-inline:8px}}

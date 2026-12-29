@@ -9,8 +9,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Madar Studio Setup")]
 [assembly: AssemblyCompany("Madar")]
-[assembly: AssemblyVersion("10.5.0.0")]
-[assembly: AssemblyFileVersion("10.5.0.0")]
+[assembly: AssemblyVersion(MadarStudioSetup.Package.Version + ".0")]
+[assembly: AssemblyFileVersion(MadarStudioSetup.Package.Version + ".0")]
 
 namespace MadarStudioSetup
 {
@@ -123,8 +123,8 @@ namespace MadarStudioSetup
             RightToLeft = en ? RightToLeft.No : RightToLeft.Yes;
             RightToLeftLayout = !en;
             language.Text = en ? "العربية" : "English";
-            intro.Text = T("اختر تطبيقات حسابك. ستجدها في «ابدأ» ضمن Madar Studio 10.5.0",
-                "Choose apps for this user. Find them in Start under Madar Studio 10.5.0.");
+            intro.Text = T("اختر تطبيقات حسابك. ستجدها في «ابدأ» ضمن Madar Studio " + Package.Version,
+                "Choose apps for this user. Find them in Start under Madar Studio " + Package.Version + ".");
             choices[0].Text = T("تشغيل الفيديو  ·  Madar Playout", "Madar Playout  ·  Video playback");
             choices[1].Text = T("كنترول الجرافيك والمحرّر  ·  Madar Graphics + OGraf", "Madar Graphics + OGraf  ·  Controller and editor");
             choices[2].Text = T("الملقّن  ·  Madar Prompter", "Madar Prompter  ·  Presenter scripts");
@@ -134,7 +134,7 @@ namespace MadarStudioSetup
                 "For offline setup, put original release ZIPs beside this file. Each archive is verified before extraction.");
             remove.Text = T("للإزالة، أغلق التطبيق واحذف اختصاراته ومجلّده فقط. تبقى إعداداتك محفوظة.",
                 "To remove an app, close it and delete its Start shortcuts and its own folder below. Your settings remain.") +
-                Environment.NewLine + "\u200e" + @"%LOCALAPPDATA%\Programs\Madar Studio\10.5.0";
+                Environment.NewLine + "\u200e" + @"%LOCALAPPDATA%\Programs\Madar Studio\" + Package.Version;
             start.Text = T("تثبيت المحدد", "Install selected");
             close.Text = T("إغلاق", "Close");
             meter.AccessibleName = T("تقدّم التثبيت", "Installation progress");

@@ -3,7 +3,7 @@ import { Download, Image as Picture, Sparkles, Trash2, X } from 'lucide-react';
 import { dataStore } from '../../services/dataStore';
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
-import { aiImageModels, aiImageReferenceChars } from '../../shared/aiImageModels';
+import { aiImageModels, aiImageReferenceChars, aiImagePromptLimit } from '../../shared/aiImageModels';
 import { download } from './transport';
 import { pixels } from './mapImage';
 import { drawPoster } from './posterCanvas';
@@ -19,7 +19,7 @@ const shapes = { '1:1':1080, '4:5':1350, '9:16':1920 };
 const empty = {title:'',body:'',source:'',description:''};
 type Review = {requestKey:string;confirmation:string;maximum?:string};
 
-export function PosterStudio({userId,onDirty}:{userId:string;onDirty:(value:boolean)=>void}) {
+export function PosterStudio({userId,onDirty,free=false,onBusy}:{userId:string;onDirty:(value:boolean)=>void;free?:boolean;onBusy?:(value:boolean)=>void}) {
   const [copy,edit]=useState(empty);
   const [aspect,size]=useState<keyof typeof shapes>('1:1');
   const [layout,style]=useState<'cover'|'split'|'type'>('cover');
@@ -42,12 +42,14 @@ export function PosterStudio({userId,onDirty}:{userId:string;onDirty:(value:bool
   const current=useRef<AbortController | null>(null);
   const selected=models.find(m=>key(m)===choice) ?? (choice===undefined ? models[0] : undefined);
   const text=!!(copy.title.trim() || copy.body.trim());
+  const canGenerate=free ? !!copy.description.trim() : text;
   const dirty=!!(reference || art || revision || instruction || font!==fontStacks.madar || Object.values(copy).some(Boolean));
   const height=shapes[aspect];
   const source=art ?? reference;
   const photo=revision ?? source;
   const visible=text || !!photo;
   useEffect(()=>{onDirty(dirty || working);},[onDirty,dirty,working]);
+  useEffect(()=>{onBusy?.(working);},[working,onBusy]);
   useEffect(()=>{
     const request=new AbortController();
     const scope=dataStore.foregroundScope(userId);
@@ -105,10 +107,10 @@ export function PosterStudio({userId,onDirty}:{userId:string;onDirty:(value:bool
     });
   }
   function generate() {
-    if(!selected || (editing ? !source || !instruction.trim() || !selected.reference : !text)) return;
+    if(!selected || (editing ? !source || !instruction.trim() || !selected.reference : !canGenerate)) return;
     const {provider,model}=selected;
     void run(async(signal,check)=>{
-      const prompt=editing ? instruction.trim() : 'صمّم خلفية لمنشور إخباري بلا حروف أو شعارات، واترك مساحة هادئة للنص.\n'+
+      const prompt=editing ? instruction.trim() : free ? copy.description.trim() : 'صمّم خلفية لمنشور إخباري بلا حروف أو شعارات، واترك مساحة هادئة للنص.\n'+
         (copy.description.trim() || [copy.title,copy.body].join('\n').trim());
       const upload=editing ? source : share && selected.reference ? reference : undefined;
       const image=upload?.toDataURL('image/jpeg',.82);
@@ -121,13 +123,13 @@ export function PosterStudio({userId,onDirty}:{userId:string;onDirty:(value:bool
       if(!await confirmDialog({title:'إرسال إلى '+label(selected)+'؟',message:[
         provider+' · '+model+' · '+aspect, prompt, !image?'لن تُرسل أي صورة.':editing && art?'ستُرسل آخر خلفية معتمدة مع الوصف.':'ستُرسل الصورة المرجعية مع الوصف.',
         review.maximum?'سقف الحجز '+review.maximum+' USD':'قد يفرض المزوّد رسومًا على هذا الطلب.',
-        editing ? 'ستراجع التعديل قبل اعتماده.' : art?'ستحل النتيجة الجديدة محل الخلفية المولّدة.':'',
+        editing || free ? 'ستراجع النتيجة قبل اعتمادها.' : art?'ستحل النتيجة الجديدة محل الخلفية المولّدة.':'',
       ].join('\n'),confirmLabel:'توليد الصورة',focusCancel:true})) return;
       check();
       const result=await send<{image:string}>({action:'generate',consent:true,requestKey:review.requestKey,confirmation:review.confirmation});
       check();
       const photo=await pixels(Uint8Array.from(atob(result.image.split(',')[1]),c=>c.charCodeAt(0)),false,1920);
-      check();if(editing) propose(photo);else apply(photo);
+      check();if(editing || free) propose(photo);else apply(photo);
     });
   }
   async function clear() {
@@ -135,17 +137,25 @@ export function PosterStudio({userId,onDirty}:{userId:string;onDirty:(value:bool
     edit(empty);apply(undefined);attach(undefined);allow(false);report('');style('cover');size('1:1');tint('#19d4b8');
     modify(false);instruct('');propose(undefined);chooseFont(fontStacks.madar);reset(v=>v+1);
   }
-  return <section aria-label="تصميم منشور" className="ag-poster">
+  const layers=<>
+    <label>عنوان المنشور<input maxLength={100} placeholder="اكتب عنوانًا قصيرًا" value={copy.title} onChange={e=>edit({...copy,title:e.target.value})}/></label>
+    <label>نص المنشور<textarea rows={3} maxLength={320} value={copy.body} placeholder="الفكرة التي تريد إبرازها" onChange={e=>edit({...copy,body:e.target.value})}/></label>
+    <label>المصدر أو التوقيع<input maxLength={56} value={copy.source} onChange={e=>edit({...copy,source:e.target.value})}/></label>
+    <PosterFonts key={serial} reference={reference} value={font} change={chooseFont}/>
+  </>;
+  return <section aria-label={free?'صورة من وصف':'تصميم منشور'} className="ag-poster">
     <div className="ag-panel">
-      <h2><Picture size={18}/>تصميم منشور
+      <h2><Picture size={18}/>{free?'صورة من وصف':'تصميم منشور'}
         <button type="button" className="ag-see" disabled={!visible} onClick={e=>e.currentTarget.closest('section')?.lastElementChild?.scrollIntoView({block:'center'})}>معاينة</button>
         <button type="button" disabled={working||!dirty} aria-label="مسح المسودة" title="مسح المسودة" onClick={clear}><Trash2 size={16}/></button>
       </h2>
       <fieldset className="ag-body" disabled={working||!!revision}>
-        <label>عنوان المنشور<input maxLength={100} placeholder="اكتب عنوانًا قصيرًا" value={copy.title} onChange={e=>edit({...copy,title:e.target.value})}/></label>
-        <label>نص المنشور<textarea rows={3} maxLength={320} value={copy.body} placeholder="الفكرة التي تريد إبرازها" onChange={e=>edit({...copy,body:e.target.value})}/></label>
-        <label>المصدر أو التوقيع<input maxLength={56} value={copy.source} onChange={e=>edit({...copy,source:e.target.value})}/></label>
-        <PosterFonts key={serial} reference={reference} value={font} change={chooseFont}/>
+        {free ? <>
+          {!editing && <label>صِف الصورة التي تريدها<textarea rows={4} maxLength={aiImagePromptLimit}
+            placeholder="مثلاً، ميناء عند الفجر بألوان مائية ومساحة هادئة للعنوان"
+            value={copy.description} onChange={e=>edit({...copy,description:e.target.value})}/></label>}
+          <details className="ag-free-layers"><summary>طبقة نص قابلة للتعديل</summary>{layers}</details>
+        </> : layers}
         <div className="ag-row">
           <label>التكوين<select value={layout} onChange={e=>style(e.target.value as typeof layout)}>
             <option value="cover">غلاف</option><option value="split">صورة ونص</option><option value="type">اقتباس</option>
@@ -177,12 +187,13 @@ export function PosterStudio({userId,onDirty}:{userId:string;onDirty:(value:bool
           <small>بعد التأكيد ستُرسل {art?'آخر خلفية معتمدة':'الصورة المرجعية'} والوصف دون طبقة النص.</small>
           <button type="button" disabled={!instruction.trim()} onClick={generate}><Sparkles size={16}/>معاينة التعديل</button>
         </> : selected && <>
-          <label>وصف الخلفية<textarea rows={2} maxLength={1600} value={copy.description} placeholder="اتركه فارغًا لاستخدام عنوان المنشور ونصه"
-            onChange={e=>edit({...copy,description:e.target.value})}/></label>
+          {!free && <label>وصف الخلفية<textarea rows={2} maxLength={1600} value={copy.description} placeholder="اتركه فارغًا لاستخدام عنوان المنشور ونصه"
+            onChange={e=>edit({...copy,description:e.target.value})}/></label>}
           {reference && (selected.reference ? <label className="ag-check"><input type="checkbox" checked={share}
             onChange={e=>allow(e.target.checked)}/>إرسال الصورة المرجعية إلى المزوّد عند التوليد</label> : <small>تسمح السياسة باستخدام المرجع محليًا فقط.</small>)}
-          <button type="button" disabled={!text} onClick={generate}><Sparkles size={16}/>توليد الخلفية</button>
+          <button className={free?'ag-primary':undefined} type="button" disabled={!canGenerate} onClick={generate}><Sparkles size={16}/>{free?'مراجعة طلب الصورة':'توليد الخلفية'}</button>
         </>}
+        {free&&!selected&&<small>التصميم محلي. أضف صورة ونصًا أو اختر نموذجًا متاحًا لتوليد الصورة من الوصف.</small>}
       </fieldset>
       {working && <div className="ag-row" role="status">جارٍ تجهيز الصورة… <button type="button" onClick={()=>current.current?.abort()}>إيقاف</button></div>}
       {error && <p role="alert">{error}</p>}
@@ -194,12 +205,12 @@ export function PosterStudio({userId,onDirty}:{userId:string;onDirty:(value:bool
         }}><Download size={16}/>تنزيل PNG</button>
       </h2>
       {revision && <div className="ag-row ag-compare">
-        <button type="button" className="ag-primary" disabled={!ready} onClick={()=>{apply(revision);propose(undefined);instruct('');}}>اعتماد التعديل</button>
-        <button type="button" onClick={()=>propose(undefined)}>تجاهل التعديل</button>
+        <button type="button" className="ag-primary" disabled={!ready} onClick={()=>{apply(revision);propose(undefined);instruct('');}}>{free&&!editing?'اعتماد الصورة':'اعتماد التعديل'}</button>
+        <button type="button" onClick={()=>propose(undefined)}>{free&&!editing?'تجاهل الصورة':'تجاهل التعديل'}</button>
       </div>}
       <div className="ag-proof">
         {visible && <canvas ref={canvas} hidden={!!problem} aria-label="معاينة المنشور"/>}
-        {problem ? <p role="alert">{problem}</p> : !visible && <span>اكتب عنوانًا أو نصًا لمعاينة التصميم</span>}
+        {problem ? <p role="alert">{problem}</p> : !visible && <span>{free?'تظهر الصورة هنا قبل اعتمادها.':'اكتب عنوانًا أو نصًا لمعاينة التصميم'}</span>}
       </div>
       <small>مسودة مؤقتة على هذا الجهاز. نزّل المنشور قبل المغادرة.</small>
     </div>

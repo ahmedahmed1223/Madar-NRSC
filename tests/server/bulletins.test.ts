@@ -6,6 +6,8 @@ import { createScheduledBulletins } from '../../src/server/scheduler';
 import { addDaysIso, fromLocalInputValue } from '../../src/shared/dates';
 import { scheduledBulletinId, storyStatusOptions } from '../../src/shared/bulletins';
 import { groupNotifications } from '../../src/shared/notificationInbox';
+import { captureBroadcastPlan } from '../../src/server/broadcastArchive';
+import { generateBulletinMosXml } from '../../src/server/mos';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
 const H = { 'X-NRCS-Client': 'web' };
@@ -27,6 +29,18 @@ const story = (id: string, extra: any = {}) => ({
 });
 
 describe('bulletins', () => {
+  it('keeps MOS and the archived plan on the same VO clock as the edition', () => {
+    const edition = bulletin('bul-t1', { readingWpm: 240 });
+    const rows = [story('voice', { type: 'VO', clipSeconds: 20, script: 'كلمة '.repeat(60) })];
+    const xml = generateBulletinMosXml(edition, rows, []);
+    expect(xml).toContain('<storyReadTime>15</storyReadTime>');
+    expect(xml).toContain('<storyDuration>20</storyDuration>');
+    expect(xml).toContain('<roTotalDuration>20</roTotalDuration>');
+    const recorded = captureBroadcastPlan(edition.id, c => c === 'bulletinStories' ? rows : [],
+      c => c === 'bulletins' ? edition : undefined);
+    expect(recorded[0].plannedSeconds).toBe(20);
+  });
+
   it('limits the approval preview to its bulletin and reads locks in bulk without exposing owners', async () => {
     const fixture = await createTestServer();
     const { db, app } = fixture;

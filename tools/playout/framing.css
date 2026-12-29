@@ -1,0 +1,53 @@
+/* Compare the same 16:9 canvas in PVW, the separate monitor and the engine. */
+#pvw .picture {container-type:size;}
+#previewFrame {
+  position:relative;
+  direction:ltr;
+  inline-size:min(100cqw,177.777778cqh);
+  aspect-ratio:16/9;
+  overflow:hidden;
+  background:black;
+}
+#previewFrame > :is(video,img) {right:auto;bottom:auto;}
+#previewFrame:has(> video[hidden] + img[hidden]) {display:none;}
+#previewBlank {position:absolute;}
+#pvw .strip {gap:8px;padding-inline:9px;}
+.pvActions {display:flex;gap:4px;flex:none;}
+.pvActions button {padding:0;width:28px;height:24px;border-radius:4px;}
+.pvActions svg {width:16px;height:16px;}
+.pvActions :is([aria-pressed=true],[aria-expanded=true],.adjusted) {color:var(--aqua);border-color:var(--aqua);}
+#autoPreviewLabel {display:inline-flex;align-items:center;flex:none;gap:5px;cursor:pointer;}
+#autoPreview {margin:0;accent-color:var(--aqua);width:16px;height:16px;}
+#cutName,#cutNotice {min-width:0;flex-shrink:1;}
+#cutPosition,#cutLength {flex:none;}
+#framePanel {
+  display:flex;align-items:center;gap:10px;min-width:0;
+  margin:var(--gap) var(--gap) 0;
+  padding:6px 10px;--button:30px;
+  font-size:14px;border:1px solid var(--line);background:var(--panel);border-radius:7px;
+}
+#framePanel strong {color:var(--aqua);white-space:nowrap;}
+#scaleSlider {accent-color:var(--aqua);flex:1;cursor:pointer;padding:0;}
+#scaleAmount {width:75px;}
+#framePanel label {white-space:nowrap;}
+#scaleSize {color:var(--soft);min-width:13ch;text-align:center;}
+#scaleMode {max-width:25vw;}
+body:has(#framePanel:not([hidden])) {
+  grid-template-rows:auto clamp(231px,var(--monitor-height,35vh),calc(100vh - 346px)) auto minmax(130px,1fr) auto;
+}
+#grid #rows .inline button[data-act="notes"] {
+  color:var(--warm);flex:none;padding:0 3px;min-width:20px;
+  background:none;border:0;height:min(22px,var(--tool-height));
+}
+#grid #rows .inline button[data-act="notes"]:hover {background:var(--field);}
+@media(max-width:1180px) {
+  #pvw .strip {gap:5px;padding-inline:6px;font-size:13px;}
+  .pvActions {gap:3px;}
+  #previewEntry {max-width:32%;overflow:hidden;text-overflow:ellipsis;}
+  #framePanel {gap:6px;font-size:13px;}
+}
+@media(max-width:1010px) {
+  #pvw .strip strong {font-size:0;}
+  #pvw .strip strong .dot {margin:0;}
+  #scaleSize {display:none;}
+}

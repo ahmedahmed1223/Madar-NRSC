@@ -1,3 +1,5 @@
+import { studioIdentity } from './model.mjs';
+
 // Pure import of editorial metadata. A local file cannot grant a media link,
 // download permission, schedule, or playback command.
 function label(value) {
@@ -23,11 +25,18 @@ export function parseRundown(text) {
   // A combined .madar.json may also contain prompter items and graphics cues.
   // Never fall back to those fields when the designated playout section is invalid.
   const local = data?.playout !== undefined;
-  const items = local ? data.playout : data?.items;
-  const title = data?.title ?? (local ? data.bulletinTitle : undefined);
+  const section = local && !Array.isArray(data.playout) ? data.playout : null;
+  const items = local ? (section ? section.items : data.playout) : data?.items;
+  const title = data?.title ?? (local ? data.bulletinTitle ?? section?.title : undefined);
   if (!label(title) || !Array.isArray(items) || !items.length || items.length > 5000)
     throw Error('تحقّق من عنوان النشرة وقائمة مواد التشغيل. الحد الأقصى ٥٠٠٠ مادة.');
 
+  const explicit = [data.bulletinId, data.showId, section?.showId].filter(value => value !== undefined);
+  // Episode IDs can represent a segment plus a media key, not a bulletin story.
+  const bulletin = [data, section].every(part => !part?.episodeId &&
+    (part?.kind === undefined || part.kind === 'bulletin' || part.kind === 'BULLETIN'));
+  const showId = bulletin &&
+    explicit.every(value => value === explicit[0]) ? explicit[0] : undefined;
   const ids = new Set();
   const rows = items.map((item, i) => {
     const invalid = reason => { throw Error('المادة رقم ' + (i + 1) + ' — ' + reason); };
@@ -45,7 +54,8 @@ export function parseRundown(text) {
         invalid('معرّف المادة غير صالح أو مكرّر.');
       ids.add(itemId);
     }
-    return { title: item.title.trim(), mediaName, kind, duration, end, itemId };
+    const sync = studioIdentity(showId, itemId);
+    return { title: item.title.trim(), mediaName, kind, duration, end, itemId, ...(sync && { sync }) };
   });
   return { title: title.trim(), rows };
 }

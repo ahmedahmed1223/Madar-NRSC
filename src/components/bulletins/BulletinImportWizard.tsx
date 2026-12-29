@@ -105,10 +105,10 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
   const taskCount = taskMode === 'none' ? 0 : matchedTaskCount;
   const stationId = apiService.getCurrentUser().stationId;
   const stationLabel = stationId ? stationPlacementLabel(stationId, stationsOf(storyCatalog)) : 'دون محطة محددة';
-  const { baseSeconds, videoSeconds, missingVideo } = bulletinImportTiming(selected.map(row => ({
+  const { baseSeconds, videoSeconds, withVideoSeconds, missingVideo } = bulletinImportTiming(selected.map(row => ({
     type: typeFor(row).type, script: row.values.script || '', durationSeconds: row.durationSeconds,
   })));
-  const totalSeconds = baseSeconds + (includeVideoDurations ? videoSeconds : 0);
+  const totalSeconds = includeVideoDurations ? withVideoSeconds : baseSeconds;
   const difference = totalSeconds - target.minutes * 60;
   const statusField = <label className="grid content-start gap-1">حالة النشرة عند الحفظ
     <select className={input} value={bulletinStatus} disabled={busy || !options?.canImportAired}
@@ -282,7 +282,7 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
         </label>
         <p id="bulletin-import-duration-hint" className="text-xs text-slate-600">
           {mapping.duration
-            ? <>من القراءة والفقرات اليدوية <bdi>{mmss(baseSeconds)}</bdi> · مع الفيديو <bdi>{mmss(baseSeconds + videoSeconds)}</bdi></>
+            ? <>من القراءة والفقرات اليدوية <bdi>{mmss(baseSeconds)}</bdi> · مع الفيديو <bdi>{mmss(withVideoSeconds)}</bdi></>
             : 'لاحتساب مدد الفيديو، ارجع إلى مطابقة الأعمدة وحدد عمود المدة. تُحتسب مدة قراءة المذيع من النص.'}
         </p>
         <div role="status" className="mt-1 font-medium text-amber-800">

@@ -129,6 +129,18 @@ namespace MadarPrompter
                 case "تغيّرت بيانات مدار. حدّث القائمة وأعد اختيار المادة.": return "Madar data changed. Refresh and select the item again.";
                 case "تعذّر جلب بيانات الجهاز من مدار. تحقّق من الاتصال وأعد المحاولة.": return "Device data unavailable. Check the connection and try again.";
                 case "تعذّر حفظ اللغة": return "Could not save language";
+                case "ربط التشغيل…": return "Playout link…";
+                case "هذا الكمبيوتر…": return "This computer…";
+                case "مجلّد مشترك…": return "Shared folder…";
+                case "متابعة الفقرات": return "Follow stories";
+                case "الربط معطّل": return "Playout link off";
+                case "متصل · بانتظار الفقرة التالية": return "Connected · Ready for next take";
+                case "يدوي · ابدأ القراءة الآلية للمتابعة": return "Manual · Start automatic scrolling to follow";
+                case "افتح نشرة مطابقة بمعرّفات الفقرات": return "Open the matching bulletin with story IDs";
+                case "الفقرة غير موجودة في النسخة الحالية": return "Story unavailable in this copy";
+                case "متصل · بانتظار بدء التشغيل": return "Connected · Waiting for Playout";
+                case "بانتظار اتصال التشغيل": return "Waiting for Playout connection";
+                case "تحكّم يدوي · المتابعة متوقفة": return "Manual control · Follow off";
                 case "تعذّر تشغيل الاتصال المحلي على هذا الجهاز. أغلق البرنامج وأعد المحاولة.": return "Could not start the local connection. Close the app and try again.";
                 default: return label;
             }

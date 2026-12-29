@@ -49,11 +49,12 @@ namespace MadarGraphics
         private bool UrgentMode { get { return workMode.SelectedIndex==2; } }
         private bool FollowingStory { get { return workMode.SelectedIndex==3; } }
         private bool Chasing { get { return workMode.SelectedIndex==4; } }
-        private bool AutomaticPreview { get { return FollowingStory || Chasing; } }
+        private bool FollowStudio { get { return workMode.SelectedIndex==5; } }
+        private bool AutomaticPreview { get { return FollowingStory || Chasing || FollowStudio; } }
 
         private static string[] ModeLabels()
         {
-            return new[]{Ui.T("يدوي"),Ui.T("برامج · تجهيز التالي"),Ui.T("عاجل · أولوية أمامية"),Ui.T("متابعة الخبر · معاينة"),Ui.T("توقيت خارجي · معاينة")};
+            return new[]{Ui.T("يدوي"),Ui.T("برامج · تجهيز التالي"),Ui.T("عاجل · أولوية أمامية"),Ui.T("متابعة الخبر · معاينة"),Ui.T("توقيت خارجي · معاينة"),Ui.T("متابعة Playout")};
         }
         private void SetupModes()
         {
@@ -72,6 +73,13 @@ namespace MadarGraphics
                 chaseTimer.Stop();
                 timecodePath=null;
                 chaseAt=-1;
+                if (FollowStudio && (!StudioEnabled || !CanFollowStudio))
+                {
+                    workMode.SelectedIndex=0;
+                    status.Text=!StudioEnabled ? Ui.T("فعّل ربط الاستوديو من الإعدادات أولًا.") :
+                        Ui.T("راجع النشرة وأوقف العرض وامسح البحث وأنهِ التعديلات أولًا.");
+                    return;
+                }
                 if (AutomaticPreview && (Active || physical || draft!=null || Selected==null || (FollowingStory && !DeviceMatchesLoaded)))
                 {
                     workMode.SelectedIndex=0;
@@ -94,6 +102,7 @@ namespace MadarGraphics
                 if (device!=null && device.Connected && !device.Busy) deviceTimer.Interval=FollowingStory?2000:10000;
                 FollowLiveStory();
                 RefreshControls();
+                if (FollowStudio) UpdateStudio(true);
                 if (!AutomaticPreview && !Active) status.Text = UrgentMode ? Ui.T("العاجل يتكرّر فوق الطبقات العادية حتى OUT أو CUT.") :
                     workMode.SelectedIndex==1 ? Ui.T("بعد الدخول اليدوي تنتقل المعاينة إلى العنصر التالي.") : Ui.T("وضع يدوي · راجع العنصر ثم اضغط دخول.");
             };
@@ -113,13 +122,14 @@ namespace MadarGraphics
 
         private void RefreshModes()
         {
-            bool locked=FollowingStory;
+            bool locked=FollowingStory || FollowStudio;
             queue.Enabled=search.Enabled=!locked;
             if (locked) next.Enabled=previous.Enabled=false;
             workMode.Enabled=!timed;
             previewInfo.ForeColor=Pale;
             if (!AutomaticPreview) return;
             take.Text=Ui.T("معاينة فقط");
+            if (FollowStudio) return;
             if (FollowingStory)
             {
                 bool known=DeviceMatchesLoaded && device.Connected && device.LiveStory!=null;

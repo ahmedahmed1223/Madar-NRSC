@@ -20,9 +20,10 @@ import { SettingsDiscardButton } from './SettingsDiscardButton';
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 sm:min-h-9';
 
 export function BulletinTypesSettings() {
-  useLiveData(['settings', 'bulletinStories']);
+  useLiveData(['settings', 'bulletins', 'bulletinStories']);
   const [alternatives, setAlternatives] = useState<Record<string, string>>({});
   const stories = apiService.getBulletinStories();
+  const readingPaces = new Map(apiService.getBulletins().map(b => [b.id, b.readingWpm]));
   const settings = apiService.getSettings();
   const canEdit = RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings');
   const [name, setName] = useState('');
@@ -169,7 +170,7 @@ export function BulletinTypesSettings() {
       <ul className="divide-y divide-slate-200 border-y border-slate-200">
         {flags.map(flag => {
           const linked = stories.filter(story => !story.deletedAt && story.editorialFlagId === flag.id);
-          const seconds = airStories(linked).reduce((sum, story) => sum + storyTiming(story).total, 0);
+          const seconds = airStories(linked).reduce((sum, story) => sum + storyTiming(story, readingPaces.get(story.bulletinId)).total, 0);
           const impact = linked.length + ' فقرة · بانتظار الاعتماد ' + linked.filter(story => story.status === 'READY').length + ' · زمن البث ' + seconds + ' ث';
           return <li key={flag.id} className="flex min-w-0 flex-wrap items-center gap-2 py-1.5 text-sm">
           <span className="min-w-0 grow basis-32 [overflow-wrap:anywhere]">{flag.name}{flag.archived && ' · مؤرشفة'}</span>

@@ -1,18 +1,22 @@
 import { t } from './language.mjs';
 // Native operator actions are kept separate from playback. Hidden tests replace
 // this module only in a private copy, never add CLI switches to a shipped build.
-import { Tray, Menu, dialog, nativeImage } from 'electron';
+import { Tray, Menu, dialog, nativeImage, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { dirname,join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { extensions } from './desktop.mjs';
 
-export function present(window, fullscreen = false) {
+export function present(window, fullscreen = false, inactive = false) {
   if (window.isMinimized()) window.restore();
   if (window.isFullScreen() !== fullscreen) window.setFullScreen(fullscreen);
+  if (inactive) return window.showInactive();
   window.show();
   window.focus();
+}
+export function revealFile(file) {
+  shell.showItemInFolder(file);
 }
 export async function chooseFiles(window) {
   const result = await dialog.showOpenDialog(window, {
@@ -68,7 +72,7 @@ export function trayMenu(icon, restore, exit) {
   tray.setContextMenu(Menu.buildFromTemplate([
     {label:t('إظهار كنترول التشغيل'),click:restore},
     {type:'separator'},
-    {label:t('إنهاء البرنامج…'),click:confirmExit},
+    {label:t('إنهاء البرنامج'),click:confirmExit},
   ]));
   tray.on('click',restore);
   return tray;

@@ -172,10 +172,11 @@ test('SRT, DeckLink and NDI argument generation only, never opened',()=>{
   const deck=outputArgs({mode:'decklink',device:caps.devices[0]},caps);
   const ndi=outputArgs({mode:'ndi'},caps);
   const testArgs=outputArgs({mode:'test'},caps);
+  assert.deepEqual(outputArgs({mode:'ndiTest'},caps),ndi);
   for (const args of [srt,deck,ndi,testArgs]){
     const command=args.join(' ');
     assert.match(command,/-f webm -i pipe:0/);
-    assert.match(command,/-map 0:v:0 -vf fps=25,scale=1920:1080/);
+    assert.match(command,args===ndi ? /-map 0:v:0 -vf fps=25:start_time=0,scale=1920:1080/ : /-map 0:v:0 -vf fps=25,scale=1920:1080/);
     assert.match(command,/-map 0:a:0 -ar 48000 -ac 2/);
   }
   assert.deepEqual(testArgs.slice(-3),['-f','null','-']);

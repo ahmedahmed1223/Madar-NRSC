@@ -1385,7 +1385,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                       <span className="text-2xs text-slate-500">
                         {source === 'NEWS' && `${NEWS_STATUS[item.status] || item.status} · ${item.authorName || ''}`}
                         {source === 'WIRES' && `${item.sourceName} · ${new Date(item.publishedAt).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}`}
-                        {source === 'COPY' && `${storyTypeOf(item.type).code} · ${mmss(storyTiming(item).total)}`}
+                        {source === 'COPY' && `${storyTypeOf(item.type).code} · ${mmss(storyTiming(item, bulletin.readingWpm ?? paceFor(item)?.wpm).total)}`}
                       </span>
                       {already && <span className="text-2xs font-bold text-amber-700 ms-2">موجود في النشرة</span>}
                       {source === 'NEWS' && isUnderEmbargo(item) && <span className="text-2xs font-bold text-rose-700 ms-2">محظور حتى {embargoLabel(item.embargoUntil)}</span>}

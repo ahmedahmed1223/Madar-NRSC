@@ -202,7 +202,7 @@ export function bulletinRundownDoc(b: Bulletin, stories: BulletinStory[], ctx: D
   let n = 0;
   const rows: TableRow[] = list.map((s) => {
     const r = t.rows.get(s.id);
-    const st = storyTiming(s);
+    const st = storyTiming(s, b.readingWpm);
     const notes = [s.directorNotes, ...(s.graphics || []).map((g) => `CG: ${graphicDisplayLines(g).join(' / ')}`)].filter(Boolean).join('\n');
     return {
       kind: s.floated ? 'muted' : undefined,

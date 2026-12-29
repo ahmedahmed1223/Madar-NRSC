@@ -235,6 +235,7 @@ function seedDemoBulletins(db: NewsroomDatabase) {
 
 /** Permissions added after roles were first stored: granted once to the system roles that need them. */
 const NEW_PERMISSION_GRANTS: Record<string, string[]> = {
+  'workLog.delete_duplicate': ['SUPER_ADMIN', 'ADMIN'],
   'handover.view': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'JOURNALIST', 'PRODUCER', 'PRESENTER', 'REPORTER', 'CREW'],
   'handover.publish': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'JOURNALIST', 'PRODUCER', 'REPORTER', 'CREW'],
   'handover.manage': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'PRODUCER'],
