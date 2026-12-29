@@ -377,6 +377,57 @@ try {
   await reopened.locator('body.focus').waitFor();
   assert.equal(await reopened.locator('#paper').textContent(),'');
   assert.equal(await reopened.locator('#presenterControl').isChecked(),false);
+
+  // Stall only the initial preferences read. All control requests still reach the EXE.
+  const file = join(directory,'display-prefs.json');
+  const beforeEdit = JSON.parse(await readFile(file,'utf8'));
+  let release, started;
+  const gate = new Promise(resolve => { release = resolve; });
+  const reading = new Promise(resolve => { started = resolve; });
+  await reopened.route(second.display, async route => {
+    if (route.request().method() === 'GET') { started(); await gate; }
+    return route.fallback();
+  });
+  await reopened.reload({waitUntil:'domcontentloaded'});
+  await reading;
+  const countBefore = second.writes.length;
+  const firstSave = reopened.waitForResponse(r=>r.url()===second.display && r.request().method()==='POST');
+  try {
+    assert(await reopened.locator('#saveLayout').isDisabled());
+    assert(await reopened.locator('#resetLayout').isDisabled());
+    await reopened.locator('#fontUp').click();
+    assert.equal(await reopened.locator('#size').inputValue(),'80');
+    await delay(260);
+    assert.equal(second.writes.length,countBefore,'No write until the initial library is known');
+  } finally { release(); }
+  assert.equal((await firstSave).status(),200);
+  await reopened.unroute(second.display);
+  const afterEdit = {...beforeEdit,size:80};
+  assert.deepEqual(JSON.parse(await readFile(file,'utf8')),afterEdit,'Merge early edits without losing layouts, default or other settings');
+  assert.equal(await reopened.locator('#layoutList option').first().textContent(),'★ Studio A');
+  assert.equal(await reopened.locator('#size').inputValue(),'80','Do not reset the active preview on a late GET');
+  assert.equal(await reopened.locator('#focus').isChecked(),false,'Do not apply a default layout over an edited preview');
+
+  for (const fail of [route=>route.abort('failed'),route=>route.fulfill({status:503,json:{}}),
+      route=>route.fulfill({json:{layouts:[{}]}}),route=>route.fulfill({status:200,body:'{'})]) {
+    const written = second.writes.length;
+    await reopened.route(second.display,route => route.request().method()==='GET' ? fail(route) : route.fallback());
+    await reopened.reload();
+    await reopened.locator('html[lang="en"]').waitFor();
+    await reopened.locator('#layoutStatus').filter({hasText:'this session only'}).waitFor({state:'attached'});
+    assert(await reopened.locator('#saveLayout').isDisabled());
+    assert(await reopened.locator('#resetLayout').isDisabled());
+    await reopened.locator('#fontUp').click();
+    assert.equal(await reopened.locator('#size').inputValue(),'80','Local controls remain usable');
+    await delay(270);
+    await reopened.unroute(second.display);
+    assert.equal(second.writes.length,written,'A failed or invalid GET prohibits writes');
+    assert.deepEqual(JSON.parse(await readFile(file,'utf8')),afterEdit);
+  }
+  await reopened.reload();
+  await reopened.locator('body.focus').waitFor();
+  assert.equal(await reopened.locator('#size').inputValue(),'76','On recovery the original startup layout is restored');
+  console.log('PASS delayed GET, retained startup layout, failed GET and corrupt settings stay read-only, recovery');
   await reopened.locator('#options').click();
   await reopened.locator('#resetLayout').click();
   assert.equal(await reopened.locator('#focus').isChecked(),false);

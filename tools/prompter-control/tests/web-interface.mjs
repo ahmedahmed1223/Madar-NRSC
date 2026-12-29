@@ -75,5 +75,34 @@ export async function checkWebInterface(context, portable, out) {
   await page.locator('#language').selectOption('ar');
   await page.reload();
   assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
+  const key = 'madar.prompter.display.v1';
+  for (const corrupt of ['{','null','{"layouts":[{}]}','{"layouts":null}','{"size":280}']) {
+    await page.evaluate(([key,value])=>localStorage.setItem(key,value),[key,corrupt]);
+    await page.reload();
+    assert(await page.locator('#saveLayout').isDisabled());
+    assert(await page.locator('#resetLayout').isDisabled());
+    assert.match(await page.locator('#layoutStatus').textContent(),/لهذه الجلسة فقط/);
+    await page.locator('#fontUp').click();
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),corrupt);
+  }
+  await page.evaluate(key=>localStorage.removeItem(key),key);
+  await page.reload();
+  assert(await page.locator('#saveLayout').isEnabled());
+  await page.evaluate(([key,value])=>localStorage.setItem(key,value),[key,saved]);
+  await page.locator('#fontUp').click();
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),saved,'Never replace settings changed in a second tab');
+  await page.reload();
+  assert.equal(await page.locator('#layoutList option').first().textContent(),'★ Studio');
+  await page.addInitScript(key=>{
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function(name) {
+      if (name===key) throw new Error('Storage temporarily unavailable');
+      return get.call(this,name);
+    };
+  },key);
+  await page.reload();
+  await page.locator('#fontUp').click();
+  assert(await page.locator('#saveLayout').isDisabled());
+  assert.equal(await page.evaluate(key=>localStorage[key],key),saved,'A failed web read blocks destructive writes');
   console.log('PASS Arabic/English web interface, editorial content and direction, display safety, responsive controls, named presets');
 }

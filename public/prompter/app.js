@@ -238,7 +238,8 @@
     ["طلبات كثيرة. انتظر قليلًا ثم أعد المحاولة.", "Too many requests. Wait a moment and try again."],
     ["تعذّر جلب البيانات من مدار. تحقّق من الاتصال أو افتح نسخة محلية.", "Could not reach Madar. Check your connection or open a local copy."],
     ["تعذّر حفظ إعدادات العرض على الجهاز. تبقى فعّالة لهذه الجلسة.", "Could not save display settings on this device. They still apply to this session."],
-    ["تعذّر استرجاع إعدادات العرض المحفوظة. يمكنك ضبطها من الإعدادات.", "Could not restore saved display settings. You can change them in Settings."],
+    ["جارٍ تحميل التخطيطات…", "Loading layouts…"],
+    ["تعذّر التحقق من الإعدادات المحفوظة. التغييرات لهذه الجلسة فقط. أعد فتح الملقّن للمحاولة مجددًا.", "Could not verify saved settings. Changes apply to this session only. Reopen the prompter to try again."],
     ["اختر النشرة أو الحلقة في نافذة برنامج ويندوز.", "Select a bulletin or episode in the Windows app."],
     ["تعذّر فتح نافذة مدار. استخدم «فتح من مدار» في برنامج ويندوز أو افتح نسخة محلية.", "Could not open Madar. Select Open from Madar in the Windows app or open a local copy."],
     ["انتقل التحكم إلى نافذة أخرى", "Control moved to another window"],
@@ -318,26 +319,34 @@
   const settings = { ...defaults };
   const inputOf = (key) => $(key === "guide" ? "guideStyle" : key);
   const displayKey = "madar.prompter.display.v1";
+  const displayDefaults = {...defaults, wpm:130};
+  const unavailable = "تعذّر التحقق من الإعدادات المحفوظة. التغييرات لهذه الجلسة فقط. أعد فتح الملقّن للمحاولة مجددًا.";
+  let storageState = "loading", storedDisplay = {}, lastWebValue = null;
   let layouts = [], confirmDelete = false;
   const layoutName = value => typeof value === "string" && value.length > 0 && value.length <= 36 &&
     value.trim() === value && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(value);
   const snapshot = () => ({ ...settings, wpm });
-  function safeLayouts(rows) {
-    if (!Array.isArray(rows) || rows.length > 8) return [];
-    const known = new Set(), result = [];
+  function validDisplay(value, complete = false) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    if (complete && Object.keys(value).length !== Object.keys(displayDefaults).length) return false;
+    return Object.entries(value).every(([key, field]) => {
+      if (!Object.hasOwn(displayDefaults, key)) return false;
+      if (typeof displayDefaults[key] === "boolean") return typeof field === "boolean";
+      const el = key === "wpm" ? $("speed") : inputOf(key);
+      return Number.isInteger(field) && field >= Number(el.min || 0) && field <= Number(el.max || 2);
+    });
+  }
+  function validLayouts(rows) {
+    if (!Array.isArray(rows) || rows.length > 8) return false;
+    const known = new Set();
+    let startup = false;
     for (const row of rows) {
-      if (!layoutName(row?.name) || known.has(row.name) || typeof row.startup !== "boolean") return [];
-      if (row.startup && result.some(other => other.startup)) return [];
-      const prefs = {};
-      for (const [key, value] of Object.entries({...defaults, wpm:130})) {
-        const field = row.prefs?.[key];
-        if (typeof value === "boolean" ? typeof field !== "boolean" : !Number.isInteger(field)) return [];
-        prefs[key] = field;
-      }
+      if (!layoutName(row?.name) || known.has(row.name) || typeof row.startup !== "boolean" ||
+          Object.keys(row).length !== 3 || !validDisplay(row.prefs,true) || (row.startup && startup)) return false;
+      if (row.startup) startup = true;
       known.add(row.name);
-      result.push({name:row.name, startup:row.startup, prefs});
     }
-    return result;
+    return true;
   }
   function renderLayouts(selected = $("layoutList").selectedIndex) {
     const list = $("layoutList");
@@ -347,9 +356,11 @@
       option.dir = "auto";
       list.add(option);
     }
-    if (!layouts.length) list.add(new Option(tr("لا توجد تخطيطات بعد")));
+    if (!layouts.length) list.add(new Option(tr(storageState === "loading" ? "جارٍ تحميل التخطيطات…" : "لا توجد تخطيطات بعد")));
     list.selectedIndex = limit(selected,0,list.length-1);
-    list.disabled = !layouts.length;
+    list.disabled = !layouts.length || storageState !== "ready";
+    $("saveLayout").disabled = $("resetLayout").disabled = storageState !== "ready";
+    if (storageState === "blocked") layoutStatus(unavailable);
     for (const key of ["applyLayout","defaultLayout","deleteLayout"]) $(key).disabled = list.disabled;
     $("defaultLayout").textContent = tr(layouts[list.selectedIndex]?.startup ? "إلغاء الافتراضي" : "تعيين افتراضي");
     $("deleteLayout").textContent = tr("حذف");
@@ -360,14 +371,28 @@
     layoutStatus("تعذّر الحفظ على هذا الجهاز. التغييرات لهذه الجلسة فقط.");
     notice($("layoutStatus").textContent);
   }
-  let wpm = 130, displayRevision = 0, storePortable = null;
+  function blockStorage() {
+    storageState = "blocked";
+    renderLayouts();
+    notice(tr(unavailable));
+  }
+  let wpm = 130, storePortable = null;
   function restore(saved) {
-    if (!saved) return;
-    layouts = safeLayouts(saved.layouts);
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error("preferences");
+    const {layouts:rows = [], ...values} = saved;
+    if (!validDisplay(values) || !validLayouts(rows)) throw new Error("preferences");
+    layouts = rows;
     const selected = layouts.findIndex(row=>row.startup);
-    if (selected >= 0) saved = layouts[selected].prefs;
+    // A slow local GET must not change an active display. Keep the full library
+    // and merge only the fields the operator actually touched during startup.
+    const edited = Object.keys(storedDisplay).length > 0;
+    if (!edited && !playing) {
+      restoreDisplay(selected >= 0 ? layouts[selected].prefs : values);
+      storedDisplay = snapshot();
+    } else storedDisplay = {...displayDefaults, ...values, ...storedDisplay};
+    storageState = "ready";
     renderLayouts(selected);
-    restoreDisplay(saved);
+    if (edited) persistDisplay();
   }
   function restoreDisplay(saved) {
     for (const key of Object.keys(defaults)) {
@@ -380,19 +405,22 @@
     }
     if (Number.isInteger(saved.wpm)) wpm = limit(saved.wpm, 60, 240);
   }
-  function remember() {
-    displayRevision++;
-    const prefs = snapshot();
-    if (layouts.length) prefs.layouts = layouts;
+  function remember(changes = snapshot()) {
+    Object.assign(storedDisplay,changes);
+    if (storageState === "ready") persistDisplay();
+  }
+  function persistDisplay() {
+    const prefs = {...storedDisplay, layouts};
     if (portable) storePortable?.(prefs);
     else if (!screenId) {
-      try { localStorage.setItem(displayKey, JSON.stringify(prefs)); } catch { storageError(); }
+      try {
+        // Do not clobber a newer library from another operator tab.
+        if (localStorage.getItem(displayKey) !== lastWebValue) return blockStorage();
+        const value = JSON.stringify(prefs);
+        localStorage.setItem(displayKey,value);
+        lastWebValue = value;
+      } catch { blockStorage(); }
     }
-  }
-  try {
-    if (!screenId && !portable) restore(JSON.parse(localStorage.getItem(displayKey)));
-  } catch {
-    /* isolated display settings are optional */
   }
   // Only a successful bulletin import establishes a refresh source. It never travels in a script.
   let bulletinSource = null, refreshRequest = null;
@@ -720,7 +748,7 @@
     if (screenId) return;
     const from = step < 0 && !screens.size ? Number($("quickSize").textContent) || settings.size : settings.size;
     settings.size = limit(Math.ceil(from / 2) * 2 + step,24,180);
-    remember();
+    remember({size:settings.size});
     view();
     publishScreens();
   }
@@ -728,7 +756,7 @@
     if (follower() || settings.manual === manual) return;
     settings.manual = manual;
     playing = false;
-    remember();
+    remember({manual});
     update();
   }
   function linePosition(delta) {
@@ -778,7 +806,7 @@
       word = limit(value, 0, count);
     } else if (["faster", "slower", "speed"].includes(action)) {
       wpm = limit(action === "speed" ? value : wpm + (action === "faster" ? 5 : -5), 60, 240);
-      remember();
+      remember({wpm});
     } else return;
     update();
   }
@@ -1299,7 +1327,7 @@
   function desktop() {
     const client = crypto.randomUUID();
     let ack = 0, saving = false, pending, saveTimer, interrupted = false;
-    let restored = false;
+    let connected = false;
     let changingLanguage = false;
     storeLanguage = async value => {
       changingLanguage = $("language").disabled = true;
@@ -1317,7 +1345,7 @@
       }
     };
     async function flush() {
-      if (!pending || saving || !restored) return;
+      if (!pending || saving || !connected || storageState !== "ready") return;
       const prefs = pending;
       pending = null;
       saving = true;
@@ -1344,18 +1372,13 @@
     async function openPreferences() {
       try {
         const result=await fetch("./display-prefs",{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(2000)});
-        const prefs=result.ok && await result.json();
-        if (prefs && !displayRevision && !playing) {
-          restore(prefs);
-          view();
-          controls();
-          publishScreens();
-        }
+        if (!result.ok) throw new Error("preferences");
+        restore(await result.json());
+        view();
+        controls();
+        publishScreens();
       } catch {
-        notice(tr("تعذّر استرجاع إعدادات العرض المحفوظة. يمكنك ضبطها من الإعدادات."));
-      } finally {
-        restored = true;
-        flush();
+        blockStorage();
       }
     }
     openPreferences();
@@ -1408,6 +1431,10 @@
           return;
         }
         if (!r.ok) throw new Error("desktop");
+        if (!connected) {
+          connected = true;
+          flush();
+        }
         if (!changingLanguage) setLanguage(r.headers.get("X-Prompter-Language"));
         for (const entry of (await r.json()).commands) {
           if (!Number.isSafeInteger(entry.id) || entry.id <= ack) continue;
@@ -1510,7 +1537,7 @@
     };
     function customize(changes) {
       Object.assign(settings,changes);
-      remember();
+      remember(changes);
       view();
       publishScreens();
     }
@@ -1559,7 +1586,7 @@
       $("layoutName").value = "";
       layoutStatus("");
       renderLayouts(layouts.length-1);
-      remember();
+      remember({});
     };
     $("applyLayout").onclick = () => { if (selectedLayout()) applyLayout(selectedLayout().prefs); };
     $("defaultLayout").onclick = () => {
@@ -1568,7 +1595,7 @@
       layouts = layouts.map(row=>({...row, startup:row===active && !row.startup}));
       layoutStatus("");
       renderLayouts();
-      remember();
+      remember({});
     };
     $("deleteLayout").onclick = () => {
       if (!selectedLayout()) return;
@@ -1580,7 +1607,7 @@
       layouts.splice($("layoutList").selectedIndex,1);
       layoutStatus("");
       renderLayouts();
-      remember();
+      remember({});
     };
     $("settings").addEventListener("close",()=>renderLayouts());
     $("resetLayout").onclick=()=>{
@@ -1689,6 +1716,10 @@
   }
   if (!screenId && !portable) {
     try { setLanguage(localStorage.getItem(languageKey)); } catch {}
+    try {
+      lastWebValue = localStorage.getItem(displayKey);
+      restore(lastWebValue === null ? {} : JSON.parse(lastWebValue));
+    } catch { blockStorage(); }
   }
   if (!screenId) input();
   motionInputs();

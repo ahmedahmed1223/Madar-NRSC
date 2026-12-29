@@ -3,6 +3,7 @@ export const english = {
   'افحص الصورة والصوت في المستقبل قبل النقل. العدّاد للمرسل فقط.':'Check video and audio at the receiver before TAKE. Frames are counted at the sender only.',
   '· افحص الاستقبال':'· Check return',
   'تخطيطات الواجهة':'Workspace layouts',
+  'تعذّر فتح التخطيطات المحفوظة. نستخدم تخطيط المصنع مؤقتًا. تحقّق من ملف التخطيطات ثم أعد فتح البرنامج.':'Saved layouts could not be loaded. The factory layout is in use for now. Check the layouts file and reopen the app.',
   'تم تغيير لغة الواجهة.':'Interface language changed.',
   'تعذّر حفظ لغة الواجهة.':'Could not save the interface language.',
   'التخطيطات المحفوظة':'Saved layouts',

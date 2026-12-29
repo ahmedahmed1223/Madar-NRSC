@@ -129,7 +129,22 @@ namespace MadarGraphics
             SetWorkspace(share,backdrop,false,safeGuide,flipped);
         }
 
-        private void WriteWorkspaceFile(string file,string data)
+        private bool TryWriteWorkspaceFile(WorkspaceFiles files,string file,string data,Label note)
+        {
+            try
+            {
+                WriteWorkspaceFile(files,file,data);
+                return true;
+            }
+            catch (Exception)
+            {
+                note.Text=Ui.T("تعذّر الحفظ. تحقّق من ملفات التخطيط ثم أعد فتح النافذة.");
+                note.ForeColor=Red;
+                return false;
+            }
+        }
+
+        private void WriteWorkspaceFile(WorkspaceFiles files,string file,string data)
         {
             string root=LocalLibrary.Folder(Path.GetDirectoryName(devicePath),true);
             string path=Path.Combine(root,file);
@@ -144,13 +159,17 @@ namespace MadarGraphics
                     output.Write(bytes,0,bytes.Length);
                     output.Flush(true);
                 }
-                if (File.Exists(path))
-                {
-                    if ((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0) throw new InvalidDataException();
-                    File.Replace(temp,path,null);
-                }
-                else File.Move(temp,path);
+                // The default can refer to any named preset. A change to either
+                // file invalidates the dialog's view, including a pending delete.
+                if (ReadWorkspaceFile(StartupFile,256)!=files.Startup ||
+                    ReadWorkspaceFile(PresetFile,16384)!=files.Presets)
+                    throw new IOException();
+                string expected=file==StartupFile ? files.Startup : files.Presets;
+                if (expected==null) File.Move(temp,path);
+                else File.Replace(temp,path,null);
                 created=false;
+                if (file==StartupFile) files.Startup=data;
+                else files.Presets=data;
             }
             finally { if (created) File.Delete(temp); }
         }
@@ -216,14 +235,12 @@ namespace MadarGraphics
                 presets.Controls.Add(preset(Ui.T("قائمة أكبر"),42,50),2,0);
                 presets.Controls.Add(preset(Ui.T("معاينة أكبر"),66,38),3,0);
                 var save=Action(Ui.T("حفظ التخطيط"));
+                var files=new WorkspaceFiles();
+                save.Enabled=devicePath!=null;
                 Accent(save,Signal);
                 save.Click+=delegate {
-                    try
-                    {
-                        WriteWorkspaceFile(StartupFile,CurrentLayout(monitors.Value,programSize.Value));
+                    if (TryWriteWorkspaceFile(files,StartupFile,CurrentLayout(monitors.Value,programSize.Value),note))
                         dialog.DialogResult=DialogResult.OK;
-                    }
-                    catch (Exception) { note.Text=Ui.T("تعذّر حفظ التخطيط. تحقّق من مجلد المستخدم أو اضغط إلغاء."); note.ForeColor=Red; }
                 };
                 var cancel=Action(Ui.T("إلغاء"));
                 cancel.DialogResult=DialogResult.Cancel;
@@ -250,7 +267,7 @@ namespace MadarGraphics
                 grid.Controls.Add(backgroundRow,0,7);
                 grid.Controls.Add(flags,0,8);
                 grid.Controls.Add(Strong(Ui.T("تخطيطاتي"),Mint,10),0,9);
-                grid.Controls.Add(NamedLayouts(dialog,note,()=>CurrentLayout(monitors.Value,programSize.Value),v=>{
+                grid.Controls.Add(NamedLayouts(dialog,note,save,files,()=>CurrentLayout(monitors.Value,programSize.Value),v=>{
                     monitors.Value=v[0];
                     programSize.Value=v[1];
                     listSlider.Value=v[2];

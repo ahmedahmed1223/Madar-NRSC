@@ -976,25 +976,34 @@ namespace MadarPrompter
                 Expect(Status(prefs("{\"layouts\":[" + profile.Replace("\"focus\":true","\"script\":\"private\"") + "]}"),400),"no script in a layout");
                 Expect(Status(prefs("{\"layouts\":[" + profile + "," + profile + "]}"),400),"no duplicate defaults");
                 Expect(Status(prefs("{\"layouts\":[" + profile + "]}"),200),"accept named layout");
-                Expect(Status(prefs(values),200),"restore current settings");
+                Expect(Status(prefs(values),409) && Body(get()).Contains("Studio"),"an incomplete write cannot discard an existing layout");
+                Expect(Status(prefs("{\"layouts\":[]}"),200) && Status(prefs(values),200),"explicitly clear layouts and restore current settings");
+                using (var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Expect(Status(get(),503) && Status(prefs("{}"),503),"unreadable settings block both reading and writing");
+                Expect(Body(get()) == saved,"a temporarily locked file remains intact");
                 state.Poll(Json("new", 0), out response);
                 Expect(Status(prefs(values), 409), "retired tab cannot save");
                 clock += 3000;
                 Expect(Status(post("{\"client\":\"new\",\"prefs\":" + values + "}"), 409), "expired tab cannot save");
             }
-            using (var reopened = new LocalHost(new Controller(delegate { return clock; }), directory))
+            using (var reopened = new LocalHost(state, directory))
             {
                 var uri = new Uri(reopened.Url);
                 string path = new Uri(uri, "./display-prefs").AbsolutePath;
                 Func<string> read = () => Body(Request(uri, "GET", path, "Host: " + uri.Authority + "\r\n"));
                 Expect(read() == saved, "display settings survive new listener and token");
-                foreach (string corrupt in new[] { "{", "{\"script\":\"secret\"}", "{\"font\":700}", new string('x', 2050) })
+                string response;
+                Expect(state.Poll(Json("new",0),out response)==200, "active client for damaged settings");
+                Func<string> write = () => Request(uri,"POST",path,"Host: " + uri.Authority + "\r\nOrigin: http://" + uri.Authority +
+                    "\r\nContent-Type: application/json\r\n", "{\"client\":\"new\",\"prefs\":" + values + "}");
+                foreach (string corrupt in new[] { "", "{", "{\"script\":\"secret\"}", "{\"font\":700}", "{\"layouts\":[{}]}", new string(' ', DisplayPrefs.MaxBytes) + "{}" })
                 {
                     File.WriteAllText(file, corrupt);
-                    Expect(read() == "{}", "corrupt or private saved data not served");
+                    Expect(Status(Request(uri,"GET",path,"Host: " + uri.Authority + "\r\n"),503) && read() == "{}", "corrupt or private saved data not served");
+                    Expect(Status(write(),503) && File.ReadAllText(file) == corrupt, "invalid file cannot be overwritten");
                 }
                 File.WriteAllBytes(file, new byte[] { 0xc3, 0x28 });
-                Expect(read() == "{}", "invalid UTF-8 does not break display settings");
+                Expect(read() == "{}" && Status(write(),503) && File.ReadAllBytes(file)[0] == 0xc3, "invalid UTF-8 cannot be overwritten");
             }
             // A regular test file cannot contain the settings folder. Simulate a
             // read-only profile without touching ACLs or the real user profile.

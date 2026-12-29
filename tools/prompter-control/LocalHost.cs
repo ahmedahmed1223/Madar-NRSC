@@ -145,7 +145,11 @@ namespace MadarPrompter
                     case "": case "index.html": body = html; mime = "text/html"; break;
                     case "app.js": body = js; mime = "application/javascript"; break;
                     case "app.css": body = css; mime = "text/css"; break;
-                    case "display-prefs": body = Encoding.UTF8.GetBytes(display.Read()); mime = "application/json"; break;
+                    case "display-prefs":
+                        var prefs = display.Read();
+                        body = Encoding.UTF8.GetBytes(prefs ?? "{}");
+                        mime = "application/json";
+                        return prefs == null ? 503 : 200;
                     case "prompter.svg": body = icon; mime = "image/svg+xml"; break;
                     default: return 404;
                 }

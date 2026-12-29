@@ -463,7 +463,7 @@ namespace MadarGraphics
             {"قائمة أكبر","Larger list"},
             {"معاينة أكبر","Larger preview"},
             {"حفظ التخطيط","Save layout"},
-            {"تعذّر حفظ التخطيط. تحقّق من مجلد المستخدم أو اضغط إلغاء.","Cannot save layout. Check your user folder or choose Cancel."},
+            {"تعذّر الحفظ. تحقّق من ملفات التخطيط ثم أعد فتح النافذة.","Cannot save. Check the layout files, then reopen this dialog."},
             {"استعادة الافتراضي","Reset defaults"},
             {"مدار جرافيك","Madar Graphics"},
             {"إظهار الكنترول","Show controller"},

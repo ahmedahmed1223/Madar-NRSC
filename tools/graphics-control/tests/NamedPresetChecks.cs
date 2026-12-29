@@ -15,6 +15,7 @@ namespace MadarGraphics
             Directory.CreateDirectory(folder);
             try {
                 Ui.English = false;
+                ControlWindow.CheckWorkspaceGuards(profile);
                 ControlWindow.CheckNamedPresets(profile);
                 SafetyChecks.Assert(!File.Exists(profile), "Workspace changes wrote a device profile.");
             } finally {
@@ -69,6 +70,76 @@ namespace MadarGraphics
             int index = names.FindStringExact(name);
             SafetyChecks.Assert(index >= 0, "Missing named layout " + name);
             names.SelectedIndex = index;
+        }
+
+        private void CheckLayoutReadOnly()
+        {
+            ExerciseDialog(() => layoutButton.PerformClick(), dialog => {
+                foreach (string text in new[] { "حفظ باسم", "حذف", "تعيين افتراضي", "حفظ التخطيط" }) {
+                    var button = FindControl(dialog, c => c is Button && c.Text == text);
+                    SafetyChecks.Assert(button != null && !button.Enabled, "Failed read still allows " + text);
+                }
+                PresetClick(dialog, "قائمة أكبر");
+                PresetClick(dialog, "إلغاء");
+            });
+        }
+
+        internal static void CheckWorkspaceGuards(string path)
+        {
+            const string saved = "{\"Studio\":\"42,50\"}";
+            string store = Path.Combine(Path.GetDirectoryName(path), "layout-presets-v1.json");
+            string start = Path.Combine(Path.GetDirectoryName(path), "layout-v1.txt");
+            using (var w = PresetWindow(path)) {
+                w.PresetDialog((dialog, names) => {
+                    names.Text = "News";
+                    File.WriteAllText(store, saved);
+                    PresetClick(dialog, "حفظ باسم");
+                    SafetyChecks.Assert(File.ReadAllText(store) == saved, "A layout file that reappeared was overwritten.");
+                    PresetClick(dialog, "إلغاء");
+                });
+                File.WriteAllText(start, "63,50");
+                w.PresetDialog((dialog, names) => {
+                    SelectPreset(names, "Studio");
+                    File.WriteAllText(start, "preset:Studio");
+                    PresetClick(dialog, "حذف");
+                    SafetyChecks.Assert(File.ReadAllText(store) == saved, "A newly assigned default was deleted.");
+                    PresetClick(dialog, "إلغاء");
+                });
+                w.PresetDialog((dialog, names) => {
+                    File.WriteAllText(store, "{invalid");
+                    PresetClick(dialog, "حفظ التخطيط");
+                    SafetyChecks.Assert(dialog.DialogResult != DialogResult.OK && File.ReadAllText(start) == "preset:Studio",
+                        "Saving a stale workspace overwrote the default.");
+                    PresetClick(dialog, "إلغاء");
+                });
+                w.CheckLayoutReadOnly();
+                File.WriteAllText(store, saved);
+                foreach (string invalid in new[] { "bad", "preset:Missing" }) {
+                    File.WriteAllText(start, invalid);
+                    w.CheckLayoutReadOnly();
+                }
+                File.WriteAllText(start, "preset:Studio");
+                using (File.Open(start, FileMode.Open, FileAccess.Read, FileShare.None)) w.CheckLayoutReadOnly();
+            }
+            ControlWindow recovered;
+            using (File.Open(store, FileMode.Open, FileAccess.Read, FileShare.None))
+                recovered = PresetWindow(path);
+            using (var w = recovered) {
+                w.CheckWorkspace(63, 50, 31, 0, false, false, false);
+                using (File.Open(store, FileMode.Open, FileAccess.Read, FileShare.None)) w.CheckLayoutReadOnly();
+                w.PresetDialog((dialog, names) => {
+                    SafetyChecks.Assert(names.Text == "", "The default was selected for update despite a different workspace.");
+                    SelectPreset(names, "Studio");
+                    PresetClick(dialog, "تطبيق");
+                    w.CheckWorkspace(42, 50, 31, 0, false, false, false);
+                    PresetClick(dialog, "إلغاء");
+                });
+            }
+            SafetyChecks.Assert(File.ReadAllText(start) == "preset:Studio" && File.ReadAllText(store) == saved,
+                "A guarded write unexpectedly changed a layout file.");
+            File.Delete(store);
+            File.Delete(start);
+            Console.WriteLine("PASS locked, corrupt, recovered and externally changed layout files stay intact");
         }
 
         internal static void CheckNamedPresets(string path)

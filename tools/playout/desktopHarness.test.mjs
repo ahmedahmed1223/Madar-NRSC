@@ -70,6 +70,7 @@ const result = join(dir,phase+'.json');
 if (phase==='missing') await rename(fixture,fixture+'.inactive');
 if (phase==='recovery') {
   await writeFile(join(user,'playout-v1.json'),'broken-test-snapshot');
+  await writeFile(join(user,'operator-layouts.json'),'{"custom":[');
   // Only this phase replaces login with a local boolean, never send an actual request.
   await writeFile(join(target,'madar.mjs'),[
     'export function createMadarLink(){let signedIn=false; return async action=>{',
@@ -88,7 +89,10 @@ for(const pipe of [child.stdout,child.stderr]) pipe.on('data',b=>{log=(log+b.toS
 const code = await new Promise((r,no)=>{child.on('error',no);child.on('exit',r);});
 const report = await readFile(result,'utf8').then(JSON.parse,()=>({}));
 if (code!==0 || !report.ok) throw Error('Hidden run failed, code '+code+', '+dir+'\n'+(report.error || log));
-if (phase==='recovery') assert.equal(await readFile(join(user,'playout-v1.json'),'utf8'),'broken-test-snapshot');
+if (phase==='recovery') {
+  assert.equal(await readFile(join(user,'playout-v1.json'),'utf8'),'broken-test-snapshot');
+  assert.equal(await readFile(join(user,'operator-layouts.json'),'utf8'),'{"custom":[');
+}
 console.log('PASS desktop fixture',phase,dir);
 }
 
@@ -102,6 +106,10 @@ async function check({desk,engine,desktop}) {
   assert.equal(await run('typeof process + typeof require + typeof engine'),'undefinedundefinedundefined');
   assert.equal(await engine.webContents.executeJavaScript('typeof desk'),'undefined');
   if (process.env.MADAR_CHECK_PHASE==='recovery') {
+    assert.equal(await run('desk.layouts({preferred:"factory",custom:[]})'),false);
+    assert.equal(await run('desk.layouts().then(state=>state.readOnly)'),true);
+    await wait(250);
+    assert.equal(await run('document.querySelector("#layouts").click();!!document.querySelector("#layoutReadError")'),true);
     assert.equal((await run('desk.madar("login",{})')).ok,true);
     desk.close(); await wait(150);
     assert.equal((await run('desk.madar("login",{})')).ok,false);

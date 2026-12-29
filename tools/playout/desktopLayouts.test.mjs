@@ -1,6 +1,6 @@
 // node tools/playout/desktopHarness.test.mjs tools/playout/desktopLayouts.test.mjs
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -86,4 +86,12 @@ export default async function ({desktop,engine,dir}) {
   desktop.desk.webContents.send('transport-state',{mode:'ndiTest',state:'sending',frames:160});
   await until('document.querySelector("#wire").textContent.includes("160")');
   assert(await js('document.querySelector("#routes").title.includes("receiver")'));
+  // Another process has just restored a different profile from backup.
+  const profile=join(dir,'profile','operator-layouts.json');
+  const restored=JSON.stringify({preferred:'Restored',custom:[
+    {name:'Restored',density:'compact',height:41,home:'mix',position:'left'},
+  ]});
+  await writeFile(profile,restored);
+  assert.equal(await js('desk.layouts({preferred:"factory",custom:[]})'),false);
+  assert.equal(await readFile(profile,'utf8'),restored);
 }

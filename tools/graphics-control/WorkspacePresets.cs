@@ -15,6 +15,10 @@ namespace MadarGraphics
         // restored are the seven bounded view settings from the original layout.
         private const string PresetFile="layout-presets-v1.json", StartupFile="layout-v1.txt";
         private const int MaxPresets=32;
+        private sealed class WorkspaceFiles
+        {
+            public string Startup, Presets;
+        }
         private static bool ValidLayoutName(string s)
         {
             return !String.IsNullOrWhiteSpace(s) && s.Length<=40 && s==s.Trim() &&
@@ -33,19 +37,27 @@ namespace MadarGraphics
         private string ReadWorkspaceFile(string name,int limit)
         {
             if(devicePath==null)return null;
-            string folder;
-            try { folder=LocalLibrary.Folder(Path.GetDirectoryName(devicePath),false); }
+            string directory=Path.GetDirectoryName(devicePath);
+            // DirectoryInfo.Exists and FileInfo.Exists also return false on access errors.
+            // Only genuinely absent files belong to a new workspace.
+            try { File.GetAttributes(directory); }
+            catch(FileNotFoundException) { return null; }
             catch(DirectoryNotFoundException) { return null; }
-            var file=new FileInfo(Path.Combine(folder,name));
-            if(!file.Exists)return null;
-            if(file.Length>limit || (file.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException();
-            return File.ReadAllText(file.FullName,new UTF8Encoding(false,true));
+            string path=Path.Combine(LocalLibrary.Folder(directory,false),name);
+            FileAttributes attributes;
+            try { attributes=File.GetAttributes(path); }
+            catch(FileNotFoundException) { return null; }
+            if((attributes&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=0)throw new InvalidDataException();
+            using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                if(stream.Length>limit)throw new InvalidDataException();
+                using(var reader=new StreamReader(stream,new UTF8Encoding(true,true),false))
+                    return reader.ReadToEnd();
+            }
         }
 
-        private Dictionary<string,string> ReadPresets()
+        private static Dictionary<string,string> ReadPresets(string json)
         {
             var presets=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-            string json=ReadWorkspaceFile(PresetFile,16384);
             if(json==null)return presets;
             var parser=new JavaScriptSerializer { MaxJsonLength=16384, RecursionLimit=3 };
             var raw=parser.DeserializeObject(json) as Dictionary<string,object>;
@@ -63,7 +75,7 @@ namespace MadarGraphics
             try {
                 string data=ReadWorkspaceFile(StartupFile,256);
                 if(data!=null && data.StartsWith("preset:",StringComparison.Ordinal)) {
-                    if(!ReadPresets().TryGetValue(data.Substring(7),out data))return;
+                    if(!ReadPresets(ReadWorkspaceFile(PresetFile,16384)).TryGetValue(data.Substring(7),out data))return;
                 }
                 int[] v=LayoutValues(data);
                 if(v==null)return;
@@ -82,7 +94,8 @@ namespace MadarGraphics
             return data;
         }
 
-        private Control NamedLayouts(Form dialog,Label note,Func<string> snapshot,Action<int[]> restore)
+        private Control NamedLayouts(Form dialog,Label note,Button saveLayout,WorkspaceFiles files,
+            Func<string> snapshot,Action<int[]> restore)
         {
             var controls=Grid(new[]{-31,-17,-14,-23,-15},new[]{-100});
             var names=new ComboBox { AccessibleName=Ui.T("اسم التخطيط"), Dock=DockStyle.Fill,
@@ -100,13 +113,17 @@ namespace MadarGraphics
             Dictionary<string,string> presets;
             string current="";
             try {
-                presets=ReadPresets();
-                string value=ReadWorkspaceFile(StartupFile,256);
-                if(value!=null && value.StartsWith("preset:",StringComparison.Ordinal))current=value.Substring(7);
+                files.Presets=ReadWorkspaceFile(PresetFile,16384);
+                presets=ReadPresets(files.Presets);
+                files.Startup=ReadWorkspaceFile(StartupFile,256);
+                if(files.Startup!=null && files.Startup.StartsWith("preset:",StringComparison.Ordinal)) {
+                    current=files.Startup.Substring(7);
+                    if(!presets.ContainsKey(current))throw new InvalidDataException();
+                } else if(files.Startup!=null && LayoutValues(files.Startup)==null)throw new InvalidDataException();
             } catch(Exception) {
                 note.Text=Ui.T("تعذّرت قراءة التخطيطات. افحص ملفات التخطيط في مجلد المستخدم.");
                 note.ForeColor=Red;
-                controls.Enabled=false;
+                controls.Enabled=saveLayout.Enabled=false;
                 return controls;
             }
             Action<string> populate=selected=>{
@@ -128,12 +145,10 @@ namespace MadarGraphics
             };
             names.TextChanged+=delegate {sync();};
             names.SelectedIndexChanged+=delegate {sync();};
-            populate(current);
+            // The default may have been unavailable at startup, or changed since.
+            // Never preselect it for an update with a different workspace.
+            populate(current!="" && presets[current]==snapshot()?current:"");
             sync();
-            EventHandler error=delegate {
-                note.Text=Ui.T("تعذّر حفظ التخطيط. تحقّق من مجلد المستخدم أو اضغط إلغاء.");
-                note.ForeColor=Red;
-            };
             EventHandler modify=delegate(object sender,EventArgs e) {
                 string name=names.Text.Trim();
                 if(!ValidLayoutName(name))return;
@@ -145,14 +160,13 @@ namespace MadarGraphics
                     if(!save.Enabled)return;
                     updated[name]=snapshot();
                 }
-                try {
-                    WriteWorkspaceFile(PresetFile,new JavaScriptSerializer().Serialize(updated));
+                if(TryWriteWorkspaceFile(files,PresetFile,new JavaScriptSerializer().Serialize(updated),note)) {
                     presets=updated;
                     populate(name);
                     sync();
                     note.Text=(sender==delete?Ui.T("حُذف التخطيط."):Ui.T("حُفظ التخطيط باسم ")+name);
                     note.ForeColor=Mint;
-                } catch(Exception){error(null,EventArgs.Empty);}
+                }
             };
             save.Click+=modify;
             delete.Click+=modify;
@@ -162,12 +176,8 @@ namespace MadarGraphics
                 int[] v=LayoutValues(value);
                 if(v==null)return;
                 restore(v);
-                if(sender==startup) {
-                    try {
-                        WriteWorkspaceFile(StartupFile,"preset:"+name);
-                        dialog.DialogResult=DialogResult.OK;
-                    } catch(Exception) { error(null,EventArgs.Empty); }
-                }
+                if(sender==startup && TryWriteWorkspaceFile(files,StartupFile,"preset:"+name,note))
+                    dialog.DialogResult=DialogResult.OK;
             };
             applyLayout.Click+=choose;
             startup.Click+=choose;

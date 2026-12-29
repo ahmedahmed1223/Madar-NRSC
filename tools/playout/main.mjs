@@ -153,8 +153,20 @@ async function start() {
   const languageFile = join(data,'operator-language.txt');
   let language = setLanguage(await readFile(languageFile,'utf8').catch(()=>'ar'));
   const layoutFile = join(data,'operator-layouts.json');
-  let layouts = await readFile(layoutFile,'utf8')
-    .then(raw=>validateLayouts(JSON.parse(raw))).catch(()=>null) || initialLayouts();
+  async function readLayoutFile() {
+    try { return await readFile(layoutFile, 'utf8'); }
+    catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+  // A missing file is a new profile. Never replace an unreadable or invalid one.
+  let layoutSource, layouts;
+  try {
+    layoutSource = await readLayoutFile();
+    layouts = layoutSource === null ? initialLayouts() : validateLayouts(JSON.parse(layoutSource));
+  } catch { layouts = null; }
+  if (!layouts) layouts = {...initialLayouts(), readOnly:true};
   let savingLayout = false;
   const library = await createLibrary(join(data, 'playout-v1.json'), safeStorage);
   if (training && !library.readError && !(await library.load())) {
@@ -370,11 +382,14 @@ async function start() {
   handle('layouts', async value => {
     if (value === undefined) return layouts;
     const next = validateLayouts(value);
-    if (!next || savingLayout) return false;
+    if (!next || savingLayout || layouts.readOnly) return false;
     savingLayout = true;
     try {
-      await writeFile(layoutFile+'.tmp', JSON.stringify(next), 'utf8');
+      if (await readLayoutFile() !== layoutSource) return false;
+      const serialized = JSON.stringify(next);
+      await writeFile(layoutFile+'.tmp', serialized, 'utf8');
       await rename(layoutFile+'.tmp', layoutFile);
+      layoutSource = serialized;
       layouts = next;
       return true;
     } finally { savingLayout = false; }

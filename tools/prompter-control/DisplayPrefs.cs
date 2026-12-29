@@ -137,22 +137,31 @@ namespace MadarPrompter
             return new JavaScriptSerializer().Serialize(values);
         }
 
-        internal string Read()
+        // A missing file is a new installation. An unreadable or damaged file
+        // must never look like a successful read of an empty layout library.
+        private Dictionary<string, object> ReadValues()
         {
-            if (file == null || !File.Exists(file)) return "{}";
+            if (file == null) return null;
             try
             {
                 using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
                 {
-                    if (stream.Length > MaxBytes) return "{}";
+                    if (stream.Length > MaxBytes) return null;
                     using (var reader = new StreamReader(stream, Utf8, false))
-                        return Sanitize(Parse(reader.ReadToEnd())) ?? "{}";
+                        return Parse(reader.ReadToEnd());
                 }
             }
-            catch (IOException) { return "{}"; }
-            catch (UnauthorizedAccessException) { return "{}"; }
-            catch (SecurityException) { return "{}"; }
-            catch (DecoderFallbackException) { return "{}"; }
+            catch (FileNotFoundException) { return new Dictionary<string, object>(); }
+            catch (DirectoryNotFoundException) { return File.Exists(directory) ? null : new Dictionary<string, object>(); }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (SecurityException) { return null; }
+            catch (DecoderFallbackException) { return null; }
+        }
+
+        internal string Read()
+        {
+            lock (writes) return Sanitize(ReadValues());
         }
 
         internal int Save(Controller controller, string payload, out string response)
@@ -163,11 +172,18 @@ namespace MadarPrompter
             if (request == null || request.Count != 2 ||
                 !request.TryGetValue("client", out client) || !(client is string) ||
                 !request.TryGetValue("prefs", out prefs)) return 400;
-            var json = Sanitize(prefs as Dictionary<string, object>);
+            var values = prefs as Dictionary<string, object>;
+            var json = Sanitize(values);
             if (json == null) return 400;
             lock (writes)
             {
                 if (!controller.IsCurrentClient((string)client)) return 409;
+                var current = ReadValues();
+                if (Sanitize(current) == null) return 503;
+                // Clearing the final layout requires an explicit empty array.
+                object layouts;
+                if (!values.ContainsKey("layouts") && current.TryGetValue("layouts", out layouts) &&
+                    ((object[])layouts).Length > 0) return 409;
                 int result = Write(file, json, controller, (string)client);
                 if (result == 200) response = json;
                 return result;

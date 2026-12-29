@@ -1362,6 +1362,11 @@ function applyLayout(layout) {
   showView(layout.home);
 }
 $('layouts').onclick = () => {
+  if (layouts.readOnly) {
+    dialog(t('تخطيطات الواجهة'), '<p role="alert" id="layoutReadError">' +
+      t('تعذّر فتح التخطيطات المحفوظة. نستخدم تخطيط المصنع مؤقتًا. تحقّق من ملف التخطيطات ثم أعد فتح البرنامج.') + '</p>');
+    return;
+  }
   dialog(t('تخطيطات الواجهة'),
     '<form class="form" id="layoutForm"><label>' + t('التخطيطات المحفوظة') + '<select id="preset"></select></label>' +
     '<label>' + t('اسم التخطيط') + '<input id="layoutName" dir="auto" maxlength="48"></label>' +
