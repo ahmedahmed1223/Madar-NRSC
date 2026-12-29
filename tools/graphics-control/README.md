@@ -1,5 +1,29 @@
 # مدار جرافيك • كنترول قوائم التشغيل المحمول لويندوز
 
+## اللغة والتخطيطات في 10.5
+
+اضغط **EN** في الشريط العلوي أو اختر **الإعدادات ← عام ← Language / اللغة** ثم احفظ. تعود إلى العربية بزر **عربي**. يبدأ الكنترول بالعربية في الحساب الجديد. يخص التغيير واجهة الكنترول الكلاسيكي. تظل عناوين الأخبار وحقول القوالب ونصوص الطبقات بلغتها الأصلية.
+
+من **التخطيط** اضبط الأحجام والخلفية وحدود الأمان وجهة القائمة وقفل الفواصل. اكتب اسمًا ضمن **تخطيطاتي** ثم اضغط **حفظ باسم**. يمكن حفظ 32 تخطيطًا حتى 40 حرفًا للاسم. اختيار الاسم نفسه يحدّث التخطيط المحفوظ. اختر **تطبيق** لمعاينته ثم **لهذه الجلسة** لإبقائه حتى إغلاق الكنترول، أو **تعيين افتراضي** لاعتماده من الآن وعند بدء التشغيل. لتغيير التخطيط الافتراضي إلى إعداد المصنع اضغط **استعادة الافتراضي** ثم **حفظ التخطيط**. تبقى التخطيطات المسماة متاحة. يتطلب حذف تخطيط بدء التشغيل اختيار افتراضي آخر أولًا.
+
+## Language and layouts in Madar Graphics 10.5
+
+Select **EN** on the toolbar or choose **Settings → General → Language / اللغة** and save. Select **عربي** to switch back. A new Windows profile starts in Arabic. The language switch affects the classic controller. It preserves the original story titles, template fields and rendered text.
+
+Open **Layout** to adjust monitor sizes, playlist width and side, transparency background, safe guides and divider lock. Under **My layouts**, type a name and choose **Save as**. You can save up to 32 layouts with names of up to 40 characters. Reusing a name updates that layout. Choose **Apply** to preview a saved layout, then **Use this session** to keep it until exit or **Set as default** to use it now and at startup. To restore the factory layout, choose **Reset defaults** and then **Save layout**. Named layouts remain available. Choose a different startup layout before deleting the current default.
+
+## السحب وترتيب التشغيل
+
+عند توقف الخرج، أسقط ملفات `.madar.json` على الكنترول الكلاسيكي لفتحها في قوائم مستقلة. يمكن إسقاط 32 ملفًا محليًا دفعة واحدة بحجم إجمالي حتى 32 ميغابايت و16 ميغابايت لكل ملف. إذا تعذّرت قراءة أي ملف تبقى القوائم كما هي. عند عرض وارد مدار استخدم «فتح ملف» وراجع طلب التبديل.
+
+امسح البحث واسحب العنصر إلى الخط الملوّن أو استخدم السهمين بجوار **ترتيب الجلسة**. يظل الترتيب في القائمة المفتوحة حتى إغلاقها، ويحافظ على الطبقات وتوقيت تتابع الخبر. لحفظ ترتيب الأخبار، افتح **قائمتي**، وأسقط الملفات عند موضع الإدراج، ورتّب الأخبار بالسحب أو زري النقل، ثم اختر **حفظ نسخة محلية**. لا تُحمّل هذه القائمة في الكنترول إلا بأمر صريح.
+
+## Drag and drop
+
+With output stopped, drop local `.madar.json` files on the classic controller to open separate playlists. A drop accepts up to 32 files, 16 MB each and 32 MB combined. The entire batch must be valid. To switch from an incoming Madar rundown, use **Open** and review the prompt.
+
+Clear search, then drag a cue to the highlighted insertion line or use the arrows by **Session order**. The open tab retains this order until closed. Layer identities and timed story sequences stay intact. To save a story order, open **My list**, drop files at the intended position, drag stories or use the move buttons, then save a local copy. Loading the list into the controller is a separate action.
+
 ## تجربة سريعة
 
 1. فكّ الضغط وشغّل `MadarGraphics.exe` على ويندوز مع ‎.NET Framework 4.8. البرنامج محمول وغير موقّع رقميًا. اتبع سياسة المؤسسة لتشغيل التطبيقات.
@@ -23,7 +47,7 @@
 
 اختر «التخطيط» من الشريط السفلي. جرّب «محمول» لشاشة صغيرة أو «قائمة أكبر» لمتابعة الصفوف أو «معاينة أكبر» لمراجعة التفاصيل أو «متوازن». يمكنك ضبط ارتفاع الشاشتين وعرض الخرج بالمنزلقين. تظهر النتيجة فورًا وتبقى أزرار الدخول والخروج والإيقاف وحالة المخارج في مواضعها.
 
-يحتفظ «حفظ التخطيط» بالنسبتين فقط في `%LOCALAPPDATA%\MadarGraphics\layout-v1.txt` لحساب ويندوز الحالي. اختر «استعادة الافتراضي» ثم احفظ للرجوع إلى التخطيط الأصلي. يتجاهل البرنامج التفضيلات التالفة. لا يغيّر ضبط التخطيط الإرسال أو تسجيل الدخول. للرجوع دون حفظ اختر «إلغاء». يبقى Esc مخصّصًا للإيقاف الطارئ حتى في نافذة التخطيط.
+يحتفظ الكنترول بتخطيط بدء التشغيل في `layout-v1.txt` والتخطيطات المسماة في `layout-presets-v1.json` واللغة ضمن `operator-v1.txt` داخل `%LOCALAPPDATA%\MadarGraphics` لحساب ويندوز الحالي. يتجاهل البرنامج التفضيلات التالفة. لا يغيّر ضبط التخطيط الإرسال أو تسجيل الدخول. يعيد «إلغاء» ترتيب الجلسة السابقة، بينما تُحفظ تغييرات الأسماء والحذف فورًا. يبقى Esc مخصّصًا للإيقاف الطارئ حتى في نافذة التخطيط.
 
 ## استوديو OGraf واستمرار الخرج
 

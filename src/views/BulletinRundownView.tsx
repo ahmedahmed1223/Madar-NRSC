@@ -80,6 +80,7 @@ import { useLiveData } from '../hooks/useLiveData';
 import { Modal } from '../components/common/Modal';
 import { FormPage } from '../components/common/FormPage';
 import { TeleprompterModal } from '../components/rundown/TeleprompterModal';
+import { approvedStory, narration, presenterCue, reviewed, visible as readerVisible, type ReaderVisibility } from '../shared/prompterCopy';
 import { StoryEditor } from '../components/bulletins/StoryEditor';
 import { BulletinAirStrip, followBulletinAir, StoryAirBadge } from '../components/bulletins/BulletinAirStrip';
 import { useAirConnection } from '../hooks/useAirConnection';
@@ -626,6 +627,22 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
   const staffStation = (userId?: string) => stations.find(station => station.id === directory.find(user => user.id === userId)?.stationId)?.name;
   const editorStation = staffStation(bulletin.editorId);
   const show = bulletinAsShow(bulletin, all, liveId || undefined, settings);
+  // Keep the director's show and correction revisions intact. Only the reading
+  // copy drops production notes and receives a separately authorised cue.
+  const readerCopy = () => {
+    const stories = new Map(all.map(story => [story.id, story]));
+    const station = currentUser.stationId;
+    const cuesAllowed = readerVisible(bulletin, station) && reviewed(bulletin as ReaderVisibility);
+    return show.rundown.flatMap(segment => {
+      const story = stories.get(segment.id);
+      if (!story || story.bulletinId !== bulletin.id) return [];
+      const approved = cuesAllowed && readerVisible(story, station) && approvedStory(bulletin, story);
+      // A floated current slot stays available until the director advances.
+      if (!readerVisible(story.id === liveId ? { ...story, floated: false, killed: false } : story, station)) return [];
+      return [{ ...segment, notes: '', title: narration(segment.title),
+        ...(approved && segment.scriptText.trim() ? presenterCue(story.presenterNote) : {}) }];
+    });
+  };
   const follow = followBulletinAir(show, onAir, {
     connected,
     synchronized: !onAir || !!dataStore.synchronizedVersions(currentUser.id, [
@@ -727,7 +744,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                 { id: 'rundown', label: 'رانداون النشرة', hint: 'البداية وBack والمدد والشارات — للمخرج والكنترول', build: () => bulletinRundownDoc(bulletin, all, docContext()) },
                 { id: 'scripts', label: 'نصوص المذيع', hint: 'قصة في كل صفحة بخط كبير', build: () => anchorScriptsDoc(bulletin, all, docContext()) },
                 { id: 'preparation', label: 'نص إعداد النشرة', hint: 'القصص وحالة اعتمادها وملاحظات الإخراج والاحتياط', build: () => bulletinPreparationDoc(bulletin, all, docContext()) },
-                { id: 'autocue', label: 'نص الأوتوكيو', hint: 'نسخة القراءة بترتيب البث', build: () => autocueDoc(bulletin.title, show.rundown, docContext()) },
+                { id: 'autocue', label: 'نص الأوتوكيو', hint: 'نسخة القراءة بترتيب البث', build: () => autocueDoc(bulletin.title, readerCopy(), docContext()) },
                 { id: 'cg', label: 'قائمة الشارات', hint: 'لقسم الجرافيك بترتيب البث', build: () => bulletinGraphicsDoc(bulletin, all, docContext()) },
               ]}
             />
@@ -1534,7 +1551,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
         )}
       </FormPage>
 
-      <TeleprompterModal isOpen={prompter} onClose={() => setPrompter(false)} segments={show.rundown as unknown as RundownSegment[]} episodeTitle={bulletin.title} episodeId={bulletin.id} userId={currentUser.id} />
+      <TeleprompterModal isOpen={prompter} onClose={() => setPrompter(false)} kind="bulletin" segments={prompter ? readerCopy() as unknown as RundownSegment[] : []} episodeTitle={bulletin.title} episodeId={bulletin.id} userId={currentUser.id} />
     </div>
   );
 };

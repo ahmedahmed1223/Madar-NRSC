@@ -7,7 +7,7 @@ namespace MadarGraphics
 {
     public sealed partial class ControlWindow
     {
-        private readonly Button tableButton=Action("جدول البيانات");
+        private readonly Button tableButton=Action(Ui.T("جدول البيانات"));
         private Dictionary<int,CueRows> sheets=new Dictionary<int,CueRows>();
         private const int RowLimit=128;
 
@@ -35,17 +35,17 @@ namespace MadarGraphics
         // tabs and line breaks cannot belong to a single-line template field.
         private static string PasteBlock(string text,CueGrid grid,Cue cue,List<string> keys,Action<int> choose)
         {
-            if (String.IsNullOrWhiteSpace(text)) return "انسخ صفوفًا من جدول البيانات أولًا.";
-            if (text.Length>RowLimit*keys.Count*504) return "النص كبير جدًا. الصق عددًا أقل من الصفوف.";
+            if (String.IsNullOrWhiteSpace(text)) return Ui.T("انسخ صفوفًا من جدول البيانات أولًا.");
+            if (text.Length>RowLimit*keys.Count*504) return Ui.T("النص كبير جدًا. الصق عددًا أقل من الصفوف.");
             string block=text.Replace("\r\n","\n").Replace('\r','\n');
             if (block.EndsWith("\n",StringComparison.Ordinal)) block=block.Substring(0,block.Length-1);
             var lines=block.Split('\n');
-            if (lines.Length+grid.Rows.Count>RowLimit) return "لا يمكن إضافة الصفوف. الحد الأقصى "+RowLimit+" صفًا.";
+            if (lines.Length+grid.Rows.Count>RowLimit) return Ui.T("لا يمكن إضافة الصفوف. الحد الأقصى ")+RowLimit+Ui.T(" صفًا.");
             var rows=new List<object[]>();
             foreach (var line in lines) {
-                string row="الصف المنسوخ "+(rows.Count+1)+" · ";
+                string row=Ui.T("الصف المنسوخ ")+(rows.Count+1)+" · ";
                 var cells=line.Split('\t');
-                if (cells.Length>keys.Count) return row+"عدد الأعمدة أكبر من حقول القالب ("+keys.Count+").";
+                if (cells.Length>keys.Count) return row+Ui.T("عدد الأعمدة أكبر من حقول القالب (")+keys.Count+").";
                 var values=new object[keys.Count+1];
                 for (int i=0;i<keys.Count;i++) {
                     var field=cue.Fields[keys[i]];
@@ -53,19 +53,19 @@ namespace MadarGraphics
                     string title=row+FieldTitle(keys[i],field);
                     if (value.StartsWith("\"",StringComparison.Ordinal)) {
                         if (value.Length<2 || !value.EndsWith("\"",StringComparison.Ordinal))
-                            return title+" · تحقّق من علامات الاقتباس وفواصل الأسطر داخل الخلية.";
+                            return title+Ui.T(" · تحقّق من علامات الاقتباس وفواصل الأسطر داخل الخلية.");
                         value=value.Substring(1,value.Length-2);
-                        if (value.Replace("\"\"","").Contains("\"")) return title+" · علامات اقتباس غير مكتملة.";
+                        if (value.Replace("\"\"","").Contains("\"")) return title+Ui.T(" · علامات اقتباس غير مكتملة.");
                         value=value.Replace("\"\"","\"").Trim(' ');
                     }
                     if (value.Length==0 && !field.Required) continue;
-                    if (!field.Accepts(value)) return title+(value.Length==0 ? " مطلوب." :
-                        " · أدخل سطرًا واحدًا من "+Math.Max(1,field.Min)+" إلى "+field.Max+" حرفًا.");
+                    if (!field.Accepts(value)) return title+(value.Length==0 ? Ui.T(" مطلوب.") :
+                        Ui.T(" · أدخل سطرًا واحدًا من ")+Math.Max(1,field.Min)+Ui.T(" إلى ")+field.Max+Ui.T(" حرفًا."));
                     values[i+1]=value;
                 }
                 rows.Add(values);
             }
-            if (!grid.EndEdit() || grid.CurrentCell==null) return "حدّد صفًا ثم أعد اللصق.";
+            if (!grid.EndEdit() || grid.CurrentCell==null) return Ui.T("حدّد صفًا ثم أعد اللصق.");
             int first=grid.CurrentCell.RowIndex+1;
             for (int i=0;i<rows.Count;i++) grid.Rows.Insert(first+i,rows[i]);
             choose(first);
@@ -85,7 +85,7 @@ namespace MadarGraphics
         private CueGrid BuildCueGrid(Cue cue,List<string> keys)
         {
             var grid=new CueGrid {
-                AccessibleName="صفوف بيانات القالب", RightToLeft=RightToLeft.Yes,
+                AccessibleName=Ui.T("صفوف بيانات القالب"), RightToLeft=Ui.Direction,
                 Dock=DockStyle.Fill, Margin=new Padding(4), BackgroundColor=Ink,
                 ForeColor=Color.White, Font=Font, BorderStyle=BorderStyle.None, GridColor=Border,
                 RowHeadersVisible=false, EnableHeadersVisualStyles=false,
@@ -115,7 +115,7 @@ namespace MadarGraphics
                 grid.Columns.Add(new DataGridViewTextBoxColumn {
                     HeaderText=FieldTitle(key,field)+(field.Required?" *":""), MinimumWidth=176,
                     AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill, SortMode=DataGridViewColumnSortMode.NotSortable,
-                    ToolTipText=(field.Required?"مطلوب":"اختياري")+" · "+field.Max+" حرفًا كحد أقصى"
+                    ToolTipText=(field.Required?Ui.T("مطلوب"):Ui.T("اختياري"))+" · "+field.Max+Ui.T(" حرفًا كحد أقصى")
                 });
             }
             grid.EditingControlShowing+=delegate(object sender,DataGridViewEditingControlShowingEventArgs e) {
@@ -139,8 +139,8 @@ namespace MadarGraphics
                         grid.CurrentCell=cell;
                         grid.Focus();
                         note.ForeColor=Red;
-                        note.Text="الصف "+(row.Index+1)+" · "+FieldTitle(keys[i],field)+
-                            (text.Length==0 ? " مطلوب." : " · أدخل سطرًا واحدًا من "+Math.Max(1,field.Min)+" إلى "+field.Max+" حرفًا.");
+                        note.Text=Ui.T("الصف ")+(row.Index+1)+" · "+FieldTitle(keys[i],field)+
+                            (text.Length==0 ? Ui.T(" مطلوب.") : Ui.T(" · أدخل سطرًا واحدًا من ")+Math.Max(1,field.Min)+Ui.T(" إلى ")+field.Max+Ui.T(" حرفًا."));
                         return false;
                     }
                     values.Add(keys[i],text);
@@ -159,19 +159,19 @@ namespace MadarGraphics
             var keys=new List<string>(cue.Fields.Keys);
             if (keys.Count==0) return;
             using (var dialog=new OperatorDialog(this) {
-                Text="مدار | جدول البيانات",Icon=ApplicationIcon,RightToLeft=RightToLeft.Yes,RightToLeftLayout=true,
+                Text=Ui.T("مدار | جدول البيانات"),Icon=ApplicationIcon,RightToLeft=Ui.Direction,RightToLeftLayout=!Ui.English,
                 Font=Font,ForeColor=Color.White,BackColor=Ink,StartPosition=FormStartPosition.CenterParent,
                 ClientSize=new Size(856,448),MinimumSize=new Size(670,375),MinimizeBox=false })
             {
                 var panel=Grid(new[]{-100},new[]{42,48,-100,40,54});
                 panel.Padding=new Padding(12,8,12,8);
                 dialog.Controls.Add(panel);
-                panel.Controls.Add(Strong(cue.Title+"  ·  الطبقة "+cue.Layer+"  ·  "+entry.Story.Title,Color.White,12),0,0);
+                panel.Controls.Add(Strong(cue.Title+Ui.T("  ·  الطبقة ")+cue.Layer+"  ·  "+entry.Story.Title,Color.White,12),0,0);
                 var tools=Grid(new[]{119,119,119,119,-100},new[]{-100});
-                var add=Action("إضافة صف");
-                var copy=Action("تكرار الصف");
-                var paste=Action("لصق صفوف");
-                var drop=Action("حذف الصف");
+                var add=Action(Ui.T("إضافة صف"));
+                var copy=Action(Ui.T("تكرار الصف"));
+                var paste=Action(Ui.T("لصق صفوف"));
+                var drop=Action(Ui.T("حذف الصف"));
                 drop.ForeColor=Red;
                 var position=Caption("");
                 position.ForeColor=Mint; position.TextAlign=ContentAlignment.MiddleRight;
@@ -183,9 +183,9 @@ namespace MadarGraphics
                 var note=Caption("");
                 panel.Controls.Add(note,0,3);
                 var footer=Grid(new[]{180,110,-100,150},new[]{-100});
-                var previewRow=Action(store==null ? "معاينة الصف" : "حفظ ومعاينة الصف");
+                var previewRow=Action(store==null ? Ui.T("معاينة الصف") : Ui.T("حفظ ومعاينة الصف"));
                 Accent(previewRow,Signal);
-                var cancel=Action("إلغاء");
+                var cancel=Action(Ui.T("إلغاء"));
                 cancel.DialogResult=DialogResult.Cancel;
                 dialog.CancelButton=cancel;
                 footer.Controls.Add(previewRow,0,0); footer.Controls.Add(cancel,1,0);
@@ -215,15 +215,15 @@ namespace MadarGraphics
                 System.Action refreshRows=delegate {
                     int count=grid.Rows.Count;
                     int current=grid.CurrentCell==null ? 0 : grid.CurrentCell.RowIndex+1;
-                    position.Text="الصف "+current+" من "+count;
+                    position.Text=Ui.T("الصف ")+current+Ui.T(" من ")+count;
                     add.Enabled=copy.Enabled=paste.Enabled=count<RowLimit;
                     drop.Enabled=count>1;
                     previewRow.Enabled=count<=RowLimit && (store==null || !store.Unavailable);
                     note.ForeColor=previewRow.Enabled?Pale:Red;
                     note.Text=store!=null && store.Unavailable ? CueRowStore.ReadError :
-                        count>RowLimit ? "بلغ الجدول الحد الأقصى. احذف صفًا للاحتفاظ بمسودة المعاينة." :
-                        store==null ? "الصق صفوفًا عبر Ctrl+V. هذه القائمة غير مرتبطة بملف محلي. صفوفها مؤقتة للمعاينة فقط." :
-                        "الصق صفوفًا عبر Ctrl+V. يُحفظ الجدول والصف المحدّد محليًا لهذه النسخة فقط، دون تغيير الملف أو الخرج.";
+                        count>RowLimit ? Ui.T("بلغ الجدول الحد الأقصى. احذف صفًا للاحتفاظ بمسودة المعاينة.") :
+                        store==null ? Ui.T("الصق صفوفًا عبر Ctrl+V. هذه القائمة غير مرتبطة بملف محلي. صفوفها مؤقتة للمعاينة فقط.") :
+                        Ui.T("الصق صفوفًا عبر Ctrl+V. يُحفظ الجدول والصف المحدّد محليًا لهذه النسخة فقط، دون تغيير الملف أو الخرج.");
                 };
                 System.Action<int> choose=delegate(int index) {
                     for(int i=0;i<grid.Rows.Count;i++) grid.Rows[i].Cells[0].Value=i+1;
@@ -242,13 +242,13 @@ namespace MadarGraphics
                     e.Cancel=true;
                     dialog.DialogResult=DialogResult.None;
                     note.ForeColor=Red;
-                    note.Text="لديك تعديلات. اختر «"+previewRow.Text+"» للاحتفاظ بها أو «إلغاء» للتجاهل.";
+                    note.Text=Ui.T("لديك تعديلات. اختر «")+previewRow.Text+Ui.T("» للاحتفاظ بها أو «إلغاء» للتجاهل.");
                 };
                 grid.PasteRows=explicitRows=>{
                     string text;
                     try { text=grid.ReadPaste(); }
                     catch(System.Runtime.InteropServices.ExternalException) {
-                        note.ForeColor=Red; note.Text="تعذّرت قراءة الحافظة. أعد النسخ ثم جرّب اللصق."; return true;
+                        note.ForeColor=Red; note.Text=Ui.T("تعذّرت قراءة الحافظة. أعد النسخ ثم جرّب اللصق."); return true;
                     }
                     if (!explicitRows && text.IndexOfAny(new[]{'\r','\n','\t'})<0) {
                         if (grid.IsCurrentCellInEditMode) return false; // Native paste preserves the caret and undo.
@@ -285,15 +285,15 @@ namespace MadarGraphics
                     var result=new CueRows();
                     if (!ReadCueRows(grid,cue,keys,result,note)) return;
                     if (Selection!=entry || AutomaticPreview) {
-                        note.ForeColor=Red; note.Text="تغيّر العنصر. أعد فتح الجدول من القائمة الحالية."; return;
+                        note.ForeColor=Red; note.Text=Ui.T("تغيّر العنصر. أعد فتح الجدول من القائمة الحالية."); return;
                     }
                     if (store!=null) {
                         try {
                             if (!store.Save(sheets,entries,entry.Number,result)) {
-                                note.ForeColor=Red; note.Text="حُفظت نسخة أحدث في نافذة أخرى. انسخ تعديلاتك ثم أعد فتح القائمة."; return;
+                                note.ForeColor=Red; note.Text=Ui.T("حُفظت نسخة أحدث في نافذة أخرى. انسخ تعديلاتك ثم أعد فتح القائمة."); return;
                             }
                         } catch (Exception) {
-                            note.ForeColor=Red; note.Text="تعذّر حفظ الجدول محليًا. بقيت تعديلاتك هنا. افحص مساحة القرص والصلاحيات ثم أعد المحاولة."; return;
+                            note.ForeColor=Red; note.Text=Ui.T("تعذّر حفظ الجدول محليًا. بقيت تعديلاتك هنا. افحص مساحة القرص والصلاحيات ثم أعد المحاولة."); return;
                         }
                     }
                     submitted=result;

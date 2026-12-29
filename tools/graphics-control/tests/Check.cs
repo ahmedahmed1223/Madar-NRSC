@@ -245,6 +245,8 @@ namespace MadarGraphics {
             OgrafChecks.Run();
             ControlWindow.CheckLayouts();
             OperatorSettingsChecks.Run(args[0]);
+            LanguageChecks.Run(args[0]);
+            NamedPresetChecks.Run();
             ClassicProcessChecks.Run();
             SafetyChecks.Run(args[0]);
             DeviceChecks.Run(args[0]);
@@ -252,6 +254,7 @@ namespace MadarGraphics {
             LoopChecks.Run(args[0]);
             LayerChecks.Run(args[0]);
             PlaylistTabsChecks.Run(args[0]);
+            PlaylistDropChecks.Run(args[0]);
             DesignerChecks.Run();
             ClipChecks.Run();
             ContinuityChecks.Run(args[0]);

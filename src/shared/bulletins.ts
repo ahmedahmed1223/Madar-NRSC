@@ -4,7 +4,7 @@ import { arabicDate } from './dates';
 import { storyFlagError, storyFlagsOf, type StoryFlag } from './storyFlags';
 import { bulletinFieldDefinitionsError, bulletinFieldValuesError, type StoryFieldCatalog, type StoryFieldValues } from './bulletinStoryFields';
 import { normalizeArabic } from './search';
-import { anchorScriptWords } from './presenterTiming';
+import { anchorScriptWords, narration } from './presenterTiming';
 import type { BulletinMediaReview } from './bulletinMediaReview';
 import type { AiReviewFields } from './aiHumanReview';
 
@@ -251,6 +251,7 @@ function validGraphicFields(fields: unknown): fields is string[] {
 }
 export const BULLETIN_STORY_CODE_MAX = 20;
 export const MONTAGE_GRAPHIC_TEXT_MAX = 4000;
+export const PRESENTER_NOTE_MAX = 300;
 export const normalizeBulletinStoryCode = (value: string) => value.trim().toUpperCase();
 export function isOovGraphic({ code, name }: { code: string; name: string }) {
   return [code, name].some(value => normalizeBulletinStoryCode(value).replace(/[\s/._-]+/g, '') === 'OOVGRAPH');
@@ -412,6 +413,8 @@ export interface BulletinStory extends AiReviewFields {
   anchorName?: string;
   /** What the anchor reads (intro / link / full reader). */
   script: string;
+  /** One plain-text cue for the presenter. Never included in spoken copy or reading time. */
+  presenterNote?: string;
   /** Plain copy for video editing only, separate from the anchor and live CG. */
   montageGraphicText?: string;
   clipMediaId?: string;
@@ -510,7 +513,7 @@ export function plainText(html: string): string {
 export function readSeconds(script: string, wpm?: number): number {
   const speed = typeof wpm === 'number' && Number.isInteger(wpm) && wpm >= 60 && wpm <= 300 ? wpm : undefined;
   const text = plainText(script);
-  const words = speed ? anchorScriptWords(text) : (text.replace(/\[[^\]]*\]/g, ' ').match(/\S+/g) || []).length;
+  const words = speed ? anchorScriptWords(text) : (narration(text).match(/\S+/g) || []).length;
   const wordsPerSecond = speed ? speed / 60 : WORDS_PER_SECOND;
   return words ? Math.max(3, Math.ceil(words / wordsPerSecond)) : 0;
 }
@@ -585,8 +588,14 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 type MontageCopy = Pick<BulletinStory, 'montageGraphicText'>;
 export const montageGraphicTextChanged = (before: MontageCopy | null | undefined, after: MontageCopy) =>
   !!before && (before.montageGraphicText ?? '') !== (after.montageGraphicText ?? '');
+type PresenterCue = Pick<BulletinStory, 'presenterNote'>;
+export const presenterNoteChanged = (before: PresenterCue | null | undefined, after: PresenterCue) =>
+  !!before && (before.presenterNote ?? '') !== (after.presenterNote ?? '');
+/** A change to either delivery requires a fresh sign-off even when made by an approver. */
+export const storyDeliveryTextChanged = (before: (MontageCopy & PresenterCue) | null | undefined, after: MontageCopy & PresenterCue) =>
+  montageGraphicTextChanged(before, after) || presenterNoteChanged(before, after);
 export const storyContentChanged = (before: any, after: any) =>
-  montageGraphicTextChanged(before, after) ||
+  storyDeliveryTextChanged(before, after) ||
   !sameMediaTimeline(before?.mediaTimeline, after?.mediaTimeline) ||
   CONTENT_FIELDS.some((k) => !same(before?.[k], after?.[k])) || ografRevisionChanged(before, after) ||
   !same(before?.customFieldValues ?? {}, after?.customFieldValues ?? {}) ||
@@ -725,6 +734,15 @@ export function validClipUrl(value: unknown): value is string {
   } catch { return false; }
 }
 
+export function presenterNoteError(note: unknown): string | null {
+  if (note === undefined) return null;
+  if (typeof note !== 'string' || note.length > PRESENTER_NOTE_MAX ||
+      /[<>\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u.test(note)) {
+    return 'اكتب ملاحظة المذيع في سطر نصي واحد دون تنسيق، بحد أقصى ٣٠٠ حرف.';
+  }
+  return null;
+}
+
 export function storyError(s: any, settings?: BulletinCatalog, before?: Partial<BulletinStory> | null): string | null {
   if (!s || typeof s.bulletinId !== 'string' || !s.bulletinId) return 'القصة غير مرتبطة بنشرة';
   if (typeof s.slug !== 'string' || !s.slug.trim() || s.slug.length > 200) return 'عنوان القصة (Slug) مطلوب';
@@ -743,6 +761,8 @@ export function storyError(s: any, settings?: BulletinCatalog, before?: Partial<
   if (!STORY_STATUSES.some((t) => t.id === s.status)) return 'حالة القصة غير معروفة';
   if (typeof s.rank !== 'number' || !Number.isFinite(s.rank)) return 'ترتيب القصة غير صالح';
   if (typeof s.script !== 'string' || s.script.length > 20000) return 'نص القصة غير صالح';
+  const noteIssue = presenterNoteError(s.presenterNote);
+  if (noteIssue) return noteIssue;
   if (s.montageGraphicText !== undefined && (typeof s.montageGraphicText !== 'string' ||
       s.montageGraphicText.length > MONTAGE_GRAPHIC_TEXT_MAX || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s.montageGraphicText))) {
     return 'نص الجرافيك للمونتاج غير صالح أو يتجاوز الحد المسموح';

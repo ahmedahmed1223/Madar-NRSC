@@ -1,7 +1,7 @@
 import { exportDocument } from '../services/documents/exportDoc';
 import { changeLabels, filteredReleases, releaseDate, releaseNotesDocument } from '../services/documents/releaseNotes';
 import React, { useEffect, useRef, useState } from 'react';
-import { Bookmark, ChevronDown, Printer, Search, Sparkles, X } from 'lucide-react';
+import { Bookmark, ChevronDown, MonitorDown, Printer, Search, Sparkles, X } from 'lucide-react';
 import { navigateTo } from '../services/uiEvents';
 import { dataStore } from '../services/dataStore';
 import type { User } from '../types';
@@ -10,6 +10,7 @@ import { markWhatsNewSeen } from '../services/whatsNewSeen';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { RbacService } from '../services/rbacService';
 import { useUiStyle } from '../hooks/useUiStyle';
+import { playoutDownload } from '../services/studioApps';
 
 const KIND = {
   new: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -195,6 +196,13 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
               {releaseDate(r.date)}
             </time>
           </header>
+          {r.version === '10.5.0' && (
+            <a className="no-print inline-flex min-h-11 items-center gap-2 text-sm font-bold underline underline-offset-4"
+              href={playoutDownload}
+              rel="noopener noreferrer" target="_blank">
+              <MonitorDown aria-hidden size={18} /> تنزيل برنامج التشغيل لويندوز مع أداة فحص المتطلبات
+            </a>
+          )}
           {r.sections ? (
             <div className="space-y-4">
               {r.sections.map(section => (

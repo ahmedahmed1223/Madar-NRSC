@@ -7,9 +7,9 @@ import { installOrigin } from '../shared/controlOrigin';
 // A desktop release can span several web patches. Only the tested, byte-for-byte
 // matching release may be rebundled, whether mirrored locally or served by GitHub.
 const filename = 'MadarGraphics-OGraf-Windows-x64.zip';
-const release = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.4.0/' + filename;
-const digest = '649f018d600e4777601b6238ed3ec4ed5ca15b7638678294be4b6aedbe171ec4';
-const size = 163446763;
+const release = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.5.0/' + filename;
+const digest = '0965b08a5bf345cec54eb04eb67a6b4ff114734430973584327bf95edcc75835';
+const size = 163471273;
 
 async function releaseBytes(signal: AbortSignal) {
   const local = await open('dist/downloads/' + filename, 'r').catch(error => {

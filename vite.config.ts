@@ -6,6 +6,12 @@ import pkg from './package.json' with { type: 'json' };
 import { offlineAirManifest } from './src/build/offlineAirManifest.ts';
 import { appAssetsManifest } from './src/build/appAssetsManifest.ts';
 
+// Combine small modules reused by lazy screens without pulling their full
+// dependency trees (including editors) into the offline air shell.
+const sharedChunk = (name: string, test: RegExp) => ({
+  name, test, minShareCount: 2, includeDependenciesRecursively: false,
+});
+
 export default defineConfig(() => {
   const imports = new Map<string, readonly string[]>();
   return {
@@ -56,23 +62,20 @@ export default defineConfig(() => {
           chunkFileNames: chunk => chunk.isDynamicEntry || chunk.isEntry
             ? 'assets/[name]-[hash].js'
             : 'assets/c-[hash].js',
-          // Group only reused controls. Pulling entire directories (or their
-          // dependencies) into these groups also loads editors in the air shell.
           codeSplitting: {
             groups: [
-              { name: 'lucide-icons', test: /node_modules\/lucide-react/ },
-              {
-                name: 'table-controls', minShareCount: 2, includeDependenciesRecursively: false,
-                test: /\/src\/components\/common\/(SortHeader|CollectionPager|RowHighlightToggle|HierarchyOrderButtons|TableColumnFilter|SizedTable|SearchableSelect)\./,
-              },
-              {
-                name: 'form-controls', minShareCount: 2, includeDependenciesRecursively: false,
-                test: /\/src\/components\/common\/(WorkReminderFields|EditLeaseNotice|ProductionNameField|QueueDateRange|GregorianDateReadback|ArabicDateInput)\./,
-              },
-              {
-                name: 'media-controls', minShareCount: 2, includeDependenciesRecursively: false,
-                test: /\/src\/components\/media\/(OfflineMediaQueuePanel|MediaDestinations|MediaStorageControls|MediaStoragePlace|MediaEditorialPanel)\./,
-              },
+              // All JSX screens use the React runtime already imported by Lucide.
+              { name: 'react-icons', test: /node_modules\/(lucide-react|react)\// },
+              sharedChunk('table-controls', /\/src\/components\/common\/(SortHeader|CollectionPager|RowHighlightToggle|HierarchyOrderButtons|TableColumnFilter|SizedTable|SearchableSelect)\./),
+              sharedChunk('form-controls', /\/src\/components\/common\/(WorkReminderFields|EditLeaseNotice|ProductionNameField|QueueDateRange|GregorianDateReadback|ArabicDateInput)\./),
+              sharedChunk('media-controls', /\/src\/components\/media\/(OfflineMediaQueuePanel|MediaDestinations|MediaStorageControls|MediaStoragePlace|MediaEditorialPanel)\./),
+              sharedChunk('list-controls', /\/src\/components\/common\/(Highlight|Badge|ListEmptyState|ConfirmDialog|SearchHints|FilterTabs)\./),
+              sharedChunk('form-hooks', /\/src\/hooks\/(useFieldIssues|useQueueFilter|useFormDraft|useEpisodeSummaries|useCompleteCollections)\./),
+              sharedChunk('review-tools', /\/src\/(components\/editor|shared)\/(AiEditComparison|textDiff|aiReview|WorkspaceAiInsertionReview)\./),
+              sharedChunk('draft-tools', /\/src\/components\/editor\/(DraftParagraphReview|DraftTextInsertion)\./),
+              sharedChunk('ai-helpers', /\/src\/(shared|services)\/(aiPoints|aiEditorialPolicy|aiWorkspaceMemory|copilot|editorialStyleCheck)\./),
+              sharedChunk('graphics-tools', /\/src\/(components\/bulletins|shared|services)\/(ografDefaults|ografStudioUrl|ografInstanceDraft|graphicsStudioDraftsApi)\./),
+              sharedChunk('air-controls', /\/src\/(components\/onair\/(AirScriptPanel|PresenterInstruction|AirDisplayControls|RundownGap|useAirDisplayTiming|DriftIndicator)|hooks\/(useAirConnection|usePresenterPaces))\./),
             ],
           },
         },

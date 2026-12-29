@@ -59,7 +59,7 @@ namespace MadarGraphics
     internal sealed class PngRecorder : IFrameSink
     {
         public int Interval { get { return 80; } }
-        public string Name { get { return "تسجيل PNG شفاف"; } }
+        public string Name { get { return Ui.T("تسجيل PNG شفاف"); } }
         private readonly string folder;
         private readonly DriveInfo disk;
         private readonly StreamWriter log;
@@ -128,9 +128,9 @@ namespace MadarGraphics
         {
             bool error=auxiliaryError || (journal!=null && journal.Failed);
             continuity.ForeColor=error || recording!=null ? Red : Mint;
-            continuity.Text=(journal!=null && journal.Failed?"تعذّر السجل · ":"")+
-                (auxiliaryError?"توقّف مسار محلي · ":"")+(recording==null?"":"● تسجيل · ")+
-                (channels.Count==0?"":(channels.ContainsKey(-1)?"احتياطي · ":"")+"قنوات "+channels.Count);
+            continuity.Text=(journal!=null && journal.Failed?Ui.T("تعذّر السجل · "):"")+
+                (auxiliaryError?Ui.T("توقّف مسار محلي · "):"")+(recording==null?"":Ui.T("● تسجيل · "))+
+                (channels.Count==0?"":(channels.ContainsKey(-1)?Ui.T("احتياطي · "):"")+Ui.T("قنوات ")+channels.Count);
         }
         private void CheckContinuity()
         {
@@ -198,34 +198,34 @@ namespace MadarGraphics
         }
         private void SidePanel()
         {
-            using (var dialog=new OperatorDialog(this) { Text="قنوات محلية وتسجيل", StartPosition=FormStartPosition.CenterParent,
-                Font=Font, RightToLeft=RightToLeft.Yes, RightToLeftLayout=true, BackColor=Ink, ClientSize=new Size(710,500) })
+            using (var dialog=new OperatorDialog(this) { Text=Ui.T("قنوات محلية وتسجيل"), StartPosition=FormStartPosition.CenterParent,
+                Font=Font, RightToLeft=Ui.Direction, RightToLeftLayout=!Ui.English, BackColor=Ink, ClientSize=new Size(710,500) })
             using (var poll=new Timer { Interval=400 })
             {
                 var panel=Grid(new[]{-100},new[]{64,48,46,48,68,48,76,54});
                 dialog.Controls.Add(panel);
                 panel.Padding=new Padding(16);
-                panel.Controls.Add(Caption("قنوات متصفّح شفافة خاصة بهذا الجهاز. يبدأ الاحتياطي مع العرض ويستمر عند فشل المخرج الأساسي. لا يبدّل كابلات المحطة."),0,0);
+                panel.Controls.Add(Caption(Ui.T("قنوات متصفّح شفافة خاصة بهذا الجهاز. يبدأ الاحتياطي مع العرض ويستمر عند فشل المخرج الأساسي. لا يبدّل كابلات المحطة.")),0,0);
                 var tools=Grid(new[]{-46,-27,-27},new[]{-100});
-                var select=new ComboBox { Dock=DockStyle.Fill, DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName="قناة مستقلة", Margin=new Padding(4,9,4,0) };
-                select.Items.Add("احتياطي لكل الطبقات");
-                foreach(int layer in layers.Items) select.Items.Add("الطبقة "+layer);
+                var select=new ComboBox { Dock=DockStyle.Fill, DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName=Ui.T("قناة مستقلة"), Margin=new Padding(4,9,4,0) };
+                select.Items.Add(Ui.T("احتياطي لكل الطبقات"));
+                foreach(int layer in layers.Items) select.Items.Add(Ui.T("الطبقة ")+layer);
                 select.SelectedIndex=0;
-                Button start=Action("فتح قناة"), stopSide=Action("فصل القناة");
+                Button start=Action(Ui.T("فتح قناة")), stopSide=Action(Ui.T("فصل القناة"));
                 tools.Controls.Add(select,0,0); tools.Controls.Add(start,1,0); tools.Controls.Add(stopSide,2,0);
                 panel.Controls.Add(tools,0,1);
-                var url=new TextBox { Dock=DockStyle.Fill, ReadOnly=true, RightToLeft=RightToLeft.No, AccessibleName="رابط القناة" };
+                var url=new TextBox { Dock=DockStyle.Fill, ReadOnly=true, RightToLeft=RightToLeft.No, AccessibleName=Ui.T("رابط القناة") };
                 panel.Controls.Add(url,0,2);
-                var copy=Action("نسخ الرابط الخاص");
+                var copy=Action(Ui.T("نسخ الرابط الخاص"));
                 panel.Controls.Add(copy,0,3);
-                panel.Controls.Add(Caption("تسجيل الخرج التالي كسلسلة صور PNG شفافة مع سجل الوقت. يتوقف بنهاية العرض أو عند ٣٠ دقيقة أو ٢ غيغابايت. تحتوي الصور نصوص النشرة."),0,4);
-                var record=Action("تجهيز تسجيل الخرج التالي");
+                panel.Controls.Add(Caption(Ui.T("تسجيل الخرج التالي كسلسلة صور PNG شفافة مع سجل الوقت. يتوقف بنهاية العرض أو عند ٣٠ دقيقة أو ٢ غيغابايت. تحتوي الصور نصوص النشرة.")),0,4);
+                var record=Action(Ui.T("تجهيز تسجيل الخرج التالي"));
                 panel.Controls.Add(record,0,5);
                 var location=new TextBox { ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical, Dock=DockStyle.Fill,
-                    RightToLeft=RightToLeft.No,AccessibleName="مسار التسجيل والسجل" };
+                    RightToLeft=RightToLeft.No,AccessibleName=Ui.T("مسار التسجيل والسجل") };
                 panel.Controls.Add(location,0,6);
                 var actions=Grid(new[]{-50,-50},new[]{-100});
-                var close=Action("عودة");
+                var close=Action(Ui.T("عودة"));
                 close.DialogResult=DialogResult.Cancel;
                 actions.Controls.Add(DialogStop(dialog),0,0); actions.Controls.Add(close,1,0);
                 panel.Controls.Add(actions,0,7);
@@ -239,7 +239,7 @@ namespace MadarGraphics
                     start.Enabled=existing==null && channels.Count<4 && loaded!=null && !physical && !Active;
                     stopSide.Enabled=existing!=null;
                     record.Enabled=recording!=null || (devicePath!=null && !physical && !Active && loaded!=null);
-                    record.Text=recording!=null?"إيقاف التسجيل · "+recording.Sent+" إطار":"تجهيز تسجيل الخرج التالي";
+                    record.Text=recording!=null?Ui.T("إيقاف التسجيل · ")+recording.Sent+Ui.T(" إطار"):Ui.T("تجهيز تسجيل الخرج التالي");
                     string info=(recordingPath??"")+"\r\n"+(journal==null?"":journal.DirectoryPath);
                     if (location.Text!=info) location.Text=info;
                 };

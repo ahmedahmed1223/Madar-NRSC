@@ -1,0 +1,118 @@
+// Local checks only. No network endpoint, device enumeration, SDK or helper
+// process is used. Requires ffmpeg and ffprobe on PATH.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { ffmpegPath } from './ffmpeg.mjs';
+import { outputArgs } from './transport.mjs';
+
+const root = fileURLToPath(new URL('../../artifacts/playout/engine/', import.meta.url));
+const run = (exe, args, input) => {
+  assert.ok(args.every(value => !value.includes('://')), 'only files or anonymous pipes');
+  return execFileSync(exe, args, {input, windowsHide:true, timeout:20000, maxBuffer:2*1024*1024});
+};
+const probe = (file, ...args) => JSON.parse(run('ffprobe',['-v','error',...args,'-of','json',file]));
+
+async function fixture(t) {
+  const ffmpeg = await ffmpegPath();
+  assert.ok(ffmpeg, 'Install FFmpeg to run these local tests');
+  await mkdir(root,{recursive:true});
+  const folder = await mkdtemp(join(root,'container-'));
+  t.after(()=>rm(folder,{recursive:true,force:true,maxRetries:3}));
+  // Exactly 25 frames; red then blue. Opposite-polarity test noise lets us
+  // verify stereo interleaving in the raw PCM without using an audio device.
+  const file = join(folder,'mixed.webm');
+  run(ffmpeg,['-nostdin','-v','error','-f','lavfi','-i','color=red:s=320x180:r=25:d=1',
+    '-f','lavfi','-i','anoisesrc=color=pink:r=48000:d=1:amplitude=0.1:seed=32',
+    '-vf',"drawbox=c=blue:t=fill:enable='gte(n,12)'",'-af','pan=stereo|c0=c0|c1=-1*c0',
+    '-c:v','libvpx','-deadline','realtime','-threads','2','-g','10','-pix_fmt','yuv420p',
+    '-c:a','libopus','-b:a','128k','-cluster_time_limit','200',file]);
+  return {ffmpeg,folder,bytes:await readFile(file)};
+}
+
+test('SRT encoder settings produce one decodable MPEG-TS program with timed H.264 and AAC',async t=>{
+  const {ffmpeg,folder,bytes}=await fixture(t);
+  const args=outputArgs({mode:'srt',host:'192.0.2.10',port:9000},{srt:true});
+  assert.match(args.at(-1),/^srt:\/\//);
+  const file=join(folder,'local.ts');
+  args[args.length-1]=file; // The only change to the production FFmpeg arguments.
+  const progress=run(ffmpeg,args,bytes).toString();
+  assert.match(progress,/progress=end/);
+  const result=probe(file,'-show_programs','-show_format','-show_streams','-count_frames');
+  assert.equal(result.format.format_name,'mpegts');
+  assert.equal(result.programs.length,1);
+  assert.equal(result.programs[0].streams.length,2);
+  const [video,audio]=result.streams;
+  assert.equal(video.codec_name,'h264');
+  assert.equal(video.width,1920);
+  assert.equal(video.height,1080);
+  assert.equal(video.pix_fmt,'yuv420p');
+  assert.equal(video.avg_frame_rate,'25/1');
+  assert.equal(video.nb_read_frames,'25');
+  assert.equal(audio.codec_name,'aac');
+  assert.equal(audio.sample_rate,'48000');
+  assert.equal(audio.channels,2);
+  assert.ok(Math.abs(Number(result.format.duration)-1)<.075);
+  assert.ok(Math.abs(Number(video.start_time)-Number(audio.start_time))<.045);
+  const {packets}=probe(file,'-show_packets','-show_entries','packet=stream_index,pts,dts,duration');
+  // MPEG-TS may report the last PES start instead of the end of the last
+  // audio frame as stream duration. Use the decoded packet boundaries.
+  const ends=[];
+  for(const stream of [video,audio]) {
+    const track=packets.filter(packet=>packet.stream_index===stream.index);
+    assert.equal(stream.time_base,'1/90000');
+    const step=stream===video?3600:1920; // 1 / 25 s, or 1024 / 48000 s.
+    assert.ok(track.length >= (stream===video?25:46));
+    const end=track.at(-1).pts+track.at(-1).duration;
+    assert.ok(Math.abs((end-track[0].pts)/90000-1)<.055);
+    ends.push(end/90000);
+    for(let i=1;i<track.length;i++) {
+      assert.equal(track[i].pts-track[i-1].pts,step);
+      assert.equal(track[i].dts-track[i-1].dts,step);
+    }
+  }
+  assert.ok(Math.abs(ends[0]-ends[1])<.055);
+  run(ffmpeg,['-nostdin','-v','error','-xerror','-i',file,'-map','0:v:0','-map','0:a:0','-f','null','-']);
+  console.log('Local MPEG-TS',result.format.duration,'s, H.264',video.nb_read_frames,'frames, AAC',audio.nb_read_frames,'frames');
+});
+
+test('NDI preparation produces UYVY and stereo PCM on separate local pipes without an NDI sender', {timeout:25000},async t=>{
+  const {ffmpeg,bytes}=await fixture(t);
+  const args=outputArgs({mode:'ndi'},{ndi:true});
+  assert.ok(args.every(value=>!value.includes('://')));
+  assert.ok(args.includes('pipe:1') && args.at(-1)==='pipe:2');
+  const proc=spawn(ffmpeg,args,{windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:20000});
+  const done=once(proc,'close');
+  const frame=1920*1080*2, samples=1920*2*2;
+  const first=Buffer.alloc(4), last=Buffer.alloc(4);
+  let length=0;
+  const pcm=[];
+  proc.stdout.on('data',chunk=>{
+    for(const [index,pixel] of [[0,first],[24,last]]) {
+      const offset=index*frame+(540*1920+960)*2-length;
+      if(offset<chunk.length && offset+4>0) chunk.copy(pixel,Math.max(0,-offset),Math.max(0,offset),Math.min(chunk.length,offset+4));
+    }
+    length+=chunk.length;
+  });
+  proc.stderr.on('data',chunk=>pcm.push(chunk));
+  proc.stdin.end(bytes);
+  const [code]=await done;
+  assert.equal(code,0);
+  assert.equal(length,25*frame);
+  assert.ok(first[0]<120 && first[2]>200 && first[1]===first[3], 'red first UYVY frame');
+  assert.ok(last[0]>200 && last[2]<150 && last[1]===last[3], 'blue last UYVY frame');
+  const audio=Buffer.concat(pcm);
+  assert.equal(audio.length,25*samples);
+  let energy=0, correlation=0;
+  for(let i=0;i<audio.length;i+=4) {
+    const left=audio.readInt16LE(i), right=audio.readInt16LE(i+2);
+    energy+=left*left+right*right;
+    correlation+=left*right;
+  }
+  assert.ok(energy>0 && 2*correlation/energy<-.85,'s16le channels preserve opposite polarity');
+  console.log('Local raw pipes',length,'video bytes,',audio.length,'audio bytes');
+});

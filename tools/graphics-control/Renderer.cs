@@ -64,14 +64,14 @@ namespace MadarGraphics
 
         private static void Require(bool valid, string field)
         {
-            if (!valid) throw new InvalidDataException("قيمة غير صالحة في قالب مدار · " + field);
+            if (!valid) throw new InvalidDataException(Ui.T("قيمة غير صالحة في قالب مدار · ") + field);
         }
 
         private static void CheckKeys(Data data, string allowed)
         {
-            Require(data != null, "البيانات");
+            Require(data != null, Ui.T("البيانات"));
             var permitted = new HashSet<string>(allowed.Split(' '), StringComparer.Ordinal);
-            foreach (string key in data.Keys) Require(permitted.Contains(key), "بنية القالب");
+            foreach (string key in data.Keys) Require(permitted.Contains(key), Ui.T("بنية القالب"));
         }
 
         private static int Number(Data data, string key, int min, int max)
@@ -103,30 +103,30 @@ namespace MadarGraphics
         {
             // Enforce the same bounded, single-image 8-bit PNG subset as the
             // native document parser before passing any bytes to GDI+.
-            Require(encoded.Length % 4 == 0 && Regex.IsMatch(encoded, @"^[a-zA-Z0-9+/]+={0,2}$"), "ترميز الشعار");
+            Require(encoded.Length % 4 == 0 && Regex.IsMatch(encoded, @"^[a-zA-Z0-9+/]+={0,2}$"), Ui.T("ترميز الشعار"));
             byte[] bytes = Convert.FromBase64String(encoded);
             Require(bytes.Length >= 57 && bytes.Length <= 262144 && BigEndian(bytes, 0) == 0x89504e47 &&
-                BigEndian(bytes, 4) == 0x0d0a1a0a && BigEndian(bytes, 8) == 13, "صيغة الشعار");
+                BigEndian(bytes, 4) == 0x0d0a1a0a && BigEndian(bytes, 8) == 13, Ui.T("صيغة الشعار"));
             uint width = BigEndian(bytes, 16), height = BigEndian(bytes, 20);
             Require(width > 0 && width <= 1024 && height > 0 && height <= 1024 && bytes[24] == 8 &&
-                (bytes[25] == 2 || bytes[25] == 6) && bytes[26] == 0 && bytes[27] == 0 && bytes[28] == 0, "أبعاد الشعار");
+                (bytes[25] == 2 || bytes[25] == 6) && bytes[26] == 0 && bytes[27] == 0 && bytes[28] == 0, Ui.T("أبعاد الشعار"));
             bool pixels = false, ended = false;
             for (int pos = 8; pos <= bytes.Length - 12; )
             {
                 uint size = BigEndian(bytes, pos);
-                Require(size <= bytes.Length - pos - 12, "حجم بيانات الشعار");
+                Require(size <= bytes.Length - pos - 12, Ui.T("حجم بيانات الشعار"));
                 string type = Encoding.ASCII.GetString(bytes, pos + 4, 4);
                 Require(pos == 8 ? type == "IHDR" : type == "IDAT" || type == "IEND" ||
-                    type == "sRGB" || type == "pHYs" || type == "gAMA" || type == "cHRM", "محتوى الشعار");
+                    type == "sRGB" || type == "pHYs" || type == "gAMA" || type == "cHRM", Ui.T("محتوى الشعار"));
                 pos += (int)size + 12;
                 if (type == "IDAT" && size > 0) pixels = true;
                 if (type == "IEND") { ended = pixels && size == 0 && pos == bytes.Length; break; }
             }
-            Require(ended, "خاتمة الشعار");
+            Require(ended, Ui.T("خاتمة الشعار"));
             using (var stream = new MemoryStream(bytes, false))
             using (var decoded = Image.FromStream(stream, false, true))
             {
-                Require(decoded.RawFormat.Guid == ImageFormat.Png.Guid && decoded.Width == width && decoded.Height == height, "صورة الشعار");
+                Require(decoded.RawFormat.Guid == ImageFormat.Png.Guid && decoded.Width == width && decoded.Height == height, Ui.T("صورة الشعار"));
                 return new Bitmap(decoded);
             }
         }
@@ -141,7 +141,7 @@ namespace MadarGraphics
             object raw;
             doc.TryGetValue("layers", out raw);
             IList rows = raw as IList;
-            Require(rows != null && rows.Count > 0 && rows.Count <= 48, "عدد الطبقات");
+            Require(rows != null && rows.Count > 0 && rows.Count <= 48, Ui.T("عدد الطبقات"));
             var ids = new HashSet<string>(StringComparer.Ordinal);
             var fields = new HashSet<string>(StringComparer.Ordinal);
             var logos = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
@@ -150,13 +150,13 @@ namespace MadarGraphics
                 foreach (object item in rows)
                 {
                     Data row = item as Data;
-                    Require(row != null, "بيانات الطبقة");
+                    Require(row != null, Ui.T("بيانات الطبقة"));
                     string kind = Read(row, "kind", 5, @"^(shape|text|logo)$");
                     CheckKeys(row, Common + (kind == "logo" ? "png clipMs" : kind == "shape" ? "color" :
                         "color fontSize value field direction alignment fieldLabel fieldMin fieldMax fieldRequired textMode autoFit textMs"));
                     if (row.ContainsKey("group")) Read(row, "group", 64, @"\A[A-Za-z0-9_-]{1,64}\z");
-                    if (row.ContainsKey("locked")) Require(row["locked"] is bool, "قفل الطبقة");
-                    Require(ids.Add(Read(row, "id", 64, @"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")), "معرّف طبقة مكرر");
+                    if (row.ContainsKey("locked")) Require(row["locked"] is bool, Ui.T("قفل الطبقة"));
+                    Require(ids.Add(Read(row, "id", 64, @"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")), Ui.T("معرّف طبقة مكرر"));
                     int x = Number(row, "x", 0, result.Width - 1), y = Number(row, "y", 0, result.Height - 1);
                     Layer layer = new Layer();
                     layer.Box = new RectangleF(x, y, Number(row, "width", 1, result.Width - x), Number(row, "height", 1, result.Height - y));
@@ -167,7 +167,7 @@ namespace MadarGraphics
                         layer.Entrance = Read(row, "entrance", 10, @"^(fade|reveal|slideRight|slideUp)$");
                         layer.Duration = Math.Min(Number(row, "entranceMs", 80, 3000), layer.End - layer.Start);
                     }
-                    else Require(!row.ContainsKey("entranceMs"), "مدة الحركة");
+                    else Require(!row.ContainsKey("entranceMs"), Ui.T("مدة الحركة"));
                     layer.Easing = row.ContainsKey("easing") ? Read(row,"easing",8,@"\A(linear|smooth|easeOut)\z") : "easeOut";
                     layer.Opacity = row.ContainsKey("opacity") ? Number(row,"opacity",0,100) : 100;
                     layer.Scale = row.ContainsKey("scale") ? Number(row,"scale",1,400) : 100;
@@ -175,7 +175,7 @@ namespace MadarGraphics
                     if (row.ContainsKey("frames"))
                     {
                         var frames = row["frames"] as IList;
-                        Require(frames != null && frames.Count >= 1 && frames.Count <= 12,"إطارات الحركة");
+                        Require(frames != null && frames.Count >= 1 && frames.Count <= 12,Ui.T("إطارات الحركة"));
                         int last = 0;
                         layer.Frames.Add(new Keyframe { X=x, Y=y, Opacity=layer.Opacity, Scale=layer.Scale, Rotation=layer.Rotation });
                         foreach (object part in frames)
@@ -194,9 +194,9 @@ namespace MadarGraphics
                     {
                         layer.Exit = Read(row,"exit",10,@"\A(fade|reveal|slideRight|slideUp)\z");
                         layer.ExitMs = Number(row,"exitMs",80,3000);
-                        Require(layer.Duration + layer.ExitMs <= layer.End - layer.Start, "تداخل حركات الطبقة");
+                        Require(layer.Duration + layer.ExitMs <= layer.End - layer.Start, Ui.T("تداخل حركات الطبقة"));
                     }
-                    else Require(!row.ContainsKey("exitMs"), "مدة الخروج");
+                    else Require(!row.ContainsKey("exitMs"), Ui.T("مدة الخروج"));
                     if (kind == "logo")
                     {
                         string encoded = Read(row, "png", 349528);
@@ -205,7 +205,7 @@ namespace MadarGraphics
                         if (row.ContainsKey("clipMs"))
                         {
                             layer.ClipMs = Number(row, "clipMs", 640, 4000);
-                            Require(layer.Logo.Width % 4 == 0 && layer.Logo.Height % 4 == 0, "أبعاد إطارات الفيديو");
+                            Require(layer.Logo.Width % 4 == 0 && layer.Logo.Height % 4 == 0, Ui.T("أبعاد إطارات الفيديو"));
                         }
                     }
                     else
@@ -220,15 +220,15 @@ namespace MadarGraphics
                             layer.TextMode = Read(row,"textMode",10,@"\A(clockUtc|clockLocal|ticker|words)\z");
                         if (row.ContainsKey("autoFit"))
                         {
-                            Require(row["autoFit"] is bool,"ضبط الخط");
+                            Require(row["autoFit"] is bool,Ui.T("ضبط الخط"));
                             layer.AutoFit = (bool)row["autoFit"];
                         }
                         if (layer.TextMode == "ticker" || layer.TextMode == "words")
                             layer.TextMs = row.ContainsKey("textMs") ? Number(row,"textMs",160,120000) :
                                 layer.TextMode == "ticker" ? layer.End-layer.Start : Math.Min(1500,layer.End-layer.Start);
-                        else Require(!row.ContainsKey("textMs"), "مدة حركة النص");
+                        else Require(!row.ContainsKey("textMs"), Ui.T("مدة حركة النص"));
                         if (layer.TextMode == "clockUtc" || layer.TextMode == "clockLocal")
-                            Require(!row.ContainsKey("field"),"الساعة غير قابلة للربط");
+                            Require(!row.ContainsKey("field"),Ui.T("الساعة غير قابلة للربط"));
                         layer.FontSize = Number(row, "fontSize", 8, 240);
                         layer.Rtl = Read(row, "direction", 3, @"^(rtl|ltr)$") == "rtl";
                         string align = Read(row, "alignment", 6, @"^(left|center|right)$");
@@ -238,15 +238,15 @@ namespace MadarGraphics
                         {
                             layer.Field = Read(row, "field", 32, @"^[a-zA-Z][a-zA-Z0-9_]*$");
                             fields.Add(layer.Field);
-                            Require(fields.Count <= 16 && layer.Field != "prototype" && layer.Field != "constructor", "حقل التحرير");
+                            Require(fields.Count <= 16 && layer.Field != "prototype" && layer.Field != "constructor", Ui.T("حقل التحرير"));
                             if (row.ContainsKey("fieldLabel")) Read(row,"fieldLabel",80);
-                            if (row.ContainsKey("fieldRequired")) Require(row["fieldRequired"] is bool,"حقل إلزامي");
+                            if (row.ContainsKey("fieldRequired")) Require(row["fieldRequired"] is bool,Ui.T("حقل إلزامي"));
                             int min = row.ContainsKey("fieldMin") ? Number(row,"fieldMin",0,240) : 1;
                             int max = row.ContainsKey("fieldMax") ? Number(row,"fieldMax",1,240) : 240;
-                            Require(min <= max,"طول الحقل");
+                            Require(min <= max,Ui.T("طول الحقل"));
                         }
                         else Require(!row.ContainsKey("fieldLabel") && !row.ContainsKey("fieldRequired") &&
-                            !row.ContainsKey("fieldMin") && !row.ContainsKey("fieldMax"),"خصائص الحقل");
+                            !row.ContainsKey("fieldMin") && !row.ContainsKey("fieldMax"),Ui.T("خصائص الحقل"));
                     }
                     result.End = Math.Max(result.End, layer.End);
                     result.Layers.Add(layer);
@@ -262,7 +262,7 @@ namespace MadarGraphics
 
         public static void Validate(Dictionary<string, object> doc)
         {
-            Require(doc != null, "القالب");
+            Require(doc != null, Ui.T("القالب"));
             lock (Scenes)
             {
                 Scenes.Remove(doc);
@@ -399,7 +399,7 @@ namespace MadarGraphics
                     string text;
                     if (layer.Field == null || values == null || !values.TryGetValue(layer.Field, out text) || String.IsNullOrEmpty(text))
                         text = layer.Text;
-                    Require(text.Length <= 480 && !Regex.IsMatch(text, @"[\x00-\x1f\x7f]"), "النص");
+                    Require(text.Length <= 480 && !Regex.IsMatch(text, @"[\x00-\x1f\x7f]"), Ui.T("النص"));
                     DrawText(g,layer,text,box,brush,elapsed-layer.Start);
                 }
             }
@@ -436,7 +436,7 @@ namespace MadarGraphics
             Dictionary<string, string> values, long elapsedMs, long exitElapsed)
         {
             if (g == null) throw new ArgumentNullException("g");
-            Require(doc != null, "القالب");
+            Require(doc != null, Ui.T("القالب"));
             if (bounds.Width <= 0 || bounds.Height <= 0 || elapsedMs < 0) return;
             Scene scene;
             lock (Scenes) scene = Scenes.GetValue(doc, Parse);

@@ -1,7 +1,7 @@
 import { Router, type RequestHandler } from 'express';
 import sanitizeHtml from 'sanitize-html';
 import { z } from 'zod';
-import { approvedEpisode, approvedStory, reviewed, stationMatches, visible, type ReaderVisibility } from '../shared/prompterCopy';
+import { approvedEpisode, approvedStory, narration, presenterCue, reviewed, stationMatches, visible, type ReaderVisibility } from '../shared/prompterCopy';
 import { byRank, STORY_TYPES, type Bulletin, type BulletinStory } from '../shared/bulletins';
 import { ENTITY_ID_PATTERN, type CollectionName, type EntityRow } from '../shared/collections';
 import { stationsOf } from '../shared/stations';
@@ -14,7 +14,7 @@ import { canUsePrompter } from './prompterSessions';
 const day = z.strictObject({ date: z.iso.date(), kind: z.enum(['bulletin', 'episode']) });
 const selection = day.extend({ id: z.string().regex(ENTITY_ID_PATTERN) });
 type Day = z.infer<typeof day>;
-type Copy = { id: string; title: string; text: string };
+type Copy = { id: string; title: string; text: string; presenterNote?: string };
 const unavailable = { error: 'لم يتوفر نص معتمد للقراءة في هذا الموعد.' };
 const pending = '⟨القصة بانتظار اعتماد محرر النشرة⟩';
 
@@ -43,8 +43,7 @@ function readerText(value: unknown): string {
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
     .replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
-const spoken = (value: unknown) => readerText(value).replace(/\[[^\]]*(?:\]|$)/gu, ' ')
-  .replace(/[^\S\n]+/gu, ' ').replace(/ *\n */g, '\n').trim();
+const spoken = (value: unknown) => narration(readerText(value));
 
 function source(db: NewsroomDatabase, actor: AuthContext, show: EntityRow, query: Day, catalogOnly: boolean) {
   const station = actor.user.stationId!;
@@ -54,12 +53,12 @@ function source(db: NewsroomDatabase, actor: AuthContext, show: EntityRow, query
   if (!canRead(actor, show.c, show.d, lookup)) return;
   const items: Copy[] = [];
   let readable = false;
-  const add = (id: string, heading: unknown, value: unknown, approved = true) => {
+  const add = (id: string, heading: unknown, value: unknown, approved = true, note?: string) => {
     const text = approved ? spoken(value) : pending;
     if (approved && text) readable = true;
     if (!catalogOnly) {
       const title = (approved && spoken(heading)) || 'فقرة ' + (items.length + 1);
-      items.push({ id, title, text });
+      items.push({ id, title, text, ...(approved && text ? presenterCue(note) : {}) });
     }
   };
   if (query.kind === 'bulletin') {
@@ -72,7 +71,7 @@ function source(db: NewsroomDatabase, actor: AuthContext, show: EntityRow, query
           !visible(s, station) || !canRead(actor, 'bulletinStories', s, lookup)) continue;
       const type = STORY_TYPES.find(t => t.id === s.type);
       if (!type) continue;
-      add(s.id, s.slug, type.read ? s.script : '', approvedStory(b, s));
+      add(s.id, s.slug, type.read ? s.script : '', approvedStory(b, s), s.presenterNote);
       if (catalogOnly && readable) break;
     }
   } else {

@@ -1,5 +1,39 @@
 # ملقّن مدار على ويندوز
 
+## اللغة وتخطيطات القراءة
+
+اختر «العربية» أو «English» من شريط الكنترول. في نسخة ويندوز يبدّل زر اللغة بجوار «إنهاء» لغة البرنامج وصفحة التحكم المحلية معًا. تُحفظ اللغة على هذا الجهاز. تُفتح نافذة اختيار المادة باللغة التي اخترتها عند فتحها. لا يترجم الملقّن النص أو العناوين، ويتبع اتجاه النص لغة كل فقرة. عند استخدام الواجهة العربية ينقل ← إلى التالية و→ إلى السابقة. في الواجهة الإنجليزية يتبدّل الاتجاهان.
+
+افتح **إعدادات العرض ← تخطيطات محفوظة**. اضبط الخط والعرض والتباعد والسرعة ووضع القراءة، واختر إخفاء قائمة الفقرات لتوسيع المعاينة إذا أردت. اكتب اسمًا قصيرًا ثم اضغط **حفظ الحالي**. يمكنك حفظ ثمانية تخطيطات محلية. اختيار اسم يحدّد التخطيط فقط. لتطبيقه على شاشات المذيع، أوقف التمرير وافصل المزامنة بين الأجهزة ثم اضغط **تطبيق على الشاشات**. يبقى موضع القراءة والنص كما هما.
+
+اختَر **تعيين افتراضي** لفتح التخطيط تلقائيًا في الجلسة التالية. تميّزه نجمة. يُلغي **إلغاء الافتراضي** هذا الاختيار. يُعيد **استعادة إعدادات المصنع** مقاسات الاستوديو والقراءة الآلية بسرعة ١٣٠ كلمة في الدقيقة، ويُلغي الافتراضي وإذن تحكّم المذيع. تبقى الأسماء المحفوظة ولغة الواجهة. لحذف تخطيط اختره ثم اضغط **حذف** و**تأكيد الحذف**.
+
+تُحفظ أسماء التخطيطات وإعداداتها محليًا دون مادة النشرة أو إذن التحكّم، لذا تجنّب إدخال معلومات حساسة في الاسم. تستخدم نسخة الويب تخزين المتصفح، وتحتفظ نسخة ويندوز بملفّي `ui-language.txt` و`display-prefs.json` داخل بيانات المستخدم المحلية في `Madar/Prompter`.
+
+## ملء الشاشة وملاحظات المذيع
+
+استخدم زر **ملء الشاشة** أو مفتاح **F** لمعاينة النص وحده. على شاشة المذيع انقر مرتين أو اضغط **F**. للخروج اضغط **F** أو **Esc**.
+
+تظهر ملاحظة الفقرة أسفل المعاينة في الكنترول فقط. من **إعدادات العرض ← ملاحظات المذيع** اختر عرضها في شريط مستقل على شاشات المذيع المحلية، أو كتوجيه بلون مختلف يمرّ قبل أول سطر، أو إخفاءها. تسري هذه الخيارات على ملء الشاشة أيضًا. يُخفي زر الإغلاق الملاحظة الحالية من الشاشات. يمكن إظهارها باختيار وضع عرض آخر. يعود الاختيار إلى الكنترول فقط عند فتح نص جديد.
+
+يُقرأ حقل `presenterNote` وحده من كل فقرة بحد أقصى ٣٠٠ حرف من النص العادي، ولا يدخل في حساب زمن القراءة أو موضعها. تبقى الملاحظة في ملف JSON عند تنزيل النسخة. احتفظ به على جهاز مخوّل. لا تظهر تعليقات الأقواس المربّعة أو ملاحظات المخرج. يتناول تحديث الأخبار التالية ملاحظات الفقرات اللاحقة ويحافظ على الفقرة الحالية.
+
+## إسقاط ملف للمراجعة
+
+أوقف التمرير وافصل المزامنة بين الأجهزة. اسحب ملفًا محليًا واحدًا من نوع TXT بترميز UTF-8 أو JSON مُصدَّر من الملقّن، بحد أقصى ٤ ميغابايت. أفلته على نافذة ويندوز المتصلة أو صفحة الكنترول. راجع اسم الملف في نافذة «نص الجلسة» ثم اختر **فتح للقراءة** لاستبدال النسخة الحالية، أو اضغط **Esc** للإلغاء. يبقى النص الجديد متوقفًا وتظل شاشة المذيع محجوبة إن كانت محجوبة. لا تقبل شاشة المذيع الملفات.
+
+## English quick start
+
+Choose **English** on the controller or the Windows app. The Windows controller shares the same language with its local browser. Script and story titles stay in their original language. With the English interface, → advances to the next story and ← goes back. Space toggles scrolling and M switches between automatic and manual movement.
+
+Use **Open from Madar** to select an authorized bulletin or episode. You can also import a local prompter file or paste text with blank lines between stories. Select **Presenter** to open a second display. In **Display settings**, adjust the text, reading marker and mirror settings. Use **Saved layouts** to name and save up to eight local layouts. Pause scrolling and disconnect device sync before selecting **Apply to displays**. Setting a default takes effect next session. **Factory reset** clears the default and presenter control permission while preserving the script, saved layouts and interface language.
+
+To review a local file, pause scrolling and disconnect sync. Drop one UTF-8 TXT or Madar prompter JSON file (up to 4 MB) onto the connected Windows window or controller page. Check the name and select **Open script** to replace the current script, or press **Esc** to cancel. The new script starts paused. A blanked presenter display stays blank.
+
+Use **F** to enter or exit full screen. You can also double-click the presenter display. **Display settings → Presenter notes** lets you show a separate cue, highlight it before the first line, or hide all notes. New scripts default to **Controller only**. These cues never count towards reading time. The optional `presenterNote` field holds up to 300 characters of plain text and remains in downloaded JSON copies.
+
+## فتح مادة من مدار
+
 من «الهواء والاستديو» اختر «ملقّن مدار». يفكّ المشغّل حزمة ويندوز كاملة ويشغّل MadarPrompter.exe من مجلدها. يحتوي madar-origin.json على عنوان الخادم دون بيانات الدخول. يتقدّم اختيار المستخدم المحفوظ على الإعداد الأولي.
 
 من «فتح من مدار» يمكن اختيار حساب جهاز الاستوديو الذي سجّله المدير من بصمة MadarGraphics.exe أو تسجيل دخول الموظف. بعد اختيار التاريخ اضغط «تحديث» ثم ابحث عن النشرة. «تحديث الأخبار التالية» يستورد التعديلات المعتمدة دون إعادة الفقرة التي يقرؤها المذيع. راجع [تعليمات ربط الاستوديو](../../docs/releases/10.4.0.md) لإدارة الصلاحيات.
@@ -20,7 +54,7 @@
 
 - اختر **آلي** واضغط **تشغيل** لبدء التمرير. يغيّر السهمان ↑ و↓ السرعة، وتبدّل المسافة بين التمرير والتوقّف خارج الحقول. فعّل **الانتقال تلقائيًا إلى الفقرة التالية** إذا أردت استمرار القراءة بعد نهاية الخبر.
 - اختر **يدوي** لتحريك النص بالسحب أو عجلة الماوس. يحرّك ↑ و↓ النص سطرًا سطرًا، وتتقدم المسافة سطرًا. يتوقف التمرير عند تغيير الوضع ويحافظ الملقّن على موضع القراءة. يبدّل **M** الوضع من لوحة المفاتيح في الكنترول.
-- ينقل ← إلى الفقرة التالية و→ إلى السابقة. يعيد **Home** الفقرة إلى بدايتها. يوقف الحجب القراءة ويجب استئنافها صراحةً بعد الإظهار.
+- في الواجهة العربية ينقل ← إلى الفقرة التالية و→ إلى السابقة. يعيد **Home** الفقرة إلى بدايتها. يوقف الحجب القراءة ويجب استئنافها صراحةً بعد الإظهار.
 
 ### ضبط العرض والمذيع
 

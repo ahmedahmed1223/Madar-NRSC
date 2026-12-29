@@ -1,5 +1,6 @@
 // Inspect both delivery formats without launching the application.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +22,10 @@ for (let i = 0; i < ico.readUInt16LE(4); i++) {
 }
 for (const size of [16, 24, 32, 48, 256]) assert.ok(sizes.has(size), 'Missing ICO size ' + size);
 
-const zip = await JSZip.loadAsync(await readFile(join(out, 'MadarPrompter-Portable.zip')), { checkCRC32: true });
+const bytes = await readFile(join(out, 'MadarPrompter-Portable.zip'));
+const expected = createHash('sha256').update(bytes).digest('hex') + '  MadarPrompter-Portable.zip\n';
+assert.equal(await readFile(join(out, 'MadarPrompter-Portable.zip.sha256'), 'utf8'), expected);
+const zip = await JSZip.loadAsync(bytes, { checkCRC32: true });
 assert.deepEqual(await zip.file('MadarPrompter.exe').async('nodebuffer'), exe);
 for (const asset of ['index.html', 'app.js', 'app.css', 'prompter.svg']) {
   const bytes = await readFile(join(web, asset));
@@ -30,4 +34,4 @@ for (const asset of ['index.html', 'app.js', 'app.css', 'prompter.svg']) {
 }
 const html = await zip.file('Web/index.html').async('string');
 assert.match(html, /<link\b[^>]*rel="icon"[^>]*href="(?:\.\/)?prompter\.svg"/);
-console.log('PASS Windows EXE and portable ZIP, browser assets and ' + sizes.size + ' icon sizes');
+console.log('PASS Windows EXE and portable ZIP, SHA-256, browser assets and ' + sizes.size + ' icon sizes');

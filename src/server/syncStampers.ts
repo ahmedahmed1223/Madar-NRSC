@@ -17,7 +17,7 @@ import {
   isApprover,
   nextApprovalStep,
   storyContentChanged,
-  montageGraphicTextChanged,
+  storyDeliveryTextChanged,
   type StoryApproval,
 } from '../shared/bulletins';
 import { localStamp } from './notifications';
@@ -371,8 +371,8 @@ export function stampBulletinStory(before: any, after: any, auth: AuthContext, b
   let approvals: StoryApproval[] = [...(before?.approvals || [])].filter((a: StoryApproval) => steps.some((s) => s.id === a.stepId));
   let status: string = before ? after.status : after.status === 'APPROVED' ? 'DRAFT' : after.status || 'DRAFT';
 
-  // Changing montage copy, an approved graphic or a rough cut restarts review, even for an approver.
-  if (montageGraphicTextChanged(before, after) || storyTimelineChanged(before, after) || approvedOgrafRevisionChanged(before, after) || (before && (before.newsUpdatedAt !== after.newsUpdatedAt ||
+  // Presenter notes, montage copy, approved graphics and rough cuts require fresh review for all editors.
+  if (storyDeliveryTextChanged(before, after) || storyTimelineChanged(before, after) || approvedOgrafRevisionChanged(before, after) || (before && (before.newsUpdatedAt !== after.newsUpdatedAt ||
       (after.aiAssisted && (!before.aiAssisted || before.newsId !== after.newsId)) ||
       (storyContentChanged(before, after) && (after.aiAssisted || !isApprover(bulletin, actor, before)))))) {
     approvals = [];

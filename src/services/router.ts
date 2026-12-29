@@ -239,6 +239,7 @@ const TITLES: Record<string, string> = {
   'on-air': 'وضع الهواء',
   'studio-screen': 'شاشة الاستديو',
   'prompter-control': 'ملقّن مدار',
+  'studio-apps': 'تطبيقات الاستوديو',
   wallboard: 'شاشة غرفة الأخبار',
   media: 'مكتبة الوسائط',
   'media-storage': 'مجلدات التخزين',

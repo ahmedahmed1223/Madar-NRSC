@@ -42,6 +42,7 @@ import { PWA_INSTALL_LABEL, PWAInstallButton } from '../common/PWAInstallButton'
 import { syncAppBadge, usePWAInstall } from '../../hooks/usePWAInstall';
 import { dataStore } from '../../services/dataStore';
 import { RbacService } from '../../services/rbacService';
+import { canOpenDestination } from '../../services/navigationAccess';
 import { groupNotifications, isNotificationSnoozed, notificationInboxPath } from '../../shared/notificationInbox';
 import { requiresNotificationAcknowledgment } from '../../shared/notifications';
 import { useNotificationSnoozes } from '../../hooks/useNotificationSnoozes';
@@ -203,7 +204,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   navigateRef.current = onNavigate;
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
-  const pathFor = (notice: AppNotification) => notificationInboxPath(notice.linkUrl, (screen) => RbacService.canOpenScreen(currentUserRef.current, screen));
+  const pathFor = (notice: AppNotification) => notificationInboxPath(notice.linkUrl, (screen) => canOpenDestination(currentUserRef.current, screen));
   const handleSearchClick = onOpenCommandPalette || onOpenSearch || (() => {});
 
   useEffect(() => {

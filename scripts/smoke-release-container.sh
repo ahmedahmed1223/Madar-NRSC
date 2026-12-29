@@ -45,7 +45,10 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 10.4.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 10.5.0 ]]; then
+    pinned_tag="v10.4.0"
+    pinned_commit="76ecc9c833734baccf9736d71a37fbff657ae1d3"
+  elif [[ "$RELEASE_VERSION" == 10.4.0 ]]; then
     pinned_tag="v10.3.1"
     pinned_commit="fc7452d1000477f08003e95a7fa25232861ffafc"
   elif [[ "$RELEASE_VERSION" == 10.3.1 ]]; then

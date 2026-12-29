@@ -34,7 +34,7 @@ namespace MadarGraphics
             return !String.IsNullOrWhiteSpace(value) && value.Length<=max &&
                 !Regex.IsMatch(value,@"[\p{Cc}\u202a-\u202e\u2066-\u2069]");
         }
-        public override string ToString() {return (Time==""?"—":Time)+"  ·  "+(Kind=="episode"?"حلقة":"نشرة")+"  ·  "+Title;}
+        public override string ToString() {return (Time==""?"—":Time)+"  ·  "+(Kind=="episode"?Ui.T("حلقة"):Ui.T("نشرة"))+"  ·  "+Title;}
     }
 
     internal sealed class DeviceCatalog
@@ -110,7 +110,7 @@ namespace MadarGraphics
                 if(picker.ShowDialog(this)!=DialogResult.OK || device==null || device.Profile!=profile || ExitRisk || OgrafRunning)return;
                 if(picker.DefaultAssignment) {
                     InstallDevice(profile);
-                    status.Text="استُعيدت متابعة التعيين من إعدادات مدار. راجع الوارد قبل تحميله.";
+                    status.Text=Ui.T("استُعيدت متابعة التعيين من إعدادات مدار. راجع الوارد قبل تحميله.");
                     return;
                 }
                 if(picker.Selected==null || picker.Result==null || picker.Result.BulletinId!=picker.Selected.Key)return;
@@ -120,7 +120,7 @@ namespace MadarGraphics
                 LoadShow(picker.Result,null,true);
                 deviceTimer.Interval=device.Delay;
                 deviceTimer.Start();
-                status.Text="حُمّلت القائمة دون تشغيل. راجع العناصر في المعاينة.";
+                status.Text=Ui.T("حُمّلت القائمة دون تشغيل. راجع العناصر في المعاينة.");
             }
         }
 
@@ -128,16 +128,16 @@ namespace MadarGraphics
         {
             private readonly ControlWindow console;
             private readonly DeviceProfile profile;
-            private readonly ListBox rows=new ListBox {Dock=DockStyle.Fill,AccessibleName="النشرات والحلقات",IntegralHeight=false,
+            private readonly ListBox rows=new ListBox {Dock=DockStyle.Fill,AccessibleName=Ui.T("النشرات والحلقات"),IntegralHeight=false,
                 BackColor=Card,ForeColor=Color.White,BorderStyle=BorderStyle.None,ItemHeight=40,DrawMode=DrawMode.OwnerDrawFixed};
-            private readonly DateTimePicker date=new DateTimePicker {AccessibleName="تاريخ المحطة",Format=DateTimePickerFormat.Custom,
+            private readonly DateTimePicker date=new DateTimePicker {AccessibleName=Ui.T("تاريخ المحطة"),Format=DateTimePickerFormat.Custom,
                 CustomFormat="dd'/'MM'/'yyyy",RightToLeft=RightToLeft.No,Dock=DockStyle.Fill,Margin=new Padding(6,9,6,0)};
-            private readonly ComboBox kind=new ComboBox {AccessibleName="نوع القائمة",Dock=DockStyle.Fill,
+            private readonly ComboBox kind=new ComboBox {AccessibleName=Ui.T("نوع القائمة"),Dock=DockStyle.Fill,
                 DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Card,FlatStyle=FlatStyle.Flat,Margin=new Padding(6,9,6,0)};
-            private readonly TextBox search=new TextBox {AccessibleName="البحث بالعنوان",BackColor=Card,ForeColor=Color.White,
+            private readonly TextBox search=new TextBox {AccessibleName=Ui.T("البحث بالعنوان"),BackColor=Card,ForeColor=Color.White,
                 Dock=DockStyle.Fill,Margin=new Padding(4,9,4,0)};
             private readonly Label message=Caption(""),zone=Caption("");
-            private readonly Button load=Action("تحميل دون تشغيل"),reload=Action("تحديث");
+            private readonly Button load=Action(Ui.T("تحميل دون تشغيل")),reload=Action(Ui.T("تحديث"));
             private DeviceCatalog catalog;
             private HttpWebRequest pending;
             internal bool DefaultAssignment;
@@ -148,24 +148,24 @@ namespace MadarGraphics
             {
                 console=owner;
                 profile=connection;
-                Text="قوائم التشغيل من مدار"; Icon=ApplicationIcon; Font=owner.Font; StartPosition=FormStartPosition.CenterParent;
+                Text=Ui.T("قوائم التشغيل من مدار"); Icon=ApplicationIcon; Font=owner.Font; StartPosition=FormStartPosition.CenterParent;
                 ClientSize=new Size(780,496); MinimumSize=new Size(668,414);
-                RightToLeft=RightToLeft.Yes; RightToLeftLayout=true; BackColor=Ink; ForeColor=Color.White;
+                RightToLeft=Ui.Direction; RightToLeftLayout=!Ui.English; BackColor=Ink; ForeColor=Color.White;
                 var root=Grid(new[]{-100},new[]{52,48,36,-100,60,52});
                 root.Padding=new Padding(16,4,16,12);
                 Controls.Add(root);
-                root.Controls.Add(Strong("اختر نشرة أو حلقة برنامج",Color.White,15),0,0);
+                root.Controls.Add(Strong(Ui.T("اختر نشرة أو حلقة برنامج"),Color.White,15),0,0);
                 var filters=Grid(new[]{150,135,64,-100,92},new[]{-100});
                 filters.Controls.Add(date,0,0);filters.Controls.Add(kind,1,0);
-                filters.Controls.Add(Caption("بحث"),2,0);filters.Controls.Add(search,3,0);filters.Controls.Add(reload,4,0);
+                filters.Controls.Add(Caption(Ui.T("بحث")),2,0);filters.Controls.Add(search,3,0);filters.Controls.Add(reload,4,0);
                 root.Controls.Add(filters,0,1);root.Controls.Add(zone,0,2);root.Controls.Add(rows,0,3);root.Controls.Add(message,0,4);
-                owner.DarkList(kind);kind.Items.AddRange(new[]{"الكل","النشرات","الحلقات"});kind.SelectedIndex=0;
+                owner.DarkList(kind);kind.Items.AddRange(new[]{Ui.T("الكل"),Ui.T("النشرات"),Ui.T("الحلقات")});kind.SelectedIndex=0;
                 var buttons=Grid(new[]{-38,-36,-26},new[]{-100});
-                var back=Action("إلغاء"); CancelButton=back; back.DialogResult=DialogResult.Cancel;
-                var reset=Action("متابعة تعيين الإدارة");
+                var back=Action(Ui.T("إلغاء")); CancelButton=back; back.DialogResult=DialogResult.Cancel;
+                var reset=Action(Ui.T("متابعة تعيين الإدارة"));
                 reset.Visible=owner.device!=null && owner.device.Selection!=null;
                 reset.Click+=delegate {
-                    if(pending!=null || !ConfirmSetting(this,"إيقاف متابعة القائمة المحددة والعودة لتعيين الإدارة؟"))return;
+                    if(pending!=null || !ConfirmSetting(this,Ui.T("إيقاف متابعة القائمة المحددة والعودة لتعيين الإدارة؟")))return;
                     DefaultAssignment=true;DialogResult=DialogResult.OK;
                 };
                 Accent(load,Signal);load.Enabled=false;
@@ -178,7 +178,7 @@ namespace MadarGraphics
                     var r=e.Bounds;
                     using(var brush=new SolidBrush(selected?Signal:e.Index%2==0?Card:Rgb(0x16283a)))e.Graphics.FillRectangle(brush,r);
                     owner.Cell(e.Graphics,entry.Time==""?"—":entry.Time,new Rectangle(r.Right-84,r.Top,78,r.Height),selected?Color.White:Pale,true);
-                    owner.Cell(e.Graphics,entry.Kind=="episode"?"حلقة":"نشرة",new Rectangle(r.Right-164,r.Top,74,r.Height),
+                    owner.Cell(e.Graphics,entry.Kind=="episode"?Ui.T("حلقة"):Ui.T("نشرة"),new Rectangle(r.Right-164,r.Top,74,r.Height),
                         selected?Color.White:entry.Kind=="episode"?Mint:Rgb(0xa2ceff),true);
                     owner.Cell(e.Graphics,entry.Title,new Rectangle(r.Left+10,r.Top,r.Width-186,r.Height),Color.White,false);
                     e.DrawFocusRectangle();
@@ -209,10 +209,10 @@ namespace MadarGraphics
                         if(query=="" || item.Title.IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0)rows.Items.Add(item);
                     }
                 } finally {rows.EndUpdate();}
-                zone.Text="عدد القوائم "+rows.Items.Count+"     ·     توقيت المحطة  ‎"+catalog.Zone;
+                zone.Text=Ui.T("عدد القوائم ")+rows.Items.Count+Ui.T("     ·     توقيت المحطة  ‎")+catalog.Zone;
                 load.Enabled=false;
-                message.Text=rows.Items.Count==0?"لا توجد نتائج مطابقة. جرّب تاريخًا آخر أو غيّر الفلاتر.":
-                    "اختر عنوانًا لتحميل رسوماته المعتمدة. سيحل محل الوارد الحالي للجهاز دون تغيير تعيين الإدارة.";
+                message.Text=rows.Items.Count==0?Ui.T("لا توجد نتائج مطابقة. جرّب تاريخًا آخر أو غيّر الفلاتر."):
+                    Ui.T("اختر عنوانًا لتحميل رسوماته المعتمدة. سيحل محل الوارد الحالي للجهاز دون تغيير تعيين الإدارة.");
             }
             private async void Fetch(CatalogEntry selection)
             {
@@ -221,7 +221,7 @@ namespace MadarGraphics
                 if(!selecting){catalog=null;rows.Items.Clear();zone.Text="";}
                 date.Enabled=kind.Enabled=search.Enabled=rows.Enabled=reload.Enabled=!selecting;
                 load.Enabled=false;
-                message.Text=selecting?"جارٍ التحقق من إصدار القائمة وصلاحياتها…":"جارٍ تحميل قوائم المحطة…";
+                message.Text=selecting?Ui.T("جارٍ التحقق من إصدار القائمة وصلاحياتها…"):Ui.T("جارٍ تحميل قوائم المحطة…");
                 string day=date.Value.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
                 var requester=console.device;
                 int refused=requester.Denials;
@@ -235,7 +235,7 @@ namespace MadarGraphics
                         if(pending!=request || IsDisposed)return;
                         if(requester!=console.device || requester.Denials!=refused) {
                             catalog=null; rows.Items.Clear(); zone.Text="";
-                            message.Text="تغيّر إذن الجهاز أثناء التحميل. أعد التحقّق من القوائم.";
+                            message.Text=Ui.T("تغيّر إذن الجهاز أثناء التحميل. أعد التحقّق من القوائم.");
                             return;
                         }
                         if(value.BulletinId!=selection.Key || value.Stories.Count==0)throw new InvalidDataException();
@@ -253,13 +253,13 @@ namespace MadarGraphics
                             catalog=null; rows.Items.Clear(); zone.Text="";
                             console.RejectCatalog(requester,code,selection);
                         }
-                        message.Text=code==403?"التصفّح غير مفعّل لهذا الجهاز أو خارج صلاحياته. راجع إعدادات أجهزة الجرافيك في مدار.":
-                            code==409?"تغيّر الإصدار أو لا توجد رسومات معتمدة قابلة للتحميل. حدّث القائمة.":
-                            code==429?"طلبات كثيرة. انتظر قليلًا ثم حدّث القائمة.":
-                            code==404?"تحقّق من تحديث مدار وتوفر القائمة المختارة.":"تعذّر الاتصال بمدار. تأكد من الشبكة ثم أعد المحاولة.";
+                        message.Text=code==403?Ui.T("التصفّح غير مفعّل لهذا الجهاز أو خارج صلاحياته. راجع إعدادات أجهزة الجرافيك في مدار."):
+                            code==409?Ui.T("تغيّر الإصدار أو لا توجد رسومات معتمدة قابلة للتحميل. حدّث القائمة."):
+                            code==429?Ui.T("طلبات كثيرة. انتظر قليلًا ثم حدّث القائمة."):
+                            code==404?Ui.T("تحقّق من تحديث مدار وتوفر القائمة المختارة."):Ui.T("تعذّر الاتصال بمدار. تأكد من الشبكة ثم أعد المحاولة.");
                     }
                 } catch(Exception) {
-                    if(!IsDisposed && pending==request)message.Text="تعذّر التحقّق من بيانات القائمة. حدّثها من مدار ثم حاول مجددًا.";
+                    if(!IsDisposed && pending==request)message.Text=Ui.T("تعذّر التحقّق من بيانات القائمة. حدّثها من مدار ثم حاول مجددًا.");
                 } finally {
                     if(!IsDisposed && request==pending) {
                         pending=null;

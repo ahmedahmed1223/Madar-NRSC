@@ -47,6 +47,22 @@ beforeEach(async () => {
 });
 afterEach(() => server.close());
 
+it('only includes explicit presenter cues on approved readable stories, outside narration and catalog', async () => {
+  patch('bulletinStories','lead',{presenterNote:'  توقّف لحظة [خاص [للكنترول] فقط]\nثم تابع [سري  ',directorNotes:'اتصال داخلي'});
+  story('unreviewed',{status:'DRAFT', presenterNote:'مسودة التوجيه'});
+  story('hidden',{hidden:true, presenterNote:'توجيه مخفي'});
+  story('stale',{aiAssisted:true, presenterNote:'سحب المراجعة'});
+  const index = await presenter.get(catalog).query(day).expect(200);
+  expect(index.text).not.toContain('توقّف');
+  const copy = await presenter.get(script).query({...day,id:'noon'}).expect(200);
+  expect(copy.body.items.find(item => item.id === 'lead')).toEqual({
+    id:'lead', title:'العناوين', text:'فلسطين اليوم', presenterNote:'توقّف لحظة ثم تابع',
+  });
+  expect(copy.text).not.toMatch(/اتصال داخلي|مسودة التوجيه|توجيه مخفي|سحب المراجعة/);
+  patch('bulletinStories','lead',{presenterNote:'س'.repeat(301)});
+  expect((await presenter.get(script).query({...day,id:'noon'}).expect(200)).text).not.toContain('presenterNote');
+});
+
 it('returns a time-sorted metadata-only catalog and signed presenter copy in rundown order', async () => {
   bulletin('early', { startTime: '07:00', title: 'الصباح' });
   story('early-1', { bulletinId: 'early' });

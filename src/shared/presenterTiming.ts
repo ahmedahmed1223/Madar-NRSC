@@ -25,8 +25,25 @@ export function presenterKey(name: string | undefined): string {
   return normalizeProductionName(name);
 }
 
+// An unfinished direction stays private through the end of the paragraph copy.
+export function narration(text: string) {
+  let clean = text;
+  if (text.includes('[')) {
+    clean = '';
+    let depth = 0;
+    for (const ch of text) {
+      if (ch === '[') {
+        if (!depth) clean += ' ';
+        depth++;
+      } else if (depth && ch === ']') depth--;
+      else if (!depth) clean += ch;
+    }
+  }
+  return clean.replace(/[^\S\n]+/gu, ' ').replace(/ *\n */g, '\n').trim();
+}
+
 export function anchorScriptWords(script: string | undefined): number {
-  return countWords(script?.replace(/\[[^\]]*\]/g, ' '));
+  return countWords(narration(script || ''));
 }
 
 /** Capture only whole-segment reads. Mixed audio and guest conversation have no reliable read duration. */

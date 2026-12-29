@@ -57,6 +57,39 @@ it('keeps the first saved script and prevents stale editorial approval of a chan
   expect(row().d).toMatchObject({ rank: 1800, script: 'النص الأول المحفوظ', status: 'APPROVED' });
 });
 
+it('keeps a presenter note across legacy saves and restores it independently of private director notes', async () => {
+  const writer = await signIn('journalist');
+  const editor = await signIn('editor');
+  const original = row();
+  const presenterNote = 'تمهّل قبل الاسم', directorNotes = 'قناة الربط الداخلية';
+  expect(await save(writer, original, { presenterNote: 'أ'.repeat(301) })).toMatchObject({ ok: false, message: expect.stringContaining('ملاحظة المذيع') });
+  expect(await save(writer, original, { presenterNote, directorNotes })).toMatchObject({ ok: true });
+  const noted = row();
+  expect(await save(editor, original, { status: 'APPROVED' })).toMatchObject({ ok: false, code: 'CONFLICT' });
+  expect(await save(editor, noted, { status: 'APPROVED' })).toMatchObject({ ok: true });
+  const approved = row();
+  expect(approved.d).toMatchObject({ presenterNote, directorNotes, status: 'APPROVED', script: original.d.script });
+  const legacy = { ...approved.d, rank: 1500 };
+  delete legacy.presenterNote;
+  expect(await sync(writer, { c: 'bulletinStories', id: storyId, op: 'upsert', baseV: approved.v, d: legacy })).toMatchObject({ ok: true });
+  expect(row().d).toMatchObject({ presenterNote, status: 'APPROVED' });
+  const ranked = row();
+  expect(await save(editor, ranked, { presenterNote: 'انظر إلى الكاميرا' })).toMatchObject({ ok: true });
+  expect(row().d).toMatchObject({ status: 'READY', approvals: [], script: original.d.script, directorNotes });
+  expect(row().d.approvedById).toBeUndefined();
+  expect(await save(writer, ranked, { presenterNote: 'نص متزامن' })).toMatchObject({ ok: false, code: 'CONFLICT' });
+  expect(await sync(writer, { c: 'bulletinStories', id: storyId, op: 'upsert', baseV: ranked.v, d: { ...legacy, rank: 1600 } })).toMatchObject({ ok: true });
+  expect(row().d.presenterNote).toBe('انظر إلى الكاميرا');
+  expect(await save(editor, row(), { status: 'APPROVED' })).toMatchObject({ ok: true });
+  expect(await save(editor, row(), { presenterNote: '' })).toMatchObject({ ok: true });
+  expect(row().d).toMatchObject({ status: 'READY', approvals: [], presenterNote: '', directorNotes });
+  const restore = (version: number) => editor.post(historyPath + '/restore').set(header).send({ version, baseV: row().v });
+  expect((await restore(noted.v)).status).toBe(200);
+  expect(row().d).toMatchObject({ presenterNote, directorNotes, status: 'DRAFT', rank: 1600 });
+  expect((await restore(original.v)).status).toBe(200);
+  expect(row().d.presenterNote).toBe('');
+});
+
 it('shows authorized history and restores a saved script as a new draft at the current rank', async () => {
   const writer = await signIn('journalist');
   const editor = await signIn('editor');

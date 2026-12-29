@@ -14,6 +14,7 @@ namespace MadarGraphics
             internal MadarGraphics.Show Document;
             internal string Query="";
             internal int Position;
+            internal List<int> Order;
             internal readonly HashSet<Cue> Finished=new HashSet<Cue>();
             internal readonly Dictionary<int,Dictionary<string,string>> Drafts=new Dictionary<int,Dictionary<string,string>>();
             internal readonly Dictionary<int,CueRows> Sheets=new Dictionary<int,CueRows>();
@@ -22,7 +23,7 @@ namespace MadarGraphics
         private readonly List<LocalPlaylist> openTabs=new List<LocalPlaylist>();
         private LocalPlaylist currentTab;
         private readonly ComboBox playlists=new ComboBox {
-            AccessibleName="قوائم التشغيل المفتوحة", FlatStyle=FlatStyle.Flat, DrawMode=DrawMode.OwnerDrawFixed,
+            AccessibleName=Ui.T("قوائم التشغيل المفتوحة"), FlatStyle=FlatStyle.Flat, DrawMode=DrawMode.OwnerDrawFixed,
             DropDownStyle=ComboBoxStyle.DropDownList, BackColor=Ink, ForeColor=Color.White,
             Margin=new Padding(6,5,4,2), Dock=DockStyle.Fill, DropDownWidth=420
         };
@@ -33,8 +34,8 @@ namespace MadarGraphics
         {
             var row=Grid(new[]{-100,37,37},new[]{-100});
             DarkList(playlists);
-            addPlaylist.AccessibleName="فتح قوائم تشغيل محلية";
-            closePlaylist.AccessibleName="إغلاق القائمة الحالية";
+            addPlaylist.AccessibleName=Ui.T("فتح قوائم تشغيل محلية");
+            closePlaylist.AccessibleName=Ui.T("إغلاق القائمة الحالية");
             addPlaylist.Margin=closePlaylist.Margin=new Padding(2,2,2,2);
             var buttonFont=new Font(Font.FontFamily,13F,FontStyle.Bold);
             addPlaylist.Font=closePlaylist.Font=buttonFont;
@@ -50,8 +51,8 @@ namespace MadarGraphics
                 var closing=currentTab;
                 bool edited=UnsavedRows();
                 if (edited && MessageBox.Show(this,
-                    "ستفقد التعديلات المحلية غير المحفوظة في هذه القائمة فقط. هل تريد إغلاقها؟",
-                    "إغلاق القائمة",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,
+                    Ui.T("ستفقد التعديلات المحلية غير المحفوظة في هذه القائمة فقط. هل تريد إغلاقها؟"),
+                    Ui.T("إغلاق القائمة"),MessageBoxButtons.YesNo,MessageBoxIcon.Warning,
                     MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
                 if (closing==currentTab && !ExitRisk) CloseCurrentPlaylist();
             };
@@ -68,14 +69,14 @@ namespace MadarGraphics
             return row;
         }
 
-        private bool CanChangePlaylist()
+        private bool CanChangePlaylist(Form owner=null)
         {
             if (ExitRisk) return false;
             if (invalidField || (loaded!=null && currentTab==null))
             {
-                string message=currentTab==null ? "فتح قائمة محلية يحلّ محل القائمة الواردة وينهي متابعتها. هل تريد المتابعة؟" :
-                    "لن يُحفظ الحقل غير الصالح. هل تريد الانتقال إلى قائمة أخرى؟";
-                if (MessageBox.Show(this,message,"تبديل القائمة",MessageBoxButtons.YesNo,
+                string message=currentTab==null ? Ui.T("فتح قائمة محلية يحلّ محل القائمة الواردة وينهي متابعتها. هل تريد المتابعة؟") :
+                    Ui.T("لن يُحفظ الحقل غير الصالح. هل تريد الانتقال إلى قائمة أخرى؟");
+                if (MessageBox.Show(owner??this,message,Ui.T("تبديل القائمة"),MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return false;
             }
             return !ExitRisk;
@@ -91,7 +92,7 @@ namespace MadarGraphics
                 foreach (var tab in openTabs)
                     playlists.Items.Add((playlists.Items.Count+1)+" · "+tab.Document.Title);
                 if (currentTab==null)
-                    playlists.Items.Add(loaded==null ? "افتح قائمة تشغيل" : "وارد مدار");
+                    playlists.Items.Add(loaded==null ? Ui.T("افتح قائمة تشغيل") : Ui.T("وارد مدار"));
                 playlists.SelectedIndex=currentTab==null ? playlists.Items.Count-1 : openTabs.IndexOf(currentTab);
             }
             finally { playlists.EndUpdate(); refreshingTabs=false; }
@@ -155,22 +156,23 @@ namespace MadarGraphics
         {
             if (ExitRisk) return;
             int skipped=0;
-            LocalPlaylist first=null;
+            var documents=new List<MadarGraphics.Show>();
             foreach(string file in files)
             {
-                try
-                {
-                    var tab=RegisterPlaylist(MadarGraphics.Show.Read(file));
-                    if (first==null) first=tab;
-                }
+                try { documents.Add(MadarGraphics.Show.Read(file)); }
                 catch (Exception) { ++skipped; }
             }
-            if (first!=null)
-            {
-                CaptureCurrentPlaylist();
-                ActivateShow(first.Document,null,false,first);
-            }
-            if (skipped>0) status.Text="تعذّر فتح "+skipped+" من الملفات المحددة. تحقّق من صيغة قوائم التشغيل.";
+            OpenDocuments(documents);
+            if (skipped>0) status.Text=Ui.T("تعذّر فتح ")+skipped+Ui.T(" من الملفات المحددة. تحقّق من صيغة قوائم التشغيل.");
+        }
+
+        private void OpenDocuments(List<MadarGraphics.Show> documents)
+        {
+            if (ExitRisk || documents.Count==0) return;
+            CaptureCurrentPlaylist();
+            var first=RegisterPlaylist(documents[0]);
+            for (int i=1;i<documents.Count;i++) RegisterPlaylist(documents[i]);
+            ActivateShow(first.Document,null,false,first);
         }
 
         private void CloseCurrentPlaylist()
@@ -188,7 +190,7 @@ namespace MadarGraphics
             currentTab=null;
             loaded=null;
             localSource=false;
-            heading.Text="قائمة تشغيل الجرافيك";
+            heading.Text=Ui.T("قائمة تشغيل الجرافيك");
             entries.Clear();
             completed.Clear();
             loading=true;
@@ -196,7 +198,7 @@ namespace MadarGraphics
             finally { loading=false; }
             ShowPlaylistTabs();
             Filter();
-            status.Text="افتح قائمة محلية أو استلم نشرة من مدار.";
+            status.Text=Ui.T("افتح قائمة محلية أو استلم نشرة من مدار.");
         }
     }
 }

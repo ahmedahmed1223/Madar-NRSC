@@ -41,11 +41,12 @@ namespace MadarPrompter
             int width = TextRenderer.MeasureText(g, Text, Font, Size.Empty, TextFormatFlags.NoPadding).Width;
             int text = System.Math.Min(width + 3, Width - size - 3 * gap);
             int x = (Width - text - gap - size) / 2;
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, text, Height), ink,
+            bool rtl = RightToLeft == RightToLeft.Yes;
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(rtl ? x : x + gap + size, 0, text, Height), ink,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine |
-                TextFormatFlags.RightToLeft | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                (rtl ? TextFormatFlags.RightToLeft : 0) | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             var saved = g.Save();
-            g.TranslateTransform(x + text + gap, (Height - size) / 2);
+            g.TranslateTransform(rtl ? x + text + gap : x, (Height - size) / 2);
             g.ScaleTransform(size / 20f, size / 20f);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var brush = new SolidBrush(ink))
@@ -56,7 +57,7 @@ namespace MadarPrompter
                     case "play": g.FillPolygon(brush, new[] {new Point(4,1), new Point(18,10), new Point(4,19)}); break;
                     case "pause": g.FillRectangle(brush,4,2,4,16); g.FillRectangle(brush,12,2,4,16); break;
                     case "prev": case "next":
-                        if (Action == "prev") { g.TranslateTransform(20, 0); g.ScaleTransform(-1, 1); }
+                        if ((Action == "prev") == rtl) { g.TranslateTransform(20, 0); g.ScaleTransform(-1, 1); }
                         g.DrawLine(pen,3,3,3,17); g.DrawLine(pen,7,10,16,3); g.DrawLine(pen,7,10,16,17); break;
                     case "faster": case "slower":
                         g.DrawLine(pen,3,10,17,10);

@@ -4,6 +4,7 @@ import { renderDocx } from '../../src/services/documents/renderDocx';
 import { renderHtml } from '../../src/services/documents/renderHtml';
 import { fileNameOf, scriptParts } from '../../src/services/documents/model';
 import * as B from '../../src/services/documents/builders';
+import { autocueDoc } from '../../src/services/documents/productionScripts';
 import { INITIAL_EPISODES, INITIAL_GUESTS, INITIAL_NEWS } from '../../src/services/mockData';
 import { demoBulletin } from '../../src/services/demoBulletins';
 import { arabicDate } from '../../src/shared/dates';
@@ -31,6 +32,51 @@ describe('exported documents', () => {
     const doc = B.anchorScriptsDoc(bulletin, stories, ctx);
     const scripts = doc.blocks.filter((b) => b.t === 'script').length;
     expect(doc.blocks.filter((b) => b.t === 'pagebreak').length).toBe(scripts - 1);
+  });
+
+  it('keeps the optional approved direction separate in an autocue printout', () => {
+    const item = { title: 'قصة', storyType: 'READER', scriptText: 'كلام [كاميرا [ثانية] خاصة] المذيع [خاص',
+      presenterNote: 'تمهّل [الكنترول] قليلًا', notes: 'تعليمات الإنتاج' };
+    const doc = autocueDoc('نشرة', [item], ctx);
+    expect(doc.blocks.filter(b => b.t === 'script')).toEqual([{ t: 'script', text: 'كلام المذيع' }]);
+    expect(renderHtml(doc)).toContain('تمهّل قليلًا');
+    expect(renderHtml(doc)).not.toMatch(/خاص|الكنترول|تعليمات الإنتاج/);
+    const pending = autocueDoc('نشرة', [{ ...item, notApproved: true }], ctx);
+    expect(renderHtml(pending)).not.toMatch(/تمهّل|كلام المذيع/);
+  });
+
+  it('prints only approved presenter cues apart from the script and reserves director notes for control', async () => {
+    const show = { ...bulletin, approvalSteps: [] };
+    const story = { ...stories[0], type: 'READER' as const, script: 'كلام المذيع', directorNotes: 'تعليمات خاصة بالمخرج',
+      presenterNote: 'تمهّل عند الاسم', status: 'APPROVED' as const, approvedById: 'reviewer',
+      approvedAt: '2026-09-27T10:00:00Z', approvals: undefined, killed: false, floated: false };
+    const doc = B.anchorScriptsDoc(show, [story], ctx);
+    expect(doc.blocks.filter(b => b.t === 'script')).toEqual([{ t: 'script', text: story.script }]);
+    const zip = await JSZip.loadAsync(await (await renderDocx(doc)).arrayBuffer());
+    for (const content of [renderHtml(doc), await zip.file('word/document.xml')!.async('string')]) {
+      expect(content).toContain(story.presenterNote);
+      expect(content).not.toContain(story.directorNotes);
+    }
+    for (const override of [{ status: 'READY' as const }, { approvedAt: undefined }, { approvals: [] }, { aiAssisted: true }]) {
+      const preview = renderHtml(B.anchorScriptsDoc(show, [{ ...story, ...override }], ctx));
+      expect(preview).not.toContain(story.presenterNote);
+      expect(preview).not.toContain(story.directorNotes);
+    }
+    expect(renderHtml(B.bulletinRundownDoc(show, [story], ctx))).toContain(story.directorNotes);
+    const scoped = { ...show, stationId: 'station-a' };
+    for (const override of [{ hidden: true }, { stationId: 'station-b' }, { bulletinId: 'other' }]) {
+      const out = renderHtml(B.anchorScriptsDoc(scoped, [{ ...story, ...override }], ctx));
+      expect(out).not.toContain(story.presenterNote);
+      expect(out).not.toContain(story.script);
+    }
+    const pending = { ...scoped, aiAssisted: true };
+    expect(renderHtml(B.anchorScriptsDoc(pending, [story], ctx))).not.toContain(story.presenterNote);
+    const marked = { ...story, presenterNote: 'تمهّل [خاص [اتصال] بالمخرج] عند الاسم [خاص',
+      script: 'كلام [خاص [مقطع] تابع] المذيع [خاص' };
+    const page = renderHtml(B.anchorScriptsDoc(scoped, [marked], ctx));
+    expect(page).toContain(story.presenterNote);
+    expect(page).toContain(story.script);
+    expect(page).not.toContain('خاص');
   });
 
   it('writes dates readably inside Arabic text', () => {

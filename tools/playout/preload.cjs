@@ -1,0 +1,43 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+function listen(channel, callback) {
+  if (typeof callback !== 'function') return;
+  const listener = (_event,value) => callback(value);
+  ipcRenderer.on(channel,listener);
+  if (['report','output-mode','schedule-state','transport-state'].includes(channel))
+    ipcRenderer.send('desk-subscribe',channel);
+  return () => ipcRenderer.removeListener(channel,listener);
+}
+
+contextBridge.exposeInMainWorld('desk', {
+  training: () => ipcRenderer.invoke('training'),
+  language: value => ipcRenderer.invoke('operator-language',value),
+  layouts: value => ipcRenderer.invoke('layouts',value),
+  graphics: address => ipcRenderer.invoke('graphics-link',address),
+  onReport: fn => listen('report',fn),
+  onOutput: fn => listen('output-mode',fn),
+  onSchedule: fn => listen('schedule-state',fn),
+  onCache: fn => listen('cache-state',fn),
+  onTransport: fn => listen('transport-state',fn),
+  command: cmd => ipcRenderer.invoke('command',cmd),
+  openFiles: () => ipcRenderer.invoke('open-files'),
+  setup: () => ipcRenderer.invoke('setup'),
+  dropFiles: files => {
+    if (!Array.isArray(files)) return Promise.resolve([]);
+    const paths = [];
+    for (const file of files.slice(0,1000)) {
+      try {
+        const path = webUtils.getPathForFile(file);
+        if (path) paths.push(path);
+      } catch { /* Ignore constructed data and non-file drag items. */ }
+    }
+    return paths.length ? ipcRenderer.invoke('dropped', paths) : Promise.resolve([]);
+  },
+  load: () => ipcRenderer.invoke('load'),
+  save: state => ipcRenderer.invoke('save',state),
+  output: mode => ipcRenderer.invoke('output',mode),
+  madar: (action,params) => ipcRenderer.invoke('madar',action,params),
+  schedule: payload => ipcRenderer.invoke('schedule',payload),
+  cache: payload => ipcRenderer.invoke('cache',payload),
+  transport: payload => ipcRenderer.invoke('transport',payload),
+});

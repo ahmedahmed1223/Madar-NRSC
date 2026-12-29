@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createLibrary, localFile, mediaReply, cleanCommand } from './desktop.mjs';
+
+const parent = fileURLToPath(new URL('../../artifacts/playout/desktop', import.meta.url));
+async function setup(t) {
+  await mkdir(parent, {recursive:true});
+  const dir = await mkdtemp(join(parent, 'library-'));
+  t.after(() => rm(dir, {recursive:true,force:true}));
+  const audio = join(dir,'عينة.MP3'), image = join(dir,'logo.png'), bad = join(dir,'bad.html');
+  for (const file of [audio,image,bad]) await writeFile(file, '0123456789');
+  const storage = {
+    encryptString:s => Buffer.from(s),
+    decryptString:b => b.toString(),
+  };
+  const open = () => createLibrary(join(dir,'state.json'),storage);
+  const lib = await open();
+  const [sound,logo] = await lib.add([audio,image,bad]);
+  assert.equal(sound.kind,'audio');
+  assert.equal(logo.kind,'image');
+  return {dir,audio,image,bad,lib,sound,logo,open};
+}
+test('Windows local media only, with no paths or arbitrary file access in protocol', async t => {
+  const {lib,audio,bad,sound} = await setup(t);
+  assert.equal(localFile('\\\\server\\docs\\film.mp4'),false);
+  assert.equal(localFile('\\\\?\\GLOBALROOT\\film.mp4'),false);
+  assert.equal(localFile('C:\\test\\file.mp4:secret.mp4'),false);
+  assert.equal(localFile('film.mp4'),false);
+  assert.equal(localFile('https://example.test/test.mp4'),false);
+  const results = await lib.add([audio, bad,resolve(bad+'.mp4')]);
+  assert.equal(results.length,1);
+  assert.equal(results[0].src,sound.src);
+  assert.match(sound.src,/^madar-playout:\/\/app\/media\/[a-f0-9-]{36}$/);
+  assert(!JSON.stringify(results).includes(basename(parent)));
+  for (const forbidden of [sound.src+'?download',sound.src+'/foo','file://'+audio,'madar-playout://app/main.mjs']) {
+    assert.equal((await mediaReply(new Request(forbidden),lib)).status,404);
+  }
+});
+test('streaming requests support closed, suffix and open ranges; no multipart or out-of-bounds access',async t=>{
+  const {lib,sound} = await setup(t);
+  const stream = (range,method='GET') => mediaReply(new Request(sound.src,{method,headers:range ? {Range:range} : {}}),lib);
+  const head = await stream('', 'HEAD');
+  assert.equal(head.headers.get('accept-ranges'),'bytes');
+  assert.equal(head.headers.get('content-length'),'10');
+  assert.equal(head.headers.get('content-type'),'audio/mpeg');
+  assert.equal(await head.text(),'');
+  assert.equal(await (await stream()).text(),'0123456789');
+  for (const [r,s,e] of [['1-4',1,4],['2-',2,9],['-3',7,9],['3-14',3,9],['0-0',0,0]]) {
+    const res = await stream('bytes='+r);
+    assert.equal(res.status,206);
+    assert.equal(res.headers.get('content-range'),'bytes '+s+'-'+e+'/10');
+    assert.equal(await res.text(),'0123456789'.slice(s,e+1));
+  }
+  for(const invalid of ['bytes=9-8','bytes=10-','bytes=-0','bytes=1-3,5-9','items=0-1']) {
+    const res = await stream(invalid);
+    assert.equal(res.status,416);
+    assert.equal(res.headers.get('content-range'),'bytes */10');
+  }
+  assert.equal((await stream('','POST')).status,405);
+});
+test('atomic save+reload preserves playlist options, scoped audio and logo; missing files are reversible',async t=>{
+  const {lib,sound,logo,audio,dir,open} = await setup(t);
+  const lists = [{id:'a',rows:[{id:'1',...sound},{id:'2',src:'',ref:'123'}],title:'نشرة',options:{note:'test'}}];
+  const state = {version:1,lists,activeId:'a',bedSrc:sound.src,overlay:{logo:logo.src,visible:true}};
+  assert.equal(await lib.load(),null);
+  assert.deepEqual(await Promise.all([lib.save({...state,events:[]}),lib.save(state)]),[true,true]);
+  assert(!(await readFile(join(dir,'state.json'),'utf8')).includes(basename(dir)));
+  const reopened = await open();
+  assert.deepEqual(await reopened.load(),state);
+  assert.equal(reopened.kind(logo.src),'image');
+  assert.equal(await reopened.save({ ...state, lists:[{rows:[{src:'file:///'+audio}]}] }),false);
+  assert.deepEqual(await reopened.load(),state);
+  await rename(audio,audio+'.absent');
+  const missing = await (await open()).load();
+  assert.equal(missing.lists[0].rows[0].missing,true);
+  assert.equal((await mediaReply(new Request(sound.src),reopened)).status,404);
+  await rename(audio+'.absent',audio);
+  assert.deepEqual(await reopened.load(),state);
+});
+test('only authorized media with finite cue points and bounded gains go to output', async t=>{
+  const {lib,sound,logo}=await setup(t);
+  const row={...sound,id:'a',inSec:0,outSec:1,end:'next'};
+  const empty = {id:'pending',src:'',title:'تنتظر الربط'};
+  const queued = {type:'cue',row,following:[empty]};
+  assert.deepEqual(cleanCommand(queued,lib),queued);
+  assert.equal(cleanCommand({...queued,following:[{...empty,src:'https://fake.invalid'}]},lib),null);
+  for (const cmd of [{type:'switch',row,following:[row]},{type:'cue',row,following:[]},
+    {type:'cue',row:{...row,end:'cue'},following:[]},{type:'autoTake',enabled:true,cueToken:'a-1'},
+    {type:'following',rows:[row]},{type:'take',id:'a',cueToken:'a-1'},{type:'mix',mainGain:.8,bedGain:0},
+    {type:'switch',row,following:[],protect:true},
+    {type:'overlay',title:'اسم',subtitle:'صفة',logo:logo.src,visible:true},{type:'bed',src:sound.src}])
+    assert.deepEqual(cleanCommand(cmd,lib),cmd);
+  for(const cmd of [{type:'take',id:'a'},{type:'switch',row:{...row,src:'file:///a'},following:[]},
+    {type:'autoTake',enabled:true},{type:'autoTake',enabled:'yes',cueToken:'a-1'},
+    {type:'cue',row:{...row,inSec:NaN},following:[]},{type:'bed',src:logo.src},
+    {type:'overlay',title:'test',subtitle:'',logo:'https://x',visible:true},
+    {type:'mix',mainGain:2,bedGain:-1},{type:'mute',value:'no'},{type:'quit'}])
+    assert.equal(cleanCommand(cmd,lib),null);
+});
+test('first run is silent, damaged or undecryptable snapshots never get overwritten',async t=>{
+  const {dir,lib,open,sound}=await setup(t);
+  const file=join(dir,'state.json');
+  const state={version:1,activeId:'a',lists:[{id:'a',title:'اختبار',rows:[sound]}]};
+  assert.equal(lib.readError,false);
+  assert.equal(await lib.save(state),true);
+  const original=await readFile(file,'utf8');
+  const wrongAccount=await createLibrary(file,{decryptString(){throw Error('not this account');}});
+  assert.equal(wrongAccount.readError,true);
+  assert.equal(await wrongAccount.save(state),false);
+  assert.equal(await readFile(file,'utf8'),original);
+  for (const damaged of ['{"broken":',JSON.stringify({...JSON.parse(original),state:{version:1,lists:[]}})]) {
+    await writeFile(file,damaged);
+    const reopened=await open();
+    assert.equal(reopened.readError,true);
+    assert.equal(await reopened.load(),null);
+    assert.equal(await reopened.save(state),false);
+    assert.equal(await readFile(file,'utf8'),damaged);
+  }
+});

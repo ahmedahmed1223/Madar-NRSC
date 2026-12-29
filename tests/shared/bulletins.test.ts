@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bulletinStoryChoices, bulletinStoryImportChoice, bulletinStoryPresentation, bulletinTypeSettingsError, bulletinTiming, clockOf, headlinesFrom, plainText, rankBetween, readSeconds, storyTiming } from '../../src/shared/bulletins';
+import { bulletinStoryChoices, bulletinStoryImportChoice, bulletinStoryPresentation, bulletinTypeSettingsError, bulletinTiming, clockOf, headlinesFrom, plainText, rankBetween, readSeconds, storyContentChanged, storyError, storyTiming } from '../../src/shared/bulletins';
 
 const st = (id: string, rank: number, extra: any = {}) => ({ id, bulletinId: 'b', rank, slug: id, type: 'READER', script: '', status: 'DRAFT', createdAt: '', updatedAt: '', ...extra }) as any;
 
@@ -21,11 +21,29 @@ it('resolves an edited abbreviation and translation without changing the type us
   expect(bulletinTypeSettingsError({ ...current, bulletinStoryKinds: [{ ...current.bulletinStoryKinds[0], name: 'المادة الميدانية', code: 'SP-1' }] }, current)).toBeNull();
 });
 
+it('validates a short presenter note separately from spoken words and director instructions', () => {
+  const old = st('legacy', 10, { script: 'أهلاً بكم', directorNotes: 'كاميرا ٢' });
+  const annotated = { ...old, presenterNote: 'قف '.repeat(100) };
+  expect(storyError(old)).toBeNull();
+  expect(storyError(annotated)).toBeNull();
+  expect(storyTiming(annotated)).toEqual(storyTiming(old));
+  expect(storyContentChanged(old, { ...old, presenterNote: '' })).toBe(false);
+  expect(storyContentChanged(old, annotated)).toBe(true);
+  expect(storyContentChanged(annotated, { ...annotated, presenterNote: '' })).toBe(true);
+  for (const presenterNote of [null, true, ['سطر'], 'أ'.repeat(301), 'أ\nب', 'أ\u0000ب', 'أ\u202eب', '<b>تمهّل</b>']) {
+    expect(storyError({ ...old, presenterNote })).toContain('ملاحظة المذيع');
+  }
+});
+
 describe('bulletin timing', () => {
   it('reads Arabic copy at about 130 words a minute, ignoring bracketed directions', () => {
     const words = Array(130).fill('كلمة').join(' ');
     expect(readSeconds(words)).toBe(61);
     expect(readSeconds('[كاميرا 2] مرحبا')).toBe(3);
+    for (const speed of [undefined, 135]) {
+      expect(readSeconds('[الكاميرا [٢] تنبيه داخلي] [توجيه لم يغلق', speed)).toBe(0);
+      expect(readSeconds('أهلًا [خاص [بالكنترول] فقط] بكم [تكملة', speed)).toBe(readSeconds('أهلًا بكم', speed));
+    }
     expect(readSeconds('')).toBe(0);
   });
 

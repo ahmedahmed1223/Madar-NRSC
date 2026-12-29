@@ -115,7 +115,7 @@ namespace MadarGraphics
         {
             string stamp = localTime.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture);
             string safe = Clean(title, Math.Min(112, Math.Max(1, 258 - folder.Length - Extension.Length - stamp.Length - 12)));
-            return stamp + " - " + (safe.Length == 0 ? "نشرة" : safe);
+            return stamp + " - " + (safe.Length == 0 ? Ui.T("نشرة") : safe);
         }
 
         private static string CustomName(string folder, string name)
@@ -195,8 +195,8 @@ namespace MadarGraphics
         {
             if (devicePath == null || Active || physical) return;
             using (var dialog = new OperatorDialog(this) {
-                Text = "مكتبة النشرات المحلية", Font = Font, BackColor = Ink,
-                RightToLeft = RightToLeft.Yes, RightToLeftLayout = true, StartPosition = FormStartPosition.CenterParent,
+                Text = Ui.T("مكتبة النشرات المحلية"), Font = Font, BackColor = Ink,
+                RightToLeft = Ui.Direction, RightToLeftLayout=!Ui.English, StartPosition = FormStartPosition.CenterParent,
                 MinimumSize = new Size(720, 480), ClientSize = new Size(860, 568), MinimizeBox = false })
             using (var check = new Timer { Interval = 1000 })
             {
@@ -206,38 +206,38 @@ namespace MadarGraphics
                 var current = Strong("", Mint, 11);
                 page.Controls.Add(current, 0, 0);
                 var location = Grid(new[] { -100, 140, 140 }, new[] { -100 });
-                var path = new TextBox { AccessibleName = "مجلد النشرات", ReadOnly = true, Dock = DockStyle.Fill,
+                var path = new TextBox { AccessibleName = Ui.T("مجلد النشرات"), ReadOnly = true, Dock = DockStyle.Fill,
                     RightToLeft = RightToLeft.No, Margin = new Padding(4,10,4,0), BackColor = Card, ForeColor = Color.White };
-                Button browse = Action("تغيير المجلد"), reset = Action("المجلد الافتراضي");
+                Button browse = Action(Ui.T("تغيير المجلد")), reset = Action(Ui.T("المجلد الافتراضي"));
                 location.Controls.Add(path,0,0); location.Controls.Add(browse,1,0); location.Controls.Add(reset,2,0);
                 page.Controls.Add(location,0,1);
                 var saveBar = Grid(new[] { 170, 105, -100, 130 }, new[] { -100 });
-                Button dated = Action("حفظ نسخة مؤرّخة"), saveAs = Action("حفظ باسم");
-                var name = new TextBox { AccessibleName = "اسم النسخة", MaxLength = 160, Dock = DockStyle.Fill,
+                Button dated = Action(Ui.T("حفظ نسخة مؤرّخة")), saveAs = Action(Ui.T("حفظ باسم"));
+                var name = new TextBox { AccessibleName = Ui.T("اسم النسخة"), MaxLength = 160, Dock = DockStyle.Fill,
                     BackColor = Card, ForeColor = Color.White, Margin = new Padding(4,12,4,0) };
-                saveBar.Controls.Add(dated,0,0); saveBar.Controls.Add(Caption("اسم النسخة"),1,0);
+                saveBar.Controls.Add(dated,0,0); saveBar.Controls.Add(Caption(Ui.T("اسم النسخة")),1,0);
                 saveBar.Controls.Add(name,2,0); saveBar.Controls.Add(saveAs,3,0);
                 page.Controls.Add(saveBar,0,2);
                 var searchBar = Grid(new[] { 155, -100, 130 }, new[] { -100 });
-                var filter = new TextBox { AccessibleName = "بحث في ملفات النشرات", Dock = DockStyle.Fill,
+                var filter = new TextBox { AccessibleName = Ui.T("بحث في ملفات النشرات"), Dock = DockStyle.Fill,
                     BackColor = Card, ForeColor = Color.White, Margin = new Padding(4,11,4,0) };
-                var reload = Action("تحديث الملفات");
-                searchBar.Controls.Add(Caption("بحث بالاسم أو التاريخ"),0,0);
+                var reload = Action(Ui.T("تحديث الملفات"));
+                searchBar.Controls.Add(Caption(Ui.T("بحث بالاسم أو التاريخ")),0,0);
                 searchBar.Controls.Add(filter,1,0); searchBar.Controls.Add(reload,2,0);
                 page.Controls.Add(searchBar,0,3);
-                var list = new ListBox { AccessibleName = "ملفات النشرات", Dock = DockStyle.Fill,
+                var list = new ListBox { AccessibleName = Ui.T("ملفات النشرات"), Dock = DockStyle.Fill,
                     IntegralHeight = false, BackColor = Card, ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle,
                     HorizontalScrollbar = true, DisplayMember = "Name" };
                 page.Controls.Add(list,0,4);
                 var details = Caption("");
-                var hint = Caption("تحفظ النسخة كل الأخبار والقوالب الأصلية دون تعديلات المعاينة المؤقتة أو بيانات الاتصال.");
+                var hint = Caption(Ui.T("تحفظ النسخة كل الأخبار والقوالب الأصلية دون تعديلات المعاينة المؤقتة أو بيانات الاتصال."));
                 page.Controls.Add(details,0,5); page.Controls.Add(hint,0,6);
                 var commands = Grid(new[] { -100, 240, 135 }, new[] { -100 });
-                Button load = Action("فتح المحدد بلا اتصال"), cancel = Action("إغلاق");
+                Button load = Action(Ui.T("فتح المحدد بلا اتصال")), cancel = Action(Ui.T("إغلاق"));
                 Accent(load,Signal);
                 cancel.DialogResult = DialogResult.Cancel;
                 dialog.CancelButton = cancel;
-                commands.Controls.Add(Caption("انقر مرتين لفتح الملف في المعاينة فقط."),0,0);
+                commands.Controls.Add(Caption(Ui.T("انقر مرتين لفتح الملف في المعاينة فقط.")),0,0);
                 commands.Controls.Add(load,1,0); commands.Controls.Add(cancel,2,0);
                 page.Controls.Add(commands,0,7);
 
@@ -245,18 +245,18 @@ namespace MadarGraphics
                 var files = new List<FileInfo>();
                 System.Action controls = delegate {
                     bool canSave = loaded != null && CanSaveLoaded && !Active && !physical;
-                    current.Text = loaded == null ? "افتح نسخة محلية أو استلم نشرة من مدار لحفظها هنا." :
-                        loaded.Title + "   ·   عدد الأخبار " + loaded.Stories.Count +
-                        (canSave ? "" : "   ·   لا يمكن حفظ هذه النسخة الآن. تحقّق من حالة الربط وصلاحية الاستلام.");
+                    current.Text = loaded == null ? Ui.T("افتح نسخة محلية أو استلم نشرة من مدار لحفظها هنا.") :
+                        loaded.Title + Ui.T("   ·   عدد الأخبار ") + loaded.Stories.Count +
+                        (canSave ? "" : Ui.T("   ·   لا يمكن حفظ هذه النسخة الآن. تحقّق من حالة الربط وصلاحية الاستلام."));
                     dated.Enabled = name.Enabled = canSave && folder != null;
                     saveAs.Enabled = name.Enabled && !String.IsNullOrWhiteSpace(name.Text);
                     load.Enabled = !Active && !physical && folder != null && list.SelectedItem != null;
                 };
                 System.Action describe = delegate {
                     var row = list.SelectedItem as FileInfo;
-                    details.Text = row == null ? (files.Count == 0 ? "لا توجد ملفات في المكتبة." : "لا توجد ملفات مطابقة.") :
-                        "آخر تعديل   " + row.LastWriteTime.ToString("yyyy-MM-dd  HH:mm:ss", CultureInfo.InvariantCulture) +
-                        "   ·   " + ((row.Length + 1023) / 1024) + " كيلوبايت   ·   عدد الملفات " + list.Items.Count;
+                    details.Text = row == null ? (files.Count == 0 ? Ui.T("لا توجد ملفات في المكتبة.") : Ui.T("لا توجد ملفات مطابقة.")) :
+                        Ui.T("آخر تعديل   ") + row.LastWriteTime.ToString("yyyy-MM-dd  HH:mm:ss", CultureInfo.InvariantCulture) +
+                        "   ·   " + ((row.Length + 1023) / 1024) + Ui.T(" كيلوبايت   ·   عدد الملفات ") + list.Items.Count;
                     controls();
                 };
                 System.Action<string> display = delegate(string select) {
@@ -287,7 +287,7 @@ namespace MadarGraphics
                     catch
                     {
                         folder = null;
-                        hint.Text = "تعذّر فتح المجلد. أعد توصيل القرص أو اختر مجلدًا محليًا متاحًا.";
+                        hint.Text = Ui.T("تعذّر فتح المجلد. أعد توصيل القرص أو اختر مجلدًا محليًا متاحًا.");
                     }
                     path.Text = folder ?? "";
                     display(select);
@@ -296,20 +296,20 @@ namespace MadarGraphics
                     try
                     {
                         LocalLibrary.Remember(devicePath, target);
-                        hint.Text = "حُفظ اختيار المجلد. بقيت الملفات السابقة في مكانها.";
+                        hint.Text = Ui.T("حُفظ اختيار المجلد. بقيت الملفات السابقة في مكانها.");
                         filter.Clear();
                         refreshFiles(null);
                     }
-                    catch { hint.Text = "تعذّر اعتماد المجلد. اختر مسارًا محليًا قصيرًا ومتاحًا دون روابط أو أقراص شبكة."; }
+                    catch { hint.Text = Ui.T("تعذّر اعتماد المجلد. اختر مسارًا محليًا قصيرًا ومتاحًا دون روابط أو أقراص شبكة."); }
                 };
                 browse.Click += delegate {
-                    using (var picker = new FolderBrowserDialog { Description = "اختر مجلدًا محليًا لحفظ النشرات",
+                    using (var picker = new FolderBrowserDialog { Description = Ui.T("اختر مجلدًا محليًا لحفظ النشرات"),
                         SelectedPath = folder ?? "", ShowNewFolderButton = true })
                         if (picker.ShowDialog(dialog) == DialogResult.OK) changeFolder(picker.SelectedPath);
                 };
                 reset.Click += delegate {
                     try { changeFolder(LocalLibrary.DefaultFolder(devicePath)); }
-                    catch { hint.Text = "تعذّر فتح المجلد الافتراضي. تحقّق من صلاحية الكتابة."; }
+                    catch { hint.Text = Ui.T("تعذّر فتح المجلد الافتراضي. تحقّق من صلاحية الكتابة."); }
                 };
                 System.Action<bool> save = delegate(bool named) {
                     var source = loaded;
@@ -318,14 +318,14 @@ namespace MadarGraphics
                     {
                         string saved = LocalLibrary.Save(folder,source,DateTime.Now,named ? name.Text : null,
                             delegate { return !Active && !physical && loaded == source && CanSaveLoaded; });
-                        hint.Text = "حُفظت نسخة محلية مستقلة باسم " + Path.GetFileName(saved);
+                        hint.Text = Ui.T("حُفظت نسخة محلية مستقلة باسم ") + Path.GetFileName(saved);
                         filter.Clear();
                         refreshFiles(saved);
                     }
-                    catch (LocalLibrary.DuplicateNameException) { hint.Text = "هذا الاسم مستخدم. اختر اسمًا آخر أو احفظ نسخة مؤرّخة."; }
-                    catch (InvalidOperationException) { hint.Text = "تغيّرت حالة النشرة. راجع الاستلام قبل الحفظ."; }
-                    catch (InvalidDataException) { hint.Text = "تحقّق من سلامة النشرة واكتب اسمًا قصيرًا دون مسار أو رموز خاصة."; }
-                    catch { hint.Text = "تعذّر حفظ النسخة. تحقّق من أذونات الكتابة والمساحة المتوفرة."; }
+                    catch (LocalLibrary.DuplicateNameException) { hint.Text = Ui.T("هذا الاسم مستخدم. اختر اسمًا آخر أو احفظ نسخة مؤرّخة."); }
+                    catch (InvalidOperationException) { hint.Text = Ui.T("تغيّرت حالة النشرة. راجع الاستلام قبل الحفظ."); }
+                    catch (InvalidDataException) { hint.Text = Ui.T("تحقّق من سلامة النشرة واكتب اسمًا قصيرًا دون مسار أو رموز خاصة."); }
+                    catch { hint.Text = Ui.T("تعذّر حفظ النسخة. تحقّق من أذونات الكتابة والمساحة المتوفرة."); }
                     controls();
                 };
                 System.Action openSelected = delegate {
@@ -335,20 +335,20 @@ namespace MadarGraphics
                     {
                         var snapshot = LocalLibrary.Open(folder, row.Name);
                         if ((session != null || (loaded != null && !loaded.FromFile) || invalidField) &&
-                            MessageBox.Show(dialog, "فتح قائمة محلية ينهي متابعة الوارد ويلغي أي حقل غير صالح. تبقى تعديلات القوائم المحلية السليمة عند التبديل. هل تريد المتابعة؟",
-                                "فتح نسخة بلا اتصال", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                            MessageBox.Show(dialog, Ui.T("فتح قائمة محلية ينهي متابعة الوارد ويلغي أي حقل غير صالح. تبقى تعديلات القوائم المحلية السليمة عند التبديل. هل تريد المتابعة؟"),
+                                Ui.T("فتح نسخة بلا اتصال"), MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                         if (Active || physical) return;
                         LoadShow(snapshot);
-                        status.Text = "نسخة محلية بلا اتصال · راجع الترتيب والنصوص قبل التشغيل.";
+                        status.Text = Ui.T("نسخة محلية بلا اتصال · راجع الترتيب والنصوص قبل التشغيل.");
                         dialog.DialogResult = DialogResult.OK;
                     }
-                    catch { hint.Text = "تعذّر فتح النسخة. تحقّق من وجود الملف وسلامته ثم حدّث القائمة."; }
+                    catch { hint.Text = Ui.T("تعذّر فتح النسخة. تحقّق من وجود الملف وسلامته ثم حدّث القائمة."); }
                 };
                 dated.Click += delegate { save(false); };
                 saveAs.Click += delegate { save(true); };
                 name.TextChanged += delegate { controls(); };
-                reload.Click += delegate { hint.Text = "حُدّثت قائمة الملفات المحلية."; refreshFiles(null); };
+                reload.Click += delegate { hint.Text = Ui.T("حُدّثت قائمة الملفات المحلية."); refreshFiles(null); };
                 filter.TextChanged += delegate { display(null); };
                 list.SelectedIndexChanged += delegate { describe(); };
                 list.MouseDoubleClick += delegate(object sender, MouseEventArgs ev) {

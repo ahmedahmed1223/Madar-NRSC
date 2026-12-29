@@ -20,6 +20,8 @@ namespace MadarPrompter
         private readonly Thread accept;
         private readonly Controller controller;
         private readonly DisplayPrefs display;
+        internal string Language { get { return display.Language; } }
+        internal bool SwitchLanguage() { return display.SetLanguage(Language == "ar" ? "en" : "ar") == 200; }
         private readonly string authority, prefix;
         private readonly byte[] html = Resource("index.html"), js = Resource("app.js"), css = Resource("app.css");
         private readonly byte[] icon = Resource("prompter.svg");
@@ -143,13 +145,17 @@ namespace MadarPrompter
                     case "": case "index.html": body = html; mime = "text/html"; break;
                     case "app.js": body = js; mime = "application/javascript"; break;
                     case "app.css": body = css; mime = "text/css"; break;
-                    case "display-prefs": body = Encoding.UTF8.GetBytes(display.Read()); mime = "application/json"; break;
+                    case "display-prefs":
+                        var prefs = display.Read();
+                        body = Encoding.UTF8.GetBytes(prefs ?? "{}");
+                        mime = "application/json";
+                        return prefs == null ? 503 : 200;
                     case "prompter.svg": body = icon; mime = "image/svg+xml"; break;
                     default: return 404;
                 }
                 return 200;
             }
-            if (request[0] != "POST" || (path != "control" && path != "open-madar" && path != "display-prefs")) return 404;
+            if (request[0] != "POST" || (path != "control" && path != "open-madar" && path != "display-prefs" && path != "language")) return 404;
             if (origin == null) return 403;
             string type, length;
             if (!fields.TryGetValue("Content-Type", out type) ||
@@ -157,7 +163,7 @@ namespace MadarPrompter
             int count;
             if (!fields.TryGetValue("Content-Length", out length) ||
                 !Int32.TryParse(length, NumberStyles.None, CultureInfo.InvariantCulture, out count) ||
-                count < 1 || count > (path == "display-prefs" ? DisplayPrefs.MaxBytes : 16384)) return 400;
+                count < 1 || count > (path == "display-prefs" || path == "language" ? DisplayPrefs.MaxBytes : 16384)) return 400;
             var data = new byte[count];
             int offset = size - end - 4;
             if (offset > count) return 400;
@@ -173,13 +179,14 @@ namespace MadarPrompter
             string json = "{}";
             string payload = new UTF8Encoding(false, true).GetString(data);
             int status = path == "display-prefs" ? display.Save(controller, payload, out json) :
+                path == "language" ? display.SaveLanguage(controller, payload) :
                 path == "open-madar" ? controller.RequestPicker(payload) : controller.Poll(payload, out json);
             body = Encoding.UTF8.GetBytes(json);
             mime = "application/json";
             return status;
         }
 
-        private static void Reply(NetworkStream stream, int status, byte[] data, string mime)
+        private void Reply(NetworkStream stream, int status, byte[] data, string mime)
         {
             data = data ?? new byte[0];
             var line = status == 200 ? "200 OK" : status == 403 ? "403 Forbidden" :
@@ -187,6 +194,7 @@ namespace MadarPrompter
                 status == 415 ? "415 Unsupported Media Type" : status == 503 ? "503 Service Unavailable" : "400 Bad Request";
             var head = Encoding.ASCII.GetBytes("HTTP/1.1 " + line + "\r\nContent-Type: " + mime +
                 "; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nReferrer-Policy: same-origin" +
+                "\r\nX-Prompter-Language: " + Language +
                 "\r\nCross-Origin-Resource-Policy: same-origin\r\nX-Content-Type-Options: nosniff" +
                 "\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
                 "img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" +

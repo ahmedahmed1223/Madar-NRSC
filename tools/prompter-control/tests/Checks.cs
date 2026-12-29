@@ -65,9 +65,9 @@ namespace MadarPrompter
             try { command(); throw new Exception("accepted invalid reply " + code); }
             catch (MadarError e) { Expect(e.Code == code, "rejection for " + code); }
         }
-        private static object Field(MadarPicker form, string name)
+        private static object Field(Form form, string name)
         {
-            return typeof(MadarPicker).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(form);
+            return form.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(form);
         }
         private static void ClickAndWait(MadarPicker form, string field)
         {
@@ -882,6 +882,19 @@ namespace MadarPrompter
                 expected = "/prompter/script?date=2026-12-27&kind=episode&id=a";
                 reply.Body = "{\"items\":[]}";
                 Reject(() => api.Script(date, "episode", "a"), "INVALID_DATA");
+                reply.Body = json.Serialize(new {version=1,title="نشرة",active=0,items=new object[] {
+                    new {id="one",title="أول",text="نص",presenterNote="اقرأ ببطء",directorNotes="private",notes="private"},
+                    new {id="two",title="ثان",text="نص",presenterNote=new string('ن',300)},
+                    new {id="three",title="ثالث",text="نص",presenterNote=new string('ن',301)},
+                    new {id="four",title="رابع",text="نص",presenterNote=new { text="private" }},
+                    new {id="five",title="خامس",text="نص",presenterNote="<b>private</b>"},
+                    new {id="six",title="سادس",text="نص",presenterNote="private\nprivate"}
+                }});
+                var safeCopy = json.Serialize(api.Script(date,"episode","a"));
+                Expect(safeCopy.Contains("اقرأ ببطء") && safeCopy.Contains(new string('ن',300)) &&
+                    !safeCopy.Contains("private") && !safeCopy.Contains(new string('ن',301)) &&
+                    safeCopy.Split(new[]{"presenterNote"},StringSplitOptions.None).Length == 3,
+                    "only explicit valid presenter notes cross the native listener");
                 var items = new object[500];
                 for (int i = 0; i < items.Length; i++)
                     items[i] = new { id = "s" + i, title = "الفقرة " + i, text = new string('ع', 1000), privateField = "secret" };
@@ -965,24 +978,45 @@ namespace MadarPrompter
                 Expect(new DisplayPrefs(directory).Save(expiring, "{\"client\":\"timed\",\"prefs\":{\"size\":36}}", out response) == 409,
                     "do not publish expired display save");
                 Expect(Body(get()) == saved && Directory.GetFiles(directory).Length == 1, "preserve old settings and discard staged file");
+                Func<string,string> language = json => Request(uri, "POST", new Uri(uri,"./language").AbsolutePath, headers + origin + type, json);
+                Expect(Status(language("{\"client\":\"other\",\"language\":\"en\"}"),409),"foreign language change rejected");
+                Expect(Status(language("{\"client\":\"active\",\"language\":\"xx\"}"),400),"unknown language rejected");
+                Expect(Status(language("{\"client\":\"active\",\"language\":\"en\",\"text\":\"private\"}"),400),"language excludes content");
+                Expect(Status(language("{\"client\":\"active\",\"language\":\"en\"}"),200) &&
+                    new DisplayPrefs(directory).Language == "en", "English survives new listener");
+                Expect(host.SwitchLanguage() && new DisplayPrefs(directory).Language == "ar","native language toggle");
+                string profile = "{\"name\":\"Studio\",\"startup\":true,\"prefs\":" + values.Replace("{","{\"focus\":true,") + "}";
+                Expect(Status(prefs("{\"layouts\":[" + profile.Replace("\"focus\":true","\"script\":\"private\"") + "]}"),400),"no script in a layout");
+                Expect(Status(prefs("{\"layouts\":[" + profile + "," + profile + "]}"),400),"no duplicate defaults");
+                Expect(Status(prefs("{\"layouts\":[" + profile + "]}"),200),"accept named layout");
+                Expect(Status(prefs(values),409) && Body(get()).Contains("Studio"),"an incomplete write cannot discard an existing layout");
+                Expect(Status(prefs("{\"layouts\":[]}"),200) && Status(prefs(values),200),"explicitly clear layouts and restore current settings");
+                using (var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Expect(Status(get(),503) && Status(prefs("{}"),503),"unreadable settings block both reading and writing");
+                Expect(Body(get()) == saved,"a temporarily locked file remains intact");
                 state.Poll(Json("new", 0), out response);
                 Expect(Status(prefs(values), 409), "retired tab cannot save");
                 clock += 3000;
                 Expect(Status(post("{\"client\":\"new\",\"prefs\":" + values + "}"), 409), "expired tab cannot save");
             }
-            using (var reopened = new LocalHost(new Controller(delegate { return clock; }), directory))
+            using (var reopened = new LocalHost(state, directory))
             {
                 var uri = new Uri(reopened.Url);
                 string path = new Uri(uri, "./display-prefs").AbsolutePath;
                 Func<string> read = () => Body(Request(uri, "GET", path, "Host: " + uri.Authority + "\r\n"));
                 Expect(read() == saved, "display settings survive new listener and token");
-                foreach (string corrupt in new[] { "{", "{\"script\":\"secret\"}", "{\"font\":700}", new string('x', 2050) })
+                string response;
+                Expect(state.Poll(Json("new",0),out response)==200, "active client for damaged settings");
+                Func<string> write = () => Request(uri,"POST",path,"Host: " + uri.Authority + "\r\nOrigin: http://" + uri.Authority +
+                    "\r\nContent-Type: application/json\r\n", "{\"client\":\"new\",\"prefs\":" + values + "}");
+                foreach (string corrupt in new[] { "", "{", "{\"script\":\"secret\"}", "{\"font\":700}", "{\"layouts\":[{}]}", new string(' ', DisplayPrefs.MaxBytes) + "{}" })
                 {
                     File.WriteAllText(file, corrupt);
-                    Expect(read() == "{}", "corrupt or private saved data not served");
+                    Expect(Status(Request(uri,"GET",path,"Host: " + uri.Authority + "\r\n"),503) && read() == "{}", "corrupt or private saved data not served");
+                    Expect(Status(write(),503) && File.ReadAllText(file) == corrupt, "invalid file cannot be overwritten");
                 }
                 File.WriteAllBytes(file, new byte[] { 0xc3, 0x28 });
-                Expect(read() == "{}", "invalid UTF-8 does not break display settings");
+                Expect(read() == "{}" && Status(write(),503) && File.ReadAllBytes(file)[0] == 0xc3, "invalid UTF-8 cannot be overwritten");
             }
             // A regular test file cannot contain the settings folder. Simulate a
             // read-only profile without touching ACLs or the real user profile.
@@ -998,6 +1032,7 @@ namespace MadarPrompter
                 Expect(Body(Request(uri, "GET", path, headers)) == "{}" && state.Read().Connected, "unavailable storage does not disconnect controller");
             }
             File.Delete(file);
+            File.Delete(Path.Combine(directory, "ui-language.txt"));
             Directory.Delete(directory);
         }
         private static void CheckLayout(ControlWindow window, string path)
@@ -1041,7 +1076,28 @@ namespace MadarPrompter
                 Expect(!form.Controls["mode"].Enabled && !form.Controls["fontUp"].Enabled, "legacy clients lack extended controls");
                 Expect(state.Poll(automatic, out response) == 200 && response == empty, "manual-capable client starts paused");
                 form.Sync();
+                Func<string[],string> dropped = paths => ControlWindow.DropPath(new DataObject(DataFormats.FileDrop,paths));
+                Expect(form.AllowDrop && dropped(new[]{@"C:\test\story.TXT"}) != null, "native plain text drop");
+                Expect(dropped(new[]{@"C:\test\نشرة.prompter.json"}) != null, "native script drop");
+                Expect(dropped(new[]{@"C:\test\video.mp4"}) == null, "no video drops");
+                Expect(dropped(new[]{@"C:\test\a.txt",@"C:\test\b.json"}) == null, "one script per review");
+                Expect(dropped(new[]{@"\\server\test\story.txt"}) == null, "no remote file drops");
+                Expect(!state.EnqueueReview("story.txt",new byte[1],state.Read().Generation+1),"stale review generation blocked");
                 CheckLayout(form, Path.Combine(folder, "automatic.png"));
+                Expect(host.SwitchLanguage(), "set English");
+                form.Sync();
+                Expect(form.RightToLeft == RightToLeft.No && form.Controls["next"].Text == "Next" &&
+                    form.Controls["play"].Text == "Play" && ((Label)Field(form,"title")).Text == "أخبار المساء",
+                    "English controls preserve Arabic editorial text");
+                CheckLayout(form, Path.Combine(folder,"english.png"));
+                using (var client = new MadarClient((request, body) => { throw new Exception("Unexpected connection"); }, prefs))
+                using (var picker = new MadarPicker(client, state, state.Read().Generation,true))
+                {
+                    Expect(!picker.Visible && picker.Text == "Open from Madar" && picker.RightToLeft == RightToLeft.No,"English picker");
+                    Expect(((Button)Field(picker,"signIn")).Text=="Staff sign-in","English sign-in");
+                }
+                Expect(host.SwitchLanguage(),"restore Arabic");
+                form.Sync();
                 long generation = state.Read().Generation;
                 Expect(!state.Enqueue("lineUp", generation), "no line key in auto");
                 Click(form, "mode");
@@ -1190,6 +1246,7 @@ namespace MadarPrompter
                 Expect(Status(Request(next, "GET", path, "Host: " + next.Authority + "\r\n"), 404), "old URL blocked");
             }
             TestMotion(args[1], prefsDirectory);
+            File.Delete(Path.Combine(prefsDirectory, "ui-language.txt"));
             TestDisplayPrefs(prefsDirectory);
             TestMadar();
             TestPicker();

@@ -34,13 +34,13 @@ namespace MadarGraphics
         private void AddOgrafLauncher(TableLayoutPanel row)
         {
             if (StudioFile()==null) return;
-            var launch=Action("استوديو OGraf");
+            var launch=Action(Ui.T("استوديو OGraf"));
             Accent(launch,Signal);
             row.ColumnCount++;
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,140));
             row.Controls.Add(launch,row.ColumnCount-1,0);
             launch.Click+=delegate {
-                if (!CanOpenOgraf) { status.Text="أوقف العرض وافصل المخارج والتسجيل قبل فتح الاستوديو."; return; }
+                if (!CanOpenOgraf) { status.Text=Ui.T("أوقف العرض وافصل المخارج والتسجيل قبل فتح الاستوديو."); return; }
                 try
                 {
                     string file=StudioFile();
@@ -50,16 +50,16 @@ namespace MadarGraphics
                     });
                     if (ografStudio==null) throw new InvalidOperationException();
                     launch.Enabled=false;
-                    status.Text="استوديو OGraf مفتوح. أغلقه قبل تفعيل مخرج فعلي من الكنترول.";
+                    status.Text=Ui.T("استوديو OGraf مفتوح. أغلقه قبل تفعيل مخرج فعلي من الكنترول.");
                 }
-                catch (Exception) { status.Text="تعذّر فتح الاستوديو. تحقّق من مجلد OGraf في النسخة المحمولة."; }
+                catch (Exception) { status.Text=Ui.T("تعذّر فتح الاستوديو. تحقّق من مجلد OGraf في النسخة المحمولة."); }
             };
             wallTime.Tick+=delegate {
                 if (OgrafRunning && ografStudio.HasExited)
                 {
                     ografStudio.Dispose();
                     ografStudio=null;
-                    status.Text="أُغلق استوديو OGraf.";
+                    status.Text=Ui.T("أُغلق استوديو OGraf.");
                 }
                 launch.Enabled=CanOpenOgraf;
                 fromMadar.Enabled=devicePath!=null && !ExitRisk && !OgrafRunning;
@@ -89,11 +89,11 @@ namespace MadarGraphics
             private readonly Timer update=new Timer { Interval=40 };
             private readonly Surface monitor=new Surface();
             private readonly ReturnSession ndiReturn=new ReturnSession();
-            private readonly Button watch=Action("عودة NDI");
-            private readonly Label signal=Strong("بانتظار الصورة",Mint,12);
-            private readonly Label detail=Caption("لم يُفعَّل أي مخرج. اختر جهازًا معزولًا ثم أكّد الإرسال.");
-            private readonly Button scan=Action("فحص أجهزة SDI"), send=Action("تفعيل المخرج"), stop=Action("مسح وفصل  Esc");
-            private readonly ComboBox route=Choices("نوع المخرج"), card=Choices("جهاز DeckLink");
+            private readonly Button watch=Action(Ui.T("عودة NDI"));
+            private readonly Label signal=Strong(Ui.T("بانتظار الصورة"),Mint,12);
+            private readonly Label detail=Caption(Ui.T("لم يُفعَّل أي مخرج. اختر جهازًا معزولًا ثم أكّد الإرسال."));
+            private readonly Button scan=Action(Ui.T("فحص أجهزة SDI")), send=Action(Ui.T("تفعيل المخرج")), stop=Action(Ui.T("مسح وفصل  Esc"));
+            private readonly ComboBox route=Choices(Ui.T("نوع المخرج")), card=Choices(Ui.T("جهاز DeckLink"));
             private volatile bool readFailed;
             internal int ExitCode { get { return frames.Blocked ? 4 : readFailed ? 3 : 0; } }
 
@@ -105,7 +105,7 @@ namespace MadarGraphics
 
             internal OgrafWindow()
             {
-                Text="مدار | معاينة ومخارج OGraf";
+                Text=Ui.T("مدار | معاينة ومخارج OGraf");
                 Icon=ApplicationIcon;
                 StartPosition=FormStartPosition.CenterScreen;
                 Font=new Font("Segoe UI",10);
@@ -113,7 +113,7 @@ namespace MadarGraphics
                 AutoScaleDimensions=new SizeF(96,96);
                 BackColor=Ink;
                 ForeColor=Color.White;
-                RightToLeft=RightToLeft.Yes;
+                RightToLeft=Ui.Direction;
                 Padding=new Padding(14,0,14,8);
                 MinimumSize=new Size(820,530);
                 Size=new Size(1000,720);
@@ -128,7 +128,7 @@ namespace MadarGraphics
                 monitor.Paint+=DrawPreview;
                 layout.Controls.Add(monitor,0,1);
                 var options=Grid(new[]{265,155,-100},new[]{-100});
-                route.Items.AddRange(new string[]{"معاينة محلية","NDI · صورة وشفافية","DeckLink SDI · خلفية سوداء","DeckLink SDI · Fill/Key"});
+                route.Items.AddRange(new string[]{Ui.T("معاينة محلية"),Ui.T("NDI · صورة وشفافية"),Ui.T("DeckLink SDI · خلفية سوداء"),"DeckLink SDI · Fill/Key"});
                 route.SelectedIndex=0;
                 card.RightToLeft=RightToLeft.No;
                 options.Controls.Add(route,0,0);
@@ -144,9 +144,9 @@ namespace MadarGraphics
                 layout.Controls.Add(actions,0,4);
                 route.SelectedIndexChanged+=delegate {
                     card.Items.Clear();
-                    detail.Text=route.SelectedIndex==1 && !NdiOutput.Installed ? "لم يُعثر على مكتبة NDI 6 بإصدار 64 بت." :
-                        route.SelectedIndex>=2 ? (SdiOutput.Installed ? "افحص الأجهزة واختر المنفذ بالاسم والمعرّف." : "لم يُعثر على برنامج تشغيل DeckLink.") :
-                        "لم يُفعَّل أي مخرج. يلزم تأكيد يدوي قبل الإرسال.";
+                    detail.Text=route.SelectedIndex==1 && !NdiOutput.Installed ? Ui.T("لم يُعثر على مكتبة NDI 6 بإصدار 64 بت.") :
+                        route.SelectedIndex>=2 ? (SdiOutput.Installed ? Ui.T("افحص الأجهزة واختر المنفذ بالاسم والمعرّف.") : Ui.T("لم يُعثر على برنامج تشغيل DeckLink.")) :
+                        Ui.T("لم يُفعَّل أي مخرج. يلزم تأكيد يدوي قبل الإرسال.");
                     UpdateState();
                 };
                 scan.Click+=delegate {
@@ -154,9 +154,9 @@ namespace MadarGraphics
                     try
                     {
                         card.Items.AddRange(SdiOutput.Available(route.SelectedIndex==3));
-                        detail.Text=card.Items.Count>0 ? "اختر المخرج بالاسم والمعرّف. لم يبدأ الإرسال." : "لا يوجد مخرج متاح يدعم النمط المطلوب.";
+                        detail.Text=card.Items.Count>0 ? Ui.T("اختر المخرج بالاسم والمعرّف. لم يبدأ الإرسال.") : Ui.T("لا يوجد مخرج متاح يدعم النمط المطلوب.");
                     }
-                    catch (Exception) { detail.Text="تعذر فحص المخارج. راجع برنامج تشغيل DeckLink."; }
+                    catch (Exception) { detail.Text=Ui.T("تعذر فحص المخارج. راجع برنامج تشغيل DeckLink."); }
                 };
                 send.Click+=delegate { ConfirmAndArm(); };
                 stop.Click+=delegate { Disconnect(); };
@@ -222,7 +222,7 @@ namespace MadarGraphics
                 var current=frames.CurrentOutput;
                 ndiReturn.Refresh(current);
                 watch.Enabled=ndiReturn.Available(current);
-                watch.Text=ndiReturn.Running?"إغلاق العودة":"عودة NDI";
+                watch.Text=ndiReturn.Running?Ui.T("إغلاق العودة"):Ui.T("عودة NDI");
                 bool active=frames.Armed, idle=!active && !frames.Blocked;
                 bool live=frames.Ticket!=0;
                 route.Enabled=idle;
@@ -230,15 +230,15 @@ namespace MadarGraphics
                 bool clear=frames.ArmTicket!=0;
                 send.Enabled=clear && idle && (route.SelectedIndex==1 ? NdiOutput.Installed : card.Enabled && card.SelectedIndex>=0);
                 stop.Enabled=active;
-                signal.Text=frames.Blocked ? "تعذّر تأكيد فصل الجهاز · افحص المخرج قبل إعادة التشغيل" :
-                    active ? (frames.Route.StartsWith("live:") ? "LIVE · " : "بانتظار الجهاز · ")+frames.Description :
-                    !live ? "بانتظار إطارات كاملة · المخارج متوقفة" :
-                    !clear ? "محاكاة الهواء · أوقف الطبقات المعروضة قبل تفعيل الإرسال" :
-                    frames.Lost ? "عادت الصورة · أعد تأكيد المخرج يدويًا" : "معاينة محلية · المخارج متوقفة";
+                signal.Text=frames.Blocked ? Ui.T("تعذّر تأكيد فصل الجهاز · افحص المخرج قبل إعادة التشغيل") :
+                    active ? (frames.Route.StartsWith("live:") ? "LIVE · " : Ui.T("بانتظار الجهاز · "))+frames.Description :
+                    !live ? Ui.T("بانتظار إطارات كاملة · المخارج متوقفة") :
+                    !clear ? Ui.T("محاكاة الهواء · أوقف الطبقات المعروضة قبل تفعيل الإرسال") :
+                    frames.Lost ? Ui.T("عادت الصورة · أعد تأكيد المخرج يدويًا") : Ui.T("معاينة محلية · المخارج متوقفة");
                 signal.ForeColor=active || frames.Blocked ? Red : Mint;
-                if (frames.Blocked) detail.Text="توقّف المخرج أو تعذّر فتحه. لم يُفعّل مخرج بديل.";
-                else if (active) detail.Text="المخرج مفعّل. اضغط Esc لمسح الصورة وفصل الجهاز فورًا.";
-                else if (frames.Lost) detail.Text="انقطعت الإطارات لأكثر من ثانية. فُصل المخرج ولن يعود الإرسال تلقائيًا.";
+                if (frames.Blocked) detail.Text=Ui.T("توقّف المخرج أو تعذّر فتحه. لم يُفعّل مخرج بديل.");
+                else if (active) detail.Text=Ui.T("المخرج مفعّل. اضغط Esc لمسح الصورة وفصل الجهاز فورًا.");
+                else if (frames.Lost) detail.Text=Ui.T("انقطعت الإطارات لأكثر من ثانية. فُصل المخرج ولن يعود الإرسال تلقائيًا.");
             }
 
             private void ConfirmAndArm()
@@ -246,19 +246,19 @@ namespace MadarGraphics
                 int permit=frames.ArmTicket, selected=route.SelectedIndex;
                 string target=card.SelectedItem as string;
                 if (!send.Enabled || permit==0 || selected<1 || (selected>=2 && target==null)) return;
-                string effect=selected==1 ? "ستظهر الصورة والشفافية على شبكة NDI باسم Madar Graphics." :
-                    (selected==3 ? "سيبدأ البث على منفذي الصورة والشفافية Fill/Key." : "سيبدأ خرج SDI بصورة كاملة على خلفية سوداء.")+"\n"+target;
+                string effect=selected==1 ? Ui.T("ستظهر الصورة والشفافية على شبكة NDI باسم Madar Graphics.") :
+                    (selected==3 ? Ui.T("سيبدأ البث على منفذي الصورة والشفافية Fill/Key.") : Ui.T("سيبدأ خرج SDI بصورة كاملة على خلفية سوداء."))+"\n"+target;
                 if (!ConfirmOutput(this,effect) || IsDisposed || Disposing) return;
                 if (!frames.Arm(permit,token=>new PhysicalOutput(()=>selected==1 ?
                     (IFrameSink)new NdiOutput(token) : new SdiOutput(target,token,selected==3))))
-                    detail.Text="تغيّرت حالة الإشارة. راجع المعاينة وأعد التأكيد.";
+                    detail.Text=Ui.T("تغيّرت حالة الإشارة. راجع المعاينة وأعد التأكيد.");
                 UpdateState();
             }
 
             private void Disconnect()
             {
                 frames.Stop();
-                detail.Text="المخارج متوقفة. يتطلب الإرسال تأكيدًا جديدًا.";
+                detail.Text=Ui.T("المخارج متوقفة. يتطلب الإرسال تأكيدًا جديدًا.");
                 UpdateState();
             }
 
@@ -272,8 +272,8 @@ namespace MadarGraphics
             {
                 base.OnFormClosing(e);
                 if(!e.Cancel && e.CloseReason==CloseReason.UserClosing && frames.Armed && !frames.Ended)
-                    e.Cancel=MessageBox.Show(this,"سيؤدي الإغلاق إلى فصل المخرج الفعلي. هل تريد الفصل؟",
-                        "تأكيد فصل الجهاز",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes;
+                    e.Cancel=MessageBox.Show(this,Ui.T("سيؤدي الإغلاق إلى فصل المخرج الفعلي. هل تريد الفصل؟"),
+                        Ui.T("تأكيد فصل الجهاز"),MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes;
             }
             protected override void Dispose(bool disposing)
             {

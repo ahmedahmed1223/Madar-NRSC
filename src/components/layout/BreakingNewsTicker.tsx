@@ -3,6 +3,7 @@ import { useCollection } from '../../hooks/useCollection';
 import { apiService } from '../../services/api';
 import { notify } from '../../services/notify';
 import { RbacService } from '../../services/rbacService';
+import { canOpenDestination } from '../../services/navigationAccess';
 import type { AnnouncementRecord } from '../../shared/announcements';
 import { parseTickerPreferences, tickerItems, tickerSourceId, type TickerPreferences } from '../../shared/followTicker';
 import { isNotificationSnoozed, notificationInboxPath, readNotificationSnoozes } from '../../shared/notificationInbox';
@@ -44,7 +45,7 @@ export function BreakingNewsTicker(props: Props) {
   const readNotifications = visible && (preferences.notices || preferences.automations);
   const notifications = useCollection(readNotifications ? ['notifications'] : [],
     () => readNotifications ? apiService.getMyNotifications() : []);
-  const can = (screen: string) => RbacService.canOpenScreen(account, screen);
+  const can = (screen: string) => canOpenDestination(account, screen);
   const canWires = can('wires');
   const allowNotices = can('announcements');
   const showFocus = visible && preferences.focus && can('work-focus');
@@ -81,7 +82,7 @@ export function BreakingNewsTicker(props: Props) {
     try { snoozed = readNotificationSnoozes(localStorage, account.id, time); } catch { /* private browsing */ }
     const access = new Map<string, boolean>();
     const permitted = (screen: string) => {
-      if (!access.has(screen)) access.set(screen, RbacService.canOpenScreen(account, screen));
+      if (!access.has(screen)) access.set(screen, canOpenDestination(account, screen));
       return access.get(screen)!;
     };
     return tickerItems({ userId: account.id, preferences, now: time, items, wires: canWires ? wires : [],

@@ -12,6 +12,7 @@ import { EXTENDED_LAUNCHER_SOURCES, type ExtendedLauncherSource } from '../../sh
 import { useTypedTaskSearch } from '../../hooks/useTypedTaskSearch';
 import { useRecentTaskAccess } from '../../hooks/useRecentTaskAccess';
 import { RbacService } from '../../services/rbacService';
+import { canOpenDestination } from '../../services/navigationAccess';
 import { clearRecent, loadRecent, recentScopeKey } from '../../services/recentItems';
 import { currentRecentTitle } from '../../services/recentRecordAccess';
 import { QUICK_SCREENS, SHORTCUT_LIMIT, type RecentEntry, type RecentKind, visibleRecent } from '../../shared/commandPalette';
@@ -230,7 +231,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     if (onQuickCreateNews && can('news.create') && (!currentUser || RbacService.canOpenScreen(currentUser, 'news')) && matchesQuery(searchTerm, 'خبر جديد', 'انشاء كتابة مسودة')) {
       actions.push({ key: 'a-new-news', group: ACTIONS_GROUP, icon: FilePlus2, title: 'خبر جديد', meta: 'فتح محرر الخبر على مسودة فارغة', open: run(onQuickCreateNews) });
     }
-    const canOpen = (nav: string) => !!currentUser && RbacService.canOpenScreen(currentUser, nav);
+    const canOpen = (nav: string) => canOpenDestination(currentUser, nav);
     if (onOpenLink) {
       if (canOpen('personal-tasks') && matchesQuery(searchTerm, 'مهمة شخصية جديدة', 'انشاء تذكير')) actions.push({ key: 'a-personal-task', group: ACTIONS_GROUP, icon: FilePlus2, title: 'مهمة شخصية جديدة', open: run(() => onOpenLink('/personal-tasks/new')) });
       if (canOpen('tasks') && currentUser && !assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission)) && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser)) && matchesQuery(searchTerm, 'مهمة عمل جديدة', 'انشاء إسناد تكليف')) actions.push({ key: 'a-new-task', group: ACTIONS_GROUP, icon: FilePlus2, title: 'مهمة عمل جديدة', open: run(() => onOpenLink('/tasks/new')) });
@@ -278,7 +279,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
 
     const r = ApiService.globalSearch(searchTerm, { includeTasks: false });
-    const canScreen = (nav: string) => !!onOpenLink && (!currentUser || RbacService.canOpenScreen(currentUser, nav));
+    const canScreen = (nav: string) => !!onOpenLink && (!currentUser || canOpenDestination(currentUser, nav));
     const bulletins = canScreen('bulletins') ? r.bulletins : [];
     const cards = canScreen('cards') ? r.cards : [];
     const extra: Result[] = [];
@@ -357,7 +358,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const taskSearchUnavailable = !searchUpdating && showsTaskResults && typedTasks.unavailable;
   const selectedScreen = visibleResults[active];
   const pinOptions = showShortcutManager && currentUser ? QUICK_SCREENS
-    .filter(screen => RbacService.canOpenScreen(currentUser, screen.nav)) : [];
+    .filter(screen => canOpenDestination(currentUser, screen.nav)) : [];
   const managedScreen = pinOptions.find(screen => screen.nav === managedNav) || pinOptions[0];
   const shortcutIds = shortcutKey && shortcuts.owner === shortcutKey ? shortcuts.ids : [];
   const pinned = !!managedScreen && shortcutIds.includes(managedScreen.nav);
@@ -372,11 +373,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return true;
   };
   const toggleShortcut = () => {
-    if (!managedScreen || !shortcutKey || !currentUser || !RbacService.canOpenScreen(currentUser, managedScreen.nav)) return;
+    if (!managedScreen || !shortcutKey || !currentUser || !canOpenDestination(currentUser, managedScreen.nav)) return;
     const nav = managedScreen.nav;
     // Recheck the current device data: another tab could have edited the set.
     const allowedIds = loadCommandShortcuts({ userId, databaseId: recentDatabaseId })
-      .filter(id => RbacService.canOpenScreen(currentUser, id));
+      .filter(id => canOpenDestination(currentUser, id));
     const pinnedNow = allowedIds.includes(nav);
     if (!pinnedNow && allowedIds.length >= SHORTCUT_LIMIT) {
       setShortcutNotice(`يمكن تثبيت ${SHORTCUT_LIMIT} شاشات. أزل تثبيت إحدى الشاشات أولًا.`);

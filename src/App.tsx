@@ -42,6 +42,7 @@ import {
   RundownSegment,
 } from './types';
 import { RbacService } from './services/rbacService';
+import { canOpenDestination } from './services/navigationAccess';
 import { EditorialArchivePanel } from './components/archive/EditorialArchivePanel';
 import { apiService } from './services/api';
 import { authClient } from './services/authClient';
@@ -58,7 +59,7 @@ import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 
 import { DashboardView, WiresView, MonitorRoomView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
-import { CgNewsroomView, PreparationStudioView, PrompterView, WorkFocusView, WorkLogView } from './components/layout/appViews';
+import { CgNewsroomView, PreparationStudioView, PrompterView, StudioAppsView, WorkFocusView, WorkLogView } from './components/layout/appViews';
 import { isSettingsSection, type SettingsSection } from './shared/settingsNavigation';
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
@@ -1163,7 +1164,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       ? `bulletin:${activeBulletinId}`
       : null;
   const screenModuleAvailable = RbacService.isScreenModuleAvailable(currentUser, activeNav);
-  const screenAllowed = screenModuleAvailable && (RbacService.canOpenScreen(currentUser, activeNav) ||
+  const screenAllowed = screenModuleAvailable && (canOpenDestination(currentUser, activeNav) ||
     !!assignedProduction && RbacService.canUseModule(currentUser, 'assignments') &&
     !assignedWorkOnly((permission) => RbacService.hasPermission(currentUser, permission)) &&
     apiService.getCards().some((card) => cardProductionAssignment(card, currentUser.id) === assignedProduction));
@@ -1410,7 +1411,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
   const layout = workspaceLayoutFor(activeNav, Boolean(activeBulletinId));
   const loadingLabel = `جارٍ تحميل ${screenTitle(activeNav).split(' · ')[0]}…`;
-  const loadingCards = ['dashboard', 'guests', 'programs', 'episodes', 'media', 'media-projects', 'reports', 'announcements'].includes(activeNav);
+  const loadingCards = ['dashboard', 'guests', 'programs', 'episodes', 'media', 'media-projects', 'reports', 'announcements', 'studio-apps'].includes(activeNav);
   return (
     <div className="app-shell h-dvh overflow-hidden bg-slate-100 flex flex-col font-sans" dir="rtl">
       <a
@@ -2005,6 +2006,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
             {activeNav === 'studio-screen' && <StudioScreenView currentUser={currentUser} selectedShowId={studioEpisodeId} onSelectShow={setStudioEpisodeId} />}
             {activeNav === 'prompter-control' && <PrompterView currentUser={currentUser} />}
+            {activeNav === 'studio-apps' && <StudioAppsView currentUser={currentUser} onNavigate={openLink} />}
 
             {activeNav === 'help' && (
               <HelpView key={focusId ?? 'index'} articleId={focusId} currentUser={currentUser} onOpenWhatsNew={() => setActiveNav('whats-new')} onOpenShortcuts={() => setIsKeyboardShortcutsOpen(true)} />

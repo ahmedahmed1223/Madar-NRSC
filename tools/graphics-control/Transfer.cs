@@ -14,27 +14,27 @@ namespace MadarGraphics {
         internal FollowSession Session;
         private readonly TextBox code = new TextBox {
             UseSystemPasswordChar = true, MaxLength = 2048, RightToLeft = RightToLeft.No,
-            AccessibleName = "رمز التسليم من النشرة", Dock = DockStyle.Fill
+            AccessibleName = Ui.T("رمز التسليم من النشرة"), Dock = DockStyle.Fill
         };
         private readonly Label hint = new Label { Dock = DockStyle.Fill };
-        private readonly Button submit = new Button { Text = "استلام", Enabled = false, Dock = DockStyle.Fill };
+        private readonly Button submit = new Button { Text = Ui.T("استلام"), Enabled = false, Dock = DockStyle.Fill };
         private HttpWebRequest active;
         internal TransferDialog() {
-            Text = "استلام قائمة تشغيل من مدار";
+            Text = Ui.T("استلام قائمة تشغيل من مدار");
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = MaximizeBox = false;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             Font = new Font("Segoe UI", 11);
-            RightToLeft = RightToLeft.Yes;
-            RightToLeftLayout = true;
+            RightToLeft = Ui.Direction;
+            RightToLeftLayout=!Ui.English;
             AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(548, 244);
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Padding = new Padding(16) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             foreach (int height in new[] { 46, 40, 74, 50 }) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
-            var help = new Label { Text = "الصق رمز التسليم من النشرة. تأكد من عنوان مؤسستك قبل الاستلام.", Dock = DockStyle.Fill };
-            var cancel = new Button { Text = "إلغاء", DialogResult = DialogResult.Cancel, Dock = DockStyle.Fill };
+            var help = new Label { Text = Ui.T("الصق رمز التسليم من النشرة. تأكد من عنوان مؤسستك قبل الاستلام."), Dock = DockStyle.Fill };
+            var cancel = new Button { Text = Ui.T("إلغاء"), DialogResult = DialogResult.Cancel, Dock = DockStyle.Fill };
             layout.Controls.Add(help, 0, 0);
             layout.Controls.Add(code, 0, 1);
             layout.Controls.Add(hint, 0, 2);
@@ -48,10 +48,10 @@ namespace MadarGraphics {
                 string token;
                 bool follow;
                 submit.Enabled = TryCode(code.Text.Trim(), out origin, out token, out follow);
-                submit.Text = follow ? "استلام ومتابعة" : "استلام";
-                hint.Text = submit.Enabled ? (follow ? "متابعة حتى ٤ ساعات · تطبيق التحديثات يدويًا" : "استلام نسخة ثابتة لمرة واحدة") +
+                submit.Text = follow ? Ui.T("استلام ومتابعة") : Ui.T("استلام");
+                hint.Text = submit.Enabled ? (follow ? Ui.T("متابعة حتى ٤ ساعات · تطبيق التحديثات يدويًا") : Ui.T("استلام نسخة ثابتة لمرة واحدة")) +
                     "\n\u200E" + origin.Authority :
-                    (code.TextLength > 0 ? "انسخ الرمز كاملًا من مدار." : "الرمز صالح لمرة واحدة خلال ٩٠ ثانية.");
+                    (code.TextLength > 0 ? Ui.T("انسخ الرمز كاملًا من مدار.") : Ui.T("الرمز صالح لمرة واحدة خلال ٩٠ ثانية."));
             };
             submit.Click += Receive;
             FormClosed += delegate { if (active != null) active.Abort(); };
@@ -76,7 +76,7 @@ namespace MadarGraphics {
             if (!TryCode(code.Text.Trim(), out origin, out token, out follow)) return;
             code.Clear();
             code.Enabled = false;
-            hint.Text = "جارٍ استلام النشرة والتحقق من القوالب…";
+            hint.Text = Ui.T("جارٍ استلام النشرة والتحقق من القوالب…");
             try {
                 active = Transfer.Request(origin, "redeem");
                 var request = active;
@@ -85,7 +85,7 @@ namespace MadarGraphics {
                     await Transfer.Revoke(origin, reply.Session);
                 if (IsDisposed) return;
                 if (follow && (!Transfer.Hex(reply.Session) || reply.Show.BulletinId == null)) {
-                    hint.Text = "لم يؤكد الخادم جلسة المتابعة. انسخ رمز متابعة جديدًا.";
+                    hint.Text = Ui.T("لم يؤكد الخادم جلسة المتابعة. انسخ رمز متابعة جديدًا.");
                     code.Enabled = true;
                     return;
                 }
@@ -98,10 +98,10 @@ namespace MadarGraphics {
                 var error = e as WebException;
                 using (var response = error == null ? null : error.Response as HttpWebResponse) {
                     int status = response == null ? 0 : (int)response.StatusCode;
-                    hint.Text = status == 410 ? "انتهى الرمز أو استُخدم. انسخ رمزًا جديدًا من النشرة." :
-                        status == 409 ? "تغيّرت النشرة. حدّثها في مدار وانسخ رمزًا جديدًا." :
-                        status == 403 ? "راجع صلاحيات النشرة وعنوان مدار المعتمد." :
-                        "تعذّر استلام القائمة. افحص الاتصال واطلب رمزًا جديدًا أو افتح ملف قائمة التشغيل.";
+                    hint.Text = status == 410 ? Ui.T("انتهى الرمز أو استُخدم. انسخ رمزًا جديدًا من النشرة.") :
+                        status == 409 ? Ui.T("تغيّرت النشرة. حدّثها في مدار وانسخ رمزًا جديدًا.") :
+                        status == 403 ? Ui.T("راجع صلاحيات النشرة وعنوان مدار المعتمد.") :
+                        Ui.T("تعذّر استلام القائمة. افحص الاتصال واطلب رمزًا جديدًا أو افتح ملف قائمة التشغيل.");
                 }
                 code.Enabled = true;
                 code.Focus();
@@ -192,11 +192,11 @@ namespace MadarGraphics {
         internal string Snapshot { get { return stale ? new string('0', 64) : (Pending ?? Current).Snapshot; } }
         internal string Message {
             get {
-                if (!Following) return stale ? "انتهت المتابعة · استلم نسخة جديدة من مدار." : "المتابعة متوقفة · نسخة محلية فقط";
-                if (stale) return Offline ? "انقطع الاتصال · التشغيل معلّق حتى التحقق من النشرة." : "لا توجد نسخة معتمدة متاحة · بانتظار التحديث.";
-                if (Offline) return "انقطع الاتصال · ستُعاد المحاولة تلقائيًا.";
-                if (Pending != null) return "تحديث جاهز · عدد الأخبار " + Pending.Stories.Count + " · " + Pending.Title;
-                return "متابعة كل ١٠ ثوانٍ · \u200E" + origin.Authority;
+                if (!Following) return stale ? Ui.T("انتهت المتابعة · استلم نسخة جديدة من مدار.") : Ui.T("المتابعة متوقفة · نسخة محلية فقط");
+                if (stale) return Offline ? Ui.T("انقطع الاتصال · التشغيل معلّق حتى التحقق من النشرة.") : Ui.T("لا توجد نسخة معتمدة متاحة · بانتظار التحديث.");
+                if (Offline) return Ui.T("انقطع الاتصال · ستُعاد المحاولة تلقائيًا.");
+                if (Pending != null) return Ui.T("تحديث جاهز · عدد الأخبار ") + Pending.Stories.Count + " · " + Pending.Title;
+                return Ui.T("متابعة كل ١٠ ثوانٍ · \u200E") + origin.Authority;
             }
         }
         internal FollowSession(Uri server, string key, Show show) {

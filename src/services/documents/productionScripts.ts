@@ -1,6 +1,7 @@
 import type { Episode, RundownSegment } from '../../types';
 import { mmss, plainText, storyStatusName, storyTypeOf, type Bulletin, type BulletinStory } from '../../shared/bulletins';
 import { arabicDate } from '../../shared/dates';
+import { narration, presenterCue } from '../../shared/prompterCopy';
 import { segmentGuests, segmentQuestions } from '../../shared/episodePlan';
 import { stamp, type DocContext } from './builders';
 import { fileNameOf, type DocBlock, type DocSpec } from './model';
@@ -12,7 +13,7 @@ function scriptDocument(label: string, title: string, blocks: DocBlock[], ctx: D
   };
 }
 
-type ReadingSegment = Pick<RundownSegment, 'title' | 'scriptText' | 'script' | 'presenterName'> & { notApproved?: boolean };
+type ReadingSegment = Pick<RundownSegment, 'title' | 'scriptText' | 'script' | 'presenterName'> & { notApproved?: boolean; presenterNote?: string; storyType?: string };
 
 export function episodeIntroDoc(title: string, intro: string, unsaved: boolean, ctx: DocContext): DocSpec {
   return scriptDocument('مقدمة الحلقة', title, [{ t: 'script', text: plainText(intro) }], ctx, unsaved ? 'نسخة العمل الحالية قبل الحفظ' : undefined);
@@ -24,7 +25,10 @@ export function autocueDoc(title: string, segments: readonly ReadingSegment[], c
   segments.forEach((segment, i) => {
     if (i) blocks.push({ t: 'pagebreak' });
     blocks.push({ t: 'heading', text: `${i + 1}. ${segment.title}${segment.presenterName ? ' — ' + segment.presenterName : ''}` });
-    const copy = plainText(segment.scriptText || segment.script || '');
+    const raw = plainText(segment.scriptText || segment.script || '');
+    const copy = segment.storyType ? narration(raw) : raw;
+    const cue = segment.storyType && !segment.notApproved && copy && presenterCue(segment.presenterNote).presenterNote;
+    if (cue) blocks.push({ t: 'paragraph', text: 'ملاحظة للمذيع — ' + cue, muted: true });
     if (segment.notApproved) blocks.push({ t: 'paragraph', text: 'القصة بانتظار اعتماد محرر النشرة.', bold: true });
     else if (copy) blocks.push({ t: 'script', text: copy });
     else blocks.push({ t: 'paragraph', text: 'لا يوجد نص للقراءة في هذه الفقرة.', muted: true });

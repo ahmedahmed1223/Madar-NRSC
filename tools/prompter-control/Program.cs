@@ -6,6 +6,9 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("ملقّن مدار")]
 [assembly: AssemblyProduct("Madar Prompter")]
+[assembly: AssemblyVersion("10.5.0.0")]
+[assembly: AssemblyFileVersion("10.5.0.0")]
+[assembly: AssemblyInformationalVersion("10.5.0")]
 [assembly: AssemblyDescription("لوحة التحكم المحلية بملقّن مدار")]
 
 namespace MadarPrompter
@@ -27,8 +30,9 @@ namespace MadarPrompter
             }
             catch (SocketException)
             {
-                MessageBox.Show("تعذّر تشغيل الاتصال المحلي على هذا الجهاز. أغلق البرنامج وأعد المحاولة.",
-                    "ملقّن مدار", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                var english = new DisplayPrefs(DisplayPrefs.DefaultDirectory).Language == "en";
+                MessageBox.Show(UiText.Get(english, "تعذّر تشغيل الاتصال المحلي على هذا الجهاز. أغلق البرنامج وأعد المحاولة."),
+                    UiText.Get(english, "ملقّن مدار"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
     }

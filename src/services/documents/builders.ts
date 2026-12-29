@@ -9,6 +9,7 @@ import type { Episode, Guest, NewsItem, User } from '../../types';
 import { NEWS_STATUS_LABELS } from '../../shared/newsWorkflow';
 import { arabicDate } from '../../shared/dates';
 import { formatSecondsToTime } from '../../shared/rundown';
+import { approvedStory, narration, presenterCue, reviewed, visible, type ReaderVisibility } from '../../shared/prompterCopy';
 import {
   airStories,
   Bulletin,
@@ -252,17 +253,21 @@ export function bulletinRundownDoc(b: Bulletin, stories: BulletinStory[], ctx: D
 
 /** Anchor copy: one story per page in large type, as read on air. */
 export function anchorScriptsDoc(b: Bulletin, stories: BulletinStory[], ctx: DocContext): DocSpec {
-  const list = airStories(stories).filter((s) => storyTypeOf(s.type).read && s.script.trim());
+  const station = b.stationId ?? b.ownerStationId;
+  const list = airStories(stories).filter((s) => s.bulletinId === b.id && visible(s, station)
+    && storyTypeOf(s.type).read && s.script.trim());
   const blocks: DocBlock[] = [];
   list.forEach((s, i) => {
     if (i > 0) blocks.push({ t: 'pagebreak' });
     const type = storyTypeOf(s.type, ctx.bulletinTypes);
+    const note = visible(b, station) && reviewed(b as ReaderVisibility) && approvedStory(b, s)
+      ? presenterCue(s.presenterNote).presenterNote : undefined;
     blocks.push(
       { t: 'heading', text: `${i + 1}. ${s.slug} [${type.code}] — ${s.anchorName || b.anchors[0] || ''}` },
       ...(s.status !== 'APPROVED' ? [{ t: 'paragraph' as const, text: `⚠ ${storyStatusName(s.status)} — لم تُعتمد بعد`, bold: true }] : []),
-      { t: 'script', text: s.script },
+      ...(note ? [{ t: 'paragraph' as const, text: 'ملاحظة للمذيع — ' + note, muted: true }] : []),
+      { t: 'script', text: narration(s.script) },
       ...(type.clip ? [{ t: 'paragraph' as const, text: `▶ ${type.code} — ${mmss(storyTiming(s).clip)}`, bold: true }] : []),
-      ...(s.directorNotes ? [{ t: 'paragraph' as const, text: `[${s.directorNotes}]`, muted: true }] : [])
     );
   });
   return {

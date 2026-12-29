@@ -52,6 +52,277 @@
   }
   document.querySelectorAll("[data-icon]").forEach((b) => icon(b, b.dataset.icon, b.textContent));
   document.querySelectorAll(".close").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
+  // Only the original interface labels and explicit UI messages may be translated.
+  // Script text, titles, filenames, server data and user input never enter this map.
+  const english = new Map([
+    ["ملقّن مدار", "Madar Prompter"],
+    ["جلسة محلية", "Local session"],
+    ["من مدار", "From Madar"],
+    ["تحديث الأخبار التالية", "Refresh upcoming"],
+    ["النص", "Script"],
+    ["إعدادات العرض", "Display settings"],
+    ["مزامنة", "Sync"],
+    ["شاشة المذيع", "Presenter"],
+    ["الفقرات", "Stories"],
+    ["ترتيب القراءة", "Reading order"],
+    ["معاينة الملقن", "Prompter preview"],
+    ["اختيار فقرة", "Select story"],
+    ["متوقف", "Paused"],
+    ["الوقت المتبقّي للفقرة وفق سرعة القراءة", "Time remaining at the current reading speed"],
+    ["ملء الشاشة", "Full screen"],
+    ["ملء الشاشة (F)", "Full screen (F)"],
+    ["توجيه", "Cue"],
+    ["إخفاء ملاحظة الفقرة", "Hide this story’s cue"],
+    ["ملاحظات المذيع", "Presenter notes"],
+    ["الكنترول فقط", "Controller only"],
+    ["شريط مستقل على شاشة المذيع", "Separate cue on presenter displays"],
+    ["توجيه مميّز قبل نص الفقرة", "Highlight the cue before the story"],
+    ["إخفاء الملاحظات", "Hide all notes"],
+    ["اختر طريقة عرض التوجيه في ملء الشاشة وعلى شاشات المذيع المحلية. يعود العرض إلى الكنترول فقط عند فتح نص جديد.", "Choose how cues appear in full screen and on local presenter displays. Opening another script resets this to Controller only."],
+    ["اضغط F لملء الشاشة أو الخروج منه. يمكنك أيضًا النقر مرتين على شاشة المذيع.", "Press F to enter or exit full screen. You can also double-click the presenter display."],
+    ["نص المذيع، اسحب أو استخدم عجلة الفأرة للتمرير", "Presenter script. Drag or scroll to move the text."],
+    ["افتح نص المذيع", "Open a script"],
+    ["اختر نشرة أو حلقة من مدار، أو أفلت هنا ملف TXT أو JSON لمراجعته.", "Choose a bulletin or episode from Madar, or drop a TXT or JSON file here to review it."],
+    ["اختر ملف TXT أو JSON واحدًا أو أفلته هنا، ثم اضغط «فتح للقراءة».", "Choose or drop one TXT or JSON file here, then select Open script."],
+    ["أفلت ملف TXT أو JSON واحدًا.", "Drop one TXT or JSON file."],
+    ["أوقف القراءة وافصل المزامنة قبل إفلات الملف.", "Pause reading and disconnect sync before dropping a file."],
+    ["تعذّرت قراءة الملف. اختر ملفًا نصيًا بترميز UTF-8.", "Could not read this file. Choose a UTF-8 text file."],
+    ["لديك نص أو ملف قيد المراجعة. أكمل المراجعة أولًا.", "A file or pasted script is already pending. Finish reviewing it first."],
+    ["تغيّرت جلسة القراءة. راجع النص قبل فتح الملف.", "The reading session changed. Review the script before opening the file."],
+    ["فتح من مدار", "Open from Madar"],
+    ["فتح ملف أو لصق نص", "Open file or paste text"],
+    ["تثبيت الملقّن", "Install prompter"],
+    ["الفقرة الحالية", "Current story"],
+    ["موضع القراءة في الفقرة", "Reading position"],
+    ["حجم نص المذيع", "Presenter text size"],
+    ["تصغير النص (−)", "Decrease text size (−)"],
+    ["تصغير النص", "Decrease text size"],
+    ["أ−", "A−"],
+    ["تكبير النص (+)", "Increase text size (+)"],
+    ["تكبير النص", "Increase text size"],
+    ["أ+", "A+"],
+    ["الفقرة السابقة (→)", "Previous story (←)"],
+    ["الفقرة السابقة", "Previous story"],
+    ["بداية الفقرة (Home)", "Restart story (Home)"],
+    ["بداية الفقرة", "Restart story"],
+    ["تشغيل", "Play"],
+    ["الفقرة التالية (←)", "Next story (→)"],
+    ["الفقرة التالية", "Next story"],
+    ["تبديل حركة النص بين الآلي واليدوي", "Switch between automatic and manual scrolling"],
+    ["آلي", "Auto"],
+    ["السرعة", "Speed"],
+    ["إبطاء", "Slower"],
+    ["تسريع", "Faster"],
+    ["١٣٠ كلمة/د", "130 wpm"],
+    ["حجب الشاشة", "Blank screen"],
+    ["إغلاق", "Close"],
+    ["إذا لم يظهر زر التثبيت، استخدم قائمة المتصفح إن كان يدعم تثبيت هذه الصفحة.", "If the install button does not appear, check your browser’s menu for an install option."],
+    ["على الهاتف اختر «إضافة إلى الشاشة الرئيسية» من قائمة المتصفح أو من زر المشاركة في سفاري.", "On a phone, choose “Add to Home Screen” from the browser menu or the Share button in Safari."],
+    ["على الحاسوب ابحث عن «تثبيت التطبيق» في شريط العنوان أو قائمة المتصفح. يمكنك حفظ الصفحة في المفضلة إذا غاب الخيار.", "On a computer, look for “Install app” in the address bar or browser menu. You can also bookmark the page."],
+    ["يتطلب جلب النصوص من مدار اتصالًا وتسجيل دخول. لا يتضمّن التثبيت نصوص النشرات أو الحلقات.", "To get scripts from Madar, connect to the network and sign in. Installation does not include bulletin or episode scripts."],
+    ["المحتوى", "Content"],
+    ["نشرة أخبار", "News bulletin"],
+    ["حلقة برنامج", "Program episode"],
+    ["تاريخ العرض بالمحطة", "Station air date"],
+    ["تحديث", "Refresh"],
+    ["المتاح لحسابك", "Available to your account"],
+    ["تسجيل الدخول إلى مدار", "Sign in to Madar"],
+    ["سيحلّ النص الجديد محل النسخة المفتوحة وتنتهي مزامنتها. لن يتغيّر الأصل في مدار.", "The new script replaces your current copy and ends synchronization. The original in Madar stays unchanged."],
+    ["فتح للقراءة", "Open script"],
+    ["نسخة محلية", "Local copy"],
+    ["نص الجلسة", "Session script"],
+    ["استورد ملف الملقّن من نشرة أو حلقة في مدار، أو ملف نص بترميز UTF-8. تبقى النسخة في النافذة حتى إغلاقها. نزّلها للاحتفاظ بها.", "Open a Madar prompter file or a UTF-8 text file. This copy is available until the window closes. Download it to keep it."],
+    ["اختيار ملف الملقّن", "Choose a script file"],
+    ["أو الصق النص، مع سطر فارغ بين الفقرات", "Or paste text, leaving a blank line between stories"],
+    ["تنزيل النسخة", "Download copy"],
+    ["عند الاستبدال تتوقف القراءة وتنتهي المزامنة. لن تتغيّر المادة في مدار.", "Replacing the script stops scrolling and ends synchronization. The original in Madar stays unchanged."],
+    ["مسافة المذيع عن الشاشة", "Distance from the presenter to the screen"],
+    ["قريب", "Near"],
+    ["استوديو", "Studio"],
+    ["بعيد", "Far"],
+    ["حجم الخط", "Font size"],
+    ["عرض النص", "Text width"],
+    ["تباعد الأسطر", "Line spacing"],
+    ["موضع القراءة", "Reading marker"],
+    ["الخط", "Font"],
+    ["وطن", "Al Watan"],
+    ["النظام", "System"],
+    ["أبيض", "White"],
+    ["عاجي", "Ivory"],
+    ["أصفر", "Yellow"],
+    ["المؤشر", "Marker"],
+    ["سهمان", "Arrows"],
+    ["سطر مظلّل", "Highlight"],
+    ["مخفي", "Hidden"],
+    ["خط عريض", "Bold"],
+    ["السماح للمذيع بتحريك النص على شاشة العرض المحلية", "Allow the presenter to scroll on the local display"],
+    ["للجلسة الحالية فقط. استخدم السحب أو العجلة، والمسافة للتشغيل والإيقاف. في الوضع اليدوي ينقلك السهمان ↑ و↓ سطرًا سطرًا.", "For this session only. Drag or scroll to move the text. Space starts or pauses scrolling. In manual mode, ↑ and ↓ move one line at a time."],
+    ["الانتقال تلقائيًا إلى الفقرة التالية", "Advance to the next story automatically"],
+    ["عكس شاشة المذيع أفقيًا للزجاج", "Mirror the presenter display horizontally for glass"],
+    ["عكس شاشة المذيع رأسيًا", "Flip the presenter display vertically"],
+    ["المرآة تخص شاشات المذيع المحلية. اضغط مرتين على شاشة المذيع لملء الشاشة.", "Mirroring applies to local presenter displays. Double-click the presenter display for full screen."],
+    ["اختصارات التحكم", "Keyboard shortcuts"],
+    ["مسافة للتشغيل والإيقاف، وM لتبديل حركة النص. ↑ و↓ للسرعة أو للتحريك اليدوي. ← للفقرة التالية و→ للسابقة. اسحب النص أو حرّك العجلة لضبط السطر. يتوقف التمرير الآلي عند السحب.", "Space starts or pauses scrolling. M changes scrolling mode. ↑ and ↓ change speed or move one line. → goes to the next story and ← to the previous one. Drag or scroll to adjust your position. Dragging pauses automatic scrolling."],
+    ["تم", "Done"],
+    ["استعادة إعدادات المصنع", "Factory reset"],
+    ["تخطيطات محفوظة", "Saved layouts"],
+    ["اختر تخطيطًا", "Choose a layout"],
+    ["تطبيق على الشاشات", "Apply to displays"],
+    ["تعيين افتراضي", "Set default"],
+    ["إلغاء الافتراضي", "Clear default"],
+    ["حذف", "Delete"],
+    ["تأكيد الحذف", "Confirm delete"],
+    ["اسم التخطيط الجديد", "New layout name"],
+    ["حفظ الحالي", "Save current"],
+    ["تُحفظ إعدادات العرض والسرعة والكنترول على هذا الجهاز. لا يُحفظ النص أو إذن المذيع. يبدأ التخطيط الافتراضي مع الجلسة التالية.", "Display, speed and controller settings stay on this device. Scripts and presenter permissions are excluded. The default layout opens next session."],
+    ["إخفاء قائمة الفقرات لتوسيع المعاينة", "Hide the story list for a wider preview"],
+    ["لا توجد تخطيطات بعد", "No layouts yet"],
+    ["اكتب اسمًا مختلفًا من ١ إلى ٣٦ حرفًا.", "Enter a unique name of 1 to 36 characters."],
+    ["يمكن حفظ ثمانية تخطيطات. احذف أحدها أولًا.", "You can save eight layouts. Delete one first."],
+    ["أوقف القراءة وافصل المزامنة قبل التطبيق.", "Pause reading and disconnect sync before applying."],
+    ["تم تطبيق التخطيط.", "Layout applied."],
+    ["تمت استعادة إعدادات المصنع. بقيت التخطيطات المحفوظة.", "Factory settings restored. Saved layouts retained."],
+    ["تعذّر الحفظ على هذا الجهاز. التغييرات لهذه الجلسة فقط.", "Could not save on this device. Changes apply to this session only."],
+    ["مزامنة القراءة", "Sync reading"],
+    ["على الجهاز نفسه افتح «شاشة المذيع» واسحبها للشاشة الثانية. يمكنك فتح أكثر من شاشة.", "On this computer, open Presenter and drag the window to a second monitor. You can open multiple displays."],
+    ["لجهاز آخر سجّل الدخول إلى مدار في المحطة نفسها وافتح نسخة النص ذاتها. تنتقل حالة القراءة والموضع والسرعة مع بصمة النسخة. يبقى النص على جهازك.", "On another device, sign in to Madar at the same station and open the same script. The reading state, position, speed and script fingerprint are shared. The text stays on your device."],
+    ["بدء مشاركة الموضع", "Share position"],
+    ["قطع الاتصال", "Disconnect"],
+    ["معرّف الجلسة الخاصة", "Private session ID"],
+    ["متابعة كمذيع", "Follow as presenter"],
+    ["نسخ المعرّف", "Copy ID"],
+    ["يستطيع القارئ المتصل فتح شاشة المذيع دون التحكم في الجلسة. عند فقد الاتصال يتجمّد النص.", "A connected presenter can open a display without controlling the session. The script freezes if the connection is lost."],
+    ["اختر ملف ملقّن مدار الصحيح. الحد ٥٠٠ فقرة ونصف مليون حرف.", "Choose a valid Madar prompter file with up to 500 stories and 500,000 characters."],
+    ["فقرة ", "Story "],
+    ["حجم الخط في هذه المعاينة ", "Preview font size: "],
+    [" بكسل", " px"],
+    ["المعاينة هنا ", "Preview size: "],
+    [" بكسل. تتكيّف كل شاشة مع مساحتها حتى الحجم المطلوب.", " px. Each display fits the text up to the selected size."],
+    ["يدوي", "Manual"],
+    ["التالي · ", "Next · "],
+    ["محجوب", "Blank"],
+    ["يقرأ الآن", "Reading"],
+    ["انتهت الفقرة", "Story ended"],
+    ["سطر تالٍ", "Next line"],
+    ["إيقاف", "Pause"],
+    ["السطر السابق", "Previous line"],
+    ["السطر التالي", "Next line"],
+    ["إظهار النص", "Show text"],
+    ["سطر بسطر", "Line by line"],
+    [" كلمة/د", " wpm"],
+    ["افصل مزامنة الجهازين قبل التحديث", "Disconnect synced devices before refreshing"],
+    ["تحديث الأخبار التالية دون تغيير الفقرة الحالية", "Refresh upcoming stories without changing the current one"],
+    ["تغيّر ترتيب الفقرات حتى موضع القراءة. بقي النص كما هو. افتح النشرة مجددًا لمراجعة الترتيب.", "The order changed before or at the current story. The script is unchanged. Reopen the bulletin to review it."],
+    ["لا تغييرات في الأخبار التالية.", "No changes to upcoming stories."],
+    ["حُدّثت الأخبار التالية. بقيت الفقرة الحالية كما هي.", "Upcoming stories updated. The current story is unchanged."],
+    ["تعذّر فتح ملء الشاشة في هذا المتصفح.", "This browser could not enter full screen."],
+    ["شاشات العرض · ", "Displays · "],
+    ["يمكن فتح ثماني شاشات مذيع. أغلق شاشة قبل فتح أخرى.", "Up to eight presenter displays are supported. Close one before opening another."],
+    ["اسمح بالنوافذ المنبثقة لفتح شاشة المذيع.", "Allow pop-ups to open the presenter display."],
+    ["الربط بين الأجهزة متاح من نسخة الويب في مدار عبر اتصال آمن. يعمل البرنامج المحمول على شاشات هذا الكمبيوتر.", "To connect devices, open Madar on the web over HTTPS. The portable app supports displays on this computer."],
+    ["افتح نصًا أولًا لربط الأجهزة.", "Open a script before connecting devices."],
+    ["تحقق من دخولك وصلاحية الملقّن في هذه المحطة.", "Check your sign-in and prompter permissions at this station."],
+    ["انتهت الجلسة أو اختلفت نسخة النص. افتح النص المطابق ثم أعد الربط.", "Session expired or scripts differ. Open the same script and reconnect."],
+    ["توقفت المزامنة. أعد الربط عند عودة الاتصال.", "Sync stopped. Reconnect when the network is available."],
+    ["تعذّر الاتصال", "Connection failed"],
+    ["مشاركة الموضع", "Sharing position"],
+    ["متصل بالكنترول", "Connected to controller"],
+    ["الصق معرّف الجلسة من شاشة الكنترول.", "Paste the session ID from the controller."],
+    ["جارٍ الربط…", "Connecting…"],
+    ["لم يبدأ الربط. راجع اتصالك بمدار.", "Could not start sync. Check your connection to Madar."],
+    ["ثبّت ملقّن مدار لفتحه مباشرة من جهازك.", "Install Madar Prompter to open it directly on your device."],
+    ["تم تثبيت ملقّن مدار.", "Madar Prompter installed."],
+    ["وافق المتصفح على الطلب. انتظر اكتمال التثبيت على جهازك.", "Your browser accepted the request. Wait for installation to finish on your device."],
+    ["لم يكتمل التثبيت. يمكنك الاستمرار من المتصفح.", "Installation did not finish. You can keep using the browser."],
+    ["تعذّر فتح نافذة التثبيت. جرّب قائمة المتصفح.", "Could not open the install prompt. Try your browser menu."],
+    ["الملقّن مفتوح بالفعل في نافذة تطبيق مستقلة.", "The prompter is already open as a standalone app."],
+    ["سجّل الدخول إلى مدار ثم أعد التحديث.", "Sign in to Madar and refresh."],
+    ["لا تتوفر صلاحية قراءة هذه النشرة.", "You do not have permission to read this bulletin."],
+    ["النشرة أو النص المعتمد غير متاح.", "The bulletin or approved script is unavailable."],
+    ["طلبات كثيرة. انتظر قليلًا ثم أعد التحديث.", "Too many requests. Wait a moment and refresh."],
+    ["تعذّر تحديث الأخبار التالية.", "Could not refresh upcoming stories."],
+    [" بقي النص كما هو.", " The script is unchanged."],
+    ["اضغط تحديث لعرض القائمة.", "Select Refresh to load the list."],
+    ["جارٍ جلب النص…", "Loading script…"],
+    ["جارٍ جلب القائمة…", "Loading list…"],
+    ["يمكنك تحديث الأخبار التالية أثناء القراءة.", "You can update upcoming stories while reading."],
+    ["افتح النص مجددًا عند تعديله في مدار.", "Reopen the script after editing it in Madar."],
+    ["لا توجد مواد متاحة لهذا التاريخ. جرّب يومًا آخر أو افتح نسخة محلية.", "Nothing is available on this date. Try another date or open a local copy."],
+    ["سجّل الدخول إلى مدار في المتصفح ثم اضغط تحديث.", "Sign in to Madar in your browser, then select Refresh."],
+    ["لا تسمح صلاحياتك بفتح هذا النص. راجع المحطة وصلاحيات الملقّن.", "You cannot open this script. Check your station and prompter permissions."],
+    ["المادة غير متاحة أو لا يوجد نص معتمد للقراءة. حدّث القائمة.", "This item is unavailable or has no approved script. Refresh the list."],
+    ["طلبات كثيرة. انتظر قليلًا ثم أعد المحاولة.", "Too many requests. Wait a moment and try again."],
+    ["تعذّر جلب البيانات من مدار. تحقّق من الاتصال أو افتح نسخة محلية.", "Could not reach Madar. Check your connection or open a local copy."],
+    ["تعذّر حفظ إعدادات العرض على الجهاز. تبقى فعّالة لهذه الجلسة.", "Could not save display settings on this device. They still apply to this session."],
+    ["جارٍ تحميل التخطيطات…", "Loading layouts…"],
+    ["تعذّر التحقق من الإعدادات المحفوظة. التغييرات لهذه الجلسة فقط. أعد فتح الملقّن للمحاولة مجددًا.", "Could not verify saved settings. Changes apply to this session only. Reopen the prompter to try again."],
+    ["اختر النشرة أو الحلقة في نافذة برنامج ويندوز.", "Select a bulletin or episode in the Windows app."],
+    ["تعذّر فتح نافذة مدار. استخدم «فتح من مدار» في برنامج ويندوز أو افتح نسخة محلية.", "Could not open Madar. Select Open from Madar in the Windows app or open a local copy."],
+    ["انتقل التحكم إلى نافذة أخرى", "Control moved to another window"],
+    ["تعذّر فتح النسخة من مدار. تحقّق من النص ثم أعد المحاولة.", "Could not open the Madar copy. Check the script and try again."],
+    ["تعذّر تحديث الأخبار التالية. بقي النص كما هو.", "Could not refresh upcoming stories. The script is unchanged."],
+    ["تغيّرت النسخة المفتوحة. لم تُحدّث الأخبار التالية.", "The open copy changed. Upcoming stories were not updated."],
+    ["كنترول ويندوز", "Windows controller"],
+    ["عاد الاتصال. توقّفت القراءة لحماية موضعك. اضغط تشغيل للمتابعة.", "Reconnected. Scrolling paused to keep your place. Select Play to continue."],
+    ["انقطع كنترول ويندوز", "Windows controller disconnected"],
+    ["نُسخ معرّف الجلسة.", "Session ID copied."],
+    ["انسخ المعرّف المحدد.", "Copy the selected ID."],
+    ["اختر ملفًا أصغر من ٤ ميغابايت.", "Choose a file smaller than 4 MB."],
+    ["اختر ملفًا أو امسح النص الملصق أولًا.", "Choose a file or clear the pasted text first."],
+    ["يتجاوز النص نصف مليون حرف. قسّمه إلى أكثر من جلسة.", "The script exceeds 500,000 characters. Split it into shorter sessions."],
+    ["اختر ملفًا أو الصق النص.", "Choose a file or paste text."],
+    ["نص محلي", "Local script"],
+    ["ملف التلقين غير صالح. تأكد من تصديره من مدار.", "Invalid prompter file. Check that it was exported from Madar."],
+    ["أفلت ملف TXT أو JSON هنا أو الصق النص. لجلب نشرة مباشرة شغّل برنامج ويندوز أو افتح الملقّن داخل مدار.", "Drop a TXT or JSON file here or paste text. To load a bulletin directly, use the Windows app or open the prompter in Madar."],
+    ["اللغة", "Language"],
+    ["تعذّر حفظ اللغة. أعد المحاولة.", "Could not save the language. Try again."],
+  ]);
+  const languageKey = "madar.prompter.language.v1";
+  let language = "ar", storeLanguage;
+  const tr = value => language === "en" ? english.get(value) ?? value : value;
+  const labels = [];
+  for (const el of document.querySelectorAll("title,body *")) {
+    for (const node of el.childNodes) {
+      if (node.nodeType !== Node.TEXT_NODE || !english.has(node.data.trim())) continue;
+      const original = node.data;
+      labels.push(() => { node.data = original.replace(original.trim(), tr(original.trim())); });
+    }
+    for (const attr of ["title", "aria-label"]) {
+      const original = el.getAttribute(attr);
+      if (english.has(original)) labels.push(() => el.setAttribute(attr, tr(original)));
+    }
+  }
+  function setLanguage(next) {
+    if ((next !== "en" && next !== "ar") || language === next) return;
+    // Re-evaluate pending status messages without rebuilding open dialogs.
+    const current = language === "ar" ? english : new Map([...english].map(([ar,en])=>[en,ar]));
+    for (const id of ["notice","intro","pairNote","catalogNote","installStatus","fileMessage","connection","layoutStatus"]) {
+      const message = $(id).textContent;
+      if (current.has(message)) $(id).textContent = current.get(message);
+    }
+    language = next;
+    document.documentElement.lang = next;
+    document.documentElement.dir = next === "en" ? "ltr" : "rtl";
+    for (const apply of labels) apply();
+    $("language").value = next;
+    renderLayouts();
+    if (data) {
+      for (const nav of [$("list"), $("mobileList")]) {
+        for (const row of nav.children) row.querySelector("span").textContent = storyName(+row.dataset.num);
+      }
+    }
+    controls();
+    measure();
+    if (!screenId) publishScreens();
+  }
+  $("language").onchange = () => {
+    setLanguage($("language").value);
+    if (portable) storeLanguage?.(language);
+    else {
+      try { localStorage.setItem(languageKey, language); }
+      catch { notice(tr("تعذّر حفظ اللغة. أعد المحاولة.")); }
+    }
+  };
   const presets = {
     near: { size: 48, width: 84, lineGap: 155 },
     studio: { size: 76, width: 80, lineGap: 155 },
@@ -59,14 +330,87 @@
   };
   const defaults = {
     ...presets.studio, marker: 36, font: 0, ink: 0, guide: 0, bold: true,
-    mirror: false, vertical: false, advance: false, manual: false,
+    mirror: false, vertical: false, advance: false, manual: false, focus: false,
   };
   const settings = { ...defaults };
   const inputOf = (key) => $(key === "guide" ? "guideStyle" : key);
   const displayKey = "madar.prompter.display.v1";
-  let wpm = 130, displayRevision = 0, storePortable = null;
+  const displayDefaults = {...defaults, wpm:130};
+  const unavailable = "تعذّر التحقق من الإعدادات المحفوظة. التغييرات لهذه الجلسة فقط. أعد فتح الملقّن للمحاولة مجددًا.";
+  let storageState = "loading", storedDisplay = {}, lastWebValue = null;
+  let layouts = [], confirmDelete = false;
+  const layoutName = value => typeof value === "string" && value.length > 0 && value.length <= 36 &&
+    value.trim() === value && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(value);
+  const snapshot = () => ({ ...settings, wpm });
+  function validDisplay(value, complete = false) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    if (complete && Object.keys(value).length !== Object.keys(displayDefaults).length) return false;
+    return Object.entries(value).every(([key, field]) => {
+      if (!Object.hasOwn(displayDefaults, key)) return false;
+      if (typeof displayDefaults[key] === "boolean") return typeof field === "boolean";
+      const el = key === "wpm" ? $("speed") : inputOf(key);
+      return Number.isInteger(field) && field >= Number(el.min || 0) && field <= Number(el.max || 2);
+    });
+  }
+  function validLayouts(rows) {
+    if (!Array.isArray(rows) || rows.length > 8) return false;
+    const known = new Set();
+    let startup = false;
+    for (const row of rows) {
+      if (!layoutName(row?.name) || known.has(row.name) || typeof row.startup !== "boolean" ||
+          Object.keys(row).length !== 3 || !validDisplay(row.prefs,true) || (row.startup && startup)) return false;
+      if (row.startup) startup = true;
+      known.add(row.name);
+    }
+    return true;
+  }
+  function renderLayouts(selected = $("layoutList").selectedIndex) {
+    const list = $("layoutList");
+    list.replaceChildren();
+    for (const row of layouts) {
+      const option = new Option((row.startup ? "★ " : "") + row.name);
+      option.dir = "auto";
+      list.add(option);
+    }
+    if (!layouts.length) list.add(new Option(tr(storageState === "loading" ? "جارٍ تحميل التخطيطات…" : "لا توجد تخطيطات بعد")));
+    list.selectedIndex = limit(selected,0,list.length-1);
+    list.disabled = !layouts.length || storageState !== "ready";
+    $("saveLayout").disabled = $("resetLayout").disabled = storageState !== "ready";
+    if (storageState === "blocked") layoutStatus(unavailable);
+    for (const key of ["applyLayout","defaultLayout","deleteLayout"]) $(key).disabled = list.disabled;
+    $("defaultLayout").textContent = tr(layouts[list.selectedIndex]?.startup ? "إلغاء الافتراضي" : "تعيين افتراضي");
+    $("deleteLayout").textContent = tr("حذف");
+    confirmDelete = false;
+  }
+  function layoutStatus(message) { $("layoutStatus").textContent = tr(message); }
+  function storageError() {
+    layoutStatus("تعذّر الحفظ على هذا الجهاز. التغييرات لهذه الجلسة فقط.");
+    notice($("layoutStatus").textContent);
+  }
+  function blockStorage() {
+    storageState = "blocked";
+    renderLayouts();
+    notice(tr(unavailable));
+  }
+  let wpm = 130, storePortable = null;
   function restore(saved) {
-    if (!saved) return;
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error("preferences");
+    const {layouts:rows = [], ...values} = saved;
+    if (!validDisplay(values) || !validLayouts(rows)) throw new Error("preferences");
+    layouts = rows;
+    const selected = layouts.findIndex(row=>row.startup);
+    // A slow local GET must not change an active display. Keep the full library
+    // and merge only the fields the operator actually touched during startup.
+    const edited = Object.keys(storedDisplay).length > 0;
+    if (!edited && !playing) {
+      restoreDisplay(selected >= 0 ? layouts[selected].prefs : values);
+      storedDisplay = snapshot();
+    } else storedDisplay = {...displayDefaults, ...values, ...storedDisplay};
+    storageState = "ready";
+    renderLayouts(selected);
+    if (edited) persistDisplay();
+  }
+  function restoreDisplay(saved) {
     for (const key of Object.keys(defaults)) {
       if (typeof defaults[key] === "boolean") {
         if (typeof saved[key] === "boolean") settings[key] = saved[key];
@@ -77,18 +421,22 @@
     }
     if (Number.isInteger(saved.wpm)) wpm = limit(saved.wpm, 60, 240);
   }
-  function remember() {
-    displayRevision++;
-    const prefs = { ...settings, wpm };
+  function remember(changes = snapshot()) {
+    Object.assign(storedDisplay,changes);
+    if (storageState === "ready") persistDisplay();
+  }
+  function persistDisplay() {
+    const prefs = {...storedDisplay, layouts};
     if (portable) storePortable?.(prefs);
     else if (!screenId) {
-      try { localStorage.setItem(displayKey, JSON.stringify(prefs)); } catch {}
+      try {
+        // Do not clobber a newer library from another operator tab.
+        if (localStorage.getItem(displayKey) !== lastWebValue) return blockStorage();
+        const value = JSON.stringify(prefs);
+        localStorage.setItem(displayKey,value);
+        lastWebValue = value;
+      } catch { blockStorage(); }
     }
-  }
-  try {
-    if (!screenId && !portable) restore(JSON.parse(localStorage.getItem(displayKey)));
-  } catch {
-    /* isolated display settings are optional */
   }
   // Only a successful bulletin import establishes a refresh source. It never travels in a script.
   let bulletinSource = null, refreshRequest = null;
@@ -111,6 +459,43 @@
   const follower = () => Boolean(screenId || remote?.role === "reader");
   // Local presenter privileges never travel in the preferences file, script or remote session.
   let presenterPort, presenterAllowed = false, lastFrame = 0, scriptNumber = 0;
+  // Note visibility is a local, per-script decision. Never add it to a saved
+  // layout or the synchronized playback state.
+  let dismissed = false, glassCue = null;
+  function narration(text) {
+    if (!text.includes("[")) return text.trim();
+    let result = "", depth = 0;
+    for (const ch of text) {
+      if (ch === "[") { if (!depth++) result += " "; }
+      else if (ch === "]" && depth) depth--;
+      else if (!depth) result += ch;
+    }
+    return result.trim();
+  }
+  const cueText = note => typeof note === "string" && note.length <= 300 &&
+    !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]|<[^>]*>/.test(note)
+    ? narration(note).replace(/\s+/g," ") : "";
+  const spokenItems = () => data.items.map(({id,title,text})=>({id,title,text}));
+  function currentCue(forDisplay) {
+    if (!data || blank || dismissed) return null;
+    const mode = $("noteMode").value;
+    if (mode === "off" || (forDisplay && mode === "control")) return null;
+    const text = data.items[index].presenterNote;
+    return text ? {index, mode:forDisplay ? mode : "control", text} : null;
+  }
+  function renderCue() {
+    const cue = screenId ? glassCue : currentCue(document.fullscreenElement === $("stage"));
+    const text = !blank && cue?.index === index ? cue.text : "";
+    const inline = text && cue.mode === "inline";
+    const bar = $("noteBar"), lead = $("inlineCue");
+    const setText = (el,value) => { if (el.textContent !== value) el.textContent = value; };
+    setText($("noteText"), inline ? "" : text);
+    setText(lead.querySelector("span"), inline ? text : "");
+    bar.toggleAttribute("data-display",cue?.mode === "cue");
+    bar.hidden = !text || !!inline;
+    lead.hidden = !inline;
+    if (inline) lead.style.transform = $("paper").style.transform;
+  }
   function notice(text) {
     clearTimeout(alertTimer);
     $("notice").textContent = text;
@@ -121,7 +506,7 @@
   }
   function validate(raw) {
     const error = () => {
-      throw new Error("اختر ملف ملقّن مدار الصحيح. الحد ٥٠٠ فقرة ونصف مليون حرف.");
+      throw new Error(tr("اختر ملف ملقّن مدار الصحيح. الحد ٥٠٠ فقرة ونصف مليون حرف."));
     };
     const str = (v, max, empty = false) => {
       if (typeof v !== "string" || v.length > max || (!empty && !v.trim())) error();
@@ -141,7 +526,10 @@
     const items = raw.items.map((r) => {
       const text = str(r?.text, 40000, true);
       total += text.length;
-      return { id: str(r.id, 256), title: str(r.title, 300, true), text };
+      const item = { id: str(r.id, 256), title: str(r.title, 300, true), text };
+      const note = cueText(r.presenterNote);
+      if (note) item.presenterNote = note;
+      return item;
     });
     if (total > 500000) error();
     return { version: 1, title: str(raw.title, 300, true), active: raw.active, items };
@@ -157,13 +545,13 @@
       active: 0,
       items: parts.map((text, i) => ({
         id: "line-" + i,
-        title: text.slice(0, 52).replace(/\s+/g, " "),
+        title: narration(text).slice(0, 52).replace(/\s+/g, " "),
         text,
       })),
     });
   }
   function storyName(i) {
-    return data?.items[i]?.title || "فقرة " + (i + 1);
+    return data?.items[i]?.title || tr("فقرة ") + (i + 1);
   }
   function readout() {
     const seconds = Math.ceil((Math.max(0, count - word) * 60) / wpm);
@@ -199,10 +587,11 @@
     // Scroll continuously to the next baseline as the current line is read.
     const delta = next ? (next.y - here.y) * limit((word - here.start) / (next.start - here.start), 0, 1) : 0;
     $("paper").style.transform = "translate3d(0," + (-(here.y + delta)).toFixed(2) + "px,0)";
+    if (!$("inlineCue").hidden) $("inlineCue").style.transform = $("paper").style.transform;
   }
   function measure() {
     const paper = $("paper");
-    const stage = $("stage");
+    const stage = $("reading");
     const columnWidth = (stage.clientWidth * settings.width) / 100;
     const byHeight = stage.clientHeight / (2.5 * settings.lineGap / 100);
     const maximum = Math.max(24, Math.floor(Math.min(columnWidth / 6.8, byHeight)));
@@ -210,9 +599,9 @@
     paper.style.fontSize = size + "px";
     $("guide").style.setProperty("--row-height", size * settings.lineGap / 100 + "px");
     $("quickSize").textContent = size;
-    $("quickSize").title = "حجم الخط في هذه المعاينة " + size + " بكسل";
+    $("quickSize").title = tr("حجم الخط في هذه المعاينة ") + size + tr(" بكسل");
     $("fitNote").hidden = size === settings.size;
-    $("fitNote").textContent = "المعاينة هنا " + size + " بكسل. تتكيّف كل شاشة مع مساحتها حتى الحجم المطلوب.";
+    $("fitNote").textContent = tr("المعاينة هنا ") + size + tr(" بكسل. تتكيّف كل شاشة مع مساحتها حتى الحجم المطلوب.");
     lines = [];
     for (const span of paper.children) {
       const fragments = span.getClientRects();
@@ -234,9 +623,11 @@
         }
       }
     }
+    $("inlineCue").style.setProperty("--first-baseline", (lines[0]?.y || 0) + "px");
     draw();
   }
   function view() {
+    document.body.classList.toggle("focus", !screenId && settings.focus);
     const root = document.documentElement.style;
     root.setProperty("--guide", settings.marker + "%");
     root.setProperty("--screen-guide", (settings.vertical ? 100 - settings.marker : settings.marker) + "%");
@@ -267,32 +658,33 @@
     const locked = follower() || !data;
     const manual = settings.manual && !follower();
     document.body.classList.toggle("manual",manual);
-    $("motion").textContent = manual ? "يدوي" : "آلي";
+    $("motion").textContent = manual ? tr("يدوي") : tr("آلي");
     $("motion").setAttribute("aria-pressed", String(manual));
     $("motion").disabled = follower();
     $("presenterControl").disabled = follower();
     $("title").textContent = data ? storyName(index) : "";
-    $("upcoming").textContent = data?.items[index + 1] ? "التالي · " + storyName(index + 1) : "";
-    $("program").textContent = data?.title || "جلسة محلية";
+    $("upcoming").textContent = data?.items[index + 1] ? tr("التالي · ") + storyName(index + 1) : "";
+    $("program").textContent = data?.title || tr("جلسة محلية");
     $("count").textContent = data?.items.length || "";
     $("mode").textContent = blank
-      ? "محجوب"
+      ? tr("محجوب")
       : playing
-        ? "يقرأ الآن"
+        ? tr("يقرأ الآن")
         : count && word >= count
-          ? "انتهت الفقرة"
-          : "متوقف";
+          ? tr("انتهت الفقرة")
+          : tr("متوقف");
     $("mode").classList.toggle("run", playing);
     $("toggle").classList.toggle("run", playing);
-    icon($("toggle"), manual ? "lineDown" : playing ? "pause" : "play", manual ? "سطر تالٍ" : playing ? "إيقاف" : "تشغيل");
+    icon($("toggle"), manual ? "lineDown" : playing ? "pause" : "play", manual ? tr("سطر تالٍ") : playing ? tr("إيقاف") : tr("تشغيل"));
     icon($("down"), manual ? "lineUp" : "minus", "");
     icon($("up"), manual ? "lineDown" : "plus", "");
-    $("down").setAttribute("aria-label", manual ? "السطر السابق" : "إبطاء");
-    $("up").setAttribute("aria-label", manual ? "السطر التالي" : "تسريع");
+    $("down").setAttribute("aria-label", manual ? tr("السطر السابق") : tr("إبطاء"));
+    $("up").setAttribute("aria-label", manual ? tr("السطر التالي") : tr("تسريع"));
     $("blank").setAttribute("aria-pressed", String(blank));
-    icon($("blank"), blank ? "monitor" : "eye", blank ? "إظهار النص" : "حجب الشاشة");
+    icon($("blank"), blank ? "monitor" : "eye", blank ? tr("إظهار النص") : tr("حجب الشاشة"));
     document.body.classList.toggle("black", blank);
-    $("rate").textContent = manual ? "سطر بسطر" : wpm + " كلمة/د";
+    renderCue();
+    $("rate").textContent = manual ? tr("سطر بسطر") : wpm + tr(" كلمة/د");
     $("speed").value = wpm;
     $("empty").hidden = !!data;
     $("prev").disabled = locked || !index;
@@ -305,7 +697,7 @@
     $("chooseMadar").disabled = follower();
     $("refreshNext").hidden = !bulletinSource?.query;
     $("refreshNext").disabled = !!remote || !!refreshRequest;
-    $("refreshNext").title = remote ? "افصل مزامنة الجهازين قبل التحديث" : "تحديث الأخبار التالية دون تغيير الفقرة الحالية";
+    $("refreshNext").title = remote ? tr("افصل مزامنة الجهازين قبل التحديث") : tr("تحديث الأخبار التالية دون تغيير الفقرة الحالية");
     $("display").disabled = !data;
     $("save").disabled = !data;
     for (const el of document.querySelectorAll("nav button")) {
@@ -317,9 +709,11 @@
   }
   function setStory(i) {
     index = limit(i, 0, data.items.length - 1);
+    dismissed = false;
+    $("noteBar").scrollTop = 0;
     word = 0;
     prevSecond = -1;
-    const plain = data.items[index].text.replace(/\[[^\]]*\]/g, " ").trim();
+    const plain = narration(data.items[index].text);
     let parts = plain.match(/\S+\s*/gu) || [];
     count = parts.length;
     const content = document.createDocumentFragment();
@@ -342,6 +736,7 @@
         const button = document.createElement("button"),
           seq = document.createElement("i"),
           name = document.createElement("span");
+        name.dir = "auto";
         name.textContent = storyName(n);
         seq.textContent = String(n + 1).padStart(2, "0");
         button.append(seq, name);
@@ -361,6 +756,7 @@
     bulletinSource = source;
     if (local) {
       scriptNumber++;
+      $("noteMode").value = "control";
       $("presenterControl").checked = false;
       $("presenterHelp").hidden = true;
     }
@@ -383,15 +779,16 @@
     const prefix = data.items.slice(0, index + 1);
     if (prefix.some((row, n) => row.id !== fresh.items[n]?.id) ||
         new Set(fresh.items.map(row => row.id)).size !== fresh.items.length) {
-      notice("تغيّر ترتيب الفقرات حتى موضع القراءة. بقي النص كما هو. افتح النشرة مجددًا لمراجعة الترتيب.");
+      notice(tr("تغيّر ترتيب الفقرات حتى موضع القراءة. بقي النص كما هو. افتح النشرة مجددًا لمراجعة الترتيب."));
       return;
     }
     const tail = fresh.items.slice(index + 1);
     if (data.items.length === fresh.items.length && tail.every((row, n) => {
       const old = data.items[index + 1 + n];
-      return old.id === row.id && old.title === row.title && old.text === row.text;
+      return old.id === row.id && old.title === row.title && old.text === row.text &&
+        old.presenterNote === row.presenterNote;
     })) {
-      notice("لا تغييرات في الأخبار التالية.");
+      notice(tr("لا تغييرات في الأخبار التالية."));
       return;
     }
     // Recheck the combined copy against the normal limits. Never rebuild the running paper or reset the clock.
@@ -401,7 +798,7 @@
     controls();
     $("list").children[index]?.scrollIntoView({ block: "nearest" });
     for (const [key, win] of screens) sendScreen(key, win, true);
-    notice("حُدّثت الأخبار التالية. بقيت الفقرة الحالية كما هي.");
+    notice(tr("حُدّثت الأخبار التالية. بقيت الفقرة الحالية كما هي."));
   }
   function update() {
     tick = clock();
@@ -414,7 +811,7 @@
     if (screenId) return;
     const from = step < 0 && !screens.size ? Number($("quickSize").textContent) || settings.size : settings.size;
     settings.size = limit(Math.ceil(from / 2) * 2 + step,24,180);
-    remember();
+    remember({size:settings.size});
     view();
     publishScreens();
   }
@@ -422,7 +819,7 @@
     if (follower() || settings.manual === manual) return;
     settings.manual = manual;
     playing = false;
-    remember();
+    remember({manual});
     update();
   }
   function linePosition(delta) {
@@ -472,7 +869,7 @@
       word = limit(value, 0, count);
     } else if (["faster", "slower", "speed"].includes(action)) {
       wpm = limit(action === "speed" ? value : wpm + (action === "faster" ? 5 : -5), 60, 240);
-      remember();
+      remember({wpm});
     } else return;
     update();
   }
@@ -504,9 +901,20 @@
       if (document.fullscreenElement) await document.exitFullscreen();
       else await (screenId ? document.documentElement : $("stage")).requestFullscreen();
     } catch {
-      notice("تعذّر فتح ملء الشاشة في هذا المتصفح.");
+      notice(tr("تعذّر فتح ملء الشاشة في هذا المتصفح."));
     }
   }
+  document.addEventListener("fullscreenchange", () => {
+    renderCue();
+    measure();
+  });
+  window.addEventListener("keydown", event => {
+    if ((event.key.toLowerCase() !== "f" && event.code !== "KeyF") || event.ctrlKey || event.altKey || event.metaKey ||
+        event.repeat || event.isComposing || event.target.matches("input,textarea,select") ||
+        document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    full();
+  });
   function apply(s, age = 0) {
     if (!data || !Number.isInteger(s.index) || !data.items[s.index]) return;
     const different = index !== s.index || s.playing !== playing || s.blank !== blank || s.wpm !== wpm;
@@ -533,15 +941,16 @@
     }
     // A transferred channel belongs to this document, even if the popup navigates.
     screenPorts.get(id)?.postMessage({
-      type: "prompt:frame", id, settings, state: state(), scriptNumber,
+      type: "prompt:frame", id, settings, language, state: state(), scriptNumber,
       canControl: $("presenterControl").checked && !follower(),
-      script: init ? data : undefined
+      cue: currentCue(true),
+      script: init && data ? {...data, items:spokenItems()} : undefined
     });
   }
   function publishScreens() {
     for (const [id, w] of screens) sendScreen(id, w);
     if (!remote && !screenId && !portable && !$("connection").classList.contains("warn")) {
-      $("connection").textContent = screens.size ? "شاشات العرض · " + screens.size : "";
+      $("connection").textContent = screens.size ? tr("شاشات العرض · ") + screens.size : "";
     }
   }
   if (screenId) {
@@ -550,10 +959,12 @@
     presenterPort = channel.port1;
     channel.port1.onmessage = (e) => {
       if (e.data?.type !== "prompt:frame" || e.data.id !== screenId) return;
+      setLanguage(e.data.language);
       if (e.data.script) load(e.data.script, false);
       if (!data) return;
       lastFrame = clock();
       scriptNumber = e.data.scriptNumber;
+      glassCue = e.data.cue;
       presenterAllowed = e.data.canControl === true;
       document.body.classList.toggle("canDrive",presenterAllowed);
       const opts = e.data.settings;
@@ -562,19 +973,19 @@
         view();
       }
       apply(e.data.state);
+      renderCue();
     };
     opener?.postMessage({ type: "prompt:ready", id: screenId }, target, [channel.port2]);
     setInterval(() => {
       if (!opener || opener.closed || clock() - lastFrame > 3600) {
         playing = false;
         presenterAllowed = false;
+        glassCue = null;
+        renderCue();
         if (!opener || opener.closed) document.body.classList.add("black");
       }
     }, 500);
     $("stage").ondblclick = full;
-    window.onkeydown = (e) => {
-      if (e.key.toLowerCase() === "f") full();
-    };
   } else {
     window.addEventListener("message", (e) => {
       if (
@@ -600,7 +1011,7 @@
     });
     $("display").onclick = () => {
       if (screens.size >= 8) {
-        notice("يمكن فتح ثماني شاشات مذيع. أغلق شاشة قبل فتح أخرى.");
+        notice(tr("يمكن فتح ثماني شاشات مذيع. أغلق شاشة قبل فتح أخرى."));
         return;
       }
       const id = screenKey(),
@@ -609,7 +1020,7 @@
       url.hash = "screen=" + id;
       const win = window.open(url.href, "_blank", "popup,width=1280,height=720");
       if (!win) {
-        notice("اسمح بالنوافذ المنبثقة لفتح شاشة المذيع.");
+        notice(tr("اسمح بالنوافذ المنبثقة لفتح شاشة المذيع."));
         return;
       }
       screens.set(id, win);
@@ -658,8 +1069,8 @@
     $("webPair").hidden = !canPair;
     if (!canPair)
       $("pairNote").textContent =
-        "الربط بين الأجهزة متاح من نسخة الويب في مدار عبر اتصال آمن. يعمل البرنامج المحمول على شاشات هذا الكمبيوتر.";
-    else if (!data) $("pairNote").textContent = "افتح نصًا أولًا لربط الأجهزة.";
+        tr("الربط بين الأجهزة متاح من نسخة الويب في مدار عبر اتصال آمن. يعمل البرنامج المحمول على شاشات هذا الكمبيوتر.");
+    else if (!data) $("pairNote").textContent = tr("افتح نصًا أولًا لربط الأجهزة.");
   }
   function disconnect(message = "") {
     const old = remote;
@@ -686,11 +1097,11 @@
   function fault(error, session) {
     if (remote !== session) return;
     if (error.status === 401 || error.status === 403)
-      return disconnect("تحقق من دخولك وصلاحية الملقّن في هذه المحطة.");
+      return disconnect(tr("تحقق من دخولك وصلاحية الملقّن في هذه المحطة."));
     if ([404, 409, 400].includes(error.status))
-      return disconnect("انتهت الجلسة أو اختلفت نسخة النص. افتح النص المطابق ثم أعد الربط.");
-    if (clock() - session.last > 12000) return disconnect("توقفت المزامنة. أعد الربط عند عودة الاتصال.");
-    netLabel("تعذّر الاتصال", true);
+      return disconnect(tr("انتهت الجلسة أو اختلفت نسخة النص. افتح النص المطابق ثم أعد الربط."));
+    if (clock() - session.last > 12000) return disconnect(tr("توقفت المزامنة. أعد الربط عند عودة الاتصال."));
+    netLabel(tr("تعذّر الاتصال"), true);
     if (session.role === "reader" && playing) {
       playing = false;
       update();
@@ -729,7 +1140,7 @@
     try {
       await exchange(s, "PUT", { digest: s.digest, state: { ...state(), seq: ++s.seq } });
       s.last = clock();
-      if (remote === s) netLabel("مشاركة الموضع");
+      if (remote === s) netLabel(tr("مشاركة الموضع"));
     } catch (err) {
       fault(err, s);
     } finally {
@@ -748,7 +1159,7 @@
       if (out.state.seq >= s.seq) {
         s.last = clock();
         s.seq = out.state.seq;
-        netLabel("متصل بالكنترول");
+        netLabel(tr("متصل بالكنترول"));
         apply(out.state, out.ageMs);
         if (!s.received) {
           s.received = true;
@@ -765,18 +1176,18 @@
     if (!data || remote || !canPair) return;
     const id = role === "host" ? "" : $("room").value.trim();
     if (role === "reader" && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) {
-      $("pairNote").textContent = "الصق معرّف الجلسة من شاشة الكنترول.";
+      $("pairNote").textContent = tr("الصق معرّف الجلسة من شاشة الكنترول.");
       return;
     }
     playing = false;
     clearTimeout(alertTimer);
     $("notice").hidden = true;
     const s = (remote = { role, id, seq: 0, last: clock() });
-    netLabel("جارٍ الربط…");
+    netLabel(tr("جارٍ الربط…"));
     controls();
     syncUI();
     try {
-      const bytes = new TextEncoder().encode(JSON.stringify(data.items));
+      const bytes = new TextEncoder().encode(JSON.stringify(spokenItems()));
       const result = await crypto.subtle.digest("SHA-256", bytes);
       if (remote !== s) return;
       s.digest = Array.from(new Uint8Array(result), (v) => v.toString(16).padStart(2, "0")).join("");
@@ -786,7 +1197,7 @@
         if (!room?.id) throw new Error("session");
         s.id = room.id;
         $("room").value = s.id;
-        netLabel("مشاركة الموضع");
+        netLabel(tr("مشاركة الموضع"));
         s.timer = setInterval(sendPosition, 1000);
         syncUI();
       } else {
@@ -795,7 +1206,7 @@
       }
     } catch (err) {
       fault(err, s);
-      if (remote === s) disconnect("لم يبدأ الربط. راجع اتصالك بمدار.");
+      if (remote === s) disconnect(tr("لم يبدأ الربط. راجع اتصالك بمدار."));
     }
   }
   // Only hosted control pages advertise this app. The portable host and the presenter glass share the HTML.
@@ -810,13 +1221,13 @@
       event.preventDefault();
       pending = event;
       install.hidden = false;
-      status.textContent = "ثبّت ملقّن مدار لفتحه مباشرة من جهازك.";
+      status.textContent = tr("ثبّت ملقّن مدار لفتحه مباشرة من جهازك.");
     });
     window.addEventListener("appinstalled", () => {
       installed = true;
       pending = null;
       open.hidden = install.hidden = $("installSteps").hidden = true;
-      status.textContent = "تم تثبيت ملقّن مدار.";
+      status.textContent = tr("تم تثبيت ملقّن مدار.");
     });
     install.onclick = async () => {
       const prompt = pending;
@@ -827,10 +1238,10 @@
         await prompt.prompt();
         const { outcome } = await prompt.userChoice;
         if (!installed) status.textContent = outcome === "accepted"
-          ? "وافق المتصفح على الطلب. انتظر اكتمال التثبيت على جهازك."
-          : "لم يكتمل التثبيت. يمكنك الاستمرار من المتصفح.";
+          ? tr("وافق المتصفح على الطلب. انتظر اكتمال التثبيت على جهازك.")
+          : tr("لم يكتمل التثبيت. يمكنك الاستمرار من المتصفح.");
       } catch {
-        if (!installed) status.textContent = "تعذّر فتح نافذة التثبيت. جرّب قائمة المتصفح.";
+        if (!installed) status.textContent = tr("تعذّر فتح نافذة التثبيت. جرّب قائمة المتصفح.");
       }
     };
     for (const [rel, href] of [["manifest", "./manifest.webmanifest"], ["apple-touch-icon", "./icon-192.png"]]) {
@@ -841,7 +1252,7 @@
     }
     if (requested) {
       if (installed) {
-        status.textContent = "الملقّن مفتوح بالفعل في نافذة تطبيق مستقلة.";
+        status.textContent = tr("الملقّن مفتوح بالفعل في نافذة تطبيق مستقلة.");
         $("installSteps").hidden = true;
       }
       guide.showModal();
@@ -872,11 +1283,11 @@
       } catch (err) {
         if (bulletinSource !== source || refreshRequest !== request || closing || remote) return;
         notice(({
-          401: "سجّل الدخول إلى مدار ثم أعد التحديث.",
-          403: "لا تتوفر صلاحية قراءة هذه النشرة.",
-          404: "النشرة أو النص المعتمد غير متاح.",
-          429: "طلبات كثيرة. انتظر قليلًا ثم أعد التحديث.",
-        }[err.status] || "تعذّر تحديث الأخبار التالية.") + " بقي النص كما هو.");
+          401: tr("سجّل الدخول إلى مدار ثم أعد التحديث."),
+          403: tr("لا تتوفر صلاحية قراءة هذه النشرة."),
+          404: tr("النشرة أو النص المعتمد غير متاح."),
+          429: tr("طلبات كثيرة. انتظر قليلًا ثم أعد التحديث."),
+        }[err.status] || tr("تعذّر تحديث الأخبار التالية.")) + tr(" بقي النص كما هو."));
       } finally {
         clearTimeout(timeout);
         if (refreshRequest === request) {
@@ -892,7 +1303,7 @@
       $("find").disabled = false;
       list.replaceChildren();
       list.disabled = $("receive").disabled = true;
-      note.textContent = "اضغط تحديث لعرض القائمة.";
+      note.textContent = tr("اضغط تحديث لعرض القائمة.");
     };
     const query = async (script) => {
       if (!panel.open || follower() || (script && !list.value)) return;
@@ -906,7 +1317,7 @@
       if (script) params.set("id", list.value);
       list.disabled = $("find").disabled = $("receive").disabled = true;
       $("login").hidden = true;
-      note.textContent = script ? "جارٍ جلب النص…" : "جارٍ جلب القائمة…";
+      note.textContent = script ? tr("جارٍ جلب النص…") : tr("جارٍ جلب القائمة…");
       try {
         const response = await fetch("/api/v1/prompter/" + (script ? "script?" : "catalog?") + params, {
           signal: request.signal,
@@ -927,22 +1338,23 @@
           const title = [item.time, item.title].filter(Boolean).join(" · ");
           const option = new Option(title, item.id);
           option.title = title;
+          option.dir = "auto";
           list.add(option);
         }
         if (list.length) list.selectedIndex = 0;
         note.textContent = list.length
-          ? params.get("kind") === "bulletin" ? "يمكنك تحديث الأخبار التالية أثناء القراءة." : "افتح النص مجددًا عند تعديله في مدار."
-          : "لا توجد مواد متاحة لهذا التاريخ. جرّب يومًا آخر أو افتح نسخة محلية.";
+          ? params.get("kind") === "bulletin" ? tr("يمكنك تحديث الأخبار التالية أثناء القراءة.") : tr("افتح النص مجددًا عند تعديله في مدار.")
+          : tr("لا توجد مواد متاحة لهذا التاريخ. جرّب يومًا آخر أو افتح نسخة محلية.");
       } catch (err) {
         if (current !== request || !panel.open) return;
         $("login").hidden = err.status !== 401;
         note.textContent =
           {
-            401: "سجّل الدخول إلى مدار في المتصفح ثم اضغط تحديث.",
-            403: "لا تسمح صلاحياتك بفتح هذا النص. راجع المحطة وصلاحيات الملقّن.",
-            404: "المادة غير متاحة أو لا يوجد نص معتمد للقراءة. حدّث القائمة.",
-            429: "طلبات كثيرة. انتظر قليلًا ثم أعد المحاولة.",
-          }[err.status] || "تعذّر جلب البيانات من مدار. تحقّق من الاتصال أو افتح نسخة محلية.";
+            401: tr("سجّل الدخول إلى مدار في المتصفح ثم اضغط تحديث."),
+            403: tr("لا تسمح صلاحياتك بفتح هذا النص. راجع المحطة وصلاحيات الملقّن."),
+            404: tr("المادة غير متاحة أو لا يوجد نص معتمد للقراءة. حدّث القائمة."),
+            429: tr("طلبات كثيرة. انتظر قليلًا ثم أعد المحاولة."),
+          }[err.status] || tr("تعذّر جلب البيانات من مدار. تحقّق من الاتصال أو افتح نسخة محلية.");
       } finally {
         clearTimeout(timeout);
         if (current === request) {
@@ -991,9 +1403,25 @@
   function desktop() {
     const client = crypto.randomUUID();
     let ack = 0, saving = false, pending, saveTimer, interrupted = false;
-    let restored = false;
+    let connected = false;
+    let changingLanguage = false;
+    storeLanguage = async value => {
+      changingLanguage = $("language").disabled = true;
+      try {
+        const r = await fetch("./language", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({client, language:value}), redirect:"error",
+          signal: AbortSignal.timeout(3000), keepalive: true,
+        });
+        if (!r.ok) throw new Error("language");
+      } catch {
+        notice(tr("تعذّر حفظ اللغة. أعد المحاولة."));
+      } finally {
+        changingLanguage = $("language").disabled = false;
+      }
+    };
     async function flush() {
-      if (!pending || saving || !restored) return;
+      if (!pending || saving || !connected || storageState !== "ready") return;
       const prefs = pending;
       pending = null;
       saving = true;
@@ -1003,9 +1431,9 @@
           body: JSON.stringify({client,prefs}), redirect:"error",
           signal:AbortSignal.timeout(3000), keepalive: true
         });
-        if (!result.ok && result.status !== 409) throw new Error("preferences");
+        if (!result.ok) throw new Error("preferences");
       } catch {
-        notice("تعذّر حفظ إعدادات العرض على الجهاز. تبقى فعّالة لهذه الجلسة.");
+        storageError();
       } finally {
         saving = false;
         if (pending) flush();
@@ -1020,18 +1448,13 @@
     async function openPreferences() {
       try {
         const result=await fetch("./display-prefs",{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(2000)});
-        const prefs=result.ok && await result.json();
-        if (prefs && !displayRevision && !playing) {
-          restore(prefs);
-          view();
-          controls();
-          publishScreens();
-        }
+        if (!result.ok) throw new Error("preferences");
+        restore(await result.json());
+        view();
+        controls();
+        publishScreens();
       } catch {
-        notice("تعذّر استرجاع إعدادات العرض المحفوظة. يمكنك ضبطها من الإعدادات.");
-      } finally {
-        restored = true;
-        flush();
+        blockStorage();
       }
     }
     openPreferences();
@@ -1045,13 +1468,13 @@
           signal: AbortSignal.timeout(3000),
         });
         if (!res.ok) throw new Error("desktop");
-        notice("اختر النشرة أو الحلقة في نافذة برنامج ويندوز.");
+        notice(tr("اختر النشرة أو الحلقة في نافذة برنامج ويندوز."));
       } catch {
-        notice("تعذّر فتح نافذة مدار. استخدم «فتح من مدار» في برنامج ويندوز أو افتح نسخة محلية.");
+        notice(tr("تعذّر فتح نافذة مدار. استخدم «فتح من مدار» في برنامج ويندوز أو افتح نسخة محلية."));
       }
     };
     // Retry only a lost transport response, using the same acknowledged command.
-    // Stay inside the controller's 2100 ms lease (300 ms between polls).
+    // Stay inside the controller's 2100 ms lease even after a 300 ms disconnect delay.
     async function poll() {
       const started = clock();
       const payload = JSON.stringify({ client, ack, playing, blank, wpm, manual: settings.manual,
@@ -1070,6 +1493,9 @@
     }
     async function receive() {
       if (closing) return;
+      // Only the desktop controller on 127.0.0.1 uses this short interval.
+      // Wait for each response before scheduling the next poll.
+      let delay = 300;
       try {
         const r = await poll();
         if (r.status === 409) {
@@ -1077,10 +1503,15 @@
           $("presenterControl").checked = false;
           $("presenterHelp").hidden = true;
           publishScreens();
-          netLabel("انتقل التحكم إلى نافذة أخرى", true);
+          netLabel(tr("انتقل التحكم إلى نافذة أخرى"), true);
           return;
         }
         if (!r.ok) throw new Error("desktop");
+        if (!connected) {
+          connected = true;
+          flush();
+        }
+        if (!changingLanguage) setLanguage(r.headers.get("X-Prompter-Language"));
         for (const entry of (await r.json()).commands) {
           if (!Number.isSafeInteger(entry.id) || entry.id <= ack) continue;
           if (entry.action === "load") {
@@ -1092,39 +1523,100 @@
               $("notice").hidden = true;
               document.querySelector("dialog[open]")?.close();
             } catch {
-              notice("تعذّر فتح النسخة من مدار. تحقّق من النص ثم أعد المحاولة.");
+              notice(tr("تعذّر فتح النسخة من مدار. تحقّق من النص ثم أعد المحاولة."));
             }
+          } else if (entry.action === "reviewFile") {
+            // A Windows drop is a candidate for review, never a load command.
+            try {
+              const bytes = Uint8Array.from(atob(entry.bytes), c => c.charCodeAt(0));
+              reviewFiles([new File([bytes],entry.name)]);
+            } catch { fileError("تعذّرت قراءة الملف. اختر ملفًا نصيًا بترميز UTF-8."); }
           } else if (entry.action === "refreshUpcoming") {
             if (bulletinSource?.selection && entry.selection === bulletinSource.selection) {
               try { refreshUpcoming(entry.script); }
-              catch { notice("تعذّر تحديث الأخبار التالية. بقي النص كما هو."); }
-            } else notice("تغيّرت النسخة المفتوحة. لم تُحدّث الأخبار التالية.");
+              catch { notice(tr("تعذّر تحديث الأخبار التالية. بقي النص كما هو.")); }
+            } else notice(tr("تغيّرت النسخة المفتوحة. لم تُحدّث الأخبار التالية."));
           } else command(entry.action);
           ack = entry.id;
         }
-        netLabel("كنترول ويندوز");
+        netLabel(tr("كنترول ويندوز"));
         if (interrupted) {
           interrupted=false;
-          if (!playing) notice("عاد الاتصال. توقّفت القراءة لحماية موضعك. اضغط تشغيل للمتابعة.");
+          if (!playing) notice(tr("عاد الاتصال. توقّفت القراءة لحماية موضعك. اضغط تشغيل للمتابعة."));
         }
+        delay = 100;
       } catch {
         if (playing) {
           interrupted=true;
           command("pause");
         }
-        netLabel("انقطع كنترول ويندوز", true);
+        netLabel(tr("انقطع كنترول ويندوز"), true);
       }
-      setTimeout(receive, 300);
+      if (!closing) setTimeout(receive, delay);
     }
     receive();
   }
+  let reviewedScript = null;
   function files() {
     if (playing) command("pause");
+    reviewedScript = null;
     $("file").value = "";
     $("fileMessage").textContent = "";
     $("files").showModal();
   }
+  function fileError(message) {
+    if ($("files").open) $("fileMessage").textContent = tr(message);
+    else notice(tr(message));
+  }
+  function fileProblem(file) {
+    if (!file || !/\.(txt|json)$/i.test(file.name)) return "أفلت ملف TXT أو JSON واحدًا.";
+    if (file.size > 4 * 1024 * 1024) return "اختر ملفًا أصغر من ٤ ميغابايت.";
+  }
+  const canDrop = () => !screenId && !remote && !playing && !closing &&
+    !document.querySelector("dialog[open]:not(#files)");
+  function reviewFiles(items) {
+    if (screenId) return;
+    if (!canDrop()) return fileError("أوقف القراءة وافصل المزامنة قبل إفلات الملف.");
+    const problem = fileProblem(items.length === 1 ? items[0] : null);
+    if (problem) return fileError(problem);
+    if (!$("files").open) files();
+    if ($("copy").value.trim() || $("file").files.length)
+      return fileError("لديك نص أو ملف قيد المراجعة. أكمل المراجعة أولًا.");
+    const selected = new DataTransfer();
+    selected.items.add(items[0]);
+    $("file").files = selected.files;
+    reviewedScript = scriptNumber;
+    $("fileMessage").textContent = "";
+  }
+  // Suppress browser navigation on file drops even on the glass or during playback.
+  const fileDrag = event => Array.from(event.dataTransfer?.types || []).includes("Files");
+  document.addEventListener("dragover", event => {
+    if (!fileDrag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = canDrop() ? "copy" : "none";
+    document.body.classList.toggle("dropReady",canDrop());
+  });
+  document.addEventListener("dragleave", event => {
+    if (!event.relatedTarget) document.body.classList.remove("dropReady");
+  });
+  document.addEventListener("drop", event => {
+    document.body.classList.remove("dropReady");
+    if (!fileDrag(event)) return;
+    event.preventDefault();
+    try { reviewFiles(event.dataTransfer.files); }
+    catch { fileError("تعذّرت قراءة الملف. اختر ملفًا نصيًا بترميز UTF-8."); }
+  },true);
   function input() {
+    $("files").addEventListener("close", () => {
+      if (!$("files").open) {
+        reviewedScript = null;
+        $("file").value = "";
+      }
+    });
+    $("file").onchange = () => {
+      reviewedScript = null;
+      $("fileMessage").textContent = "";
+    };
     $("open").onclick = $("import").onclick = files;
     $("queue").onclick = () => $("chapters").showModal();
     $("options").onclick = () => $("settings").showModal();
@@ -1139,10 +1631,10 @@
     $("copyRoom").onclick = async () => {
       try {
         await navigator.clipboard.writeText($("room").value);
-        $("pairNote").textContent = "نُسخ معرّف الجلسة.";
+        $("pairNote").textContent = tr("نُسخ معرّف الجلسة.");
       } catch {
         $("room").select();
-        $("pairNote").textContent = "انسخ المعرّف المحدد.";
+        $("pairNote").textContent = tr("انسخ المعرّف المحدد.");
       }
     };
     $("editor").onsubmit = async (e) => {
@@ -1150,23 +1642,32 @@
       const chosen = $("file").files[0],
         text = $("copy").value;
       try {
-        if (chosen?.size > 4 * 1024 * 1024) throw new Error("اختر ملفًا أصغر من ٤ ميغابايت.");
-        if (chosen && text.trim()) throw new Error("اختر ملفًا أو امسح النص الملصق أولًا.");
-        if (text.length > 500000) throw new Error("يتجاوز النص نصف مليون حرف. قسّمه إلى أكثر من جلسة.");
-        if (!chosen && !text.trim()) throw new Error("اختر ملفًا أو الصق النص.");
-        const content = chosen ? await chosen.text() : text;
-        if (!$("files").open) return;
+        if (chosen && fileProblem(chosen)) return fileError(fileProblem(chosen));
+        if (chosen && text.trim()) throw new Error(tr("اختر ملفًا أو امسح النص الملصق أولًا."));
+        if (text.length > 500000) throw new Error(tr("يتجاوز النص نصف مليون حرف. قسّمه إلى أكثر من جلسة."));
+        if (!chosen && !text.trim()) throw new Error(tr("اختر ملفًا أو الصق النص."));
+        const revision = reviewedScript ?? scriptNumber;
+        let content = text;
+        if (chosen) {
+          try {
+            content = new TextDecoder("utf-8",{fatal:true}).decode(await chosen.arrayBuffer());
+            if (content.includes("\0")) throw new Error("binary");
+          } catch { return fileError("تعذّرت قراءة الملف. اختر ملفًا نصيًا بترميز UTF-8."); }
+        }
+        if (!$("files").open || chosen !== $("file").files[0] || text !== $("copy").value) return;
+        if (playing || follower() || revision !== scriptNumber || (reviewedScript !== null && remote))
+          return fileError("تغيّرت جلسة القراءة. راجع النص قبل فتح الملف.");
         load(
           chosen && /\.json$/i.test(chosen.name)
             ? JSON.parse(content)
-            : fromText(content, chosen?.name || "نص محلي"),
+            : fromText(content, chosen?.name || tr("نص محلي")),
         );
         $("copy").value = "";
         $("file").value = "";
         $("files").close();
       } catch (err) {
         $("fileMessage").textContent =
-          err instanceof SyntaxError ? "ملف التلقين غير صالح. تأكد من تصديره من مدار." : err.message;
+          err instanceof SyntaxError ? tr("ملف التلقين غير صالح. تأكد من تصديره من مدار.") : err.message;
       }
     };
     $("save").onclick = () => {
@@ -1181,7 +1682,7 @@
     };
     function customize(changes) {
       Object.assign(settings,changes);
-      remember();
+      remember(changes);
       view();
       publishScreens();
     }
@@ -1199,14 +1700,74 @@
       $("presenterHelp").hidden=!$("presenterControl").checked;
       publishScreens();
     };
-    $("resetLayout").onclick=()=>{
-      if(follower()) return;
-      playing=false;
-      wpm=130;
-      $("presenterControl").checked=false;
-      $("presenterHelp").hidden=true;
-      customize(defaults);
+    $("noteMode").onchange = () => {
+      dismissed = false;
+      renderCue();
+      publishScreens();
+    };
+    $("hideNote").onclick = () => {
+      dismissed = true;
+      renderCue();
+      publishScreens();
+    };
+    const selectedLayout = () => layouts[$("layoutList").selectedIndex];
+    function applyLayout(settingsToApply, reset = false) {
+      if (playing || remote || follower()) {
+        $("layouts").open = true;
+        layoutStatus("أوقف القراءة وافصل المزامنة قبل التطبيق.");
+        $("layoutStatus").scrollIntoView({block:"center"});
+        return;
+      }
+      if (reset) {
+        layouts = layouts.map(row=>({...row,startup:false}));
+        renderLayouts();
+        $("presenterControl").checked=false;
+        $("presenterHelp").hidden=true;
+        $("noteMode").value="control";
+      }
+      restoreDisplay(settingsToApply);
+      remember();
+      view();
       update();
+      layoutStatus(reset ? "تمت استعادة إعدادات المصنع. بقيت التخطيطات المحفوظة." : "تم تطبيق التخطيط.");
+    }
+    renderLayouts();
+    $("layoutList").onchange = () => { renderLayouts(); layoutStatus(""); };
+    $("saveLayout").onclick = () => {
+      const name = $("layoutName").value.trim();
+      if (!layoutName(name) || layouts.some(row=>row.name === name))
+        return layoutStatus("اكتب اسمًا مختلفًا من ١ إلى ٣٦ حرفًا.");
+      if (layouts.length >= 8) return layoutStatus("يمكن حفظ ثمانية تخطيطات. احذف أحدها أولًا.");
+      layouts.push({name, prefs:snapshot(), startup:false});
+      $("layoutName").value = "";
+      layoutStatus("");
+      renderLayouts(layouts.length-1);
+      remember({});
+    };
+    $("applyLayout").onclick = () => { if (selectedLayout()) applyLayout(selectedLayout().prefs); };
+    $("defaultLayout").onclick = () => {
+      const active = selectedLayout();
+      if (!active) return;
+      layouts = layouts.map(row=>({...row, startup:row===active && !row.startup}));
+      layoutStatus("");
+      renderLayouts();
+      remember({});
+    };
+    $("deleteLayout").onclick = () => {
+      if (!selectedLayout()) return;
+      if (!confirmDelete) {
+        $("deleteLayout").textContent = tr("تأكيد الحذف");
+        confirmDelete = true;
+        return;
+      }
+      layouts.splice($("layoutList").selectedIndex,1);
+      layoutStatus("");
+      renderLayouts();
+      remember({});
+    };
+    $("settings").addEventListener("close",()=>renderLayouts());
+    $("resetLayout").onclick=()=>{
+      applyLayout({...defaults, wpm:130},true);
     };
     $("full").onclick = full;
     $("toggle").onclick = primaryAction;
@@ -1226,7 +1787,7 @@
     else {
       $("madar").hidden = true;
       $("intro").textContent =
-        "افتح ملف الملقّن أو الصق النص. لجلب نشرة مباشرة شغّل برنامج ويندوز أو افتح الملقّن داخل مدار.";
+        tr("أفلت ملف TXT أو JSON هنا أو الصق النص. لجلب نشرة مباشرة شغّل برنامج ويندوز أو افتح الملقّن داخل مدار.");
       $("import").classList.add("primary");
     }
     window.addEventListener("pagehide", () => {
@@ -1259,8 +1820,8 @@
       }
       const act = {
         " ": settings.manual ? "lineDown" : playing ? "pause" : "play",
-        ArrowRight: "prev",
-        ArrowLeft: "next",
+        ArrowRight: language === "en" ? "next" : "prev",
+        ArrowLeft: language === "en" ? "prev" : "next",
         ArrowUp: settings.manual ? "lineUp" : "faster",
         ArrowDown: settings.manual ? "lineDown" : "slower",
         PageDown: "lineDown",
@@ -1277,7 +1838,7 @@
     stage.addEventListener(
       "wheel",
       (e) => {
-        if (e.ctrlKey || !count || !allowed()) return;
+        if (e.ctrlKey || !count || !allowed() || e.target.closest("#noteBar")) return;
         e.preventDefault();
         trigger("seek", word + e.deltaY * (e.deltaMode ? 18 : 1) * perPixel());
       },
@@ -1285,7 +1846,7 @@
     );
     let drag, tap;
     stage.onpointerdown = (e) => {
-      if (!count || !allowed() || !e.isPrimary || e.button !== 0) return;
+      if (!count || !allowed() || !e.isPrimary || e.button !== 0 || e.target.closest("#noteBar")) return;
       clearTimeout(tap);
       if (!screenId) command("pause");
       stage.setPointerCapture(e.pointerId);
@@ -1309,11 +1870,18 @@
       drag = null;
     };
   }
+  if (!screenId && !portable) {
+    try { setLanguage(localStorage.getItem(languageKey)); } catch {}
+    try {
+      lastWebValue = localStorage.getItem(displayKey);
+      restore(lastWebValue === null ? {} : JSON.parse(lastWebValue));
+    } catch { blockStorage(); }
+  }
   if (!screenId) input();
   motionInputs();
   view();
   controls();
-  new ResizeObserver(measure).observe($("stage"));
+  new ResizeObserver(measure).observe($("reading"));
   document.fonts.ready.then(measure);
   document.addEventListener("visibilitychange", () => {
     tick = clock();

@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "purpose": "REHEARSAL_ONLY",
+  "bulletinId": "local-demo-mobile-library",
+  "bulletinTitle": "نشرة تدريبية · المكتبة المتنقلة",
+  "snapshot": "40dda77788cac39a4ebef998474dc768377bd0a43d2d75cb8677743d3ecf69e0",
+  "version": 1,
+  "title": "نشرة تدريبية · المكتبة المتنقلة",
+  "active": 0,
+  "playout": [
+    { "id": "demo-opening", "title": "مقدمة النشرة", "mediaName": "opening.mp4", "kind": "video", "duration": 15, "end": "next" },
+    { "id": "demo-route", "title": "محطات المكتبة المتنقلة", "mediaName": "background.png", "kind": "image", "duration": 10, "end": "hold" },
+    { "id": "demo-guest", "title": "حوار تدريبي مع منسّقة المكتبة · ملف صوتي صامت", "mediaName": "silence.wav", "kind": "audio", "duration": 120, "end": "hold" },
+    { "id": "demo-closing", "title": "ختام النشرة · للربط المحلي", "duration": 15, "end": "hold" }
+  ],
+  "items": [
+    {
+      "id": "demo-opening",
+      "title": "مقدمة النشرة",
+      "text": "أهلًا بكم في هذه النشرة التدريبية. في مدينة النور الخيالية، تنطلق هذا الأسبوع حافلة تحمل مئات الكتب إلى ثلاثة أحياء بعيدة عن المكتبة العامة."
+    },
+    {
+      "id": "demo-route",
+      "title": "محطات المكتبة المتنقلة",
+      "text": "تبدأ الحافلة جولتها من حيّ البساتين، ثم تتوقّف عند مدرسة التلال، وتختتم رحلتها في ساحة الينابيع."
+    },
+    {
+      "id": "demo-guest",
+      "title": "حوار تدريبي مع منسّقة المكتبة · ملف صوتي صامت",
+      "text": "تنضمّ إلينا في هذا الحوار التدريبي ليلى عادل، منسّقة المكتبة المتنقلة. أهلًا بكِ يا ليلى. كيف اخترتم المحطات الثلاث في الجولة الأولى؟\n\nولو أراد طفل أن يستعير كتابًا للمرة الأولى، ماذا يحتاج أن يحضر معه؟\n\nوماذا عن القرّاء الذين لا يجدون الكتاب الذي يبحثون عنه بين رفوف الحافلة؟ هل يمكنهم طلبه للجولة المقبلة؟\n\nأخيرًا، كيف يقترح الأهالي محطة جديدة في حيّهم؟ شكرًا لكِ يا ليلى."
+    },
+    {
+      "id": "demo-closing",
+      "title": "ختام النشرة · للربط المحلي",
+      "text": "ثلاث محطات في الجولة الأولى للمكتبة المتنقلة، ومحطات أخرى يختارها القرّاء باقتراحاتهم. بهذا نصل إلى ختام نشرتنا التدريبية. شكرًا لمتابعتكم وإلى اللقاء."
+    }
+  ],
+  "designs": [
+    {
+      "candidateId": "97f86062-56c1-484c-b807-59141548bab2",
+      "revision": 1,
+      "format": "madar-template-v1",
+      "document": {
+        "schemaVersion": 1,
+        "name": "بنر النشرة التدريبية",
+        "aspectRatio": "16:9",
+        "layers": [
+          { "id": "bar", "kind": "shape", "x": 390, "y": 862, "width": 1410, "height": 100, "color": "#082B43", "startMs": 0, "endMs": 120000, "entrance": "fade", "entranceMs": 240, "exit": "fade", "exitMs": 240 },
+          { "id": "tag", "kind": "shape", "x": 1460, "y": 862, "width": 340, "height": 100, "color": "#44DEC2", "startMs": 0, "endMs": 120000, "entrance": "fade", "entranceMs": 240, "exit": "fade", "exitMs": 240 },
+          { "id": "training", "kind": "text", "x": 1470, "y": 860, "width": 320, "height": 100, "color": "#062942", "startMs": 0, "endMs": 120000, "value": "نشرة تدريبية", "direction": "rtl", "alignment": "center", "fontSize": 50, "autoFit": true, "entrance": "fade", "entranceMs": 240, "exit": "fade", "exitMs": 240 },
+          { "id": "headline", "kind": "text", "x": 418, "y": 860, "width": 1014, "height": 100, "color": "#FFFFFF", "startMs": 0, "endMs": 120000, "value": "المكتبة المتنقلة", "field": "headline", "fieldLabel": "عنوان الخبر", "direction": "rtl", "alignment": "right", "fontSize": 49, "autoFit": true, "entrance": "fade", "entranceMs": 240, "exit": "fade", "exitMs": 240 }
+        ]
+      }
+    },
+    {
+      "candidateId": "cab89041-7575-439c-8691-14bde11aeae3",
+      "revision": 1,
+      "format": "madar-template-v1",
+      "document": {
+        "schemaVersion": 1,
+        "name": "تعريف ضيفة التدريب",
+        "aspectRatio": "16:9",
+        "layers": [
+          { "id": "card", "kind": "shape", "x": 1090, "y": 696, "width": 710, "height": 154, "color": "#F1FAF9", "startMs": 0, "endMs": 120000, "entrance": "fade", "entranceMs": 240, "exit": "fade", "exitMs": 240 },
+          { "id": "edge", "kind": "shape", "x": 1790, "y": 696, "width": 10, "height": 154, "color": "#44DEC2", "startMs": 0, "endMs": 120000, "entrance": "fade", "entranceMs": 240, "exit": "fade", "exitMs": 240 },
+          { "id": "name", "kind": "text", "x": 1116, "y": 698, "width": 648, "height": 80, "color": "#062942", "startMs": 0, "endMs": 120000, "value": "ليلى عادل", "field": "guest", "fieldLabel": "اسم الضيفة", "direction": "rtl", "alignment": "right", "fontSize": 54, "autoFit": true, "entrance": "fade", "entranceMs": 240, "exit": "fade", "exitMs": 240 },
+          { "id": "role", "kind": "text", "x": 1116, "y": 776, "width": 648, "height": 62, "color": "#135268", "startMs": 0, "endMs": 120000, "value": "منسّقة المكتبة المتنقلة", "field": "role", "fieldLabel": "الصفة", "direction": "rtl", "alignment": "right", "fontSize": 40, "autoFit": true, "entrance": "fade", "entranceMs": 240, "exit": "fade", "exitMs": 240 }
+        ]
+      }
+    }
+  ],
+  "rundown": [
+    {
+      "storyId": "demo-opening",
+      "slug": "مقدمة النشرة",
+      "version": 1,
+      "cues": [
+        { "id": "opening-title", "layer": 2, "startMs": 0, "durationMs": 13000, "reference": { "candidateId": "97f86062-56c1-484c-b807-59141548bab2", "revision": 1 }, "values": [{ "key": "headline", "text": "المكتبة المتنقلة تصل إلى أحياء مدينة النور" }] }
+      ]
+    },
+    {
+      "storyId": "demo-route",
+      "slug": "محطات المكتبة المتنقلة",
+      "version": 1,
+      "cues": [
+        { "id": "route-title", "layer": 2, "startMs": 0, "durationMs": 9000, "reference": { "candidateId": "97f86062-56c1-484c-b807-59141548bab2", "revision": 1 }, "values": [{ "key": "headline", "text": "حيّ البساتين • مدرسة التلال • ساحة الينابيع" }] }
+      ]
+    },
+    {
+      "storyId": "demo-guest",
+      "slug": "حوار تدريبي مع منسّقة المكتبة · ملف صوتي صامت",
+      "version": 1,
+      "cues": [
+        { "id": "interview-title", "layer": 2, "startMs": 0, "durationMs": 118000, "reference": { "candidateId": "97f86062-56c1-484c-b807-59141548bab2", "revision": 1 }, "values": [{ "key": "headline", "text": "كيف يستعير الأطفال الكتب من الحافلة؟" }] },
+        { "id": "interview-guest", "layer": 3, "startMs": 1500, "durationMs": 10000, "reference": { "candidateId": "cab89041-7575-439c-8691-14bde11aeae3", "revision": 1 }, "values": [{ "key": "guest", "text": "ليلى عادل" }, { "key": "role", "text": "منسّقة المكتبة المتنقلة" }] }
+      ]
+    },
+    {
+      "storyId": "demo-closing",
+      "slug": "ختام النشرة · للربط المحلي",
+      "version": 1,
+      "cues": [
+        { "id": "closing-title", "layer": 2, "startMs": 0, "durationMs": 13000, "reference": { "candidateId": "97f86062-56c1-484c-b807-59141548bab2", "revision": 1 }, "values": [{ "key": "headline", "text": "شكرًا لمتابعتكم" }] }
+      ]
+    }
+  ]
+}

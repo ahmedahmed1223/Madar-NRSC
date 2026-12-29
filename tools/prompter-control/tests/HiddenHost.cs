@@ -37,6 +37,23 @@ namespace MadarPrompterTests
                     if (window.Visible) throw new Exception("Unexpected visible window");
                     var current = state.GetType().GetMethod("Read", Internal).Invoke(state, null);
                     var generation = current.GetType().GetField("Generation", Internal).GetValue(current);
+                    if (key == "reviewFile")
+                    {
+                        Directory.CreateDirectory(prefs);
+                        var path = Path.Combine(prefs,"تجربة.txt");
+                        File.WriteAllText(path,"نص تجريبي للمراجعة",new UTF8Encoding(false));
+                        try
+                        {
+                            var drop = new DataObject(DataFormats.FileDrop,new[] { path });
+                            var selected = window.GetType().GetMethod("DropPath",BindingFlags.Static | BindingFlags.NonPublic)
+                                .Invoke(null,new object[] { drop });
+                            var accepted = window.AllowDrop && selected != null && (bool)window.GetType()
+                                .GetMethod("QueueDroppedFile",Internal).Invoke(window,new object[] { selected,generation });
+                            Console.WriteLine(accepted ? key : "rejected");
+                        }
+                        finally { File.Delete(path); }
+                        continue;
+                    }
                     // Acknowledge the real local endpoint without ever opening a login window.
                     if (key == "picker")
                     {
@@ -54,12 +71,14 @@ namespace MadarPrompterTests
                         Console.WriteLine((bool)accepted ? key : "rejected");
                         continue;
                     }
-                    if (key == "linkedLoad" || key == "linkedRefresh")
+                    if (key == "linkedLoad" || key == "linkedRefresh" || key == "linkedNote")
                     {
-                        bool refresh = key == "linkedRefresh";
+                        bool refresh = key != "linkedLoad";
                         var script = new { version = 1, active = 0, title = "نشرة اختبار", items = new[] {
-                            new { id = "first", title = "الحالي", text = refresh ? "تغيير لا يعرض" : "فقرة ثابتة" },
-                            new { id = "second", title = refresh ? "التالي المعدل" : "التالي", text = refresh ? "تعديل جديد" : "نص قديم" } } };
+                            new { id = "first", title = "الحالي", text = refresh ? "تغيير لا يعرض" : "فقرة ثابتة",
+                                presenterNote=refresh ? "تغيير لا يعرض" : "ملاحظة ثابتة" },
+                            new { id = "second", title = refresh ? "التالي المعدل" : "التالي", text = refresh ? "تعديل جديد" : "نص قديم",
+                                presenterNote=key=="linkedNote" ? "ملاحظة محدثة" : "ملاحظة قديمة" } } };
                         if (!refresh)
                         {
                             var accepted = state.GetType().GetMethod("EnqueueMadarScript", Internal)
@@ -83,6 +102,13 @@ namespace MadarPrompterTests
                         continue;
                     }
                     window.GetType().GetMethod("Sync", Internal).Invoke(window, null);
+                    if (key == "language" || key == "switch")
+                    {
+                        if (key == "switch")
+                            typeof(Button).GetMethod("OnClick", Internal).Invoke(window.Controls["language"], new object[] { EventArgs.Empty });
+                        Console.WriteLine(window.Text);
+                        continue;
+                    }
                     string name = key == "lineUp" ? "slower" : key == "lineDown" ? "faster" :
                         key == "manual" || key == "auto" ? "mode" : key;
                     var button = window.Controls[name];
