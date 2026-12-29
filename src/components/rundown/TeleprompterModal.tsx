@@ -10,7 +10,7 @@ import { usePresenterPaces } from '../../hooks/usePresenterPaces';
 import { anchorScriptWords, presenterKey } from '../../shared/presenterTiming';
 import { readingSeconds } from '../../shared/readTime';
 import { PronunciationPanel } from './PronunciationPanel';
-import { PrompterControl } from './PrompterControl';
+import { PrompterControl, spokenText } from './PrompterControl';
 import { matchingPronunciations } from '../../shared/pronunciation';
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
@@ -40,7 +40,7 @@ import { READING_FONT_MIN, READING_FONT_MAX } from '../../services/readingPrefer
 interface TeleprompterModalProps {
   isOpen: boolean;
   onClose: () => void;
-  segments: RundownSegment[];
+  segments: (RundownSegment & { presenterNote?: string })[];
   userId: string;
   episodeTitle?: string;
   /** While this episode is on air, the prompter follows the director's current segment. */
@@ -97,7 +97,11 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
   const activeSegment = (followDirector && followId ? segments.find(segment => segment.id === followId) : undefined) ||
     segments[currentSegmentIndex] || segments[0];
   const scriptSource = activeSegment?.scriptText || activeSegment?.script || '';
+  const pronunciationText = React.useMemo(() => isBulletin ? spokenText(scriptSource) : scriptSource, [isBulletin, scriptSource]);
   const notApproved = !!(activeSegment as { notApproved?: boolean } | undefined)?.notApproved;
+  const cue = isBulletin && !notApproved && activeSegment?.presenterNote;
+  const [openCue, setOpenCue] = useState(false);
+  useLayoutEffect(() => { setOpenCue(false); }, [activeSegment?.id, cue, fullscreen]);
   const currentUser = apiService.getCurrentUser();
   const paces = usePresenterPaces();
   const pace = paces.get(presenterKey(activeSegment?.presenterName || (episodeId ? apiService.getEpisodes().find(episode => episode.id === episodeId)?.presenterName : undefined)));
@@ -237,6 +241,15 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
     const anchor = before && lineTop !== undefined ? prompterAnchorAtLine(before.nodes, lineTop) : null;
     const next = document.createElement('div');
     next.innerHTML = sanitizeHtml(scriptSource.replace(/\n/g, '<br />'));
+    if (isBulletin && next.textContent?.includes('[')) {
+      // Strip even directions spanning formatting nodes. Keep the raw version
+      // above for the director's revision check, never for the reading surface.
+      next.replaceChildren();
+      pronunciationText.split('\n').forEach((line, i) => {
+        if (i) next.append(document.createElement('br'));
+        next.append(line);
+      });
+    }
     const after = prompterTextMap(next);
     const preview = before && before.text !== after.text
       ? prompterCorrectionPreview(before.text, after.text, anchor?.top, offset => prompterGlyphTop(before.nodes, offset))
@@ -255,7 +268,7 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
     if (revision.amendedPastSentence && episodeId && followId === segmentId && currentUser.id === userId && isPresenterAccount(currentUser)) {
       setDirectorReport({ showId: episodeId, segmentId, revision: prompterScriptRevision(scriptSource) });
     }
-  }, [activeSegment?.id, scriptSource, notApproved, episodeId, followId, currentUser, userId]);
+  }, [activeSegment?.id, scriptSource, notApproved, episodeId, followId, currentUser, userId, isBulletin, pronunciationText]);
 
   useEffect(() => {
     if (!scriptNotice) return;
@@ -345,12 +358,16 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
     cyan: 'text-cyan-300',
   }[colorTheme];
 
-  const pronNotes = matchingPronunciations(activeSegment?.scriptText || activeSegment?.script || '', apiService.getPronunciationTerms());
+  const pronNotes = matchingPronunciations(pronunciationText, apiService.getPronunciationTerms());
 
   return (
     <div ref={modalRef} role="dialog" aria-modal="true" aria-label="الملقّن" className="theme-fixed fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-amber-300" dir="rtl">
       {currentUser.id === userId && <PresenterInstruction user={currentUser} showId={episodeId} mirror={isMirrored} />}
       <div className={`h-32 shrink-0 overflow-auto px-3 ${isMirrored ? 'scale-x-[-1]' : ''}`}>
+        {cue && <div className="flex flex-wrap items-baseline gap-x-3">
+          <button type="button" aria-expanded={openCue} className="text-sm font-semibold text-teal-300 underline underline-offset-4" onClick={() => setOpenCue(value => !value)}>ملاحظة للمذيع</button>
+          {openCue && <p dir="auto" className="min-w-0 flex-1 break-words text-base text-teal-100">{cue}</p>}
+        </div>}
         <PronunciationPanel notes={pronNotes} dark />
       </div>
       {storageFailed && <p role="status" className="px-3 text-sm text-amber-300">تعذر حفظ إعدادات القراءة على الجهاز. ستطبق في هذه النافذة.</p>}
@@ -568,7 +585,7 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
                 </div>
 
                 {/* Segment Technical Notes */}
-                {activeSegment.notes && (
+                {!isBulletin && activeSegment.notes && (
                   <div className="mt-12 p-4 bg-slate-900/80 rounded-xl border border-slate-800 text-sm text-amber-200/90">
                     <span className="font-bold block mb-1 text-amber-400">ملاحظات المخرج وغرفة التحكم:</span>
                     {activeSegment.notes}

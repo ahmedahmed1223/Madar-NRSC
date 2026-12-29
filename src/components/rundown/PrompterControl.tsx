@@ -28,7 +28,7 @@ function readerText(source: string) {
   return (body.textContent || '').replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-function spokenText(source: string) {
+export function spokenText(source: string) {
   return narration(readerText(source));
 }
 

@@ -171,6 +171,68 @@ test('the exported text preserves paragraph boundaries without markup or private
   } finally { await page.context().close(); }
 });
 
+test('an approved presenter note stays separate from the bulletin and web reading text', async ({ browser, baseURL }) => {
+  const id = 'bul-presenter-note';
+  const note = 'توقّف لحظة قبل الموعد';
+  const text = 'تفتتح مكتبة الجوار قاعة جديدة للقراءة صباح الغد.';
+  const origin = new URL(baseURL!).origin;
+  const options = {
+    serviceWorkers: 'block' as const,
+    beforeNavigate: async (page: Page) => {
+      await page.context().route(url => url.origin !== origin, route => route.abort());
+    },
+  };
+  const editor = await signIn(browser, 'admin@akhbar.tv', options);
+  try {
+    const { page } = editor;
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    const seed = await page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' },
+      data: { ops: [{ c: 'bulletins', op: 'upsert', id, d: {
+        ...collections.bulletins[0].d, id, title: 'نشرة المكتبات', status: 'PLANNING',
+        approvalSteps: [{ id: 'editor', kind: 'BULLETIN_EDITOR' }],
+      } }] },
+    });
+    expect((await seed.json()).results[0].ok).toBe(true);
+    await page.goto(`/bulletins/${id}`);
+    await page.getByRole('button', { name: 'قصة جديدة', exact: true }).click();
+    await page.getByRole('menuitem', { name: /قراءة/ }).click();
+    const form = page.getByTestId('story-editor');
+    await form.locator('#story-slug').fill('مكتبة الجوار');
+    await form.locator('#story-script').fill('تفتتح مكتبة الجوار [كاميرا [لقطة] خاصة] قاعة جديدة للقراءة صباح الغد. [تعليق مفتوح');
+    await form.locator('#story-presenter-note').fill('توقّف لحظة [داخلي [ثانية] خاص] قبل الموعد');
+    await form.getByLabel('ملاحظات للمخرج والكنترول').fill('تعليمات المخرج الخاصة');
+    await form.getByRole('button', { name: 'حفظ واعتماد للهواء', exact: true }).click();
+    await expect(page.getByText('اعتُمدت القصة للهواء', { exact: true })).toBeVisible();
+  } finally { await editor.close(); }
+
+  const { page } = await signIn(browser, 'presenter@akhbar.tv', options);
+  try {
+    await page.goto(`/bulletins/${id}`);
+    await openBulletinTools(page);
+    await page.getByRole('button', { name: 'الملقن', exact: true }).click();
+    const modal = page.getByRole('dialog', { name: 'الملقّن', exact: true });
+    const reading = modal.getByRole('region', { name: 'نص الملقّن' });
+    await expect(reading).toContainText(text);
+    await expect(reading).not.toContainText(/تعليمات المخرج|كاميرا|لقطة|تعليق مفتوح|توقّف|\[|\]/);
+    const toggle = modal.getByRole('button', { name: 'ملاحظة للمذيع' });
+    const cue = modal.getByText(note, { exact: true });
+    await expect(cue).toBeHidden();
+    await toggle.click();
+    await expect(cue).toBeVisible();
+    await expect(reading).not.toContainText(note);
+    await toggle.click();
+    await expect(cue).toBeHidden();
+    await modal.getByRole('button', { name: 'تحكم القارئ' }).click();
+    const [control] = await Promise.all([page.waitForEvent('popup'), modal.getByRole('button', { name: /فتح كنترول الويب/ }).click()]);
+    await expect(control.locator('#noteText')).toHaveText(note);
+    await expect(control.locator('#paper')).toHaveText(text);
+    await control.locator('#hideNote').click();
+    await expect(control.locator('#noteBar')).toBeHidden();
+    await expect(control.locator('#paper')).toHaveText(text);
+  } finally { await page.context().close(); }
+});
+
 test('a changed segment or closed reader cancels a pending handoff', async ({ browser }) => {
   const { page } = await signIn(browser, 'presenter@akhbar.tv', { serviceWorkers: 'block' });
   try {

@@ -1,4 +1,5 @@
 import { assignedWorkOnly } from './assignedWork';
+import { narration } from './presenterTiming';
 import { episodeAiReviewPending, type AiReviewFields } from './aiHumanReview';
 import { nextApprovalStep, PRESENTER_NOTE_MAX, type Bulletin, type BulletinStory } from './bulletins';
 import type { Episode } from '../types';
@@ -25,22 +26,7 @@ export function visible(data: ReaderVisibility, station?: string) {
 
 export const reviewed = (data: ReaderVisibility) => !data.notApproved && (!data.aiAssisted || !!data.aiReview);
 
-// An unfinished direction stays private through the end of the paragraph copy.
-export function narration(text: string) {
-  let clean = text;
-  if (text.includes('[')) {
-    clean = '';
-    let depth = 0;
-    for (const ch of text) {
-      if (ch === '[') {
-        if (!depth) clean += ' ';
-        depth++;
-      } else if (depth && ch === ']') depth--;
-      else if (!depth) clean += ch;
-    }
-  }
-  return clean.replace(/[^\S\n]+/gu, ' ').replace(/ *\n */g, '\n').trim();
-}
+export { narration };
 
 // Only a deliberately authored cue may travel with approved narration.
 // Never derive it from a director comment, private notes or bracketed script.

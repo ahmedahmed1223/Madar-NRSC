@@ -4,7 +4,7 @@ import { arabicDate } from './dates';
 import { storyFlagError, storyFlagsOf, type StoryFlag } from './storyFlags';
 import { bulletinFieldDefinitionsError, bulletinFieldValuesError, type StoryFieldCatalog, type StoryFieldValues } from './bulletinStoryFields';
 import { normalizeArabic } from './search';
-import { anchorScriptWords } from './presenterTiming';
+import { anchorScriptWords, narration } from './presenterTiming';
 import type { BulletinMediaReview } from './bulletinMediaReview';
 import type { AiReviewFields } from './aiHumanReview';
 
@@ -513,7 +513,7 @@ export function plainText(html: string): string {
 export function readSeconds(script: string, wpm?: number): number {
   const speed = typeof wpm === 'number' && Number.isInteger(wpm) && wpm >= 60 && wpm <= 300 ? wpm : undefined;
   const text = plainText(script);
-  const words = speed ? anchorScriptWords(text) : (text.replace(/\[[^\]]*\]/g, ' ').match(/\S+/g) || []).length;
+  const words = speed ? anchorScriptWords(text) : (narration(text).match(/\S+/g) || []).length;
   const wordsPerSecond = speed ? speed / 60 : WORDS_PER_SECOND;
   return words ? Math.max(3, Math.ceil(words / wordsPerSecond)) : 0;
 }

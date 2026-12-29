@@ -40,6 +40,10 @@ describe('bulletin timing', () => {
     const words = Array(130).fill('كلمة').join(' ');
     expect(readSeconds(words)).toBe(61);
     expect(readSeconds('[كاميرا 2] مرحبا')).toBe(3);
+    for (const speed of [undefined, 135]) {
+      expect(readSeconds('[الكاميرا [٢] تنبيه داخلي] [توجيه لم يغلق', speed)).toBe(0);
+      expect(readSeconds('أهلًا [خاص [بالكنترول] فقط] بكم [تكملة', speed)).toBe(readSeconds('أهلًا بكم', speed));
+    }
     expect(readSeconds('')).toBe(0);
   });
 
