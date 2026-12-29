@@ -6,7 +6,7 @@ namespace MadarGraphics
 {
     public sealed partial class ControlWindow
     {
-        private readonly Button layerTools = Action("ضبط الطبقة");
+        private readonly Button layerTools = Action(Ui.T("ضبط الطبقة"));
         private long lastLayerTick;
         private enum LayerChange { Hide, Show, SetTimer, CancelTimer }
 
@@ -20,11 +20,11 @@ namespace MadarGraphics
 
         private static string LayerBadge(Run run,long now)
         {
-            if (run.Exiting(now)) return run.Hidden ? "مخفيّة" : "خروج";
+            if (run.Exiting(now)) return run.Hidden ? Ui.T("مخفيّة") : Ui.T("خروج");
             if (run.ExitAt > now)
             {
                 long seconds = (run.ExitAt - now + 999) / 1000;
-                return (run.Hidden ? "مخفيّة " : "") + seconds + " ث";
+                return (run.Hidden ? Ui.T("مخفيّة ") : "") + seconds + Ui.T(" ث");
             }
             return MotionPhase(run,now);
         }
@@ -90,36 +90,36 @@ namespace MadarGraphics
             var target = LayerTarget();
             if (target == null) return;
             var originalFeed = feed;
-            using (var dialog = new OperatorDialog(this) { Text="ضبط الطبقة " + target.Cue.Layer,
-                RightToLeft=RightToLeft.Yes, RightToLeftLayout=true, Font=Font, BackColor=Ink,
+            using (var dialog = new OperatorDialog(this) { Text=Ui.T("ضبط الطبقة ") + target.Cue.Layer,
+                RightToLeft=Ui.Direction, RightToLeftLayout=!Ui.English, Font=Font, BackColor=Ink,
                 StartPosition=FormStartPosition.CenterParent, ClientSize=new Size(620,426), MinimizeBox=false, MaximizeBox=false })
             using (var update = new Timer { Interval = 200 })
             {
                 var layout = Grid(new[] { -100 },new[] { 46,-100,46,46,48,60,56 });
                 dialog.Controls.Add(layout);
                 layout.Padding = new Padding(14);
-                layout.Controls.Add(Strong("الطبقة " + target.Cue.Layer + "   ·   " + destination.Text, Color.White,12),0,0);
-                layout.Controls.Add(new TextBox { AccessibleName="العنصر الجاري", ReadOnly=true, Multiline=true,
+                layout.Controls.Add(Strong(Ui.T("الطبقة ") + target.Cue.Layer + "   ·   " + destination.Text, Color.White,12),0,0);
+                layout.Controls.Add(new TextBox { AccessibleName=Ui.T("العنصر الجاري"), ReadOnly=true, Multiline=true,
                     Dock=DockStyle.Fill, ScrollBars=ScrollBars.Vertical, ForeColor=Color.White, BackColor=Card,
                     Text=LabelOf(target.Cue,target.Values,true) },0,1);
                 var state = Caption("");
                 layout.Controls.Add(state,0,2);
-                var hide = Action(target.Hidden ? "تأكيد الإظهار بالتوقيت الحالي" : "إخفاء مؤقت مع استمرار التوقيت");
+                var hide = Action(target.Hidden ? Ui.T("تأكيد الإظهار بالتوقيت الحالي") : Ui.T("إخفاء مؤقت مع استمرار التوقيت"));
                 layout.Controls.Add(hide,0,3);
                 var tools = Grid(new[] { -44,80,-32,-24 },new[] { -100 });
-                var seconds = new NumericUpDown { AccessibleName="الثواني حتى بدء الخروج", Dock=DockStyle.Fill,
+                var seconds = new NumericUpDown { AccessibleName=Ui.T("الثواني حتى بدء الخروج"), Dock=DockStyle.Fill,
                     Minimum=1, Maximum=86400, Value=target.End == Int64.MaxValue ? 10 : 1, Margin=new Padding(4,10,4,0) };
-                tools.Controls.Add(Caption("بدء حركة الخروج بعد (ثانية)"),0,0);
+                tools.Controls.Add(Caption(Ui.T("بدء حركة الخروج بعد (ثانية)")),0,0);
                 tools.Controls.Add(seconds,1,0);
-                var schedule = Action(target.ExitAt < 0 ? "تفعيل المؤقّت" : "توقيت جديد");
-                var reset = Action("إلغاء المؤقّت");
+                var schedule = Action(target.ExitAt < 0 ? Ui.T("تفعيل المؤقّت") : Ui.T("توقيت جديد"));
+                var reset = Action(Ui.T("إلغاء المؤقّت"));
                 tools.Controls.Add(schedule,2,0);
                 tools.Controls.Add(reset,3,0);
                 layout.Controls.Add(tools,0,4);
                 var help = Caption("");
                 layout.Controls.Add(help,0,5);
                 var buttons = Grid(new[] { -50,-50 },new[] { -100 });
-                var close = Action("عودة دون تغيير");
+                var close = Action(Ui.T("عودة دون تغيير"));
                 close.DialogResult = DialogResult.Cancel;
                 buttons.Controls.Add(close,0,0);
                 buttons.Controls.Add(DialogStop(dialog),1,0);
@@ -135,13 +135,13 @@ namespace MadarGraphics
                     hide.Enabled = !stale && (!target.Hidden || allowed);
                     reset.Enabled = !stale && target.ExitAt > now && allowed;
                     schedule.Enabled = !stale && fits && (allowed || target.ExitAt < 0 || proposed <= target.ExitAt);
-                    state.Text = stale ? "انتهى العنصر أو تغيّر الخرج. أعد فتح ضبط الطبقة." :
-                        (target.Hidden ? "مخفيّة" : "معروضة") + "   ·   " +
-                        (target.ExitAt > now ? "حتى الخروج " + TimeLabel(target.ExitAt-now) :
-                        deadline == Int64.MaxValue ? "عرض مستمر" : "المتبقّي " + TimeLabel(Math.Max(0,deadline-now)));
-                    help.Text = stale ? "" : !allowed ? "تعذّر التحقّق من النشرة أو المخرج. لا يمكن الإظهار أو تمديد المؤقّت." :
-                        !fits ? "لا تتّسع المدّة الأصلية للانتظار وحركة الخروج. اختر عددًا أقل من الثواني." :
-                        "يبدأ العدّ من تأكيد المؤقّت. ينهي الخروج العنصر حتى إن ظلّت الطبقة مخفيّة.";
+                    state.Text = stale ? Ui.T("انتهى العنصر أو تغيّر الخرج. أعد فتح ضبط الطبقة.") :
+                        (target.Hidden ? Ui.T("مخفيّة") : Ui.T("معروضة")) + "   ·   " +
+                        (target.ExitAt > now ? Ui.T("حتى الخروج ") + TimeLabel(target.ExitAt-now) :
+                        deadline == Int64.MaxValue ? Ui.T("عرض مستمر") : Ui.T("المتبقّي ") + TimeLabel(Math.Max(0,deadline-now)));
+                    help.Text = stale ? "" : !allowed ? Ui.T("تعذّر التحقّق من النشرة أو المخرج. لا يمكن الإظهار أو تمديد المؤقّت.") :
+                        !fits ? Ui.T("لا تتّسع المدّة الأصلية للانتظار وحركة الخروج. اختر عددًا أقل من الثواني.") :
+                        Ui.T("يبدأ العدّ من تأكيد المؤقّت. ينهي الخروج العنصر حتى إن ظلّت الطبقة مخفيّة.");
                 };
                 System.Action<LayerChange> applyChange = change => {
                     if (stale || originalFeed != feed || !ChangeLayer(target,change,(int)seconds.Value))

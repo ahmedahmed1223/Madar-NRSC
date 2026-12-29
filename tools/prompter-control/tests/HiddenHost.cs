@@ -83,6 +83,13 @@ namespace MadarPrompterTests
                         continue;
                     }
                     window.GetType().GetMethod("Sync", Internal).Invoke(window, null);
+                    if (key == "language" || key == "switch")
+                    {
+                        if (key == "switch")
+                            typeof(Button).GetMethod("OnClick", Internal).Invoke(window.Controls["language"], new object[] { EventArgs.Empty });
+                        Console.WriteLine(window.Text);
+                        continue;
+                    }
                     string name = key == "lineUp" ? "slower" : key == "lineDown" ? "faster" :
                         key == "manual" || key == "auto" ? "mode" : key;
                     var button = window.Controls[name];

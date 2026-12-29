@@ -47,7 +47,7 @@ namespace MadarGraphics {
         public readonly List<Story> Stories = new List<Story>();
 
         static void Check(bool valid) {
-            if (!valid) throw new InvalidDataException("ملف غير صالح. نزّل حزمة معاينة جديدة من النشرة.");
+            if (!valid) throw new InvalidDataException(Ui.T("ملف غير صالح. نزّل حزمة معاينة جديدة من النشرة."));
         }
         static Data Record(object value) { Check(value is Data); return (Data)value; }
         static IList Rows(Data d, string field, int max) {
@@ -147,7 +147,7 @@ namespace MadarGraphics {
                 Check(story.Cues.Count>0);
                 show.Stories.Add(story);
             }
-            if (show.Stories.Count==0) throw new InvalidDataException("لا توجد قصص معتمدة لها جرافيك ظاهر في هذه النشرة.");
+            if (show.Stories.Count==0) throw new InvalidDataException(Ui.T("لا توجد قصص معتمدة لها جرافيك ظاهر في هذه النشرة."));
             return show;
         }
     }
@@ -155,7 +155,10 @@ namespace MadarGraphics {
         [STAThread]
         static int Main(string[] args) {
             if (args.Length==1 && args[0]=="--studio-read") return MadarStudioDevice.Run();
-            if (args.Length==1 && args[0]=="--ndi-monitor") return ControlWindow.RunReturnMonitor();
+            if (args.Length==1 && args[0]=="--ndi-monitor") {
+                Ui.English=OperatorPreferences.Read(DeviceProfile.DefaultPath).English;
+                return ControlWindow.RunReturnMonitor();
+            }
             if (args.Length==1 && args[0]=="--classic-output") return ControlWindow.RunClassicOutput();
             if (args.Length>0 && args[0]=="--ograf-output")
                 return args.Length==1 ? ControlWindow.RunOgrafOutput() : 2;
@@ -166,8 +169,9 @@ namespace MadarGraphics {
             Application.SetCompatibleTextRenderingDefault(false);
             using (var instance = OperatorInstance.Open()) {
             if (!instance.First) {
+                Ui.English=OperatorPreferences.Read(DeviceProfile.DefaultPath).English;
                 instance.Reveal();
-                if (args.Length!=0) MessageBox.Show("الكنترول مفتوح بالفعل. اختر فتح ملف من نافذته بعد مراجعة الخرج الحالي.", "مدار جرافيك");
+                if (args.Length!=0) MessageBox.Show(Ui.T("الكنترول مفتوح بالفعل. اختر فتح ملف من نافذته بعد مراجعة الخرج الحالي."), Ui.T("مدار جرافيك"));
                 return 0;
             }
             using (var housekeeping = new TemporaryFiles(DeviceProfile.DefaultPath))
@@ -176,7 +180,7 @@ namespace MadarGraphics {
                 form.EnableJournal(Path.GetDirectoryName(DeviceProfile.DefaultPath));
                 if (args.Length==1) {
                     try { form.LoadShow(Show.Read(args[0])); }
-                    catch { MessageBox.Show("تعذر فتح الحزمة. تحقق من الملف وإصداره.", "مدار جرافيك"); }
+                    catch { MessageBox.Show(Ui.T("تعذر فتح الحزمة. تحقق من الملف وإصداره."), Ui.T("مدار جرافيك")); }
                 }
                 Application.Run(form);
             }

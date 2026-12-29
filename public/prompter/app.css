@@ -108,6 +108,20 @@ footer {
 }
 header {
   border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+#language {
+  font: inherit;
+  color: var(--accent);
+  background: #162230;
+  border: 1px solid #354658;
+  border-radius: 7px;
+  min-height: 44px;
+  padding: 4px 7px;
+  cursor: pointer;
+}
+html[dir="ltr"] :is(#prev, #next) svg {
+  transform: scaleX(-1);
 }
 h1 {
   font-size: 20px;
@@ -183,7 +197,7 @@ nav button {
   border-radius: 0;
   background: transparent;
   white-space: normal;
-  text-align: right;
+  text-align: start;
   padding: 13px 16px;
   border-bottom: 1px solid #202d3b;
   line-height: 1.45;
@@ -196,6 +210,7 @@ nav button[aria-current="true"] {
   box-shadow: inset -4px 0 var(--accent);
   background: #103343;
 }
+html[dir="ltr"] nav button[aria-current="true"] { box-shadow: inset 4px 0 var(--accent); }
 nav button:disabled,
 nav button[aria-current="true"]:disabled {
   opacity: 1;
@@ -514,11 +529,14 @@ footer {
   background: #571c2b;
 }
 #notice {
-  position: fixed;
-  max-width: min(90%, 650px);
-  inset: auto 50% 110px auto;
-  transform: translateX(50%);
-  padding: 12px 20px;
+  position: absolute;
+  inset: auto 10px 10px;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: min(94%, 650px);
+  padding: 8px 12px;
+  font-size: 14px;
+  pointer-events: none;
   background: #442919;
   border: 1px solid #bd8652;
   border-radius: 7px;
@@ -891,6 +909,44 @@ body:has(#stage:fullscreen) {
 #settings input[type="checkbox"] { margin: 0; }
 #settings > label { cursor: pointer; min-height: 35px; margin-block: 2px; }
 #settings summary { color: var(--accent); cursor: pointer; }
+#layouts {
+  margin-block: 8px 12px;
+  border: 1px solid #354658;
+  border-radius: 7px;
+  padding: 9px 12px;
+}
+#layouts summary { font-weight: 600; }
+.layoutTools { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 6px; }
+.layoutTools input { flex: 1; min-width: 120px; }
+.layoutTools button { padding-inline: 8px; flex: 1 0 auto; }
+#layoutStatus { color: var(--amber); margin-block-end: 0; }
+#layoutStatus:empty { display: none; }
+body.focus main { grid-template-columns: minmax(0, 1fr); }
+body.focus aside { display: none; }
+body.focus #queue { display: inline-flex; }
+html[lang="en"] body { font-family: "Segoe UI", Arial, sans-serif; }
+html[dir="ltr"] #settings { margin-inline: auto max(8px, 1.5vw); }
+@media (max-width: 960px) {
+  header #chooseMadar { font-size: 0; gap: 0; }
+  #connection { max-width: 12ch; }
+}
+@media (max-width: 780px) {
+  header h1 { font-size: 0; gap: 0; }
+  header #open, header #connect { font-size: 0; gap: 0; }
+  #language { padding-inline: 4px; font-size: 14px; }
+}
+@media (max-width: 510px) {
+  header #display { font-size: 0; gap: 0; }
+  header h1 { display: none; }
+  header { justify-content: space-between; }
+  #settings .actions button { padding-inline: 8px; }
+  #settings #layoutName { width: 110px; }
+  #status #title { margin-inline-end: 4px; }
+  header #language { min-height: 40px; }
+  header button:has(svg:only-child) { padding-inline: 6px; min-width: 38px; }
+  #settings .sliders label { flex-wrap: wrap; }
+  #settings .sliders { align-items: end; }
+}
 #fitNote { color: var(--amber); margin: 0; }
 @media (max-width: 960px) {
   footer .speed { gap: 4px; }

@@ -25,7 +25,7 @@ namespace MadarGraphics
         // transfer payload cannot supply a filename, a key or a persisted row.
         private sealed class CueRowStore
         {
-            internal const string ReadError="تعذّر فتح جدول البيانات المحلي. أعد فتح القائمة بعد فحص الملف والصلاحيات.";
+            internal static string ReadError { get { return Ui.T("تعذّر فتح جدول البيانات المحلي. أعد فتح القائمة بعد فحص الملف والصلاحيات."); } }
             private const int Format=1, MaxRows=32768, MaxBytes=16*1024*1024;
             private readonly string folder, path;
             private readonly byte[] purpose;

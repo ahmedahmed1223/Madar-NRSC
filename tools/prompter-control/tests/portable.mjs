@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { checkWebInterface } from './web-interface.mjs';
 
 const out = resolve(process.argv[2]);
 const source = fileURLToPath(new URL('../../../public/prompter/', import.meta.url));
@@ -43,9 +44,12 @@ async function startHost() {
   }};
 }
 const numeric = { size:[24,180], marker:[20,65], width:[55,92], lineGap:[130,210], font:[0,2], guide:[0,2], ink:[0,2], wpm:[60,240] };
-const flags = ['mirror', 'vertical', 'advance', 'manual', 'bold'];
+const flags = ['mirror', 'vertical', 'advance', 'manual', 'bold', 'focus'];
 function validPrefs(prefs) {
-  return prefs && Object.keys(prefs).length === flags.length + Object.keys(numeric).length &&
+  return prefs && Object.keys(prefs).length === flags.length + Object.keys(numeric).length + Number('layouts' in prefs) &&
+    (!('layouts' in prefs) || (Array.isArray(prefs.layouts) && prefs.layouts.length<=8 &&
+      prefs.layouts.every(row=>Object.keys(row).sort().join(',')==='name,prefs,startup' && typeof row.startup==='boolean' &&
+        typeof row.name==='string' && !('layouts' in row.prefs) && validPrefs(row.prefs)))) &&
     flags.every(k => typeof prefs[k] === 'boolean') &&
     Object.entries(numeric).every(([k,[min,max]]) => Number.isInteger(prefs[k]) && prefs[k] >= min && prefs[k] <= max);
 }
@@ -71,6 +75,8 @@ async function isolatedContext(browser, url, allowSelection = false) {
       const keys = Object.keys(state).sort().join(',');
       if (request.url() === picker) {
         if (keys !== 'client' || !clients.has(state.client)) errors.push('Invalid picker request');
+      } else if (request.url() === new URL('./language',url).href) {
+        if (keys !== 'client,language' || !clients.has(state.client) || !['ar','en'].includes(state.language)) errors.push('Unexpected language data');
       } else if (request.url() === display) {
         if (keys !== 'client,prefs' || !clients.has(state.client) || !validPrefs(state.prefs)) errors.push('Unexpected display data');
         writes.push(state.prefs);
@@ -143,6 +149,16 @@ try {
     await ack;
   }
   await click('play', 'play', data => data.playing);
+  const languagePosted=control.waitForResponse(r=>r.url()===new URL('./language',url).href && r.ok());
+  await control.locator('#language').selectOption('en');
+  await languagePosted;
+  await screen.locator('html[lang="en"][dir="ltr"]').waitFor();
+  assert.equal(await key('language'),'Madar Prompter');
+  assert.equal(await control.locator('#mode').textContent(),'Reading');
+  assert.equal(await screen.locator('#paper').textContent(),story.items[0].text.trim());
+  assert.equal(await screen.locator('#paper').evaluate(el=>getComputedStyle(el).direction),'rtl');
+  assert.equal(await key('switch'),'ملقّن مدار');
+  await control.locator('html[lang="ar"][dir="rtl"]').waitFor();
   assert.equal(await key('close'), 'tray');
   await control.waitForResponse(r => r.url() === service && r.request().postDataJSON().playing);
   await control.waitForFunction(() => Number(document.getElementById('seek').value) > 0);
@@ -164,8 +180,27 @@ try {
   await click('play', 'pause', data => !data.playing);
   await click('restart', 'restart', data => !data.playing);
   assert.equal(await control.locator('#seek').inputValue(), '0');
-  await click('next', 'next', data => data.title === story.items[1].title);
-  await screen.locator('#paper').filter({hasText:'فقرة أخرى'}).waitFor();
+  const cue = performance.now();
+  const elapsed = () => Math.round(performance.now() - cue);
+  const [timeToChange,nextAck] = await Promise.all([
+    screen.waitForFunction(() => document.querySelector('#paper').textContent.includes('فقرة أخرى')).then(elapsed),
+    click('next', 'next', data => data.title === story.items[1].title).then(elapsed),
+  ]);
+  const resting = await screen.locator('#paper').evaluate(el => el.style.transform);
+  const [moving,playAck] = await Promise.all([
+    // The display animates independently. Its hidden seek field only updates on heartbeats.
+    screen.waitForFunction(value => document.querySelector('#paper').style.transform !== value, resting).then(elapsed),
+    click('play', 'play', data => data.playing).then(elapsed),
+  ]);
+  await click('play', 'pause', data => !data.playing);
+  const gaps = await control.evaluate(url => {
+    const entries = performance.getEntriesByName(url);
+    return entries.slice(1).map((row, i)=>Math.round(row.startTime-entries[i].responseEnd)).sort((a,b)=>a-b);
+  },service);
+  const median = gaps[Math.floor(gaps.length / 2)];
+  assert.ok(median >= 80 && median < 250, 'Unexpected local control polling interval ' + median);
+  assert.ok(gaps.some(delay=>delay>=290), 'A disconnect must retain the 300 ms delay');
+  console.log('PASS loopback polling median '+median+' ms. Times from Next in ms: story '+timeToChange+', Next ACK '+nextAck+', presenter motion '+moving+', Play ACK '+playAck);
   await click('prev', 'prev', data => data.title === story.items[0].title);
   await click('faster', 'faster', data => data.wpm === 135);
   await click('slower', 'slower', data => data.wpm === 130);
@@ -309,6 +344,48 @@ try {
   assert.equal(await reopened.locator('#list span').last().textContent(), 'التالي المعدل');
   await reopened.locator('#next').click();
   assert.equal(await reopened.locator('#paper').textContent(), 'تعديل جديد');
+  assert.equal(await next.key('switch'),'Madar Prompter');
+  await reopened.locator('html[lang="en"]').waitFor();
+  await reopened.locator('#seek').fill('450');
+  await reopened.locator('#options').click();
+  await reopened.locator('#layouts summary').click();
+  await reopened.locator('#focus').check();
+  await reopened.locator('#layoutName').fill('Studio A');
+  await reopened.locator('#saveLayout').click();
+  const savedLayout=reopened.waitForResponse(r=>r.url()===second.display && r.request().method()==='POST' &&
+    r.request().postDataJSON().prefs.layouts?.[0].startup && r.ok());
+  await reopened.locator('#defaultLayout').click();
+  await savedLayout;
+  await reopened.locator('#focus').uncheck();
+  await reopened.locator('#applyLayout').click();
+  assert(await reopened.locator('#focus').isChecked());
+  assert.equal(await reopened.locator('#seek').inputValue(),'450');
+  assert.equal(await reopened.locator('#paper').textContent(),'تعديل جديد');
+  await reopened.screenshot({path:join(out,'english-layouts.png')});
+  await reopened.locator('#settings .close.primary').click();
+  await reopened.screenshot({path:join(out,'english-controller.png')});
+  await reopened.setViewportSize({width:360,height:740});
+  await reopened.screenshot({path:join(out,'english-mobile.png')});
+  assert(await reopened.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await reopened.locator('#options').click();
+  const changedLayout=reopened.waitForResponse(r=>r.url()===second.display && r.request().method()==='POST' &&
+    r.request().postDataJSON().prefs.focus===false && r.ok());
+  await reopened.locator('#focus').uncheck();
+  await changedLayout;
+  await reopened.reload();
+  await reopened.locator('html[lang="en"]').waitFor();
+  await reopened.locator('body.focus').waitFor();
+  assert.equal(await reopened.locator('#paper').textContent(),'');
+  assert.equal(await reopened.locator('#presenterControl').isChecked(),false);
+  await reopened.locator('#options').click();
+  await reopened.locator('#resetLayout').click();
+  assert.equal(await reopened.locator('#focus').isChecked(),false);
+  assert.equal(await reopened.locator('#size').inputValue(),'76');
+  assert.equal(await reopened.locator('#layoutList option').first().textContent(),'Studio A');
+  const factory=reopened.waitForResponse(r=>r.url()===second.display && r.request().method()==='POST' &&
+    r.request().postDataJSON().prefs.layouts?.[0].startup===false && r.ok());
+  await factory;
+  assert.equal(await next.key('switch'),'ملقّن مدار');
   await reopened.close();
 
   // A legacy host may send a hyphenated UUID. Echo it verbatim and reject malformed IDs.
@@ -325,6 +402,11 @@ try {
   queued.push({ id:2, action:'load', selection:'x'.repeat(32), script:story });
   assert.equal((await malformed).selection, undefined);
   await second.context.close();
+  // Drop the portable flag to exercise the standalone web UI over the same isolated listener.
+  const web = await isolatedContext(browser, url);
+  await checkWebInterface(web.context, url, out);
+  assert.equal(web.clients.size,0);
+  await web.context.close();
   assert.deepEqual(errors, []);
   console.log('PASS portable EXE: local only, embedded assets, both Madar launchers, blank and rejected loads, Arabic file, X during reading, manual and automatic WinForms commands, line and font changes on the glass, tab handoff, display preferences across ports, native linked refresh, legacy and malformed selection IDs');
 } finally {

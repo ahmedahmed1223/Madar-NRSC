@@ -10,8 +10,8 @@ namespace MadarGraphics
     public sealed partial class ControlWindow
     {
         internal readonly string devicePath;
-        private readonly Button deviceSettings = Action("اتصال مدار");
-        private readonly Button localLibrary = Action("حفظ وفتح محلي");
+        private readonly Button deviceSettings = Action(Ui.T("اتصال مدار"));
+        private readonly Button localLibrary = Action(Ui.T("حفظ وفتح محلي"));
         private readonly Timer deviceTimer = new Timer { Interval=10000 };
         private DeviceConnection device;
         private MadarGraphics.Show loaded;
@@ -35,10 +35,10 @@ namespace MadarGraphics
         {
             get
             {
-                if (invalidProfile) return "تعذّر فتح إعدادات الجهاز بهذا الحساب. راجع «اتصال مدار».";
-                if (device == null) return sourceFingerprint == null ? "لم يُضبط اتصال مدار." : "أُلغي الربط المحلي. افتح نسخة محفوظة أو أعد الاتصال.";
+                if (invalidProfile) return Ui.T("تعذّر فتح إعدادات الجهاز بهذا الحساب. راجع «اتصال مدار».");
+                if (device == null) return sourceFingerprint == null ? Ui.T("لم يُضبط اتصال مدار.") : Ui.T("أُلغي الربط المحلي. افتح نسخة محفوظة أو أعد الاتصال.");
                 if (device.Connected && !DeviceMatchesLoaded)
-                    return (Active ? "نشرة واردة بعد انتهاء العرض · " : "نشرة بانتظار المراجعة · ") + device.Latest.Title + " · " + device.Latest.Stories.Count + " أخبار";
+                    return (Active ? Ui.T("نشرة واردة بعد انتهاء العرض · ") : Ui.T("نشرة بانتظار المراجعة · ")) + device.Latest.Title + " · " + device.Latest.Stories.Count + Ui.T(" أخبار");
                 return device.Message;
             }
         }
@@ -112,9 +112,9 @@ namespace MadarGraphics
             bool visible = session != null || device != null || invalidProfile || sourceFingerprint != null;
             followBar.Visible = visible;
             body.RowStyles[2].Height = visible ? 44 : 0;
-            deviceSettings.Text = session != null && CanReview ? "وارد مدار" : "اتصال مدار";
-            apply.Text = session == null ? "مراجعة الوارد" : "تطبيق التحديث";
-            disconnect.Text = session == null ? "تعطيل الاتصال" : "قطع الاتصال";
+            deviceSettings.Text = session != null && CanReview ? Ui.T("وارد مدار") : Ui.T("اتصال مدار");
+            apply.Text = session == null ? Ui.T("مراجعة الوارد") : Ui.T("تطبيق التحديث");
+            disconnect.Text = session == null ? Ui.T("تعطيل الاتصال") : Ui.T("قطع الاتصال");
             if (session != null) return;
             apply.Enabled = CanReview;
             disconnect.Enabled = !Active && !physical && device != null && device.Profile.Enabled;
@@ -127,8 +127,8 @@ namespace MadarGraphics
             if (!CanReview) return;
             var request = device;
             var candidate = request.Latest;
-            string warning = session != null && session.Following ? "سيُفصل التسليم السابق. " : "";
-            string message = warning + "تحميل قائمة التشغيل الواردة؟ لن يبدأ التشغيل ولن تتغير ملفاتك المحلية.";
+            string warning = session != null && session.Following ? Ui.T("سيُفصل التسليم السابق. ") : "";
+            string message = warning + Ui.T("تحميل قائمة التشغيل الواردة؟ لن يبدأ التشغيل ولن تتغير ملفاتك المحلية.");
             var details = new StringBuilder(candidate.Title);
             foreach (var story in candidate.Stories)
             {
@@ -137,21 +137,21 @@ namespace MadarGraphics
                     details.Append("\r\n   ·  ").Append(cue.Layer).Append("   ").Append(LabelOf(cue));
                 if (details.Length > 100000)
                 {
-                    details.Append("\r\n… تعرض القائمة بعد التحميل باقي العناصر.");
+                    details.Append(Ui.T("\r\n… تعرض القائمة بعد التحميل باقي العناصر."));
                     break;
                 }
             }
-            using (var dialog = new OperatorDialog(this) { Text="مراجعة قائمة التشغيل من مدار", StartPosition=FormStartPosition.CenterParent,
-                RightToLeft=RightToLeft.Yes, RightToLeftLayout=true, Font=Font, BackColor=Ink, ClientSize=new Size(670,410) })
+            using (var dialog = new OperatorDialog(this) { Text=Ui.T("مراجعة قائمة التشغيل من مدار"), StartPosition=FormStartPosition.CenterParent,
+                RightToLeft=Ui.Direction, RightToLeftLayout=!Ui.English, Font=Font, BackColor=Ink, ClientSize=new Size(670,410) })
             {
                 var layout = Grid(new[] { -100 },new[] { 64,-100,54 });
                 layout.Padding = new Padding(10);
                 dialog.Controls.Add(layout);
                 layout.Controls.Add(Caption(message),0,0);
-                layout.Controls.Add(new TextBox { AccessibleName="النشرة الواردة", ReadOnly=true, Multiline=true,
+                layout.Controls.Add(new TextBox { AccessibleName=Ui.T("النشرة الواردة"), ReadOnly=true, Multiline=true,
                     Dock=DockStyle.Fill, ScrollBars=ScrollBars.Vertical, ForeColor=Color.White, BackColor=Card, Text=details.ToString() },0,1);
                 var buttons = Grid(new[] { -50,-50 },new[] { -100 });
-                Button confirm=Action("تحميل القائمة دون تشغيل"), cancel=Action("الاحتفاظ بالقائمة الحالية");
+                Button confirm=Action(Ui.T("تحميل القائمة دون تشغيل")), cancel=Action(Ui.T("الاحتفاظ بالقائمة الحالية"));
                 Accent(confirm,Signal);
                 confirm.DialogResult=DialogResult.OK;
                 cancel.DialogResult=DialogResult.Cancel;
@@ -166,7 +166,7 @@ namespace MadarGraphics
             // newer response behind the operator's already-open confirmation.
             if (!CanReview || request != device || candidate != device.Latest)
             {
-                status.Text = "تغيّرت النشرة أو حالة الاتصال. افتح المراجعة من جديد.";
+                status.Text = Ui.T("تغيّرت النشرة أو حالة الاتصال. افتح المراجعة من جديد.");
                 return;
             }
             LoadShow(candidate,null,true);
@@ -181,7 +181,7 @@ namespace MadarGraphics
             }
             catch
             {
-                MessageBox.Show(owner,"تعذّر حفظ إعدادات الجهاز محليًا. لم يتغيّر الاتصال.","اتصال مدار");
+                MessageBox.Show(owner,Ui.T("تعذّر حفظ إعدادات الجهاز محليًا. لم يتغيّر الاتصال."),Ui.T("اتصال مدار"));
                 return false;
             }
             InstallDevice(profile);
@@ -190,14 +190,14 @@ namespace MadarGraphics
 
         private static bool ConfirmSetting(Form owner,string message)
         {
-            return MessageBox.Show(owner,message,"اتصال مدار",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,
+            return MessageBox.Show(owner,message,Ui.T("اتصال مدار"),MessageBoxButtons.YesNo,MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2,MessageBoxOptions.RtlReading|MessageBoxOptions.RightAlign) == DialogResult.Yes;
         }
 
         private void DisableDevice()
         {
             if (device == null || Active || physical || !device.Profile.Enabled) return;
-            if (ConfirmSetting(this,"تعطيل الاتصال التلقائي مع الاحتفاظ ببصمة الجهاز؟ احفظ نسخة محلية قبل التعطيل إن كنت تحتاجها."))
+            if (ConfirmSetting(this,Ui.T("تعطيل الاتصال التلقائي مع الاحتفاظ ببصمة الجهاز؟ احفظ نسخة محلية قبل التعطيل إن كنت تحتاجها.")))
                 SaveProfile(device.Profile.Configure(device.Profile.Origin,false),this);
         }
 
@@ -212,46 +212,46 @@ namespace MadarGraphics
 
         private OperatorDialog DeviceDialog()
         {
-                var dialog = new OperatorDialog(this) { Text="اتصال مدار", StartPosition=FormStartPosition.CenterParent, BackColor=Ink,
-                RightToLeft=RightToLeft.Yes, RightToLeftLayout=true, Font=Font, FormBorderStyle=FormBorderStyle.FixedDialog,
+                var dialog = new OperatorDialog(this) { Text=Ui.T("اتصال مدار"), StartPosition=FormStartPosition.CenterParent, BackColor=Ink,
+                RightToLeft=Ui.Direction, RightToLeftLayout=!Ui.English, Font=Font, FormBorderStyle=FormBorderStyle.FixedDialog,
                 ClientSize=new Size(760,536), MinimizeBox=false, MaximizeBox=false };
                 var update = new Timer { Interval=500 };
                 var layout = Grid(new[] { -100 },new[] { 40,36,50,42,36,48,40,52,61,44,57 });
                 layout.Padding = new Padding(14);
                 dialog.Controls.Add(layout);
-                layout.Controls.Add(Strong("خادم مدار وربط الجهاز بالمحطة",Color.White,12),0,0);
-                layout.Controls.Add(Caption("أدخل عنوان الخادم عبر HTTPS. يُقبل HTTP على هذا الكمبيوتر فقط."),0,1);
+                layout.Controls.Add(Strong(Ui.T("خادم مدار وربط الجهاز بالمحطة"),Color.White,12),0,0);
+                layout.Controls.Add(Caption(Ui.T("أدخل عنوان الخادم عبر HTTPS. يُقبل HTTP على هذا الكمبيوتر فقط.")),0,1);
                 var server=Grid(new[]{ -100,178 },new[]{ -100 });
                 Uri suggested;
                 var initialServer = device != null ? device.Profile.Origin.GetLeftPart(UriPartial.Authority) :
                     DeviceProfile.TryOrigin(MadarInstall.Source, out suggested) ? suggested.GetLeftPart(UriPartial.Authority) : "";
-                var address = new TextBox { AccessibleName="عنوان خادم مدار", BackColor=Card, ForeColor=Color.White,
+                var address = new TextBox { AccessibleName=Ui.T("عنوان خادم مدار"), BackColor=Card, ForeColor=Color.White,
                     Text=initialServer, Dock=DockStyle.Fill,
                     MaxLength=320, RightToLeft=RightToLeft.No, Margin=new Padding(6,10,6,0) };
-                var test=Action("فحص الخادم");
+                var test=Action(Ui.T("فحص الخادم"));
                 server.Controls.Add(address,0,0); server.Controls.Add(test,1,0);
                 layout.Controls.Add(server,0,2);
-                const string description="يفحص جاهزية الخادم فقط، دون إرسال مفتاح الجهاز أو حالة الطبقات.";
+                string description=Ui.T("يفحص جاهزية الخادم فقط، دون إرسال مفتاح الجهاز أو حالة الطبقات.");
                 var readiness=Caption(description);
-                readiness.AccessibleName="نتيجة فحص الخادم";
+                readiness.AccessibleName=Ui.T("نتيجة فحص الخادم");
                 layout.Controls.Add(readiness,0,3);
-                var enabled = new CheckBox { Text="تفعيل المزامنة عند الحفظ وعند تشغيل البرنامج", Dock=DockStyle.Fill, ForeColor=Color.White,
+                var enabled = new CheckBox { Text=Ui.T("تفعيل المزامنة عند الحفظ وعند تشغيل البرنامج"), Dock=DockStyle.Fill, ForeColor=Color.White,
                     Checked=device != null && device.Profile.Enabled };
                 layout.Controls.Add(enabled,0,4);
-                var instructions = Caption("احفظ العنوان ثم سجّل البصمة العامة في إعدادات مدار. يحدّد حساب التسجيل المحطة والصلاحيات.");
+                var instructions = Caption(Ui.T("احفظ العنوان ثم سجّل البصمة العامة في إعدادات مدار. يحدّد حساب التسجيل المحطة والصلاحيات."));
                 layout.Controls.Add(instructions,0,5);
-                var fingerprint = new TextBox { ReadOnly=true, AccessibleName="بصمة الجهاز العامة", BackColor=Card, ForeColor=Mint,
+                var fingerprint = new TextBox { ReadOnly=true, AccessibleName=Ui.T("بصمة الجهاز العامة"), BackColor=Card, ForeColor=Mint,
                     Dock=DockStyle.Fill, RightToLeft=RightToLeft.No, Font=new Font("Consolas",10), Margin=new Padding(6,6,6,0) };
                 layout.Controls.Add(fingerprint,0,6);
                 var tools = Grid(new[] { -34,-33,-33 },new[] { -100 });
-                Button copy=Action("نسخ البصمة العامة"), retry=Action("مزامنة الآن"), review=Action("مراجعة الوارد");
+                Button copy=Action(Ui.T("نسخ البصمة العامة")), retry=Action(Ui.T("مزامنة الآن")), review=Action(Ui.T("مراجعة الوارد"));
                 tools.Controls.Add(copy,0,0); tools.Controls.Add(retry,1,0); tools.Controls.Add(review,2,0);
                 layout.Controls.Add(tools,0,7);
                 var info = Caption(DeviceMessage);
                 layout.Controls.Add(info,0,8);
-                layout.Controls.Add(Caption("حالة الربط لا تؤكّد وصول صورة الطبقات. للمعاينة بلا شبكة اختر «حفظ وفتح محلي» من الكنترول."),0,9);
+                layout.Controls.Add(Caption(Ui.T("حالة الربط لا تؤكّد وصول صورة الطبقات. للمعاينة بلا شبكة اختر «حفظ وفتح محلي» من الكنترول.")),0,9);
                 var actions = Grid(new[] { -34,-33,-33 },new[] { -100 });
-                Button save=Action("حفظ الإعدادات"), forget=Action("نسيان هذا الجهاز"), close=Action("عودة");
+                Button save=Action(Ui.T("حفظ الإعدادات")), forget=Action(Ui.T("نسيان هذا الجهاز")), close=Action(Ui.T("عودة"));
                 Accent(save,Signal);
                 close.DialogResult=DialogResult.Cancel;
                 dialog.CancelButton=close;
@@ -266,7 +266,7 @@ namespace MadarGraphics
                     test.Enabled = valid && checking==null;
                     if (checkedAt.HasValue && DateTime.UtcNow-checkedAt.Value>TimeSpan.FromSeconds(30)) {
                         checkedAt=null;
-                        readiness.Text="فحص الخادم السابق قديم. أعد الفحص عند الحاجة.";
+                        readiness.Text=Ui.T("فحص الخادم السابق قديم. أعد الفحص عند الحاجة.");
                         readiness.ForeColor=Pale;
                     }
                     save.Enabled = valid && (!same || enabled.Checked != device.Profile.Enabled);
@@ -276,10 +276,10 @@ namespace MadarGraphics
                     copy.Enabled = same;
                     retry.Enabled = same && device.Profile.Enabled && enabled.Checked && !device.Busy;
                     review.Enabled = same && CanReview;
-                    info.Text = address.TextLength > 0 && !valid ? "أدخل عنوانًا بلا مسار أو معاملات مثل https://madar.example.org" :
-                        valid && !same ? "احفظ العنوان لإنشاء بصمة جديدة." :
+                    info.Text = address.TextLength > 0 && !valid ? Ui.T("أدخل عنوانًا بلا مسار أو معاملات مثل https://madar.example.org") :
+                        valid && !same ? Ui.T("احفظ العنوان لإنشاء بصمة جديدة.") :
                         invalidProfile ? DeviceMessage :
-                        !same ? "أدخل عنوان الخادم ثم اختر «فحص الخادم»." :
+                        !same ? Ui.T("أدخل عنوان الخادم ثم اختر «فحص الخادم».") :
                         device.Describe(DeviceMessage,DateTime.UtcNow);
                 };
                 test.Click += async delegate {
@@ -289,7 +289,7 @@ namespace MadarGraphics
                     try {
                         request=checking=new ServerProbe(origin);
                         checkedAt=null;
-                        readiness.Text="جارٍ فحص جاهزية الخادم فقط…";
+                        readiness.Text=Ui.T("جارٍ فحص جاهزية الخادم فقط…");
                         readiness.ForeColor=Pale;
                         refreshPanel();
                         var reply=await Task.Run(()=>request.Check());
@@ -300,7 +300,7 @@ namespace MadarGraphics
                     }
                     catch (Exception) {
                         if (dialog.IsDisposed || checking!=request) return;
-                        readiness.Text="تعذّر إجراء الفحص. راجع العنوان وإعدادات الشبكة.";
+                        readiness.Text=Ui.T("تعذّر إجراء الفحص. راجع العنوان وإعدادات الشبكة.");
                     }
                     checking=null;
                     refreshPanel();
@@ -309,21 +309,21 @@ namespace MadarGraphics
                     Uri parsed;
                     if (!DeviceProfile.TryOrigin(address.Text.Trim(),out parsed)) return;
                     bool changed = invalidProfile || (device != null && device.Profile.Origin != parsed);
-                    if (changed && !ConfirmSetting(dialog,"تغيير عنوان مدار ينشئ مفتاحًا وبصمة جديدين. سجّل البصمة الجديدة وألغِ السابقة في مدار. متابعة؟")) return;
+                    if (changed && !ConfirmSetting(dialog,Ui.T("تغيير عنوان مدار ينشئ مفتاحًا وبصمة جديدين. سجّل البصمة الجديدة وألغِ السابقة في مدار. متابعة؟"))) return;
                     if (!changed && device != null && device.Profile.Enabled && !enabled.Checked &&
-                        !ConfirmSetting(dialog,"تعطيل الاتصال مع الاحتفاظ بالبصمة؟ احفظ نسخة محلية قبل التعطيل إن كنت تحتاجها.")) return;
+                        !ConfirmSetting(dialog,Ui.T("تعطيل الاتصال مع الاحتفاظ بالبصمة؟ احفظ نسخة محلية قبل التعطيل إن كنت تحتاجها."))) return;
                     var next = device == null ? DeviceProfile.Create(parsed,enabled.Checked) : device.Profile.Configure(parsed,enabled.Checked);
-                    if (SaveProfile(next,dialog)) instructions.Text = "تم الحفظ. سجّل البصمة في حساب المحطة في مدار، ثم اربط بها نشرة معتمدة.";
+                    if (SaveProfile(next,dialog)) instructions.Text = Ui.T("تم الحفظ. سجّل البصمة في حساب المحطة في مدار، ثم اربط بها نشرة معتمدة.");
                     refreshPanel();
                 };
                 forget.Click += delegate {
-                    if (!ConfirmSetting(dialog,"حذف مفتاح الجهاز من حساب ويندوز؟ سيتطلب الاتصال بصمة جديدة. ألغِ التسجيل السابق من إعدادات مدار أيضًا.")) return;
-                    if (SaveProfile(null,dialog)) { address.Clear(); enabled.Checked=false; instructions.Text="حُذف المفتاح المحلي. لم تُحذف ملفات النشرات."; }
+                    if (!ConfirmSetting(dialog,Ui.T("حذف مفتاح الجهاز من حساب ويندوز؟ سيتطلب الاتصال بصمة جديدة. ألغِ التسجيل السابق من إعدادات مدار أيضًا."))) return;
+                    if (SaveProfile(null,dialog)) { address.Clear(); enabled.Checked=false; instructions.Text=Ui.T("حُذف المفتاح المحلي. لم تُحذف ملفات النشرات."); }
                     refreshPanel();
                 };
                 copy.Click += delegate {
-                    try { Clipboard.SetText(fingerprint.Text); instructions.Text="نُسخت البصمة العامة فقط. ألصقها في إعدادات مدار."; }
-                    catch { fingerprint.SelectAll(); fingerprint.Focus(); instructions.Text="انسخ البصمة المحدّدة يدويًا."; }
+                    try { Clipboard.SetText(fingerprint.Text); instructions.Text=Ui.T("نُسخت البصمة العامة فقط. ألصقها في إعدادات مدار."); }
+                    catch { fingerprint.SelectAll(); fingerprint.Focus(); instructions.Text=Ui.T("انسخ البصمة المحدّدة يدويًا."); }
                 };
                 retry.Click += delegate { PollDevice(); refreshPanel(); };
                 review.Click += delegate { dialog.DialogResult=DialogResult.Retry; };

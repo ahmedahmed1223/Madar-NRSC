@@ -6,8 +6,8 @@ namespace MadarGraphics
 {
     public sealed partial class ControlWindow
     {
-        private readonly Button outputs = Action("المخارج والفحص"), playlist = Action("قائمتي");
-        private readonly Label outputIndicator = Caption("المخارج الاختيارية متوقفة");
+        private readonly Button outputs = Action(Ui.T("المخارج والفحص")), playlist = Action(Ui.T("قائمتي"));
+        private readonly Label outputIndicator = Caption(Ui.T("المخارج الاختيارية متوقفة"));
         private FrameOutput feed;
         private ClassicLink deviceLink;
         private bool ready, physical, blocked, scanningDevices;
@@ -21,7 +21,7 @@ namespace MadarGraphics
             {
                 CloseOutput();
                 RefreshControls();
-                status.Text = "فُصل المخرج الفعلي لانتهاء مهلة البدء أو تعذّر تأكيد النشرة.";
+                status.Text = Ui.T("فُصل المخرج الفعلي لانتهاء مهلة البدء أو تعذّر تأكيد النشرة.");
                 return;
             }
             if (feed.Failed)
@@ -29,8 +29,8 @@ namespace MadarGraphics
                 Audit("output_failure");
                 CloseOutput();
                 RefreshControls();
-                status.Text = channels.ContainsKey(-1) && channels[-1].Ready ? "فشل الخرج الأساسي · يستمر الاحتياطي المحلي." :
-                    "فشل الخرج الإضافي · تحقق من الجهاز والمكتبات. لم يُشغّل بديل تلقائيًا.";
+                status.Text = channels.ContainsKey(-1) && channels[-1].Ready ? Ui.T("فشل الخرج الأساسي · يستمر الاحتياطي المحلي.") :
+                    Ui.T("فشل الخرج الإضافي · تحقق من الجهاز والمكتبات. لم يُشغّل بديل تلقائيًا.");
                 return;
             }
             if (ready != feed.Ready)
@@ -70,10 +70,10 @@ namespace MadarGraphics
             deviceLink = null;
             physical = ready = false;
             armed.Reset();
-            mode.Text = blocked ? "افحص الجهاز" : "●  معاينة محلية";
+            mode.Text = blocked ? Ui.T("افحص الجهاز") : Ui.T("●  معاينة محلية");
             mode.ForeColor = blocked ? Red : Mint;
-            outputIndicator.Text = blocked ? "افحص المخرج قبل إعادة تشغيل البرنامج" :
-                failed ? "تعذّر تشغيل المخرج المحلي" : "المخارج الاختيارية متوقفة";
+            outputIndicator.Text = blocked ? Ui.T("افحص المخرج قبل إعادة تشغيل البرنامج") :
+                failed ? Ui.T("تعذّر تشغيل المخرج المحلي") : Ui.T("المخارج الاختيارية متوقفة");
             outputIndicator.ForeColor = blocked || failed ? Red : Pale;
         }
 
@@ -86,7 +86,7 @@ namespace MadarGraphics
             Audit(device?"external_requested":"browser_requested");
             physical = device;
             if (device) armed.Restart();
-            mode.Text = device ? "●  مخرج فعلي" : "●  متصفح";
+            mode.Text = device ? Ui.T("●  مخرج فعلي") : Ui.T("●  متصفح");
             mode.ForeColor = device ? Red : Mint;
             ready = false;
             outputIndicator.ForeColor = device ? Red : Mint;
@@ -96,60 +96,60 @@ namespace MadarGraphics
 
         private string Report()
         {
-            string runtime = NdiOutput.Installed ? "مكتبة NDI 6 موجودة" : "مكتبة NDI 6 غير متوفرة";
-            string driver = SdiOutput.Installed ? "ملف DeckLink موجود" : "لم يُعثر على DeckLink";
-            return runtime + "   ·   " + driver + "   ·   شاشات ويندوز " + displays.Length +
-                "\n" + (feed == null ? outputIndicator.Text : feed.Name + "   ·   إطارات " + feed.Sent + "   ·   متأخرة " + feed.Late) +
-                "\n" + (session == null ? "لا توجد متابعة للنشرة" : session.Message);
+            string runtime = NdiOutput.Installed ? Ui.T("مكتبة NDI 6 موجودة") : Ui.T("مكتبة NDI 6 غير متوفرة");
+            string driver = SdiOutput.Installed ? Ui.T("ملف DeckLink موجود") : Ui.T("لم يُعثر على DeckLink");
+            return runtime + "   ·   " + driver + Ui.T("   ·   شاشات ويندوز ") + displays.Length +
+                "\n" + (feed == null ? outputIndicator.Text : feed.Name + Ui.T("   ·   إطارات ") + feed.Sent + Ui.T("   ·   متأخرة ") + feed.Late) +
+                "\n" + (session == null ? Ui.T("لا توجد متابعة للنشرة") : session.Message);
         }
 
         private void OutputPanel()
         {
-            using (var dialog = new OperatorDialog(this) { Text = "مدار · المخارج والفحص", StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog, Font = Font, RightToLeft = RightToLeft.Yes,
-                BackColor = Ink, RightToLeftLayout = true, MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(740,544) })
+            using (var dialog = new OperatorDialog(this) { Text = Ui.T("مدار · المخارج والفحص"), StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog, Font = Font, RightToLeft = Ui.Direction,
+                BackColor = Ink, RightToLeftLayout=!Ui.English, MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(740,544) })
             using (var update = new Timer { Interval = 400 })
             {
                 var layout = Grid(new[] { -100 }, new[] { 44, 88, 48, 44, 56, 50, 48, 62, 52 });
                 layout.Padding = new Padding(15);
                 dialog.Controls.Add(layout);
-                layout.Controls.Add(Strong("مخرَج أساسي واحد وقنوات محلية  ·  1920 × 1080  ·  دون صوت",Color.White,12),0,0);
+                layout.Controls.Add(Strong(Ui.T("مخرَج أساسي واحد وقنوات محلية  ·  1920 × 1080  ·  دون صوت"),Color.White,12),0,0);
                 var report = Caption(Report());
                 layout.Controls.Add(report,0,1);
-                var web = Action("بدء خرج متصفح محلي شفاف");
+                var web = Action(Ui.T("بدء خرج متصفح محلي شفاف"));
                 Accent(web,Signal);
                 var local=Grid(new[]{-53,-47},new[]{-100});
-                var extra=Action("قنوات وتسجيل وسجل");
+                var extra=Action(Ui.T("قنوات وتسجيل وسجل"));
                 local.Controls.Add(web,0,0); local.Controls.Add(extra,1,0);
                 extra.Click+=delegate { SidePanel(); };
                 layout.Controls.Add(local,0,2);
                 var address = new TextBox { ReadOnly=true, Dock=DockStyle.Fill, RightToLeft=RightToLeft.No, BackColor=Card, ForeColor=Mint,
-                    AccessibleName="عنوان المتصفح المحلي", Margin=new Padding(5,8,5,0) };
-                var copy = Action("نسخ الرابط");
+                    AccessibleName=Ui.T("عنوان المتصفح المحلي"), Margin=new Padding(5,8,5,0) };
+                var copy = Action(Ui.T("نسخ الرابط"));
                 var link = Grid(new[] { -100,130 },new[] { -100 });
                 link.Controls.Add(address,0,0); link.Controls.Add(copy,1,0);
                 layout.Controls.Add(link,0,3);
-                var ndi = Action("إرسال NDI على الشبكة  ·  Madar Graphics  ·  BGRA + Alpha 1080p25");
+                var ndi = Action(Ui.T("إرسال NDI على الشبكة  ·  Madar Graphics  ·  BGRA + Alpha 1080p25"));
                 layout.Controls.Add(ndi,0,4);
-                var scan = Action("فحص أجهزة SDI");
-                var cards = new ComboBox { Dock=DockStyle.Fill, AccessibleName="اختيار جهاز SDI", DropDownStyle=ComboBoxStyle.DropDownList,
+                var scan = Action(Ui.T("فحص أجهزة SDI"));
+                var cards = new ComboBox { Dock=DockStyle.Fill, AccessibleName=Ui.T("اختيار جهاز SDI"), DropDownStyle=ComboBoxStyle.DropDownList,
                     Margin=new Padding(5,12,5,0), BackColor=Card, ForeColor=Color.White, RightToLeft=RightToLeft.No };
                 var devices = Grid(new[] { 170,-100 },new[] { -100 });
                 devices.Controls.Add(scan,0,0); devices.Controls.Add(cards,1,0);
                 layout.Controls.Add(devices,0,5);
-                var sdi = Action("إرسال DeckLink SDI  ·  صورة كاملة على الأسود 1080p25");
-                var key = new CheckBox { Text="فصل Fill/Key خارجي", ForeColor=Color.White, Dock=DockStyle.Fill };
+                var sdi = Action(Ui.T("إرسال DeckLink SDI  ·  صورة كاملة على الأسود 1080p25"));
+                var key = new CheckBox { Text=Ui.T("فصل Fill/Key خارجي"), ForeColor=Color.White, Dock=DockStyle.Fill };
                 var delivery = Grid(new[] { 182,-100 },new[] { -100 });
                 delivery.Controls.Add(key,0,0); delivery.Controls.Add(sdi,1,0);
                 key.CheckedChanged += delegate {
                     cards.Items.Clear();
-                    sdi.Text = key.Checked ? "إرسال DeckLink SDI · Fill/Key · 1080p25" : "إرسال DeckLink SDI · صورة كاملة على الأسود 1080p25";
+                    sdi.Text = key.Checked ? Ui.T("إرسال DeckLink SDI · Fill/Key · 1080p25") : Ui.T("إرسال DeckLink SDI · صورة كاملة على الأسود 1080p25");
                 };
                 layout.Controls.Add(delivery,0,6);
-                var hint = Caption("وجود ملفات التشغيل لا يؤكد جاهزية الأجهزة. ابدأ بخرج المتصفح. اختر جهازًا معزولًا للاختبار قبل أي خرج خارجي.");
+                var hint = Caption(Ui.T("وجود ملفات التشغيل لا يؤكد جاهزية الأجهزة. ابدأ بخرج المتصفح. اختر جهازًا معزولًا للاختبار قبل أي خرج خارجي."));
                 layout.Controls.Add(hint,0,7);
                 var actions = Grid(new[] { -50,-50 },new[] { -100 });
-                Button off = Action("فصل المخرج"), close = Action("العودة إلى الكنترول");
+                Button off = Action(Ui.T("فصل المخرج")), close = Action(Ui.T("العودة إلى الكنترول"));
                 Accent(off,Rgb(0xb23551));
                 close.DialogResult=DialogResult.Cancel;
                 dialog.CancelButton=close;
@@ -170,12 +170,12 @@ namespace MadarGraphics
                     off.Enabled = feed != null;
                 };
                 copy.Click += delegate {
-                    try { Clipboard.SetText(address.Text); hint.Text = "نُسخ الرابط. استخدمه في مصدر متصفح على هذا الجهاز فقط."; }
-                    catch (Exception) { address.SelectAll(); address.Focus(); hint.Text = "انسخ الرابط المحدد يدويًا."; }
+                    try { Clipboard.SetText(address.Text); hint.Text = Ui.T("نُسخ الرابط. استخدمه في مصدر متصفح على هذا الجهاز فقط."); }
+                    catch (Exception) { address.SelectAll(); address.Focus(); hint.Text = Ui.T("انسخ الرابط المحدد يدويًا."); }
                 };
                 web.Click += delegate {
                     StartOutput(token => new BrowserOutput(),false);
-                    hint.Text = "أضف الرابط كمصدر متصفّح على الجهاز نفسه بأبعاد 1920 × 1080. ينتهي الرابط عند فصل المخرج.";
+                    hint.Text = Ui.T("أضف الرابط كمصدر متصفّح على الجهاز نفسه بأبعاد 1920 × 1080. ينتهي الرابط عند فصل المخرج.");
                     refreshPanel();
                 };
                 scan.Click += async delegate {
@@ -183,18 +183,18 @@ namespace MadarGraphics
                     scanningDevices=true;
                     bool keyed=key.Checked;
                     cards.Items.Clear();
-                    hint.Text="جارٍ فحص أجهزة DeckLink دون تفعيل الخرج…";
+                    hint.Text=Ui.T("جارٍ فحص أجهزة DeckLink دون تفعيل الخرج…");
                     refreshPanel();
                     try
                     {
                         var available=await System.Threading.Tasks.Task.Run(()=>SdiOutput.Available(keyed));
                         if (dialog.IsDisposed || !dialog.Visible || key.Checked!=keyed || feed!=null) return;
                         cards.Items.AddRange(available);
-                        hint.Text = cards.Items.Count == 0 ? "لم يُعثر على مخرج SDI خالٍ يدعم النمط المطلوب." : "اختر الجهاز بالاسم والمعرّف. لم يبدأ إرسال أي صورة.";
+                        hint.Text = cards.Items.Count == 0 ? Ui.T("لم يُعثر على مخرج SDI خالٍ يدعم النمط المطلوب.") : Ui.T("اختر الجهاز بالاسم والمعرّف. لم يبدأ إرسال أي صورة.");
                     }
                     catch (Exception) {
                         if (!dialog.IsDisposed && dialog.Visible && feed==null)
-                            hint.Text = "فشل فحص الأجهزة. تحقّق من إصدار Desktop Video وإعدادات البطاقة.";
+                            hint.Text = Ui.T("فشل فحص الأجهزة. تحقّق من إصدار Desktop Video وإعدادات البطاقة.");
                     }
                     finally
                     {
@@ -203,14 +203,14 @@ namespace MadarGraphics
                     }
                 };
                 ndi.Click += delegate {
-                    if (ConfirmOutput(dialog,"سيصبح مصدر Madar Graphics متاحًا عبر شبكة NDI فورًا.")) StartOutput(null,true,new ClassicLink("",false));
+                    if (ConfirmOutput(dialog,Ui.T("سيصبح مصدر Madar Graphics متاحًا عبر شبكة NDI فورًا."))) StartOutput(null,true,new ClassicLink("",false));
                     refreshPanel();
                 };
                 sdi.Click += delegate {
                     string target = cards.SelectedItem as string;
                     bool keyed=key.Checked;
-                    string warning = keyed ? "سيُفعّل مخرجا DeckLink للصورة وقناع الشفافية فورًا. تأكّد من عزل المنفذين." :
-                        "سيبدأ إخراج صورة سوداء كاملة على منفذ DeckLink المحدّد فورًا.";
+                    string warning = keyed ? Ui.T("سيُفعّل مخرجا DeckLink للصورة وقناع الشفافية فورًا. تأكّد من عزل المنفذين.") :
+                        Ui.T("سيبدأ إخراج صورة سوداء كاملة على منفذ DeckLink المحدّد فورًا.");
                     if (target != null && ConfirmOutput(dialog,warning+"\n"+target))
                         StartOutput(null,true,new ClassicLink(target,keyed));
                     refreshPanel();
@@ -225,7 +225,7 @@ namespace MadarGraphics
 
         private static bool ConfirmOutput(Form owner,string effect)
         {
-            return MessageBox.Show(owner,effect + "\nهذا تأكيد محلي. لا يتحقّق البرنامج من صلاحية البث في مدار.\nهل تأكدت من عزل المخرج عن البث ومن صلاحية الإرسال؟","تفعيل مخرج فعلي",
+            return MessageBox.Show(owner,effect + Ui.T("\nهذا تأكيد محلي. لا يتحقّق البرنامج من صلاحية البث في مدار.\nهل تأكدت من عزل المخرج عن البث ومن صلاحية الإرسال؟"),Ui.T("تفعيل مخرج فعلي"),
                 MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2,
                 MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) == DialogResult.Yes;
         }

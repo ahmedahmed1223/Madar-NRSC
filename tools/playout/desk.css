@@ -39,7 +39,7 @@ body {
     Arial,
     sans-serif;
   display: grid;
-  grid-template-rows: auto minmax(255px, 39vh) minmax(230px, 1fr) auto;
+  grid-template-rows: auto clamp(255px,var(--monitor-height,39vh),calc(100vh - 346px)) minmax(230px, 1fr) auto;
   height: 100vh;
   min-height: 606px;
   min-width: 886px;
@@ -852,4 +852,74 @@ dialog .line:last-child {
 }
 #editor .line {
   flex-wrap: wrap;
+}
+
+/* Monitor sides remain absolute, including when switching UI language. */
+html[data-pgm="left"] #pgm, html[data-pgm="right"] #pvw { order: 1; }
+html[data-pgm="left"] #pvw, html[data-pgm="right"] #pgm { order: 3; }
+.monitors { direction: ltr; }
+.monitors > * { direction: ltr; }
+html[dir="rtl"] .monitors > * { direction: rtl; }
+.controls { order: 2; }
+html[data-density="compact"] td { padding-block: 2px; }
+html[data-density="large"] td { padding-block: 9px; font-size: 16px; }
+html[lang="en"] body { font: 14px/1.4 "Segoe UI",sans-serif; }
+html[lang="en"] tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 var(--aqua); }
+html[lang="en"] .controls > button { font-size: 14px; }
+#layoutForm .line { flex-wrap: wrap; }
+#layoutForm .line label { flex: 1 1 118px; }
+#layoutForm label.presetDefault { display:flex; flex-direction:row; align-items:center; gap:10px; }
+#makeDefault {width:18px;height:18px;accent-color:var(--aqua);}
+#layoutForm output {color:var(--aqua);font-variant-numeric:tabular-nums;}
+#language { color:var(--aqua); min-width:40px; }
+#localReview p {color:var(--soft);}
+#localReview .primary {width:100%;}
+#localSummary {display:block; margin-block-start:8px;}
+#find { min-width: 80px; }
+#counts { text-overflow: ellipsis; white-space:nowrap; overflow:hidden; }
+@media (max-width: 1230px) {
+  header, .toolbar { gap:5px; padding-inline:9px; }
+  header button, .toolbar button {padding-inline:7px;gap:5px;}
+  #counts {display:none;}
+  #lists {width:min(21vw,230px);}
+  #find {width:16vw;}
+}
+@media (max-width: 1040px) {
+  .brand bdi, nav i, #take kbd, #cue kbd, #localList i, #emptyRundown i, #emptyLocal i, #emptyMadar i {display:none;}
+  .toolbar {gap:4px;}
+  nav button {padding-inline:6px;}
+  #clock {padding-inline:3px;}
+  #empty button {padding-inline:5px; font-size:13px;}
+}
+
+#mix > div { min-width: 0; }
+#mix .cg > .line:first-child { flex-wrap: wrap; gap: 4px; }
+#mix .line #cgLink { flex: 0 0 auto; }
+#mix input,#mix select { min-width: 0; }
+#mix input[type="range"] { height: 22px; margin: 0; }
+#mix .line button { padding-inline: 8px; }
+#mix .audio, #mix .cg { gap: 7px; }
+#mix .audio label { gap: 4px; }
+#mix .audio label:nth-of-type(2) { display:grid; grid-template-columns: auto minmax(0,1fr); align-items:center; gap: 8px; }
+#language { font:600 14px "Segoe UI",sans-serif; }
+#language[lang="ar"] { font-family:Plex,"Segoe UI",sans-serif; }
+#message {min-width:0;}
+#layouts[aria-pressed="true"] {color:var(--aqua);}
+#cgLink[disabled] { white-space:normal; font-size:12px; }
+#sources button.program { box-shadow:inset 0 -3px #b52739; }
+@media(max-width: 1180px), (max-height: 780px) {
+  #mix { gap: 8px; padding: 9px; }
+  #mix > div + div { padding-inline-start: 9px; }
+  #mix h2 { font-size: 16px; }
+  #mix .line {gap: 4px;}
+  #mix .audio,#mix .cg {gap: 5px;}
+  #mix .line button {font-size: 13px;}
+  .cg .line #cgLink { gap: 4px; padding-inline: 6px; }
+  .controls > button {justify-content:space-between;padding-inline:9px;}
+}
+@media(max-width:1040px){
+  #mix #cgLink i {display:none;}
+  #mix .audio label:nth-of-type(2) {font-size:13px;}
+  .controls #take kbd,.controls #cue kbd {display:inline;font-size:11px;}
+  #layouts,#shortcuts {padding-inline:6px;}
 }

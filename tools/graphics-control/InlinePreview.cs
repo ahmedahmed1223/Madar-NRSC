@@ -9,14 +9,14 @@ namespace MadarGraphics
     {
         private readonly TextBox inlineDraft = new TextBox {
             Dock=DockStyle.Fill, BackColor=Ink, ForeColor=Color.White, Margin=new Padding(8,3,8,5),
-            BorderStyle=BorderStyle.FixedSingle, AccessibleName="نص حقل المعاينة", MaxLength=250
+            BorderStyle=BorderStyle.FixedSingle, AccessibleName=Ui.T("نص حقل المعاينة"), MaxLength=250
         };
         private readonly ComboBox fieldChooser = new ComboBox {
-            Dock=DockStyle.Fill, DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName="حقل القالب",
+            Dock=DockStyle.Fill, DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName=Ui.T("حقل القالب"),
             FlatStyle=FlatStyle.Flat, Margin=new Padding(8,4,4,0), BackColor=Ink, ForeColor=Color.White
         };
-        private readonly Button inlineReset=Action("تراجع");
-        private readonly Label inlineHint=Caption("حقول المعاينة"), fieldHelp=Caption("");
+        private readonly Button inlineReset=Action(Ui.T("تراجع"));
+        private readonly Label inlineHint=Caption(Ui.T("حقول المعاينة")), fieldHelp=Caption("");
         private readonly List<string> fieldKeys = new List<string>();
         private readonly Dictionary<Entry,Dictionary<string,string>> pendingText = new Dictionary<Entry,Dictionary<string,string>>();
         private Entry firstLoadedEntry;
@@ -58,7 +58,7 @@ namespace MadarGraphics
             panel.Controls.Add(fields,0,1);
             panel.Controls.Add(inlineDraft,0,2);
             fieldHelp.TextAlign=ContentAlignment.TopLeft;
-            fieldHelp.AccessibleName="تعليمات حقل المعاينة";
+            fieldHelp.AccessibleName=Ui.T("تعليمات حقل المعاينة");
             panel.Controls.Add(fieldHelp,0,3);
             fieldChooser.SelectedIndexChanged+=delegate { if (!syncingField) RefreshInlinePreview(); };
             inlineDraft.TextChanged+=delegate {
@@ -88,10 +88,10 @@ namespace MadarGraphics
             if (!String.IsNullOrWhiteSpace(field.Label)) return field.Label;
             switch(key)
             {
-                case "headline": return "العنوان";
-                case "description": return "الوصف";
-                case "guest": return "اسم الضيف";
-                case "location": return "الموقع";
+                case "headline": return Ui.T("العنوان");
+                case "description": return Ui.T("الوصف");
+                case "guest": return Ui.T("اسم الضيف");
+                case "location": return Ui.T("الموقع");
                 default: return key;
             }
         }
@@ -114,7 +114,7 @@ namespace MadarGraphics
                             foreach (var item in Selected.Fields)
                             {
                                 fieldKeys.Add(item.Key);
-                                fieldChooser.Items.Add(FieldTitle(item.Key,item.Value)+(item.Value.Required ? " *" : " (اختياري)"));
+                                fieldChooser.Items.Add(FieldTitle(item.Key,item.Value)+(item.Value.Required ? " *" : Ui.T(" (اختياري)")));
                             }
                         if (fieldKeys.Count>0) fieldChooser.SelectedIndex=0;
                     }
@@ -133,25 +133,25 @@ namespace MadarGraphics
             fieldChooser.Enabled=editable && !invalidField;
             inlineReset.Enabled=!AutomaticPreview && (invalidField || draft!=null);
             inlineHint.ForeColor=invalidField ? Red : draft==null ? Pale : Mint;
-            inlineHint.Text=invalidField ? "صحّح النص أو تراجع" : AutomaticPreview ? "معاينة تلقائية" :
-                !editable ? "لا حقول للتحرير" : draft!=null ? "تعديل مؤقت للمعاينة" : "حقول المعاينة";
+            inlineHint.Text=invalidField ? Ui.T("صحّح النص أو تراجع") : AutomaticPreview ? Ui.T("معاينة تلقائية") :
+                !editable ? Ui.T("لا حقول للتحرير") : draft!=null ? Ui.T("تعديل مؤقت للمعاينة") : Ui.T("حقول المعاينة");
             CueRows rows;
             if (tableButton.Enabled && sheets.TryGetValue(Selection.Number,out rows) && rows.Values.Count>1)
-                inlineHint.Text="صفوف البيانات  ·  "+rows.Values.Count;
+                inlineHint.Text=Ui.T("صفوف البيانات  ·  ")+rows.Values.Count;
             fieldHelp.ForeColor=invalidField ? Red : Pale;
             if (invalidField)
             {
                 // Invalid input must never allow stale text to be confirmed, even after device polling.
                 take.Enabled=sequence.Enabled=edit.Enabled=workMode.Enabled=false;
                 var field=Selected.Fields[fieldKeys[fieldChooser.SelectedIndex]];
-                fieldHelp.Text=String.IsNullOrWhiteSpace(inlineDraft.Text) ? "هذا الحقل مطلوب." :
-                    "أدخل نصًا من "+field.Min+" إلى "+field.Max+" حرفًا في سطر واحد.";
+                fieldHelp.Text=String.IsNullOrWhiteSpace(inlineDraft.Text) ? Ui.T("هذا الحقل مطلوب.") :
+                    Ui.T("أدخل نصًا من ")+field.Min+Ui.T(" إلى ")+field.Max+Ui.T(" حرفًا في سطر واحد.");
             }
             else if (!editable) fieldHelp.Text="";
             else if (draft!=null && SavedRow(currentTab,Selection.Number,draft))
-                fieldHelp.Text="صف محفوظ محليًا · أنت في المعاينة فقط.";
-            else if (draft!=null) fieldHelp.Text="التعديل مؤقت. لحفظه افتح جدول البيانات في قائمة من ملف محلي.";
-            else fieldHelp.Text="يتغيّر نص المعاينة فقط حتى الضغط على دخول أو تطبيق النص.";
+                fieldHelp.Text=Ui.T("صف محفوظ محليًا · أنت في المعاينة فقط.");
+            else if (draft!=null) fieldHelp.Text=Ui.T("التعديل مؤقت. لحفظه افتح جدول البيانات في قائمة من ملف محلي.");
+            else fieldHelp.Text=Ui.T("يتغيّر نص المعاينة فقط حتى الضغط على دخول أو تطبيق النص.");
         }
     }
 }

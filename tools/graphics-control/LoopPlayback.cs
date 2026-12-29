@@ -7,9 +7,9 @@ namespace MadarGraphics
 {
     public sealed partial class ControlWindow
     {
-        private readonly Button animateOut = Action("خروج  OUT");
+        private readonly Button animateOut = Action(Ui.T("خروج  OUT"));
         private readonly ComboBox motionMode = new ComboBox {
-            AccessibleName = "حركة العنصر عند الدخول اليدوي", DropDownStyle = ComboBoxStyle.DropDownList,
+            AccessibleName = Ui.T("حركة العنصر عند الدخول اليدوي"), DropDownStyle = ComboBoxStyle.DropDownList,
             Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat, BackColor = Ink, ForeColor = Color.White,
             Margin = new Padding(4,9,4,0), DropDownWidth = 215
         };
@@ -17,13 +17,17 @@ namespace MadarGraphics
         private LoopRange previewRange;
         private bool reflectingMotion;
 
+        private static string[] MotionLabels()
+        {
+            return new [] { Ui.T("حسب التوقيت"), Ui.T("دخول ثم تكرار"), Ui.T("دخول ثم ثبات") };
+        }
         private void InitMotion()
         {
             DarkList(motionMode);
-            motionMode.Items.AddRange(new [] { "حسب التوقيت", "دخول ثم تكرار", "دخول ثم ثبات" });
+            motionMode.Items.AddRange(MotionLabels());
             motionMode.SelectedIndex=0;
             motionMode.SelectedIndexChanged += delegate {
-                if (reflectingMotion) return;
+                if (reflectingMotion || relabeling) return;
                 previewClock.Reset();
                 previewRange=null;
                 RefreshControls();
@@ -50,7 +54,7 @@ namespace MadarGraphics
             if (previewClock.IsRunning && previewRange!=null &&
                 motionMode.SelectedIndex!=(previewRange.Hold ? 2 : 1))
                 previewClock.Reset();
-            replay.Text=previewClock.IsRunning && previewRange!=null ? "وقف المعاينة" : "معاينة";
+            replay.Text=previewClock.IsRunning && previewRange!=null ? Ui.T("وقف المعاينة") : Ui.T("معاينة");
         }
 
         private bool TryMotion(out LoopRange range)
@@ -61,8 +65,8 @@ namespace MadarGraphics
             if (motionMode.SelectedIndex==2) range=range.AsHold();
             if (range.Valid) return true;
             status.Text = range.Hold
-                ? "لا توجد لقطة ثابتة مكتملة بعد الدخول. اختر التكرار أو التشغيل حسب التوقيت."
-                : "لا توجد فترة مشتركة للتكرار بين الدخول والخروج. اختر التشغيل حسب التوقيت.";
+                ? Ui.T("لا توجد لقطة ثابتة مكتملة بعد الدخول. اختر التكرار أو التشغيل حسب التوقيت.")
+                : Ui.T("لا توجد فترة مشتركة للتكرار بين الدخول والخروج. اختر التشغيل حسب التوقيت.");
             range=null;
             return false;
         }
@@ -80,7 +84,7 @@ namespace MadarGraphics
             if (!TryMotion(out range)) return;
             previewRange=range;
             previewClock.Restart();
-            if (range!=null) replay.Text="وقف المعاينة";
+            if (range!=null) replay.Text=Ui.T("وقف المعاينة");
             timer.Start();
         }
 
@@ -93,11 +97,11 @@ namespace MadarGraphics
 
         private static string MotionPhase(Run run,long ms)
         {
-            if (run.Hidden) return "مخفيّة";
-            if (run.Exiting(ms)) return "خروج";
-            if (run.Loop==null) return "الخرج";
-            if (ms-run.Begin<run.Loop.Start) return "دخول";
-            return run.Loop.Hold ? "ثبات" : "تكرار";
+            if (run.Hidden) return Ui.T("مخفيّة");
+            if (run.Exiting(ms)) return Ui.T("خروج");
+            if (run.Loop==null) return Ui.T("الخرج");
+            if (ms-run.Begin<run.Loop.Start) return Ui.T("دخول");
+            return run.Loop.Hold ? Ui.T("ثبات") : Ui.T("تكرار");
         }
 
         private Dictionary<string,string> PreviewValues()
@@ -127,7 +131,7 @@ namespace MadarGraphics
             PushScene();
             RefreshControls();
             TickPlayback();
-            status.Text = "تحديث محلي على الطبقة " + expected.Cue.Layer + " · بقي توقيت العرض كما هو.";
+            status.Text = Ui.T("تحديث محلي على الطبقة ") + expected.Cue.Layer + Ui.T(" · بقي توقيت العرض كما هو.");
         }
 
         private void AnimatedExit()

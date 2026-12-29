@@ -1,0 +1,81 @@
+// node tools/playout/desktopHarness.test.mjs tools/playout/desktopLayouts.test.mjs
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+
+export default async function ({desktop,engine,dir}) {
+  const js=code=>desktop.desk.webContents.executeJavaScript(code,true);
+  const click=sel=>js('document.querySelector('+JSON.stringify(sel)+').click()');
+  const until=async condition=>{
+    const start=Date.now();
+    while(!await js(condition)){
+      if(Date.now()-start>7000)throw Error(condition+' '+await js('document.body.innerText.slice(-350)'));
+      await wait(80);
+    }
+  };
+  async function screen(width,height,id) {
+    const win=desktop.desk;
+    win.setContentSize(width,height);
+    await wait(150);
+    await win.webContents.capturePage();
+    await wait(120);
+    await writeFile(join(dir,id+'.png'),(await win.webContents.capturePage()).toPNG());
+    const over=await js('Array.from(document.querySelectorAll("header,.toolbar,footer,.monitors,.controls, .toolbar button,header button, .controls button")).filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+2).map(el=>[el.id||el.tagName,el.clientWidth,el.scrollWidth])');
+    assert.deepEqual(over,[],id+' '+JSON.stringify(over));
+  }
+  await until('document.querySelector("#saveStatus").textContent==="قائمة محلية"');
+  assert.equal(await js('desk.language("de")'),false);
+  assert.equal(await js('desk.layouts({custom:[],preferred:"unknown"})'),false);
+  await screen(1024,700,'ar');
+  await click('#open');
+  await until('!!document.querySelector("#rows .ready")');
+  await click('[data-act=edit]');
+  await js('document.querySelector("#rowName").value="تثبيت"');
+  await click('#editor .primary');
+  await click('[data-act=cue]');
+  await until('!document.querySelector("#take").disabled');
+  await click('#language');
+  await until('document.documentElement.lang==="en"&&!document.querySelector("#language").disabled');
+  assert.equal(await js('document.documentElement.dir'),'ltr');
+  assert(await js('document.querySelector("#rows").textContent.includes("تثبيت")'));
+  assert(await js('!document.querySelector("#take").disabled'));
+  await screen(1024,700,'en');
+  await click('#layouts');
+  await js('document.querySelector("#layoutName").value="Studio A";document.querySelector("#pgmSide").value="left";document.querySelector("#rowSize").value="compact";document.querySelector("#homeView").value="mix";document.querySelector("#screenHeight").value=46;document.querySelector("#makeDefault").checked=true;document.querySelector("#layoutForm").dispatchEvent(new Event("input"))');
+  await screen(1366,768,'preset');
+  await click('#useLayout');
+  await until('!document.querySelector("#modal").open && document.documentElement.dataset.density==="compact"');
+  await screen(1024,700,'mix');
+  assert.equal(await js('desk.layouts().then(s=>s.preferred)'),'Studio A');
+  await click('#take');
+  await until('document.querySelector("#current").textContent==="تثبيت"');
+  await click('#language');
+  await until('document.documentElement.lang==="ar"');
+  assert.equal(await js('document.querySelector("#current").textContent'),'تثبيت');
+  assert.equal(desktop.engine,engine);
+  await click('#stop');
+  await click('#language');
+  await until('document.documentElement.lang==="en"');
+  await until('desk.load().then(s=>s.lists[0].rows.length===1)');
+  desktop.desk.destroy();
+  await wait(200);
+  desktop.restore();
+  await wait(450);
+  await until('document.documentElement.lang==="en" && !document.querySelector("#mix").hidden');
+  assert.equal(await js('document.documentElement.dataset.pgm'),'left');
+  await click('#layouts');
+  await click('#factory');
+  await js('document.querySelector("#makeDefault").checked=true');
+  await click('#useLayout');
+  await until('!document.querySelector("#modal").open && document.documentElement.dataset.pgm==="right"');
+  assert.equal(await js('desk.layouts().then(s=>s.preferred)'),'factory');
+  assert.equal(await js('desk.layouts().then(s=>s.custom.length)'),1);
+  await click('#layouts');
+  await js('document.querySelector("#preset").value="Studio A";document.querySelector("#preset").dispatchEvent(new Event("change"))');
+  await click('#eraseLayout');
+  await until('!document.querySelector("#modal").open');
+  assert.equal(await js('desk.layouts().then(s=>s.custom.length)'),0);
+  await click('[data-view=plan]');
+  await screen(1366,768,'schedule');
+}

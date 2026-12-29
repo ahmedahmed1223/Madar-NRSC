@@ -29,6 +29,11 @@ namespace MadarPrompter
         private readonly NotifyIcon tray = new NotifyIcon();
         private Status shown;
 
+        private readonly Button language;
+        private readonly Label brand;
+        private bool english;
+        private string T(string label) { return UiText.Get(english, label); }
+
         internal ControlWindow(LocalHost server, Controller state)
         {
             host = server;
@@ -47,7 +52,8 @@ namespace MadarPrompter
             RightToLeft = RightToLeft.Yes;
             DoubleBuffered = true;
 
-            Caption("ملقّن مدار", 255, 9, 171, 37, ForeColor).Font = new Font(Font.FontFamily, 15, FontStyle.Bold);
+            brand = Caption("ملقّن مدار", 255, 9, 171, 37, ForeColor);
+            brand.Font = new Font(Font.FontFamily, 14, FontStyle.Bold);
             status = Caption("", 16, 10, 230, 36, Muted);
             // WinForms mirrors text alignment when RightToLeft is enabled.
             status.TextAlign = ContentAlignment.MiddleRight;
@@ -75,7 +81,15 @@ namespace MadarPrompter
             Add("web", "فتح صفحة التحكم", 16, 273, 201, 42);
             updateCopy = Add("refreshUpcoming", "تحديث الأخبار التالية", 16, 323, 410, 40);
             Add("tray", "تصغير للدرج", 225, 370, 201, 40);
-            Add("quit", "إنهاء", 16, 370, 201, 40);
+            Add("quit", "إنهاء", 16, 370, 97, 40);
+            language = new Button { Name = "language", Text = "English", AccessibleName = "English",
+                Bounds = new Rectangle(121, 370, 96, 40), FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+                ForeColor = Accent, BackColor = Color.FromArgb(22, 34, 48) };
+            Controls.Add(language);
+            language.Click += delegate {
+                if (host.SwitchLanguage()) Sync();
+                else status.Text = T("تعذّر حفظ اللغة");
+            };
 
             menu.RightToLeft = RightToLeft.Yes;
             menu.Items.Add("إظهار ملقّن مدار", null, delegate { Restore(); });
@@ -121,8 +135,38 @@ namespace MadarPrompter
             return button;
         }
 
+        private void ApplyLanguage()
+        {
+            english = !english;
+            SuspendLayout();
+            RightToLeft = menu.RightToLeft = english ? RightToLeft.No : RightToLeft.Yes;
+            foreach (Control item in Controls) item.Left = ClientSize.Width - item.Right;
+            Text = brand.Text = tray.Text = T("ملقّن مدار");
+            language.Text = language.AccessibleName = english ? "العربية" : "English";
+            menu.Items[0].Text = T("إظهار ملقّن مدار");
+            menu.Items[1].Text = T("فتح صفحة التحكم");
+            menu.Items[2].Text = T("إنهاء");
+            FixedLabel("prev", "السابق");
+            FixedLabel("restart", "البداية");
+            FixedLabel("next", "التالي");
+            FixedLabel("fontUp", "تكبير الخط");
+            FixedLabel("fontDown", "تصغير الخط");
+            FixedLabel("madar", "فتح من مدار");
+            FixedLabel("web", "فتح صفحة التحكم");
+            FixedLabel("tray", "تصغير للدرج");
+            FixedLabel("quit", "إنهاء");
+            shown = null;
+            ResumeLayout();
+        }
+
+        private void FixedLabel(string name, string label)
+        {
+            ((CommandButton)Controls[name]).SetAction(name, T(label));
+        }
+
         internal void Sync()
         {
+            if (english != (host.Language == "en")) ApplyLanguage();
             var state = controller.Read();
             if (!checking && controller.TakePickerRequest(state.Generation))
             {
@@ -134,21 +178,21 @@ namespace MadarPrompter
             madar.Enabled = state.Connected && !checking;
             var link = controller.LinkedBulletin(state.Generation);
             updateCopy.Enabled = link != null && client.SignedIn && !checking;
-            updateCopy.SetAction("refreshUpcoming", checking ? "جارٍ جلب الأخبار التالية…" :
-                checkMessage.Length > 0 ? checkMessage : "تحديث الأخبار التالية");
+            updateCopy.SetAction("refreshUpcoming", checking ? T("جارٍ جلب الأخبار التالية…") :
+                checkMessage.Length > 0 ? T(checkMessage) : T("تحديث الأخبار التالية"));
             status.ForeColor = !state.Connected ? Muted : state.Blank ? Amber : Accent;
-            status.Text = !state.Connected ? "بانتظار صفحة التحكم" :
-                (state.Playing ? "قيد القراءة" : "متوقف") + (state.Blank ? " · الشاشة محجوبة" : " · متصل");
-            title.Text = !state.Connected ? "افتح صفحة التحكم للاتصال" :
-                state.Title.Length == 0 ? "بانتظار نص المذيع" : state.Title;
-            speed.Text = !state.Connected ? "—" : state.Manual ? "سطر بسطر" : state.Wpm + " كلمة/د";
-            mode.SetAction(state.Manual ? "auto" : "manual", state.Manual ? "قراءة يدوية" : "قراءة آلية");
-            mode.AccessibleName = state.Manual ? "تبديل إلى القراءة الآلية" : "تبديل إلى القراءة اليدوية";
-            down.SetAction(state.Manual ? "lineUp" : "slower", state.Manual ? "أعلى" : "إبطاء");
-            up.SetAction(state.Manual ? "lineDown" : "faster", state.Manual ? "أسفل" : "تسريع");
-            if (state.Manual) toggle.SetAction("lineDown", "سطر تالٍ");
-            else toggle.SetAction(state.Playing ? "pause" : "play", state.Playing ? "إيقاف" : "تشغيل");
-            blank.SetAction(state.Blank ? "show" : "black", state.Blank ? "إظهار الشاشة" : "حجب الشاشة");
+            status.Text = !state.Connected ? T("بانتظار صفحة التحكم") :
+                (state.Playing ? T("قيد القراءة") : T("متوقف")) + (state.Blank ? T(" · الشاشة محجوبة") : T(" · متصل"));
+            title.Text = !state.Connected ? T("افتح صفحة التحكم للاتصال") :
+                state.Title.Length == 0 ? T("بانتظار نص المذيع") : state.Title;
+            speed.Text = !state.Connected ? "—" : state.Manual ? T("سطر بسطر") : state.Wpm + T(" كلمة/د");
+            mode.SetAction(state.Manual ? "auto" : "manual", state.Manual ? T("قراءة يدوية") : T("قراءة آلية"));
+            mode.AccessibleName = state.Manual ? T("تبديل إلى القراءة الآلية") : T("تبديل إلى القراءة اليدوية");
+            down.SetAction(state.Manual ? "lineUp" : "slower", state.Manual ? T("أعلى") : T("إبطاء"));
+            up.SetAction(state.Manual ? "lineDown" : "faster", state.Manual ? T("أسفل") : T("تسريع"));
+            if (state.Manual) toggle.SetAction("lineDown", T("سطر تالٍ"));
+            else toggle.SetAction(state.Playing ? "pause" : "play", state.Playing ? T("إيقاف") : T("تشغيل"));
+            blank.SetAction(state.Blank ? "show" : "black", state.Blank ? T("إظهار الشاشة") : T("حجب الشاشة"));
             bool ready = state.Connected && state.Title.Length != 0;
             foreach (var button in transport)
             {
@@ -203,7 +247,7 @@ namespace MadarPrompter
             var state = controller.Read();
             if (!state.Connected || state.Generation != generation) { Sync(); return; }
             Restore();
-            using (picker = new MadarPicker(client, controller, generation))
+            using (picker = new MadarPicker(client, controller, generation, english))
             {
                 try { picker.ShowDialog(this); }
                 finally { picker = null; }
@@ -232,12 +276,12 @@ namespace MadarPrompter
         private void OpenPage()
         {
             if (controller.Read().Connected && MessageBox.Show(this,
-                "هناك صفحة متصلة. فتح صفحة جديدة ينقل التحكم إليها، وستحتاج إلى فتح النص من جديد. هل تريد المتابعة؟",
+                T("هناك صفحة متصلة. فتح صفحة جديدة ينقل التحكم إليها، وستحتاج إلى فتح النص من جديد. هل تريد المتابعة؟"),
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2,
-                MessageBoxOptions.RightAlign | MessageBoxOptions.RtlReading) != DialogResult.Yes) return;
+                english ? 0 : MessageBoxOptions.RightAlign | MessageBoxOptions.RtlReading) != DialogResult.Yes) return;
             try { using (Process.Start(new ProcessStartInfo(host.Url) { UseShellExecute = true })) { } }
-            catch (Win32Exception) { status.Text = "تعذّر فتح المتصفح الافتراضي"; }
-            catch (InvalidOperationException) { status.Text = "تعذّر فتح المتصفح الافتراضي"; }
+            catch (Win32Exception) { status.Text = T("تعذّر فتح المتصفح الافتراضي"); }
+            catch (InvalidOperationException) { status.Text = T("تعذّر فتح المتصفح الافتراضي"); }
         }
 
         protected override void Dispose(bool disposing)

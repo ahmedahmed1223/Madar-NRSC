@@ -40,7 +40,7 @@ namespace MadarGraphics
 
     public sealed partial class ControlWindow
     {
-        private readonly ComboBox workMode = new ComboBox { AccessibleName="نمط التشغيل", Dock=DockStyle.Fill,
+        private readonly ComboBox workMode = new ComboBox { AccessibleName=Ui.T("نمط التشغيل"), Dock=DockStyle.Fill,
             DropDownStyle=ComboBoxStyle.DropDownList, FlatStyle=FlatStyle.Flat, BackColor=Ink, ForeColor=Color.White, Margin=new Padding(4,9,4,0) };
         private readonly Timer chaseTimer = new Timer { Interval=100 };
         private int chaseAt = -1;
@@ -51,9 +51,13 @@ namespace MadarGraphics
         private bool Chasing { get { return workMode.SelectedIndex==4; } }
         private bool AutomaticPreview { get { return FollowingStory || Chasing; } }
 
+        private static string[] ModeLabels()
+        {
+            return new[]{Ui.T("يدوي"),Ui.T("برامج · تجهيز التالي"),Ui.T("عاجل · أولوية أمامية"),Ui.T("متابعة الخبر · معاينة"),Ui.T("توقيت خارجي · معاينة")};
+        }
         private void SetupModes()
         {
-            workMode.Items.AddRange(new string[]{"يدوي","برامج · تجهيز التالي","عاجل · أولوية أمامية","متابعة الخبر · معاينة","توقيت خارجي · معاينة"});
+            workMode.Items.AddRange(ModeLabels());
             workMode.DrawMode=DrawMode.OwnerDrawFixed;
             workMode.DrawItem+=delegate(object sender,DrawItemEventArgs e) {
                 if (e.Index<0) return;
@@ -64,13 +68,14 @@ namespace MadarGraphics
             workMode.SelectedIndex=0;
             chaseTimer.Tick += delegate { ReadTimecode(); };
             workMode.SelectedIndexChanged += delegate {
+                if (relabeling) return;
                 chaseTimer.Stop();
                 timecodePath=null;
                 chaseAt=-1;
                 if (AutomaticPreview && (Active || physical || draft!=null || Selected==null || (FollowingStory && !DeviceMatchesLoaded)))
                 {
                     workMode.SelectedIndex=0;
-                    status.Text="أوقف العرض وأغلق التعديل أولًا. تتطلب متابعة الخبر نشرة محمّلة من الجهاز المرتبط.";
+                    status.Text=Ui.T("أوقف العرض وأغلق التعديل أولًا. تتطلب متابعة الخبر نشرة محمّلة من الجهاز المرتبط.");
                     return;
                 }
                 previewClock.Reset();
@@ -78,7 +83,7 @@ namespace MadarGraphics
                 motionCue=null;
                 if (Chasing)
                 {
-                    using (var dialog=new OpenFileDialog { Title="توقيت الخبر من ملف محلي · HH:mm:ss:ff / 25",Filter="Timecode (*.txt)|*.txt",RestoreDirectory=true })
+                    using (var dialog=new OpenFileDialog { Title=Ui.T("توقيت الخبر من ملف محلي · HH:mm:ss:ff / 25"),Filter="Timecode (*.txt)|*.txt",RestoreDirectory=true })
                     {
                         if (dialog.ShowDialog(this)!=DialogResult.OK) { workMode.SelectedIndex=0; return; }
                         timecodePath=dialog.FileName;
@@ -89,8 +94,8 @@ namespace MadarGraphics
                 if (device!=null && device.Connected && !device.Busy) deviceTimer.Interval=FollowingStory?2000:10000;
                 FollowLiveStory();
                 RefreshControls();
-                if (!AutomaticPreview && !Active) status.Text = UrgentMode ? "العاجل يتكرّر فوق الطبقات العادية حتى OUT أو CUT." :
-                    workMode.SelectedIndex==1 ? "بعد الدخول اليدوي تنتقل المعاينة إلى العنصر التالي." : "وضع يدوي · راجع العنصر ثم اضغط دخول.";
+                if (!AutomaticPreview && !Active) status.Text = UrgentMode ? Ui.T("العاجل يتكرّر فوق الطبقات العادية حتى OUT أو CUT.") :
+                    workMode.SelectedIndex==1 ? Ui.T("بعد الدخول اليدوي تنتقل المعاينة إلى العنصر التالي.") : Ui.T("وضع يدوي · راجع العنصر ثم اضغط دخول.");
             };
         }
 
@@ -114,7 +119,7 @@ namespace MadarGraphics
             workMode.Enabled=!timed;
             previewInfo.ForeColor=Pale;
             if (!AutomaticPreview) return;
-            take.Text="معاينة فقط";
+            take.Text=Ui.T("معاينة فقط");
             if (FollowingStory)
             {
                 bool known=DeviceMatchesLoaded && device.Connected && device.LiveStory!=null;
@@ -122,17 +127,17 @@ namespace MadarGraphics
                 if (!matches)
                 {
                     previewInfo.ForeColor=Red;
-                    previewInfo.Text=Selection==null ? "لا معاينة مطابقة" : "معاينة سابقة · " + Selection.Story.Title;
+                    previewInfo.Text=Selection==null ? Ui.T("لا معاينة مطابقة") : Ui.T("معاينة سابقة · ") + Selection.Story.Title;
                 }
-                status.Text = matches ? "متابعة الخبر الحي في المعاينة · Esc لتثبيت الاختيار يدويًا." :
-                    known ? "المعاينة لا تطابق الخبر الحي. Esc للعودة إلى اليدوي." :
-                    "لا خبر حي مؤكّد · بقي آخر اختيار. Esc للعودة إلى اليدوي.";
+                status.Text = matches ? Ui.T("متابعة الخبر الحي في المعاينة · Esc لتثبيت الاختيار يدويًا.") :
+                    known ? Ui.T("المعاينة لا تطابق الخبر الحي. Esc للعودة إلى اليدوي.") :
+                    Ui.T("لا خبر حي مؤكّد · بقي آخر اختيار. Esc للعودة إلى اليدوي.");
             }
             else
             {
                 previewCounter.Text=chaseAt<0?"--:--.--":TimeLabel(chaseAt);
-                status.Text=chaseAt<0?"التوقيت مفقود أو قديم. توقفت المعاينة. Esc للعودة إلى اليدوي.":
-                    "توقيت خارجي 25 إطارًا في الثانية · معاينة تتابع الخبر فقط · Esc للعودة إلى اليدوي.";
+                status.Text=chaseAt<0?Ui.T("التوقيت مفقود أو قديم. توقفت المعاينة. Esc للعودة إلى اليدوي."):
+                    Ui.T("توقيت خارجي 25 إطارًا في الثانية · معاينة تتابع الخبر فقط · Esc للعودة إلى اليدوي.");
             }
         }
 

@@ -36,7 +36,7 @@ namespace MadarGraphics
                 if(!Available(output) || !output.RequestNdiStatus())return;
                 requested=true;
                 target=output;
-                Notice="جارٍ قراءة اسم مرسل NDI…";
+                Notice=Ui.T("جارٍ قراءة اسم مرسل NDI…");
             }
             internal void Refresh(FrameOutput output)
             {
@@ -45,7 +45,7 @@ namespace MadarGraphics
                 if(child!=null && child.HasExited){Dispose();return;}
                 if(!requested || output.NdiStatusPending)return;
                 requested=false;
-                if(String.IsNullOrEmpty(output.NdiSourceName)) { Notice="تعذّر تحديد اسم مرسل NDI.";return; }
+                if(String.IsNullOrEmpty(output.NdiSourceName)) { Notice=Ui.T("تعذّر تحديد اسم مرسل NDI.");return; }
                 try
                 {
                     child=Process.Start(new ProcessStartInfo(Application.ExecutablePath,"--ndi-monitor") {
@@ -54,9 +54,9 @@ namespace MadarGraphics
                     writer.Write(MonitorProtocol);
                     WriteBounded(writer,output.NdiSourceName,1024);
                     writer.Flush();
-                    Notice="عودة محلية من "+output.NdiSourceName+"  ·  اتصالات SDK قبل الفتح "+output.NdiConnections;
+                    Notice=Ui.T("عودة محلية من ")+output.NdiSourceName+Ui.T("  ·  اتصالات SDK قبل الفتح ")+output.NdiConnections;
                 }
-                catch(Exception) { Dispose(); Notice="تعذّر فتح نافذة عودة الإشارة."; }
+                catch(Exception) { Dispose(); Notice=Ui.T("تعذّر فتح نافذة عودة الإشارة."); }
             }
             public void Dispose()
             {
@@ -117,9 +117,9 @@ namespace MadarGraphics
 
             public ReturnWindow(string name)
             {
-                Text="مدار · عودة NDI المحلية  |  "+name;
+                Text=Ui.T("مدار · عودة NDI المحلية  |  ")+name;
                 Icon=ApplicationIcon;
-                BackColor=Ink; Font=new Font("Segoe UI",10); RightToLeft=RightToLeft.Yes;
+                BackColor=Ink; Font=new Font("Segoe UI",10); RightToLeft=Ui.Direction;
                 MinimumSize=new Size(456,290); ClientSize=new Size(704,446);
                 var layout=Grid(new[]{-100},new[]{-100,46});
                 layout.Controls.Add(image,0,0);layout.Controls.Add(signal,0,1);
@@ -143,8 +143,8 @@ namespace MadarGraphics
                         image.Invalidate();
                     }
                     signal.ForeColor=display!=null ? Mint : Pale;
-                    signal.Text=display!=null ? format+"  ·  "+Interlocked.CompareExchange(ref total,0,0)+" إطارًا مستلمًا محليًا" :
-                        failed?"تعذّر تشغيل المستقبل المحلي. تحقّق من NDI 6.":since.IsRunning?"انقطعت إشارة العودة":"بانتظار إطارات المرسل المحلي…";
+                    signal.Text=display!=null ? format+"  ·  "+Interlocked.CompareExchange(ref total,0,0)+Ui.T(" إطارًا مستلمًا محليًا") :
+                        failed?Ui.T("تعذّر تشغيل المستقبل المحلي. تحقّق من NDI 6."):since.IsRunning?Ui.T("انقطعت إشارة العودة"):Ui.T("بانتظار إطارات المرسل المحلي…");
                 };
                 Shown+=delegate {
                     screen.Start();

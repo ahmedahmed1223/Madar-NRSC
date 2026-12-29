@@ -174,12 +174,12 @@ namespace MadarGraphics
         {
             switch(state)
             {
-                case Result.Ready: return "الخادم جاهز. راجع ربط الجهاز بالمحطة وصلاحياته في مدار.";
-                case Result.Unavailable: return "وصلنا إلى الخادم وهو غير جاهز حاليًا. أعد الفحص لاحقًا.";
-                case Result.Redirect: return "أعاد الخادم التوجيه. أدخل العنوان الأساسي النهائي مباشرة.";
-                case Result.Certificate: return "تعذّر تأمين الاتصال. راجع شهادة الخادم واسمه مع مسؤول الشبكة.";
-                case Result.Network: return "تعذّر الوصول إلى الخادم. راجع الشبكة والعنوان والمنفذ.";
-                default: return "لم يصل ردّ جاهزية صالح من مدار. تحقّق من العنوان.";
+                case Result.Ready: return Ui.T("الخادم جاهز. راجع ربط الجهاز بالمحطة وصلاحياته في مدار.");
+                case Result.Unavailable: return Ui.T("وصلنا إلى الخادم وهو غير جاهز حاليًا. أعد الفحص لاحقًا.");
+                case Result.Redirect: return Ui.T("أعاد الخادم التوجيه. أدخل العنوان الأساسي النهائي مباشرة.");
+                case Result.Certificate: return Ui.T("تعذّر تأمين الاتصال. راجع شهادة الخادم واسمه مع مسؤول الشبكة.");
+                case Result.Network: return Ui.T("تعذّر الوصول إلى الخادم. راجع الشبكة والعنوان والمنفذ.");
+                default: return Ui.T("لم يصل ردّ جاهزية صالح من مدار. تحقّق من العنوان.");
             }
         }
     }
@@ -203,24 +203,24 @@ namespace MadarGraphics
         internal bool Busy { get { return active != null; } }
         internal string Describe(string current,DateTime now)
         {
-            if (!Profile.Enabled || stopped) return "المزامنة معطّلة. بعد تسجيل البصمة فعّل المزامنة واحفظ الإعدادات.";
-            if (Offline) current="الجهاز بلا اتصال. تعذّر تأكيد القائمة الحالية. استخدم نسخة محلية عند الحاجة.";
+            if (!Profile.Enabled || stopped) return Ui.T("المزامنة معطّلة. بعد تسجيل البصمة فعّل المزامنة واحفظ الإعدادات.");
+            if (Offline) current=Ui.T("الجهاز بلا اتصال. تعذّر تأكيد القائمة الحالية. استخدم نسخة محلية عند الحاجة.");
             if (!LastConfirmed.HasValue) return current;
             if (Connected && now-LastConfirmed.Value>TimeSpan.FromSeconds(30))
-                current="قراءة المزامنة قديمة. أعد المزامنة قبل الاعتماد عليها.";
-            return current+"\r\nآخر تأكيد للقائمة "+LastConfirmed.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+                current=Ui.T("قراءة المزامنة قديمة. أعد المزامنة قبل الاعتماد عليها.");
+            return current+Ui.T("\r\nآخر تأكيد للقائمة ")+LastConfirmed.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
         }
         internal string Message
         {
             get
             {
-                if (!Profile.Enabled || stopped) return "اتصال مدار معطّل على هذا الجهاز.";
-                if (Status == 403) return "الجهاز غير مسجّل أو لا يملك صلاحية الوصول. راجع إعداداته في مدار.";
-                if (Selection!=null && (Status==409 || Status==404)) return "القائمة المختارة لم تعد متاحة. اختر قائمة أخرى من مدار.";
-                if (Status == 409) return "متصل بمدار · بانتظار نشرة معتمدة لهذا الجهاز.";
-                if (Connected) return "متصل بمدار · " + Latest.Title;
-                if (Status == 0) return "جارٍ الاتصال بمدار…";
-                return (Offline ? "الاتصال متعذّر" : "تعذّر التحقق من ردّ مدار") + " · إعادة المحاولة بعد " + Delay/1000 + " ث";
+                if (!Profile.Enabled || stopped) return Ui.T("اتصال مدار معطّل على هذا الجهاز.");
+                if (Status == 403) return Ui.T("الجهاز غير مسجّل أو لا يملك صلاحية الوصول. راجع إعداداته في مدار.");
+                if (Selection!=null && (Status==409 || Status==404)) return Ui.T("القائمة المختارة لم تعد متاحة. اختر قائمة أخرى من مدار.");
+                if (Status == 409) return Ui.T("متصل بمدار · بانتظار نشرة معتمدة لهذا الجهاز.");
+                if (Connected) return Ui.T("متصل بمدار · ") + Latest.Title;
+                if (Status == 0) return Ui.T("جارٍ الاتصال بمدار…");
+                return (Offline ? Ui.T("الاتصال متعذّر") : Ui.T("تعذّر التحقق من ردّ مدار")) + Ui.T(" · إعادة المحاولة بعد ") + Delay/1000 + Ui.T(" ث");
             }
         }
         internal DeviceConnection(DeviceProfile profile,CatalogEntry selection=null) { Profile=profile; Selection=selection; Delay=10000; }

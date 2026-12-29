@@ -245,6 +245,8 @@ namespace MadarGraphics {
             OgrafChecks.Run();
             ControlWindow.CheckLayouts();
             OperatorSettingsChecks.Run(args[0]);
+            LanguageChecks.Run(args[0]);
+            NamedPresetChecks.Run();
             ClassicProcessChecks.Run();
             SafetyChecks.Run(args[0]);
             DeviceChecks.Run(args[0]);

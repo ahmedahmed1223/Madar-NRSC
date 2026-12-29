@@ -1,3 +1,5 @@
+import { t, setLanguage, localizeShell } from './language.mjs';
+import { factory, resolveLayout, validateLayouts } from './layouts.mjs';
 import { icons } from './icons.mjs';
 import { parseRundown } from './rundown.mjs';
 import {
@@ -27,13 +29,13 @@ const option = (v, t, selected) =>
 const action = (name, n, label) =>
   '<button data-act="' + name + '" aria-label="' + label + '" title="' + label + '">' + icon(n) + '</button>';
 const kinds = { audio: 'Music2', video: 'FileVideo', image: 'Image' };
-const endNames = { hold: 'تثبيت', next: 'التالي آليًا', loop: 'تكرار' };
+const endNames = { get hold() {return t('تثبيت');}, get next() {return t('التالي آليًا');}, get loop() {return t('تكرار');} };
 const modes = {
-  idle: 'متوقف',
-  held: 'تثبيت آخر لقطة',
-  playing: 'قيد التشغيل',
-  paused: 'متوقف مؤقتًا',
-  error: 'تعذّر التشغيل',
+  get idle() {return t('متوقف');},
+  get held() {return t('تثبيت آخر لقطة');},
+  get playing() {return t('قيد التشغيل');},
+  get paused() {return t('متوقف مؤقتًا');},
+  get error() {return t('تعذّر التشغيل');},
 };
 const titleOf = (r) => r?.title || '—';
 const localDate = (t = Date.now()) => {
@@ -57,18 +59,37 @@ function dialog(title, html) {
 }
 $('close').onclick = () => modal.close();
 document.querySelectorAll('[data-i]').forEach((el) => (el.innerHTML = icon(el.dataset.i)));
-let state = (await api.load()) || freshState();
-if (await api.training()) {
-  document.title = 'مدار • تدريب محلي دون إرسال';
+const translateShell = localizeShell(document.documentElement);
+const training = await api.training();
+let language = setLanguage(await api.language());
+let layouts = await api.layouts();
+let activeLayout = layouts.preferred;
+let saving = 'قائمة محلية';
+function saveLabel(key) {
+  saving = key;
+  $('saveStatus').textContent = t(key);
+}
+function updateLanguage() {
+  translateShell();
+  const toggle = $('language');
+  toggle.lang = language === 'ar' ? 'en' : 'ar';
+  toggle.textContent = language === 'ar' ? 'EN' : 'عربي';
+  toggle.title = language === 'ar' ? 'English' : 'العربية';
+  toggle.setAttribute('aria-label', toggle.title);
+  saveLabel(saving);
+  if (!training) return;
+  document.title = t('مدار • تدريب محلي دون إرسال');
   $('server').disabled = true;
-  $('server').textContent = 'تدريب محلي';
+  $('server').textContent = t('تدريب محلي');
   $('server').classList.add('training');
   $('emptyMadar').hidden = true;
   $('cgLink').disabled = true;
-  $('cgLink').title = 'لفتح قناة الكنترول المحلي شغّل MadarPlayout.exe خارج وضع التدريب.';
-  $('cgLink').querySelector('span').textContent = 'الربط خارج التدريب';
-  say('التدريب معزول عن خادم مدار وعن مخارج البث.');
+  $('cgLink').title = t('لفتح قناة الكنترول المحلي شغّل MadarPlayout.exe خارج وضع التدريب.');
+  $('cgLink').querySelector('span').textContent = t('الربط خارج التدريب');
+  say(t('التدريب معزول عن خادم مدار وعن مخارج البث.'));
 }
+updateLanguage();
+let state = (await api.load()) || freshState();
 let selected,
   view = 'list',
   stage = { state: 'idle', muted: true },
@@ -94,29 +115,29 @@ const status = (r) =>
   live(r)
     ? ['running', modes[stage.state]]
     : r.id === job
-      ? ['prepared', 'جارٍ التجهيز']
+      ? ['prepared', t('جارٍ التجهيز')]
       : r.missing
-        ? ['bad', 'ملف مفقود']
+        ? ['bad', t('ملف مفقود')]
         : !r.src
-          ? ['bad', r.downloadable ? 'بانتظار التنزيل' : 'يحتاج ربطًا']
+          ? ['bad', r.downloadable ? t('بانتظار التنزيل') : t('يحتاج ربطًا')]
           : r.error
-            ? ['bad', 'يحتاج تهيئة']
+            ? ['bad', t('يحتاج تهيئة')]
             : r.id === stage.cueId
               ? [
                   stage.cueState === 'error' ? 'bad' : 'prepared',
-                  { ready: 'مجهّز', loading: 'جارٍ التحميل', error: 'تعذّر التجهيز' }[stage.cueState] || 'بانتظار التجهيز',
+                  { ready: t('مجهّز'), loading: t('جارٍ التحميل'), error: t('تعذّر التجهيز') }[stage.cueState] || t('بانتظار التجهيز'),
                 ]
-              : ['ready', 'متاح محليًا'];
+              : ['ready', t('متاح محليًا')];
 function persist() {
   const ticket = ++seen;
-  $('saveStatus').textContent = 'جارٍ الحفظ…';
+  saveLabel('جارٍ الحفظ…');
   api
     .save(state)
     .then((ok) => {
-      if (ticket === seen) $('saveStatus').textContent = ok ? 'محفوظ محليًا' : 'تعذّر الحفظ المحلي';
+      if (ticket === seen) saveLabel(ok ? 'محفوظ محليًا' : 'تعذّر الحفظ المحلي');
     })
     .catch(() => {
-      $('saveStatus').textContent = 'تعذّر الحفظ المحلي';
+      if (ticket === seen) saveLabel('تعذّر الحفظ المحلي');
     });
 }
 function log(text) {
@@ -125,23 +146,23 @@ function log(text) {
   persist();
 }
 async function command(cmd) {
-  if (!(await api.command(cmd))) say('تعذّر تنفيذ الأمر. تحقق من الملف وجاهزية المحرّك.');
+  if (!(await api.command(cmd))) say(t('تعذّر تنفيذ الأمر. تحقق من الملف وجاهزية المحرّك.'));
 }
 function armRow(id, direct = false) {
   const [first, ...following] = block(active(), id);
-  if (!first) return say('المادة غير جاهزة. اربط ملفًا محليًا قابلًا للقراءة.');
+  if (!first) return say(t('المادة غير جاهزة. اربط ملفًا محليًا قابلًا للقراءة.'));
   command({ type: direct ? 'switch' : 'cue', row: first, following });
 }
 function render() {
-  $('lists').innerHTML = state.lists.map((l) => option(l.id, l.title, l.id === state.activeId)).join('');
+  $('lists').innerHTML = state.lists.map((l) => option(l.id, l.defaultName ? t('قائمة التشغيل ') + '1' : l.title, l.id === state.activeId)).join('');
   const list = active(), q = $('query').value.trim(), visible = list.rows.filter(matchesSearch);
   const gaps = list.rows.filter((r) => !playable(r)).length;
   $('counts').textContent =
-    'المواد ' +
+    t('المواد ') +
     list.rows.length +
     ' · ' +
     duration(list.rows.reduce((n, r) => n + length(r), 0)) +
-    (gaps ? ' · غير جاهز ' + gaps : '');
+    (gaps ? t(' · غير جاهز ') + gaps : '');
   $('empty').hidden = list.rows.length > 0;
   $('grid').hidden = !visible.length;
   $('notFound').hidden = !list.rows.length || visible.length > 0;
@@ -155,8 +176,8 @@ function render() {
       const edit = locked(r);
       const tool =
         r.downloadable && (!r.src || r.missing)
-          ? action('fetch', 'CloudDownload', 'تنزيل من مدار')
-          : action('link', 'Link2', 'ربط ملف');
+          ? action('fetch', 'CloudDownload', t('تنزيل من مدار'))
+          : action('link', 'Link2', t('ربط ملف'));
       return (
         '<tr data-id="' +
         esc(r.id) +
@@ -184,7 +205,7 @@ function render() {
         [r.inSec, r.outSec, length(r)]
           .map((t) => '<td class="digits">' + (t === 0 || t ? duration(t, true) : '—') + '</td>')
           .join('') +
-        '<td><select aria-label="نهاية المادة ' +
+        '<td><select aria-label="' + t('نهاية المادة ') +
         (i + 1) +
         '" ' +
         (edit ? 'disabled' : '') +
@@ -199,9 +220,9 @@ function render() {
         (edit
           ? icon('LockKeyhole')
           : tool +
-            action('edit', 'Pencil', 'تعديل المادة') +
-            action('up', 'ChevronUp', 'نقل لأعلى') +
-            action('down', 'ChevronDown', 'نقل لأسفل')) +
+            action('edit', 'Pencil', t('تعديل المادة')) +
+            action('up', 'ChevronUp', t('نقل لأعلى')) +
+            action('down', 'ChevronDown', t('نقل لأسفل'))) +
         '</td></tr>'
       );
     })
@@ -222,7 +243,7 @@ function render() {
           esc(r.title) +
           '</span></button>',
       )
-      .join('') || (q ? 'لا توجد مواد مطابقة. امسح البحث لعرض جميع المصادر.' : 'أضف مواد إلى القائمة أولًا.');
+      .join('') || (q ? t('لا توجد مواد مطابقة. امسح البحث لعرض جميع المصادر.') : t('أضف مواد إلى القائمة أولًا.'));
   const options = (kind, source, label) =>
     option('', label, !source) +
     state.lists
@@ -230,8 +251,8 @@ function render() {
         l.rows.filter((r) => r.kind === kind && playable(r)).map((r) => option(r.src, r.title, r.src === source)),
       )
       .join('');
-  $('bedList').innerHTML = options('audio', state.bedSrc, 'اختر ملف صوت');
-  $('logo').innerHTML = options('image', state.overlay.logo, 'دون شعار');
+  $('bedList').innerHTML = options('audio', state.bedSrc, t('اختر ملف صوت'));
+  $('logo').innerHTML = options('image', state.overlay.logo, t('دون شعار'));
   const s = selectedRow();
   $('cue').disabled = !playable(s) || !matchesSearch(s);
   $('trim').disabled = !s || locked(s);
@@ -253,15 +274,15 @@ const preview = $('preview');
 function choose(id, scroll = false) {
   selected = id;
   const r = selectedRow();
-  $('previewTitle').textContent = r?.title || 'اختر مادة';
+  $('previewTitle').textContent = r?.title || t('اختر مادة');
   preview.pause();
   preview.removeAttribute('src');
   preview.load();
   $('still').hidden = preview.hidden = true;
   $('previewBlank').hidden = false;
   $('previewBlank').textContent = r
-    ? r.error || (!playable(r) ? 'اربط ملفًا صالحًا للمعاينة' : 'معاينة صوتية صامتة')
-    : 'اختر مادة للمعاينة';
+    ? r.error || (!playable(r) ? t('اربط ملفًا صالحًا للمعاينة') : t('معاينة صوتية صامتة'))
+    : t('اختر مادة للمعاينة');
   $('pvTime').textContent = duration(r?.inSec);
   $('scrub').disabled = $('previewPlay').disabled = !playable(r) || r.kind === 'image';
   if (playable(r)) {
@@ -284,7 +305,7 @@ function choose(id, scroll = false) {
 preview.onplay = () => ($('previewPlay').innerHTML = icon('Pause'));
 preview.onpause = () => ($('previewPlay').innerHTML = icon('Play'));
 preview.onerror = () => {
-  if (preview.getAttribute('src')) say('لا يمكن معاينة الملف. راجع ربط المادة أو تهيئتها.');
+  if (preview.getAttribute('src')) say(t('لا يمكن معاينة الملف. راجع ربط المادة أو تهيئتها.'));
 };
 preview.ontimeupdate = () => {
   const s = selectedRow();
@@ -296,7 +317,7 @@ preview.ontimeupdate = () => {
 $('previewPlay').onclick = () => {
   if (!preview.paused) return preview.pause();
   if (preview.currentTime >= selectedRow().outSec - 0.01) preview.currentTime = selectedRow().inSec;
-  preview.play().catch(() => say('تعذّرت قراءة الملف.'));
+  preview.play().catch(() => say(t('تعذّرت قراءة الملف.')));
 };
 $('scrub').oninput = () => {
   preview.currentTime = Number($('scrub').value);
@@ -307,8 +328,8 @@ function report(s) {
   const current = row(s.currentId),
     cue = row(s.cueId),
     time = current ? s.position - current.inSec : 0;
-  $('current').textContent = current?.title || 'لا توجد مادة جارية';
-  $('pgmStatus').textContent = modes[s.state] || 'الاتصال بالمحرّك منقطع';
+  $('current').textContent = current?.title || t('لا توجد مادة جارية');
+  $('pgmStatus').textContent = modes[s.state] || t('الاتصال بالمحرّك منقطع');
   $('pgm').classList.toggle('active', !!current);
   $('remaining').textContent = duration(current ? current.outSec - s.position : 0, true);
   $('remaining').classList.toggle('warn', !!current && current.outSec - s.position <= 5);
@@ -317,7 +338,7 @@ function report(s) {
   $('blank').hidden = !!s.thumbnail;
   $('confidence').hidden = !s.thumbnail;
   if (s.thumbnail) $('confidence').src = s.thumbnail;
-  $('ready').textContent = cue ? status(cue)[1] + ' · ' + cue.title : 'لا توجد مادة مجهّزة';
+  $('ready').textContent = cue ? status(cue)[1] + ' · ' + cue.title : t('لا توجد مادة مجهّزة');
   $('ready').title = $('ready').textContent;
   $('ready').classList.toggle('good', s.cueState === 'ready');
   $('take').disabled = !cue || s.cueState !== 'ready' || !s.cueToken;
@@ -330,17 +351,17 @@ function report(s) {
   $('pause').innerHTML = icon(s.state === 'paused' ? 'Play' : 'Pause');
   $('mute').innerHTML = icon(s.muted ? 'VolumeX' : 'Volume2');
   $('mute').classList.toggle('hot', s.muted);
-  $('mute').title = s.muted ? 'فتح صوت البرنامج' : 'كتم صوت البرنامج';
+  $('mute').title = s.muted ? t('فتح صوت البرنامج') : t('كتم صوت البرنامج');
   $('mute').setAttribute('aria-label', $('mute').title);
   $('stopBed').disabled = !s.mix?.bedSrc;
   $('clearOverlay').disabled = !s.mix?.overlay?.visible;
   if (s.graphicsLinked!==before.graphicsLinked) {
     $('cgLink').classList.toggle('primary',!!s.graphicsLinked);
-    $('cgLink').querySelector('span').textContent=s.graphicsLinked?'فصل الكنترول':'ربط الكنترول';
-    if(before.graphicsLinked&&!s.graphicsLinked)say('فُصلت طبقة كنترول الجرافيك.');
+    $('cgLink').querySelector('span').textContent=s.graphicsLinked?t('فصل الكنترول'):t('ربط الكنترول');
+    if(before.graphicsLinked&&!s.graphicsLinked)say(t('فُصلت طبقة كنترول الجرافيك.'));
   }
-  $('overlay').textContent = s.mix?.overlay?.visible ? 'تحديث الشارة' : 'إظهار الشارة';
-  if (s.message && s.message !== before.message) say(s.message);
+  $('overlay').textContent = s.mix?.overlay?.visible ? t('تحديث الشارة') : t('إظهار الشارة');
+  if (s.message && s.message !== before.message) say(t(s.message));
   // Follow automatic preparation only when the operator is still looking at
   // the shot just taken. Don't interrupt preview of a different clip or list.
   if (
@@ -362,7 +383,7 @@ function report(s) {
     s.taking !== before.taking
   ) {
     if (s.currentId !== before.currentId && (before.currentId || current))
-      log(current ? 'بدأ تشغيل ' + current.title : 'توقّف البرنامج');
+      log(current ? t('بدأ تشغيل ') + current.title : t('توقّف البرنامج'));
     render();
   }
 }
@@ -371,7 +392,7 @@ $('take').onpointerdown = () => {
   pressed = stage.cueToken;
 };
 $('take').onclick = (e) => {
-  if (e.detail && pressed !== stage.cueToken) return say('تغيّرت المادة المجهّزة. راجعها قبل النقل.');
+  if (e.detail && pressed !== stage.cueToken) return say(t('تغيّرت المادة المجهّزة. راجعها قبل النقل.'));
   if (stage.cueId && stage.cueToken && stage.cueState === 'ready')
     command({ type: 'take', id: stage.cueId, cueToken: stage.cueToken });
 };
@@ -403,12 +424,12 @@ $('editList').onclick = () => manageList(false);
 function manageList(add) {
   const list = active();
   dialog(
-    add ? 'قائمة جديدة' : 'إدارة قائمة التشغيل',
-    '<form class="form" id="listForm"><label>اسم القائمة<input id="name" maxlength="96" required></label><div class="line">' +
-      (!add ? btn('remove', 'Trash2', 'حذف القائمة') : '') +
-      '<span class="spacer"></span><button class="primary">حفظ</button></div></form>',
+    add ? t('قائمة جديدة') : t('إدارة قائمة التشغيل'),
+    '<form class="form" id="listForm"><label>' + t('اسم القائمة') + '<input id="name" maxlength="96" required></label><div class="line">' +
+      (!add ? btn('remove', 'Trash2', t('حذف القائمة')) : '') +
+      '<span class="spacer"></span><button class="primary">' + t('حفظ') + '</button></div></form>',
   );
-  $('name').value = add ? 'قائمة التشغيل ' + (state.lists.length + 1) : list.title;
+  $('name').value = add ? t('قائمة التشغيل ') + (state.lists.length + 1) : list.title;
   $('name').select();
   $('listForm').onsubmit = (e) => {
     e.preventDefault();
@@ -420,6 +441,7 @@ function manageList(add) {
       switchList(l.id);
     } else {
       list.title = name;
+      delete list.defaultName;
       persist();
       render();
     }
@@ -432,8 +454,8 @@ function manageList(add) {
       state.events.some((e) => e.listId === list.id);
     $('remove').onclick = () => {
       dialog(
-        'حذف القائمة؟',
-        '<p>تُحذف القائمة من الجهاز فقط. تبقى ملفات الوسائط محفوظة.</p>' + btn('confirm', 'Trash2', 'حذف ' + list.title),
+        t('حذف القائمة؟'),
+        '<p>' + t('تُحذف القائمة من الجهاز فقط. تبقى ملفات الوسائط محفوظة.') + '</p>' + btn('confirm', 'Trash2', t('حذف ') + list.title),
       );
       $('confirm').onclick = () => {
         if (list.rows.some((r) => locked(r) || r.id === stage.cueId)) return;
@@ -456,7 +478,7 @@ function inspectFile(file) {
       const duration = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
       el.removeAttribute('src');
       if (!image) el.load();
-      resolve({ ...file, duration, error: duration ? '' : 'تعذّرت قراءة الملف. اختر تعديل المادة ثم تهيئة.' });
+      resolve({ ...file, duration, error: duration ? '' : t('تعذّرت قراءة الملف. اختر تعديل المادة ثم تهيئة.') });
     }
     el.onerror = () => done(0);
     if (image) el.onload = () => done(5);
@@ -481,21 +503,21 @@ function linkSlot(row, info) {
 // Only operator-picked files can be linked. The rundown has no path, session,
 // download or scheduling authority, even if it also contains graphics or text.
 $('localList').onclick = $('emptyRundown').onclick = () => {
-  if (importing || job) return say('انتظر اكتمال العملية الحالية.');
-  dialog('استيراد نشرة محلية',
-    '<form class="form" id="localForm"><label>ملف النشرة<input type="file" id="manifest" accept=".json" required></label>' +
-    '<small>اختر ملف JSON. للتجربة افتح studio.madar.json من مجلد Demo.</small>' +
+  if (importing || job) return say(t('انتظر اكتمال العملية الحالية.'));
+  dialog(t('استيراد نشرة محلية'),
+    '<form class="form" id="localForm"><label>' + t('ملف النشرة') + '<input type="file" id="manifest" accept=".json" required></label>' +
+    '<small>' + t('اختر ملف JSON. للتجربة افتح studio.madar.json من مجلد Demo.') + '</small>' +
     '<div id="localReview" hidden><strong id="localSummary"></strong>' +
-    '<p id="localInfo"></p>' + btn('pickMedia','FolderOpen','اختيار وسائط النشرة') +
-    '<p>تُفتح قائمة مستقلة دون تشغيل. تبقى المواد الناقصة في ترتيبها حتى تربطها يدويًا.</p>' +
-    '<button class="primary">استيراد القائمة</button></div></form>');
+    '<p id="localInfo"></p>' + btn('pickMedia','FolderOpen',t('اختيار وسائط النشرة')) +
+    '<p>' + t('تُفتح قائمة مستقلة دون تشغيل. تبقى المواد الناقصة في ترتيبها حتى تربطها يدويًا.') + '</p>' +
+    '<button class="primary">' + t('استيراد القائمة') + '</button></div></form>');
   const form = $('localForm'), input = $('manifest');
   let draft, reading = false;
   const here = () => form.isConnected && modal.open;
   function review() {
     const ready = draft.rows.filter(playable).length;
-    $('localSummary').textContent = draft.title + ' · ' + draft.rows.length + ' مواد';
-    $('localInfo').textContent = 'جاهز ' + ready + ' · يحتاج مراجعة ' + (draft.rows.length - ready);
+    $('localSummary').textContent = draft.title + ' · ' + draft.rows.length + t(' مواد');
+    $('localInfo').textContent = t('جاهز ') + ready + t(' · يحتاج مراجعة ') + (draft.rows.length - ready);
     $('localReview').hidden = false;
   }
   input.onchange = async () => {
@@ -504,7 +526,7 @@ $('localList').onclick = $('emptyRundown').onclick = () => {
     $('localReview').hidden = true;
     const file = input.files[0];
     if (!file) return;
-    if (file.size > 4 * 1024 * 1024) return problem('حجم ملف النشرة يتجاوز ٤ ميغابايت.');
+    if (file.size > 4 * 1024 * 1024) return problem(t('حجم ملف النشرة يتجاوز ٤ ميغابايت.'));
     try {
       const data = parseRundown(await file.text());
       if (!here() || input.files[0] !== file) return;
@@ -513,7 +535,7 @@ $('localList').onclick = $('emptyRundown').onclick = () => {
       })));
       review();
     } catch (error) {
-      if (here() && input.files[0] === file) problem(error.message || 'تعذّرت قراءة النشرة.');
+      if (here() && input.files[0] === file) problem(t(error.message) || t('تعذّرت قراءة النشرة.'));
     }
   };
   $('pickMedia').onclick = async () => {
@@ -536,16 +558,16 @@ $('localList').onclick = $('emptyRundown').onclick = () => {
         if (f === null) ambiguous = true;
         if (!f || f.kind !== row.kind) continue;
         if (!inspected.has(f.src)) {
-          $('localInfo').textContent = 'فحص ' + f.title;
+          $('localInfo').textContent = t('فحص ') + f.title;
           inspected.set(f.src, await inspectFile(f));
           if (!here()) return;
         }
         Object.assign(row, linkSlot(row, inspected.get(f.src)));
       }
       review();
-      problem(ambiguous ? 'تكرّر اسم ملف في اختيارك. اختر نسخة واحدة فقط للربط.' : '');
+      problem(ambiguous ? t('تكرّر اسم ملف في اختيارك. اختر نسخة واحدة فقط للربط.') : '');
     } catch {
-      if (here()) problem('تعذّر فحص الوسائط. أعد اختيار الملفات المحلية.');
+      if (here()) problem(t('تعذّر فحص الوسائط. أعد اختيار الملفات المحلية.'));
     } finally {
       reading = input.disabled = false;
       controls.forEach(b => b.disabled = false);
@@ -558,19 +580,19 @@ $('localList').onclick = $('emptyRundown').onclick = () => {
     switchList(draft.id);
     showView('list');
     modal.close();
-    say('استُوردت النشرة محليًا. راجع المواد قبل التجهيز.');
+    say(t('استُوردت النشرة محليًا. راجع المواد قبل التجهيز.'));
   };
 };
 async function insert(files, target) {
   const list = active();
   if (importing || heldList() || !files?.length || job)
-    return say('تعذّرت الإضافة. تحقق من الملفات أو أوقف الجدولة أولًا.');
-  if (target && files.length !== 1) return say('اختر ملفًا واحدًا للربط.');
+    return say(t('تعذّرت الإضافة. تحقق من الملفات أو أوقف الجدولة أولًا.'));
+  if (target && files.length !== 1) return say(t('اختر ملفًا واحدًا للربط.'));
   importing = true;
   let first;
   try {
     for (const [i, file] of files.entries()) {
-      say('قراءة ' + (i + 1) + ' من ' + files.length + ' · ' + file.title);
+      say(t('قراءة ') + (i + 1) + t(' من ') + files.length + ' · ' + file.title);
       const info = await inspectFile(file);
       if (
         !state.lists.includes(list) ||
@@ -596,7 +618,7 @@ async function insert(files, target) {
         $('query').value = '';
         choose(first.id, true);
       }
-      say(first.error || 'تمت الإضافة محليًا. جهّز المادة ثم انقلها للبرنامج.');
+      say(first.error || t('تمت الإضافة محليًا. جهّز المادة ثم انقلها للبرنامج.'));
     }
   } finally {
     importing = false;
@@ -683,30 +705,30 @@ function editRow(r) {
     Number(value) +
     '" required></label>';
   dialog(
-    'تعديل المادة',
-    '<form class="form" id="editor"><label>اسم المادة<input required maxlength="180" id="rowName"></label>' +
+    t('تعديل المادة'),
+    '<form class="form" id="editor"><label>' + t('اسم المادة') + '<input required maxlength="180" id="rowName"></label>' +
       (valid
         ? '<div class="line">' +
-          (image ? '' : field('inPoint', 'الدخول بالثواني', r.inSec)) +
-          field('outPoint', image ? 'مدة الصورة بالثواني' : 'الخروج بالثواني', r.outSec) +
+          (image ? '' : field('inPoint', t('الدخول بالثواني'), r.inSec)) +
+          field('outPoint', image ? t('مدة الصورة بالثواني') : t('الخروج بالثواني'), r.outSec) +
           '</div>' +
           (image
             ? ''
-            : '<small>طول الملف ' +
+            : '<small>' + t('طول الملف ') +
               duration(r.duration, true) +
               '</small>' +
               (r.id === selected
                 ? '<div class="line">' +
-                  btn('markIn', 'Scissors', 'الدخول عند المؤشر') +
-                  btn('markOut', 'Scissors', 'الخروج عند المؤشر') +
+                  btn('markIn', 'Scissors', t('الدخول عند المؤشر')) +
+                  btn('markOut', 'Scissors', t('الخروج عند المؤشر')) +
                   '</div>'
                 : ''))
-        : '<p>' + esc(r.error || 'اربط الملف أو نزّله لتعديل المدة.') + '</p>') +
+        : '<p>' + esc(r.error || t('اربط الملف أو نزّله لتعديل المدة.')) + '</p>') +
       '<div class="line">' +
-      btn('deleteRow', 'Trash2', 'إزالة الصف') +
-      btn('replace', 'Link2', 'ربط ملف') +
-      (r.src && !image && !r.missing ? btn('prepare', 'RefreshCw', 'تهيئة') : '') +
-      '<span class="spacer"></span><button class="primary">حفظ</button></div></form>',
+      btn('deleteRow', 'Trash2', t('إزالة الصف')) +
+      btn('replace', 'Link2', t('ربط ملف')) +
+      (r.src && !image && !r.missing ? btn('prepare', 'RefreshCw', t('تهيئة')) : '') +
+      '<span class="spacer"></span><button class="primary">' + t('حفظ') + '</button></div></form>',
   );
   $('rowName').value = r.title;
   if ($('markIn'))
@@ -719,13 +741,13 @@ function editRow(r) {
       };
   $('editor').onsubmit = (e) => {
     e.preventDefault();
-    if (locked(r)) return problem('أصبحت المادة قيد التشغيل أو الجدولة.');
-    if (!$('rowName').value.trim()) return problem('اكتب اسم المادة.');
+    if (locked(r)) return problem(t('أصبحت المادة قيد التشغيل أو الجدولة.'));
+    if (!$('rowName').value.trim()) return problem(t('اكتب اسم المادة.'));
     if (valid) {
       const start = image ? 0 : Number($('inPoint').value),
         end = Number($('outPoint').value);
       if (start < 0 || end - start < 0.04 || end > (image ? 86400 : r.duration))
-        return problem('راجع نقاط القص وطول المادة.');
+        return problem(t('راجع نقاط القص وطول المادة.'));
       r.inSec = start;
       r.outSec = end;
       if (image) r.duration = end;
@@ -744,7 +766,7 @@ function editRow(r) {
     }
   };
   $('deleteRow').onclick = () => {
-    if (locked(r)) return problem('المادة محجوزة للتشغيل.');
+    if (locked(r)) return problem(t('المادة محجوزة للتشغيل.'));
     unlinkCue(r);
     const list = active();
     list.rows = list.rows.filter((m) => m !== r);
@@ -752,7 +774,7 @@ function editRow(r) {
     modal.close();
     change();
     choose(list.rows[0]?.id);
-    say('أزيل الصف من القائمة. بقي الملف على الجهاز.');
+    say(t('أزيل الصف من القائمة. بقي الملف على الجهاز.'));
   };
   if ($('prepare'))
     $('prepare').onclick = () => {
@@ -764,7 +786,7 @@ function editRow(r) {
 api.onCache((s) => {
   if (s.id !== job) return;
   say(
-    'تجهيز ' +
+    t('جارٍ التجهيز') + ' ' +
       titleOf(row(job)) +
       ' · ' +
       (s.seconds != null
@@ -784,7 +806,7 @@ $('downloads').onclick = () =>
     'fetch',
   );
 async function prepare(items, action) {
-  if (job || importing) return say('انتظر اكتمال العملية الحالية.');
+  if (job || importing) return say(t('انتظر اكتمال العملية الحالية.'));
   stopped = false;
   let success = 0,
     failure = '';
@@ -794,17 +816,17 @@ async function prepare(items, action) {
       const owner = state.lists.find((l) => l.rows.includes(r));
       job = r.id;
       $('cancelJob').hidden = false;
-      say('تجهيز ' + r.title + '…');
+      say(t('جارٍ التجهيز') + ' ' + r.title + '…');
       render();
       const result = await api.cache({ action, id: r.id, src: r.src, source: r.source });
       if (!result.ok) {
-        failure = result.error;
+        failure = t(result.error);
         break;
       }
       const info = await inspectFile(result.item);
       if (stopped || stage.currentId === r.id || row(r.id) !== r) break;
       if (info.error && playable(r)) {
-        failure = 'فشلت تهيئة الملف. بقيت النسخة السابقة.';
+        failure = t('فشلت تهيئة الملف. بقيت النسخة السابقة.');
         break;
       }
       const was = playable(r),
@@ -822,33 +844,33 @@ async function prepare(items, action) {
       if (selected === r.id) choose(r.id);
     }
   } catch {
-    failure = 'تعذّر تجهيز الملف محليًا. راجع مساحة القرص.';
+    failure = t('تعذّر تجهيز الملف محليًا. راجع مساحة القرص.');
   } finally {
     job = '';
     $('cancelJob').hidden = true;
     render();
     say(
-      (stopped ? 'توقف التجهيز. ' : '') +
-        'جاهز ' +
+      (stopped ? t('توقف التجهيز. ') : '') +
+        t('جاهز ') +
         success +
-        ' من ' +
+        t(' من ') +
         items.length +
         ' · ' +
-        (failure || 'تحقق من المعاينة قبل التشغيل.'),
+        (failure || t('تحقق من المعاينة قبل التشغيل.')),
     );
   }
 }
 let origin = 'https://aqwork.tech',
   lastQuery = { kind: 'bulletin', date: localDate().slice(0, 10) };
 function connection() {
-  if (job) return say('انتظر اكتمال تجهيز المادة قبل تغيير الاتصال.');
+  if (job) return say(t('انتظر اكتمال تجهيز المادة قبل تغيير الاتصال.'));
   if (connected) return catalog();
   dialog(
-    'الاتصال بمدار',
-    '<form id="login" class="form" autocomplete="off"><label>عنوان خادم المؤسسة<input dir="ltr" id="origin" type="url" required></label>' +
-      '<label>اسم المستخدم أو البريد<input id="username" required></label><label>كلمة المرور<input type="password" dir="ltr" id="password" required></label>' +
-      '<label>رمز التحقق عند تفعيله<input dir="ltr" id="otp" inputmode="numeric" autocomplete="one-time-code"></label>' +
-      '<small>تحقق من عنوان المؤسسة قبل الدخول. لا تُحفظ كلمة المرور أو الجلسة على القرص.</small><button class="primary">دخول واستعراض القوائم</button></form>',
+    t('الاتصال بمدار'),
+    '<form id="login" class="form" autocomplete="off"><label>' + t('عنوان خادم المؤسسة') + '<input dir="ltr" id="origin" type="url" required></label>' +
+      '<label>' + t('اسم المستخدم أو البريد') + '<input id="username" required></label><label>' + t('كلمة المرور') + '<input type="password" dir="ltr" id="password" required></label>' +
+      '<label>' + t('رمز التحقق عند تفعيله') + '<input dir="ltr" id="otp" inputmode="numeric" autocomplete="one-time-code"></label>' +
+      '<small>' + t('تحقق من عنوان المؤسسة قبل الدخول. لا تُحفظ كلمة المرور أو الجلسة على القرص.') + '</small><button class="primary">' + t('دخول واستعراض القوائم') + '</button></form>',
   );
   $('origin').value = origin;
   $('login').onsubmit = async (e) => {
@@ -872,43 +894,43 @@ async function submit(form, action, params, success) {
   const button = form.querySelector('button.primary');
   if (button.disabled) return;
   button.disabled = true;
-  problem('جارٍ الاتصال…');
+  problem(t('جارٍ الاتصال…'));
   try {
     const res = await api.madar(action, params);
     if (!modal.open || !form.isConnected) {
       if (action === 'login' && res.ok) await api.madar('logout');
       return;
     }
-    if (!res.ok) return problem(res.error || 'تعذر استرداد البيانات.');
+    if (!res.ok) return problem(t(res.error) || t('تعذر استرداد البيانات.'));
     problem('');
     success(res);
   } catch {
-    if (form.isConnected) problem('تعذّر الاتصال بمدار. راجع الشبكة وحاول من جديد.');
+    if (form.isConnected) problem(t('تعذّر الاتصال بمدار. راجع الشبكة وحاول من جديد.'));
   } finally {
     button.disabled = false;
   }
 }
 function catalog() {
   dialog(
-    'استيراد قائمة من مدار',
+    t('استيراد قائمة من مدار'),
     '<div class="line"><bdi class="clip" dir="ltr">' +
       esc(origin) +
       '</bdi><span class="spacer"></span>' +
-      btn('logout', 'Unplug', 'خروج') +
+      btn('logout', 'Unplug', t('خروج')) +
       '</div>' +
-      '<form id="catalog" class="form"><div class="line"><label>المحتوى<select id="kind">' +
-      option('bulletin', 'نشرة أخبار', lastQuery.kind === 'bulletin') +
-      option('episode', 'حلقة برنامج', lastQuery.kind === 'episode') +
+      '<form id="catalog" class="form"><div class="line"><label>' + t('المحتوى') + '<select id="kind">' +
+      option('bulletin', t('نشرة أخبار'), lastQuery.kind === 'bulletin') +
+      option('episode', t('حلقة برنامج'), lastQuery.kind === 'episode') +
       '</select></label>' +
-      '<label>التاريخ<input type="date" required id="date" value="' +
+      '<label>' + t('التاريخ') + '<input type="date" required id="date" value="' +
       lastQuery.date +
-      '"></label></div><button class="primary">عرض القوائم</button></form><div id="found"></div>',
+      '"></label></div><button class="primary">' + t('عرض القوائم') + '</button></form><div id="found"></div>',
   );
   $('logout').onclick = async () => {
     connected = false;
     modal.close();
     await api.madar('logout');
-    say('انتهت الجلسة. بقيت القوائم والملفات المحلية على الجهاز.');
+    say(t('انتهت الجلسة. بقيت القوائم والملفات المحلية على الجهاز.'));
   };
   $('catalog').onchange = () => $('found').replaceChildren();
   $('catalog').onsubmit = (e) => {
@@ -918,12 +940,12 @@ function catalog() {
     submit(e.target, 'catalog', query, ({ items }) => {
       if (query.kind !== $('kind').value || query.date !== $('date').value) return;
       lastQuery = query;
-      if (!items.length) return problem('لا توجد قوائم متاحة لهذا التاريخ ضمن صلاحياتك.');
+      if (!items.length) return problem(t('لا توجد قوائم متاحة لهذا التاريخ ضمن صلاحياتك.'));
       $('found').innerHTML =
-        '<form id="importForm" class="form"><label>القائمة<select id="pick">' +
+        '<form id="importForm" class="form"><label>' + t('القائمة') + '<select id="pick">' +
         items.map((i) => option(i.id, i.time + ' · ' + i.title, false)).join('') +
         '</select></label>' +
-        '<small>ينشئ الاستيراد قائمة مستقلة. اختر «تجهيز الناقص» لتنزيل الوسائط المتاحة محليًا.</small><button class="primary">استيراد قائمة جديدة</button></form>';
+        '<small>' + t('ينشئ الاستيراد قائمة مستقلة. اختر «تجهيز الناقص» لتنزيل الوسائط المتاحة محليًا.') + '</small><button class="primary">' + t('استيراد قائمة جديدة') + '</button></form>';
       $('importForm').onsubmit = (event) => {
         event.preventDefault();
         const { id, version } = items.find((i) => i.id === $('pick').value);
@@ -934,7 +956,7 @@ function catalog() {
           showView('list');
           switchList(list.id);
           modal.close();
-          say('استُوردت ' + list.rows.length + ' مادة. جهّز ملفات القائمة أو اربط ملفات محلية.');
+          say(t('استُوردت ') + list.rows.length + t(' مادة. جهّز ملفات القائمة أو اربط ملفات محلية.'));
         });
       };
     });
@@ -963,7 +985,7 @@ $('bedList').onchange = () => {
   persist();
 };
 $('playBed').onclick = () =>
-  $('bedList').value ? command({ type: 'bed', src: $('bedList').value }) : say('أضف ملفًا صوتيًا واختره من القائمة.');
+  $('bedList').value ? command({ type: 'bed', src: $('bedList').value }) : say(t('أضف ملفًا صوتيًا واختره من القائمة.'));
 $('stopBed').onclick = () => command({ type: 'bed', src: '' });
 function levels() {
   $('mainValue').textContent = $('master').value + '%';
@@ -985,17 +1007,17 @@ $('headline').oninput =
     };
 $('overlay').onclick = () => {
   if (!$('headline').value.trim() && !$('subtitle').value.trim() && !$('logo').value)
-    return say('أضف نصًا أو شعارًا أولًا.');
+    return say(t('أضف نصًا أو شعارًا أولًا.'));
   command({ type: 'overlay', ...state.overlay, logo: $('logo').value, visible: true });
 };
 $('clearOverlay').onclick = () => command({ type: 'overlay', title: '', subtitle: '', logo: '', visible: false });
 $('cgLink').onclick = async () => {
   if(stage.graphicsLinked)return api.graphics(null);
-  if(await api.training())return say('الربط متاح في وضع التشغيل العادي فقط.');
-  dialog('كنترول الجرافيك على هذا الجهاز',
-    '<form class="form" id="cgForm"><label>عنوان الخرج الشفاف<input id="cgAddress" type="password" dir="ltr" required autocomplete="off" placeholder="http://127.0.0.1:…"></label>'+
-    '<p>انسخ رابط المتصفح المحلي من كنترول الجرافيك. سيظهر ما يعرضه الكنترول فوق صورة البرنامج فور الربط. يُفصل عند إيقاف الكل.</p>'+
-    '<button class="primary">ربط بالبرنامج</button></form>');
+  if(await api.training())return say(t('الربط متاح في وضع التشغيل العادي فقط.'));
+  dialog(t('كنترول الجرافيك على هذا الجهاز'),
+    '<form class="form" id="cgForm"><label>' + t('عنوان الخرج الشفاف') + '<input id="cgAddress" type="password" dir="ltr" required autocomplete="off" placeholder="http://127.0.0.1:…"></label>'+
+    '<p>' + t('انسخ رابط المتصفح المحلي من كنترول الجرافيك. سيظهر ما يعرضه الكنترول فوق صورة البرنامج فور الربط. يُفصل عند إيقاف الكل.') + '</p>'+
+    '<button class="primary">' + t('ربط بالبرنامج') + '</button></form>');
   $('cgForm').onsubmit = async e => {
     e.preventDefault();
     const form=e.target,button=form.querySelector('button');
@@ -1008,21 +1030,21 @@ $('cgLink').onclick = async () => {
     const ok=await pending.catch(()=>false);
     modal.removeEventListener('close',cancel);
     if(!form.isConnected||!modal.open)return;
-    if(ok){modal.close();say('ارتبطت طبقة الكنترول المحلي.');}
-    else {button.disabled=false;problem('تعذّر قراءة الخرج. شغّل الخرج الشفاف وانسخ رابط الجلسة الحالية.');}
+    if(ok){modal.close();say(t('ارتبطت طبقة الكنترول المحلي.'));}
+    else {button.disabled=false;problem(t('تعذّر قراءة الخرج. شغّل الخرج الشفاف وانسخ رابط الجلسة الحالية.'));}
   };
 };
 const outcomes = {
-  sent: 'أُرسل إلى المحرك',
-  busy: 'تخطي لحماية البرنامج',
-  late: 'فات الموعد',
-  rejected: 'تعذّر الإرسال',
-  offline: 'المحرك غير متصل',
+  get sent() {return t('أُرسل إلى المحرك');},
+  get busy() {return t('تخطي لحماية البرنامج');},
+  get late() {return t('فات الموعد');},
+  get rejected() {return t('تعذّر الإرسال');},
+  get offline() {return t('المحرك غير متصل');},
 };
 $('zone').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
 function renderPlan() {
   $('armed').textContent = plan.armed ? ' ●' : '';
-  $('arm').textContent = plan.armed ? 'إيقاف الجدولة' : 'تفعيل الجدولة';
+  $('arm').textContent = plan.armed ? t('إيقاف الجدولة') : t('تفعيل الجدولة');
   $('arm').disabled = !plan.armed && (!state.events.some((e) => e.at > Date.now()) || !!job || importing);
   $('addEvent').disabled = plan.armed || !active().rows.some(playable);
   $('events').innerHTML =
@@ -1034,12 +1056,12 @@ function renderPlan() {
         const text = result
           ? outcomes[result.result]
           : e.at <= Date.now()
-            ? 'موعد سابق'
+            ? t('موعد سابق')
             : !playable(r)
-              ? 'غير جاهز'
+              ? t('غير جاهز')
               : plan.armed
-                ? 'مُفعّل'
-                : 'غير مفعّل';
+                ? t('مُفعّل')
+                : t('غير مفعّل');
         return (
           '<div class="line"><span dir="ltr" class="digits">' +
           dt(e.at) +
@@ -1049,48 +1071,48 @@ function renderPlan() {
           esc(r?.title) +
           '</span>' +
           '<span class="spacer"></span><small>' +
-          (e.policy === 'cut' ? 'قطع في الموعد' : 'حماية الجاري') +
+          (e.policy === 'cut' ? t('قطع في الموعد') : t('حماية الجاري')) +
           '</small><b>' +
           text +
           '</b>' +
           '<button data-remove="' +
           esc(e.id) +
-          '" title="إزالة الموعد" aria-label="إزالة الموعد" ' +
+          '" title="' + t('إزالة الموعد') + '" aria-label="' + t('إزالة الموعد') + '" ' +
           (plan.armed ? 'disabled' : '') +
           '>' +
           icon('Trash2') +
           '</button></div>'
         );
       })
-      .join('') || '<p>اختر قائمة جاهزة وحدّد موعد بدء أول مادة منها.</p>';
+      .join('') || '<p>' + t('اختر قائمة جاهزة وحدّد موعد بدء أول مادة منها.') + '</p>';
 }
 $('addEvent').onclick = () => {
   const list = active();
   dialog(
-    'موعد تشغيل جديد',
-    '<form id="eventForm" class="form"><label>بدء التشغيل من<select id="first">' +
+    t('موعد تشغيل جديد'),
+    '<form id="eventForm" class="form"><label>' + t('بدء التشغيل من') + '<select id="first">' +
       list.rows
         .filter(playable)
         .map((r) => option(r.id, r.title, selected === r.id))
         .join('') +
       '</select></label>' +
-      '<label>توقيت الجهاز · ' +
+      '<label>' + t('توقيت الجهاز · ') +
       esc($('zone').textContent) +
       '<input id="when" type="datetime-local" step="1" dir="ltr" value="' +
       localDate(Date.now() + 60000).slice(0, 19) +
       '" required></label>' +
-      '<label>عند وجود مادة قيد التشغيل<select id="policy">' +
-      option('protect', 'تخطّي الموعد وحماية المادة الجارية', true) +
-      option('cut', 'قطع المادة الجارية وبدء الجديدة', false) +
+      '<label>' + t('عند وجود مادة قيد التشغيل') + '<select id="policy">' +
+      option('protect', t('تخطّي الموعد وحماية المادة الجارية'), true) +
+      option('cut', t('قطع المادة الجارية وبدء الجديدة'), false) +
       '</select></label>' +
-      '<button class="primary">إضافة الموعد</button></form>',
+      '<button class="primary">' + t('إضافة الموعد') + '</button></form>',
   );
   $('eventForm').onsubmit = (e) => {
     e.preventDefault();
     const at = Date.parse($('when').value);
     if (!Number.isFinite(at) || at <= Date.now() || at > Date.now() + 366 * 86400000)
-      return problem('حدّد موعدًا قادمًا خلال عام.');
-    if (state.events.some((ev) => Math.abs(ev.at - at) < 1000)) return problem('يوجد موعد آخر في الثانية نفسها.');
+      return problem(t('حدّد موعدًا قادمًا خلال عام.'));
+    if (state.events.some((ev) => Math.abs(ev.at - at) < 1000)) return problem(t('يوجد موعد آخر في الثانية نفسها.'));
     state.events.push({
       id: crypto.randomUUID(),
       listId: list.id,
@@ -1133,10 +1155,10 @@ $('arm').onclick = async () => {
             e.rows.at(-1).id !== state.lists.find((l) => l.id === e.listId).rows.at(-1)?.id),
       )
     )
-      return say('توجد فجوة في القائمة. جهّز المواد أولًا.');
+      return say(t('توجد فجوة في القائمة. جهّز المواد أولًا.'));
     await api.schedule({ armed: true, events });
   } catch {
-    say('تعذر تفعيل الجدول. راجع المواعيد والملفات والحد الأقصى 100 موعد و500 مادة لكل موعد.');
+    say(t('تعذر تفعيل الجدول. راجع المواعيد والملفات والحد الأقصى 100 موعد و500 مادة لكل موعد.'));
   }
 };
 api.onSchedule((s) => {
@@ -1152,32 +1174,32 @@ api.onSchedule((s) => {
   render();
 });
 
-const routeNames = { test: 'اختبار محلي', ndiTest:'NDI · اختبار', ndi: 'NDI', srt: 'SRT', decklink: 'DeckLink SDI' };
+const routeNames = { get test() {return t('اختبار محلي');}, get ndiTest(){return t('NDI · اختبار');}, ndi: 'NDI', srt: 'SRT', decklink: 'DeckLink SDI' };
 function wire(s) {
   const before = output.state;
   output = s;
   const running = ['starting', 'sending'].includes(s.state);
   $('wire').textContent = running
     ? routeNames[s.mode] + (s.state === 'starting' ? ' …' : ' · ' + s.frames)
-    : 'خرج محلي';
+    : t('خرج محلي');
   $('routes').classList.toggle('hot', running && s.mode !== 'test');
   if ($('routeStatus')) {
     $('routeStatus').textContent = running
-      ? routeNames[s.mode] + (s.state === 'starting' ? ' · انتظار الصورة' : ' · ' + s.frames + ' إطارًا في المرسل')
-      : s.message || 'لا يوجد إرسال';
+      ? routeNames[s.mode] + (s.state === 'starting' ? t(' · انتظار الصورة') : ' · ' + s.frames + t(' إطارًا في المرسل'))
+      : t(s.message) || t('لا يوجد إرسال');
     $('routeForm').hidden = running;
     $('endRoute').hidden = !running;
   }
-  if (s.message) say(s.message);
+  if (s.message) say(t(s.message));
   if (s.state !== before && s.state !== 'starting')
-    log(s.message || (running ? 'بدأ المرسل · ' + routeNames[s.mode] : 'توقّف المرسل'));
+    log(s.message || (running ? t('بدأ المرسل · ') + routeNames[s.mode] : t('توقّف المرسل')));
 }
 $('routes').onclick = async () => {
   dialog(
-    'توجيه خرج البرنامج',
+    t('توجيه خرج البرنامج'),
     '<p>1920 × 1080 · 25p · Stereo 48 kHz</p><div id="routeStatus"></div>' +
-      btn('endRoute', 'CircleStop', 'إيقاف المرسل') +
-      '<form class="form" id="routeForm"><p>جارٍ فحص المتطلبات…</p></form>',
+      btn('endRoute', 'CircleStop', t('إيقاف المرسل')) +
+      '<form class="form" id="routeForm"><p>' + t('جارٍ فحص المتطلبات…') + '</p></form>',
   );
   const form = $('routeForm');
   $('endRoute').onclick = () => api.transport({ action: 'stop' });
@@ -1185,11 +1207,11 @@ $('routes').onclick = async () => {
   const caps = await api.transport({ action: 'inspect' });
   if (!form.isConnected) return;
   if (!caps.ffmpeg) {
-    form.textContent = 'لم نجد FFmpeg. افتح «المتطلبات» للتحقق من التثبيت.';
+    form.textContent = t('لم نجد FFmpeg. افتح «المتطلبات» للتحقق من التثبيت.');
     return;
   }
   form.innerHTML =
-    '<label>المخرج<select id="dest">' +
+    '<label>' + t('المخرج') + '<select id="dest">' +
     Object.entries(routeNames)
       .map(([id, n]) => {
         const available = id === 'test' || (id === 'decklink' ? caps.devices.length : caps[id==='ndiTest'?'ndi':id]);
@@ -1200,28 +1222,28 @@ $('routes').onclick = async () => {
           (available ? '' : 'disabled') +
           '>' +
           n +
-          (available ? '' : ' · غير متاح') +
+          (available ? '' : t(' · غير متاح')) +
           '</option>'
         );
       })
       .join('') +
     '</select></label>' +
-    '<div class="line" id="caller" hidden><label>IPv4<input id="host" dir="ltr" placeholder="عنوان المستقبل"></label><label>المنفذ<input id="port" type="number" dir="ltr" value="9000" min="1" max="65535"></label></div>' +
-    '<select id="device" hidden aria-label="بطاقة الإخراج">' +
+    '<div class="line" id="caller" hidden><label>IPv4<input id="host" dir="ltr" placeholder="' + t('عنوان المستقبل') + '"></label><label>' + t('المنفذ') + '<input id="port" type="number" dir="ltr" value="9000" min="1" max="65535"></label></div>' +
+    '<select id="device" hidden aria-label="' + t('بطاقة الإخراج') + '">' +
     caps.devices.map((d) => option(d, d, false)).join('') +
-    '</select><p id="info"></p><button id="send" class="primary">بدء الاختبار</button>';
+    '</select><p id="info"></p><button id="send" class="primary">' + t('بدء الاختبار') + '</button>';
   $('dest').onchange = () => {
     const d = $('dest').value;
     $('caller').hidden = d !== 'srt';
     $('device').hidden = d !== 'decklink';
     $('info').textContent = {
-      test: 'فك الصورة والصوت محليًا دون إرسال أو حفظ ملف.',
-      srt: 'SRT Caller غير مشفّر. استخدمه داخل شبكة موثوقة فقط.',
-      ndi: 'سيظهر المصدر على شبكة الاستوديو.',
-      ndiTest: 'مصدر مستقل باسم Madar TEST 105 في مجموعة MadarTEST105. يظهر على الشبكة ويتوقف تلقائيًا خلال أربع دقائق.',
-      decklink: 'تأكّد من تخصيص البطاقة وإعداد نمط 1080p25.',
+      test: t('فك الصورة والصوت محليًا دون إرسال أو حفظ ملف.'),
+      srt: t('SRT Caller غير مشفّر. استخدمه داخل شبكة موثوقة فقط.'),
+      ndi: t('سيظهر المصدر على شبكة الاستوديو.'),
+      ndiTest: t('مصدر مستقل باسم Madar TEST 105 في مجموعة MadarTEST105. يظهر على الشبكة ويتوقف تلقائيًا خلال أربع دقائق.'),
+      decklink: t('تأكّد من تخصيص البطاقة وإعداد نمط 1080p25.'),
     }[d];
-    $('send').textContent = d === 'test' ? 'بدء الاختبار المحلي' : 'بدء الإرسال عبر ' + routeNames[d];
+    $('send').textContent = d === 'test' ? t('بدء الاختبار المحلي') : t('بدء الإرسال عبر ') + routeNames[d];
   };
   $('dest').onchange();
   form.onsubmit = async (e) => {
@@ -1241,26 +1263,26 @@ $('routes').onclick = async () => {
         }),
       );
     } catch {
-      problem('راجع عنوان المستقبل والمنفذ والمخرج المطلوب.');
+      problem(t('راجع عنوان المستقبل والمنفذ والمخرج المطلوب.'));
     } finally {
       b.disabled = false;
     }
   };
 };
 $('settings').onclick = async () => {
-  if (!(await api.setup())) say('شغّل MadarSetup.exe من مجلد التطبيق وافحص المتطلبات.');
+  if (!(await api.setup())) say(t('شغّل MadarSetup.exe من مجلد التطبيق وافحص المتطلبات.'));
 };
 $('logBtn').onclick = () =>
   dialog(
-    'آخر عمليات التشغيل',
+    t('آخر عمليات التشغيل'),
     state.log
       .map((e) => '<div class="entry"><bdi class="digits">' + dt(e.time) + '</bdi> · ' + esc(e.text) + '</div>')
-      .join('') || 'لم يبدأ التشغيل بعد.',
+      .join('') || t('لم يبدأ التشغيل بعد.'),
   );
 $('shortcuts').onclick = () =>
   dialog(
-    'اختصارات لوحة المفاتيح',
-    '<p>↑ و ↓ لاختيار مادة · Enter لتجهيزها</p><p>F9 لنقل المادة المجهّزة إلى البرنامج · مسافة لإيقاف مؤقت أو استئناف</p><p>Ctrl + O لإضافة ملفات · Ctrl + F للبحث · Ctrl + Shift + X لإيقاف الكل وإلغاء الجدولة</p>',
+    t('اختصارات لوحة المفاتيح'),
+    '<p>' + t('↑ و ↓ لاختيار مادة · Enter لتجهيزها') + '</p><p>' + t('F9 لنقل المادة المجهّزة إلى البرنامج · مسافة لإيقاف مؤقت أو استئناف') + '</p><p>' + t('Ctrl + O لإضافة ملفات · Ctrl + F للبحث · Ctrl + Shift + X لإيقاف الكل وإلغاء الجدولة') + '</p>',
   );
 document.addEventListener('keydown', (e) => {
   if (e.repeat || modal.open || e.altKey || e.metaKey || e.target.closest('input,textarea,select,[contenteditable]'))
@@ -1287,8 +1309,9 @@ const clock = () => {
 setInterval(clock, 500);
 clock();
 levels();
-$('saveStatus').textContent = 'قائمة محلية';
+saveLabel('قائمة محلية');
 choose(active().rows[0]?.id);
+applyLayout(resolveLayout(layouts));
 api.onTransport(wire);
 api.onReport((s) => {
   if (s.mix && !stage.mix) {
@@ -1300,5 +1323,120 @@ api.onReport((s) => {
 });
 api.onOutput((m) => {
   mode = m;
-  $('show').querySelector('span').textContent = m === 'hide' ? 'شاشة الخرج' : 'إخفاء الخرج';
+  $('show').querySelector('span').textContent = m === 'hide' ? t('شاشة الخرج') : t('إخفاء الخرج');
 });
+
+$('language').onclick = async () => {
+  const toggle = $('language');
+  toggle.disabled = true;
+  try {
+    const next = language === 'ar' ? 'en' : 'ar';
+    if (await api.language(next) !== next) throw Error();
+    language = setLanguage(next);
+    updateLanguage();
+    // Do not reload the controller or re-cue media while switching languages.
+    if (!selectedRow()) $('previewTitle').textContent = t('اختر مادة');
+    const selectedItem=selectedRow();
+    if (!$('previewBlank').hidden) $('previewBlank').textContent = !selectedItem ? t('اختر مادة للمعاينة') :
+      t(selectedItem.error) || (!playable(selectedItem) ? t('اربط ملفًا صالحًا للمعاينة') : t('معاينة صوتية صامتة'));
+    $('show').querySelector('span').textContent = mode === 'hide' ? t('شاشة الخرج') : t('إخفاء الخرج');
+    if(!training) $('cgLink').querySelector('span').textContent=stage.graphicsLinked?t('فصل الكنترول'):t('ربط الكنترول');
+    render();
+    report(stage);
+    wire(output);
+    if (!job && !output.message && !training) say(t(stage.message) || t('تم تغيير لغة الواجهة.'));
+  } catch { say(t('تعذّر حفظ لغة الواجهة.')); }
+  finally { toggle.disabled = false; }
+};
+
+function applyLayout(layout) {
+  const root = document.documentElement;
+  root.style.setProperty('--monitor-height', layout.height + 'vh');
+  root.dataset.pgm = layout.position;
+  root.dataset.density = layout.density;
+  showView(layout.home);
+}
+$('layouts').onclick = () => {
+  dialog(t('تخطيطات الواجهة'),
+    '<form class="form" id="layoutForm"><label>' + t('التخطيطات المحفوظة') + '<select id="preset"></select></label>' +
+    '<label>' + t('اسم التخطيط') + '<input id="layoutName" dir="auto" maxlength="48"></label>' +
+    '<div class="line"><label>' + t('موضع البرنامج') + '<select id="pgmSide">' +
+    option('right',t('اليمين')) + option('left',t('اليسار')) + '</select></label><label>' +
+    t('ارتفاع الصفوف') + '<select id="rowSize">' + option('normal',t('عادي')) + option('compact',t('مضغوط')) +
+    option('large',t('واسع')) + '</select></label><label>' + t('مساحة البدء') + '<select id="homeView">' +
+    option('list',t('التشغيل')) + option('mix',t('المازج')) + option('plan',t('الجدولة')) + '</select></label></div>' +
+    '<label>' + t('مساحة الشاشتين') + ' <output id="sizeText"></output><input type="range" id="screenHeight" min="30" max="55" dir="ltr"></label>' +
+    '<label class="presetDefault"><input type="checkbox" id="makeDefault">' + t('اجعله الافتراضي عند الفتح') + '</label>' +
+    '<div class="line">' + btn('factory','RefreshCw',t('تخطيط المصنع')) + btn('eraseLayout','Trash2',t('حذف التخطيط')) +
+    '<span class="spacer"></span><button class="primary" id="useLayout"></button></div></form>');
+  const form=$('layoutForm'), preset=$('preset'), name=$('layoutName'), height=$('screenHeight');
+  function label(id, title) { return id === layouts.preferred ? '★ ' + title : title; }
+  preset.innerHTML = option('factory',label('factory', t('تخطيط المصنع')), activeLayout === 'factory') +
+    layouts.custom.map(item=>option(item.name,label(item.name,item.name),activeLayout===item.name)).join('');
+  const update = () => {
+    const original = resolveLayout(layouts,preset.value);
+    const changing = ['height','position','density','home'].some(key=>fields()[key]!==original[key]);
+    $('sizeText').textContent = height.value + '%';
+    $('useLayout').textContent = name.value.trim() !== (original.name || '') ? t('حفظ وتطبيق')
+      : changing ? t('حفظ التغييرات') : t('تطبيق');
+  };
+  function fields() {
+    return {height:Number(height.value),position:$('pgmSide').value,density:$('rowSize').value,home:$('homeView').value};
+  }
+  function load() {
+    const item=resolveLayout(layouts,preset.value);
+    name.value=item.name||'';
+    height.value=item.height;
+    $('pgmSide').value=item.position;
+    $('rowSize').value=item.density;
+    $('homeView').value=item.home;
+    $('makeDefault').checked=preset.value===layouts.preferred;
+    $('eraseLayout').hidden=item===factory;
+    problem('');
+    update();
+  }
+  async function save(next,id) {
+    const controls=[...form.elements].filter(el=>el.tagName!=='OUTPUT');
+    if (form.dataset.pending) return;
+    form.dataset.pending='1';
+    controls.forEach(el=>el.disabled=true);
+    const ok=await api.layouts(next).catch(()=>false);
+    controls.forEach(el=>el.disabled=false);
+    delete form.dataset.pending;
+    if (ok) layouts=next;
+    if (!modal.open || !form.isConnected) return;
+    if (!ok) return problem(t('تعذّر حفظ التخطيط على الجهاز.'));
+    activeLayout=id;
+    modal.close();
+    applyLayout(resolveLayout(layouts,id));
+    say(t('تم تطبيق التخطيط.'));
+  }
+  preset.onchange=load;
+  form.oninput=update;
+  $('factory').onclick=()=>{preset.value='factory';load();};
+  $('eraseLayout').onclick=()=>{
+    if (preset.value==='factory') return;
+    const next = {preferred:layouts.preferred===preset.value?'factory':layouts.preferred,
+      custom:layouts.custom.filter(x=>x.name!==preset.value)};
+    save(next, activeLayout===preset.value?'factory':activeLayout);
+  };
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const next=structuredClone(layouts);
+    const item=fields(), title=name.value.trim();
+    const builtIn=!title && Object.keys(factory).every(k=>factory[k]===item[k]);
+    if(!builtIn && !title) return problem(t('أدخل اسمًا لحفظ التخطيط المخصّص.'));
+    const id=builtIn?'factory':title;
+    if (!builtIn) {
+      const entry=next.custom.find(p=>p.name===title);
+      if (entry && preset.value!==title) return problem(t('اختر التخطيط الموجود لتعديله أو غيّر الاسم.'));
+      if(entry) Object.assign(entry,item);
+      else next.custom.push({name:title,...item});
+    }
+    if($('makeDefault').checked)next.preferred=id;
+    else if(next.preferred===id)next.preferred='factory';
+    if(!validateLayouts(next))return problem(t('اختر اسمًا مميزًا. الحد الأقصى ٢٤ تخطيطًا.'));
+    save(next,id);
+  };
+  load();
+};

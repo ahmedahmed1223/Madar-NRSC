@@ -65,9 +65,9 @@ namespace MadarPrompter
             try { command(); throw new Exception("accepted invalid reply " + code); }
             catch (MadarError e) { Expect(e.Code == code, "rejection for " + code); }
         }
-        private static object Field(MadarPicker form, string name)
+        private static object Field(Form form, string name)
         {
-            return typeof(MadarPicker).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(form);
+            return form.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(form);
         }
         private static void ClickAndWait(MadarPicker form, string field)
         {
@@ -965,6 +965,18 @@ namespace MadarPrompter
                 Expect(new DisplayPrefs(directory).Save(expiring, "{\"client\":\"timed\",\"prefs\":{\"size\":36}}", out response) == 409,
                     "do not publish expired display save");
                 Expect(Body(get()) == saved && Directory.GetFiles(directory).Length == 1, "preserve old settings and discard staged file");
+                Func<string,string> language = json => Request(uri, "POST", new Uri(uri,"./language").AbsolutePath, headers + origin + type, json);
+                Expect(Status(language("{\"client\":\"other\",\"language\":\"en\"}"),409),"foreign language change rejected");
+                Expect(Status(language("{\"client\":\"active\",\"language\":\"xx\"}"),400),"unknown language rejected");
+                Expect(Status(language("{\"client\":\"active\",\"language\":\"en\",\"text\":\"private\"}"),400),"language excludes content");
+                Expect(Status(language("{\"client\":\"active\",\"language\":\"en\"}"),200) &&
+                    new DisplayPrefs(directory).Language == "en", "English survives new listener");
+                Expect(host.SwitchLanguage() && new DisplayPrefs(directory).Language == "ar","native language toggle");
+                string profile = "{\"name\":\"Studio\",\"startup\":true,\"prefs\":" + values.Replace("{","{\"focus\":true,") + "}";
+                Expect(Status(prefs("{\"layouts\":[" + profile.Replace("\"focus\":true","\"script\":\"private\"") + "]}"),400),"no script in a layout");
+                Expect(Status(prefs("{\"layouts\":[" + profile + "," + profile + "]}"),400),"no duplicate defaults");
+                Expect(Status(prefs("{\"layouts\":[" + profile + "]}"),200),"accept named layout");
+                Expect(Status(prefs(values),200),"restore current settings");
                 state.Poll(Json("new", 0), out response);
                 Expect(Status(prefs(values), 409), "retired tab cannot save");
                 clock += 3000;
@@ -998,6 +1010,7 @@ namespace MadarPrompter
                 Expect(Body(Request(uri, "GET", path, headers)) == "{}" && state.Read().Connected, "unavailable storage does not disconnect controller");
             }
             File.Delete(file);
+            File.Delete(Path.Combine(directory, "ui-language.txt"));
             Directory.Delete(directory);
         }
         private static void CheckLayout(ControlWindow window, string path)
@@ -1042,6 +1055,20 @@ namespace MadarPrompter
                 Expect(state.Poll(automatic, out response) == 200 && response == empty, "manual-capable client starts paused");
                 form.Sync();
                 CheckLayout(form, Path.Combine(folder, "automatic.png"));
+                Expect(host.SwitchLanguage(), "set English");
+                form.Sync();
+                Expect(form.RightToLeft == RightToLeft.No && form.Controls["next"].Text == "Next" &&
+                    form.Controls["play"].Text == "Play" && ((Label)Field(form,"title")).Text == "أخبار المساء",
+                    "English controls preserve Arabic editorial text");
+                CheckLayout(form, Path.Combine(folder,"english.png"));
+                using (var client = new MadarClient((request, body) => { throw new Exception("Unexpected connection"); }, prefs))
+                using (var picker = new MadarPicker(client, state, state.Read().Generation,true))
+                {
+                    Expect(!picker.Visible && picker.Text == "Open from Madar" && picker.RightToLeft == RightToLeft.No,"English picker");
+                    Expect(((Button)Field(picker,"signIn")).Text=="Staff sign-in","English sign-in");
+                }
+                Expect(host.SwitchLanguage(),"restore Arabic");
+                form.Sync();
                 long generation = state.Read().Generation;
                 Expect(!state.Enqueue("lineUp", generation), "no line key in auto");
                 Click(form, "mode");
@@ -1190,6 +1217,7 @@ namespace MadarPrompter
                 Expect(Status(Request(next, "GET", path, "Host: " + next.Authority + "\r\n"), 404), "old URL blocked");
             }
             TestMotion(args[1], prefsDirectory);
+            File.Delete(Path.Combine(prefsDirectory, "ui-language.txt"));
             TestDisplayPrefs(prefsDirectory);
             TestMadar();
             TestPicker();

@@ -44,7 +44,7 @@ namespace MadarGraphics
         internal volatile string Failure;
         private volatile bool timedOut;
         internal bool TimedOut { get { return timedOut; } }
-        internal volatile string Name = "جارٍ التجهيز";
+        internal volatile string Name = Ui.T("جارٍ التجهيز");
         internal volatile string Address;
         internal volatile int Sent, Late;
         private long lastFrame = Stopwatch.GetTimestamp();
@@ -211,7 +211,7 @@ namespace MadarGraphics
         private volatile bool closing;
         private int inflight;
         internal string Url { get { return "http://" + host + path; } }
-        public string Name { get { return "متصفح محلي شفاف"; } }
+        public string Name { get { return Ui.T("متصفح محلي شفاف"); } }
         public int Interval { get { return 80; } }
         private static readonly byte[] Script = Encoding.UTF8.GetBytes(@"
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d',{alpha:true});

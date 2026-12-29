@@ -59,7 +59,7 @@ namespace MadarGraphics
         }
         internal string Description
         {
-            get { lock (devices) return output==null ? "" : output.Name+" · "+output.Sent+" إطار · تأخير "+output.Late; }
+            get { lock (devices) return output==null ? "" : output.Name+" · "+output.Sent+Ui.T(" إطار · تأخير ")+output.Late; }
         }
 
         private bool ReadExact(Stream input,byte[] bytes)

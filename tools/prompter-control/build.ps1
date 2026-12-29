@@ -27,5 +27,7 @@ if ($PortableZip) {
             }
         } finally { $zip.Dispose() }
     } finally { $stream.Dispose() }
-    Get-FileHash -LiteralPath $path
+    $zipHash = Get-FileHash -LiteralPath $path -Algorithm SHA256
+    [IO.File]::WriteAllText("$path.sha256", $zipHash.Hash.ToLowerInvariant() + "  MadarPrompter-Portable.zip`n", [Text.Encoding]::ASCII)
+    $zipHash
 }

@@ -1,6 +1,7 @@
 export const freshList = (title, rows = []) => ({ id: crypto.randomUUID(), title, rows });
 export function freshState() {
   const list = freshList('قائمة التشغيل 1');
+  list.defaultName = true;
   return {
     version: 1,
     activeId: list.id,

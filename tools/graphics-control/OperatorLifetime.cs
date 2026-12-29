@@ -40,18 +40,18 @@ namespace MadarGraphics
         internal void EnableOperatorTray(OperatorInstance instance)
         {
             activation=instance;
-            trayMenu=new ContextMenuStrip { RightToLeft=RightToLeft.Yes };
-            trayStatus=new ToolStripMenuItem("مدار جرافيك") { Enabled=false };
+            trayMenu=new ContextMenuStrip { RightToLeft=Ui.Direction };
+            trayStatus=new ToolStripMenuItem(Ui.T("مدار جرافيك")) { Enabled=false };
             trayMenu.Items.Add(trayStatus);
-            trayMenu.Items.Add("إظهار الكنترول",null,delegate { RevealOperator(); });
-            trayMenu.Items.Add("مراقبة خرج المحرك",null,delegate { if (Enabled) ToggleDetached(); });
-            trayMenu.Items.Add("الإعدادات",null,delegate { if (Enabled) { RevealOperator(); operatorSettings.PerformClick(); } });
+            trayMenu.Items.Add(Ui.T("إظهار الكنترول"),null,delegate { RevealOperator(); });
+            trayMenu.Items.Add(Ui.T("مراقبة خرج المحرك"),null,delegate { if (Enabled) ToggleDetached(); });
+            trayMenu.Items.Add(Ui.T("الإعدادات"),null,delegate { if (Enabled) { RevealOperator(); operatorSettings.PerformClick(); } });
             trayMenu.Items.Add(new ToolStripSeparator());
-            trayMenu.Items.Add("إنهاء الكنترول…",null,delegate { RequestExit(); });
+            trayMenu.Items.Add(Ui.T("إنهاء الكنترول…"),null,delegate { RequestExit(); });
             trayMenu.Opening+=delegate {
                 UpdateTray();
                 for (int i=2;i<trayMenu.Items.Count;++i) trayMenu.Items[i].Enabled=Enabled;
-                trayMenu.Items[2].Text=detached==null ? "مراقبة خرج المحرك" : "إغلاق شاشة المراقبة";
+                trayMenu.Items[2].Text=detached==null ? Ui.T("مراقبة خرج المحرك") : Ui.T("إغلاق شاشة المراقبة");
             };
             trayIcon=new NotifyIcon { Icon=Icon, ContextMenuStrip=trayMenu };
             trayIcon.MouseClick+=delegate(object sender,MouseEventArgs e) { if(e.Button==MouseButtons.Left) RevealOperator(); };
@@ -67,11 +67,11 @@ namespace MadarGraphics
         {
             if (trayIcon==null) return;
             bool problem=blocked || auxiliaryError || (feed!=null && feed.Failed);
-            string title=problem?"افحص المخرج":physical?(feed!=null && feed.Ready?"مخرج فعلي مفعّل":"تجهيز المخرج"):
-                OgrafRunning?"استوديو OGraf مفتوح":Active?"القائمة قيد التشغيل":feed!=null?"مخرج محلي": "جاهز للمعاينة";
-            if(recording!=null) title+=" · تسجيل";
-            if(ConnectionOffline) title+=" · دون اتصال";
-            string caption="مدار | "+title;
+            string title=problem?Ui.T("افحص المخرج"):physical?(feed!=null && feed.Ready?Ui.T("مخرج فعلي مفعّل"):Ui.T("تجهيز المخرج")):
+                OgrafRunning?Ui.T("استوديو OGraf مفتوح"):Active?Ui.T("القائمة قيد التشغيل"):feed!=null?Ui.T("مخرج محلي"): Ui.T("جاهز للمعاينة");
+            if(recording!=null) title+=Ui.T(" · تسجيل");
+            if(ConnectionOffline) title+=Ui.T(" · دون اتصال");
+            string caption=Ui.T("مدار | ")+title;
             if(caption.Length>63) caption=caption.Substring(0,63);
             if(trayIcon.Text==caption) return;
             trayIcon.Text=trayStatus.Text=caption;
@@ -96,7 +96,7 @@ namespace MadarGraphics
             Hide();
             if (!trayHint) {
                 trayHint=true;
-                trayIcon.ShowBalloonTip(3500,"مدار يعمل في الخلفية","انقر أيقونة مدار بجوار الساعة للعودة. لم تتغيّر حالة المخارج.",ToolTipIcon.Info);
+                trayIcon.ShowBalloonTip(3500,Ui.T("مدار يعمل في الخلفية"),Ui.T("انقر أيقونة مدار بجوار الساعة للعودة. لم تتغيّر حالة المخارج."),ToolTipIcon.Info);
             }
         }
         private void RequestExit()
@@ -112,8 +112,8 @@ namespace MadarGraphics
             if(e.Cancel || trayIcon==null || e.CloseReason!=CloseReason.UserClosing) return;
             bool hide=!exitRequested && options.Close==0;
             if (!exitRequested && options.Close==1) {
-                var choice=MessageBox.Show(this,"هل تريد إخفاء النافذة بجوار الساعة؟\nنعم للإخفاء · لا لإنهاء البرنامج · إلغاء للعودة.",
-                    "إغلاق الكنترول",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button1);
+                var choice=MessageBox.Show(this,Ui.T("هل تريد إخفاء النافذة بجوار الساعة؟\nنعم للإخفاء · لا لإنهاء البرنامج · إلغاء للعودة."),
+                    Ui.T("إغلاق الكنترول"),MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button1);
                 if(choice==DialogResult.Cancel) { e.Cancel=true; return; }
                 hide=choice==DialogResult.Yes;
             }
@@ -121,10 +121,10 @@ namespace MadarGraphics
             bool edits=UnsavedRows() || openTabs.Exists(t=>t!=currentTab && TabHasUnsavedRows(t));
             if (ExitRisk || edits) {
                 RevealOperator();
-                string effect=(ExitRisk?"سيتوقّف العرض والمخارج والتسجيل التابعة لهذه النافذة. ":"")+
-                    (edits?"ستُفقد تعديلات المعاينة المؤقتة في القوائم المفتوحة. ":"");
-                if(MessageBox.Show(this,effect+"هل تريد إنهاء الكنترول؟",
-                    "تأكيد إنهاء الكنترول",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
+                string effect=(ExitRisk?Ui.T("سيتوقّف العرض والمخارج والتسجيل التابعة لهذه النافذة. "):"")+
+                    (edits?Ui.T("ستُفقد تعديلات المعاينة المؤقتة في القوائم المفتوحة. "):"");
+                if(MessageBox.Show(this,effect+Ui.T("هل تريد إنهاء الكنترول؟"),
+                    Ui.T("تأكيد إنهاء الكنترول"),MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
                     e.Cancel=true;
             }
         }
@@ -132,7 +132,7 @@ namespace MadarGraphics
         {
             if(detached!=null) { detached.Close(); return; }
             var monitor=new Surface();
-            var window=new Form { Text="مدار · خرج المحرك قبل الإرسال", Icon=ApplicationIcon, BackColor=Color.Black, MinimumSize=new Size(340,220),
+            var window=new Form { Text=Ui.T("مدار · خرج المحرك قبل الإرسال"), Icon=ApplicationIcon, BackColor=Color.Black, MinimumSize=new Size(340,220),
                 ClientSize=new Size(640,360),StartPosition=FormStartPosition.CenterScreen };
             monitor.Paint+=delegate(object sender, PaintEventArgs e) {
                 PaintMonitor(e.Graphics,monitor.ClientRectangle,true,monitor);

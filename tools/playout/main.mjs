@@ -1,6 +1,8 @@
 import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, rename } from 'node:fs/promises';
+import { setLanguage, t } from './language.mjs';
+import { validateLayouts, initialLayouts } from './layouts.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +24,9 @@ const local = new Map(
     'desk.mjs',
     'model.mjs',
     'rundown.mjs',
+    'language.mjs',
+    'layouts.mjs',
+    'english.mjs',
     'desk.css',
     'icons.mjs',
     'playout.ico',
@@ -113,7 +118,7 @@ function isolatedSession(library) {
 
 function windowFor(output, partition) {
   const win = new BrowserWindow({
-    title: output ? 'مدار • خرج التشغيل' : 'مدار • كنترول التشغيل',
+    title: output ? t('مدار • خرج التشغيل') : t('مدار • كنترول التشغيل'),
     icon,
     show: false,
     backgroundColor: output ? '#000000' : '#101923',
@@ -145,6 +150,12 @@ function windowFor(output, partition) {
 async function start() {
   Menu.setApplicationMenu(null);
   const data = app.getPath('userData');
+  const languageFile = join(data,'operator-language.txt');
+  let language = setLanguage(await readFile(languageFile,'utf8').catch(()=>'ar'));
+  const layoutFile = join(data,'operator-layouts.json');
+  let layouts = await readFile(layoutFile,'utf8')
+    .then(raw=>validateLayouts(JSON.parse(raw))).catch(()=>null) || initialLayouts();
+  let savingLayout = false;
   const library = await createLibrary(join(data, 'playout-v1.json'), safeStorage);
   if (training && !library.readError && !(await library.load())) {
     const examples = await library.add(
@@ -159,6 +170,7 @@ async function start() {
         slot({ title: 'مقدمة النشرة', end: 'next' }, { ...opening, duration: 15 }),
         slot({ title: 'خلفية الفقرة' }, { ...background, duration: 10 }),
       ];
+      delete state.lists[0].defaultName;
       state.lists.push(freshList('الصوتيات', [slot({ title: 'صمت للاختبار' }, { ...silence, duration: 120 })]));
       state.bedSrc = silence.src;
       state.overlay.title = 'نشرة تدريبية';
@@ -324,7 +336,7 @@ async function start() {
       try {
         return await fn(...args);
       } catch {
-        throw Error('تعذر تنفيذ الطلب. راجع إعداداته وأعد المحاولة.');
+        throw Error(t('تعذر تنفيذ الطلب. راجع إعداداته وأعد المحاولة.'));
       }
     });
   }
@@ -355,6 +367,29 @@ async function start() {
   handle('command', send);
   handle('schedule', (payload) => (payload === undefined ? scheduler.snapshot() : scheduler.configure(payload)));
   handle('training', () => training);
+  handle('layouts', async value => {
+    if (value === undefined) return layouts;
+    const next = validateLayouts(value);
+    if (!next || savingLayout) return false;
+    savingLayout = true;
+    try {
+      await writeFile(layoutFile+'.tmp', JSON.stringify(next), 'utf8');
+      await rename(layoutFile+'.tmp', layoutFile);
+      layouts = next;
+      return true;
+    } finally { savingLayout = false; }
+  });
+  handle('operator-language', async value => {
+    if(value === undefined) return language;
+    if(value !== 'ar' && value !== 'en') return false;
+    if(value === language) return language;
+    await writeFile(languageFile,value,'utf8');
+    language = setLanguage(value);
+    tray.destroy();
+    tray = trayMenu(icon,restore,exit);
+    if(alive(engine)) engine.setTitle(t('مدار • خرج التشغيل'));
+    return language;
+  });
   handle('graphics-link', async address => {
     if (address === null) { graphics.stop(); return true; }
     return !training && ready && graphics.connect(address);

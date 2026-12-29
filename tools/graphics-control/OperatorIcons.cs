@@ -18,7 +18,7 @@ namespace MadarGraphics
 
         private static Symbol ActionSymbol(string text)
         {
-            switch(text)
+            switch(Ui.English ? Ui.Key(text) ?? text : text)
             {
                 case "فتح ملف": case "فتح ملف من الجهاز": case "فتح المحدد بلا اتصال":
                 case "تغيير المجلد": case "المجلد الافتراضي": return Symbol.Folder;
@@ -62,8 +62,10 @@ namespace MadarGraphics
             }
             if (text.EndsWith("  CUT",StringComparison.Ordinal)) return Symbol.Cut;
             if (text.EndsWith("  OUT",StringComparison.Ordinal)) return Symbol.Exit;
-            if (text.StartsWith("مشغولة  ",StringComparison.Ordinal)) return Symbol.Lock;
-            if (text.StartsWith("إيقاف الكل",StringComparison.Ordinal) || text.StartsWith("مسح وفصل",StringComparison.Ordinal)) return Symbol.Stop;
+            if (text=="CUT") return Symbol.Cut;
+            if (text=="OUT") return Symbol.Exit;
+            if (text.StartsWith(Ui.T("مشغولة  "),StringComparison.Ordinal)) return Symbol.Lock;
+            if (text.StartsWith(Ui.English?"Stop":"إيقاف الكل",StringComparison.Ordinal) || text.StartsWith(Ui.English?"Clear and disconnect":"مسح وفصل",StringComparison.Ordinal)) return Symbol.Stop;
             return Symbol.None;
         }
 
@@ -187,11 +189,12 @@ namespace MadarGraphics
             int size=(int)Math.Round(18*g.DpiX/96f);
             if (symbol!=Symbol.None && bounds.Width>size+font.Height*6)
             {
-                DrawSymbol(g,symbol,bounds.Right-size,bounds.Y+(bounds.Height-size)/2,size,color);
+                DrawSymbol(g,symbol,Ui.English?bounds.Left:bounds.Right-size,bounds.Y+(bounds.Height-size)/2,size,color);
+                if(Ui.English)bounds.X+=size+size/2;
                 bounds.Width-=size+size/2;
             }
             TextRenderer.DrawText(g,title,font,bounds,color,
-                TextFormatFlags.RightToLeft|TextFormatFlags.Right|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+                Ui.TextDirection|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
         }
 
         private sealed class OperatorButton : Button
@@ -199,9 +202,9 @@ namespace MadarGraphics
             private Symbol symbol;
             private bool hover,space;
             private int measured,measuredDpi;
-            private const TextFormatFlags Flags=TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
-                TextFormatFlags.RightToLeft | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding |
-                TextFormatFlags.NoPrefix;
+            private static TextFormatFlags Flags { get { return TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+                (Ui.English?0:TextFormatFlags.RightToLeft) | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding |
+                TextFormatFlags.NoPrefix; } }
 
             protected override void OnTextChanged(EventArgs e)
             {
@@ -234,7 +237,6 @@ namespace MadarGraphics
                 }
                 // Never shorten a layer number or key label to fit decoration.
                 bool show=symbol!=Symbol.None && size>=14 && measured+size+gap+10<=ClientSize.Width;
-                if(Enabled && !show) { base.OnPaint(e); return; }
                 var color=Enabled?ForeColor:Rgb(0x8da4bc);
                 bool down=Enabled && (space || (hover && Capture && (MouseButtons & MouseButtons.Left)!=0));
                 var fill=Enabled ? BackColor : Card;
@@ -247,7 +249,8 @@ namespace MadarGraphics
                 if(show)
                 {
                     int left=(label.Width-measured-size-gap)/2;
-                    DrawSymbol(g,symbol,left+measured+gap,label.Y+(label.Height-size)/2,size,color);
+                    DrawSymbol(g,symbol,Ui.English?left:left+measured+gap,label.Y+(label.Height-size)/2,size,color);
+                    if(Ui.English)label.X+=size+gap;
                     label.Width-=size+gap;
                 }
                 TextRenderer.DrawText(g,Text,Font,label,color,Flags);
