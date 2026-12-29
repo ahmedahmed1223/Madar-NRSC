@@ -3,6 +3,9 @@ import { factory, resolveLayout, rowHeights, sameLayout, validateLayouts } from 
 import { setupColumns } from './columns.mjs';
 import { setupRanges } from './rangeControls.mjs';
 import { setupTrim } from './trim.mjs';
+import { setupItemNotes, notesFor } from './itemNotes.mjs';
+import { setupFraming } from './framing.mjs';
+import { setupPreviewWindow } from './previewWindow.mjs';
 import { icons } from './icons.mjs';
 import { parseRundown } from './rundown.mjs';
 import { attachAvi, inspectAvi } from './avi.mjs';
@@ -202,7 +205,8 @@ function matchesSearch(r,index) {
     const exact=Number(number[1])===(index ?? active().rows.indexOf(r))+1;
     if (exact || query.startsWith('#')) return exact;
   }
-  return norm([r.title,r.fileName,r.mediaName,tagValue(r,'group'),tagValue(r,'category')].join(' ')).includes(query);
+  return norm([r.title,r.fileName,r.mediaName,tagValue(r,'group'),tagValue(r,'category')].join(' ')).includes(query)
+    || notesFor(r).some(note=>norm(note.text).includes(query));
 }
 function tagOptions(key) {
   const values = new Set(active().rows.map(r => tagValue(r, key)).filter(Boolean));
@@ -305,6 +309,7 @@ function setPendingCue(request) {
   else renderItemTools();
 }
 async function armRow(id, direct = false) {
+  if (framing.active() && selected===id) return say(t('احفظ التحجيم أو ألغِه قبل التجهيز.'));
   if (loopIndex(active())?.get(id)?.index>0) return say(t('جهّز أول مادة في نطاق التكرار.'));
   const [first, ...following] = block(active(), id);
   if (!first) return say(t('المادة غير جاهزة. اربط ملفًا محليًا قابلًا للقراءة.'));
@@ -578,7 +583,7 @@ function render() {
         esc(titleHint(r)) +
         '"><div class="inline"><i>' +
         icon(kinds[r.kind]) +
-        '</i>'+loopMark(loop)+'<span dir="auto">' +
+        '</i>'+loopMark(loop)+(r.notes?.length ? action('notes','StickyNote',t('ملاحظات المادة')) : '')+'<span dir="auto">' +
         esc(r.title) +
         '</span>' + tagBadges(r) + '</div></td>' +
         '<td title="' + esc(label) + '"><span class="status ' +
@@ -648,9 +653,11 @@ function render() {
   $('bedList').innerHTML = options('audio', state.bedSrc, t('اختر ملف صوت'));
   $('logo').innerHTML = options('image', state.overlay.logo, t('دون شعار'));
   const s = selectedRow();
-  $('cue').disabled = multiple || !playable(s) || !matchesSearch(s);
+  $('cue').disabled = multiple || !playable(s) || !matchesSearch(s) || framing.active();
   $('trim').disabled = multiple || !s || !matchesSearch(s) || (live(s) ? !stage.mayTrimLive : locked(s));
   cutter.refresh();
+  itemNotes.refresh();
+  framing.refresh();
   renderItemTools();
   if (view === 'plan') renderPlan();
   if (view === 'mix') draft();
@@ -669,7 +676,50 @@ function change(list = active()) {
   render();
 }
 const preview = $('preview');
+const still = $('still');
+const framing=setupFraming({
+  selected:selectedRow,preview,still,say,changed:()=>popout.refresh(),
+  toggle:()=>{ render(); },
+  blocked:r=>itemReserved(r) || requestingPlan || !!batchIds.size || !matchesSearch(r),
+  beforeEdit(){
+    if (cutter.pending()) return false;
+    cutter.leave(true);
+    return true;
+  },
+  save(r) {
+    audit('item.edit',r.id);
+    change();
+  },
+});
+const popout=setupPreviewWindow({api,preview,still,selected:selectedRow,settings:framing.settings,button:$('popPreview'),say});
+const itemNotes=setupItemNotes({dialog,modal,preview,selected:selectedRow,active,render,persist,icon,say,
+  seek(r,time) {
+    if (r!==selectedRow()) return;
+    if (cutter.active()) return cutter.seek(time);
+    preview.pause();
+    preview.currentTime=time;
+    $('scrub').value=time;
+  },
+});
+let autoOpened=false;
+$('autoPreview').onchange=()=>{
+  state.previewOnTrim=$('autoPreview').checked;
+  persist();
+  if (state.previewOnTrim) autoOpened=popout.open() || autoOpened;
+  else if (autoOpened) { popout.close(true);autoOpened=false; }
+};
 const cutter=setupTrim({preview,selected:selectedRow,stage:()=>stage,
+  onTrim(item) {
+    if (!item) {
+      if (autoOpened) popout.close(true);
+      autoOpened=false;
+      return;
+    }
+    framing.leave();
+    $('autoPreviewLabel').hidden=item.kind!=='video' || !api.previewWindow;
+    $('autoPreview').checked=state.previewOnTrim!==false;
+    if (!$('autoPreviewLabel').hidden && $('autoPreview').checked) autoOpened=popout.open();
+  },
   blocked:r=>locked(r) || pendingCue?.id===r.id || requestingPlan || !!batchIds.size,
   send:cmd=>api.command(cmd),icon,say,
   save(r,start,end) {
@@ -683,6 +733,7 @@ const cutter=setupTrim({preview,selected:selectedRow,stage:()=>stage,
 let previewStream;
 function choose(id, scroll = false, keepBatch = false, restoreTime) {
   cutter.leave();
+  framing.leave();
   if (!keepBatch) clearBatch();
   previewStream?.abort();
   selected = id;
@@ -717,6 +768,7 @@ function choose(id, scroll = false, keepBatch = false, restoreTime) {
     }
     $('previewBlank').hidden = r.kind !== 'audio';
   }
+  framing.paint();
   render();
   if (scroll) document.querySelector('tr[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
 }
@@ -815,6 +867,7 @@ function report(s) {
     s.cueId !== before.cueId &&
     current?.id === selected &&
     !cutter.active() &&
+    !framing.active() &&
     !batchIds.size &&
     active().rows.includes(cue) &&
     !modal.open &&
@@ -1038,7 +1091,7 @@ function switchList(id) {
   persist();
 }
 function showView(v) {
-  if (v!==view) cutter.leave();
+  if (v!==view) { cutter.leave();framing.leave(); }
   view = v;
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === v);
   for (const id of ['list', 'mix', 'plan']) $(id).hidden = id !== v;
@@ -1495,6 +1548,12 @@ rows.onclick = (e) => {
   const r = row(e.target.closest('tr')?.dataset.id);
   if (!r || e.target.closest('select')) return;
   const act = e.target.closest('button')?.dataset.act;
+  if (act==='cue' && framing.active() && selected===r.id)
+    return say(t('احفظ التحجيم أو ألغِه قبل التجهيز.'));
+  if (act==='notes') {
+    if (selectedRow()!==r) choose(r.id);
+    return itemNotes.open(r);
+  }
   if (!act && (e.ctrlKey || e.shiftKey)) return pickBatchItem(r, e);
   if (!act || act === 'cue') {
     choose(r.id);

@@ -1,0 +1,60 @@
+#modal:has(#notePanel) {width:min(590px,90vw);}
+#notePanel {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:8px;
+  --button:32px;
+}
+#notePanel .noteBar {display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;}
+#noteSaved {margin-inline-end:auto;}
+#notePanel #noteLabel {color:var(--ink);font-weight:600;}
+#noteInfo {margin-bottom:5px;}
+#notePanel #noteText {
+  resize:vertical;
+  min-height:64px;
+  max-height:24vh;
+  background:var(--field);
+  color:var(--ink);
+  border:1px solid var(--line);
+  border-radius:6px;
+  font:inherit;
+  padding:8px 10px;
+  user-select:text;
+}
+#notePanel #noteText[aria-invalid="true"] {border-color:var(--red);}
+#notePanel #noteTiming {display:flex;flex:1 0 auto;align-items:center;gap:6px;cursor:pointer;}
+#noteStamp {width:17px;height:17px;margin:0;accent-color:var(--aqua);}
+#noteStamp:checked~bdi {color:var(--aqua);}
+#noteWarning {color:var(--red);}
+#noteWarning:empty {display:none;}
+#noteList {
+  min-width:0;
+  max-height:clamp(110px,calc(85vh - 330px),42vh);
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:0;
+  margin:0;
+  border:1px solid var(--line);
+  border-radius:6px;
+  background:var(--ground);
+}
+#noteList .noteEntry {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto auto;
+  align-items:start;
+  gap:6px;
+  padding:9px;
+}
+#noteList .noteEntry+.noteEntry {border-top:1px solid var(--line);}
+#noteList .noteText {white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;}
+#noteList button {padding-inline:7px;}
+#noteList .noteSeek {
+  color:var(--aqua);
+  font-size:13px;
+  margin-inline-end:8px;
+  margin-block-end:5px;
+  height:27px;
+}
+#noteList .noteSeek svg {width:15px;height:15px;}
+#noteList .noteEntry small {color:var(--warm);}
+#noteList .noteDelete {color:var(--red);}

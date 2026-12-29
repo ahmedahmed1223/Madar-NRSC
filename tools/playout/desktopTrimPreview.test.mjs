@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { basename } from 'node:path';
 
-export default async function trimPreview({desk,engine,files}) {
+export default async function trimPreview({desk,engine,files,desktop}) {
   assert.equal(files.length,1);
   assert.equal(basename(files[0]),'long.avi');
   assert.ok(!desk.isVisible() && !engine.isVisible());
@@ -23,6 +23,27 @@ export default async function trimPreview({desk,engine,files}) {
     await run('el("'+id+'").click()');
   }
   const input=(id,value,event='input')=>run('(()=>{const field=el("'+id+'");field.value="'+value+'";field.dispatchEvent(new Event("'+event+'",{bubbles:true}));})()');
+  async function verifyMonitor() {
+    const pixels=source=>`(()=>{
+      const c=document.createElement('canvas'),ctx=c.getContext('2d');
+      c.width=64;c.height=36;
+      ctx.drawImage(${source},0,0,64,36);
+      return [...ctx.getImageData(0,0,64,36).data].filter((_,i)=>i%4!==3);
+    })()`;
+    const expected=await run(pixels('pv'));
+    assert.ok(expected.some(v=>v>80));
+    const deadline=Date.now()+5000;
+    while(Date.now()<deadline) {
+      const win=desktop.preview;
+      if (win && !win.isDestroyed() && !win.webContents.isLoading() && win.webContents.getURL().includes('/preview.html')) {
+        assert.ok(win.webContents.isAudioMuted() && !win.isVisible());
+        const observed=await win.webContents.executeJavaScript(pixels('document.querySelector("canvas")'));
+        if (observed.reduce((n,v,i)=>n+Math.abs(v-expected[i]),0)/observed.length<9) return;
+      }
+      await wait(80);
+    }
+    throw Error('Independent preview did not match the paused AVI frame');
+  }
   await run(`
     window.el=id=>document.getElementById(id);
     window.pv=el("preview");
@@ -42,6 +63,8 @@ export default async function trimPreview({desk,engine,files}) {
   await input('cutOut',1);
   assert.equal(await run('el("cutApply").disabled'),true);
   await input('cutOut',28);
+  await until('pv.paused && !pv.seeking && pv.readyState>=2 && Math.abs(pv.currentTime-28)<.2');
+  await verifyMonitor();
   await click('cutApply');
   const saved='desk.load().then(s=>s?.lists[0].rows[0]?.inSec===2 && s.lists[0].rows[0].outSec===28)';
   await until(saved);
@@ -68,6 +91,7 @@ export default async function trimPreview({desk,engine,files}) {
   await until('pv.paused && !pv.seeking && pv.readyState>=2');
   await input('cutOut',24);
   await until('!pv.seeking && pv.readyState>=2 && Math.abs(pv.currentTime-24)<.2');
+  await verifyMonitor();
 
   // Every report from the other renderer must advance naturally, even as
   // the operator scrubs the monitor backwards and plays it at 4x speed.

@@ -1148,6 +1148,94 @@ test('a late network file picker cannot redirect bulletin media into the station
   assert.deepEqual(errors,[]);
 });
 
+test('item notes survive reload, are searchable, seek only PVW and stay out of the CUE command',async t=>{
+  const {page,errors}=await openTrimDesk(t);
+  await page.setViewportSize({width:900,height:580});
+  await page.evaluate(()=>{
+    const video=document.getElementById('preview');
+    video.setAttribute('src','/synthetic.mp4');
+    video.currentTime=3.25;
+  });
+  await page.locator('#itemNotes').click();
+  const text=page.locator('#noteText');
+  const title='ملاحظة المحرّر <تنبيه داخلي>';
+  await text.fill(title);
+  await page.locator('#noteStamp').check();
+  await page.locator('#noteSave').click();
+  await page.locator('.noteText').waitFor();
+  assert.equal(await page.locator('.noteText').textContent(),title);
+  const record=await page.evaluate(()=>window.saved.lists[0].rows[0].notes[0]);
+  assert.equal(record.at,3.25);
+  await page.locator('#preview').evaluate(el=>el.currentTime=0);
+  await page.locator('.noteSeek').click();
+  assert.equal(await page.locator('#preview').evaluate(el=>el.currentTime),3.25);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  await page.addInitScript(saved=>{ window.saved=saved; },await page.evaluate(()=>window.saved));
+  await page.reload();
+  await page.waitForSelector('html[data-ready=true]');
+  await page.locator('#query').fill('المحرر');
+  assert.equal(await page.locator('#rows tr').count(),1);
+  await page.locator('#rows [data-act=notes]').click();
+  await page.locator('.noteEdit').click();
+  await text.fill('تعديل خاص');
+  await page.locator('#noteSave').click();
+  await page.locator('#close').click();
+  await page.locator('#query').fill('');
+  await page.locator('#cue').click();
+  const commands=await page.evaluate(()=>window.sent);
+  assert.deepEqual(commands.map(c=>c.type),['cue']);
+  assert.ok(!JSON.stringify(commands).includes('خاص') && !('notes' in commands[0].row));
+  await page.locator('#itemNotes').click();
+  await page.locator('.noteDelete').click();
+  await page.locator('#noteConfirmDelete').click();
+  assert.equal(await page.locator('.noteText').count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test('scale controls center PVW in both directions and apply only to the saved row',async t=>{
+  const {page,errors}=await openTrimDesk(t);
+  await page.locator('#preview').evaluate(el=>{
+    Object.defineProperties(el,{videoWidth:{value:1280},videoHeight:{value:720}});
+    el.dispatchEvent(new Event('loadedmetadata'));
+  });
+  const verify=async ratio=>{
+    const [centerX,centerY,scale]=await page.evaluate(()=>{
+      const rect=id=>document.getElementById(id).getBoundingClientRect();
+      const a=rect('previewFrame'),b=rect('preview');
+      return [a.x+a.width/2-b.x-b.width/2,a.y+a.height/2-b.y-b.height/2,b.width/a.width];
+    });
+    assert.ok(Math.abs(centerX)<1 && Math.abs(centerY)<1 && Math.abs(scale-ratio)<.01,[centerX,centerY,scale].join(' '));
+  };
+  for (const width of [900,1366]) {
+    await page.setViewportSize({width,height:width===900?580:768});
+    await page.locator('#frameTool').click();
+    await page.locator('#scaleAmount').fill('50');
+    await verify(.5);
+    await page.locator('#scaleMode').selectOption('native');
+    await page.locator('#scaleAmount').fill('200');
+    await verify(4/3);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+    assert.equal(await page.locator('#cue').isDisabled(),true);
+    await page.locator('#scaleAmount').fill('401');
+    assert.equal(await page.locator('#scaleSave').isDisabled(),true);
+    await page.locator('#scaleCancel').click();
+    await verify(1);
+    await page.locator('#language').click();
+  }
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  await page.locator('#frameTool').click();
+  await page.locator('#scaleMode').selectOption('fill');
+  await page.locator('#scaleAmount').fill('160');
+  await page.locator('#scaleSave').click();
+  const rows=await page.evaluate(()=>window.saved.lists[0].rows);
+  assert.equal(rows[0].scaleMode,'fill');
+  assert.equal(rows[0].scalePercent,160);
+  assert.equal(rows[1].scalePercent,undefined);
+  await page.locator('#cue').click();
+  assert.equal(await page.evaluate(()=>window.sent[0].row.scalePercent),160);
+  assert.deepEqual(errors,[]);
+});
+
 test('stable repeated program reports preserve the monitor controls and list nodes',async t=>{
   const {page,errors}=await openDesk(t);
   const result=await page.evaluate(()=>{

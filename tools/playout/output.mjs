@@ -1,4 +1,5 @@
-'use strict';
+import { frameRect, validScale } from './model.mjs';
+
 (() => {
   const bridge = window.engine;
   const screen = document.querySelector('canvas');
@@ -222,7 +223,9 @@
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, 1920, 1080);
     if (current && state !== 'error' && current.row.kind !== 'audio') {
-      contain(current.el, 0, 0, 1920, 1080);
+      const {el,row} = current;
+      const rect = frameRect(el.videoWidth || el.naturalWidth, el.videoHeight || el.naturalHeight, row);
+      if (rect) ctx.drawImage(el, rect.x, rect.y, rect.w, rect.h);
     }
     graphics();
     if(graphicsImage)ctx.drawImage(graphicsImage,0,0);
@@ -355,7 +358,7 @@
     const src = source(row?.src);
     if (!src || !row?.id) return failCue(deck,'ملف المادة غير موجود أو غير مسجّل على هذا الجهاز.');
     const {kind, inSec, outSec, end} = row;
-    if (!['video','audio','image'].includes(kind) || !['next','hold','loop','cue'].includes(end) ||
+    if (!['video','audio','image'].includes(kind) || !validScale(row) || !['next','hold','loop','cue'].includes(end) ||
         !Number.isFinite(inSec) || !Number.isFinite(outSec) || inSec < 0 || outSec <= inSec) {
       return failCue(deck,'راجع نوع المادة ونقطتي الدخول والخروج.');
     }
@@ -648,6 +651,8 @@
         following = cmd.rows.slice();
         const next = following.shift();
         if (cue && next && !next.range && ['id','src','kind','inSec','outSec','end'].every(k=>cue.row[k]===next[k]) &&
+            (cue.row.scaleMode ?? 'fit') === (next.scaleMode ?? 'fit') &&
+            (cue.row.scalePercent ?? 100) === (next.scalePercent ?? 100) &&
             cue.row.sync?.showId===next.sync?.showId && cue.row.sync?.storyId===next.sync?.storyId) break;
         prepare(next,true);
         break;

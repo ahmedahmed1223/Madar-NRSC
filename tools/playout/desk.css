@@ -1402,7 +1402,14 @@ html[lang="en"] .controls > button { font-size: 14px; }
   text-align: center;
   vertical-align: middle;
 }
-#rows tr[data-cue="ready"] .status { direction:ltr; min-width: min(100%,48px); }
+#rows tr[data-cue="ready"] .status {
+  direction:ltr;
+  min-width:min(100%,48px);
+  /* The Arabic subset falls back to wider Latin and symbol faces on Linux. */
+  font:700 11px/18px Arial,"Liberation Sans",sans-serif;
+  word-spacing:-1px;
+  padding-inline:2px;
+}
 /* Leave room for CUE → AUTO even at the 82px minimum column width. */
 #grid #rows tr[data-cue] td[data-field="status"] { padding-inline: 3px; }
 /* The title is always visible, even when the operator hides the status column. */

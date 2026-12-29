@@ -40,12 +40,41 @@ const entityId = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,128}$
 export function studioIdentity(showId, storyId) {
   if (entityId(showId) && entityId(storyId)) return { showId, storyId };
 }
+const scaleModes = new Set(['fit','fill','native','stretch']);
+export function validScale({kind,scaleMode,scalePercent}) {
+  if (scaleMode === undefined && scalePercent === undefined) return true;
+  return (kind === undefined || kind === 'image' || kind === 'video') &&
+    (scaleMode === undefined || scaleModes.has(scaleMode)) &&
+    (scalePercent === undefined || (Number.isInteger(scalePercent) && scalePercent >= 10 && scalePercent <= 400));
+}
+// PVW and PGM share one HD coordinate system. The frame clips any overflow.
+export function frameRect(width, height, row) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+  const {scaleMode = 'fit', scalePercent = 100} = row && validScale(row) ? row : {};
+  let w = width, h = height;
+  if (scaleMode === 'stretch') {
+    w = 1920;
+    h = 1080;
+  } else if (scaleMode !== 'native') {
+    const ratio = (scaleMode === 'fill' ? Math.max : Math.min)(1920 / width, 1080 / height);
+    w *= ratio;
+    h *= ratio;
+  }
+  w *= scalePercent / 100;
+  h *= scalePercent / 100;
+  return {x:(1920 - w) / 2, y:(1080 - h) / 2, w, h};
+}
 export function clip(r) {
   const { id, title, src, kind, inSec, outSec, end } = r;
   const sync = r.source
     ? r.source.kind === 'bulletin' && studioIdentity(r.source.id, r.source.itemId)
     : studioIdentity(r.sync?.showId, r.sync?.storyId);
-  return { id, title, src, kind, inSec, outSec, end, ...(sync && { sync }), ...(r.avi && {avi:r.avi}) };
+  const item = { id, title, src, kind, inSec, outSec, end, ...(sync && { sync }), ...(r.avi && {avi:r.avi}) };
+  if (validScale(r)) {
+    if (r.scaleMode !== undefined) item.scaleMode = r.scaleMode;
+    if (r.scalePercent !== undefined) item.scalePercent = r.scalePercent;
+  }
+  return item;
 }
 // Group membership is stored once by row ID. The transport receives a single
 // pass and never duplicates media, even for an unbounded loop.
@@ -150,6 +179,9 @@ export function slot(row, info, cache) {
   return {
     ...row,
     ...info,
+    // Relinking in place uses Object.assign, so explicitly clear old visual settings.
+    ...(info.kind === 'audio' && (row.scaleMode !== undefined || row.scalePercent !== undefined) &&
+      {scaleMode:undefined, scalePercent:undefined}),
     // Keep the first source through repeated transcodes. A manual relink replaces it.
     fileName: prepared ? row.fileName || row.mediaName || row.title : cache ? row.mediaName : info.title,
     originalSrc: prepared ? row.originalSrc || row.src : undefined,

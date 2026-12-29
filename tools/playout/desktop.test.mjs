@@ -215,6 +215,39 @@ test('only authorized media with finite cue points and bounded gains go to outpu
     {type:'mix',mainGain:2,bedGain:-1},{type:'mute',value:'no'},{type:'quit'}])
     assert.equal(cleanCommand(cmd,lib),null);
 });
+test('legacy and scaled playlist rows round-trip, and malformed saved scales fall back per row',async t=>{
+  const {lib,logo,open,dir}=await setup(t);
+  const legacy={...logo,id:'old'};
+  const sized={...logo,id:'sized',scaleMode:'fill',scalePercent:160};
+  const state={version:1,activeId:'a',lists:[{id:'a',rows:[legacy,sized]}]};
+  assert.equal(await lib.save(state),true);
+  assert.deepEqual(await (await open()).load(),state);
+  const file=join(dir,'state.json');
+  const saved=JSON.parse(await readFile(file,'utf8'));
+  Object.assign(saved.state.lists[0].rows[0],{scaleMode:'stretch',scalePercent:-25});
+  await writeFile(file,JSON.stringify(saved));
+  assert.deepEqual(await (await open()).load(),state);
+});
+test('switch, cue and following reject malformed scales and keep local notes out of the engine',async t=>{
+  const {lib,logo,sound}=await setup(t);
+  const row={...logo,id:'slide',inSec:0,outSec:1,end:'hold'};
+  for (const settings of [{},{scalePercent:10},{scaleMode:'native'},{scaleMode:'stretch',scalePercent:400}]) {
+    const sized={...row,...settings};
+    const noted={...sized,notes:[{text:'local only'}]};
+    assert.deepEqual(cleanCommand({type:'following',rows:[noted]},lib),{type:'following',rows:[sized]});
+    for (const type of ['cue','switch'])
+      assert.deepEqual(cleanCommand({type,row:noted,following:[noted]},lib),{type,row:sized,following:[sized]});
+    assert.equal(noted.notes[0].text,'local only');
+  }
+  for (const invalid of [{scaleMode:null},{scaleMode:'FIT'},{scaleMode:['native']},{scalePercent:'100'},
+    {scalePercent:null},{scalePercent:10.1},{scalePercent:9},{scalePercent:401},{scalePercent:NaN},
+    {scalePercent:Infinity},{...sound,scaleMode:'native'},{...sound,scalePercent:100}]) {
+    const bad={...row,...invalid};
+    assert.equal(cleanCommand({type:'switch',row:bad,following:[]},lib),null);
+    assert.equal(cleanCommand({type:'cue',row,following:[bad]},lib),null);
+    assert.equal(cleanCommand({type:'following',rows:[bad]},lib),null);
+  }
+});
 test('live trims carry only cut identity and finite timing, never media, IN, or other transport changes',()=>{
   const trim={type:'trimLive',id:'item',take:7,expectedOut:2.5,outSec:4,requestId:'trim-18'};
   assert.deepEqual(cleanCommand({...trim,src:'file:///x',inSec:4,end:'loop',following:[]}),trim);

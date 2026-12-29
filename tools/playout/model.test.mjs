@@ -1,10 +1,57 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { freshState, freshList, importedList, findRow, slot, duration, block, norm, playable,
-  scheduleSelection, scheduledItems, loopIndex } from './model.mjs';
+  scheduleSelection, scheduledItems, loopIndex, frameRect } from './model.mjs';
 
 const media = {src:'studio-1',kind:'video',duration:15,title:'الفاصل'};
 const clip=()=>slot({},media);
+test('fit, fill, native and explicit stretch stay centred as the relative size changes',()=>{
+  const fit={x:240,y:0,w:1440,h:1080};
+  assert.deepEqual(frameRect(640,480),fit);
+  assert.deepEqual(frameRect(640,480,{scaleMode:'fit',scalePercent:100}),fit);
+  assert.deepEqual(frameRect(640,480,{scaleMode:'fill'}),{x:0,y:-180,w:1920,h:1440});
+  assert.deepEqual(frameRect(640,480,{scaleMode:'native'}),{x:640,y:300,w:640,h:480});
+  assert.deepEqual(frameRect(640,480,{scaleMode:'stretch'}),{x:0,y:0,w:1920,h:1080});
+  assert.deepEqual(frameRect(640,480,{scalePercent:50}),{x:600,y:270,w:720,h:540});
+  assert.deepEqual(frameRect(640,480,{scaleMode:'fill',scalePercent:125}),{x:-240,y:-360,w:2400,h:1800});
+  assert.deepEqual(frameRect(640,480,{scaleMode:'native',scalePercent:400}),{x:-320,y:-420,w:2560,h:1920});
+  assert.deepEqual(frameRect(640,480,{scaleMode:'stretch',scalePercent:10}),{x:864,y:486,w:192,h:108});
+  assert.deepEqual(frameRect(3840,2160,{scaleMode:'native',scalePercent:50}),{x:0,y:0,w:1920,h:1080});
+  assert.deepEqual(frameRect(480,960,{scaleMode:'fill'}),{x:0,y:-1380,w:1920,h:3840});
+  assert.deepEqual(frameRect(2560,1080,{scaleMode:'fill'}),{x:-320,y:0,w:2560,h:1080});
+  for (const invalid of [{scaleMode:'fitx'},{scalePercent:'200'},{scalePercent:NaN},{scalePercent:401},
+    {scalePercent:9},{scalePercent:25.5},{scaleMode:'stretch',scalePercent:null}])
+    assert.deepEqual(frameRect(640,480,invalid),fit);
+  for (const n of [0,-1,NaN,Infinity,undefined]) {
+    assert.equal(frameRect(n,480),null);
+    assert.equal(frameRect(640,n),null);
+  }
+});
+test('playback, loop and scheduled copies carry individual scales without notes or audio styling',()=>{
+  const a={...clip(),scaleMode:'native',scalePercent:200,notes:['private']};
+  const b={...clip(),kind:'image',scalePercent:50};
+  const c=clip();
+  const list=freshList('Playlist',[a,b,c]);
+  const scheduled={id:'event',...scheduleSelection(list,'range',a.id,c.id)};
+  list.loops=[{id:'pair',rowIds:[a.id,b.id],count:2,after:'next'}];
+  const copies=[block(list,a.id),scheduledItems(list,scheduled).rows,
+    scheduledItems(list,scheduleSelection(list,'playlist',a.id)).rows];
+  a.scalePercent=150;
+  for (const rows of copies) {
+    assert.deepEqual(rows.map(r=>[r.scaleMode,r.scalePercent]),[['native',200],[undefined,50],[undefined,undefined]]);
+    assert.ok(!Object.hasOwn(rows[0],'notes'));
+    assert.ok(!Object.hasOwn(rows[2],'scaleMode') && !Object.hasOwn(rows[2],'scalePercent'));
+  }
+  assert.equal(scheduledItems(list,scheduled).rows[0].scalePercent,150);
+  const proxy=slot(a,{...media,src:'proxy'},{action:'prepare'});
+  assert.equal(proxy.scaleMode,'native');
+  assert.equal(proxy.scalePercent,150);
+  Object.assign(a,slot(a,{...media,src:'bed',kind:'audio'}));
+  assert.equal(a.scaleMode,undefined);
+  assert.equal(a.scalePercent,undefined);
+  const bad={...b,scalePercent:999};
+  assert.equal(block({rows:[bad]},bad.id)[0].scalePercent,undefined);
+});
 test('range loops carry one pass, keep bounded schedules immutable and reject splits or overlapping rows',()=>{
   const list=freshList('A',[clip(),clip(),clip()]);
   const [a,b,c]=list.rows;

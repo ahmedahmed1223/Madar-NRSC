@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld('desk', {
   onStudioSync: fn => listen('studio-sync-state',fn),
   onReport: fn => listen('report',fn),
   onOutput: fn => listen('output-mode',fn),
+  onPreviewClosed: fn => listen('preview-closed',fn),
+  previewWindow: (id,left) => ipcRenderer.invoke('preview-window',id,left),
   onSchedule: fn => listen('schedule-state',fn),
   onCache: fn => listen('cache-state',fn),
   onTransport: fn => listen('transport-state',fn),

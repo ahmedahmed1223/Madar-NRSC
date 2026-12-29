@@ -8,9 +8,10 @@ import { dirname,join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { extensions } from './desktop.mjs';
 
-export function present(window, fullscreen = false) {
+export function present(window, fullscreen = false, inactive = false) {
   if (window.isMinimized()) window.restore();
   if (window.isFullScreen() !== fullscreen) window.setFullScreen(fullscreen);
+  if (inactive) return window.showInactive();
   window.show();
   window.focus();
 }
@@ -71,7 +72,7 @@ export function trayMenu(icon, restore, exit) {
   tray.setContextMenu(Menu.buildFromTemplate([
     {label:t('إظهار كنترول التشغيل'),click:restore},
     {type:'separator'},
-    {label:t('إنهاء البرنامج…'),click:confirmExit},
+    {label:t('إنهاء البرنامج'),click:confirmExit},
   ]));
   tray.on('click',restore);
   return tray;

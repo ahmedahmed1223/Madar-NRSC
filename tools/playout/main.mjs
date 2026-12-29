@@ -32,6 +32,14 @@ const local = new Map(
     'rangeControls.mjs',
     'trim.mjs',
     'trim.css',
+    'previewWindow.mjs',
+    'preview.html',
+    'preview.mjs',
+    'preview.css',
+    'itemNotes.mjs',
+    'itemNotes.css',
+    'framing.mjs',
+    'framing.css',
     'model.mjs',
     'rundown.mjs',
     'language.mjs',
@@ -60,7 +68,9 @@ const csp =
   "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; " +
   "form-action 'none'; object-src 'none'; base-uri 'none'";
 const reject = (event) => event.preventDefault();
-const alive = (win) => !!win && !win.isDestroyed() && !win.webContents.isDestroyed();
+// During native parent/child shutdown Electron may detach webContents before
+// the parent's "closed" event has run.
+const alive = (win) => !!win && !win.isDestroyed() && !!win.webContents && !win.webContents.isDestroyed();
 const trusted = (win, event, name) =>
   alive(win) &&
   event.sender === win.webContents &&
@@ -141,12 +151,17 @@ function isolatedSession(library) {
   partition.protocol.handle(scheme, async (request) => {
     if (request.url.startsWith(origin + 'media/')) return mediaReply(request, library);
     if (request.url.startsWith(origin + 'avi/')) return aviReply(request, library);
-    const file = local.get(request.url);
+    // Electron can retain the fragment for a custom protocol request. Only
+    // the PVW document uses one; keep media and all other matches exact.
+    const file = local.get(request.url.startsWith(origin+'preview.html#') ?
+      origin+'preview.html' : request.url);
     if (!file || request.method !== 'GET') return new Response(null, { status: 404 });
     try {
       const headers = {
         'Content-Type': mime[extname(file)],
-        'Content-Security-Policy': csp,
+        'Content-Security-Policy': file === 'preview.html'
+          ? "default-src 'none'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+          : csp,
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
         'Cache-Control': 'no-store',
@@ -159,20 +174,21 @@ function isolatedSession(library) {
   return partition;
 }
 
-function windowFor(output, partition, theme='night') {
+function windowFor(role, partition, theme='night', options) {
+  const output = role === 'engine', preview = role === 'preview';
   const win = new BrowserWindow({
-    title: output ? t('مدار • خرج التشغيل') : t('مدار • كنترول التشغيل'),
+    title: preview ? t('مدار • معاينة') : output ? t('مدار • خرج التشغيل') : t('مدار • كنترول التشغيل'),
     icon,
     show: false,
-    backgroundColor: output ? '#000000' : theme==='day' ? '#e6ebf1' : '#101923',
+    backgroundColor: output || preview ? '#000000' : theme==='day' ? '#e6ebf1' : '#101923',
     autoHideMenuBar: true,
-    ...(output
+    ...(preview ? options : output
       ? { width: 1280, height: 720, useContentSize: true }
       : { width: 1500, height: 900, minWidth: 900, minHeight: 580 }),
     webPreferences: {
       session: partition,
-      additionalArguments: !output && theme==='day' ? ['--madar-playout-day'] : [],
-      preload: join(root, output ? 'engine-preload.cjs' : 'preload.cjs'),
+      additionalArguments: role==='desk' && theme==='day' ? ['--madar-playout-day'] : [],
+      ...(preview ? {} : {preload: join(root, output ? 'engine-preload.cjs' : 'preload.cjs')}),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -248,7 +264,7 @@ async function start() {
   // Separate sessions keep the playout process alive even when the desk crashes.
   const deskSession = isolatedSession(library),
     outputSession = isolatedSession(library);
-  let engine,
+  let engine, preview, previewBounds,
     tray,
     ready = false,
     exiting = false,
@@ -354,9 +370,58 @@ async function start() {
     publish('output-mode', outputMode());
     return true;
   }
+  function closePreview() {
+    if (alive(preview)) preview.close();
+  }
+  async function previewWindow(id, left) {
+    if (id === null) {
+      closePreview();
+      return true;
+    }
+    if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || typeof left !== 'boolean') return false;
+    closePreview();
+    // A non-modal child stays above the desk while the operator scrubs. Never
+    // choose a second display automatically: it may be carrying program.
+    const area = desk.getContentBounds();
+    const width = Math.max(320, Math.min(640, Math.floor(area.height * .45)));
+    const win = windowFor('preview', deskSession, theme, {
+      parent: desk, minWidth: 320, minHeight: 180,
+      ...previewBounds || { width, height: Math.round(width * 9 / 16) + 36,
+        x: area.x + (left ? 8 : area.width - width - 8), y: area.y + 8 },
+    });
+    preview = win;
+    const web = win.webContents;
+    web.setAudioMuted(true);
+    web.on('before-mouse-event', (event, mouse) => {
+      if (mouse.type !== 'mouseDown' || mouse.button !== 'left' || mouse.clickCount !== 2) return;
+      event.preventDefault();
+      win.setFullScreen(!win.isFullScreen());
+    });
+    web.on('before-input-event', (event, key) => {
+      if (key.type !== 'keyDown' || key.key !== 'Escape') return;
+      event.preventDefault();
+      if (win.isFullScreen()) win.setFullScreen(false);
+      else if (!key.isAutoRepeat) win.close();
+    });
+    web.once('render-process-gone', () => { if (alive(win)) win.destroy(); });
+    win.on('close', () => { previewBounds = win.getNormalBounds(); });
+    win.once('closed', () => {
+      if (win === preview) preview = undefined;
+      publish('preview-closed', id);
+    });
+    try {
+      await win.loadURL(origin + 'preview.html#' + id);
+      if (exiting || !alive(win) || preview !== win) return false;
+      present(win, false, true);
+      return true;
+    } catch {
+      if (alive(win)) win.destroy();
+      return false;
+    }
+  }
   function newEngine() {
     if (exiting || alive(engine)) return;
-    const win = windowFor(true, outputSession);
+    const win = windowFor('engine', outputSession);
     engine = win;
     win.on('close', (event) => {
       if (!exiting) {
@@ -401,11 +466,12 @@ async function start() {
       present(desk);
       return;
     }
-    const win = windowFor(false, deskSession, theme);
+    const win = windowFor('desk', deskSession, theme);
     desk = win;
     win.on('close', (event) => {
       if (!exiting) {
         event.preventDefault();
+        closePreview();
         win.hide();
       }
     });
@@ -415,6 +481,7 @@ async function start() {
     win.once('closed', () => {
       if (desk !== win) return;
       desk = undefined;
+      closePreview();
       // A crash discards the UI's sign-in state. Hiding in the tray never reaches here.
       if (!exiting) void link('logout').catch(() => {});
     });
@@ -430,6 +497,7 @@ async function start() {
   async function exit() {
     if (exiting) return;
     exiting = true;
+    closePreview();
     studio.close();
     scheduler.disarm();
     graphics.stop();
@@ -573,6 +641,7 @@ async function start() {
     } finally { choosing = false; if (!exiting) recovering = false; }
   });
   handle('output', output);
+  handle('preview-window', previewWindow);
   handle('command', input => send(input));
   handle('schedule', (payload) => (payload === undefined ? scheduler.snapshot() : scheduler.configure(payload)));
   handle('training', () => training);
@@ -612,6 +681,7 @@ async function start() {
     tray.destroy();
     tray = trayMenu(icon,restore,exit);
     if(alive(engine)) engine.setTitle(t('مدار • خرج التشغيل'));
+    if(alive(preview)) preview.setTitle(t('مدار • معاينة'));
     return language;
   });
   handle('graphics-link', async address => {
@@ -695,6 +765,9 @@ async function start() {
     },
     get engine() {
       return engine;
+    },
+    get preview() {
+      return preview;
     },
     restore,
     exit,

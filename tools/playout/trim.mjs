@@ -12,7 +12,7 @@ function stamp(n) {
 
 // The monitor is a separate muted decoder. Only the Apply button below can
 // send a program command. A live trim never edits a future or saved cut.
-export function setupTrim({preview,selected,stage,blocked,save,send,icon,say}) {
+export function setupTrim({preview,selected,stage,blocked,save,send,icon,say,onTrim=()=>{}}) {
   const panel=$('trimPanel'), rail=$('cutRail'), scrub=$('scrub');
   const fields=[$('cutIn'),$('cutOut')];
   const handles=[$('cutHandleIn'),$('cutHandleOut')];
@@ -127,6 +127,7 @@ export function setupTrim({preview,selected,stage,blocked,save,send,icon,say}) {
     else drafts.delete(e.item);
     edit=drag=null;
     panel.hidden=true;
+    onTrim(null);
     $('trim').setAttribute('aria-expanded','false');
     cancelAnimationFrame(animation);
     preview.pause();
@@ -151,6 +152,7 @@ export function setupTrim({preview,selected,stage,blocked,save,send,icon,say}) {
     edit={item,live,original,points,total:item.duration,src:item.src,take:s.studioTake,
       time:0,before:preview.currentTime,left:0,zoom:1};
     panel.hidden=false;
+    onTrim(item);
     panel.dataset.live=String(live);
     $('trim').setAttribute('aria-expanded','true');
     $('cutName').textContent=item.title;
@@ -284,5 +286,5 @@ export function setupTrim({preview,selected,stage,blocked,save,send,icon,say}) {
     return false;
   }
   return {open,received,key,playback,seek,tickPreview,refresh,
-    active:()=>!!edit, leave:()=>close(false,true), pending:()=>!!request};
+    active:()=>!!edit, leave:(restore=false)=>close(restore,true), pending:()=>!!request};
 }

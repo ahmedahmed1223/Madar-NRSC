@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { basename, extname, isAbsolute, win32 } from 'node:path';
 import { Readable } from 'node:stream';
+import { validScale } from './model.mjs';
 
 const types = new Map(Object.entries({
   mp4:'video/mp4', m4v:'video/mp4', mov:'video/quicktime', webm:'video/webm', mkv:'video/x-matroska', ogv:'video/ogg',
@@ -199,6 +200,11 @@ export async function createLibrary(file, storage, fs = mediaFs, write = atomicW
     }
     for (const list of copy.lists) {
       for (const row of list.rows) {
+        // A broken optional setting must not block recovery of the playlist.
+        if (!validScale(row)) {
+          delete row.scaleMode;
+          delete row.scalePercent;
+        }
         if (!row.src) continue;
         // Legacy titles may still equal the basename. Capture it before the first edit.
         if (!row.fileName && !row.digest) row.fileName=fileNameOf(paths.get(row.src).path);
@@ -274,6 +280,11 @@ export async function mediaReply(request, library) {
 
 const short = value => typeof value === 'string' && value.length <= 2048;
 const gain = value => Number.isFinite(value) && value >= 0 && value <= 1;
+function transportRow(row) {
+  if (!Object.hasOwn(row,'notes')) return row;
+  const {notes, ...rest} = row;
+  return rest;
+}
 export function cleanCommand(cmd,library) {
   const type = cmd?.type;
   const validRow = row => short(row?.id) && !!row.id && short(row.title) && !!row.src &&
@@ -291,6 +302,7 @@ export function cleanCommand(cmd,library) {
     // engine. Later passes and effective end actions are engine-owned.
     for (let i=first ? -1 : 0; i<rows.length; i++) {
       const row = i < 0 ? first : rows[i];
+      if (!row || !validScale(row)) return false;
       const usable = validRow(row);
       if (!usable && !(row?.src === '' && short(row.id) && row.id)) return false;
       if (row.scheduledId !== undefined) scheduled = true;
@@ -329,10 +341,10 @@ export function cleanCommand(cmd,library) {
       ? {type,enabled:cmd.enabled,cueToken:cmd.cueToken} : null;
     case 'take': return short(cmd.id) && cmd.id && short(cmd.cueToken) && cmd.cueToken
       ? {type,id:cmd.id,cueToken:cmd.cueToken} : null;
-    case 'following': return validateRows(cmd.rows) ? {type,rows:cmd.rows} : null;
+    case 'following': return validateRows(cmd.rows) ? {type,rows:cmd.rows.map(transportRow)} : null;
     case 'switch': case 'cue':
       return validRow(cmd.row) && validateRows(cmd.following,cmd.row) ? {
-        type,row:cmd.row,following:cmd.following,
+        type,row:transportRow(cmd.row),following:cmd.following.map(transportRow),
         ...(type==='cue' && cmd.manualTake===true ? {manualTake:true} : {}),
         // The scheduler supplies a policy even for unprotected cuts. Manual
         // switches omit it. Keep that distinction for the engine's trim guard.

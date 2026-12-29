@@ -6,6 +6,8 @@
 <title>مدار • تشغيل الوسائط</title>
 <link rel="stylesheet" href="desk.css">
 <link rel="stylesheet" href="trim.css">
+<link rel="stylesheet" href="framing.css">
+<link rel="stylesheet" href="itemNotes.css">
 <script type="module" src="desk.mjs" blocking="render"></script>
 </head>
 <body>
@@ -51,20 +53,41 @@
     </div>
   </div>
   <article id="pvw">
-    <div class="strip"><strong><span class="dot"></span> المعاينة</strong><span id="previewTitle" class="clip">اختر مادة</span><span id="previewEntry"></span><small>PVW</small></div>
+    <div class="strip"><strong><span class="dot"></span> المعاينة</strong><span id="previewTitle" class="clip">اختر مادة</span><span id="previewEntry"></span><small>PVW</small>
+      <div class="pvActions">
+        <button id="itemNotes" title="ملاحظات المادة" aria-label="ملاحظات المادة" disabled><i data-i="StickyNote"></i></button>
+        <button id="frameTool" aria-controls="framePanel" aria-expanded="false" title="تحجيم المادة" aria-label="تحجيم المادة" disabled><i data-i="Scaling"></i></button>
+        <button id="popPreview" aria-pressed="false" title="نافذة معاينة مستقلة" aria-label="نافذة معاينة مستقلة"><i data-i="PictureInPicture2"></i></button>
+      </div>
+    </div>
     <div class="picture">
-      <video id="preview" preload="auto" muted playsinline hidden></video><img id="still" alt="معاينة الصورة" hidden>
+      <div id="previewFrame"><video id="preview" preload="auto" muted playsinline hidden></video><img id="still" alt="معاينة الصورة" hidden></div>
       <div id="previewBlank"><i data-i="Clapperboard"></i>لا توجد معاينة</div>
       <div id="draft" hidden><b id="draftTitle"></b><span id="draftSub"></span></div>
     </div>
     <div class="pgm-bar"><button id="previewPlay" disabled title="تشغيل المعاينة بصمت" aria-label="تشغيل المعاينة"><i data-i="Play"></i></button><input type="range" id="scrub" min="0" max="1" value="0" step="0.04" dir="ltr" aria-label="موضع المعاينة" disabled><span class="cut-time"><span class="time-label">بعد القص</span><bdi class="digits" dir="ltr"><span id="pvTime">00:00</span> / <span id="pvDuration">00:00</span></bdi></span><button id="trim" title="تعديل نقاط القص" disabled><i data-i="Scissors"></i> قصّ</button></div>
   </article>
 </section>
+<form id="framePanel" hidden aria-label="تحجيم المادة">
+  <strong>تحجيم المادة</strong>
+  <select id="scaleMode" aria-label="ملاءمة الإطار">
+    <option value="fit">ملاءمة كاملة</option><option value="fill">ملء مع قص الحواف</option>
+    <option value="native">الحجم الأصلي</option><option value="stretch">تمديد دون حفظ النسبة</option>
+  </select>
+  <input type="range" id="scaleSlider" dir="ltr" min="10" max="400" step="1" value="100" aria-label="تحجيم المادة">
+  <label dir="ltr"><input type="number" required id="scaleAmount" min="10" max="400" step="1" value="100" class="digits" aria-label="النسبة المئوية"> %</label>
+  <bdi id="scaleSize" dir="ltr" class="digits"></bdi>
+  <button type="button" id="scaleReset" title="إعادة التحجيم إلى الافتراضي" aria-label="إعادة التحجيم إلى الافتراضي"><i data-i="RotateCcw"></i></button>
+  <button type="button" id="scaleCancel">إلغاء</button>
+  <button class="primary" id="scaleSave">حفظ التحجيم</button>
+</form>
 <section id="trimPanel" hidden aria-label="قصّ المادة في المعاينة">
   <div class="cutInfo">
     <strong id="cutMode"></strong><span id="cutName" class="clip"></span>
     <span id="cutNotice" role="status" class="clip"></span>
-    <span class="spacer"></span><span id="cutPosition" class="digits"></span>
+    <span class="spacer"></span>
+    <label id="autoPreviewLabel"><input type="checkbox" id="autoPreview" checked> نافذة مستقلة عند القصّ</label>
+    <span id="cutPosition" class="digits"></span>
     <span>المدة</span><bdi class="digits" id="cutLength"></bdi>
     <button id="cutZoom" title="تكبير الخط الزمني حول المؤشر" dir="ltr">1×</button>
   </div>
