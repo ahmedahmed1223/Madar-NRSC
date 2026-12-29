@@ -1,0 +1,528 @@
+'use strict';
+(() => {
+  const bridge = window.engine;
+  const screen = document.querySelector('canvas');
+  const ctx = screen.getContext('2d', { alpha: false });
+  const thumb = document.createElement('canvas');
+  thumb.width = 320;
+  thumb.height = 180;
+  const small = thumb.getContext('2d', { alpha: false });
+  const black = thumb.toDataURL('image/jpeg', .72);
+  let thumbnail = black, encoding = false, revision = 0, lastPicture = -1;
+  let current, cue, following = [], state = 'idle', message = '', muted = true;
+  let audio, main, bedBus, master, bed, logo, recording;
+  let meters=[];
+  const peak = ({node,samples}) => {
+    node.getFloatTimeDomainData(samples);
+    let v=0;
+    for(const x of samples)v=Math.max(v,Math.abs(x));
+    return Math.max(-72,20*Math.log10(v));
+  };
+  const emptyOverlay = () => ({title:'', subtitle:'', logo:'', visible:false});
+  const mix = { mainGain: 1, bedGain: .25, bedSrc: '', overlay: emptyOverlay() };
+  const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
+
+  function source(src) {
+    if (typeof src !== 'string' || !src) return '';
+    try {
+      const url = new URL(src);
+      if (url.protocol === location.protocol && url.host === location.host &&
+          !url.username && !url.password && !url.search && !url.hash && /^\/media\/[\w-]+$/.test(url.pathname)) return url.href;
+    } catch { /* Reject unregistered or missing local media. */ }
+    return '';
+  }
+
+  function position() {
+    if (!current) return 0;
+    const { row, el, started, offset } = current;
+    if (state === 'held') return row.outSec;
+    const value = row.kind === 'image' ? offset + (state === 'playing' ? (performance.now() - started) / 1000 : 0) : el.currentTime;
+    return clamp(value, row.inSec, row.outSec);
+  }
+
+  function report() {
+    try {
+      bridge.report({ state, currentId: current?.row.id ?? null, position: position(),
+        cueId: cue?.row.id ?? null, cueAuto: !!cue?.auto, cueState: cue?.status ?? 'empty', muted, thumbnail,
+        cueToken: cue?.status === 'ready' && !cue.taking ? cue.cueToken : null,
+        taking: cue?.status === 'loading' ? cue.immediate : !!cue?.taking && cue.status === 'ready',
+        message: message || cue?.error || '', meters:meters.map(peak), mix: { ...mix, overlay: { ...mix.overlay } } });
+    } catch { /* The control window can be closed and attached again. */ }
+  }
+
+  function snapshot() {
+    if (encoding || lastPicture === revision) return;
+    encoding = true;
+    const captured = revision;
+    small.drawImage(screen, 0, 0, thumb.width, thumb.height);
+    thumb.toBlob(blob => {
+      if (!blob) { encoding = false; return; }
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        if (typeof reader.result === 'string' && lastPicture <= captured) {
+          thumbnail = reader.result;
+          lastPicture = captured;
+        }
+        encoding = false;
+      };
+      reader.readAsDataURL(blob);
+    }, 'image/jpeg', .74);
+  }
+
+  function contain(el, x, y, w, h) {
+    const width = el.videoWidth || el.naturalWidth, height = el.videoHeight || el.naturalHeight;
+    if (!width || !height) return;
+    const scale = Math.min(w / width, h / height);
+    ctx.drawImage(el, x + (w - width * scale) / 2, y + (h - height * scale) / 2, width * scale, height * scale);
+  }
+
+  function graphics() {
+    const { title, subtitle, visible } = mix.overlay;
+    if (!visible) return;
+    if (logo?.complete) contain(logo, 1550, 65, 268, 136);
+    if (!title && !subtitle) return;
+    ctx.save();
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    const font = ' "Segoe UI", Tahoma, Arial, sans-serif';
+    ctx.font = '700 61px' + font;
+    const headline = ctx.measureText(title || subtitle).width;
+    ctx.font = '400 39px' + font;
+    const width = clamp(Math.max(headline, ctx.measureText(subtitle).width) + 130, 670, 1640);
+    const both = title && subtitle;
+    const right = 1816, left = right - width, top = both ? 796 : 855;
+    const shade = ctx.createLinearGradient(left, 0, right, 0);
+    shade.addColorStop(0, 'rgba(5,18,34,.9)');
+    shade.addColorStop(1, 'rgba(10,34,49,.98)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(left, top, width, 983 - top);
+    ctx.fillStyle = '#39e2c0';
+    ctx.fillRect(right - 12, top, 12, 983 - top);
+    ctx.fillRect(left, 979, 160, 4);
+    ctx.fillStyle = '#f7fbff';
+    ctx.font = '700 61px' + font;
+    ctx.fillText(title || subtitle, right - 57, top + 60, width - 107);
+    if (both) {
+      ctx.fillStyle = '#bcdfeb';
+      ctx.font = '400 39px' + font;
+      ctx.fillText(subtitle, right - 57, top + 133, width - 107);
+    }
+    ctx.restore();
+  }
+
+  function draw() {
+    // Keep the last complete frame through a seek. The decoder can present
+    // the adjacent shot before a delayed timer reaches an exclusive OUT.
+    if (current?.row.kind === 'video' && state !== 'error' &&
+        (current.el.seeking || (state === 'playing' && current.el.currentTime >= current.row.outSec))) return;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, 1920, 1080);
+    if (current && state !== 'error' && current.row.kind !== 'audio') {
+      contain(current.el, 0, 0, 1920, 1080);
+    }
+    graphics();
+    revision++;
+  }
+
+  // Only the two active buses feed the monitor and, on demand, the recorder.
+  function sound() {
+    if (!audio) {
+      audio = new AudioContext({sampleRate:48000});
+      main = audio.createGain();
+      bedBus = audio.createGain();
+      master = audio.createGain();
+      main.gain.value = mix.mainGain;
+      bedBus.gain.value = mix.bedGain;
+      master.gain.value = muted ? 0 : 1;
+      main.connect(master);
+      bedBus.connect(master);
+      master.connect(audio.destination);
+      const split=audio.createChannelSplitter(2);
+      master.connect(split);
+      meters=[0,1].map(channel=>{
+        const node=audio.createAnalyser();
+        node.fftSize=4096;
+        split.connect(node,channel);
+        return {node,samples:new Float32Array(node.fftSize)};
+      });
+    }
+    if (audio.state === 'suspended') void audio.resume().catch(() => {});
+  }
+
+  function release(deck) {
+    if (!deck) return;
+    deck.abort.abort();
+    clearTimeout(deck.timeout);
+    clearTimeout(deck.endTimer);
+    deck.node?.disconnect();
+    if (deck.el instanceof HTMLMediaElement) {
+      deck.el.pause();
+      deck.el.removeAttribute('src');
+      deck.el.load();
+    } else deck.el?.removeAttribute('src');
+  }
+
+  function setBed(src) {
+    release(bed);
+    bed = null;
+    mix.bedSrc = '';
+    if (src) {
+      const address = source(src);
+      if (!address) { message = 'مصدر صوت الخلفية غير متاح محليًا.'; report(); return; }
+      sound();
+      const el = new Audio();
+      const track = bed = { el, abort: new AbortController(), node: audio.createMediaElementSource(el) };
+      track.node.connect(bedBus);
+      track.el.loop = true;
+      const fail = () => {
+        if (track !== bed) return;
+        message = 'تعذّر تشغيل صوت الخلفية.';
+        setBed('');
+      };
+      el.addEventListener('error', fail, {signal:track.abort.signal});
+      mix.bedSrc = address;
+      el.src = address;
+      el.play().catch(fail);
+    }
+    report();
+  }
+
+  function setOverlay(cmd) {
+    const text = value => typeof value === 'string' ? value.trim().slice(0,240) : '';
+    const overlay = mix.overlay = { visible: cmd.visible === true, title: text(cmd.title),
+      subtitle: text(cmd.subtitle), logo: source(cmd.logo) };
+    if (cmd.logo && !overlay.logo) message = 'الشعار غير متاح محليًا.';
+    if (logo?.src !== overlay.logo) {
+      logo = null;
+      if (overlay.logo) {
+        const image = logo = new Image();
+        image.onload = () => { if (logo === image) draw(); };
+        image.onerror = () => {
+          if (logo !== image) return;
+          logo = null;
+          mix.overlay.logo = '';
+          message = 'تعذّر تحميل الشعار.';
+          draw();
+          report();
+        };
+        image.src = overlay.logo;
+      }
+    }
+    draw();
+    report();
+  }
+
+  function failCue(deck, reason) {
+    if (deck !== cue) return;
+    release(deck);
+    deck.status = 'error';
+    deck.error = reason;
+    message = '';
+    report();
+  }
+
+  function prepare(row, auto = false, immediate = false) {
+    release(cue);
+    cue = null;
+    if (!row && auto) { report(); return; }
+    const deck = cue = { row: { ...row }, status: 'loading', auto, immediate, cueToken:crypto.randomUUID(), abort: new AbortController() };
+    const src = source(row?.src);
+    if (!src || !row?.id) return failCue(deck,'ملف المادة غير موجود أو غير مسجّل على هذا الجهاز.');
+    const {kind, inSec, outSec, end} = row;
+    if (!['video','audio','image'].includes(kind) || !['next','hold','loop'].includes(end) ||
+        !Number.isFinite(inSec) || !Number.isFinite(outSec) || inSec < 0 || outSec <= inSec) {
+      return failCue(deck,'راجع نوع المادة ونقطتي الدخول والخروج.');
+    }
+    const options = { signal: deck.abort.signal };
+    const el = deck.el = kind === 'image' ? new Image() : document.createElement(kind);
+    const ready = () => {
+      if (deck !== cue || deck.status !== 'loading') return;
+      clearTimeout(deck.timeout);
+      deck.status = 'ready';
+      if (immediate) take(row.id,deck.cueToken);
+      else report();
+    };
+    deck.timeout = setTimeout(() => failCue(deck,'انتهت مهلة تجهيز المادة. أعد المحاولة.'),15000);
+    el.addEventListener('error', () => {
+      if (deck === current) failedPlayback(deck);
+      else failCue(deck,'تعذّر تشغيل الملف. تحقق من سلامته وترميزه.');
+    }, options);
+    if (kind === 'image') {
+      el.src = src;
+      el.decode().then(ready, () => failCue(deck,'تعذّر قراءة الصورة.'));
+    } else {
+      el.preload = 'auto';
+      el.muted = true;
+      el.playsInline = true;
+      let sought = false;
+      const check = () => {
+        if (deck !== cue || deck.status !== 'loading' || !sought || el.seeking || el.readyState < 2) return;
+        if (Math.abs(el.currentTime - inSec) > .06) return failCue(deck,'تعذّر الوصول إلى نقطة الدخول.');
+        ready();
+      };
+      el.addEventListener('loadedmetadata', () => {
+        if (!Number.isFinite(el.duration) || inSec >= el.duration || outSec > el.duration + .08 ||
+            (kind === 'video' && !el.videoWidth)) return failCue(deck,'نطاق المقطع خارج مدة الملف أو لا توجد صورة فيديو.');
+        deck.row.outSec = Math.min(outSec, el.duration);
+        sought = true;
+        if (inSec) el.currentTime = inSec;
+        check();
+      }, options);
+      for (const name of ['loadeddata','seeked','canplay']) el.addEventListener(name, check, options);
+      el.addEventListener('ended', () => {
+        if (current === deck && state === 'playing' && el.ended) atEnd(deck);
+      }, options);
+      el.addEventListener('seeked', () => { if (current === deck) draw(); }, options);
+      el.src = src;
+      el.load();
+    }
+    report();
+  }
+
+  function failedPlayback(deck) {
+    if (current !== deck) return;
+    clearTimeout(deck.endTimer);
+    deck.el.pause();
+    state = 'error';
+    message = 'توقف الملف أثناء التشغيل. جهّز مادة بديلة.';
+    draw();
+    report();
+  }
+
+  function startClock(deck) {
+    clearTimeout(deck.endTimer);
+    if (current !== deck || state !== 'playing') return;
+    const left = deck.row.outSec - position();
+    if (left <= 0) return atEnd(deck);
+    deck.endTimer = setTimeout(() => startClock(deck), clamp(left * 1000, 4, 100));
+  }
+
+  function begin(deck) {
+    const token = deck.token = {};
+    state = 'playing';
+    deck.started = performance.now();
+    if (deck.row.kind !== 'image' && deck.el.paused) {
+      deck.el.play().catch(() => {
+        if (deck.token === token && state === 'playing') failedPlayback(deck);
+      });
+    }
+    startClock(deck);
+    report();
+  }
+
+  function atEnd(deck) {
+    if (current !== deck || state !== 'playing') return;
+    clearTimeout(deck.endTimer);
+    const { row, el } = deck;
+    const media = row.kind !== 'image';
+    if (row.end === 'loop') {
+      if (media) el.currentTime = row.inSec;
+      deck.offset = row.inSec;
+      begin(deck);
+      return;
+    }
+    state = 'held';
+    if (media) {
+      el.pause();
+      // Seek just inside the exclusive trim boundary, not to the first
+      // frame of the following shot. Keep the reported position at OUT.
+      el.currentTime = Math.max(row.inSec, row.outSec - .001);
+    }
+    if (row.end === 'next') {
+      if (cue?.auto && cue.status === 'ready') { take(cue.row.id,cue.cueToken); return; }
+      message = cue?.status === 'ready' && !cue.auto
+        ? 'ثُبّتت اللقطة الأخيرة. اضغط TAKE لنقل التجهيز اليدوي.'
+        : cue?.error || 'المادة التالية غير جاهزة. ثُبّتت اللقطة الأخيرة حتى تأخذ المادة يدويًا.';
+    }
+    report();
+  }
+
+  function take(id,cueToken) {
+    const deck = cue;
+    if (!deck || deck.row.id !== id || deck.status !== 'ready') {
+      message = deck?.error || 'المادة المطلوبة غير جاهزة للعرض.';
+      report();
+      return;
+    }
+    if (deck.taking) return;
+    if (deck.cueToken !== cueToken) {
+      message = 'تغيّر التجهيز. راجع المادة المجهّزة قبل نقلها.';
+      report();
+      return;
+    }
+    deck.taking = true;
+    const commit = () => {
+      if (deck !== cue || deck.status !== 'ready') return;
+      clearTimeout(deck.timeout);
+      // Keep the preceding source intact until the silent candidate starts.
+      if (deck.node) deck.node.connect(main);
+      release(current);
+      current = deck;
+      cue = null;
+      if (deck.node) deck.el.muted = false;
+      deck.offset = deck.row.inSec;
+      message = '';
+      begin(deck);
+      draw();
+      snapshot();
+      prepare(following.shift(), true);
+    };
+    if (deck.row.kind === 'image') { commit(); return; }
+    report();
+    sound();
+    deck.node = audio.createMediaElementSource(deck.el);
+    deck.timeout = setTimeout(() => failCue(deck,'انتهت مهلة بدء المادة الجديدة.'),10000);
+    deck.el.play().then(commit, () => failCue(deck,'تعذّر بدء المادة الجديدة. راجع الملف ثم أعد تجهيزه.'));
+  }
+
+  function stop() {
+    release(current);
+    current = null;
+    release(cue);
+    cue = null;
+    following = [];
+    state = 'idle';
+    release(bed);
+    bed = logo = null;
+    mix.bedSrc = '';
+    mix.overlay = emptyOverlay();
+    message = '';
+    draw();
+    thumbnail = black;
+    lastPicture = revision;
+    report();
+  }
+
+  // Keep a continuous stereo track, even on silent slides. Only one recorder
+  // owns a stream and its ordered, bounded delivery queue at any time.
+  const streamFailure = 'توقف التسجيل. تحقق من اتصال المرمّز وسرعة استقبال البيانات.';
+  function closeStream(job, failed = false) {
+    if (recording !== job) return;
+    recording = null;
+    if (job.recorder?.state !== 'inactive') job.recorder?.stop();
+    job.stream?.getTracks().forEach(track => track.stop());
+    if (job.dest) master.disconnect(job.dest);
+    job.silence?.stop();
+    if (failed) {
+      message = streamFailure;
+      report();
+    }
+  }
+
+  function stream(cmd) {
+    if (!cmd.value) {
+      if (recording && cmd.session === recording.session) closeStream(recording);
+      return;
+    }
+    if (!cmd.session || recording?.session === cmd.session) return;
+    if (recording) closeStream(recording);
+    const job = recording = {session:cmd.session, pending:0, chain:Promise.resolve()};
+    try {
+      sound();
+      const mimeType = ['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus']
+        .find(type => MediaRecorder.isTypeSupported(type));
+      if (!mimeType) throw Error('codec');
+      job.stream = screen.captureStream(25);
+      job.dest = audio.createMediaStreamDestination();
+      master.connect(job.dest);
+      job.silence = audio.createConstantSource();
+      job.silence.offset.value = 0;
+      job.silence.connect(job.dest);
+      job.silence.start();
+      job.stream.addTrack(job.dest.stream.getAudioTracks()[0]);
+      const recorder = job.recorder = new MediaRecorder(job.stream,
+        {mimeType,videoBitsPerSecond:6500000,audioBitsPerSecond:128000,audioBitrateMode:'constant'});
+      recorder.ondataavailable = event => {
+        if (recording !== job || !event.data.size) return;
+        if (++job.pending > 10) return closeStream(job,true);
+        job.chain = job.chain.then(async () => {
+          if (recording !== job) return;
+          const bytes = new Uint8Array(await event.data.arrayBuffer());
+          if (recording === job && !await bridge.packet(job.session,bytes)) closeStream(job,true);
+          job.pending--;
+        }).catch(() => closeStream(job,true));
+      };
+      recorder.onerror = () => closeStream(job,true);
+      recorder.onstop = () => closeStream(job,true);
+      recorder.start(200);
+      if (message === streamFailure) { message = ''; report(); }
+      draw();
+    } catch { closeStream(job,true); }
+  }
+
+  function command(cmd) {
+    switch (cmd.type) {
+      case 'cue':
+      case 'switch':
+        // A protected event can arrive after an operator has started a new
+        // TAKE, even though the last snapshot at the desktop was still idle.
+        if (cmd.protect && (state === 'playing' || state === 'paused' || cue?.status === 'loading' ||
+            (cue?.status === 'ready' && (!cue.auto || cue.taking)))) {
+          message = 'تجاوزنا الموعد لحماية التشغيل أو التجهيز الجاري.';
+          report();
+          break;
+        }
+        message = '';
+        following = Array.isArray(cmd.following) ? cmd.following.slice() : [];
+        prepare(cmd.row, false, cmd.type === 'switch');
+        break;
+      case 'following': {
+        following = cmd.rows.slice();
+        if (cue && !cue.auto) {
+          if (following[0]?.id === cue.row.id) following.shift();
+          break;
+        }
+        if (!current) break;
+        const next = following.shift();
+        if (cue && next && ['id','src','kind','inSec','outSec','end'].every(k=>cue.row[k]===next[k])) break;
+        prepare(next,true);
+        break;
+      }
+      case 'clearCue':
+        release(cue);
+        cue = null;
+        following = [];
+        message = '';
+        report();
+        break;
+      case 'take': take(cmd.id,cmd.cueToken); break;
+      case 'pause':
+        if (state !== 'playing') break;
+        current.offset = position();
+        state = 'paused';
+        clearTimeout(current.endTimer);
+        current.el.pause?.();
+        report();
+        break;
+      case 'resume':
+        if (state === 'paused') begin(current);
+        break;
+      case 'stop': stop(); break;
+      case 'mute':
+        muted = cmd.value === true;
+        if (master) master.gain.value = muted ? 0 : 1;
+        report();
+        break;
+      case 'mix':
+        for (const key of ['mainGain','bedGain']) {
+          if (Number.isFinite(cmd[key])) mix[key] = clamp(cmd[key],0,1);
+        }
+        if (main) main.gain.value = mix.mainGain;
+        if (bedBus) bedBus.gain.value = mix.bedGain;
+        report();
+        break;
+      case 'bed': setBed(cmd.src); break;
+      case 'overlay': setOverlay(cmd); break;
+      case 'stream': stream(cmd); break;
+    }
+  }
+
+  draw();
+  bridge.onCommand(command);
+  setInterval(() => {
+    if (recording || (current?.row.kind === 'video' && state === 'playing')) draw();
+  }, 40);
+  setInterval(() => { snapshot(); report(); }, 200);
+  report();
+})();

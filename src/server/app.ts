@@ -95,6 +95,7 @@ import { isApprover, type Bulletin, type BulletinStory } from '../shared/bulleti
 import { reportPrompterCorrection } from './prompterCorrections';
 import { prompterSessionPath, prompterSessions } from './prompterSessions';
 import { prompterCatalog } from './prompterCatalog';
+import { playoutRouter } from './playout';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { approvedOgrafExportError, ografMaxVideoBytes, ografVideoMime, type OgrafExportTicket } from '../shared/ografExport';
 import { bulletinClipUploadId, bulletinMediaReviewIssue } from '../shared/bulletinMediaReview';
@@ -302,7 +303,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       next();
     });
   }
-  app.use('/api/v1/prompter', (_req, res, next) => {
+  app.use(['/api/v1/prompter', '/api/v1/playout'], (_req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     next();
   });
@@ -665,12 +666,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     })
   );
 
-  app.get('/api/v1/media/files/:id', requirePermission('media.view'), wrap(async (req, res) => {
-    const record = downloadableMediaUpload(db, req.auth!, req.params.id);
-    if (!record) throw new HttpError(404, 'الملف غير موجود');
+  const serveMedia = async (req: Request, res: Response, record: NonNullable<ReturnType<typeof downloadableMediaUpload>>, download: boolean) => {
     // Prevent execution and recheck authorization before reusing a cached asset.
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
-    const download = req.query.download === '1' || record.mimeType.split(';', 1)[0].trim().toLowerCase() === 'application/pdf';
     res.setHeader('Cache-Control', download ? 'private, no-store, no-transform' : record.scope === 'legacy' ? 'private, no-store' : 'private, no-cache');
     const trackDownload = download && req.method === 'GET';
     let streamedBytes: number | undefined;
@@ -688,6 +686,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(record.originalName)}`);
     // From the server's disk, else from Dropbox/Google Drive/the shared folder (see storage.ts).
     await sendStoredFile(db, config, req, res, record, HttpError, trackDownload ? bytes => { streamedBytes = bytes; } : undefined);
+  };
+  app.use('/api/v1/playout', playoutRouter(db, (req, res, record) => serveMedia(req, res, record, true)));
+  app.get('/api/v1/media/files/:id', requirePermission('media.view'), wrap(async (req, res) => {
+    const record = downloadableMediaUpload(db, req.auth!, req.params.id);
+    if (!record) throw new HttpError(404, 'الملف غير موجود');
+    await serveMedia(req, res, record, req.query.download === '1' || record.mimeType.split(';', 1)[0].trim().toLowerCase() === 'application/pdf');
   }));
 
   // --- Isolated task/assignment deliverable uploads -------------------------
