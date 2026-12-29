@@ -333,6 +333,7 @@ export function cleanCommand(cmd,library) {
     case 'switch': case 'cue':
       return validRow(cmd.row) && validateRows(cmd.following,cmd.row) ? {
         type,row:cmd.row,following:cmd.following,
+        ...(type==='cue' && cmd.manualTake===true ? {manualTake:true} : {}),
         // The scheduler supplies a policy even for unprotected cuts. Manual
         // switches omit it. Keep that distinction for the engine's trim guard.
         ...(type==='switch' && typeof cmd.protect==='boolean' ? {protect:cmd.protect} : {}),

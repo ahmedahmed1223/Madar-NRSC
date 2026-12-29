@@ -134,6 +134,17 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   // Only the explicit cue end mode or the operator's one-shot switch may
   // follow a manually prepared item. Recue invalidates the switch even when
   // the ID and source have not changed.
+  await command('switch',{row:row('station','still','image','cue',0,1),following:[row('planned')]});
+  await wait(()=>window.latest.currentId==='station' && window.latest.cueState==='ready');
+  await command('cue',{row:row('bulletin'),manualTake:true});
+  await ready();
+  assert.equal((await status()).autoTake,false);
+  await held();
+  assert.equal((await status()).currentId,'station');
+  assert.equal((await status()).cueId,'bulletin');
+  await command('take',{id:'bulletin',cueToken:(await status()).cueToken});
+  await wait(()=>window.latest.currentId==='bulletin');
+  await command('stop');
   await command('switch',{row:row('start','still','image','cue',0,.55),following:[row('planned')]});
   await wait(()=>window.latest.currentId==='start');
   await command('cue',{row:row('live-update')});

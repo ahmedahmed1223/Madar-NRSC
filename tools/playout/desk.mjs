@@ -313,9 +313,13 @@ async function armRow(id, direct = false) {
   // token immediately, even when the new CUE has exactly the same row ID.
   const request = { id, title: first.title, previous: stage.cueToken, current: stage.currentId,
     loopList: first.range ? active() : undefined };
+  // A station's "play CUE at OUT" rule must not cross the bulletin boundary.
+  // The operator can still opt into AUTO for this particular ready cue.
+  const program = stage.currentId && state.lists.find(l=>l.rows.some(r=>r.id===stage.currentId));
+  const manualTake = program !== active() && (active().bulletin || program?.bulletin);
   setPendingCue(request);
   let accepted = false;
-  try { accepted = await api.command({ type: 'cue', row: first, following }); }
+  try { accepted = await api.command({ type: 'cue', row: first, following, ...(manualTake ? {manualTake:true} : {}) }); }
   catch { /* A rejected IPC call did not confirm dispatch. */ }
   if (!accepted && pendingCue === request) {
     setPendingCue(null);
@@ -1297,7 +1301,14 @@ async function insert({ files, warning }, target, before, group) {
   }
 }
 $('open').onclick = $('emptyLocal').onclick = async () => {
-  await insert(await selectMedia());
+  // Network shares can return long after the native picker has closed.
+  const list = active();
+  const selection = await selectMedia();
+  if (list !== active()) {
+    if (selection.files.length) say(t('تغيّر التبويب. لم تُضف الملفات. أعد اختيارها في القائمة المطلوبة.'));
+    return;
+  }
+  await insert(selection);
 };
 function unlinkCue(r) {
   if (r.id === stage.cueId) {
@@ -1515,6 +1526,7 @@ async function runItemAction(r, act, control) {
   }
   if (act === 'link') {
     const selection = await selectMedia();
+    if (!active().rows.includes(r)) return;
     if (control && (visibleItem() !== r || itemReserved(r))) return;
     if (matchesSearch(r)) await insert(selection, r);
   }

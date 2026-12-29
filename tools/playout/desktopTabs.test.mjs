@@ -18,11 +18,15 @@ export default async function tabs({desk,engine}) {
   await until('document.querySelector("#rows .ready") && !document.getElementById("open").disabled');
   await click('#open');
   await until('document.querySelectorAll("#rows tr.ready").length===2');
+  // Even a station running in "play CUE at OUT" must not take a separate
+  // bulletin without an explicit decision to leave the station.
+  await js('const end=document.querySelector("#rows select");end.value="cue";end.dispatchEvent(new Event("change",{bubbles:true}));');
+  await until('desk.load().then(s=>s.lists[0].rows[0].end==="cue")');
   await click('#rows tr:first-child td[data-field=title]');
   await click('#cue');
   await until('window.last?.cueState==="ready"');
   await click('#take');
-  await until('last.state==="playing" && last.cueState==="ready"');
+  await until('last.state==="playing" && last.cueState==="ready" && last.autoTake');
   await click('#pause');
   await until('last.state==="paused"');
   const read=()=>js('[last.studioTake,last.currentId,last.cueToken,last.cueId]');
@@ -48,6 +52,9 @@ export default async function tabs({desk,engine}) {
   const prepared=await read();
   assert.notEqual(prepared[3],initial[3]);
   assert.equal(prepared[1],initial[1]);
+  assert.equal(await js('last.autoTake'),false,'bulletin must require a manual TAKE');
+  await until('last.state==="held"');
+  assert.deepEqual(await read(),prepared);
   await click('#take');
   await until('last.state==="playing" && last.studioTake>'+initial[0]);
   assert.equal((await read())[1],prepared[3]);

@@ -200,6 +200,7 @@ test('only authorized media with finite cue points and bounded gains go to outpu
   const empty = {id:'pending',src:'',title:'تنتظر الربط'};
   const queued = {type:'cue',row,following:[empty]};
   assert.deepEqual(cleanCommand(queued,lib),queued);
+  assert.deepEqual(cleanCommand({...queued,manualTake:true},lib),{...queued,manualTake:true});
   assert.equal(cleanCommand({...queued,following:[{...empty,src:'https://fake.invalid'}]},lib),null);
   for (const cmd of [{type:'switch',row,following:[row]},{type:'cue',row,following:[]},
     {type:'cue',row:{...row,end:'cue'},following:[]},{type:'autoTake',enabled:true,cueToken:'a-1'},

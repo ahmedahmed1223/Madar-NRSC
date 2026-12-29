@@ -1,6 +1,7 @@
 // Match operator interface strings exactly. Keep editorial copy and filenames verbatim.
 export const english = {
   'تبويبات قوائم التشغيل':'Playlist tabs',
+  'تغيّر التبويب. لم تُضف الملفات. أعد اختيارها في القائمة المطلوبة.':'Tab changed. No files added. Select them again in the intended playlist.',
   'قائمة البث':'Station playlist',
   'فتح تبويب نشرة جديدة':'Open a new bulletin tab',
   'نشرة جديدة':'New bulletin',

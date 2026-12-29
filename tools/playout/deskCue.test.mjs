@@ -1128,6 +1128,26 @@ test('bulletin tabs restore preview and filters, preserve CUE and never take or 
   assert.deepEqual(errors,[]);
 });
 
+test('a late network file picker cannot redirect bulletin media into the station playlist',async t=>{
+  const {page,report,errors}=await openTrimDesk(t);
+  await report({cueState:'empty'});
+  const tabs=page.getByRole('tab');
+  await page.locator('#addBulletin').click();
+  await page.locator('#listForm .primary').click();
+  await page.evaluate(()=>{ window.desk.openFiles=()=>new Promise(resolve=>{window.picked=resolve;}); });
+  await page.locator('#emptyLocal').click();
+  await tabs.first().click();
+  const count=await page.locator('#rows tr').count();
+  await page.evaluate(async()=>{
+    window.picked({selected:1,files:[{kind:'image',title:'bulletin.png',src:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='}]});
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  await page.getByText('تغيّر التبويب. لم تُضف الملفات. أعد اختيارها في القائمة المطلوبة.',{exact:true}).waitFor({timeout:2000});
+  assert.equal(await page.locator('#rows tr').count(),count);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
 test('stable repeated program reports preserve the monitor controls and list nodes',async t=>{
   const {page,errors}=await openDesk(t);
   const result=await page.evaluate(()=>{

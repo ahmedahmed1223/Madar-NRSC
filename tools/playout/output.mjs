@@ -344,12 +344,13 @@
     report();
   }
 
-  function prepare(row, auto = false, immediate = false, segment, pass = 1, scheduled = auto && current?.scheduled) {
+  function prepare(row, auto = false, immediate = false, segment, pass = 1, {scheduled, manualTake} = {}) {
     release(cue);
     cue = null;
     if (!row && auto) { report(); return; }
     const deck = cue = { row: { ...row }, status: 'loading', auto, immediate, segment, pass,
-      scheduled:!!(scheduled || row?.scheduledId), rangeCut:!!row?.range,
+      scheduled:!!(scheduled || (auto && current?.scheduled) || row?.scheduledId), rangeCut:!!row?.range,
+      autoTake:manualTake ? false : undefined,
       cueToken:crypto.randomUUID(), abort: new AbortController() };
     const src = source(row?.src);
     if (!src || !row?.id) return failCue(deck,'ملف المادة غير موجود أو غير مسجّل على هذا الجهاز.');
@@ -631,7 +632,9 @@
         message = '';
         abandonRange(current);
         following = Array.isArray(cmd.following) ? cmd.following.slice() : [];
-        prepare(cmd.row, false, cmd.type === 'switch', undefined, 1, typeof cmd.protect === 'boolean');
+        prepare(cmd.row, false, cmd.type === 'switch', undefined, 1, {
+          scheduled:typeof cmd.protect === 'boolean', manualTake:cmd.type === 'cue' && cmd.manualTake===true,
+        });
         break;
       case 'following': {
         // A scheduled range is an immutable snapshot. Editing the desk list
