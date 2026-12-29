@@ -23,6 +23,9 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   asset('movie.webm', ...['red','lime','blue'].flatMap(c=>['-f','lavfi','-i','color='+c+':s=160x90:d=1:r=25']),
     '-filter_complex','[0][1][2]concat=n=3:v=1:a=0','-c:v','libvpx','-g','10','-threads','2');
   const files = new Map();
+  for(const name of ['mixTransition.mjs','mixEngine.mjs','mixScene.mjs','mixAudio.mjs','liveInputPlayer.mjs']){
+    files.set('/'+name,['text/javascript',await readFile(new URL(name,import.meta.url))]);
+  }
   for (const [name,type] of [['output.html','text/html'],['output.mjs','text/javascript'],['model.mjs','text/javascript'],['output.css','text/css']]) {
     files.set('/'+name, [type, await readFile(new URL(name,import.meta.url))]);
   }
@@ -373,6 +376,32 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   assert.equal(stopped.mix.overlay.visible,false);
   assert.equal(stopped.mix.bedSrc,'');
   assert.deepEqual(await pixel(),[0,0,0]);
+  // Dissolve two different framings of the same file. A fresh CUE shares
+  // neither the outgoing decoder nor the scene preview.
+  const fade={kind:'dissolve',frames:16,audio:'link',audioFrames:16};
+  await command('switch',{row:{...row('wide','still','image','next',0,2),scalePercent:50},
+    following:[{...row('full','still','image','hold',0,3),transition:fade}]});
+  await wait(()=>window.latest.currentId==='wide'&&window.latest.cueState==='ready');
+  await wait(()=>window.latest.currentId==='full'&&window.latest.transitionActive);
+  await wait(()=>{const x=document.querySelector('canvas').getContext('2d').getImageData(500,540,1,1).data[0];
+    return x>10 && x<242;});
+  await wait(()=>!window.latest.transitionActive);
+  assert.ok((await pixel(500))[0]>240);
+  const rev=(await status()).mixer.revision;
+  const scene={name:'synthetic',layers:[{source:'program',x:400,y:400,w:300,h:300}],background:'#0000ff'};
+  await command('sceneTake',{scene,revision:rev,transition:fade,manual:true});
+  await command('sceneFader',{revision:rev,value:.5});
+  await wait(()=>window.latest.mixer.progress===.5);
+  const half=await pixel();
+  assert.ok(half[0]>90 && half[2]>90,JSON.stringify(half));
+  await command('sceneFader',{revision:rev,value:1});
+  await wait(()=>window.latest.mixer.owned);
+  assert.ok((await pixel())[2]>240);
+  await command('sceneTake',{scene:null,revision:rev,transition:fade});
+  assert.ok((await status()).mixer.owned,'stale TAKE must not return to playlist');
+  await command('sceneTake',{scene:null,revision:rev+1,transition:{...fade,kind:'cut'}});
+  assert.ok((await pixel())[0]>240);
+  await command('stop');
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
   console.log('Local fixture and recording:',dir);

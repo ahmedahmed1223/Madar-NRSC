@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { basename, extname, isAbsolute, win32 } from 'node:path';
 import { Readable } from 'node:stream';
+import {normalizeScene,sceneSources} from './mixScene.mjs';
+import {transition} from './mixTransition.mjs';
+import {cleanMixCommand} from './mixEngine.mjs';
+import {cleanAudioCommand} from './mixAudio.mjs';
 import { validScale } from './model.mjs';
 
 const types = new Map(Object.entries({
@@ -201,6 +205,7 @@ export async function createLibrary(file, storage, fs = mediaFs, write = atomicW
     for (const list of copy.lists) {
       for (const row of list.rows) {
         // A broken optional setting must not block recovery of the playlist.
+        if (row.transition && !transition(row.transition)) delete row.transition;
         if (!validScale(row)) {
           delete row.scaleMode;
           delete row.scalePercent;
@@ -302,7 +307,11 @@ export function cleanCommand(cmd,library) {
     // engine. Later passes and effective end actions are engine-owned.
     for (let i=first ? -1 : 0; i<rows.length; i++) {
       const row = i < 0 ? first : rows[i];
-      if (!row || !validScale(row)) return false;
+      if (!row || !validScale(row) || (row.transition!==undefined && !transition(row.transition))) return false;
+      if(row.scene!==undefined) {
+        const scene=normalizeScene(row.scene);
+        if(!scene || !sceneSources(scene).includes('program'))return false;
+      }
       const usable = validRow(row);
       if (!usable && !(row?.src === '' && short(row.id) && row.id)) return false;
       if (row.scheduledId !== undefined) scheduled = true;
@@ -327,6 +336,8 @@ export function cleanCommand(cmd,library) {
     return !group && !(scheduled && groups.size);
   }
   switch (type) {
+    case 'sceneTake':case 'sceneFader':return cleanMixCommand(cmd);
+    case 'audioDesk':return cleanAudioCommand(cmd);
     case 'clearCue': case 'pause': case 'resume': case 'stop': return {type};
     case 'exitRange': return rangeId(cmd.id) && Number.isSafeInteger(cmd.pass) && cmd.pass > 0
       ? {type,id:cmd.id,pass:cmd.pass} : null;

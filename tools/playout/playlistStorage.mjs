@@ -19,7 +19,8 @@ async function bounded(file, limit) {
 
 export function canRecover(report, armed, output) {
   return report?.state === 'idle' && armed === false && !report.currentId && !report.cueId &&
-    !report.taking && !report.graphicsLinked && !report.mix?.bedSrc && !report.mix?.overlay?.visible &&
+    !report.taking && !report.mixer?.owned && !report.mixer?.moving && !report.audioDesk?.mic &&
+    !report.graphicsLinked && !report.mix?.bedSrc && !report.mix?.overlay?.visible &&
     (output === 'off' || output === 'error');
 }
 

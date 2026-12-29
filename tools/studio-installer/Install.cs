@@ -21,12 +21,12 @@ namespace MadarStudioSetup
         }
         internal static readonly Package[] All = {
             new Package("Playout", "MadarPlayout-Windows-x64.zip",
-                "e1a1fe0ff600104c607bec639b37080a9e1273ae4db8b7c5fd085f2b6ace5859", 187628549, "MadarPlayout.exe"),
+                "8537e4e321e4ada28a9c4d362cc14e52a644e3a235fa393bd5de9a3e486904b1", 187727691, "MadarPlayout.exe"),
             new Package("Graphics", "MadarGraphics-OGraf-Windows-x64.zip",
-                "2aad74ae7bc98f97e90454e6cc8376cc8ea18445ccd47b62df3bfdecdb206733", 159273032,
+                "d96095e367af54c3dd8f3df7a97c8cb154ecf72ff8142378621ebfde70866e5f", 163479028,
                 "MadarGraphics.exe", @"OGraf\MadarStudio.exe"),
             new Package("Prompter", "MadarPrompter-Portable.zip",
-                "13e74df2122b2be2bcebad62d8e5d1b403b56f3404394b9462abcbc6d8da3a95", 185348, "MadarPrompter.exe")
+                "2bd023cca8bad4c955f61e4e039b363fe543adca949bfbd6bbcb70c4f93a29dd", 187406, "MadarPrompter.exe")
         };
     }
 

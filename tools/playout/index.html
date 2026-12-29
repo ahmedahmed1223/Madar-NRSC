@@ -8,6 +8,10 @@
 <link rel="stylesheet" href="trim.css">
 <link rel="stylesheet" href="framing.css">
 <link rel="stylesheet" href="itemNotes.css">
+<link rel="stylesheet" href="mixPanel.css">
+<link rel="stylesheet" href="mixAudio.css">
+<link rel="stylesheet" href="mixScene.css">
+<link rel="stylesheet" href="liveInput.css">
 <script type="module" src="desk.mjs" blocking="render"></script>
 </head>
 <body>
@@ -148,6 +152,7 @@
     <button id="findCued" title="انتقل لصف المادة المجهّزة" aria-label="انتقل لصف المادة المجهّزة" disabled>CUE</button>
     <button id="findSelected" title="انتقل للصف المحدد" aria-label="انتقل للصف المحدد" disabled>SEL</button>
   </div>
+  <button type="button" id="transitionTool" aria-haspopup="dialog" aria-label="نقلة المادة" title="نقلة المادة">CUT</button>
   <button type="button" id="loops" title="تكرار نطاق من المواد" aria-label="تكرار نطاق من المواد" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 12V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-2v3a3 3 0 0 1-3 3H3"/></svg><span></span></button>
   <button type="button" id="exitLoop" title="الخروج عند نهاية الدورة الجارية" hidden>إنهاء التكرار</button>
   <div id="batchTools" role="group" aria-label="إجراءات التحديد المتعدد" hidden>
@@ -180,6 +185,9 @@
     <div id="notFound" hidden>لا توجد نتائج بهذا الاسم.</div>
   </section>
   <section id="mix" class="workspace" hidden>
+    <nav id="mixTabs"></nav>
+    <section id="mixScenes" hidden></section><section id="mixChannels" hidden></section>
+    <section id="mixInputs" hidden></section>
     <div><div class="line"><h2>مصادر المازج</h2><div class="spacer"></div><button id="direct" class="danger" title="قطع إلى المادة المحددة من بدايتها">نقل مباشر CUT</button></div><div id="sources"></div></div>
     <div class="audio"><h2>مستويات الصوت</h2>
       <label>المادة الرئيسية <output id="mainValue"></output><input type="range" id="master" dir="ltr" value="100"></label>

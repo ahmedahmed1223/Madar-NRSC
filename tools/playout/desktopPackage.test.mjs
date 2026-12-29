@@ -38,6 +38,7 @@ assert.equal(hash(exe),'64fa6e0b9651bbedf709b615982136f0a26ae3379a2ecf4a47538361
 const setup = hash(await read('MadarSetup.exe'));
 assert.equal(setup,(await read('resources/app/setup.sha256')).toString().trim());
 assert.equal(setup,hash(await readFile(join(root,'artifacts/playout/setup/MadarSetup.exe'))));
+assert.equal((await read('tools/MadarInputNDI.exe')).subarray(0,2).toString(),'MZ');
 assert.equal((await read('tools/MadarPlayoutNDI.exe')).subarray(0,2).toString(),'MZ');
 assert.equal((await read('tools/MadarStudioSync.exe')).subarray(0,2).toString(),'MZ');
 for (const [source,dest] of [
@@ -54,6 +55,7 @@ assert.ok(!paths.some(path=>/ograf|\.test\.|sample\.disabled|desktopHarness|defa
 for (const name of ['main.mjs','desktop.mjs','desktopWindow.mjs','automation.mjs','preload.cjs','engine-preload.cjs','madar.mjs','english.mjs','language.mjs','layouts.mjs',
   'avi.mjs','aviSource.mjs','timing.mjs','playlistStorage.mjs','columns.mjs','rangeControls.mjs','trim.mjs','trim.css','audit.mjs',
   'framing.mjs','framing.css','itemNotes.mjs','itemNotes.css','previewWindow.mjs','preview.html','preview.mjs','preview.css',
+  'liveInput.mjs','liveInputWeb.mjs','mixTransition.mjs','mixEngine.mjs','mixPanel.mjs','mixPanel.css','mixScene.mjs','mixScenePanel.mjs','mixScene.css','mixAudio.mjs','mixAudioPanel.mjs','mixAudio.css','liveInputPanel.mjs','liveInputPlayer.mjs','liveInput.css',
   'studioSync.mjs','cache.mjs','ffmpeg.mjs','transport.mjs','graphicsLink.mjs','rundown.mjs','index.html','desk.mjs','model.mjs','icons.mjs','desk.css','output.html','output.mjs','output.css','playout.ico'])
   assert.deepEqual(await readFile(join(app,name)),await readFile(join(root,'tools/playout',name)),name);
 console.log('PASS desktop package',stage.version,'bundled sources, Electron 45.8.2, third-party notices, local setup SHA256',setup);

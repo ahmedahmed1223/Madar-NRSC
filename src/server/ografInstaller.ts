@@ -9,8 +9,8 @@ import { studioRelease } from '../shared/studioRelease';
 // matching release may be rebundled, whether mirrored locally or served by GitHub.
 const filename = 'MadarGraphics-OGraf-Windows-x64.zip';
 const release = studioRelease + filename;
-const digest = '2aad74ae7bc98f97e90454e6cc8376cc8ea18445ccd47b62df3bfdecdb206733';
-const size = 159273032;
+const digest = 'd96095e367af54c3dd8f3df7a97c8cb154ecf72ff8142378621ebfde70866e5f';
+const size = 163479028;
 
 async function releaseBytes(signal: AbortSignal) {
   const local = await open('dist/downloads/' + filename, 'r').catch(error => {

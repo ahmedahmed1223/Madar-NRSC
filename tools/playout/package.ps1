@@ -18,6 +18,7 @@ $files = @('main.mjs','desktop.mjs','desktopWindow.mjs','preload.cjs','engine-pr
     'framing.mjs','framing.css','itemNotes.mjs','itemNotes.css','previewWindow.mjs','preview.html','preview.mjs','preview.css',
     'index.html','desk.mjs','model.mjs','desk.css','icons.mjs','output.html','output.mjs','output.css',
     'automation.mjs','madar.mjs','cache.mjs','ffmpeg.mjs','transport.mjs','graphicsLink.mjs','rundown.mjs','language.mjs','english.mjs','layouts.mjs','studioSync.mjs')
+$files += @('liveInput.mjs','liveInputWeb.mjs','mixTransition.mjs','mixEngine.mjs','mixPanel.mjs','mixPanel.css','mixScene.mjs','mixScenePanel.mjs','mixScene.css','mixAudio.mjs','mixAudioPanel.mjs','mixAudio.css','liveInputPanel.mjs','liveInputPlayer.mjs','liveInput.css')
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'output-stream.mjs')) { $files += 'output-stream.mjs' }
 foreach ($name in $files) {
   if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $name) -PathType Leaf)) { throw "Missing application file: $name" }
@@ -117,6 +118,8 @@ if (Test-Path -LiteralPath $helper -PathType Leaf) {
   [void][IO.Directory]::CreateDirectory($tools)
   & $compiler /nologo /optimize+ /platform:x64 /target:exe "/win32icon:$app/playout.ico" "/out:$tools/MadarPlayoutNDI.exe" $helper
   if ($LASTEXITCODE -ne 0) { throw 'Cannot build local NDI helper' }
+  & $compiler /nologo /optimize+ /platform:x64 /target:exe /reference:System.Drawing.dll "/win32icon:$app/playout.ico" "/out:$tools/MadarInputNDI.exe" (Join-Path $PSScriptRoot 'liveInputNdi.cs')
+  if ($LASTEXITCODE -ne 0) { throw 'Cannot build NDI input' }
 }
 $syncRoot = Join-Path $repo 'tools/studio-sync'
 $syncTools = Join-Path $output 'tools'

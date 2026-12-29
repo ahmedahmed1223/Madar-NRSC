@@ -1,3 +1,6 @@
+import {createAudioDesk} from './mixAudio.mjs';
+import {createMixer} from './mixEngine.mjs';
+import {durations,overlap,paintMix,ramp} from './mixTransition.mjs';
 import { frameRect, validScale } from './model.mjs';
 
 (() => {
@@ -12,7 +15,22 @@ import { frameRect, validScale } from './model.mjs';
   let thumbnail = black, encoding = false, revision = 0, lastPicture = -1;
   let current, cue, following = [], state = 'idle', message = '', muted = true;
   let studioTake = 0, trimResult;
-  let audio, main, bedBus, master, bed, logo, recording;
+  let audio, main, bedBus, master, bed, logo, recording, audioDesk;
+  let fade, frozenByMixer;
+  const mixer = createMixer({
+    sound,context:()=>audio,desk:()=>audioDesk,notice:text=>{message=text;},
+    available:()=>!!current && state!=='error',
+    hold:()=>{
+      if(state!=='playing')return;
+      frozenByMixer=current;
+      current.offset=position();state='paused';
+      clearTimeout(current.endTimer);current.el.pause?.();
+    },
+    resume:()=>{
+      if(frozenByMixer && frozenByMixer===current && state==='paused')begin(current);
+      frozenByMixer=null;
+    },
+  });
   let graphicsImage, graphicsSession, graphicsAt=0, graphicsTicket=0;
   function forgetGraphics(){
     graphicsTicket++;
@@ -110,7 +128,7 @@ import { frameRect, validScale } from './model.mjs';
       !current.row.range && !current.row.scheduledId && !scheduledTail() && cue?.status === 'ready' && !cue.taking;
   }
   function autoTake() {
-    if (!current || cue?.status !== 'ready' || cue.taking) return false;
+    if (mixer.detached() || mixer.switching() || !current || cue?.status !== 'ready' || cue.taking) return false;
     const end = effectiveEnd(current);
     return cue.autoTake ?? (end === 'cue' || (end === 'next' && cue.auto));
   }
@@ -150,6 +168,8 @@ import { frameRect, validScale } from './model.mjs';
         scheduledId: current?.row.scheduledId, currentEnd: effectiveEnd(current), cueEnd: effectiveEnd(cue),
         currentRange: reportedRange(current), cueRange: reportedRange(cue),
         mayOverrideEnd: mayOverrideEnd(), autoTake: autoTake() && ['playing','paused'].includes(state),
+        mixer:mixer.report(),audioDesk:audioDesk?.report(),
+        transitionActive:!!fade,
         message: message || cue?.error || '', meters:meters.map(peak), mix: { ...mix, overlay: { ...mix.overlay } } });
     } catch { /* The control window can be closed and attached again. */ }
   }
@@ -215,18 +235,42 @@ import { frameRect, validScale } from './model.mjs';
     ctx.restore();
   }
 
-  function draw() {
-    // Keep the last complete frame through a seek. The decoder can present
-    // the adjacent shot before a delayed timer reaches an exclusive OUT.
-    if (current?.row.kind === 'video' && state !== 'error' &&
-        (current.el.seeking || (state === 'playing' && current.el.currentTime >= current.row.outSec))) return;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, 1920, 1080);
-    if (current && state !== 'error' && current.row.kind !== 'audio') {
-      const {el,row} = current;
-      const rect = frameRect(el.videoWidth || el.naturalWidth, el.videoHeight || el.naturalHeight, row);
-      if (rect) ctx.drawImage(el, rect.x, rect.y, rect.w, rect.h);
+  function paint(target,deck) {
+    target.fillStyle='#000';target.fillRect(0,0,1920,1080);
+    if (!deck || deck.row.kind==='audio' || (deck===current && state==='error')) return;
+    const {el,row}=deck;
+    const rect=frameRect(el.videoWidth || el.naturalWidth,el.videoHeight || el.naturalHeight,row);
+    if (rect) target.drawImage(el,rect.x,rect.y,rect.w,rect.h);
+  }
+  function endFade() {
+    if(!fade)return;
+    release(fade.from);
+    fade=undefined;
+    if(current?.gain){
+      current.gain.gain.cancelScheduledValues(audio.currentTime);
+      current.gain.gain.setValueAtTime(1,audio.currentTime);
     }
+  }
+  function draw() {
+    const now=performance.now();
+    if(fade && now-fade.at>=fade.fx.totalMs)endFade();
+    // Hold on the last good picture while a trim seek resolves.
+    if (current?.row.kind === 'video' && state !== 'error' &&
+        (current.el.seeking || (state === 'playing' && current.el.currentTime >= current.row.outSec)) && !mixer.busy()) return;
+    if(!mixer.busy() && !fade)paint(ctx,current);
+    else mixer.draw(ctx,target=>{
+      if(!fade)return paint(target,current);
+      if(fade.from.el.currentTime>=fade.from.row.outSec && !fade.from.el.paused){
+        fade.from.el.pause();
+        fade.from.el.currentTime=Math.max(fade.from.row.inSec,fade.from.row.outSec-.001);
+      }
+      const p=fade.fx.videoMs?(now-fade.at)/fade.fx.videoMs:1;
+      // Blend the complete incoming frame as one opaque layer including pillarboxes.
+      if(p>=1)return paint(target,current);
+      const next=fade.buffer;
+      paint(next,current);
+      paintMix(target,fade.fx.video,p,()=>paint(target,fade.from),()=>target.drawImage(next.canvas,0,0));
+    },now);
     graphics();
     if(graphicsImage)ctx.drawImage(graphicsImage,0,0);
     revision++;
@@ -242,9 +286,7 @@ import { frameRect, validScale } from './model.mjs';
       main.gain.value = mix.mainGain;
       bedBus.gain.value = mix.bedGain;
       master.gain.value = muted ? 0 : 1;
-      main.connect(master);
-      bedBus.connect(master);
-      master.connect(audio.destination);
+      audioDesk=createAudioDesk(audio,{main,bed:bedBus,master});
       const split=audio.createChannelSplitter(2);
       master.connect(split);
       meters=[0,1].map(channel=>{
@@ -271,6 +313,7 @@ import { frameRect, validScale } from './model.mjs';
     clearTimeout(deck.timeout);
     clearTimeout(deck.endTimer);
     deck.node?.disconnect();
+    deck.gain?.disconnect();
     if (deck.el instanceof HTMLMediaElement) {
       const {el,node} = deck;
       el.pause();
@@ -437,7 +480,12 @@ import { frameRect, validScale } from './model.mjs';
     if (current !== deck || state !== 'playing') return;
     const left = deck.row.outSec - position();
     if (left <= 0) return atEnd(deck);
-    deck.endTimer = setTimeout(() => startClock(deck), clamp(left * 1000, 4, 100));
+    const lead=autoTake()?overlap(deck.row,cue.row):0;
+    if(lead>0 && left<=lead && !mixer.switching()){
+      take(cue.row.id,cue.cueToken);
+      if(deck!==current)return;
+    }
+    deck.endTimer = setTimeout(() => startClock(deck), clamp((lead<left?left-lead:left) * 1000, 4, 100));
   }
 
   function begin(deck) {
@@ -458,7 +506,7 @@ import { frameRect, validScale } from './model.mjs';
     clearTimeout(deck.endTimer);
     const { row, el } = deck;
     const media = row.kind !== 'image';
-    if (row.end === 'loop') {
+    if (row.end === 'loop' && !mixer.switching() && !mixer.detached()) {
       if (media) el.currentTime = row.inSec;
       deck.offset = row.inSec;
       begin(deck);
@@ -493,13 +541,33 @@ import { frameRect, validScale } from './model.mjs';
       report();
       return;
     }
+    if (!mixer.canLoad(deck.row.scene)) {
+      // Do not overwrite a manually mixed show or run a shot with an offline guest.
+      if (current && state==='playing')cue.autoTake=false;
+      message='راجع مشهد الصف ومصادره أو عُد للقائمة قبل النقل.';
+      report();return;
+    }
     deck.taking = true;
     const commit = () => {
       if (deck !== cue || deck.status !== 'ready') return;
       clearTimeout(deck.timeout);
+      if (!mixer.canLoad(deck.row.scene)) return failCue(deck,'فقد المشهد مصدرًا أثناء التجهيز.');
       // Keep the preceding source intact until the silent candidate starts.
-      if (deck.node) deck.node.connect(main);
-      release(current);
+      endFade();
+      if (deck.node) {
+        deck.gain=audio.createGain();
+        deck.node.connect(deck.gain);deck.gain.connect(main);
+      }
+      const ms=overlap(current?.row,deck.row)*1000;
+      if (ms && state!=='error') {
+        const fx=durations(deck.row.transition);
+        clearTimeout(current.endTimer);
+        const buffer=document.createElement('canvas');
+        buffer.width=1920;buffer.height=1080;
+        fade={from:current,fx,at:performance.now(),buffer:buffer.getContext('2d',{alpha:false})};
+        if(current.gain)ramp(current.gain.gain,audio.currentTime,fx.audio,fx.audioMs,false);
+        if(deck.gain)ramp(deck.gain.gain,audio.currentTime,fx.audio,fx.audioMs,true);
+      } else release(current);
       current = deck;
       studioTake++;
       cue = null;
@@ -513,6 +581,7 @@ import { frameRect, validScale } from './model.mjs';
       if (deck.node) deck.el.muted = false;
       deck.offset = deck.row.inSec;
       message = '';
+      mixer.load(deck.row.scene);
       begin(deck);
       // Start preloading before painting and encoding the desk thumbnail.
       // Short slides can otherwise lose a large fraction of their cue window.
@@ -529,6 +598,9 @@ import { frameRect, validScale } from './model.mjs';
   }
 
   function stop() {
+    frozenByMixer=null;
+    mixer.stop();
+    endFade();
     release(current);
     current = null;
     release(cue);
@@ -621,7 +693,18 @@ import { frameRect, validScale } from './model.mjs';
   }
 
   function command(cmd) {
+    if ((mixer.manual() && cmd.type==='switch' && typeof cmd.protect==='boolean') ||
+        ((mixer.detached()||mixer.switching()) && ['take','resume','pause','switch','autoTake'].includes(cmd.type)) ||
+        (frozenByMixer && ['following','clearCue','cue'].includes(cmd.type))) {
+      message='المازج يتحكم بالهواء. ارجع للقائمة أولًا.'; report(); return;
+    }
     switch (cmd.type) {
+      case 'liveSources':case 'sceneTake':case 'sceneFader':
+        if(cmd.type!=='liveSources' && (cue?.taking || cue?.immediate && cue.status==='loading' || fade))return;
+        if(cmd.type==='sceneTake')message='';
+        mixer.command(cmd);draw();report();break;
+      case 'audioDesk':
+        sound();void Promise.resolve(audioDesk.command(cmd)).then(report,()=>{message='تعذّر تطبيق إعداد الصوت.';report();});break;
       case 'cue':
       case 'switch':
         // A protected event can arrive after an operator has started a new
@@ -653,6 +736,8 @@ import { frameRect, validScale } from './model.mjs';
         if (cue && next && !next.range && ['id','src','kind','inSec','outSec','end'].every(k=>cue.row[k]===next[k]) &&
             (cue.row.scaleMode ?? 'fit') === (next.scaleMode ?? 'fit') &&
             (cue.row.scalePercent ?? 100) === (next.scalePercent ?? 100) &&
+            JSON.stringify(cue.row.transition)===JSON.stringify(next.transition) &&
+            JSON.stringify(cue.row.scene)===JSON.stringify(next.scene) &&
             cue.row.sync?.showId===next.sync?.showId && cue.row.sync?.storyId===next.sync?.storyId) break;
         prepare(next,true);
         break;
@@ -712,7 +797,7 @@ import { frameRect, validScale } from './model.mjs';
   bridge.onCommand(command);
   setInterval(() => {
     if(graphicsSession && performance.now()-graphicsAt>1600)forgetGraphics();
-    if (!recording?.capture && (recording || (current?.row.kind === 'video' && state === 'playing'))) draw();
+    if (!recording?.capture && (fade || mixer.busy() || recording || (current?.row.kind === 'video' && state === 'playing'))) draw();
   }, 40);
   setInterval(() => { snapshot(); report(); }, 200);
   report();

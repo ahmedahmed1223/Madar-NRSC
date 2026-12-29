@@ -12,7 +12,9 @@ namespace MadarPrompter
         internal string Studio;
         internal int Wpm;
         internal bool Connected, Playing, Blank, Manual, SupportsMotion;
-        internal long Generation;
+        internal long Generation, ScriptId;
+        internal bool Loading;
+        internal string Selection;
     }
 
     // One browser controller at a time. Nothing here reaches disk or the clipboard.
@@ -24,7 +26,7 @@ namespace MadarPrompter
         private readonly List<Command> queue = new List<Command>();
         private string owner;
         private bool picker;
-        private long lastSeen, generation, nextId, issued, acknowledged;
+        private long lastSeen, generation, nextId, issued, acknowledged, scriptId;
         private Status latest = new Status();
         private StudioFollower studio;
         private long studioRevision;
@@ -102,7 +104,7 @@ namespace MadarPrompter
             return Motion(action) || Line(action) || action == "fontUp" || action == "fontDown";
         }
 
-        internal bool Enqueue(string action, long expectedGeneration)
+        internal bool Enqueue(string action, long expectedGeneration, long? expectedScript = null)
         {
             switch (action)
             {
@@ -116,6 +118,11 @@ namespace MadarPrompter
             {
                 Expire();
                 if (!latest.Connected || generation != expectedGeneration || queue.Count >= 32) return false;
+                // A click can arrive after the new script was sent, or even
+                // after its receipt but before this window has refreshed.
+                // Blackout remains available throughout a handover.
+                if (action != "black" && ((expectedScript.HasValue && expectedScript.Value != scriptId) ||
+                    queue.Exists(item => item.action == "load"))) return false;
                 if (!latest.SupportsMotion && Extended(action)) return false;
                 bool automatic = action == "play" || action == "faster" || action == "slower";
                 if (automatic && latest.Manual) return false;
@@ -197,6 +204,7 @@ namespace MadarPrompter
                 // Commands intended for the previous script cannot apply to its replacement.
                 queue.Clear();
                 long load = ++nextId;
+                scriptId = load;
                 linked = kind == "bulletin" && !String.IsNullOrWhiteSpace(id) ? new BulletinLink(date, id, load) : null;
                 if (linked == null) queue.Add(new LoadCommand { id = load, action = "load", script = script });
                 else queue.Add(new LinkedCommand { id = load, action = "load", script = script, selection = linked.Token });
@@ -208,7 +216,8 @@ namespace MadarPrompter
         {
             lock (gate) {
                 Expire();
-                return latest.Connected && generation == expectedGeneration ? linked : null;
+                return latest.Connected && generation == expectedGeneration && linked != null &&
+                    acknowledged >= linked.LoadId ? linked : null;
             }
         }
 
@@ -280,7 +289,7 @@ namespace MadarPrompter
                     queue.Clear();
                     linked = null;
                     picker = false;
-                    issued = acknowledged = 0;
+                    issued = acknowledged = scriptId = 0;
                     owner = id;
                     latest = new Status();
                 }
@@ -293,9 +302,18 @@ namespace MadarPrompter
                 if (!latest.Connected) { generation++; studioRevision++; }
                 lastSeen = milliseconds();
                 bool isManual = supportsMotion && (bool)manual;
-                latest = new Status { Generation = generation, Connected = true, SupportsMotion = supportsMotion,
-                    Manual = isManual, Title = title, Wpm = (int)speed, Playing = !isManual && (bool)playing, Blank = (bool)blank,
-                    Studio = studioStatus as string };
+                bool isPlaying = !isManual && (bool)playing;
+                bool loading = queue.Exists(item => item.action == "load");
+                string token = linked == null ? null : linked.Token;
+                // The native timer uses reference identity to skip repaints.
+                // Lease renewal and command delivery still happen on every poll.
+                if (!latest.Connected || latest.Generation != generation || latest.ScriptId != scriptId ||
+                    latest.Loading != loading || latest.Selection != token || latest.SupportsMotion != supportsMotion ||
+                    latest.Manual != isManual || latest.Title != title || latest.Wpm != (int)speed ||
+                    latest.Playing != isPlaying || latest.Blank != (bool)blank || latest.Studio != (studioStatus as string))
+                    latest = new Status { Generation = generation, ScriptId = scriptId, Loading = loading, Selection = token,
+                        Connected = true, SupportsMotion = supportsMotion, Manual = isManual, Title = title,
+                        Wpm = (int)speed, Playing = isPlaying, Blank = (bool)blank, Studio = studioStatus as string };
                 if (queue.Count != 0) issued = queue[queue.Count - 1].id;
                 var serializer = new JavaScriptSerializer { MaxJsonLength = 6 * 1024 * 1024, RecursionLimit = 12 };
                 response = studio == null ? serializer.Serialize(new { commands = queue }) :

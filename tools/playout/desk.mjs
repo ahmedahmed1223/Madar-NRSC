@@ -1,5 +1,8 @@
 import { t, setLanguage, localizeShell } from './language.mjs';
 import { factory, resolveLayout, rowHeights, sameLayout, validateLayouts } from './layouts.mjs';
+import {overlap} from './mixTransition.mjs';
+import {mountMixPanel} from './mixPanel.mjs';
+let consoleMix;
 import { setupColumns } from './columns.mjs';
 import { setupRanges } from './rangeControls.mjs';
 import { setupTrim } from './trim.mjs';
@@ -228,11 +231,24 @@ const loopBusy = list => pendingCue?.loopList === list || !!list.loops?.some?.(l
   (stage.currentRange?.id===loop.id || stage.cueRange?.id===loop.id));
 const loopOrderAllowed = (list,rows) => !!loopIndex(list,rows);
 const loopEnd = entry=>entry.index===entry.loop.rowIds.length-1 ? entry.loop.after : 'next';
-const listedSeconds=(r,loops)=> {
-  if (r.disabled) return 0;
-  const count=loops?.get(r.id)?.loop.count;
-  return count===0 ? Infinity : length(r)*(count || 1);
-};
+function totals(rows,loops,source=rows) {
+  let previous,total=0;
+  for (const r of rows) {
+    if(r.disabled)continue;
+    const mark=loops?.get(r.id), count=mark?.loop.count??1;
+    if(!count)return Infinity;
+    const priorMark=loops?.get(previous?.id);
+    const continues=priorMark ? loopEnd(priorMark)==='next' : previous?.end==='next';
+    const shared=continues?overlap(previous,r):0;
+    total+=length(r)*count-shared;
+    if (count>1) {
+      const last=mark.index===0?source[mark.first+mark.loop.rowIds.length-1]:previous;
+      total-=overlap(last,r)*(count-1);
+    }
+    previous=r;
+  }
+  return total;
+}
 function loopMark(entry) {
   if (!entry) return '';
   const {index,first,loop}=entry;
@@ -313,7 +329,10 @@ async function armRow(id, direct = false) {
   if (loopIndex(active())?.get(id)?.index>0) return say(t('جهّز أول مادة في نطاق التكرار.'));
   const [first, ...following] = block(active(), id);
   if (!first) return say(t('المادة غير جاهزة. اربط ملفًا محليًا قابلًا للقراءة.'));
-  if (direct) return command({ type: 'switch', row: first, following });
+  if (direct) {
+    delete first.transition;
+    return command({ type: 'switch', row: first, following });
+  }
   // IPC acknowledges dispatch, not preparation. Invalidate the displayed
   // token immediately, even when the new CUE has exactly the same row ID.
   const request = { id, title: first.title, previous: stage.cueToken, current: stage.currentId,
@@ -434,6 +453,7 @@ function renderItemTools() {
   $('batchTools').hidden = !batch.length;
   $('quickBar').classList.toggle('batch', !!batch.length);
   $('batchCount').textContent = String(batch.length);
+  consoleMix?.selection();
   renderLoopTools();
   if (tools.hidden) return;
   for (const [id,target] of Object.entries(findTargets)) $(id).disabled=!row(target());
@@ -538,7 +558,7 @@ function render() {
   filterButton.title = [t('المجموعات والتصفية'), ...filters.map(({key, label}) => label() + ' · ' + tagFilters[key])].join(' — ');
   filterButton.setAttribute('aria-label', filterButton.title);
   const gaps = list.rows.filter((r) => !r.disabled && !playable(r)).length;
-  const total = list.rows.reduce((n,r)=>n+listedSeconds(r,loops),0);
+  const total = totals(list.rows,loops);
   $('counts').textContent =
     t('المواد ') +
     list.rows.length +
@@ -583,7 +603,8 @@ function render() {
         esc(titleHint(r)) +
         '"><div class="inline"><i>' +
         icon(kinds[r.kind]) +
-        '</i>'+loopMark(loop)+(r.notes?.length ? action('notes','StickyNote',t('ملاحظات المادة')) : '')+'<span dir="auto">' +
+        '</i>'+loopMark(loop)+(r.scene?'<bdi class="fxTag">DVE</bdi>':'')+
+        (r.transition?'<bdi class="fxTag">'+(r.transition.kind==='dip'?'DIP':r.transition.kind==='dissolve'?'MIX':'AF')+'</bdi>':'')+(r.notes?.length ? action('notes','StickyNote',t('ملاحظات المادة')) : '')+'<span dir="auto">' +
         esc(r.title) +
         '</span>' + tagBadges(r) + '</div></td>' +
         '<td title="' + esc(label) + '"><span class="status ' +
@@ -802,7 +823,7 @@ function cueControls(cue = row(stage.cueId)) {
     cue ? (stage.cueState === 'ready' ? 'CUE' : status(cue)[1]) + ' · ' + cue.title : t('لا توجد مادة مجهّزة'));
   if (ready.title!==ready.textContent) ready.title = ready.textContent;
   ready.classList.toggle('good', loaded);
-  $('take').disabled = !cue || !loaded;
+  $('take').disabled = !cue || !loaded || !!stage.mixer?.detached || !!stage.mixer?.moving;
   auto.disabled = !loaded || !stage.mayOverrideEnd;
   auto.setAttribute('aria-pressed',String(!!stage.autoTake));
   auto.title = stage.autoTake ? t('إلغاء الانتقال التلقائي لهذا التجهيز') : t('تشغيل المادة المجهّزة عند النهاية');
@@ -822,12 +843,14 @@ function report(s) {
   $('trimLive').disabled=!s.mayTrimLive || cutter.pending();
   if (current && selected===s.currentId)
     $('trim').disabled=!s.mayTrimLive || !!batchIds.size || !matchesSearch(current);
-  setText($('current'),current?.title || t('لا توجد مادة جارية'));
-  setText($('pgmFlag'),s.state === 'playing' ? 'ON AIR' : 'PGM');
-  setText($('pgmStatus'),modes[s.state] || t('الاتصال بالمحرّك منقطع'));
-  $('pgm').classList.toggle('active', !!current);
+  const onMixer=s.mixer?.owned;
+  setText($('current'),onMixer ? s.mixer.active || t('المازج') : current?.title || t('لا توجد مادة جارية'));
+  setText($('pgmFlag'),onMixer || s.state==='playing' ? 'ON AIR' : 'PGM');
+  setText($('pgmStatus'),s.mixer?.lost ? t('إشارة مفقودة') :
+    onMixer ? t('المازج') : modes[s.state] || t('الاتصال بالمحرّك منقطع'));
+  $('pgm').classList.toggle('active', !!current||!!onMixer);
   const left = current ? Math.max(0,(s.currentOut ?? current.outSec)-s.position) : 0;
-  setText($('remaining'),duration(left,true));
+  setText($('remaining'),s.mixer?.detached?'LIVE':duration(left,true));
   $('remaining').classList.toggle('hours',$('remaining').textContent.length>8);
   $('timeLeftLabel').hidden = !current;
   $('remaining').classList.toggle('warn', !!current && left <= 10 && left > 5);
@@ -844,7 +867,7 @@ function report(s) {
     $(name).value = Math.max(0, 60 + db);
     $(name).title = (i ? 'R ' : 'L ') + (db <= -60 ? '−∞' : db.toFixed(1)) + ' dBFS';
   }
-  $('pause').disabled = !['playing', 'paused'].includes(s.state);
+  $('pause').disabled = !!s.mixer?.detached || !['playing', 'paused'].includes(s.state);
   setGlyph($('pause'),s.state === 'paused' ? 'Play' : 'Pause');
   setGlyph($('mute'),s.muted ? 'VolumeX' : 'Volume2');
   $('mute').classList.toggle('hot', s.muted);
@@ -876,6 +899,8 @@ function report(s) {
   )
     choose(cue.id, true);
   if (
+    s.mixer?.moving!==before.mixer?.moving ||
+    s.mixer?.detached!==before.mixer?.detached ||
     s.currentId !== before.currentId ||
     s.currentOut !== before.currentOut ||
     s.state !== before.state ||
@@ -946,11 +971,12 @@ function playlistGroups(list) {
     if (r.disabled) return group.skipped++;
     group.items.push(r);
     if (playable(r)) {
-      group.seconds += listedSeconds(r,loops);
+      // Compute each group once after collecting all of its rows.
       if (loops?.has(r.id)) group.looped=true;
     }
     else group.incomplete++;
   });
+  for(const group of groups.values())group.seconds=totals(group.items.filter(playable),loops,list.rows);
   return groups;
 }
 function refreshGroups(rows, now) {
@@ -1098,6 +1124,7 @@ function showView(v) {
   $('find').hidden = v === 'plan';
   $('columns').hidden = v !== 'list';
   $('rowScale').hidden = v !== 'list';
+  consoleMix?.show(v==='mix');
   draft();
   render();
 }
@@ -1921,7 +1948,7 @@ function draft() {
   $('draft').hidden = view !== 'mix' || (!state.overlay.title && !state.overlay.subtitle);
   $('draftTitle').textContent = state.overlay.title;
   $('draftSub').textContent = state.overlay.subtitle;
-  $('direct').disabled = !playable(selectedRow()) || !matchesSearch(selectedRow());
+  $('direct').disabled = !!stage.mixer?.detached || !!stage.mixer?.moving || !playable(selectedRow()) || !matchesSearch(selectedRow());
 }
 $('sources').onclick = (e) => {
   const b = e.target.closest('button');
@@ -2177,12 +2204,13 @@ api.onSchedule((s) => {
   render();
 });
 
-const routeNames = { get test() {return t('اختبار محلي');}, get ndiTest(){return t('NDI · اختبار');}, ndi: 'NDI', srt: 'SRT', decklink: 'DeckLink SDI' };
+const routeNames = { get test() {return t('اختبار محلي');}, get ndiTest(){return t('NDI · اختبار');}, ndi: 'NDI', srt: 'SRT', rtmps: 'RTMPS', rtmp: 'RTMP', decklink: 'DeckLink SDI' };
 function wire(s) {
   const before = output.state;
   output = s;
   const running = ['starting', 'sending'].includes(s.state);
   const ndi = running && (s.mode === 'ndi' || s.mode === 'ndiTest');
+  const network = running && ['srt','rtmp','rtmps'].includes(s.mode);
   const verify = t('افحص الصورة والصوت في المستقبل قبل النقل. العدّاد للمرسل فقط.');
   $('routes').title = ndi ? verify : t('توجيه خرج البرنامج');
   if (ndi && s.state === 'sending' && before !== 'sending') say(verify);
@@ -2193,7 +2221,7 @@ function wire(s) {
   if ($('routeStatus')) {
     $('routeStatus').textContent = running
       ? routeNames[s.mode] + (s.state === 'starting' ? t(' · انتظار الصورة') : ' · ' + s.frames + t(' إطارًا في المرسل')) +
-        (ndi ? ' — ' + verify : '')
+        (ndi || network ? ' — ' + verify : '')
       : t(s.message) || t('لا يوجد إرسال');
     $('routeForm').hidden = running;
     $('endRoute').hidden = !running;
@@ -2205,15 +2233,15 @@ function wire(s) {
 $('routes').onclick = async () => {
   dialog(
     t('توجيه خرج البرنامج'),
-    '<p>1920 × 1080 · 25p · Stereo 48 kHz</p><div id="routeStatus"></div>' +
+    '<p><bdi dir="ltr">1920 × 1080 · 25p · Stereo 48 kHz</bdi></p><div id="routeStatus"></div>' +
       btn('endRoute', 'CircleStop', t('إيقاف المرسل')) +
-      '<form class="form" id="routeForm"><p>' + t('جارٍ فحص المتطلبات…') + '</p></form>',
+      '<form class="form" id="routeForm" autocomplete="off"><p>' + t('جارٍ فحص المتطلبات…') + '</p></form>',
   );
   const form = $('routeForm');
   $('endRoute').onclick = () => api.transport({ action: 'stop' });
   wire(output);
   const caps = await api.transport({ action: 'inspect' });
-  if (!form.isConnected) return;
+  if (!form.isConnected || !modal.open) return;
   if (!caps.ffmpeg) {
     form.textContent = t('لم نجد FFmpeg. افتح «المتطلبات» للتحقق من التثبيت.');
     return;
@@ -2236,17 +2264,36 @@ $('routes').onclick = async () => {
       })
       .join('') +
     '</select></label>' +
-    '<div class="line" id="caller" hidden><label>IPv4<input id="host" dir="ltr" placeholder="' + t('عنوان المستقبل') + '"></label><label>' + t('المنفذ') + '<input id="port" type="number" dir="ltr" value="9000" min="1" max="65535"></label></div>' +
+    '<div class="line" id="caller" hidden><label>IPv4<input id="host" required dir="ltr" placeholder="' + t('عنوان المستقبل') + '"></label><label>' + t('المنفذ') + '<input id="port" type="number" dir="ltr" required value="9000" min="1" max="65535"></label></div>' +
+    '<div class="line" id="srtOptions" hidden><label>'+t('التأخير بالمللي ثانية')+'<input id="srtLatency" dir="ltr" required type="number" value="250" min="20" max="5000"></label>'+
+    '<label>'+t('تشفير SRT')+'<select id="srtCipher"><option value="none">'+t('دون تشفير')+'</option><option value="aes">AES-256</option></select></label></div>'+
+    '<label id="publishServer" hidden>'+t('عنوان الخادم دون مفتاح البث')+'<input id="rtmpServer" dir="ltr" required spellcheck="false" maxlength="380"></label>'+
+    '<label id="publishKey" hidden><span id="keyName"></span><input id="routeSecret" dir="ltr" type="password" autocomplete="new-password" required spellcheck="false"></label>'+
     '<select id="device" hidden aria-label="' + t('بطاقة الإخراج') + '">' +
     caps.devices.map((d) => option(d, d, false)).join('') +
     '</select><p id="info"></p><button id="send" class="primary">' + t('بدء الاختبار') + '</button>';
-  $('dest').onchange = () => {
+  const secret=$('routeSecret');
+  modal.addEventListener('close',()=>{secret.value=''},{once:true});
+  $('dest').onchange = $('srtCipher').onchange = () => {
     const d = $('dest').value;
-    $('caller').hidden = d !== 'srt';
+    const rtmp=d==='rtmps'||d==='rtmp';
+    const encrypted=d==='srt'&&$('srtCipher').value==='aes';
+    $('caller').hidden = $('srtOptions').hidden = d !== 'srt';
+    for(const id of ['host','port','srtLatency','srtCipher'])$(id).disabled=d!=='srt';
+    $('publishServer').hidden=$('rtmpServer').disabled=!rtmp;
+    $('rtmpServer').placeholder=d+'://server.example/live';
+    $('rtmpServer').value='';
+    $('keyName').textContent=rtmp?t('مفتاح البث'):t('عبارة المرور من 10 إلى 79 حرفًا');
+    secret.value='';
+    secret.minLength=rtmp?1:10;
+    secret.maxLength=rtmp?768:79;
+    $('publishKey').hidden=secret.disabled=!rtmp&&!encrypted;
     $('device').hidden = d !== 'decklink';
     $('info').textContent = {
       test: t('فك الصورة والصوت محليًا دون إرسال أو حفظ ملف.'),
-      srt: t('SRT Caller غير مشفّر. استخدمه داخل شبكة موثوقة فقط.'),
+      srt: encrypted?t('استخدم عبارة مرور المستقبل نفسها. لا يُحفظ المفتاح.'):t('SRT Caller غير مشفّر. استخدمه داخل شبكة موثوقة فقط.'),
+      rtmp: t('RTMP غير مشفّر. استخدم RTMPS إن كان متاحًا.'),
+      rtmps: t('اتصال مشفّر مع التحقق من شهادة الخادم. لا يُحفظ المفتاح.'),
       ndi: t('سيظهر المصدر على شبكة الاستوديو.'),
       ndiTest: t('مصدر مستقل باسم Madar TEST 105 في مجموعة MadarTEST105. يظهر على الشبكة ويتوقف تلقائيًا خلال أربع دقائق.'),
       decklink: t('تأكّد من تخصيص البطاقة وإعداد نمط 1080p25.'),
@@ -2254,18 +2301,23 @@ $('routes').onclick = async () => {
     $('send').textContent = d === 'test' ? t('بدء الاختبار المحلي') : t('بدء الإرسال عبر ') + routeNames[d];
   };
   $('dest').onchange();
+  form.onkeydown=e=>{if(e.key==='Enter'&&e.target!==$('send')&&$('dest').value!=='test')e.preventDefault()};
   form.onsubmit = async (e) => {
     e.preventDefault();
     const b = $('send');
-    if (b.disabled) return;
+    if (b.disabled || !modal.open || form.hidden) return;
+    const mode=$('dest').value;
+    const network=mode==='srt'?{
+      host:$('host').value.trim(),port:Number($('port').value),latency:Number($('srtLatency').value),
+      encrypted:$('srtCipher').value==='aes',passphrase:secret.value,
+    }:mode==='rtmps'||mode==='rtmp'?{server:$('rtmpServer').value.trim(),streamKey:secret.value}:{};
+    secret.value='';
     b.disabled = true;
     try {
       wire(
         await api.transport({
           action: 'start',
-          mode: $('dest').value,
-          host: $('host').value.trim(),
-          port: Number($('port').value),
+          mode,...network,
           device: $('device').value,
           confirm: true,
         }),
@@ -2531,6 +2583,18 @@ const clock = () => {
 setInterval(clock, 500);
 clock();
 levels();
+consoleMix=mountMixPanel({api,say,dialog,modal,training,problem,active,stage:()=>stage,
+  sceneStore:{getItem:()=>state.sceneBank,setItem:(_,value)=>{
+    state.sceneBank=value;
+    void persist().then(ok=>{if(!ok)say(t('تعذّر الحفظ المحلي'));});
+  }},
+  audioStore:{getItem:()=>state.audioPreset,setItem:(_,value)=>{
+    if(typeof value!=='string' || value.length>512)throw Error('Invalid audio settings');
+    state.audioPreset=value;
+    void persist().then(ok=>{if(!ok)say(t('تعذّر الحفظ المحلي'));});
+  }},
+  selectedRow,rows:()=>selectedBatch().length?selectedBatch():[visibleItem()].filter(Boolean),
+  blocked:r=>itemReserved(r)||!!job||importing||requestingPlan,change});
 choose(active().rows[0]?.id);
 applyLayout(resolveLayout(layouts));
 api.onTransport(wire);
@@ -2551,6 +2615,7 @@ api.onReport((s) => {
     levels();
   }
   report(s);
+  consoleMix.update(s);
 });
 api.onOutput((m) => {
   mode = m;
@@ -2565,6 +2630,7 @@ $('language').onclick = async () => {
     if (await api.language(next) !== next) throw Error();
     language = setLanguage(next);
     updateLanguage();
+    consoleMix.language();
     // Do not reload the controller or re-cue media while switching languages.
     if (!selectedRow()) $('previewTitle').textContent = t('اختر مادة');
     const selectedItem=selectedRow();
@@ -2717,7 +2783,8 @@ if (api.playlistStorage) {
   api.playlistStorage('status').then(updateStorage).catch(() => saveLabel('تعذّر الحفظ المحلي'));
   $('playlistBackups').onclick = async () => {
     const blocked = () => stage.state !== 'idle' || job || importing || requestingPlan || plan.armed ||
-      stage.currentId || stage.cueId || stage.taking || stage.graphicsLinked || stage.mix?.bedSrc ||
+      stage.currentId || stage.cueId || stage.taking || stage.graphicsLinked || stage.mixer?.owned ||
+      stage.mixer?.moving || stage.audioDesk?.mic || stage.mix?.bedSrc ||
       stage.mix?.overlay?.visible || !['off','error'].includes(output.state);
     const busy = t('أوقف التشغيل والتجهيز والجدولة والمخارج وافصل الجرافيك قبل الاستعادة.');
     if (blocked() || modal.open) return say(busy);

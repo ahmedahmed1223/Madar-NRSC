@@ -1,3 +1,4 @@
+import {overlap} from './mixTransition.mjs';
 import { length, playable, scheduledItems, loopIndex } from './model.mjs';
 
 const millis = seconds => Math.round(seconds * 1000);
@@ -62,7 +63,7 @@ export function rundownTiming({state,stage={},plan,now,list,previewId}) {
     if (!loops) return;
     const livePass=mode==='auto' ? stage.cueRange : undefined;
     const anchor = start;
-    let elapsed = 0;
+    let elapsed = 0, previous;
     for (let i=index; i<clips.length && start<cutoff; i++) {
       const clip = clips[i];
       if (clip.disabled) {
@@ -70,6 +71,10 @@ export function rundownTiming({state,stage={},plan,now,list,previewId}) {
         continue;
       }
       if (!frozen && !playable(clip)) return;
+      const shared=overlap(previous,clip);
+      elapsed-=shared;
+      start-=millis(shared);
+      previous=clip;
       const mark=loops.get(clip.id);
       const final=mark && mark.index===mark.loop.rowIds.length-1;
       if (mark && (!mark.index || i===index)) {
@@ -98,7 +103,8 @@ export function rundownTiming({state,stage={},plan,now,list,previewId}) {
         const pass=livePass?.id===loop.id ? livePass.pass : 1;
         const exiting=[stage.currentRange,livePass].some(r=>r?.id===loop.id && r.exiting);
         const extra=exiting ? 0 : loop.count ? Math.max(0,loop.count-pass) : Infinity;
-        const period=source.rows.slice(first,first+loop.rowIds.length).reduce((n,item)=>n+length(item),0);
+        const period=source.rows.slice(first,first+loop.rowIds.length)
+          .reduce((n,item,j,rows)=>n+length(item)-overlap(rows[j-1] || rows.at(-1),item),0);
         elapsed+=period*extra;
         const until=anchor+millis(elapsed);
         busyUntil=Math.min(until,cutoff);
@@ -126,6 +132,7 @@ export function rundownTiming({state,stage={},plan,now,list,previewId}) {
         finish=undefined;
       const cue = locate(stage.cueId);
       if (rule !== 'loop' && stage.autoTake && stage.cueState === 'ready' && cue && busyUntil < cutoff) {
+        busyUntil=Math.max(now,busyUntil-millis(overlap(item,cue.item)));
         if (stage.scheduledTail) {
           // The scheduler can disarm immediately after dispatch. Never extend
           // its frozen range using the operator's editable playlist.

@@ -67,6 +67,40 @@ test('BGRA scopes never relabel cached rehearsal frames for an armed session', (
   pump.stop();
 });
 
+test('slow native writer coalesces superseded paints without lifting a stale route', () => {
+  const copies=[], scopes=[], sent=[];
+  let flush,stops=0;
+  const pump=latestFrame({
+    on(){},end(){},
+    write(bytes,done) {
+      if(!done) {scopes.push(bytes.readInt32LE(4));return;}
+      sent.push(bytes[0]);flush=done;
+    },
+  },()=>{stops++;});
+  const bgra=Buffer.alloc(frameBytes);
+  const paint=seq=>pump.paint({
+    getSize:()=>({width:1920,height:1080}),
+    toBitmap(){copies.push(seq);bgra[0]=seq;return bgra;},
+  });
+  pump.bindScene('live:1:4');
+  paint(1);pump.tick();
+  for(let n=2;n<=101;n++){paint(n);pump.tick();}
+  assert.deepEqual(copies,[1]);
+  pump.bindScene('live:1:5');flush();pump.tick();
+  assert.deepEqual(copies,[1,101]);assert.deepEqual(sent,[1,101]);
+  assert.deepEqual(scopes,[4,0]);
+  paint(102);pump.stop();flush();pump.tick();
+  assert.deepEqual(copies,[1,101]);assert.equal(stops,1);
+});
+
+test('wrong-size surfaces do not allocate a full bitmap or write a partial packet', () => {
+  let stops=0;
+  const pump=latestFrame({on(){},end(){},write(){assert.fail('unexpected write');}},()=>{stops++;});
+  pump.paint({getSize:()=>({width:7680,height:4320}),toBitmap(){assert.fail('oversized allocation');}});
+  pump.tick();
+  assert.equal(stops,1);
+});
+
 // A fake vault keeps payloads in memory. The packaged Windows test exercises real safeStorage.
 function vault() {
   const memory = new Map();

@@ -22,7 +22,7 @@ export function thumbnail(frame) {
 }
 
 export function latestFrame(stream, halt) {
-  let closed = false, writing = false, frame;
+  let closed = false, writing = false, frame, pending;
   // -1 is an idle stage, 0 is local only, positive values identify one
   // manually armed device session. Never relabel a cached local picture.
   let scope = -1, captured = -1;
@@ -30,9 +30,21 @@ export function latestFrame(stream, halt) {
   function stop() {
     if (closed) return;
     closed = true;
-    frame = undefined;
+    frame = pending = undefined;
     stream.end();
     halt();
+  }
+  function capture(image, route) {
+    try {
+      const bitmap = image.toBitmap({ scaleFactor: 1 });
+      if (bitmap.length !== frameBytes) {
+        console.error('Unsupported composition bytes', bitmap.length);
+        return stop();
+      }
+      frame = bitmap;
+      captured = route;
+      version++;
+    } catch { stop(); }
   }
   stream.on('error', stop);
   return {
@@ -42,18 +54,21 @@ export function latestFrame(stream, halt) {
     },
     paint(image) {
       if (closed) return;
-      const size = image.getSize();
+      let size;
+      try { size = image.getSize(); } catch { return stop(); }
       // The first compositor invalidation can precede surface allocation.
       // Never turn a missing paint into a black frame or replace a valid one.
       if (!frame && size.width === 0 && size.height === 0) return;
-      const bitmap = image.toBitmap({ scaleFactor: 1 });
-      if (bitmap.length !== frameBytes || size.width !== 1920 || size.height !== 1080) {
-        console.error('Unsupported composition dimensions', size.width, size.height, bitmap.length);
+      if (size.width !== 1920 || size.height !== 1080) {
+        console.error('Unsupported composition dimensions', size.width, size.height);
         return stop();
       }
-      frame = bitmap;
-      captured = scope;
-      version++;
+      // While the pipe is full retain only the latest NativeImage. Converting
+      // every superseded paint copies ~8 MiB each. Bind the permit at PAINT,
+      // never when a delayed write becomes possible.
+      if (writing) { pending = { image, route: scope }; return; }
+      pending = undefined;
+      capture(image, scope);
     },
     monitor(previous) {
       if (closed || !frame || performance.now() - lastWrite > 750) return null;
@@ -61,6 +76,12 @@ export function latestFrame(stream, halt) {
     },
     tick() {
       if (closed || writing || !frame) return;
+      if (pending) {
+        const { image, route } = pending;
+        pending = undefined;
+        capture(image, route);
+        if (closed) return;
+      }
       writing = true;
       const header = Buffer.alloc(8);
       header.write('MDG1');

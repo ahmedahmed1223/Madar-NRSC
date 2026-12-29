@@ -1,3 +1,5 @@
+import {normalizeScene} from './mixScene.mjs';
+import {transition,overlap} from './mixTransition.mjs';
 export const freshList = (title, rows = []) => ({ id: crypto.randomUUID(), title, rows });
 export function freshState() {
   const list = freshList('قائمة التشغيل 1');
@@ -70,6 +72,8 @@ export function clip(r) {
     ? r.source.kind === 'bulletin' && studioIdentity(r.source.id, r.source.itemId)
     : studioIdentity(r.sync?.showId, r.sync?.storyId);
   const item = { id, title, src, kind, inSec, outSec, end, ...(sync && { sync }), ...(r.avi && {avi:r.avi}) };
+  if (r.scene) item.scene=normalizeScene(r.scene);
+  if (r.transition && transition(r.transition)) item.transition=transition(r.transition);
   if (validScale(r)) {
     if (r.scaleMode !== undefined) item.scaleMode = r.scaleMode;
     if (r.scalePercent !== undefined) item.scalePercent = r.scalePercent;
@@ -101,7 +105,8 @@ export function loopIndex(list, rows=list.rows) {
 }
 export function loopLength(loop,rows) {
   const ids=new Set(loop.rowIds);
-  return rows.reduce((sum,r)=>sum+(ids.has(r.id) ? length(r) : 0),0);
+  const pass=rows.filter(r=>ids.has(r.id));
+  return pass.reduce((sum,r,i)=>sum+length(r)-overlap(pass[i-1],r),0);
 }
 // Don't skip missing stories. Reaching a gap must stop automation.
 export function block(list, id) {

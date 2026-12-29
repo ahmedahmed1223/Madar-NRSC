@@ -1,0 +1,72 @@
+.mix-scene {
+  --control-size:30px;
+  min-width:0;
+  font-size:14px;
+  color:var(--ink);
+  container:scene / inline-size;
+  scrollbar-color:var(--line) var(--panel);
+}
+.mix-scene * {box-sizing:border-box;}
+.mix-scene :is(input,button,select) {
+  min-width:0;height:var(--control-size);padding-inline:7px;border-radius:4px;
+  font:600 14px/1.2 Plex,"Segoe UI",sans-serif;
+}
+.mix-scene :is(select,input) {width:100%;}
+.mix-scene button[aria-pressed=true] {color:var(--aqua);border-color:var(--aqua);background:color-mix(in srgb,var(--aqua) 10%,var(--panel));}
+.mix-scene button:focus-visible,.mix-scene canvas:focus-visible {outline:2px solid var(--aqua);outline-offset:1px;}
+.mix-scene input:invalid {border-color:var(--warm);}
+.mix-scene .dve-icon {padding:0;width:var(--control-size);flex:none;}
+.mix-scene svg {width:16px;height:16px;}
+.mix-scene :is(.dve-tools,.dve-bar,.dve-source,.dve-config,.dve-status,.dve-panes,.dve-settings) {display:flex;align-items:center;gap:5px;min-width:0;}
+.mix-scene .dve-tools {margin-block-end:8px;gap:8px;flex-wrap:wrap;}
+.mix-scene .dve-tools b {white-space:nowrap;font-size:15px;}
+.mix-scene .dve-tools select {flex:1 1 110px;}
+.mix-scene .dve-tools input {flex:1 1 105px;}
+.mix-scene .dve-tools [data-dve=layout] {max-width:172px;}
+.mix-scene .dve-tools [data-dve=bank] {max-width:290px;}
+.mix-scene .dve-tools [data-dve=name] {max-width:270px;}
+.mix-scene .dve-status {font-size:13px;color:var(--soft);min-height:20px;overflow-wrap:anywhere;}
+.mix-scene .dve-status[data-tone=warn] {color:var(--warm);}
+.mix-scene .dve-status[data-tone=good] {color:var(--mint);}
+.mix-scene .dve-main {display:grid;grid-template-columns:minmax(256px,348px) minmax(235px,1fr) minmax(295px,1.08fr);gap:12px;align-items:start;}
+.mix-scene .dve-main > div {min-width:0;}
+.mix-scene canvas {width:100%;aspect-ratio:16 / 9;display:block;background:black;cursor:move;touch-action:none;}
+.mix-scene .dve-screen {position:relative;}
+.mix-scene .dve-screen small {position:absolute;inset:3px auto auto 3px;pointer-events:none;
+  padding:2px 4px;background:#061320df;color:#7bf5c9;font:700 12px/1.1 Consolas,monospace;}
+.mix-scene .dve-bar {margin-block-start:7px;}
+.mix-scene .dve-bar [data-phase], .mix-scene .dve-panes button {flex:auto;}
+.mix-scene .dve-bar [data-set] {box-shadow:inset 0 -2px var(--mint);}
+.mix-scene .dve-config {justify-content:space-between;margin-bottom:8px;}
+.mix-scene .dve-config > span {font-weight:600;flex:1;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;}
+.mix-scene .dve-source {margin-block-end:6px;gap:4px;}
+.mix-scene .dve-source select {flex:1;text-overflow:ellipsis;}
+.mix-scene .dve-source [data-choose] {min-width:30px;font-variant-numeric:tabular-nums;}
+.mix-scene .dve-source [data-offline] {color:var(--warm);}
+.mix-scene .dve-source [data-active] {border-color:var(--aqua);}
+.mix-scene .dve-source .dve-icon {width:26px;}
+.mix-scene .dve-fields {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 7px;margin-top:9px;}
+.mix-scene .dve-fields[data-fields=style],.mix-scene .dve-fields[data-fields=crop],.mix-scene .dve-fields[data-fields=motion] {grid-template-columns:repeat(2,minmax(0,1fr));}
+:is(#mix,body) .mix-scene .dve-fields label {display:grid;gap:2px;min-width:0;}
+.mix-scene .dve-fields span {font-size:13px;color:var(--soft);line-height:1.2;}
+.mix-scene .dve-fields :is(input[type=number],input[type=color]) {font-variant-numeric:tabular-nums;direction:ltr;}
+.mix-scene .dve-fields [type=color] {cursor:pointer;padding:2px 4px;}
+.mix-scene .dve-settings {grid-column:1/-1;flex-wrap:wrap;}
+.mix-scene .dve-settings button {flex:auto;}
+.mix-scene .dve-settings small {color:var(--soft);width:100%;font-size:13px;}
+@container scene (max-width: 875px) {
+  .mix-scene .dve-main {grid-template-columns:minmax(232px,1fr) minmax(264px,1fr);}
+  .mix-scene .dve-main > div:last-child {grid-column:1/-1;}
+  .mix-scene .dve-screen {margin:auto;max-width:384px;}
+  .mix-scene .dve-tools {gap:5px;}
+}
+@container scene (max-width: 556px) {
+  .mix-scene .dve-main {grid-template-columns:minmax(0,1fr);}
+  .mix-scene .dve-panes {flex-wrap:wrap;}
+  .mix-scene .dve-screen {max-width:none;}
+}
+@container scene (min-width: 1350px) {
+  .mix-scene .dve-main {gap:18px;grid-template-columns:384px minmax(235px,1fr) minmax(295px,1.08fr);}
+  .mix-scene .dve-fields {gap:12px;}
+  .mix-scene .dve-source {margin-block-end:10px;}
+}

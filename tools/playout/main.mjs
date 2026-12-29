@@ -1,4 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, session, shell } from 'electron';
+import {createLiveInputs} from './liveInput.mjs';
+import {createAudioPermissionGate} from './mixAudio.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, rename, lstat } from 'node:fs/promises';
 import { setLanguage, t } from './language.mjs';
@@ -41,6 +43,7 @@ const local = new Map(
     'framing.mjs',
     'framing.css',
     'model.mjs',
+    'mixTransition.mjs','mixEngine.mjs','mixPanel.mjs','mixPanel.css','mixScene.mjs','mixScenePanel.mjs','mixScene.css','mixAudio.mjs','mixAudioPanel.mjs','mixAudio.css','liveInputPanel.mjs','liveInputPlayer.mjs','liveInput.css',
     'rundown.mjs',
     'language.mjs',
     'layouts.mjs',
@@ -138,7 +141,7 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-function isolatedSession(library) {
+function isolatedSession(library,live) {
   const partition = session.fromPartition('playout-' + randomUUID(), { cache: false });
   partition.setPermissionRequestHandler((_contents, _name, allow) => allow(false));
   partition.setPermissionCheckHandler(() => false);
@@ -149,6 +152,7 @@ function isolatedSession(library) {
     done({ cancel: !image && !media && !url.startsWith(origin) });
   });
   partition.protocol.handle(scheme, async (request) => {
+    if (live && request.url.startsWith(origin+'live/')) return live.reply(request);
     if (request.url.startsWith(origin + 'media/')) return mediaReply(request, library);
     if (request.url.startsWith(origin + 'avi/')) return aviReply(request, library);
     // Electron can retain the fragment for a custom protocol request. Only
@@ -262,8 +266,15 @@ async function start() {
     }
   }
   // Separate sessions keep the playout process alive even when the desk crashes.
+  const live = createLiveInputs({BrowserWindow,session,training,shell,
+    isProtected:id=>!ready || !!lastReport.mixer?.protectedIds?.includes(id)});
   const deskSession = isolatedSession(library),
-    outputSession = isolatedSession(library);
+    outputSession = isolatedSession(library,live);
+  const micGate = createAudioPermissionGate({engine:()=>engine,origin});
+  if (!training) {
+    outputSession.setPermissionRequestHandler(micGate.request);
+    outputSession.setPermissionCheckHandler(micGate.check);
+  }
   let engine, preview, previewBounds,
     tray,
     ready = false,
@@ -287,17 +298,20 @@ async function start() {
     const command = cleanCommand(input, library);
     if (!command) {
       // An invalid command has no trusted type. Do not treat arbitrary text as an action code.
-      const known = ['exitRange','trimLive','mute','autoTake','take','following','switch','cue','mix','bed','overlay'];
+      const known = ['sceneTake','sceneFader','audioDesk','exitRange','trimLive','mute','autoTake','take','following','switch','cue','mix','bed','overlay'];
       const action = known.includes(input?.type) ? input.type : 'unknown';
       record('engine.command', {action, scheduled, ok:false, outcome:'invalid'});
       return false;
     }
     if (command.type === 'stop') { scheduler.disarm(); graphics.stop(); }
+    if (command.type==='audioDesk' && command.op==='mic' && training) return false;
+    if (ready && !exiting && !recovering) micGate.notify(command);
     const sent = dispatch(command);
     // Faders can send a command per pointer movement. Never delay delivery or
     // enqueue a journal entry per pixel. "sent" is not an engine acknowledgement.
-    if (command.type !== 'mix' || performance.now() - lastMix >= 1000) {
-      if (command.type === 'mix') lastMix = performance.now();
+    const fader = ['mix','audioDesk','sceneFader'].includes(command.type);
+    if (!fader || performance.now() - lastMix >= 1000) {
+      if (fader) lastMix = performance.now();
       record('engine.command', {
         action:command.type, scheduled, ok:sent, outcome:sent ? 'sent' : 'rejected',
         id:command.id ?? command.row?.id, count:command.rows?.length ?? command.following?.length,
@@ -445,6 +459,7 @@ async function start() {
       if (win !== engine || exiting) return;
       ready = false;
       engine = undefined;
+      live.suspend();
       scheduler.disarm();
       graphics.stop();
       void stopTransport();
@@ -497,6 +512,7 @@ async function start() {
   async function exit() {
     if (exiting) return;
     exiting = true;
+    live.stop();
     closePreview();
     studio.close();
     scheduler.disarm();
@@ -643,6 +659,19 @@ async function start() {
   handle('output', output);
   handle('preview-window', previewWindow);
   handle('command', input => send(input));
+  let editingInputs = false;
+  handle('live-input', async input => {
+    if (!ready || exiting || editingInputs) return {ok:false};
+    editingInputs=true;
+    try {
+      const reply = await live.request(input);
+      if (reply.ok && input?.action!=='list') {
+        const list=await live.request({action:'list'});
+        if(list.ok) dispatch({type:'liveSources',sources:list.sources});
+      }
+      return reply;
+    } finally { editingInputs=false; }
+  });
   handle('schedule', (payload) => (payload === undefined ? scheduler.snapshot() : scheduler.configure(payload)));
   handle('training', () => training);
   handle('studio-sync', studio.request);
@@ -707,7 +736,7 @@ async function start() {
       return { ffmpeg, ndi: false, srt: false, devices: [] };
     }
     if (training && payload?.action === 'start' && payload?.mode !== 'test') {
-      const mode = ['ndi','ndiTest','srt','decklink'].includes(payload.mode) ? payload.mode : 'unknown';
+      const mode = ['ndi','ndiTest','srt','rtmp','rtmps','decklink'].includes(payload.mode) ? payload.mode : 'unknown';
       record('transport.rejected', {mode,reason:'training'});
       return { state: 'error', message: 'الإرسال الخارجي معطّل في التدريب.' };
     }
@@ -722,7 +751,12 @@ async function start() {
     if (channel === 'transport-state' && lastTransport) publish(channel, lastTransport);
   });
   ipcMain.on('engine-ready', (event) => {
-    if (trusted(engine, event, 'output.html')) ready = true;
+    if (trusted(engine, event, 'output.html')) {
+      ready = true;
+      Promise.resolve(live.request({action:'list'})).then(list=>{
+        if(list.ok && list.sources.length) dispatch({type:'liveSources',sources:list.sources});
+      }).catch(()=>{});
+    }
   });
   ipcMain.on('engine-report', (event, snapshot) => {
     if (!trusted(engine, event, 'output.html') || typeof snapshot?.state !== 'string') return;

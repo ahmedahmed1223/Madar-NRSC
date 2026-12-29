@@ -67,7 +67,7 @@ await writeFile(join(target,'hidden.mjs'),[
 await writeFile(join(target,'package.json'),JSON.stringify({...manifest,main:'hidden.mjs'}));
 const env = {...process.env,TMP:dir,TEMP:dir,TMPDIR:dir,APPDATA:user,LOCALAPPDATA:user,USERPROFILE:user,
   ProgramFiles:user, ELECTRON_ENABLE_LOGGING:'1'};
-const testDecoder = process.argv[2] && ['desktopDesk','desktopAvi','desktopTrimPreview'].some(name =>
+const testDecoder = process.argv[2] && ['desktopDesk','desktopAvi','desktopTrimPreview','liveInputDesktop','desktopMixerFailover'].some(name =>
   resolve(process.argv[2]) === fileURLToPath(new URL('./'+name+'.test.mjs',import.meta.url)))
   ? await (await import('./ffmpeg.mjs')).ffmpegPath() : undefined;
 if(testDecoder) {

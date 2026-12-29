@@ -40,6 +40,10 @@ export function createScheduler({ send, notify, read, now = Date.now, every = se
         note(ev, 'late');
         continue;
       }
+      if (s?.mixer?.manualOwner || s?.mixer?.moving) {
+        note(ev,'busy');
+        continue;
+      }
       if (!s || !['playing', 'paused', 'idle', 'held'].includes(s.state)) {
         note(ev, 'offline');
         continue;

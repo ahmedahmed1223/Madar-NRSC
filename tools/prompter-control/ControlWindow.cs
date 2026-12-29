@@ -247,7 +247,7 @@ namespace MadarPrompter
                     case "madar": OpenMadar(shown.Generation); break;
                     case "refreshUpcoming": RefreshUpcoming(); break;
                     default:
-                        if (!controller.Enqueue(button.Action, shown.Generation)) Sync();
+                        if (!controller.Enqueue(button.Action, shown.Generation, shown.ScriptId)) Sync();
                         break;
                 }
             };
@@ -325,7 +325,7 @@ namespace MadarPrompter
             bool ready = state.Connected && state.Title.Length != 0;
             foreach (var button in transport)
             {
-                bool allowed = ready;
+                bool allowed = ready && (!state.Loading || (button == blank && !state.Blank));
                 if (button == toggle) allowed &= !state.Blank;
                 if (button == up) allowed &= state.Manual ? !state.Blank : state.Wpm < 240;
                 if (button == down) allowed &= state.Manual ? !state.Blank : state.Wpm > 60;
