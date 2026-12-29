@@ -182,6 +182,7 @@ namespace MadarGraphics
             BuildLayout();
             SetupOperator();
             SetupModes();
+            SetupStudio();
             RememberLabels(this);
             sideTimer.Tick+=delegate { CheckContinuity(); };
             sideTimer.Start();
@@ -331,7 +332,7 @@ namespace MadarGraphics
 
         private void MoveBy(int step)
         {
-            if (FollowingStory) return;
+            if (FollowingStory || FollowStudio) return;
             int target = queue.SelectedIndex + step;
             if (target >= 0 && target < queue.Items.Count) queue.SelectedIndex = target;
         }
@@ -399,6 +400,7 @@ namespace MadarGraphics
                 occupied ? Ui.T("الطبقة مشغولة · أخرجها قبل تشغيل عنصر آخر عليها.") : Ui.T("يمكن إدخال عنصر على طبقة أخرى.");
             RefreshExit();
             RefreshModes();
+            UpdateStudio(false);
             queueUp.Enabled=CanSortQueue && queue.SelectedIndex>0;
             queueDown.Enabled=CanSortQueue && queue.SelectedIndex>=0 && queue.SelectedIndex+1<queue.Items.Count;
             DescribeProgram(clock.ElapsedMilliseconds);
@@ -764,6 +766,8 @@ namespace MadarGraphics
             if (disposing)
             {
                 ReleaseOperator();
+                studioTimer.Dispose();
+                studioFollower.Dispose();
                 EndFollow();
                 StopDevice();
                 deviceTimer.Dispose();

@@ -84,6 +84,29 @@ it('exports only signed, ordered clips with a media ID, duration and safe displa
   expect(server.db.currentRev()).toBe(rev);
 });
 
+it('checks rights at the clip cue, overlapping VO but waiting for the package lead-in at edition pace', async () => {
+  patch('settings', 'singleton', { defaultTimezone: 'UTC' });
+  patch('bulletins', 'b', { readingWpm: 240 });
+  story('first', { rank: 1, type: 'VO', script: 'كلمة '.repeat(60), clipSeconds: 20 });
+  story('story', { type: 'PKG', script: 'كلمة '.repeat(20), clipSeconds: 10 });
+  // VO begins immediately and runs 20 seconds including the 15-second read.
+  // The next clip comes after a 5-second intro, exactly at 18:15:25 UTC.
+  const expiry = (at: string) => patch('media', 'vt', { rights: { status: 'CLEARED', expiresAt: date + 'T18:15:' + at + 'Z' } });
+  expiry('01');
+  const first = await agent.get(rundown).query(await select()).expect(200);
+  expect(first.body.items.map((item: { id: string }) => item.id)).toEqual(['first']);
+  expiry('25.001');
+  const selected = await select();
+  const both = await agent.get(rundown).query(selected).expect(200);
+  expect(both.body.items).toMatchObject([{ id: 'first', duration: 20 }, { id: 'story', duration: 10 }]);
+  expiry('25');
+  await agent.get(rundown).query(selected).expect(409);
+  expect((await agent.get(rundown).query(await select()).expect(200)).body.items).toHaveLength(1);
+  patch('bulletins', 'b', { readingWpm: 60 });
+  expiry('59');
+  expect((await agent.get(rundown).query(await select()).expect(200)).body.items).toHaveLength(1);
+});
+
 it('requires every sign-off and a media review bound to the current upload, including after selection', async () => {
   patch('bulletins', 'b', { approvalSteps: [{ id: 'editor', kind: 'BULLETIN_EDITOR' }, { id: 'chief', kind: 'CHIEF' }] });
   const editor = { stepId: 'editor', byId: 'usr-3', byName: 'محرر', at: approval.approvedAt };

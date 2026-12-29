@@ -7,6 +7,19 @@ describe('bulletin readiness', () => {
     expect(evaluateBulletinReadiness(bulletin, [story], [], [], new Date())).toEqual([]);
     expect(evaluateBulletinReadiness(bulletin, [{ ...story, floated: true, script: '' }], [], [], new Date())).toEqual([]);
   });
+  it('uses the edition pace and the actual video cue when checking expiry', () => {
+    const show = { ...bulletin, date: '2041-08-06', startTime: '18:15', readingWpm: 240 };
+    const rows = [
+      { ...story, id: 'first', rank: 1, type: 'VO', script: 'كلمة '.repeat(60), clipMediaId: 'vt', clipSeconds: 20 },
+      { ...story, id: 'second', rank: 2, type: 'PKG', script: 'كلمة '.repeat(20), clipMediaId: 'vt', clipSeconds: 10 },
+    ];
+    const blocked = (expiresAt: string) => evaluateBulletinReadiness(show, rows, [], [
+      { id: 'vt', mediaType: 'VIDEO', rights: { status: 'CLEARED', expiresAt } },
+    ] as any, new Date('2041-08-05'), 'UTC').filter(issue => issue.code === 'MEDIA_RIGHTS').map(issue => issue.storyId);
+    expect(blocked('2041-08-06T18:15:01Z')).toEqual(['second']);
+    expect(blocked('2041-08-06T18:15:25Z')).toEqual(['second']);
+    expect(blocked('2041-08-06T18:15:26Z')).toEqual([]);
+  });
   it('requires text, type-specific video and completed approval', () => {
     const issues = evaluateBulletinReadiness(bulletin, [{ ...story, type: 'VO', status: 'READY', script: '' }], [], [], new Date());
     expect(issues.map(i => i.code)).toEqual(expect.arrayContaining(['SCRIPT', 'VIDEO', 'APPROVAL']));

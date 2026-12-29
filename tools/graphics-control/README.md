@@ -24,6 +24,22 @@ With output stopped, drop local `.madar.json` files on the classic controller to
 
 Clear search, then drag a cue to the highlighted insertion line or use the arrows by **Session order**. The open tab retains this order until closed. Layer identities and timed story sequences stay intact. To save a story order, open **My list**, drop files at the intended position, drag stories or use the move buttons, then save a local copy. Loading the list into the controller is a separate action.
 
+## ربط الاستوديو مع Playout
+
+يبدأ الربط معطّلًا. في **الإعدادات ← ربط الاستوديو** اختر **هذا الكمبيوتر** عند تشغيل التطبيقين معًا، أو **شبكة محلية · مجلد مشترك** ثم حدّد من ويندوز المجلد نفسه الذي اختاره مشغّل Playout. يدعم الاختيار مجلد شبكة أو محركًا معيّنًا. يحتاج الكنترول إلى القراءة فقط. بعد الحفظ، يُحفظ المصدر مشفّرًا لحساب ويندوز الحالي في `studio-link-v1.dpapi`، وتبدأ كل جلسة بالتحكم اليدوي.
+
+في الوضع اليدوي تظهر علامة ذهبية بجوار عناصر الخبر الحالي. يشترط تطابق معرّف النشرة أو الحلقة `bulletinId` ومعرّف الخبر `storyId` حرفيًا مع قائمة محلية أصلية أو نسخة مدار المعتمدة. لا تصلح الأسماء أو أرقام الصفوف بديلًا. إذا افتُقد المعرّف أو تكرر معرّف الخبر أو انقطعت الساعة، تختفي العلامة ويبقى آخر اختيار.
+
+أوقف العرض وامسح البحث وأنهِ تعديلات المعاينة، ثم اختر **متابعة Playout** من شريط الربط أو قائمة الأنماط. يتحدّد أول عنصر في الخبر للمعاينة فقط. لا تُشغّل الساعة طبقة ولا تغيّر نصًا ولا تنفّذ أمر قطع. للعودة إلى التحكم اليدوي اضغط **Esc** أو **العودة لليدوي**. لإيقاف قراءة الساعة اختر **معطّل** واحفظ.
+
+## Studio link with Playout
+
+Linking starts disabled. In **Settings → Studio link**, choose **This PC** or **LAN · Shared folder**. For LAN, use the Windows picker to select the exact folder chosen by Playout. A mapped drive works too. Graphics needs read access only. Save the source once per Windows account. Each session starts in manual mode.
+
+The gold marker identifies cues for the current story. Use an original local file or an approved Madar rundown with both **bulletinId** and **storyId**. The match is exact and case-sensitive. Missing or duplicate story IDs and a disconnected clock remove the marker while retaining the last selection.
+
+Stop playback, clear search and finish pending edits, then select **Follow Playout** in the link bar or mode menu. Only the first matching cue is selected for preview. The clock cannot trigger TAKE, OUT or CUT. Press **Esc** or **Return to manual** for manual control. To stop reading the clock, choose **Disabled** and save.
+
 ## تجربة سريعة
 
 1. فكّ الضغط وشغّل `MadarGraphics.exe` على ويندوز مع ‎.NET Framework 4.8. البرنامج محمول وغير موقّع رقميًا. اتبع سياسة المؤسسة لتشغيل التطبيقات.

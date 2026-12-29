@@ -22,9 +22,9 @@ it('counts five branch tasks and two flagged stories server-side and hands three
       const id = 'branch-' + i;
       db.writeRow('tasks', id, { id, title: 'مهمة الفرع ' + i, assigneeId: 'studio-member', status: i < 3 ? 'IN_REVIEW' : 'TODO' }, i, null);
     }
-    db.writeRow('bulletins', 'flag-test', { id: 'flag-test', stationId: 'gaza' }, 0, null);
+    db.writeRow('bulletins', 'flag-test', { id: 'flag-test', stationId: 'gaza', readingWpm: 240 }, 0, null);
     for (const id of ['s1', 's2']) db.writeRow('bulletinStories', id, { id, bulletinId: 'flag-test',
-      type: 'VO', script: '', clipSeconds: 30, editorialFlagId: 'bflag-video', status: 'READY' }, 0, null);
+      type: 'VO', script: 'كلمة '.repeat(100), clipSeconds: 30, editorialFlagId: 'bflag-video', status: 'READY' }, 0, null);
     const admin = await loginAgent(app, 'admin@akhbar.tv');
     const incoming = await loginAgent(app, deputy.d.email);
     await incoming.get('/api/v1/settings/work-impact').expect(403);

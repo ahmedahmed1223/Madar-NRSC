@@ -102,6 +102,14 @@ namespace MadarPrompterTests
                         continue;
                     }
                     window.GetType().GetMethod("Sync", Internal).Invoke(window, null);
+                    if (key == "follow" || key == "stopFollowing")
+                    {
+                        var follow = (CheckBox)window.Controls["followStudio"];
+                        if (!follow.Enabled) throw new InvalidOperationException("Missing studio fixture");
+                        follow.Checked = key == "follow";
+                        Console.WriteLine(key);
+                        continue;
+                    }
                     if (key == "language" || key == "switch")
                     {
                         if (key == "switch")

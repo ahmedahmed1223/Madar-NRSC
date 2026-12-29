@@ -106,8 +106,8 @@ function project(db: NewsroomDatabase, actor: AuthContext, show: EntityRow, quer
     for (const row of db.listBulletinStories(show.id).sort((a, b) => byRank(a.d, b.d))) {
       const story = row.d as BulletinStory;
       if (!allowed(row) || story.bulletinId !== show.id || !ENTITY_ID_PATTERN.test(row.id)) continue;
-      const timing = storyTiming(story);
-      const airAt = at ? new Date(at.getTime() + elapsed * 1000) : null;
+      const timing = storyTiming(story, data.readingWpm);
+      const airAt = at ? new Date(at.getTime() + (elapsed + timing.clipOffset) * 1000) : null;
       elapsed += timing.total;
       if (!approvedStory(data, story) || !storyTypeOf(story.type).clip || !story.clipMediaId || story.clipUrl) continue;
       if (story.newsId && Date.parse(lookup('news', story.newsId)?.embargoUntil) > now.getTime()) continue;

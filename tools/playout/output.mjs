@@ -10,6 +10,7 @@
   const black = thumb.toDataURL('image/jpeg', .72);
   let thumbnail = black, encoding = false, revision = 0, lastPicture = -1;
   let current, cue, following = [], state = 'idle', message = '', muted = true;
+  let studioTake = 0;
   let audio, main, bedBus, master, bed, logo, recording;
   let graphicsImage, graphicsSession, graphicsAt=0, graphicsTicket=0;
   function forgetGraphics(){
@@ -78,6 +79,7 @@
   function report() {
     try {
       bridge.report({ state, currentId: current?.row.id ?? null, position: position(),
+        studioTake, studioCurrent: current?.row.sync, studioNext: cue?.status === 'ready' ? cue.row.sync : undefined,
         cueId: cue?.row.id ?? null, cueAuto: !!cue?.auto, cueState: cue?.status ?? 'empty', muted, thumbnail,
         cueToken: cue?.status === 'ready' && !cue.taking ? cue.cueToken : null,
         taking: cue?.status === 'loading' ? cue.immediate : !!cue?.taking && cue.status === 'ready',
@@ -397,14 +399,17 @@
       if (deck.node) deck.node.connect(main);
       release(current);
       current = deck;
+      studioTake++;
       cue = null;
       if (deck.node) deck.el.muted = false;
       deck.offset = deck.row.inSec;
       message = '';
       begin(deck);
+      // Start preloading before painting and encoding the desk thumbnail.
+      // Short slides can otherwise lose a large fraction of their cue window.
+      prepare(following.shift(), true);
       draw();
       snapshot();
-      prepare(following.shift(), true);
     };
     if (deck.row.kind === 'image') { commit(); return; }
     report();
@@ -439,6 +444,7 @@
   function closeStream(job, failed = false) {
     if (recording !== job) return;
     recording = null;
+    clearInterval(job.captureTimer);
     if (job.recorder?.state !== 'inactive') job.recorder?.stop();
     job.stream?.getTracks().forEach(track => track.stop());
     if (job.dest) master.disconnect(job.dest);
@@ -462,7 +468,11 @@
       const mimeType = ['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus']
         .find(type => MediaRecorder.isTypeSupported(type));
       if (!mimeType) throw Error('codec');
-      job.stream = screen.captureStream(25);
+      // Avoid racing a second 25 Hz canvas clock against the mixer.
+      const manual = cmd.lowLatency === true &&
+        typeof globalThis.CanvasCaptureMediaStreamTrack?.prototype.requestFrame === 'function';
+      job.stream = screen.captureStream(manual ? 0 : 25);
+      if (manual) job.capture = job.stream.getVideoTracks()[0];
       job.dest = audio.createMediaStreamDestination();
       master.connect(job.dest);
       job.silence = audio.createConstantSource();
@@ -472,9 +482,13 @@
       job.stream.addTrack(job.dest.stream.getAudioTracks()[0]);
       const recorder = job.recorder = new MediaRecorder(job.stream,
         {mimeType,videoBitsPerSecond:6500000,audioBitsPerSecond:128000,audioBitrateMode:'constant'});
+      // Deliver two frames per slice to the paired NDI pipes. Keep the
+      // existing two-second backlog bound independent of the slice length.
+      const sliceMs = cmd.lowLatency === true ? 80 : 200;
+      const maxPending = 2000 / sliceMs;
       recorder.ondataavailable = event => {
         if (recording !== job || !event.data.size) return;
-        if (++job.pending > 10) return closeStream(job,true);
+        if (++job.pending > maxPending) return closeStream(job,true);
         job.chain = job.chain.then(async () => {
           if (recording !== job) return;
           const bytes = new Uint8Array(await event.data.arrayBuffer());
@@ -484,7 +498,14 @@
       };
       recorder.onerror = () => closeStream(job,true);
       recorder.onstop = () => closeStream(job,true);
-      recorder.start(200);
+      recorder.start(sliceMs);
+      // Sample twice per output frame only while NDI is active. A missed
+      // browser tick then costs 20 ms, not a whole 40 ms picture. FFmpeg
+      // still clocks both raw pipes at exactly 25 frames per second.
+      if (job.capture) job.captureTimer = setInterval(() => {
+        job.capture.requestFrame();
+        draw();
+      }, 20);
       if (message === streamFailure) { message = ''; report(); }
       draw();
     } catch { closeStream(job,true); }
@@ -517,7 +538,8 @@
         }
         if (!current) break;
         const next = following.shift();
-        if (cue && next && ['id','src','kind','inSec','outSec','end'].every(k=>cue.row[k]===next[k])) break;
+        if (cue && next && ['id','src','kind','inSec','outSec','end'].every(k=>cue.row[k]===next[k]) &&
+            cue.row.sync?.showId===next.sync?.showId && cue.row.sync?.storyId===next.sync?.storyId) break;
         prepare(next,true);
         break;
       }
@@ -573,7 +595,7 @@
   bridge.onCommand(command);
   setInterval(() => {
     if(graphicsSession && performance.now()-graphicsAt>1600)forgetGraphics();
-    if (recording || (current?.row.kind === 'video' && state === 'playing')) draw();
+    if (!recording?.capture && (recording || (current?.row.kind === 'video' && state === 'playing'))) draw();
   }, 40);
   setInterval(() => { snapshot(); report(); }, 200);
   report();

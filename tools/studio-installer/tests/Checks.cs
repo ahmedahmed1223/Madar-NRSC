@@ -73,6 +73,11 @@ namespace MadarStudioSetup
                     {
                         string root = Path.Combine(install.Root, package.App);
                         Assert(File.Exists(Path.Combine(root, program)) && Links.Check(install.Menu, root, program), program);
+                        if (program == "MadarGraphics.exe" || program == "MadarPrompter.exe")
+                            Assert(System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(root, program)).ProductVersion == Package.Version,
+                                "wrong desktop version " + program);
+                        if (program == "MadarPlayout.exe")
+                            Assert(File.Exists(Path.Combine(root, "tools", "MadarStudioSync.exe")), "studio clock missing");
                     }
                     Console.WriteLine("PASS verified offline ZIP + local shortcut " + package.App);
                 }

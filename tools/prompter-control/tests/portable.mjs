@@ -11,6 +11,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { checkWebInterface } from './web-interface.mjs';
+import { checkStudio } from './studio.mjs';
 
 const out = resolve(process.argv[2]);
 const source = fileURLToPath(new URL('../../../public/prompter/', import.meta.url));
@@ -19,9 +20,9 @@ const { chromium } = await import('playwright');
 const shell = join(process.env.USERPROFILE, 'AppData/Local/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-win64/chrome-headless-shell.exe');
 const fixture = randomUUID();
 const hosts = [];
-async function startHost() {
+async function startHost(profile = fixture) {
   // HiddenHost maps this ID to one disposable settings folder under the test output.
-  const host = spawn(join(out, 'HiddenHost.exe'), [fixture], { cwd: out, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
+  const host = spawn(join(out, 'HiddenHost.exe'), [profile], { cwd: out, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
   const exit = once(host, 'exit');
   hosts.push(async () => {
     if (host.exitCode == null) host.stdin.end('exit\n');
@@ -72,6 +73,10 @@ async function isolatedContext(browser, url, allowSelection = false) {
     }
     if (request.method() === 'POST') {
       const state = request.postDataJSON();
+      if (request.url() === service && 'studio' in state) {
+        if (!['ready','offline','manual','script','story','waiting'].includes(state.studio)) errors.push('Invalid studio status');
+        delete state.studio;
+      }
       const keys = Object.keys(state).sort().join(',');
       if (request.url() === picker) {
         if (keys !== 'client' || !clients.has(state.client)) errors.push('Invalid picker request');
@@ -101,6 +106,7 @@ try {
   browser = await chromium.launch({ executablePath: existsSync(shell) ? shell : undefined, headless: true,
     args: ['--disable-component-update', '--disable-background-networking', '--disable-sync', '--no-first-run',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--proxy-server=127.0.0.1:1', '--proxy-bypass-list=127.0.0.1'] });
+  if (process.argv[3]) await checkStudio(browser,startHost,isolatedContext,out,resolve(process.argv[3]));
   const {context, clients, writes, service, picker, display, fault} = await isolatedContext(browser, url);
   const assets = new Map();
   const control = await context.newPage();

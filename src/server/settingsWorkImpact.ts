@@ -49,7 +49,7 @@ export function settingsWorkImpact(db: NewsroomDatabase, auth: AuthContext): Set
     const row = flags.get(d.editorialFlagId) ?? { id: d.editorialFlagId, count: 0, ready: 0, seconds: 0 };
     row.count++;
     if (d.status === 'READY') row.ready++;
-    if (!d.floated && !d.killed) row.seconds += storyTiming(d).total;
+    if (!d.floated && !d.killed) row.seconds += storyTiming(d, bulletin.readingWpm).total;
     flags.set(row.id, row);
   }
   return { tasks: [...tasks.values()], steps: [...steps.values()], flags: [...flags.values()] };

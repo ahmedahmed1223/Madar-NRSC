@@ -239,7 +239,7 @@ namespace MadarGraphics
             followBar.Controls.Add(apply, 1, 0);
             followBar.Controls.Add(disconnect, 2, 0);
             followBar.Visible = false;
-            FullRow(followBar,2);
+            BuildStudioBar();
             pair.RightToLeft=RightToLeft.No;
             pair.Controls.Add(Monitor(true), 0, 0);
             pair.Controls.Add(Monitor(false), 2, 0);
@@ -368,6 +368,9 @@ namespace MadarGraphics
             Cell(e.Graphics,Ui.T("طبقة ")+cue.Layer+"  ·  "+entry.Story.Title,new Rectangle(Ui.English?11:85,y+h,b.Width-96,h),Pale,false);
             Cell(e.Graphics,live ? LayerBadge(run,clock.ElapsedMilliseconds) : chosen ? Ui.T("معاينة") : pending!=null ? Ui.T("مسودة") : completed.Contains(cue) ? Ui.T("انتهى") : Ui.T("جاهز"),
                 new Rectangle(Ui.English?b.Width-82:5,y+h,77,h),live?Red:chosen || pending!=null?Mint:Pale,true);
+            if (entry.Story==studioStory)
+                using (var brush=new SolidBrush(Color.Gold))
+                    e.Graphics.FillRectangle(brush,Ui.English?b.Right-5:b.Left,b.Y+2,5,b.Height-4);
         }
 
         private static string TimeLabelOrHold(Cue cue)

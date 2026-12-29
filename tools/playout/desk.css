@@ -744,6 +744,15 @@ footer {
 footer .dot {
   color: var(--mint);
 }
+#studioSync[data-state="sending"], #studioStatus[data-state="sending"] {color:var(--mint)}
+#studioSync:is([data-state="busy"],[data-state="unlinked"]), #studioStatus:is([data-state="busy"],[data-state="unlinked"]) {color:var(--warm)}
+#studioSync[data-state="failed"], #studioStatus[data-state="failed"] {color:var(--red)}
+.studioSummary {background:var(--field);border-radius:6px;padding:12px;display:grid;gap:5px}
+#studioDirectory {overflow-wrap:anywhere;user-select:text;font-size:13px}
+#studioDirectory:empty {display:none}
+.studioActions {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.studioActions [aria-pressed="true"] {border-color:var(--aqua);color:var(--aqua)}
+.studioHelp {color:var(--soft);line-height:1.5;margin:0}
 #message {
   color: var(--aqua);
   padding-inline-start: 10px;

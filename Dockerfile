@@ -4,6 +4,7 @@
 FROM debian:trixie-slim AS graphics-control
 RUN apt-get update && apt-get install -y --no-install-recommends mono-mcs libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil libmono-system-drawing4.0-cil libmono-system-security4.0-cil
 WORKDIR /player
+COPY tools/studio-sync/StudioLink.cs ./
 COPY tools/graphics-control/*.cs ./
 COPY tools/graphics-control/MadarGraphics.ico ./
 RUN mcs -langversion:5 -target:winexe -win32icon:MadarGraphics.ico -optimize+ -out:MadarGraphics.exe -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions -r:System.Security *.cs
@@ -11,6 +12,7 @@ RUN mcs -langversion:5 -target:winexe -win32icon:MadarGraphics.ico -optimize+ -o
 # Reuse the Mono toolchain. The reader has its own shell and browser icons.
 FROM graphics-control AS prompter-control
 WORKDIR /prompter
+COPY tools/studio-sync/StudioLink.cs ./
 COPY tools/graphics-control/MadarInstall.cs tools/graphics-control/MadarStudioDevice.cs ./
 COPY tools/prompter-control/*.cs tools/prompter-control/MadarPrompter.ico ./
 COPY public/prompter/index.html public/prompter/app.css public/prompter/app.js public/prompter/prompter.svg ./

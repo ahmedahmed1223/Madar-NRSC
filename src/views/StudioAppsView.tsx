@@ -86,6 +86,14 @@ export function StudioAppsView({currentUser, onNavigate}: {currentUser: User; on
         <li>اختر التخطيط ثم «تعيين افتراضي» للجلسة المقبلة. للتبديل الآن أوقف التمرير وافصل المزامنة ثم اختر «تطبيق على الشاشات».</li>
       </AppRow>}
     </div>
+    <details className={surface + ' px-4 text-sm leading-6 sm:px-5'}>
+      <summary className="min-h-11 cursor-pointer py-3 font-bold">كيف أزامن الفقرات بين البرامج؟</summary>
+      <ol className="list-decimal space-y-2 pb-4 ps-5">
+        <li>افتح النشرة نفسها في البرامج المطلوبة. تحتاج المتابعة إلى تطابق معرّفات النشرة والقصص.</li>
+        <li>من «مزامنة الاستوديو» في Playout اختر الجهاز نفسه أو مجلدًا مشتركًا. استخدم المصدر ذاته في «ربط التشغيل» بالملقّن و«ربط الاستوديو» بالجرافيك.</li>
+        <li>فعّل «متابعة الفقرات» في الملقّن وابدأ القراءة. جرّب الانتقال إلى قصة تالية، وراجع عناصرها في معاينة الجرافيك قبل عرضها. لا يبدأ البث بمجرد الربط.</li>
+      </ol>
+    </details>
     <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-700">
       <span>عنوان الربط</span><bdi className="break-all font-mono" dir="ltr">{origin}</bdi>
       <button type="button" className={link} onClick={async () => {

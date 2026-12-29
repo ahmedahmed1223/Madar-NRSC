@@ -37,7 +37,10 @@ export async function capabilities() {
     .filter((v) => v && !v.startsWith('-') && v.length < 180 && !/[\u0000-\u001f]/.test(v));
   return { ffmpeg: true, srt, ndi, devices };
 }
+const ndiOutput = mode => mode === 'ndi' || mode === 'ndiTest';
+
 export function outputArgs(target, caps) {
+  const rawPair = ndiOutput(target.mode);
   const input = [
     '-nostdin',
     '-loglevel',
@@ -45,17 +48,26 @@ export function outputArgs(target, caps) {
     '-probesize',
     '2000000',
     '-analyzeduration',
-    '500000',
+    rawPair ? '50000' : '500000',
+    // Only the internal WebM recorder feeds these pipes. Bound decoder
+    // lookahead on many-core desks instead of waiting for a large frame pool.
+    ...(rawPair ? ['-threads:v', '2'] : []),
     '-f',
     'webm',
     '-i',
     'pipe:0',
   ];
-  const video = ['-map', '0:v:0', '-vf', 'fps=25,scale=1920:1080:flags=fast_bilinear,setsar=1'];
+  // MediaRecorder can start the tracks at different timestamps. The NDI
+  // pipes lose timestamps and pair by index, so align them before splitting.
+  const fps = rawPair ? 'fps=25:start_time=0' : 'fps=25';
+  const video = ['-map', '0:v:0', '-vf', fps + ',scale=1920:1080:flags=fast_bilinear,setsar=1'];
   const sound = ['-map', '0:a:0', '-ar', '48000', '-ac', '2'];
   if (target.mode === 'test') return [...input, ...video, ...sound, '-progress', 'pipe:1', '-f', 'null', '-'];
-  if (['ndi','ndiTest'].includes(target.mode) && caps.ndi)
+  if (rawPair && caps.ndi)
     return [
+      // Keep WebM's zero origin. Rebasing on negative Opus preroll would
+      // insert a second encoder delay after the decoder trims the priming.
+      '-copyts',
       ...input,
       ...video,
       '-pix_fmt',
@@ -66,6 +78,8 @@ export function outputArgs(target, caps) {
       'rawvideo',
       'pipe:1',
       ...sound,
+      '-af',
+      'aresample=48000:async=1:first_pts=0',
       '-c:a',
       'pcm_s16le',
       '-f',
@@ -248,7 +262,7 @@ export function createTransport({ send, notify }) {
           push({ mode: p.mode, state: 'sending', frames: frame });
         }
       };
-      if (p.mode === 'ndi' || p.mode === 'ndiTest') {
+      if (ndiOutput(p.mode)) {
         const exercise = p.mode === 'ndiTest';
         session.ndi = spawn(ndiTool, exercise ? ['--test-105'] : [], options);
         if (exercise) session.expiry=setTimeout(()=>{if(active())stop();}, 235000);
@@ -271,7 +285,7 @@ export function createTransport({ send, notify }) {
         if (Date.now() - session.updated > (frame ? 5000 : 12000)) fail();
       }, 1000);
       push({ mode: p.mode, state: 'starting' });
-      if ((await send({ type: 'stream', value: true, session: session.id })) === false) fail();
+      if ((await send({ type: 'stream', value: true, session: session.id, lowLatency: ndiOutput(p.mode) })) === false) fail();
       return last;
     } catch {
       if (version !== generation) return last;

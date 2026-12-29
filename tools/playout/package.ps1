@@ -15,7 +15,7 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Use a new output directory' }
 $files = @('main.mjs','desktop.mjs','desktopWindow.mjs','preload.cjs','engine-preload.cjs','playout.ico',
     'index.html','desk.mjs','model.mjs','desk.css','icons.mjs','output.html','output.mjs','output.css',
-    'automation.mjs','madar.mjs','cache.mjs','ffmpeg.mjs','transport.mjs','graphicsLink.mjs','rundown.mjs','language.mjs','english.mjs','layouts.mjs')
+    'automation.mjs','madar.mjs','cache.mjs','ffmpeg.mjs','transport.mjs','graphicsLink.mjs','rundown.mjs','language.mjs','english.mjs','layouts.mjs','studioSync.mjs')
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'output-stream.mjs')) { $files += 'output-stream.mjs' }
 foreach ($name in $files) {
   if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $name) -PathType Leaf)) { throw "Missing application file: $name" }
@@ -116,11 +116,13 @@ if (Test-Path -LiteralPath $helper -PathType Leaf) {
   & $compiler /nologo /optimize+ /platform:x64 /target:exe "/win32icon:$app/playout.ico" "/out:$tools/MadarPlayoutNDI.exe" $helper
   if ($LASTEXITCODE -ne 0) { throw 'Cannot build local NDI helper' }
 }
+$syncRoot = Join-Path $repo 'tools/studio-sync'
+$syncTools = Join-Path $output 'tools'
+[void][IO.Directory]::CreateDirectory($syncTools)
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /platform:x64 /target:exe /r:System.Web.Extensions.dll "/win32icon:$app/playout.ico" "/out:$syncTools/MadarStudioSync.exe" (Join-Path $syncRoot 'StudioLink.cs') (Join-Path $syncRoot 'StudioPublisher.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Cannot build studio sync clock' }
 Get-FileHash -LiteralPath (Join-Path $output 'MadarPlayout.exe') -Algorithm SHA256
 if (!$SkipZip) {
   $zip = Join-Path (Split-Path -Parent $output) 'MadarPlayout-Windows-x64.zip'
-  [IO.Compression.ZipFile]::CreateFromDirectory($output,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
-  $sum = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-  Set-Content -LiteralPath "$zip.sha256" -Encoding Ascii -Value "$sum  MadarPlayout-Windows-x64.zip"
-  Write-Output "$sum  $zip"
+  & (Join-Path $repo 'tools/studio-installer/archive.ps1') -SourceDirectory $output -Destination $zip
 }

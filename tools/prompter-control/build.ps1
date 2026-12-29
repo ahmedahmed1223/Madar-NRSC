@@ -8,7 +8,7 @@ New-Item -Path $OutputDirectory -ItemType Directory -Force | Out-Null
 $target = Join-Path (Resolve-Path -LiteralPath $OutputDirectory).Path 'MadarPrompter.exe'
 $webAssets = 'index.html', 'app.css', 'app.js', 'prompter.svg'
 $resources = foreach ($name in $webAssets) { "/resource:$WebDirectory\$name,$name" }
-& $compiler /nologo /langversion:5 /codepage:65001 /target:winexe /optimize+ "/win32icon:$PSScriptRoot\MadarPrompter.ico" "/out:$target" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll @resources "$PSScriptRoot\*.cs" "$PSScriptRoot\..\graphics-control\MadarInstall.cs" "$PSScriptRoot\..\graphics-control\MadarStudioDevice.cs" /r:System.Security.dll
+& $compiler /nologo /langversion:5 /codepage:65001 /target:winexe /optimize+ "/win32icon:$PSScriptRoot\MadarPrompter.ico" "/out:$target" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll @resources "$PSScriptRoot\*.cs" "$PSScriptRoot\..\studio-sync\StudioLink.cs" "$PSScriptRoot\..\graphics-control\MadarInstall.cs" "$PSScriptRoot\..\graphics-control\MadarStudioDevice.cs" /r:System.Security.dll
 if ($LASTEXITCODE -ne 0) { throw 'Cannot build Madar Prompter' }
 Get-FileHash -LiteralPath $target
 

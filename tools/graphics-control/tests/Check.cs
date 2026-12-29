@@ -255,6 +255,7 @@ namespace MadarGraphics {
             LayerChecks.Run(args[0]);
             PlaylistTabsChecks.Run(args[0]);
             PlaylistDropChecks.Run(args[0]);
+            StudioFollowChecks.Run(args[0]);
             DesignerChecks.Run();
             ClipChecks.Run();
             ContinuityChecks.Run(args[0]);

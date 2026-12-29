@@ -3,11 +3,7 @@ import { assignedWorkOnly } from '../shared/assignedWork';
 import type { User } from '../types';
 import { RbacService } from './rbacService';
 
-// Keep the desktop release fixed across web patches until the packages are rebuilt.
-export const studioVersion = '10.5.0';
-const release = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v' + studioVersion + '/';
-export const studioInstaller = release + 'MadarStudioSetup-Windows-x64.exe';
-export const playoutDownload = release + 'MadarPlayout-Windows-x64.zip';
+export { playoutDownload, studioInstaller, studioVersion } from '../shared/studioRelease';
 
 // This page is a shortcut to the tools the operator already has. The server
 // checks station, department, source and media rights again at import time.

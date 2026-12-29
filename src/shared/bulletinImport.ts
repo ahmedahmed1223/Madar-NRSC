@@ -59,14 +59,15 @@ export function importedStoryDuration(type: StoryType, seconds: number | undefin
 
 /** Use the same reading pace and per-type duration rules as the saved rundown. */
 export function bulletinImportTiming(rows: readonly { type: StoryType; script: string; durationSeconds?: number }[]) {
-  let baseSeconds = 0, videoSeconds = 0, missingVideo = 0;
+  let baseSeconds = 0, videoSeconds = 0, withVideoSeconds = 0, missingVideo = 0;
   for (const { type, script, durationSeconds } of rows) {
     const timing = storyTiming({ type, script, ...importedStoryDuration(type, durationSeconds, true) });
     baseSeconds += timing.read + timing.manual;
     videoSeconds += timing.clip;
+    withVideoSeconds += timing.total;
     if (storyTypeOf(type).clip && !timing.clip) missingVideo++;
   }
-  return { baseSeconds, videoSeconds, missingVideo };
+  return { baseSeconds, videoSeconds, withVideoSeconds, missingVideo };
 }
 
 export function mapBulletinSheet(rows: readonly BulletinSheetRow[], columns: BulletinColumnMap, firstRow: number): BulletinImportRow[] {

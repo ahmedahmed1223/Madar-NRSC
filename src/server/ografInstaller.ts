@@ -3,13 +3,14 @@ import { open } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import type { RequestHandler } from 'express';
 import { installOrigin } from '../shared/controlOrigin';
+import { studioRelease } from '../shared/studioRelease';
 
 // A desktop release can span several web patches. Only the tested, byte-for-byte
 // matching release may be rebundled, whether mirrored locally or served by GitHub.
 const filename = 'MadarGraphics-OGraf-Windows-x64.zip';
-const release = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.5.0/' + filename;
-const digest = '0965b08a5bf345cec54eb04eb67a6b4ff114734430973584327bf95edcc75835';
-const size = 163471273;
+const release = studioRelease + filename;
+const digest = '2aad74ae7bc98f97e90454e6cc8376cc8ea18445ccd47b62df3bfdecdb206733';
+const size = 159273032;
 
 async function releaseBytes(signal: AbortSignal) {
   const local = await open('dist/downloads/' + filename, 'r').catch(error => {

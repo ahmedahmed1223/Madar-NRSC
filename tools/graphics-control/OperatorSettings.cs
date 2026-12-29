@@ -123,7 +123,7 @@ namespace MadarGraphics
                 layout.Controls.Add(pages,0,1);
                 var nav=new ListBox { AccessibleName=Ui.T("أقسام إعدادات الكنترول"), BackColor=Ink,ForeColor=Color.White,
                     BorderStyle=BorderStyle.None,Dock=DockStyle.Fill,IntegralHeight=false,DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=46 };
-                nav.Items.AddRange(new[]{Ui.T("عام"),Ui.T("مساحة العمل"),Ui.T("لوحة المفاتيح"),Ui.T("الاتصال والمخارج"),Ui.T("تشخيص الخرج")});
+                nav.Items.AddRange(new[]{Ui.T("عام"),Ui.T("مساحة العمل"),Ui.T("لوحة المفاتيح"),Ui.T("الاتصال والمخارج"),Ui.T("تشخيص الخرج"),Ui.T("ربط الاستوديو")});
                 nav.DrawItem+=delegate(object sender,DrawItemEventArgs e){
                     if(e.Index<0)return;
                     bool sel=(e.State & DrawItemState.Selected)!=0;
@@ -197,7 +197,9 @@ namespace MadarGraphics
                         "\r\n"+(ConnectionOffline?Ui.T("انقطع اتصال مدار"):"")+ "\r\n"+ndiReturn.Notice;
                 };
                 tick.Tick+=delegate {update();}; tick.Start();
-                var panels=new Control[]{general,view,keys,links,diagnostics};
+                Func<string> selectedSource;
+                var studio=StudioSettings(dialog,()=>{dirty=true;feedback.Text=Ui.T("تعديلات غير محفوظة");},out selectedSource);
+                var panels=new Control[]{general,view,keys,links,diagnostics,studio};
                 foreach(var control in panels){control.Visible=false;content.Controls.Add(control);}
                 nav.SelectedIndexChanged+=delegate {
                     for(int i=0;i<panels.Length;i++)panels[i].Visible=i==nav.SelectedIndex;
@@ -213,8 +215,27 @@ namespace MadarGraphics
                     var change=new OperatorPreferences {Close=close.SelectedIndex,Appearance=theme.SelectedIndex,Speed=cadence.SelectedIndex,Density=density.SelectedIndex,Headline=headline.SelectedIndex,ConfirmSingle=confirmSingle.Checked,English=language.SelectedIndex==1};
                     for(int i=0;i<choices.Length;i++)change.KeysForAction[i]=OperatorPreferences.Available[choices[i].SelectedIndex];
                     if(!change.Valid()){nav.SelectedIndex=2;feedback.Text=Ui.T("اختر مفتاحًا مختلفًا لكل إجراء.");feedback.ForeColor=Red;return;}
+                    string source=selectedSource();
+                    if(source==null) {
+                        nav.SelectedIndex=5;
+                        feedback.Text=Ui.T("اختر مجلد الاستوديو المشترك من ويندوز.");
+                        feedback.ForeColor=Red;
+                        return;
+                    }
                     try { if(devicePath!=null)change.Save(devicePath); }
                     catch(Exception){feedback.Text=Ui.T("تعذّر حفظ الإعدادات. تحقّق من إمكانية الكتابة في ملفك المحلي.");feedback.ForeColor=Red;return;}
+                    if(source!=studioSource) {
+                        try {
+                            StudioPreference.Save(devicePath,studioSource,source);
+                            SetStudioSource(source);
+                        }
+                        catch(Exception) {
+                            nav.SelectedIndex=5;
+                            feedback.Text=Ui.T("تعذّر حفظ مصدر الاستوديو. راجع صلاحيات المجلد وأعد فتح البرنامج.");
+                            feedback.ForeColor=Red;
+                            return;
+                        }
+                    }
                     options=change;
                     ApplyLanguage();
                     ApplyOptions();

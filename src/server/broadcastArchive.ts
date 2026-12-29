@@ -21,7 +21,7 @@ export function captureBroadcastPlan(showId: string, list: (collection: Collecti
     return (list('bulletinStories') as BulletinStory[]).filter(row => row.bulletinId === showId && !row.deletedAt).sort(byRank).map(row => ({
       id: row.id,
       title: row.slug,
-      plannedSeconds: storyTiming(row).total,
+      plannedSeconds: storyTiming(row, bulletin.readingWpm).total,
       script: row.status === 'APPROVED' ? plainText(row.script) : '',
       guestNames: row.remoteGuest?.confirmed ? [nameFor(row.remoteGuest.guestId)].filter(Boolean) : [],
       countsForOutput: row.type !== 'BREAK',

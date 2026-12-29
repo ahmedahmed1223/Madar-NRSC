@@ -6,6 +6,7 @@ using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using MadarStudioSync;
 
 namespace MadarPrompter
 {
@@ -34,6 +35,11 @@ namespace MadarPrompter
         private DateTime dropUntil;
 
         private readonly Button language;
+        private readonly StudioFollower studio = new StudioFollower();
+        private readonly CheckBox follow = new CheckBox { Name = "followStudio" };
+        private readonly Button source = new Button { Name = "studioSource" };
+        private readonly Label studioStatus;
+        private string studioFolder;
         private readonly Label brand;
         private bool english;
         private string T(string label) { return UiText.Get(english, label); }
@@ -50,7 +56,7 @@ namespace MadarPrompter
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(442, 426);
+            ClientSize = new Size(442, 506);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             RightToLeft = RightToLeft.Yes;
@@ -99,6 +105,31 @@ namespace MadarPrompter
                 if (host.SwitchLanguage()) Sync();
                 else status.Text = T("تعذّر حفظ اللغة");
             };
+            studioFolder = StudioOptions.Read(host.PreferencesDirectory);
+            source.Bounds = new Rectangle(225,420,201,40);
+            source.FlatStyle = FlatStyle.Flat;
+            source.BackColor = language.BackColor;
+            source.ForeColor = Accent;
+            follow.Bounds = new Rectangle(16,420,201,40);
+            studioStatus = Caption("",16,463,410,30,Muted);
+            studioStatus.AutoEllipsis = true;
+            Controls.AddRange(new Control[] {source,follow});
+            StudioLabels();
+            source.Click += delegate {
+                using (var dialog = new StudioOptions(host.PreferencesDirectory,studioFolder,english)) {
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    follow.Checked = false;
+                    studioFolder = dialog.Choice;
+                    StudioLabels();
+                }
+            };
+            follow.CheckedChanged += delegate {
+                controller.Follow(null);
+                studio.Configure(!follow.Checked ? null : studioFolder == StudioOptions.Local ? StudioFollower.LocalDirectory : studioFolder);
+                if (follow.Checked) controller.Follow(studio);
+                source.Enabled = !follow.Checked;
+                StudioStatus(null);
+            };
 
             menu.RightToLeft = RightToLeft.Yes;
             menu.Items.Add("إظهار ملقّن مدار", null, delegate { Restore(); });
@@ -112,6 +143,33 @@ namespace MadarPrompter
             Shown += delegate { tray.Visible = true; refresh.Start(); OpenPage(); };
             Resize += delegate { if (WindowState == FormWindowState.Minimized && tray.Visible) Hide(); };
             Sync();
+        }
+
+        private void StudioLabels()
+        {
+            source.Text = studioFolder == "" ? T("ربط التشغيل…") : studioFolder == StudioOptions.Local ?
+                T("هذا الكمبيوتر…") : T("مجلّد مشترك…");
+            follow.Text = T("متابعة الفقرات");
+            follow.Enabled = studioFolder != "";
+            StudioStatus(shown);
+        }
+
+        private void StudioStatus(Status state)
+        {
+            string text = "الربط معطّل";
+            if (follow.Checked) {
+                switch (state == null ? null : state.Studio) {
+                    case "ready": text = "متصل · بانتظار الفقرة التالية"; break;
+                    case "manual": text = "يدوي · ابدأ القراءة الآلية للمتابعة"; break;
+                    case "script": text = "افتح نشرة مطابقة بمعرّفات الفقرات"; break;
+                    case "story": text = "الفقرة غير موجودة في النسخة الحالية"; break;
+                    case "waiting": text = "متصل · بانتظار بدء التشغيل"; break;
+                    default: text = "بانتظار اتصال التشغيل"; break;
+                }
+            } else if (studioFolder != "") text = "تحكّم يدوي · المتابعة متوقفة";
+            studioStatus.Text = T(text);
+            studioStatus.ForeColor = !follow.Checked ? Muted :
+                state != null && (state.Studio == "ready" || state.Studio == "waiting") ? Accent : Amber;
         }
 
         private bool CanDrop()
@@ -218,6 +276,7 @@ namespace MadarPrompter
             FixedLabel("web", "فتح صفحة التحكم");
             FixedLabel("tray", "تصغير للدرج");
             FixedLabel("quit", "إنهاء");
+            StudioLabels();
             shown = null;
             ResumeLayout();
         }
@@ -243,6 +302,7 @@ namespace MadarPrompter
             }
             if (state == shown) return;
             shown = state;
+            StudioStatus(state);
             madar.Enabled = state.Connected && !checking;
             var link = controller.LinkedBulletin(state.Generation);
             updateCopy.Enabled = link != null && client.SignedIn && !checking;
@@ -358,6 +418,8 @@ namespace MadarPrompter
             if (disposing)
             {
                 refresh.Dispose();
+                controller.Follow(null);
+                studio.Dispose();
                 tray.Visible = false;
                 tray.Dispose();
                 menu.Dispose();

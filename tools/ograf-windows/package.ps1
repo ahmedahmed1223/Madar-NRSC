@@ -25,7 +25,5 @@ foreach ($name in @('sample','studio','optional')) {
 }
 if (!$SkipZip) {
   $file = Join-Path (Split-Path -Parent $OutputDirectory) 'MadarGraphics-OGraf-Windows-x64.zip'
-  [System.IO.Compression.ZipFile]::CreateFromDirectory($OutputDirectory, $file, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-  $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
-  Set-Content -LiteralPath "$file.sha256" -Encoding Ascii -Value "$sum  MadarGraphics-OGraf-Windows-x64.zip"
+  & (Join-Path $repo 'tools/studio-installer/archive.ps1') -SourceDirectory $OutputDirectory -Destination $file
 }

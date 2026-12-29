@@ -39,6 +39,7 @@ const setup = hash(await read('MadarSetup.exe'));
 assert.equal(setup,(await read('resources/app/setup.sha256')).toString().trim());
 assert.equal(setup,hash(await readFile(join(root,'artifacts/playout/setup/MadarSetup.exe'))));
 assert.equal((await read('tools/MadarPlayoutNDI.exe')).subarray(0,2).toString(),'MZ');
+assert.equal((await read('tools/MadarStudioSync.exe')).subarray(0,2).toString(),'MZ');
 for (const [source,dest] of [
   ['node_modules/lucide-react/LICENSE','LICENSE-Lucide.txt'],
   ['node_modules/@fontsource/ibm-plex-sans-arabic/LICENSE','LICENSE-IBM-Plex.txt'],
@@ -51,6 +52,6 @@ assert.deepEqual(await readdir(join(out,'resources')),['app']);
 const paths = await readdir(out,{recursive:true});
 assert.ok(!paths.some(path=>/ograf|\.test\.|sample\.disabled|desktopHarness|default_app|\.cs$|ffmpeg\.exe|Processing\.NDI/i.test(path)));
 for (const name of ['main.mjs','desktop.mjs','desktopWindow.mjs','automation.mjs','preload.cjs','engine-preload.cjs','madar.mjs','english.mjs','language.mjs','layouts.mjs',
-  'cache.mjs','ffmpeg.mjs','transport.mjs','graphicsLink.mjs','rundown.mjs','index.html','desk.mjs','model.mjs','icons.mjs','desk.css','output.html','output.mjs','output.css','playout.ico'])
+  'studioSync.mjs','cache.mjs','ffmpeg.mjs','transport.mjs','graphicsLink.mjs','rundown.mjs','index.html','desk.mjs','model.mjs','icons.mjs','desk.css','output.html','output.mjs','output.css','playout.ico'])
   assert.deepEqual(await readFile(join(app,name)),await readFile(join(root,'tools/playout',name)),name);
 console.log('PASS desktop package',stage.version,'bundled sources, Electron 45.8.2, third-party notices, local setup SHA256',setup);

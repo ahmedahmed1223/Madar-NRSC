@@ -14,6 +14,17 @@ contextBridge.exposeInMainWorld('desk', {
   language: value => ipcRenderer.invoke('operator-language',value),
   layouts: value => ipcRenderer.invoke('layouts',value),
   graphics: address => ipcRenderer.invoke('graphics-link',address),
+  studioSync: value => {
+    if (value === undefined) return ipcRenderer.invoke('studio-sync');
+    // The native picker owns directory selection. Never forward renderer paths.
+    if (value && Object.keys(value).length === 1) {
+      if (['off','local','network'].includes(value.mode))
+        return ipcRenderer.invoke('studio-sync',{mode:value.mode});
+      if (value.action === 'retry') return ipcRenderer.invoke('studio-sync',{action:'retry'});
+    }
+    return Promise.reject(new TypeError('Invalid studio sync request'));
+  },
+  onStudioSync: fn => listen('studio-sync-state',fn),
   onReport: fn => listen('report',fn),
   onOutput: fn => listen('output-mode',fn),
   onSchedule: fn => listen('schedule-state',fn),

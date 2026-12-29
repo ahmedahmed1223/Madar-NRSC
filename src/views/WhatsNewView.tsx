@@ -10,7 +10,7 @@ import { markWhatsNewSeen } from '../services/whatsNewSeen';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { RbacService } from '../services/rbacService';
 import { useUiStyle } from '../hooks/useUiStyle';
-import { playoutDownload } from '../services/studioApps';
+import { canOpenStudioApps, playoutDownload, studioAccess, studioVersion } from '../services/studioApps';
 
 const KIND = {
   new: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -196,12 +196,19 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
               {releaseDate(r.date)}
             </time>
           </header>
-          {r.version === '10.5.0' && (
-            <a className="no-print inline-flex min-h-11 items-center gap-2 text-sm font-bold underline underline-offset-4"
-              href={playoutDownload}
-              rel="noopener noreferrer" target="_blank">
-              <MonitorDown aria-hidden size={18} /> تنزيل برنامج التشغيل لويندوز مع أداة فحص المتطلبات
-            </a>
+          {r.version === studioVersion && canOpenStudioApps(currentUser) && (
+            <div className="no-print flex flex-wrap gap-x-5 gap-y-1 text-sm font-bold">
+              <button type="button" className="inline-flex min-h-11 items-center gap-2 underline underline-offset-4"
+                onClick={() => navigateTo.emit('/studio-apps')}>
+                <MonitorDown aria-hidden size={18} /> تنزيل تطبيقات الاستوديو
+              </button>
+              {studioAccess(currentUser).playout && (
+                <a className="inline-flex min-h-11 items-center underline underline-offset-4"
+                  href={playoutDownload} rel="noopener noreferrer" target="_blank">
+                  تنزيل برنامج التشغيل لويندوز مع أداة فحص المتطلبات
+                </a>
+              )}
+            </div>
           )}
           {r.sections ? (
             <div className="space-y-4">

@@ -28,6 +28,13 @@ describe('exported documents', () => {
     expect(table.rows.find((r: any) => r.cells[1].includes('احتياط')).kind).toBe('muted');
   });
 
+  it('prints the edition VO read and picture lengths beside the overlapping total', () => {
+    const row = { ...stories[0], type: 'VO' as const, clipSeconds: 20, script: 'كلمة '.repeat(60) };
+    const doc = B.bulletinRundownDoc({ ...bulletin, readingWpm: 240 }, [row], ctx);
+    const table = doc.blocks.find(b => b.t === 'table');
+    expect(table?.rows[0].cells.slice(5, 8)).toEqual(['00:15', '00:20', '00:20']);
+  });
+
   it('puts one story per page in the anchor scripts', () => {
     const doc = B.anchorScriptsDoc(bulletin, stories, ctx);
     const scripts = doc.blocks.filter((b) => b.t === 'script').length;

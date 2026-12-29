@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { setLanguage, t } from './language.mjs';
@@ -13,6 +13,7 @@ import { createMadarLink } from './madar.mjs';
 import { createCache } from './cache.mjs';
 import { createTransport } from './transport.mjs';
 import { createGraphicsLink } from './graphicsLink.mjs';
+import { createStudioSync } from './studioSync.mjs';
 import { freshState, freshList, slot } from './model.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -225,6 +226,19 @@ async function start() {
   });
   const link = createMadarLink();
   const graphics = createGraphicsLink(dispatch);
+  const studio = await createStudioSync({
+    data, training, storage: safeStorage, helper: join(dirname(process.execPath), 'tools', 'MadarStudioSync.exe'),
+    notify: (value) => publish('studio-sync-state', value),
+    choose: async () => {
+      if (choosing || !alive(desk)) return;
+      choosing = true;
+      const owner = desk;
+      try {
+        const result = await dialog.showOpenDialog(owner, { properties: ['openDirectory', 'dontAddToRecent'] });
+        if (!result.canceled && owner === desk && alive(owner)) return result.filePaths[0];
+      } finally { choosing = false; }
+    },
+  });
   const cache = createCache({
     root: data,
     link,
@@ -237,7 +251,7 @@ async function start() {
       cmd?.type === 'stream' &&
       typeof cmd.value === 'boolean' &&
       typeof cmd.session === 'string' &&
-      dispatch({ type: 'stream', value: cmd.value, session: cmd.session }),
+      dispatch({ type: 'stream', value: cmd.value, session: cmd.session, lowLatency: cmd.lowLatency === true }),
     notify: (state) => {
       lastTransport = state;
       publish('transport-state', state);
@@ -287,6 +301,7 @@ async function start() {
       graphics.stop();
       void stopTransport();
       lastReport = offline();
+      studio.report(lastReport);
       publish('report', lastReport);
       publish('output-mode', 'hide');
       // A replacement always opens hidden, with no playback, output stream or armed events.
@@ -331,6 +346,7 @@ async function start() {
   async function exit() {
     if (exiting) return;
     exiting = true;
+    studio.close();
     scheduler.disarm();
     graphics.stop();
     cache.stop();
@@ -379,6 +395,7 @@ async function start() {
   handle('command', send);
   handle('schedule', (payload) => (payload === undefined ? scheduler.snapshot() : scheduler.configure(payload)));
   handle('training', () => training);
+  handle('studio-sync', studio.request);
   handle('layouts', async value => {
     if (value === undefined) return layouts;
     const next = validateLayouts(value);
@@ -432,6 +449,7 @@ async function start() {
     if (!trusted(desk, event, 'index.html')) return;
     if (channel === 'report') publish(channel, lastReport);
     if (channel === 'schedule-state') publish(channel, scheduler.snapshot());
+    if (channel === 'studio-sync-state') publish(channel, studio.status());
     if (channel === 'output-mode') publish(channel, outputMode());
     if (channel === 'transport-state' && lastTransport) publish(channel, lastTransport);
   });
@@ -441,6 +459,7 @@ async function start() {
   ipcMain.on('engine-report', (event, snapshot) => {
     if (!trusted(engine, event, 'output.html') || typeof snapshot?.state !== 'string') return;
     lastReport = snapshot;
+    studio.report(snapshot);
     publish('report', snapshot);
   });
   ipcMain.handle('engine-packet', async (event, id, chunk) => {

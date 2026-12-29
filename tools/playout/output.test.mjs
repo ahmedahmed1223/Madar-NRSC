@@ -76,6 +76,10 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
     // The transport closes its pipe immediately at STOP. Also collect the
     // final browser-only chunk so ffprobe can check a complete test file.
     window.MediaRecorder=class extends MediaRecorder {
+      start(sliceMs) {
+        window.lastRecorderSlice=sliceMs;
+        return super.start(sliceMs);
+      }
       constructor(...args) {
         super(...args);
         if (window.finishedClip) return;
@@ -86,6 +90,12 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
           resolve(Array.from(new Uint8Array(await file.arrayBuffer())));
         }));
       }
+    };
+    const requestFrame = CanvasCaptureMediaStreamTrack.prototype.requestFrame;
+    window.ticks = 0;
+    CanvasCaptureMediaStreamTrack.prototype.requestFrame = function() {
+      window.ticks++;
+      return requestFrame.call(this);
     };
     window.engine={
       onCommand: fn => { window.dispatchCommand=fn; },
@@ -230,7 +240,8 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   assert.equal((await status()).mix.mainGain,.4);
   assert.equal((await status()).mix.bedGain,.2);
   assert.equal(chunks.length,0);
-  await command('stream',{value:true,session:'demo'});
+  await command('stream',{value:true,session:'demo',lowLatency:true});
+  assert.equal(await page.evaluate(()=>window.lastRecorderSlice),80);
   await sleep(1100);
   await command('mute',{value:true});
   await sleep(950);
@@ -249,7 +260,10 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   assert.deepEqual(thumbnail.slice(0,2),[320,180]);
   assert.ok(thumbnail[2]>180 && thumbnail[3]<70,'logo is included in the program thumbnail');
   await command('stream',{value:false,session:'demo'});
+  const ticks = await page.evaluate(()=>window.ticks);
+  assert.ok(ticks>=25,'the program clock drives frame capture for NDI');
   await sleep(350);
+  assert.equal(await page.evaluate(()=>window.ticks),ticks,'no capture after stopping');
   assert.ok(chunks.length>=3,'recording chunks delivered');
   const clip=join(dir,'mixed.webm');
   const complete=Buffer.from(await page.evaluate(()=>window.finishedClip));
@@ -278,6 +292,7 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   assert.equal((await status()).mix.bedSrc,'');
   assert.equal((await status()).mix.overlay.visible,true);
   await command('stream',{value:true,session:'reject'});
+  assert.equal(await page.evaluate(()=>window.lastRecorderSlice),200);
   await wait(()=>window.latest.message?.includes('التسجيل'));
   const initial=await transport.request({action:'start',mode:'test',confirm:true});
   assert.equal(initial.state,'starting');

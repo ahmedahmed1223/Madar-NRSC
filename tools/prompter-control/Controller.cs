@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Web.Script.Serialization;
+using MadarStudioSync;
 
 namespace MadarPrompter
 {
     internal sealed class Status
     {
         internal string Title = "";
+        internal string Studio;
         internal int Wpm;
         internal bool Connected, Playing, Blank, Manual, SupportsMotion;
         internal long Generation;
@@ -23,6 +26,30 @@ namespace MadarPrompter
         private bool picker;
         private long lastSeen, generation, nextId, issued, acknowledged;
         private Status latest = new Status();
+        private StudioFollower studio;
+        private long studioRevision;
+
+        // Opt-in is native and session-only. Never send a directory or any
+        // publisher content, just the IDs used to match the operator's copy.
+        internal void Follow(StudioFollower source)
+        {
+            lock (gate) { studio = source; studioRevision++; }
+        }
+
+        private object StudioCue()
+        {
+            var frame = studio.Latest;
+            if (frame == null) return null;
+            return new {
+                link = studioRevision, session = frame.Session, storyId = frame.StoryId,
+                // A native catalog ID stays private. Only a matching opaque
+                // selection is echoed. Local JSON copies use their own IDs.
+                selection = linked != null && frame.ShowId == linked.Id ? linked.Token : null,
+                showId = linked == null || frame.ShowId == "" ? frame.ShowId : null,
+                state = frame.State, sequence = frame.Sequence.ToString(CultureInfo.InvariantCulture),
+                take = frame.Take.ToString(CultureInfo.InvariantCulture)
+            };
+        }
 
         private class Command
         {
@@ -222,8 +249,14 @@ namespace MadarPrompter
             bool supportsMotion = values.TryGetValue("manual", out manual);
             object selection;
             bool linkedLoad = values.TryGetValue("selection", out selection);
+            object studioStatus;
+            bool hasStudio = values.TryGetValue("studio", out studioStatus);
+            if (hasStudio) switch (studioStatus as string) {
+                case "offline": case "script": case "manual": case "ready": case "story": case "waiting": break;
+                default: return 400;
+            }
             if (linkedLoad && (!(selection is string) || ((string)selection).Length != 32)) return 400;
-            if (values.Count != (supportsMotion ? 7 : 6) + (linkedLoad ? 1 : 0) || (supportsMotion && !(manual is bool)) ||
+            if (values.Count != (supportsMotion ? 7 : 6) + (linkedLoad ? 1 : 0) + (hasStudio ? 1 : 0) || (supportsMotion && !(manual is bool)) ||
                 !values.TryGetValue("title", out name) || !(name is string) ||
                 !values.TryGetValue("client", out client) || !(client is string) ||
                 !values.TryGetValue("playing", out playing) || !(playing is bool) ||
@@ -257,14 +290,17 @@ namespace MadarPrompter
                 acknowledged = received;
                 if (linked != null && received >= linked.LoadId && !Object.Equals(linked.Token, selection)) UnlinkBulletin();
                 queue.RemoveAll(item => item.id <= received || (!supportsMotion && Extended(item.action)));
-                if (!latest.Connected) generation++;
+                if (!latest.Connected) { generation++; studioRevision++; }
                 lastSeen = milliseconds();
                 bool isManual = supportsMotion && (bool)manual;
                 latest = new Status { Generation = generation, Connected = true, SupportsMotion = supportsMotion,
-                    Manual = isManual, Title = title, Wpm = (int)speed, Playing = !isManual && (bool)playing, Blank = (bool)blank };
+                    Manual = isManual, Title = title, Wpm = (int)speed, Playing = !isManual && (bool)playing, Blank = (bool)blank,
+                    Studio = studioStatus as string };
                 if (queue.Count != 0) issued = queue[queue.Count - 1].id;
                 var serializer = new JavaScriptSerializer { MaxJsonLength = 6 * 1024 * 1024, RecursionLimit = 12 };
-                response = serializer.Serialize(new { commands = queue });
+                response = studio == null ? serializer.Serialize(new { commands = queue }) :
+                    serializer.Serialize(new { commands = queue,
+                        studio = linkedLoad && linked == null ? null : StudioCue() });
                 return 200;
             }
         }

@@ -111,7 +111,7 @@ namespace MadarGraphics
             fromMadar.Enabled=devicePath!=null && !ExitRisk && !OgrafRunning;
             bool visible = session != null || device != null || invalidProfile || sourceFingerprint != null;
             followBar.Visible = visible;
-            body.RowStyles[2].Height = visible ? 44 : 0;
+            RefreshStudioBar(visible);
             deviceSettings.Text = session != null && CanReview ? Ui.T("وارد مدار") : Ui.T("اتصال مدار");
             apply.Text = session == null ? Ui.T("مراجعة الوارد") : Ui.T("تطبيق التحديث");
             disconnect.Text = session == null ? Ui.T("تعطيل الاتصال") : Ui.T("قطع الاتصال");

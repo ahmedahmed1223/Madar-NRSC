@@ -52,7 +52,8 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
       await expect(page.getByText(/المدة التقديرية 00:04/)).toBeVisible();
       await includeVideo.check();
       await expect(page.getByText('المدة من الملف · 75 ث')).toBeVisible();
-      await expect(page.getByText(/المدة التقديرية 01:19/)).toBeVisible();
+      // The four-second OOV read runs over the 75-second picture.
+      await expect(page.getByText(/المدة التقديرية 01:15/)).toBeVisible();
       await expect(page.getByText(/ستُستبعد/)).toHaveCount(0);
     }
     const broadcastStatus = page.getByRole('combobox', { name: /حالة النشرة عند الحفظ/ });
@@ -73,6 +74,7 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await expect(page.getByText('أُذيعت', { exact: true })).toBeVisible();
     if (worker) {
       await expect(page.getByText(/وسُجّل 1 إنجاز في سجل العمل/)).toBeVisible();
+      await expect(page.getByLabel('توقيت النشرة', { exact: true })).toContainText(/المجموع\s*01:15/);
       const log = await worker.page.request.get('/api/v1/work-log/rows', { params: { view: 'personal', from: importDay, to: importDay } });
       expect(log.ok()).toBe(true);
       const { items } = await log.json();

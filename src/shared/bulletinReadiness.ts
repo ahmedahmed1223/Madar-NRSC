@@ -17,8 +17,8 @@ export function evaluateBulletinReadiness(bulletin: Bulletin, stories: BulletinS
   let elapsed = 0;
   for (const s of airStories(stories)) {
     const type = storyTypeOf(s.type);
-    const duration = storyTiming(s).total;
-    const storyAirAt = airAt ? new Date(airAt.getTime() + elapsed * 1000) : null;
+    const { total: duration, clipOffset } = storyTiming(s, bulletin.readingWpm);
+    const clipAirAt = airAt ? new Date(airAt.getTime() + (elapsed + clipOffset) * 1000) : null;
     elapsed += duration;
     const add = (code: string, message: string, severity: ReadinessIssue['severity'] = 'blocker') => issues.push({ storyId: s.id, code, message, severity, responsibleId: s.writerId || bulletin.editorId });
     if (type.read && !plainText(s.script || '').trim()) add('SCRIPT', 'نص القصة غير مكتمل');
@@ -30,7 +30,7 @@ export function evaluateBulletinReadiness(bulletin: Bulletin, stories: BulletinS
     if (type.clip && (!hasVideo || !(s.clipSeconds! > 0))) add('VIDEO', 'فيديو القصة أو مدته غير مكتمل');
     const reviewIssue = type.clip && bulletinMediaReviewIssue(s.mediaReview, s.clipMediaId, clip);
     if (reviewIssue) add('MEDIA_REVIEW', reviewIssue);
-    const rightsIssue = mediaRightsIssue(clip, now, storyAirAt, session);
+    const rightsIssue = mediaRightsIssue(clip, now, clipAirAt, session);
     if (rightsIssue) add('MEDIA_RIGHTS', rightsIssue);
     // Legacy approvals without a configured chain remain supported; explicit chains require every signature.
     if (s.status !== 'APPROVED' || (bulletin.approvalSteps?.length && nextApprovalStep(bulletin, s))) add('APPROVAL', 'لم يكتمل اعتماد القصة');

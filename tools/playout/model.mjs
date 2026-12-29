@@ -25,9 +25,18 @@ export function playable(row) {
   );
 }
 export const findRow = (state, id) => state.lists.flatMap((l) => l.rows).find((r) => r.id === id);
+// Mirror the newsroom entity ID format. Never use a local row UUID or a title
+// to infer what the presenter and graphics operator have open.
+const entityId = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
+export function studioIdentity(showId, storyId) {
+  if (entityId(showId) && entityId(storyId)) return { showId, storyId };
+}
 export function clip(r) {
   const { id, title, src, kind, inSec, outSec, end } = r;
-  return { id, title, src, kind, inSec, outSec, end };
+  const sync = r.source
+    ? r.source.kind === 'bulletin' && studioIdentity(r.source.id, r.source.itemId)
+    : studioIdentity(r.sync?.showId, r.sync?.storyId);
+  return { id, title, src, kind, inSec, outSec, end, ...(sync && { sync }) };
 }
 // Don't skip missing stories. Reaching a gap must stop automation.
 export function block(list, id) {

@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'tools/graphics-control/**'
+      - 'tools/studio-sync/**'
+      - 'tools/prompter-control/**'
+      - 'tools/playout/**'
+      - 'public/prompter/**'
       - 'tools/ograf-windows/**'
       - 'scripts/graphics-lab/rehearsal*'
       - 'tests/scripts/ografWindows.browser.mjs'
@@ -24,6 +28,7 @@ jobs:
       - name: Build just the player stage used in the Madar image
         run: |
           docker build --target graphics-control -t madar-graphics-check .
+          docker build --target prompter-control -t madar-prompter-check .
           docker run --rm --network none --read-only --tmpfs /tmp \
             -v "$PWD/tools/graphics-control/tests:/samples:ro" \
             madar-graphics-check mono /player/MadarGraphics.exe --validate /samples/sample.madar.json
@@ -37,10 +42,16 @@ jobs:
       - name: Validate local files, pairing and the control window
         shell: powershell
         run: .\tools\graphics-control\tests\check.ps1
+      - name: Check the Windows prompter, embedded reader and studio follow without live outputs
+        shell: powershell
+        run: .\tools\prompter-control\tests\check.ps1 -OutputDirectory "$PWD\artifacts\prompter-native"
       - uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
       - run: npm ci
+      - name: Verify studio leader, cut identity, followers and stale clocks without live outputs
+        shell: powershell
+        run: .\tools\studio-sync\check.ps1
       - run: node --test tools/ograf-windows/history.test.mjs
       - name: Download the pinned runtime and fixture without changing line endings
         shell: pwsh
@@ -57,3 +68,9 @@ jobs:
         run: |
           .\tools\ograf-windows\package.ps1 -Studio "$PWD\fixture" -RuntimeZip "$PWD\electron.zip" -OutputDirectory "$PWD\portable" -SkipZip
           node --import tsx tests/scripts/ografWindows.browser.mjs portable fixture
+      - name: Check a real local CUE, hold and TAKE through the packaged studio clock
+        shell: powershell
+        run: |
+          $env:MADAR_PLAYOUT_PACKAGE = "$PWD\studio-test-package"
+          .\tools\playout\package.ps1 -RuntimeZip "$PWD\electron.zip" -OutputDirectory $env:MADAR_PLAYOUT_PACKAGE -SkipZip
+          node tools/playout/desktopHarness.test.mjs tools/playout/desktopStudioSync.test.mjs

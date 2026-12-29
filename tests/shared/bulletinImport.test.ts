@@ -43,8 +43,8 @@ describe('daily bulletin import', () => {
       { type: 'BREAK', script: '', durationSeconds: 20 },
       { type: 'READER', script: 'قراءة قصيرة', durationSeconds: 50 },
     ] as const;
-    expect(bulletinImportTiming(rows)).toEqual({ baseSeconds: 26, videoSeconds: 75, missingVideo: 2 });
-    expect(bulletinImportTiming([])).toEqual({ baseSeconds: 0, videoSeconds: 0, missingVideo: 0 });
+    expect(bulletinImportTiming(rows)).toEqual({ baseSeconds: 26, videoSeconds: 75, withVideoSeconds: 98, missingVideo: 2 });
+    expect(bulletinImportTiming([])).toEqual({ baseSeconds: 0, videoSeconds: 0, withVideoSeconds: 0, missingVideo: 0 });
   });
 });
 

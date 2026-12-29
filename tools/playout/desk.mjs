@@ -69,6 +69,18 @@ $('close').onclick = () => modal.close();
 document.querySelectorAll('[data-i]').forEach((el) => (el.innerHTML = icon(el.dataset.i)));
 const translateShell = localizeShell(document.documentElement);
 const training = await api.training();
+const canSync = !training && typeof api.studioSync === 'function';
+const studioModes = { local: 'هذا الجهاز', network: 'استوديو الشبكة' };
+const studioStates = {
+  off: ['مزامنة الاستوديو', 'المزامنة متوقفة.'],
+  waiting: ['مزامنة · انتظار', 'بانتظار تشغيل قصة مرتبطة بنشرة.'],
+  sending: ['مزامنة · إرسال', 'يُرسل المشغّل موضع القصة الحالية.'],
+  busy: ['مزامنة · مشغول', 'يوجد مرسل آخر في هذا الاستوديو. أوقفه ثم أعد المحاولة.'],
+  failed: ['مزامنة · خطأ', 'تعذّرت المزامنة. تحقّق من المجلد وصلاحية الكتابة ثم أعد المحاولة.'],
+  unlinked: ['مزامنة · دون ربط', 'المادة غير مرتبطة بنشرة. يلزم معرّف النشرة ومعرّف القصة.'],
+};
+let studio = { mode: 'off', state: 'off' };
+let studioPending = false, studioRevision = 0;
 let language = setLanguage(await api.language());
 let layouts = await api.layouts();
 let activeLayout = layouts.preferred;
@@ -85,6 +97,7 @@ function updateLanguage() {
   toggle.title = language === 'ar' ? 'English' : 'العربية';
   toggle.setAttribute('aria-label', toggle.title);
   saveLabel(saving);
+  paintStudio();
   if (!training) return;
   document.title = t('مدار • تدريب محلي دون إرسال');
   $('server').disabled = true;
@@ -156,10 +169,24 @@ function log(text) {
 async function command(cmd) {
   if (!(await api.command(cmd))) say(t('تعذّر تنفيذ الأمر. تحقق من الملف وجاهزية المحرّك.'));
 }
-function armRow(id, direct = false) {
+let pendingCue = null;
+async function armRow(id, direct = false) {
   const [first, ...following] = block(active(), id);
   if (!first) return say(t('المادة غير جاهزة. اربط ملفًا محليًا قابلًا للقراءة.'));
-  command({ type: direct ? 'switch' : 'cue', row: first, following });
+  if (direct) return command({ type: 'switch', row: first, following });
+  // IPC acknowledges dispatch, not preparation. Invalidate the displayed
+  // token immediately, even when the new CUE has exactly the same row ID.
+  const request = { id, title: first.title, previous: stage.cueToken, current: stage.currentId };
+  pendingCue = request;
+  cueControls();
+  let accepted = false;
+  try { accepted = await api.command({ type: 'cue', row: first, following }); }
+  catch { /* A rejected IPC call did not confirm dispatch. */ }
+  if (!accepted && pendingCue === request) {
+    pendingCue = null;
+    cueControls();
+    say(t('تعذّر تنفيذ الأمر. تحقق من الملف وجاهزية المحرّك.'));
+  }
 }
 function render() {
   $('lists').innerHTML = state.lists.map((l) => option(l.id, l.defaultName ? t('قائمة التشغيل ') + '1' : l.title, l.id === state.activeId)).join('');
@@ -333,6 +360,21 @@ $('previewPlay').onclick = () => {
 $('scrub').oninput = () => {
   preview.currentTime = Number($('scrub').value);
 };
+function cueControls(cue = row(stage.cueId)) {
+  const ready = $('ready'), auto = $('autoTake');
+  const loaded = !pendingCue && stage.cueState === 'ready' && !!stage.cueToken;
+  ready.textContent = pendingCue ? t('جارٍ التجهيز') + ' · ' + pendingCue.title :
+    cue ? (stage.cueState === 'ready' ? 'CUE' : status(cue)[1]) + ' · ' + cue.title : t('لا توجد مادة مجهّزة');
+  ready.title = ready.textContent;
+  ready.classList.toggle('good', loaded);
+  $('take').disabled = !cue || !loaded;
+  auto.disabled = !loaded || !stage.mayOverrideEnd;
+  auto.setAttribute('aria-pressed',String(!!stage.autoTake));
+  auto.title = stage.autoTake ? t('إلغاء الانتقال التلقائي لهذا التجهيز') : t('تشغيل المادة المجهّزة عند النهاية');
+  if (auto.disabled) auto.title = pendingCue ? t('جارٍ التجهيز') :
+    stage.scheduledTail ? t('تتحكم الجدولة في هذا الانتقال') : t('جهّز مادة أثناء التشغيل دون تكرار');
+  auto.setAttribute('aria-label',auto.title);
+}
 function report(s) {
   const before = stage;
   stage = s;
@@ -350,16 +392,7 @@ function report(s) {
   $('blank').hidden = !!s.thumbnail;
   $('confidence').hidden = !s.thumbnail;
   if (s.thumbnail) $('confidence').src = s.thumbnail;
-  $('ready').textContent = cue ? (s.cueState === 'ready' ? 'CUE' : status(cue)[1]) + ' · ' + cue.title : t('لا توجد مادة مجهّزة');
-  const auto = $('autoTake');
-  auto.disabled = !s.mayOverrideEnd;
-  auto.setAttribute('aria-pressed',String(!!s.autoTake));
-  auto.title = s.autoTake ? t('إلغاء الانتقال التلقائي لهذا التجهيز') : t('تشغيل المادة المجهّزة عند النهاية');
-  if (auto.disabled) auto.title = s.scheduledTail ? t('تتحكم الجدولة في هذا الانتقال') : t('جهّز مادة أثناء التشغيل دون تكرار');
-  auto.setAttribute('aria-label',auto.title);
-  $('ready').title = $('ready').textContent;
-  $('ready').classList.toggle('good', s.cueState === 'ready');
-  $('take').disabled = !cue || s.cueState !== 'ready' || !s.cueToken;
+  cueControls(cue);
   for (const [i, name] of ['left', 'right'].entries()) {
     const db = s.meters?.[i] ?? -72;
     $(name).value = Math.max(0, 60 + db);
@@ -409,6 +442,7 @@ function report(s) {
 let pressed, autoPress;
 $('autoTake').onpointerdown = () => { autoPress = stage.cueToken; };
 $('autoTake').onclick = (e) => {
+  if (pendingCue) return;
   if (e.detail && autoPress !== stage.cueToken) return say(t('تغيّرت المادة المجهّزة. راجعها قبل النقل.'));
   if (stage.mayOverrideEnd && stage.cueToken) command({type:'autoTake',cueToken:stage.cueToken,enabled:!stage.autoTake});
 };
@@ -416,6 +450,7 @@ $('take').onpointerdown = () => {
   pressed = stage.cueToken;
 };
 $('take').onclick = (e) => {
+  if (pendingCue) return;
   if (e.detail && pressed !== stage.cueToken) return say(t('تغيّرت المادة المجهّزة. راجعها قبل النقل.'));
   if (stage.cueId && stage.cueToken && stage.cueState === 'ready')
     command({ type: 'take', id: stage.cueId, cueToken: stage.cueToken });
@@ -1440,6 +1475,71 @@ $('routes').onclick = async () => {
     }
   };
 };
+function paintStudio() {
+  const { state, mode, directory } = studio;
+  const [label, detail] = studioStates[state];
+  const button = $('studioSync');
+  button.disabled = !canSync;
+  button.hidden = !canSync && !training;
+  button.dataset.state = state;
+  button.title = training ? t('المزامنة غير متاحة في وضع التدريب.') : t('مزامنة الاستوديو') + ' — ' + t(detail);
+  $('studioLabel').textContent = t(label);
+  if (!modal.open || !$('studioStatus')) return;
+  $('studioStatus').textContent = (studioModes[mode] ? t(studioModes[mode]) + ' — ' : '') + t(detail);
+  $('studioStatus').dataset.state = state;
+  $('studioDirectory').textContent = mode === 'network' ? directory || '' : '';
+  $('studioLocal').setAttribute('aria-pressed', String(mode === 'local'));
+  $('studioNetwork').setAttribute('aria-pressed', String(mode === 'network'));
+  $('studioLocal').disabled = studioPending || mode === 'local';
+  $('studioNetwork').disabled = studioPending;
+  $('studioOff').disabled = studioPending || (mode === 'off' && state !== 'failed');
+  $('studioRetry').disabled = studioPending || mode === 'off' || !['failed','busy'].includes(state);
+}
+function receiveStudio(next) {
+  if (next?.state === 'cancelled') {
+    if (modal.open && $('studioStatus')) problem(t('أُلغي اختيار المجلد. لم تتغير الإعدادات.'));
+    return;
+  }
+  if (!Object.hasOwn(studioStates, next?.state) || !['off','local','network'].includes(next.mode)) return;
+  studio = next;
+  studioRevision++;
+  paintStudio();
+}
+async function setStudio(input) {
+  if (!canSync || studioPending) return;
+  const before = studioRevision;
+  studioPending = true;
+  if (modal.open && $('studioStatus')) problem('');
+  paintStudio();
+  try {
+    const next = await api.studioSync(input);
+    // A newer push may have arrived while the directory picker was open.
+    if (before === studioRevision || next?.state === 'cancelled') receiveStudio(next);
+  } catch {
+    if (before === studioRevision) receiveStudio({ ...studio, state: 'failed' });
+  } finally {
+    studioPending = false;
+    paintStudio();
+  }
+}
+if (canSync) {
+  api.onStudioSync?.(receiveStudio);
+  void setStudio();
+  $('studioSync').onclick = () => {
+    dialog(t('مزامنة الاستوديو'), `<div class="form">
+      <div class="studioSummary"><strong id="studioStatus" role="status"></strong><bdi id="studioDirectory" dir="ltr"></bdi></div>
+      <p class="studioHelp">${t('اجعل المشغّل مرسلًا ليتمكّن التلقين والجرافيك من متابعة القصة نفسها عند تفعيل المتابعة فيهما.')}</p>
+      <div class="studioActions">${btn('studioLocal','Monitor',t(studioModes.local))}${btn('studioNetwork','Network',t(studioModes.network))}</div>
+      <p class="studioHelp">${t('للعمل عبر الشبكة، اختر مجلدًا مشتركًا في Windows واستخدم المجلد نفسه على كل أجهزة الاستوديو.')}</p>
+      <div class="studioActions">${btn('studioOff','Unplug',t('إيقاف المزامنة'))}${btn('studioRetry','RefreshCw',t('إعادة المحاولة'))}</div>
+    </div>`);
+    paintStudio();
+    $('studioLocal').onclick = () => setStudio({ mode: 'local' });
+    $('studioNetwork').onclick = () => setStudio({ mode: 'network' });
+    $('studioOff').onclick = () => setStudio({ mode: 'off' });
+    $('studioRetry').onclick = () => setStudio({ action: 'retry' });
+  };
+}
 $('settings').onclick = async () => {
   if (!(await api.setup())) say(t('شغّل MadarSetup.exe من مجلد التطبيق وافحص المتطلبات.'));
 };
@@ -1485,6 +1585,14 @@ choose(active().rows[0]?.id);
 applyLayout(resolveLayout(layouts));
 api.onTransport(wire);
 api.onReport((s) => {
+  if (pendingCue) {
+    const fresh = s.cueToken && s.cueToken !== pendingCue.previous;
+    const requested = !s.cueAuto && s.cueId === pendingCue.id;
+    // A scheduled transition can supersede a manual CUE. A repeated snapshot
+    // of the old schedule must still leave both buttons locked.
+    const superseded = s.currentId !== pendingCue.current || s.scheduledTail;
+    if (!s.cueId || s.cueState === 'error' || (fresh && (requested || superseded))) pendingCue = null;
+  }
   if (s.mix && !stage.mix) {
     $('master').value = s.mix.mainGain * 100;
     $('bed').value = s.mix.bedGain * 100;

@@ -81,7 +81,7 @@ export function generateBulletinMosXml(bulletin: Bulletin, stories: BulletinStor
   const timing = bulletinTiming(bulletin, stories);
   const body = list
     .map((s, idx) => {
-      const t = storyTiming(s);
+      const t = storyTiming(s, bulletin.readingWpm);
       const clip = s.clipMediaId ? media.find((m) => m.id === s.clipMediaId) : undefined;
       const items = [
         clip
