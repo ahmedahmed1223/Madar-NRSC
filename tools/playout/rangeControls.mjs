@@ -6,7 +6,7 @@ const repeats=count=>count===0?'∞':String(count);
 const passLabel=range=>range.pass+'/'+repeats(range.count);
 
 // Only edit stable, consecutive runs. Changing the view never sends a CUE.
-export function setupRanges({active,selectedRow,selectedBatch,clearBatch,stage,
+export function setupRanges({active,selectedRow,selectedBatch,clearBatch,stage,audit,
   option,dialog,problem,modal,command,say,choose,change,busy}) {
   function open(batch) {
     const list=active();
@@ -78,6 +78,8 @@ export function setupRanges({active,selectedRow,selectedBatch,clearBatch,stage,
       if (busy(list) || list.rows!==items || (list.loops && list.loops!==loops))
         return problem(t('تغيّرت القائمة. أعد فتح نطاق التكرار.'));
       list.loops=next;
+      const saved=next.find(loop=>loop.rowIds[0]===key);
+      audit(saved?'range.save':'range.remove',key,{count:saved?.count});
       clearBatch();
       modal.close();
       change(list);

@@ -21,7 +21,7 @@ namespace MadarStudioSetup
         }
         internal static readonly Package[] All = {
             new Package("Playout", "MadarPlayout-Windows-x64.zip",
-                "b2b7e3b3952942d57a1fb8a4e6cefae803c11fb2436eb75c88634721e337cb91", 187594111, "MadarPlayout.exe"),
+                "df1e6ab87f64a0f885520f327db9d0160f2500f50b0b520406ac56e40865574d", 187614124, "MadarPlayout.exe"),
             new Package("Graphics", "MadarGraphics-OGraf-Windows-x64.zip",
                 "2aad74ae7bc98f97e90454e6cc8376cc8ea18445ccd47b62df3bfdecdb206733", 159273032,
                 "MadarGraphics.exe", @"OGraf\MadarStudio.exe"),

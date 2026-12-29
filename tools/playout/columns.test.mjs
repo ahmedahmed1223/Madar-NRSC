@@ -64,6 +64,12 @@ test('a wide monospace fallback fits full precision in the minimum time columns 
     assert.equal(text,'02:00:15.0');
     assert.ok(width<=72 && scroll<=width+1,`${density} ${scroll}px in ${width}px`);
   }
+  await page.addStyleTag({content:'#clock {font-family:"Courier New",monospace}'});
+  for (const width of [900,1366,1920]) {
+    await page.setViewportSize({width,height:768});
+    const fits=await page.locator('#deviceClock').evaluate(el=>el.scrollWidth<=el.clientWidth+1);
+    assert.ok(fits,'device time overflow at '+width);
+  }
   assert.deepEqual(errors,[]);
 });
 

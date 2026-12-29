@@ -25,7 +25,15 @@ export function playable(row) {
     row.outSec <= row.duration
   );
 }
-export const findRow = (state, id) => state.lists.flatMap((l) => l.rows).find((r) => r.id === id);
+// The transport sends several snapshots per second, including when idle.
+// Do not allocate a flattened copy of every playlist for each ID lookup.
+export function findRow(state,id) {
+  if (id==null) return;
+  for (const list of state.lists) {
+    const row=list.rows.find(r=>r.id===id);
+    if (row) return row;
+  }
+}
 // Mirror the newsroom entity ID format. Never use a local row UUID or a title
 // to infer what the presenter and graphics operator have open.
 const entityId = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);

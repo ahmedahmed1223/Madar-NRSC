@@ -15,6 +15,21 @@ contextBridge.exposeInMainWorld('desk', {
   initialTheme: typeof process!=='undefined' && process.argv.includes('--madar-playout-day') ? 'day' : 'night',
   theme: value => ipcRenderer.invoke('operator-theme',value),
   layouts: value => ipcRenderer.invoke('layouts',value),
+  audit: (action,data) => {
+    if (data === undefined && ['info','rotate','open'].includes(action))
+      return ipcRenderer.invoke('audit',action);
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      if (action === 'configure') {
+        const {sizeMB,days,archive} = data;
+        return ipcRenderer.invoke('audit',action,{sizeMB,days,archive});
+      }
+      if (action === 'event') {
+        const {kind,id,count,inSec,outSec,from,to,end} = data;
+        return ipcRenderer.invoke('audit',action,{kind,id,count,inSec,outSec,from,to,end});
+      }
+    }
+    return Promise.resolve(false);
+  },
   graphics: address => ipcRenderer.invoke('graphics-link',address),
   studioSync: value => {
     if (value === undefined) return ipcRenderer.invoke('studio-sync');

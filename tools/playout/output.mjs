@@ -10,7 +10,7 @@
   const black = thumb.toDataURL('image/jpeg', .72);
   let thumbnail = black, encoding = false, revision = 0, lastPicture = -1;
   let current, cue, following = [], state = 'idle', message = '', muted = true;
-  let studioTake = 0;
+  let studioTake = 0, trimResult;
   let audio, main, bedBus, master, bed, logo, recording;
   let graphicsImage, graphicsSession, graphicsAt=0, graphicsTicket=0;
   function forgetGraphics(){
@@ -114,9 +114,33 @@
     return cue.autoTake ?? (end === 'cue' || (end === 'next' && cue.auto));
   }
 
+  function mayTrimLive(outSec = current?.row.outSec) {
+    if (!current || !['playing','paused'].includes(state) || current.scheduled || current.rangeCut ||
+        current.row.end === 'loop' || cue?.taking || (cue?.immediate && cue.status === 'loading')) return false;
+    const {row,el} = current;
+    if (!['audio','video'].includes(row.kind) || !Number.isFinite(el.duration) || el.ended || el.error) return false;
+    // Use decoder time rather than the last desk snapshot. A late extension
+    // must not revive a cut that the end timer has already committed to TAKE.
+    const earliest = Math.max(row.inSec,el.currentTime) + .5;
+    return row.outSec >= earliest && Number.isFinite(outSec) && outSec >= earliest && outSec <= el.duration;
+  }
+  function trimLive({id,take,expectedOut,outSec,requestId}) {
+    const ok = !!current && id === current.row.id && take === studioTake &&
+      expectedOut === current.row.outSec && mayTrimLive(outSec);
+    trimResult = {requestId,ok};
+    if (ok) {
+      // Only the playing deck owns this copy. Leave the playlist, second
+      // decoder, CUE token, playback position and studio take untouched.
+      current.row.outSec = outSec;
+      if (state === 'playing') startClock(current);
+    }
+    report();
+  }
+
   function report() {
     try {
       bridge.report({ state, currentId: current?.row.id ?? null, position: position(),
+        currentIn: current?.row.inSec, currentOut: current?.row.outSec, mayTrimLive:mayTrimLive(), trimResult,
         studioTake, studioCurrent: current?.row.sync, studioNext: cue?.status === 'ready' ? cue.row.sync : undefined,
         cueId: cue?.row.id ?? null, cueAuto: !!cue?.auto, cueState: cue?.status ?? 'empty', muted, thumbnail,
         cueToken: cue?.status === 'ready' && !cue.taking ? cue.cueToken : null,
@@ -230,16 +254,28 @@
     if (audio.state === 'suspended') void audio.resume().catch(() => {});
   }
 
+  // Chromium can retain each MediaElementAudioSourceNode and its element for
+  // the entire lifetime of the audio context, even after disconnect(). Reuse
+  // only the decoder pair, never a deck, token, timer, or listener. PGM and
+  // CUE need two slots per kind; the sound bed uses at most one more audio.
+  const idlePlayers = {audio:[], video:[]};
+  function player(kind) {
+    return idlePlayers[kind].pop() ?? {el:document.createElement(kind)};
+  }
   function release(deck) {
-    if (!deck) return;
+    if (!deck || deck.abort.signal.aborted) return;
     deck.abort.abort();
     clearTimeout(deck.timeout);
     clearTimeout(deck.endTimer);
     deck.node?.disconnect();
     if (deck.el instanceof HTMLMediaElement) {
-      deck.el.pause();
-      deck.el.removeAttribute('src');
-      deck.el.load();
+      const {el,node} = deck;
+      el.pause();
+      el.muted = true;
+      el.loop = false;
+      el.removeAttribute('src');
+      el.load();
+      idlePlayers[el.localName].push({el,node});
     } else deck.el?.removeAttribute('src');
   }
 
@@ -251,9 +287,10 @@
       const address = source(src);
       if (!address) { message = 'مصدر صوت الخلفية غير متاح محليًا.'; report(); return; }
       sound();
-      const el = new Audio();
-      const track = bed = { el, abort: new AbortController(), node: audio.createMediaElementSource(el) };
+      const {el,node} = player('audio');
+      const track = bed = { el, abort: new AbortController(), node: node ?? audio.createMediaElementSource(el) };
       track.node.connect(bedBus);
+      el.muted = false;
       track.el.loop = true;
       const fail = () => {
         if (track !== bed) return;
@@ -307,11 +344,12 @@
     report();
   }
 
-  function prepare(row, auto = false, immediate = false, segment, pass = 1) {
+  function prepare(row, auto = false, immediate = false, segment, pass = 1, scheduled = auto && current?.scheduled) {
     release(cue);
     cue = null;
     if (!row && auto) { report(); return; }
     const deck = cue = { row: { ...row }, status: 'loading', auto, immediate, segment, pass,
+      scheduled:!!(scheduled || row?.scheduledId), rangeCut:!!row?.range,
       cueToken:crypto.randomUUID(), abort: new AbortController() };
     const src = source(row?.src);
     if (!src || !row?.id) return failCue(deck,'ملف المادة غير موجود أو غير مسجّل على هذا الجهاز.');
@@ -321,7 +359,9 @@
       return failCue(deck,'راجع نوع المادة ونقطتي الدخول والخروج.');
     }
     const options = { signal: deck.abort.signal };
-    const el = deck.el = kind === 'image' ? new Image() : document.createElement(kind);
+    if (kind === 'image') deck.el = new Image();
+    else Object.assign(deck,player(kind));
+    const el = deck.el;
     const ready = () => {
       if (deck !== cue || deck.status !== 'loading') return;
       clearTimeout(deck.timeout);
@@ -479,7 +519,7 @@
     if (deck.row.kind === 'image') { commit(); return; }
     report();
     sound();
-    deck.node = audio.createMediaElementSource(deck.el);
+    deck.node ??= audio.createMediaElementSource(deck.el);
     deck.timeout = setTimeout(() => failCue(deck,'انتهت مهلة بدء المادة الجديدة.'),10000);
     deck.el.play().then(commit, () => failCue(deck,'تعذّر بدء المادة الجديدة. راجع الملف ثم أعد تجهيزه.'));
   }
@@ -591,7 +631,7 @@
         message = '';
         abandonRange(current);
         following = Array.isArray(cmd.following) ? cmd.following.slice() : [];
-        prepare(cmd.row, false, cmd.type === 'switch');
+        prepare(cmd.row, false, cmd.type === 'switch', undefined, 1, typeof cmd.protect === 'boolean');
         break;
       case 'following': {
         // A scheduled range is an immutable snapshot. Editing the desk list
@@ -610,6 +650,7 @@
         break;
       }
       case 'exitRange': exitRange(cmd); break;
+      case 'trimLive': trimLive(cmd); break;
       case 'clearCue':
         abandonRange(current);
         release(cue);

@@ -52,7 +52,7 @@ assert.deepEqual(await readdir(join(out,'resources')),['app']);
 const paths = await readdir(out,{recursive:true});
 assert.ok(!paths.some(path=>/ograf|\.test\.|sample\.disabled|desktopHarness|default_app|\.cs$|ffmpeg\.exe|Processing\.NDI/i.test(path)));
 for (const name of ['main.mjs','desktop.mjs','desktopWindow.mjs','automation.mjs','preload.cjs','engine-preload.cjs','madar.mjs','english.mjs','language.mjs','layouts.mjs',
-  'avi.mjs','aviSource.mjs','timing.mjs','playlistStorage.mjs','columns.mjs','rangeControls.mjs',
+  'avi.mjs','aviSource.mjs','timing.mjs','playlistStorage.mjs','columns.mjs','rangeControls.mjs','trim.mjs','trim.css','audit.mjs',
   'studioSync.mjs','cache.mjs','ffmpeg.mjs','transport.mjs','graphicsLink.mjs','rundown.mjs','index.html','desk.mjs','model.mjs','icons.mjs','desk.css','output.html','output.mjs','output.css','playout.ico'])
   assert.deepEqual(await readFile(join(app,name)),await readFile(join(root,'tools/playout',name)),name);
 console.log('PASS desktop package',stage.version,'bundled sources, Electron 45.8.2, third-party notices, local setup SHA256',setup);

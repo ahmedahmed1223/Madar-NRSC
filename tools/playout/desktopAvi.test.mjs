@@ -22,7 +22,7 @@ export default async function testAvi({desk}) {
     await until('!p.seeking && p.readyState>=2 && Math.abs(p.currentTime-'+time+')<.2');
   }
   await run('document.getElementById("trim").click()');
-  await run('document.getElementById("inPoint").value="16";document.getElementById("outPoint").value="18";document.querySelector("#editor .primary").click()');
+  await run('for (const [id,value] of [["cutIn","16"],["cutOut","18"]]) {const field=document.getElementById(id);field.value=value;field.dispatchEvent(new Event("input"))} document.getElementById("cutApply").click()');
   await until('!p.seeking && p.readyState>=2 && Math.abs(p.currentTime-16)<.2');
   await run('document.getElementById("cue").click()');
   await until('!document.getElementById("take").disabled');

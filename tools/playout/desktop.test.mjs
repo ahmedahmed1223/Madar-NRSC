@@ -214,6 +214,17 @@ test('only authorized media with finite cue points and bounded gains go to outpu
     {type:'mix',mainGain:2,bedGain:-1},{type:'mute',value:'no'},{type:'quit'}])
     assert.equal(cleanCommand(cmd,lib),null);
 });
+test('live trims carry only cut identity and finite timing, never media, IN, or other transport changes',()=>{
+  const trim={type:'trimLive',id:'item',take:7,expectedOut:2.5,outSec:4,requestId:'trim-18'};
+  assert.deepEqual(cleanCommand({...trim,src:'file:///x',inSec:4,end:'loop',following:[]}),trim);
+  assert.deepEqual(cleanCommand({...trim,outSec:.53}),{...trim,outSec:.53});
+  for(const invalid of [
+    {id:''},{id:3},{id:' '},{take:0},{take:1.1},{take:2**54},{take:'7'},
+    {expectedOut:0},{expectedOut:'4'},{expectedOut:Infinity},{expectedOut:undefined},
+    {outSec:NaN},{outSec:-1},{outSec:'3'},{outSec:Infinity},
+    {requestId:''},{requestId:' '},{requestId:undefined},{requestId:'x'.repeat(2049)},
+  ]) assert.equal(cleanCommand({...trim,...invalid}),null);
+});
 test('first run is silent, damaged or undecryptable snapshots never get overwritten',async t=>{
   const {dir,lib,open,sound}=await setup(t);
   const file=join(dir,'state.json');

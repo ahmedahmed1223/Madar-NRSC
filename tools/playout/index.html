@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>مدار • تشغيل الوسائط</title>
 <link rel="stylesheet" href="desk.css">
+<link rel="stylesheet" href="trim.css">
 <script type="module" src="desk.mjs" blocking="render"></script>
 </head>
 <body>
@@ -29,7 +30,7 @@
 </header>
 <section class="monitors" aria-label="شاشتا البرنامج والمعاينة">
   <article id="pgm">
-    <div class="strip"><strong><span class="dot"></span> البرنامج</strong><span id="current" class="clip">متوقف</span><small id="pgmFlag" title="حالة خرج البرنامج المحلي. تحقّق من الاستقبال بشكل مستقل.">PGM</small></div>
+    <div class="strip"><strong><span class="dot"></span> البرنامج</strong><span id="current" class="clip">متوقف</span><button id="trimLive" hidden aria-label="تعديل خروج المادة الجارية في المعاينة" title="تعديل خروج المادة الجارية في المعاينة" aria-controls="trimPanel"><i data-i="Scissors"></i><span>قصّ</span></button><small id="pgmFlag" title="حالة خرج البرنامج المحلي. تحقّق من الاستقبال بشكل مستقل.">PGM</small></div>
     <div class="picture"><div id="blank"><i data-i="Monitor"></i>الخرج أسود</div><img alt="لقطة من البرنامج" id="confidence" hidden>
       <div class="meters" dir="ltr"><meter id="left" aria-label="مستوى اليسار" min="0" max="60" low="48" high="57" optimum="30"></meter><meter id="right" aria-label="مستوى اليمين" min="0" max="60" low="48" high="57" optimum="30"></meter></div>
     </div>
@@ -59,7 +60,48 @@
     <div class="pgm-bar"><button id="previewPlay" disabled title="تشغيل المعاينة بصمت" aria-label="تشغيل المعاينة"><i data-i="Play"></i></button><input type="range" id="scrub" min="0" max="1" value="0" step="0.04" dir="ltr" aria-label="موضع المعاينة" disabled><span class="cut-time"><span class="time-label">بعد القص</span><bdi class="digits" dir="ltr"><span id="pvTime">00:00</span> / <span id="pvDuration">00:00</span></bdi></span><button id="trim" title="تعديل نقاط القص" disabled><i data-i="Scissors"></i> قصّ</button></div>
   </article>
 </section>
+<section id="trimPanel" hidden aria-label="قصّ المادة في المعاينة">
+  <div class="cutInfo">
+    <strong id="cutMode"></strong><span id="cutName" class="clip"></span>
+    <span id="cutNotice" role="status" class="clip"></span>
+    <span class="spacer"></span><span id="cutPosition" class="digits"></span>
+    <span>المدة</span><bdi class="digits" id="cutLength"></bdi>
+    <button id="cutZoom" title="تكبير الخط الزمني حول المؤشر" dir="ltr">1×</button>
+  </div>
+  <div id="cutRail" dir="ltr">
+    <div class="cutTrack"></div><div id="cutSpan"></div>
+    <span id="cutAir" hidden></span>
+    <span id="cutHead" role="slider" tabindex="0" aria-label="مؤشر المعاينة"></span>
+    <button id="cutHandleIn" role="slider" aria-label="تحريك علامة الدخول">IN</button>
+    <button id="cutHandleOut" role="slider" aria-label="تحريك علامة الخروج">OUT</button>
+  </div>
+  <div class="cutTools">
+    <div class="cutTransport" dir="ltr">
+      <button id="cutBack" title="رجوع خمس ثوانٍ" aria-label="رجوع خمس ثوانٍ">−5s</button>
+      <button id="cutPrev" title="رجوع 40 مللي ثانية" aria-label="رجوع 40 مللي ثانية"><i data-i="SkipBack"></i></button>
+      <button id="cutPlay" title="تشغيل القص في المعاينة" aria-label="تشغيل القص في المعاينة"><i data-i="Play"></i></button>
+      <button id="cutNext" title="تقدّم 40 مللي ثانية" aria-label="تقدّم 40 مللي ثانية"><i data-i="SkipForward"></i></button>
+      <button id="cutFwd" title="تقدّم خمس ثوانٍ" aria-label="تقدّم خمس ثوانٍ">+5s</button>
+      <select id="cutRate" aria-label="سرعة المعاينة" title="سرعة المعاينة">
+        <option value=".25">¼×</option><option value=".5">½×</option><option value="1" selected>1×</option>
+        <option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
+      </select>
+    </div>
+    <div class="cutPoints" dir="ltr">
+      <button id="cutSetIn" title="الدخول عند المؤشر" aria-label="الدخول عند المؤشر" aria-keyshortcuts="I">IN</button>
+      <input id="cutIn" type="number" class="digits" min="0" step="0.04" aria-label="الدخول بالثواني">
+      <button id="cutSetOut" title="الخروج عند المؤشر" aria-label="الخروج عند المؤشر" aria-keyshortcuts="O">OUT</button>
+      <input id="cutOut" type="number" class="digits" min="0" step="0.04" aria-label="الخروج بالثواني">
+    </div>
+    <button id="cutReset" title="استعادة النقاط الأصلية" aria-label="استعادة النقاط الأصلية"><i data-i="RotateCcw"></i></button>
+    <button id="cutCancel">إلغاء</button><button id="cutApply" class="primary"></button>
+  </div>
+</section>
 <main>
+  <div id="tabBar">
+    <div id="listTabs" role="tablist" aria-label="تبويبات قوائم التشغيل"></div>
+    <button id="addBulletin" title="فتح تبويب نشرة جديدة"><i data-i="Plus"></i>نشرة جديدة</button>
+  </div>
   <div class="toolbar">
     <select aria-label="قائمة التشغيل" id="lists"></select><button id="new" aria-label="قائمة جديدة" title="قائمة جديدة"><i data-i="Plus"></i></button>
     <button id="editList" aria-label="إدارة القائمة" title="إدارة القائمة"><i data-i="Pencil"></i></button>

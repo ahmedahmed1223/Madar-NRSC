@@ -43,7 +43,7 @@ jobs:
       - name: Playout playlists, schedule, local media and newsroom access
         run: node --test tools/playout/model.test.mjs tools/playout/automation.test.mjs tools/playout/desktop.test.mjs tools/playout/madar.test.mjs tools/playout/graphicsLink.test.mjs tools/playout/rundown.test.mjs tools/playout/layouts.test.mjs
       - name: Check playlist backups and estimated air times
-        run: node --test tools/playout/playlistStorage.test.mjs tools/playout/timing.test.mjs
+        run: node --test tools/playout/playlistStorage.test.mjs tools/playout/timing.test.mjs tools/playout/audit.test.mjs tools/playout/auditBridge.test.mjs
       - name: Verify post-7.9 acceptance inventory
         run: node --test scripts/test-post79-acceptance.mjs
       - name: Verify Madar 7.5 release evidence rules
@@ -82,7 +82,7 @@ jobs:
       - name: Install browsers for workflow tests
         run: npx playwright install --with-deps chromium webkit
       - name: Playout operator actions, table sizing and layout presets
-        run: node --test --test-concurrency=1 tools/playout/columns.test.mjs tools/playout/deskCue.test.mjs
+        run: node --test --test-concurrency=1 tools/playout/columns.test.mjs tools/playout/deskCue.test.mjs tools/playout/auditUi.test.mjs
       - name: Department work-log approval across stations on PostgreSQL
         env:
           DATABASE_ENGINE: postgresql

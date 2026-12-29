@@ -1,6 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, session, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, rename } from 'node:fs/promises';
+import { readFile, writeFile, rename, lstat } from 'node:fs/promises';
 import { setLanguage, t } from './language.mjs';
 import { validateLayouts, initialLayouts } from './layouts.mjs';
 import { mkdirSync } from 'node:fs';
@@ -10,6 +10,7 @@ import { cleanCommand, mediaReply, origin } from './desktop.mjs';
 import { canRecover, createPlaylistStorage } from './playlistStorage.mjs';
 import { chooseFiles, present, recoveryWarning, revealFile, setup, trayMenu } from './desktopWindow.mjs';
 import { createScheduler } from './automation.mjs';
+import { createAudit } from './audit.mjs';
 import { createMadarLink } from './madar.mjs';
 import { createCache } from './cache.mjs';
 import { createTransport } from './transport.mjs';
@@ -29,6 +30,8 @@ const local = new Map(
     'timing.mjs',
     'columns.mjs',
     'rangeControls.mjs',
+    'trim.mjs',
+    'trim.css',
     'model.mjs',
     'rundown.mjs',
     'language.mjs',
@@ -72,6 +75,37 @@ const offline = () => ({
   message: 'المخرج غير متصل',
   muted: true,
 });
+
+// Reports include thumbnails, meter peaks and decoder clocks. Compare scalar state
+// only and never pass a report, command payload or free-form message to the journal.
+function recordChanges(record, before, next) {
+  if (before.currentId !== next.currentId || before.state !== next.state || before.studioTake !== next.studioTake)
+    record('engine.program', {
+      state:next.state, currentId:next.currentId, take:next.studioTake, position:next.position,
+      inSec:next.currentIn, outSec:next.currentOut, scheduled:!!next.scheduledId,
+    });
+  if (before.cueId !== next.cueId || before.cueState !== next.cueState ||
+      !!before.cueAuto !== !!next.cueAuto || !!before.autoTake !== !!next.autoTake)
+    record('engine.cue', {
+      cueId:next.cueId, cueState:next.cueState, automatic:!!next.cueAuto, enabled:!!next.autoTake,
+    });
+  if (next.trimResult && next.trimResult.requestId !== before.trimResult?.requestId)
+    record('engine.trim', {
+      requestId:next.trimResult.requestId, ok:next.trimResult.ok, currentId:next.currentId,
+      take:next.studioTake, outSec:next.currentOut,
+    });
+  if (next.currentRange && (next.currentRange.id !== before.currentRange?.id ||
+      next.currentRange.pass !== before.currentRange?.pass || next.currentRange.exiting !== before.currentRange?.exiting))
+    record('engine.range', {
+      loopId:next.currentRange.id, index:next.currentRange.pass, action:next.currentRange.exiting ? 'exit' : 'pass',
+    });
+  if (next.muted !== before.muted) record('engine.mute', {muted:next.muted});
+  if (!!next.mix?.overlay?.visible !== !!before.mix?.overlay?.visible)
+    record('engine.overlay', {active:!!next.mix?.overlay?.visible});
+  if ((next.mix?.bedSrc || '') !== (before.mix?.bedSrc || ''))
+    record('engine.bed', {active:!!next.mix?.bedSrc});
+  if (!!next.graphicsLinked !== !!before.graphicsLinked) record('engine.graphics', {active:!!next.graphicsLinked});
+}
 
 app.enableSandbox();
 app.commandLine.appendSwitch('disable-background-networking');
@@ -160,6 +194,10 @@ function windowFor(output, partition, theme='night') {
 async function start() {
   Menu.setApplicationMenu(null);
   const data = app.getPath('userData');
+  const auditFolder = join(data,'playout-audit');
+  const audit = createAudit(auditFolder);
+  const {record} = audit;
+  record('app.start', {training});
   const languageFile = join(data,'operator-language.txt');
   let language = setLanguage(await readFile(languageFile,'utf8').catch(()=>'ar'));
   const themeFile = join(data,'operator-theme.txt');
@@ -228,16 +266,44 @@ async function start() {
     engine.webContents.send('play', command);
     return true;
   }
-  function send(input) {
+  let lastMix = -Infinity;
+  function send(input, scheduled = false) {
     const command = cleanCommand(input, library);
-    if (!command) return false;
+    if (!command) {
+      // An invalid command has no trusted type. Do not treat arbitrary text as an action code.
+      const known = ['exitRange','trimLive','mute','autoTake','take','following','switch','cue','mix','bed','overlay'];
+      const action = known.includes(input?.type) ? input.type : 'unknown';
+      record('engine.command', {action, scheduled, ok:false, outcome:'invalid'});
+      return false;
+    }
     if (command.type === 'stop') { scheduler.disarm(); graphics.stop(); }
-    return dispatch(command);
+    const sent = dispatch(command);
+    // Faders can send a command per pointer movement. Never delay delivery or
+    // enqueue a journal entry per pixel. "sent" is not an engine acknowledgement.
+    if (command.type !== 'mix' || performance.now() - lastMix >= 1000) {
+      if (command.type === 'mix') lastMix = performance.now();
+      record('engine.command', {
+        action:command.type, scheduled, ok:sent, outcome:sent ? 'sent' : 'rejected',
+        id:command.id ?? command.row?.id, count:command.rows?.length ?? command.following?.length,
+        enabled:command.enabled ?? command.visible ?? command.value, take:command.take,
+        requestId:command.requestId, expectedOut:command.expectedOut, outSec:command.outSec,
+      });
+    }
+    return sent;
   }
+  let armed = false, lastTrigger;
   const scheduler = createScheduler({
-    send,
+    send: command => send(command,true),
     read: () => lastReport,
-    notify: (state) => publish('schedule-state', state),
+    notify: (state) => {
+      const trigger = state.recent[0];
+      if (armed !== state.armed) record('schedule.armed', {armed:state.armed, count:state.events.length});
+      if (trigger && trigger !== lastTrigger)
+        record('schedule.trigger', {id:trigger.id, outcome:trigger.result, ok:trigger.result === 'sent'});
+      armed = state.armed;
+      lastTrigger = trigger;
+      publish('schedule-state', state);
+    },
   });
   const link = createMadarLink();
   const graphics = createGraphicsLink(dispatch);
@@ -268,6 +334,8 @@ async function start() {
       typeof cmd.session === 'string' &&
       dispatch({ type: 'stream', value: cmd.value, session: cmd.session, lowLatency: cmd.lowLatency === true }),
     notify: (state) => {
+      if (state.state !== lastTransport.state || state.mode !== lastTransport.mode)
+        record('transport.state', {state:state.state, mode:state.mode ?? lastTransport.mode});
       lastTransport = state;
       publish('transport-state', state);
     },
@@ -315,6 +383,7 @@ async function start() {
       scheduler.disarm();
       graphics.stop();
       void stopTransport();
+      record('engine.offline', {currentId:lastReport.currentId, cueId:lastReport.cueId});
       lastReport = offline();
       studio.report(lastReport);
       publish('report', lastReport);
@@ -371,6 +440,8 @@ async function start() {
       stopTransport(),
       Promise.race([link('logout'), new Promise((resolve) => setTimeout(resolve, 1500))]),
     ]);
+    record('app.quit', {state:lastReport.state, currentId:lastReport.currentId});
+    await Promise.race([audit.flush().catch(() => {}), new Promise(resolve => setTimeout(resolve, 1200).unref())]);
     tray.destroy();
     app.quit();
   }
@@ -382,9 +453,39 @@ async function start() {
       try {
         return await fn(...args);
       } catch {
+        if (['command','save','schedule','transport','cache','playlist-storage','open-files','dropped'].includes(channel))
+          record('request.failed', {action:channel, ok:false});
         throw Error(t('تعذر تنفيذ الطلب. راجع إعداداته وأعد المحاولة.'));
       } finally { if (job) busyJobs--; }
     });
+  }
+  const userEvents = new Set([
+    'item.trim','item.enable','item.disable','item.edit','item.remove','item.move','item.end',
+    'batch.move','range.save','range.remove',
+  ]);
+  handle('audit', async (action, value) => {
+    if (action === 'event' && userEvents.has(value?.kind)) {
+      const {kind,id,count,inSec,outSec,from,to,end} = value;
+      if (end !== undefined && !['next','hold','loop','cue'].includes(end)) return false;
+      return record('user.' + kind, {id,count,inSec,outSec,from,to,end});
+    }
+    if (action === 'configure') return audit.configure(value);
+    if (value !== undefined) return false;
+    if (action === 'info') return audit.info();
+    if (action === 'rotate') return audit.rotate();
+    if (action === 'open') {
+      try {
+        await audit.info();
+        // This is the application's own directory. Never accept a path from the desk.
+        return (await lstat(auditFolder)).isDirectory() && (await shell.openPath(auditFolder)) === '';
+      } catch { return false; }
+    }
+    return false;
+  });
+  async function addFiles(paths, source) {
+    const files = await library.add(paths);
+    record('files.import', {source,count:paths.length,rows:files.length,ok:files.length === paths.length});
+    return files;
   }
   handle('open-files', async (withCount) => {
     const empty = withCount ? { files: [], selected: 0 } : [];
@@ -394,14 +495,14 @@ async function start() {
     try {
       const chosen = await chooseFiles(owner);
       if (owner !== desk || !alive(owner) || !chosen.length) return empty;
-      const files = await library.add(chosen);
+      const files = await addFiles(chosen,'picker');
       // Count skipped files without handing the renderer their paths.
       return withCount ? { files, selected: chosen.length } : files;
     } finally {
       choosing = false;
     }
   });
-  handle('dropped', (files) => (Array.isArray(files) ? library.add(files) : []));
+  handle('dropped', (files) => (Array.isArray(files) ? addFiles(files,'drop') : []));
   handle('setup', async () => {
     if (setupOpen) return false;
     setupOpen = true;
@@ -412,8 +513,24 @@ async function start() {
     }
   });
   handle('load', library.load);
-  handle('reveal-item', (listId,rowId)=>library.reveal(listId,rowId,revealFile));
-  handle('save', library.save);
+  handle('reveal-item', async (listId,rowId) => {
+    const outcome = await library.reveal(listId,rowId,revealFile);
+    record('files.reveal', {listId,rowId,outcome,ok:outcome === 'shown'});
+    return outcome;
+  });
+  let saved = {};
+  handle('save', async value => {
+    const ok = await library.save(value);
+    // The desk also saves after each overlay keystroke. Only journal changes
+    // in active playlist, membership counts or save outcome here.
+    const lists = Array.isArray(value?.lists) ? value.lists : [];
+    const listId = value?.activeId, count = lists.length, rows = lists.find(l => l?.id === listId)?.rows?.length;
+    if (saved.ok !== ok || saved.listId !== listId || saved.count !== count || saved.rows !== rows) {
+      saved = {ok,listId,count,rows};
+      record('playlist.save', saved);
+    }
+    return ok;
+  });
   handle('playlist-storage', async (action,id) => {
     const snapshot = () => ({ ...playlists.status(), readError:library.readError });
     if (action === 'status') return snapshot();
@@ -440,6 +557,7 @@ async function start() {
         if (!idle()) return {busy:true};
         recovering = true;
         await playlists.recover(id,idle);
+        record('playlist.recover', {source:id === 'external' ? 'external' : 'local',ok:true});
         app.relaunch();
         void exit();
         return {restarting:true};
@@ -450,11 +568,12 @@ async function start() {
         if (!idle()) return {busy:true};
         await playlists.select(result.filePaths[0]);
       } else await playlists.select(null);
+      record('playlist.storage', {action,ok:true});
       return snapshot();
     } finally { choosing = false; if (!exiting) recovering = false; }
   });
   handle('output', output);
-  handle('command', send);
+  handle('command', input => send(input));
   handle('schedule', (payload) => (payload === undefined ? scheduler.snapshot() : scheduler.configure(payload)));
   handle('training', () => training);
   handle('studio-sync', studio.request);
@@ -504,18 +623,24 @@ async function start() {
       ? link(action, params)
       : { ok: false, error: 'الإجراء غير متاح.' },
   );
-  handle('cache', (payload) =>
-    training && payload?.action === 'fetch'
+  handle('cache', async (payload) => {
+    const result = training && payload?.action === 'fetch'
       ? { ok: false, error: 'تنزيل المواد غير متاح في التدريب.' }
-      : cache.request(payload),
-  );
+      : await cache.request(payload);
+    if (['fetch','prepare','cancel'].includes(payload?.action))
+      record('files.cache', {action:payload.action,id:payload.id,ok:result.ok});
+    return result;
+  });
   handle('transport', async (payload) => {
     if (training && payload?.action === 'inspect') {
       const { ffmpeg } = await transport.request(payload);
       return { ffmpeg, ndi: false, srt: false, devices: [] };
     }
-    if (training && payload?.action === 'start' && payload?.mode !== 'test')
+    if (training && payload?.action === 'start' && payload?.mode !== 'test') {
+      const mode = ['ndi','ndiTest','srt','decklink'].includes(payload.mode) ? payload.mode : 'unknown';
+      record('transport.rejected', {mode,reason:'training'});
       return { state: 'error', message: 'الإرسال الخارجي معطّل في التدريب.' };
+    }
     return transport.request(payload);
   });
   ipcMain.on('desk-subscribe', (event, channel) => {
@@ -531,6 +656,7 @@ async function start() {
   });
   ipcMain.on('engine-report', (event, snapshot) => {
     if (!trusted(engine, event, 'output.html') || typeof snapshot?.state !== 'string') return;
+    if (!exiting) recordChanges(record, lastReport, snapshot);
     lastReport = snapshot;
     studio.report(snapshot);
     publish('report', snapshot);

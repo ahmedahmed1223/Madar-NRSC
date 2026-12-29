@@ -318,6 +318,12 @@ export function cleanCommand(cmd,library) {
     case 'clearCue': case 'pause': case 'resume': case 'stop': return {type};
     case 'exitRange': return rangeId(cmd.id) && Number.isSafeInteger(cmd.pass) && cmd.pass > 0
       ? {type,id:cmd.id,pass:cmd.pass} : null;
+    case 'trimLive': {
+      const {id,take,expectedOut,outSec,requestId} = cmd;
+      return short(id) && id.trim() && short(requestId) && requestId.trim() &&
+        Number.isSafeInteger(take) && take > 0 && Number.isFinite(expectedOut) && expectedOut > 0 &&
+        Number.isFinite(outSec) && outSec > 0 ? {type,id,take,expectedOut,outSec,requestId} : null;
+    }
     case 'mute': return typeof cmd.value === 'boolean' ? {type,value:cmd.value} : null;
     case 'autoTake': return typeof cmd.enabled === 'boolean' && short(cmd.cueToken) && cmd.cueToken
       ? {type,enabled:cmd.enabled,cueToken:cmd.cueToken} : null;
@@ -326,7 +332,10 @@ export function cleanCommand(cmd,library) {
     case 'following': return validateRows(cmd.rows) ? {type,rows:cmd.rows} : null;
     case 'switch': case 'cue':
       return validRow(cmd.row) && validateRows(cmd.following,cmd.row) ? {
-        type,row:cmd.row,following:cmd.following,...(type==='switch' && cmd.protect===true ? {protect:true} : {}),
+        type,row:cmd.row,following:cmd.following,
+        // The scheduler supplies a policy even for unprotected cuts. Manual
+        // switches omit it. Keep that distinction for the engine's trim guard.
+        ...(type==='switch' && typeof cmd.protect==='boolean' ? {protect:cmd.protect} : {}),
       } : null;
     case 'mix': return gain(cmd.mainGain) && gain(cmd.bedGain) ? {type,mainGain:cmd.mainGain,bedGain:cmd.bedGain} : null;
     case 'bed': return cmd.src === '' || library.kind(cmd.src) === 'audio' ? {type,src:cmd.src} : null;

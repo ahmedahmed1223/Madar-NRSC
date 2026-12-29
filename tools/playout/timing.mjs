@@ -2,6 +2,20 @@ import { length, playable, scheduledItems, loopIndex } from './model.mjs';
 
 const millis = seconds => Math.round(seconds * 1000);
 
+// The engine may trim one TAKE or extend a still beyond its saved duration.
+// Only the current occurrence uses these marks. A replay, the next loop pass
+// and a pinned schedule must all keep their original clips.
+function liveWindow(row, stage, now) {
+  const {currentIn:inSec=row.inSec, currentOut:outSec=row.outSec}=stage;
+  const override = Number.isFinite(inSec) && Number.isFinite(outSec) && inSec >= 0 && outSec > inSec &&
+    (inSec !== row.inSec || outSec !== row.outSec);
+  const item = override ? {...row,inSec,outSec,duration:Math.max(row.duration,outSec)} : row;
+  const position = Math.max(item.inSec,Math.min(item.outSec,stage.position));
+  const at = now + millis(item.outSec-position);
+  // Anchor on the same rounded OUT for the desk clock and rundown timing.
+  return {item,at,start:at-millis(length(item))};
+}
+
 // The scheduler publishes pending IDs, not the linked media. Resolve the exact
 // snapshot with the same pin, disabled-row and trim checks used when arming.
 function scheduledRun(state, event) {
@@ -104,9 +118,8 @@ export function rundownTiming({state,stage={},plan,now,list,previewId}) {
   } else if (stage.state === 'playing') {
     busyUntil = Infinity;
     if (current && Number.isFinite(stage.position)) {
-      const {item,source} = current;
-      const position = Math.max(item.inSec, Math.min(item.outSec,stage.position));
-      const start = now - millis(position-item.inSec);
+      const {source} = current;
+      const {item,start} = liveWindow(current.item,stage,now);
       const rule = stage.currentEnd || (stage.scheduledTail ? 'hold' : item.end);
       trace(source,[item],0,start,'live',rule);
       if (stage.currentRange && !stage.currentRange.exiting && stage.currentRange.count!==stage.currentRange.pass)
@@ -126,7 +139,7 @@ export function rundownTiming({state,stage={},plan,now,list,previewId}) {
         busyUntil = Infinity;
       }
     }
-  } else if (!plan?.armed && previewId) {
+  } else if (stage.state==='idle' && !plan?.armed && previewId) {
     const index = list.rows.findIndex(r=>r.id===previewId);
     if (index >= 0) trace(list,list.rows,index,now,'manual');
   }
@@ -151,7 +164,7 @@ function forecast(state, stage, selected, now) {
     ?.rows.find(row => row.id === stage.currentId);
   if (!current || !Number.isFinite(current.outSec)) return { mode:'manual' };
   if ((stage.currentEnd || (!stage.scheduledTail && current.end)) === 'loop') return { mode:'loop' };
-  const at = now + millis(Math.max(0, current.outSec - Math.max(current.inSec,stage.position)));
+  const {at} = liveWindow(current,stage,now);
   const finish = { mode:'finish', at, id:current.id };
   if (!selected || selected === current.id || !stage.autoTake || stage.cueState !== 'ready') return finish;
   const list = state.lists.find(source => source.rows.some(row => row.id === stage.cueId));

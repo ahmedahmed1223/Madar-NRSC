@@ -28,7 +28,7 @@ export default async function exercise({desk,dir}) {
   await click('#emptyLocal');
   await until('document.querySelectorAll("#rows tr").length===3',26000);
   await until('document.querySelectorAll("#rows .status.ready").length===3');
-  await click('#trim');
+  await click('#itemEdit');
   await run('document.querySelector("#rowName").value="افتتاح النشرة · عنوان تجريبي";document.querySelector("#inPoint").value="0.25";');
   await click('#editor .primary');
   await run('const s=document.querySelector("#rows select");s.value="loop";s.dispatchEvent(new Event("change",{bubbles:true}));');

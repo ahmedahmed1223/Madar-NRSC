@@ -59,7 +59,7 @@ test('Arabic and English operator messages and labels cover workspace and native
   assert.equal(t('المعاينة يمينًا · على الهواء يسارًا'),'On Air left · Preview right');
   assert.equal(t('المعاينة يسارًا · على الهواء يمينًا'),'Preview left · On Air right');
   const missing=[];
-  for (const file of ['desk.mjs','columns.mjs','desktopWindow.mjs','index.html']) {
+  for (const file of ['desk.mjs','columns.mjs','rangeControls.mjs','trim.mjs','desktopWindow.mjs','index.html']) {
     const src=await readFile(new URL(file,import.meta.url),'utf8');
     const strings=file.endsWith('.html')
       ? [...src.matchAll(/>([^<>]+)</g), ...src.matchAll(/(?:title|alt|aria-label|placeholder)="([^"]+)"/g)]

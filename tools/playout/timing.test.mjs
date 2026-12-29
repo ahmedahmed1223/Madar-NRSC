@@ -96,6 +96,72 @@ const scheduled = (list, start, end, at, policy='cut') => ({
 });
 const armed = (...events) => ({armed:true,events:events.map(({id,listId,at,policy})=>({id,listId,at,policy}))});
 
+test('live trim adjusts the current IN, OUT, AUTO start and finish without changing the saved playlist',()=>{
+  const snapshot=structuredClone(state);
+  const live={...stage,currentIn:8,currentOut:12};
+  const result=rundown({stage:live});
+  assert.deepEqual(result.rows.get('a'),{mode:'live',start:now-2000,end:now+2000});
+  assert.equal(result.rows.get('b').start,now+2000);
+  assert.equal(result.finish,now+22000);
+  assert.deepEqual(timing({stage:live,selected:'a'}),{mode:'finish',id:'a',at:now+2000});
+  assert.deepEqual(timing({stage:live}),{mode:'start',id:'c',at:now+12000});
+  assert.equal(timing({stage:{...live,autoTake:false}}).at,now+2000);
+  assert.deepEqual(state,snapshot);
+  assert.equal(rundown().finish,now+25000);
+  for (const invalid of [{currentIn:12,currentOut:12},{currentIn:-1,currentOut:13},{currentIn:7,currentOut:Infinity}]) {
+    assert.deepEqual(timing({stage:{...stage,...invalid},selected:'a'}),finish);
+  }
+});
+
+test('live trim extending an image applies once, even across another pass of the same saved range',()=>{
+  const state=listWith(item('a',{kind:'image',duration:10,inSec:0,outSec:10}),item('b'),item('c'));
+  const list=state.lists[0], range={id:'R',pass:1,count:2,size:2};
+  list.loops=[{id:'R',rowIds:['a','b'],count:2,after:'next'}];
+  const live={...stage,position:4,currentIn:0,currentOut:17,currentEnd:'next',
+    currentRange:{...range,index:0},cueRange:{...range,index:1}};
+  const result=rundown({state,stage:live});
+  assert.deepEqual(result.rows.get('a'),{mode:'live',start:now-4000,end:now+13000});
+  assert.equal(result.rows.get('c').start,now+43000);
+  assert.equal(timing({state,stage:live}).at,now+43000);
+  assert.equal(result.finish,now+53000);
+  assert.deepEqual([list.rows[0].duration,list.rows[0].outSec],[10,10]);
+  assert.equal(rundown({state,stage:{state:'idle'},previewId:'a'}).finish,now+50000);
+});
+
+test('live trim respects armed cuts, pinned marks and the actual remaining time at a protected event',()=>{
+  const state=listWith(item('a'),item('b'),item('c'));
+  const list=state.lists[0], event=scheduled(list,'c','c',now+7000);
+  state.events.push(event);
+  const live={...stage,currentIn:2,currentOut:21,cueAuto:true};
+  const plan=armed(event);
+  const result=rundown({state,stage:live,plan});
+  assert.equal(result.rows.get('a').end,event.at);
+  assert.deepEqual(result.rows.get('b'),{mode:'manual'});
+  assert.equal(result.finish,event.at+10000);
+  assert.deepEqual(timing({state,stage:live,plan,selected:'a'}),{mode:'cut',at:event.at,id:'c'});
+  const protectedPlan=armed({...event,policy:'protect'});
+  const waiting=rundown({state,stage:{...live,autoTake:false},plan:protectedPlan});
+  assert.deepEqual(waiting.rows.get('c'),{mode:'manual'});
+  const ready=rundown({state,stage:{...live,autoTake:false,currentOut:12},plan:protectedPlan});
+  assert.equal(ready.rows.get('c').start,event.at);
+  const pin=scheduled(list,'a','b',now+20000);
+  state.events.push(pin);
+  const frozen=rundown({state,stage:{...live,scheduledTail:true,scheduledId:pin.id,currentEnd:'next'}});
+  assert.equal(frozen.rows.get('b').start,now+11000);
+  assert.deepEqual(frozen.rows.get('c'),{mode:'manual'});
+  assert.deepEqual(pin.cuts,[['a',5,15],['b',5,15]]);
+});
+
+test('live trim never predicts an automatic transition while paused or holding the last frame',()=>{
+  for (const mode of ['paused','held']) {
+    const live={...stage,state:mode,currentIn:8,currentOut:12,position:mode==='held'?12:10};
+    const result=rundown({stage:live,previewId:'a'});
+    assert.equal(result.finish,undefined);
+    assert.deepEqual(result.rows.get('b'),{mode:'manual'});
+    assert.deepEqual(timing({stage:live}),{mode:mode==='held'?'manual':'paused'});
+  }
+});
+
 test('rundown: no imaginary TAKE, explicitly preview from a selected starting row, show midnight',()=>{
   const stage={state:'idle'};
   const stopped=rundown({stage});

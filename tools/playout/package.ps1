@@ -14,7 +14,7 @@ if (!$Version) { $Version = (Get-Content -Raw -LiteralPath (Join-Path $repo 'pac
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Use a new output directory' }
 $files = @('main.mjs','desktop.mjs','desktopWindow.mjs','preload.cjs','engine-preload.cjs','playout.ico',
-    'avi.mjs','aviSource.mjs','timing.mjs','playlistStorage.mjs','columns.mjs','rangeControls.mjs',
+    'avi.mjs','aviSource.mjs','timing.mjs','playlistStorage.mjs','columns.mjs','rangeControls.mjs','trim.mjs','trim.css','audit.mjs',
     'index.html','desk.mjs','model.mjs','desk.css','icons.mjs','output.html','output.mjs','output.css',
     'automation.mjs','madar.mjs','cache.mjs','ffmpeg.mjs','transport.mjs','graphicsLink.mjs','rundown.mjs','language.mjs','english.mjs','layouts.mjs','studioSync.mjs')
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'output-stream.mjs')) { $files += 'output-stream.mjs' }

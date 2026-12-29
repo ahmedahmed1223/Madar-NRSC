@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { freshState } from './model.mjs';
 
-async function openDesk(t, kind = 'image', overrides = []) {
+async function openDesk(t, kind = 'image', overrides = [], withFonts = false) {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -14,6 +14,11 @@ async function openDesk(t, kind = 'image', overrides = []) {
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
     const path = new URL(route.request().url()).pathname.slice(1);
+    const font=withFonts && /^assets\/ibm-(400|600)\.woff2$/.exec(path);
+    if (font) return route.fulfill({
+      contentType:'font/woff2',
+      body:await readFile(new URL('../../node_modules/@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-arabic-'+font[1]+'-normal.woff2',import.meta.url)),
+    });
     if (!/^[\w-]+\.(html|css|mjs)$/.test(path)) return route.abort();
     await route.fulfill({
       contentType: path.endsWith('.mjs') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html',
@@ -823,6 +828,73 @@ test('partial selection, decode error and timeout are distinct. Transcode is man
   assert.deepEqual(errors, []);
 });
 
+test('CUE accents follow the engine, preserve selection and stay distinct from ON AIR at 24px', async t => {
+  const {page,errors}=await openDesk(t,'image',[
+    {title:'افتتاح النشرة'}, {title:'تقرير المراسل'}, {title:'حالة الطقس'}, {title:'News break'},
+  ],true);
+  await page.setViewportSize({width:1050,height:650});
+  const cue=page.locator('#rows tr[data-id=same]');
+  const report=(cueState,autoTake=false,cueId='same')=>page.evaluate(s=>window.emit({
+    state:'playing',currentId:'first',position:1,...s,
+  }),{cueId,cueState,autoTake,cueAuto:autoTake,cueToken:cueState==='ready'?'prepared':null});
+  await cue.locator('[data-field=title]').click();
+  await page.locator('#rows tr[data-id=other] [data-field=title]').click({modifiers:['Control']});
+  for (const lang of ['ar','en']) {
+    if (lang==='en') await page.locator('#language').click();
+    for (const theme of ['night','day']) {
+      if (await page.locator('html').getAttribute('data-theme')!==theme) await page.locator('#theme').click();
+      const badges=new Set();
+      for (const state of ['loading','ready','auto','error']) {
+        const expected=state==='auto'?'ready':state;
+        await report(expected,state==='auto');
+        assert.equal(await cue.getAttribute('data-cue'),expected);
+        assert.match(await cue.getAttribute('aria-description'),/CUE/);
+        assert.equal(await page.locator('#rows tr.batch[aria-selected=true]').count(),2);
+        assert.equal(await page.locator('#rows tr.running:not([data-cue]) .status').textContent(),'ON AIR');
+        if (expected==='ready') assert.equal(await cue.locator('.status').textContent(),state==='auto'?'CUE → AUTO':'CUE');
+        const style=await cue.evaluate(row=>{
+          const badge=row.querySelector('.status'), live=document.querySelector('#rows .running');
+          return {
+            badge:getComputedStyle(badge).backgroundColor, text:getComputedStyle(badge).color,
+            fill:getComputedStyle(row).backgroundColor, live:getComputedStyle(live).backgroundColor,
+            height:row.offsetHeight, clipped:badge.scrollWidth>badge.clientWidth,
+          };
+        });
+        assert.equal(style.height,24);
+        assert.equal(style.clipped,false,lang+' '+state);
+        assert.notEqual(style.live,style.fill);
+        assert.notEqual(style.text,style.badge);
+        badges.add(style.badge);
+        if (process.env.MADAR_CUE_SNAPSHOTS) await page.locator('#grid').screenshot({
+          path:'artifacts/studio1060/cue/'+lang+'-'+theme+'-'+state+'.png',
+        });
+        assert.deepEqual(await cue.evaluate(row=>{
+          const th=document.querySelector('#grid th[data-field=status]'), badge=row.querySelector('.status');
+          const overflow=[];
+          th.style.width='82px';
+          for (const density of ['studio','normal']) {
+            document.documentElement.dataset.density=density;
+            if (badge.scrollWidth>badge.clientWidth) overflow.push(density);
+          }
+          document.documentElement.dataset.density='studio';
+          th.style.width='';
+          return overflow;
+        }),[],lang+' '+state+' at minimum width');
+      }
+      assert.equal(badges.size,3);
+      assert.match(await cue.evaluate(row=>{
+        row.querySelector('[data-field=status]').hidden=true;
+        return getComputedStyle(row.querySelector('[data-field=title] i'),'::before').content;
+      }),/CUE !/);
+    }
+  }
+  await report('ready',false,'first');
+  assert.equal(await page.locator('#rows tr[data-cue]').count(),0,'playing the same item keeps ON AIR precedence');
+  await report('empty',false,null);
+  assert.equal(await page.locator('#rows tr[data-cue]').count(),0);
+  assert.deepEqual(errors,[]);
+});
+
 test('manual CUE locks AUTO and TAKE until a new preparation or rejection', async t => {
   const { page, errors } = await openDesk(t);
   const report = changes => page.evaluate(changes => window.emit({
@@ -878,4 +950,196 @@ test('manual CUE locks AUTO and TAKE until a new preparation or rejection', asyn
   assert.deepEqual(await locks(), [true,false], 'new scheduled cue uses normal engine restrictions');
   assert.ok((await page.evaluate(() => window.sent.slice(2))).every(c => c.type === 'cue'));
   assert.deepEqual(errors, []);
+});
+
+async function openTrimDesk(t) {
+  const desk=await openDesk(t,'video');
+  const {page}=desk;
+  page.setDefaultTimeout(6000);
+  // The controller uses an independent PVW decoder. Simulate its clock and
+  // transport only, keeping the real trim UI, pointer events and IPC boundary.
+  await page.locator('#preview').evaluate(video=>{
+    video.removeAttribute('src');
+    video.load();
+    let paused=true, position=0;
+    Object.defineProperties(video,{
+      src:{set(){}}, duration:{value:10}, readyState:{value:4}, error:{value:null},
+      currentTime:{get:()=>position,set:value=>{position=value;}},
+      paused:{get:()=>paused},
+      play:{value:async()=>{paused=false; video.dispatchEvent(new Event('play'));}},
+      pause:{value:()=>{paused=true; video.dispatchEvent(new Event('pause'));}},
+    });
+  });
+  const report=changes=>page.evaluate(diff=>window.emit({
+    state:'playing',currentId:'first',studioTake:3,mayTrimLive:true,currentIn:0,currentOut:10,position:2,...diff,
+  }),changes);
+  return {...desk,report};
+}
+
+test('inline trim: pointer marks, preview rates and numeric edits save just the selected clip without cueing it',async t=>{
+  const {page,errors}=await openTrimDesk(t);
+  const at=id=>page.locator('#'+id);
+  assert.equal(await at('trimPanel').isHidden(),true);
+  await at('trim').click();
+  assert.equal(await at('trimPanel').isVisible(),true);
+  assert.equal(await page.locator('dialog[open]').count(),0);
+  for (const [width,height] of [[900,580],[1366,768]]) {
+    await page.setViewportSize({width,height});
+    assert.ok(await at('trimPanel').evaluate(el=>el.scrollWidth<=el.clientWidth+1),String(width));
+    for (const id of ['cutRail','cutApply','cutCancel']) {
+      const box=await at(id).boundingBox();
+      assert.ok(box && box.x>=-1 && box.y>=-1 && box.x+box.width<=width+1 && box.y+box.height<=height+1,id+' '+width);
+    }
+  }
+  for (const rate of ['2','4']) {
+    await at('cutRate').selectOption(rate);
+    assert.equal(await at('preview').evaluate(video=>video.playbackRate),Number(rate));
+  }
+  const rail=await at('cutRail').boundingBox();
+  for (const [mark,seconds] of [['In',2],['Out',8]]) {
+    const handle=await at('cutHandle'+mark).boundingBox();
+    await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);
+    await page.mouse.down();
+    await page.mouse.move(rail.x+rail.width*seconds/10,rail.y+rail.height/2,{steps:6});
+    await page.mouse.up();
+    const value=Number(await at('cut'+mark).inputValue());
+    assert.ok(Math.abs(value-seconds)<0.25,mark+' dragged to '+value);
+  }
+  await at('cutIn').fill('1.2');
+  await at('cutOut').fill('8.4');
+  await at('cutOut').blur();
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  await at('cutApply').click();
+  await page.waitForFunction(()=>window.saved?.lists[0].rows[0].outSec===8.4);
+  assert.equal(await at('trimPanel').isHidden(),true);
+  assert.deepEqual(await page.evaluate(()=>window.saved.lists[0].rows.map(r=>[r.inSec,r.outSec])),[[1.2,8.4],[0,10],[0,10]]);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('inline trim: I, O and Space target the preview while another clip is running, Escape and Cancel discard marks',async t=>{
+  const {page,report,errors}=await openTrimDesk(t);
+  await report({currentId:'other'});
+  const saves=await page.evaluate(()=>window.saves||0);
+  await page.locator('#trim').click();
+  await page.locator('#cutHead').focus();
+  for (const [key,mark,seconds] of [['KeyI','In',2],['KeyO','Out',7]]) {
+    await page.locator('#preview').evaluate((video,value)=>{
+      video.currentTime=value;
+      video.dispatchEvent(new Event('timeupdate'));
+    },seconds);
+    await page.keyboard.press(key);
+    assert.equal(Number(await page.locator('#cut'+mark).inputValue()),seconds);
+  }
+  for (const paused of [false,true]) {
+    await page.keyboard.press('Space');
+    assert.equal(await page.locator('#preview').evaluate(video=>video.paused),paused);
+  }
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#trimPanel').isHidden(),true);
+  await page.locator('#trim').click();
+  assert.equal(Number(await page.locator('#cutIn').inputValue()),0);
+  assert.equal(Number(await page.locator('#cutOut').inputValue()),10);
+  await page.locator('#cutOut').fill('6');
+  await page.locator('#cutCancel').click();
+  assert.equal(await page.locator('#trimPanel').isHidden(),true);
+  assert.equal(await page.evaluate(()=>window.saves||0),saves);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('inline trim: live OUT is an explicit per-take request, closes on matching confirmation and never saves the list',async t=>{
+  const {page,report,errors}=await openTrimDesk(t);
+  await report({});
+  const snapshot=()=>page.evaluate(()=>({saves:window.saves||0,rows:window.saved?.lists[0].rows}));
+  const before=await snapshot();
+  await page.locator('#trimLive').click();
+  const panel=page.locator('#trimPanel'), apply=page.locator('#cutApply');
+  const start=page.locator('#cutIn'), end=page.locator('#cutOut');
+  assert.ok(await start.isHidden() || !await start.isEditable());
+  await end.fill('2.4');
+  await end.blur();
+  assert.equal(await apply.isDisabled(),true);
+  await end.fill('6');
+  await end.blur();
+  assert.equal(await apply.isEnabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  await apply.click();
+  const commands=await page.evaluate(()=>window.sent);
+  const requestId=commands[0]?.requestId;
+  assert.ok(typeof requestId==='string' && requestId.trim());
+  assert.deepEqual(commands,[{type:'trimLive',id:'first',take:3,expectedOut:10,outSec:6,requestId}]);
+  assert.equal(await panel.isVisible(),true);
+  assert.equal(await apply.isDisabled(),true);
+  await report({trimResult:{ok:true,requestId:'different-operation'}});
+  assert.equal(await panel.isVisible(),true);
+  await report({currentOut:6,trimResult:{ok:true,requestId}});
+  await panel.waitFor({state:'hidden'});
+  assert.deepEqual(await snapshot(),before);
+  assert.deepEqual(await page.evaluate(()=>window.sent),commands);
+  assert.deepEqual(errors,[]);
+});
+
+test('inline trim: advancing within half a second, changed TAKE or changed OUT block stale live requests',async t=>{
+  const {page,report,errors}=await openTrimDesk(t);
+  for (const change of [{position:5.6},{studioTake:4},{currentOut:9}]) {
+    await report({});
+    await page.locator('#trimLive').click();
+    await page.locator('#cutOut').fill('6');
+    await page.locator('#cutOut').blur();
+    assert.equal(await page.locator('#cutApply').isEnabled(),true);
+    await report(change);
+    assert.equal(await page.locator('#cutApply').isDisabled(),true,JSON.stringify(change));
+    await page.locator('#cutCancel').click();
+  }
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('bulletin tabs restore preview and filters, preserve CUE and never take or arm automatically',async t=>{
+  const {page,report,errors}=await openTrimDesk(t);
+  await report({cueId:'same',cueState:'ready',cueToken:'station',cueAuto:true,autoTake:true});
+  await page.locator('#rows tr:last-child td[data-field=title]').click();
+  await page.locator('#query').fill('other');
+  await page.locator('#preview').evaluate(el=>el.currentTime=3.25);
+  await page.locator('#addBulletin').click();
+  await page.locator('#name').fill('نشرة يدوية');
+  await page.locator('#listForm .primary').click();
+  const tabs=page.getByRole('tab');
+  assert.equal(await tabs.count(),2);
+  assert.match(await tabs.first().innerText(),/PGM/);
+  assert.match(await tabs.first().innerText(),/CUE/);
+  assert.equal(await page.locator('#query').inputValue(),'');
+  assert.equal(await page.locator('#rows tr').count(),0);
+  assert.equal(await page.locator('#take').isEnabled(),true);
+  await tabs.first().click();
+  assert.equal(await page.locator('#query').inputValue(),'other');
+  assert.equal(await page.locator('#rows tr[aria-selected=true]').getAttribute('data-id'),'other');
+  assert.equal(await page.locator('#preview').evaluate(el=>el.currentTime),3.25);
+  await tabs.first().press('ArrowLeft');
+  assert.equal(await tabs.last().getAttribute('aria-selected'),'true');
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  await page.addInitScript(saved=>{ window.saved=saved; },await page.evaluate(()=>window.saved));
+  await page.reload();
+  await page.waitForSelector('html[data-ready=true]');
+  assert.equal(await tabs.count(),2);
+  assert.match(await tabs.last().innerText(),/نشرة يدوية/);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('stable repeated program reports preserve the monitor controls and list nodes',async t=>{
+  const {page,errors}=await openDesk(t);
+  const result=await page.evaluate(()=>{
+    const s={state:'playing',currentId:'first',currentIn:0,currentOut:10,position:2,
+      cueId:'same',cueState:'ready',cueToken:'stable',studioTake:1,muted:true};
+    window.emit(s);
+    const keep=['#rows tr','#pause svg','#mute svg','#listTabs button','#ready','#current','#pgmFlag','#pgmStatus'];
+    const nodes=keep.map(k=>document.querySelector(k).firstChild);
+    for (let i=0;i<1000;i++) window.emit({...s,position:2+i*.001});
+    return {preserved:keep.every((k,i)=>document.querySelector(k).firstChild===nodes[i]),
+      remaining:document.getElementById('remaining').textContent,sent:window.sent};
+  });
+  assert.deepEqual(result,{preserved:true,remaining:'00:07.0',sent:[]});
+  assert.deepEqual(errors,[]);
 });

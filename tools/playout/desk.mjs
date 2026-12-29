@@ -2,6 +2,7 @@ import { t, setLanguage, localizeShell } from './language.mjs';
 import { factory, resolveLayout, rowHeights, sameLayout, validateLayouts } from './layouts.mjs';
 import { setupColumns } from './columns.mjs';
 import { setupRanges } from './rangeControls.mjs';
+import { setupTrim } from './trim.mjs';
 import { icons } from './icons.mjs';
 import { parseRundown } from './rundown.mjs';
 import { attachAvi, inspectAvi } from './avi.mjs';
@@ -176,6 +177,14 @@ let seen = 0,
   output = { state: 'off' };
 const active = () => state.lists.find((l) => l.id === state.activeId);
 const row = (id) => findRow(state, id);
+function setText(el,value) {
+  if (el.textContent!==value) el.textContent=value;
+}
+function setGlyph(el,name) {
+  if (el.dataset.glyph===name) return;
+  el.dataset.glyph=name;
+  el.innerHTML=icon(name);
+}
 const selectedRow = () => active().rows.find((r) => r.id === selected);
 const itemTags = [
   { key: 'group', label: () => t('المجموعة') },
@@ -279,6 +288,10 @@ function log(text) {
   state.log.length = Math.min(state.log.length, 300);
   persist();
 }
+function audit(kind,id,details={}) {
+  // Log user decisions only, not editor contents, filenames or clock ticks.
+  api.audit?.('event',{kind,id,...details})?.catch?.(()=>{});
+}
 async function command(cmd) {
   if (!(await api.command(cmd))) say(t('تعذّر تنفيذ الأمر. تحقق من الملف وجاهزية المحرّك.'));
 }
@@ -381,7 +394,7 @@ for (const [id,target] of Object.entries(findTargets)) {
     clearLocate=setTimeout(()=>el.classList.remove('located'),1600);
   };
 }
-const renderLoopTools=setupRanges({active,selectedRow,selectedBatch,clearBatch,
+const renderLoopTools=setupRanges({active,selectedRow,selectedBatch,clearBatch,audit,
   stage:()=>stage,option,dialog,problem,modal,command,say,choose,change,
   busy:list=>list!==active() || importing || !!job || requestingPlan || heldList() || loopBusy(list) ||
     stage.taking || list.rows.some(itemReserved)});
@@ -458,8 +471,49 @@ function renderItemTools() {
     $(id).disabled = batch.length ? !batchOrder(step) : busy || !canMove(index, index + step);
   }
 }
+const tabViews=new WeakMap();
+const tabStrip=$('listTabs');
+const tabTitle=list=>list.defaultName?t('قائمة البث'):list.title;
+function renderTabs() {
+  const lists=state.lists;
+  const items=tabStrip.children;
+  // Keep the same controls under the pointer while the running item changes.
+  const refresh=items.length!==lists.length || lists.some((list,i)=>
+    items[i].dataset.list!==list.id || items[i].title!==tabTitle(list) || items[i].lang!==language);
+  if (refresh) {
+    $('lists').innerHTML=lists.map(l=>option(l.id,l.defaultName?t('قائمة التشغيل ')+'1':l.title)).join('');
+    tabStrip.innerHTML=lists.map(list=>'<button role="tab" lang="'+language+'" aria-controls="list" data-list="'+
+      esc(list.id)+'" title="'+esc(tabTitle(list))+'">'+icon(list.bulletin?'ListVideo':'RadioTower')+
+      '<span dir="auto" class="clip">'+esc(tabTitle(list))+'</span><b dir="ltr" hidden>PGM</b><b dir="ltr" hidden>CUE</b></button>').join('');
+  }
+  $('lists').value=state.activeId;
+  for (const [i,list] of lists.entries()) {
+    const tab=items[i], on=list.id===state.activeId;
+    const changed=on && tab.getAttribute('aria-selected')!=='true';
+    tab.setAttribute('aria-selected',String(on));
+    tab.tabIndex=on?0:-1;
+    const [pgm,cue]=tab.querySelectorAll('b');
+    pgm.hidden=!stage.currentId || !list.rows.some(r=>r.id===stage.currentId);
+    cue.hidden=!stage.cueId || !list.rows.some(r=>r.id===stage.cueId);
+    if (changed) tab.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  $('tabBar').hidden=view!=='list';
+}
+tabStrip.onclick=e=>{
+  const tab=e.target.closest('[role=tab]');
+  if (tab && tab.dataset.list!==state.activeId) switchList(tab.dataset.list);
+};
+tabStrip.onkeydown=e=>{
+  if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+  e.preventDefault();
+  const n=state.lists.length;
+  const delta=(e.key==='ArrowRight'?1:-1)*(language==='ar'?-1:1);
+  const i=e.key==='Home'?0:e.key==='End'?n-1:(state.lists.indexOf(active())+delta+n)%n;
+  switchList(state.lists[i].id);
+  tabStrip.children[i].focus();
+};
 function render() {
-  $('lists').innerHTML = state.lists.map((l) => option(l.id, l.defaultName ? t('قائمة التشغيل ') + '1' : l.title, l.id === state.activeId)).join('');
+  renderTabs();
   const list = active(), q = hasFilters(), visible = list.rows.filter(matchesSearch);
   $('clearSearch').hidden=!$('query').value;
   $('searchCount').hidden=!q;
@@ -492,6 +546,10 @@ function render() {
     .map((r, position) => {
       const [tone, label] = status(r),
         i = positions?.get(r) ?? position;
+      const cue = r.id === stage.cueId && !live(r) && ['ready','loading','error'].includes(stage.cueState)
+        ? stage.cueState : '';
+      const cueAttrs = cue ? ' data-cue="' + cue + '" aria-description="' +
+        esc(cue === 'ready' ? label : 'CUE · ' + label) + '"' : '';
       const picked = batchIds.has(r.id), edit = locked(r);
       const loop=loops?.get(r.id);
       const up = !multiple && canMove(i, i - 1, loops), down = !multiple && canMove(i, i + 1, loops);
@@ -503,7 +561,7 @@ function render() {
       return (
         '<tr data-id="' +
         esc(r.id) +
-        '" tabindex="0" aria-selected="' +
+        '" tabindex="0"' + cueAttrs + ' aria-selected="' +
         (picked || selected === r.id) +
         '" class="' +
         tone + (picked ? ' batch' : '') +
@@ -524,7 +582,9 @@ function render() {
         '">' +
         label +
         '</span></td>' +
-        [r.inSec, r.outSec, length(r)]
+        (live(r) && Number.isFinite(stage.currentOut)
+          ? [stage.currentIn ?? r.inSec,stage.currentOut,stage.currentOut-(stage.currentIn ?? r.inSec)]
+          : [r.inSec, r.outSec, length(r)])
           .map((t) => {
             const text=Number.isFinite(t) ? duration(t,true) : '—';
             return '<td class="digits'+(text.length>8?' hours':'')+'" title="'+text+'">'+text+'</td>';
@@ -585,7 +645,8 @@ function render() {
   $('logo').innerHTML = options('image', state.overlay.logo, t('دون شعار'));
   const s = selectedRow();
   $('cue').disabled = multiple || !playable(s) || !matchesSearch(s);
-  $('trim').disabled = multiple || !s || !matchesSearch(s) || locked(s);
+  $('trim').disabled = multiple || !s || !matchesSearch(s) || (live(s) ? !stage.mayTrimLive : locked(s));
+  cutter.refresh();
   renderItemTools();
   if (view === 'plan') renderPlan();
   if (view === 'mix') draft();
@@ -604,8 +665,20 @@ function change(list = active()) {
   render();
 }
 const preview = $('preview');
+const cutter=setupTrim({preview,selected:selectedRow,stage:()=>stage,
+  blocked:r=>locked(r) || pendingCue?.id===r.id || requestingPlan || !!batchIds.size,
+  send:cmd=>api.command(cmd),icon,say,
+  save(r,start,end) {
+    unlinkCue(r);
+    r.inSec=start;
+    r.outSec=end;
+    audit('item.trim',r.id,{inSec:start,outSec:end});
+    change();
+    choose(r.id);
+  }});
 let previewStream;
-function choose(id, scroll = false, keepBatch = false) {
+function choose(id, scroll = false, keepBatch = false, restoreTime) {
+  cutter.leave();
   if (!keepBatch) clearBatch();
   previewStream?.abort();
   selected = id;
@@ -627,15 +700,16 @@ function choose(id, scroll = false, keepBatch = false) {
       $('still').src = r.src;
       $('still').hidden = false;
     } else {
+      const start=Number.isFinite(restoreTime)?Math.max(r.inSec,Math.min(r.outSec,restoreTime)):r.inSec;
       if (r.avi) {
         previewStream = new AbortController();
-        attachAvi(preview,r.src,r.avi,r.inSec,previewStream.signal);
+        attachAvi(preview,r.src,r.avi,start,previewStream.signal);
       } else preview.src = r.src;
       preview.hidden = r.kind !== 'video';
-      preview.currentTime = r.inSec;
+      preview.currentTime = start;
       $('scrub').min = r.inSec;
       $('scrub').max = r.outSec;
-      $('scrub').value = r.inSec;
+      $('scrub').value = start;
     }
     $('previewBlank').hidden = r.kind !== 'audio';
   }
@@ -648,6 +722,7 @@ preview.onerror = () => {
   if (preview.getAttribute('src')) say(t('لا يمكن معاينة الملف. راجع ربط المادة أو تهيئتها.'));
 };
 preview.ontimeupdate = () => {
+  if (cutter.active()) return cutter.tickPreview();
   const s = selectedRow();
   if (!s || !preview.getAttribute('src')) return;
   if (preview.currentTime >= s.outSec) preview.pause();
@@ -655,19 +730,21 @@ preview.ontimeupdate = () => {
   $('pvTime').textContent = duration(preview.currentTime-s.inSec, true);
 };
 $('previewPlay').onclick = () => {
+  if (cutter.active()) return cutter.playback();
   if (!preview.paused) return preview.pause();
   if (preview.currentTime >= selectedRow().outSec - 0.01) preview.currentTime = selectedRow().inSec;
   preview.play().catch(() => say(t('تعذّرت قراءة الملف.')));
 };
 $('scrub').oninput = () => {
+  if (cutter.active()) return cutter.seek(Number($('scrub').value));
   preview.currentTime = Number($('scrub').value);
 };
 function cueControls(cue = row(stage.cueId)) {
   const ready = $('ready'), auto = $('autoTake');
   const loaded = !pendingCue && stage.cueState === 'ready' && !!stage.cueToken;
-  ready.textContent = pendingCue ? t('جارٍ التجهيز') + ' · ' + pendingCue.title :
-    cue ? (stage.cueState === 'ready' ? 'CUE' : status(cue)[1]) + ' · ' + cue.title : t('لا توجد مادة مجهّزة');
-  ready.title = ready.textContent;
+  setText(ready,pendingCue ? t('جارٍ التجهيز') + ' · ' + pendingCue.title :
+    cue ? (stage.cueState === 'ready' ? 'CUE' : status(cue)[1]) + ' · ' + cue.title : t('لا توجد مادة مجهّزة'));
+  if (ready.title!==ready.textContent) ready.title = ready.textContent;
   ready.classList.toggle('good', loaded);
   $('take').disabled = !cue || !loaded;
   auto.disabled = !loaded || !stage.mayOverrideEnd;
@@ -682,23 +759,29 @@ function report(s) {
   stage = s;
   const current = row(s.currentId),
     cue = row(s.cueId),
-    time = current ? s.position - current.inSec : 0;
-  $('current').textContent = current?.title || t('لا توجد مادة جارية');
-  $('pgmFlag').textContent = s.state === 'playing' ? 'ON AIR' : 'PGM';
-  $('pgmStatus').textContent = modes[s.state] || t('الاتصال بالمحرّك منقطع');
+    time = current ? s.position - (s.currentIn ?? current.inSec) : 0;
+  const airLength=current ? (s.currentOut ?? current.outSec)-(s.currentIn ?? current.inSec) : 0;
+  cutter.received(s);
+  $('trimLive').hidden=!current || current.kind==='image';
+  $('trimLive').disabled=!s.mayTrimLive || cutter.pending();
+  if (current && selected===s.currentId)
+    $('trim').disabled=!s.mayTrimLive || !!batchIds.size || !matchesSearch(current);
+  setText($('current'),current?.title || t('لا توجد مادة جارية'));
+  setText($('pgmFlag'),s.state === 'playing' ? 'ON AIR' : 'PGM');
+  setText($('pgmStatus'),modes[s.state] || t('الاتصال بالمحرّك منقطع'));
   $('pgm').classList.toggle('active', !!current);
-  const left = current ? Math.max(0,current.outSec-s.position) : 0;
-  $('remaining').textContent = duration(left,true);
+  const left = current ? Math.max(0,(s.currentOut ?? current.outSec)-s.position) : 0;
+  setText($('remaining'),duration(left,true));
   $('remaining').classList.toggle('hours',$('remaining').textContent.length>8);
   $('timeLeftLabel').hidden = !current;
   $('remaining').classList.toggle('warn', !!current && left <= 10 && left > 5);
   $('remaining').classList.toggle('critical', !!current && left <= 5);
-  $('airDuration').textContent = current ? duration(length(current),true) : '—';
-  $('played').value = current ? time / length(current) : 0;
-  $('elapsed').textContent = duration(time, true);
+  setText($('airDuration'),current ? duration(airLength,true) : '—');
+  $('played').value = airLength>0 ? time/airLength : 0;
+  setText($('elapsed'),duration(time, true));
   $('blank').hidden = !!s.thumbnail;
   $('confidence').hidden = !s.thumbnail;
-  if (s.thumbnail) $('confidence').src = s.thumbnail;
+  if (s.thumbnail && before.thumbnail!==s.thumbnail) $('confidence').src = s.thumbnail;
   cueControls(cue);
   for (const [i, name] of ['left', 'right'].entries()) {
     const db = s.meters?.[i] ?? -72;
@@ -706,8 +789,8 @@ function report(s) {
     $(name).title = (i ? 'R ' : 'L ') + (db <= -60 ? '−∞' : db.toFixed(1)) + ' dBFS';
   }
   $('pause').disabled = !['playing', 'paused'].includes(s.state);
-  $('pause').innerHTML = icon(s.state === 'paused' ? 'Play' : 'Pause');
-  $('mute').innerHTML = icon(s.muted ? 'VolumeX' : 'Volume2');
+  setGlyph($('pause'),s.state === 'paused' ? 'Play' : 'Pause');
+  setGlyph($('mute'),s.muted ? 'VolumeX' : 'Volume2');
   $('mute').classList.toggle('hot', s.muted);
   $('mute').title = s.muted ? t('فتح صوت البرنامج') : t('كتم صوت البرنامج');
   $('mute').setAttribute('aria-label', $('mute').title);
@@ -718,7 +801,7 @@ function report(s) {
     $('cgLink').querySelector('span').textContent=s.graphicsLinked?t('فصل الكنترول'):t('ربط الكنترول');
     if(before.graphicsLinked&&!s.graphicsLinked)say(t('فُصلت طبقة كنترول الجرافيك.'));
   }
-  $('overlay').textContent = s.mix?.overlay?.visible ? t('تحديث الشارة') : t('إظهار الشارة');
+  setText($('overlay'),s.mix?.overlay?.visible ? t('تحديث الشارة') : t('إظهار الشارة'));
   if (s.message && s.message !== before.message) say(t(s.message));
   // Follow automatic preparation only when the operator is still looking at
   // the shot just taken. Don't interrupt preview of a different clip or list.
@@ -727,6 +810,7 @@ function report(s) {
     s.cueAuto &&
     s.cueId !== before.cueId &&
     current?.id === selected &&
+    !cutter.active() &&
     !batchIds.size &&
     active().rows.includes(cue) &&
     !modal.open &&
@@ -736,6 +820,7 @@ function report(s) {
     choose(cue.id, true);
   if (
     s.currentId !== before.currentId ||
+    s.currentOut !== before.currentOut ||
     s.state !== before.state ||
     s.cueId !== before.cueId ||
     s.cueState !== before.cueState ||
@@ -934,13 +1019,22 @@ $('itemFilter').onclick = () => {
 };
 $('lists').onchange = () => switchList($('lists').value);
 function switchList(id) {
+  const previous=active(), list=state.lists.find(l=>l.id===id);
+  if (!list || list===previous) return;
+  if (previous) tabViews.set(previous,{selected,tagFilters,query:$('query').value,top:$('list').scrollTop,
+    left:$('list').scrollLeft,time:preview.currentTime,src:selectedRow()?.src});
+  const stored=tabViews.get(list);
   state.activeId = id;
-  tagFilters = {};
-  $('query').value = '';
-  choose(active().rows[0]?.id);
+  tagFilters = stored?.tagFilters || {};
+  $('query').value = stored?.query || '';
+  const target=list.rows.find(r=>r.id===stored?.selected) || list.rows.find(matchesSearch);
+  choose(target?.id,false,false,stored && target?.src===stored.src?stored.time:undefined);
+  $('list').scrollTop=stored?.top || 0;
+  $('list').scrollLeft=stored?.left || 0;
   persist();
 }
 function showView(v) {
+  if (v!==view) cutter.leave();
   view = v;
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === v);
   for (const id of ['list', 'mix', 'plan']) $(id).hidden = id !== v;
@@ -952,16 +1046,19 @@ function showView(v) {
 }
 for (const b of document.querySelectorAll('[data-view]')) b.onclick = () => showView(b.dataset.view);
 $('new').onclick = () => manageList(true);
+$('addBulletin').onclick=()=>manageList(true,true);
 $('editList').onclick = () => manageList(false);
-function manageList(add) {
+function manageList(add,bulletin=false) {
   const list = active();
   dialog(
-    add ? t('قائمة جديدة') : t('إدارة قائمة التشغيل'),
-    '<form class="form" id="listForm"><label>' + t('اسم القائمة') + '<input id="name" maxlength="96" required></label><div class="line">' +
+    add ? (bulletin?t('نشرة جديدة'):t('قائمة جديدة')) : t('إدارة قائمة التشغيل'),
+    '<form class="form" id="listForm"><label>' + t('اسم القائمة') + '<input id="name" maxlength="96" required></label>'+
+      (bulletin?'<small>'+t('يُفتح تبويب مستقل. استخدم CUE ثم TAKE عندما يحين دور النشرة.')+'</small>':'')+'<div class="line">' +
       (!add ? btn('remove', 'Trash2', t('حذف القائمة')) : '') +
       '<span class="spacer"></span><button class="primary">' + t('حفظ') + '</button></div></form>',
   );
-  $('name').value = add ? t('قائمة التشغيل ') + (state.lists.length + 1) : list.title;
+  $('name').value = bulletin?t('نشرة')+' '+(1+state.lists.filter(l=>l.bulletin).length)
+    :add ? t('قائمة التشغيل ') + (state.lists.length + 1) : list.title;
   $('name').select();
   $('listForm').onsubmit = (e) => {
     e.preventDefault();
@@ -969,6 +1066,7 @@ function manageList(add) {
     if (!name) return;
     if (add) {
       const l = freshList(name);
+      if (bulletin) l.bulletin=true;
       state.lists.push(l);
       switchList(l.id);
     } else {
@@ -1081,6 +1179,7 @@ $('localList').onclick = $('emptyRundown').onclick = () => {
       draft = freshList(data.title, data.rows.map(r => ({
         ...r, id: crypto.randomUUID(), src: '', inSec: 0, outSec: r.duration,
       })));
+      draft.bulletin=true;
       review();
     } catch (error) {
       if (here() && input.files[0] === file) problem(t(error.message) || t('تعذّرت قراءة النشرة.'));
@@ -1263,6 +1362,7 @@ function moveBatch(step, insertion, control) {
   const next = batchOrder(step, insertion);
   if (!next) return;
   active().rows = next;
+  audit('batch.move',active().id,{count:batchIds.size});
   change();
   focusSelected();
   if (control && !control.disabled) control.focus({preventScroll:true});
@@ -1272,6 +1372,7 @@ function move(r, to, button) {
   if (batchIds.size || modal.open || !canMove(from, to)) return;
   items.splice(from, 1);
   items.splice(to, 0, r);
+  audit('item.move',r.id,{from,to});
   change();
   const moved = rows.children[to];
   const control = button && moved.querySelector('[data-act="' + button + '"]:enabled');
@@ -1369,6 +1470,7 @@ function changeEnd(r,value) {
   if (!r || locked(r) || loopIndex(active())?.has(r.id) || !Object.hasOwn(endNames,value) || r.end===value) return;
   unlinkCue(r);
   r.end = value;
+  audit('item.end',r.id,{end:value});
   change();
 }
 rows.onchange = (e) => changeEnd(row(e.target.closest('tr')?.dataset.id),e.target.value);
@@ -1421,6 +1523,7 @@ async function runItemAction(r, act, control) {
   if (act === 'edit') editRow(r);
   if (act === 'toggle' && !itemReserved(r) && !loopIndex(active())?.has(r.id)) {
     r.disabled = !r.disabled;
+    audit(r.disabled?'item.disable':'item.enable',r.id);
     change();
     choose(r.id);
   }
@@ -1430,6 +1533,7 @@ function removeRow(r) {
   const list = active(), visible = list.rows.filter(matchesSearch), index = visible.indexOf(r);
   if (index < 0 || itemReserved(r) || loopIndex(list)?.has(r.id)) return;
   list.rows = list.rows.filter((m) => m !== r);
+  audit('item.remove',r.id);
   // A removed first row must never silently retarget a bounded schedule.
   state.events = state.events.filter((e) => e.rowId !== r.id || e.scope === 'single' || e.scope === 'range');
   if (modal.open) modal.close();
@@ -1437,7 +1541,23 @@ function removeRow(r) {
   choose((visible[index + 1] || visible[index - 1])?.id);
   say(t('أزيل الصف من القائمة. بقي الملف على الجهاز.'));
 }
-$('trim').onclick = () => editRow(selectedRow());
+$('trim').onclick=()=>{
+  const item=selectedRow();
+  if (!item || cutter.pending()) return;
+  if (!playable(item) || item.kind==='image') return editRow(item);
+  if (cutter.active()) return $('cutCancel').click();
+  cutter.open(item,live(item));
+};
+$('trimLive').onclick=()=>{
+  const item=row(stage.currentId);
+  if (!item || !stage.mayTrimLive || cutter.pending()) return;
+  const list=state.lists.find(list=>list.rows.includes(item));
+  if (!list) return;
+  if (view!=='list') showView('list');
+  if (active()!==list) switchList(list.id);
+  choose(item.id,true);
+  cutter.open(item,true);
+};
 function editRow(r) {
   if (!r || locked(r)) return;
   const valid = playable(r.disabled ? { ...r, disabled:false } : r),
@@ -1503,6 +1623,7 @@ function editRow(r) {
       if (image) r.duration = end;
     }
     r.title = $('rowName').value.trim();
+    audit('item.edit',r.id,{inSec:r.inSec,outSec:r.outSec});
     for (const { key } of itemTags) {
       const value = $('row-' + key).value.trim();
       if (value) r[key] = value;
@@ -1709,6 +1830,7 @@ function catalog() {
         const chosen = { ...query, id, version };
         submit(event.target, 'rundown', chosen, (data) => {
           const list = importedList(data, chosen);
+          list.bulletin=chosen.kind==='bulletin';
           state.lists.push(list);
           showView('list');
           switchList(list.id);
@@ -2152,19 +2274,80 @@ if (canSync) {
 $('settings').onclick = async () => {
   if (!(await api.setup())) say(t('شغّل MadarSetup.exe من مجلد التطبيق وافحص المتطلبات.'));
 };
-$('logBtn').onclick = () =>
-  dialog(
-    t('آخر عمليات التشغيل'),
-    state.log
-      .map((e) => '<div class="entry"><bdi class="digits">' + dt(e.time) + '</bdi> · ' + esc(e.text) + '</div>')
-      .join('') || t('لم يبدأ التشغيل بعد.'),
-  );
+$('logBtn').onclick = () => {
+  const lines=state.log.map(e=>'<div class="entry"><bdi class="digits">'+dt(e.time)+'</bdi> · '+esc(e.text)+'</div>');
+  dialog(t('آخر عمليات التشغيل'),
+    (api.audit ? '<details id="audit"><summary>'+icon('ShieldCheck')+t('سجل التدقيق')+
+      '<span id="auditStatus"></span></summary><form id="auditForm" class="form">'+
+      '<div class="line"><label>'+t('حجم الملف بالميغابايت')+'<input id="auditSize" type="number" required dir="ltr" min="1" max="100"></label>'+
+      '<label>'+t('مدة الاحتفاظ بالأيام')+'<input id="auditDays" type="number" required dir="ltr" min="1" max="365"></label></div>'+
+      '<label class="auditArchive"><input type="checkbox" id="auditArchive">'+t('أرشفة السجلات السابقة وضغطها')+'</label>'+
+      '<small id="auditHint"></small><small id="auditUsage"></small>'+
+      '<div class="line">'+btn('auditOpen','FolderOpen',t('مجلد السجل'))+btn('auditRotate','RefreshCw',t('أرشفة الآن'))+
+      '<span class="spacer"></span><button class="primary" id="auditSave">'+t('حفظ')+'</button></div></form></details>':'')+
+      (lines.join('') || t('لم يبدأ التشغيل بعد.')));
+  if (!api.audit) return;
+  const panel=$('audit'), form=$('auditForm');
+  const available=()=>modal.open && panel.isConnected;
+  let busy=false, enabled=false;
+  function hint() {
+    $('auditHint').textContent=$('auditArchive').checked
+      ? t('تُحذف ملفات التدقيق القديمة تلقائيًا بعد المدة المحددة، أو عند تجاوز 100 أرشيف أو 512 ميغابايت.')
+      : t('دون الأرشفة يُستبدل ملف التدقيق يوميًا أو عند بلوغ الحجم المحدد. تبقى الأرشيفات السابقة حتى انتهاء مدتها.');
+    $('auditRotate').disabled=busy || !enabled || !$('auditArchive').checked;
+  }
+  async function send(action,data) {
+    if (busy) return;
+    busy=true;
+    for (const input of form.elements) input.disabled=true;
+    try {
+      const info=await api.audit(action,data);
+      if (!available()) return;
+      if (!info) throw Error();
+      if (action==='open') return;
+      if (!Number.isInteger(info.days)) throw Error();
+      enabled=info.archive;
+      if (action!=='rotate') {
+        $('auditSize').value=info.sizeMB;
+        $('auditDays').value=info.days;
+        $('auditArchive').checked=enabled;
+      }
+      const size=n=>(n/1048576).toFixed(2)+' MiB';
+      $('auditStatus').textContent=info.days+' '+t('يوم')+' · '+info.sizeMB+' MiB';
+      $('auditUsage').textContent=t('الملف الجاري')+' '+size(info.bytes)+' · '+t('الأرشيفات')+' '+info.archives+' · '+size(info.archiveBytes);
+      if (info.error || info.dropped) {
+        panel.open=true;
+        problem(t('تحقّق من مساحة السجل وصلاحية الكتابة.')+' '+(info.error||'')+' · '+t('أحداث لم تُحفظ')+' '+info.dropped);
+      } else {
+        problem('');
+        if (action==='configure') $('auditStatus').textContent=t('حُفظت الإعدادات')+' · '+$('auditStatus').textContent;
+      }
+    } catch {
+      if (available()) problem(t('تعذّر الوصول إلى سجل التدقيق المحلي.'));
+    } finally {
+      busy=false;
+      if (available()) {
+        for (const input of form.elements) input.disabled=false;
+        hint();
+      }
+    }
+  }
+  $('auditArchive').onchange=hint;
+  $('auditOpen').onclick=()=>send('open');
+  $('auditRotate').onclick=()=>send('rotate');
+  form.onsubmit=e=>{
+    e.preventDefault();
+    send('configure',{sizeMB:$('auditSize').valueAsNumber,days:$('auditDays').valueAsNumber,archive:$('auditArchive').checked});
+  };
+  send('info');
+};
 $('shortcuts').onclick = () =>
   dialog(
     t('اختصارات لوحة المفاتيح'),
     '<p>' + t('↑ و ↓ لاختيار مادة · Enter لتجهيزها') + '</p><p>' + batchHelp() + '</p><p>' + t('F9 لنقل المادة المجهّزة إلى البرنامج · مسافة لإيقاف مؤقت أو استئناف') + '</p><p>' + t('Ctrl + O لإضافة ملفات · Ctrl + F للبحث · Ctrl + Shift + X لإيقاف الكل وإلغاء الجدولة') + '</p>',
   );
 document.addEventListener('keydown', (e) => {
+  if (!modal.open && cutter.key(e)) {e.preventDefault();return;}
   if (e.ctrlKey && e.code === 'KeyS') {
     // Never allow Chromium's Save Page dialog to export the operator workspace.
     e.preventDefault();
@@ -2265,11 +2448,11 @@ const clock = () => {
   }[hint.mode];
   const time = hint.at ? clockTime(hint.at,now) : '—';
   const detail = [help || label, hint.id && row(hint.id)?.title, time].filter(Boolean).join(' · ');
-  $('clock').textContent = clockTime(now,now);
+  setText($('clock'),clockTime(now,now));
   $('clock').title = t('ساعة الجهاز') + ' · ' + $('zone').textContent;
   $('timing').dataset.mode = hint.mode;
-  $('timingMode').textContent = label;
-  $('timingAt').textContent = time;
+  setText($('timingMode'),label);
+  setText($('timingAt'),time);
   $('timingAt').classList.toggle('nextDay',time.length>8);
   $('timing').title = detail;
   updateAirTimes(now);
@@ -2320,6 +2503,7 @@ $('language').onclick = async () => {
     if(!training) $('cgLink').querySelector('span').textContent=stage.graphicsLinked?t('فصل الكنترول'):t('ربط الكنترول');
     render();
     report(stage);
+    clock();
     wire(output);
     if (!job && !output.message && !training) say(t(stage.message) || t('تم تغيير لغة الواجهة.'));
   } catch { say(t('تعذّر حفظ لغة الواجهة.')); }
