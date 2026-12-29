@@ -78,7 +78,8 @@ export function rundownTiming({state,stage={},plan,now,list,previewId}) {
         if (old?.mode === 'manual' && old.start === undefined) rows.set(clip.id,entry);
         if (clip.id === last && natural <= cutoff && Number.isFinite(natural)) finish = natural;
       }
-      if (final && natural<cutoff) {
+      // A cut exactly on a pass boundary can still pre-empt further passes.
+      if (final && natural<=cutoff) {
         const {loop,first}=mark;
         const pass=livePass?.id===loop.id ? livePass.pass : 1;
         const exiting=[stage.currentRange,livePass].some(r=>r?.id===loop.id && r.exiting);

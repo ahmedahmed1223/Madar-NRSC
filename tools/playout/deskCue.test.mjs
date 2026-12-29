@@ -238,6 +238,105 @@ test('loop controls store one range, validate overlap, expose passes and exit wi
   assert.deepEqual(errors,[]);
 });
 
+async function savedLoopDesk(t,kind='image') {
+  const desk=await openDesk(t,kind);
+  const {page}=desk;
+  page.setDefaultTimeout(4000);
+  await page.locator('#loops').click();
+  await page.locator('#rangeAfter').selectOption('next');
+  await page.locator('#saveRange').click();
+  await page.waitForFunction(()=>window.saved?.lists[0].loops?.length===1);
+  return desk;
+}
+
+test('loop reservation protects every cut during pending CUE and unlocks after rejection or stop',async t=>{
+  const {page,errors}=await savedLoopDesk(t);
+  await page.evaluate(()=>{window.rejectNext='delay';});
+  await page.locator('#cue').click();
+  await page.waitForFunction(()=>!!window.finish);
+  await page.locator('#rows tr:nth-child(2) td[data-field=title]').click();
+  for (const id of ['itemEdit','trim','open','downloads']) assert.equal(await page.locator('#'+id).isDisabled(),true,id);
+  assert.equal(await page.locator('#rows [data-act=edit]').count(),0);
+  await page.evaluate(()=>{window.finish(false);window.rejectNext=false;});
+  await page.waitForFunction(()=>!document.getElementById('itemEdit').disabled);
+  await page.locator('#rows tr:first-child [data-act=cue]').click();
+  await page.evaluate(()=>window.emit({state:'idle',cueId:'first',cueState:'ready',cueToken:'ok',cueRange:window.sent.at(-1).row.range}));
+  assert.equal(await page.locator('#open').isDisabled(),true);
+  assert.equal(await page.locator('#take').isEnabled(),true);
+  await page.evaluate(()=>window.emit({state:'idle',cueId:null,cueState:'empty'}));
+  assert.equal(await page.locator('#open').isEnabled(),true);
+  assert.equal(await page.locator('#itemEdit').isEnabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.sent.map(c=>c.type)),['cue','cue']);
+  assert.deepEqual(errors,[]);
+});
+
+test('loop reservation prevents a late file inspection from appending an unqueued row to the playlist',async t=>{
+  const {page,errors}=await savedLoopDesk(t);
+  await page.evaluate(()=>{
+    const create=document.createElement.bind(document);
+    document.createElement=(tag,...args)=>{
+      const el=create(tag,...args);
+      if (tag==='img') Object.defineProperty(el,'src',{set(){window.finishInspect=()=>el.onload();}});
+      return el;
+    };
+    window.desk.openFiles=async()=>({selected:1,files:[{title:'late.png',kind:'image',src:'/late.png'}]});
+    window.addDone=document.getElementById('open').onclick();
+  });
+  await page.waitForFunction(()=>!!window.finishInspect);
+  await page.locator('#cue').click();
+  await page.evaluate(async()=>{
+    const cmd=window.sent.at(-1);
+    window.emit({state:'playing',position:5,currentId:'first',currentEnd:'next',currentRange:cmd.row.range,
+      cueId:'same',cueAuto:true,cueState:'ready',cueToken:'B',cueRange:cmd.following[0].range,autoTake:true,cueEnd:'next'});
+    window.finishInspect();
+    await window.addDone;
+  });
+  assert.equal(await page.locator('#open').isDisabled(),true);
+  assert.equal(await page.locator('#rows tr').count(),3);
+  assert.deepEqual(await page.evaluate(()=>window.saved.lists[0].rows.map(r=>r.id)),['first','same','other']);
+  assert.deepEqual(await page.evaluate(()=>window.sent.map(c=>c.type)),['cue']);
+  assert.deepEqual(errors,[]);
+});
+
+test('loop reservation discards a conversion finishing after CUE without replacing or cancelling the prepared cut',async t=>{
+  const {page,errors}=await savedLoopDesk(t,'video');
+  await page.evaluate(()=>{
+    // The mocked IPC paths are not browser media. Don't let a delayed 404
+    // from the independent preview overwrite the conversion status.
+    const preview=document.getElementById('preview');
+    preview.removeAttribute('src');
+    preview.load();
+    Object.defineProperty(preview,'src',{set(){}});
+    window.desk.cache=()=>new Promise(resolve=>{
+      window.finishCache=()=>resolve({ok:true,item:{src:'/transcoded.mp4',kind:'video',title:'new'},digest:'test'});
+    });
+    const create=document.createElement.bind(document);
+    document.createElement=(tag,...args)=>{
+      const el=create(tag,...args);
+      if (tag==='video') Object.defineProperties(el,{
+        src:{set(){queueMicrotask(()=>el.onloadeddata());}},duration:{value:8},videoWidth:{value:1920},
+      });
+      return el;
+    };
+  });
+  await page.locator('#rows tr:nth-child(2) td[data-field=title]').click();
+  await page.locator('#itemPrepare').click();
+  await page.waitForFunction(()=>!!window.finishCache);
+  await page.locator('#rows tr:first-child [data-act=cue]').click();
+  await page.evaluate(()=>{
+    const cmd=window.sent.at(-1);
+    window.emit({state:'idle',cueId:'first',cueState:'ready',cueToken:'A',cueRange:cmd.row.range});
+    window.finishCache();
+  });
+  await page.waitForSelector('#cancelJob',{state:'hidden'});
+  const [sent,saved]=await page.evaluate(()=>[window.sent[0].following[0],window.saved.lists[0].rows[1]]);
+  assert.deepEqual([saved.src,saved.inSec,saved.outSec],[sent.src,sent.inSec,sent.outSec]);
+  assert.match(await page.locator('#message').textContent(),/محجوزة/);
+  assert.equal(await page.locator('#take').isEnabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.sent.map(c=>c.type)),['cue']);
+  assert.deepEqual(errors,[]);
+});
+
 test('shared end action targets only the selected available item and long timers stay inside the desk',async t=>{
   const {page,errors}=await openDesk(t,'image',[{duration:7215,outSec:7215}]);
   const control=page.locator('#itemEnd');

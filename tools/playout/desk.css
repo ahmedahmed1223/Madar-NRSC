@@ -1188,9 +1188,15 @@ html[data-density="large"] { --line-height:48px; --tool-height:34px; }
 #grid td :is(button,select) { height:var(--tool-height);vertical-align:middle; }
 #grid td[data-field="actions"] { line-height:1; }
 #grid td[data-field="actions"]>svg {vertical-align:middle;}
-#grid td.hours {font-size:12px;padding-inline:2px;letter-spacing:-.025em;}
+/* HH:MM:SS.s must fit a 71px column even when Consolas is unavailable.
+   Keep clock padding independent of the row density and title gutters. */
+html[data-density] #grid td.digits.hours {
+  font-size:12px;
+  padding-inline:1px;
+  letter-spacing:-.05em;
+  text-align:center;
+}
 @media(max-width:1100px) {
-  #grid td.hours {font-size:11px;}
   .pgm-bar:has(.cut-time) {gap:3px;}
   .pgm-bar .cut-time .digits {letter-spacing:-.025em;}
 }

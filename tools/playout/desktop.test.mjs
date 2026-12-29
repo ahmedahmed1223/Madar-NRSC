@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLibrary, localFile, mediaReply, cleanCommand } from './desktop.mjs';
+import { slot } from './model.mjs';
 
 const parent = fileURLToPath(new URL('../../artifacts/playout/desktop', import.meta.url));
 async function setup(t) {
@@ -39,6 +40,30 @@ test('Windows local media only, with no paths or arbitrary file access in protoc
     assert.equal((await mediaReply(new Request(forbidden),lib)).status,404);
   }
 });
+test('legacy rows keep a searchable basename after a title edit and preparation in the same session',async t=>{
+  const {lib,sound,open,dir}=await setup(t);
+  const legacy={id:'item',src:sound.src,kind:sound.kind,title:sound.title};
+  const state={version:1,activeId:'show',lists:[{id:'show',rows:[legacy]}]};
+  assert(await lib.save(state));
+  const reopened=await open(), loaded=await reopened.load();
+  const row=loaded.lists[0].rows[0];
+  assert.equal(row.fileName,sound.title);
+  row.title='New editorial title';
+  assert.equal(row.fileName,sound.title);
+  assert(await reopened.save(loaded));
+  const proxy=join(dir,'cache.wav');
+  await writeFile(proxy,'synthetic');
+  const [copy]=await reopened.add([proxy]);
+  Object.assign(row,slot(row,{...copy,duration:5},{action:'prepare',digest:'cache'}));
+  assert.equal(row.fileName,sound.title);
+  assert.equal(row.originalSrc,sound.src);
+  assert(await reopened.save(loaded));
+  const restored=(await (await open()).load()).lists[0].rows[0];
+  assert.equal(restored.title,'New editorial title');
+  assert.equal(restored.fileName,sound.title);
+  assert.equal(restored.originalSrc,sound.src);
+});
+
 test('reveal resolves only an active saved item, retains the original through preparation and never opens the proxy by mistake',async t=>{
   const {lib,sound,logo,open,audio,image}=await setup(t);
   const row={...logo,id:'clip',originalSrc:sound.src};

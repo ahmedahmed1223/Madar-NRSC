@@ -210,7 +210,8 @@ function titleHint(r) {
     .map(({key,label}) => label() + ' · ' + tagValue(r,key));
   return [...new Set([r.title,r.fileName,r.mediaName,...tags].filter(Boolean))].join(' — ');
 }
-const loopBusy = list => !!list.loops?.some?.(loop => loop &&
+let pendingCue = null;
+const loopBusy = list => pendingCue?.loopList === list || !!list.loops?.some?.(loop => loop &&
   (stage.currentRange?.id===loop.id || stage.cueRange?.id===loop.id));
 const loopOrderAllowed = (list,rows) => !!loopIndex(list,rows);
 const loopEnd = entry=>entry.index===entry.loop.rowIds.length-1 ? entry.loop.after : 'next';
@@ -231,7 +232,7 @@ function loopMark(entry) {
 function insideLoop(list,index) {
   return !!list.loops?.length && loopIndex(list)?.get(list.rows[index]?.id)?.index>0;
 }
-const loopLocked = r => !!(stage.currentRange || stage.cueRange) &&
+const loopLocked = r => !!(pendingCue?.loopList || stage.currentRange || stage.cueRange) &&
   state.lists.some(list=>loopBusy(list) && list.rows.includes(r));
 const locked = (r) =>
   loopLocked(r) ||
@@ -281,7 +282,15 @@ function log(text) {
 async function command(cmd) {
   if (!(await api.command(cmd))) say(t('تعذّر تنفيذ الأمر. تحقق من الملف وجاهزية المحرّك.'));
 }
-let pendingCue = null;
+function setPendingCue(request) {
+  // The entire pass and its tail are sent before the first engine report.
+  // Reserve them immediately, including per-row controls and file insertion.
+  const updateRows = pendingCue?.loopList || request?.loopList;
+  pendingCue = request;
+  cueControls();
+  if (updateRows) render();
+  else renderItemTools();
+}
 async function armRow(id, direct = false) {
   if (loopIndex(active())?.get(id)?.index>0) return say(t('جهّز أول مادة في نطاق التكرار.'));
   const [first, ...following] = block(active(), id);
@@ -289,17 +298,14 @@ async function armRow(id, direct = false) {
   if (direct) return command({ type: 'switch', row: first, following });
   // IPC acknowledges dispatch, not preparation. Invalidate the displayed
   // token immediately, even when the new CUE has exactly the same row ID.
-  const request = { id, title: first.title, previous: stage.cueToken, current: stage.currentId };
-  pendingCue = request;
-  cueControls();
-  renderItemTools();
+  const request = { id, title: first.title, previous: stage.cueToken, current: stage.currentId,
+    loopList: first.range ? active() : undefined };
+  setPendingCue(request);
   let accepted = false;
   try { accepted = await api.command({ type: 'cue', row: first, following }); }
   catch { /* A rejected IPC call did not confirm dispatch. */ }
   if (!accepted && pendingCue === request) {
-    pendingCue = null;
-    cueControls();
-    renderItemTools();
+    setPendingCue(null);
     say(t('تعذّر تنفيذ الأمر. تحقق من الملف وجاهزية المحرّك.'));
   }
 }
@@ -480,8 +486,7 @@ function render() {
   $('grid').hidden = !visible.length;
   $('notFound').hidden = !list.rows.length || visible.length > 0;
   $('downloads').hidden = !list.rows.some((r) => (!r.src || r.missing) && r.downloadable);
-  $('downloads').disabled = !!job || heldList();
-  $('open').disabled = heldList() || !!job;
+  $('downloads').disabled = $('open').disabled = !!job || heldList() || loopBusy(list);
   const positions = q ? new Map(list.rows.map((r,i)=>[r,i])) : undefined;
   $('rows').innerHTML = visible
     .map((r, position) => {
@@ -836,7 +841,7 @@ function groupOverview([name, group]) {
 function groupManager(list) {
   const panel = $('groupSummary'), groups = panel.groups = playlistGroups(list);
   panel.innerHTML = [...groups].map(groupOverview).join('');
-  const available = () => active() === list && !heldList() && !job && !importing;
+  const available = () => active() === list && !heldList() && !loopBusy(list) && !job && !importing;
   const changed = () => problem(t('تغيّرت حالة المواد. أعد فتح المجموعات وراجع اختيارك.'));
   panel.onclick = async event => {
     const button = event.target.closest('button');
@@ -1136,6 +1141,7 @@ async function insert({ files, warning }, target, before, group) {
     return;
   }
   const list = active();
+  if (loopBusy(list)) return say(t('يتعذّر الإدراج هنا أثناء التشغيل أو التجهيز.'));
   if (importing || heldList() || job)
     return say(t('تعذّرت الإضافة. تحقق من الملفات أو أوقف الجدولة أولًا.'));
   if (target && (files.length !== 1 || warning)) return say(t('اختر ملفًا واحدًا للربط.'));
@@ -1147,6 +1153,11 @@ async function insert({ files, warning }, target, before, group) {
       say(t('قراءة ') + (i + 1) + t(' من ') + files.length + ' · ' + file.title);
       const info = await inspectFile(file);
       readError ||= info.error;
+      if (loopBusy(list)) {
+        readError = t('يتعذّر الإدراج هنا أثناء التشغيل أو التجهيز.');
+        say(readError);
+        break;
+      }
       if (
         !state.lists.includes(list) ||
         active() !== list ||
@@ -1162,7 +1173,7 @@ async function insert({ files, warning }, target, before, group) {
         // The list or cue may have changed while reading metadata. Never
         // silently fall back to appending if the indicated boundary is gone.
         const index = before ? list.rows.indexOf(before) : list.rows.length;
-        if (before && !canInsert(index)) {
+        if (!canInsert(index)) {
           say(t('تغيّر موضع الإدراج. راجع القائمة وأعد الإفلات.'));
           break;
         }
@@ -1565,6 +1576,12 @@ async function prepare(items, action) {
       }
       const info = await inspectFile(result.item);
       if (stopped || stage.currentId === r.id || row(r.id) !== r) break;
+      // A range may have been prepared while the cache job was running.
+      // Keep its exact source and marks rather than invalidating its cue.
+      if (loopBusy(owner)) {
+        failure = t('المادة محجوزة للتشغيل.');
+        break;
+      }
       if (info.error && playable(r)) {
         failure = t('فشلت تهيئة الملف. بقيت النسخة السابقة.');
         break;
@@ -2271,8 +2288,7 @@ api.onReport((s) => {
     // of the old schedule must still leave both buttons locked.
     const superseded = s.currentId !== pendingCue.current || s.scheduledTail;
     if (!s.cueId || s.cueState === 'error' || (fresh && (requested || superseded))) {
-      pendingCue = null;
-      renderItemTools();
+      setPendingCue(null);
     }
   }
   if (s.mix && !stage.mix) {

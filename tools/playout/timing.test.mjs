@@ -195,3 +195,20 @@ test('rundown: a protected event can start on an idle desk but does not override
   assert.equal(busy.finish,undefined);
   assert.deepEqual(busy.rows.get('c'),{mode:'manual'});
 });
+
+test('a cut exactly on a range pass boundary only counts as the end of the list on its final pass',()=>{
+  const list={id:'news',rows:[item('a'),item('b')],loops:[{id:'R',rowIds:['a','b'],count:0,after:'next'}]};
+  const other={id:'other',rows:[item('z')]};
+  const range={id:'R',pass:1,size:2};
+  for (const count of [0,3,1]) {
+    list.loops[0].count=count;
+    const live={...stage,currentEnd:'next',cueEnd:'next',cueAuto:true,
+      currentRange:{...range,index:0,count},cueRange:{...range,index:1,count}};
+    for (const offset of [14999,15000,15001]) {
+      const cut=scheduled(other,'z','z',now+offset);
+      const state={lists:[list,other],events:[cut]};
+      const result=rundown({list,state,stage:live,plan:armed(cut)});
+      assert.equal(result.finish,count===1 && offset>=15000 ? now+15000 : undefined,'count='+count+' cut='+offset);
+    }
+  }
+});

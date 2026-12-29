@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 import { freshState } from './model.mjs';
 import { validateLayouts } from './layouts.mjs';
 
-async function openDesk(t) {
+async function openDesk(t,seconds=10) {
   const browser=await chromium.launch({headless:true});
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:900,height:580},hasTouch:true,offline:true});
@@ -21,7 +21,7 @@ async function openDesk(t) {
   });
   const state=freshState();
   state.lists[0].rows=['red','yellow','green'].map(id=>({
-    id,title:id,kind:'image',src:'/synthetic.png',inSec:0,outSec:10,duration:10,end:'next',group:'Test',
+    id,title:id,kind:'image',src:'/synthetic.png',inSec:0,outSec:seconds,duration:seconds,end:'next',group:'Test',
   }));
   await page.addInitScript(data=>{
     window.sent=[];
@@ -42,6 +42,30 @@ async function openDesk(t) {
   await ready();
   return {page,ready,errors};
 }
+
+test('a wide monospace fallback fits full precision in the minimum time columns at every row density', async t=>{
+  const {page,errors}=await openDesk(t,7215);
+  const checks=await page.evaluate(()=>{
+    const result=[];
+    const times=document.querySelectorAll('#grid tr:first-child td.digits.hours');
+    for (const cell of times) {
+      cell.style.fontFamily='"Courier New", monospace';
+      document.querySelector('#grid th[data-field="'+cell.dataset.field+'"]').style.width='71px';
+    }
+    for (const density of ['studio','compact','normal','large']) {
+      document.documentElement.dataset.density=density;
+      for (const cell of times)
+        result.push([density,cell.textContent,cell.clientWidth,cell.scrollWidth]);
+    }
+    return result;
+  });
+  assert.equal(checks.length,8);
+  for (const [density,text,width,scroll] of checks) {
+    assert.equal(text,'02:00:15.0');
+    assert.ok(width<=72 && scroll<=width+1,`${density} ${scroll}px in ${width}px`);
+  }
+  assert.deepEqual(errors,[]);
+});
 
 test('day theme restores before startup, survives language switches and works without storage',async t=>{
   const {page,ready,errors}=await openDesk(t);

@@ -97,6 +97,7 @@ export async function createLibrary(file, storage, fs = mediaFs, write = atomicW
   // Store one atomic snapshot. Windows safeStorage protects the path table; never send it over IPC.
   let state = null, writes = Promise.resolve(), damaged = false;
   const paths = new Map(), urls = new Map();
+  const fileNameOf = fs.windows ? win32.basename : basename;
   const key = ({path,share}) => (share || '') + '\0' + path;
   function remember(src, link) {
     paths.set(src, link);
@@ -161,7 +162,10 @@ export async function createLibrary(file, storage, fs = mediaFs, write = atomicW
         src = origin+'media/'+randomUUID();
         remember(src,link);
       }
-      if (src) items.push({src,title:(fs.windows ? win32.basename : basename)(link.path),kind:kindOf(link.path)});
+      if (src) {
+        const fileName=fileNameOf(link.path);
+        items.push({src,title:fileName,fileName,kind:kindOf(link.path)});
+      }
     }
     return items;
   }
@@ -196,10 +200,8 @@ export async function createLibrary(file, storage, fs = mediaFs, write = atomicW
     for (const list of copy.lists) {
       for (const row of list.rows) {
         if (!row.src) continue;
-        if (!row.fileName && !row.digest && row.title) {
-          const file=(fs.windows ? win32.basename : basename)(paths.get(row.src).path);
-          if (file!==row.title) row.fileName=file;
-        }
+        // Legacy titles may still equal the basename. Capture it before the first edit.
+        if (!row.fileName && !row.digest) row.fileName=fileNameOf(paths.get(row.src).path);
         if (!available.get(row.src)) row.missing = true;
         else delete row.missing;
       }
