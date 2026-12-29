@@ -1,5 +1,11 @@
 // Match operator interface strings exactly. Keep editorial copy and filenames verbatim.
 export const english = {
+  'تشغيل CUE':'Auto CUE',
+  'حالة خرج البرنامج المحلي. تحقّق من الاستقبال بشكل مستقل.':'Local program output. Verify reception separately.',
+  'إلغاء الانتقال التلقائي لهذا التجهيز':'Hold at the end instead of taking this cue',
+  'تشغيل المادة المجهّزة عند النهاية':'Take this cue automatically at the end',
+  'تتحكم الجدولة في هذا الانتقال':'The schedule controls this transition',
+  'جهّز مادة أثناء التشغيل دون تكرار':'Cue an item while playing a non-looping item',
   'افحص الصورة والصوت في المستقبل قبل النقل. العدّاد للمرسل فقط.':'Check video and audio at the receiver before TAKE. Frames are counted at the sender only.',
   '· افحص الاستقبال':'· Check return',
   'تخطيطات الواجهة':'Workspace layouts',
@@ -124,6 +130,9 @@ export const english = {
   'المتطلبات': 'Requirements',
   'إغلاق': 'Close',
   'أفلت لإضافة المواد إلى القائمة': 'Drop to add items to the playlist',
+  'اسحب لتغيير ترتيب المادة': 'Drag to reorder this item',
+  'تغيّر موضع الإدراج. راجع القائمة وأعد الإفلات.': 'The insertion point changed. Check the playlist and drop again.',
+  'أفلت ملف النشرة وحده، ثم اختر وسائطه في المراجعة.': 'Drop the rundown file by itself, then choose its media during review.',
 
   // Playout states, training and status messages
   'تثبيت': 'Hold',
@@ -449,4 +458,18 @@ export const english = {
   'إنهاء البرنامج': 'Quit Playout',
   'إظهار كنترول التشغيل': 'Show playout controls',
   'إنهاء البرنامج…': 'Quit Playout…',
+  'القائمة حسب نهاية كل صف': 'Playlist · follow row end actions',
+  'مادة واحدة': 'Single item',
+  'مجموعة متتالية': 'Consecutive items',
+  'اختر مادة أخيرة بعد مادة البداية.': 'Choose an end item after the start item.',
+  'اختر 500 مادة على الأكثر لكل موعد.': 'Choose up to 500 items per event.',
+  'التجهيز اليدوي لا يعمل في الجدولة التلقائية. اختر مادة واحدة أو مجموعة.': 'Manual cue handoffs are unavailable in playlist schedules. Select a single item or consecutive items.',
+  'تغيّر ترتيب المواد أو الملف أو القص. احذف الموعد وأعد تحديده.': 'The order, file or trim changed. Remove the event and schedule it again.',
+  'حتى': 'through',
+  'فعّل الجدولة لكل جلسة. تتوقف المادة أو المجموعة عند آخر لقطة، وتتبع القائمة إعداد نهاية كل صف.': 'Arm the schedule for each session. A single item or range holds on the last frame. Playlist mode follows each row’s end action.',
+  'اختر مادة واحدة أو مجموعة متتالية أو ابدأ القائمة من صف محدد.': 'Schedule a single item, a consecutive range or a playlist starting at a specific row.',
+  'نطاق التشغيل': 'Items to play',
+  'حتى المادة': 'End with',
+  'جارٍ التحقق…': 'Checking…',
+  'تعذّر العثور على ملف مجدول. راجع الربط والحفظ المحلي ثم أعد التفعيل.': 'Scheduled file unavailable. Check the linked files and local save, then arm again.',
 };

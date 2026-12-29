@@ -70,9 +70,25 @@
     ["متوقف", "Paused"],
     ["الوقت المتبقّي للفقرة وفق سرعة القراءة", "Time remaining at the current reading speed"],
     ["ملء الشاشة", "Full screen"],
+    ["ملء الشاشة (F)", "Full screen (F)"],
+    ["توجيه", "Cue"],
+    ["إخفاء ملاحظة الفقرة", "Hide this story’s cue"],
+    ["ملاحظات المذيع", "Presenter notes"],
+    ["الكنترول فقط", "Controller only"],
+    ["شريط مستقل على شاشة المذيع", "Separate cue on presenter displays"],
+    ["توجيه مميّز قبل نص الفقرة", "Highlight the cue before the story"],
+    ["إخفاء الملاحظات", "Hide all notes"],
+    ["اختر طريقة عرض التوجيه في ملء الشاشة وعلى شاشات المذيع المحلية. يعود العرض إلى الكنترول فقط عند فتح نص جديد.", "Choose how cues appear in full screen and on local presenter displays. Opening another script resets this to Controller only."],
+    ["اضغط F لملء الشاشة أو الخروج منه. يمكنك أيضًا النقر مرتين على شاشة المذيع.", "Press F to enter or exit full screen. You can also double-click the presenter display."],
     ["نص المذيع، اسحب أو استخدم عجلة الفأرة للتمرير", "Presenter script. Drag or scroll to move the text."],
     ["افتح نص المذيع", "Open a script"],
-    ["اختر نشرة أو حلقة من مدار، أو افتح نسخة محلية دون اتصال.", "Choose a bulletin or episode from Madar, or open a local copy offline."],
+    ["اختر نشرة أو حلقة من مدار، أو أفلت هنا ملف TXT أو JSON لمراجعته.", "Choose a bulletin or episode from Madar, or drop a TXT or JSON file here to review it."],
+    ["اختر ملف TXT أو JSON واحدًا أو أفلته هنا، ثم اضغط «فتح للقراءة».", "Choose or drop one TXT or JSON file here, then select Open script."],
+    ["أفلت ملف TXT أو JSON واحدًا.", "Drop one TXT or JSON file."],
+    ["أوقف القراءة وافصل المزامنة قبل إفلات الملف.", "Pause reading and disconnect sync before dropping a file."],
+    ["تعذّرت قراءة الملف. اختر ملفًا نصيًا بترميز UTF-8.", "Could not read this file. Choose a UTF-8 text file."],
+    ["لديك نص أو ملف قيد المراجعة. أكمل المراجعة أولًا.", "A file or pasted script is already pending. Finish reviewing it first."],
+    ["تغيّرت جلسة القراءة. راجع النص قبل فتح الملف.", "The reading session changed. Review the script before opening the file."],
     ["فتح من مدار", "Open from Madar"],
     ["فتح ملف أو لصق نص", "Open file or paste text"],
     ["تثبيت الملقّن", "Install prompter"],
@@ -257,7 +273,7 @@
     ["اختر ملفًا أو الصق النص.", "Choose a file or paste text."],
     ["نص محلي", "Local script"],
     ["ملف التلقين غير صالح. تأكد من تصديره من مدار.", "Invalid prompter file. Check that it was exported from Madar."],
-    ["افتح ملف الملقّن أو الصق النص. لجلب نشرة مباشرة شغّل برنامج ويندوز أو افتح الملقّن داخل مدار.", "Open a prompter file or paste text. To load a bulletin directly, use the Windows app or open the prompter in Madar."],
+    ["أفلت ملف TXT أو JSON هنا أو الصق النص. لجلب نشرة مباشرة شغّل برنامج ويندوز أو افتح الملقّن داخل مدار.", "Drop a TXT or JSON file here or paste text. To load a bulletin directly, use the Windows app or open the prompter in Madar."],
     ["اللغة", "Language"],
     ["تعذّر حفظ اللغة. أعد المحاولة.", "Could not save the language. Try again."],
   ]);
@@ -443,6 +459,43 @@
   const follower = () => Boolean(screenId || remote?.role === "reader");
   // Local presenter privileges never travel in the preferences file, script or remote session.
   let presenterPort, presenterAllowed = false, lastFrame = 0, scriptNumber = 0;
+  // Note visibility is a local, per-script decision. Never add it to a saved
+  // layout or the synchronized playback state.
+  let dismissed = false, glassCue = null;
+  function narration(text) {
+    if (!text.includes("[")) return text.trim();
+    let result = "", depth = 0;
+    for (const ch of text) {
+      if (ch === "[") { if (!depth++) result += " "; }
+      else if (ch === "]" && depth) depth--;
+      else if (!depth) result += ch;
+    }
+    return result.trim();
+  }
+  const cueText = note => typeof note === "string" && note.length <= 300 &&
+    !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]|<[^>]*>/.test(note)
+    ? narration(note).replace(/\s+/g," ") : "";
+  const spokenItems = () => data.items.map(({id,title,text})=>({id,title,text}));
+  function currentCue(forDisplay) {
+    if (!data || blank || dismissed) return null;
+    const mode = $("noteMode").value;
+    if (mode === "off" || (forDisplay && mode === "control")) return null;
+    const text = data.items[index].presenterNote;
+    return text ? {index, mode:forDisplay ? mode : "control", text} : null;
+  }
+  function renderCue() {
+    const cue = screenId ? glassCue : currentCue(document.fullscreenElement === $("stage"));
+    const text = !blank && cue?.index === index ? cue.text : "";
+    const inline = text && cue.mode === "inline";
+    const bar = $("noteBar"), lead = $("inlineCue");
+    const setText = (el,value) => { if (el.textContent !== value) el.textContent = value; };
+    setText($("noteText"), inline ? "" : text);
+    setText(lead.querySelector("span"), inline ? text : "");
+    bar.toggleAttribute("data-display",cue?.mode === "cue");
+    bar.hidden = !text || !!inline;
+    lead.hidden = !inline;
+    if (inline) lead.style.transform = $("paper").style.transform;
+  }
   function notice(text) {
     clearTimeout(alertTimer);
     $("notice").textContent = text;
@@ -473,7 +526,10 @@
     const items = raw.items.map((r) => {
       const text = str(r?.text, 40000, true);
       total += text.length;
-      return { id: str(r.id, 256), title: str(r.title, 300, true), text };
+      const item = { id: str(r.id, 256), title: str(r.title, 300, true), text };
+      const note = cueText(r.presenterNote);
+      if (note) item.presenterNote = note;
+      return item;
     });
     if (total > 500000) error();
     return { version: 1, title: str(raw.title, 300, true), active: raw.active, items };
@@ -489,7 +545,7 @@
       active: 0,
       items: parts.map((text, i) => ({
         id: "line-" + i,
-        title: text.slice(0, 52).replace(/\s+/g, " "),
+        title: narration(text).slice(0, 52).replace(/\s+/g, " "),
         text,
       })),
     });
@@ -531,10 +587,11 @@
     // Scroll continuously to the next baseline as the current line is read.
     const delta = next ? (next.y - here.y) * limit((word - here.start) / (next.start - here.start), 0, 1) : 0;
     $("paper").style.transform = "translate3d(0," + (-(here.y + delta)).toFixed(2) + "px,0)";
+    if (!$("inlineCue").hidden) $("inlineCue").style.transform = $("paper").style.transform;
   }
   function measure() {
     const paper = $("paper");
-    const stage = $("stage");
+    const stage = $("reading");
     const columnWidth = (stage.clientWidth * settings.width) / 100;
     const byHeight = stage.clientHeight / (2.5 * settings.lineGap / 100);
     const maximum = Math.max(24, Math.floor(Math.min(columnWidth / 6.8, byHeight)));
@@ -566,6 +623,7 @@
         }
       }
     }
+    $("inlineCue").style.setProperty("--first-baseline", (lines[0]?.y || 0) + "px");
     draw();
   }
   function view() {
@@ -625,6 +683,7 @@
     $("blank").setAttribute("aria-pressed", String(blank));
     icon($("blank"), blank ? "monitor" : "eye", blank ? tr("إظهار النص") : tr("حجب الشاشة"));
     document.body.classList.toggle("black", blank);
+    renderCue();
     $("rate").textContent = manual ? tr("سطر بسطر") : wpm + tr(" كلمة/د");
     $("speed").value = wpm;
     $("empty").hidden = !!data;
@@ -650,9 +709,11 @@
   }
   function setStory(i) {
     index = limit(i, 0, data.items.length - 1);
+    dismissed = false;
+    $("noteBar").scrollTop = 0;
     word = 0;
     prevSecond = -1;
-    const plain = data.items[index].text.replace(/\[[^\]]*\]/g, " ").trim();
+    const plain = narration(data.items[index].text);
     let parts = plain.match(/\S+\s*/gu) || [];
     count = parts.length;
     const content = document.createDocumentFragment();
@@ -695,6 +756,7 @@
     bulletinSource = source;
     if (local) {
       scriptNumber++;
+      $("noteMode").value = "control";
       $("presenterControl").checked = false;
       $("presenterHelp").hidden = true;
     }
@@ -723,7 +785,8 @@
     const tail = fresh.items.slice(index + 1);
     if (data.items.length === fresh.items.length && tail.every((row, n) => {
       const old = data.items[index + 1 + n];
-      return old.id === row.id && old.title === row.title && old.text === row.text;
+      return old.id === row.id && old.title === row.title && old.text === row.text &&
+        old.presenterNote === row.presenterNote;
     })) {
       notice(tr("لا تغييرات في الأخبار التالية."));
       return;
@@ -841,6 +904,17 @@
       notice(tr("تعذّر فتح ملء الشاشة في هذا المتصفح."));
     }
   }
+  document.addEventListener("fullscreenchange", () => {
+    renderCue();
+    measure();
+  });
+  window.addEventListener("keydown", event => {
+    if ((event.key.toLowerCase() !== "f" && event.code !== "KeyF") || event.ctrlKey || event.altKey || event.metaKey ||
+        event.repeat || event.isComposing || event.target.matches("input,textarea,select") ||
+        document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    full();
+  });
   function apply(s, age = 0) {
     if (!data || !Number.isInteger(s.index) || !data.items[s.index]) return;
     const different = index !== s.index || s.playing !== playing || s.blank !== blank || s.wpm !== wpm;
@@ -869,7 +943,8 @@
     screenPorts.get(id)?.postMessage({
       type: "prompt:frame", id, settings, language, state: state(), scriptNumber,
       canControl: $("presenterControl").checked && !follower(),
-      script: init ? data : undefined
+      cue: currentCue(true),
+      script: init && data ? {...data, items:spokenItems()} : undefined
     });
   }
   function publishScreens() {
@@ -889,6 +964,7 @@
       if (!data) return;
       lastFrame = clock();
       scriptNumber = e.data.scriptNumber;
+      glassCue = e.data.cue;
       presenterAllowed = e.data.canControl === true;
       document.body.classList.toggle("canDrive",presenterAllowed);
       const opts = e.data.settings;
@@ -897,19 +973,19 @@
         view();
       }
       apply(e.data.state);
+      renderCue();
     };
     opener?.postMessage({ type: "prompt:ready", id: screenId }, target, [channel.port2]);
     setInterval(() => {
       if (!opener || opener.closed || clock() - lastFrame > 3600) {
         playing = false;
         presenterAllowed = false;
+        glassCue = null;
+        renderCue();
         if (!opener || opener.closed) document.body.classList.add("black");
       }
     }, 500);
     $("stage").ondblclick = full;
-    window.onkeydown = (e) => {
-      if (e.key.toLowerCase() === "f") full();
-    };
   } else {
     window.addEventListener("message", (e) => {
       if (
@@ -1111,7 +1187,7 @@
     controls();
     syncUI();
     try {
-      const bytes = new TextEncoder().encode(JSON.stringify(data.items));
+      const bytes = new TextEncoder().encode(JSON.stringify(spokenItems()));
       const result = await crypto.subtle.digest("SHA-256", bytes);
       if (remote !== s) return;
       s.digest = Array.from(new Uint8Array(result), (v) => v.toString(16).padStart(2, "0")).join("");
@@ -1449,6 +1525,12 @@
             } catch {
               notice(tr("تعذّر فتح النسخة من مدار. تحقّق من النص ثم أعد المحاولة."));
             }
+          } else if (entry.action === "reviewFile") {
+            // A Windows drop is a candidate for review, never a load command.
+            try {
+              const bytes = Uint8Array.from(atob(entry.bytes), c => c.charCodeAt(0));
+              reviewFiles([new File([bytes],entry.name)]);
+            } catch { fileError("تعذّرت قراءة الملف. اختر ملفًا نصيًا بترميز UTF-8."); }
           } else if (entry.action === "refreshUpcoming") {
             if (bulletinSource?.selection && entry.selection === bulletinSource.selection) {
               try { refreshUpcoming(entry.script); }
@@ -1474,13 +1556,67 @@
     }
     receive();
   }
+  let reviewedScript = null;
   function files() {
     if (playing) command("pause");
+    reviewedScript = null;
     $("file").value = "";
     $("fileMessage").textContent = "";
     $("files").showModal();
   }
+  function fileError(message) {
+    if ($("files").open) $("fileMessage").textContent = tr(message);
+    else notice(tr(message));
+  }
+  function fileProblem(file) {
+    if (!file || !/\.(txt|json)$/i.test(file.name)) return "أفلت ملف TXT أو JSON واحدًا.";
+    if (file.size > 4 * 1024 * 1024) return "اختر ملفًا أصغر من ٤ ميغابايت.";
+  }
+  const canDrop = () => !screenId && !remote && !playing && !closing &&
+    !document.querySelector("dialog[open]:not(#files)");
+  function reviewFiles(items) {
+    if (screenId) return;
+    if (!canDrop()) return fileError("أوقف القراءة وافصل المزامنة قبل إفلات الملف.");
+    const problem = fileProblem(items.length === 1 ? items[0] : null);
+    if (problem) return fileError(problem);
+    if (!$("files").open) files();
+    if ($("copy").value.trim() || $("file").files.length)
+      return fileError("لديك نص أو ملف قيد المراجعة. أكمل المراجعة أولًا.");
+    const selected = new DataTransfer();
+    selected.items.add(items[0]);
+    $("file").files = selected.files;
+    reviewedScript = scriptNumber;
+    $("fileMessage").textContent = "";
+  }
+  // Suppress browser navigation on file drops even on the glass or during playback.
+  const fileDrag = event => Array.from(event.dataTransfer?.types || []).includes("Files");
+  document.addEventListener("dragover", event => {
+    if (!fileDrag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = canDrop() ? "copy" : "none";
+    document.body.classList.toggle("dropReady",canDrop());
+  });
+  document.addEventListener("dragleave", event => {
+    if (!event.relatedTarget) document.body.classList.remove("dropReady");
+  });
+  document.addEventListener("drop", event => {
+    document.body.classList.remove("dropReady");
+    if (!fileDrag(event)) return;
+    event.preventDefault();
+    try { reviewFiles(event.dataTransfer.files); }
+    catch { fileError("تعذّرت قراءة الملف. اختر ملفًا نصيًا بترميز UTF-8."); }
+  },true);
   function input() {
+    $("files").addEventListener("close", () => {
+      if (!$("files").open) {
+        reviewedScript = null;
+        $("file").value = "";
+      }
+    });
+    $("file").onchange = () => {
+      reviewedScript = null;
+      $("fileMessage").textContent = "";
+    };
     $("open").onclick = $("import").onclick = files;
     $("queue").onclick = () => $("chapters").showModal();
     $("options").onclick = () => $("settings").showModal();
@@ -1506,12 +1642,21 @@
       const chosen = $("file").files[0],
         text = $("copy").value;
       try {
-        if (chosen?.size > 4 * 1024 * 1024) throw new Error(tr("اختر ملفًا أصغر من ٤ ميغابايت."));
+        if (chosen && fileProblem(chosen)) return fileError(fileProblem(chosen));
         if (chosen && text.trim()) throw new Error(tr("اختر ملفًا أو امسح النص الملصق أولًا."));
         if (text.length > 500000) throw new Error(tr("يتجاوز النص نصف مليون حرف. قسّمه إلى أكثر من جلسة."));
         if (!chosen && !text.trim()) throw new Error(tr("اختر ملفًا أو الصق النص."));
-        const content = chosen ? await chosen.text() : text;
-        if (!$("files").open) return;
+        const revision = reviewedScript ?? scriptNumber;
+        let content = text;
+        if (chosen) {
+          try {
+            content = new TextDecoder("utf-8",{fatal:true}).decode(await chosen.arrayBuffer());
+            if (content.includes("\0")) throw new Error("binary");
+          } catch { return fileError("تعذّرت قراءة الملف. اختر ملفًا نصيًا بترميز UTF-8."); }
+        }
+        if (!$("files").open || chosen !== $("file").files[0] || text !== $("copy").value) return;
+        if (playing || follower() || revision !== scriptNumber || (reviewedScript !== null && remote))
+          return fileError("تغيّرت جلسة القراءة. راجع النص قبل فتح الملف.");
         load(
           chosen && /\.json$/i.test(chosen.name)
             ? JSON.parse(content)
@@ -1555,6 +1700,16 @@
       $("presenterHelp").hidden=!$("presenterControl").checked;
       publishScreens();
     };
+    $("noteMode").onchange = () => {
+      dismissed = false;
+      renderCue();
+      publishScreens();
+    };
+    $("hideNote").onclick = () => {
+      dismissed = true;
+      renderCue();
+      publishScreens();
+    };
     const selectedLayout = () => layouts[$("layoutList").selectedIndex];
     function applyLayout(settingsToApply, reset = false) {
       if (playing || remote || follower()) {
@@ -1568,6 +1723,7 @@
         renderLayouts();
         $("presenterControl").checked=false;
         $("presenterHelp").hidden=true;
+        $("noteMode").value="control";
       }
       restoreDisplay(settingsToApply);
       remember();
@@ -1631,7 +1787,7 @@
     else {
       $("madar").hidden = true;
       $("intro").textContent =
-        tr("افتح ملف الملقّن أو الصق النص. لجلب نشرة مباشرة شغّل برنامج ويندوز أو افتح الملقّن داخل مدار.");
+        tr("أفلت ملف TXT أو JSON هنا أو الصق النص. لجلب نشرة مباشرة شغّل برنامج ويندوز أو افتح الملقّن داخل مدار.");
       $("import").classList.add("primary");
     }
     window.addEventListener("pagehide", () => {
@@ -1682,7 +1838,7 @@
     stage.addEventListener(
       "wheel",
       (e) => {
-        if (e.ctrlKey || !count || !allowed()) return;
+        if (e.ctrlKey || !count || !allowed() || e.target.closest("#noteBar")) return;
         e.preventDefault();
         trigger("seek", word + e.deltaY * (e.deltaMode ? 18 : 1) * perPixel());
       },
@@ -1690,7 +1846,7 @@
     );
     let drag, tap;
     stage.onpointerdown = (e) => {
-      if (!count || !allowed() || !e.isPrimary || e.button !== 0) return;
+      if (!count || !allowed() || !e.isPrimary || e.button !== 0 || e.target.closest("#noteBar")) return;
       clearTimeout(tap);
       if (!screenId) command("pause");
       stage.setPointerCapture(e.pointerId);
@@ -1725,7 +1881,7 @@
   motionInputs();
   view();
   controls();
-  new ResizeObserver(measure).observe($("stage"));
+  new ResizeObserver(measure).observe($("reading"));
   document.fonts.ready.then(measure);
   document.addEventListener("visibilitychange", () => {
     tick = clock();

@@ -364,9 +364,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'bulletinStories' && before?.customFieldValues && !Object.hasOwn(incoming, 'customFieldValues')) {
           incoming = { ...incoming, customFieldValues: before.customFieldValues };
         }
-        // Older clients omit this field. Only an explicit empty string clears the copy.
-        if (collection === 'bulletinStories' && before?.montageGraphicText !== undefined && !Object.hasOwn(incoming, 'montageGraphicText')) {
-          incoming = { ...incoming, montageGraphicText: before.montageGraphicText };
+        // Older clients omit these fields. Only an explicit empty string clears the copy.
+        if (collection === 'bulletinStories' && before) {
+          for (const field of ['montageGraphicText', 'presenterNote']) {
+            if (before[field] !== undefined && !Object.hasOwn(incoming, field)) incoming = { ...incoming, [field]: before[field] };
+          }
         }
         if (current && op.baseV !== undefined && op.baseV !== current.v && MERGE_COLLECTIONS.has(collection)) {
           const base = cardPartialBase(context.db, op, current);

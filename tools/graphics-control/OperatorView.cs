@@ -262,7 +262,7 @@ namespace MadarGraphics
             var tools = Grid(new[] { 81, -100 }, new[] { -100 });
             queueCount.Font = new Font(Font, FontStyle.Bold);
             queueCount.ForeColor = Color.White;
-            list.Controls.Add(queueCount,0,0);
+            list.Controls.Add(QueueHeader(),0,0);
             list.Controls.Add(BuildPlaylistTabs(),0,1);
             tools.Controls.Add(Caption(Ui.T("بحث")),0,0);
             search.Margin=new Padding(7,4,4,0);
@@ -362,7 +362,7 @@ namespace MadarGraphics
             var values=live ? run.Values : chosen ? draft : pending;
             var label=LabelOf(cue,values);
             if (label.StartsWith(cue.Title+" · ",StringComparison.Ordinal)) label=label.Substring(cue.Title.Length+3);
-            Cell(e.Graphics,entry.Number.ToString("00"),new Rectangle(Ui.English?8:b.Width-39,y,31,h),Pale,true);
+            Cell(e.Graphics,entry.DisplayNumber.ToString("00"),new Rectangle(Ui.English?8:b.Width-39,y,31,h),Pale,true);
             Cell(e.Graphics,label,new Rectangle(Ui.English?39:82,y,b.Width-121,h),Color.White,false,headlineFont);
             Cell(e.Graphics,TimeLabelOrHold(cue),new Rectangle(Ui.English?b.Width-83:4,y,79,h),Pale,true);
             Cell(e.Graphics,Ui.T("طبقة ")+cue.Layer+"  ·  "+entry.Story.Title,new Rectangle(Ui.English?11:85,y+h,b.Width-96,h),Pale,false);
@@ -440,7 +440,7 @@ namespace MadarGraphics
                 var frame = new Rectangle((rect.Width-w)/2,(rect.Height-h)/2,w,h);
                 if (isProgram ? !Active : Selected == null)
                 {
-                    Cell(g,isProgram ? Ui.T("الخرج المحلي متوقف") : entries.Count==0 ? Ui.T("افتح ملفًا أو استلم قائمة من مدار") :
+                    Cell(g,isProgram ? Ui.T("الخرج المحلي متوقف") : entries.Count==0 ? Ui.T("افتح أو أسقط ملف ‎.madar.json هنا") :
                         search.TextLength>0 ? Ui.T("لا نتائج · غيّر عبارة البحث") : Ui.T("اختر عنصرًا من ترتيب التشغيل"),rect,Pale,true);
                     return;
                 }

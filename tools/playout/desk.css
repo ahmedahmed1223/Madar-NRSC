@@ -381,7 +381,29 @@ progress::-webkit-progress-value {
 #remaining.warn {
   color: var(--warm);
 }
+.cue-summary {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+}
+#autoTake {
+  font: bold 12px "Segoe UI",sans-serif;
+  flex-shrink:0;
+  min-height:26px;
+  height:26px;
+  padding-inline:6px;
+}
+#autoTake[aria-pressed="true"] {
+  background:var(--mint);
+  border-color:var(--mint);
+  color:#071520;
+  opacity:1;
+}
+#autoTake[aria-pressed="true"]::before { content:"✓"; }
 #ready {
+  min-width:0;
+  flex:1;
   text-align: center;
   color: var(--soft);
   font-size: 14px;
@@ -522,6 +544,25 @@ th:last-child {
 tbody tr {
   cursor: pointer;
 }
+#rows tr[draggable="true"] td:is(:first-child, :nth-child(2)) {
+  cursor: grab;
+}
+#rows tr[draggable="true"] td:first-child {
+  position: relative;
+  padding-inline: 14px 2px;
+}
+#rows tr[draggable="true"] td:first-child::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 3px;
+  top: calc(50% - 7.5px);
+  width: 10px;
+  height: 15px;
+  background: radial-gradient(circle, var(--soft) 1px, transparent 1.5px) 0 0 / 5px 5px;
+}
+#rows tr.moving { opacity: .55; }
+#rows tr[data-insert="before"] td { box-shadow: inset 0 3px var(--aqua); }
+#rows tr[data-insert="after"] td { box-shadow: inset 0 -3px var(--aqua); }
 tbody tr:hover {
   background: #17293f;
 }
@@ -589,6 +630,7 @@ td .stage {
 }
 .status.running {
   color: var(--red);
+  font-weight:700;
 }
 .status.prepared {
   color: var(--aqua);
@@ -662,6 +704,27 @@ h2 {
 #plan {
   padding: 14px;
 }
+#events .eventLabel {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  gap: 3px;
+}
+#events .eventLabel span {
+  color: var(--soft);
+  font-size: 14px;
+}
+#eventForm select { width: 100%; text-overflow: ellipsis; }
+#planSummary {
+  padding: 9px 11px;
+  border-inline-start: 3px solid currentColor;
+  color: var(--aqua);
+  background: var(--ground);
+  overflow-wrap: anywhere;
+}
+#events .line .planIssue,
+#planSummary.planIssue { color: var(--warm); }
 p {
   margin: 5px 0 10px;
   color: var(--soft);

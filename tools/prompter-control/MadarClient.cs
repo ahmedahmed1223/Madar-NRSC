@@ -338,7 +338,14 @@ namespace MadarPrompter
                 string text = Field(row, "text", 40000);
                 total += text.Length;
                 if (total > 500000) throw Invalid();
-                items.Add(new { id = Field(row, "id", 256, true), title = Field(row, "title", 300), text });
+                var copy = new Json {
+                    { "id", Field(row, "id", 256, true) }, { "title", Field(row, "title", 300) }, { "text", text }
+                };
+                var cue = Value(row, "presenterNote") as string;
+                if (!String.IsNullOrWhiteSpace(cue) && cue.Length <= 300 &&
+                    !System.Text.RegularExpressions.Regex.IsMatch(cue,@"[\u0000-\u001f\u007f-\u009f\u2028\u2029]|<[^>]*>"))
+                    copy["presenterNote"] = cue.Trim();
+                items.Add(copy);
             }
             // Only prompter fields cross the loopback boundary, never raw server envelopes.
             return new { version = 1, title = Field(data, "title", 300), active, items };

@@ -182,3 +182,7 @@ export const CgNewsroomView = lazyWithRetry(() =>
 export const PreparationStudioView = lazyWithRetry(() =>
   import('../../views/PreparationStudioView').then(m => ({ default: m.PreparationStudioView })),
 );
+
+export const StudioAppsView = lazyWithRetry(() =>
+  import('../../views/StudioAppsView').then(m => ({ default: m.StudioAppsView })),
+);

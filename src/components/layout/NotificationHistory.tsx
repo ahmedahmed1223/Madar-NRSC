@@ -4,7 +4,7 @@ import { useNotificationSnoozes } from '../../hooks/useNotificationSnoozes';
 import { matchesQuery } from '../../shared/search';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
-import { RbacService } from '../../services/rbacService';
+import { canOpenDestination } from '../../services/navigationAccess';
 import { navigateTo } from '../../services/uiEvents';
 import { groupNotifications, notificationInboxPath, workflowHistoryTitle } from '../../shared/notificationInbox';
 import { isNotificationCategory, NOTIFICATION_CATEGORIES, type NotificationCategory } from '../../shared/notifications';
@@ -56,7 +56,7 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
       if (apiService.getCurrentUser().id === userId) apiService.markAllNotificationsRead();
     } : undefined}
     onMarkRead={id => { if (apiService.getCurrentUser().id === userId) apiService.markNotificationRead(id); }}
-    pathFor={notice => notificationInboxPath(notice.linkUrl, screen => RbacService.canOpenScreen(currentUser, screen))}
+    pathFor={notice => notificationInboxPath(notice.linkUrl, screen => canOpenDestination(currentUser, screen))}
     onNavigate={path => { if (apiService.getCurrentUser().id === userId) navigateTo.emit(path); }}
     filters={<div className="@container/notices min-w-0 space-y-2 border-b border-slate-200 px-3 py-2.5">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">

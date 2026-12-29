@@ -65,13 +65,24 @@
     return clamp(value, row.inSec, row.outSec);
   }
 
+  const scheduledTail = () => !!(cue && !cue.auto ? cue.row : current?.row)?.scheduledId;
+  function mayOverrideEnd() {
+    return !!current && ['playing','paused'].includes(state) && current.row.end !== 'loop' &&
+      !current.row.scheduledId && !scheduledTail() && cue?.status === 'ready' && !cue.taking;
+  }
+  function autoTake() {
+    if (!current || cue?.status !== 'ready' || cue.taking) return false;
+    return cue.autoTake ?? (current.row.end === 'cue' || (current.row.end === 'next' && cue.auto));
+  }
+
   function report() {
     try {
       bridge.report({ state, currentId: current?.row.id ?? null, position: position(),
         cueId: cue?.row.id ?? null, cueAuto: !!cue?.auto, cueState: cue?.status ?? 'empty', muted, thumbnail,
         cueToken: cue?.status === 'ready' && !cue.taking ? cue.cueToken : null,
         taking: cue?.status === 'loading' ? cue.immediate : !!cue?.taking && cue.status === 'ready',
-        graphicsLinked: !!graphicsSession,
+        graphicsLinked: !!graphicsSession, scheduledTail: scheduledTail(),
+        mayOverrideEnd: mayOverrideEnd(), autoTake: autoTake() && ['playing','paused'].includes(state),
         message: message || cue?.error || '', meters:meters.map(peak), mix: { ...mix, overlay: { ...mix.overlay } } });
     } catch { /* The control window can be closed and attached again. */ }
   }
@@ -257,7 +268,7 @@
     const src = source(row?.src);
     if (!src || !row?.id) return failCue(deck,'ملف المادة غير موجود أو غير مسجّل على هذا الجهاز.');
     const {kind, inSec, outSec, end} = row;
-    if (!['video','audio','image'].includes(kind) || !['next','hold','loop'].includes(end) ||
+    if (!['video','audio','image'].includes(kind) || !['next','hold','loop','cue'].includes(end) ||
         !Number.isFinite(inSec) || !Number.isFinite(outSec) || inSec < 0 || outSec <= inSec) {
       return failCue(deck,'راجع نوع المادة ونقطتي الدخول والخروج.');
     }
@@ -356,9 +367,9 @@
       // frame of the following shot. Keep the reported position at OUT.
       el.currentTime = Math.max(row.inSec, row.outSec - .001);
     }
-    if (row.end === 'next') {
-      if (cue?.auto && cue.status === 'ready') { take(cue.row.id,cue.cueToken); return; }
-      message = cue?.status === 'ready' && !cue.auto
+    if (autoTake()) { take(cue.row.id,cue.cueToken); return; }
+    if (row.end === 'next' || row.end === 'cue') {
+      message = cue?.status === 'ready'
         ? 'ثُبّتت اللقطة الأخيرة. اضغط TAKE لنقل التجهيز اليدوي.'
         : cue?.error || 'المادة التالية غير جاهزة. ثُبّتت اللقطة الأخيرة حتى تأخذ المادة يدويًا.';
     }
@@ -496,6 +507,9 @@
         prepare(cmd.row, false, cmd.type === 'switch');
         break;
       case 'following': {
+        // A scheduled range is an immutable snapshot. Editing the desk list
+        // must not extend it or replace its deliberately held final frame.
+        if (scheduledTail()) break;
         following = cmd.rows.slice();
         if (cue && !cue.auto) {
           if (following[0]?.id === cue.row.id) following.shift();
@@ -515,6 +529,14 @@
         report();
         break;
       case 'take': take(cmd.id,cmd.cueToken); break;
+      case 'autoTake':
+        if (mayOverrideEnd() && cmd.cueToken === cue.cueToken && typeof cmd.enabled === 'boolean') {
+          // Exactly this preparation, never a replacement with the same row id.
+          cue.autoTake = cmd.enabled;
+          message = '';
+        } else message = 'تغيّر التجهيز. راجع المادة المجهّزة قبل نقلها.';
+        report();
+        break;
       case 'pause':
         if (state !== 'playing') break;
         current.offset = position();

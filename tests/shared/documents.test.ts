@@ -33,6 +33,40 @@ describe('exported documents', () => {
     expect(doc.blocks.filter((b) => b.t === 'pagebreak').length).toBe(scripts - 1);
   });
 
+  it('prints only approved presenter cues apart from the script and reserves director notes for control', async () => {
+    const show = { ...bulletin, approvalSteps: [] };
+    const story = { ...stories[0], type: 'READER' as const, script: 'كلام المذيع', directorNotes: 'تعليمات خاصة بالمخرج',
+      presenterNote: 'تمهّل عند الاسم', status: 'APPROVED' as const, approvedById: 'reviewer',
+      approvedAt: '2026-09-27T10:00:00Z', approvals: undefined, killed: false, floated: false };
+    const doc = B.anchorScriptsDoc(show, [story], ctx);
+    expect(doc.blocks.filter(b => b.t === 'script')).toEqual([{ t: 'script', text: story.script }]);
+    const zip = await JSZip.loadAsync(await (await renderDocx(doc)).arrayBuffer());
+    for (const content of [renderHtml(doc), await zip.file('word/document.xml')!.async('string')]) {
+      expect(content).toContain(story.presenterNote);
+      expect(content).not.toContain(story.directorNotes);
+    }
+    for (const override of [{ status: 'READY' as const }, { approvedAt: undefined }, { approvals: [] }, { aiAssisted: true }]) {
+      const preview = renderHtml(B.anchorScriptsDoc(show, [{ ...story, ...override }], ctx));
+      expect(preview).not.toContain(story.presenterNote);
+      expect(preview).not.toContain(story.directorNotes);
+    }
+    expect(renderHtml(B.bulletinRundownDoc(show, [story], ctx))).toContain(story.directorNotes);
+    const scoped = { ...show, stationId: 'station-a' };
+    for (const override of [{ hidden: true }, { stationId: 'station-b' }, { bulletinId: 'other' }]) {
+      const out = renderHtml(B.anchorScriptsDoc(scoped, [{ ...story, ...override }], ctx));
+      expect(out).not.toContain(story.presenterNote);
+      expect(out).not.toContain(story.script);
+    }
+    const pending = { ...scoped, aiAssisted: true };
+    expect(renderHtml(B.anchorScriptsDoc(pending, [story], ctx))).not.toContain(story.presenterNote);
+    const marked = { ...story, presenterNote: 'تمهّل [خاص [اتصال] بالمخرج] عند الاسم [خاص',
+      script: 'كلام [خاص [مقطع] تابع] المذيع [خاص' };
+    const page = renderHtml(B.anchorScriptsDoc(scoped, [marked], ctx));
+    expect(page).toContain(story.presenterNote);
+    expect(page).toContain(story.script);
+    expect(page).not.toContain('خاص');
+  });
+
   it('writes dates readably inside Arabic text', () => {
     expect(arabicDate('2026-09-27')).toBe('27 سبتمبر 2026');
     expect(B.episodeFileDoc(INITIAL_EPISODES[0] as any, INITIAL_GUESTS as any, ctx).subtitle).toContain('سبتمبر 2026');

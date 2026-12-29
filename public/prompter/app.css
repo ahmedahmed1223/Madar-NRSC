@@ -274,7 +274,7 @@ time {
   overflow: hidden;
   background: #000;
   color: #fff;
-  touch-action: none;
+  touch-action: auto;
   user-select: none;
   cursor: grab;
 }
@@ -594,6 +594,13 @@ input::file-selector-button {
   cursor: pointer;
   font: inherit;
 }
+#dropHint { font-size: 14px; color: var(--accent); cursor: pointer; }
+#file { border-style: dashed; cursor: pointer; }
+#fileMessage { color: var(--amber); }
+.dropReady #stage, .dropReady #file {
+  outline: 3px dashed var(--accent);
+  outline-offset: -4px;
+}
 .actions {
   margin-block: 10px;
   flex-wrap: wrap;
@@ -819,13 +826,89 @@ body:has(#stage:fullscreen) {
   transform: scale(var(--flip-x, 1), var(--flip-y, 1));
 }
 .presenter.black #viewport,
-.presenter.black #guide {
+.presenter.black #guide,
+.black #stage:fullscreen #viewport,
+.black #stage:fullscreen #guide {
   visibility: hidden;
 }
+.presenter #stage:focus-visible, #stage:fullscreen:focus-visible { outline: none; }
 #stage:fullscreen {
   width: 100vw;
   height: 100vh;
 }
+/* Keep the cue outside the measured narration. The operator can scroll a
+   lengthy cue without moving the script or interrupting automatic scrolling. */
+#stage, .presenter #stage {
+  display: flex;
+  flex-direction: column;
+}
+#reading {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+#noteBar {
+  display: flex;
+  align-items: safe center;
+  gap: 12px;
+  padding-inline: 16px 4px;
+  background: #10252e;
+  border-top: 1px solid #234552;
+  color: #d4edee;
+  line-height: 1.4;
+  max-height: 22%;
+  flex: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  cursor: default;
+  touch-action: pan-y;
+}
+#noteBar strong, #inlineCue strong {
+  color: var(--accent);
+  font-size: .82em;
+  font-weight: 600;
+}
+#noteText {
+  flex: 1;
+  overflow-wrap: anywhere;
+  margin-block: 7px;
+}
+#hideNote {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.presenter #noteBar, #stage:fullscreen #noteBar {
+  padding-inline: 6%;
+  justify-content: center;
+  font-size: clamp(16px, 1.9vw, 38px);
+  background: #07171b;
+  color: #bfddda;
+  cursor: none;
+}
+.presenter #noteBar {
+  transform: scale(var(--flip-x, 1),var(--flip-y, 1));
+}
+.presenter #hideNote, #stage:fullscreen #hideNote,
+#stage:fullscreen #noteBar:not([data-display]),
+.black #inlineCue, .black #noteBar { display: none !important; }
+#inlineCue {
+  position: absolute;
+  inset-inline: var(--margin, 10%);
+  bottom: calc(100% - var(--guide));
+  max-height: max(0px, calc(var(--guide) - var(--first-baseline) - 6px));
+  overflow: hidden;
+  padding-inline: .55em;
+  border-inline-start: 4px solid var(--accent);
+  background: #092127;
+  color: #b0e9e4;
+  line-height: 1.35;
+  font-size: clamp(16px, 2vw, 44px);
+  overflow-wrap: anywhere;
+}
+#inlineCue strong { margin-inline-end: .7em; }
 #paper[data-font="1"] {
   font-family: "IBM Plex Sans Arabic", "Segoe UI", sans-serif;
 }

@@ -25,7 +25,7 @@
 </header>
 <section class="monitors" aria-label="شاشتا البرنامج والمعاينة">
   <article id="pgm">
-    <div class="strip"><strong><span class="dot"></span> البرنامج</strong><span id="current" class="clip">متوقف</span><small>PGM</small></div>
+    <div class="strip"><strong><span class="dot"></span> البرنامج</strong><span id="current" class="clip">متوقف</span><small id="pgmFlag" title="حالة خرج البرنامج المحلي. تحقّق من الاستقبال بشكل مستقل.">PGM</small></div>
     <div class="picture"><div id="blank"><i data-i="Monitor"></i>الخرج أسود</div><img alt="لقطة من البرنامج" id="confidence" hidden>
       <div class="meters" dir="ltr"><meter id="left" aria-label="مستوى اليسار" min="0" max="60" low="48" high="57" optimum="30"></meter><meter id="right" aria-label="مستوى اليمين" min="0" max="60" low="48" high="57" optimum="30"></meter></div>
     </div>
@@ -34,7 +34,9 @@
   </article>
   <div class="controls">
     <div class="rem"><span id="pgmStatus">بانتظار التشغيل</span><output id="remaining" class="digits">00:00.0</output></div>
-    <div id="ready" class="clip">لا توجد مادة مجهّزة</div>
+    <div class="cue-summary"><div id="ready" class="clip">لا توجد مادة مجهّزة</div>
+      <button id="autoTake" aria-pressed="false" disabled dir="ltr" title="تشغيل المادة المجهّزة عند النهاية">AUTO</button>
+    </div>
     <button id="take" disabled>نقل للبرنامج <kbd>TAKE</kbd></button>
     <button id="cue" disabled>تجهيز <kbd>CUE</kbd></button>
     <div class="pair">

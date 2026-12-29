@@ -25,7 +25,7 @@ export function requirePolicySupervisor(db: NewsroomDatabase, actor: AuthContext
   if (!restricted.length) return;
   const text = news ? [news.title, news.shortTitle, news.content, news.summary, news.keywords, news.sourceName,
     news.sourceId && db.getRow('sources', news.sourceId)?.d.name] :
-    story ? [story.slug, story.script, story.montageGraphicText, story.graphics, story.customFieldValues] : episodeAiText(episode);
+    story ? [story.slug, story.script, story.presenterNote, story.montageGraphicText, story.graphics, story.customFieldValues] : episodeAiText(episode);
   if (!policyMatches(restricted, text).length) return;
   const permitted = episode ? actor.can('programs.manage') :
     story ? actor.can('bulletins.manage') : actor.can('news.review') && actor.can('news.approve');

@@ -34,6 +34,10 @@ namespace MadarPrompter
         {
             public object script;
         }
+        private sealed class ReviewCommand : Command
+        {
+            public string name, bytes;
+        }
         private sealed class LinkedCommand : LoadCommand
         {
             public string selection;
@@ -141,6 +145,22 @@ namespace MadarPrompter
             return EnqueueMadarScript(script, expectedGeneration, DateTime.MinValue, null, null);
         }
 
+        // Stage one file in the operator's existing import dialog. Keep the
+        // current bulletin and its refresh link until an explicit replacement.
+        internal bool EnqueueReview(string name, byte[] content, long expectedGeneration)
+        {
+            if (content.Length > 4 * 1024 * 1024) return false;
+            string bytes = Convert.ToBase64String(content);
+            lock (gate)
+            {
+                Expire();
+                if (!latest.Connected || latest.Playing || generation != expectedGeneration ||
+                    picker || queue.Count != 0) return false;
+                queue.Add(new ReviewCommand { id = ++nextId, action = "reviewFile", name = name, bytes = bytes });
+                return true;
+            }
+        }
+
         internal bool EnqueueMadarScript(object script, long expectedGeneration, DateTime date, string kind, string id)
         {
             lock (gate)
@@ -178,7 +198,7 @@ namespace MadarPrompter
             lock (gate) {
                 Expire();
                 if (!latest.Connected || generation != expectedGeneration || linked == null || linked.Token != token ||
-                    acknowledged < linked.LoadId || queue.Count >= 32 || queue.Exists(item => item is LoadCommand)) return false;
+                    acknowledged < linked.LoadId || queue.Count >= 32 || queue.Exists(item => item is LoadCommand || item is ReviewCommand)) return false;
                 // A refresh must neither replace the current script nor drop pending presenter controls.
                 queue.Add(new LinkedCommand { id = ++nextId, action = "refreshUpcoming", script = script, selection = token });
                 return true;

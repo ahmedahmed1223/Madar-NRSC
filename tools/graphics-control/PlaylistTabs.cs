@@ -14,6 +14,7 @@ namespace MadarGraphics
             internal MadarGraphics.Show Document;
             internal string Query="";
             internal int Position;
+            internal List<int> Order;
             internal readonly HashSet<Cue> Finished=new HashSet<Cue>();
             internal readonly Dictionary<int,Dictionary<string,string>> Drafts=new Dictionary<int,Dictionary<string,string>>();
             internal readonly Dictionary<int,CueRows> Sheets=new Dictionary<int,CueRows>();
@@ -68,14 +69,14 @@ namespace MadarGraphics
             return row;
         }
 
-        private bool CanChangePlaylist()
+        private bool CanChangePlaylist(Form owner=null)
         {
             if (ExitRisk) return false;
             if (invalidField || (loaded!=null && currentTab==null))
             {
                 string message=currentTab==null ? Ui.T("فتح قائمة محلية يحلّ محل القائمة الواردة وينهي متابعتها. هل تريد المتابعة؟") :
                     Ui.T("لن يُحفظ الحقل غير الصالح. هل تريد الانتقال إلى قائمة أخرى؟");
-                if (MessageBox.Show(this,message,Ui.T("تبديل القائمة"),MessageBoxButtons.YesNo,
+                if (MessageBox.Show(owner??this,message,Ui.T("تبديل القائمة"),MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return false;
             }
             return !ExitRisk;
@@ -155,22 +156,23 @@ namespace MadarGraphics
         {
             if (ExitRisk) return;
             int skipped=0;
-            LocalPlaylist first=null;
+            var documents=new List<MadarGraphics.Show>();
             foreach(string file in files)
             {
-                try
-                {
-                    var tab=RegisterPlaylist(MadarGraphics.Show.Read(file));
-                    if (first==null) first=tab;
-                }
+                try { documents.Add(MadarGraphics.Show.Read(file)); }
                 catch (Exception) { ++skipped; }
             }
-            if (first!=null)
-            {
-                CaptureCurrentPlaylist();
-                ActivateShow(first.Document,null,false,first);
-            }
+            OpenDocuments(documents);
             if (skipped>0) status.Text=Ui.T("تعذّر فتح ")+skipped+Ui.T(" من الملفات المحددة. تحقّق من صيغة قوائم التشغيل.");
+        }
+
+        private void OpenDocuments(List<MadarGraphics.Show> documents)
+        {
+            if (ExitRisk || documents.Count==0) return;
+            CaptureCurrentPlaylist();
+            var first=RegisterPlaylist(documents[0]);
+            for (int i=1;i<documents.Count;i++) RegisterPlaylist(documents[i]);
+            ActivateShow(first.Document,null,false,first);
         }
 
         private void CloseCurrentPlaylist()

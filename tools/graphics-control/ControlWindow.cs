@@ -121,6 +121,7 @@ namespace MadarGraphics
             public Story Story;
             public Cue Cue;
             public int Number;
+            public int DisplayNumber;
             private string searchLabel;
             public override string ToString() { return searchLabel ?? (searchLabel=Story.Title + " · " + LabelOf(Cue)); }
         }
@@ -185,6 +186,7 @@ namespace MadarGraphics
             sideTimer.Tick+=delegate { CheckContinuity(); };
             sideTimer.Start();
             ConnectControls();
+            SetupPlaylistDrop();
             outputs.Click += delegate { OutputPanel(); };
             playlist.Click += delegate { PlaylistPanel(); };
             outputHealth.Tick += delegate { MonitorOutput(); };
@@ -299,7 +301,10 @@ namespace MadarGraphics
         {
             Entry old = Selection;
             string query = search.Text.Trim();
-            var matches = query.Length == 0 ? entries : entries.FindAll(
+            var ordered=currentTab==null || currentTab.Order==null ? entries :
+                currentTab.Order.ConvertAll(number=>entries[number-1]);
+            for (int i=0;i<ordered.Count;i++) ordered[i].DisplayNumber=i+1;
+            var matches = query.Length == 0 ? ordered : ordered.FindAll(
                 item => item.ToString().IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0);
             // Avoid rebuilding the native list when the search only narrows the
             // spelling and the same rows are already visible.
@@ -316,7 +321,7 @@ namespace MadarGraphics
                 }
                 int selected = restore>0 ? matches.FindIndex(item=>item.Number==restore) : old==null ? -1 : matches.IndexOf(old);
                 if (matches.Count > 0) queue.SelectedIndex = Math.Max(0, selected);
-                queueCount.Text = Ui.T("ترتيب التشغيل    ·    ") + queue.Items.Count;
+                QueueLabels();
             }
             finally { loading = false; queue.EndUpdate(); }
             if (old != Selection) draft = null;
@@ -394,6 +399,8 @@ namespace MadarGraphics
                 occupied ? Ui.T("الطبقة مشغولة · أخرجها قبل تشغيل عنصر آخر عليها.") : Ui.T("يمكن إدخال عنصر على طبقة أخرى.");
             RefreshExit();
             RefreshModes();
+            queueUp.Enabled=CanSortQueue && queue.SelectedIndex>0;
+            queueDown.Enabled=CanSortQueue && queue.SelectedIndex>=0 && queue.SelectedIndex+1<queue.Items.Count;
             DescribeProgram(clock.ElapsedMilliseconds);
             RefreshInlinePreview();
             RefreshDetached();

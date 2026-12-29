@@ -149,6 +149,7 @@ try {
     await ack;
   }
   await click('play', 'play', data => data.playing);
+  assert.equal(await key('reviewFile'),'rejected','Never accept an Explorer file during playback');
   const languagePosted=control.waitForResponse(r=>r.url()===new URL('./language',url).href && r.ok());
   await control.locator('#language').selectOption('en');
   await languagePosted;
@@ -243,8 +244,20 @@ try {
   await click('black', 'black', data => data.blank);
   await screen.locator('body.black').waitFor({state:'attached'});
   await requestPicker('#chooseMadar');
+  await click('reviewFile','reviewFile', data=>data.blank && data.title===story.items[0].title);
+  await control.locator('#files').waitFor();
+  assert.equal(await control.locator('#file').evaluate(el=>el.files[0].name),'تجربة.txt');
+  assert.equal(await screen.locator('#paper').textContent(),story.items[0].text.trim());
+  await control.keyboard.press('Escape');
   await click('invalid', 'invalid', data => data.blank && data.title === story.items[0].title);
   await control.locator('#notice').filter({hasText:'تعذّر فتح النسخة'}).waitFor();
+  await click('reviewFile','reviewFile', data=>data.blank && data.title===story.items[0].title);
+  await control.locator('#editor button[type=submit]').click();
+  await screen.waitForFunction(()=>document.querySelector('#paper').textContent==='نص تجريبي للمراجعة');
+  assert.equal(await screen.locator('body.black').count(),1,'Import does not unblank the glass');
+  await control.waitForResponse(r=>r.url()===service && r.request().postDataJSON().title==='نص تجريبي للمراجعة' &&
+    !r.request().postDataJSON().playing && r.request().postDataJSON().blank);
+  console.log('PASS Windows file drop, active playback rejected, review, cancel, explicit import with glass blank');
   await click('load', 'load', data => data.blank && !data.playing && data.title === 'نص من مدار');
   assert.equal(await screen.locator('body.black').count(), 1);
   await click('black', 'show', data => !data.blank);
@@ -336,14 +349,23 @@ try {
   const { selection } = await loadAck;
   assert.match(selection, /^[a-f0-9]{32}$/, 'The browser must return the native selection with the load ACK');
   assert.equal(await reopened.locator('#paper').textContent(), 'فقرة ثابتة');
+  assert.equal(await reopened.locator('#noteText').textContent(),'ملاحظة ثابتة');
   assert.equal(await reopened.locator('#list span').last().textContent(), 'التالي');
   const refreshAck = desktopAck(2);
   assert.equal(await next.key('linkedRefresh'), 'linkedRefresh');
   assert.equal((await refreshAck).selection, selection);
   assert.equal(await reopened.locator('#paper').textContent(), 'فقرة ثابتة');
   assert.equal(await reopened.locator('#list span').last().textContent(), 'التالي المعدل');
+  await reopened.locator('#seek').fill('450');
+  const noteAck=desktopAck(3);
+  assert.equal(await next.key('linkedNote'),'linkedNote');
+  assert.equal((await noteAck).selection,selection);
+  assert.equal(await reopened.locator('#noteText').textContent(),'ملاحظة ثابتة');
+  assert.equal(await reopened.locator('#seek').inputValue(),'450');
   await reopened.locator('#next').click();
   assert.equal(await reopened.locator('#paper').textContent(), 'تعديل جديد');
+  assert.equal(await reopened.locator('#noteText').textContent(),'ملاحظة محدثة');
+  console.log('PASS Windows presenter notes: refresh updates future cue only and preserves copy and position');
   assert.equal(await next.key('switch'),'Madar Prompter');
   await reopened.locator('html[lang="en"]').waitFor();
   await reopened.locator('#seek').fill('450');

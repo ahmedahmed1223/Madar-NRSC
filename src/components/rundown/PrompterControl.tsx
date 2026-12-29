@@ -5,11 +5,11 @@ import { saveControlFile } from '../../services/ografControlDownloads';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { byRank, STORY_TYPES } from '../../shared/bulletins';
-import { approvedEpisode, approvedStory, prompterAccess, reviewed, visible, type ReaderVisibility } from '../../shared/prompterCopy';
+import { approvedEpisode, approvedStory, narration, presenterCue, prompterAccess, reviewed, visible, type ReaderVisibility } from '../../shared/prompterCopy';
 import type { RundownSegment } from '../../types';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 
-type ReaderSegment = Pick<RundownSegment, 'id' | 'title' | 'scriptText' | 'script'> & { notApproved?: boolean };
+type ReaderSegment = Pick<RundownSegment, 'id' | 'title' | 'scriptText' | 'script'> & { notApproved?: boolean; presenterNote?: string };
 type ReaderCopy = { showId?: string; userId: string; activeId?: string; kind: 'bulletin' | 'episode' };
 export const webPath = '/prompter/index.html';
 const action = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-sm font-semibold hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-amber-300 disabled:opacity-50';
@@ -29,7 +29,7 @@ function readerText(source: string) {
 }
 
 function spokenText(source: string) {
-  return readerText(source).replace(/\[[^\]]*(?:\]|$)/gu, ' ').replace(/[^\S\n]+/gu, ' ').replace(/ *\n */g, '\n').trim();
+  return narration(readerText(source));
 }
 
 // Resolve the current, scoped records again on handoff. The on-screen reader may
@@ -50,7 +50,7 @@ function readerScript({ showId, userId, kind, activeId }: ReaderCopy) {
     for (const s of apiService.getBulletinStories(b.id).slice().sort(byRank)) {
       const type = STORY_TYPES.find(t => t.id === s.type);
       if (type && visible(s, station)) segments.push({ id: s.id, title: s.slug, scriptText: type.read ? s.script : '',
-        notApproved: !approvedStory(b, s) });
+        presenterNote: s.presenterNote, notApproved: !approvedStory(b, s) });
     }
   } else {
     const ep = apiService.getEpisodes().find(row => row.id === showId);
@@ -80,7 +80,8 @@ function readerScript({ showId, userId, kind, activeId }: ReaderCopy) {
     if (text.length > 40_000) throw new Error('يتجاوز نص الفقرة ' + (index + 1) + ' حد 40 ألف حرف.');
     length += text.length;
     if (length > 500_000) throw new Error('يتجاوز مجموع النصوص 500 ألف حرف.');
-    return { id, title: heading, text };
+    return { id, title: heading, text,
+      ...(kind === 'bulletin' && !segment.notApproved && text ? presenterCue(segment.presenterNote) : {}) };
   });
   if (!items.some((item, index) => item.text && !segments[index].notApproved)) {
     throw new Error('لا يوجد نص معتمد للقراءة بعد.');
@@ -89,8 +90,8 @@ function readerScript({ showId, userId, kind, activeId }: ReaderCopy) {
 }
 
 /** The modal and the navigation entry offer the same site-bound desktop package. */
-export function PrompterSetup({ compact = false, disabled = false, onDownloaded, onError }: {
-  compact?: boolean; disabled?: boolean; onDownloaded?: () => void; onError?: (message: string) => void;
+export function PrompterSetup({ compact = false, disabled = false, onDownloaded, onError, hideHint }: {
+  compact?: boolean; disabled?: boolean; onDownloaded?: () => void; onError?: (message: string) => void; hideHint?: boolean;
 }) {
   const request = useRef<AbortController | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -123,9 +124,9 @@ export function PrompterSetup({ compact = false, disabled = false, onDownloaded,
     <button type="button" disabled={disabled || downloading} className={style} onClick={() => void download()}>
       <MonitorDown size={17} aria-hidden /> {downloading ? 'جارٍ تجهيز الحزمة…' : 'تنزيل برنامج القارئ لويندوز'}
     </button>
-    <p className={compact ? 'px-3 text-xs leading-5 text-zinc-300' : 'basis-full text-sm leading-6 text-slate-600'}>
+    {!hideHint && <p className={compact ? 'px-3 text-xs leading-5 text-zinc-300' : 'basis-full text-sm leading-6 text-slate-600'}>
       فكّ ضغط الحزمة وشغّل <bdi dir="ltr">MadarPrompter.exe</bdi> بجوار <bdi dir="ltr">madar-origin.json</bdi> ليتعرّف على موقع مدار تلقائيًا.
-    </p>
+    </p>}
     {error && <p role="alert" className={compact ? 'px-3 pb-2 text-sm text-red-300' : 'basis-full text-sm text-red-800'}>{error}</p>}
   </>;
 }

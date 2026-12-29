@@ -882,6 +882,19 @@ namespace MadarPrompter
                 expected = "/prompter/script?date=2026-12-27&kind=episode&id=a";
                 reply.Body = "{\"items\":[]}";
                 Reject(() => api.Script(date, "episode", "a"), "INVALID_DATA");
+                reply.Body = json.Serialize(new {version=1,title="نشرة",active=0,items=new object[] {
+                    new {id="one",title="أول",text="نص",presenterNote="اقرأ ببطء",directorNotes="private",notes="private"},
+                    new {id="two",title="ثان",text="نص",presenterNote=new string('ن',300)},
+                    new {id="three",title="ثالث",text="نص",presenterNote=new string('ن',301)},
+                    new {id="four",title="رابع",text="نص",presenterNote=new { text="private" }},
+                    new {id="five",title="خامس",text="نص",presenterNote="<b>private</b>"},
+                    new {id="six",title="سادس",text="نص",presenterNote="private\nprivate"}
+                }});
+                var safeCopy = json.Serialize(api.Script(date,"episode","a"));
+                Expect(safeCopy.Contains("اقرأ ببطء") && safeCopy.Contains(new string('ن',300)) &&
+                    !safeCopy.Contains("private") && !safeCopy.Contains(new string('ن',301)) &&
+                    safeCopy.Split(new[]{"presenterNote"},StringSplitOptions.None).Length == 3,
+                    "only explicit valid presenter notes cross the native listener");
                 var items = new object[500];
                 for (int i = 0; i < items.Length; i++)
                     items[i] = new { id = "s" + i, title = "الفقرة " + i, text = new string('ع', 1000), privateField = "secret" };
@@ -1063,6 +1076,13 @@ namespace MadarPrompter
                 Expect(!form.Controls["mode"].Enabled && !form.Controls["fontUp"].Enabled, "legacy clients lack extended controls");
                 Expect(state.Poll(automatic, out response) == 200 && response == empty, "manual-capable client starts paused");
                 form.Sync();
+                Func<string[],string> dropped = paths => ControlWindow.DropPath(new DataObject(DataFormats.FileDrop,paths));
+                Expect(form.AllowDrop && dropped(new[]{@"C:\test\story.TXT"}) != null, "native plain text drop");
+                Expect(dropped(new[]{@"C:\test\نشرة.prompter.json"}) != null, "native script drop");
+                Expect(dropped(new[]{@"C:\test\video.mp4"}) == null, "no video drops");
+                Expect(dropped(new[]{@"C:\test\a.txt",@"C:\test\b.json"}) == null, "one script per review");
+                Expect(dropped(new[]{@"\\server\test\story.txt"}) == null, "no remote file drops");
+                Expect(!state.EnqueueReview("story.txt",new byte[1],state.Read().Generation+1),"stale review generation blocked");
                 CheckLayout(form, Path.Combine(folder, "automatic.png"));
                 Expect(host.SwitchLanguage(), "set English");
                 form.Sync();

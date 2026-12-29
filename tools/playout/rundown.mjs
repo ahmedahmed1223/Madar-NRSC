@@ -39,7 +39,7 @@ export function parseRundown(text) {
     if (mediaName === '' ? !placeholder : !mediaNameValid(mediaName)) invalid('أدخل اسم الملف وحده دون مسار.');
     if (!Number.isFinite(duration) || duration > 86400 || duration < 0 || (!placeholder && duration === 0))
       invalid('راجع مدة المادة بالثواني.');
-    if (!['hold', 'next', 'loop'].includes(end)) invalid('خيار نهاية المادة غير صالح.');
+    if (!['hold', 'next', 'loop', 'cue'].includes(end)) invalid('خيار نهاية المادة غير صالح.');
     if (itemId !== '') {
       if (typeof itemId !== 'string' || !/^[\w.:-]{1,257}$/.test(itemId) || ids.has(itemId))
         invalid('معرّف المادة غير صالح أو مكرّر.');

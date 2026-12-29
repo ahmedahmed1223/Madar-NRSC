@@ -88,11 +88,13 @@ test('only authorized media with finite cue points and bounded gains go to outpu
   assert.deepEqual(cleanCommand(queued,lib),queued);
   assert.equal(cleanCommand({...queued,following:[{...empty,src:'https://fake.invalid'}]},lib),null);
   for (const cmd of [{type:'switch',row,following:[row]},{type:'cue',row,following:[]},
+    {type:'cue',row:{...row,end:'cue'},following:[]},{type:'autoTake',enabled:true,cueToken:'a-1'},
     {type:'following',rows:[row]},{type:'take',id:'a',cueToken:'a-1'},{type:'mix',mainGain:.8,bedGain:0},
     {type:'switch',row,following:[],protect:true},
     {type:'overlay',title:'اسم',subtitle:'صفة',logo:logo.src,visible:true},{type:'bed',src:sound.src}])
     assert.deepEqual(cleanCommand(cmd,lib),cmd);
   for(const cmd of [{type:'take',id:'a'},{type:'switch',row:{...row,src:'file:///a'},following:[]},
+    {type:'autoTake',enabled:true},{type:'autoTake',enabled:'yes',cueToken:'a-1'},
     {type:'cue',row:{...row,inSec:NaN},following:[]},{type:'bed',src:logo.src},
     {type:'overlay',title:'test',subtitle:'',logo:'https://x',visible:true},
     {type:'mix',mainGain:2,bedGain:-1},{type:'mute',value:'no'},{type:'quit'}])

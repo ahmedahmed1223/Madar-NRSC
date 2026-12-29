@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -28,6 +29,9 @@ namespace MadarPrompter
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly NotifyIcon tray = new NotifyIcon();
         private Status shown;
+        private bool dropping;
+        private string dropStatus;
+        private DateTime dropUntil;
 
         private readonly Button language;
         private readonly Label brand;
@@ -51,6 +55,11 @@ namespace MadarPrompter
             MaximizeBox = false;
             RightToLeft = RightToLeft.Yes;
             DoubleBuffered = true;
+            AllowDrop = true;
+            DragEnter += delegate(object sender, DragEventArgs e) {
+                e.Effect = CanDrop() && DropPath(e.Data) != null ? DragDropEffects.Copy : DragDropEffects.None;
+            };
+            DragDrop += ReceiveDrop;
 
             brand = Caption("ملقّن مدار", 255, 9, 171, 37, ForeColor);
             brand.Font = new Font(Font.FontFamily, 14, FontStyle.Bold);
@@ -102,6 +111,60 @@ namespace MadarPrompter
             refresh.Tick += delegate { Sync(); };
             Shown += delegate { tray.Visible = true; refresh.Start(); OpenPage(); };
             Resize += delegate { if (WindowState == FormWindowState.Minimized && tray.Visible) Hide(); };
+            Sync();
+        }
+
+        private bool CanDrop()
+        {
+            return !dropping && !checking && !exiting && picker == null && shown != null &&
+                shown.Connected && !shown.Playing;
+        }
+
+        internal static string DropPath(IDataObject data)
+        {
+            var paths = data == null ? null : data.GetData(DataFormats.FileDrop, false) as string[];
+            if (paths == null || paths.Length != 1 || String.IsNullOrEmpty(paths[0])) return null;
+            var path = paths[0];
+            if (path.Length < 4 || path[1] != ':' || path[2] != '\\' || path.IndexOf(':',2) >= 0) return null;
+            return path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ||
+                path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? path : null;
+        }
+
+        internal bool QueueDroppedFile(string path, long generation)
+        {
+            try
+            {
+                var state = controller.Read();
+                if (!state.Connected || state.Playing || generation != state.Generation ||
+                    new DriveInfo(path.Substring(0,3)).DriveType == DriveType.Network) return false;
+                using (var reader = new BinaryReader(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read)))
+                {
+                    long length = reader.BaseStream.Length;
+                    if (length <= 0 || length > 4 * 1024 * 1024) return false;
+                    var bytes = reader.ReadBytes((int)length);
+                    return bytes.Length == length && controller.EnqueueReview(Path.GetFileName(path),bytes,generation);
+                }
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (ArgumentException) { return false; }
+            catch (System.Security.SecurityException) { return false; }
+            catch (NotSupportedException) { return false; }
+        }
+
+        private async void ReceiveDrop(object sender, DragEventArgs args)
+        {
+            var path = DropPath(args.Data);
+            if (path == null || !CanDrop()) return;
+            long generation = shown.Generation;
+            dropping = true;
+            bool queued;
+            try { queued = await Task.Run(() => QueueDroppedFile(path,generation)); }
+            finally { dropping = false; }
+            if (IsDisposed || exiting) return;
+            dropStatus = queued ? "راجع الملف في الكنترول" : "تعذّر فتح الملف";
+            dropUntil = DateTime.UtcNow.AddSeconds(4);
+            shown = null;
             Sync();
         }
 
@@ -173,6 +236,11 @@ namespace MadarPrompter
                 OpenMadar(state.Generation);
                 return;
             }
+            if (dropStatus != null && (state.Playing || !state.Connected || DateTime.UtcNow >= dropUntil))
+            {
+                dropStatus = null;
+                shown = null;
+            }
             if (state == shown) return;
             shown = state;
             madar.Enabled = state.Connected && !checking;
@@ -183,6 +251,7 @@ namespace MadarPrompter
             status.ForeColor = !state.Connected ? Muted : state.Blank ? Amber : Accent;
             status.Text = !state.Connected ? T("بانتظار صفحة التحكم") :
                 (state.Playing ? T("قيد القراءة") : T("متوقف")) + (state.Blank ? T(" · الشاشة محجوبة") : T(" · متصل"));
+            if (dropStatus != null && !state.Blank) status.Text = T(dropStatus);
             title.Text = !state.Connected ? T("افتح صفحة التحكم للاتصال") :
                 state.Title.Length == 0 ? T("بانتظار نص المذيع") : state.Title;
             speed.Text = !state.Connected ? "—" : state.Manual ? T("سطر بسطر") : state.Wpm + T(" كلمة/د");

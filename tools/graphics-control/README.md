@@ -12,6 +12,18 @@ Select **EN** on the toolbar or choose **Settings → General → Language / ا�
 
 Open **Layout** to adjust monitor sizes, playlist width and side, transparency background, safe guides and divider lock. Under **My layouts**, type a name and choose **Save as**. You can save up to 32 layouts with names of up to 40 characters. Reusing a name updates that layout. Choose **Apply** to preview a saved layout, then **Use this session** to keep it until exit or **Set as default** to use it now and at startup. To restore the factory layout, choose **Reset defaults** and then **Save layout**. Named layouts remain available. Choose a different startup layout before deleting the current default.
 
+## السحب وترتيب التشغيل
+
+عند توقف الخرج، أسقط ملفات `.madar.json` على الكنترول الكلاسيكي لفتحها في قوائم مستقلة. يمكن إسقاط 32 ملفًا محليًا دفعة واحدة بحجم إجمالي حتى 32 ميغابايت و16 ميغابايت لكل ملف. إذا تعذّرت قراءة أي ملف تبقى القوائم كما هي. عند عرض وارد مدار استخدم «فتح ملف» وراجع طلب التبديل.
+
+امسح البحث واسحب العنصر إلى الخط الملوّن أو استخدم السهمين بجوار **ترتيب الجلسة**. يظل الترتيب في القائمة المفتوحة حتى إغلاقها، ويحافظ على الطبقات وتوقيت تتابع الخبر. لحفظ ترتيب الأخبار، افتح **قائمتي**، وأسقط الملفات عند موضع الإدراج، ورتّب الأخبار بالسحب أو زري النقل، ثم اختر **حفظ نسخة محلية**. لا تُحمّل هذه القائمة في الكنترول إلا بأمر صريح.
+
+## Drag and drop
+
+With output stopped, drop local `.madar.json` files on the classic controller to open separate playlists. A drop accepts up to 32 files, 16 MB each and 32 MB combined. The entire batch must be valid. To switch from an incoming Madar rundown, use **Open** and review the prompt.
+
+Clear search, then drag a cue to the highlighted insertion line or use the arrows by **Session order**. The open tab retains this order until closed. Layer identities and timed story sequences stay intact. To save a story order, open **My list**, drop files at the intended position, drag stories or use the move buttons, then save a local copy. Loading the list into the controller is a separate action.
+
 ## تجربة سريعة
 
 1. فكّ الضغط وشغّل `MadarGraphics.exe` على ويندوز مع ‎.NET Framework 4.8. البرنامج محمول وغير موقّع رقميًا. اتبع سياسة المؤسسة لتشغيل التطبيقات.

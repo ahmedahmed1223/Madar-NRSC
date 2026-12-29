@@ -10,6 +10,7 @@ import { markWhatsNewSeen } from '../services/whatsNewSeen';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { RbacService } from '../services/rbacService';
 import { useUiStyle } from '../hooks/useUiStyle';
+import { playoutDownload } from '../services/studioApps';
 
 const KIND = {
   new: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -197,7 +198,7 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
           </header>
           {r.version === '10.5.0' && (
             <a className="no-print inline-flex min-h-11 items-center gap-2 text-sm font-bold underline underline-offset-4"
-              href="https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.5.0/MadarPlayout-Windows-x64.zip"
+              href={playoutDownload}
               rel="noopener noreferrer" target="_blank">
               <MonitorDown aria-hidden size={18} /> تنزيل برنامج التشغيل لويندوز مع أداة فحص المتطلبات
             </a>

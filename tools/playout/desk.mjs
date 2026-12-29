@@ -8,6 +8,8 @@ import {
   findRow,
   playable,
   block,
+  scheduleSelection,
+  scheduledItems,
   duration,
   length,
   slot,
@@ -26,10 +28,16 @@ const icon = (n) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (icons[n] |
 const btn = (id, n, label) => '<button type="button" id="' + id + '">' + icon(n) + esc(label) + '</button>';
 const option = (v, t, selected) =>
   '<option value="' + esc(v) + '" ' + (selected ? 'selected' : '') + '>' + esc(t) + '</option>';
-const action = (name, n, label) =>
-  '<button data-act="' + name + '" aria-label="' + label + '" title="' + label + '">' + icon(n) + '</button>';
+const action = (name, n, label, disabled = false) =>
+  '<button data-act="' + name + '" aria-label="' + label + '" title="' + label + '"' +
+  (disabled ? ' disabled' : '') + '>' + icon(n) + '</button>';
 const kinds = { audio: 'Music2', video: 'FileVideo', image: 'Image' };
-const endNames = { get hold() {return t('تثبيت');}, get next() {return t('التالي آليًا');}, get loop() {return t('تكرار');} };
+const endNames = {
+  get hold() {return t('تثبيت');},
+  get next() {return t('التالي آليًا');},
+  get cue() {return t('تشغيل CUE');},
+  get loop() {return t('تكرار');},
+};
 const modes = {
   get idle() {return t('متوقف');},
   get held() {return t('تثبيت آخر لقطة');},
@@ -113,7 +121,7 @@ const heldList = () => plan.armed && plan.events.some((e) => e.listId === active
 const live = (r) => r.id === stage.currentId;
 const status = (r) =>
   live(r)
-    ? ['running', modes[stage.state]]
+    ? ['running', stage.state === 'playing' ? 'ON AIR' : modes[stage.state]]
     : r.id === job
       ? ['prepared', t('جارٍ التجهيز')]
       : r.missing
@@ -125,7 +133,7 @@ const status = (r) =>
             : r.id === stage.cueId
               ? [
                   stage.cueState === 'error' ? 'bad' : 'prepared',
-                  { ready: t('مجهّز'), loading: t('جارٍ التحميل'), error: t('تعذّر التجهيز') }[stage.cueState] || t('بانتظار التجهيز'),
+                  { ready: stage.autoTake ? 'CUE → AUTO' : 'CUE', loading: t('جارٍ التحميل'), error: t('تعذّر التجهيز') }[stage.cueState] || t('بانتظار التجهيز'),
                 ]
               : ['ready', t('متاح محليًا')];
 function persist() {
@@ -174,6 +182,7 @@ function render() {
       const [tone, label] = status(r),
         i = list.rows.indexOf(r);
       const edit = locked(r);
+      const up = canMove(i, i - 1), down = canMove(i, i + 1);
       const tool =
         r.downloadable && (!r.src || r.missing)
           ? action('fetch', 'CloudDownload', t('تنزيل من مدار'))
@@ -186,8 +195,8 @@ function render() {
         '" class="' +
         tone +
         '" draggable="' +
-        (!edit && !q) +
-        '"><td class="digits">' +
+        (up || down) +
+        '"><td class="digits" title="' + (up || down ? t('اسحب لتغيير ترتيب المادة') : '') + '">' +
         String(i + 1).padStart(2, '0') +
         '</td>' +
         '<td title="' +
@@ -221,8 +230,8 @@ function render() {
           ? icon('LockKeyhole')
           : tool +
             action('edit', 'Pencil', t('تعديل المادة')) +
-            action('up', 'ChevronUp', t('نقل لأعلى')) +
-            action('down', 'ChevronDown', t('نقل لأسفل'))) +
+            action('up', 'ChevronUp', t('نقل لأعلى'), !up) +
+            action('down', 'ChevronDown', t('نقل لأسفل'), !down)) +
         '</td></tr>'
       );
     })
@@ -261,7 +270,9 @@ function render() {
 }
 function change(list = active()) {
   // An explicit cue is a promise about a particular cut. Invalidate stale edits.
-  if ((!stage.cueId || stage.cueAuto) && list.rows.some((r) => r.id === stage.currentId)) {
+  if (stage.scheduledTail) {
+    // Keep the frozen scheduled sequence, including its last hold.
+  } else if ((!stage.cueId || stage.cueAuto) && list.rows.some((r) => r.id === stage.currentId)) {
     command({ type: 'following', rows: block(list, stage.currentId).slice(1) });
   } else if (stage.cueId && list.rows.some((r) => r.id === stage.cueId)) {
     const tail = block(list, stage.cueId);
@@ -329,6 +340,7 @@ function report(s) {
     cue = row(s.cueId),
     time = current ? s.position - current.inSec : 0;
   $('current').textContent = current?.title || t('لا توجد مادة جارية');
+  $('pgmFlag').textContent = s.state === 'playing' ? 'ON AIR' : 'PGM';
   $('pgmStatus').textContent = modes[s.state] || t('الاتصال بالمحرّك منقطع');
   $('pgm').classList.toggle('active', !!current);
   $('remaining').textContent = duration(current ? current.outSec - s.position : 0, true);
@@ -338,7 +350,13 @@ function report(s) {
   $('blank').hidden = !!s.thumbnail;
   $('confidence').hidden = !s.thumbnail;
   if (s.thumbnail) $('confidence').src = s.thumbnail;
-  $('ready').textContent = cue ? status(cue)[1] + ' · ' + cue.title : t('لا توجد مادة مجهّزة');
+  $('ready').textContent = cue ? (s.cueState === 'ready' ? 'CUE' : status(cue)[1]) + ' · ' + cue.title : t('لا توجد مادة مجهّزة');
+  const auto = $('autoTake');
+  auto.disabled = !s.mayOverrideEnd;
+  auto.setAttribute('aria-pressed',String(!!s.autoTake));
+  auto.title = s.autoTake ? t('إلغاء الانتقال التلقائي لهذا التجهيز') : t('تشغيل المادة المجهّزة عند النهاية');
+  if (auto.disabled) auto.title = s.scheduledTail ? t('تتحكم الجدولة في هذا الانتقال') : t('جهّز مادة أثناء التشغيل دون تكرار');
+  auto.setAttribute('aria-label',auto.title);
   $('ready').title = $('ready').textContent;
   $('ready').classList.toggle('good', s.cueState === 'ready');
   $('take').disabled = !cue || s.cueState !== 'ready' || !s.cueToken;
@@ -380,14 +398,20 @@ function report(s) {
     s.state !== before.state ||
     s.cueId !== before.cueId ||
     s.cueState !== before.cueState ||
-    s.taking !== before.taking
+    s.taking !== before.taking ||
+    s.autoTake !== before.autoTake
   ) {
     if (s.currentId !== before.currentId && (before.currentId || current))
       log(current ? t('بدأ تشغيل ') + current.title : t('توقّف البرنامج'));
     render();
   }
 }
-let pressed;
+let pressed, autoPress;
+$('autoTake').onpointerdown = () => { autoPress = stage.cueToken; };
+$('autoTake').onclick = (e) => {
+  if (e.detail && autoPress !== stage.cueToken) return say(t('تغيّرت المادة المجهّزة. راجعها قبل النقل.'));
+  if (stage.mayOverrideEnd && stage.cueToken) command({type:'autoTake',cueToken:stage.cueToken,enabled:!stage.autoTake});
+};
 $('take').onpointerdown = () => {
   pressed = stage.cueToken;
 };
@@ -458,7 +482,8 @@ function manageList(add) {
         '<p>' + t('تُحذف القائمة من الجهاز فقط. تبقى ملفات الوسائط محفوظة.') + '</p>' + btn('confirm', 'Trash2', t('حذف ') + list.title),
       );
       $('confirm').onclick = () => {
-        if (list.rows.some((r) => locked(r) || r.id === stage.cueId)) return;
+        if (list.rows.some((r) => locked(r) || r.id === stage.cueId) ||
+            state.events.some((e) => e.listId === list.id)) return;
         state.lists = state.lists.filter((l) => l !== list);
         switchList(state.lists[0].id);
         modal.close();
@@ -583,12 +608,13 @@ $('localList').onclick = $('emptyRundown').onclick = () => {
     say(t('استُوردت النشرة محليًا. راجع المواد قبل التجهيز.'));
   };
 };
-async function insert(files, target) {
+async function insert(files, target, before) {
   const list = active();
   if (importing || heldList() || !files?.length || job)
     return say(t('تعذّرت الإضافة. تحقق من الملفات أو أوقف الجدولة أولًا.'));
   if (target && files.length !== 1) return say(t('اختر ملفًا واحدًا للربط.'));
   importing = true;
+  render();
   let first;
   try {
     for (const [i, file] of files.entries()) {
@@ -606,14 +632,21 @@ async function insert(files, target) {
         Object.assign(target, linkSlot(target, info));
         first = target;
       } else {
+        // The list or cue may have changed while reading metadata. Never
+        // silently fall back to appending if the indicated boundary is gone.
+        const index = before ? list.rows.indexOf(before) : list.rows.length;
+        if (before && !canInsert(index)) {
+          say(t('تغيّر موضع الإدراج. راجع القائمة وأعد الإفلات.'));
+          break;
+        }
         const r = slot({}, info);
         first ??= r;
-        list.rows.push(r);
+        list.rows.splice(index, 0, r);
       }
       if (i % 10 === 9) change();
     }
     if (first) {
-      change();
+      change(list);
       if (active() === list) {
         $('query').value = '';
         choose(first.id, true);
@@ -622,23 +655,12 @@ async function insert(files, target) {
     }
   } finally {
     importing = false;
+    render();
   }
 }
 $('open').onclick = $('emptyLocal').onclick = async () => {
   const files = await api.openFiles();
   if (files.length) await insert(files);
-};
-document.ondragover = (e) => {
-  e.preventDefault();
-  if (!modal.open && e.dataTransfer.types.includes('Files')) $('drop').hidden = false;
-};
-document.ondragleave = (e) => {
-  if (!e.relatedTarget) $('drop').hidden = true;
-};
-document.ondrop = async (e) => {
-  e.preventDefault();
-  $('drop').hidden = true;
-  if (!modal.open && e.dataTransfer.files.length) await insert(await api.dropFiles([...e.dataTransfer.files]));
 };
 function unlinkCue(r) {
   if (r.id === stage.cueId) {
@@ -647,24 +669,116 @@ function unlinkCue(r) {
     command({ type: 'clearCue' });
   }
 }
-function move(r, to) {
-  const rows = active().rows,
-    at = rows.indexOf(r);
-  if (locked(r) || at < 0 || to < 0 || to >= rows.length || at === to) return;
-  rows.splice(at, 1);
-  rows.splice(to, 0, r);
-  change();
-}
 const rows = $('rows');
+// A move shifts every row between its endpoints. Neither the drag gesture
+// nor the keyboard buttons may displace a live or prepared item indirectly.
+function canShift(from, to) {
+  const list = active().rows;
+  if (stage.taking || heldList() || from < 0 || to >= list.length) return false;
+  for (let i = from; i <= to; i++) {
+    const id = list[i].id;
+    if (id === stage.currentId || id === stage.cueId || id === job) return false;
+  }
+  return true;
+}
+function canInsert(index) {
+  return canShift(index, active().rows.length - 1);
+}
+function canMove(from, to) {
+  return from !== to && !importing && !job && !$('query').value.trim() &&
+    canShift(Math.min(from, to), Math.max(from, to));
+}
+function move(r, to, button) {
+  const items = active().rows, from = items.indexOf(r);
+  if (modal.open || !canMove(from, to)) return;
+  items.splice(from, 1);
+  items.splice(to, 0, r);
+  change();
+  const moved = rows.children[to];
+  const control = button && moved.querySelector('[data-act="' + button + '"]:enabled');
+  (control || moved).focus({ preventScroll: true });
+  moved.scrollIntoView({ block: 'nearest' });
+}
+const rowType = 'application/x-madar-row';
+let dragging, marked;
+function clearMarker() {
+  if (marked) delete marked.dataset.insert;
+  marked = undefined;
+  $('drop').hidden = true;
+}
+function endDrag() {
+  clearMarker();
+  dragging?.node.classList.remove('moving');
+  dragging = undefined;
+}
 rows.ondragstart = (e) => {
-  const item = e.target.closest('tr');
-  if (item?.draggable) e.dataTransfer.setData('application/x-madar-row', item.dataset.id);
+  endDrag();
+  const node = e.target.closest('tr');
+  if (!node?.draggable || modal.open) return e.preventDefault();
+  const list = active(), item = list.rows.find(r => r.id === node.dataset.id);
+  if (!item) return e.preventDefault();
+  dragging = { node, list, item, token: crypto.randomUUID() };
+  e.dataTransfer.setData(rowType, dragging.token);
+  e.dataTransfer.effectAllowed = 'move';
+  node.classList.add('moving');
 };
-rows.ondrop = (e) => {
-  const id = e.dataTransfer.getData('application/x-madar-row'),
-    dest = e.target.closest('tr');
-  const r = active().rows.find((x) => x.id === id);
-  if (r && dest && dest.draggable) move(r, active().rows.indexOf(row(dest.dataset.id)));
+document.ondragend = endDrag;
+document.ondragleave = e => {
+  if (!e.relatedTarget) clearMarker();
+};
+function dropTarget(e) {
+  const list = active(), files = e.dataTransfer.types.includes('Files');
+  if (modal.open || importing || job || heldList() || stage.taking) return;
+  if (!files && (!dragging || !dragging.node.isConnected || dragging.list !== list ||
+      !e.dataTransfer.types.includes(rowType) || !$('list').contains(e.target))) return;
+  let node, side, index = list.rows.length;
+  if ($('list').contains(e.target) && !$('query').value.trim() && list.rows.length) {
+    const hit = e.target.closest('#rows tr'), header = e.target.closest('thead');
+    node = hit || (header ? rows.firstElementChild : rows.lastElementChild);
+    const b = node.getBoundingClientRect();
+    side = header || (hit && e.clientY < b.top + b.height / 2) ? 'before' : 'after';
+    const at = list.rows.findIndex(r => r.id === node.dataset.id);
+    if (at < 0) return;
+    index = at + (side === 'after' ? 1 : 0);
+  }
+  if (files) {
+    if (canInsert(index)) return { node, side, list, before: list.rows[index], effect: 'copy' };
+    return;
+  }
+  const from = list.rows.indexOf(dragging.item);
+  const to = index > from ? index - 1 : index;
+  if (canMove(from, to)) return { node, side, to, effect: 'move' };
+}
+document.ondragover = e => {
+  e.preventDefault();
+  const target = dropTarget(e);
+  e.dataTransfer.dropEffect = target?.effect || 'none';
+  if (marked !== target?.node) clearMarker();
+  marked = target?.node;
+  if (marked) marked.dataset.insert = target.side;
+  $('drop').hidden = !target || !!marked;
+};
+document.ondrop = async e => {
+  e.preventDefault();
+  const target = dropTarget(e), source = dragging;
+  endDrag();
+  if (!target) return;
+  if (target.effect === 'move') {
+    if (e.dataTransfer.getData(rowType) === source.token) move(source.item, target.to);
+    return;
+  }
+  const files = [...e.dataTransfer.files];
+  if (files.some(file => file.name.toLowerCase().endsWith('.json'))) {
+    if (files.length !== 1) return say(t('أفلت ملف النشرة وحده، ثم اختر وسائطه في المراجعة.'));
+    $('localList').click();
+    const input = $('manifest');
+    input.files = e.dataTransfer.files;
+    input.dispatchEvent(new Event('change'));
+    return;
+  }
+  const items = await api.dropFiles(files);
+  if (modal.open || active() !== target.list) return;
+  await insert(items, null, target.before);
 };
 rows.onchange = (e) => {
   const r = row(e.target.closest('tr')?.dataset.id);
@@ -683,7 +797,7 @@ rows.onclick = async (e) => {
     return;
   }
   if (locked(r)) return;
-  if (act === 'up' || act === 'down') move(r, active().rows.indexOf(r) + (act === 'up' ? -1 : 1));
+  if (act === 'up' || act === 'down') move(r, active().rows.indexOf(r) + (act === 'up' ? -1 : 1), act);
   if (act === 'link') {
     const files = await api.openFiles();
     if (files.length) await insert(files, r);
@@ -770,7 +884,9 @@ function editRow(r) {
     unlinkCue(r);
     const list = active();
     list.rows = list.rows.filter((m) => m !== r);
-    state.events = state.events.filter((e) => e.rowId !== r.id);
+    // Keep bounded events visible and explicitly invalid until the operator
+    // reviews them. A removed first row must never select its new neighbour.
+    state.events = state.events.filter((e) => e.rowId !== r.id || e.scope === 'single' || e.scope === 'range');
     modal.close();
     change();
     choose(list.rows[0]?.id);
@@ -1042,84 +1158,112 @@ const outcomes = {
   get offline() {return t('المحرك غير متصل');},
 };
 $('zone').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const eventModes = {
+  get playlist() { return t('القائمة حسب نهاية كل صف'); },
+  get single() { return t('مادة واحدة'); },
+  get range() { return t('مجموعة متتالية'); },
+};
+function planIssue(reason) {
+  if (reason === 'gap') return t('توجد فجوة في القائمة. جهّز المواد أولًا.');
+  if (reason === 'range') return t('اختر مادة أخيرة بعد مادة البداية.');
+  if (reason === 'limit') return t('اختر 500 مادة على الأكثر لكل موعد.');
+  if (reason === 'cue') return t('التجهيز اليدوي لا يعمل في الجدولة التلقائية. اختر مادة واحدة أو مجموعة.');
+  return t('تغيّر ترتيب المواد أو الملف أو القص. احذف الموعد وأعد تحديده.');
+}
+function planSummary(selection, scope) {
+  if (selection.error) return planIssue(selection.error);
+  const { rows, start } = selection;
+  const label = index => (start + index + 1) + ' · ' + titleOf(rows[index]);
+  if (!scope || scope === 'playlist') return label(0);
+  const seconds = rows.reduce((sum, r) => sum + length(r), 0);
+  const range = scope === 'range' ? ' ' + t('حتى') + ' ' + label(rows.length - 1) + ' · ' +
+    t('المواد ') + rows.length : '';
+  return label(0) + range + ' · ' + duration(seconds, true) + ' · ' + t('تثبيت آخر لقطة');
+}
+let requestingPlan = false;
 function renderPlan() {
-  $('armed').textContent = plan.armed ? ' ●' : '';
-  $('arm').textContent = plan.armed ? t('إيقاف الجدولة') : t('تفعيل الجدولة');
-  $('arm').disabled = !plan.armed && (!state.events.some((e) => e.at > Date.now()) || !!job || importing);
-  $('addEvent').disabled = plan.armed || !active().rows.some(playable);
-  $('events').innerHTML =
-    state.events
-      .map((e) => {
-        const list = state.lists.find((l) => l.id === e.listId),
-          r = row(e.rowId);
-        const result = plan.recent.find((v) => v.id === e.id);
-        const text = result
-          ? outcomes[result.result]
-          : e.at <= Date.now()
-            ? t('موعد سابق')
-            : !playable(r)
-              ? t('غير جاهز')
-              : plan.armed
-                ? t('مُفعّل')
-                : t('غير مفعّل');
-        return (
-          '<div class="line"><span dir="ltr" class="digits">' +
-          dt(e.at) +
-          '</span><span class="clip">' +
-          esc(list?.title) +
-          ' / ' +
-          esc(r?.title) +
-          '</span>' +
-          '<span class="spacer"></span><small>' +
-          (e.policy === 'cut' ? t('قطع في الموعد') : t('حماية الجاري')) +
-          '</small><b>' +
-          text +
-          '</b>' +
-          '<button data-remove="' +
-          esc(e.id) +
-          '" title="' + t('إزالة الموعد') + '" aria-label="' + t('إزالة الموعد') + '" ' +
-          (plan.armed ? 'disabled' : '') +
-          '>' +
-          icon('Trash2') +
-          '</button></div>'
-        );
-      })
-      .join('') || '<p>' + t('اختر قائمة جاهزة وحدّد موعد بدء أول مادة منها.') + '</p>';
+  const now = Date.now();
+  let issue = '';
+  $('armed').textContent = plan.armed && !requestingPlan ? ' ●' : '';
+  $('arm').textContent = requestingPlan ? t('جارٍ التحقق…') : plan.armed ? t('إيقاف الجدولة') : t('تفعيل الجدولة');
+  $('planHint').textContent = t('فعّل الجدولة لكل جلسة. تتوقف المادة أو المجموعة عند آخر لقطة، وتتبع القائمة إعداد نهاية كل صف.');
+  $('addEvent').disabled = requestingPlan || plan.armed || !!job || importing || !active().rows.some(playable);
+  $('events').innerHTML = state.events.map(e => {
+    const list = state.lists.find(l => l.id === e.listId);
+    const result = plan.recent.find(v => v.id === e.id);
+    const selection = scheduledItems(list, e);
+    const expired = e.at <= now;
+    const invalid = !expired && !result && !!selection.error;
+    const text = result ? outcomes[result.result] : expired ? t('موعد سابق') : invalid ? t('غير جاهز') :
+      requestingPlan ? t('جارٍ التحقق…') : plan.armed ? t('مُفعّل') : t('غير مفعّل');
+    const summary = selection.error && !invalid ? result?.title || '—' : planSummary(selection, e.scope);
+    if (invalid) issue ||= summary;
+    const name = list?.defaultName ? t('قائمة التشغيل ') + '1' : list?.title;
+    const label = eventModes[e.scope || 'playlist'];
+    return '<div class="line"><span dir="ltr" class="digits">' + dt(e.at) + '</span>' +
+      '<div class="eventLabel"><b>' + esc(name) + ' · ' + esc(label) + '</b>' +
+      '<span class="' + (invalid ? 'planIssue' : '') + '">' + esc(summary) + '</span></div>' +
+      '<small class="' + (e.policy === 'cut' ? 'planIssue' : '') + '">' +
+      (e.policy === 'cut' ? t('قطع في الموعد') : t('حماية الجاري')) + '</small><b>' + text + '</b>' +
+      '<button data-remove="' + esc(e.id) + '" title="' + t('إزالة الموعد') + '" aria-label="' + t('إزالة الموعد') + '" ' +
+      (plan.armed || requestingPlan ? 'disabled' : '') + '>' + icon('Trash2') + '</button></div>';
+  }).join('') || '<p>' + t('اختر مادة واحدة أو مجموعة متتالية أو ابدأ القائمة من صف محدد.') + '</p>';
+  $('arm').disabled = requestingPlan || (!plan.armed && (!!issue || !state.events.some(e => e.at > now) || !!job || importing));
+  $('arm').title = plan.armed ? '' : issue;
 }
 $('addEvent').onclick = () => {
   const list = active();
+  const choices = list.rows.map((r, i) => playable(r) ? option(r.id, (i + 1) + ' · ' + r.title, selected === r.id) : '').join('');
   dialog(
     t('موعد تشغيل جديد'),
-    '<form id="eventForm" class="form"><label>' + t('بدء التشغيل من') + '<select id="first">' +
-      list.rows
-        .filter(playable)
-        .map((r) => option(r.id, r.title, selected === r.id))
-        .join('') +
-      '</select></label>' +
-      '<label>' + t('توقيت الجهاز · ') +
-      esc($('zone').textContent) +
+    '<form id="eventForm" class="form"><label>' + t('نطاق التشغيل') + '<select id="scope">' +
+      Object.entries(eventModes).map(([id, label]) => option(id, label, id === 'playlist')).join('') +
+      '</select></label><div class="line"><label>' + t('بدء التشغيل من') + '<select id="first" required>' + choices +
+      '</select></label><label id="lastLabel" hidden>' + t('حتى المادة') + '<select id="last"></select></label></div>' +
+      '<div role="status" id="planSummary"></div>' +
+      '<label>' + t('توقيت الجهاز · ') + esc($('zone').textContent) +
       '<input id="when" type="datetime-local" step="1" dir="ltr" value="' +
-      localDate(Date.now() + 60000).slice(0, 19) +
-      '" required></label>' +
+      localDate(Date.now() + 60000).slice(0, 19) + '" required></label>' +
       '<label>' + t('عند وجود مادة قيد التشغيل') + '<select id="policy">' +
       option('protect', t('تخطّي الموعد وحماية المادة الجارية'), true) +
-      option('cut', t('قطع المادة الجارية وبدء الجديدة'), false) +
-      '</select></label>' +
+      option('cut', t('قطع المادة الجارية وبدء الجديدة'), false) + '</select></label>' +
       '<button class="primary">' + t('إضافة الموعد') + '</button></form>',
   );
+  const id = crypto.randomUUID();
+  const selection = () => ({ id, ...scheduleSelection(list, $('scope').value, $('first').value, $('last').value) });
+  function previewSelection() {
+    problem('');
+    const event = selection();
+    const result = scheduledItems(list, event);
+    $('planSummary').textContent = planSummary(result, event.scope);
+    $('planSummary').classList.toggle('planIssue', !!result.error);
+    $('eventForm').querySelector('button.primary').disabled = !!result.error;
+  }
+  function ends() {
+    const range = $('scope').value === 'range';
+    $('lastLabel').hidden = !range;
+    if (range) {
+      const start = list.rows.findIndex(r => r.id === $('first').value);
+      const previous = $('last').value;
+      $('last').innerHTML = list.rows.slice(start + 1, start + 500).map((r, i) =>
+        playable(r) ? option(r.id, (start + i + 2) + ' · ' + r.title, previous === r.id) : '').join('');
+    }
+    previewSelection();
+  }
+  $('first').onchange = $('scope').onchange = ends;
+  $('last').onchange = previewSelection;
+  ends();
   $('eventForm').onsubmit = (e) => {
     e.preventDefault();
+    if (requestingPlan || plan.armed || job || importing || active() !== list) return;
     const at = Date.parse($('when').value);
     if (!Number.isFinite(at) || at <= Date.now() || at > Date.now() + 366 * 86400000)
       return problem(t('حدّد موعدًا قادمًا خلال عام.'));
-    if (state.events.some((ev) => Math.abs(ev.at - at) < 1000)) return problem(t('يوجد موعد آخر في الثانية نفسها.'));
-    state.events.push({
-      id: crypto.randomUUID(),
-      listId: list.id,
-      rowId: $('first').value,
-      at,
-      policy: $('policy').value,
-    });
+    if (state.events.some(ev => Math.abs(ev.at - at) < 1000)) return problem(t('يوجد موعد آخر في الثانية نفسها.'));
+    const event = selection();
+    const result = scheduledItems(list, event);
+    if (result.error) return problem(planIssue(result.error));
+    state.events.push({ ...event, at, policy: $('policy').value });
     state.events.sort((a, b) => a.at - b.at);
     modal.close();
     persist();
@@ -1128,37 +1272,59 @@ $('addEvent').onclick = () => {
 };
 $('events').onclick = (e) => {
   const id = e.target.closest('button')?.dataset.remove;
-  if (!plan.armed && id) {
-    state.events = state.events.filter((v) => v.id !== id);
+  if (!plan.armed && !requestingPlan && id) {
+    state.events = state.events.filter(v => v.id !== id);
     persist();
     renderPlan();
   }
 };
 $('arm').onclick = async () => {
+  if (requestingPlan) return;
+  const prior = plan;
+  let pending;
   try {
     if (plan.armed) {
+      requestingPlan = true;
+      $('arm').disabled = true;
       await api.schedule({ armed: false });
       return;
     }
-    const events = state.events
-      .filter((e) => e.at > Date.now())
-      .map((e) => {
-        const list = state.lists.find((l) => l.id === e.listId),
-          rows = block(list, e.rowId);
-        return { ...e, title: titleOf(row(e.rowId)).slice(0, 256), rows };
-      });
-    if (
-      events.some(
-        (e) =>
-          !e.rows.length ||
-          (e.rows.at(-1).end === 'next' &&
-            e.rows.at(-1).id !== state.lists.find((l) => l.id === e.listId).rows.at(-1)?.id),
-      )
-    )
-      return say(t('توجد فجوة في القائمة. جهّز المواد أولًا.'));
-    await api.schedule({ armed: true, events });
+    if (job || importing) return;
+    const events = [];
+    const now = Date.now();
+    for (const e of state.events) {
+      if (e.at <= now) continue;
+      const selection = scheduledItems(state.lists.find(l => l.id === e.listId), e);
+      if (selection.error) return say(planIssue(selection.error));
+      events.push({ id: e.id, listId: e.listId, at: e.at, policy: e.policy,
+        title: titleOf(selection.rows[0]).slice(0, 256), rows: selection.rows });
+    }
+    if (!events.length) return renderPlan();
+    // Lock the selected playlists immediately, including the IPC round trip.
+    requestingPlan = true;
+    pending = { ...plan, armed: true, events };
+    plan = pending;
+    render();
+    // load waits for queued saves and checks the opaque file handles against
+    // the actual local files. Never replace the operator's editable state.
+    const saved = await api.load();
+    if (plan !== pending) return; // Stop or a session change cancelled arming.
+    const available = new Set();
+    for (const list of saved?.lists || []) {
+      for (const r of list.rows) if (r.src && !r.missing) available.add(r.src);
+    }
+    if (events.some(event => event.rows.some(r => !available.has(r.src)))) {
+      plan = prior;
+      return say(t('تعذّر العثور على ملف مجدول. راجع الربط والحفظ المحلي ثم أعد التفعيل.'));
+    }
+    const next = await api.schedule({ armed: true, events });
+    if (plan === pending) plan = next;
   } catch {
+    if (plan === pending) plan = prior;
     say(t('تعذر تفعيل الجدول. راجع المواعيد والملفات والحد الأقصى 100 موعد و500 مادة لكل موعد.'));
+  } finally {
+    requestingPlan = false;
+    render();
   }
 };
 api.onSchedule((s) => {

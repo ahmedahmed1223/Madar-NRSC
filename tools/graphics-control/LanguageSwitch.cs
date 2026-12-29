@@ -65,7 +65,7 @@ namespace MadarGraphics
                 if(statusKey!=null) status.Text=Ui.T(statusKey);
                 if(outputKey!=null) outputIndicator.Text=Ui.T(outputKey);
                 mode.Text=blocked?Ui.T("افحص الجهاز"):physical?Ui.T("●  مخرج فعلي"):feed!=null?Ui.T("●  متصفح"):Ui.T("●  معاينة محلية");
-                queueCount.Text=loaded==null?Ui.T("ترتيب التشغيل"):Ui.T("ترتيب التشغيل    ·    ")+queue.Items.Count;
+                QueueLabels();
                 SetUiChoices(workMode,ModeLabels());
                 SetUiChoices(motionMode,MotionLabels());
                 SetUiChoices(screens,DisplayLabels());

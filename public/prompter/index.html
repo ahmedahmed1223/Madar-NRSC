@@ -33,15 +33,25 @@
     <section aria-label="معاينة الملقن">
       <div id="status"><button id="queue" data-icon="list" aria-label="اختيار فقرة"></button><span id="mode">متوقف</span>
         <b id="title" dir="auto"></b><span id="upcoming"></span><time id="left" title="الوقت المتبقّي للفقرة وفق سرعة القراءة" dir="ltr">00:00</time>
-        <button id="full" data-icon="full" title="ملء الشاشة" aria-label="ملء الشاشة"></button>
+        <button id="full" data-icon="full" title="ملء الشاشة (F)" aria-label="ملء الشاشة" aria-keyshortcuts="F"></button>
       </div>
       <div id="stage" tabindex="0" aria-label="نص المذيع، اسحب أو استخدم عجلة الفأرة للتمرير">
-        <div id="notice" role="alert" hidden></div>
-        <div id="viewport"><div id="paper" dir="auto"></div></div><div id="guide"></div>
+        <div id="reading">
+          <div id="notice" role="alert" hidden></div>
+          <div id="viewport">
+            <div id="inlineCue" hidden><strong>توجيه</strong><span dir="auto"></span></div>
+            <div id="paper" dir="auto"></div>
+          </div>
+          <div id="guide"></div>
+        </div>
+        <div id="noteBar" hidden>
+          <strong>توجيه</strong><span id="noteText" dir="auto"></span>
+          <button id="hideNote" data-icon="close" title="إخفاء ملاحظة الفقرة" aria-label="إخفاء ملاحظة الفقرة"></button>
+        </div>
         <div id="empty" hidden>
           <svg viewBox="0 0 64 44" aria-hidden="true"><path d="M5 2h54v34H5zM20 42h24M20 12h27m-24 7h24m-19 7h19"/><path class="signal" d="m5 14 8 5-8 5"/></svg>
           <h2>افتح نص المذيع</h2>
-          <p id="intro">اختر نشرة أو حلقة من مدار، أو افتح نسخة محلية دون اتصال.</p>
+          <p id="intro">اختر نشرة أو حلقة من مدار، أو أفلت هنا ملف TXT أو JSON لمراجعته.</p>
           <div class="sourceActions">
             <button class="primary" id="madar" data-icon="station">فتح من مدار</button>
             <button id="import" data-icon="file">فتح ملف أو لصق نص</button>
@@ -115,7 +125,8 @@
     <form id="editor">
       <h2>نص الجلسة <button class="close" type="button" data-icon="close" aria-label="إغلاق"></button></h2>
       <p>استورد ملف الملقّن من نشرة أو حلقة في مدار، أو ملف نص بترميز UTF-8. تبقى النسخة في النافذة حتى إغلاقها. نزّلها للاحتفاظ بها.</p>
-      <input type="file" id="file" accept=".json,.txt" aria-label="اختيار ملف الملقّن">
+      <label id="dropHint" for="file">اختر ملف TXT أو JSON واحدًا أو أفلته هنا، ثم اضغط «فتح للقراءة».</label>
+      <input type="file" id="file" accept=".json,.txt" aria-label="اختيار ملف الملقّن" aria-describedby="dropHint">
       <label for="copy">أو الصق النص، مع سطر فارغ بين الفقرات</label>
       <textarea id="copy" dir="auto" rows="6"></textarea>
       <p id="fileMessage" role="alert"></p>
@@ -163,6 +174,14 @@
     </div>
     <label><input type="checkbox" id="bold"> خط عريض</label>
     <label><input type="checkbox" id="focus"> إخفاء قائمة الفقرات لتوسيع المعاينة</label>
+    <label for="noteMode">ملاحظات المذيع</label>
+    <select id="noteMode" aria-describedby="noteHelp">
+      <option value="control">الكنترول فقط</option>
+      <option value="cue">شريط مستقل على شاشة المذيع</option>
+      <option value="inline">توجيه مميّز قبل نص الفقرة</option>
+      <option value="off">إخفاء الملاحظات</option>
+    </select>
+    <p id="noteHelp">اختر طريقة عرض التوجيه في ملء الشاشة وعلى شاشات المذيع المحلية. يعود العرض إلى الكنترول فقط عند فتح نص جديد.</p>
     <label><input type="checkbox" id="presenterControl"> السماح للمذيع بتحريك النص على شاشة العرض المحلية</label>
     <p id="presenterHelp" hidden>للجلسة الحالية فقط. استخدم السحب أو العجلة، والمسافة للتشغيل والإيقاف. في الوضع اليدوي ينقلك السهمان ↑ و↓ سطرًا سطرًا.</p>
     <label><input type="checkbox" id="advance"> الانتقال تلقائيًا إلى الفقرة التالية</label>
@@ -171,6 +190,7 @@
     <p>المرآة تخص شاشات المذيع المحلية. اضغط مرتين على شاشة المذيع لملء الشاشة.</p>
     <details><summary>اختصارات التحكم</summary>
       <p>مسافة للتشغيل والإيقاف، وM لتبديل حركة النص. ↑ و↓ للسرعة أو للتحريك اليدوي. ← للفقرة التالية و→ للسابقة. اسحب النص أو حرّك العجلة لضبط السطر. يتوقف التمرير الآلي عند السحب.</p>
+      <p>اضغط F لملء الشاشة أو الخروج منه. يمكنك أيضًا النقر مرتين على شاشة المذيع.</p>
     </details>
     <div class="actions"><button class="close primary">تم</button><button id="resetLayout">استعادة إعدادات المصنع</button></div>
   </dialog>

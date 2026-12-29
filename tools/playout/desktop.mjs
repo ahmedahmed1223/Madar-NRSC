@@ -199,7 +199,7 @@ export function cleanCommand(cmd,library) {
   const validRow = row => short(row?.id) && !!row.id && short(row.title) && !!row.src &&
     library.kind(row.src) === row.kind && ['video','audio','image'].includes(row.kind) &&
     Number.isFinite(row.inSec) && row.inSec >= 0 && Number.isFinite(row.outSec) && row.outSec > row.inSec &&
-    ['next','hold','loop'].includes(row.end);
+    ['next','hold','loop','cue'].includes(row.end);
   // Keep an unlinked following item in its original position: the engine must
   // report the gap and hold there instead of silently skipping to another story.
   const validateRows = rows => Array.isArray(rows) && rows.length <= maxFiles &&
@@ -207,6 +207,8 @@ export function cleanCommand(cmd,library) {
   switch (type) {
     case 'clearCue': case 'pause': case 'resume': case 'stop': return {type};
     case 'mute': return typeof cmd.value === 'boolean' ? {type,value:cmd.value} : null;
+    case 'autoTake': return typeof cmd.enabled === 'boolean' && short(cmd.cueToken) && cmd.cueToken
+      ? {type,enabled:cmd.enabled,cueToken:cmd.cueToken} : null;
     case 'take': return short(cmd.id) && cmd.id && short(cmd.cueToken) && cmd.cueToken
       ? {type,id:cmd.id,cueToken:cmd.cueToken} : null;
     case 'following': return validateRows(cmd.rows) ? {type,rows:cmd.rows} : null;

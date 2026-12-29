@@ -33,6 +33,8 @@ namespace MadarPrompter
                 case " · متصل": return " · Connected";
                 case "افتح صفحة التحكم للاتصال": return "Open the controller to connect";
                 case "بانتظار نص المذيع": return "Waiting for a script";
+                case "راجع الملف في الكنترول": return "Review in controller";
+                case "تعذّر فتح الملف": return "Cannot open file";
                 case "سطر بسطر": return "By line";
                 case " كلمة/د": return " wpm";
                 case "قراءة يدوية": return "Manual";

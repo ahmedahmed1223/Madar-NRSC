@@ -121,6 +121,42 @@ test('standalone program, local mixer and opt-in recording', { timeout: 60000 },
   await wait(()=>window.latest?.state==='idle');
   assert.equal((await status()).muted,true);
   assert.deepEqual(await pixel(),[0,0,0]);
+  // Only the explicit cue end mode or the operator's one-shot switch may
+  // follow a manually prepared item. Recue invalidates the switch even when
+  // the ID and source have not changed.
+  await command('switch',{row:row('start','still','image','cue',0,.55),following:[row('planned')]});
+  await wait(()=>window.latest.currentId==='start');
+  await command('cue',{row:row('live-update')});
+  await ready();
+  assert.equal((await status()).autoTake,true);
+  await wait(()=>window.latest.currentId==='live-update');
+  await command('pause');
+  await command('cue',{row:row('manual-once')});
+  await ready();
+  const bind=async enabled=>command('autoTake',{cueToken:(await status()).cueToken,enabled});
+  await bind(true);
+  await wait(()=>window.latest.autoTake===true);
+  const oldToken=(await status()).cueToken;
+  await command('cue',{row:row('manual-once')});
+  await ready();
+  await command('autoTake',{cueToken:oldToken,enabled:true});
+  assert.equal((await status()).autoTake,false);
+  await bind(true);
+  await wait(()=>window.latest.autoTake===true);
+  await command('resume');
+  await wait(()=>window.latest.currentId==='manual-once');
+  await command('stop');
+  await command('switch',{row:{...row('first-slot','still','image','next',0,.65),scheduledId:'event'},
+    following:[{...row('last-slot','still','image','hold',0,.45),scheduledId:'event'}]});
+  await wait(()=>window.latest.currentId==='first-slot' && window.latest.cueState==='ready');
+  await command('following',{rows:[row('outside')]});
+  await bind(false);
+  await wait(()=>window.latest.currentId==='last-slot');
+  await command('following',{rows:[row('outside')]});
+  await held();
+  assert.equal((await status()).cueId,null);
+  assert.equal((await status()).currentId,'last-slot');
+  await command('stop');
   await command('switch',{row:row('scheduled','still','image','next',0,.65),following:[row('automatic')]});
   await wait(()=>window.latest.currentId==='scheduled' && window.latest.cueState==='ready');
   await command('cue',{row:row('manual')});

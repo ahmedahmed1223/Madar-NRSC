@@ -92,7 +92,7 @@ namespace MadarGraphics
         private string playlistTitle = Ui.T("قائمة التشغيل");
         private void PlaylistPanel()
         {
-            using (var dialog = new Form { Text = Ui.T("إعداد قائمة تشغيل محلية"), Font=Font, BackColor=Ink, RightToLeft=Ui.Direction,
+            using (var dialog = new OperatorDialog(this) { Text = Ui.T("إعداد قائمة تشغيل محلية"), Font=Font, BackColor=Ink, RightToLeft=Ui.Direction,
                 RightToLeftLayout=!Ui.English, StartPosition=FormStartPosition.CenterParent, ClientSize=new Size(740,540), MinimumSize=new Size(660,420) })
             {
                 var layout = Grid(new[] { -100 }, new[] { 48,52,-100,52,60,52 });
@@ -105,13 +105,19 @@ namespace MadarGraphics
                 Button import = Action(Ui.T("إضافة ملف محلي")), insert = Action(Ui.T("إضافة المحدد")), restore = Action(Ui.T("استعادة نسخة سابقة"));
                 inputs.Controls.Add(import,0,0); inputs.Controls.Add(insert,1,0); inputs.Controls.Add(restore,2,0);
                 layout.Controls.Add(inputs,0,1);
-                var rows = new ListBox { AccessibleName = Ui.T("أخبار قائمتي"), Dock=DockStyle.Fill, BackColor=Card, ForeColor=Color.White, IntegralHeight=false };
+                var rows = Rows(Ui.T("أخبار قائمتي"));
+                rows.ItemHeight=Math.Max(32,Font.Height+8);
+                rows.DrawItem+=delegate(object sender,DrawItemEventArgs e) {
+                    if (e.Index<0 || e.Index>=rows.Items.Count) return;
+                    PaintRow(e,rows.SelectedIndex==e.Index);
+                    Cell(e.Graphics,rows.GetItemText(rows.Items[e.Index]),Rectangle.Inflate(e.Bounds,-9,0),Color.White,false);
+                };
                 layout.Controls.Add(rows,0,2);
                 var edits = Grid(new[] { -34,-33,-33 },new[] { -100 });
                 Button up = Action(Ui.T("نقل لأعلى")), down = Action(Ui.T("نقل لأسفل")), delete = Action(Ui.T("إزالة"));
                 edits.Controls.Add(up,0,0); edits.Controls.Add(down,1,0); edits.Controls.Add(delete,2,0);
                 layout.Controls.Add(edits,0,3);
-                var hint = Caption(Ui.T("قائمة من ملفات محلية فقط. يحفظ البرنامج النسخة السابقة عند استبدال الملف. احفظ تغييراتك قبل إغلاق البرنامج."));
+                var hint = Caption(Ui.T("أسقط ملفات ‎.madar.json عند الخط أو اسحب الأخبار لترتيبها. احفظ نسخة محلية قبل الإغلاق."));
                 layout.Controls.Add(hint,0,4);
                 var finish = Grid(new[] { -34,-33,-33 },new[] { -100 });
                 Button load = Action(Ui.T("تحميل في الكنترول")), save = Action(Ui.T("حفظ نسخة محلية")), cancel = Action(Ui.T("إغلاق"));
@@ -126,7 +132,8 @@ namespace MadarGraphics
                     rows.Items.Clear();
                     foreach (var story in items) rows.Items.Add((rows.Items.Count+1) + "   ·   " + story.Title + "   /   " + story.Cues.Count);
                     if (items.Count > 0) rows.SelectedIndex = Math.Max(0,Math.Min(items.Count-1,index));
-                    save.Enabled = load.Enabled = items.Count > 0;
+                    save.Enabled = items.Count > 0;
+                    load.Enabled = items.Count > 0 && !ExitRisk && !OgrafRunning;
                 };
                 System.Action<bool> importFile = delegate(bool recovery) {
                     using (var picker = new OpenFileDialog { Filter = recovery ? Ui.T("نسخة سابقة|*.previous.madar.json") : Ui.T("ملف مدار|*.madar.json"), RestoreDirectory=true })
@@ -159,23 +166,40 @@ namespace MadarGraphics
                     items.Add(item);
                     redraw(items.Count-1);
                 };
-                System.Action<int> move = delegate(int step) {
-                    int index = rows.SelectedIndex;
-                    if (index < 0 || index+step < 0 || index+step >= items.Count) return;
+                Action<int,int> move = delegate(int index,int target) {
+                    if (index<0 || index>=items.Count || target<0 || target>=items.Count || target==index) return;
                     var item = items[index];
                     items.RemoveAt(index);
-                    if (step != 0) items.Insert(index+step,item);
-                    redraw(index+step);
+                    items.Insert(target,item);
+                    redraw(target);
                 };
-                up.Click += delegate { move(-1); };
-                down.Click += delegate { move(1); };
-                delete.Click += delegate { move(0); };
+                new ListDrop(dialog,rows,()=>!ExitRisk && !OgrafRunning,()=>!ExitRisk && !OgrafRunning,move,
+                    (documents,slot)=>{
+                        var additions=new List<Story>();
+                        foreach (var package in documents) {
+                            if (items.Count+additions.Count+package.Stories.Count>5000) {
+                                hint.Text=Ui.T("لم تتم الإضافة. الحد الأقصى للقائمة 5000 خبر.");
+                                return;
+                            }
+                            additions.AddRange(package.Stories);
+                        }
+                        items.InsertRange(slot,additions);
+                        redraw(slot);
+                        hint.Text=Ui.T("تمت القراءة · راجع الترتيب ثم اختر تحميل القائمة أو حفظها.");
+                    },hint,true);
+                up.Click += delegate { move(rows.SelectedIndex,rows.SelectedIndex-1); };
+                down.Click += delegate { move(rows.SelectedIndex,rows.SelectedIndex+1); };
+                delete.Click += delegate {
+                    int index=rows.SelectedIndex;
+                    if (index<0 || index>=items.Count) return;
+                    items.RemoveAt(index);
+                    redraw(index);
+                };
                 load.Click += delegate {
                     try
                     {
                         var value = collection.Build(name.Text.Trim());
-                        if (session != null && session.Following && MessageBox.Show(dialog,Ui.T("تحميل القائمة يقطع متابعة النشرة. متابعة؟"),
-                            Ui.T("تأكيد"),MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                        if (OgrafRunning || !CanChangePlaylist(dialog)) return;
                         LoadShow(value);
                         dialog.DialogResult=DialogResult.OK;
                     }

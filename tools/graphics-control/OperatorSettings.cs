@@ -58,6 +58,10 @@ namespace MadarGraphics
                 shortcuts.SetToolTip(controls[i],OperatorPreferences.Commands[i]+(options.KeysForAction[i]==0?"":"  ·  F"+options.KeysForAction[i])+
                     (controls[i]!=take ? "" : options.ConfirmSingle ? Ui.T("  ·  مع مراجعة") : Ui.T("  ·  تنفيذ فوري عند الاتصال")));
             shortcuts.SetToolTip(operatorSettings,Ui.T("إعدادات الكنترول  ·  Ctrl + ,"));
+            shortcuts.SetToolTip(queueUp,Ui.T("نقل لأعلى"));
+            shortcuts.SetToolTip(queueDown,Ui.T("نقل لأسفل"));
+            shortcuts.SetToolTip(queueCount,Ui.T("اسحب العناصر لترتيب الجلسة فقط بعد إيقاف الخرج ومسح البحث. لا يتغيّر توقيت الخبر."));
+            shortcuts.SetToolTip(open,Ui.T("افتح ملفًا أو أسقط ملفات ‎.madar.json محلية على الكنترول لفتح قوائم جديدة."));
             ApplyTheme();
         }
 

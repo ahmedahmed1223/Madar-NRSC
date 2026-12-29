@@ -5,6 +5,7 @@ import { isApprover } from '../../shared/bulletins';
 import { localDateString } from '../../shared/dates';
 import { unreadByChannel } from '../../shared/chat';
 import { RbacService } from '../../services/rbacService';
+import { canOpenDestination } from '../../services/navigationAccess';
 import { dataStore } from '../../services/dataStore';
 import { useLiveData } from '../../hooks/useLiveData';
 import { useUiStyle } from '../../hooks/useUiStyle';
@@ -60,6 +61,7 @@ import {
   UserCog,
   X,
   ListVideo,
+  LayoutGrid,
   CalendarDays,
   CalendarRange,
   NotebookPen,
@@ -133,7 +135,7 @@ export interface SidebarProps {
   };
 }
 
-const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'media-storage', 'media-archive', 'media-projects', ...GRAPHICS_ROUTES, 'help']);
+const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'studio-apps', 'media-storage', 'media-archive', 'media-projects', ...GRAPHICS_ROUTES, 'help']);
 
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
@@ -232,9 +234,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (id === GRAPHICS_STUDIO_NAV) return !!studio;
     if (id === GRAPHICS_CONTROL_NAV) return canOpenGraphicsControl(currentUser);
     if (id === AUTO_GRAPHICS_NAV) return canCreateInfographics(currentUser);
-    if (!currentUser) return true;
+    if (!currentUser) return id !== 'studio-apps';
     if (id === 'work-log-settings' && RbacService.canOpenScreen(currentUser, 'settings')) return false;
-    return RbacService.canOpenScreen(currentUser, id);
+    return canOpenDestination(currentUser, id);
   };
 
   // Open requests waiting on my department.
@@ -299,6 +301,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     'on-air': { id: 'on-air', label: 'وضع الهواء', icon: Radio, badge: liveCount > 0 ? 'مباشر' : null, badgeColor: ON_AIR, count: liveCount },
     'studio-screen': { id: 'studio-screen', label: 'شاشة الاستديو', icon: MonitorPlay, badge: null },
     'prompter-control': { id: 'prompter-control', label: 'ملقّن مدار', icon: MonitorUp, badge: null },
+    'studio-apps': { id: 'studio-apps', label: 'تطبيقات الاستوديو', icon: LayoutGrid, badge: null },
     wallboard: { id: 'wallboard', label: 'شاشة غرفة الأخبار', icon: MonitorPlay, badge: null },
     media: { id: 'media', label: 'مكتبة الوسائط', icon: ImageIcon, badge: null },
     'media-storage': { id: 'media-storage', label: 'مجلدات التخزين', icon: Archive, badge: null },
