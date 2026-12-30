@@ -41,7 +41,7 @@ export default defineConfig(() => {
       modulePreload: {
         // A running JS host already loaded its static dependencies. Keep the
         // entry hints, CSS, dynamic imports and all genuinely new dependencies.
-        resolveDependencies(_url, deps, { hostType, hostId }) {
+        resolveDependencies(url, deps, { hostType, hostId }) {
           if (hostType !== 'js' || !imports.has(hostId)) return deps;
           const loaded = new Set<string>();
           function visit(id: string) {
@@ -50,7 +50,8 @@ export default defineConfig(() => {
             imports.get(id)?.forEach(visit);
           }
           visit(hostId);
-          return deps.filter(id => !loaded.has(id));
+          // import() itself requests the entry. Preload only its other dependencies.
+          return deps.filter(id => id !== url && !loaded.has(id));
         },
       },
       rolldownOptions: {
@@ -59,9 +60,12 @@ export default defineConfig(() => {
         output: {
           // Shared imports are repeated across many screens. Keep the named lazy
           // entries for diagnostics and the service worker's name-hash contract.
-          chunkFileNames: chunk => chunk.isDynamicEntry || chunk.isEntry
-            ? 'assets/[name]-[hash].js'
-            : 'assets/c-[hash].js',
+          chunkFileNames: chunk => {
+            // Like the PDF tools, the encoder is optional. Don't download it
+            // into every employee's offline shell. Load only on video export.
+            if (chunk.isDynamicEntry && chunk.name === 'fixedVideo') return 'assets/[name]-[hash].mjs';
+            return chunk.isDynamicEntry || chunk.isEntry ? 'assets/[name]-[hash].js' : 'assets/c-[hash].js';
+          },
           codeSplitting: {
             groups: [
               // All JSX screens use the React runtime already imported by Lucide.

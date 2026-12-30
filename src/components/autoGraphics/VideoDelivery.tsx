@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, CircleCheck, FileVideo, LibraryBig } from 'lucide-react';
+import { Archive, CircleCheck, Download, FileVideo, LibraryBig } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { confirmDialog } from '../../services/dialogs';
 import { uploadMediaFile, type UploadedFile } from '../../services/mediaUpload';
@@ -156,6 +156,11 @@ export function VideoDelivery({ file, project, setBusy, permitted }: {
         <small><bdi>{file.name}</bdi> · {project.duration} ث · <bdi dir="ltr">{(file.size / 1048576).toFixed(2)} MB</bdi></small>
       </div>
       <div className="ag-delivery-actions">
+        <button type="button" disabled={working || !!unavailable} onClick={() => {
+          if (permitted && !permitted()) { setMessage(sessionMessage); return; }
+          try { download(file, file.name); setMessage('طُلب تنزيل الفيديو على جهازك.'); }
+          catch { setMessage('تعذّر التنزيل. تحقّق من إعدادات المتصفح وأعد المحاولة.'); }
+        }}><Download size={16}/>تنزيل الفيديو</button>
         {!done && <button type="button" className="ag-primary" disabled={working || !!unavailable} onClick={() => void store()}>
           <LibraryBig size={16}/>{progress !== undefined ? waiting ? 'تأكيد الحفظ…' : 'جارٍ الرفع…'
             : retry ? 'إعادة حفظ السجل' : record.current ? 'تحقّق من الحفظ' : 'حفظ الفيديو في المكتبة'}</button>}

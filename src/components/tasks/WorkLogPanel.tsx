@@ -284,6 +284,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       setEntries([]);
       setDate(nextDate);
       setListingDate(date);
+      setShowAssignments(false);
       setTab('history');
       return result.pendingCount ? 'حُفظت الدفعة. بانتظار اعتماد مدير القسم: ' + result.pendingCount + '.' : undefined;
     }, delegated && recipient ? 'حُفظت دفعة الإنجازات للموظف ' + recipient.employee.name + '.' : 'حُفظت دفعة الإنجازات.', isCurrentSave);
@@ -319,11 +320,11 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     })) return;
     setEntries(current => current.filter(item => item.key !== entry.key));
   };
-  const originalPath = (item: CompletedWorkLogItem) => {
-    if (item.source.kind === 'task' && taskScreen) return '/tasks/' + encodeURIComponent(item.source.id);
-    if (item.source.kind === 'productionCard' && cardScreen) return '/cards/' + encodeURIComponent(item.source.id);
-    if ((item.source.kind === 'cgBulletin' || item.source.kind === 'cgDaily') && taskScreen &&
-      apiService.getTasks().some(task => task.id === item.source.id)) return '/tasks/' + encodeURIComponent(item.source.id);
+  const originalPath = (source: CompletedWorkLogItem['source']) => {
+    if (taskScreen && (source.kind === 'task' || source.kind === 'cgBulletin' || source.kind === 'cgDaily')) {
+      return '/tasks/' + encodeURIComponent(source.id);
+    }
+    if (source.kind === 'productionCard' && cardScreen) return '/cards/' + encodeURIComponent(source.id);
     return undefined;
   };
   const open = (path: string) => {
@@ -367,6 +368,15 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {entry.templateSnapshot?.fields?.some(field => field.managerOnly) && <WorkLogFormFields template={entry.templateSnapshot}
         values={{ ...entry.values, ...reviewFields[reviewDraftKey] }} employeeId={entry.employeeId} entryId={entry.id} manager
         onChange={(id, value) => setReviewFields(current => ({ ...current, [reviewDraftKey]: patchWorkLogValues(entry.templateSnapshot, current[reviewDraftKey] ?? {}, id, value) }))} />}
+      {reviewFields[reviewDraftKey] && <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span role="status">قرار المراجعة لم يُرسل بعد.</span>
+        <button type="button" disabled={busy} className="min-h-11 font-semibold text-blue-700"
+          onClick={() => setReviewFields(current => {
+            const next = { ...current };
+            delete next[reviewDraftKey];
+            return next;
+          })}>تراجع عن تغييرات المراجعة</button>
+      </div>}
       {allowed.return && <label className="grid min-w-0 gap-1 text-sm font-semibold">سبب الإرجاع
         <textarea className={input + ' min-h-20 resize-y leading-relaxed'} rows={2} dir="auto" placeholder="أدخل سبب الإرجاع لتفعيل الإرجاع" value={notes[reviewDraftKey] || ''} maxLength={2000} onChange={event => setNotes(current => ({ ...current, [reviewDraftKey]: event.target.value }))} />
       </label>}

@@ -20,6 +20,7 @@ import type { NewsroomDatabase, UploadRecord } from './db';
 import { logger } from './logger';
 import { requirePermission } from './auth';
 import { sha256Of } from './uploadIntegrity';
+import { cleanMediaStaging } from './tempCleanup';
 import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, mediaUploadIsTrashed, type StagedUploadPersistence, UploadError, uploadsDir, validateUploadSignature } from './uploads';
 import { DropboxClient, DropboxError, authorizeUrl as dropboxAuthorizeUrl, dropboxFileHash, dropboxMissingScope, dropboxPath, exchangeAuthorizationCode, type DropboxCredentials } from './dropbox';
 import { validDropboxAppKey, validDropboxTeamMemberId } from '../shared/dropboxAuthorization';
@@ -441,19 +442,7 @@ async function transferBytes(db: NewsroomDatabase, target: CopyTarget, record: U
   return path.relative(root, destination).split(path.sep).join('/');
 }
 
-const MEDIA_STAGING_TTL_MS = 24 * 60 * 60 * 1000;
 const mediaStagingDirectory = (dataDir: string) => path.join(dataDir, 'media-storage-staging');
-
-async function cleanMediaStaging(dataDir: string) {
-  const dir = mediaStagingDirectory(dataDir);
-  const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (!entry.isFile() || !/^(?:upl|copy)-[A-Za-z0-9_.-]+\.part$/.test(entry.name)) continue;
-    const file = path.join(dir, entry.name);
-    const stat = await fs.promises.stat(file).catch(() => null);
-    if (stat && Date.now() - stat.mtimeMs > MEDIA_STAGING_TTL_MS) await fs.promises.rm(file, { force: true }).catch(() => undefined);
-  }
-}
 
 export function mediaUploadPersistence(db: NewsroomDatabase, config: Pick<AppConfig, 'dataDir'>): StagedUploadPersistence | undefined {
   const primary = settingsOf(db).primaryMedia;

@@ -21,10 +21,30 @@ export default async function testLocalMedia({desk,engine}) {
     throw Error('Output condition failed '+String(test)+' '+JSON.stringify(snapshot));
   }
   const command = async cmd=>assert.equal(await run('desk.command('+JSON.stringify(cmd)+')'),true);
+  const monitorPixel = () => run(`(async()=>{
+    const i=document.querySelector('#confidence');
+    if (!i || i.hidden || !i.complete || !i.naturalWidth) return [0,0,0];
+    const c=document.createElement('canvas'), x=c.getContext('2d');
+    x.drawImage(i,0,0,1,1);
+    return [...x.getImageData(0,0,1,1).data];
+  })()`);
   await check(s=>s.state==='idle');
   await command({type:'cue',row:{...clip,id:'color',inSec:1.2,outSec:2,end:'hold'},following:[]});
   const prepared=await check(s=>s.cueState==='ready');
+  // Chromium can defer idle JPEG callbacks for a second in the hidden output window.
+  await engine.webContents.executeJavaScript(`{
+    const proto=HTMLCanvasElement.prototype, original=proto.toBlob;
+    proto.toBlob=function(callback,...args){
+      if (this.width!==320 || this.height!==180) return original.call(this,callback,...args);
+      return original.call(this,b=>setTimeout(()=>callback(b),1100),...args);
+    };
+    window.restoreEncoder=()=>{proto.toBlob=original};
+  } void 0`);
   await command({type:'take',id:'color',cueToken:prepared.cueToken});
+  await check(s=>s.state==='playing' && s.currentId==='color');
+  await wait(320);
+  assert.ok((await monitorPixel())[1]>190,'PGM must show the cued green frame during the first clip');
+  await engine.webContents.executeJavaScript('restoreEncoder()');
   await check(s=>s.state==='held' && s.currentId==='color');
   assert.ok((await pixel())[1]>190,'Frame should be green after range seek');
   await command({type:'switch',row:{...still,id:'red',inSec:0,outSec:.5,end:'hold'},following:[]});
@@ -42,4 +62,6 @@ export default async function testLocalMedia({desk,engine}) {
   assert.equal(await run('desk.command({type:"bed",src:"file:///private.wav"})'),false);
   await command({type:'stop'});
   await check(s=>s.state==='idle');
+  await wait(300);
+  assert.ok((await monitorPixel()).slice(0,3).every(c=>c<10),'STOP must leave the monitor black');
 }

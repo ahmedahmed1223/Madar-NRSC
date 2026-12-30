@@ -15,7 +15,7 @@ import { DataPanel } from './DataPanel';
 import { AudioPanel } from './AudioPanel';
 import { drawFrame } from './draw';
 import { colorWarning, videoPalette } from './appearance';
-import { download, format, play, voiceDuration, type Tracks } from './transport';
+import { download, play, voiceDuration, type Tracks } from './transport';
 import { AudioWave } from './AudioWave';
 import { audioProject, readProject } from './projectFile';
 import { mayUseAudio } from './libraryAudio';
@@ -102,7 +102,8 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left;
     else if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right;
   }, [shotIndex, shots.length, scale, advanced]);
-  const mime = format();
+  const [fps, setFps] = useState<25 | 30>(25);
+  const canRender = 'VideoEncoder' in window && (!hasAudio || 'AudioEncoder' in window);
   function trimBoundary(change:number) {
     const adjusted=shots.map(t=>({...t.shot}));
     const left=adjusted[shotIndex], right=adjusted[shotIndex+1];
@@ -197,17 +198,19 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     stop();
     const p = parsed.data;
     setMode(render ? 'exporting' : 'playing');
-    setNotice(render ? 'يُسجّل الفيديو الآن. أبقِ التبويب مفتوحًا حتى يبدأ التنزيل.' : '');
-    cancel.current = play(canvas.current, p, tracks, render || time >= p.duration ? 0 : time, render, setTime, (err, blob) => {
+    if (render) { setTime(0); setRendered(undefined); }
+    setNotice(render ? 'جارٍ تصدير الفيديو محليًا. أبقِ التبويب مفتوحًا حتى يبدأ التنزيل.' : '');
+    cancel.current = play(canvas.current, p, tracks, render || time >= p.duration ? 0 : time, render ? fps : undefined, setTime, (err, blob) => {
       cancel.current = null;
       setMode('idle');
       if (blob) {
         if (!mayUseAudio(tracks)) { setNotice('تغيّرت صلاحية تسجيل المكتبة أثناء التصدير. راجع التسجيل.'); return; }
         const name = p.title.replace(/[\\/:*?"<>|]/g, '-') + (blob.type === 'video/mp4' ? '.mp4' : '.webm');
         setRendered({ project: p, file: new File([blob], name, { type: blob.type }) });
-        download(blob,name);
+        try { download(blob,name); }
+        catch { setNotice('اكتمل الفيديو وتعذّر بدء التنزيل. جرّب تنزيله من خيارات التسليم.'); return; }
       }
-      setNotice(err || (blob ? 'اكتمل التصدير وبدأ تنزيل الفيديو.' : ''));
+      setNotice(err || (blob ? 'اكتمل التصدير بمعدل ' + fps + ' إطارًا في الثانية. تحقّق من التنزيل على جهازك.' : ''));
     });
   }
   async function open(file: File) {
@@ -279,10 +282,16 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
           setSaved(project); setSavedTracks(tracks);
         } catch { setNotice('تعذّر تجميع الصوت. نزّل المسارات منفصلة واحفظ المشروع دون الصوت.'); }
       }}><Save size={16}/>حفظ مع الصوت</button>}
-      {exporting ? <button type="button" onClick={() => { stop(); setNotice('أُلغي التصدير.'); }}>إلغاء التصدير</button> :
-        <button type="button" className="ag-primary" disabled={!parsed.success || outside || locked || !mime || audioBlocked} onClick={() => start(true)}>
-          <Download size={16}/>تصدير الفيديو {mime?.includes('mp4') ? 'MP4' : 'WebM'}
-        </button>}
+      <div className="ag-row">
+        <select aria-label="معدل إطارات التصدير" title="معدل ثابت بالإطارات في الثانية" dir="ltr" style={{ width: 'auto' }}
+          value={fps} disabled={locked || exporting} onChange={e => { setFps(e.target.value === '30' ? 30 : 25); setRendered(undefined); setNotice(''); }}>
+          <option value="25">25 fps</option><option value="30">30 fps</option>
+        </select>
+        {exporting ? <button type="button" onClick={() => { stop(); setNotice('أُلغي التصدير.'); }}>إلغاء التصدير · {Math.floor(position * 100)}٪</button> :
+          <button type="button" className="ag-primary" disabled={!parsed.success || outside || locked || !canRender || audioBlocked} onClick={() => start(true)}>
+            <Download size={16}/>تصدير الفيديو <bdi dir="ltr">MP4 / WebM</bdi>
+          </button>}
+      </div>
     </div>
     <div className="ag-tools">
       <div className="ag-switch" role="group" aria-label="مساحة العمل">
@@ -308,7 +317,7 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
         setOpened(v=>v+1);clearAssistant();setNotice('طُبّق اقتراحك على المشروع المحلي. راجع المعاينة ثم احفظ النسخة.');
         workspace.current?.querySelector<HTMLElement>('.ag-middle')?.focus();
       }}/>}
-    {!mime && <p role="alert">هذا المتصفح لا يدعم تسجيل الفيديو. احفظ المشروع وافتحه في متصفح حديث.</p>}
+    {!canRender && <p role="alert">هذا المتصفح لا يدعم التصدير بمعدل ثابت لهذا المشروع. احفظ المشروع وافتحه في متصفح حديث عبر اتصال آمن.</p>}
     {library && <small className="block">تسجيل المكتبة مخصّص للمعاينة والفيديو. احفظ المشروع دون الصوت وأعد اختيار التسجيل عند فتحه.</small>}
     {project.map && <div className="ag-row"><small>يشمل ملف المشروع صورة الخريطة من {project.map.credit}.</small>
       {!usesMap && <button type="button" disabled={locked || exporting} onClick={() => update({map:undefined,bounds:undefined,
@@ -329,7 +338,7 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
     </fieldset>}
     <fieldset className="ag-layout" disabled={exporting || reading || delivering || generating}>
       <DataPanel p={project} update={update} locked={busy} onRead={value => { if (value) stop(); setReading(value); }}/>
-      <div className="ag-middle" tabIndex={-1}>
+      <div className="ag-middle" data-aspect={project.aspect ?? '16:9'} tabIndex={-1}>
         <fieldset disabled={busy} className="ag-panel">
           <h2 className="ag-preview-heading"><span>معاينة الفيديو <small dir="ltr">{width} × {height}</small></span>
             <select dir="ltr" aria-label="أبعاد الفيديو" value={project.aspect ?? '16:9'}

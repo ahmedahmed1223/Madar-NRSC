@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 import { departmentGrantAllowed, ROLE_PERMISSIONS } from '../../src/shared/rbac';
 import { permissionListError } from '../../src/server/permissionChanges';
+import { recordCgWork } from '../../src/server/cgWorkLog';
 
 const api = '/api/v1/work-log';
 const permissions = '/api/v1/admin/permissions';
@@ -57,6 +58,47 @@ async function fixture() {
   const excel = (agent = supervisor) => agent.post(api + '/report/excel').set(headers).send({ filters: {} });
   return { ...server, first, head, employee, supervisor, staff, review, excel, policy };
 }
+
+it('opens eligible graphics work from the mixed review queue and keeps the approved task accessible without granting new decisions', async () => {
+  const f = await fixture();
+  try {
+    const work = { mode: 'manual' as const, urgentThreshold: 1, tickerCounts: true };
+    const day = new Date('2026-12-08T12:00:00Z');
+    const employee = f.db.getRow('users', f.employee.id)!.d;
+    recordCgWork(f.db, employee, 'gaza', '/urgent/manual', 'show', { itemId: 'one' }, { sceneConfirmed: true }, day, work);
+    recordCgWork(f.db, employee, 'gaza', '/bulletins/editor', 'update', {}, { id: 'graphic' }, day, work);
+    const tasks = f.db.listCollection('tasks').filter(row => row.d.cgOrigin);
+    expect(tasks).toHaveLength(2);
+    const rows = async (query: object) => (await f.supervisor.get(api + '/rows').query({view: 'reports', ...query}).expect(200)).body;
+    const queue = () => rows({review: '1', status: 'pending'});
+    const pending = await queue();
+    expect(pending.pending).toBe(4);
+    expect(pending.items).toHaveLength(4);
+    for (const task of tasks) {
+      expect(pending.items).toContainEqual(expect.objectContaining({
+        kind: task.d.cgOrigin, status: 'pending', linkable: true,
+        reviewSource: { kind: task.d.cgOrigin, id: task.id },
+      }));
+      expect(f.db.getRow('tasks', task.id)!.v).toBe(task.v);
+    }
+    expect((await f.staff.get(api + '/rows?view=personal&review=1').expect(200)).body.items).toEqual([]);
+    await f.policy(['!workLog.approve', 'workLog.return']);
+    expect((await queue()).items.map(r => r.kind)).toEqual(['manual', 'manual']);
+    expect((await queue()).pending).toBe(2);
+    await f.policy([]);
+    const task = tasks.find(item => item.d.cgOrigin === 'cgDaily')!;
+    await f.supervisor.post('/api/v1/cg/work-review/' + task.id + '/approve').set(headers).send({ version: task.v }).expect(200);
+    expect((await queue()).pending).toBe(3);
+    expect((await rows({kind: 'cgDaily'})).items).toMatchObject([{
+      status: 'approved', linkable: true, completion: {source: {kind: 'cgDaily', id: task.id}},
+    }]);
+    const completed = f.db.getRow('tasks', task.id)!;
+    f.db.writeRow('tasks', task.id, { ...completed.d, deletedAt: day.toISOString() }, completed.p, null);
+    const archived = await rows({kind: 'cgDaily'});
+    expect(archived.items).toMatchObject([{status:'approved', linkable: false}]);
+    expect(JSON.stringify(archived.items)).not.toContain(task.id);
+  } finally { f.close(); }
+});
 
 it('preserves a legacy role and separates a multi-station department head from a single-station manager', async () => {
   const f = await fixture();

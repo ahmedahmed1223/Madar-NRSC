@@ -67,7 +67,7 @@ export function splitSlideLines(text:string,literal=false): string[] {
 
 type SlideFrame = {
   h:number; accent:string; secondary:string; elapsed:number; seconds:number;
-  index:number; count:number; motion?:Project['motion'];
+  index:number; count:number; motion?:Project['motion']; progressOnly?:boolean;
 };
 // x/y travel in 1280-wide design space and starting scale. Only content moves.
 const entrance: Record<SlidePreset,[number,number,number]> = {
@@ -105,6 +105,7 @@ export function drawSlideStyle(ctx:CanvasRenderingContext2D, style:SlidePreset, 
     const filled = width*(i < index ? 1 : i === index ? fraction : 0);
     if (filled) box(right-filled,h*.035,filled,5,i === index ? accent : secondary);
   }
+  if(frame.progressOnly) { ctx.restore(); return; }
   const mid = h*.48, top = h*.21, span = h*.54;
   switch (style) {
     case 'infographic':

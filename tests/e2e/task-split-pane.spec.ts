@@ -14,6 +14,8 @@ test('opt-in task details leave desktop filters active and fall back to a modal 
     });
     const result = await response.json();
     expect(result.results.every((item: { ok: boolean }) => item.ok)).toBe(true);
+    const saved = (await (await page.request.get('/api/v1/data')).json()).collections.tasks;
+    const createdAt = (id: string) => saved.find((row: { id: string }) => row.id === id).d.createdAt;
 
     await page.goto('/tasks');
     await page.getByRole('button', { name: 'قائمة', exact: true }).click();
@@ -28,6 +30,7 @@ test('opt-in task details leave desktop filters active and fall back to a modal 
     await row(first.title).click();
     const pane = open(first.title);
     await expect(pane).toBeVisible();
+    await expect(pane.getByText('تاريخ الإنشاء').locator('time')).toHaveAttribute('datetime', createdAt(first.id));
     await expect(pane.getByRole('heading', { name: first.title })).toBeFocused();
     await expect(page.getByRole('dialog', { name: first.title })).toHaveCount(0);
     await page.getByRole('button', { name: 'الفلاتر', exact: true }).click();
@@ -54,6 +57,7 @@ test('opt-in task details leave desktop filters active and fall back to a modal 
     await page.setViewportSize({ width: 390, height: 844 });
     const modal = page.getByRole('dialog', { name: second.title });
     await expect(modal).toBeVisible();
+    await expect(modal.getByText('تاريخ الإنشاء').locator('time')).toHaveAttribute('datetime', createdAt(second.id));
     await expect(toggle).toHaveCount(0);
     await modal.focus();
     await page.keyboard.press('Shift+Tab');

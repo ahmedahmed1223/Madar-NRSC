@@ -12,7 +12,7 @@ import { frameRect, validScale } from './model.mjs';
   thumb.height = 180;
   const small = thumb.getContext('2d', { alpha: false });
   const black = thumb.toDataURL('image/jpeg', .72);
-  let thumbnail = black, encoding = false, revision = 0, lastPicture = -1;
+  let thumbnail = black, revision = 0, lastPicture = -1;
   let current, cue, following = [], state = 'idle', message = '', muted = true;
   let studioTake = 0, trimResult;
   let audio, main, bedBus, master, bed, logo, recording, audioDesk;
@@ -175,22 +175,17 @@ import { frameRect, validScale } from './model.mjs';
   }
 
   function snapshot() {
-    if (encoding || lastPicture === revision) return;
-    encoding = true;
-    const captured = revision;
-    small.drawImage(screen, 0, 0, thumb.width, thumb.height);
-    thumb.toBlob(blob => {
-      if (!blob) { encoding = false; return; }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string' && lastPicture <= captured) {
-          thumbnail = reader.result;
-          lastPicture = captured;
-        }
-        encoding = false;
-      };
-      reader.readAsDataURL(blob);
-    }, 'image/jpeg', .74);
+    if (lastPicture === revision) return;
+    // Chromium defers toBlob in hidden windows, sometimes beyond the next TAKE.
+    // Encode only the 320×180 monitor at desk cadence, never the full output.
+    try {
+      small.drawImage(screen, 0, 0, thumb.width, thumb.height);
+      thumbnail = thumb.toDataURL('image/jpeg', .74);
+      lastPicture = revision;
+    } catch {
+      // A failed readback must not interrupt playout or leave the previous item visible.
+      thumbnail = black;
+    }
   }
 
   function contain(el, x, y, w, h) {
@@ -588,6 +583,7 @@ import { frameRect, validScale } from './model.mjs';
       preloadNext(deck);
       draw();
       snapshot();
+      report();
     };
     if (deck.row.kind === 'image') { commit(); return; }
     report();

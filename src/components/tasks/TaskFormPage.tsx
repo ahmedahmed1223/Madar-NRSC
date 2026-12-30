@@ -137,6 +137,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, TaskCustomFieldValue>>(() => editingTask?.customFieldValues || {});
   const [saving, setSaving] = useState(false);
   const [savingBridgeStatus, setSavingBridgeStatus] = useState(false);
+  const [pendingBridgeDecision, setPendingBridgeDecision] = useState(false);
   const formBusy = saving || savingBridgeStatus;
   const fields = useFieldIssues(isOpen);
   const [saveError, setSaveError] = useState('');
@@ -271,7 +272,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     customFieldsValueError(customFields, customFieldValues, phase, categoryId || undefined);
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (formBusy) return;
+    if (formBusy || pendingBridgeDecision) return;
     if (guided && step === 0) {
       const error = templateMode && !appliedTemplate ? 'اختر قالبًا للمهمة أو استخدم الوضع الحر.' :
         !title.trim() ? 'أدخل عنوان المهمة.' : customFieldError('create');
@@ -585,7 +586,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
             {bridgeManaged && editingTask ? (
               <div className="col-span-2 lg:col-span-1">
                 <CgWorkStatusControl key={editingTask.id} task={editingTask} user={currentUser} expectedVersion={openedVersion}
-                  disabled={saving || !!queued || draft.dirty || draft.recovered} onSaved={onClose} onBusyChange={setSavingBridgeStatus} />
+                  disabled={saving || !!queued || draft.dirty || draft.recovered} onSaved={onClose} onBusyChange={setSavingBridgeStatus}
+                  onDecisionPending={setPendingBridgeDecision} />
                 {(draft.dirty || draft.recovered) && <p className="mt-1 text-xs text-slate-600">احفظ تعديلات بيانات المهمة قبل تغيير حالة الإنجاز.</p>}
               </div>
             ) : (
@@ -783,13 +785,14 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           ]} />}
         </fieldset>
         <FormSaveBar draft={draft} saving={formBusy}
-          status={confirmedSnapshot === snapshot ? 'حُفظت المهمة على الخادم' : undefined}>
+          status={pendingBridgeDecision ? 'طبّق حالة الجرافيك أو ألغِ اختيارها قبل حفظ بيانات المهمة.' :
+            confirmedSnapshot === snapshot ? 'حُفظت المهمة على الخادم' : undefined}>
           <button type="button" disabled={formBusy} onClick={() => void draft.close(onClose)}
             className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">{guided ? (draft.dirty && !draft.error ? 'إغلاق مع الاحتفاظ بالمسودة' : 'إغلاق المعالج') : 'إلغاء'}</button>
           {guided && step !== 0 && <button type="button" disabled={saving}
             onClick={() => moveToStep(step === 2 ? 1 : 0)}
             className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">السابق</button>}
-          <button type="submit" disabled={leaseBlocked || formBusy || queued?.snapshot === snapshot}
+          <button type="submit" disabled={leaseBlocked || formBusy || pendingBridgeDecision || queued?.snapshot === snapshot}
             className="min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
             {guided ? (step === 2 ? 'تأكيد الإسناد' : 'التالي') : 'حفظ المهمة'}
           </button>

@@ -4,10 +4,12 @@ import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { statusLabel } from '../../shared/labels';
 import { dataStore } from '../../services/dataStore';
 import { ApiError } from '../../services/http';
+import { WorkCreatedAt } from '../common/WorkCreatedAt';
 
 interface View {
   title: string;
   status: string;
+  createdAt?: string;
   due: string | null;
   deliverables: number;
 }
@@ -61,6 +63,7 @@ export function TaskNotificationPeek({ taskId, userId, onOpen }: { taskId: strin
         setState({ kind: 'ready', dbId, userId, taskId, view: {
           title: task.title,
           status: statusLabel(task.status, 'task'),
+          createdAt: task.createdAt,
           due,
           deliverables: Array.isArray(task.deliverables) ? task.deliverables.length : 0,
         } });
@@ -139,6 +142,7 @@ export function TaskNotificationPeek({ taskId, userId, onOpen }: { taskId: strin
         </div>
         <dl className="grid min-w-0 max-w-sm grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-3 gap-y-2 text-sm">
           <dt className="text-slate-700">الحالة</dt><dd className="break-words font-semibold text-slate-900">{current.view.status}</dd>
+          <WorkCreatedAt createdAt={current.view.createdAt} inList />
           <dt className="text-slate-700">موعد التسليم</dt>
           <dd className="break-words text-slate-900">{current.view.due
             ? <time dateTime={current.view.due}>{new Date(current.view.due).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'medium', timeStyle: 'short' })}</time>

@@ -2,6 +2,7 @@ import { GregorianDateField } from '../common/GregorianDateReadback';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ExternalLink, FileText, Gavel, LayoutTemplate, Link2, Lock, Paperclip, Pencil, Play, Send, Sparkles, Undo2, UserPlus, Users, X } from 'lucide-react';
 import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
+import { WorkCreatedAt } from '../common/WorkCreatedAt';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import { apiFetch } from '../../services/http';
@@ -482,6 +483,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           {state === 'BLOCKED' && late && <span className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE.LATE}`}>{CARD_STATE_NAMES.LATE}</span>}
           {card.priority === 'URGENT' && <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">عاجل</span>}
           <span className="text-slate-600">أُنجز {progress.done} من {progress.total}</span>
+          <WorkCreatedAt createdAt={card.createdAt} />
           {card.dueAt && <span className="text-slate-600">التسليم: {when(card.dueAt)}</span>}
           {card.airAt && <span className="text-slate-600">البث: {when(card.airAt)}</span>}
           <span className="text-slate-600">صاحب القرار: {card.ownerName || '—'}</span>

@@ -83,7 +83,7 @@ export function FreeStudio({userId,onDirty,onBusy,visible,apply}:Props){
             requestAnimationFrame(()=>preview.current?.scrollIntoView({block:'nearest'}));
           }catch(e){report((e as Error).message);}
         }}/>}
-      <div className="ag-free-grid">
+      <div className="ag-free-grid" data-aspect={draft?.aspect}>
         <div className="ag-panel">
           <h2>من نص أو صور إلى مشاهد
             <button type="button" disabled={busy||brief===initial} aria-label="مسح مسودة الفيديو الحر" title="مسح مسودة الفيديو الحر" onClick={reset}><Trash2 size={16}/></button>

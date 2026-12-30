@@ -2,6 +2,7 @@ import { amount, captionFor, formatNumber, sceneKinds, summary, timeline, type P
 import { mapCanvas } from './mapImage';
 import { photoCanvas, photoWindow } from './photo';
 import { drawSlideStyle } from './slideStyle';
+import { drawTextScene } from './textScene';
 import { fontStacks, videoPalette } from './appearance';
 
 export function drawFrame(canvas: HTMLCanvasElement, p: Project, time: number, transparent = false) {
@@ -77,12 +78,20 @@ export function drawFrame(canvas: HTMLCanvasElement, p: Project, time: number, t
     return;
   }
   text('مدار', 1190, h * .12, portrait ? 49 : 27, 500, accent);
-  text(sceneKinds[scene], 90, h * .12, portrait ? 43 : 27, 460, accent, 600, 'left');
+  if (scene !== 'text') text(sceneKinds[scene], 90, h * .12, portrait ? 43 : 27, 460, accent, 600, 'left');
   ctx.fillStyle = '#ffffff38';
   ctx.fillRect(90, h * .85, 1100, 2);
   text('المصدر • ' + p.source + (p.sample ? '  —  بيانات تدريبية' : ''), 1190, h * .91, portrait ? 38 : 26, 1100, '#e2ecfa', 500);
   if (p.captions) paragraph(captionFor(p,shot),h * .79,portrait ? 40 : 23,2,accent);
-  if (p.slideStyle) drawSlideStyle(ctx,p.slideStyle,{ h, accent, secondary, elapsed, seconds:shot.seconds, index:list.indexOf(current), count:list.length, motion:p.motion });
+  const index = list.indexOf(current);
+  if (p.slideStyle) drawSlideStyle(ctx,p.slideStyle,{ h, accent, secondary, elapsed, seconds:shot.seconds, index, count:list.length, motion:p.motion,
+    progressOnly:scene==='text' && p.slideStyle==='news' });
+  if (scene === 'text') {
+    drawTextScene(ctx,{ title, body:shot.text, h, fontFamily, accent, wash, secondary, index, elapsed,
+      seconds:shot.seconds, motion:p.motion, captions:p.captions });
+    ctx.restore();
+    return;
+  }
   ctx.translate(0,(h - 720) / 2 - (p.captions && !portrait ? 40 : 0));
   if (scene === 'map' && p.map) {
     const image = mapCanvas(p.map);
