@@ -49,6 +49,8 @@ test('administrator explores station cooperation and switches organizational vie
     const rename = page.getByRole('alertdialog', { name: 'تأكيد التغييرات' });
     await expect(rename).toContainText('بيروت التحرير');
     await rename.getByRole('button', { name: 'تأكيد التغييرات' }).click();
+    // The map updates optimistically; closing the editor requires server acknowledgement.
+    await expect(editor).toHaveCount(0);
     await expect(map.getByRole('button', { name: /بيروت التحرير/ })).toBeVisible();
     const edited = await (await page.request.get('/api/v1/data')).json();
     expect(edited.collections.settings[0].d.stations.find((station: { id: string }) => station.id === 'beirut').name).toBe('بيروت التحرير');
