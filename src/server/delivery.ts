@@ -28,6 +28,12 @@ import { moduleAllowedForUser } from './moduleAccess';
 import { allowedPushEndpoint, lookupPublicAddress } from './networkDestinations';
 
 const CURSOR_KEY = 'notify_delivery_rev';
+const ACCEPTED_KEY = 'notify_delivery_accepted';
+const RETRY_PREFIX = 'notify_delivery_retry/';
+const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex');
+type Retry = { dbId: string; rev: number; channel: string; attempt: number; due: number };
+type Progress = { base: number; rev: number; channels: string[] };
+const retryKey = ({ due, rev, channel }: Retry) => RETRY_PREFIX + due + '/' + rev + '/' + channel;
 /** Notifications older than this when the worker sees them (e.g. after downtime) stay in the bell only. */
 const MAX_AGE_MS = 60 * 60 * 1000;
 const BATCH = 200;
@@ -121,7 +127,11 @@ export function vapidContact(subject: string, appUrl?: string): string {
   return subject;
 }
 
-type PushOptions = { endpoint?: string; expiresAt?: number; stillAllowed?: () => boolean };
+type PushOptions = {
+  endpoint?: string; expiresAt?: number; stillAllowed?: () => boolean;
+  include?: (channel: string) => boolean;
+  settle?: (channel: string, temporary: boolean) => void;
+};
 /** Sends to the user's devices, or only an exact subscription when requested. */
 export function sendPush(db: NewsroomDatabase, config: AppConfig, userId: string, payload: Record<string, unknown>, options?: PushOptions & { endpoint?: undefined }): Promise<number>;
 export function sendPush(db: NewsroomDatabase, config: AppConfig, userId: string, payload: Record<string, unknown>, options: PushOptions & { endpoint: string }): Promise<number | null>;
@@ -132,6 +142,8 @@ export async function sendPush(db: NewsroomDatabase, config: AppConfig, userId: 
   const expiresAt = options.expiresAt ?? Date.now() + MAX_AGE_MS;
   let sent = 0;
   for (const s of subs) {
+    const channel = 'push-' + fingerprint(s.endpoint);
+    if (options.include && !options.include(channel)) continue;
     const ttl = Math.min(3600, Math.floor((expiresAt - Date.now()) / 1000));
     if (ttl <= 0 || options.stillAllowed?.() === false) break;
     // Do not use a snapshot if a device changed account or rotated its keys while this send was waiting.
@@ -141,6 +153,7 @@ export async function sendPush(db: NewsroomDatabase, config: AppConfig, userId: 
       db.deletePushSubscription(s.endpoint, userId, s);
       continue;
     }
+    let temporary = false;
     try {
       await webpush.sendNotification({ endpoint: new URL(s.endpoint).href, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify({ ...payload, expiresAt }), {
         vapidDetails: { subject: vapidContact(config.vapid.subject, config.appUrl), publicKey: keys.publicKey, privateKey: keys.privateKey },
@@ -152,8 +165,14 @@ export async function sendPush(db: NewsroomDatabase, config: AppConfig, userId: 
       sent++;
     } catch (err: any) {
       if (err?.statusCode === 404 || err?.statusCode === 410) db.deletePushSubscription(s.endpoint, userId, s);
-      else logger.warn('push delivery failed', { userId, status: err?.statusCode, code: err?.code, host: new URL(s.endpoint).hostname, body: String(err?.body || '').slice(0, 200) });
+      else {
+        const status = Number(err?.statusCode);
+        temporary = status === 429 || (status >= 500 && status < 600);
+        logger.warn('push delivery failed', { status: Number.isInteger(status) ? status : undefined, temporary });
+      }
     }
+    // Storage errors are not a provider rejection. Stop rather than skipping the device.
+    options.settle?.(channel, temporary);
   }
   return sent;
 }
@@ -359,88 +378,143 @@ async function deliverQuietPushDigests(db: NewsroomDatabase, config: AppConfig, 
   return sent;
 }
 
+type NoticeChange = ReturnType<NewsroomDatabase['collectionChangesSince']>[number];
+
 /** One delivery pass; concurrent calls share the run. */
 export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Date.now()): Promise<DeliveryStats> {
   if (running) return running;
-  running = (async () => {
-    const stats: DeliveryStats = { push: 0, email: 0, skipped: 0 };
-    let cursor = Number(db.getMeta(CURSOR_KEY));
-    if (initializeNotificationDelivery(db)) {
-      // First run: start from now, never replay history.
-      return stats;
-    }
-    for (;;) {
-      const batch = db.collectionChangesSince('notifications', cursor, BATCH);
-      if (!batch.length) break;
-      for (const { rev, row } of batch) {
-        cursor = rev;
-        const n = row.d;
-        // Only brand-new, unread notifications addressed to one person.
-        const created = n ? Date.parse(n.createdAt) : NaN;
-        if (!n || row.v !== 1 || n.resolvedAt || n.isRead || n.inAppOnly === true || !n.userId || n.userId === 'all' || !Number.isFinite(created) || now - created >= MAX_AGE_MS) {
-          stats.skipped++;
-          continue;
-        }
-        const user = db.getRow('users', n.userId)?.d;
-        if (!user || user.isActive === false || user.deletedAt) continue;
-        const module = moduleForLink(n.linkUrl);
-        const stillAllowed = () => staleSlaAllowed(db, row.id, n.userId, now);
-        if ((module && !moduleAllowedForUser(db, module, n.userId)) || !protectedPushAllowed(db, user, n) || !stillAllowed()) {
-          stats.skipped++;
-          continue;
-        }
-        const prefs = prefsOf(db, n.userId);
-        if (!n.urgent && inQuietHours(prefs, stationMinutes(db, now))) {
-          if (prefs?.quietPushMode === 'digest' && wantsDelivery(prefs, n.category, 'push') && db.listPushSubscriptions(n.userId).length) {
-            // Insert before checkpointing the scan. Uniqueness makes an interrupted scan replay harmless.
-            db.deferQuietPush(n.userId, row.id, new Date(Math.min(created, now) + DIGEST_RETENTION_MS).toISOString());
-          } else stats.skipped++;
-          continue;
-        }
-        const failed: string[] = [];
-        if (wantsDelivery(prefs, n.category, 'push') && db.listPushSubscriptions(n.userId).length) {
-          const group = pushGroupLabel(db, user, n);
-          const sent = await sendPush(db, config, n.userId, {
-            title: group || n.title,
-            // Group display is not the inbox: do not expose an excerpt or claim an unread count.
-            body: group ? 'افتح مدار للاطلاع على التفاصيل.' : n.message,
-            url: openUrl(config, n.linkUrl).replace(/^https?:\/\/[^/]+/, ''),
-            tag: group ? 'madar-group-' + createHash('sha256').update(JSON.stringify([n.userId, n.linkUrl?.split('/entry/', 1)[0]])).digest('hex') : n.id,
-            ...(group ? { grouped: true } : {}),
-            urgent: !!n.urgent,
-            eventId: n.id,
-          }, { expiresAt: Math.min(created, now) + MAX_AGE_MS, stillAllowed }).catch(() => 0);
-          stats.push += sent;
-          if (!sent) failed.push('إشعار الجهاز');
-        }
-        if (config.mail && user.email && wantsDelivery(prefs, n.category, 'email') && stillAllowed()) {
-          try {
-            await sendEmail(config, user.email, notificationEmail(n, config));
-            stats.email++;
-          } catch (err: any) {
-            failed.push('البريد الإلكتروني');
-            logger.warn('e-mail delivery failed', { userId: n.userId, error: String(err?.message || err).slice(0, 200) });
-          }
-        }
-        if (failed.length && typeof n.senderId === 'string' && n.senderId !== n.userId) {
-          const id = `delivery-${row.id}`;
-          const sender = db.getRow('users', n.senderId)?.d;
-          if (sender && sender.isActive !== false && !sender.deletedAt && !db.getRow('notifications', id, true)) {
-            writeNotification(db, {
-              userId: n.senderId, title: 'تعذّر توصيل أحد تنبيهاتك',
-              message: `${n.title} — ${user.fullName} (${failed.join('، ')})`,
-              linkUrl: n.linkUrl, category: 'system',
-            }, { id, createdAt: new Date(now).toISOString() });
-          }
-        }
-      }
-      db.setMeta(CURSOR_KEY, String(cursor));
-      if (batch.length < BATCH) break;
-    }
-    stats.push += await deliverQuietPushDigests(db, config, now);
-    return stats;
-  })().finally(() => {
-    running = null;
-  });
+  running = scanNotifications(db, config, now).finally(() => { running = null; });
   return running;
+}
+
+async function scanNotifications(db: NewsroomDatabase, config: AppConfig, now: number): Promise<DeliveryStats> {
+  const stats: DeliveryStats = { push: 0, email: 0, skipped: 0 };
+  if (initializeNotificationDelivery(db)) return stats; // Never replay history on first start.
+  let cursor = Number(db.getMeta(CURSOR_KEY));
+  const dbId = db.dbId;
+  // The ordered scan needs only one partial row. Do not save addresses or notification text.
+  const progress: Progress = JSON.parse(db.getMeta(ACCEPTED_KEY) || 'null') ?? { base: cursor, rev: cursor, channels: [] };
+  async function deliver({ rev, row }: NoticeChange, retry?: Retry) {
+    if (!retry) {
+      if (progress.base === cursor && rev < progress.rev) return;
+      if (progress.base !== cursor || rev !== progress.rev) Object.assign(progress, { base: cursor, rev, channels: [] });
+    }
+    const include = (channel: string) => retry ? retry.channel === channel : !progress.channels.includes(channel);
+    // A provider acceptance and a local write cannot be atomic. Persist each result immediately.
+    // Only explicit temporary rejection receives another attempt, with a bounded backoff.
+    function settle(channel: string, temporary: boolean) {
+      const attempt = (retry?.attempt ?? 0) + 1;
+      const defer = temporary && attempt <= 5;
+      const checkpoint = () => {
+        if (retry) db.deleteMeta(retryKey(retry));
+        else {
+          progress.channels.push(channel);
+          db.setMeta(ACCEPTED_KEY, JSON.stringify(progress));
+        }
+      };
+      if (defer) db.transaction(() => {
+        // Move rejected deliveries atomically, including when the cursor write fails.
+        const next = { dbId, rev, channel, attempt, due: now + 60_000 * 2 ** (attempt - 1) };
+        db.setMeta(retryKey(next), JSON.stringify(next));
+        checkpoint();
+      });
+      else checkpoint();
+      return defer;
+    }
+    const n = row.d;
+    // Only brand-new, unread notifications addressed to one person.
+    const created = n ? Date.parse(n.createdAt) : NaN;
+    if (!n || row.v !== 1 || n.resolvedAt || n.isRead || n.inAppOnly === true || !n.userId || n.userId === 'all' || !Number.isFinite(created) || now - created >= MAX_AGE_MS) {
+      stats.skipped++;
+      return;
+    }
+    const user = db.getRow('users', n.userId)?.d;
+    if (!user || user.isActive === false || user.deletedAt) return;
+    const module = moduleForLink(n.linkUrl);
+    const stillAllowed = () => staleSlaAllowed(db, row.id, n.userId, now);
+    if ((module && !moduleAllowedForUser(db, module, n.userId)) || !protectedPushAllowed(db, user, n) || !stillAllowed()) {
+      stats.skipped++;
+      return;
+    }
+    const prefs = prefsOf(db, n.userId);
+    if (!n.urgent && inQuietHours(prefs, stationMinutes(db, now))) {
+      if (!retry && prefs?.quietPushMode === 'digest' && wantsDelivery(prefs, n.category, 'push') && db.listPushSubscriptions(n.userId).length) {
+        // Insert before checkpointing the scan. Uniqueness makes an interrupted scan replay harmless.
+        db.deferQuietPush(n.userId, row.id, new Date(Math.min(created, now) + DIGEST_RETENTION_MS).toISOString());
+      } else stats.skipped++;
+      return;
+    }
+    const failed: string[] = [];
+    if ((!retry || retry.channel.startsWith('push-')) && wantsDelivery(prefs, n.category, 'push') && db.listPushSubscriptions(n.userId).length) {
+      let deferred = false;
+      let attempted = false;
+      const group = pushGroupLabel(db, user, n);
+      const sent = await sendPush(db, config, n.userId, {
+        title: group || n.title,
+        // Group display is not the inbox: do not expose an excerpt or claim an unread count.
+        body: group ? 'افتح مدار للاطلاع على التفاصيل.' : n.message,
+        url: openUrl(config, n.linkUrl).replace(/^https?:\/\/[^/]+/, ''),
+        tag: group ? 'madar-group-' + createHash('sha256').update(JSON.stringify([n.userId, n.linkUrl?.split('/entry/', 1)[0]])).digest('hex') : n.id,
+        ...(group ? { grouped: true } : {}),
+        urgent: !!n.urgent,
+        eventId: n.id,
+      }, {
+        expiresAt: Math.min(created, now) + MAX_AGE_MS, stillAllowed, include,
+        settle(channel, temporary) {
+          attempted = true;
+          if (settle(channel, temporary)) deferred = true;
+        },
+      });
+      stats.push += sent;
+      if (attempted && !sent && !deferred) failed.push('إشعار الجهاز');
+    }
+    if (config.mail && user.email && wantsDelivery(prefs, n.category, 'email') && stillAllowed()) {
+      const channel = 'email-' + fingerprint(user.email);
+      if (include(channel)) {
+        let status: number | undefined;
+        try {
+          await sendEmail(config, user.email, notificationEmail(n, config));
+          stats.email++;
+        } catch (error: any) {
+          status = Number(error?.responseCode) || 0;
+          logger.warn('e-mail delivery failed', { status });
+        }
+        const deferred = settle(channel, status !== undefined && status >= 400 && status < 500);
+        if (status !== undefined && !deferred) failed.push('البريد الإلكتروني');
+      }
+    }
+    if (failed.length && typeof n.senderId === 'string' && n.senderId !== n.userId) {
+      const id = `delivery-${row.id}`;
+      const sender = db.getRow('users', n.senderId)?.d;
+      if (sender && sender.isActive !== false && !sender.deletedAt && !db.getRow('notifications', id, true)) {
+        writeNotification(db, {
+          userId: n.senderId, title: 'تعذّر توصيل أحد تنبيهاتك',
+          message: `${n.title} — ${user.fullName} (${failed.join('، ')})`,
+          linkUrl: n.linkUrl, category: 'system',
+        }, { id, createdAt: new Date(now).toISOString() });
+      }
+    }
+  }
+
+  for (;;) {
+    const batch = db.collectionChangesSince('notifications', cursor, BATCH);
+    if (!batch.length) break;
+    for (const change of batch) await deliver(change);
+    cursor = batch[batch.length - 1].rev;
+    db.setMeta(CURSOR_KEY, String(cursor));
+    if (batch.length < BATCH) break;
+  }
+  stats.push += await deliverQuietPushDigests(db, config, now);
+  // Serve new alerts first. Re-check permissions and the exact revision before retrying.
+  for (const { key, value } of db.listMetadataWithPrefix(RETRY_PREFIX, 25)) {
+    const retry: Retry = JSON.parse(value);
+    if (retry.dbId === dbId && key === retryKey(retry)) {
+      if (retry.due > now) break;
+      const [change] = db.collectionChangesSince('notifications', retry.rev - 1, 1);
+      if (change?.rev === retry.rev) await deliver(change, retry);
+    }
+    // Also expire retries for notices that were read, replaced or are no longer allowed.
+    if (db.getMeta(key) !== null) db.deleteMeta(key);
+  }
+  return stats;
 }

@@ -15,18 +15,30 @@ export interface JobRun {
 
 const runs = new Map<string, JobRun>();
 
+// Diagnostics shown to administrators are fixed categories, never driver messages.
+const jobFaults = {
+  connection: 'تعذّر الاتصال بقاعدة بيانات الطابور',
+  timeout: 'انتهت مهلة عملية الطابور',
+  capacity: 'اكتمل عدد اتصالات قاعدة البيانات',
+  contention: 'تعارض في المعاملة أو انتظار القفل',
+  configuration: 'تحقّق من إعدادات الطابور وصلاحيات الاتصال',
+  unavailable: 'تعذّر إكمال عملية الطابور. راجع سجل الخادم.',
+};
+export type JobFault = keyof typeof jobFaults;
+
 /** Announces a job before its first run, so the overview lists it as "not run yet". */
 export function registerJob(name: string, everyMinutes?: number) {
   if (!runs.has(name)) runs.set(name, { name, everyMinutes, registeredAt: new Date().toISOString() });
 }
 
 /** Records the outcome of one run. */
-export function recordJob(name: string, error?: unknown) {
+export function recordJob(name: string, error?: unknown, fault?: JobFault) {
   const lastRunAt = new Date().toISOString();
   const previous = runs.get(name);
   const open = previous?.incident && !previous.incident.resolvedAt ? previous.incident : undefined;
   const incident = error ? open ?? { since: lastRunAt } : open ? { ...open, resolvedAt: lastRunAt } : previous?.incident;
-  runs.set(name, { ...previous, name, incident, lastRunAt, ...(!error && { lastSuccessAt: lastRunAt }), ok: !error, error: error ? 'فشل آخر تشغيل؛ التفاصيل في سجل الخادم' : undefined });
+  runs.set(name, { ...previous, name, incident, lastRunAt, ...(!error && { lastSuccessAt: lastRunAt }), ok: !error,
+    error: error ? (fault ? jobFaults[fault] : 'فشل آخر تشغيل؛ التفاصيل في سجل الخادم') : undefined });
 }
 
 /** Runs a job and records how it went; the error is passed on to the caller's own handling. */

@@ -130,7 +130,8 @@ jobs:
             --env MADAR_G05_PG19_BIN=/usr/lib/postgresql/19/bin --env NO_COLOR=1 \
             "madar-academy-test:$GITHUB_SHA" npm test -- tests/server/durableJobsPostgresOutage.test.ts \
             | tee postgres-queue-recovery.log
-          grep -Eq '^[[:space:]]*Tests[[:space:]]+1 passed \(1\)[[:space:]]*$' postgres-queue-recovery.log
+          # Both recovery on the original instance and recovery after a lost completion ACK must run.
+          grep -Eq '^[[:space:]]*Tests[[:space:]]+2 passed \(2\)[[:space:]]*$' postgres-queue-recovery.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:
