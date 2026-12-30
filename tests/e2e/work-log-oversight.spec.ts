@@ -225,7 +225,7 @@ test('a saved reassignment takes precedence over an open account and supervision
     await expect(form.getByRole('button',{name:'الإشراف الوظيفي',exact:true})).toBeDisabled();
     await expect(form.getByRole('button',{name:'حفظ التعديلات',exact:true})).toBeDisabled();
     await name.evaluate((input:HTMLInputElement)=>input.form!.requestSubmit());
-    await expect(form.getByRole('alert').filter({hasText:'تغيّرت تبعية الحساب'})).toBeVisible();
+    await expect(form.getByRole('alert')).toContainText('تغيّر الحساب أو استثناءاته أثناء التحرير. لم تُحفظ تعديلاتك.');
     await expect(name).toHaveValue('اسم غير مرسل');
     expect((await latest()).d).toMatchObject({departmentId:after.id,fullName:original.d.fullName});
     expect(errors).toEqual([]);

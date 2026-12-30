@@ -187,7 +187,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
     !sameOverrides(managedStationIds, userToEdit.managedStationIds) ||
     !sameOverrides(managedGroupIds, userToEdit.managedGroupIds));
   const staleAccount = !!(isOpen && userToEdit && accountAccessConflict(userToEdit, staff.find(u => u.id === userToEdit.id)));
-  const conflictMessage = 'تغيّرت تبعية الحساب أو صلاحياته أو حالته أثناء التحرير. لم تُحفظ تعديلاتك. أعد فتح الحساب لمراجعة البيانات الجديدة.';
+  const conflictMessage = 'تغيّر الحساب أو استثناءاته أثناء التحرير. لم تُحفظ تعديلاتك. أعد فتح الحساب لمراجعة التبعية والصلاحيات.';
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -230,7 +230,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         const current = await apiFetch<SnapshotResponse>(endpoint, { cache: 'no-store' });
         const target = current?.data?.users.find(user => user.id === userToEdit.id);
         if (!current?.data || !target) throw new Error('لم يعد الحساب متاحًا لتعديل الصلاحيات.');
-        if (accountAccessConflict(userToEdit, target)) throw new ApiError(409, 'تغيّر الحساب أو استثناءاته أثناء التحرير. أعد فتح الحساب وراجع تعديلاتك.');
+        if (accountAccessConflict(userToEdit, target)) throw new ApiError(409, conflictMessage);
         const write: PermissionWrite = { version: current.data.version, kind: 'user', id: target.id, permissions: customPermissions };
         const saved = await apiFetch<SnapshotResponse>(endpoint, { method: 'PUT', json: write });
         if (!saved?.success) throw new Error('تعذر تأكيد حفظ استثناءات الصلاحيات.');
