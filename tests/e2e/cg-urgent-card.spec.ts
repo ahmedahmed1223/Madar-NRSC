@@ -42,7 +42,7 @@ async function monitor(page: Page, edit: boolean) {
   const card = page.getByRole('region', { name: 'حالة العواجل على الهواء' });
   const openBeirut = async () => {
     await page.goto('/breaking');
-    await page.getByRole('combobox', { name: 'المحطة', exact: true }).selectOption('beirut');
+    await page.getByRole('combobox', { name: /^(اختر محطة البث|المحطة)$/ }).selectOption('beirut');
   };
   return { data, card, openBeirut, refresh: card.getByRole('button', { name: 'تحديث حالة العرض' }) };
 }

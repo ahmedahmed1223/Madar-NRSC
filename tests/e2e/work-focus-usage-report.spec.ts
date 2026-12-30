@@ -28,6 +28,7 @@ test('focus usage report filters Arabic titles, respects screen layout and expor
     expect(link.ok()).toBe(true);
 
     await page.goto('/reports');
+    await page.getByRole('button', { name: 'عرض كل أقسام التقارير' }).click();
     await page.getByRole('button', { name: 'تقرير استخدام المحددات', exact: true }).click();
     const report = page.getByRole('region', { name: 'استخدام المحددات', exact: true });
     await report.getByRole('searchbox', { name: 'بحث في المحددات' }).fill('اولويه');

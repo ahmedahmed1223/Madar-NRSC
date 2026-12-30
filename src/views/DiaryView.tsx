@@ -537,9 +537,9 @@ const DiaryEntryPage: React.FC<{
               {(RbacService.hasPermission(currentUser, 'resources.book') || RbacService.hasPermission(currentUser, 'resources.manage')) && (
                 <>
                 <label className="block">التجهيز قبل الحدث بالدقائق<input className={field} type="number" min={0} max={1440} value={setup} onChange={e => setSetup(Number(e.target.value))} /></label>
-                {choices.length > 1 && <label>المكلّف بالحجز<UserNameSelect className={field} value={assignee} onChange={e => setAssignee(e.target.value)}>
+                {choices.length > 1 && <span><UserNameSelect caption="المكلّف بالحجز" className={field} value={assignee} onChange={e => setAssignee(e.target.value)}>
                   <option value="">اختر مكلّفًا</option>{choices.map(id => <option key={id} value={id}>{users.find(u => u.id === id)?.fullName || 'زميل'}</option>)}
-                </UserNameSelect></label>}
+                </UserNameSelect></span>}
                 <button
                   type="button"
                   disabled={!window || (choices.length > 1 && !choices.includes(assignee))}

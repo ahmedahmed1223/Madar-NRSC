@@ -453,7 +453,7 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
           {(['role', 'department', 'user'] as PermissionTarget[]).map((target) => <button key={target} type="button" onClick={() => void handleKindChange(target)} disabled={saving || loading} aria-pressed={kind === target} className={`min-h-11 rounded-lg border px-4 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${kind === target ? 'border-blue-700 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>{labels[target]}</button>)}
         <div className="relative min-w-[13rem] flex-1 sm:flex-none">
           <label className="sr-only" htmlFor="permission-target">اختر {labels[kind]}</label>
-          <SearchableSelect key={kind} id="permission-target" label={labels[kind]} value={targetId}
+          <SearchableSelect key={kind} id="permission-target" label={labels[kind]} searchLabel="البحث في جهات التفويض" value={targetId}
             onChange={value => void handleTargetChange(value)} disabled={!targetOptions.length || loading || saving}
             options={targetOptions.map(o => ({ value: o.id, label: o.label }))}
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-600" />

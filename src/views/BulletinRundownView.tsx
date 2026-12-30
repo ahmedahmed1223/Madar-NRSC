@@ -1487,9 +1487,8 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
               <span className="mt-1 block font-normal">اتركها فارغة لاحتساب سرعة كل مذيع من قراءاته السابقة أو استخدام السرعة الافتراضية.</span>
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block text-xs font-bold text-slate-700">
-                محرر النشرة
-                <UserNameSelect
+              <span className="block text-xs font-bold text-slate-700">
+                <UserNameSelect caption="محرر النشرة"
                   value={meta.editorId || ''}
                   disabled={!can('bulletins.manage')}
                   onChange={(e) => setMeta({ ...meta, editorId: e.target.value || undefined })}
@@ -1504,7 +1503,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                       </option>
                     ))}
                 </UserNameSelect>
-              </label>
+              </span>
               <label className="block text-xs font-bold text-slate-700">
                 المذيعون
                 <ProductionNameField kind="PRESENTER" label="المذيعون" multiple value={meta.anchorsText} onChange={anchorsText => setMeta({ ...meta, anchorsText })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />

@@ -60,7 +60,7 @@ export function ModuleAccessPreview({ policy, users, roles, departments, baselin
       <div className="space-y-3 pb-3">
         <div>
           <label htmlFor="module-preview-account" className="block text-xs font-semibold text-slate-700">حساب الموظف</label>
-          <SearchableSelect id="module-preview-account" label="حساب الموظف" value={user?.id || ''} onChange={setUserId}
+          <SearchableSelect id="module-preview-account" label="حساب الموظف" searchLabel="البحث بالاسم للمعاينة" value={user?.id || ''} onChange={setUserId}
             className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
             options={[{ value:'', label:'اختر حساباً لعرض الصفحات المتاحة', fixed:true },
               ...users.map(person => ({ value:person.id, label:person.fullName + ' · ' + person.email }))]} />

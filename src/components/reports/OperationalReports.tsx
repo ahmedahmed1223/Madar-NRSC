@@ -18,7 +18,7 @@ import {
 	stationScope,
 	stationsOf,
 } from "../../shared/stations";
-import { OperationalTaskReport } from "./OperationalTaskReport";
+import { OperationalTaskReport, type TaskReportSelection } from "./OperationalTaskReport";
 import { ReportBarChart } from "./ReportBarChart";
 
 type Filters = { days: string; category: string; department: string };
@@ -46,7 +46,7 @@ function readPresets(key: string): Preset[] {
 		return [];
 	}
 }
-export function OperationalReports() {
+export function OperationalReports(selection: TaskReportSelection) {
 	const revision = useLiveData(
 		["tasks", "productionCards", "settings", "users", "roles"],
 		30_000,
@@ -137,6 +137,7 @@ export function OperationalReports() {
 	return [
 		canTasks && (
 			<OperationalTaskReport
+				{...selection}
 				key="tasks"
 				stations={taskStations}
 				preferredStation={user.stationId}

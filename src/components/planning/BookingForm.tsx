@@ -245,9 +245,8 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
               إلى
               <GregorianDateField type="datetime-local" value={end} onChange={(e) => changeSlot(setEnd, e.target.value)} required className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
             </label>
-            <label className="block text-xs font-bold text-slate-700">
-              المستخدم / المسؤول
-              <UserNameSelect value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm">
+            <span className="block text-xs font-bold text-slate-700">
+              <UserNameSelect caption="المستخدم / المسؤول" value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm">
                 {users
                   .filter((u) => u.isActive !== false)
                   .map((u) => (
@@ -256,7 +255,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
                     </option>
                   ))}
               </UserNameSelect>
-            </label>
+            </span>
             <label className="block text-xs font-bold text-slate-700">
               الحالة
               <select aria-label="الحالة" value={status} onChange={(e) => setStatus(e.target.value as Booking['status'])} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm">

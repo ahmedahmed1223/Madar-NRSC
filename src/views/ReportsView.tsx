@@ -8,6 +8,8 @@ import { WorkLogPanel } from '../components/tasks/WorkLogPanel';
 import { SkeletonRows } from '../components/common/SkeletonRows';
 import { WorkFocusUsageReportView } from '../components/reports/WorkFocusUsageReportView';
 import { OperationalReports } from '../components/reports/OperationalReports';
+import type { TaskReportSelection } from '../components/reports/OperationalTaskReport';
+import type { TaskReportFilter } from '../services/operationalTaskReport';
 import { AiAdminUsageReport } from '../components/reports/AiAdminUsageReport';
 import { AI_USAGE_REPORT_ENDPOINT } from '../shared/aiAdminUsageReport';
 import { countLabel } from '../shared/labels';
@@ -97,6 +99,8 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   const adminRead = RbacService.hasPermission(currentUser,'reports.view_admin');
   const scope = JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId]);
   const check = scope + ':' + refresh;
+  // Keep only the submitted criteria across access revalidation. Results must be fetched again.
+  const [submittedTasks, keepTasks] = useState<{ scope: string; filter: TaskReportFilter }>();
   const [availability, setAvailability] = useState<{ check: string; available: boolean }>();
   const [access,setAccess]=useState<{check:string;covered:string[];availability:boolean;management:boolean;sources?:ManagementSource[]}>();
   useEffect(()=>{
@@ -189,7 +193,10 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   else if (active === 'hr') content = <HrReportsView key={check} onBack={back} />;
   else if (active === 'work-log') content = <WorkLogPanel reportOnly onClose={back} />;
   else if (active === 'work-focus') content = <WorkFocusUsageReportView key={scope} onBack={back} canExport={canExport} />;
-  else content = <NewsroomReportsView {...props} />;
+  else content = <NewsroomReportsView {...props}
+    taskFilter={submittedTasks?.scope === scope ? submittedTasks.filter : undefined}
+    onTaskFilter={filter => keepTasks(filter ? { scope, filter } : undefined)}
+  />;
 
   return <div className="min-w-0 space-y-2">
     <div className="no-print min-w-0">
@@ -226,7 +233,9 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   </div>;
 };
 
-const NewsroomReportsView: React.FC<ReportsViewProps> = ({
+const NewsroomReportsView: React.FC<ReportsViewProps & TaskReportSelection> = ({
+  taskFilter,
+  onTaskFilter,
   episodes = [],
   guests = [],
   categories = [],
@@ -637,7 +646,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps> = ({
         );
         const operationalSection = (
           <div className="min-w-0 max-w-full [&_select]:min-w-0 [&_select]:max-w-full [&_input]:min-w-0 [&_input]:max-w-full">
-            <OperationalReports key={currentUser.id} />
+            <OperationalReports key={currentUser.id} taskFilter={taskFilter} onTaskFilter={onTaskFilter} />
           </div>
         );
         const airingSection = (

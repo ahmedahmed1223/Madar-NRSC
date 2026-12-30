@@ -814,9 +814,8 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
               </label>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block text-xs font-bold text-slate-700">
-                محرر النشرة المسؤول (يعتمد القصص)
-                <UserNameSelect id="bulletin-editor" value={form.editorId} onChange={(e) => {
+              <span className="block text-xs font-bold text-slate-700">
+                <UserNameSelect caption="محرر النشرة المسؤول (يعتمد القصص)" id="bulletin-editor" value={form.editorId} onChange={(e) => {
                   setCreationIssue('');
                   setForm({ ...form, editorId: e.target.value, editorChosen: true });
                 }} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white">
@@ -833,7 +832,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                   <span className="mt-1 block font-normal text-slate-600">أنت محرر النشرة حاليًا. يمكنك تغيير المسؤول.</span>}
                 {form.editorId && form.editorId !== currentUser.id && form.start === 'FORMAT' && !form.editorChosen &&
                   <span className="mt-1 block font-normal text-slate-600">اختيار القالب. تأكّد من المحرر قبل الإنشاء.</span>}
-              </label>
+              </span>
               <label className="block text-xs font-bold text-slate-700">
                 المذيعون (افصل بفاصلة)
                 <ProductionNameField kind="PRESENTER" label="المذيعون (افصل بفاصلة)" multiple value={form.anchors} onChange={anchors => setForm({ ...form, anchors, presentersChosen: true })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
@@ -892,9 +891,8 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                   ))}
                 </select>
               </label>
-              <label className="block text-xs font-bold text-slate-700">
-                المحرر الافتراضي
-                <UserNameSelect value={formatDraft.editorId || ''} onChange={(e) => setFormatDraft({ ...formatDraft, editorId: e.target.value || undefined })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white">
+              <span className="block text-xs font-bold text-slate-700">
+                <UserNameSelect caption="المحرر الافتراضي" value={formatDraft.editorId || ''} onChange={(e) => setFormatDraft({ ...formatDraft, editorId: e.target.value || undefined })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white">
                   <option value="">— بدون —</option>
                   {editors.map((u) => (
                     <option key={u.id} value={u.id}>
@@ -902,7 +900,7 @@ export const BulletinsView: React.FC<Props> = ({ trashLink, currentUser, onOpenB
                     </option>
                   ))}
                 </UserNameSelect>
-              </label>
+              </span>
               <label className="block text-xs font-bold text-slate-700">
                 المذيعون
                 <ProductionNameField kind="PRESENTER" label="المذيعون" multiple value={formatDraft.anchorsText} onChange={anchorsText => setFormatDraft({ ...formatDraft, anchorsText })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />

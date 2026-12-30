@@ -79,7 +79,7 @@ export function EditorialDefaultsPanel({ stations, members, defaults, baseline, 
       const users = members.filter(user => user.isActive !== false && !user.deletedAt &&
         (!scope || user.stationId === scope) && RbacService.hasPermission(user, 'news.view') &&
         RbacService.hasPermission(user, key === 'deskChiefId' ? 'news.approve' : 'news.breaking_push'));
-      return <SearchableSelect id={id} key={scope + key} label={editorialLabels[key]} aria-describedby={described} value={values[key] || ''}
+      return <SearchableSelect id={id} key={scope + key} label={editorialLabels[key]} searchLabel={key === 'deskChiefId' ? 'البحث عن معتمد التصعيد' : 'البحث عن مناوب بديل'} aria-describedby={described} value={values[key] || ''}
         className={GENERAL_INPUT} onChange={value => onChange(scope, key, value)}
         options={[{ value: '', label: 'بلا تصعيد', fixed: true },
           ...(values[key] && !users.some(user => user.id === values[key]) ? [{value:values[key],label:'غير متاح لهذه المحطة',disabled:true}] : []),
