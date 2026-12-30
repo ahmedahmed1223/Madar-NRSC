@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { TaskWritingField } from '../tasks/TaskWritingField';
@@ -330,12 +331,12 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
           </div>
           <div>
             <label htmlFor="card-owner" className={LABEL}>صاحب القرار عند التعطل</label>
-            <select id="card-owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className={INPUT}>
+            <UserNameSelect id="card-owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className={INPUT}>
               {card?.ownerId && !people.some(user => user.id === card.ownerId) && <option value={card.ownerId}>{card.ownerName || 'صاحب القرار الحالي'}</option>}
               {people.map((u) => (
                 <option key={u.id} value={u.id}>{u.fullName}</option>
               ))}
-            </select>
+            </UserNameSelect>
           </div>
           <label className="flex items-center gap-2 font-bold text-slate-700 lg:mt-6 min-h-11">
             <input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
@@ -381,7 +382,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                   <div className="lg:col-span-2">
                     <label htmlFor={`step-to-${step.id}`} className={LABEL}>المكلف</label>
-                    <select id={`step-to-${step.id}`} value={targetOf(step)} onChange={(e) => setStepTarget(step.id, e.target.value)} className={INPUT}>
+                    <UserNameSelect id={`step-to-${step.id}`} value={targetOf(step)} onChange={(e) => setStepTarget(step.id, e.target.value)} className={INPUT}>
                       <option value="">ستبقى بانتظار الإسناد</option>
                       {step.assigneeId && !people.some((u) => u.id === step.assigneeId) && <option value={`u:${step.assigneeId}`}>{step.assigneeName || 'زميل'}</option>}
                       {!step.assigneeId && step.departmentId && (!step.stationId || !scope.has(step.stationId) || !departmentsAtStation(step.stationId, departments).some(d => d.id === step.departmentId)) && (
@@ -406,7 +407,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
                           </optgroup>
                         ) : null
                       )}
-                    </select>
+                    </UserNameSelect>
                     {step.assigneeId && duty(step.assigneeId) === 'خارج الدوام' &&
                       <p className="mt-1 text-xs text-amber-800">هذا الموظف خارج الدوام حاليًا. يمكنك إسناد التكليف إليه.</p>}
                   </div>
@@ -417,11 +418,11 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
                   <StepExecutionFields step={step} tracks={WORKFLOW_TRACKS.filter(track => apiService.cardActor({ kind: representativeTrackKind(track) }, false).canManage)} choices={steps.map(item => ({ id: item.id, label: item.title || stepTypes.find(type => type.id === item.type)?.name || item.type }))} onChange={changes => patchStep(step.id, changes)} />
                   <div>
                     <label htmlFor={`step-reviewer-${step.id}`} className={LABEL}>مراجع الخطوة</label>
-                    <select id={`step-reviewer-${step.id}`} value={step.reviewerId || ''} onChange={event => patchStep(step.id, { reviewerId: event.target.value || undefined })} className={INPUT}>
+                    <UserNameSelect id={`step-reviewer-${step.id}`} value={step.reviewerId || ''} onChange={event => patchStep(step.id, { reviewerId: event.target.value || undefined })} className={INPUT}>
                       <option value="">بلا مراجعة مستقلة</option>
                       {step.reviewerId && !people.some(person => person.id === step.reviewerId) && <option value={step.reviewerId}>{step.reviewerName || 'المراجع الحالي'}</option>}
                       {people.map(person => <option key={person.id} value={person.id}>{person.fullName}</option>)}
-                    </select>
+                    </UserNameSelect>
                     <label htmlFor={`step-cx-${step.id}`} className={`${LABEL} mt-3`}>التعقيد</label>
                     <select id={`step-cx-${step.id}`} value={step.complexity} onChange={(e) => patchStep(step.id, { complexity: Number(e.target.value) as 1 | 2 | 3 })} className={INPUT}>
                       {COMPLEXITIES.map((c) => (

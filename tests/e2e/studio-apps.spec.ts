@@ -4,7 +4,7 @@ import { DEMO_PASSWORD, signIn } from './helpers';
 import { expectTextContrast } from './theme-contrast';
 
 const title = 'تطبيقات الاستوديو';
-const release = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.6.1/';
+const release = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.7.0/';
 const setup = release + 'MadarStudioSetup-Windows-x64.exe';
 const apps = [
   ['تشغيل المواد', 'MadarPlayout.exe', release + 'MadarPlayout-Windows-x64.zip'],

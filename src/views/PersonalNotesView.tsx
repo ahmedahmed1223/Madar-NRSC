@@ -261,7 +261,7 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
       </div>)}
 
       {!firstNote && <div className="midone-notes-toolbar midone-toolbar flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="عرض حالة الملاحظات" className="midone-communication-tabs midone-notes-tabs inline-flex w-full flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-auto">
+        <div data-madar-tabs role="group" aria-label="عرض حالة الملاحظات" className="midone-communication-tabs midone-notes-tabs inline-flex w-full flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-auto">
           {([
             { id: 'active', label: 'الحالية', count: active },
             { id: 'archived', label: 'الأرشيف', count: records.length - active },

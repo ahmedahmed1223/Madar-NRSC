@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { apiFetch, ApiError } from '../../services/http';
@@ -471,11 +472,11 @@ export function AiWorkspaceProjects({ userId, dbScope = '', users = [], programI
             {canManageMembers && <div className="aiw-project-add-member">
               {candidates.length ? <>
                 <label>عضو من المحطة
-                  <select value={memberChoice} onChange={event => setMemberChoice(event.target.value)}>
+                  <UserNameSelect value={memberChoice} onChange={event => setMemberChoice(event.target.value)}>
                     <option value="">اختر مستخدمًا</option>
                     {candidates.filter(candidate => !currentMemberDraft.some(member => member.userId === candidate.id)).map(candidate =>
                       <option key={candidate.id} value={candidate.id}>{candidate.fullName}</option>)}
-                  </select>
+                  </UserNameSelect>
                 </label>
                 <label>الصلاحية
                   <select value={memberRole} onChange={event => setMemberRole(event.target.value as AiWorkspaceProjectMemberRole)}>

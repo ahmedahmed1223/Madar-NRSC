@@ -358,6 +358,16 @@ async function start() {
     notify: (state) => publish('cache-state', state),
   });
   const transport = createTransport({
+    // A first TAKE may come after the sender starts. Let the engine's real
+    // audio clock settle first. Existing mixers report at 200 ms intervals.
+    async readOutputLatency() {
+      if (!lastReport.audioDesk && !dispatch({type:'audioDesk',op:'init'})) return;
+      for (let i=0; i<20 && ready && !exiting; i++) {
+        const latency = lastReport.audioDesk?.outputLatencyMs;
+        if (Number.isFinite(latency)) return latency;
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }
+    },
     send: (cmd) =>
       cmd?.type === 'stream' &&
       typeof cmd.value === 'boolean' &&

@@ -1,3 +1,5 @@
+import {sourceLabels, type ManagementSource} from '../shared/managementReports';
+import './reportMenu.css';
 import { UserUsageReportView, canOpenUserUsageReport } from '../components/reports/UserUsageReportView';
 import { CustomReportsView, canBuildCustomReports } from '../components/reports/CustomReportsView';
 import { QualityReportsView, canOpenQualityReports } from '../components/reports/QualityReportsView';
@@ -30,7 +32,8 @@ import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
 import { useCompleteCollections, CollectionCompletenessNotice } from '../hooks/useCompleteCollections';
 import type { NewsReport } from '../shared/newsReport';
-import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download, Scale, NotebookPen, Target, Bot, ShieldCheck, ChevronDown, SlidersHorizontal } from 'lucide-react';
+import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download, Scale, NotebookPen, Target, Bot, ShieldCheck, ChevronDown, SlidersHorizontal, Search, ChartNoAxesCombined } from 'lucide-react';
+import { matchesQuery } from '../shared/search';
 import { Episode, Guest, Category } from '../types';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
 import { ReportBarChart } from '../components/reports/ReportBarChart';
@@ -74,6 +77,9 @@ const Metric: React.FC<{ label: string; scope: string; icon: React.ElementType; 
   </div>
 );
 
+const ManagementReports = React.lazy(() => import('../components/reports/ManagementReports'));
+const EmployeeAvailability = React.lazy(() => import('../components/reports/EmployeeAvailability'));
+
 interface ReportsViewProps {
   episodes: Episode[];
   guests: Guest[];
@@ -88,9 +94,24 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   const refresh = useLiveData(['users', 'roles', 'settings']);
   const canRead = RbacService.canViewAiUsageReport(currentUser);
   const canExport = RbacService.hasPermission(currentUser, 'reports.export');
+  const adminRead = RbacService.hasPermission(currentUser,'reports.view_admin');
   const scope = JSON.stringify([currentUser.id, currentUser.stationId, currentUser.departmentId]);
   const check = scope + ':' + refresh;
   const [availability, setAvailability] = useState<{ check: string; available: boolean }>();
+  const [access,setAccess]=useState<{check:string;covered:string[];availability:boolean;management:boolean;sources?:ManagementSource[]}>();
+  useEffect(()=>{
+    if(!canExport&&!adminRead)return;
+    const controller=new AbortController();
+    const args={cache:'no-store' as const,signal:controller.signal};
+    void Promise.all([
+      apiFetch<{data:{covered:string[];available:boolean;sources?:ManagementSource[]}}>('/api/v1/reports/management/access',args),
+      apiFetch<{data:{available:boolean}}>('/api/v1/reports/availability?check=1',args).catch(()=>({data:{available:false}})),
+    ]).then(([a,b])=>{if(!controller.signal.aborted)setAccess({check,covered:a.data.covered,sources:a.data.sources,management:a.data.available,availability:b.data.available})})
+      .catch(()=>{if(!controller.signal.aborted)setAccess({check,covered:['unavailable'],availability:false,management:true})});
+    return ()=>controller.abort();
+  },[canExport,adminRead,check]);
+  const ready=access?.check===check;
+  const limited=!ready||access.covered.some(id=>['production','tasks','unavailable'].includes(id));
   useEffect(() => {
     if (!canRead) return;
     const controller = new AbortController();
@@ -110,39 +131,38 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   const back = () => go();
   const options: { id: ReportSection | 'overview'; label: string; icon: React.ElementType; show: boolean }[] = [
     { id: 'overview', label: 'نظرة عامة', icon: BarChart3, show: canExport },
-    { id: 'custom', label: REPORT_SECTION_LABELS.custom, icon: BarChart3, show: canExport && canBuildCustomReports(currentUser) },
-    { id: 'quality', label: REPORT_SECTION_LABELS.quality, icon: ShieldCheck, show: canExport && canOpenQualityReports(currentUser) },
-    { id: 'user-usage', label: REPORT_SECTION_LABELS['user-usage'], icon: Users, show: canExport && canOpenUserUsageReport(currentUser) },
-    { id: 'hr', label: REPORT_SECTION_LABELS.hr, icon: Users, show: canExport && canOpenHrReports(currentUser) },
+    { id: 'management', label: REPORT_SECTION_LABELS.management, icon: ChartNoAxesCombined, show: ready&&access.management },
+    { id: 'availability', label: REPORT_SECTION_LABELS.availability, icon: Users, show: ready&&access.availability },
+    { id: 'user-usage', label: REPORT_SECTION_LABELS['user-usage'], icon: Users, show: ready&&access.management && canOpenUserUsageReport(currentUser) },
     { id: 'work-log', label: REPORT_SECTION_LABELS['work-log'], icon: NotebookPen, show: canExport && RbacService.canOpenScreen(currentUser, 'work-log-reports') },
+    { id: 'quality', label: REPORT_SECTION_LABELS.quality, icon: ShieldCheck, show: canExport && canOpenQualityReports(currentUser) },
+    { id: 'hr', label: REPORT_SECTION_LABELS.hr, icon: Users, show: (canExport||adminRead) && canOpenHrReports(currentUser) },
     { id: 'work-focus', label: REPORT_SECTION_LABELS['work-focus'], icon: Target, show: canExport },
+    { id: 'custom', label: REPORT_SECTION_LABELS.custom, icon: BarChart3, show: canExport && canBuildCustomReports(currentUser) },
     { id: 'ai', label: REPORT_SECTION_LABELS.ai, icon: Bot, show: available },
   ];
-  const visible = options.filter(option => option.show);
-  const active = requested ?? (canExport ? 'overview' : 'ai');
+  const visible = options.filter(option => {
+    if(!option.show)return false;
+    if(['management','availability','user-usage','work-log','ai'].includes(option.id))return true;
+    if(!ready||access.covered.includes('unavailable'))return false;
+    if(option.id==='hr')return !access.covered.some(id=>['roster','tasks','workLog'].includes(id));
+    if(option.id==='custom'||option.id==='quality')return !access.covered.some(id=>['production','tasks','workLog','roster'].includes(id));
+    return option.id==='work-focus'||!limited;
+  });
+  const active = requested ?? (canExport&&!limited ? 'overview' : adminRead||canExport ? 'management' : 'ai');
   const permitted = visible.some(option => option.id === active);
   const activeOption = options.find(option => option.id === active);
   const buttonClass = 'inline-flex min-h-11 lg:min-h-9 pointer-coarse:min-h-11 min-w-0 shrink-0 items-center justify-start gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold leading-snug motion-safe:transition-colors';
   const [allSections, setAllSections] = useState(false);
-  const rail = useRef<HTMLDivElement>(null);
-  const [overflow, setOverflow] = useState(false);
-  useEffect(() => {
-    const strip = rail.current;
-    if (!strip || allSections) return;
-    const updateRail = () => {
-      const current = strip.querySelector('[aria-current="page"]');
-      setOverflow(strip.scrollWidth > strip.clientWidth + 1);
-      if (!current) return;
-      const bounds = strip.getBoundingClientRect();
-      const item = current.getBoundingClientRect();
-      if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left;
-      else if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right;
-    };
-    updateRail();
-    const resize = new ResizeObserver(updateRail);
-    resize.observe(strip);
-    return () => resize.disconnect();
-  }, [allSections, active, available, canExport, refresh]);
+  const [searchReport, setSearchReport] = useState('');
+  const [targetReport,setTargetReport]=useState<ManagementSource>();
+  const keyword=searchReport.trim();
+  const matchedSource=keyword&&ready?access.sources?.find(id=>matchesQuery(keyword,sourceLabels[id],id==='usage'?'ملخص نشاط محطة نقطة مستخدمين':undefined)):undefined;
+  const found = allSections ? visible.filter(o => matchesQuery(keyword,o.label)||o.id==='management'&&matchedSource) : visible;
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const searchBox=useRef<HTMLInputElement>(null);
+  useEffect(()=>{if(allSections)searchBox.current?.focus({preventScroll:true});},[allSections]);
+  const collapse=()=>{setAllSections(false);setSearchReport('');menuButton.current?.focus({preventScroll:true});};
   let content: React.ReactNode;
   if (active === 'ai' && canRead && (!canExport || requested === 'ai')) {
     content = <div className="space-y-4">
@@ -154,12 +174,16 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
         {availability?.check !== check ? 'جارٍ التحقق من إتاحة تقرير استخدام المساعد…' : 'تقرير استخدام المساعد غير متاح لحسابك حاليًا.'}
       </p>}
     </div>;
+  } else if (!ready&&(canExport||adminRead)){
+    content = <p role="status">جارٍ التحقق من نطاق التقارير…</p>;
   } else if (!permitted) {
     content = <div className="rounded-xl border border-slate-200 bg-white p-4">
       <h1 className="text-xl font-bold text-slate-900">التقارير</h1>
       <p role="status" className="mt-2 text-sm text-slate-700">هذا التقرير غير متاح لحسابك حاليًا. اختر تقريرًا مسموحًا من أقسام التقارير.</p>
     </div>;
-  } else if (active === 'custom') content = <CustomReportsView key={scope} categories={props.categories || []} onBack={back} />;
+  } else if (active === 'management') content = <React.Suspense fallback={<p role="status">جارٍ تجهيز لوحة الإدارة…</p>}><ManagementReports key={check+targetReport} initialSource={targetReport}/></React.Suspense>;
+  else if (active === 'availability') content = <React.Suspense fallback={<p role="status">جارٍ تحميل متابعة الموظفين…</p>}><EmployeeAvailability key={check} actor={currentUser}/></React.Suspense>;
+  else if (active === 'custom') content = <CustomReportsView key={scope} categories={props.categories || []} onBack={back} onManagement={() => go('management')} />;
   else if (active === 'quality') content = <QualityReportsView key={check} onBack={back} />;
   else if (active === 'user-usage') content = <UserUsageReportView key={check} onBack={back} />;
   else if (active === 'hr') content = <HrReportsView key={check} onBack={back} />;
@@ -172,21 +196,28 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
       <Breadcrumbs items={requested && permitted && activeOption
         ? [{ label: 'التقارير', onClick: back }, { label: activeOption.label }]
         : [{ label: 'التقارير' }]} />
-      {visible.length > 0 && <nav aria-label="أقسام التقارير" className="flex min-w-0 items-start gap-1 rounded-xl border border-slate-200 bg-white p-1">
-        <div ref={rail} id="report-section-rail" className={`flex min-w-0 grow gap-1 ${allSections ? 'flex-wrap' : 'overflow-x-auto'}`}>
-        {visible.map(({ id, label, icon: Icon }) => <button type="button" key={id}
+      {visible.length > 0 && <nav aria-label="أقسام التقارير" data-expanded={allSections} data-current={permitted} className="report-switcher rounded-xl border border-slate-200 bg-white" onKeyDown={e=>{if(e.key==='Escape'&&allSections){e.stopPropagation();e.preventDefault();collapse();}}}>
+        <div id="report-section-rail" className="report-options">
+        {allSections&&<div className="col-span-full flex items-center gap-2 border-b border-slate-200 px-2">
+          <Search size={16} aria-hidden/><input ref={searchBox} type="search" aria-label="بحث في التقارير" placeholder="ابحث عن تقرير…" value={searchReport}
+            onChange={e=>setSearchReport(e.target.value)} className="min-h-11 min-w-0 flex-1 bg-transparent text-sm"/>
+          <span className="text-xs text-slate-500">{found.length} تقارير</span>
+        </div>}
+        {!found.length&&<span className="p-2 text-sm" role="status">لا يوجد تقرير مطابق.</span>}
+        {found.map(({ id, label, icon: Icon }) => <button type="button" key={id}
           className={buttonClass + (id === active ? ' border-blue-300 bg-blue-50 text-blue-800' : ' border-transparent text-slate-700 hover:border-slate-200 hover:bg-slate-50')}
-          aria-current={id === active ? 'page' : undefined} onClick={() => { setAllSections(false); go(id === 'overview' ? undefined : id); }}>
+          aria-current={id === active ? 'page' : undefined} onClick={() => { setTargetReport(id==='management'?matchedSource:undefined);if(allSections)collapse();go(id === 'overview' ? undefined : id); }}>
           <Icon size={16} className="shrink-0" aria-hidden="true" /><span className="min-w-0">{label}</span>
         </button>)}
-      {canExport && <div role="group" aria-label="تقارير مرتبطة" className={`flex shrink-0 gap-1 border-s border-slate-200 ps-1 empty:hidden ${allSections ? 'flex-wrap max-w-full' : ''}`}>
+      {canExport && (!allSections||!searchReport) && <div role="group" aria-label="تقارير مرتبطة" className="report-links">
         {RbacService.canOpenScreen(currentUser, 'roster') && <button type="button" className={buttonClass + ' border-slate-200 bg-white text-slate-700 hover:bg-slate-50'} onClick={() => navigateTo.emit('/roster')}><Calendar size={16} className="shrink-0" aria-hidden="true"/>جدول الدوام والتغطية</button>}
         {!isClassic && RbacService.canOpenScreen(currentUser, 'workload') && <button type="button" className={buttonClass + ' border-slate-200 bg-white text-slate-700 hover:bg-slate-50'} onClick={() => navigateTo.emit('/workload')}><Scale size={16} className="shrink-0" aria-hidden="true"/>أعباء العمل والأداء</button>}
       </div>}
         </div>
-        {(overflow || allSections) && <button type="button" aria-label={allSections ? 'طي أقسام التقارير' : 'عرض كل أقسام التقارير'}
+        {(allSections||visible.length>1||!permitted||canExport) && <button ref={menuButton} type="button" aria-label={allSections ? 'طي أقسام التقارير' : 'عرض كل أقسام التقارير'}
           title={allSections ? 'طي أقسام التقارير' : 'عرض كل أقسام التقارير'} aria-expanded={allSections} aria-controls="report-section-rail"
-          onClick={() => setAllSections(!allSections)} className="inline-flex size-11 lg:size-9 pointer-coarse:size-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-blue-700 hover:bg-blue-50">
+          onClick={() => {if(allSections)collapse();else setAllSections(true);}} className="inline-flex min-h-11 lg:min-h-9 pointer-coarse:min-h-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 px-3 text-xs font-bold text-blue-700 hover:bg-blue-50">
+          <span>{allSections?'طي':'كل التقارير'}</span>
           <ChevronDown size={16} className={allSections ? 'rotate-180' : ''} aria-hidden="true" />
         </button>}
       </nav>}

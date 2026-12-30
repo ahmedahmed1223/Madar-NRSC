@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../components/common/UserNameSelect';
 import { WORK_QUEUE_LABELS, type WorkQueue } from '../services/router';
 import { stationTimeZone } from '../shared/dates';
 import { taskAssigneeId, taskAssigneeName } from '../shared/assignedWork';
@@ -220,6 +221,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', startingView?.mineOnly ?? !canAssign);
   const [showCancelled, setShowCancelled] = useQueueFilter(currentUser.id, 'tasks', 'showCancelled', false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [suggestedAssignee,setSuggestedAssignee]=useState<string>();
   const [automationOpen, setAutomationOpen] = useState(false);
   const [guidedAssignment, setGuidedAssignment] = useState(false);
   const [editingTask, setEditingTask] = useState<EditorialTask | null>(null);
@@ -434,7 +436,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const moving = useRef(new Set<string>());
   const [movingTasks, setMovingTasks] = useState<ReadonlySet<string>>(new Set());
 
-  const handleOpenAdd = (guided = false) => {
+  const handleOpenAdd = (guided = false, suggested?:string) => {
+    setSuggestedAssignee(suggested);
     setCreationFocus(null);
     setGuidedAssignment(guided);
     setEditingTask(null);
@@ -454,6 +457,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [requestedFocus, canAssign]);
 
   useEffect(() => {
+    if(focusId?.startsWith('assign-person:')){
+      const person=focusId.slice('assign-person:'.length);
+      if(canAssign&&assignableUsers.some(u=>u.id===person))handleOpenAdd(false,person);
+      else notify({type:'error',message:'الموظف غير متاح للإسناد ضمن صلاحياتك الحالية.'});
+      onClearFocus?.();
+      return;
+    }
     if (focusId !== 'new' || !canCreateTask) return;
     handleOpenAdd();
     onClearFocus?.();
@@ -496,6 +506,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [openNewRequest]);
 
   const handleOpenEdit = (t: EditorialTask) => {
+    setSuggestedAssignee(undefined);
     setCreationFocus(null);
     setGuidedAssignment(false);
     setEditingTask(t);
@@ -937,7 +948,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       />}
       <div className="midone-task-view-strip flex flex-wrap items-center justify-between gap-2">
         {taskSections}
-        <div role="group" aria-label="طريقة العرض" className="midone-work-tabs workspace-actions grid w-full min-w-0 grid-cols-4 sm:w-auto gap-1 rounded-2xl border border-slate-200/90 bg-white p-1 shadow-2xs sm:inline-grid">
+        <div data-madar-tabs="" role="group" aria-label="طريقة العرض" className="midone-work-tabs workspace-actions grid w-full min-w-0 grid-cols-4 sm:w-auto gap-1 rounded-2xl border border-slate-200/90 bg-white p-1 shadow-2xs sm:inline-grid">
           {TASK_VIEWS.map(view => {
             const { label, accessible, icon: Icon } = viewLabels[view];
             return <button key={view} type="button" aria-label={accessible} aria-pressed={activeTab === view} onClick={() => { onClearQueue?.(); setActiveTab(view); }}
@@ -981,12 +992,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
               {TASK_PERIOD_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
-          {!unified && !assignedOnly && <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-assignee-filter">المسؤول
-            <select id="tasks-assignee-filter" className={taskFilterInput} value={assigneeFilter} onChange={event => setAssigneeFilter(event.target.value)}>
+          {!unified && !assignedOnly && <div className="grid min-w-0 gap-1 text-xs font-semibold">
+            <label htmlFor="tasks-assignee-filter">المسؤول</label>
+            <UserNameSelect id="tasks-assignee-filter" className={taskFilterInput} value={assigneeFilter} onChange={event => setAssigneeFilter(event.target.value)}>
               <option value="ALL">كل المسؤولين</option>
               {assigneeOptions.map(user => <option key={user.id} value={user.id}>{user.name}</option>)}
-            </select>
-          </label>}
+            </UserNameSelect>
+          </div>}
         </div>
         {period === 'CUSTOM' && <div className="mt-3"><QueueDateRange from={periodFrom} to={periodTo} onFrom={setPeriodFrom} onTo={setPeriodTo} /></div>}
         {['TODAY', 'WEEK', 'MONTH'].includes(period) && <p className="mt-2 text-xs text-slate-600">تشمل هذه الفترة الأعمال المتأخرة المفتوحة.</p>}
@@ -1190,6 +1202,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       </div>
 
       <TaskFormPage
+        suggestedAssignee={suggestedAssignee}
         isOpen={isModalOpen}
         editingTask={editingTask}
         messageOrigin={messageOrigin}

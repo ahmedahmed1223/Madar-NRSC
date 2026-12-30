@@ -57,6 +57,27 @@ const update = async <T extends { id: string }>(agent: request.Agent, c: string,
   (await agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')
     .send({ ops: [{ c, id: d.id, op: 'upsert', d, baseV }] }).expect(200)).body.results[0];
 
+it('treats CG destinations as a separate admin-only ceiling without changing station or role rights', async () => {
+  const before = (await groupManager.get('/api/v1/auth/me').expect(200)).body.permissions;
+  const initial = readTasks(await snapshot(groupManager));
+  const change = (agent: request.Agent, ids: string[] | null) => {
+    const row = actor();
+    return update(agent, 'users', { ...row.d, cgAirStationIds: ids }, row.v);
+  };
+  expect(await change(admin, ['other-desk'])).toMatchObject({ ok:false });
+  expect(await change(admin, ['aqsa', 'aqsa'])).toMatchObject({ ok:false });
+  expect(await change(admin, ['aqsa'])).toMatchObject({ ok:true });
+  expect(actor().d.cgAirStationIds).toEqual(['aqsa']);
+  expect(await change(groupManager, null)).toMatchObject({ ok:false, code:'FORBIDDEN' });
+  expect(await change(otherManager, ['aqsa-plus'])).toMatchObject({ ok:false });
+  expect(await change(admin, [])).toMatchObject({ ok:true });
+  expect(actor().d.cgAirStationIds).toEqual([]);
+  expect(readTasks(await snapshot(groupManager))).toEqual(initial);
+  expect((await groupManager.get('/api/v1/auth/me').expect(200)).body.permissions).toEqual(before);
+  expect(await change(admin, null)).toMatchObject({ ok:true });
+  expect(actor().d.cgAirStationIds).toBeNull();
+});
+
 it('limits only the chosen manager’s live session; unset accounts keep identical reach', async () => {
   const initial = await snapshot(groupManager);
   const initialPermissions = (await groupManager.get('/api/v1/auth/me').expect(200)).body.permissions;

@@ -22,7 +22,7 @@ import type { DocBlock, DocSpec } from './model';
 import { scriptParts } from './model';
 import { APP_ICON_URL, APP_NAME } from '../../shared/brand';
 
-const FONT = { ascii: 'Arial', hAnsi: 'Arial', cs: 'Arial', eastAsia: 'Arial' };
+const FONT = { ascii: 'IBM Plex Sans Arabic', hAnsi: 'IBM Plex Sans Arabic', cs: 'IBM Plex Sans Arabic', eastAsia: 'Arial' };
 const BORDER = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' };
 const BORDERS = { top: BORDER, bottom: BORDER, left: BORDER, right: BORDER };
 

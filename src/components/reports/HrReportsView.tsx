@@ -11,6 +11,7 @@ import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { navigateTo } from '../../services/uiEvents';
 import { addDaysIso, arabicDate, stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
+import { managementAccess } from '../../shared/managementReports';
 import type { RosterCenterResponse, RosterCenterCoverageDay, RosterCenterCoveragePeriod } from '../../shared/rosterCenter';
 import type { WorkItem } from '../../shared/workload';
 import type { workLogReport } from '../../shared/workLogReport';
@@ -27,9 +28,9 @@ const number = new Intl.NumberFormat('ar', { maximumFractionDigits: 1 });
 const fmt = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? number.format(value) : '—';
 
 export function canOpenHrReports(user: User): boolean {
-  if (!user?.isActive || user.deletedAt || !RbacService.hasPermission(user, 'reports.export')
-    || !RbacService.canOpenScreen(user, 'reports') || !RbacService.canOpenScreen(user, 'roster')) return false;
   const can = (permission: string) => RbacService.hasPermission(user, permission);
+  if (!user?.isActive || user.deletedAt || !managementAccess(can) || user.customPermissions?.includes('!reports.view_admin')
+    || !RbacService.canOpenScreen(user, 'reports') || !RbacService.canOpenScreen(user, 'roster')) return false;
   return hrReportScopes(user, can, apiService.getSettings()).length > 0;
 }
 
@@ -154,7 +155,8 @@ export function HrReportsView({ onBack }: { onBack: () => void }) {
   const sessionScope = dataStore.workspaceEntryScope(actor.id);
   const valid = !!sessionScope && allowed && !!stationId && !!departmentId && validHrRange(range);
   const key = JSON.stringify([sessionScope, revision, stationId, departmentId, range.from, range.to, attempt, isOnline]);
-  const canLoadWork = RbacService.canUseModule(actor, 'reports') && (can('workload.view') || can('workload.view_department') || can('workload.view_all'));
+  const canLoadWork = RbacService.canOpenScreen(actor, 'workload') && RbacService.canUseModule(actor, 'reports') &&
+    (can('workload.view') || can('workload.view_department') || can('workload.view_all'));
   const snapshot = valid && isOnline && loaded?.key === key ? loaded.snapshot : undefined;
   const error = loaded?.key === key ? loaded.error : undefined;
   useEffect(() => {

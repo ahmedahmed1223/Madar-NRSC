@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileSpreadsheet, Upload } from 'lucide-react';
@@ -327,11 +328,11 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
               </p>}
             {taskMode !== 'none' && assignmentRoles.map(role => <label key={role}>
               {fieldLabels[role]} {row.values[role] && `· الاسم في الملف: ${row.values[role]}`}
-              <select className={input} value={matched(row, role)}
+              <UserNameSelect className={input} value={matched(row, role)}
                 onChange={event => update(row.row, { [role === 'editor' ? 'editorId' : 'montageId']: event.target.value })}>
                 <option value="">بدون تكليف لهذا الدور</option>
                 {options?.staff.map(person => <option key={person.id} value={person.id}>{person.fullName}</option>)}
-              </select></label>)}
+              </UserNameSelect></label>)}
             {!!row.issues.length && <p className="text-amber-800">{row.issues.join(' · ')}</p>}
             {row.values.script && <details><summary>معاينة النص</summary><p className="whitespace-pre-wrap">{row.values.script}</p></details>}
           </article>;

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, LockKeyhole, Minus, RotateCcw, Save, Search, ShieldCheck, Users } from 'lucide-react';
+import { AlertTriangle, Check, LockKeyhole, Minus, RotateCcw, Save, Search, ShieldCheck, Users } from 'lucide-react';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { confirmDialog } from '../../services/dialogs';
 import { dataStore } from '../../services/dataStore';
 import { apiFetch } from '../../services/http';
@@ -448,13 +449,14 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
         {currentUser.role === 'SUPER_ADMIN' && <span className="self-start rounded-md border border-slate-300 bg-slate-100 px-2.5 py-1 text-2xs font-semibold text-slate-700">قراءة وحفظ بصلاحية مدير النظام</span>}
       </header>
 
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="نوع الهدف">
+      <div className="flex flex-wrap items-center gap-2" data-madar-tabs role="group" aria-label="نوع الهدف">
           {(['role', 'department', 'user'] as PermissionTarget[]).map((target) => <button key={target} type="button" onClick={() => void handleKindChange(target)} disabled={saving || loading} aria-pressed={kind === target} className={`min-h-11 rounded-lg border px-4 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${kind === target ? 'border-blue-700 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>{labels[target]}</button>)}
         <div className="relative min-w-[13rem] flex-1 sm:flex-none">
           <label className="sr-only" htmlFor="permission-target">اختر {labels[kind]}</label>
-          <select id="permission-target" value={targetId} onChange={(event) => void handleTargetChange(event.target.value)} disabled={!targetOptions.length || loading || saving} className="min-h-11 w-full appearance-none rounded-lg border border-slate-300 bg-white py-2 pe-3 ps-9 text-xs font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600">
-            {targetOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-          </select><ChevronDown className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-500" aria-hidden="true" />
+          <SearchableSelect key={kind} id="permission-target" label={labels[kind]} value={targetId}
+            onChange={value => void handleTargetChange(value)} disabled={!targetOptions.length || loading || saving}
+            options={targetOptions.map(o => ({ value: o.id, label: o.label }))}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-blue-600" />
         </div>
         {kind === 'role' && <div className="flex flex-wrap gap-1.5 sm:ms-auto">
           <button type="button" disabled={saving || loading} onClick={() => void runMetadataAction(onAddNewRole)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">إضافة دور</button>

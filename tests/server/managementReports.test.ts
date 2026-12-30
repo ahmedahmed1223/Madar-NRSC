@@ -1,0 +1,429 @@
+import { expect, it } from 'vitest';
+import { createTestServer, loginAgent } from '../helpers';
+import { managementPath, type ManagementResult } from '../../src/shared/managementReports';
+import { reportPageReader } from '../../src/server/managementScope';
+import { managementOutput } from '../../src/components/reports/managementOutput';
+
+async function fixture() {
+  const server = await createTestServer();
+  const { db } = server;
+  const curr = db.getRow('settings', 'singleton')!;
+  db.writeRow(
+    'settings',
+    curr.id,
+    {
+      ...curr.d,
+      defaultTimezone: 'Asia/Beirut',
+      stations: [
+        { id: 'b', name: 'بيروت' },
+        { id: 'i', name: 'إسطنبول' },
+        { id: 'g', name: 'غزة' },
+        { id: 'p', name: 'نقطة فرعية', kind: 'field', parentStationId: 'b' },
+      ],
+      departments: [
+        { id: 'hr', name: 'المتابعة', stationIds: ['b', 'i'] },
+        { id: 'edit', name: 'التحرير' },
+        { id: 'cut', name: 'المونتاج' },
+      ],
+    },
+    curr.p,
+    null,
+  );
+  const user = db.listCollection('users').find((r) => r.d.email === 'journalist@akhbar.tv')!;
+  const actor = {
+    ...user.d,
+    stationId: 'i',
+    departmentId: 'hr',
+    role: 'EDITOR',
+    customPermissions: [
+      'reports.export',
+      'workload.view_all',
+      'reports.view_admin',
+      'workLog.export',
+      'workLog.view',
+      'workLog.manage',
+      'users.view',
+      'tasks.view',
+      '!reports.templates',
+    ],
+  };
+  db.writeRow('users', user.id, actor, user.p, null);
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const supervisor = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const post = (path: string, payload: object, agent = admin) =>
+    agent.post(path).set('X-NRCS-Client', 'web').send(payload);
+  const query = (args: object, agent = admin) =>
+    post(
+      managementPath + '/query',
+      {
+        source: 'production',
+        from: '2024-10-01',
+        to: '2024-10-31',
+        employee: '',
+        stations: ['b', 'b', 'i'],
+        employeeStations: [],
+        department: '',
+        unit: '',
+        group: 'department',
+        metric: '',
+        compare: false,
+        page: 1,
+        ...args,
+      },
+      agent,
+    );
+  return { ...server, actor, supervisor, admin, post, query };
+}
+const stamp = '2024-10-05T08:00:00.000Z',
+  later = '2024-10-05T08:30:00.000Z';
+const values = (data: ManagementResult) => Object.fromEntries(data.metrics.map((m) => [m.id, m.value]));
+const ref = (r: ManagementResult) => ({ asOf: r.asOf, fingerprint: r.fingerprint });
+it.runIf(process.env.MADAR_REPORT_SCALE === '1')(
+  'R-T07 collects 50,001 operations over 401 days, excluding retries across pages',
+  async () => {
+    const s = await fixture();
+    try {
+      const id = s.actor.id;
+      const start = Date.parse('2023-09-01T10:00:00Z');
+      const stamp = new Date(start).toISOString();
+      s.db.transaction(() => {
+        for (let i = 0; i < 50100; i += 100) {
+          const args: string[] = [];
+          const batch = Array.from({ length: 100 }, (_, j) => {
+            const event = i + j;
+            const key = 'action-' + event.toString().padStart(6, '0');
+            const n = event % 50001;
+            const data = {
+              id: key,
+              userId: id,
+              stationId: 'i',
+              departmentId: 'hr',
+              action: 'CREATE',
+              entityType: 'NEWS',
+              timestamp: new Date(start + (n % 401) * 86400000).toISOString(),
+              operationId: 'op-' + n,
+            };
+            args.push(key, JSON.stringify(data), stamp, stamp);
+            return "('activityLogs',?,?,1,1,1,0,?,?)";
+          });
+          // Real indexed table, isolated fixture only. Batched setup is outside the measurement.
+          (s.db as any).db
+            .prepare(
+              'INSERT INTO entities (collection,id,data,position,version,rev,deleted,created_at,updated_at) VALUES ' +
+                batch.join(','),
+            )
+            .run(...args);
+        }
+      });
+      const before = process.memoryUsage().rss,
+        t0 = performance.now();
+      const filters = { source: 'usage', employee: id, from: '2023-08-31', unit: 'news' };
+      const data = (await s.query(filters).expect(200)).body.data;
+      console.info(
+        'R-T07',
+        s.db.engine,
+        Math.round(performance.now() - t0),
+        'ms RSS delta',
+        process.memoryUsage().rss - before,
+        'bytes',
+      );
+      expect(values(data)).toMatchObject({ events: 50001, days: 401 });
+      expect(data.partial).toBe(false);
+      expect(data.rows).toHaveLength(1);
+      s.db.writeRow(
+        'activityLogs',
+        'later',
+        {
+          id: 'later',
+          userId: id,
+          entityType: 'NEWS',
+          action: 'CREATE',
+          stationId: 'i',
+          departmentId: 'hr',
+          operationId: 'later',
+          timestamp: new Date().toISOString(),
+        },
+        1,
+        null,
+      );
+      const output = (await s.query({ ...filters, ...ref(data), output: true }).expect(200)).body.data;
+      expect(output.metrics).toEqual(data.metrics);
+    } finally {
+      s.close();
+    }
+  },
+  180000,
+);
+it('serves all default dashboard sources through the application router', async () => {
+  const s = await createTestServer();
+  try {
+    const agent = await loginAgent(s.app, 'admin@akhbar.tv');
+    const { sources, today } = (await agent.get(managementPath + '/options').expect(200)).body.data;
+    for (const source of sources) {
+      const result = await agent
+        .post(managementPath + '/query')
+        .set('X-NRCS-Client', 'web')
+        .send({
+          source,
+          from: today,
+          to: today,
+          employee: '',
+          stations: [],
+          employeeStations: [],
+          department: '',
+          unit: '',
+          group: 'station',
+          metric: '',
+          compare: false,
+          page: 1,
+        });
+      expect(result.status, source + JSON.stringify(result.body.error)).toBe(200);
+    }
+  } finally {
+    s.close();
+  }
+});
+it('R-T05 distinguishes repeated airings, a single story in two programmes, missing dates, planned and reviewed material', async () => {
+  const s = await fixture();
+  try {
+    const { db, query, actor } = s;
+    const scoped = { stationId: 'b', departmentId: 'edit', title: 'تقرير الميناء' };
+    for (const id of ['am', 'pm', 'live']) {
+      db.writeRow('bulletins', id, { ...scoped, id }, 0, null);
+      const item = { ...scoped, id: 'report', newsId: 'unique' };
+      const event = { segmentId: item.id, startedAt: stamp, endedAt: later };
+      db.writeRow(
+        'onAir',
+        id,
+        {
+          id,
+          episodeId: id,
+          status: id === 'live' ? 'LIVE' : 'ENDED',
+          operatorId: actor.id,
+          startedAt: stamp,
+          endedAt: later,
+          archivedPlan: [
+            item,
+            { ...item, id: 'break', countsForOutput: false },
+            { ...item, id: 'not-aired', newsId: 'other' },
+          ],
+          log: [
+            event,
+            event,
+            { ...event, segmentId: 'break' },
+            ...(id === 'am' ? [{ ...event, startedAt: '2024-10-05T08:10:00.000Z' }] : []),
+          ],
+        },
+        0,
+        null,
+      );
+    }
+    for (const [id, start] of [
+      ['ready', stamp],
+      ['nodate', ''],
+      ['before', '2024-09-30T20:59:59Z'],
+    ]) {
+      db.writeRow(
+        'news',
+        id,
+        {
+          ...scoped,
+          id,
+          authorId: actor.id,
+          createdAt: start,
+          approvedAt: later,
+          qualityCheck: id === 'ready' ? { at: later } : undefined,
+          status: 'APPROVED',
+        },
+        1,
+        null,
+      );
+    }
+    const data: ManagementResult = (await query({ compare: true }).expect(200)).body.data;
+    expect(values(data)).toMatchObject({
+      prepared: 4,
+      aired: 2,
+      plays: 3,
+      unique: 1,
+      unplayed: 2,
+      produced: 1,
+      review: 1,
+      approval: 3,
+      reviewMedian: 30,
+    });
+    expect(data.metrics.find((m) => m.id === 'approvalMean')?.note).toContain('العينة 2');
+    expect(data.previous?.find((m) => m.id === 'produced')?.value).toBe(1);
+    for (const m of data.metrics.filter((m) => !m.unit)) {
+      expect(data.rows.filter((r) => r.metrics.includes(m.id))).toHaveLength(m.value!);
+    }
+    const original = { compare: true, metric: 'plays', ...ref(data) };
+    const drill = (await query(original).expect(200)).body.data;
+    const output = (await query({ ...original, output: true }).expect(200)).body.data;
+    expect(output.rows).toEqual(drill.rows);
+    expect(drill.matching).toBe(3);
+    const bundle = managementOutput(
+      output,
+      {
+        title: 'تقرير',
+        metrics: ['plays'],
+        sections: ['metrics', 'records'],
+        group: 'actor',
+        compare: true,
+        chart: 'bar',
+      },
+      'اختبار',
+    );
+    expect(bundle.sheets.at(-1)?.rows).toHaveLength(4);
+    expect(bundle.summary).toContain('مرات العرض');
+    expect(bundle.summary).not.toContain('اعتماد موثّق');
+    db.writeRow('news', 'ready', { ...db.getRow('news', 'ready')!.d, title: 'تعديل لاحق' }, 1, null);
+    await query({ ...original, output: true }).expect(409);
+  } finally {
+    s.close();
+  }
+});
+it('R-T06 enforces explicit scope, opt-in notes and exports, retained oversight on suspension, and optimistic presets', async () => {
+  const s = await fixture();
+  try {
+    const { db, supervisor, query, post, actor } = s;
+    for (const [i, stationId] of ['b', 'i', 'g', 'p', 'b'].entries()) {
+      const id = 'rec' + i;
+      db.writeRow(
+        'workLogEntries',
+        id,
+        {
+          id,
+          employeeId: actor.id,
+          stationId,
+          departmentId: i === 4 ? 'cut' : 'edit',
+          workDate: '2024-10-05',
+          createdAt: stamp,
+          title: 'record' + i,
+          status: 'approved',
+          templateId: 'starter-newsroom',
+        },
+        i,
+        null,
+      );
+    }
+    const endpoint = '/api/v1/reports/oversight';
+    const grant = {
+      supervisor: actor.id,
+      observerDepartment: 'hr',
+      stations: ['b', 'i', 'b'],
+      departments: [],
+      sources: ['workLog', 'tasks'],
+      version: 0,
+      enabled: true,
+    };
+    await post(endpoint, grant, supervisor).expect(403);
+    await post(endpoint, grant).expect(200);
+    await post(endpoint, grant).expect(409);
+    const filters = { source: 'workLog' };
+    const report = (await query(filters, supervisor).expect(200)).body.data;
+    expect(values(report).counted).toBe(3);
+    expect(report.exportable).toBe(false);
+    const note = { row: report.rows[0].id, text: 'متابعة' };
+    await query({ ...filters, ...ref(report), annotation: note }, supervisor).expect(403);
+    await query({ ...filters, ...ref(report), output: true }, supervisor).expect(403);
+    for (const station of ['g', 'p']) await query({ ...filters, stations: [station] }, supervisor).expect(403);
+    const narrow = { ...grant, version: 1, departments: ['edit'], exportable: true, annotate: true };
+    await post(endpoint, narrow).expect(200);
+    const preview = (await query(filters, supervisor).expect(200)).body.data;
+    expect(preview.total).toBe(2);
+    const annotation = { row: preview.rows[0].id, text: 'متابعة مستقلة' };
+    const marked = (await query({ ...filters, ...ref(preview), annotation }, supervisor).expect(200)).body.data;
+    expect(marked.annotations[annotation.row]).toBe(annotation.text);
+    expect(marked.rows).toEqual(preview.rows);
+    const output = (await query({ ...filters, ...ref(preview), output: true }, supervisor).expect(200)).body.data;
+    expect(output.rows).toEqual(preview.rows);
+    expect(JSON.stringify(output)).not.toMatch(/record[234]/);
+    const queued = { ...filters, ...ref(preview), output: true };
+    const ticket = (await query({ ...queued, enqueue: true }, supervisor).expect(202)).body;
+    const check = { ...queued, job: ticket.id };
+    await expect.poll(async () => (await query(check, supervisor)).body.status).toBe('ready');
+    expect((await query(check, supervisor).expect(200)).body.data.rows).toEqual(preview.rows);
+    await query({ ...check, metric: 'counted' }, supervisor).expect(403);
+    await query(check).expect(403);
+    const tpl = {
+      source: 'workLog',
+      title: 'مقارنة شهرية',
+      metrics: ['counted'],
+      group: 'actor',
+      chart: 'line',
+      sections: ['records', 'metrics'],
+      shared: true,
+      version: 0,
+      compare: false,
+    };
+    await post(managementPath + '/templates', tpl, supervisor).expect(403);
+    const saved = (await post(managementPath + '/templates', tpl).expect(200)).body.data[0];
+    await post(managementPath + '/templates', { ...saved, version: 0 }).expect(409);
+    const options = (await supervisor.get(managementPath + '/options?source=workLog').expect(200)).body.data;
+    expect(options.templates).toContainEqual(saved);
+    expect(options.stations.map((x: { id: string }) => x.id).sort()).toEqual(['b', 'i']);
+    db.writeRow('users', actor.id, { ...actor, departmentId: 'cut' }, 0, null);
+    await query({ ...filters, ...ref(preview), output: true }, supervisor).expect(403);
+    db.writeRow('users', actor.id, actor, 0, null);
+    await post(endpoint, { ...narrow, enabled: false, version: 2 }).expect(200);
+    await query(check, supervisor).expect(403);
+    await query(filters, supervisor).expect(403);
+    await query({ ...filters, ...ref(preview), output: true }, supervisor).expect(403);
+    expect(
+      db.listCollection('auditLogs', { limit: 100 }).some((r) => r.d.actionType === 'REPORT_OVERSIGHT_CHANGED'),
+    ).toBe(true);
+  } finally {
+    s.close();
+  }
+});
+it('R-T07 reads tied positions and every page once and rejects stale or missing fingerprints', async () => {
+  const s = await fixture();
+  try {
+    const { db, query } = s;
+    const add = (i: number, at: string) =>
+      db.writeRow(
+        'news',
+        'item-' + i,
+        {
+          id: 'item-' + i,
+          title: 'مادة ' + i,
+          stationId: 'b',
+          departmentId: 'edit',
+          authorId: s.actor.id,
+          createdAt: at,
+          status: 'DRAFT',
+        },
+        4,
+        null,
+      );
+    db.transaction(() => {
+      for (let i = 0; i < 408; i++) add(i, stamp);
+    });
+    const partial = reportPageReader(db, 405);
+    expect([...partial.read('news')]).toHaveLength(405);
+    expect(partial.partial).toBe(true);
+    const filters = { unit: 'news' };
+    const first = (await query(filters).expect(200)).body.data;
+    expect(first.matching).toBe(408);
+    const ids = new Set(first.rows.map((r: { id: string }) => r.id));
+    add(409, new Date().toISOString());
+    await query({ ...filters, page: 2 }).expect(409);
+    for (let page = 2; page <= 12; page++) {
+      const data = (await query({ ...filters, page, ...ref(first) }).expect(200)).body.data;
+      expect(data.matching).toBe(408);
+      for (const row of data.rows) ids.add(row.id);
+    }
+    expect(ids.size).toBe(408);
+    const request = { ...filters, output: true, ...ref(first) };
+    const { id } = (await query({ ...request, enqueue: true }).expect(202)).body;
+    await s.admin
+      .delete(managementPath + '/jobs/' + id)
+      .set('X-NRCS-Client', 'web')
+      .expect(204);
+    expect((await query({ ...request, job: id }).expect(200)).body.status).toBe('cancelled');
+    const invalid = { ...filters, unit: 'unknown' };
+    await query(invalid).expect(400);
+  } finally {
+    s.close();
+  }
+}, 90_000);

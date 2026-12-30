@@ -23,6 +23,9 @@ test("administrator can customize and export the user activity report with scope
 		const report = p.getByTestId("user-usage-report-loaded");
 		await expect(report).toBeVisible();
 		const customize = p.getByRole("region", { name: "تخصيص التقرير" });
+		const setup = customize.getByRole("button",{name:"تخصيص التقرير"});
+		await expect(setup).toHaveAttribute("aria-expanded","false");
+		await setup.click();
 		await customize.getByLabel("عنوان التقرير").fill("تقرير إداري اختبار");
 		await expect(
 			report.getByRole("heading", { name: "تقرير إداري اختبار" }),
@@ -48,6 +51,7 @@ test("administrator can customize and export the user activity report with scope
 			});
 		}
 		await p.reload();
+		await setup.click();
 		await expect(
 			customize.getByRole("option", { name: "قالب اصطناعي" }),
 		).toBeAttached();
@@ -83,6 +87,47 @@ test("administrator can customize and export the user activity report with scope
 			)
 			.toBeGreaterThan(0);
 
+		expect(session.errors).toEqual([]);
+	} finally {
+		await session.close();
+	}
+});
+
+test("station summary filters employees, copies approved points and exports the preview as an Excel workbook", async ({browser}) => {
+	const session = await signIn(browser,"admin@akhbar.tv",{serviceWorkers:"block"});
+	try {
+		const p = session.page;
+		await p.goto("/reports/user-usage");
+		const report = p.getByTestId("user-usage-report-loaded");
+		await expect(report).toBeVisible();
+		const filters = p.getByRole("region",{name:"نطاق التقرير"});
+		const toggle = filters.getByRole("button",{name:"الفلاتر",exact:true});
+		await expect(toggle).toHaveAttribute("aria-expanded","false");
+		await toggle.click();
+		const employee = filters.getByRole("combobox",{name:"الموظف",exact:true});
+		const name = await employee.locator("option").nth(1).innerText();
+		await filters.getByRole("searchbox",{name:"بحث: الموظف"}).fill(name);
+		await employee.selectOption({label:name});
+		await toggle.click();
+		await expect(filters.locator("p:visible").first()).toContainText(name);
+		await p.getByRole("button",{name:"ملخص نشاط محطة / نقطة",exact:true}).click();
+		await expect(report).toContainText("الحسابات المفعّلة");
+		const readInfo=report.locator("details");
+		await readInfo.locator("summary").click();
+		await expect(readInfo.getByText(name,{exact:true})).toBeVisible();
+		await readInfo.locator("summary").click();
+		await expect(report.getByText("حسابات لها إنجاز محتسب",{exact:true})).toBeVisible();
+		await expect(report).toContainText(name);
+		await expect(report).toContainText("الإنجازات المحتسبة");
+		await p.evaluate(() => Object.defineProperty(navigator,"clipboard",{configurable:true,
+			value:{writeText:async(text:string)=>{document.body.dataset.copiedUsage=text;}}}));
+		await report.getByRole("button",{name:"نسخ الملخص كنقاط"}).click();
+		await expect.poll(()=>p.evaluate(()=>document.body.dataset.copiedUsage)).toContain("العمليات الوظيفية");
+		const file = p.waitForEvent("download");
+		await report.getByRole("button",{name:"Excel",exact:true}).click();
+		expect((await file).suggestedFilename()).toMatch(/\.xlsx$/);
+		await p.setViewportSize({width:320,height:800});
+		expect(await p.locator("#app-main").evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(2);
 		expect(session.errors).toEqual([]);
 	} finally {
 		await session.close();

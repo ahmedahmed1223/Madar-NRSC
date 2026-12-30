@@ -17,7 +17,7 @@ export function WorkLogReportPeriod({ period, range, today, onApply }: {
     ? moveWorkLogMonth(range.from, direction) : addDaysIso(range.from, direction * (period === 'week' ? 7 : 1)));
   return <section aria-label="فترة المتابعة" className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div role="group" aria-label="فترة التقارير" className="flex w-full flex-wrap gap-1 rounded-xl bg-slate-100 p-1 sm:w-auto">
+      <div data-madar-tabs="" role="group" aria-label="فترة التقارير" className="flex w-full flex-wrap gap-1 rounded-xl bg-slate-100 p-1 sm:w-auto">
         {(Object.keys(labels) as WorkLogPeriod[]).map(id => <button type="button" key={id}
           aria-pressed={period === id} aria-expanded={id === 'custom' ? !!draft : undefined}
           className={'min-h-11 flex-1 whitespace-nowrap rounded-lg px-2 text-sm font-semibold sm:px-4 ' +

@@ -1,3 +1,5 @@
+import { useCandidateAvailability } from '../../hooks/useEmployeeAvailability';
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { assignmentLocationLabels } from '../../shared/assignmentLocation';
 import { DraftTextInsertion } from '../editor/DraftTextInsertion';
@@ -51,6 +53,7 @@ export interface TaskFormPageProps {
   editingTask: EditorialTask | null;
   messageOrigin: MessageTaskOrigin | null;
   guidedAssignment?: boolean;
+  suggestedAssignee?: string;
   workFocusId?: string | null;
   assignmentOrigin?: AssignmentReference | null;
   onClose: () => void;
@@ -80,6 +83,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   editingTask,
   messageOrigin,
   guidedAssignment,
+  suggestedAssignee,
   workFocusId,
   assignmentOrigin,
   onClose,
@@ -107,8 +111,10 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const initialStatus = normalizeTaskStatus(editingTask?.status);
   // A blank value means the user chose the department pool. Keep it distinct
   // from not having picked an eligible person or pool yet.
+  const availability=useCandidateAvailability(currentUser.id,isOpen&&canAssign);
   const defaultAssigneeId: string | null = editingTask
     ? taskAssigneeId(editingTask) || ''
+    : suggestedAssignee&&canAssign&&assignableUsers.some(u=>u.id===suggestedAssignee) ? suggestedAssignee
     : canCreateOwn || assignableUsers.some(user => user.id === currentUser.id) ? currentUser.id : null;
 
   const [title, setTitle] = useState(() => editingTask?.title ?? messageOrigin?.suggestedTitle ?? assignmentOrigin?.proposal?.title ?? assignmentOrigin?.title ?? '');
@@ -163,7 +169,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
 
   const draft = useFormDraft(
     `task:${currentUser.id}:${editingTask?.id || (messageOrigin ? `message:${messageOrigin.channel}:${messageOrigin.messageId}` :
-      assignmentOrigin ? `context:${assignmentOrigin.kind}:${assignmentOrigin.proposal?.id ?? assignmentOrigin.id}` : 'new')}`,
+      assignmentOrigin ? `context:${assignmentOrigin.kind}:${assignmentOrigin.proposal?.id ?? assignmentOrigin.id}` : suggestedAssignee ? `person:${suggestedAssignee}` : 'new')}`,
     isOpen,
     formValues,
     (value) => {
@@ -519,7 +525,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold bg-slate-50 text-slate-700"
                 />
               ) : (
-                <select
+                <UserNameSelect
                   id="task-assignee-input"
                   value={assigneeId ?? 'unselected'}
                   {...fields.props('task-assignee-input', 'اختر مسؤولًا نشطًا عن المهمة.')}
@@ -536,13 +542,17 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                   )}
                   {assignableUsers.map((u) => (
                     <option key={u.id} value={u.id}>
-                      {[formatAssigneeOptionLabel(u, assigneeLoadMap.get(u.id)), location.user(u)].filter(Boolean).join(' — ')}
+                      {[formatAssigneeOptionLabel(u, assigneeLoadMap.get(u.id)), location.user(u), availability.get(u.id)].filter(Boolean).join(' — ')}
                     </option>
                   ))}
-                </select>
+                </UserNameSelect>
               )}
               {!editingTask && !canCreateOwn && effectiveAssigneeId === currentUser.id &&
                 <p className="mt-1 text-xs text-slate-600">أنت المسؤول حاليًا. اختر موظفًا آخر لتفويض المهمة.</p>}
+              {effectiveAssigneeId&&availability.has(effectiveAssigneeId)&&<p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <span className="rounded-md bg-sky-50 px-2 py-1 font-bold text-sky-800">{availability.get(effectiveAssigneeId)}</span>
+                يمكنك الإسناد خارج المناوبة.
+              </p>}
               {fields.hint('task-assignee-input')}
             </div>}
           </div>}
@@ -617,12 +627,13 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               />
               {fields.hint('task-blocked-reason')}
             </label>
-            <label className="grid gap-1 text-xs font-bold">مسؤول إزالة العائق
-              <select className="min-h-11 rounded-lg border px-2" value={blockerOwner} onChange={e => setBlockerOwner(e.target.value)}>
+            <div className="grid gap-1 text-xs font-bold">
+              <label htmlFor="task-blocker-owner">مسؤول إزالة العائق</label>
+              <UserNameSelect id="task-blocker-owner" className="min-h-11 rounded-lg border px-2" value={blockerOwner} onChange={e => setBlockerOwner(e.target.value)}>
                 <option value="">غير محدد</option>
                 {allUsers.filter(user => user.isActive !== false && !user.deletedAt).map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
-              </select>
-            </label>
+              </UserNameSelect>
+            </div>
             <label className="grid gap-1 text-xs font-bold">موعد مراجعة العائق<GregorianDateField className="min-h-11 rounded-lg border px-2" type="datetime-local" value={reviewAt} onChange={e => setReviewAt(e.target.value)} /></label>
             </div>
           )}
@@ -805,6 +816,6 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
 export const TaskFormPage: React.FC<TaskFormPageProps> = (props) => {
   if (!props.isOpen) return null;
   const sessionKey = props.editingTask?.id || (props.messageOrigin ? `msg:${props.messageOrigin.channel}:${props.messageOrigin.messageId}` :
-    props.assignmentOrigin ? `context:${props.assignmentOrigin.kind}:${props.assignmentOrigin.proposal?.id ?? props.assignmentOrigin.id}` : 'new');
+    props.assignmentOrigin ? `context:${props.assignmentOrigin.kind}:${props.assignmentOrigin.proposal?.id ?? props.assignmentOrigin.id}` : props.suggestedAssignee ? `person:${props.suggestedAssignee}` : 'new');
   return <TaskFormBody key={sessionKey} {...props} />;
 };

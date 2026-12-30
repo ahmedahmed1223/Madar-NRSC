@@ -785,6 +785,20 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'HIGH',
   },
   {
+    code: 'reports.view_admin',
+    nameAr: 'قراءة تقارير الإدارة',
+    nameEn: 'Read management reports',
+    description: 'عرض مؤشرات الإدارة داخل نطاق المصادر المسموح بها دون تصدير',
+    category: 'AUDIT', categoryNameAr: 'سجل التدقيق والأمان', riskLevel: 'MEDIUM',
+  },
+  {
+    code: 'reports.templates',
+    nameAr: 'إدارة قوالب التقارير المشتركة',
+    nameEn: 'Manage shared report templates',
+    description: 'نشر قوالب التقرير وتحديثها دون منح حق الاطلاع على النتائج',
+    category: 'AUDIT', categoryNameAr: 'سجل التدقيق والأمان', riskLevel: 'MEDIUM',
+  },
+  {
     code: 'reports.export',
     nameAr: 'تصدير التقارير والإحصائيات',
     nameEn: 'Export Reports & Metrics',

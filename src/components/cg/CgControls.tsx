@@ -1,7 +1,15 @@
 import { ArrowDown, ArrowUp, Maximize2, Minimize2, type LucideIcon } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ChangeEvent, type ComponentProps, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ChangeEvent, type ComponentProps, type ReactNode } from 'react';
 import { Modal } from '../common/Modal';
 import type { CgField } from './cgApi';
+
+export const CgDestinationContext = createContext('');
+export function CgDestination() {
+  const name = useContext(CgDestinationContext);
+  return name ? <span className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-slate-200 px-2 text-xs font-bold text-slate-700">
+    محطة البث · <bdi className="break-words">{name}</bdi>
+  </span> : null;
+}
 
 export const cgPanel = 'min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4';
 export const cgRow = 'flex min-w-0 flex-wrap items-center gap-1.5';

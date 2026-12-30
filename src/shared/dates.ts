@@ -65,10 +65,18 @@ export function stationTimeZone(setting: string | undefined): string | undefined
   return validZone(setting);
 }
 
+// Reuse the formatter, never the UTC offset. A single report may cross DST.
+const zoneFormatters = new Map<string,Intl.DateTimeFormat>();
 /** Minutes east of UTC for a time zone at an instant (e.g. 180 for Riyadh). */
 export function zoneOffsetMinutes(timeZone: string, at = new Date()): number {
+  let formatter=zoneFormatters.get(timeZone);
+  if(!formatter){
+    formatter=new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    if(zoneFormatters.size>=32)zoneFormatters.clear();
+    zoneFormatters.set(timeZone,formatter);
+  }
   const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    formatter
       .formatToParts(at)
       .map((p) => [p.type, p.value])
   );

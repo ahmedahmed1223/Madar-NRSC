@@ -209,6 +209,7 @@ export class ApiService {
       department: user.department || 'غرفة التحرير',
       stationId: user.stationId,
       ...(user.stationScopeIds != null ? { stationScopeIds: user.stationScopeIds } : {}),
+      ...(user.cgAirStationIds != null ? { cgAirStationIds: user.cgAirStationIds } : {}),
       staffId: user.staffId || '',
       bio: user.bio || '',
       twoFactorEnabled: user.twoFactorEnabled ?? false,

@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../components/common/UserNameSelect';
 import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
@@ -463,7 +464,7 @@ export function WorkCalendarView({
 					<option value="done">منجز / مغلق</option>
 					<option value="all">كل الحالات</option>
 				</select>
-				<select
+				<UserNameSelect
 					className={field}
 					aria-label="المكلّف"
 					value={assignee}
@@ -476,7 +477,7 @@ export function WorkCalendarView({
 								(id === currentUser.id ? currentUser.fullName : "مكلّف")}
 						</option>
 					))}
-				</select>
+				</UserNameSelect>
 				<select
 					className={field}
 					aria-label="أولوية العمل"
@@ -569,7 +570,7 @@ export function WorkCalendarView({
 										onChange={(e) => setPlannedStart(e.target.value)}
 									/>
 								</label>
-								<select
+								<UserNameSelect
 									className={field}
 									aria-label="المكلّف بالمهمة الجديدة"
 									value={effectiveAssignee}
@@ -581,7 +582,7 @@ export function WorkCalendarView({
 											{user.fullName}{user.id === currentUser.id ? " (أنت)" : ""}
 										</option>
 									))}
-								</select>
+								</UserNameSelect>
 							</>
 						)}
 					<button

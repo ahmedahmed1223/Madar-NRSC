@@ -227,6 +227,11 @@ export function userAuditEntries(before: any, after: any, ctx: { roles: RoleDefi
       list(u.stationScopeIds.map((id: string) => stationLabel(ctx.stations, id))) || 'بلا محطات';
     out.push({ ...base, actionType: 'MANAGED_SCOPE_CHANGE', severity: 'SECURITY', details: `نطاق إشراف ${name}: ${q(describe(before))} ← ${q(describe(after))}` });
   }
+  if (!same(before.cgAirStationIds ?? null, after.cgAirStationIds ?? null)) {
+    const describe = (u: any) => u.cgAirStationIds == null ? 'حسب الصلاحيات الحالية' :
+      list(u.cgAirStationIds.map((id: string) => stationLabel(ctx.stations, id))) || 'التشغيل ممنوع';
+    out.push({ ...base, actionType: 'MANAGED_SCOPE_CHANGE', severity: 'SECURITY', details: `محطات تشغيل الجرافيك لحساب ${name}: ${q(describe(before))} ← ${q(describe(after))}` });
+  }
   const PROFILE: Record<string, string> = { fullName: 'الاسم', fullNameEn: 'الاسم بالإنجليزية', email: 'البريد الإلكتروني', phone: 'الهاتف', jobTitle: 'المسمى الوظيفي', staffId: 'الرقم الوظيفي', bio: 'النبذة', avatarUrl: 'الصورة' };
   const profile = Object.keys(PROFILE).filter((k) => !same(before[k], after[k]));
   if (profile.length) {

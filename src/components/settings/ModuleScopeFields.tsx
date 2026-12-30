@@ -1,3 +1,5 @@
+import { useId } from 'react';
+import { UserNameSelect } from '../common/UserNameSelect';
 import { departmentOptionLabel, type Department } from '../../shared/departments';
 import type { ModuleAudience } from '../../shared/moduleAccess';
 
@@ -32,6 +34,17 @@ export function ModuleScopePicker({ stations, departments, people, stationId, de
   </fieldset>;
 }
 
+function UserAudience({ users, value, onChange }: { users: Option[]; value: string[]; onChange: (ids: string[]) => void }) {
+  const id = useId();
+  return <div className="space-y-1 text-xs font-semibold">
+    <label htmlFor={id}>الحسابات</label>
+    <UserNameSelect id={id} className={MODULE_CONTROL} multiple size={3} value={value} searchLabel="بحث في حسابات الجمهور"
+      onChange={e => onChange(Array.from(e.target.selectedOptions, option => option.value))}>
+      {users.map(user => <option key={user.id} value={user.id}>{user.name}</option>)}
+    </UserNameSelect>
+  </div>;
+}
+
 export function ScopeAudienceFields({ audiences, roles, users, onChange }: {
   audiences: ModuleAudience[];
   roles: Option[];
@@ -43,13 +56,14 @@ export function ScopeAudienceFields({ audiences, roles, users, onChange }: {
     {audiences.map((audience, index) => (
       <fieldset key={index} className="space-y-2 rounded-lg border border-slate-200 p-2">
         <legend className="px-1 text-xs font-semibold">قاعدة الجمهور {index + 1}</legend>
-        {([{ key: 'roleIds', name: 'الأدوار', options: roles }, { key: 'userIds', name: 'الحسابات', options: users }] as const).map(({ key, name, options }) =>
-          <label key={key} className="block text-xs font-semibold">{name}
-            <select className={MODULE_CONTROL} multiple size={3} value={audience[key] ?? []} onChange={e => {
-              const selected = Array.from(e.target.selectedOptions, option => option.value);
-              onChange(audiences.map((entry, position) => position === index ? { ...entry, [key]: selected } : entry));
-            }}>{options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select>
-          </label>)}
+        <label className="block text-xs font-semibold">الأدوار
+          <select className={MODULE_CONTROL} multiple size={3} value={audience.roleIds ?? []} onChange={e => {
+            const roleIds = Array.from(e.target.selectedOptions, option => option.value);
+            onChange(audiences.map((entry, position) => position === index ? { ...entry, roleIds } : entry));
+          }}>{roles.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select>
+        </label>
+        <UserAudience users={users} value={audience.userIds ?? []}
+          onChange={userIds => onChange(audiences.map((entry, position) => position === index ? { ...entry, userIds } : entry))} />
         <button type="button" className="min-h-11 text-sm text-rose-700" onClick={() => onChange(audiences.filter((_, position) => position !== index))}>إزالة هذه القاعدة</button>
       </fieldset>
     ))}

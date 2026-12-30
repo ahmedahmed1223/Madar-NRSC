@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../components/common/UserNameSelect';
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import React, { useEffect, useMemo, useState } from 'react';
 import { saveMessageDraft, selectPublicMessageChannel, useMessageWorkspace } from '../services/messageWorkspace';
@@ -497,9 +498,9 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
               </label>
             ))}
             {existing && <label className="block text-sm font-bold text-slate-700">مالك المجموعة
-              <select aria-label="مالك المجموعة" className={INPUT} value={ownerId} onChange={e => setOwnerId(e.target.value)}>
+              <UserNameSelect aria-label="مالك المجموعة" className={INPUT} value={ownerId} onChange={e => setOwnerId(e.target.value)}>
                 {users.filter(u => members.includes(u.id)).map(u => <option key={u.id} value={u.id}>{u.fullName}</option>)}
-              </select>
+              </UserNameSelect>
               <span className="block text-xs font-normal text-slate-600 mt-1">عند الحفظ تنتقل صلاحيات المالك إلى الزميل المختار.</span>
             </label>}
           </fieldset>

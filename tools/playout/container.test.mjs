@@ -80,6 +80,34 @@ test('SRT encoder settings produce one decodable MPEG-TS program with timed H.26
   console.log('Local MPEG-TS',result.format.duration,'s, H.264',video.nb_read_frames,'frames, AAC',audio.nb_read_frames,'frames');
 });
 
+// Observe actual UYVY luma frames and PCM on local pipes without an SDK sender.
+async function decodeMarkers(ffmpeg,bytes,mode,clockMs) {
+  const args=outputArgs({mode},{ndi:true},undefined,clockMs);
+  assert.ok(args.every(value=>!value.includes('://')));
+  const proc=spawn(ffmpeg,args,{windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:15000});
+  const done=once(proc,'close');
+  const stride=1920*1080*2, pcm=[], lit=[];
+  let offset=0;
+  proc.stdout.on('data',chunk=>{
+    for(let i=(stride+1-offset%stride)%stride;i<chunk.length;i+=stride){
+      if(chunk[i]>160) lit.push(Math.floor((offset+i)/stride));
+    }
+    offset+=chunk.length;
+  });
+  proc.stderr.on('data',chunk=>pcm.push(chunk));
+  proc.stdin.end(bytes);
+  assert.equal((await done)[0],0);
+  assert.equal(offset%stride,0);
+  return {lit,audio:Buffer.concat(pcm)};
+}
+
+function toneStartMs(audio,fromMs=0) {
+  let sample=fromMs*48;
+  while(sample*4<audio.length && Math.abs(audio.readInt16LE(sample*4))<1000) sample++;
+  assert.ok(sample*4<audio.length,'tone detected');
+  return sample/48;
+}
+
 // A WebM recorder can start either track late. The raw pipes have no PTS,
 // so the two edges must be coincident in sample/frame space, before the SDK.
 for (const delayed of ['audio', 'video']) {
@@ -95,29 +123,42 @@ for (const delayed of ['audio', 'video']) {
       '-itsoffset',videoLate?'0':'0.12','-f','lavfi','-i','sine=f=2000:r=48000:d=0.8',
       '-vf',`drawbox=c=white:t=fill:enable='gte(n,${videoLate?9:12})'`,
       '-af',`adelay=${videoLate?480:360}:all=1`, '-c:v','libvpx','-threads','2','-c:a','libopus',file]);
-    const args=outputArgs({mode:videoLate?'ndiTest':'ndi'},{ndi:true});
-    assert.ok(args.every(value=>!value.includes('://')));
-    const proc=spawn(ffmpeg,args,{windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:15000});
-    const done=once(proc,'close');
-    const stride=1920*1080*2, pcm=[];
-    let videoBytes=0, flash=-1;
-    proc.stdout.on('data',chunk=>{
-      for(let i=(stride+1-videoBytes%stride)%stride;i<chunk.length;i+=stride){
-        if(flash<0 && chunk[i]>160) flash=Math.floor((videoBytes+i)/stride);
-      }
-      videoBytes+=chunk.length;
-    });
-    proc.stderr.on('data',chunk=>pcm.push(chunk));
-    proc.stdin.end(await readFile(file));
-    assert.equal((await done)[0],0);
-    const audio=Buffer.concat(pcm);
-    let sample=0;
-    while(sample*4<audio.length && Math.abs(audio.readInt16LE(sample*4))<1000) sample++;
-    assert.ok(sample*4<audio.length && flash>=0,'both markers were decoded');
+    const {lit:[flash],audio}=await decodeMarkers(ffmpeg,await readFile(file),videoLate?'ndiTest':'ndi');
+    const tone=toneStartMs(audio);
+    assert.ok(flash>=0,'flash detected');
     assert.ok(Math.abs(flash*40-480)<=40,'picture follows the shared timeline');
-    assert.ok(Math.abs(flash*40-sample/48)<=40,`flash ${flash*40} ms, tone ${sample/48} ms`);
+    assert.ok(Math.abs(flash*40-tone)<=40,`flash ${flash*40} ms, tone ${tone} ms`);
   });
 }
+
+test('NDI aligns an early flash with its paired PCM without changing audio or replaying a whole extra flash frame', {timeout:25000}, async t=>{
+  const ffmpeg=await ffmpegPath();
+  await mkdir(root,{recursive:true});
+  const folder=await mkdtemp(join(root,'recorder-clock-'));
+  t.after(()=>rm(folder,{recursive:true,force:true,maxRetries:3}));
+  // Two 120 ms flashes sampled by the 50 Hz recorder. The first is seen
+  // one capture tick early. Both audio edges hit the same 25 Hz phase.
+  const file=join(folder,'edges.webm');
+  run(ffmpeg,['-nostdin','-v','error','-f','lavfi','-i','color=black:s=160x90:r=50:d=1.2',
+    '-f','lavfi','-i',String.raw`aevalsrc=if(between(t\,0.470\,0.590)+between(t\,0.950\,1.070)\,0.25*sin(2*PI*2000*t)\,0):s=48000:d=1.2`,
+    '-vf',"drawbox=c=white:t=fill:enable='between(n,20,26)+between(n,45,50)',settb=1/1000,setpts=PTS+8",
+    '-c:v','libvpx','-threads','2','-enc_time_base:v','1/1000','-fps_mode','passthrough','-c:a','libopus',
+    '-avoid_negative_ts','disabled',file]);
+  const bytes=await readFile(file);
+  async function measure(clockMs) {
+    const {lit,audio}=await decodeMarkers(ffmpeg,bytes,'ndiTest',clockMs);
+    const flashes=lit.filter((n,i)=>n!==lit[i-1]+1);
+    assert.equal(flashes.length,2);
+    const offsets=flashes.map((n,i)=>Math.round(toneStartMs(audio,i*700)-n*40));
+    return {lit,audio,offsets};
+  }
+  const reference=await measure(0);
+  assert.ok(reference.offsets[0]>40,'the original 25 Hz quantization reproduces the reported A/V error');
+  const aligned=await measure(30);
+  assert.ok(aligned.audio.equals(reference.audio),'PCM is sample-identical');
+  assert.ok(aligned.offsets.every(n=>Math.abs(n)<=40),JSON.stringify(aligned.offsets));
+  assert.deepEqual(aligned.lit,[11,12,13,23,24,25]);
+});
 
 test('NDI preparation produces UYVY and stereo PCM on separate local pipes without an NDI sender', {timeout:25000},async t=>{
   const {ffmpeg,bytes}=await fixture(t);

@@ -177,7 +177,7 @@ export function PosterStudio({userId,onDirty,free=false,onBusy}:{userId:string;o
           <option value="">تصميم محلي دون إرسال</option>
           {models.map((m,i)=><option key={key(m)} value={key(m)}>{label(m)}{!i?' · الافتراضي':''}</option>)}
         </select></label>
-        {selected?.reference && source && <div className="ag-switch">
+        {selected?.reference && source && <div data-madar-tabs className="ag-switch" role="group" aria-label="طريقة إنشاء الصورة">
           <button type="button" aria-pressed={!editing} onClick={()=>modify(false)}>خلفية جديدة</button>
           <button type="button" aria-pressed={editing} onClick={()=>modify(true)}>تعديل صورة</button>
         </div>}

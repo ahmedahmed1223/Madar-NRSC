@@ -1,7 +1,7 @@
 param(
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\artifacts\studio1061\installer'),
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\artifacts\studio1070\installer'),
     [switch]$Test,
-    [string]$PackagesRoot = (Join-Path $PSScriptRoot '..\..\artifacts\studio1061\packages')
+    [string]$PackagesRoot = (Join-Path $PSScriptRoot '..\..\artifacts\studio1070\packages')
 )
 $ErrorActionPreference = 'Stop'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

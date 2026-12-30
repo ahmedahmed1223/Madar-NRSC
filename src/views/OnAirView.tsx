@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../components/common/UserNameSelect';
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import { arabicDate } from '../shared/dates';
 import { appLocale, displayZoneName } from '../shared/dateFormat';
@@ -704,10 +705,10 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                   <>
                     <fieldset disabled={!connected || commandPending} className="min-w-0 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 disabled:opacity-60">
                       <legend className="px-1 text-xs font-bold text-amber-900">توجيه المذيع</legend>
-                      <select aria-label="المذيع المستهدف" value={selectedRecipient} onChange={e => setInstructionRecipient({ showId: episodeId, userId: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs">
+                      <UserNameSelect aria-label="المذيع المستهدف" value={selectedRecipient} onChange={e => setInstructionRecipient({ showId: episodeId, userId: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs">
                         <option value="">المذيعون والاستوديو</option>
                         {presenters.map(user => <option key={user.id} value={user.id}>{user.fullName} والاستوديو</option>)}
-                      </select>
+                      </UserNameSelect>
                       <div className="flex flex-wrap gap-1.5">
                         {PRESENTER_INSTRUCTIONS.map(preset => <button key={preset.message} type="button" onClick={() => void sendInstruction(preset.message, preset.level)} className="min-h-11 rounded-lg border border-amber-300 bg-white px-2 text-xs font-bold text-slate-800">{preset.message}</button>)}
                       </div>
@@ -1100,10 +1101,10 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                 <>
                   <fieldset disabled={!connected || commandPending} className="min-w-0 space-y-2.5 rounded-xl border border-amber-200/80 bg-amber-50/60 p-3 disabled:opacity-60">
                     <legend className="px-1 text-xs font-bold text-amber-900">توجيه المذيع</legend>
-                    <select aria-label="المذيع المستهدف" value={selectedRecipient} onChange={e => setInstructionRecipient({ showId: episodeId, userId: e.target.value })} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs">
+                    <UserNameSelect aria-label="المذيع المستهدف" value={selectedRecipient} onChange={e => setInstructionRecipient({ showId: episodeId, userId: e.target.value })} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs">
                       <option value="">المذيعون والاستوديو</option>
                       {presenters.map(user => <option key={user.id} value={user.id}>{user.fullName} والاستوديو</option>)}
-                    </select>
+                    </UserNameSelect>
                     <div className="flex flex-wrap gap-1.5">
                       {PRESENTER_INSTRUCTIONS.map(preset => <button key={preset.message} type="button" onClick={() => void sendInstruction(preset.message, preset.level)} className="min-h-11 rounded-xl border border-amber-300 bg-white hover:bg-amber-50 px-2.5 text-xs font-bold text-slate-800 transition-colors">{preset.message}</button>)}
                     </div>

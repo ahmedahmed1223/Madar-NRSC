@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import type { TaskListDensity, TaskOptionalListColumn } from '../../services/savedTaskFilters';
 import { BulkStatusPreview } from './BulkStatusPreview';
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
@@ -347,7 +348,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <select
+            <UserNameSelect
               aria-label="إعادة إسناد جماعية"
               value={bulkAssigneeId}
               disabled={bulkBusy}
@@ -360,7 +361,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                   {formatAssigneeOptionLabel(u, assigneeLoadMap.get(u.id))}
                 </option>
               ))}
-            </select>
+            </UserNameSelect>
             <button
               type="button"
               disabled={bulkBusy || !bulkAssigneeId}

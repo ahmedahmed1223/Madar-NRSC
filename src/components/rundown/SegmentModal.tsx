@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { editorialDefaults } from '../../shared/editorialDefaults';
 import { fromLocalInputValue, toLocalInputValue } from '../../shared/dates';
@@ -555,7 +556,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
                 </button>
               </div>
             ))}
-            <select
+            <UserNameSelect
               id="segment-guest-select"
               aria-label="إضافة ضيف للفقرة"
               value=""
@@ -570,7 +571,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
                     {g.fullName} ({g.organization})
                   </option>
                 ))}
-            </select>
+            </UserNameSelect>
             {segGuests.length > 0 && <p className="text-2xs text-slate-500">يُضاف الضيوف تلقائياً لقائمة ضيوف الحلقة كمرشحين حتى تأكيد حجزهم.</p>}
           </fieldset>
         )}
@@ -599,7 +600,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
             {report.source === 'ASSIGNED' && (
               <div>
                 <label htmlFor="report-reporter" className="block text-xs font-bold text-slate-700 mb-1">المراسل المكلف *</label>
-                <select
+                <UserNameSelect
                   id="report-reporter"
                   value={report.reporterId || ''}
                   onChange={(e) => setReport({ ...report, reporterId: e.target.value })}
@@ -611,7 +612,7 @@ export const SegmentModal: React.FC<SegmentModalProps> = ({
                       {u.fullName}
                     </option>
                   ))}
-                </select>
+                </UserNameSelect>
                 {reporters.length === 0 && <p className="text-2xs text-rose-600 mt-1">لا يوجد مستخدمون في قسم المراسلين.</p>}
               </div>
             )}

@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../components/common/UserNameSelect';
 import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { LeaveBadge, RosterLeavePanel, useRosterLeaves, useRosterAvailability } from '../components/roster/RosterLeavePanel';
 import { leaveOverlapsShift, leaveActiveAt, type LeaveOffer } from '../shared/rosterLeaves';
@@ -238,7 +239,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
         ))}
         {canManage && (selectableMembers.length > 0 || selectableOthers.length > 0) &&
           (adding === key ? (
-            <select
+            <UserNameSelect
               autoFocus
               aria-label="اختر الموظف"
               defaultValue=""
@@ -267,7 +268,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
                   </option>
                 ))}
               </optgroup>}
-            </select>
+            </UserNameSelect>
           ) : (
             <button
               type="button"
@@ -393,10 +394,10 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           </select>
         </label>
         <label className="grid min-w-0 gap-1 text-sm font-semibold">الموظف
-          <select className={filterSelectCls} value={employeeId} disabled={!!custom} onChange={event => setEmployeeId(event.target.value)}>
+          <UserNameSelect className={filterSelectCls} value={employeeId} disabled={!!custom} onChange={event => setEmployeeId(event.target.value)}>
             <option value="">جميع موظفي القسم</option>
             {employeeOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </select>
+          </UserNameSelect>
         </label>
         <label className="grid min-w-0 gap-1 text-sm font-semibold">الفترة
           <select className={filterSelectCls} value={period} onChange={event => {
@@ -563,7 +564,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-bold">مناوبة مخصصة لمرة واحدة</h2><button type="button" className={selectCls} disabled={customSaving} onClick={()=>setCustom(custom?undefined:{userId:employeeId||'',date:period==='day'?rosterDate:period==='week'?selectedDay:monthBegin,label:'',start:'11:30',end:'17:45'})}>{custom?'إلغاء':'إضافة مناوبة مخصصة'}</button></div>
         {custom?.fromOffer && <p role="status" className="text-sm text-blue-800">راجع مناوبة البديل ثم احفظها لإضافتها إلى الجدول.</p>}
         {custom && <form className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3" onSubmit={async event=>{event.preventDefault(); if(!departmentId || customSaving)return; const row={date:custom.date,departmentId,shift:shiftAtClock(custom.start),userId:custom.userId,startTime:custom.start,endTime:custom.end,shiftLabel:custom.label.trim()};const id=rosterEntryId(row); const existing=apiService.getRoster(addDays(row.date,-1),addDays(row.date,1)); const window=rosterEntryWindow(row,zone); if(existing.some(entry=>entry.userId===row.userId && (entry.id===id || entry.generatedFrom && entry.departmentId===departmentId && entry.date===row.date || (()=>{const other=rosterEntryWindow(entry,zone);return !!window && !!other && other.start<window.end && window.start<other.end;})()))){setMessage({ok:false,text:'تتعارض المناوبة مع جدول الموظف الحالي.'});return;} setCustomSaving(true); try {apiService.addRosterEntry(row); if(await confirmSaved('roster',id,'أضيفت المناوبة المخصصة'))setCustom(undefined); else setMessage({ok:false,text:'لم يؤكد الخادم الحفظ بعد؛ احتُفظ بالمدخلات.'});}catch(err){setMessage({ok:false,text:err instanceof Error?err.message:'تعذر الحفظ'});}finally{setCustomSaving(false);}}}>
-          <label className="grid min-w-0 gap-1 text-sm">الموظف<select required className={filterSelectCls} value={custom.userId} onChange={ev=>setCustom({...custom,userId:ev.target.value})}><option value="">اختر الموظف</option>{selectable.map(user=><option key={user.id} value={user.id}>{user.fullName}</option>)}</select></label>
+          <label className="grid min-w-0 gap-1 text-sm">الموظف<UserNameSelect required className={filterSelectCls} value={custom.userId} onChange={ev=>setCustom({...custom,userId:ev.target.value})}><option value="">اختر الموظف</option>{selectable.map(user=><option key={user.id} value={user.id}>{user.fullName}</option>)}</UserNameSelect></label>
           <label className="grid min-w-0 gap-1 text-sm">اسم المناوبة<input required maxLength={80} className={filterSelectCls} value={custom.label} onChange={ev=>setCustom({...custom,label:ev.target.value})}/></label>
           <label className="grid min-w-0 gap-1 text-sm">تاريخ المناوبة<GregorianDateField required type="date" className={filterSelectCls} value={custom.date} onChange={ev=>setCustom({...custom,date:ev.target.value})}/></label>
           <label className="grid min-w-0 gap-1 text-sm">البدء<input required type="time" className={filterSelectCls} value={custom.start} onChange={ev=>setCustom({...custom,start:ev.target.value})}/></label>

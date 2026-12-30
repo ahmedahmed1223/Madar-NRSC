@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { useRef, useState } from 'react';
 import { ArrowUpLeft, Copy, MessageCircle, Send } from 'lucide-react';
 import { useCollection } from '../../hooks/useCollection';
@@ -115,9 +116,9 @@ function DeliveryControls({ story, bulletin, text, canEdit }: Props) {
         setDesk(e.target.value); setPerson('');
       }}>{choices.length !== 1 && <option value="">{choices.length ? 'اختر القسم' : 'لا يوجد قسم متاح'}</option>}
       {choices.map(d => <option key={d.id} value={d.id}>{label(d)}</option>)}</select></label>
-      <label className="min-w-0">المستلم<select className={select} value={person} disabled={!resolved}
+      <label className="min-w-0">المستلم<UserNameSelect className={select} value={person} disabled={!resolved}
         onChange={e => setPerson(e.target.value)}><option value="">طابور القسم</option>
-        {recipients.map(u => <option key={u.id} value={u.id}>{u.fullName}</option>)}</select></label>
+        {recipients.map(u => <option key={u.id} value={u.id}>{u.fullName}</option>)}</UserNameSelect></label>
       <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
         <button type="button" className={primary} disabled={!saved || !resolved || duplicate || !!person && !recipients.some(u => u.id === person)}
           onClick={() => void send()}>إرسال الطلب</button>

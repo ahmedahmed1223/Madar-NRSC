@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../components/common/UserNameSelect';
 import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { downloadApprovedOgrafPackage } from '../services/ografPackage';
 import { OgrafRundownSummary, useOgrafNames } from '../components/bulletins/OgrafRundownSummary';
@@ -1488,7 +1489,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block text-xs font-bold text-slate-700">
                 محرر النشرة
-                <select
+                <UserNameSelect
                   value={meta.editorId || ''}
                   disabled={!can('bulletins.manage')}
                   onChange={(e) => setMeta({ ...meta, editorId: e.target.value || undefined })}
@@ -1502,7 +1503,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
                         {u.fullName}
                       </option>
                     ))}
-                </select>
+                </UserNameSelect>
               </label>
               <label className="block text-xs font-bold text-slate-700">
                 المذيعون

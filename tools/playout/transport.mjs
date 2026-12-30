@@ -86,7 +86,7 @@ async function presetPipe(text) {
   return {path,close};
 }
 
-export function outputArgs(target, caps, preset) {
+export function outputArgs(target, caps, preset, outputLatencyMs) {
   const rawPair = ndiOutput(target.mode);
   const input = [
     '-nostdin',
@@ -106,7 +106,15 @@ export function outputArgs(target, caps, preset) {
   ];
   // MediaRecorder can start the tracks at different timestamps. The NDI
   // pipes lose timestamps and pair by index, so align them before splitting.
-  const fps = rawPair ? 'fps=25:start_time=0' : 'fps=25';
+  // Electron stamps WebAudio at its output clock while the canvas is sampled
+  // on the renderer clock. Move video PTS onto the measured clock *before*
+  // quantizing to 25 Hz. Never trim a PCM sample or change the rates. Keep
+  // the existing timeline if the sink cannot supply a sane low-latency
+  // reading (maximum two NDI ticks). Do not accept an offset from the desk.
+  const lead = rawPair && Number.isFinite(outputLatencyMs) && outputLatencyMs > 0 && outputLatencyMs <= 80
+    ? Math.round(outputLatencyMs) : 0;
+  const align = lead ? 'setpts=PTS+' + lead + '/1000/TB,' : '';
+  const fps = rawPair ? align + 'fps=25:start_time=0' : 'fps=25';
   const video = ['-map', '0:v:0', '-vf', fps + ',scale=1920:1080:flags=fast_bilinear,setsar=1'];
   const sound = ['-map', '0:a:0', '-ar', '48000', '-ac', '2'];
   if (target.mode === 'test') return [...input, ...video, ...sound, '-progress', 'pipe:1', '-f', 'null', '-'];
@@ -257,7 +265,7 @@ export function ndiFrames(proc, sink, alive, progress, fail) {
   out.on('error', abort);
   out.once('close', abort);
 }
-export function createTransport({ send, notify }) {
+export function createTransport({ send, notify, readOutputLatency }) {
   let run,
     starting = false,
     last = { state: 'off' },
@@ -297,9 +305,11 @@ export function createTransport({ send, notify }) {
       if (version !== generation) return last;
       if (!exe || !caps.ffmpeg) return push({ state: 'error', message: 'افحص تثبيت FFmpeg.' });
       const mode=p.mode;
+      const outputLatencyMs = ndiOutput(mode) && caps.ndi ? await readOutputLatency?.() : undefined;
+      if (version !== generation) return last;
       pipe = await presetPipe(networkPreset(p));
       if (version !== generation) {pipe?.close();return last}
-      const args = outputArgs(p, caps, pipe?.path);
+      const args = outputArgs(p, caps, pipe?.path, outputLatencyMs);
       const env={...process.env};
       for (const key of Object.keys(env)) if(key.toUpperCase()==='FFREPORT')delete env[key];
       const options = { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env };

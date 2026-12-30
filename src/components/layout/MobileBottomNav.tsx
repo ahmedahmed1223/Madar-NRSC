@@ -111,9 +111,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 isActive ? 'text-blue-800 bg-blue-50 font-bold' : 'text-slate-600 hover:text-slate-900 font-medium'
               }`}
             >
-              {isActive && (
-                <span className="absolute top-0 inset-x-3 h-0.5 rounded-b bg-blue-600" aria-hidden="true" />
-              )}
               <span className="relative inline-flex items-center justify-center">
                 <Icon className="w-5 h-5 shrink-0" aria-hidden={true} />
                 {count > 0 && (

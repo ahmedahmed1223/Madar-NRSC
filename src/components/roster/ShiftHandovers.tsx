@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { workspaceDraftStorage } from '../../services/sharedTerminal';
 import { HandoverTaskTransfers } from './HandoverTaskTransfers';
@@ -408,11 +409,11 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
             <button type="button" className={button} onClick={() => update(suggestedShifts(currentUser, draft.departmentId))}>اقتراح الوردية الحالية والتالية</button>
           </div>
           <label className="block text-sm font-semibold">مستلم التسليم
-            <select className={control} value={draft.recipientUserId || ''} onChange={e => update({ recipientUserId: e.target.value || undefined })}>
+            <UserNameSelect className={control} value={draft.recipientUserId || ''} onChange={e => update({ recipientUserId: e.target.value || undefined })}>
               <option value="">أعضاء الوردية المستلمة حسب الجدول</option>
               {apiService.getUsers().filter(user => user.id !== currentUser.id && user.isActive && !user.deletedAt && RbacService.hasPermission(user, 'handover.view')).map(user =>
                 <option key={user.id} value={user.id}>{user.fullName}</option>)}
-            </select>
+            </UserNameSelect>
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block text-sm font-semibold">تاريخ الوردية الصادرة<GregorianDateField className={control} type="date" value={draft.sourceDate} onChange={e => update({ sourceDate: e.target.value })} /></label>

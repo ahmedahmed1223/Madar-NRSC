@@ -1,6 +1,6 @@
 import { SESSION_RECENT_MINUTES } from "../shared/adminSessions";
 import { bookingDayWindow } from "../shared/bookingDay";
-import { stationTimeZone } from "../shared/dates";
+import { addDaysIso, stationTimeZone } from "../shared/dates";
 import { departmentsOf, findDepartmentId } from "../shared/departments";
 import { stationGroupsOf, stationScope, stationsOf } from "../shared/stations";
 import { stationWall } from "../shared/stationTime";
@@ -9,38 +9,60 @@ import {
 	UNASSIGNED_USAGE,
 	type UsageFilters,
 	type UsageOption,
+	type UsageUnit,
+	USAGE_UNITS,
+	canReadUsageReport,
 	type UsageSource,
 	validUsageRange,
 } from "../shared/userUsageReport";
 import type { User } from "../types";
-import type { AuthContext } from "./auth";
+import { currentBusinessActor, type AuthContext } from "./auth";
+import { managementAllowed } from "./managementScope";
 import type { NewsroomDatabase } from "./db";
 import { moduleAllowed } from "./moduleAccess";
 import { canRead } from "./policy";
 
-const MAX_EVENTS = 50_000;
+import { reportOversight } from "./reportOversight";
+import { usageEvents } from "./usageEvents";
+import { usageWork } from "./usageWork";
+import type { EffectiveOversight } from "../shared/managementReports";
 const MAX_USERS = 5_000;
 const isFilter = (v: unknown): v is string =>
 	typeof v === "string" && v.length > 0 && v.length <= 210;
 export function parseUsageFilters(
 	query: Record<string, unknown>,
 ): UsageFilters | null {
-	const { from, to, stationId = ALL_USAGE, departmentId = ALL_USAGE } = query;
-	return typeof from === "string" &&
-		typeof to === "string" &&
-		validUsageRange(from, to) &&
-		isFilter(stationId) &&
-		isFilter(departmentId)
-		? { from, to, stationId, departmentId }
-		: null;
+	const { from, to, stationId = ALL_USAGE, departmentId = ALL_USAGE, employeeId, unit } = query;
+	const multi = typeof query.stationIds === "string" ? query.stationIds.split(",") : query.stationIds;
+	if (multi !== undefined && (stationId !== ALL_USAGE || !Array.isArray(multi) ||
+		!multi.length || multi.length > 128 || !multi.every(isFilter))) return null;
+	if (typeof from !== "string" || typeof to !== "string" ||
+		!(query.history === "1" && from === "" ? validUsageRange(to,to) : validUsageRange(from, to)) ||
+		!isFilter(stationId) || !isFilter(departmentId) ||
+		(employeeId !== undefined && !isFilter(employeeId)) ||
+		(unit !== undefined && (typeof unit !== "string" || !Object.hasOwn(USAGE_UNITS, unit)))) return null;
+	return { from, to, stationId, departmentId,
+		...(Array.isArray(multi) && {stationIds: [...new Set<string>(multi)].sort()}),
+		...(typeof employeeId === "string" && {employeeId}), ...(unit && {unit: unit as UsageUnit}) };
 }
 
-export function readUserUsageReport(
-	db: NewsroomDatabase,
-	auth: AuthContext,
-	filters: UsageFilters,
-	now = Date.now(),
-): UsageSource | "scope" | "large" {
+export async function readUserUsageReport(
+	db: NewsroomDatabase, auth: AuthContext, filters: UsageFilters,
+	now = Date.now(), aiEnabled = false, delegation?: EffectiveOversight, zoneOverride?: string,
+): Promise<UsageSource | "scope" | "large"> {
+	// Re-read all dependent grants after asynchronous event/AI scans, including a revocation while reading.
+	const stamp=(ctx:AuthContext)=>JSON.stringify([
+		ctx.user.id,ctx.user.role,ctx.user.customRoleId,ctx.user.departmentId,ctx.user.stationId,ctx.user.stationScopeIds,
+		ctx.user.managedStationIds,ctx.user.managedGroupIds,ctx.permissions,db.getRow("settings","singleton")?.v,
+		...(["usage","graphics","tasks","production","workLog"] as const).map(source=>reportOversight(db,ctx,source)?.version),
+	]);
+	const before=stamp(auth);
+	const rule = reportOversight(db,auth,"usage");
+	const workRule = reportOversight(db,auth,"workLog");
+	if ((rule && !rule.active) || (delegation && (!rule?.active || rule.version !== delegation.version ||
+		rule.supervisor !== auth.user.id || !auth.can("users.view"))) ||
+		(!delegation && !canReadUsageReport(auth.user, auth.can))) return "scope";
+	const notes: string[] = [];
 	const settings = db.getRow("settings", "singleton")?.d;
 	const stations = stationsOf(settings);
 	const depts = departmentsOf(settings);
@@ -52,14 +74,16 @@ export function readUserUsageReport(
 		stationGroupsOf(settings),
 	);
 	const restricted = Array.isArray(auth.user.stationScopeIds);
-	const accounts = db
-		.listCollection("users")
+	const directory = db.listCollection("users", {limit: MAX_USERS + 1});
+	if (directory.length > MAX_USERS) return "large";
+	const accounts = directory
 		.map((row) => row.d as User)
 		.filter(
 			(u) =>
 				u &&
 				!u.deletedAt &&
-				canRead(auth, "users", u) &&
+				(delegation || canRead(auth, "users", u)) &&
+				(!rule || rule.allows(u.stationId, findDepartmentId(u, depts))) &&
 				moduleAllowed(auth, "reports", u.stationId) &&
 				(u.id === auth.user.id ||
 					auth.user.role === "SUPER_ADMIN" ||
@@ -82,7 +106,7 @@ export function readUserUsageReport(
 	const availableStationNames = new Map(
 		stations
 			.filter(
-				(s) => stationReach.has(s.id) && moduleAllowed(auth, "reports", s.id),
+				(s) => (rule ? rule.stations.includes(s.id) : stationReach.has(s.id)) && moduleAllowed(auth, "reports", s.id),
 			)
 			.map((s) => [s.id, s.name]),
 	);
@@ -93,60 +117,45 @@ export function readUserUsageReport(
 		new Map(accounts.map((u) => [deptKey(u), deptLabel(u)])),
 	);
 	if (
+		filters.stationIds?.some(id => !stationOptions.some(s => s.id === id)) ||
 		(filters.stationId !== ALL_USAGE &&
 			!stationOptions.some((x) => x.id === filters.stationId)) ||
 		(filters.departmentId !== ALL_USAGE &&
 			!deptOptions.some((x) => x.id === filters.departmentId))
 	)
 		return "scope";
-	const selected = accounts.filter(
+	const members = accounts.filter(
 		(u) =>
+			(!filters.stationIds?.length || filters.stationIds.includes(stationKey(u))) &&
 			(filters.stationId === ALL_USAGE ||
 				stationKey(u) === filters.stationId) &&
 			(filters.departmentId === ALL_USAGE ||
 				deptKey(u) === filters.departmentId),
 	);
-	if (selected.length > MAX_USERS) return "large";
+	if (filters.employeeId && !members.some(u => u.id === filters.employeeId)) return "scope";
+	const selected = filters.employeeId ? members.filter(u => u.id === filters.employeeId) : members;
 	const ids = selected.map((u) => u.id);
-	const zone = stationTimeZone(settings?.defaultTimezone) || "UTC";
-	const from = bookingDayWindow(filters.from, zone).start;
+	const zone = zoneOverride || stationTimeZone(settings?.defaultTimezone) || "UTC";
+	const from = filters.from ? bookingDayWindow(filters.from, zone).start : 0;
 	const until = Math.min(now + 1, bookingDayWindow(filters.to, zone).end);
+	const endDate = stationWall(until - 1, zone).date;
+	const since7 = bookingDayWindow(addDaysIso(endDate, -6), zone).start;
+	const since30 = bookingDayWindow(addDaysIso(endDate, -29), zone).start;
 	const generatedAt = new Date(now).toISOString();
-	const loginEvents = db.listUserUsageEvents(
-		"auditLogs",
-		ids,
-		new Date(from).toISOString(),
-		new Date(until).toISOString(),
-		MAX_EVENTS + 1,
-	);
-	const activityEvents = db.listUserUsageEvents(
-		"activityLogs",
-		ids,
-		new Date(from).toISOString(),
-		new Date(until).toISOString(),
-		MAX_EVENTS + 1,
-	);
-	const login = new Map<string, string>();
-	for (const row of loginEvents.slice(0, MAX_EVENTS))
-		if (!login.has(row.user_id)) login.set(row.user_id, row.timestamp);
-	const activity = new Map<string, { count: number; days: Set<string> }>();
-	for (const row of activityEvents.slice(0, MAX_EVENTS)) {
-		const at = Date.parse(row.timestamp);
-		if (!Number.isFinite(at)) continue;
-		const group = activity.get(row.user_id) ?? {
-			count: 0,
-			days: new Set<string>(),
-		};
-		group.count++;
-		group.days.add(stationWall(at, zone).date);
-		activity.set(row.user_id, group);
-	}
-	const sessions = new Map<string, string>();
-	const selectedIds = new Set(ids);
-	for (const session of db.listSessions(generatedAt)) {
-		if (selectedIds.has(session.userId) && !sessions.has(session.userId))
-			sessions.set(session.userId, session.lastSeenAt);
-	}
+	const login = new Map(db.usageLoginTimes(ids,new Date(from).toISOString(),new Date(until).toISOString(),generatedAt)
+		.map(row => [row.user_id,row]));
+	const sessions = new Map(db.usageSessions(ids,generatedAt).map(row => [row.user_id,row.latest]));
+	const data = await usageEvents(db, auth, selected, {from, until, since7, since30, zone}, filters, aiEnabled, rule, workRule, notes);
+	if (!data) return "scope";
+	const active=currentBusinessActor(db,{userId:auth.user.id,sessionId:auth.sessionId});
+	if(!active||!managementAllowed(db,active)||(!delegation&&!canReadUsageReport(active.user,active.can))||
+		stamp(active)!==before)return "scope";
+	const {activity,days:dates}=data;
+	const work = rule && !workRule ? {available:false as const} :
+		usageWork(db,auth,new Set(ids),filters,zone,now,workRule,rule,notes);
+	const canExport = auth.can("reports.export") && (!rule || rule.exportable) && data.sourcesExportable &&
+		(!work.available || (auth.can("workLog.export") && (!workRule || workRule.exportable)));
+	const loginComplete = true;
 	const recentSince = now - SESSION_RECENT_MINUTES * 60_000;
 	return {
 		filters,
@@ -155,15 +164,18 @@ export function readUserUsageReport(
 		currentScope: true,
 		stations: stationOptions,
 		departments: deptOptions,
-		loginComplete: loginEvents.length <= MAX_EVENTS,
-		activityComplete: activityEvents.length <= MAX_EVENTS,
+		employees: options(new Map(members.map(u => [u.id, u.fullName]))),
+		loginComplete, activityComplete: data.complete, activityDateCount: dates.size, work, canExport, notes,
 		users: selected.map((u) => {
 			const latest = Date.parse(u.lastLogin || "");
 			const candidate =
 				Number.isFinite(latest) && latest >= from && latest < until
 					? new Date(latest).toISOString()
 					: null;
-			const event = login.get(u.id) || null;
+			const event = login.get(u.id)?.period_login || null;
+			const lastLoginRecorded = [Number.isFinite(latest) && latest <= now ? new Date(latest).toISOString() : "",
+				login.get(u.id)?.last_login || ""].sort().at(-1) || null;
+			const group = activity.get(u.id);
 			const lastLoginInPeriod =
 				candidate && (!event || candidate > event) ? candidate : event;
 			const hasSession = u.isActive !== false && sessions.has(u.id);
@@ -175,7 +187,9 @@ export function readUserUsageReport(
 				station: stationLabel(u),
 				department: deptLabel(u),
 				enabled: u.isActive !== false,
-				neverLoggedIn: !Number.isFinite(latest) && !event && !hasSession,
+				neverLoggedIn: loginComplete && !lastLoginRecorded && !hasSession,
+				lastLoginRecorded, lastActivity: group?.last ? new Date(group.last).toISOString() : null,
+				active7: !!group?.active7, active30: !!group?.active30, modules: group?.units || {},
 				loggedIn: !!lastLoginInPeriod,
 				lastLoginInPeriod,
 				signedIn: hasSession,

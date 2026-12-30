@@ -106,7 +106,7 @@ export function StationNetworkChart({ network, stations, initialStationId, onEdi
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900"><GitBranch size={17} aria-hidden="true" />المحطات وروابط التعاون</h3>
           <p className="mt-0.5 text-xs text-slate-600">الخطوط المتصلة تبيّن التبعية للمحطة الأم، والمتقطعة روابط تعاون مصرّح بها.</p>
         </div>
-        <div role="group" aria-label="طريقة عرض المحطات" className="grid w-full min-w-0 grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-white p-1 @sm:w-fit">
+        <div data-madar-tabs role="group" aria-label="طريقة عرض المحطات" className="grid w-full min-w-0 grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-white p-1 @sm:w-fit">
           <button type="button" aria-pressed={mode === 'map'} onClick={() => setMode('map')} className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-bold focus-visible:outline-2 focus-visible:outline-blue-600 @sm:px-3 ${mode === 'map' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><MapIcon size={15} aria-hidden="true" />عرض الخريطة</button>
           <button type="button" aria-pressed={mode === 'list'} onClick={() => setMode('list')} className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-bold focus-visible:outline-2 focus-visible:outline-blue-600 @sm:px-3 ${mode === 'list' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><List size={15} aria-hidden="true" />عرض قائمة المحطات</button>
         </div>

@@ -2,11 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { GregorianDateField } from "../common/GregorianDateReadback";
 import {
 	FileText,
+	Copy,
+	Table2,
 	Download,
 	Printer,
 	RefreshCw,
 	Save,
-	Users,
+	ArrowRight,
+	SlidersHorizontal,
+	Settings2,
 } from "lucide-react";
 import { apiService } from "../../services/api";
 import { apiFetch } from "../../services/http";
@@ -21,6 +25,8 @@ import {
 	DEFAULT_USAGE_CONFIG,
 	USAGE_REPORT_ENDPOINT,
 	USAGE_SECTIONS,
+	USAGE_STATION_TITLE,
+	USAGE_UNITS,
 	USAGE_SECTION_LABELS,
 	canReadUsageReport,
 	validUsageRange,
@@ -28,9 +34,10 @@ import {
 	type UsageWork,
 	type UsageFilters,
 	type UsageReportConfig,
-	type UsageWorkRow,
 } from "../../shared/userUsageReport";
 import { userUsageDocument } from "../../services/documents/userUsageDocument";
+import { usageStationSummary } from "../../shared/usageStationSummary";
+import { UserUsageFilters } from "./UserUsageFilters";
 import {
 	exportDocument,
 	type ExportFormat,
@@ -48,21 +55,17 @@ export const canOpenUserUsageReport = (user: User) =>
 	canReadUsageReport(user, (p) => RbacService.hasPermission(user, p));
 type Snapshot = { source: UsageSource; work: UsageWork };
 type Load = { key: string; snapshot?: Snapshot; error?: string };
-const validCount = (v: unknown): v is number =>
-	typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-const keys = [
-	"total",
-	"counted",
-	"recorded",
-	"approved",
-	"pending",
-	"returned",
-] as const;
 async function readSnapshot(
 	filters: UsageFilters,
 	signal: AbortSignal,
+	output = false,
 ): Promise<Snapshot> {
-	const q = new URLSearchParams({ ...filters });
+	const q = new URLSearchParams();
+	for (const [key, value] of Object.entries(filters)) {
+		if (value !== undefined) q.set(key, String(value));
+	}
+	if (output) q.set("output","1");
+	if (!filters.from) q.set("history","1");
 	const { data: source } = await apiFetch<{ data: UsageSource }>(
 		USAGE_REPORT_ENDPOINT + "?" + q,
 		{ signal, cache: "no-store" },
@@ -74,59 +77,8 @@ async function readSnapshot(
 		!Array.isArray(source.departments)
 	)
 		throw new Error("invalid source");
-	const ids = new Set(source.users.map((u) => u.id));
-	let work: UsageWork = { available: false };
-	// This preview is the same document used for Word, PDF and print. Other sections
-	// remain exportable even when supervised work-log totals must be omitted.
-	const actor = apiService.getCurrentUser();
-	if (!RbacService.hasPermission(actor, "workLog.view") || !RbacService.hasPermission(actor, "workLog.export"))
-		return { source, work };
-	try {
-		// The authoritative work-log report already provides scoped, deduplicated counts.
-		// No titles, attachments, custom field contents, or private details are retained.
-		const response = await apiFetch<{
-			canReport?: boolean;
-			canExport?: boolean;
-			report?: { employees: UsageWorkRow[] };
-		}>(
-			"/api/v1/work-log?" +
-				new URLSearchParams({
-					from: filters.from,
-					to: filters.to,
-					includeRows: "0",
-				}),
-			{ signal, cache: "no-store" },
-		);
-		if (response.canReport && response.canExport === true && Array.isArray(response.report?.employees)) {
-			const rows = response.report.employees.filter((row) => ids.has(row.id));
-			if (rows.every((row) => keys.every((k) => validCount(row[k]))))
-				work = {
-					available: true,
-					rows: rows.map(
-						({
-							id,
-							total,
-							counted,
-							recorded,
-							approved,
-							pending,
-							returned,
-						}) => ({
-							id,
-							total,
-							counted,
-							recorded,
-							approved,
-							pending,
-							returned,
-						}),
-					),
-				};
-		}
-	} catch {
-		/* Keep this source unavailable, not a fabricated zero. */
-	}
-	return { source, work };
+	if (output && !source.canExport) throw new Error("permission");
+	return { source, work:source.work || {available:false} };
 }
 function parseConfig(raw: unknown): UsageReportConfig {
 	if (!raw || typeof raw !== "object") return DEFAULT_USAGE_CONFIG;
@@ -185,28 +137,25 @@ function PreviewBlock({ block }: { block: DocBlock }) {
 		);
 	if (block.t === "meta")
 		return (
-			<dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+			<dl className="grid grid-cols-1 gap-3 py-2 text-sm sm:grid-cols-2 xl:grid-cols-4">
 				{block.rows.map(([k, v], i) => (
-					<div key={i} className="rounded-lg border border-slate-200 p-2">
+					<div key={i} className="min-w-0">
 						<dt className="text-xs text-slate-600">{k}</dt>
-						<dd className="break-words text-sm font-semibold">{v}</dd>
+						<dd className="break-words font-semibold">{v}</dd>
 					</div>
 				))}
 			</dl>
 		);
 	if (block.t === "metrics")
 		return (
-			<dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+			<dl className="grid grid-cols-2 gap-x-3 gap-y-4 lg:grid-cols-4">
 				{block.items.map((m, i) => (
-					<div
-						key={i}
-						className="min-w-0 rounded-lg border border-slate-200 p-3"
-					>
-						<dd className="text-2xl font-bold tabular-nums text-blue-700">
-							{m.value}
-						</dd>
+					<div key={i} className="min-w-0">
 						<dt className="text-sm font-semibold">{m.label}</dt>
-						{m.note && <p className="mt-1 text-xs text-slate-600">{m.note}</p>}
+						<dd className="text-xl font-bold tabular-nums text-blue-700">
+							{m.value}
+							{m.note && <span className="block text-xs font-normal text-slate-600">{m.note}</span>}
+						</dd>
 					</div>
 				))}
 			</dl>
@@ -279,6 +228,8 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 		departmentId: ALL_USAGE,
 	});
 	const [config, setConfig] = useState<UsageReportConfig>(DEFAULT_USAGE_CONFIG);
+	const [showFilters, setShowFilters] = useState(false);
+	const [showSetup, setShowSetup] = useState(false);
 	const [presets, setPresets] = useState<Preset[]>(() =>
 		loadPresets(storageKey),
 	);
@@ -291,6 +242,7 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 		key: string;
 		stations: UsageSource["stations"];
 		departments: UsageSource["departments"];
+		employees: UsageSource["employees"];
 	}>();
 	const [exporting, setExporting] = useState(false);
 	const [exportError, setExportError] = useState("");
@@ -299,7 +251,7 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 		!!entry &&
 		allowed &&
 		isOnline &&
-		validUsageRange(filters.from, filters.to) &&
+		validUsageRange(filters.from || filters.to, filters.to) &&
 		filters.to <= today;
 	const optionKey = JSON.stringify([entry, revision]);
 	const key = JSON.stringify([optionKey, filters, attempt, isOnline]);
@@ -326,6 +278,7 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 					key: optionKey,
 					stations: s.source.stations,
 					departments: s.source.departments,
+					employees: s.source.employees,
 				});
 			})
 			.catch(() => {
@@ -387,8 +340,8 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 			setNotice("تعذّر حذف القالب.");
 		}
 	}
-	async function exportReport(format: ExportFormat) {
-		if (!snapshot || !config.sections.length || exporting || !entry) return;
+	async function exportReport(format: ExportFormat | "copy" | "excel") {
+		if (!snapshot?.source.canExport || !config.sections.length || exporting || !entry) return;
 		exportScope.current?.abort();
 		const controller = new AbortController();
 		exportScope.current = controller;
@@ -397,7 +350,8 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 		const still = () =>
 			!controller.signal.aborted &&
 			dataStore.workspaceEntryScope(actor.id) === entry &&
-			canOpenUserUsageReport(apiService.getCurrentUser());
+			canOpenUserUsageReport(apiService.getCurrentUser()) &&
+			RbacService.hasPermission(apiService.getCurrentUser(), "reports.export");
 		const dataSignature = (s: Snapshot) =>
 			JSON.stringify([
 				s.source.filters,
@@ -407,10 +361,13 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 				s.source.users,
 				s.source.loginComplete,
 				s.source.activityComplete,
+				s.source.activityDateCount,
+				s.source.notes,
+				s.source.canExport,
 				s.work,
 			]);
 		try {
-			const fresh = await readSnapshot(filters, controller.signal);
+			const fresh = await readSnapshot(filters, controller.signal, true);
 			if (!still()) return;
 			// Reconcile before every export; the printed report must match what the user reviewed.
 			if (dataSignature(fresh) !== dataSignature(snapshot)) {
@@ -420,11 +377,11 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 				);
 				return;
 			}
-			const document = userUsageDocument(fresh.source, fresh.work, config);
+			const document = userUsageDocument(snapshot.source, snapshot.work, config);
 			const authorize = async (signal: AbortSignal) => {
 				if (!still() || signal.aborted) return false;
 				try {
-					const current = await readSnapshot(filters, signal);
+					const current = await readSnapshot(filters, signal, true);
 					const ok =
 						still() &&
 						!signal.aborted &&
@@ -438,7 +395,15 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 					return false;
 				}
 			};
-			await exportDocument(document, format, authorize, controller.signal);
+			if (format === "copy") {
+				if (!await authorize(controller.signal)) return;
+				await navigator.clipboard.writeText(usageStationSummary(snapshot.source,snapshot.work,config)
+					.map(line => "• " + line).join("\n"));
+				if (still()) setNotice("نُسخ ملخص النشاط كنقاط.");
+			} else if (format === "excel") {
+				const { downloadUsageWorkbook } = await import("../../services/documents/userUsageSheet");
+				await downloadUsageWorkbook(document,()=>authorize(controller.signal));
+			} else await exportDocument(document, format, authorize, controller.signal);
 		} catch {
 			if (still()) setExportError("تعذّر تجهيز الملف أو التحقق من الصلاحية.");
 		} finally {
@@ -454,30 +419,50 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 				تقرير نشاط الحسابات متاح للمسؤولين المخوّلين فقط.
 			</p>
 		);
+	const period = filters.to === today
+		? (!filters.from ? "all" : String([1,7,30,90].find(days=>filters.from===addDaysIso(today,1-days)) ?? "custom"))
+		: "custom";
+	const scope = [
+		...(filters.stationIds ?? []).map(id=>liveOptions?.stations.find(s=>s.id===id)?.name),
+		liveOptions?.departments.find(d=>d.id===filters.departmentId)?.name,
+		liveOptions?.employees.find(p=>p.id===filters.employeeId)?.name,
+		filters.unit && USAGE_UNITS[filters.unit],
+	].filter(Boolean).join(" · ");
 	return (
-		<div
-			data-midone-workspace="user-usage-report"
-			className="min-w-0 space-y-4"
-		>
-			<header className="workspace-heading flex flex-wrap justify-between gap-2">
-				<div>
-					<h1 className="text-xl font-bold text-slate-900">
-						منشئ تقرير استخدام مدار
-					</h1>
-					<p className="text-sm text-slate-600">
-						اختيار النطاق والمؤشرات، ومعاينة مستند إداري بهوية مدار.
-					</p>
-				</div>
-				<button className={button} onClick={onBack}>
-					العودة إلى التقارير
+		<div data-midone-workspace="user-usage-report" className="min-w-0 space-y-3">
+			<header className="flex items-center justify-between gap-2">
+				<h1 className="text-lg font-bold text-slate-900">منشئ تقرير استخدام مدار</h1>
+				<button type="button" className={button} onClick={onBack} aria-label="العودة إلى التقارير" title="العودة إلى التقارير">
+					<ArrowRight size={17} aria-hidden/><span className="hidden sm:inline">العودة إلى التقارير</span>
 				</button>
 			</header>
-			<section aria-label="نطاق التقرير" className={panel + " space-y-3"}>
-				<h2 className="flex items-center gap-2 font-bold">
-					<Users size={17} className="text-blue-700" />
-					نطاق التقرير
-				</h2>
-				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+			<section aria-label="نطاق التقرير" className="space-y-2">
+				<div className="flex items-center gap-2">
+					<select aria-label="فترة التقرير" className={field+" max-w-xs flex-1"} value={period} onChange={e=>{
+						const value=e.target.value;
+						if(value==="custom")setShowFilters(true);
+						else if(value==="all")setFilters(v=>({...v,from:"",to:today}));
+						else setDays(Number(value));
+					}}>
+						<option value="1">اليوم</option>
+						{[7,30,90].map(d=><option key={d} value={d}>آخر {d} يومًا</option>)}
+						<option value="all">منذ أول سجل متاح</option>
+						<option value="custom">فترة مخصصة</option>
+					</select>
+					<button type="button" className={button} aria-expanded={showFilters} aria-controls="usage-scope" onClick={()=>setShowFilters(v=>!v)}>
+						<SlidersHorizontal size={16} aria-hidden/>الفلاتر
+					</button>
+					<button type="button" className={button} aria-label="تحديث التقرير" title="تحديث التقرير" disabled={!valid} onClick={()=>setAttempt(a=>a+1)}>
+						<RefreshCw size={16} aria-hidden/><span className="hidden sm:inline">تحديث التقرير</span>
+					</button>
+				</div>
+				<p className="break-words text-xs text-slate-600">
+					<bdi dir="ltr">{filters.from?filters.from.split("-").reverse().join("/")+" – ":""}{filters.to.split("-").reverse().join("/")}</bdi>
+					{" · "}{scope||"جميع الحسابات المتاحة"}
+				</p>
+				<div id="usage-scope" hidden={!showFilters}>
+				<div className={panel+" space-y-3"}>
+				<div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:grid-cols-3">
 					<label className="grid gap-1 text-sm font-semibold">
 						من تاريخ
 						<GregorianDateField readbackId="usage-from-date"
@@ -509,55 +494,9 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 							}
 						/>
 					</label>
-					<label className="grid gap-1 text-sm font-semibold">
-						المحطة
-						<select
-							className={field}
-							value={filters.stationId}
-							onChange={(e) =>
-								setFilters((v) => ({ ...v, stationId: e.target.value }))
-							}
-						>
-							<option value={ALL_USAGE}>كل المحطات المتاحة</option>
-							{liveOptions?.stations.map((o) => (
-								<option key={o.id} value={o.id}>
-									{o.name}
-								</option>
-							))}
-						</select>
-					</label>
-					<label className="grid gap-1 text-sm font-semibold">
-						القسم
-						<select
-							className={field}
-							value={filters.departmentId}
-							onChange={(e) =>
-								setFilters((v) => ({ ...v, departmentId: e.target.value }))
-							}
-						>
-							<option value={ALL_USAGE}>كل الأقسام المتاحة</option>
-							{liveOptions?.departments.map((o) => (
-								<option key={o.id} value={o.id}>
-									{o.name}
-								</option>
-							))}
-						</select>
-					</label>
+					<UserUsageFilters filters={filters} setFilters={setFilters} options={liveOptions} className={field} />
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
-					{[7, 30, 90].map((d) => (
-						<button key={d} className={button} onClick={() => setDays(d)}>
-							آخر {d} يومًا
-						</button>
-					))}
-					<button
-						className={button}
-						disabled={!valid}
-						onClick={() => setAttempt((a) => a + 1)}
-					>
-						<RefreshCw size={15} />
-						تحديث التقرير
-					</button>
 					<button
 						className={button}
 						onClick={() =>
@@ -573,17 +512,31 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 					</button>
 				</div>
 				<p className="text-xs text-slate-600">
-					الفترة حتى 366 يومًا بحسب توقيت النظام ({zone}). التوزيع حسب انتساب
-					الحسابات الحالي، لا تاريخ انتقالها.
+					{filters.from ? "الفترة المخصصة حتى 366 يومًا" : "منذ أول سجل متاح"} بحسب توقيت النظام ({zone}).
+					اختر كل نقطة مطلوبة على حدة. توزّع الحسابات وفق انتسابها الحالي وتصفّى العمليات حسب الوحدة.
 				</p>
-				{!validUsageRange(filters.from, filters.to) || filters.to > today ? (
+				</div>
+				</div>
+				{!validUsageRange(filters.from || filters.to, filters.to) || filters.to > today ? (
 					<p role="alert" className="text-sm text-amber-800">
 						اختر فترة صحيحة لا تتجاوز 366 يومًا ولا تبدأ في المستقبل.
 					</p>
 				) : null}
 			</section>
-			<section aria-label="تخصيص التقرير" className={panel + " space-y-3"}>
-				<h2 className="font-bold text-slate-900">تخصيص التقرير</h2>
+			<section aria-label="تخصيص التقرير" className="space-y-2">
+				<div className="flex flex-wrap items-center gap-2">
+					<button type="button" className={button} aria-expanded={showSetup} aria-controls="usage-settings" onClick={()=>setShowSetup(v=>!v)}>
+						<Settings2 size={16} aria-hidden/>تخصيص التقرير
+					</button>
+					<button type="button" className={button} onClick={() => {
+						setConfig({ ...DEFAULT_USAGE_CONFIG, title: USAGE_STATION_TITLE,
+							sections:["stationSummary","departments","modules","work","method"] });
+						setPresetId("");
+						setPresetName("");
+					}}>{USAGE_STATION_TITLE}</button>
+				</div>
+				<div id="usage-settings" hidden={!showSetup}>
+				<div className={panel+" space-y-3"}>
 				<div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
 					<label className="grid gap-1 text-sm font-semibold">
 						عنوان التقرير
@@ -714,6 +667,8 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 						</button>
 					</div>
 				</div>
+				</div>
+				</div>
 				{notice && (
 					<p role="status" className="text-xs text-slate-600">
 						{notice}
@@ -744,19 +699,27 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 				<section
 					data-testid="user-usage-report-loaded"
 					aria-label="معاينة التقرير"
-					className={panel + " space-y-4"}
+					className={panel + " space-y-2"}
 				>
 					<div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-						<div className="flex items-center gap-2">
-							<img src="/icon-192.png" alt="" className="size-10 rounded-lg" />
-							<div>
-								<h2 className="font-bold">معاينة التقرير</h2>
+						<div className="flex min-w-0 items-center gap-2">
+							<img src="/icon-192.png" alt="" className="size-10 shrink-0 rounded-lg" />
+							<div className="min-w-0">
+								<h2 className="break-words text-lg font-bold text-slate-900">{doc.title}</h2>
 								<p className="text-xs text-slate-600">
-									مستند إداري جاهز للطباعة
+								{snapshot?.source.canExport ? "تتطابق مخرجات التقرير مع المعاينة" : "للعرض فقط ضمن النطاق المسموح"}
 								</p>
 							</div>
 						</div>
-						<div className="flex flex-wrap gap-2">
+						{snapshot?.source.canExport && <div className="flex flex-wrap gap-2">
+							<button type="button" className={button} disabled={exporting}
+								onClick={() => void exportReport("copy")}>
+								<Copy size={15} />نسخ الملخص كنقاط
+							</button>
+							<button type="button" className={button} disabled={exporting}
+								onClick={() => void exportReport("excel")}>
+								<Table2 size={15} />Excel
+							</button>
 							<button
 								className={button}
 								disabled={exporting}
@@ -781,15 +744,14 @@ export function UserUsageReportView({ onBack }: { onBack: () => void }) {
 								<Printer size={15} />
 								معاينة الطباعة
 							</button>
-						</div>
+						</div>}
 					</div>
-					<h2 className="text-xl font-bold text-slate-900">{doc.title}</h2>
-					{doc.subtitle && (
-						<p className="text-sm text-slate-600">{doc.subtitle}</p>
-					)}
-					{doc.blocks.map((block, i) => (
-						<PreviewBlock key={i} block={block} />
-					))}
+					{doc.blocks.map((block, i) => i === 0 && block.t === "meta" ? (
+						<details key={i} className="min-w-0 text-sm text-slate-700">
+							<summary className="min-h-11 cursor-pointer py-2 font-semibold">تفاصيل النطاق ووقت القراءة</summary>
+							<PreviewBlock block={block} />
+						</details>
+					) : <PreviewBlock key={i} block={block} />)}
 				</section>
 			)}
 			{!config.sections.length && (

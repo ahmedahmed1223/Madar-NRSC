@@ -1,6 +1,6 @@
 # خطة تقارير الإدارة والتشغيل في مدار
 
-**حالة الوثيقة** مسودة للتنفيذ بعد [10.6.1](https://github.com/ahmedahmed1223/Madar-NRSC/releases/tag/v10.6.1). طابقت الخطة مع `main` عند `1e20a9d75fceff3a3326cc3f9f1d0f940a383cc9`. لا تضيف هذه الوثيقة تقريرًا إلى النسخة المنشورة. لا تستدعي الخطة بثًا حقيقيًا أو تعديل حسابات أو إعدادات إنتاج.
+**حالة الوثيقة** خطة منقّحة بعد [10.6.1](https://github.com/ahmedahmed1223/Madar-NRSC/releases/tag/v10.6.1). طابقت الخطة مع `main` عند `1e20a9d75fceff3a3326cc3f9f1d0f940a383cc9`. راجع [مصفوفة التنفيذ والقبول في 10.7.0](../../qa/management-reports-pr263.md). لا تستدعي الخطة بثًا حقيقيًا أو تعديل حسابات أو إعدادات إنتاج.
 
 ## النتيجة المطلوبة
 
@@ -81,6 +81,6 @@
 npm test -- tests/shared/userUsageReport.test.ts tests/server/userUsageReport.test.ts tests/server/cgHistory.test.ts tests/server/cgBridge.test.ts tests/client/customReports.test.ts tests/shared/broadcastArchive.test.ts tests/operationalReports.test.ts tests/server/operationalReports.test.ts --maxWorkers=2 --no-color
 ```
 
-أظهرت محاكاة الدالة الحالية فرقين يجب اختبارهما عند التوسعة. يحتوي عداد الدخول على حسابات معطّلة أيضًا، فيلزم حساب نسبة المفعّلين من المجموعة الصحيحة. يرتب تقرير السجلات بحسب `total`، ويحتاج ترتيب الإنجازات إلى `counted`. هذه أدلة على سلوك النسخة الحالية فقط. حالات R-T01 حتى R-T08 بانتظار التنفيذ والقبول.
+أظهرت محاكاة الدالة الحالية فرقين يجب اختبارهما عند التوسعة. يحتوي عداد الدخول على حسابات معطّلة أيضًا، فيلزم حساب نسبة المفعّلين من المجموعة الصحيحة. يرتب تقرير السجلات بحسب `total`، ويحتاج ترتيب الإنجازات إلى `counted`. هذه أدلة على سلوك النسخة الحالية فقط. نتائج R-T01 حتى R-T08 مدرجة في مصفوفة التنفيذ والقبول أعلاه.
 
 وسّع اختبارات Playwright الموجودة في `tests/e2e` لملفات `user-usage-report` و`cg-operation-history` و`custom-reports` و`report-navigation` و`quality-reports` و`midone-analytics`. سجّل الالتزام ونتيجة كل حالة وصور العرض ونتائج فتح الملفات. حدّث دليل المستخدم و«ما الجديد» بعد قبول الوظائف المنفّذة، مع إبقاء التحقق الميداني من الوجهات منفصلًا عن نجاح المحاكاة.

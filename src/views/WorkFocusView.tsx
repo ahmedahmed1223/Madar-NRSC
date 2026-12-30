@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../components/common/UserNameSelect';
 import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { ArrowRight, CalendarDays, ChevronLeft, FileSpreadsheet, Pencil, Plus, Search, Tags } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -292,10 +293,10 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
           </li>)}</ul>
         </div> : confirm === 'CLOSED' && <div className="grid gap-2">
           <p>{topic?.children.length || 0} فروع · {(topic?.totals ?? detail.data.totals).linked} روابط · {overdue} متأخرة دون استثناء موثّق</p>
-          <label>مسؤول المتابعة{overdue ? ' (مطلوب)' : ' (اختياري)'}<select className={field} disabled={busy} required={overdue > 0} value={responsible || ''} onChange={e => setFollowUp(e.target.value)}>
+          <label>مسؤول المتابعة{overdue ? ' (مطلوب)' : ' (اختياري)'}<UserNameSelect className={field} disabled={busy} required={overdue > 0} value={responsible || ''} onChange={e => setFollowUp(e.target.value)}>
             <option value="">اختر مسؤولًا</option>
             {staff.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
-          </select></label>
+          </UserNameSelect></label>
           {overdue > 0 && <label>سبب الإغلاق رغم التأخير<textarea className={field} disabled={busy} required maxLength={1000} value={closureReason} onChange={e => setClosureReason(e.target.value)} /></label>}
           {missingException && <p role="status" className="text-amber-900">اختر مسؤول المتابعة واكتب سبب الإغلاق قبل التأكيد.</p>}
         </div>}

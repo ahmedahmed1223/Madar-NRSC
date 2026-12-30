@@ -5,6 +5,7 @@ import {defineConfig} from 'vite';
 import pkg from './package.json' with { type: 'json' };
 import { offlineAirManifest } from './src/build/offlineAirManifest.ts';
 import { appAssetsManifest } from './src/build/appAssetsManifest.ts';
+import { compactArabicCopy } from './src/build/compactArabicCopy.ts';
 
 // Combine small modules reused by lazy screens without pulling their full
 // dependency trees (including editors) into the offline air shell.
@@ -34,6 +35,7 @@ export default defineConfig(() => {
       },
       react(),
       tailwindcss(),
+      compactArabicCopy(),
       offlineAirManifest(),
       appAssetsManifest(),
     ],

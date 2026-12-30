@@ -499,6 +499,9 @@ export function stamp(collection: CollectionName, data: any, auth: AuthContext, 
       userName: auth.user.fullName,
       userRole: auth.user.role,
       userAvatar: auth.user.avatarUrl,
+      // Historical membership comes only from the authenticated account at the time of the operation.
+      stationId: auth.user.stationId,
+      departmentId: auth.user.departmentId,
       timestamp: now,
     };
   }

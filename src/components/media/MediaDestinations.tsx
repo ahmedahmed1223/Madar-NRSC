@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { useEffect, useRef, useState } from 'react';
 import { appLocale, formatReadingTime } from '../../shared/dateFormat';
@@ -383,11 +384,11 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
             </select>
           </label>}
           {isAdmin && recipientType && <label className="grid gap-1 text-sm">{recipientType === 'user' ? 'الموظف' : 'القسم'}
-            <select className={input} value={recipientId} onChange={event => setRecipientId(event.target.value)}>
+            <UserNameSelect className={input} value={recipientId} onChange={event => setRecipientId(event.target.value)}>
               <option value="">اختر…</option>
               {users.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
               {departments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}
-            </select>
+            </UserNameSelect>
           </label>}
           <label className="grid gap-1 text-sm">كلمات في اسم الملف
             <input className={input} value={watchWords} onChange={event => setWatchWords(event.target.value)} placeholder="اختياري، افصل الكلمات بفاصلة" />

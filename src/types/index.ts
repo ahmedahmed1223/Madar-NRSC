@@ -55,6 +55,8 @@ export interface User {
   managedGroupIds?: string[];
   /** Null/absent inherits the usual station reach; otherwise this is a restrictive per-account ceiling. */
   stationScopeIds?: string[] | null;
+  /** Air commands only. Null inherits the existing rights, an empty list forbids all outputs. */
+  cgAirStationIds?: string[] | null;
   staffId?: string;
   bio?: string;
   lastLogin?: string;
@@ -704,6 +706,9 @@ export interface AuditLog {
   details: string;
   ipAddress?: string;
   stationId?: string;
+  /** Snapshot for historical activity scopes. stationId on CG records is the output destination. */
+  actorStationId?: string;
+  actorDepartmentId?: string;
   cgHistory?: import('../shared/cgHistory').CgHistoryStamp;
   timestamp?: string;
   createdAt?: string;

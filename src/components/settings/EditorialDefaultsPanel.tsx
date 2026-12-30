@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { readinessProfiles, type ReadinessProfile } from '../../shared/editorialReadiness';
 import { newsApprovalLabels, urgentApprovalAllowed } from '../../shared/newsApproval';
 import { RotateCcw, Search, X } from 'lucide-react';
@@ -78,12 +79,11 @@ export function EditorialDefaultsPanel({ stations, members, defaults, baseline, 
       const users = members.filter(user => user.isActive !== false && !user.deletedAt &&
         (!scope || user.stationId === scope) && RbacService.hasPermission(user, 'news.view') &&
         RbacService.hasPermission(user, key === 'deskChiefId' ? 'news.approve' : 'news.breaking_push'));
-      return <select id={id} aria-describedby={described} value={values[key]}
-        className={GENERAL_INPUT} onChange={event => onChange(scope, key, event.target.value)}>
-        <option value="">بلا تصعيد</option>
-        {values[key] && !users.some(user => user.id === values[key]) && <option disabled value={values[key]}>غير متاح لهذه المحطة</option>}
-        {users.map(user => <option key={user.id} value={user.id}>{user.fullName} · {stations.find(s => s.id === user.stationId)?.name ?? 'بلا محطة'}</option>)}
-      </select>;
+      return <SearchableSelect id={id} key={scope + key} label={editorialLabels[key]} aria-describedby={described} value={values[key] || ''}
+        className={GENERAL_INPUT} onChange={value => onChange(scope, key, value)}
+        options={[{ value: '', label: 'بلا تصعيد', fixed: true },
+          ...(values[key] && !users.some(user => user.id === values[key]) ? [{value:values[key],label:'غير متاح لهذه المحطة',disabled:true}] : []),
+          ...users.map(user => ({ value:user.id, label:user.fullName + ' · ' + (stations.find(s => s.id === user.stationId)?.name ?? 'بلا محطة') }))]} />;
     }
     if (key === 'deskBackupMinutes' || key === 'deskChiefMinutes') return <input id={id} aria-describedby={described}
       type="number" min={1} max={120} required step={1} inputMode="numeric" value={values[key] || ''}

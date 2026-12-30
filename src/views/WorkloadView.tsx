@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../components/common/UserNameSelect';
 import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { stationTimeZone } from '../shared/dates';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -122,7 +123,7 @@ export function WorkloadView(props: WorkloadViewProps) {
         <div className={leadsDepartment && canViewReport
           ? 'workspace-actions grid w-full grid-cols-2 gap-1 rounded-xl border border-slate-200/90 bg-slate-100/80 p-1 sm:w-auto sm:flex sm:flex-wrap max-sm:[&>button]:col-span-full'
           : 'workspace-actions flex flex-1 sm:flex-none'}>
-          {leadsDepartment && canViewReport && <div className="contents" role="group" aria-label="نطاق المتابعة">
+          {leadsDepartment && canViewReport && <div className="contents" data-madar-tabs="" role="group" aria-label="نطاق المتابعة">
             <button type="button" className={pill(view === 'DEPARTMENT')} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
             <button type="button" className={pill(view === 'REPORT')} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
           </div>}
@@ -142,7 +143,7 @@ export function WorkloadView(props: WorkloadViewProps) {
       {RbacService.canOpenScreen(currentUser, 'work-log-reports') &&
         <button type="button" className={TOOL} onClick={() => navigateTo.emit('/work-log-reports')}>متابعة سجل العمل وتقاريره</button>}
       <button type="button" className={TOOL} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
-      {leadsDepartment && canViewReport && <div className="flex flex-wrap gap-2" role="group" aria-label="نطاق المتابعة">
+      {leadsDepartment && canViewReport && <div className="flex flex-wrap gap-2" data-madar-tabs="" role="group" aria-label="نطاق المتابعة">
         <button type="button" className={TOOL} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
         <button type="button" className={TOOL} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
       </div>}
@@ -995,11 +996,11 @@ const WorkloadReport: React.FC<WorkloadViewProps & { headerActions?: React.React
           <div className={isClassic ? 'no-print' : 'no-print rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs'}>
             <div role="group" aria-label="تصفية ملف الإنجاز وتصديره" className={FILTER_BAR}>
               {canView && (
-                <select aria-label="الموظف" value={person.id} onChange={(e) => setPersonId(e.target.value)} className={`${isClassic ? SELECT : SELECT_MENU} col-span-full`}>
+                <UserNameSelect aria-label="الموظف" value={person.id} onChange={(e) => setPersonId(e.target.value)} className={`${isClassic ? SELECT : SELECT_MENU} col-span-full`}>
                   {visibleUsers.map((u) => (
                     <option key={u.id} value={u.id}>{u.fullName} — {stationName(stations, u.stationId)}</option>
                   ))}
-                </select>
+                </UserNameSelect>
               )}
               {periodFilter}
               {logFilter}

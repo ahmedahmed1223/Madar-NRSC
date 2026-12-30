@@ -68,7 +68,7 @@ export function FreeStudio({userId,onDirty,onBusy,visible,apply}:Props){
   }
   return <section className="ag-free" aria-label="الوضع الحر">
     <div className="ag-row ag-head">
-      <div role="group" aria-label="المخرج المطلوب" className="ag-switch">
+      <div data-madar-tabs role="group" aria-label="المخرج المطلوب" className="ag-switch">
         <button type="button" disabled={busy} aria-pressed={!image} onClick={()=>setImage(false)}><Clapperboard size={16}/>فيديو متحرك</button>
         <button type="button" disabled={busy} aria-pressed={image} onClick={()=>setImage(true)}><Picture size={16}/>صورة من وصف</button>
       </div>

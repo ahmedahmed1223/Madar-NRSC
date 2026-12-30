@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../components/common/UserNameSelect';
 import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import { handlesSupport, supportRecipient, supportTrack } from '../shared/trackSupport';
@@ -501,9 +502,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                   }
                 }}>
                   <label className="grid gap-1 text-xs font-semibold">إعادة توجيه المساندة
-                    <select required name="destination" defaultValue="" className="min-h-11 rounded-lg border px-2">
+                    <UserNameSelect required name="destination" defaultValue="" className="min-h-11 rounded-lg border px-2">
                       <option value="">اختر زميلاً في المسار</option>{reroute.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
-                    </select>
+                    </UserNameSelect>
                   </label>
                   <button className="min-h-11 px-2 text-xs font-bold text-blue-700">تأكيد إعادة التوجيه</button>
                 </form>}
@@ -515,7 +516,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                     confirmLabel: 'إعادة الإسناد' })) {
                     void changeStatus(r, { addressedToId: person.id, status: 'OPEN' }, 'أُعيد إسناد الطلب وأُشعر المستلم');
                   }
-                }}><label className="grid gap-1 text-xs font-semibold">إعادة إسناد الطلب<select required name="recipient" className="min-h-11 max-w-full rounded-lg border px-2"><option value="">اختر زميلاً بالقسم والمحطة</option>{recipients.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}</select></label><button type="submit" className="min-h-11 px-2 text-xs font-bold text-blue-700">تأكيد الإسناد</button></form>}
+                }}><label className="grid gap-1 text-xs font-semibold">إعادة إسناد الطلب<UserNameSelect required name="recipient" className="min-h-11 max-w-full rounded-lg border px-2"><option value="">اختر زميلاً بالقسم والمحطة</option>{recipients.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}</UserNameSelect></label><button type="submit" className="min-h-11 px-2 text-xs font-bold text-blue-700">تأكيد الإسناد</button></form>}
                 {r.proposedDueAt && !isRequestClosed(r.status) && <div className="flex flex-wrap items-center gap-2 text-xs" aria-label="الموعد البديل">
                   <span>موعد مقترح <time dateTime={r.proposedDueAt}>{when(r.proposedDueAt)}</time></span>
                   {isRequester && <>

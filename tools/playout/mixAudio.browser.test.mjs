@@ -136,6 +136,28 @@ test('operator controls work in Arabic and English, with no implicit commands or
   assert.equal(await page.evaluate(()=>sent.some(c=>c.op==='mic')),false);
 });
 
+test('the engine reports the active sink clock independently of channel delay and DSP',async t=>{
+  const page=await fixture(t);
+  const result=await page.evaluate(async()=>{
+    const {createAudioDesk}=await import('./mixAudio.mjs');
+    const context=new AudioContext({sampleRate:48000});
+    const desk=createAudioDesk(context,{main:context.createGain(),bed:context.createGain(),master:context.createGain()});
+    try {
+      let seconds=.013;
+      Object.defineProperty(context,'outputLatency',{get:()=>seconds});
+      await context.resume();
+      for(let i=0;i<40 && !context.currentTime;i++) await new Promise(r=>setTimeout(r,10));
+      const first=desk.report().outputLatencyMs;
+      await desk.command({type:'audioDesk',op:'channel',id:'main',key:'delay',value:110});
+      seconds=.029;
+      const second=desk.report();
+      await context.suspend();
+      return [first,second.outputLatencyMs,second.latencyMs,desk.report().outputLatencyMs==null];
+    } finally { desk.dispose();await context.close(); }
+  });
+  assert.deepEqual(result,[13,29,0,true]);
+});
+
 test('repeat guest join/leave and delayed mic consent cannot leak an input after STOP',async t=>{
   const page=await fixture(t);
   const result=await page.evaluate(async()=>{

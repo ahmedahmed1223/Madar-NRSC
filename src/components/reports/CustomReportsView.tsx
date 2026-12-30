@@ -363,9 +363,11 @@ function sameResult(a: Result, b: Result) {
 export function CustomReportsView({
 	categories,
 	onBack,
+	onManagement,
 }: {
 	categories: Category[];
 	onBack: () => void;
+	onManagement?: () => void;
 }) {
 	const user = apiService.getCurrentUser();
 	const entry = useSyncExternalStore(
@@ -615,6 +617,7 @@ export function CustomReportsView({
 						حسب صلاحياتك.
 					</p>
 				</div>
+				{onManagement&&<button type="button" className={secondary} onClick={onManagement}>تخصيص تقارير الإدارة والتشغيل</button>}
 				<button type="button" className={secondary} onClick={onBack}>
 					العودة إلى التقارير
 				</button>

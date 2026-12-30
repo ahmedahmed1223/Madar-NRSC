@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { appLocale, displayZoneName } from '../../shared/dateFormat';
 import React, { useMemo, useRef, useState } from 'react';
@@ -246,7 +247,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
             </label>
             <label className="block text-xs font-bold text-slate-700">
               المستخدم / المسؤول
-              <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm">
+              <UserNameSelect value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm">
                 {users
                   .filter((u) => u.isActive !== false)
                   .map((u) => (
@@ -254,7 +255,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
                       {u.fullName} — {u.department}
                     </option>
                   ))}
-              </select>
+              </UserNameSelect>
             </label>
             <label className="block text-xs font-bold text-slate-700">
               الحالة

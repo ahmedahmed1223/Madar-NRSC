@@ -3,7 +3,7 @@ import { Tv } from 'lucide-react';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { bridgePath, type CgConnection, type CgIdentity, type CgIndex, type CgModule, cgModules, useCgQuery } from '../components/cg/cgApi';
-import { CgError, cgButton, cgInput, cgPanel, cgRow } from '../components/cg/CgControls';
+import { CgDestinationContext, CgError, cgButton, cgInput, cgPanel, cgRow } from '../components/cg/CgControls';
 import { CgUrgents } from '../components/cg/CgUrgents';
 import { CgBulletins } from '../components/cg/CgBulletins';
 import { CgTicker } from '../components/cg/CgTicker';
@@ -24,11 +24,22 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const [stationId, setStationId] = useState(() => operator.stationId ?? '');
   const [section, setSection] = useState<Tab>('urgent');
   const [connection, setConnection] = useState<CgConnection>();
-  const station = index.data?.stations.find(item => item.id === stationId && item.configured)
-    ?? index.data?.stations.find(item => item.configured);
+  const configured = index.data?.stations.filter(item => item.configured) ?? [];
+  const station = configured.find(item => item.id === stationId) ??
+    (configured.length === 1 || !index.data?.canAir ? configured[0] : undefined);
   const linked = station?.identityMode === 'linked';
   const identity = useCgQuery<CgIdentity>(station && linked ? bridgePath(station.id, '/identity') : null, 20_000);
   const remote = identity.error ? undefined : identity.data;
+  if (!station && configured.length > 1) return <section className={cgPanel}>
+    <h1 className="text-xl font-bold">إدارة الجرافيك</h1>
+    <label className="grid max-w-md gap-2 text-sm font-semibold">اختر محطة البث
+      <select className={cgInput} value="" onChange={event => setStationId(event.target.value)}>
+        <option disabled value="">حدّد المحطة لفتح أدوات الجرافيك</option>
+        {configured.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+    </label>
+    {legacy}
+  </section>;
   if (!station) return <section className="min-w-0 space-y-3 sm:space-y-4">
     {!legacy && <header><h1 className="text-xl font-bold text-slate-900">إدارة الجرافيك</h1><p className="mt-1 text-xs sm:text-sm text-slate-600">إدارة العواجل والموجز وشريط الأخبار للمحطة.</p></header>}
     {index.pending && <p role="status" className="text-xs font-semibold text-slate-600">جارٍ تحميل إعدادات جسر الجرافيك…</p>}
@@ -86,9 +97,9 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
         <label className={isMidone
           ? 'flex min-w-0 max-w-full max-sm:w-full items-center gap-2 text-xs font-semibold text-slate-200'
           : 'flex min-w-0 max-w-full max-sm:w-full items-center gap-2 text-xs font-semibold text-slate-700'}>
-          <span className="shrink-0">المحطة</span>
-          <select className={selectCls} value={station.id} onChange={event => { setConnection(undefined); setStationId(event.target.value); }}>
-            {index.data?.stations.filter(item => item.configured).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          <span className="shrink-0">{index.data?.canAir ? 'محطة البث' : 'المحطة'}</span>
+          <select aria-label="المحطة" className={selectCls} value={station.id} onChange={event => { setConnection(undefined); setStationId(event.target.value); }}>
+            {configured.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
       </div>
@@ -139,9 +150,11 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
         max-sm:[&_[role=presentation]]:border-s-0 max-sm:[&_[role=presentation]]:ps-0 max-sm:[&_[role=presentation]]:ms-0
         max-sm:[&_[role=tab]]:grow max-sm:[&_[role=tab]]:justify-center" />}
     {!active && !identity.pending && !identity.error && <p className={cgPanel}>لا توجد وحدات متاحة لحسابك في هذه المحطة.</p>}
+    <CgDestinationContext.Provider value={station.name}>
     {active === 'urgent' && <CgUrgents key={station.id} linked={linked} {...panel} />}
     {active === 'bulletins' && <CgBulletins key={station.id} {...panel} />}
     {active === 'ticker' && <CgTicker key={station.id} {...panel} />}
+    </CgDestinationContext.Provider>
     {active === 'history' && <CgOperationHistory key={station.id} stationId={station.id} stationName={station.name} />}
     {active === 'local' && legacy}
   </section>;

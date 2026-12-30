@@ -53,7 +53,7 @@ export function spreadsheetZip(sheets: SpreadsheetSheet[]) {
   zip.file('xl/workbook.xml', declaration + `<workbook xmlns="${spreadsheet}" xmlns:r="${relationship}"><sheets>` +
     sheets.map((sheet, index) => `<sheet name="${xml(sheet.title)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`).join('') + '</sheets></workbook>');
   zip.file('xl/styles.xml', declaration + `<styleSheet xmlns="${spreadsheet}">` +
-    '<fonts count="2"><font><sz val="11"/><color rgb="FF172033"/><name val="Arial"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts>' +
+    '<fonts count="2"><font><sz val="11"/><color rgb="FF172033"/><name val="IBM Plex Sans Arabic"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="IBM Plex Sans Arabic"/></font></fonts>' +
     '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
     '<fill><patternFill patternType="solid"><fgColor rgb="FF1E3A8A"/><bgColor indexed="64"/></patternFill></fill>' +
     '<fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/><bgColor indexed="64"/></patternFill></fill></fills>' +

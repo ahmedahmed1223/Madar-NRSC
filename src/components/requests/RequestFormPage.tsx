@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { newId } from '../../shared/ids';
@@ -240,11 +241,11 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
           </label> : receivingDepartment ? <p className="self-center text-sm">القسم المنفذ: {departmentName(receivingDepartment, departments)}</p>
             : <p role="status" className="self-center text-amber-800">لا يوجد قسم متاح لهذا الاختصاص. راجع إعدادات الأقسام أو اختر محطة أخرى.</p>}
           <label className="grid min-w-0 gap-1 font-semibold sm:col-span-2">المستلم
-            <select aria-label="المستلم" disabled={!receivingDepartment} className="min-h-11 min-w-0 w-full rounded-lg border bg-white px-2" value={recipientId} onChange={event => setRecipientId(event.target.value)}>
+            <UserNameSelect aria-label="المستلم" disabled={!receivingDepartment} className="min-h-11 min-w-0 w-full rounded-lg border bg-white px-2" value={recipientId} onChange={event => setRecipientId(event.target.value)}>
               <option value="">{receivingDepartment ? 'قائمة القسم · يستلمه أحد الزملاء المخوّلين' : 'اختر القسم أولًا'}</option>
               {recipientId && !recipients.some(user => user.id === recipientId) && <option value={recipientId} disabled>المستلم السابق غير متاح</option>}
               {recipients.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
-            </select>
+            </UserNameSelect>
           </label>
           {receivingDepartment && !recipients.length && <p role="status" className="sm:col-span-2 text-slate-600">لا يظهر لك مستلم مؤهل في هذا القسم والمحطة. يمكنك إرسال الطلب إلى قائمة القسم.</p>}
         </fieldset>}
@@ -256,10 +257,10 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
             </select>
           </label>
           <label className="grid gap-1 font-semibold">مدير إعداد المسار المستلم
-            <select required className="min-h-11 w-full rounded-xl border px-2" value={supportManagerId} onChange={e => setSupportManagerId(e.target.value)}>
+            <UserNameSelect required className="min-h-11 w-full rounded-xl border px-2" value={supportManagerId} onChange={e => setSupportManagerId(e.target.value)}>
               <option value="">{managers.length ? 'اختر مدير الإعداد' : 'لا يوجد مدير متاح لهذا المسار ضمن محطاتك'}</option>
               {managers.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
-            </select>
+            </UserNameSelect>
           </label>
           {supportSources.length > 0 && <fieldset className="sm:col-span-2"><legend className="font-semibold">مواد التكليف المطلوبة للمساندة</legend>
             {supportSources.map(asset => <label key={asset.id} className="flex min-h-10 items-center gap-2">
