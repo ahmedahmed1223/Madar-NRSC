@@ -61,7 +61,8 @@ test('an address copied from another account does not restore or initialize its 
 });
 
 test('a delayed save writes just one story and leaves the other draft open', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv');
+  // The test owns the sync response. Do not let a service worker bypass page.route in WebKit.
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
   let releaseSave = () => {};
   try {
     const original = 'حفظ المسودة المؤجل ' + Date.now();

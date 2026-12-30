@@ -3,7 +3,7 @@ import { Check, Monitor, Moon, Sun, Waves } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
 import { useUiStyle } from '../../hooks/useUiStyle';
 import { UI_STYLES, UI_STYLE_OPTIONS } from '../../shared/uiStyle';
-import { reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type ThemePreference } from '../../services/theme';
+import { MOTION_LEVELS, subscribeMotion, motionLevel, setMotionLevel, type MotionLevel, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type ThemePreference } from '../../services/theme';
 
 const OPTIONS: { id: ThemePreference; label: string; hint: string; icon: typeof Sun }[] = [
   { id: 'light', label: 'نهاري', hint: 'خلفية فاتحة', icon: Sun },
@@ -30,7 +30,8 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
   const { mode, preference, broadcast, setPreference } = useTheme();
   const { preference: uiStylePref, organizationStyle, setPreference: setUiStylePref } = useUiStyle();
   const [open, setOpen] = useState(false);
-  const [calm, setCalm] = useState(reducedMotion);
+  const level = React.useSyncExternalStore(subscribeMotion, motionLevel);
+  const calm = level === 'reduced' || level === 'off';
   const [scale, setScale] = useState(textScale);
   const ref = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -67,7 +68,7 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
         {mode === 'dark' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
       </button>
       {open && (
-        <div ref={menu} role="menu" aria-label="المظهر" className="theme-options absolute top-full mt-2 end-0 z-50 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 text-start" onKeyDown={event => {
+        <div ref={menu} role="menu" aria-label="المظهر" className="theme-options max-h-[min(39rem,72dvh)] overflow-y-auto overscroll-contain absolute top-full mt-2 end-0 z-50 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 text-start" onKeyDown={event => {
           // Forward Tab follows the document order. Reverse Tab returns to this menu's trigger.
           if (event.key === 'Escape' || (event.key === 'Tab' && event.shiftKey)) {
             event.preventDefault();
@@ -119,7 +120,6 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
               aria-checked={calm}
               onClick={() => {
                 setReducedMotion(!calm);
-                setCalm(!calm);
               }}
               className={`w-full min-h-11 flex items-center gap-2.5 p-2 rounded-xl text-right ${calm ? 'bg-blue-50' : 'hover:bg-slate-50'}`}
             >
@@ -130,6 +130,15 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
               </span>
               {calm && <Check className="w-4 h-4 text-blue-600 shrink-0" />}
             </button>
+            <div role="group" aria-label="مستوى الحركة" className="grid grid-cols-2 gap-1 px-1 py-1">
+              {Object.entries(MOTION_LEVELS).map(([id, label]) => (
+                <button key={id} type="button" role="menuitemradio" aria-checked={level === id} tabIndex={-1}
+                  className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 aria-checked:border-blue-600 aria-checked:bg-blue-50 aria-checked:text-blue-800 pointer-coarse:min-h-11"
+                  onClick={() => setMotionLevel(id as MotionLevel)}>
+                  {level === id && <Check className="size-3.5" aria-hidden/>}{label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="border-t border-slate-100 mt-1 pt-2 px-2 pb-1" role="group" aria-label="نمط الواجهة">
             <span className="block text-xs font-bold text-slate-700 mb-1.5">نمط الواجهة</span>

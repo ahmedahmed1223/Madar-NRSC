@@ -34,8 +34,18 @@ test('cited streamed and stored replies stay readable, retain exact copy, and fi
       { type: 'delta', text: text.slice(0, 70) }, { type: 'delta', text: text.slice(70) },
       { type: 'complete', webResult },
     ].map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') }));
-    // Clipboard permission is local to the synthetic browser; no external source is opened.
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    // Playwright WebKit has no clipboard permission API. Check the exact payload in that page only.
+    if (browser.browserType().name() === 'webkit') {
+      await page.evaluate(() => {
+        let copied = '';
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+          writeText: async (value: string) => { copied = value; },
+          readText: async () => copied,
+        } });
+      });
+    } else {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    }
     await page.locator('.aiw-launcher').click();
     const dock = page.locator('.aiw-dock');
     await dock.getByRole('button', { name: 'إنشاء محادثة جديدة', exact: true }).click();

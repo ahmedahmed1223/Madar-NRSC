@@ -20,8 +20,9 @@ import { PermissionOverridesSection } from './PermissionOverridesSection';
 import { WorkLogPermissionFields } from './WorkLogPermissionFields';
 import { WorkflowAccessFields } from './WorkflowAccessFields';
 import { sameOverrides } from '../../services/permissionOverrides';
+import { accountAccessConflict } from './accountAccess';
 import { workflowScopeError, type WorkflowDelegations, type WorkflowRoles } from '../../shared/workflowTracks';
-import { User as UserIcon, Mail, Phone, Briefcase, KeyRound, Check, Copy, RefreshCw } from 'lucide-react';
+import { User as UserIcon, Mail, Phone, Briefcase, KeyRound, Check, Copy, RefreshCw, Network } from 'lucide-react';
 import { PasswordFeedback, PasswordVisibilityButton, usePasswordRules } from '../auth/PasswordFields';
 import { copyTextToClipboard } from '../../services/clipboard';
 
@@ -39,6 +40,7 @@ interface UserFormModalProps {
   canSetStationScope?: boolean;
   isOwnAccount?: boolean;
   canEditStation?: boolean;
+  oversight?: { open: () => void; dialog: React.ReactNode };
 }
 
 
@@ -56,6 +58,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   canSetStationScope = false,
   isOwnAccount = false,
   canEditStation = true,
+  oversight,
 }) => {
   const passwordRules = usePasswordRules(isOpen && (!userToEdit || canSetPassword));
   const [fullName, setFullName] = useState('');
@@ -177,10 +180,23 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       canOpenScreen(nav, selectedRole, previewPermission, role === 'SUPER_ADMIN');
   }
   const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  const scopeChanged = !!userToEdit && (stationId !== (userToEdit.stationId || '') ||
+    departmentId !== departmentIdOf(userToEdit) || roleId !== roleIdOf(userToEdit) ||
+    isActive !== (userToEdit.isActive !== false) || stationScopeChanged ||
+    !sameOverrides(customPermissions, userToEdit.customPermissions) ||
+    !sameOverrides(managedStationIds, userToEdit.managedStationIds) ||
+    !sameOverrides(managedGroupIds, userToEdit.managedGroupIds));
+  const staleAccount = !!(isOpen && userToEdit && accountAccessConflict(userToEdit, staff.find(u => u.id === userToEdit.id)));
+  const conflictMessage = 'تغيّر الحساب أو استثناءاته أثناء التحرير. لم تُحفظ تعديلاتك. أعد فتح الحساب لمراجعة التبعية والصلاحيات.';
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || oversight?.dialog) return;
+    // saveUser merges a profile into the latest synchronized row. Never send stale membership with it.
+    if (userToEdit && accountAccessConflict(userToEdit, apiService.getUserById(userToEdit.id))) {
+      setErrors({ overrides: conflictMessage });
+      return;
+    }
     const form = e.currentTarget;
     const values = new FormData(form);
     const submittedPassword = String(values.get('initialPassword') ?? '');
@@ -214,14 +230,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         const current = await apiFetch<SnapshotResponse>(endpoint, { cache: 'no-store' });
         const target = current?.data?.users.find(user => user.id === userToEdit.id);
         if (!current?.data || !target) throw new Error('لم يعد الحساب متاحًا لتعديل الصلاحيات.');
-        const stale = !sameOverrides(target.customPermissions, userToEdit.customPermissions) ||
-          target.role !== userToEdit.role || target.customRoleId !== userToEdit.customRoleId ||
-          target.stationId !== userToEdit.stationId || target.departmentId !== userToEdit.departmentId ||
-          (target.isActive !== false) !== (userToEdit.isActive !== false) ||
-          !sameOverrides(target.managedStationIds, userToEdit.managedStationIds) ||
-          !sameOverrides(target.managedGroupIds, userToEdit.managedGroupIds) ||
-          JSON.stringify(target.stationScopeIds ?? null) !== JSON.stringify(userToEdit.stationScopeIds ?? null);
-        if (stale) throw new ApiError(409, 'تغيّر الحساب أو استثناءاته أثناء التحرير. أعد فتح الحساب وراجع تعديلاتك.');
+        if (accountAccessConflict(userToEdit, target)) throw new ApiError(409, conflictMessage);
         const write: PermissionWrite = { version: current.data.version, kind: 'user', id: target.id, permissions: customPermissions };
         const saved = await apiFetch<SnapshotResponse>(endpoint, { method: 'PUT', json: write });
         if (!saved?.success) throw new Error('تعذر تأكيد حفظ استثناءات الصلاحيات.');
@@ -311,9 +320,20 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
     <FormPage
       isOpen={isOpen}
       onClose={onClose}
+      closeDisabled={!!oversight?.dialog}
       title={userToEdit ? `تعديل حساب ${userToEdit.fullName}` : 'إضافة مستخدم جديد'}
       size="lg"
     >
+      {oversight && userToEdit && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3" dir="rtl">
+        <button type="button" disabled={saving || scopeChanged || staleAccount} onClick={oversight.open} aria-haspopup="dialog"
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-60">
+          <Network aria-hidden size={17}/>الإشراف الوظيفي
+        </button>
+        <p className="min-w-0 flex-1 basis-60 text-xs leading-5 text-slate-700">{staleAccount ? conflictMessage : scopeChanged
+          ? 'احفظ تغييرات التبعية والصلاحيات قبل ضبط الإشراف.'
+          : 'حدّد ما يتابعه هذا الحساب وحده. يُحفظ الإشراف مستقلًا عن بيانات الحساب.'}</p>
+      </div>}
+      {oversight?.dialog}
       <form onSubmit={handleSubmit} className="space-y-5 text-right font-sans" dir="rtl">
         {/* Basic Info Fields */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -727,13 +747,15 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           />
         )}
 
-        {errors.overrides && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">{errors.overrides}</p>}
+        {(staleAccount || errors.overrides) && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">
+          {staleAccount ? conflictMessage : errors.overrides}
+        </p>}
 
         {/* Actions */}
         <div className="flex items-center gap-3 pt-3 border-t border-slate-200">
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || staleAccount}
             className="min-h-11 px-5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-bold rounded-lg transition-colors flex items-center gap-1.5"
           >
             <Check className="w-4 h-4" aria-hidden="true" />

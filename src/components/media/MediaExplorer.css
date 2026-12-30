@@ -1,0 +1,16 @@
+@media screen and (prefers-reduced-motion: no-preference) {
+  :root:not(.reduce-motion, [data-motion='off']) {
+    /* Only the selected control moves. Keep the grid, playhead and hit targets still. */
+    [data-media-layout] > button {
+      transition: background-color var(--motion-tab) var(--workspace-ease), color var(--motion-tab) var(--workspace-ease);
+    }
+
+    [data-media-layout] > button[aria-pressed='true'] > svg {
+      animation: madar-tab-arrive var(--motion-tab) var(--workspace-ease);
+    }
+
+    [data-media-inspector] {
+      animation: madar-reveal-dialog var(--motion-panel) var(--workspace-ease);
+    }
+  }
+}

@@ -67,6 +67,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { useModalFocus } from '../../hooks/useModalFocus';
 import { Badge } from '../common/Badge';
+import { useConfirmedStatusMotion } from '../common/useConfirmedStatusMotion';
 import { CommentThread } from '../comments/CommentThread';
 
 export interface TaskDetailDrawerProps {
@@ -144,6 +145,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   relatedPath,
 }) => {
   const drawerRef = useRef<HTMLDivElement>(null);
+  const { confirmStatus, statusRef } = useConfirmedStatusMotion();
   const [voiceHost, setVoiceHost] = useState<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
@@ -250,10 +252,11 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     setActionError('');
     try {
       const ok = await onSaveTask({ id: task.id, ...patch });
-      if (ok === false) {
+      if (ok === false || (patch.status && ok !== true)) {
         setActionError('لم يؤكد الخادم التعديل. راجع البيانات وحاول مجدداً.');
         return false;
       }
+      if (patch.status) confirmStatus(task.id, currentStatus, normalizeTaskStatus(patch.status), ok);
       if (successMessage) notify({ type: 'success', message: successMessage });
       return true;
     } catch (err: any) {
@@ -486,7 +489,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge variant={statusVariant(currentStatus)} size="sm">
-                  {statusLabel(currentStatus, 'task')}
+                  <span className="inline-block" ref={statusRef(task.id, currentStatus)}>{statusLabel(currentStatus, 'task')}</span>
                 </Badge>
                 <Badge variant={priorityVariant(task.priority)} size="sm">
                   {priorityLabel(task.priority)}

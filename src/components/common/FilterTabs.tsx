@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import { useUiStyle } from '../../hooks/useUiStyle';
+import { ChangingCount } from './ChangingCount';
 
 export type TabTone = 'blue' | 'amber' | 'red' | 'emerald' | 'violet' | 'sky' | 'slate' | 'rose';
 
@@ -125,7 +126,7 @@ export function FilterTabs<K extends string>({
                 {t.tone && <span aria-hidden className={`w-1.5 h-1.5 rounded-full ${on && !isClassic ? 'bg-white' : DOT[tone]}`} />}
                 <span className="min-w-0 [overflow-wrap:anywhere]">{t.label}</span>
                 {t.count !== undefined && (
-                  <span
+                  <ChangingCount value={t.count}
                     className={`min-w-5 px-1.5 py-px rounded-full text-2xs font-bold text-center tabular-nums ${
                       on
                         ? (isClassic ? ACTIVE_COUNT_CLASSIC[tone] : ACTIVE_COUNT_MODERN[tone])
@@ -133,9 +134,7 @@ export function FilterTabs<K extends string>({
                           ? 'text-slate-500'
                           : (isClassic ? 'bg-slate-200/80 text-slate-700' : 'bg-slate-100 text-slate-700')
                     }`}
-                  >
-                    {t.count}
-                  </span>
+                  />
                 )}
               </button>
             );

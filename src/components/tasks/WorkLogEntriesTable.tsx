@@ -6,7 +6,7 @@ import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { confirmDialog } from '../../services/dialogs';
 import { TableColumnFilter } from '../common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../common/SizedTable';
-import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, ClipboardCheck, Eye, Link2, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
 import { appLocale } from '../../shared/dateFormat';
@@ -16,11 +16,12 @@ import type { RecordEntry } from './WorkLogPanel';
 import type { workLogActions } from './workLogActions';
 import { WORK_LOG_ROW_LABELS, WORK_LOG_SEARCH_LIMIT, moveWorkLogMonth, workLogClock, workLogPeriodBounds,
   type WorkLogPage, type WorkLogPageSize, type WorkLogPeriod, type WorkLogSort } from '../../shared/workLogListFilters';
-import { apiFetch } from '../../services/http';
+import { apiFetch, ApiError } from '../../services/http';
 import { WorkLogPagination } from './WorkLogPagination';
 import { WorkLogTimeFields } from './WorkLogTimeFields';
 import { WorkLogDuplicateDialog } from './WorkLogDuplicateDialog';
 import { FilterTabs } from '../common/FilterTabs';
+import { ChangingCount } from '../common/ChangingCount';
 
 type Period = WorkLogPeriod;
 type Kind = 'manual' | 'task' | 'productionCard' | 'cgBulletin' | 'cgDaily';
@@ -57,7 +58,7 @@ const iconAction = 'inline-flex min-h-11 min-w-11 items-center justify-center ro
 const wide = 'hidden px-3 py-3 lg:table-cell';
 const pill = 'inline-block rounded-lg px-2 py-1 text-xs font-semibold';
 
-type WorkLogRows = { items: Row[]; pagination: WorkLogPage; pending: number; hasPhotography: boolean };
+type WorkLogRows = { items: Row[]; pagination: WorkLogPage; pending: number; hasPhotography: boolean; delegated?: boolean };
 type GroupOptions = { departments: { id: string; name: string }[]; employees: { id: string; name: string }[];
   stations: { id: string; name: string }[] };
 const emptyGroups = { departmentId: '', employeeId: '', stationId: '' };
@@ -69,7 +70,7 @@ function subscribeToWorkLogLayout(update: () => void) {
   return () => layout.removeEventListener('change', update);
 }
 
-export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone, reportRange,
+export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone, reportRange, delegated, onScopeChanged,
   originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, onDeleteMany, busy, bulkDisabled, actions, initialEntryId, rights, onDuplicateResolved }: {
   employeeId?: string;
   reportRange?: { from: string; to: string; reset: (all: boolean) => void };
@@ -77,6 +78,8 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   groups?: GroupOptions;
   refreshVersion: number;
   showReviewFilter: boolean;
+  delegated?: boolean;
+  onScopeChanged?: (resetGroups: boolean) => void;
   date: string;
   zone: string;
   onDateChange: (date: string) => void;
@@ -133,16 +136,34 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   listKey.delete('page'); listKey.delete('pageSize');
   const filterKey = listKey.toString();
   const [result, setResult] = useState<{ request: string; filterKey: string; refreshVersion: number; data?: WorkLogRows; error?: string }>();
+  const invalidateScope = useEffectEvent((resetGroups: boolean) => {
+    setResult(undefined);
+    onScopeChanged?.(resetGroups);
+  });
   useEffect(() => {
     if (invalidRange || (!showReviewFilter && !employeeId)) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void apiFetch<WorkLogRows>('/api/v1/work-log/rows?' + request, { signal: controller.signal })
-        .then(data => { if (!controller.signal.aborted) setResult({ request, filterKey, refreshVersion, data }); })
-        .catch(error => { if (!controller.signal.aborted) setResult({ request, filterKey, refreshVersion, error: error instanceof Error ? error.message : 'تعذّر تحميل سجل العمل.' }); });
+        .then(data => {
+          if (controller.signal.aborted) return;
+          if (showReviewFilter && delegated !== undefined && data.delegated !== undefined && delegated !== data.delegated) {
+            invalidateScope(false);
+            return;
+          }
+          setResult({ request, filterKey, refreshVersion, data });
+        })
+        .catch(error => {
+          if (controller.signal.aborted) return;
+          if (showReviewFilter && delegated !== undefined && error instanceof ApiError && error.status === 403) {
+            invalidateScope(['departmentId','stationId','employeeId'].some(key => params.has(key)));
+            return;
+          }
+          setResult({ request, filterKey, refreshVersion, error: error instanceof Error ? error.message : 'تعذّر تحميل سجل العمل.' });
+        });
     }, result?.request === request && result.refreshVersion !== refreshVersion ? 0 : 160);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [request, filterKey, refreshVersion, retry, invalidRange, employeeId, showReviewFilter]);
+  }, [request, filterKey, refreshVersion, retry, invalidRange, employeeId, showReviewFilter, delegated]);
   const canQuery = Boolean(showReviewFilter || employeeId);
   const current = !invalidRange && canQuery && result?.request === request && result.refreshVersion === refreshVersion ? result : undefined;
   const pageData = !invalidRange && canQuery && result?.filterKey === filterKey && result.refreshVersion === refreshVersion ? result.data : undefined;
@@ -203,7 +224,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         {showReviewFilter && pending > 0 && <button type="button" aria-pressed={ownReview}
           className={ownReview ? 'min-h-11 rounded-lg border border-blue-200 bg-blue-50 px-3 font-semibold text-blue-700' : button}
           onClick={() => { resetFilters(true); setStatus('pending'); setOwnReview(true); }}>
-          بانتظار اعتمادك · {count.format(pending)}
+          بانتظار اعتمادك · <ChangingCount className="inline-block" value={count.format(pending)} />
         </button>}
       </div>
       {!initialEntryId && <>

@@ -1,4 +1,5 @@
 import { DurableJobs, type JobLane } from './src/server/durableJobs';
+import { queueHealth, queueProblem } from './src/server/queueHealth';
 import { bindReportWorker, drainReports, reportsPending, stopReportJobs } from './src/server/managementJobs';
 import { DatabaseMaintenanceBusy } from './src/server/databaseMaintenance';
 import { runScheduledWrites } from './src/server/scheduledBusinessWrites';
@@ -108,23 +109,17 @@ async function main() {
     return pending;
   };
   let durableJobs: DurableJobs | undefined;
-  const queueStatus = 'طابور الأعمال (BullMQ)';
+  let queueMonitor: ReturnType<typeof queueHealth> | undefined;
   if (config.backgroundJobQueue === 'bullmq' && db.postgresSchema && config.database.postgresUrl) {
-    registerJob(queueStatus);
-    let warnedAt = 0;
-    const reportQueueError = () => {
-      if (Date.now() - warnedAt < 60_000) return;
-      warnedAt = Date.now();
-      recordJob(queueStatus, new Error('BullMQ unavailable'));
-      logger.warn('BullMQ PostgreSQL job queue unavailable');
-    };
-    const jobs = new DurableJobs(config.database.postgresUrl, db.postgresSchema, reportQueueError);
+    queueMonitor = queueHealth();
+    const jobs = new DurableJobs(config.database.postgresUrl, db.postgresSchema, queueMonitor.failure, queueMonitor.success);
     try {
       await jobs.initialize();
       durableJobs = jobs;
-    } catch {
+    } catch (error) {
+      queueMonitor.failure(error, 'startup', 'producer');
       await jobs.close();
-      reportQueueError();
+      logger.warn('BullMQ producer did not start; periodic work uses the local scheduler');
     }
   }
   const periodicJob = (key: string, name: string, work: () => Promise<unknown>, lane: JobLane = 'services') => {
@@ -137,10 +132,15 @@ async function main() {
     }, lane);
     return () => {
       if (shuttingDown || db.maintenance.paused || db.postgresWriterLost) return Promise.resolve();
-      const pending = durableJobs ? durableJobs.enqueue(key) : run();
-      return pending.catch(() => {
-        recordJob(name, new Error('Background job failed'));
-        logger.warn('periodic job not completed', { job: key });
+      const start = performance.now();
+      const queue = durableJobs;
+      const pending = queue ? queue.enqueue(key) : run();
+      return pending.catch(error => {
+        // Local execution is recorded by trackJob. Enqueue failures have no handler run to record.
+        const diagnostic = queue ? queueProblem(error) : undefined;
+        if (diagnostic) recordJob(name, true, diagnostic.fault);
+        logger.warn('periodic job not completed', { job:key, lane, stage:queue?'producer':'local',
+          elapsedMs: Math.round(performance.now()-start), ...diagnostic });
       });
     };
   };
@@ -320,12 +320,11 @@ async function main() {
   if (durableJobs) {
     try {
       await durableJobs.start();
-      recordJob(queueStatus);
-      logger.info('BullMQ PostgreSQL job queue ready');
-    } catch {
+      logger.info('BullMQ PostgreSQL workers started');
+    } catch (error) {
+      queueMonitor?.failure(error, 'startup', 'worker');
       await durableJobs.close();
       durableJobs = undefined;
-      recordJob(queueStatus, new Error('BullMQ worker unavailable'));
       logger.warn('BullMQ worker did not start; periodic work uses the local scheduler');
     }
   }

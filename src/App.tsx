@@ -51,6 +51,7 @@ import { dataStore } from './services/dataStore';
 import { ENTITY_ID_PATTERN, type CollectionName } from './shared/collections';
 import { screenNeedsCollectionRefresh } from './shared/screenCollections';
 import { registerServiceWorker } from './services/push';
+import { StaffAccessProvider } from './components/layout/StaffAccess';
 import { Sidebar, personalBadgeCounts } from './components/layout/Sidebar';
 import { cardProductionAssignment } from './shared/productionCards';
 import { assignedWorkOnly } from './shared/assignedWork';
@@ -82,7 +83,7 @@ import { PinnedNotesDock } from './components/notes/PinnedNotesDock';
 import { SectionTrashLink } from './components/layout/SectionTrashLink';
 import { SetupWizard } from './components/setup/SetupWizard';
 import { configureDateFormat, onDateFormat } from './shared/dateFormat';
-import { applyColorPalette, applyOrganizationUiStyle, broadcastAppearanceActive, setBroadcastAppearance } from './services/theme';
+import { bindMotionPreference, applyColorPalette, applyOrganizationUiStyle, broadcastAppearanceActive, setBroadcastAppearance } from './services/theme';
 import { resolveOrganizationUiStyle } from './shared/uiStyle';
 import { useUiStyle } from './hooks/useUiStyle';
 import { CloudDownload } from 'lucide-react';
@@ -342,6 +343,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [workspaceDraftId, setWorkspaceDraftId] = useState<string>();
   const [, refreshWorkspaceDrafts] = useState(0);
   const draftDatabase = dataStore.workspaceDatabase(currentUser.id);
+  useLayoutEffect(() => {
+    bindMotionPreference(currentUser.id, draftDatabase);
+    return () => bindMotionPreference();
+  }, [currentUser.id, draftDatabase]);
   const workspaceScope = dataStore.workspaceEntryScope(currentUser.id);
   const workspace = useWorkspaceRecords(currentUser.id, draftDatabase);
   const workspaceLayout = useWorkspaceLayout(currentUser.id, draftDatabase, workspace.records);
@@ -753,9 +758,33 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     setSelectedNewsItem(null);
     setActiveNav('news-editor');
   };
-  const createWorkspaceDraft = (breaking: boolean) => {
+  // Only this mounted news list's own most recent creation is a candidate.
+  // Restored references and explicit "مسودة جديدة" tabs are always independent.
+  const lastListDraft = useRef<{ scope: string; id: string; slot: number } | null>(null);
+  const createWorkspaceDraft = (breaking: boolean, fromList = false) => {
     if (!canUseNewsWorkspace || !draftDatabase) { openNewStory(breaking); return; }
     const refs = getWorkspaceDrafts();
+    const listScope = fromList && !breaking ? dataStore.workspaceEntryScope(currentUser.id) : null;
+    const previous = lastListDraft.current;
+    if (listScope && previous?.scope === listScope) {
+      const { id, slot } = previous;
+      const recordId = `nws-${id}`;
+      // The editor flushes dirty fields on unmount. Any value, including a
+      // body-only or unreadable snapshot, belongs to a separate draft.
+      lastListDraft.current = null;
+      if (refs.some(ref => ref.id === id && ref.slot === slot && !ref.breaking) &&
+          !savingWorkspaceDrafts.current.has(id) && !dataStore.hasPendingWrite('news', recordId) &&
+          !dataStore.confirmedRow('news', recordId)) {
+        let untouched = false;
+        try { untouched = workspaceDraftStorage().getItem(newsDraftKey(currentUser.id, undefined, id)) === null; }
+        catch { /* Unknown state: allocate a new tab instead. */ }
+        if (untouched) {
+          lastListDraft.current = previous;
+          openNewStory(false, id);
+          return;
+        }
+      }
+    }
     const slot = Array.from({ length: MAX_NEWS_WORKSPACE_DRAFTS }, (_, i) => i + 1)
       .find(number => !refs.some(ref => ref.slot === number));
     if (slot === undefined) {
@@ -767,6 +796,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       addToast({ type: 'warning', title: 'تعذّر فتح تبويب مستقل', message: 'لم يسمح المتصفح بحفظ مرجع المسودة. لم تتغير مسوداتك المفتوحة.' });
       return;
     }
+    if (listScope) lastListDraft.current = { scope: listScope, id: draft.id, slot };
     openNewStory(breaking, draft.id);
   };
   const handleCreateNewNewsClick = () => createWorkspaceDraft(false);
@@ -1397,7 +1427,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       categories={categories}
       sources={sources}
       currentUser={currentUser}
-      onCreateNews={handleCreateNewNewsClick}
+      onCreateNews={() => createWorkspaceDraft(false, initialTab === 'ALL')}
       onEditNews={handleEditNewsClick}
       onDeleteNews={handleDeleteNews}
       onUpdateStatus={handleUpdateNewsStatus}
@@ -1437,6 +1467,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         onOpen={openLink} settingsOpen={tickerSettings} setSettingsOpen={setTickerSettings}
         onManageSources={() => openLink('/settings/sources')} />
 
+      <StaffAccessProvider actor={currentUser} reportsOpen={activeNav === 'reports'}>
       <div className="app-body flex flex-1 overflow-hidden relative">
         {/* Main Application Sidebar */}
         <Sidebar
@@ -1532,7 +1563,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {canUseNewsWorkspace && draftDatabase && (activeNav === 'news' || activeNav === 'breaking' ||
               (activeNav === 'news-editor' && !reviewQueueIds.length && !newsSeed)) &&
               (workspaceDrafts.length > 0 || hasLegacyNewsDraft) && (
-              <nav aria-label="مسودات الأخبار المفتوحة" className="mb-3 flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-2">
+              <nav id="news-workspace-drafts" aria-label="مسودات الأخبار المفتوحة" className="mb-3 flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-2">
                 {workspaceDrafts.map(draft => {
                   const active = activeNav === 'news-editor' && draft.id === workspaceDraftId;
                   return <button key={draft.id} type="button" aria-current={active ? 'true' : undefined} disabled={!active && savingWorkspaceDrafts.current.has(draft.id)}
@@ -2059,6 +2090,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         </div>
       </div>
 
+      </StaffAccessProvider>
       <TourHost currentUser={currentUser} offerSlot={tourOfferSlot} />
       {workspaceScope && draftDatabase && assistantAvailable && (
         <div hidden={isMobileSidebarOpen} inert={isMobileSidebarOpen || undefined} className={isMobileSidebarOpen ? 'hidden' : 'contents'}>

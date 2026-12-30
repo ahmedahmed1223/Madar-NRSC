@@ -66,6 +66,7 @@ import type { UnifiedWorkItem, UnifiedWorkSource } from '../services/unifiedWork
 import { BLOCKED_REASON_LIMIT, TaskCategoryBadge, TASK_SORT_OPTIONS, type TaskSort } from '../components/tasks/taskUiHelpers';
 import { RelatedWorkChip } from '../components/tasks/RelatedWorkChip';
 import { Badge } from '../components/common/Badge';
+import { useConfirmedStatusMotion } from '../components/common/useConfirmedStatusMotion';
 import { notify } from '../services/notify';
 import { canFocus } from '../shared/focus';
 
@@ -435,6 +436,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const showTaskPane = splitEnabled && !!selectedTask;
   const moving = useRef(new Set<string>());
   const [movingTasks, setMovingTasks] = useState<ReadonlySet<string>>(new Set());
+  const { confirmStatus, statusRef } = useConfirmedStatusMotion();
 
   const handleOpenAdd = (guided = false, suggested?:string) => {
     setSuggestedAssignee(suggested);
@@ -606,12 +608,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
         notify({ type: 'warning', message: 'تغيّرت المهمة. راجع حالتها الحالية قبل المحاولة مجددًا.' });
         return false;
       }
-      return await onSaveTask({
+      const saved = await onSaveTask({
         id,
         status: newStatus,
         ...(newStatus === 'BLOCKED' ? { blockedReason: reason } : {}),
         ...(noteForDelivery ? { deliveryNote: noteForDelivery } : {}),
-      }) !== false;
+      });
+      confirmStatus(id, normalizeTaskStatus(current.status), normalizeTaskStatus(newStatus), saved);
+      return saved === true;
     } finally {
       moving.current.delete(id);
       setMovingTasks(new Set(moving.current));
@@ -810,6 +814,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
       )}
       {options.length > 1 ? (
         <select
+          ref={statusRef(task.id, current)}
+          style={{ '--count-offset': '0px' } as React.CSSProperties}
           aria-label={`حالة المهمة: ${task.title}`}
           value={current}
           disabled={pending(task)}
@@ -821,7 +827,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       ) : <Badge
         variant={current === 'COMPLETED' ? 'success' : current === 'IN_PROGRESS' ? 'primary' : current === 'BLOCKED' ? 'danger' : current === 'CANCELLED' ? 'default' : 'warning'}
         size="sm"
-      >{statusLabel(current, 'task')}</Badge>}
+      ><span className="inline-block" ref={statusRef(task.id, current)}>{statusLabel(current, 'task')}</span></Badge>}
       {current === 'BLOCKED' && task.blockedReason && <p className="text-xs text-rose-800 [overflow-wrap:anywhere]">سبب التوقف: {task.blockedReason}</p>}
       {current === 'BLOCKED' && (task.blockerOwnerId || task.blockerReviewAt) && <p className="text-xs text-slate-700">
         المتابعة · {userNames.get(task.blockerOwnerId || '') || 'غير محدد'}

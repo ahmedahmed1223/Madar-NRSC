@@ -3,6 +3,11 @@ body:has([data-editorial-focus=true]) .app-shell > .follow-strip {
   display: none;
 }
 
+/* The first local backup can mount this row above the editor after typing has started. */
+#app-main[data-module=news-editor]:has(.midone-news-editor[data-editorial-focus=true]) > #news-workspace-drafts {
+  display: none;
+}
+
 /* Keep the exit control, status and save actions in the news editor. Reclaim
    the outer navigation row for the first lines of copy on smaller screens. */
 @media (max-width: 63.999rem) {

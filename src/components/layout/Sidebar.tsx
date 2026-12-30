@@ -13,7 +13,8 @@ import { apiService } from '../../services/api';
 import React, { useEffect, useRef, useState } from 'react';
 import { SimpleMenuEditor } from './SimpleMenuEditor';
 import { canCreateInfographics, canOpenGraphicsControl, graphicsStudioNavigation } from '../media/graphicsStudioNavigation';
-import { AUTO_GRAPHICS_NAV, GRAPHICS_CONTROL_NAV, GRAPHICS_STUDIO_NAV, GRAPHICS_ROUTES, NAV_SECTIONS, defaultFolded, sectionOfScreen, type NavSectionId } from '../../shared/navigation';
+import { StaffAccess } from './StaffAccess';
+import { STAFF_NAV, AUTO_GRAPHICS_NAV, GRAPHICS_CONTROL_NAV, GRAPHICS_STUDIO_NAV, GRAPHICS_ROUTES, NAV_SECTIONS, defaultFolded, sectionOfScreen, type NavSectionId } from '../../shared/navigation';
 import { useSectionOrder } from '../../hooks/useSectionOrder';
 
 interface NavItem {
@@ -135,7 +136,7 @@ export interface SidebarProps {
   };
 }
 
-const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'studio-apps', 'media-storage', 'media-archive', 'media-projects', ...GRAPHICS_ROUTES, 'help']);
+const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'studio-apps', 'media-storage', 'media-archive', 'media-projects', STAFF_NAV, ...GRAPHICS_ROUTES, 'help']);
 
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
@@ -164,7 +165,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // Determine current active navigation identifier (normalize to lowercase for matching)
   const screen = (activeNav || currentView || 'dashboard').toString().toLowerCase();
   const studio = graphicsStudioNavigation(currentUser);
-  const activeIdentifier = screen === 'media' ? GRAPHICS_ROUTES.find(route => route === 'media/' + focusId) ?? screen : screen;
+  const { allowed: staffAllowed } = React.useContext(StaffAccess);
+  const activeIdentifier = screen === 'reports' && focusId === 'availability' && staffAllowed === true ? STAFF_NAV :
+    screen === 'media' ? GRAPHICS_ROUTES.find(route => route === 'media/' + focusId) ?? screen : screen;
 
   const handleNavigate = (key: string) => {
     if (onSelectNav) {
@@ -231,6 +234,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Hide administration screens the signed-in user cannot use (the server enforces this too).
   const canSeeNav = (id: string) => {
+    if (id === STAFF_NAV) return staffAllowed === true;
     if (id === GRAPHICS_STUDIO_NAV) return !!studio;
     if (id === GRAPHICS_CONTROL_NAV) return canOpenGraphicsControl(currentUser);
     if (id === AUTO_GRAPHICS_NAV) return canCreateInfographics(currentUser);
@@ -316,6 +320,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     'work-log-reports': { id: 'work-log-reports', label: 'متابعة سجل العمل', icon: NotebookPen, badge: null },
     announcements: { id: 'announcements', label: 'التعاميم والإعلانات', icon: Megaphone, badge: null },
     workload: { id: 'workload', label: 'متابعة الفرق والتكليفات', icon: Scale, badge: null },
+    [STAFF_NAV]: { id: STAFF_NAV, label: 'متابعة الموظفين', icon: Users, badge: null },
     reports: { id: 'reports', label: 'التقارير', icon: BarChart3, badge: null },
     trash: { id: 'trash', label: 'سلة المحذوفات', icon: Trash2, badge: null },
     audit: { id: 'audit', label: 'سجل التدقيق', icon: ShieldCheck, badge: null },
@@ -375,7 +380,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       { id: GRAPHICS_STUDIO_NAV, label: isMidone ? 'استوديو القوالب (OGraf)' : studio?.label ?? 'استوديو الجرافيك', icon: Shapes, badge: null },
       { id: GRAPHICS_CONTROL_NAV, label: 'كنترول النشرات', icon: MonitorPlay, badge: null },
       { id: AUTO_GRAPHICS_NAV, label: 'الجرافيك الآلي', icon: ChartNoAxesCombined, badge: null },
-    ] as NavItem[] : NAV_SECTIONS[id].items.map(item => ITEMS[item]).filter(Boolean),
+    ] as NavItem[] : NAV_SECTIONS[id].items.flatMap(item => item === 'reports' ? [ITEMS[STAFF_NAV], ITEMS[item]] : [ITEMS[item]]).filter(Boolean),
   }));
 
   const shortcutKey = navigationModeKey + ':shortcuts-v1';

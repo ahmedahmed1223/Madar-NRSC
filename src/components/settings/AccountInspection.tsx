@@ -1,36 +1,10 @@
-import { useEffect, useId, useMemo, useState } from 'react';
-import { LocateFixed, RotateCw } from 'lucide-react';
-import { apiFetch } from '../../services/http';
+import { useId, useMemo } from 'react';
+import { LocateFixed } from 'lucide-react';
+import { WorkLogCheck } from '../users/WorkLogCheck';
 import { departmentHead } from '../../shared/departments';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { placement, type Directory } from './organizationScope';
 import type { User } from '../../types';
-
-function WorkLogCheck({ managerId, employeeId }: { managerId: string; employeeId: string }) {
-  const [attempt, setAttempt] = useState(0);
-  const [status, setStatus] = useState<string>();
-  useEffect(() => {
-    const controller = new AbortController();
-    const params = new URLSearchParams({ managerId, employeeId });
-    setStatus(undefined);
-    void apiFetch<{ reason: string }>('/api/v1/work-log/scope-check?' + params, { signal: controller.signal, cache: 'no-store' })
-      .then(data => {
-        if (!controller.signal.aborted) setStatus(data?.reason || 'تعذّر التحقق من النطاق.');
-      }).catch(() => {
-        if (!controller.signal.aborted) setStatus('تعذّر التحقق. راجع الاتصال وصلاحية عرض الحسابين ثم أعد الفحص.');
-      });
-    return () => controller.abort();
-  }, [managerId, employeeId, attempt]);
-  return <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2">
-    <div className="min-w-0">
-      <p role="status"><strong>متابعة إنجاز جديد · </strong>{status ?? 'جارٍ الفحص…'}</p>
-      <p className="mt-1 text-xs text-slate-600">تتبع الإنجازات السابقة القسم والمحطة وقت تسجيلها.</p>
-    </div>
-    <button type="button" aria-label="إعادة فحص متابعة الإنجاز" title="إعادة الفحص" disabled={!status}
-      className="inline-grid size-11 shrink-0 place-content-center rounded-lg text-blue-800 hover:bg-blue-50 disabled:opacity-50"
-      onClick={() => setAttempt(value => value + 1)}><RotateCw aria-hidden size={16} /></button>
-  </div>;
-}
 
 export function AccountInspection({ directory, manager, employee, selectManager, selectEmployee, descendants, now,
   changeScope, inTree, canCheck, locate }: {

@@ -609,6 +609,15 @@ html.reduce-motion .animate-spin {
   animation: spin 1.5s linear infinite !important;
 }
 
+html[data-motion="off"] .animate-spin {
+  animation: none !important;
+}
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after {
+  transition: none !important;
+}
+
 /* A flex summary loses the browser's disclosure marker; draw one so it reads as expandable. */
 details > summary.flex::after {
   content: '';

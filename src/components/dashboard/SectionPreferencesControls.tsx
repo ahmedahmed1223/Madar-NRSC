@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { useModalFocus } from '../../hooks/useModalFocus';
 
@@ -39,7 +39,34 @@ export function SectionPreferencesList<K extends string>({ prefix, sections, hid
   prefix: string; sections: readonly PreferenceSection<K>[]; hidden: readonly K[];
   onVisibility: (key: K, visible: boolean) => void; onMove: (key: K, direction: -1 | 1) => void; busy?: boolean; showSingleMove?: boolean;
 }) {
-  return <ul className="divide-y divide-slate-100">
+  const list = useRef<HTMLUListElement>(null);
+  const before = useRef<Map<Element, number> | undefined>(undefined);
+  const order = JSON.stringify(sections.map(section => section.key));
+  const move = (key: K, direction: -1 | 1) => {
+    if (list.current && !list.current.closest('[data-layout="broadcast"]')) {
+      before.current = new Map([...list.current.children].map(row => [row, row.getBoundingClientRect().top]));
+    }
+    onMove(key, direction);
+  };
+  useLayoutEffect(() => {
+    const positions = before.current;
+    before.current = undefined;
+    if (!positions || document.documentElement.classList.contains('reduce-motion') ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const animations: Animation[] = [];
+    for (const [row, y] of positions) {
+      const offset = y - row.getBoundingClientRect().top;
+      // Keep controls at their final hit targets. Move only the labels of the exchanged pair.
+      if (!offset || !row.isConnected) continue;
+      const label = row.firstElementChild;
+      if (!label?.animate) continue;
+      const delta = Math.max(-14, Math.min(14, offset));
+      animations.push(label.animate([{transform: 'translateY(' + delta + 'px)'}, {transform: 'none'}],
+        {duration: document.documentElement.dataset.motion === 'lively' ? 220 : 180, easing: 'ease-out'}));
+    }
+    return () => { for (const animation of animations) animation.cancel(); };
+  }, [order]);
+  return <ul ref={list} className="divide-y divide-slate-100">
     {sections.map((section, index) => {
       const warningId = `${prefix}-warning-${section.key}`;
       return <li key={section.key} className="flex min-w-0 items-center justify-between gap-2 py-2">
@@ -53,9 +80,9 @@ export function SectionPreferencesList<K extends string>({ prefix, sections, hid
         </div>
         {(sections.length > 1 || showSingleMove) && <div className="flex shrink-0 gap-1">
           <button type="button" aria-label={`تقديم ${section.title}`} title={`تقديم ${section.title}`} disabled={busy || index === 0}
-            onClick={() => onMove(section.key, -1)} className={iconButton}><ArrowUp size={16} aria-hidden="true" /></button>
+            onClick={() => move(section.key, -1)} className={iconButton}><ArrowUp size={16} aria-hidden="true" /></button>
           <button type="button" aria-label={`تأخير ${section.title}`} title={`تأخير ${section.title}`} disabled={busy || index === sections.length - 1}
-            onClick={() => onMove(section.key, 1)} className={iconButton}><ArrowDown size={16} aria-hidden="true" /></button>
+            onClick={() => move(section.key, 1)} className={iconButton}><ArrowDown size={16} aria-hidden="true" /></button>
         </div>}
       </li>;
     })}

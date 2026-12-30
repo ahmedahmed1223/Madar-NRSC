@@ -157,6 +157,10 @@
   from { scale: 0.45 1; }
 }
 
+@keyframes madar-count-change {
+  from { translate: 0 var(--count-offset, 2px); opacity: 0.8; }
+}
+
 @keyframes madar-tab-arrive {
   from { translate: 0 2px; opacity: 0.72; }
 }
@@ -165,20 +169,65 @@
   /* Shared surfaces in both styles. Exit immediately so focus and hit targets agree. */
   :root:is([data-ui-style='modern'], [data-ui-style='classic'], [data-ui-style='midone']):not(.reduce-motion, :has(#app-main[data-layout='broadcast'])) {
     --workspace-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --motion-press: 120ms;
+    --motion-tab: 160ms;
+    --motion-panel: 190ms;
+    --motion-drawer: 220ms;
 
+    &[data-motion='lively'] {
+      --count-offset: 4px;
+      --motion-press: 140ms;
+      --motion-tab: 190ms;
+      --motion-panel: 230ms;
+      --motion-drawer: 260ms;
+    }
+
+    .madar-count-changed {
+      animation: madar-count-change var(--motion-panel) var(--workspace-ease);
+    }
+
+    #app-main [data-sortable-item]:focus-visible {
+      outline: 2px solid var(--color-blue-600);
+      outline-offset: -2px;
+    }
+
+    #app-main [data-sortable-item]:not(.dnd-source):focus-within {
+      transition: background-color var(--motion-press) var(--workspace-ease);
+    }
+
+    #dashboard-section-controls, #employee-detail, #staff-scope:not([hidden]),
+    #news-writing-help, #news-editor-metadata:not([hidden]),
+    [data-episode-steps][open] > ol, .aiw-composer-tools-content:not([hidden]), .aiw-message details[open] > ul {
+      animation: madar-reveal-dialog var(--motion-panel) var(--workspace-ease);
+    }
+
+    [data-story-navigation] :is(tr, td) {
+      transition: background-color var(--motion-press) var(--workspace-ease), border-color var(--motion-press) var(--workspace-ease);
+    }
+
+    .aiw-generation-notice, [data-story-navigation] [aria-current=true] > b {
+      animation: madar-tab-arrive var(--motion-tab) var(--workspace-ease);
+    }
+
+    #app-main [data-madar-tabs] > button {
+      transition: background-color var(--motion-tab) var(--workspace-ease), border-color var(--motion-tab) var(--workspace-ease);
+    }
+
+    #workspace-navigation .nav-item[aria-current='page'] > svg,
+    #app-main [data-madar-tabs] > button[aria-pressed=true] > svg:not(.animate-spin),
     #workspace-records button[aria-current='page'] > svg,
     #app-main [role='tab'][aria-selected='true'] > svg:not(.animate-spin) {
-      animation: madar-tab-arrive 150ms var(--workspace-ease);
+      animation: madar-tab-arrive var(--motion-tab) var(--workspace-ease);
     }
 
     .workspace-dialog {
-      animation: madar-reveal-dialog 155ms var(--workspace-ease);
+      animation: madar-reveal-dialog var(--motion-panel) var(--workspace-ease);
     }
 
     @media (width < 64rem) {
       #workspace-navigation[role='dialog'] {
         --drawer-entry: 16px;
-        animation: madar-open-drawer 180ms var(--workspace-ease);
+        animation: madar-open-drawer var(--motion-drawer) var(--workspace-ease);
       }
 
       #workspace-navigation:dir(ltr) {
@@ -188,36 +237,36 @@
 
     @media (hover: hover) and (pointer: fine) {
       #workspace-navigation .nav-item:not([aria-current]) {
-        transition: background-color 120ms var(--workspace-ease);
+        transition: background-color var(--motion-press) var(--workspace-ease);
       }
     }
   }
 
   :root:is([data-ui-style='modern'], [data-ui-style='midone']):not(.reduce-motion, :has(#app-main[data-layout='broadcast'])) {
     .workspace-nav-mode::before {
-      transition: transform 180ms var(--workspace-ease);
+      transition: transform var(--motion-tab) var(--workspace-ease);
     }
 
     .workspace-topbar :is(.workspace-popover, .theme-options) {
-      animation: madar-open-menu 145ms var(--workspace-ease);
+      animation: madar-open-menu var(--motion-tab) var(--workspace-ease);
     }
 
     .workspace-mobile-nav [aria-current] > .absolute {
-      animation: madar-show-destination 165ms var(--workspace-ease);
+      animation: madar-show-destination var(--motion-tab) var(--workspace-ease);
     }
 
     :is(.workspace-actions, .workspace-filters, .workspace-topbar, .workspace-mobile-nav) button:enabled > svg:not(.animate-spin) {
-      transition: scale 160ms var(--workspace-ease);
+      transition: scale var(--motion-press) var(--workspace-ease);
     }
 
     :is(.workspace-actions, .workspace-filters, .workspace-topbar, .workspace-mobile-nav) button:enabled:active > svg:not(.animate-spin) {
       scale: 0.92;
-      transition-duration: 70ms;
+      transition-duration: 100ms;
     }
 
     @media (hover: hover) and (pointer: fine) {
       button.dashboard-metric .lucide-arrow-up-left {
-        transition: translate 160ms var(--workspace-ease);
+        transition: translate var(--motion-tab) var(--workspace-ease);
       }
 
       button.dashboard-metric:hover .lucide-arrow-up-left {

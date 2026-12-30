@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Search } from 'lucide-react';
 import { Modal } from '../common/Modal';
+import { SearchableSelect } from '../common/SearchableSelect';
+import { WorkLogCheck } from './WorkLogCheck';
+import { accountAccessKey } from './accountAccess';
 import { apiService } from '../../services/api';
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
@@ -39,9 +42,11 @@ export function ReportOversightDialog({ actor, users, initialUser, onClose }: {
     if (close) onClose();
     else setChosen(undefined);
   };
-  return <Modal isOpen title="الإشراف الوظيفي" subtitle="صلاحيات التقارير حسب نطاق العمل" maxWidth="4xl" onClose={() => void leave(true)}>
-    {selected ? <Editor key={selected.id} user={selected} users={users} back={() => void leave(false)} close={() => void leave(true)}
+  return <Modal isOpen title="الإشراف الوظيفي" subtitle={selected?.fullName ?? 'صلاحيات التقارير حسب نطاق العمل'} maxWidth="4xl" onClose={() => void leave(true)}>
+    {selected ? <Editor key={selected.id} user={selected} users={users} back={initialUser ? undefined : () => void leave(false)} close={() => void leave(true)}
+      canCheck={RbacService.hasPermission(actor, 'system.settings') && RbacService.hasPermission(actor, 'users.view') && RbacService.canOpenScreen(actor, 'users')}
       saving={saving} setSaving={setSaving} dirty={dirty} setDirty={setDirty} /> :
+      initialUser ? <p role="alert">لم يعد هذا الحساب متاحًا. أغلق النافذة وحدّث قائمة المستخدمين.</p> :
       <div className="space-y-3">
         <label className={legend} htmlFor="oversight-supervisor">اختيار المشرف</label>
         <div className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 focus-within:ring-2 focus-within:ring-blue-600">
@@ -61,17 +66,19 @@ export function ReportOversightDialog({ actor, users, initialUser, onClose }: {
   </Modal>;
 }
 
-function Editor({ user, users, back, close, saving, setSaving, dirty, setDirty }: {
-  user: User; users: User[]; back: () => void; close: () => void; saving: boolean; setSaving: (v: boolean) => void;
+function Editor({ user, users, back, close, saving, setSaving, dirty, setDirty, canCheck }: {
+  user: User; users: User[]; back?: () => void; close: () => void; saving: boolean; setSaving: (v: boolean) => void;
+  canCheck: boolean;
   dirty: boolean; setDirty: (v: boolean) => void;
 }) {
-  const [saved, setSaved] = useState<Saved | null>();
+  const [saved, setSaved] = useState<(Saved & { checkedMembership: string }) | null>();
   const [draft, change] = useState<Draft>();
   const [limited, setLimited] = useState(true);
   const [reload, setReload] = useState(0);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
+  const [employeeId, inspect] = useState('');
   const settings = apiService.getSettings();
   const offices = stationsOf(settings);
   const departments = departmentsOf(settings);
@@ -79,10 +86,12 @@ function Editor({ user, users, back, close, saving, setSaving, dirty, setDirty }
   const departmentId = findDepartmentId(user, departments);
   const department = station && departmentsAtStation(station.id, departments).find(d => d.id === departmentId);
   const member = !!user.isActive && !!department && !!station;
+  const membership = JSON.stringify([member, station?.id, departmentId]);
+  const employee = employeeId && users.find(u => u.id === employeeId && u.isActive && !u.deletedAt);
   const stationLimit = user.stationScopeIds == null ? null : stationScope(offices, user, stationGroupsOf(settings));
   const eligible = offices.filter(s => !stationLimit || stationLimit.has(s.id));
   const load = (record: Saved | null) => {
-    setSaved(record);
+    setSaved(record && { ...record, checkedMembership: membership });
     change({ stations: record?.stations ?? [], departments: record?.departments ?? [], sources: record?.sources ?? [],
       annotate: !!record?.annotate, exportable: !!record?.exportable });
     setLimited(!record || !!record.departments.length);
@@ -97,9 +106,8 @@ function Editor({ user, users, back, close, saving, setSaving, dirty, setDirty }
     return () => controller.abort();
   }, [user.id, reload]);
   const header = <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-    <div><p className="text-base font-bold text-slate-900">{user.fullName}</p>
-      <p className={hint}>التبعية الإدارية · {station?.name || 'بلا محطة'} · {department?.name || 'قسم غير محدد'}</p></div>
-    <button type="button" className={btn} onClick={back} disabled={saving}><ArrowRight size={15} aria-hidden />تغيير المشرف</button>
+    <p className="text-sm font-semibold text-slate-800">التبعية الإدارية · {station?.name || 'بلا محطة'} · {department?.name || 'قسم غير محدد'}</p>
+    {back && <button type="button" className={btn} onClick={back} disabled={saving}><ArrowRight size={15} aria-hidden />تغيير المشرف</button>}
   </div>;
   if (!draft) return <div className="space-y-3">{header}{error ? <><p role="alert">{error}</p>
     <button type="button" className={btn} onClick={() => setReload(i => i + 1)}>إعادة المحاولة</button></> :
@@ -112,7 +120,10 @@ function Editor({ user, users, back, close, saving, setSaving, dirty, setDirty }
   const updated = (patch: Partial<Draft>) => { change({ ...draft, ...patch }); setDirty(true); setMessage(''); setError(''); };
   const removed = (saved?.covered || saved?.sources || []).filter(s => !draft.sources.includes(s));
   const invalid = !member || !chosen.length || !draft.sources.length || (limited && !targetDepartments.length);
-  const active = saved?.enabled && saved.member;
+  // Changes from another administrator can arrive while the draft is still open.
+  // Keep the draft intact and stop using the original membership verdict after a move.
+  const active = saved?.enabled && member && saved.observerDepartment === departmentId &&
+    (saved.checkedMembership !== membership || saved.member);
   const missing = !chosen.length ? 'اختر محطة أو نقطة.' : limited && !targetDepartments.length ? 'اختر قسمًا أو حدّد كل الأقسام.' :
     !draft.sources.length ? 'اختر تقريرًا واحدًا على الأقل.' : '';
   const save = async (enabled: boolean) => {
@@ -137,7 +148,7 @@ function Editor({ user, users, back, close, saving, setSaving, dirty, setDirty }
   const shown = options.filter(d => matchesQuery(filter, d.name, departmentOptionLabel(d, departments, offices, users)));
   return <div className="space-y-4 text-sm">{header}
     {!member && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-amber-900">يتطلّب التفعيل حسابًا نشطًا في قسم ومحطة صالحين. راجع بيانات الحساب أولًا.</p>}
-    {saved?.enabled && !saved.member && <p role="alert">توقّف التفويض السابق لتغيّر العضوية. راجع النطاق قبل حفظه بالقسم الحالي.</p>}
+    {saved?.enabled && member && !active && <p role="alert">توقّف التفويض السابق لتغيّر العضوية. راجع النطاق قبل حفظه بالقسم الحالي.</p>}
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
       <fieldset disabled={saving || !member} className="min-w-0 space-y-3 divide-y divide-slate-200">
         <fieldset><legend className={legend}>المحطات والنقاط</legend>
@@ -170,11 +181,11 @@ function Editor({ user, users, back, close, saving, setSaving, dirty, setDirty }
           <label className={label}><input type="checkbox" checked={draft.annotate} onChange={e => updated({ annotate: e.target.checked })} />إضافة ملاحظات المتابعة</label>
         </fieldset>
       </fieldset>
-      <aside aria-label="معاينة الإشراف" className="min-w-0 space-y-3 self-start break-words rounded-xl bg-slate-50 p-4 text-xs leading-5 text-slate-700 lg:sticky lg:top-0">
+      <aside aria-label="معاينة الإشراف" className="min-w-0 space-y-3 self-start break-words rounded-xl bg-slate-50 p-4 text-xs leading-5 text-slate-700 lg:sticky lg:top-0 lg:has-[details[open]]:static">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className={legend}>معاينة الإشراف</h3>
-          <span className={'rounded-full px-2 py-1 text-xs font-semibold ' + (active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-800')}>
-            {!saved ? 'لم يُضبط' : active ? 'مفعّل' : 'متوقف'}</span>
+          <span className={'rounded-full px-2 py-1 text-xs font-semibold ' + (active && !dirty ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-800')}>
+            {dirty ? 'غير محفوظ' : !saved ? 'لم يُضبط' : active ? 'مفعّل' : 'متوقف'}</span>
         </div>
         <dl className="space-y-2">
           <div><dt className="font-bold">محطات المتابعة</dt><dd>{chosen.map(s => s.name).join('، ') || 'لم تُحدّد'}</dd></div>
@@ -182,15 +193,32 @@ function Editor({ user, users, back, close, saving, setSaving, dirty, setDirty }
           <div><dt className="font-bold">التقارير</dt><dd>{draft.sources.map(s => sourceLabels[s]).join('، ') || 'لم تُحدّد'}</dd></div>
         </dl>
         <p>{draft.exportable ? 'سماح مشروط بالتصدير' : 'دون تصدير'} · {draft.annotate ? 'مع ملاحظات' : 'دون ملاحظات'}</p>
+        {draft.sources.includes('workLog') && <p>متابعة سجل العمل للقراءة. تتطلب قرارات الاعتماد والإرجاع والتصحيح صلاحيات مستقلة.</p>}
+        {canCheck && user.isActive && <details className="border-t border-slate-200 pt-2">
+          <summary className="min-h-11 cursor-pointer py-2 text-sm font-bold text-blue-800">فحص موظف</summary>
+          {dirty || saving ? <p>احفظ التغييرات أولًا ليعكس الفحص نطاق الإشراف الجديد.</p> : <div className="space-y-2">
+            <p>يفحص الخادم صلاحيات هذا الحساب المحفوظة على إنجاز جديد للموظف المختار.</p>
+            <SearchableSelect label="الموظف المراد فحصه" aria-label="الموظف المراد فحصه" value={employeeId} onChange={inspect}
+              className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
+              searchPlaceholder="ابحث بالاسم أو القسم أو الرقم"
+              options={[{ value:'', label:'اختر موظفًا', fixed:true }, ...users.filter(u => u.id !== user.id && u.isActive && !u.deletedAt).map(u=>({
+                value:u.id, label:[u.fullName, offices.find(s=>s.id===u.stationId)?.name, u.staffId].filter(Boolean).join(' · '),
+                keywords:[u.fullNameEn, u.department, departments.find(d=>d.id===u.departmentId)?.name].filter(Boolean).join(' ')
+              }))]} />
+            {employee && <WorkLogCheck reveal key={JSON.stringify([accountAccessKey(user), accountAccessKey(employee), saved?.version])}
+              managerId={user.id} employeeId={employee.id}/>}
+            {employeeId && !employee && <p role="status">لم يعد الموظف المحدّد متاحًا للفحص.</p>}
+          </div>}
+        </details>}
         {removed.length > 0 && <p className="text-amber-900">تبقى التقارير المستبعدة محجوبة حتى إعادة اختيارها · {removed.map(s => sourceLabels[s]).join('، ')}</p>}
         <p className="border-t border-slate-200 pt-2">يسري هذا النطاق بعد الحفظ ضمن أذونات كل مصدر. تبقى التبعية وصلاحيات البث كما هي. إيقاف الإشراف يحجب تقاريره حتى إعادة التفعيل.</p>
       </aside>
     </div>
     <div className="sticky -bottom-4 z-10 flex flex-wrap items-center gap-2 border-t border-slate-200 bg-white py-2 sm:-bottom-6">
       {error && <p role="alert" className="w-full text-rose-700">{error}</p>}
-      {message && <p role="status" className="w-full text-emerald-800">{message}</p>}
+      {message && (!saved?.enabled || active) && <p role="status" className="w-full text-emerald-800">{message}</p>}
       {member && missing && !message && <p className={'w-full ' + hint}>{missing}</p>}
-      <button type="button" disabled={saving || invalid || (!dirty && !!saved?.enabled && saved.member)} onClick={() => void save(true)}
+      <button type="button" disabled={saving || invalid || (!dirty && active)} onClick={() => void save(true)}
         className="min-h-11 rounded-lg bg-blue-700 px-4 font-bold text-white hover:bg-blue-800 disabled:opacity-50">
         {saving ? 'جارٍ الحفظ…' : saved && !saved.enabled ? 'إعادة تفعيل الإشراف' : 'حفظ الإشراف'}</button>
       <button type="button" className={btn} disabled={saving} onClick={close}>{dirty ? 'إلغاء' : 'إغلاق'}</button>

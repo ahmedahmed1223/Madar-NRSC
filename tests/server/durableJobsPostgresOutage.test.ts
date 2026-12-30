@@ -11,7 +11,7 @@ import { Client } from 'pg';
 import { expect, it, vi } from 'vitest';
 import { backgroundJobSchema, DurableJobs } from '../../src/server/durableJobs';
 
-it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queue after crash-stop and a receipt-backed effect after a worker loses its ACK', async () => {
+async function startOwnedCluster() {
   const binaries = await realpath(process.env.MADAR_G05_PG19_BIN!);
   const execute = (name: string, ...args: string[]) => execFileSync(join(binaries, name), args, {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 25_000,
@@ -39,9 +39,6 @@ it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queu
   let started = false;
   let ownedPid: string | undefined;
   let ownerId: string | undefined;
-  let producer: DurableJobs | undefined;
-  let consumer: DurableJobs | undefined;
-  const error = vi.fn();
   async function connect() {
     const db = new Client({ connectionString, connectionTimeoutMillis: 3000, query_timeout: 3000 });
     try { await db.connect(); return db; }
@@ -88,43 +85,119 @@ it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queu
     await writeFile(join(data, 'postgresql.conf'), `\nlisten_addresses = '127.0.0.1'\nport = ${port}\nunix_socket_directories = ''\nio_method = 'sync'\n`, { flag: 'a' });
     await start();
     await sql('CREATE TABLE public.g05_effect (id text PRIMARY KEY)');
-    producer = new DurableJobs(connectionString, workspace, error);
-    await producer.initialize();
-    producer.register('before-outage', async () => { throw Error('The producer must never run work'); });
-    producer.register('during-outage', async () => { throw Error('The producer must never run work'); });
-    const queued = await producer.enqueue('before-outage');
+    return { connectionString, workspace, queueRows, sql, start, stop, connect, dispose };
+  } catch (reason) {
+    await dispose();
+    throw reason;
+  }
+  async function dispose() {
+    await stop('fast');
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+const postgres19 = it.skipIf(!process.env.MADAR_G05_PG19_BIN);
+
+postgres19('recovers a live producer and worker on the same DurableJobs instance after PostgreSQL 19 crash-stop', async () => {
+  const cluster = await startOwnedCluster();
+  const { connectionString, workspace, queueRows, sql } = cluster;
+  const error = vi.fn();
+  const success = vi.fn();
+  let releaseNews!: () => void;
+  let releaseService!: () => void;
+  const holdingNews = new Promise<void>(resolve => { releaseNews = resolve; });
+  const holdingService = new Promise<void>(resolve => { releaseService = resolve; });
+  const jobs = new DurableJobs(connectionString, workspace, error, success);
+  const attempts = vi.fn();
+  const jobRow = async (name: string) => (await queueRows()).find(row => row.name === name);
+  try {
+    await jobs.initialize();
+    // The single newsroom slot keeps the next job durably queued. The other lane
+    // is polling when the database goes away, so this also exercises the worker connection.
+    jobs.register('in-flight', async () => {
+      attempts('in-flight');
+      await holdingNews;
+      await sql("INSERT INTO public.g05_effect VALUES ('in-flight') ON CONFLICT DO NOTHING");
+    }, 'newsroom');
+    jobs.register('before-outage', async () => {
+      attempts('before-outage');
+      await holdingNews;
+      await sql("INSERT INTO public.g05_effect VALUES ('before')");
+    }, 'newsroom');
+    jobs.register('after-outage', async () => {
+      attempts('after-outage');
+      await holdingService;
+      await sql("INSERT INTO public.g05_effect VALUES ('after')");
+    }, 'services');
+    // Include a sibling write in the same producer pool as well as concurrent
+    // requests for each name. A failed submission must not strand its sibling.
+    const unavailable = ['during-outage', 'sibling-during-outage'];
+    for (const name of unavailable) jobs.register(name, async () => { attempts(name); }, 'services');
+    await jobs.start();
+    const running = await jobs.enqueue('in-flight');
+    await expect.poll(() => attempts.mock.calls, { timeout: 8_000 }).toContainEqual(['in-flight']);
+    const queued = await jobs.enqueue('before-outage');
     expect(queued?.id).toBeTruthy();
-    expect(await sql('SELECT * FROM public.g05_effect')).toEqual([]);
+    expect(await jobRow('in-flight')).toMatchObject({ id: running?.id, state: 'active', attempts_started: 1 });
+    expect(await jobRow('before-outage')).toMatchObject({ id: queued?.id, state: 'waiting', attempts_started: 0 });
+    expect(success).toHaveBeenCalledWith('newsroom', 'producer', 'before-outage');
+    expect(success).not.toHaveBeenCalledWith('newsroom', 'worker', 'in-flight');
+    error.mockClear();
+    success.mockClear();
 
-    // Crash-stop only the freshly started PostgreSQL instance; no queue worker has run yet.
-    await stop('immediate');
-    await expect(connect()).rejects.toMatchObject({ code: 'ECONNREFUSED' });
-    await expect(producer.enqueue('during-outage')).rejects.toThrow();
-    await producer.close();
-    producer = undefined;
+    await cluster.stop('immediate');
+    await expect(cluster.connect()).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+    const failed = await Promise.allSettled([...unavailable, ...unavailable].map(name => jobs.enqueue(name)));
+    expect(failed.map(result => result.status)).toEqual(Array(4).fill('rejected'));
+    for (const name of unavailable) expect(error).toHaveBeenCalledWith(expect.anything(), 'services', 'producer', name);
+    await expect.poll(() => error.mock.calls.some(([, lane, stage]) => lane === 'services' && stage === 'worker'),
+      { timeout: 15_000, interval: 100 }).toBe(true);
+    expect(success).not.toHaveBeenCalled();
 
-    await start();
+    // Do not create a replacement DurableJobs, initialize, start, re-register or
+    // enqueue anything to kick the worker. The old waiting job must drain by itself.
+    await cluster.start();
     expect(await sql('SELECT * FROM public.g05_effect')).toEqual([]);
-    expect(await queueRows()).toEqual([{ id: queued?.id, name: 'before-outage', state: 'waiting', attempts_started: 0 }]);
-    consumer = new DurableJobs(connectionString, workspace, error);
-    await consumer.initialize();
-    let oldAttempts = 0;
-    let failedEnqueueAttempts = 0;
-    consumer.register('before-outage', async () => {
-      oldAttempts++;
-      await sql("INSERT INTO public.g05_effect(id) VALUES ('before')");
-    });
-    consumer.register('during-outage', async () => { failedEnqueueAttempts++; });
-    const stillQueued = await consumer.enqueue('before-outage');
-    expect(stillQueued?.id).toBe(queued?.id);
-    await consumer.start();
-    await expect.poll(queueRows, { timeout: 8_000, interval: 100 })
-      .toEqual([{ id: queued?.id, name: 'before-outage', state: 'completed', attempts_started: 1 }]);
-    expect(await sql('SELECT id FROM public.g05_effect ORDER BY id')).toEqual([{ id: 'before' }]);
-    await consumer.close();
-    consumer = undefined;
-    expect(oldAttempts).toBe(1);
-    expect(failedEnqueueAttempts).toBe(0);
+    // The worker may already have picked it up when the first SQL check returns.
+    expect(await jobRow('before-outage')).toMatchObject({ id: queued?.id, state: expect.stringMatching(/^(waiting|active)$/u) });
+    expect(success).not.toHaveBeenCalled();
+    releaseNews();
+    await expect.poll(queueRows, { timeout: 105_000, interval: 500 }).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: queued?.id, state: 'completed', attempts_started: 1 }),
+      expect.objectContaining({ id: running?.id, state: 'completed' }),
+    ]));
+    await expect.poll(() => success.mock.calls, { timeout: 5_000 }).toContainEqual(['newsroom', 'worker', 'before-outage']);
+
+    // Keep the effect blocked until all overlapping producer calls have settled.
+    // The worker success must reflect a committed completion, not reconnection.
+    const burst = await Promise.all(Array.from({ length: 6 }, () => jobs.enqueue('after-outage')));
+    const id = burst[0]?.id;
+    expect(id).toBeTruthy();
+    expect(new Set(burst.map(job => job?.id))).toEqual(new Set([id]));
+    expect(success).toHaveBeenCalledWith('services', 'producer', 'after-outage');
+    await expect.poll(() => attempts.mock.calls, { timeout: 60_000 }).toContainEqual(['after-outage']);
+    expect(success).not.toHaveBeenCalledWith('services', 'worker', 'after-outage');
+    releaseService();
+    await expect.poll(() => jobRow('after-outage'), { timeout: 30_000, interval: 100 })
+      .toMatchObject({ id, state: 'completed', attempts_started: 1 });
+    await expect.poll(() => success.mock.calls, { timeout: 5_000 }).toContainEqual(['services', 'worker', 'after-outage']);
+    expect(attempts.mock.calls.filter(([name]) => name === 'before-outage')).toHaveLength(1);
+    expect(attempts.mock.calls.filter(([name]) => name === 'after-outage')).toHaveLength(1);
+    for (const name of unavailable) expect(attempts).not.toHaveBeenCalledWith(name);
+    expect(await queueRows()).toHaveLength(3);
+    expect(await sql('SELECT id FROM public.g05_effect ORDER BY id')).toEqual([{ id: 'after' }, { id: 'before' }, { id: 'in-flight' }]);
+  } finally {
+    releaseNews();
+    releaseService();
+    try { await jobs.close(); }
+    finally { await cluster.dispose(); }
+  }
+}, 230_000);
+
+postgres19('replays an abandoned job without repeating its receipted effect when a worker loses its ACK', async () => {
+  const cluster = await startOwnedCluster();
+  const { connectionString, workspace, sql, queueRows } = cluster;
+  try {
     // New claim, committed SQL effect, dead worker before the queue can acknowledge.
     // This receipt models an idempotent handler, not an exactly-once queue.
     await sql(`CREATE TABLE public.g05_receipt (key text PRIMARY KEY);
@@ -197,8 +270,6 @@ it.skipIf(!process.env.MADAR_G05_PG19_BIN)('recovers an owned PostgreSQL 19 queu
     } finally { await terminate(first); }
 
   } finally {
-    await Promise.allSettled([consumer?.close(), producer?.close()]);
-    await stop('fast');
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await cluster.dispose();
   }
 }, 150_000);

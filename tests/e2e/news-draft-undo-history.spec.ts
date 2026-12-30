@@ -74,7 +74,8 @@ test('news history preserves unsaved typing and loads a clean prior draft withou
 
 for (const width of [390, 1440]) {
   test(`discards history after close and denied reload at ${width}px`, async ({ browser }) => {
-    const writer = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width, height: 900 } });
+    // Exercise the explicit denied response below, including in WebKit.
+    const writer = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width, height: 900 }, serviceWorkers: 'block' });
     const { page } = writer;
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });

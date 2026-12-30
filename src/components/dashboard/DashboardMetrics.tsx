@@ -1,6 +1,7 @@
 import { ArrowUpLeft, ChartNoAxesColumn } from 'lucide-react';
 import { MetricSparkline } from '../reports/AnalyticCharts';
 import { useUiStyle } from '../../hooks/useUiStyle';
+import { ChangingCount } from '../common/ChangingCount';
 
 interface DashboardMetric {
   label: string;
@@ -40,7 +41,7 @@ export function DashboardMetrics({ label, metrics }: { label: string; metrics: D
                   </span>}
                   {metric.onSelect && <ArrowUpLeft className="mt-0.5 size-3.5 shrink-0 text-blue-700" aria-hidden="true" />}
                 </span>
-                <span className={`midone-dashboard-metric-value mt-1 block font-mono text-2xl ${isClassic ? 'font-semibold' : 'font-bold'} tabular-nums leading-tight ${metric.tone}`}>{metric.value}</span>
+                <ChangingCount className={`midone-dashboard-metric-value mt-1 block font-mono text-2xl ${isClassic ? 'font-semibold' : 'font-bold'} tabular-nums leading-tight ${metric.tone}`} value={metric.value} />
                 {style === 'midone' && <span className="midone-dashboard-metric-name text-sm font-bold text-slate-800">{metric.label}</span>}
                 {style === 'midone' && metric.trend?.some(value => value != null && value !== 0) && metric.trendLabel && <MetricSparkline values={metric.trend} label={metric.trendLabel} />}
                 <span className="midone-dashboard-metric-note mt-1 block text-2xs leading-relaxed text-slate-600">{metric.note}</span>

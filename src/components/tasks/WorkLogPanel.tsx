@@ -15,6 +15,7 @@ import { WorkLogReportPeriod } from './WorkLogReportPeriod';
 import { WorkLogFormFields, prefillWorkLogFields } from './WorkLogFormFields';
 import { departmentsOf } from '../../shared/departments';
 import { WorkLogEntriesTable } from './WorkLogEntriesTable';
+import { ChangingCount } from '../common/ChangingCount';
 import { workLogActions } from './workLogActions';
 import { confirmDialog } from '../../services/dialogs';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
@@ -29,7 +30,7 @@ import { WorkLogReportResults } from './WorkLogReportResults';
 import { ChildAchievementsPanel } from './ChildAchievementsPanel';
 import { useLiveData } from '../../hooks/useLiveData';
 import { PersonalWorkLogReport } from './PersonalWorkLogReport';
-import { apiFetch } from '../../services/http';
+import { apiFetch, ApiError } from '../../services/http';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
@@ -55,7 +56,7 @@ type EditableEntry = WorkLogDraftEntry & { key: number };
 export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; departmentId?: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
   status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; referenceListLabels?: Record<string, Record<string, string>>; supervisorName?: string; note?: string; own: boolean; canReview?: boolean; canApprove?: boolean; canReturn?: boolean; canChange?: boolean; canCorrect?: boolean; version?: number;
   canDeleteDuplicate?: boolean; canReturnDuplicate?: boolean };
-export type Data = { canReport: boolean; canExport?: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
+export type Data = { canReport: boolean; delegated?: boolean; canViewAssignments?: boolean; canExport?: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
   reportEmployees: { employeeId: string; name: string }[];
   reportStations?: { id: string; name: string }[];
   reportTemplates?: WorkLogReportTemplate[];
@@ -66,7 +67,7 @@ export function request<T>(path = '', body?: unknown, method = 'POST') {
 }
 
 function keepReportChoices(previous: Data | null, next: Data, query: string): Data {
-  if (!previous || !next.canReport || !new URLSearchParams(query).has('fieldId')) return next;
+  if (!previous || previous.delegated || next.delegated || !next.canReport || !new URLSearchParams(query).has('fieldId')) return next;
   const departments = new Set(next.reportDepartments.map(department => department.departmentId));
   const templates = new Map<string, WorkLogReportTemplate>();
   for (const template of [...(previous.reportTemplates ?? []), ...(next.reportTemplates ?? [])]) {
@@ -101,7 +102,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const initialEntryId = todayReport ? null : target;
   const [tab, setTab] = useState<WorkLogTab>(todayReport ? 'report' : 'primary');
   const [showAssignments, setShowAssignments] = useState(false);
-  const [data, setData] = useState<Data | null>(null);
+  const [snapshot, setData] = useState<Data | null>(null);
   const [delegated, setDelegated] = useState(false);
   const [selectedRecipient, setRecipient] = useState<{ employee: WorkLogRecipient; config: Config; scope: string | null } | null>(null);
   const recipient = selectedRecipient?.scope === recipientScope ? selectedRecipient : null;
@@ -116,6 +117,12 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
+  // A report delegation does not grant entry, review or task-management rights.
+  const data = reportOnly && (loadError || (!isOnline && snapshot?.delegated)) ? null : snapshot;
+  const scopedReport = reportOnly && data?.delegated === true;
+  const canViewAssignments = reportOnly && data?.canReport &&
+    (data.canViewAssignments === true || (!scopedReport && data.canViewAssignments !== false));
+  const canExport = rights.export && data?.canExport === true && (!scopedReport || can('reports.export'));
   const [period, setPeriod] = useState<WorkLogPeriod>('week');
   // A deep link shares this panel with the team report. The rows request
   // drops dates for a single entry, but returning to the report needs them.
@@ -146,6 +153,25 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     setData(previous => sameScope ? keepReportChoices(previous, value, query) : value);
     setLoadedQuery(query);
   };
+  const clearReportScope = () => {
+    if (!reportOnly) return;
+    setData(null);
+    setEditing(undefined);
+    setShowAssignments(false);
+    setNotes({});
+    setReviewFields({});
+    setLoadedQuery(undefined);
+  };
+  const resetDeniedFilter = (failure: unknown) => {
+    if (!reportOnly || !(failure instanceof ApiError) || failure.status !== 403 ||
+      !['stationId','departmentId','employeeId'].some(key => appliedParams.has(key))) return false;
+    // Retry only once with the same dates and no stale organizational filters.
+    setReportFilter({ ...initialReportFilter, ...range });
+    setAppliedReport(new URLSearchParams(Object.entries(range).filter(([, value]) => !!value)).toString());
+    setLoadError('');
+    setMessage('تغيّر نطاق المتابعة. أُعيد ضبط الفلاتر مع الاحتفاظ بالفترة المختارة.');
+    return true;
+  };
   const refresh = async () => {
     setRefreshVersion(value => value + 1);
     const generation = reportGeneration.current;
@@ -154,7 +180,11 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       const next = await request<Data>(dataQuery);
       applyReportData(next, dataQuery, generation, requestId);
     } catch (failure) {
-      if (isCurrentReport(dataQuery, generation, requestId)) throw failure;
+      if (isCurrentReport(dataQuery, generation, requestId)) {
+        clearReportScope();
+        if (resetDeniedFilter(failure)) return;
+        throw failure;
+      }
     }
   };
   useEffect(() => {
@@ -164,6 +194,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     const invalidateReport = () => {
       if (!reportOnly) return;
       reportGeneration.current++;
+      // Keep the ordinary manager's open row and review draft across reconnects.
+      setData(current => current?.delegated ? null : current);
       setLoadedQuery(undefined);
       setLoadError('');
     };
@@ -172,7 +204,12 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       const requestId = ++reportRequest.current;
       void request<Data>(dataQuery)
         .then(value => { if (active) applyReportData(value, dataQuery, generation, requestId); })
-        .catch(err => { if (active && isCurrentReport(dataQuery, generation, requestId)) setLoadError(err.message); });
+        .catch(err => {
+          if (active && isCurrentReport(dataQuery, generation, requestId)) {
+            clearReportScope();
+            if (!resetDeniedFilter(err)) setLoadError(err.message);
+          }
+        });
     };
     update();
     if (reportOnly) window.addEventListener('offline', invalidateReport);
@@ -181,7 +218,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         event.collections.some(collection => collection === 'users' || collection === 'roles' || collection === 'settings')));
       if (!scopeChanged && (event.type !== 'data-changed' || !event.collections.some(collection =>
         collection === 'notifications' || collection === 'users' || collection === 'settings' || (reportOnly && collection === 'tasks')))) return;
-      if (scopeChanged) invalidateReport();
+      if (scopeChanged) { invalidateReport(); clearReportScope(); }
       window.clearTimeout(timer);
       timer = window.setTimeout(() => { setRefreshVersion(value => value + 1); update(); }, 250);
     });
@@ -208,7 +245,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   };
   const configuration = delegated ? recipient?.config : data?.configuration;
   const templates = configuration?.templates ?? [];
-  const canDelegate = data?.canRecordForOthers ?? data?.canReport;
+  const canDelegate = data?.canRecordForOthers ?? (!data?.delegated && data?.canReport);
   const beneficiary = delegated ? recipient?.employee.id : account?.id;
   const draftStatus = useFormDraft(
     'work-log:' + account?.id + ':' + beneficiary, Boolean(!reportOnly && account?.id && beneficiary && configuration),
@@ -321,6 +358,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     setEntries(current => current.filter(item => item.key !== entry.key));
   };
   const originalPath = (source: CompletedWorkLogItem['source']) => {
+    if (scopedReport && !canViewAssignments) return undefined;
     if (taskScreen && (source.kind === 'task' || source.kind === 'cgBulletin' || source.kind === 'cgDaily')) {
       return '/tasks/' + encodeURIComponent(source.id);
     }
@@ -333,6 +371,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     else navigateTo.emit(path);
   };
   const linkedWork = (entry: RecordEntry) => {
+    if (scopedReport && !canViewAssignments) return undefined;
     const source = entry.source;
     if (source?.kind === 'task' && taskScreen) {
       return { path: '/tasks/' + encodeURIComponent(source.id), label: 'فتح المهمة المرتبطة' };
@@ -349,7 +388,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     return <div className="grid min-w-0 gap-3">
     <p className="font-semibold">{entry.templateSnapshot?.title}</p>
     {reportOnly && entry.departmentId && <p className="text-sm text-slate-600">القسم المسجّل · {recordedDepartment ? labelDepartment(recordedDepartment) : 'قسم سابق'}</p>}
-    <WorkFocusRecordLinks kind="workLogEntries" recordId={entry.id} />
+    {!scopedReport && <WorkFocusRecordLinks kind="workLogEntries" recordId={entry.id} />}
     <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {(entry.templateSnapshot?.fields ?? []).filter(field => workLogFieldVisible(field, entry.values) && (!field.managerOnly || entry.values[field.id] !== undefined)).map(field => {
         const value = entry.values[field.id];
@@ -415,7 +454,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     if (errors.size) setError([...errors].slice(0, 3).join(' · '));
     return 'تأكّد حذف ' + confirmed + ' من أصل ' + selected.length + ' في سجل العمل.';
   }, 'حُذفت الإنجازات المحددة.');
-  const records = data && (!reportOnly || data.canReport) && <WorkLogEntriesTable key={reportOnly ? 'reports' : tab} employeeId={beneficiary} refreshVersion={refreshVersion} initialEntryId={initialEntryId}
+  const records = data && (!reportOnly || data.canReport) && <WorkLogEntriesTable key={reportOnly ? (scopedReport ? 'delegated-reports' : 'reports') : tab} employeeId={beneficiary} refreshVersion={refreshVersion} initialEntryId={initialEntryId}
       reportRange={reportOnly && !initialEntryId ? { ...range, reset: all => applyReportPeriod(all ? 'all' : 'week', today) } : undefined}
       groups={reportOnly ? {
         departments: data.reportDepartments.map(department => ({ id: department.departmentId, name: department.name })),
@@ -423,6 +462,13 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         stations: data.reportStations ?? [],
       } : undefined}
       showReviewFilter={reportOnly} date={listingDate} onDateChange={setListingDate} zone={zone} originalPath={originalPath}
+      delegated={reportOnly ? scopedReport : undefined}
+      onScopeChanged={resetGroups => {
+        clearReportScope();
+        if (!resetGroups) { setLoadError('تغيّر نطاق متابعة سجل العمل. أعد التحقق من الصلاحيات.'); return; }
+        setMessage('تغيّر نطاق المتابعة. أُعيد ضبط فلاتر القائمة.');
+        void refresh().catch(() => setLoadError('تعذّر تحديث نطاق متابعة سجل العمل.'));
+      }}
       onOpenLink={open} linkedWork={linkedWork} renderDetails={renderDetails} rights={rights}
       onDuplicateResolved={success => {
         setError(''); setMessage(success);
@@ -448,7 +494,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   return <section data-midone-daily="work-log" dir="rtl" className="grid min-w-0 gap-3 text-sm" aria-labelledby="work-log-title">
     <header className="workspace-heading workspace-actions flex min-w-0 flex-wrap items-center gap-2">
       <h1 id="work-log-title" className="me-auto text-xl font-bold text-slate-900">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
-      {!isClassic && reportOnly && !initialEntryId && data?.canReport && account && isOnline && (
+      {!isClassic && canViewAssignments && !initialEntryId && account && isOnline && (
         <button type="button"
           className={button + ' inline-flex min-h-11 items-center gap-1.5 bg-white text-slate-700 hover:bg-slate-50 aria-expanded:border-blue-600 aria-expanded:bg-blue-50 aria-expanded:text-blue-800'}
           aria-expanded={showAssignments}
@@ -457,13 +503,13 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           <span className="hidden sm:inline">{showAssignments ? 'إخفاء أعمال الفريق' : 'عرض مهام وتكليفات الفريق'}</span>
         </button>
       )}
-      {!isClassic && reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && (
+      {!isClassic && canViewAssignments && !scopedReport && RbacService.canOpenScreen(account, 'workload') && (
         <button type="button" className={button + ' min-h-11 bg-white text-slate-700 hover:bg-slate-50'}
           onClick={() => navigateTo.emit('/workload')}><span className="sm:hidden">المتابعة</span><span className="hidden sm:inline">متابعة المهام والتكليفات</span></button>
       )}
       {reportOnly && !initialEntryId && data?.canReport && <a href="#work-log-analysis" aria-label="الرسوم البيانية والتقرير"
         className={button + (isClassic ? ' inline-flex min-h-11 items-center text-blue-800' : ' inline-flex min-h-11 items-center border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100')}><span className="sm:hidden">التقرير</span><span className="hidden sm:inline">الرسوم البيانية والتقرير</span></a>}
-      {!initialEntryId && rights.view && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
+      {!initialEntryId && (!reportOnly || (data?.canReport && !scopedReport)) && rights.view && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
         canApprove={rights.approve && can('workLog.approve_child')} canEdit={rights.correct && can('workLog.edit_child')}
         canReturn={rights.return && can('workLog.return_child')} online={isOnline} />}
       {!reportOnly && onOpenOffline && <button type="button" className={button + ' inline-flex min-h-11 items-center gap-2 text-xs text-slate-700 hover:bg-slate-50 sm:text-sm'} onClick={onOpenOffline}><WifiOff size={16} aria-hidden="true" />سجل العمل دون اتصال</button>}
@@ -480,16 +526,21 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         )}
       </div>
     )}
-    {!isOnline && <p role="status" className="text-xs text-amber-900">يمكنك متابعة المسودة على الجهاز. افتح «سجل العمل دون اتصال» لإدخال إنجاز يُرسل عند عودة الاتصال.</p>}
+    {!isOnline && <p role="status" className="text-xs text-amber-900">{reportOnly ? 'اتصل بالإنترنت للتحقق من نطاق المتابعة وعرض سجلات الفريق.' : 'يمكنك متابعة المسودة على الجهاز. افتح «سجل العمل دون اتصال» لإدخال إنجاز يُرسل عند عودة الاتصال.'}</p>}
+    {scopedReport && data?.canReport && <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-700">
+      <strong className="text-slate-900">نطاق الإشراف الوظيفي</strong>
+      <span>تظهر سجلات المحطات والأقسام المفوّضة لك فقط. تحتاج المراجعة إلى صلاحية مستقلة.</span>
+      <span className="font-semibold">{canExport ? 'التصدير متاح' : 'التصدير غير متاح'}</span>
+    </p>}
     {message && <p role="status">{message}</p>}
-    {isOnline && !data && !loadError && <SkeletonRows showLabel label="جارٍ تحميل سجل العمل…" variant={reportOnly ? 'cards' : 'list'} />}
-    {isClassic && reportOnly && !initialEntryId && data?.canReport && account && isOnline && <section className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs sm:p-4">
+    {isOnline && !data && !loadError && <SkeletonRows showLabel label={reportOnly ? 'جارٍ تحديث التقرير…' : 'جارٍ تحميل سجل العمل…'} variant={reportOnly ? 'cards' : 'list'} />}
+    {isClassic && canViewAssignments && !initialEntryId && account && isOnline && <section className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs sm:p-4">
       <button type="button" className={button + ' min-h-11'} aria-expanded={showAssignments}
         onClick={() => setShowAssignments(previous => !previous)}>{showAssignments ? 'إخفاء أعمال الفريق' : 'عرض مهام وتكليفات الفريق'}</button>
       {showAssignments && <DepartmentWorkPanel key={account.id} currentUser={account} view="team"
         onOpen={({ nav, id }) => open('/' + nav + '/' + encodeURIComponent(id))} />}
     </section>}
-    {!isClassic && reportOnly && !initialEntryId && data?.canReport && account && isOnline && showAssignments && (
+    {!isClassic && canViewAssignments && !initialEntryId && account && isOnline && showAssignments && (
       <section aria-label="مهام وتكليفات الفريق" className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
         <DepartmentWorkPanel key={account.id} currentUser={account} view="team"
           onOpen={({ nav, id }) => open('/' + nav + '/' + encodeURIComponent(id))} />
@@ -508,7 +559,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
               <ClipboardList className="h-4 w-4" />
             </span>
           </dt>
-          <dd className="font-mono text-2xl font-bold text-slate-900 tabular-nums">{data.report.totals.total}</dd>
+          <dd className="font-mono text-2xl font-bold text-slate-900 tabular-nums"><ChangingCount value={data.report.totals.total} className="inline-block" /></dd>
           <dd className="text-2xs text-slate-600 truncate">مُحتسب: {data.report.totals.counted}</dd>
         </div>
         <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
@@ -518,7 +569,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
               <CheckCircle2 className="h-4 w-4" />
             </span>
           </dt>
-          <dd className="font-mono text-2xl font-bold text-emerald-700 tabular-nums">{data.report.totals.approved + data.report.totals.recorded}</dd>
+          <dd className="font-mono text-2xl font-bold text-emerald-700 tabular-nums"><ChangingCount value={data.report.totals.approved + data.report.totals.recorded} className="inline-block" /></dd>
           <dd className="text-2xs text-slate-600 truncate">معتمد: {data.report.totals.approved} · مسجّل: {data.report.totals.recorded}</dd>
         </div>
         <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
@@ -528,7 +579,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
               <Clock className="h-4 w-4" />
             </span>
           </dt>
-          <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.pending > 0 ? 'text-amber-700' : 'text-slate-900'}`}>{data.report.totals.pending}</dd>
+          <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.pending > 0 ? 'text-amber-700' : 'text-slate-900'}`}><ChangingCount value={data.report.totals.pending} className="inline-block" /></dd>
           <dd className="text-2xs text-slate-600 truncate">{data.report.departments.length} قسم في النطاق</dd>
         </div>
         <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
@@ -538,7 +589,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
               <RotateCcw className="h-4 w-4" />
             </span>
           </dt>
-          <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.returned > 0 ? 'text-rose-700' : 'text-slate-900'}`}>{data.report.totals.returned}</dd>
+          <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.returned > 0 ? 'text-rose-700' : 'text-slate-900'}`}><ChangingCount value={data.report.totals.returned} className="inline-block" /></dd>
           <dd className="text-2xs text-slate-600 truncate">{data.report.employees.length} موظف · {data.report.departments.length} قسم</dd>
         </div>
       </dl>
@@ -638,7 +689,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           : records}
       </> : <PersonalWorkLogReport initialPeriod={todayReport ? 'today' : 'week'} />}
     </WorkLogTabs>}
-    {editing && (!reportOnly || !editing.canCorrect || rights.correct) && <WorkLogEntryEditor key={editing.id} entry={editing} manage={reportOnly && editing.canCorrect} onClose={() => setEditing(undefined)}
+    {editing && (!reportOnly || (data?.canReport && (!editing.canCorrect || rights.correct))) && <WorkLogEntryEditor key={editing.id} entry={editing} manage={reportOnly && editing.canCorrect} onClose={() => setEditing(undefined)}
       onSave={async (values, correction) => {
         const path = '/entries/' + encodeURIComponent(editing.id);
         const result = await request<{ pending?: boolean; departmentName?: string }>(path + (correction ? '/correction' : ''),
@@ -653,10 +704,10 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         }
         try { await refresh(); } catch (err) { setError(err instanceof Error ? err.message : 'تعذّر تحديث سجل العمل.'); }
       }} />}
-    {isClassic && reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && <div className="flex flex-wrap gap-2">
+    {isClassic && canViewAssignments && !scopedReport && RbacService.canOpenScreen(account, 'workload') && <div className="flex flex-wrap gap-2">
       <button type="button" className={button} onClick={() => navigateTo.emit('/workload')}>متابعة المهام والتكليفات</button>
     </div>}
-    {reportOnly && data?.canReport && rights.approve && <CgWorkReview revision={refreshVersion} onApproved={refresh} />}
+    {reportOnly && data?.canReport && !scopedReport && rights.approve && <CgWorkReview revision={refreshVersion} onApproved={refresh} />}
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
     {reportOnly && !initialEntryId && data?.canReport ? <section id="work-log-analysis" aria-labelledby="work-log-analysis-title"
       className={isClassic ? 'grid scroll-mt-24 gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5' : 'grid scroll-mt-24 gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs'}>
@@ -720,7 +771,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {!isOnline && <p role="status" className="text-slate-600">يتطلب عرض التقرير والرسوم اتصالًا بالخادم.</p>}
       {isOnline && loadedQuery !== dataQuery && !error && !loadError && <p role="status" className="text-slate-600">جارٍ تحديث التقرير…</p>}
       {isOnline && loadedQuery === dataQuery && !loadError && <WorkLogReportResults report={data.report} departments={data.reportDepartments} templates={data.reportTemplates ?? []}
-        employees={data.reportEmployees} stations={data.reportStations ?? []} applied={appliedReport} canExport={rights.export && data.canExport === true} />}
+        employees={data.reportEmployees} stations={data.reportStations ?? []} applied={appliedReport} canExport={canExport} />}
     </section> : null}
   </section>;
 }

@@ -29,6 +29,7 @@ import { addDaysIso, fromLocalInputValue, localDateString } from '../shared/date
 import { basisZone } from '../shared/dateFormat';
 import { when } from '../components/cards/cardUi';
 import React, { useEffect, useRef, useState, useMemo } from 'react';
+import { StaffAccess } from '../components/layout/StaffAccess';
 import { apiFetch } from '../services/http';
 import { useLiveData } from '../hooks/useLiveData';
 import { useUiStyle } from '../hooks/useUiStyle';
@@ -102,16 +103,14 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   // Keep only the submitted criteria across access revalidation. Results must be fetched again.
   const [submittedTasks, keepTasks] = useState<{ scope: string; filter: TaskReportFilter }>();
   const [availability, setAvailability] = useState<{ check: string; available: boolean }>();
-  const [access,setAccess]=useState<{check:string;covered:string[];availability:boolean;management:boolean;sources?:ManagementSource[]}>();
+  const { allowed: staffAllowed, retry: retryStaff } = React.useContext(StaffAccess);
+  const [access,setAccess]=useState<{check:string;covered:string[];management:boolean;sources?:ManagementSource[]}>();
   useEffect(()=>{
     if(!canExport&&!adminRead)return;
     const controller=new AbortController();
     const args={cache:'no-store' as const,signal:controller.signal};
-    void Promise.all([
-      apiFetch<{data:{covered:string[];available:boolean;sources?:ManagementSource[]}}>('/api/v1/reports/management/access',args),
-      apiFetch<{data:{available:boolean}}>('/api/v1/reports/availability?check=1',args).catch(()=>({data:{available:false}})),
-    ]).then(([a,b])=>{if(!controller.signal.aborted)setAccess({check,covered:a.data.covered,sources:a.data.sources,management:a.data.available,availability:b.data.available})})
-      .catch(()=>{if(!controller.signal.aborted)setAccess({check,covered:['unavailable'],availability:false,management:true})});
+    void apiFetch<{data:{covered:string[];available:boolean;sources?:ManagementSource[]}}>('/api/v1/reports/management/access',args).then((a)=>{if(!controller.signal.aborted)setAccess({check,covered:a.data.covered,sources:a.data.sources,management:a.data.available})})
+      .catch(()=>{if(!controller.signal.aborted)setAccess({check,covered:['unavailable'],management:true})});
     return ()=>controller.abort();
   },[canExport,adminRead,check]);
   const ready=access?.check===check;
@@ -136,7 +135,7 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
   const options: { id: ReportSection | 'overview'; label: string; icon: React.ElementType; show: boolean }[] = [
     { id: 'overview', label: 'نظرة عامة', icon: BarChart3, show: canExport },
     { id: 'management', label: REPORT_SECTION_LABELS.management, icon: ChartNoAxesCombined, show: ready&&access.management },
-    { id: 'availability', label: REPORT_SECTION_LABELS.availability, icon: Users, show: ready&&access.availability },
+    { id: 'availability', label: REPORT_SECTION_LABELS.availability, icon: Users, show: ready && staffAllowed === true },
     { id: 'user-usage', label: REPORT_SECTION_LABELS['user-usage'], icon: Users, show: ready&&access.management && canOpenUserUsageReport(currentUser) },
     { id: 'work-log', label: REPORT_SECTION_LABELS['work-log'], icon: NotebookPen, show: canExport && RbacService.canOpenScreen(currentUser, 'work-log-reports') },
     { id: 'quality', label: REPORT_SECTION_LABELS.quality, icon: ShieldCheck, show: canExport && canOpenQualityReports(currentUser) },
@@ -178,8 +177,13 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
         {availability?.check !== check ? 'جارٍ التحقق من إتاحة تقرير استخدام المساعد…' : 'تقرير استخدام المساعد غير متاح لحسابك حاليًا.'}
       </p>}
     </div>;
-  } else if (!ready&&(canExport||adminRead)){
+  } else if ((!ready || (active === 'availability' && staffAllowed === 'checking')) && (canExport||adminRead)){
     content = <p role="status">جارٍ التحقق من نطاق التقارير…</p>;
+  } else if (active === 'availability' && staffAllowed === 'unavailable') {
+    content = <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+      تعذّر التحقق من صلاحية متابعة الموظفين.
+      <button type="button" className={buttonClass} onClick={retryStaff}>إعادة المحاولة</button>
+    </div>;
   } else if (!permitted) {
     content = <div className="rounded-xl border border-slate-200 bg-white p-4">
       <h1 className="text-xl font-bold text-slate-900">التقارير</h1>
