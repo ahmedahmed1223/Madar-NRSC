@@ -33,13 +33,20 @@ for (const theme of ['light', 'dark'] as const) {
         await page.screenshot({ path: info.outputPath(`roster-${theme}-${width}.png`), animations: 'disabled' });
         const overflow = await department.evaluate(element => {
           const main = element.closest('main')!;
-          const fields = element.closest('label')!.parentElement!.querySelectorAll('select');
+          const grid = element.closest('[data-midone-roster-filter]')!;
+          const fields = grid.querySelectorAll('select');
           return [main.scrollWidth - main.clientWidth, ...Array.from(fields, field => {
-            const label = field.closest('label')!.getBoundingClientRect();
-            const box = field.getBoundingClientRect();
-            return Math.max(label.left - box.left, box.right - label.right);
+            // Both nested labels and explicit htmlFor captions must stay inside their grid cell.
+            const cell = Array.from(grid.children).find(child => child.contains(field))!;
+            if (!field.labels?.length || !cell.contains(field.labels[0])) throw Error('Missing filter label');
+            const bounds = cell.getBoundingClientRect();
+            return Math.max(...Array.from(cell.querySelectorAll('select,button'), control => {
+              const box = control.getBoundingClientRect();
+              return Math.max(bounds.left - box.left, box.right - bounds.right);
+            }));
           })];
         });
+        expect(overflow).toHaveLength(4);
         expect.soft(overflow[0], `${width}px main overflow`).toBe(0);
         expect.soft(Math.max(...overflow.slice(1)), `${width}px [department, employee, period] ${overflow.slice(1)}`).toBeLessThanOrEqual(1);
         await period.selectOption('day');
