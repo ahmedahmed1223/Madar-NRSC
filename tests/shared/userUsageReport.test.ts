@@ -69,6 +69,18 @@ const work = {
 	],
 };
 describe("usage report projection and export", () => {
+	it("ranks counted achievements separately and excludes disabled accounts from the login denominator",()=>{
+		const scoped={...data,users:[user("a","أحمد",1),user("b","نور",2),{...user("c","متوقف",0),enabled:false},
+			{...user("d","بلا دخول",0),loggedIn:false,signedIn:false,neverLoggedIn:true,lastLoginInPeriod:null}]};
+		const r=summarizeUserUsage(scoped,{available:true,rows:[
+			work.rows[0],{...work.rows[0],id:"b",total:28,counted:1,pending:27},
+		]},DEFAULT_USAGE_CONFIG);
+		expect(r.counts).toMatchObject({total:4,enabled:3,logged:2,never:1});
+		expect(r.loginPercent).toBe(66.7);
+		expect(r.workRank.map(row=>row.id)).toEqual(["b","a"]);
+		expect(r.countedRank.map(row=>row.id)).toEqual(["a","b"]);
+		expect(r.noRecords.map(row=>row.id)).toEqual(["d"]);
+	});
 	it("restricts totals to the selected accounts, excludes administrators from default rankings, and distinguishes unavailable work", () => {
 		const r = summarizeUserUsage(data, work, DEFAULT_USAGE_CONFIG);
 		expect(r.counts.total).toBe(2);

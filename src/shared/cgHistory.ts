@@ -12,9 +12,12 @@ export function historyLocalTime(at: string, zone: string) {
 }
 
 export function historyCsv(items: CgHistoryItem[], zone: string) {
+  const affiliation = items.some(item => item.actorStationName || item.actorDepartmentName);
   return [
-    ['المحطة', 'التوقيت المحلي · ' + zone, 'UTC', 'المنفذ', 'الفئة', 'العملية', 'النتيجة'],
-    ...items.map(item => [item.stationId, historyLocalTime(item.at, zone), item.at, item.actorName, item.category, item.action, item.outcome]),
+    ['محطة البث', 'التوقيت المحلي · ' + zone, 'UTC', 'المنفذ', 'الفئة', 'العملية', 'النتيجة',
+      ...(affiliation ? ['محطة الموظف وقت الأمر', 'القسم وقت الأمر'] : [])],
+    ...items.map(item => [item.stationId, historyLocalTime(item.at, zone), item.at, item.actorName, item.category, item.action, item.outcome,
+      ...(affiliation ? [item.actorStationName || 'غير متاح', item.actorDepartmentName || 'غير متاح'] : [])]),
   ];
 }
 
@@ -27,11 +30,21 @@ export interface CgObservation {
   evidence?: { id: string; sha256: string; at: string };
   source: keyof typeof cgEvidenceSources;
   decision: keyof typeof cgDecisions;
+  /** A reviewer explicitly identified the command's material on a single output and layer. */
+  display?: { layer: number; shownAt: string; hiddenAt?: string };
 }
 
 export interface CgHistoryStamp {
   captureDigest?: string;
   stationId: string;
+  actorStationId?: string;
+  actorDepartmentId?: string;
+  actorStationName?: string;
+  actorDepartmentName?: string;
+  delivery?: 'local' | 'sent';
+  operationId?: string;
+  selectedRefs?: string[];
+  selectionTruncated?: boolean;
   category: CgHistoryCategory;
   entity: string;
   action: string;
@@ -46,4 +59,12 @@ export interface CgHistoryItem extends CgHistoryStamp {
   targetId?: string;
   canReview?: boolean;
   reviewed?: CgObservation & { at: string; by: string };
+}
+
+/** Only a single identified material can be confirmed as seen on this output. */
+export function cgDisplayCandidate(stamp: CgHistoryStamp, target?: string) {
+  return !!target && target !== stamp.stationId && stamp.category === 'send' && stamp.outcome !== 'rejected' &&
+    stamp.delivery !== 'local' && ((stamp.entity === '/urgent/manual' && stamp.action === 'show') ||
+      (stamp.entity === '/bulletins/playback' && stamp.action === 'start') ||
+      (['/graphics/', '/ograf/'].some(prefix => stamp.entity.startsWith(prefix)) && ['take', 'show'].includes(stamp.action)));
 }

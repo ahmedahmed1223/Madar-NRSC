@@ -6,6 +6,7 @@ import { SortTh, sortList, usePersistentSort } from '../components/common/SortHe
 const USER_SORT_KEYS = ['name', 'role', 'department', 'status', 'lastLogin'] as const;
 type UserSortKey = (typeof USER_SORT_KEYS)[number];
 const VIEW_KEY = 'nrcs-users-view';
+const ReportOversightDialog = React.lazy(() => import('../components/users/ReportOversightDialog').then(m => ({ default: m.ReportOversightDialog })));
 const ICON_BTN = 'min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center bg-white rounded-lg border border-slate-200 transition-colors';
 import { Avatar } from '../components/common/Avatar';
 import { useUiStyle } from '../hooks/useUiStyle';
@@ -30,6 +31,7 @@ import { canEditOwnStation } from '../shared/ownStationChange';
 import { downloadCsv } from '../services/csvExport';
 import {
   Users as UsersIcon,
+  Network,
   UserCheck,
   UserX,
   ShieldOff,
@@ -109,6 +111,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
 
   // Modals
   const [securityUser, setSecurityUser] = useState<User>();
+  const [oversightUser, setOversightUser] = useState<User | null>();
   const [securityPolicyOpen, setSecurityPolicyOpen] = useState(false);
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [userToEdit, setUserToEdit] = useState<User | null>(null);
@@ -123,6 +126,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
   const canSuspend = can('users.suspend_delete');
   const canEditProfile = can('users.edit_profile');
   const canManageRoles = can('users.manage_roles_permissions');
+  const canDelegate = isSuper && canManageRoles;
+  const oversightButton = (user: User) => canDelegate && user.role !== 'SUPER_ADMIN' && (
+    <button type="button" onClick={() => setOversightUser(user)}
+      className={ICON_BTN + ' text-slate-600 hover:bg-blue-50 hover:text-blue-700'}
+      title="الإشراف الوظيفي" aria-label={'الإشراف الوظيفي · ' + user.fullName}>
+      <Network size={15} aria-hidden />
+    </button>);
   /** Super-admin accounts are only managed by a super admin. */
   const canTouch = (u: User) => u.role !== 'SUPER_ADMIN' || isSuper;
   const accountSecurityAction = (user: User) => (canCreate || canSuspend) &&
@@ -395,6 +405,10 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
         </div>
 
         {activeTab !== 'SESSIONS' && <div className="workspace-actions flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:justify-center max-sm:[&>button]:px-1 max-sm:[&_svg]:shrink-0">
+          {canDelegate && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50"
+            onClick={() => setOversightUser(null)}>
+            <Network className="size-4" aria-hidden />الإشراف الوظيفي
+          </button>}
           {canManageRoles && can('system.settings') && (
             <button type="button" className={isClassic
               ? 'inline-flex max-sm:basis-full min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50'
@@ -603,7 +617,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
             const toggle = (
               <div className={isClassic
                 ? 'flex items-center gap-1 bg-slate-100 p-1 rounded-lg'
-                : 'flex shrink-0 items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/90 p-1'} role="group" aria-label="طريقة العرض">
+                : 'flex shrink-0 items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/90 p-1'} data-madar-tabs role="group" aria-label="طريقة العرض">
                 {([['GRID', 'عرض بطاقات', Grid], ['TABLE', 'عرض جدول', List]] as const).map(([mode, label, Icon]) => (
                   <button
                     key={mode}
@@ -793,6 +807,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
                             <ShieldOff className="w-3.5 h-3.5" />
                           </button>
                         )}
+                        {oversightButton(user)}
                         {(canEditProfile || canManageRoles) && canTouch(user) && (
                         <button
                           type="button"
@@ -924,6 +939,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
                                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                                 </button>
                               )}
+                              {oversightButton(user)}
                               {(canEditProfile || canManageRoles) && canTouch(user) && (
                               <button
                                 type="button"
@@ -976,6 +992,9 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
       </div>}
 
       {/* MODALS */}
+      {canDelegate && oversightUser !== undefined && <React.Suspense fallback={<p role="status">جارٍ فتح الإشراف الوظيفي…</p>}>
+        <ReportOversightDialog actor={currentUser} users={users} initialUser={oversightUser || undefined} onClose={() => setOversightUser(undefined)} />
+      </React.Suspense>}
       {securityPolicyOpen && <AccountSecuritySettings onClose={() => setSecurityPolicyOpen(false)} />}
       {securityUser && <UserSecurityDialog key={securityUser.id} user={securityUser} onClose={() => setSecurityUser(undefined)} />}
       <UserFormModal

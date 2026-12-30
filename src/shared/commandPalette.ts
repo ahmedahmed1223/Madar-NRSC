@@ -110,7 +110,7 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'work-log-reports', label: 'متابعة سجل العمل', permission: 'tasks.view', keywords: 'إحصائيات إنجاز تقارير الأقسام' },
   { nav: 'announcements', label: 'التعاميم والإعلانات', keywords: 'إعلان تعميم إدارة' },
   { nav: 'workload', label: 'الأعباء والأداء', keywords: 'ملف انجاز تسليم المناوبة المحطات انتاج' },
-  { nav: 'reports', label: 'التقارير', keywords: 'احصائيات استخدام المساعد الذكاء الاصطناعي', permission: 'reports.export' },
+  { nav: 'reports', label: 'التقارير', keywords: 'احصائيات استخدام المساعد الذكاء الاصطناعي', anyPermission: ['reports.export', 'reports.view_admin'] },
   { nav: 'trash', label: 'سلة المحذوفات' },
   { nav: 'audit', label: 'سجل التدقيق', permission: 'audit.view' },
   { nav: 'tests', label: 'تشخيص وحالة النظام', keywords: 'مراقبة اختبار فحص جاهزية', permission: 'system.database_manage' },

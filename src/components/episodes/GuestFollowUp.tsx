@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import React, { useRef, useState } from 'react';
 import { Save, RefreshCw } from 'lucide-react';
@@ -29,11 +30,11 @@ export function GuestFollowUp({ guest, users, canEdit, onSave }: Props) {
   const owner = users.find(u => u.id === value.contactOwnerId);
   return <section aria-label={`متابعة ${guest.guestName}`} className="border-t border-slate-200 pt-3 space-y-2">
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-      <label className="text-xs font-semibold">مسؤول التواصل<select disabled={!canEdit || busy} value={value.contactOwnerId || ''} onChange={e => change({ contactOwnerId: e.target.value || undefined })} className="block w-full min-h-11 border border-slate-300 rounded px-2 bg-white">
+      <span className="text-xs font-semibold"><UserNameSelect caption="مسؤول التواصل" disabled={!canEdit || busy} value={value.contactOwnerId || ''} onChange={e => change({ contactOwnerId: e.target.value || undefined })} className="block w-full min-h-11 border border-slate-300 rounded px-2 bg-white">
         <option value="">غير محدد</option>
         {value.contactOwnerId && (!owner || owner.isActive === false || owner.deletedAt) && <option value={value.contactOwnerId}>{owner?.fullName || 'مسؤول سابق'} (غير نشط)</option>}
         {users.filter(u => u.isActive !== false && !u.deletedAt).map(u => <option key={u.id} value={u.id}>{u.fullName}</option>)}
-      </select></label>
+      </UserNameSelect></span>
       <label className="text-xs font-semibold">نتيجة الاختبار الفني<select disabled={!canEdit || busy} value={value.technicalCheckStatus || 'NOT_REQUIRED'} onChange={e => change({ technicalCheckStatus: e.target.value as EpisodeGuest['technicalCheckStatus'] })} className="block w-full min-h-11 border border-slate-300 rounded px-2 bg-white">
         {technicalCheckStatuses.map(s => <option key={s} value={s}>{labels[s]}</option>)}
       </select></label>

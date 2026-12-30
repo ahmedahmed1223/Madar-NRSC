@@ -103,7 +103,7 @@ const require =
 const isSoftDelete = (before: any, after: any) => !!after?.deletedAt && !before?.deletedAt;
 const isRestore = (before: any, after: any) => !!before?.deletedAt && !!after && !after.deletedAt;
 
-const PRIVILEGED_USER_FIELDS = ['role', 'customRoleId', 'customPermissions', 'isActive', 'departmentId', 'department', 'stationId', 'managedStationIds', 'managedGroupIds', 'stationScopeIds'] as const;
+const PRIVILEGED_USER_FIELDS = ['role', 'customRoleId', 'customPermissions', 'isActive', 'departmentId', 'department', 'stationId', 'managedStationIds', 'managedGroupIds', 'stationScopeIds', 'cgAirStationIds'] as const;
 
 /** Codes of the built-in roles: a user's `role` is always one of them; custom roles go through `customRoleId`. */
 const systemRoleCodes = (roles: any[]) => new Set<string>([...DEFAULT_ROLE_DEFINITIONS.map((r) => r.roleCode), ...roles.filter((r) => r?.isSystemRole).map((r) => r.roleCode)]);
@@ -316,9 +316,18 @@ const usersPolicy: Policy = (input) => {
     if (scopeError) return scopeError;
   }
 
-  if (after && changed(before, after, 'stationScopeIds') &&
+  if (after && (changed(before, after, 'stationScopeIds') || changed(before, after, 'cgAirStationIds')) &&
       (targetId === self || !['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role) ||
         !auth.can('system.settings') || !auth.can('users.manage_roles_permissions'))) return DENIED;
+  if (after?.cgAirStationIds != null && changed(before, after, 'cgAirStationIds')) {
+    const ids = after.cgAirStationIds;
+    const allowed = assignmentScope(after, settings).stations;
+    const managed = assignmentScope(auth.user, settings).stations;
+    if (!Array.isArray(ids) || ids.length > allowed.size || new Set(ids).size !== ids.length ||
+        ids.some(id => typeof id !== 'string' || !allowed.has(id) || !managed.has(id))) {
+      return 'اختر محطات تشغيل الجرافيك ضمن نطاق الحساب وإدارتك.';
+    }
+  }
   if (after?.stationScopeIds != null && (!before || privilegedStationFieldsChanged(before, after))) {
     const invalid = stationScopeRestrictionError(after, stationsOf(settings), stationGroupsOf(settings));
     if (invalid) return invalid;

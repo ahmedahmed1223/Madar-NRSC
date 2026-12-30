@@ -6,17 +6,29 @@ import { rosterDay } from "./roster";
 export const USAGE_REPORT_ENDPOINT = "/api/v1/reports/user-usage";
 export const ALL_USAGE = "ALL";
 export const UNASSIGNED_USAGE = "__none__";
+export const USAGE_UNITS = {
+	tasks: "المهام", assignments: "التكليفات", workLog: "سجل العمل",
+	media: "مكتبة الوسائط", archive: "الأرشيف", news: "الأخبار",
+	programs: "البرامج", graphics: "الجرافيك", ai: "المساعد الذكي",
+} as const;
+export type UsageUnit = keyof typeof USAGE_UNITS;
+export const usageUnitKeys = Object.keys(USAGE_UNITS) as UsageUnit[];
+export const USAGE_STATION_TITLE = "ملخص نشاط محطة / نقطة";
 export const USAGE_SECTIONS = [
+	"stationSummary",
 	"summary",
 	"stations",
 	"departments",
 	"active",
 	"work",
 	"activity",
+	"modules",
 	"method",
 ] as const;
 export type UsageSection = (typeof USAGE_SECTIONS)[number];
 export const USAGE_SECTION_LABELS: Record<UsageSection, string> = {
+	stationSummary: USAGE_STATION_TITLE,
+	modules: "استخدام وحدات مدار",
 	summary: "المؤشرات الرئيسية",
 	stations: "توزيع المحطات",
 	departments: "توزيع الأقسام حسب المحطة",
@@ -29,7 +41,10 @@ export interface UsageFilters {
 	from: string;
 	to: string;
 	stationId: string;
+	stationIds?: string[];
 	departmentId: string;
+	employeeId?: string;
+	unit?: UsageUnit;
 }
 export interface UsageOption {
 	id: string;
@@ -46,6 +61,11 @@ export interface UsageUser {
 	neverLoggedIn: boolean;
 	loggedIn: boolean;
 	lastLoginInPeriod: string | null;
+	lastLoginRecorded?: string | null;
+	active7?: boolean;
+	active30?: boolean;
+	lastActivity?: string | null;
+	modules?: Partial<Record<UsageUnit, number>>;
 	signedIn: boolean;
 	activeNow: boolean;
 	activityCount: number;
@@ -58,6 +78,11 @@ export interface UsageSource {
 	zone: string;
 	currentScope: true;
 	stations: UsageOption[];
+	employees?: UsageOption[];
+	work?: UsageWork;
+	canExport?: boolean;
+	activityDateCount?: number;
+	notes?: string[];
 	departments: UsageOption[];
 	users: UsageUser[];
 	loginComplete: boolean;
@@ -73,7 +98,7 @@ export interface UsageWorkRow {
 	returned: number;
 }
 export type UsageWork =
-	{ available: true; rows: UsageWorkRow[] } | { available: false };
+	{ available: true; rows: UsageWorkRow[]; departments?: UsageWorkRow[] } | { available: false };
 export interface UsageReportConfig {
 	title: string;
 	sections: UsageSection[];
@@ -82,7 +107,7 @@ export interface UsageReportConfig {
 }
 export const DEFAULT_USAGE_CONFIG: UsageReportConfig = {
 	title: "تقرير استخدام النظام ونشاط الموظفين",
-	sections: [...USAGE_SECTIONS],
+	sections: USAGE_SECTIONS.filter(s => s !== "stationSummary"),
 	top: 10,
 	includeAdministrators: false,
 };
@@ -104,14 +129,17 @@ export function canReadUsageReport(
 		!user.deletedAt &&
 		["SUPER_ADMIN", "ADMIN"].includes(user.role) &&
 		!assignedWorkOnly(can) &&
-		["reports.export", "users.view", "audit.view", "audit.view_all"].every(can)
+		(can("reports.export") || can("reports.view_admin")) &&
+		["users.view", "audit.view", "audit.view_all"].every(can)
 	);
 }
 const count = (users: UsageUser[]) => ({
 	total: users.length,
 	enabled: users.filter((user) => user.enabled).length,
-	logged: users.filter((user) => user.loggedIn).length,
-	never: users.filter((user) => user.neverLoggedIn).length,
+	logged: users.filter((user) => user.enabled && user.loggedIn).length,
+	never: users.filter((user) => user.enabled && user.neverLoggedIn).length,
+	active7: users.filter((user) => user.enabled && user.active7).length,
+	active30: users.filter((user) => user.enabled && user.active30).length,
 	signedIn: users.filter((user) => user.signedIn).length,
 	activeNow: users.filter((user) => user.activeNow).length,
 });
@@ -140,6 +168,7 @@ export function summarizeUserUsage(
 		}
 		if (!department && source.filters.departmentId === ALL_USAGE)
 			for (const station of source.stations) {
+				if (source.filters.stationIds?.length && !source.filters.stationIds.includes(station.id)) continue;
 				if (
 					source.filters.stationId !== ALL_USAGE &&
 					station.id !== source.filters.stationId
@@ -154,6 +183,7 @@ export function summarizeUserUsage(
 				station,
 				department,
 				...count(users),
+				activity: users.reduce((n, u) => n + u.activityCount, 0),
 			}))
 			.sort(
 				(a, b) =>
@@ -182,8 +212,11 @@ export function summarizeUserUsage(
 				b.total - a.total ||
 				a.name.localeCompare(b.name, "ar") ||
 				a.id.localeCompare(b.id),
-		)
-		.slice(0, config.top);
+			);
+	const countedRank = workRank.filter(r => r.counted > 0).sort((a, b) =>
+		b.counted - a.counted || a.name.localeCompare(b.name, "ar") || a.id.localeCompare(b.id));
+	const workById = new Map(allWork.map(u => [u.id, u]));
+	const counts = count(source.users);
 	const activityRank = source.users
 		.filter(
 			(u) =>
@@ -199,7 +232,20 @@ export function summarizeUserUsage(
 		)
 		.slice(0, config.top);
 	return {
-		counts: count(source.users),
+		counts,
+		loginPercent: counts.enabled && source.loginComplete
+			? Math.round(counts.logged / counts.enabled * 1000) / 10 : null,
+		noLogin: source.loginComplete ? source.users.filter(u => u.enabled && u.neverLoggedIn) : [],
+		noLoginInPeriod: source.loginComplete ? source.users.filter(u => u.enabled && !u.loggedIn) : [],
+		noRecords: work.available ? source.users.filter(u => u.enabled && !workById.get(u.id)?.total) : [],
+		noCounted: work.available ? source.users.filter(u => u.enabled && !workById.get(u.id)?.counted) : [],
+		countedAccounts: allWork.filter(r => r.counted > 0).length,
+		countedRank: countedRank.slice(0, config.top),
+		moduleStats: usageUnitKeys.filter(key => !source.filters.unit || source.filters.unit === key).map(key => {
+			const users = source.users.filter(u => u.modules?.[key]);
+			return { key, name: USAGE_UNITS[key], accounts: users.length,
+				total: users.reduce((n, u) => n + (u.modules?.[key] ?? 0), 0) };
+		}),
 		stations: groups(false),
 		departments: groups(true),
 		active: source.users
@@ -214,7 +260,7 @@ export function summarizeUserUsage(
 			),
 		activityRank,
 		activityTotal: source.users.reduce((n, u) => n + u.activityCount, 0),
-		workRank,
+		workRank: workRank.slice(0, config.top),
 		workAvailable: work.available,
 		workAccounts: allWork.filter((r) => r.total > 0).length,
 		workTotals: work.available

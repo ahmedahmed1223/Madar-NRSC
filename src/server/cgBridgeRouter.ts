@@ -3,7 +3,8 @@ import express, { Router } from 'express';
 import { z } from 'zod';
 import { assignmentScope } from '../shared/assignmentScope';
 import { stationsOf } from '../shared/stations';
-import { cgHistoryCategories, historyPeriod, type CgHistoryItem, type CgHistoryStamp } from '../shared/cgHistory';
+import { departmentsOf } from '../shared/departments';
+import { cgDisplayCandidate, cgHistoryCategories, historyPeriod, type CgHistoryItem, type CgHistoryStamp } from '../shared/cgHistory';
 import { stationTimeZone } from '../shared/dates';
 import type { User } from '../types';
 import { type AuthContext, currentBusinessActor } from './auth';
@@ -15,6 +16,8 @@ import { SyncService } from './sync';
 import { defaultCgWorkCounting, cgWorkEvidenceInput } from './cgWorkLog';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
+import { reportOversight } from './reportOversight';
+import { cgActorVisibility } from './cgReportScope';
 
 const metaKey = 'integrations.cg.credentials';
 const configInput = z.object({
@@ -30,6 +33,7 @@ type CgConfig = z.infer<typeof configInput>;
 type StationConfig = CgConfig & { token: string };
 type Audit = (actor: User, action: string, entity: string, id: string, severity: string, details: string, ip?: string, cgHistory?: CgHistoryStamp) => void;
 const historyQuery = z.object({
+  output: z.literal('csv').optional(),
   basis: z.enum(['utc', 'station']).optional(),
   category: z.enum(cgHistoryCategories).optional(),
   from: z.iso.date().optional(),
@@ -52,6 +56,11 @@ function capabilities(auth: AuthContext) {
   const canEdit = auth.can('cg.edit') || canAir;
   const canCapture = auth.can('cg.capture');
   return { canConfigure, canEdit, canAir, canCapture, canView: auth.can('cg.view') || canEdit || canConfigure };
+}
+
+// This is a ceiling for air commands only. It never grants a station, module or role.
+function withinAirScope(user: User, stationId: string) {
+  return user.cgAirStationIds == null || (Array.isArray(user.cgAirStationIds) && user.cgAirStationIds.includes(stationId));
 }
 
 function externalSubject(user: User): string {
@@ -198,8 +207,8 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       (capabilities(auth).canConfigure || moduleAllowed(auth, 'news', station.id)));
   };
   const chosen = (auth: AuthContext, id: string) => allowedStations(auth).find(station => station.id === id);
-  const canReadHistory = (auth: AuthContext, id: string) => capabilities(auth).canView &&
-    auth.can('audit.view') && moduleAllowed(auth, 'news', id);
+  const canReadHistory = (auth: AuthContext, id: string, rule: ReturnType<typeof reportOversight>) => capabilities(auth).canView &&
+    auth.can('audit.view') && moduleAllowed(auth, 'news', id) && (!rule || (rule.active && rule.stations.includes(id)));
   const presentation = (config?: StationConfig) => ({
     url: config?.url ?? '', hasToken: !!config?.token, allowAir: config?.allowAir ?? false,
     modules: config?.modules ?? [...CG_MODULES], workCounting: config?.workCounting ?? defaultCgWorkCounting,
@@ -215,11 +224,12 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     const access = capabilities(auth);
     if (!access.canView && !access.canCapture) { res.json({ ...access, stations: [] }); return; }
     const saved = configs();
+    const rule = reportOversight(db, auth, 'graphics');
     res.json({ ...access, externalSubject: externalSubject(auth.user), stations: allowedStations(auth).map(station => {
       const config = saved[station.id];
       return { id: station.id, name: station.name, configured: !!config?.token,
-        allowAir: config?.allowAir ?? false, modules: access.canView ? (config?.modules ?? []) : [],
-        identityMode: identityMode(config), captureEnabled: captureEnabled(config), canReadHistory: canReadHistory(auth, station.id) };
+        allowAir: !!config?.allowAir && withinAirScope(auth.user, station.id), modules: access.canView ? (config?.modules ?? []) : [],
+        identityMode: identityMode(config), captureEnabled: captureEnabled(config), canReadHistory: canReadHistory(auth, station.id, rule) };
     }) });
   });
   router.get('/:stationId/settings', (req, res) => {
@@ -300,27 +310,39 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     evidenceId: z.string().min(1).max(180).optional(),
     source: z.enum(['main', 'backup', 'recording']),
     decision: z.enum(['observed', 'absent', 'unresolved']),
+    display: z.strictObject({ layer: z.int().nonnegative().max(2147483647),
+      shownAt: z.iso.datetime(), hiddenAt: z.iso.datetime().optional() }).optional(),
   }).strict();
   const lastObservation = (id: string) => db.listAuditEntriesForTarget('CG_REVIEW', id, 1)[0]?.d;
   router.post('/:stationId/history/:id/observation', (req, res) => {
     const auth = req.auth!;
     const { stationId, id } = req.params;
-    if (!chosen(auth, stationId) || !canReadHistory(auth, stationId) || !capabilities(auth).canAir) {
+    const rule = reportOversight(db, auth, 'graphics');
+    if (!chosen(auth, stationId) || !canReadHistory(auth, stationId, rule) || !capabilities(auth).canAir || !withinAirScope(auth.user, stationId)) {
       res.status(403).json({ error: 'تحتاج صلاحية البث ومراجعة سجل المحطة.' }); return;
     }
     const entry = db.getRow('auditLogs', id)?.d;
     const stamp = entry?.cgHistory;
     if (entry?.actionType !== 'CG_COMMAND' || entry.stationId !== stationId || stamp?.stationId !== stationId ||
-        stamp.category !== 'send' || stamp.outcome !== 'uncertain' || (entry.userId !== auth.user.id && !auth.can('audit.view_all'))) {
+        (rule && !rule.allows(stationId, stamp.actorDepartmentId)) ||
+        stamp.category !== 'send' || (stamp.outcome !== 'uncertain' && !cgDisplayCandidate(stamp, entry.targetId)) ||
+        (entry.userId !== auth.user.id && !auth.can('audit.view_all'))) {
       res.status(404).json({ error: 'الأمر غير متاح للمراجعة.' }); return;
     }
     const parsed = observation.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: 'اختر مصدر التحقق ونتيجة المراجعة.' }); return; }
     if (lastObservation(id)) { res.status(409).json({ error: 'تمت مراجعة الأمر. حدّث السجل.' }); return; }
-    const { evidenceId, source, decision } = parsed.data;
+    const { evidenceId, source, decision, display } = parsed.data;
+    if (display && (!cgDisplayCandidate(stamp, entry.targetId) || decision !== 'observed' || source === 'backup' ||
+        !Number.isFinite(Date.parse(entry.timestamp)) || Date.parse(display.shownAt) < Date.parse(entry.timestamp) - 12000 ||
+        Date.parse(display.shownAt) > Date.now() || (display.hiddenAt && (Date.parse(display.hiddenAt) > Date.now() ||
+          Date.parse(display.hiddenAt) <= Date.parse(display.shownAt))))) {
+      res.status(400).json({ error: 'راجع مصدر التحقق وتوقيت العرض والإخفاء للمادة على الطبقة نفسها.' }); return;
+    }
     const capture = evidenceId ? db.getRow('auditLogs', evidenceId)?.d : null;
     if (evidenceId && (!capture || capture.actionType !== 'CG_COMMAND' || capture.stationId !== stationId ||
         capture.cgHistory?.stationId !== stationId || capture.cgHistory.category !== 'capture' ||
+        (rule && !rule.allows(stationId, capture.cgHistory.actorDepartmentId)) ||
         capture.cgHistory.action !== 'read-file' || capture.cgHistory.outcome !== 'accepted' ||
         !capture.cgHistory.captureDigest || capture.timestamp < entry.timestamp ||
         (capture.userId !== auth.user.id && !auth.can('audit.view_all')))) {
@@ -328,7 +350,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     }
     const evidence = capture && { id: evidenceId, sha256: capture.cgHistory.captureDigest, at: capture.timestamp };
     audit(auth.user, 'CG_OBSERVATION', 'CG_REVIEW', id, 'SECURITY',
-      [stationId, source, decision].join(' · '), undefined, { ...stamp, observation: { source, decision, ...(evidence && { evidence }) } });
+      [stationId, source, decision].join(' · '), undefined, { ...stamp, observation: { source, decision, display, ...(evidence && { evidence }) } });
     res.json({ ok: true });
   });
   router.get('/:stationId/history', (req, res) => {
@@ -336,7 +358,9 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     const stationId = req.params.stationId;
     const canReadAll = auth.can('audit.view_all');
     const canReadStation = auth.can('audit.view_station');
-    if (!chosen(auth, stationId) || !canReadHistory(auth, stationId)) {
+    const rule = reportOversight(db, auth, 'graphics');
+    const canExport = auth.can('reports.export') && (!rule || rule.exportable);
+    if (!chosen(auth, stationId) || !canReadHistory(auth, stationId, rule) || (req.query.output && !canExport)) {
       res.status(403).json({ error: 'سجل الجرافيك لهذه المحطة غير متاح لحسابك.' }); return;
     }
     const query = historyQuery.safeParse(req.query);
@@ -344,23 +368,34 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       res.status(400).json({ error: 'راجع نوع الإجراء أو نطاق التاريخ.' }); return;
     }
     const { category, from, to, limit, offset } = query.data;
-    const zone = query.data.basis === 'station' ? stationTimeZone(db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC' : 'UTC';
+    const settings = db.getRow('settings', 'singleton')?.d;
+    const zone = query.data.basis === 'station' ? stationTimeZone(settings?.defaultTimezone) || 'UTC' : 'UTC';
+    const actorScope = new Set([...assignmentScope(auth.user, settings).stations].filter(id => moduleAllowed(auth, 'news', id)));
+    const stations = new Map(stationsOf(settings).map(station => [station.id, station.name]));
+    const teams = new Map(departmentsOf(settings).map(team => [team.id, team.name]));
     const rows = db.listCgHistory({ stationId, actor: canReadAll ? null : auth.user.id, stationActivity: canReadStation ? 1 : 0, category: category ?? null,
-      ...historyPeriod(from, to, zone), limit: limit + 1, offset });
+      ...historyPeriod(from, to, zone), limit: limit + 1, offset }, rule ? {
+        departments: [...teams.keys()].filter(id => rule.allows(stationId, id)), unattributed: rule.allows(stationId),
+      } : undefined);
     const items: CgHistoryItem[] = rows.slice(0, limit).map(({ d }) => {
-      const identified = canReadAll || d.userId === auth.user.id;
-      const uncertainSend = identified && d.cgHistory.category === 'send' && d.cgHistory.outcome === 'uncertain';
-      const review = uncertainSend && lastObservation(d.id);
+      const { actorStationId, actorDepartmentId } = d.cgHistory;
+      const { identified, affiliation } = cgActorVisibility(auth, actorScope, stations.size, rule, d.userId, d.cgHistory);
+      const reviewable = identified && d.cgHistory.category === 'send' &&
+        (d.cgHistory.outcome === 'uncertain' || cgDisplayCandidate(d.cgHistory, d.targetId));
+      const review = reviewable && lastObservation(d.id);
       return {
         id: d.id, stationId, actorName: identified ? d.userName : 'عضو الفريق', at: d.timestamp,
+        ...(affiliation && { actorStationName: d.cgHistory.actorStationName || stations.get(actorStationId),
+          actorDepartmentName: d.cgHistory.actorDepartmentName || teams.get(actorDepartmentId) }),
         ...(identified && d.cgHistory.captureDigest && { captureDigest: d.cgHistory.captureDigest }),
         action: d.cgHistory.action, category: d.cgHistory.category, entity: d.cgHistory.entity, outcome: d.cgHistory.outcome,
         targetId: identified && d.targetId !== stationId ? d.targetId : undefined,
-        ...(uncertainSend && { canReview: !review && capabilities(auth).canAir }),
-        ...(review && { reviewed: { ...review.cgHistory.observation, at: review.timestamp, by: review.userName } }),
+        ...(reviewable && { canReview: !review && capabilities(auth).canAir && withinAirScope(auth.user, stationId) }),
+        ...(review && { reviewed: { ...review.cgHistory.observation, at: review.timestamp,
+          by: rule && review.userId !== auth.user.id ? 'مراجع مخوّل' : review.userName } }),
       };
     });
-    res.json({ items, hasMore: rows.length > limit && offset + limit <= 10_000 });
+    res.json({ items, canExport, hasMore: rows.length > limit && offset + limit <= 10_000 });
   });
   router.all('/:stationId/*target', express.raw({
     type: req => uploadType.test(req.headers['content-type'] ?? ''),
@@ -404,7 +439,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         res.status(404).json({ code: 'not_found', error: 'اللقطة غير متاحة لهذا الحساب أو انتهت صلاحيتها.' }); return;
       }
     }
-    if ((command === 'edit' && !access.canEdit) || (command === 'air' && (!access.canAir || !config.allowAir))) {
+    if ((command === 'edit' && !access.canEdit) || (command === 'air' && (!access.canAir || !config.allowAir || !withinAirScope(auth.user, stationId)))) {
       res.status(403).json({ code: 'cg_air_disabled', error: command === 'air' ? 'أوامر البث غير متاحة لهذا الحساب أو المحطة.' : 'صلاحية تحرير الجسر مطلوبة.' }); return;
     }
     const airText = route.startsWith('/urgent/layers/') && route.endsWith('/text');
@@ -446,14 +481,23 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     const entity = route.replace(/^\/urgent\/layers\/\d+(?=\/)/, '/urgent/layers')
       .replace(/^\/bulletins\/[a-zA-Z0-9_-]+(?=\/(playback|schedule)$)/, '/bulletins')
       .replace(/^\/output\/captures\/[a-fA-F0-9]{32}(?=\/file$)/, '/output/captures');
+    let delivery: CgHistoryStamp['delivery'] = 'local';
+    let operationId: string | undefined;
+    const ref = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(value) && value !== config.token
+      ? (/^[a-zA-Z0-9_-]{1,24}$/.test(value) ? value : 'ref-' + createHash('sha256').update(value).digest('hex').slice(0, 16))
+      : undefined;
+    const selectedRefs = route === '/urgent/playback' && action === 'start-selected' && Array.isArray(body.selectedIds)
+      ? [...new Set(body.selectedIds.slice(0, 100).map(ref).filter((id): id is string => !!id))] : undefined;
     const detail = (outcome: CgHistoryStamp['outcome'], id = target, captureDigest?: string) => {
       // Keep a small identifier or a digest, never a long opaque request value or bridge token.
-      const targetId = !capture && typeof id === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(id) && id !== config.token
-        ? (/^[a-zA-Z0-9_-]{1,24}$/.test(id) ? id : 'ref-' + createHash('sha256').update(id).digest('hex').slice(0, 16))
-        : stationId;
+      const targetId = (!capture && ref(id)) || stationId;
       try {
         audit(auth.user, 'CG_COMMAND', 'CG', targetId, command === 'air' || capture ? 'SECURITY' : 'INFO',
-          [stationId, entity, auditAction, outcome].join(' · '), undefined, { stationId, category, entity, action: auditAction, outcome, ...(captureDigest && { captureDigest }) });
+          [stationId, entity, auditAction, outcome].join(' · '), undefined, {
+            stationId, category, entity, action: auditAction, outcome, delivery,
+            ...(operationId && { operationId }), ...(captureDigest && { captureDigest }),
+            ...(selectedRefs && { selectedRefs, selectionTruncated: Array.isArray(body.selectedIds) && body.selectedIds.length > 100 }),
+          });
       } catch {
         // A logging failure is not an upstream failure. Never change success or replay a submitted command.
         console.warn('Graphics audit entry could not be stored');
@@ -476,7 +520,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
           const sample = await transport(config.url, config.token, check, '', undefined, undefined, undefined, { subject });
           const actor = currentBusinessActor(db, { userId: auth.user.id, sessionId: auth.sessionId });
           const current = configs()[stationId];
-          if (!actor?.can('cg.air') || !chosen(actor, stationId) || !moduleAllowed(actor, 'news', stationId)
+          if (!actor?.can('cg.air') || !withinAirScope(actor.user, stationId) || !chosen(actor, stationId) || !moduleAllowed(actor, 'news', stationId)
             || !current?.allowAir || !module || !current.modules.includes(module) || current.url !== config.url
             || current.token !== config.token || identityMode(current) !== identityMode(config)
             || stationRevision !== stationRevisions.get(stationId)) {
@@ -499,6 +543,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       }
       const send = async () => {
         const started = performance.now();
+        delivery = 'sent';
         const response = await transport(config.url, config.token, route, query.toString(), sent, upload ? type : undefined, expiresAt, {
           subject,
           ...(operatorDisplayName && { operatorDisplayName }),
@@ -546,6 +591,11 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         res.send(reply.body); return;
       }
       const json = /application\/json/i.test(reply.contentType) ? JSON.parse(reply.body.toString('utf8')) : null;
+      // Correlate retries only with the bridge's operation identifier. Never use the
+      // request body's review token, title, time window or a client-provided ID.
+      if (command === 'air' && typeof json?.operationId === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(json.operationId)) {
+        operationId = createHash('sha256').update(json.operationId).digest('hex');
+      }
       const unconfirmedText = airText && command === 'air' && json?.accepted !== true;
       if (!successful || !json || unconfirmedText) {
         // Cinegy's ErrorResponse carries the machine code in "error". Older adapters use "code".
@@ -582,17 +632,18 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         res.status(reply.status).json({ ...json, captureReceipt }); return;
       }
       if (command !== 'read') {
+        const rejected = json?.ok === false || json?.accepted === false;
         try {
-          const evidence = cgWorkEvidenceInput(stationId, route, action, body, json, new Date());
+          const evidence = rejected ? undefined : cgWorkEvidenceInput(stationId, route, action, body, json, new Date());
           if (evidence) await sync.runBusiness(auth, { kind: 'cgWork', input: evidence }, req.ip);
         }
         catch {
           // The command may already be on air. Never report a failed remote command on a local write failure.
-          detail(json?.ok === false ? 'rejected' : 'accepted');
+          detail('accepted');
           res.json({ ...json, workLogWarning: 'أكد الجسر العملية وتعذّر توثيقها محليًا.' });
           return;
         }
-        detail(json?.ok === false ? 'rejected' : 'accepted');
+        detail(rejected ? 'rejected' : 'accepted');
       }
       // The browser may have a third clock. Anchor freshness and countdowns
       // to this same station without altering scene timestamps or review IDs.

@@ -165,6 +165,20 @@ test('cancelling a local FFmpeg conversion on its first progress event keeps the
   assert.equal(hash(await readFile(video)),original);
 });
 
+test('only paired NDI output accepts a bounded clock reading from the engine',()=>{
+  const caps={ndi:true,srt:true,devices:['local']};
+  for(const mode of ['ndi','ndiTest']){
+    const plain=outputArgs({mode},caps);
+    const vf=reading=>outputArgs({mode},caps,undefined,reading)[plain.indexOf('-vf')+1];
+    for(const value of [0,-1,NaN,Infinity,81,'20',null,undefined]) assert.equal(vf(value),plain[plain.indexOf('-vf')+1]);
+    assert.deepEqual(outputArgs({mode,outputLatencyMs:50},caps),plain,'desk input cannot set the engine clock');
+    assert.match(vf(11.7),/^setpts=PTS\+12\/1000\/TB,fps=25:start_time=0,/);
+    assert.match(vf(31),/^setpts=PTS\+31\/1000\/TB,fps=25:start_time=0,/);
+  }
+  for(const target of [{mode:'test'},{mode:'srt',host:'192.0.2.1',port:9000},{mode:'decklink',device:'local'}])
+    assert.deepEqual(outputArgs(target,caps,undefined,30),outputArgs(target,caps));
+});
+
 test('SRT, DeckLink and NDI argument generation only, never opened',()=>{
   const caps={srt:true,devices:['Test DeckLink 1'],ndi:true};
   const target={mode:'srt',host:'192.0.2.1',port:9000};

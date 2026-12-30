@@ -1,0 +1,78 @@
+/* Fit by available workspace width, including the expanded sidebar and docked assistant. */
+.report-switcher {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: start;
+  gap: 4px;
+  padding: 2px;
+}
+.report-switcher .report-options {
+  display:grid;
+  grid-template-columns:repeat(6,minmax(0,1fr));
+  gap:2px;
+  min-width:0;
+}
+.report-switcher .report-options button {
+  min-width:0;
+  white-space:normal;
+  padding: 2px 5px;
+  line-height:1.18;
+  overflow-wrap:anywhere;
+}
+.report-switcher .report-options button[aria-current] {
+  background:#006779;
+  border-color:#006779;
+  color:#fff;
+}
+.report-switcher > button {
+  gap:3px;
+  align-self:stretch;
+  white-space:nowrap;
+}
+.report-switcher .report-links { display:contents; }
+.report-switcher[data-expanded="true"] {
+  grid-template-columns:minmax(0,1fr);
+}
+.report-switcher[data-expanded="true"] > button {
+  grid-row:1;
+  justify-self:end;
+  z-index:1;
+  align-self:start;
+  margin:4px;
+}
+.report-switcher[data-expanded="true"] .report-options {
+  grid-column:1;
+  grid-row:1;
+  gap:5px;
+  padding:4px;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));
+}
+.report-switcher[data-expanded="true"] > button { grid-column:1; }
+.report-switcher[data-expanded="true"] .report-options > div:first-child { padding-inline-end:84px; }
+.report-switcher[data-expanded="true"] .report-options button {
+  justify-content:flex-start;
+  padding:6px 10px;
+  min-height:44px;
+  border-color:var(--color-slate-200);
+}
+@container (min-width: 910px) {
+  .report-switcher[data-expanded="false"] .report-options button {
+    min-height:36px;
+    font-size:0.75rem;
+    justify-content:center;
+  }
+}
+@container (max-width: 909.99px) {
+  .report-switcher[data-expanded="false"] .report-options { grid-template-columns:minmax(0,1fr); }
+  .report-switcher[data-expanded="false"] .report-options button:not([aria-current]) {display:none;}
+  .report-switcher[data-expanded="false"] .report-options button[aria-current] {min-height:44px;padding:4px 10px;}
+}
+@container (max-width: 490px) {
+  .report-switcher[data-expanded="true"] .report-options > div:first-child span {display:none;}
+  .report-switcher[data-expanded="true"] .report-options {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .report-switcher[data-expanded="true"] .report-options button {padding-inline:5px;}
+}
+@container (max-width: 310px) {
+  .report-switcher .report-options button > svg {display:none;}
+}

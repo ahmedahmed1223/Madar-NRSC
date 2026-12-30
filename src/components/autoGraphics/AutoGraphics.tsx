@@ -256,7 +256,7 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
   }}>
     <div className="ag-row ag-head">
       <h1>الجرافيك الآلي</h1>
-      <div className="ag-switch" role="group" aria-label="نوع التصميم">
+      <div data-madar-tabs className="ag-switch" role="group" aria-label="نوع التصميم">
         <button type="button" aria-pressed={!photos&&!free} disabled={freeBusy} onClick={()=>{setPhotos(false);setFree(false);}}><Clapperboard size={16}/>الفيديو</button>
         <button type="button" aria-pressed={photos} disabled={freeBusy||locked||exporting} onClick={()=>{stop();setPhotos(true);setFree(false);}}><Picture size={16}/>الصور</button>
         <button type="button" aria-pressed={free} disabled={locked||exporting} onClick={()=>{stop();setFree(true);setPhotos(false);}}><Sparkles size={16}/>الوضع الحر</button>
@@ -294,7 +294,7 @@ export default function AutoGraphics({ graphicsLeave, userId }: { userId:string;
       </div>
     </div>
     <div className="ag-tools">
-      <div className="ag-switch" role="group" aria-label="مساحة العمل">
+      <div data-madar-tabs className="ag-switch" role="group" aria-label="مساحة العمل">
         <button type="button" aria-pressed={!advanced} onClick={()=>changeMode(false)}><PanelsTopLeft size={16}/>بسيط</button>
         <button type="button" aria-pressed={advanced} onClick={()=>changeMode(true)}><Clapperboard size={16}/>متقدّم</button>
       </div>

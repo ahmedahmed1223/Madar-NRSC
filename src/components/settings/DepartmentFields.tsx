@@ -1,4 +1,5 @@
 import { GregorianDateField } from '../common/GregorianDateReadback';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { Archive, ArchiveRestore, Trash2 } from 'lucide-react';
 import { countLabel } from '../../shared/arabicPlural';
 import { DEFAULT_DEPARTMENTS, isDepartmentEscalationDelay, MAX_DEPARTMENT_ESCALATION_MINUTES, REQUEST_DESKS, type Department } from '../../shared/departments';
@@ -62,17 +63,13 @@ export function DepartmentFields({ department: d, parents, stations, availableSt
       </div>
       <div>
         <label htmlFor={`dept-head-${d.id}`} className="block text-xs font-bold text-slate-700 mb-1">رئيس القسم</label>
-        <select id={`dept-head-${d.id}`} value={d.headUserId || ''} onChange={(e) => patch(d.id, { headUserId: e.target.value || undefined })} className={INPUT}>
-          <option value="">بلا رئيس محدد</option>
-          {people.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
-        </select>
-        <label className="mt-2 block text-xs font-bold">بديل إداري مؤقت
-          <select className={INPUT} value={d.actingHead?.userId ?? ''} onChange={event =>
-            patch(d.id, { actingHead: event.target.value ? { userId: event.target.value, until: d.actingHead?.until || '' } : undefined })}>
-            <option value="">بلا بديل</option>
-            {people.filter(person => person.id !== d.headUserId).map(person => <option key={person.id} value={person.id}>{person.fullName}</option>)}
-          </select>
-        </label>
+        <SearchableSelect id={`dept-head-${d.id}`} label="رئيس القسم" searchLabel="البحث بين المرشحين للرئاسة" searchPlaceholder="ابحث باسم المرشّح" value={d.headUserId || ''} className={INPUT}
+          options={[{value:'',label:'بلا رئيس محدد',fixed:true}, ...people.map(u => ({ value:u.id, label:u.fullName }))]}
+          onChange={value => patch(d.id, { headUserId: value || undefined })} />
+        <label htmlFor={`dept-deputy-${d.id}`} className="mt-2 block text-xs font-bold">بديل إداري مؤقت</label>
+        <SearchableSelect id={`dept-deputy-${d.id}`} label="بديل إداري مؤقت" searchLabel="البحث بين البدلاء" searchPlaceholder="ابحث باسم البديل" className={INPUT} value={d.actingHead?.userId ?? ''}
+          options={[{value:'',label:'بلا بديل',fixed:true}, ...people.filter(p => p.id !== d.headUserId).map(p => ({value:p.id,label:p.fullName}))]}
+          onChange={value => patch(d.id, { actingHead: value ? { userId: value, until: d.actingHead?.until || '' } : undefined })} />
         {d.actingHead && <label className="mt-2 block text-xs">يتولى صلاحيات رئيس القسم حتى (بتوقيت الجهاز)
           <GregorianDateField className={INPUT} required type="datetime-local" value={d.actingHead.until
             ? new Date(Date.parse(d.actingHead.until) - new Date(d.actingHead.until).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''}

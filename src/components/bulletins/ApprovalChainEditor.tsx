@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, ShieldCheck, X } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -100,14 +101,14 @@ export const ApprovalChainEditor: React.FC<{
             </select>
           )}
           {kind === 'USER' && (
-            <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label="الزميل" className="px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+            <UserNameSelect value={pick} onChange={(e) => setPick(e.target.value)} aria-label="الزميل" className="px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
               <option value="">اختر الزميل…</option>
               {users.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.fullName} — {u.jobTitle || u.department}
                 </option>
               ))}
-            </select>
+            </UserNameSelect>
           )}
           <button type="button" onClick={add} disabled={(kind === 'ROLE' || kind === 'USER') && !pick} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold hover:bg-slate-50 disabled:opacity-40">
             <Plus className="w-3.5 h-3.5" /> إضافة خطوة

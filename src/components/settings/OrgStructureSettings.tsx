@@ -1,4 +1,4 @@
-import { useCallback, useId, useState } from 'react';
+import { lazy, Suspense, useCallback, useId, useState } from 'react';
 import { Building2, ExternalLink, GitBranch, Map as MapIcon, Network, Table2, Users } from 'lucide-react';
 import { useLiveData } from '../../hooks/useLiveData';
 import { confirmDialog } from '../../services/dialogs';
@@ -13,6 +13,7 @@ import { DepartmentsSettings } from './DepartmentsSettings';
 import { DepartmentChart } from './DepartmentChart';
 import { StationNetworkChart } from './StationNetworkChart';
 import { OrganizationChart } from './OrganizationChart';
+const ReportOversightDialog = lazy(() => import('../users/ReportOversightDialog').then(m => ({ default: m.ReportOversightDialog })));
 
 const LINK = 'min-h-11 px-3 inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white text-start text-xs font-bold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600';
 const STATIONS = { one: 'محطة واحدة', two: 'محطتان', few: 'محطات', many: 'محطة' };
@@ -42,6 +43,8 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
   const actor = apiService.getCurrentUser();
   const canEdit = RbacService.hasPermission(actor, 'system.settings');
   const canViewEmployees = RbacService.canOpenScreen(actor, 'users');
+  const canDelegate = actor.role === 'SUPER_ADMIN' && RbacService.hasPermission(actor, 'users.manage_roles_permissions');
+  const [oversightOpen, setOversightOpen] = useState(false);
   const viewId = useId();
   const [stationDirty, setStationDirty] = useState(false);
   const [stationBusy, setStationBusy] = useState(false);
@@ -99,10 +102,14 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
           {canEdit && (view === 'network' || view === 'complete') && <button type="button" className={LINK} onClick={() => onOpenSection('stations')}><Network className="size-4 shrink-0" aria-hidden="true" />تعديل المحطات والمجموعات</button>}
           {canEdit && (view === 'departments' || view === 'matrix') && <button type="button" className={LINK} onClick={() => onOpenSection('departments')}><Building2 className="size-4 shrink-0" aria-hidden="true" />تحرير مخطط الأقسام</button>}
           {canViewEmployees && <button type="button" className={LINK} onClick={() => navigateTo.emit('/users')}><Users className="size-4 shrink-0" aria-hidden="true" />المستخدمون والصلاحيات</button>}
+          {canDelegate && <button type="button" className={LINK} onClick={() => setOversightOpen(true)}><Network className="size-4 shrink-0" aria-hidden />الإشراف الوظيفي</button>}
         </div>
       </div>
+      {canDelegate && oversightOpen && <Suspense fallback={<p role="status">جارٍ فتح الإشراف الوظيفي…</p>}>
+        <ReportOversightDialog actor={actor} users={apiService.getUsers()} onClose={() => setOversightOpen(false)} />
+      </Suspense>}
 
-      <div role="group" aria-label="طرق عرض الهيكل التنظيمي" className="grid min-w-0 grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-fit sm:grid-cols-4">
+      <div data-madar-tabs role="group" aria-label="طرق عرض الهيكل التنظيمي" className="grid min-w-0 grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-fit sm:grid-cols-4">
         {views.map(item => {
           const Icon = item.icon;
           return <button key={item.id} type="button" aria-pressed={view === item.id} aria-controls={viewId} disabled={stationBusy || departmentBusy}

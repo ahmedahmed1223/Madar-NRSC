@@ -794,17 +794,93 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
-  /** Project only user and time for a bounded report, not audit payloads or material details. */
-  listUserUsageEvents(collection: 'auditLogs' | 'activityLogs', ids: readonly string[], from: string, until: string, limit: number) {
-    if (ids.length === 0) return [];
+  /** Retained LOGIN events and period events are different sets. Bound output by the authorized directory. */
+  usageLoginTimes(ids: readonly string[], from: string, until: string, now: string) {
+    if (!ids.length) return [];
     const user = "json_extract(data, '$.userId')";
-    const timestamp = collection === 'auditLogs' ? "COALESCE(json_extract(data, '$.timestamp'), json_extract(data, '$.createdAt'))" : "json_extract(data, '$.timestamp')";
-    const success = collection === 'auditLogs' ? "AND json_extract(data, '$.actionType') = 'LOGIN'" : '';
-    const stmt = this.db.prepare(`SELECT ${user} AS user_id, ${timestamp} AS timestamp FROM entities
-      WHERE collection = ? AND deleted = 0 AND ${user} IN (${ids.map(() => '?').join(',')})
-      AND ${timestamp} >= ? AND ${timestamp} < ? ${success}
-      ORDER BY ${timestamp} DESC, id LIMIT ?`);
-    return stmt.all(collection, ...ids, from, until, limit) as { user_id: string; timestamp: string }[];
+    const at = "COALESCE(json_extract(data, '$.timestamp'), json_extract(data, '$.createdAt'))";
+    return this.db.prepare(`SELECT ${user} AS user_id, MAX(${at}) AS last_login,
+      MAX(CASE WHEN ${at} >= ? AND ${at} < ? THEN ${at} END) AS period_login
+      FROM entities WHERE collection = 'auditLogs' AND deleted = 0 AND json_extract(data, '$.actionType') = 'LOGIN'
+      AND ${user} IN (${ids.map(() => '?').join(',')}) AND ${at} <= ?
+      GROUP BY ${user} ORDER BY ${user} LIMIT ?`).all(from, until, ...ids, now, ids.length) as {
+        user_id: string; last_login: string; period_login: string | null;
+      }[];
+  }
+
+  usageSessions(ids: readonly string[], now: string) {
+    if (!ids.length) return [];
+    return this.db.prepare(`SELECT user_id, MAX(last_seen_at) AS latest FROM sessions
+      WHERE expires_at > ? AND user_id IN (${ids.map(() => '?').join(',')})
+      GROUP BY user_id ORDER BY user_id LIMIT ?`).all(now, ...ids, ids.length) as { user_id: string; latest: string }[];
+  }
+
+  /** Never project material, customer data, IPs or audit text. A source is authoritative for only its own operations. */
+  async scanUserUsageEvents(collection: 'auditLogs' | 'activityLogs', ids: readonly string[], from: string, until: string,
+    consume: (event: {
+      id: string; user_id: string; timestamp: string; operation_id?: string; station_id?: string;
+      department_id?: string; entity_type?: string; action_type?: string; target_station_id?: string; cg_station_id?: string;
+    }) => void) {
+    if (!ids.length) return;
+    type Event = Parameters<typeof consume>[0];
+    const audit = collection === 'auditLogs';
+    const col = (key:string) => this.engine === 'postgresql' ? `fields."${key}"` : `json_extract(data, '$.${key}')`;
+    const user = col('userId');
+    const timestamp = audit ? `COALESCE(${col('timestamp')}, ${col('createdAt')})` : col('timestamp');
+    const cgField = (key: 'actorStationId' | 'actorDepartmentId' | 'operationId' | 'stationId') => this.engine === 'postgresql'
+      ? `(fields."cgHistory" ->> '${key}')` : "json_extract(data, '$.cgHistory." + key + "')";
+    // The CG audit row's stationId is the target output. Only the recorded actor snapshot identifies the operator's desk.
+    const field = (key:'stationId'|'departmentId'|'operationId', cg:'actorStationId'|'actorDepartmentId'|'operationId') => {
+      return audit ? `CASE WHEN ${col('actionType')} = 'CG_COMMAND' THEN ${cgField(cg)} ELSE ${col(cg)} END` : col(key);
+    };
+    const functional = audit ? `AND (${col('actionType')} IN
+      ('ARCHIVE_PROJECT_CREATED','ARCHIVE_PROJECT_UPDATED','ARCHIVE_ATTACHMENT_ADDED','ARCHIVE_ATTACHMENT_REMOVED',
+       'CG_COMMAND','WORK_LOG_CREATE','WORK_LOG_REVIEW','WORK_LOG_CORRECTED','WORK_LOG_DELETE','WORK_LOG_DUPLICATE_DELETED')
+      OR (${col('targetEntity')} = 'PRODUCTION_CARD' AND ${col('actionType')} IN
+        ('CREATE','STATUS_CHANGE','DELETE','RESTORE','UPDATE')))` : '';
+    const project = `SELECT id, ${user} AS user_id, ${timestamp} AS timestamp,
+      ${field('operationId','operationId')} AS operation_id, ${field('stationId','actorStationId')} AS station_id,
+      ${field('departmentId','actorDepartmentId')} AS department_id,
+      ${audit ? col('stationId') : "NULL"} AS target_station_id,
+      ${audit ? cgField('stationId') : "NULL"} AS cg_station_id,
+      ${col(audit ? 'targetEntity' : 'entityType')} AS entity_type,
+      ${col(audit ? 'actionType' : 'action')} AS action_type`;
+    const matches = `${user} IN (${ids.map(() => '?').join(',')})
+      AND ${timestamp} >= ? AND ${timestamp} < ? ${functional}`;
+    const size = 1000;
+    // The indexed (collection, id) pair is unique even when event time and insertion position tie.
+    const params = (after:string) => [collection, after, ...ids, from, until, size];
+    function visit(page:Event[]) {
+      for (const row of page) consume(row);
+      return page.length === size ? page[size-1].id : null;
+    }
+    if (this.engine === 'postgresql') return this.readSnapshot(async session => {
+      // Page on the indexed keys before applying JSON predicates. Otherwise a sort
+      // over every remaining matching row can decode the same payload on each page.
+      // Decode only the approved projection once per row. A left join keeps the
+      // cursor even when an entire batch is outside the permitted range.
+      const schema = audit
+        ? '"createdAt" text, "targetEntity" text, "actionType" text, "actorStationId" text, "actorDepartmentId" text, "cgHistory" json'
+        : '"entityType" text, "action" text, "departmentId" text';
+      const sql = `WITH batch AS MATERIALIZED (
+          SELECT id, data FROM entities WHERE collection = ? AND id > ? AND deleted = 0 ORDER BY id LIMIT ?
+        ), events AS (${project} FROM batch
+          CROSS JOIN LATERAL json_to_record(batch.data::json) AS fields(
+            "userId" text, "timestamp" text, "operationId" text, "stationId" text, ${schema})
+          WHERE ${matches}),
+        cursor_row AS (SELECT CASE WHEN count(*) = ? THEN max(id) END AS scan_after FROM batch)
+        SELECT events.*, cursor_row.scan_after FROM cursor_row LEFT JOIN events ON true ORDER BY events.id`;
+      let after:string|null = '';
+      while (after !== null) {
+        const rows = await session.all<Event & {scan_after:string|null}>(sql, collection, after, size, ...ids, from, until, size);
+        for (const {scan_after: _cursor, ...event} of rows) if (event.id != null) consume(event);
+        after = rows[0]?.scan_after ?? null;
+      }
+    });
+    const sql = `${project} FROM entities WHERE collection = ? AND id > ? AND deleted = 0 AND ${matches} ORDER BY id ASC LIMIT ?`;
+    const stmt = this.db.prepare(sql);
+    let after:string|null = '';
+    while (after !== null) after=visit(stmt.all(...params(after)) as Event[]);
   }
 
   listEditorialIdeaRows(domain: string, userId: string, limit: number, team?: { stationId: string; departmentId: string }): EntityRow[] {
@@ -914,18 +990,48 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  /** Keyset scan in audit insertion order. Observations may post-date the selected period. */
+  cgReportPage(filter: { stations: string[]; actor: string | null; stationActivity: number;
+    from: string | null; to: string; asOf: string; after?: { position: number; id: string }; limit: number }) {
+    const stations = this.engine === 'postgresql'
+      ? 'SELECT value FROM jsonb_array_elements_text(CAST(@stations AS jsonb))'
+      : 'SELECT value FROM json_each(@stations)';
+    const cursor = filter.after ? 'AND (position, id) > (@position, @id)' : '';
+    const rows = this.db.prepare(`SELECT id, position, data FROM entities
+      WHERE collection = 'auditLogs' AND deleted = 0 ${cursor}
+        AND json_extract(data, '$.stationId') IN (${stations})
+        AND json_extract(data, '$.timestamp') <= @asOf
+        AND (CAST(@from AS TEXT) IS NULL OR json_extract(data, '$.timestamp') >= @from)
+        AND ((json_extract(data, '$.actionType') = 'CG_COMMAND' AND json_extract(data, '$.timestamp') <= @to
+          AND (CAST(@actor AS TEXT) IS NULL OR json_extract(data, '$.userId') = @actor
+            OR (@stationActivity = 1 AND json_extract(data, '$.severity') <> 'SECURITY')))
+          OR (json_extract(data, '$.actionType') = 'CG_OBSERVATION' AND json_extract(data, '$.targetEntity') = 'CG_REVIEW'))
+      ORDER BY position, id LIMIT @limit`).all({
+        stations: JSON.stringify(filter.stations), actor: filter.actor, stationActivity: filter.stationActivity,
+        from: filter.from, to: filter.to, asOf: filter.asOf, ...filter.after, limit: Math.min(filter.limit, 2048),
+      }) as { id: string; position: number; data: string }[];
+    return rows.map(row => ({ id: row.id, position: Number(row.position), entry: JSON.parse(row.data) as AuditLog }));
+  }
+
   listCgHistory(filter: { stationId: string; actor: string | null; stationActivity: number;
-    category: string | null; from: string | null; to: string | null; limit: number; offset: number }) {
+    category: string | null; from: string | null; to: string | null; limit: number; offset: number },
+    scope?: { departments: string[]; unattributed: boolean }) {
     const category = this.engine === 'postgresql' ? "(data::json -> 'cgHistory' ->> 'category')" : "json_extract(data, '$.cgHistory.category')";
+    const department = this.engine === 'postgresql' ? "(data::json -> 'cgHistory' ->> 'actorDepartmentId')" : "json_extract(data, '$.cgHistory.actorDepartmentId')";
+    const ids = this.engine === 'postgresql'
+      ? 'SELECT value FROM jsonb_array_elements_text(CAST(@departments AS jsonb))'
+      : 'SELECT value FROM json_each(@departments)';
+    const boundary = scope ? `AND (${department} IN (${ids})${scope.unattributed ? ' OR ' + department + ' IS NULL' : ''})` : '';
     const rows = this.db.prepare(`SELECT * FROM entities
       WHERE collection = 'auditLogs' AND deleted = 0 AND json_extract(data, '$.actionType') = 'CG_COMMAND'
-      AND json_extract(data, '$.stationId') = @stationId AND ${category} IS NOT NULL
+      AND json_extract(data, '$.stationId') = @stationId AND ${category} IS NOT NULL ${boundary}
       AND (CAST(@actor AS TEXT) IS NULL OR json_extract(data, '$.userId') = @actor
         OR (@stationActivity = 1 AND json_extract(data, '$.severity') <> 'SECURITY'))
       AND (CAST(@category AS TEXT) IS NULL OR ${category} = @category)
       AND (CAST(@from AS TEXT) IS NULL OR json_extract(data, '$.timestamp') >= @from)
       AND (CAST(@to AS TEXT) IS NULL OR json_extract(data, '$.timestamp') <= @to)
-      ORDER BY json_extract(data, '$.timestamp') DESC, id DESC LIMIT @limit OFFSET @offset`).all(filter) as RawEntityRow[];
+      ORDER BY json_extract(data, '$.timestamp') DESC, id DESC LIMIT @limit OFFSET @offset`).all(
+        scope ? { ...filter, departments: JSON.stringify(scope.departments) } : filter) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
   }
 

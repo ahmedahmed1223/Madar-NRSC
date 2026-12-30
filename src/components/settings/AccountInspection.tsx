@@ -62,7 +62,7 @@ export function AccountInspection({ directory, manager, employee, selectManager,
       </div>
     </div>
     {manager && <div className="flex flex-wrap items-center justify-between gap-2">
-      <div role="group" aria-label="نطاق المسؤول" className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
+      <div data-madar-tabs role="group" aria-label="نطاق المسؤول" className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
         {([false, true] as const).map(value => <button key={String(value)} type="button" aria-pressed={descendants === value}
           onClick={() => changeScope(value)} className="min-h-10 rounded-md px-3 font-semibold aria-pressed:bg-white aria-pressed:text-blue-800 aria-pressed:shadow-sm">
           {value ? 'الهيكل التابع' : 'الإشراف المباشر'}

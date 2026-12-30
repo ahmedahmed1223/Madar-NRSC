@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SearchableSelect } from '../common/SearchableSelect';
 import type { User } from '../../types';
 import { allowsModule, FEATURE_PARENTS, moduleSubject, moduleRestrictions, MODULE_IDS, MODULE_LABELS, moduleForScreen, type ModuleAccessSettings } from '../../shared/moduleAccess';
 import { evaluatePermission, findUserRole, type RoleDefinition } from '../../shared/rbac';
@@ -59,10 +60,10 @@ export function ModuleAccessPreview({ policy, users, roles, departments, baselin
       <div className="space-y-3 pb-3">
         <div>
           <label htmlFor="module-preview-account" className="block text-xs font-semibold text-slate-700">حساب الموظف</label>
-          <select id="module-preview-account" value={user?.id || ''} onChange={event => setUserId(event.target.value)} className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
-            <option value="">اختر حساباً لعرض الصفحات المتاحة</option>
-            {users.map(person => <option key={person.id} value={person.id}>{person.fullName} · {person.email}</option>)}
-          </select>
+          <SearchableSelect id="module-preview-account" label="حساب الموظف" searchLabel="البحث بالاسم للمعاينة" value={user?.id || ''} onChange={setUserId}
+            className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+            options={[{ value:'', label:'اختر حساباً لعرض الصفحات المتاحة', fixed:true },
+              ...users.map(person => ({ value:person.id, label:person.fullName + ' · ' + person.email }))]} />
         </div>
         {user && <div aria-live="polite">
           <p className="text-xs text-slate-600">تجمع المعاينة بين الإتاحة المختارة هنا وصلاحيات الحساب المحفوظة.</p>

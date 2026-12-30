@@ -1,4 +1,5 @@
 import { DurableJobs, type JobLane } from './src/server/durableJobs';
+import { bindReportWorker, drainReports, reportsPending, stopReportJobs } from './src/server/managementJobs';
 import { DatabaseMaintenanceBusy } from './src/server/databaseMaintenance';
 import { runScheduledWrites } from './src/server/scheduledBusinessWrites';
 import { runAiUsageExportSchedules } from './src/server/aiUsageExportSchedule';
@@ -146,6 +147,12 @@ async function main() {
   registerJob(JOBS.publish, 0.5);
   registerJob(JOBS.bulletins, 10);
   registerJob(JOBS.housekeeping, 60);
+  const reportJob = 'تجهيز تقارير الإدارة';
+  registerJob(reportJob);
+  const runReports = periodicJob('management-report-drain', reportJob, () => drainReports(db), 'services');
+  bindReportWorker(db, runReports);
+  // Retry a lost wake-up or a batch queued while the previous batch was still running.
+  timers.push(setInterval(() => { if (reportsPending(db)) void runReports(); }, 10_000));
   if (config.deliverySeconds > 0) initializeNotificationDelivery(db);
   const checkBackupIncidents = backgroundJob('backup-incidents', async () => {
     try {
@@ -336,6 +343,7 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     app.locals.beginShutdown();
+    stopReportJobs(db);
     logger.info('shutting down', { signal });
     stopBackupSchedule?.();
     timers.forEach(clearInterval);

@@ -134,6 +134,10 @@ import { workDeliverablesRouter } from './workDeliverables';
 import { cgBridgeRouter } from './cgBridgeRouter';
 import { workFocusRouter } from './workFocus';
 import { workLogRouter } from './workLog';
+import { reportOversightRouter, reportOversight } from './reportOversight';
+import { managementRouter } from './managementRouter';
+import { managementAllowed } from './managementScope';
+import { employeeAvailabilityRouter } from './employeeAvailability';
 import { myRosterRouter } from './myRoster';
 import { bulletinImportRouter } from './bulletinImportRouter';
 import { mediaUploadPersistence, queueCopiesForUpload, registerStorageRoutes, sendStoredFile } from './storage';
@@ -1308,20 +1312,30 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
 
   // --- News archive (settled news outside the synced working set) ------------
 
-  app.get(USAGE_REPORT_ENDPOINT, requirePermission('reports.export'), requireModule('reports'), (req, res) => {
+  app.use('/api/v1/reports/oversight', requireAuth, reportOversightRouter(db));
+  app.use('/api/v1/reports/availability', requireAuth, requireModule('reports'), employeeAvailabilityRouter(db));
+  app.use('/api/v1/reports/management', requireAuth, requireModule('reports'),
+    managementRouter(db, () => !!aiConfig().aiAdminUsageReportEnabled));
+  app.get(USAGE_REPORT_ENDPOINT, requireAuth, requireModule('reports'), wrap(async (req, res) => {
     const auth = req.auth!;
     res.setHeader('Cache-Control', 'no-store');
-    if (!canReadUsageReport(auth.user, auth.can)) throw new HttpError(403, 'تقرير نشاط الحسابات غير متاح لحسابك');
+    if (!managementAllowed(db,auth)||!canReadUsageReport(auth.user, auth.can)) throw new HttpError(403, 'تقرير نشاط الحسابات غير متاح لحسابك');
+    const oversight = reportOversight(db,auth,'usage');
+    if (oversight?.active === false || (req.query.output === '1' && (!auth.can('reports.export') || oversight?.exportable === false))) {
+      throw new HttpError(403, 'هذا الإجراء خارج نطاق التقرير المتاح لحسابك.');
+    }
     const filters = parseUsageFilters(req.query);
     if (!filters) throw new HttpError(400, 'اختر فترة صحيحة لا تتجاوز 366 يومًا');
-    const result = readUserUsageReport(db, auth, filters);
+    const result = await readUserUsageReport(db, auth, filters, Date.now(), !!aiConfig().aiAdminUsageReportEnabled);
     if (result === 'scope') throw new HttpError(403, 'النطاق غير متاح لحسابك');
     if (result === 'large') throw new HttpError(422, 'اختر محطة أو قسمًا أصغر لتحديد حجم التقرير');
+    if (req.query.output === '1' && !result.canExport) throw new HttpError(403, 'لا يسمح مصدر التقرير بالتصدير.');
     res.json({ data: result });
-  });
+  }));
 
   app.get('/api/v1/reports/news', requirePermission('news.view'), requireModule('reports'), (req, res) => {
     const auth = req.auth!;
+    if (reportOversight(db,auth,'production')) throw new HttpError(403, 'استخدم تقرير الإنتاج ضمن نطاق الإشراف الوظيفي.');
     denyAssignedOnlyScope(auth);
     if (!moduleAllowed(auth, 'news')) throw new HttpError(403, MODULE_UNAVAILABLE);
     if (!canOpenScreen('reports', findUserRole(auth.user, auth.roles), auth.can, auth.user.role === 'SUPER_ADMIN')) {

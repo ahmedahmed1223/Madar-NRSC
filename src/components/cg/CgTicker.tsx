@@ -4,7 +4,7 @@ import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { normalizeArabic } from '../../shared/search';
 import { bridgePath, cgCommand, cgPagePath, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgEditorForm, CgError, CgIconButton, CgPager, CgReorderButtons, CgTextField, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
+import { CgDestination, CgEditorForm, CgError, CgIconButton, CgPager, CgReorderButtons, CgTextField, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
 import { CgTickerTools } from './CgTickerTools';
 import { CgBulkSelection, cgPartialDeletion, confirmCgDeletion, updateCgSelection, useCgRowSelection } from './CgBulkSelection';
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
@@ -252,6 +252,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
           <CgPager page={draft.paused.page - 1} count={draft.paused.pageCount} disabled={actionsDisabled} onPage={page => setPausedPage(page + 1)} />
         </details> : null}
         {manageable && <div className={cgRow + ' border-t border-slate-200 pt-3'}>
+          {canAir && <CgDestination />}
           <CgIconButton icon={Timer} label="جدولة النشر" disabled={actionsDisabled || !canPublish} onClick={() => setScheduleRevision(draft.revision)} />
           <button className={cgAir} type="button" disabled={actionsDisabled || !canPublish} onClick={startReview}><ListChecks size={16} className="me-1 inline" aria-hidden="true" />مراجعة النشر</button>
           {!canAir && <span className="text-xs text-slate-600">تتطلب جدولة الشريط ونشره صلاحية البث لهذه المحطة.</span>}
@@ -301,6 +302,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
       </form>}
     </Modal>
     <Modal isOpen={scheduleRevision !== null} onClose={() => { if (!command.busy) setScheduleRevision(null); }} title="جدولة نشر الشريط">
+      <CgDestination />
       {!draft && <p role="alert">لم تعد المسودة متاحة للجدولة.</p>}
       {draft && <form className="space-y-3" onSubmit={event => {
         event.preventDefault();
@@ -314,12 +316,13 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
         <div className={cgRow}>
           <button className={cgPrimary} disabled={!canSchedule}>حفظ الموعد</button>
           {draft.scheduledAt && <button type="button" className={cgButton} disabled={!canSchedule} onClick={async () => {
-            if (await confirmDialog('إلغاء موعد نشر الشريط؟')) void perform({ action: 'unschedule', revision: draft.revision }, () => setScheduleRevision(null));
+            if (await confirmDialog('إلغاء موعد نشر الشريط في محطة ' + station.name + '؟')) void perform({ action: 'unschedule', revision: draft.revision }, () => setScheduleRevision(null));
           }}>إلغاء الموعد الحالي</button>}
         </div>
       </form>}
     </Modal>
     <Modal isOpen={Boolean(review)} onClose={() => { if (!command.busy) setReview(null); }} title="مراجعة نشر الشريط" maxWidth="4xl">
+      <CgDestination />
       {review && <div className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
           {review.conflict && <CgHeadlineList title="الشريط المنشور الآن" items={review.conflict.items} />}

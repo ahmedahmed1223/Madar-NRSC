@@ -3,6 +3,7 @@ import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
 import { cardPartialAppend, cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { stationAuditProjection } from './stationAudit';
+import { reportOversight } from './reportOversight';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
 import { passwordPolicySnapshot } from './accountSecurity';
@@ -423,7 +424,7 @@ export class SyncService {
     this.db.writeRow(
       'auditLogs',
       id,
-      { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, actionType: action, targetEntity: entity, targetId: after.id, severity, details, ...(typeof stationId === 'string' && stationId && { stationId }), ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
+      { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, actorStationId: auth.user.stationId, actorDepartmentId: auth.user.departmentId, actionType: action, targetEntity: entity, targetId: after.id, severity, details, ...(typeof stationId === 'string' && stationId && { stationId }), ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
       this.db.syncInsertPosition('auditLogs'),
       null
     );
@@ -435,7 +436,7 @@ export class SyncService {
       this.db.writeRow(
         'auditLogs',
         id,
-        { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, ...entry, ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
+        { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, ...entry, actorStationId: auth.user.stationId, actorDepartmentId: auth.user.departmentId, ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
         this.db.syncInsertPosition('auditLogs'),
         null
       );
@@ -652,10 +653,15 @@ export class SyncService {
   }
 
   operationalSummary(auth: AuthContext, filters: { days: string; category: string; department: string }) {
-    return operationalReport(this.db, auth, row => this.visible(auth, row), filters);
+    const rule = reportOversight(this.db,auth,'tasks');
+    return operationalReport(this.db, auth, row => this.visible(auth, row) &&
+      (!rule || (row.c === 'tasks' ? rule.allows(row.d?.stationId,row.d?.departmentId) :
+        row.d?.steps?.every((s:{stationId:string;departmentId:string}) => rule.allows(s.stationId,s.departmentId)))), filters);
   }
 
   operationalTaskSummary(auth: AuthContext, filters: TaskOperationalFilter) {
+    const rule = reportOversight(this.db,auth,'tasks');
+    if (rule && !rule.allows(filters.station)) return { kind:'denied' as const };
     if (!this.canPageCollection(auth, 'tasks')) return { kind: 'denied' as const };
     const settings = this.lookup('settings', SINGLETON_ID);
     const station = filters.station;
@@ -699,6 +705,9 @@ export class SyncService {
         return [{ id, employeeId: d.employeeId, stationId, workDate: d.workDate, status: d.status, source: d.source,
           templateTitle: typeof d.templateSnapshot?.title === 'string' ? d.templateSnapshot.title : undefined }];
       }) : [];
+    const taskLimit = reportOversight(this.db,auth,'tasks');
+    const productionLimit = reportOversight(this.db,auth,'production');
+    const workLimit = reportOversight(this.db,auth,'workLog');
     const items = collectWork({
       cards: readable('productionCards'),
       tasks: readable('tasks'),
@@ -709,6 +718,11 @@ export class SyncService {
       taskCategories: taskCategoriesOf(settings),
       workLogEntries,
       workLogZone: stationTimeZone(settings?.defaultTimezone) || 'UTC',
+    }).filter(item => {
+      const rule = item.source==='WORK_LOG' ? workLimit : item.source==='NEWS'||item.source==='REVIEW' ? productionLimit : taskLimit;
+      if (!rule) return true;
+      // This legacy projection has no reliable historical department. Never infer it from today's user.
+      return rule.allows(item.stationId);
     });
     const canViewAll = auth.can('workload.view_all');
     const canViewStation = auth.can('workload.view');

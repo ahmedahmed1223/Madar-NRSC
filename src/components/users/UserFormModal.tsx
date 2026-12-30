@@ -70,6 +70,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   const [departmentId, setDepartmentId] = useState<string>('newsroom');
   const [stationId, setStationId] = useState('');
   const [stationScopeIds, setStationScopeIds] = useState<string[] | null>(null);
+  const [cgAirStationIds, setCgAirStationIds] = useState<string[] | null>(null);
   const staff = apiService.getUsers();
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
@@ -128,6 +129,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       setIsActive(true);
     }
     setStationScopeIds(userToEdit?.stationScopeIds ?? null);
+    setCgAirStationIds(userToEdit?.cgAirStationIds ?? null);
     setCustomPermissions(userToEdit?.customPermissions || []);
     setWorkflowRoles(userToEdit?.workflowRoles ?? null);
     setWorkflowDelegations(userToEdit?.workflowDelegations || {});
@@ -146,6 +148,9 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   const stationScopeOptions = stationId ? stationScope(stations, { stationId }, stationGroups) : new Set<string>();
   const guardedStationScope = isStationManager ? stationScopeIds : null;
   const stationScopeChanged = JSON.stringify(guardedStationScope) !== JSON.stringify(userToEdit?.stationScopeIds ?? null);
+  const cgScopeChanged = JSON.stringify(cgAirStationIds) !== JSON.stringify(userToEdit?.cgAirStationIds ?? null);
+  const cgScope = stationScope(stations, { stationId, managedGroupIds, managedStationIds, stationScopeIds: guardedStationScope }, stationGroups);
+  const managerScope = stationScope(stations, apiService.getCurrentUser(), stationGroups);
   /** Departments open at the chosen station (an archived department the colleague is still in stays listed). */
   const availableDepartments = departmentsAtStation(stationId);
   const originalDepartment = userToEdit && (userToEdit.stationId || '') === stationId
@@ -197,7 +202,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       [JSON.stringify(workflowRoles), JSON.stringify(userToEdit.workflowRoles ?? null)],
       [JSON.stringify(workflowDelegations), JSON.stringify(userToEdit.workflowDelegations || {})],
     ].some(([input, saved]) => input !== saved) || !sameOverrides(managedStationIds, userToEdit.managedStationIds) ||
-      !sameOverrides(managedGroupIds, userToEdit.managedGroupIds) || stationScopeChanged || !!(submittedPassword || submittedConfirmation);
+      !sameOverrides(managedGroupIds, userToEdit.managedGroupIds) || stationScopeChanged || cgScopeChanged || !!(submittedPassword || submittedConfirmation);
 
     if (userToEdit && overridesChanged && !profileChanged) {
       // Exception-only edits use the existing roles gate and never rewrite legacy profile fields.
@@ -281,6 +286,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       ...(canEditMembership ? { role, customRoleId, departmentId, department: departmentName(departmentId) } : {}),
       ...(canEditStation ? { stationId: stationId || undefined } : {}),
       ...(canSetStationScope && stationScopeChanged ? { stationScopeIds: guardedStationScope } : {}),
+      ...(canSetStationScope && cgScopeChanged ? { cgAirStationIds: cgAirStationIds?.filter(id => cgScope.has(id)) ?? null } : {}),
       staffId: staffId.trim(),
       bio: bio.trim(),
       avatarUrl,
@@ -549,6 +555,26 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           </>}
         </details>}
 
+        {canSetStationScope && !isOwnAccount && (previewPermission('cg.air') || cgAirStationIds != null) && (
+          <fieldset className="space-y-2 rounded-xl border border-slate-200 p-3">
+            <legend className="px-1 text-sm font-semibold text-slate-900">محطات تشغيل الجرافيك</legend>
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" checked={cgAirStationIds != null} onChange={e => setCgAirStationIds(e.target.checked ? [] : null)} />
+              حصر أوامر البث في محطات محددة
+            </label>
+            {cgAirStationIds != null && <div role="group" aria-label="وجهات البث المسموحة" className="flex flex-wrap gap-x-5">
+              {stations.filter(s => cgScope.has(s.id) && managerScope.has(s.id)).map(s =>
+                <label key={s.id} className="flex min-h-11 items-center gap-2 text-sm">
+                  <input type="checkbox" checked={cgAirStationIds.includes(s.id)} onChange={() => setCgAirStationIds(toggle(cgAirStationIds, s.id))} />
+                  {s.name}
+                </label>)}
+            </div>}
+            <p aria-live="polite" className="text-xs text-slate-600">
+              {cgAirStationIds == null ? 'حسب الصلاحيات الحالية.' : !cgAirStationIds.some(id => cgScope.has(id)) ? 'لن يتمكن الحساب من إرسال أوامر البث ما لم تختر محطة.' : 'يبقى التشغيل مشروطًا بإذن البث وتفعيل الجسر في المحطة.'}
+              {' '}لا يتغيّر نطاق المشاهدة أو التحرير.
+            </p>
+          </fieldset>
+        )}
         {isStationManager && (canSetStationScope || userToEdit?.stationScopeIds != null) && (
           <fieldset className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4" disabled={!canSetStationScope}>
             <legend className="px-1 text-sm font-bold text-slate-900">نطاق الإشراف</legend>

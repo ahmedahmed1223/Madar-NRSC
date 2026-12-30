@@ -40,7 +40,14 @@ const button =
 	"min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60";
 const count = new Intl.NumberFormat("ar");
 
+export interface TaskReportSelection {
+	taskFilter?: TaskReportFilter;
+	onTaskFilter?: (filter: TaskReportFilter | undefined) => void;
+}
+
 export function OperationalTaskReport({
+	taskFilter,
+	onTaskFilter,
 	stations,
 	preferredStation,
 	timeZone,
@@ -50,18 +57,20 @@ export function OperationalTaskReport({
 	preferredStation?: string | null;
 	timeZone: string;
 	revision: number;
-}) {
+} & TaskReportSelection) {
 	const heading = useId();
 	const hint = useId();
 	const today = stationWall(Date.now(), timeZone).date;
-	const [draft, setDraft] = useState<TaskReportFilter>(() => ({
+	const restore = taskFilter && stations.some(s => s.id === taskFilter.station) &&
+		isOperationalTaskDateRange(taskFilter.from, taskFilter.to) ? taskFilter : undefined;
+	const [draft, setDraft] = useState<TaskReportFilter>(() => restore ?? ({
 		station:
 			stations.find((station) => station.id === preferredStation)?.id ??
 			(stations.length === 1 ? stations[0].id : ""),
 		from: addDaysIso(today, -6),
 		to: today,
 	}));
-	const [request, setRequest] = useState<TaskReportFilter>();
+	const [request, setRequest] = useState<TaskReportFilter | undefined>(restore);
 	const [result, setResult] = useState<OperationalTaskReportResult>();
 	const [validation, setValidation] = useState("");
 	const [threshold, setThreshold] = useState("");
@@ -111,6 +120,7 @@ export function OperationalTaskReport({
 		setDraft((prev) => ({ ...prev, [fieldName]: value }));
 		setValidation("");
 		setRequest(undefined);
+		onTaskFilter?.(undefined);
 	}
 
 	return (
@@ -136,6 +146,7 @@ export function OperationalTaskReport({
 						event.preventDefault();
 						if (!station || !isOperationalTaskDateRange(draft.from, draft.to)) {
 							setRequest(undefined);
+							onTaskFilter?.(undefined);
 							setValidation(
 								"اختر محطة وحدد تاريخ بداية ونهاية بفترة لا تتجاوز ٣٦٦ يومًا.",
 							);
@@ -143,6 +154,7 @@ export function OperationalTaskReport({
 						}
 						setValidation("");
 						setRequest({ ...draft });
+						onTaskFilter?.(draft);
 					}}
 				>
 					<label className="min-w-0 text-sm font-semibold text-slate-700">
@@ -196,6 +208,7 @@ export function OperationalTaskReport({
 							setDraft(filter);
 							setValidation("");
 							setRequest(filter);
+							onTaskFilter?.(filter);
 						}}>
 						عرض آخر أربعة أسابيع مكتملة للتوقع
 					</button>

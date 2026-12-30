@@ -240,7 +240,7 @@ export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDep
         </p>
       </div>
       <fieldset disabled={saving} className="min-w-0 space-y-3">
-        <div role="group" aria-label="طريقة عرض الأقسام" className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:w-fit">
+        <div data-madar-tabs role="group" aria-label="طريقة عرض الأقسام" className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:w-fit">
           {[{ value: true, icon: GitBranch, title: 'مخطط الهيكل' }, { value: false, icon: List, title: 'قائمة الأقسام' }].map(({ value, icon: Icon, title }) =>
             <button key={title} type="button" aria-pressed={chart === value} onClick={() => setChart(value)}
               className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-md px-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-blue-600 sm:px-3 ${chart === value ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-white'}`}><Icon size={16} className="shrink-0" aria-hidden="true" /><span>{title}</span></button>)}

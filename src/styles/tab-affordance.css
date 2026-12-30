@@ -1,0 +1,83 @@
+/* Section selection must stay recognisable with color turned off. */
+:root .app-shell .workspace-mobile-nav {
+  --mobile-current-ink: #005c6b;
+  --mobile-current-fill: #00687a;
+}
+:root.dark .app-shell .workspace-mobile-nav {
+  --mobile-current-ink: #8ee8ec;
+  --mobile-current-fill: #8ee8ec;
+}
+:root .app-shell .workspace-mobile-nav button {
+  padding-block: 5px;
+  gap: 2px;
+  justify-content: flex-start;
+}
+:root .app-shell .workspace-mobile-nav button > span.relative {
+  height: 26px;
+  width: min(38px, 95%);
+}
+:root .app-shell .workspace-mobile-nav button[aria-current] {
+  background: color-mix(in srgb, var(--mobile-current-fill) 12%, transparent) !important;
+  border-radius: 10px;
+  color: var(--mobile-current-ink) !important;
+  box-shadow: none !important;
+  font-weight: 750;
+}
+:root .app-shell .workspace-mobile-nav button[aria-current]::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(50% - 12px) auto;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: currentColor;
+  pointer-events: none;
+}
+:root .app-shell .workspace-mobile-nav button[aria-current] svg {
+  color: inherit !important;
+  stroke-width: 2.3;
+}
+:root .app-shell .workspace-mobile-nav button > span.relative > span.absolute {
+  inset-inline-start: -3px;
+  top: -3px;
+}
+:root .app-shell .workspace-mobile-nav button:focus-visible {
+  outline: 2px solid var(--mobile-current-ink);
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .workspace-mobile-nav button[aria-current] {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* Keep the existing semantic colors and badge counts. Inset edges never
+   reflow a compact grid when the active tab or keyboard focus changes. */
+:root .app-shell :is([role="tablist"], [data-madar-tabs]) {
+  --tab-edge: color-mix(in srgb, currentColor 19%, transparent);
+  --tab-highlight: #007388;
+  border-color: var(--tab-edge);
+}
+:root.dark .app-shell :is([role="tablist"], [data-madar-tabs]) {
+  --tab-highlight: #87e0e6;
+}
+:root .app-shell :is([role="tablist"] [role="tab"], [data-madar-tabs] > button) {
+  box-shadow: inset 0 0 0 1px var(--tab-edge);
+}
+:root .app-shell :is([role="tablist"] [role="tab"], [data-madar-tabs] > button):is([aria-selected="true"],[aria-pressed="true"],[aria-current="page"]) {
+  box-shadow: inset 0 -3px 0 currentColor, inset 0 0 0 1px var(--tab-edge);
+  font-weight: 700;
+}
+:root .app-shell :is([role="tablist"] [role="tab"], [data-madar-tabs] > button):focus-visible {
+  outline: 2px solid var(--tab-highlight);
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  :root .app-shell :is([role="tablist"] [role="tab"], [data-madar-tabs] > button):not(:disabled,[aria-selected="true"],[aria-pressed="true"],[aria-current="page"]):hover {
+    box-shadow: inset 0 0 0 1px var(--tab-highlight);
+  }
+}
+@media (forced-colors: active) {
+  :is([role="tablist"] [role="tab"], [data-madar-tabs] > button):is([aria-selected="true"],[aria-pressed="true"],[aria-current="page"]) {
+    text-decoration: underline 2px;
+  }
+}

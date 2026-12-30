@@ -84,14 +84,16 @@ export function UnifiedWorkInboxView({
   ];
 
   return <section aria-label="صندوق العمل الموحّد" className="grid min-w-0 gap-3">
-    <div className="workspace-actions flex flex-wrap items-center gap-2" role="group" aria-label="نوع العمل في العرض الموحّد">
+    <div className="workspace-actions flex flex-wrap items-center gap-2">
       <button type="button" aria-pressed={grouped} className="min-h-11 rounded-lg border px-3 text-xs font-bold aria-pressed:bg-blue-100" onClick={() => setGrouped(value => !value)}>تجميع حسب المادة</button>
-      {pills.map(([kind, label, count]) => <button key={kind} type="button" aria-pressed={selected === kind}
-        onClick={() => onSource(kind)}
-        className={'min-h-11 rounded-lg border px-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' +
-          (selected === kind ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}>
-        {label} <bdi className="tabular-nums">({count})</bdi>
-      </button>)}
+      <div data-madar-tabs="" className="flex flex-wrap items-center gap-2" role="group" aria-label="نوع العمل في العرض الموحّد">
+        {pills.map(([kind, label, count]) => <button key={kind} type="button" aria-pressed={selected === kind}
+          onClick={() => onSource(kind)}
+          className={'min-h-11 rounded-lg border px-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' +
+            (selected === kind ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}>
+          {label} <bdi className="tabular-nums">({count})</bdi>
+        </button>)}
+      </div>
     </div>
     <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
       {page.total === 0 ? <div className="workspace-actions space-y-2 px-4 py-4">

@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { TaskWritingField } from '../tasks/TaskWritingField';
@@ -195,12 +196,12 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
             </div>
             <div>
               <label htmlFor="asg-owner" className={LABEL}>صاحب القرار</label>
-              <select id="asg-owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className={INPUT}>
+              <UserNameSelect id="asg-owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className={INPUT}>
                 {people.some((p) => p.id === currentUser.id) ? null : <option value={currentUser.id}>{currentUser.fullName}</option>}
                 {people.map((p) => (
                   <option key={p.id} value={p.id}>{p.name} — {stationName(stations, p.stationId)}</option>
                 ))}
-              </select>
+              </UserNameSelect>
             </div>
             <div>
               <label htmlFor="asg-station" className={LABEL}>محطة الاقتراح والإسناد المفتوح</label>

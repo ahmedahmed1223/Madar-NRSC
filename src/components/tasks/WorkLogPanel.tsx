@@ -626,7 +626,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     </form>}
     {!delegated && account && isOnline && data && <DailyAchievementSummary key={account.id} />}
       </> : tab === 'history' ? <>
-        {account && isOnline && <div role="group" aria-label="عرض سجل العمل" className="flex flex-wrap gap-2">
+        {account && isOnline && <div data-madar-tabs="" role="group" aria-label="عرض سجل العمل" className="flex flex-wrap gap-2">
           <button type="button" className={button + ' min-h-11 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800'}
             aria-pressed={!showAssignments} onClick={() => setShowAssignments(false)}>سجل الإنجازات</button>
           <button type="button" className={button + ' min-h-11 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800'}

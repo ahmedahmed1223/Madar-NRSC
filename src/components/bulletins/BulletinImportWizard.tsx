@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileSpreadsheet, Upload } from 'lucide-react';
@@ -325,13 +326,12 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
               : video && <p className="text-slate-700">
                 {includeVideoDurations ? 'مدة الفيديو غير محددة في الملف' : 'مدة الفيديو غير محتسبة'}
               </p>}
-            {taskMode !== 'none' && assignmentRoles.map(role => <label key={role}>
-              {fieldLabels[role]} {row.values[role] && `· الاسم في الملف: ${row.values[role]}`}
-              <select className={input} value={matched(row, role)}
+            {taskMode !== 'none' && assignmentRoles.map(role => <span key={role}>
+              <UserNameSelect caption={<>{fieldLabels[role]} {row.values[role] && `· الاسم في الملف: ${row.values[role]}`}</>} className={input} value={matched(row, role)}
                 onChange={event => update(row.row, { [role === 'editor' ? 'editorId' : 'montageId']: event.target.value })}>
                 <option value="">بدون تكليف لهذا الدور</option>
                 {options?.staff.map(person => <option key={person.id} value={person.id}>{person.fullName}</option>)}
-              </select></label>)}
+              </UserNameSelect></span>)}
             {!!row.issues.length && <p className="text-amber-800">{row.issues.join(' · ')}</p>}
             {row.values.script && <details><summary>معاينة النص</summary><p className="whitespace-pre-wrap">{row.values.script}</p></details>}
           </article>;

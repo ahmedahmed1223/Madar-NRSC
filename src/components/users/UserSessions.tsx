@@ -1,4 +1,5 @@
 import { LogOut, RefreshCw } from 'lucide-react';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { useEffect, useId, useMemo, useState } from 'react';
 import type { User } from '../../types';
 import { authClient } from '../../services/authClient';
@@ -158,14 +159,12 @@ export function UserSessions({ currentUser, users, stations }: UserSessionsProps
 
       <div role="tabpanel" id={panelId + panel} aria-labelledby={tabId + panel} className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-end gap-3">
-          <label className="grid w-full min-w-0 max-w-sm gap-1 text-sm font-semibold text-slate-800">
-            المستخدم
-            <select className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
-              value={userId} onChange={event => { setUserId(event.target.value); setActiveOffset(0); setHistoryOffset(0); }}>
-              <option value="">كل المستخدمين</option>
-              {userOptions.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-            </select>
-          </label>
+          <div className="grid w-full min-w-0 max-w-sm gap-1 text-sm font-semibold text-slate-800">
+            <label htmlFor="sessions-user">المستخدم</label>
+            <SearchableSelect id="sessions-user" label="المستخدم" className="w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+              options={[{ value: '', label: 'كل المستخدمين', fixed: true }, ...userOptions.map(o => ({ value: o.id, label: o.name }))]}
+              value={userId} onChange={value => { setUserId(value); setActiveOffset(0); setHistoryOffset(0); }} />
+          </div>
           {panel === 'active' && <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-800">
             <input type="checkbox" checked={recent} onChange={event => { setRecent(event.target.checked); setActiveOffset(0); }} />
             النشطون الآن فقط

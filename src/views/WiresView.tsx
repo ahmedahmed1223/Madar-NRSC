@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../components/common/UserNameSelect';
 import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { feedActivity } from '../shared/settingsImpact';
 import { AR, countLabel } from '../shared/arabicPlural';
@@ -786,7 +787,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                 </div>
                 {panel?.wireId === w.id && (panel.kind !== 'card' || canWorkWithCards) && (
                   <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100">
-                    <select
+                    <UserNameSelect
                       aria-label={panel.kind === 'send' ? 'الزميل' : 'التكليف'}
                       value={panelTarget}
                       onChange={(e) => setPanelTarget(e.target.value)}
@@ -804,7 +805,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
                               {c.title}
                             </option>
                           ))}
-                    </select>
+                    </UserNameSelect>
                     <input
                       aria-label="ملاحظة"
                       value={panelNote}

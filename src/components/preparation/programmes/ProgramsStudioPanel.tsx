@@ -124,7 +124,7 @@ export function ProgramsStudioPanel({ episode, user, onNavigate }: {
         <p className="mt-1 max-w-3xl text-sm text-slate-600">الاقتراحات أدناه مبنية على سجل الحلقة والمصادر الظاهرة. لا تُحفظ في الحلقة ولا تنشئ تكليفًا أو نشرًا تلقائيًا.</p></div>
     </header>
     {feedback && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{feedback}</p>}
-    <nav aria-label="مراحل إعداد الحلقة" className="flex flex-wrap gap-2">
+    <nav data-madar-tabs aria-label="مراحل إعداد الحلقة" className="flex flex-wrap gap-2">
       {([['research', 'البحث والضيوف', BookOpen], ['rundown', 'النص والرانداون', FileText], ['production', 'الإنتاج والترويج', Sparkles]] as const).map(([id, label, Icon]) =>
         <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)} className={`${button} ${tab === id ? 'border-blue-700 bg-blue-50 text-blue-900' : ''}`}>
           <Icon size={16} aria-hidden="true" />{label}

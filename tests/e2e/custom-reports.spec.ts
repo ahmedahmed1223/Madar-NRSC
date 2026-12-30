@@ -8,6 +8,8 @@ test("builds, saves and reopens a scoped custom task report with genuine values 
 }, info) => {
 	const { page, errors } = await signIn(browser, "admin@akhbar.tv", {
 		viewport: { width: 390, height: 844 },
+		// The denied export below must reach page.route, even after reloading the app.
+		serviceWorkers: "block",
 		beforeNavigate: async (p) => {
 			await p.addInitScript(() =>
 				localStorage.setItem("nrcs-ui-style", "midone"),
@@ -42,6 +44,8 @@ test("builds, saves and reopens a scoped custom task report with genuine values 
 			.openByStage.TODO;
 		expect(expected).toBeGreaterThan(0);
 		await page.goto("/reports");
+		await page.getByRole("button", { name: "عرض كل أقسام التقارير" }).click();
+		await page.getByRole("searchbox", { name: "بحث في التقارير" }).fill("المخصصة");
 		await expect(
 			page.getByRole("button", { name: "منشئ التقارير المخصصة" }),
 		).toBeVisible();

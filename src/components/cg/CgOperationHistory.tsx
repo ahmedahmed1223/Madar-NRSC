@@ -1,14 +1,18 @@
 import { useState } from 'react';
+import { Download, RefreshCw } from 'lucide-react';
+import { ArabicDateInput } from '../common/ArabicDateInput';
 import { appLocale } from '../../shared/dateFormat';
 import { historyCsv, historyLocalTime } from '../../shared/cgHistory';
-import { stationTimeZone } from '../../shared/dates';
+import { fromLocalInputValue, stationTimeZone } from '../../shared/dates';
 import { downloadCsv } from '../../services/csvExport';
 import { apiService } from '../../services/api';
-import { cgDecisions, cgEvidenceSources, cgHistoryCategories, type CgHistoryItem } from '../../shared/cgHistory';
+import { apiFetch } from '../../services/http';
+import { cgDecisions, cgDisplayCandidate, cgEvidenceSources, cgHistoryCategories, type CgHistoryItem } from '../../shared/cgHistory';
 import { bridgePath, cgCommand, useCgCommand, useCgQuery } from './cgApi';
 import { CgError, cgButton, cgInput, cgPanel } from './CgControls';
 
 const pageSize = 30;
+const historyButton = cgButton + ' inline-flex items-center justify-center gap-1.5';
 const labels = { edit: 'تحرير', preview: 'معاينة', send: 'أمر بث', capture: 'التقاط' } as const;
 const outcomes = {
   accepted: ['قبله الجسر', 'bg-slate-100 text-slate-800'],
@@ -27,27 +31,43 @@ const entities: Record<string, string> = { urgent: 'العواجل', bulletins: 
 function ReviewObservation({ item, refresh, captures }: { item: CgHistoryItem; refresh: () => Promise<unknown>; captures: CgHistoryItem[] }) {
   const command = useCgCommand();
   const [saved, setSaved] = useState(false);
+  const [source, setSource] = useState('');
+  const [decision, setDecision] = useState('');
+  const [matched, setMatched] = useState(false);
+  const zone = stationTimeZone(apiService.getSettings().defaultTimezone) || 'UTC';
+  const eligible = cgDisplayCandidate(item, item.targetId) && decision === 'observed' && ['main', 'recording'].includes(source);
   const review = item.reviewed;
   if (review) return <p className="sm:col-span-3 text-sm">مراجعة بشرية · {cgEvidenceSources[review.source]} · {cgDecisions[review.decision]} · <bdi>{review.by}</bdi> · <time dateTime={review.at}>{review.at}</time>
+    {review.display && <span className="block">تأكّد ظهور المادة على الطبقة {review.display.layer} · <bdi>{historyLocalTime(review.display.shownAt, zone)}</bdi>
+      {review.display.hiddenAt && <> حتى <bdi>{historyLocalTime(review.display.hiddenAt, zone)}</bdi></>}</span>}
     {review.evidence && <span className="block break-all">بصمة اللقطة المفتوحة · <bdi>{review.evidence.at} SHA-256 {review.evidence.sha256}</bdi></span>}</p>;
   if (!item.canReview) return null;
   if (saved) return <p role="status">حُفظت المراجعة دون إعادة إرسال الأمر.</p>;
-  return <form className="sm:col-span-3 flex flex-wrap items-center gap-2" onSubmit={event => {
+  return <details className="sm:col-span-3" open={item.outcome === 'uncertain' || undefined}>
+    <summary className="cursor-pointer py-2 text-sm font-bold">مراجعة الأثر على الخرج</summary>
+    <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const instant = (key: string) => {
+      const value = String(data.get(key) || '');
+      if (!value) return undefined;
+      const minute = fromLocalInputValue(value.slice(0, 16), zone);
+      return minute && new Date(Date.parse(minute) + Number(value.slice(17, 19) || '0') * 1000).toISOString();
+    };
     void command.run(async () => {
       await cgCommand(item.stationId, '/history/' + encodeURIComponent(item.id) + '/observation',
-        { source: data.get('source'), decision: data.get('decision'), evidenceId: data.get('evidenceId') || undefined });
+        { source, decision, evidenceId: data.get('evidenceId') || undefined,
+          ...(eligible && matched && { display: { layer: Number(data.get('layer')), shownAt: instant('shownAt'), hiddenAt: instant('hiddenAt') } }) });
       setSaved(true);
       await refresh();
     });
   }}>
     <p className="w-full text-sm">راجع خرج المحطة في وقت الأمر. يحفظ القرار دون إعادة إرسال الأمر.</p>
-    <select required name="source" aria-label="مصدر التحقق" className={cgInput} defaultValue="">
+    <select required name="source" aria-label="مصدر التحقق" className={cgInput} value={source} onChange={e => { setSource(e.target.value); setMatched(false); }}>
       <option disabled value="">مصدر التحقق</option>
       {Object.entries(cgEvidenceSources).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
     </select>
-    <select required name="decision" aria-label="نتيجة المراجعة" className={cgInput} defaultValue="">
+    <select required name="decision" aria-label="نتيجة المراجعة" className={cgInput} value={decision} onChange={e => { setDecision(e.target.value); setMatched(false); }}>
       <option disabled value="">نتيجة المراجعة</option>
       {Object.entries(cgDecisions).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
     </select>
@@ -56,9 +76,17 @@ function ReviewObservation({ item, refresh, captures }: { item: CgHistoryItem; r
       {captures.filter(c => c.captureDigest && c.stationId === item.stationId && c.at >= item.at).map(c =>
         <option key={c.id} value={c.id}>فُتحت في {new Date(c.at).toLocaleString(appLocale())} · {c.captureDigest?.slice(0, 12)}</option>)}
     </select>
+    {eligible && <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={matched} onChange={e => setMatched(e.target.checked)} />
+      تحقّقت من ظهور المادة نفسها على الخرج الرئيسي</label>}
+    {eligible && matched && <fieldset className="grid w-full min-w-0 gap-2 text-xs sm:grid-cols-3">
+      <legend>توقيت المحطة · <bdi>{zone}</bdi> · اترك الإخفاء فارغًا إذا لم تشاهده على الطبقة نفسها.</legend>
+      <label>الطبقة<input className={cgInput} type="number" min={0} max={2147483647} required name="layer" /></label>
+      <label>بدء العرض<input className={cgInput} type="datetime-local" required step={1} name="shownAt" /></label>
+      <label>الإخفاء<input className={cgInput} type="datetime-local" step={1} name="hiddenAt" /></label>
+    </fieldset>}
     <button type="submit" disabled={command.busy} className={cgButton}>حفظ المراجعة</button>
     <CgError error={command.error}/>
-  </form>;
+  </form></details>;
 }
 
 export function CgOperationHistory({ stationId, stationName }: { stationId: string; stationName: string }) {
@@ -73,23 +101,34 @@ export function CgOperationHistory({ stationId, stationName }: { stationId: stri
   if (category) params.set('category', category);
   if (from) params.set('from', from);
   if (to) params.set('to', to);
-  const history = useCgQuery<{ items: CgHistoryItem[]; hasMore: boolean }>(invalid ? null : bridgePath(stationId, '/history?' + params));
+  const history = useCgQuery<{ items: CgHistoryItem[]; hasMore: boolean; canExport?: boolean }>(invalid ? null : bridgePath(stationId, '/history?' + params));
+  const output = useCgCommand();
   const captures = useCgQuery<{ items: CgHistoryItem[] }>(history.data?.items.some(item => item.canReview)
     ? bridgePath(stationId, '/history?limit=100&category=capture') : null);
   const date = new Intl.DateTimeFormat(appLocale(), { day: 'numeric', month: 'short', year: 'numeric',
     hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'UTC' });
 
   return <section dir="rtl" className={cgPanel + ' min-w-0 space-y-4'} aria-labelledby="cg-history-title">
-    <div className="flex flex-wrap items-start justify-between gap-2">
-      <div className="min-w-0">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="min-w-0 me-auto">
         <h2 id="cg-history-title" className="text-base font-bold">سجل الجرافيك <span className="text-slate-600">· {stationName}</span></h2>
         <p className="mt-1 text-sm text-slate-600">قبول الأمر في الجسر لا يؤكد ظهوره على البث.</p>
       </div>
-      <button type="button" className={cgButton} disabled={invalid} onClick={() => { void history.refresh(); if (captures.data) void captures.refresh(); }}>تحديث السجل</button>
-      <button type="button" className={cgButton} disabled={invalid || !history.data?.items.length} onClick={() => {
-        if (history.data) downloadCsv('cg-history-' + stationId, historyCsv(history.data.items, zone));
-      }}>تصدير الصفحة بالتوقيتين</button>
+      <button type="button" aria-label="تحديث السجل" title="تحديث السجل" className={historyButton + ' min-w-11'} disabled={invalid || history.pending}
+        onClick={() => { void history.refresh(); if (captures.data) void captures.refresh(); }}>
+        <RefreshCw size={16} aria-hidden /><span className="hidden sm:inline">تحديث السجل</span>
+      </button>
+      {history.data?.canExport && <button type="button" className={historyButton} aria-label="تصدير الصفحة بالتوقيتين" title="تصدير الصفحة بالتوقيتين"
+        disabled={invalid || output.busy || !!history.error || !history.data.items.length} onClick={() => void output.run(async () => {
+          const fresh = await apiFetch<{ items: CgHistoryItem[]; canExport: boolean }>(
+            bridgePath(stationId, '/history?' + params + '&output=csv'), { cache: 'no-store' });
+          if (!fresh.canExport || JSON.stringify(fresh.items) !== JSON.stringify(history.data?.items)) {
+            throw Error('تغيّر السجل أو نطاق التصدير. حدّث الصفحة قبل تصديرها.');
+          }
+          downloadCsv('cg-history-' + stationId, historyCsv(fresh.items, zone));
+        })}><Download size={16} aria-hidden />تصدير الصفحة<span className="hidden sm:inline">بالتوقيتين</span></button>}
     </div>
+    {output.error && <CgError error={output.error} />}
     <div className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2 sm:grid-cols-3">
       <label className="grid min-w-0 gap-1 text-xs font-semibold">نوع الإجراء
         <select className={cgInput + ' w-full'} value={category} onChange={e => { setCategory(e.target.value); setOffset(0); }}>
@@ -98,10 +137,10 @@ export function CgOperationHistory({ stationId, stationName }: { stationId: stri
         </select>
       </label>
       <label className="grid min-w-0 gap-1 text-xs font-semibold">من تاريخ
-        <input type="date" className={cgInput + ' w-full min-w-0'} value={from} aria-invalid={invalid} onChange={e => { setFrom(e.target.value); setOffset(0); }} />
+        <ArabicDateInput className={cgInput} value={from} aria-invalid={invalid} onChange={e => { setFrom(e.target.value); setOffset(0); }} />
       </label>
       <label className="grid min-w-0 gap-1 text-xs font-semibold">إلى تاريخ
-        <input type="date" className={cgInput + ' w-full min-w-0'} value={to} aria-invalid={invalid} onChange={e => { setTo(e.target.value); setOffset(0); }} />
+        <ArabicDateInput className={cgInput} value={to} aria-invalid={invalid} onChange={e => { setTo(e.target.value); setOffset(0); }} />
       </label>
     </div>
     <p className="text-xs text-slate-600">التصفية بتوقيت المحطة <bdi>{zone}</bdi>. يظهر توقيت UTC للمطابقة.</p>
@@ -112,17 +151,21 @@ export function CgOperationHistory({ stationId, stationName }: { stationId: stri
       ? <p className="rounded-lg border border-slate-200 p-3 text-sm text-slate-700">لا توجد عمليات مسجّلة تطابق هذه الخيارات.</p>
       : <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
         {history.data.items.map(item => <li key={item.id} className="grid min-w-0 gap-1 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center sm:gap-3">
-          <div className="min-w-0 break-words">
+          <div className="min-w-0 break-words text-xs leading-5">
             <p className="text-sm font-semibold">{labels[item.category]} · {Object.hasOwn(actions, item.action) ? actions[item.action] : <bdi>{item.action}</bdi>}</p>
+            <p>وجهة البث · <bdi className="font-bold">{stationName}</bdi></p>
             <p className="text-xs text-slate-600">{entities[item.entity.split('/')[1]] ?? 'الجرافيك'}{item.targetId && <> · <bdi>{item.targetId}</bdi></>}</p>
           </div>
-          <div className="min-w-0 break-words text-xs text-slate-700">
-            <p><bdi>{item.actorName}</bdi></p>
-            <time dateTime={item.at} className="block tabular-nums"><bdi>{historyLocalTime(item.at, zone)}</bdi> · المحطة</time>
-            <time dateTime={item.at} className="tabular-nums"><bdi>{date.format(new Date(item.at))}</bdi> UTC</time>
+          <div className="min-w-0 break-words text-xs leading-5 text-slate-700">
+            <p className="font-bold"><bdi>{item.actorName}</bdi></p>
+            <p>التبعية وقت الأمر · <bdi>{[item.actorStationName, item.actorDepartmentName].filter(Boolean).join(' · ') || 'غير متاحة'}</bdi></p>
           </div>
-          <span className={'justify-self-start rounded-full px-2 py-1 text-xs font-semibold ' + outcomes[item.outcome][1]}>{outcomes[item.outcome][0]}</span>
-          {item.outcome === 'uncertain' && item.category === 'send' && <ReviewObservation item={item} captures={captures.data?.items || []} refresh={history.refresh} />}
+          <div className="grid min-w-0 gap-0.5 text-xs tabular-nums text-slate-600">
+            <span className={'justify-self-start rounded-full px-2 py-1 font-semibold ' + outcomes[item.outcome][1]}>{outcomes[item.outcome][0]}</span>
+            <time dateTime={item.at}><bdi>{historyLocalTime(item.at, zone)}</bdi> · المحطة</time>
+            <time dateTime={item.at}><bdi>{date.format(new Date(item.at))}</bdi> UTC</time>
+          </div>
+          {(item.canReview || item.reviewed) && <ReviewObservation item={item} captures={captures.data?.items || []} refresh={history.refresh} />}
         </li>)}
       </ul>)}
     {(offset > 0 || history.data?.hasMore) && <nav aria-label="صفحات سجل الجرافيك" className="flex flex-wrap items-center justify-between gap-2">

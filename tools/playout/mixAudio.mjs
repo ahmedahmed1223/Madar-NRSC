@@ -571,6 +571,10 @@ export function createAudioDesk(context,{main,bed,master}) {
       speakers:Object.fromEntries([...speakers].map(([id,s])=>[id,s.device])),
       routed:[...pending.keys()],dsp:mastering.active(),lufs:stats.lufs,
       gain:stats.gain,level:masterMeter(),monitorLevel:monitorMeter(),latencyMs:0,
+      // Hardware presentation latency is independent of the zero-lookahead
+      // mixer. Ignore the first reading while a new context is still idle.
+      outputLatencyMs: context.state==='running' && context.currentTime>0 && Number.isFinite(context.outputLatency)
+        ? context.outputLatency * 1000 : undefined,
       channels:[...channels.values()].map(c=>({
         id:c.id,label:c.label,...c.state,before:c.before(),after:c.after(),
         dsp:c.dynamics.active(),active:c.gate.gain.value>0 && !c.state.mute,

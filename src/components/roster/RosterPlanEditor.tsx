@@ -1,3 +1,4 @@
+import { UserNameSelect } from '../common/UserNameSelect';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useState, type FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
@@ -63,12 +64,12 @@ export function RosterPlanEditor({ original, shifts, employees, minDate, mode, o
         <button type="button" className={rosterButton} disabled={busy} onClick={() => void close()}>إغلاق المحرر</button>
       </header>
       <fieldset disabled={busy} className="grid min-w-0 gap-3 border-y border-slate-200 py-3 sm:grid-cols-2">
-        <label className={rosterLabel}>نطاق التطبيق
-          <select className={rosterInput} disabled={mode !== 'create'} value={plan.employeeId ?? ''} onChange={event => update({ employeeId: event.target.value || undefined })}>
+        <span className={rosterLabel}>
+          <UserNameSelect caption="نطاق التطبيق" className={rosterInput} disabled={mode !== 'create'} value={plan.employeeId ?? ''} onChange={event => update({ employeeId: event.target.value || undefined })}>
             <option value="">خطة القسم</option>
             {employees.map(employee => <option key={employee.id} value={employee.id}>استثناء · {employee.fullName}</option>)}
-          </select>
-        </label>
+          </UserNameSelect>
+        </span>
         <label className={rosterLabel}>التكرار كل
           <select className={rosterInput} value={plan.intervalWeeks} onChange={event => update({ intervalWeeks: Number(event.target.value) })}>
             {Array.from({ length: MAX_ROSTER_INTERVAL_WEEKS }, (_, index) => index + 1).map(weeks => <option key={weeks} value={weeks}>{weeks === 1 ? 'أسبوع' : weeks === 2 ? 'أسبوعين' : weeks + ' أسابيع'}</option>)}

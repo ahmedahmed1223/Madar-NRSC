@@ -407,7 +407,7 @@ export function GraphicsTemplateEditor({ doc, onChange: publish, onSave, busy, d
       <section className="studio-properties" tabIndex={-1} aria-label="خصائص الطبقة">
         <h3><SlidersHorizontal size={16} aria-hidden="true" />{layer?.kind === 'text' ? 'خصائص النص' : 'خصائص الطبقة'}</h3>
         {layer?.locked ? <p className="p-3">الطبقة مقفلة. افتح القفل من قائمة الطبقات للتعديل.</p> : layer && layer.kind !== 'image' ? <div className="studio-inspector">
-        <div role="group" aria-label="أقسام الخصائص" className="studio-prop-tabs">
+        <div data-madar-tabs role="group" aria-label="أقسام الخصائص" className="studio-prop-tabs">
           {(['design', 'fields', 'motion'] as const).map(key => {
             const active = panel === 'fields' && layer.kind !== 'text' ? 'design' : panel;
             return <button key={key} type="button" disabled={key === 'fields' && layer.kind !== 'text'}

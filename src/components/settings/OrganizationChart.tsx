@@ -238,7 +238,7 @@ export function OrganizationChart(props: Props) {
           <input type="search" value={query} onChange={event => { setSelected(''); setQuery(event.target.value); }} maxLength={140}
             placeholder="ابحث عن محطة أو قسم أو رئيس قسم" className={field + ' ps-9'} />
         </label>
-        <div role="group" aria-label="عرض المخطط الموحد" className="flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1">
+        <div data-madar-tabs role="group" aria-label="عرض المخطط الموحد" className="flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1">
           <button type="button" aria-pressed={mode === 'chart'} onClick={() => setMode('chart')}
             className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2.5 text-sm font-semibold aria-pressed:bg-blue-50 aria-pressed:text-blue-900">
             <Network size={16} aria-hidden /> الرسم

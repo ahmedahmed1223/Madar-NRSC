@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { CalendarDays, ClipboardPaste, Image, Square, Timer } from 'lucide-react';
 import { CgBulletinPhotoPreview } from './CgBulletinPhotoPreview';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, type CgField, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgIconButton, CgPager, CgReview, cgAir, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
+import { CgDestination, CgDestinationContext, CgError, CgIconButton, CgPager, CgReview, cgAir, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
 import type { Bulletin, BulletinRow } from './CgBulletins';
 
 interface Playback {
@@ -30,6 +30,7 @@ export function CgBulletinActions({ stationId, bulletin, canAir, canEdit, refres
 }) {
   const current = useCgQuery<Playback>(bridgePath(stationId, '/bulletins/' + encodeURIComponent(bulletin.id) + '/playback'), 5000);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const destination = useContext(CgDestinationContext);
   const [schedule, setSchedule] = useState(false);
   const [paste, setPaste] = useState(false);
   const [timing, setTiming] = useState(false);
@@ -37,7 +38,7 @@ export function CgBulletinActions({ stationId, bulletin, canAir, canEdit, refres
   const command = useCgCommand();
   const readBack = () => Promise.all([current.refresh(), refresh()]);
   const stop = () => command.run(async () => {
-    if (!current.data?.run || !await confirmDialog('إيقاف تشغيل الموجز الحالي؟')) return;
+    if (!current.data?.run || !await confirmDialog('إيقاف تشغيل الموجز الحالي في محطة ' + destination + '؟')) return;
     try { await cgCommand(stationId, '/bulletins/playback', { action: 'stop', id: bulletin.id, runId: current.data.run.id }); }
     finally { await readBack(); }
   });
@@ -64,6 +65,7 @@ export function CgBulletinActions({ stationId, bulletin, canAir, canEdit, refres
       </dl>}
     </section>
     <div className={cgRow}>
+      {canAir && <CgDestination />}
       <CgIconButton icon={Image} label="معاينة الموجز" onClick={() => setPreviewOpen(true)} />
       <CgIconButton icon={CalendarDays} label="المواعيد" onClick={() => setSchedule(true)} />
       {canEdit && !bulletin.onAir && <>
@@ -91,7 +93,7 @@ export function CgBulletinActions({ stationId, bulletin, canAir, canEdit, refres
         } finally { await readBack(); }
       });
     }}>
-      {review && <><p>{review.plan.name} · {review.plan.rowCount} صف</p>
+      {review && <><CgDestination /><p>{review.plan.name} · {review.plan.rowCount} صف</p>
         {review.plan.pendingCount ? <p>المواعيد المرتبطة: {review.plan.pendingCount}</p> : null}
         {review.operation === 'queue' && <p>يُعرض الموجز بعد إخفاء العاجل عن الطبقة {review.plan.urgentLayer}.</p>}
       </>}
@@ -148,6 +150,7 @@ function CgBulletinPreview({ stationId, bulletin, canStart, refresh, onClose }: 
         })}>مراجعة بدء العرض</button>}
         {review && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
           <p>الطبقة {review.data.layer}{review.data.replacing && ' · سيستبدل المشهد الحالي'}{review.data.pausesTicker && ' · سيوقف شريط الأخبار مؤقتًا'}</p>
+          <CgDestination />
           <button type="button" className={cgAir} disabled={!canStart || command.busy || Boolean(preview.error)} onClick={() => void confirm()}>تأكيد بدء العرض</button>
         </div>}
       </>}
@@ -166,7 +169,9 @@ function CgBulletinSchedule({ stationId, bulletin, canAir, onClose }: { stationI
     try { await cgCommand(stationId, '/bulletins/schedule', { id: bulletin.id, revision: bulletin.revision, page, ...body }); }
     finally { await schedule.refresh(); }
   });
+  const destination = useContext(CgDestinationContext);
   return <Modal isOpen onClose={() => { if (!command.busy) onClose(); }} title="المواعيد" subtitle={bulletin.name}>
+    <CgDestination />
     <div className="space-y-3">
       <CgError error={command.error || schedule.error} />
       {schedule.pending && <p role="status">جارٍ تحميل المواعيد…</p>}
@@ -175,7 +180,7 @@ function CgBulletinSchedule({ stationId, bulletin, canAir, onClose }: { stationI
         <span>{new Date(item.scheduledAtMs).toLocaleString('ar')} · {scheduleLabels[item.status] ?? item.status}</span>
         {item.reason && <p className="text-sm">{item.reason}</p>}
         {canAir && item.canCancel && <button type="button" className={cgButton} disabled={command.busy || Boolean(schedule.error)} onClick={async () => {
-          if (await confirmDialog('إلغاء موعد هذا الموجز؟')) void change({ action: 'cancel', scheduleId: item.id });
+          if (await confirmDialog('إلغاء موعد هذا الموجز في محطة ' + destination + '؟')) void change({ action: 'cancel', scheduleId: item.id });
         }}>إلغاء الموعد</button>}
       </div>)}
       {schedule.data && <CgPager page={schedule.data.page} count={schedule.data.pageCount} onPage={setPage} />}

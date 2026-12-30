@@ -3,7 +3,7 @@ import { Modal } from '../common/Modal';
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgPager, cgAir, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
+import { CgDestination, CgError, CgPager, cgAir, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
 import type { Draft } from './CgTicker';
 import { compareTicker } from '../../shared/tickerComparison';
 
@@ -93,6 +93,7 @@ function CgTickerTool({ stationId, tool, draft, canAir, onSaved, onClose }: {
   });
 
   return <Modal isOpen onClose={() => { if (!command.busy) onClose(); }} title={titles[tool]} maxWidth="4xl">
+    {(tool === 'backups' || tool === 'sheet' && target === 'air') && <CgDestination />}
     <div className="space-y-3">
       <CgError error={command.error || sets.error || backups.error} />
       {stale && <p role="alert">تغيّرت المسودة. أغلق النافذة وافتح الأداة مرة أخرى.</p>}

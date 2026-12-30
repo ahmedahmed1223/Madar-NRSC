@@ -167,7 +167,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
         <div ref={listRef} onKeyDown={navigateResults} className={`space-y-3 max-h-[max(12rem,45dvh)] overflow-y-auto overscroll-contain p-0.5 @3xl/settings:max-h-[max(12rem,calc(100dvh-23rem))] ${searching ? '' : 'hidden @3xl/settings:block'}`}>
           {groups.map((group) => <div key={group.id} data-midone-settings-group>
             <h2 className={isClassic ? 'text-2xs font-bold text-slate-500 px-1 mb-1' : 'text-xs font-bold text-slate-600 px-2 mb-1'}>{group.label}</h2>
-            <div className={`grid gap-1 ${searching ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3 @3xl/settings:grid-cols-1'}`}>
+            <div data-madar-tabs className={`grid gap-1 ${searching ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3 @3xl/settings:grid-cols-1'}`}>
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = item.id === section;

@@ -18,6 +18,8 @@ export const WORK_QUEUE_LABELS: Record<WorkQueue, string> = {
 };
 
 export const REPORT_SECTION_LABELS = {
+  management: 'لوحة الإدارة والتشغيل',
+  availability: 'توفر الموظفين',
   custom: 'منشئ التقارير المخصصة',
   quality: 'الرقابة والجودة',
   hr: 'الموارد البشرية',
