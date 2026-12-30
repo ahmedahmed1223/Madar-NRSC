@@ -92,7 +92,9 @@ it('R-T03 routes two simulated destinations, keeps air ceilings separate, and fr
     expect(restricted.rows).toMatchObject([{id, actor:'عضو الفريق'}]);
     expect(JSON.stringify(restricted)).not.toContain('بيروت');
     const path = base + 'gaza/history/' + id + '/observation';
-    const display = { layer: 7, shownAt: new Date(Date.now() - 4000).toISOString(), hiddenAt: new Date(Date.now() - 1000).toISOString() };
+    // Derive both edges from one clock read so a tick cannot lengthen the fixture.
+    const shownAt = Date.now() - 4000;
+    const display = { layer: 7, shownAt: new Date(shownAt).toISOString(), hiddenAt: new Date(shownAt + 3000).toISOString() };
     await client.post(path).send({ source: 'backup', decision: 'observed', display }).expect(400);
     await client.post(path).send({ source: 'main', decision: 'observed', display: { ...display, hiddenAt: display.shownAt } }).expect(400);
     await client.post(path).send({ source: 'main', decision: 'observed', display }).expect(200);
