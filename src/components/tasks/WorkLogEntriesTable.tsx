@@ -35,6 +35,7 @@ type Row = {
   kind: Kind;
   status: Status;
   linkable?: boolean;
+  reviewSource?: CompletedWorkLogItem['source'];
 } & ({ entry: RecordEntry; completion?: never } | { entry?: never; completion: CompletedWorkLogItem } | { entry?: never; completion?: never });
 
 const sourceTones: Record<Kind, string> = {
@@ -79,7 +80,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   date: string;
   zone: string;
   onDateChange: (date: string) => void;
-  originalPath: (item: CompletedWorkLogItem) => string | undefined;
+  originalPath: (source: CompletedWorkLogItem['source']) => string | undefined;
   linkedWork: (entry: RecordEntry) => { path: string; label: string } | undefined;
   onOpenLink: (path: string) => void;
   renderDetails: (entry: RecordEntry) => ReactNode;
@@ -201,7 +202,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         {actions}
         {showReviewFilter && pending > 0 && <button type="button" aria-pressed={ownReview}
           className={ownReview ? 'min-h-11 rounded-lg border border-blue-200 bg-blue-50 px-3 font-semibold text-blue-700' : button}
-          onClick={() => { resetFilters(true); setSource('manual'); setStatus('pending'); setOwnReview(true); }}>
+          onClick={() => { resetFilters(true); setStatus('pending'); setOwnReview(true); }}>
           بانتظار اعتمادك · {count.format(pending)}
         </button>}
       </div>
@@ -342,7 +343,8 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         const sourceStyle = { label: photo ? 'تصوير' : WORK_LOG_ROW_LABELS[row.kind], tone: sourceTones[row.kind] };
         const statusStyle = statuses[row.status];
         const linked = row.linkable && row.entry ? linkedWork(row.entry) : undefined;
-        const path = row.linkable && row.completion && originalPath(row.completion);
+        const original = row.completion?.source ?? row.reviewSource;
+        const path = row.linkable && original && originalPath(original);
         const allowed = rights.entry(row.entry);
         const duplicateAction = showReviewFilter && row.kind === 'manual' && rights.duplicate(row.entry);
         const needsReview = allowed.approve || allowed.return;

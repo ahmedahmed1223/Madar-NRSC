@@ -127,7 +127,7 @@ function applyCgWork(db: NewsroomDatabase, actor: User, { stationId, evidence: i
   if (done) recordWorkLogCompletion(db, 'tasks', task);
   if (status === 'IN_REVIEW' && previous?.status !== 'IN_REVIEW' && task.departmentId) {
     notifyWorkLogReviewers(db, { departmentId: task.departmentId, stationId, employeeId: actor.id,
-      employeeName: actor.fullName }, 'إنجاز جرافيك بانتظار اعتماد القسم', title);
+      employeeName: actor.fullName }, 'إنجاز جرافيك بانتظار اعتماد القسم', title, { task });
     notifyWorkLogPending(db, actor.id, title);
   }
 }

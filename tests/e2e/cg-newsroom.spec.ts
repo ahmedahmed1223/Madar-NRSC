@@ -408,6 +408,12 @@ test('an authorized manager can choose an administrative graphics status in the 
     const status = page.getByRole('combobox', { name: 'حالة إنجاز الجرافيك' });
     await expect(status).toBeEnabled();
     await status.selectOption('reopen');
+    const saveTask = page.getByRole('button', { name: 'حفظ المهمة', exact: true });
+    await expect(saveTask).toBeDisabled();
+    await page.getByRole('button', { name: 'إلغاء اختيار الحالة' }).click();
+    await expect(status).toHaveValue('current');
+    await expect(saveTask).toBeEnabled();
+    await status.selectOption('reopen');
     await page.getByRole('button', { name: 'تطبيق الحالة' }).click();
     const dialog = page.getByRole('dialog', { name: 'إعادة إنجاز الجرافيك للمراجعة' });
     await dialog.getByLabel('سبب الإعادة').fill('مراجعة السجل التجريبي');

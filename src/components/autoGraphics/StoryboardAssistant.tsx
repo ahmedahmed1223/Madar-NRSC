@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import { Sparkles, X, Check, ArrowDownToLine } from 'lucide-react';
+import { Sparkles, X, Check, ArrowDownToLine, Play, Pause, Maximize2, Minimize2 } from 'lucide-react';
 import { timeline, sizes, sceneKinds, type Project } from './project';
 import { slideStyleFor, slideStyleLabels, type SlideStyle } from './slideStyle';
 import { applyPlan, issuesFor, parsePlan, sourceConflicts, storyboardPrompt, type Brief, type SuggestedShot } from './storyboardPlan';
@@ -11,7 +11,23 @@ type Props={project:Project; index?:number; free?:boolean; close:()=>void; apply
 const styles:SlideStyle[]=['infographic','news','chronology','quote','social','program'];
 export function Preview({p,animate=false}:{p:Project;animate?:boolean}) {
   const canvas=useRef<HTMLCanvasElement>(null);
+  const panel=useRef<HTMLDivElement>(null);
   const [time,setTime]=useState(timeline(p)[0].end / 2);
+  const [expanded,expand]=useState(false);
+  const [fullscreenError,report]=useState(false);
+  useEffect(()=>{
+    if(!animate || !document.fullscreenEnabled)return;
+    const sync=()=>expand(document.fullscreenElement===panel.current);
+    document.addEventListener('fullscreenchange',sync);
+    return ()=>document.removeEventListener('fullscreenchange',sync);
+  },[animate]);
+  async function resize(){
+    report(false);
+    try {
+      if(expanded)await document.exitFullscreen();
+      else await panel.current?.requestFullscreen();
+    }catch{report(true);}
+  }
   const [w,h]=sizes[p.aspect??'16:9'];
   const frame=Math.min(time,p.duration-.01);
   useEffect(()=>{ if (canvas.current) drawFrame(canvas.current,p,frame); },[p,frame]);
@@ -26,11 +42,22 @@ export function Preview({p,animate=false}:{p:Project;animate?:boolean}) {
     },40);
     return ()=>window.clearInterval(timer);
   },[playing,animate,p]);
-  return <div className="ag-plan-preview">
+  const resizeLabel=expanded?'تصغير معاينة الفيديو الحر':'تكبير معاينة الفيديو الحر';
+  return <div className="ag-plan-preview" ref={panel}>
     <canvas ref={canvas} width={w} height={h} aria-label="معاينة الشرائح المختارة"/>
-    <input type="range" dir="ltr" aria-label="موضع معاينة الاقتراح" min={0} max={p.duration} step={.1}
-      value={frame} onChange={e=>{setPlaying(false);setTime(+e.target.value);}}/>
-    {animate&&<button type="button" onClick={()=>setPlaying(!playing)}>{playing?'إيقاف المعاينة':'تشغيل المعاينة'}</button>}
+    <div className="ag-plan-controls" dir="ltr">
+      {animate&&<button type="button" aria-label={playing?'إيقاف المعاينة':'تشغيل المعاينة'}
+        title={playing?'إيقاف المعاينة':'تشغيل المعاينة'} onClick={()=>setPlaying(!playing)}>
+        {playing?<Pause size={17}/>:<Play size={17}/>}
+      </button>}
+      <input type="range" dir="ltr" aria-label="موضع معاينة الاقتراح" min={0} max={p.duration} step={.1}
+        value={frame} onChange={e=>{setPlaying(false);setTime(+e.target.value);}}/>
+      {animate&&<span>{frame.toFixed(1)} / {p.duration} ث</span>}
+      {animate&&document.fullscreenEnabled&&<button type="button" aria-label={resizeLabel} title={resizeLabel} onClick={()=>void resize()}>
+        {expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}
+      </button>}
+    </div>
+    {fullscreenError&&<small role="alert">تعذّر تغيير حجم المعاينة. أعد المحاولة.</small>}
   </div>;
 }
 

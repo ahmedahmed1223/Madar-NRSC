@@ -51,6 +51,9 @@ test('a scoped reporter confirms receipt and records a partial delivery visible 
 
       await reporter.page.goto(`/cards/${id}`);
       await expect(reporter.page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      const assignment = (await read()).productionCards.find((row: { id: string }) => row.id === id).d;
+      expect(assignment.createdAt).not.toBe(card.dueAt);
+      await expect(reporter.page.getByText('تاريخ الإنشاء').locator('time')).toHaveAttribute('datetime', assignment.createdAt);
       const first = reporter.page.getByTestId('card-step-report-first');
       const followup = reporter.page.getByTestId('card-step-report-followup');
       await expect(first.getByText(/يلزم تأكيد الاستلام/)).toBeVisible();

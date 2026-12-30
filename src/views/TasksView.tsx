@@ -1,6 +1,7 @@
 import { WORK_QUEUE_LABELS, type WorkQueue } from '../services/router';
 import { stationTimeZone } from '../shared/dates';
 import { taskAssigneeId, taskAssigneeName } from '../shared/assignedWork';
+import { cgWorkDecision } from '../shared/workLogScope';
 import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
@@ -629,8 +630,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
   );
 
   // A focused record bypasses queue filters without overwriting the saved queue.
+  const reviewGraphics = !!focusedTask?.cgOrigin && cgWorkDecision({
+    user: currentUser, can: key => RbacService.hasPermission(currentUser, key),
+  }, focusedTask, departments, settings) === 'approve';
   useEffect(() => {
     if (!focusId || !focusedTask) return;
+    // A reviewer following a task link needs the decision controls, not a filtered list.
+    if (reviewGraphics && !selectedTask) {
+      setSelectedTaskId(focusId);
+      return;
+    }
     const timer = window.setTimeout(() => {
       const el = document.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(focusId)}"]`);
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -854,7 +863,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             className="min-h-11 px-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700"
           >
             <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
-            التفاصيل والتسليم
+            {reviewGraphics ? 'مراجعة الجرافيك' : 'التفاصيل والتسليم'}
           </button>
         )}
         <button type="button" onClick={onClearFocus} className="min-h-11 px-3 inline-flex items-center gap-2 text-blue-700"><X className="w-4 h-4" />عرض كل المهام</button>

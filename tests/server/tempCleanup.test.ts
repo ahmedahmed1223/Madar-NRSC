@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestServer } from '../helpers';
 import { runRetention } from '../../src/server/retention';
-import { cleanupTemporaryFiles } from '../../src/server/tempCleanup';
+import { cleanMediaStaging, cleanupTemporaryFiles } from '../../src/server/tempCleanup';
+import { runStorageSync } from '../../src/server/storage';
 import { clearAbandonedQueueFiles } from '../../integrations/ograf-studio/queue-cleanup.mjs';
 
 const tempDirs: string[] = [];
@@ -24,6 +25,20 @@ function writeAged(filePath: string, content: string, mtimeMs: number) {
 }
 
 describe('cleanupTemporaryFiles', () => {
+  it('applies the same ownership and age checks during storage sync as during retention', async () => {
+    const server = await createTestServer({ STORAGE_SYNC_SECONDS: '0' });
+    servers.push(server);
+    const temp = path.join(server.dir, 'media-storage-staging');
+    const now = Date.now(), expired = now - 2 * 86400000;
+    const stale = writeAged(path.join(temp, 'upl-m33abcde-123456781234.mp4.part'), 'old export', expired);
+    const active = writeAged(path.join(temp, 'copy-m33abcde-123456781234.part'), 'active', now);
+    const unknown = writeAged(path.join(temp, 'upl-draft.mp4.part'), 'not ours', expired);
+    await runStorageSync(server.db, server.config);
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.existsSync(active)).toBe(true);
+    expect(fs.existsSync(unknown)).toBe(true);
+  });
+
   it('removes stale temporary files and staging directories while keeping active and permanent files', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'madar-tmp-clean-'));
     tempDirs.push(dir);
@@ -146,7 +161,7 @@ describe('cleanupTemporaryFiles', () => {
     for (const file of removed) expect(fs.existsSync(file)).toBe(false);
   });
 
-  it('does not follow a linked root or purge a tree containing a linked child', ({ skip }) => {
+  it('does not follow a linked root or purge a tree containing a linked child', async ({ skip }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'madar-linked-'));
     tempDirs.push(dir);
     const now = Date.now(), old = now - 2 * 86400000;
@@ -161,6 +176,7 @@ describe('cleanupTemporaryFiles', () => {
       throw error;
     }
     fs.utimesSync(rehearsal, new Date(old), new Date(old));
+    await cleanMediaStaging(dir, now);
     expect(cleanupTemporaryFiles(dir, { now }).total).toBe(0);
     expect(fs.existsSync(outside)).toBe(true);
     expect(fs.existsSync(snapshot)).toBe(true);

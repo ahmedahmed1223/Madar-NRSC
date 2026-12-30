@@ -114,16 +114,19 @@ export function receiveStagedUpload(
 
   return new Promise<UploadRecord>((resolve, reject) => {
     let size = 0;
-    let failed = false;
+    let failed: UploadError | undefined;
+    let created = false;
     const out = fs.createWriteStream(tempPath, { flags: 'wx' });
+    out.once('open', () => { created = true; });
+    const clean = (file: string) => fs.promises.rm(file, { force: true }).catch((err) => {
+      logger.warn('could not clean unregistered upload file', { id, error: String(err) });
+    });
 
     const fail = (err: UploadError) => {
       if (failed) return;
-      failed = true;
+      failed = err;
       req.unpipe(out);
-      out.once('close', () => fs.rm(tempPath, { force: true }, () => undefined));
       out.destroy();
-      reject(err);
     };
 
     req.on('data', (chunk: Buffer) => {
@@ -132,16 +135,22 @@ export function receiveStagedUpload(
     });
     req.on('aborted', () => fail(new UploadError(400, 'انقطع رفع الملف')));
     req.on('error', () => fail(new UploadError(502, 'انقطع نقل الملف من المصدر')));
+    // Imported streams may close without an HTTP abort or an error.
+    const interrupted = () => {
+      if (!req.readableEnded) fail(new UploadError(400, 'انقطع رفع الملف'));
+    };
+    req.once('close', interrupted);
     out.on('error', (err) => {
       if (failed) return;
       logger.error('upload write failed', { error: String(err) });
       fail(new UploadError(500, 'تعذر حفظ الملف'));
     });
     out.on('close', async () => {
-      if (failed) return;
-      if (size === 0) {
-        fs.rm(tempPath, { force: true }, () => undefined);
-        return reject(new UploadError(400, 'الملف فارغ'));
+      if (failed || size === 0) {
+        // Wait for the file handle to close before removing our own partial file.
+        // An exclusive open failure may mean another transfer owns this name.
+        if (created) await clean(tempPath);
+        return reject(failed ?? new UploadError(400, 'الملف فارغ'));
       }
       const record: UploadRecord = {
         id,
@@ -154,9 +163,6 @@ export function receiveStagedUpload(
         createdAt: new Date().toISOString(),
       };
       let moved = false;
-      const clean = (file: string) => fs.promises.rm(file, { force: true }).catch((err) => {
-        logger.warn('could not clean unregistered upload file', { id, error: String(err) });
-      });
       try {
         if ((Number.isFinite(declared) && size !== declared) || (await fs.promises.stat(tempPath)).size !== size) {
           throw new UploadError(400, 'حجم الملف المستلم غير مطابق');
@@ -176,7 +182,8 @@ export function receiveStagedUpload(
         reject(err instanceof UploadError ? err : new UploadError(500, 'تعذر حفظ الملف'));
       }
     });
-    req.pipe(out);
+    if (req.closed && !req.readableEnded) interrupted();
+    else req.pipe(out);
   });
 }
 

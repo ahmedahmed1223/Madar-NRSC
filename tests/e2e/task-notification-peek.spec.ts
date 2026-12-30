@@ -63,6 +63,7 @@ test('at 390px the task peek fetches a scoped fresh record without moving, mutat
     await expect(panel.getByRole('heading', { name: title, exact: true })).toBeVisible();
     await expect(panel).toContainText('مطلوبة');
     await expect(panel).toContainText('موعد التسليم');
+    await expect(panel.locator('dt:has-text("تاريخ الإنشاء") + dd time')).toHaveAttribute('datetime', before.d.createdAt);
     await expect(panel.getByText('تفاصيل خاصة لا تظهر في المعاينة')).toHaveCount(0);
     await expect(page).toHaveURL(/\/alerts$/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

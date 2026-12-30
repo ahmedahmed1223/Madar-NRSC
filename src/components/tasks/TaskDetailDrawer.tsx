@@ -13,6 +13,7 @@ import { mayEditOwnTaskDetails } from '../../shared/taskEdits';
 import { TASK_HISTORY_REASON_LIMIT } from '../../shared/taskTimeline';
 import { TaskActivityTimeline } from './TaskActivityTimeline';
 import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
+import { WorkCreatedAt } from '../common/WorkCreatedAt';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
@@ -567,6 +568,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             <span>
               المُكلِّف: <strong className="text-slate-800">{creatorName}</strong>
             </span>
+            <WorkCreatedAt createdAt={task.createdAt} />
             <span className="inline-flex items-center gap-1 tabular-nums">
               <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
               الاستحقاق: <strong className={overdueLabel ? 'text-amber-800' : 'text-slate-800'}>{formatDateTime(task.dueDate)}</strong>

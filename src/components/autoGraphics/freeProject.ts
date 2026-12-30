@@ -22,7 +22,7 @@ export function freeProject(brief:FreeBrief):Project {
   const title=brief.title.trim() || (lines[0] && lines[0].length<=72 ? lines[0] : photos.length?'جولة مصوّرة':'ملخّص');
   const shots=lines.map((line):Shot=>{
     const useHeading=!brief.title.trim() && line.length<=72;
-    return {kind:'end',heading:useHeading?line:'',text:useHeading?'':line,seconds:1};
+    return {kind:'text',heading:useHeading?line:'',text:useHeading?'':line,seconds:1};
   });
   const result=projectSchema.safeParse({
     version:1,title,source,duration,aspect,shots:photoSequence(shots,photos,duration),
@@ -40,7 +40,7 @@ export function freeProject(brief:FreeBrief):Project {
 export function photoSequence(shots:Shot[],photos:FreeBrief['photos'],duration:number) {
   const result=shots.slice();
   photos.forEach((image,i)=>{
-    result[i]={heading:'',text:'',seconds:1,...shots[i],kind:'photo',
+    result[i]={...(shots[i]??{heading:'',text:'',seconds:1}),kind:'photo',
       photo:{image,x:.5,y:.5,position:'bottom',motion:i%2?'out':'in'}};
   });
   return fitDuration(result,duration);

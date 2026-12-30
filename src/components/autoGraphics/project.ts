@@ -16,12 +16,12 @@ const point = z.object({
   value: z.string().max(24).refine(s => amount(s) <= 1e12),
 });
 export const sceneKinds = {
-  photo: 'صورة متحركة',
+  photo: 'صورة متحركة', text: 'نص متحرك',
   intro: 'الافتتاح', bars: 'المقارنة', rank: 'الترتيب', trend: 'الاتجاه',
   figure: 'رقم بارز', quote: 'اقتباس', event: 'محطة زمنية', result: 'النتيجة', end: 'ختام', map:'خريطة',
 };
 export const shotSchema = z.object({
-  kind: z.enum(['intro', 'bars', 'rank', 'trend', 'figure', 'quote', 'event', 'result', 'end','map','photo']),
+  kind: z.enum(['intro', 'bars', 'rank', 'trend', 'figure', 'quote', 'event', 'result', 'end','map','photo','text']),
   photo: photoSchema.optional(),
   markers:z.array(z.object({ x:z.number().min(0).max(1), y:z.number().min(0).max(1), label:z.string().trim().min(1).max(28) })).max(8).optional(),
   heading: z.string().max(96), text: z.string().max(300),

@@ -26,10 +26,10 @@ import { compareWorkLogRows, workLogListMatches, workLogPage, WORK_LOG_ROW_KINDS
   WORK_LOG_SEARCH_LIMIT, WORK_LOG_SORT_OPTIONS, type WorkLogListFilters } from '../shared/workLogListFilters';
 import type { PersonalWorkLogItem } from '../shared/personalWorkLog';
 import type { NewsroomDatabase } from './db';
-import { assignedWorkOnly } from '../shared/assignedWork';
+import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { canRead } from './policy';
 import { moduleAllowed, moduleAllowedForUser } from './moduleAccess';
-import { canManageWorkLogScope, CHILD_WORK_LOG_APPROVE, CHILD_WORK_LOG_EDIT, CHILD_WORK_LOG_RETURN, CHILD_WORK_LOG_VIEW, directChildWorkLogDepartment,
+import { canManageWorkLogScope, cgWorkDecision, CHILD_WORK_LOG_APPROVE, CHILD_WORK_LOG_EDIT, CHILD_WORK_LOG_RETURN, CHILD_WORK_LOG_VIEW, directChildWorkLogDepartment,
   managesWorkLogFamilies, workLogDepartments } from '../shared/workLogScope';
 import { readFocusCategories } from './workFocusCategories';
 import { focusScope } from './workFocusScope';
@@ -593,7 +593,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     ].filter(entry => !archived.has(workLogCompletionKey(entry)));
     const authorized = [...durable, ...current].filter(allows).filter(entry => {
       const kind = sourceKind.safeParse(entry.source.kind);
-      // Bridge completions have no corresponding local entity. Only durable, server-written rows qualify.
+      // Bridge completion history survives removal of its task. Only durable, server-written rows qualify.
       if (!kind.success) return archived.has(entry.id) && ['cgBulletin', 'cgDaily'].includes(entry.source.kind);
       const collection = sourceCollections[kind.data];
       const record = lookup(collection, entry.source.id);
@@ -1036,10 +1036,6 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     return { canApprove, canReturn, canReview: canApprove || canReturn };
   }
 
-  function pendingGraphicsWork() {
-    return db.listCollection('tasks').flatMap(row => pendingCgWorkLog(row.d) ?? []);
-  }
-
   function canChangeEntry(auth: AuthContext, entry: {
     employeeId: string; recordedById?: string; departmentId: string; stationId?: string;
     status: WorkLogReviewStatus;
@@ -1134,7 +1130,6 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const requested = filters.entryId ? db.getRow('workLogEntries', filters.entryId) : undefined;
     const manual = (filters.entryId ? requested && !requested.d.deletedAt ? [requested] : [] : db.listCollection('workLogEntries'))
       .filter(row => allowed(row.d));
-    const pending = manual.filter(({ d }) => d.status === 'pending' && reviewActions(auth, d, list).canReview).length;
     const hasPhotography = manual.some(({ d }) => d.templateSnapshot?.profile === 'photography');
     const name = (id: string) => lookup('users', id)?.fullName;
     const rowKind = (item: CompletedWorkLogItem) => {
@@ -1146,6 +1141,21 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const collection = sourceCollections[source.kind];
       return mayLink(auth, auth, collection, lookup(collection, source.id));
     };
+    const settings = settingsForWork();
+    const graphics = filters.entryId ? [] : db.listCollection('tasks').flatMap(({d: task}) => {
+      const item = pendingCgWorkLog(task);
+      if (!item || !allowed(item)) return [];
+      const canApprove = reportMode && mayLink(auth, auth, 'tasks', task) &&
+        cgWorkDecision(auth, task, list, settings) === 'approve';
+      return [{
+        key: 'cg-review:' + createHash('sha256').update(item.id).digest('hex'), title: item.title, subtitle: name(item.employeeId),
+        workDate: item.workDate, activityAt: item.activityAt, kind: item.kind, status: 'pending' as const,
+        employeeId: item.employeeId, departmentId: item.departmentId, stationId: item.stationId, templateId: item.kind,
+        linkable: canApprove, ...(canApprove && { reviewSource: { kind: item.kind, id: item.id } }),
+      }];
+    });
+    const pending = manual.filter(({ d }) => d.status === 'pending' && reviewActions(auth, d, list).canReview).length +
+      graphics.filter(row => row.reviewSource).length;
     const findFocus = makeWorkFocusLookup(db);
     const rows = [
       ...manual.map(({ d: stored, v: version }) => {
@@ -1160,17 +1170,22 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
             canReturnDuplicate: duplicate && stored.status === 'approved' && auth.can('workLog.return'),
             canCorrect: reportMode && canCorrectEntry(auth, stored, list) } };
       }),
-      ...(filters.entryId ? [] : completions(auth, allowed)).map(completion => ({
-        key: 'automatic:' + completion.id, title: completion.title, subtitle: name(completion.employeeId),
-        workDate: completionDate(completion, timeZone), activityAt: completion.completedAt, kind: rowKind(completion),
-        status: completion.reviewStatus ?? 'completed' as const, employeeId: completion.employeeId,
-        departmentId: completion.departmentId, stationId: completion.stationId, templateId: completion.source.kind, completion, linkable: linkable(completion.source),
-      })),
-      ...(filters.entryId ? [] : pendingGraphicsWork().filter(allowed)).map(item => ({
-        key: 'cg-review:' + item.id, title: item.title, subtitle: name(item.employeeId),
-        workDate: item.workDate, activityAt: item.activityAt, kind: item.kind, status: 'pending' as const,
-        employeeId: item.employeeId, departmentId: item.departmentId, stationId: item.stationId, templateId: item.kind,
-      })),
+      ...(filters.entryId ? [] : completions(auth, allowed)).map(completion => {
+        const {source} = completion;
+        const isGraphics = source.kind === 'cgDaily' || source.kind === 'cgBulletin';
+        const task = isGraphics && lookup('tasks', source.id);
+        const accessible = isGraphics
+          ? !!task && task.cgOrigin === source.kind && taskAssigneeId(task) === completion.employeeId && mayLink(auth, auth, 'tasks', task)
+          : linkable(source);
+        return {
+          key: 'automatic:' + completion.id, title: completion.title, subtitle: name(completion.employeeId),
+          workDate: completionDate(completion, timeZone), activityAt: completion.completedAt, kind: rowKind(completion),
+          status: completion.reviewStatus ?? 'completed' as const, employeeId: completion.employeeId,
+          departmentId: completion.departmentId, stationId: completion.stationId, templateId: source.kind,
+          linkable: accessible, ...((!isGraphics || accessible) && { completion }),
+        };
+      }),
+      ...graphics,
     ];
     const filtered = rows.filter(row => {
       const entry = 'entry' in row ? row.entry : undefined;
@@ -1178,7 +1193,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         (!filters.departmentId || row.departmentId === filters.departmentId) &&
         (!filters.stationId || row.stationId === filters.stationId) && (!filters.templateId || row.templateId === filters.templateId) &&
         (!filters.photography || entry?.templateSnapshot?.profile === 'photography') &&
-        (!filters.review || (entry?.canReview && entry.status === 'pending')) &&
+        (!filters.review || (entry?.canReview && entry.status === 'pending') || ('reviewSource' in row && row.reviewSource)) &&
         workLogListMatches(row, filters, timeZone, row.title, row.subtitle, entry?.recordedByName, entry?.templateSnapshot?.title,
           WORK_LOG_ROW_LABELS[row.kind], Object.values(entry?.values ?? {}), Object.values(entry?.referenceLabels ?? {}),
           entry && workLogListReferenceLabels(entry));
@@ -1531,7 +1546,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       if (pending) {
         const batchLabel = 'بنود بانتظار الاعتماد: ' + pending + ' · ' + workDate;
         notifyWorkLogReviewers(db, { departmentId: department.id, stationId,
-          employeeId: employee.id, employeeName: employee.fullName }, 'إنجازات بانتظار اعتماد القسم', batchLabel);
+          employeeId: employee.id, employeeName: employee.fullName }, 'إنجازات بانتظار اعتماد القسم', batchLabel,
+          entryIds.length === 1 ? { entryId: entryIds[0] } : undefined);
         if (delegated) notifyWorkLogPending(db, employee.id, batchLabel);
       }
       const entryAuditId = newId('aud');
@@ -1594,7 +1610,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       db.recordHistory('workLogEntries', row.id, row.v, stored, auth.user.id, auth.user.fullName);
       db.writeRow('workLogEntries', row.id, next, row.p, auth.user.id);
       const summary = [snapshot.title, stored.workDate].filter(Boolean).join(' · ');
-      if (stored.status === 'approved') notifyWorkLogReviewers(db, next, 'إنجاز مصحّح بانتظار الاعتماد', summary);
+      if (stored.status === 'approved') notifyWorkLogReviewers(db, next, 'إنجاز مصحّح بانتظار الاعتماد', summary, { entryId: row.id });
       writeNotification(db, { userId: stored.employeeId, senderId: auth.user.id, title: 'تم تصحيح إنجازك',
         message: summary, category: 'assignment', linkUrl: '/work-log' });
       const auditId = newId('aud');
@@ -1670,7 +1686,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         ...stored, ...prepared, updatedAt: new Date().toISOString(),
         ...(resubmitted && { status: 'pending', note: undefined, reviewedBy: undefined, reviewedByName: undefined, reviewedAt: undefined }),
       }, 0, auth.user.id);
-      if (resubmitted) notifyWorkLogReviewers(db, stored, 'إنجاز معاد بانتظار الاعتماد', snapshot.title + ' · ' + stored.workDate);
+      if (resubmitted) notifyWorkLogReviewers(db, stored, 'إنجاز معاد بانتظار الاعتماد', snapshot.title + ' · ' + stored.workDate, { entryId: row.id });
       return { code: 200 };
     });
     if (result.code === 200) changed();
@@ -1727,7 +1743,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       };
       db.writeRow('workLogEntries', row.id, next, row.p, auth.user.id);
       const summary = snapshot.title + ' · ' + stored.workDate;
-      if (pending) notifyWorkLogReviewers(db, next, 'إنجاز مصحّح بانتظار الاعتماد', summary);
+      if (pending) notifyWorkLogReviewers(db, next, 'إنجاز مصحّح بانتظار الاعتماد', summary, { entryId: row.id });
       const employee = lookup('users', stored.employeeId);
       if (employee && employee.id !== auth.user.id && employee.isActive !== false && !employee.deletedAt) {
         writeNotification(db, { userId: employee.id, senderId: auth.user.id, title: 'تم تصحيح إنجازك',

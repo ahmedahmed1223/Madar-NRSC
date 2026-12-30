@@ -54,8 +54,27 @@ function entries(dir: string): fs.Dirent[] {
 }
 
 function staleFile(file: string, cutoff: number): boolean {
-  const stat = fs.lstatSync(file);
+  return staleStat(fs.lstatSync(file), cutoff);
+}
+
+function staleStat(stat: fs.Stats, cutoff: number): boolean {
   return stat.isFile() && stat.nlink === 1 && stat.mtimeMs < cutoff;
+}
+
+// The copy queue runs more frequently than retention. Keep its I/O asynchronous
+// and limit cleanup to the same generated files as the maintenance pass.
+export async function cleanMediaStaging(dataDir: string, now = Date.now()): Promise<void> {
+  const dir = path.join(dataDir, 'media-storage-staging');
+  if (!realDirectory(dir)) return;
+  const files = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of files) {
+    if (!entry.isFile() || !MEDIA.test(entry.name)) continue;
+    const file = path.join(dir, entry.name);
+    const stat = await fs.promises.lstat(file).catch(() => null);
+    if (stat && staleStat(stat, now - DAY_MS) && realDirectory(dir)) {
+      await fs.promises.unlink(file).catch(() => undefined);
+    }
+  }
 }
 
 function removeFile(file: string, cutoff: number): number {

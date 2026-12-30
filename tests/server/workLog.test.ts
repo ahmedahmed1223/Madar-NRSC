@@ -240,7 +240,7 @@ it('records for a scoped recipient using their template and preserves recorder i
     await manager.post(api + '/entries/' + entries[0].id + '/review').set(headers).send({ status: 'approved' }).expect(200);
     expect(server.db.getRow('workLogEntries', entries[0].id)?.d.reviewedBy).toBe(head.id);
     const notices = server.db.listCollection('notifications').map(row => row.d);
-    expect(notices.filter(item => item.linkUrl === '/work-log-reports').map(item => item.userId)).toEqual([head.id]);
+    expect(notices.filter(item => item.linkUrl === '/work-log-reports/' + entries[0].id).map(item => item.userId)).toEqual([head.id]);
     expect(notices.filter(item => item.linkUrl === '/work-log' && item.userId === employee.id)).toHaveLength(2);
 
     const stored = server.db.getRow('settings', 'singleton')!;
