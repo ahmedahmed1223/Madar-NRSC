@@ -291,9 +291,10 @@ Corners are harmonized across buttons, filter bars, and working cards (`src/inde
 - **Launcher (`.aiw-launcher`)**: Deep navy `#102a43` pill (`min-height: 48px`, `8px` radius, `Sparkles` + label), draggable with pointer events and positioned away from mobile navigation and editor save bars.
 
 ### Motion & Theme Switching
-- **State Transitions**: `150ms–200ms ease-out` on state/hover changes only; zero decorative entrance choreography.
-- **Theme Switch (`.theme-transition`)**: Transitions `border-color 160ms ease` only (avoiding background/text colour interpolation that causes transient grey-on-grey frames in WebKit).
-- **Reduced Motion**: Both `@media (prefers-reduced-motion: reduce)` and user toggle `html.reduce-motion` disable all animations and collapse transitions to `0.01ms` except `.animate-spin` (`1.5s linear infinite`) so loading remains legible.
+- **Timing.** Use the shared CSS properties in `ui-style-modern.css`. Balanced and lively presets use 120/140 ms for button feedback, 160/190 ms for tabs and menus, 190/230 ms for panels and 220/260 ms for drawers. The document direction sets the drawer entry edge. Keep text legible throughout.
+- **Changes.** Use `ChangingCount` for a value that should draw attention once on change. Render the final number immediately. Preserve keys, editor focus, media position and click targets. A manual reorder moves just the affected labels. Never replay transitions for repeated snapshots or streamed text. Keep on-air command surfaces and playout outside these effects.
+- **Theme switch.** Keep `.theme-transition` limited to the border color for 160 ms. Interpolating text and background together can cause low-contrast frames in WebKit.
+- **Personal preferences.** Store the motion level on the workstation per database and account. Default to balanced and respect the existing reduced-motion setting for accounts without an explicit choice. Both the operating system and the reduced preset suppress movement except for a slow loading spinner. The off preset stops the spinner too. Keep the loading label accessible.
 
 ## Do's and Don'ts
 

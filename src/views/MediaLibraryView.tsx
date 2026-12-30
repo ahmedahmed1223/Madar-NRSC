@@ -37,7 +37,7 @@ import { ExternalLinkPanel } from '../components/common/ExternalLinkPanel';
 import { mediaRightsIssue, type MediaTranscriptSegment } from '../shared/mediaEditorial';
 import { MEDIA_STORAGE_SERVICES, TARGET_NAMES, type StorageLocations, type StorageStatus } from '../shared/storage';
 import { MediaThumbnail } from '../components/media/MediaThumbnail';
-import { assetBytes, assetLink, AssetMenu, AssetOptions, byteLabel, CopyMediaLink, explorerAction, MediaInspector, stringList, useExplorerPreference } from '../components/media/MediaExplorer';
+import { assetBytes, assetLink, AssetMenu, AssetOptions, byteLabel, CopyMediaLink, copyPreviewPosition, explorerAction, MediaInspector, stringList, useExplorerPreference } from '../components/media/MediaExplorer';
 import { stationsOf } from '../shared/stations';
 import { departmentsOf } from '../shared/departments';
 import { sharedTerminalEnabled } from '../services/sharedTerminal';
@@ -273,7 +273,13 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   );
   const [previewFailure, setPreviewFailure] = useState('');
   const [previewAttempt, setPreviewAttempt] = useState(0);
+  const quickPlayer = () => explorerRef.current?.querySelector<HTMLMediaElement>('[data-media-inspector] :is(video, audio)') ?? null;
+  const openDetails = (asset: MediaAsset) => {
+    quickPlayer()?.pause();
+    setPreviewAsset(asset);
+  };
   const closePreview = () => {
+    if (previewAsset && previewAsset.id === inspected?.id) copyPreviewPosition(previewPlayer.current, quickPlayer());
     setPreviewAsset(null);
     setPreviewFailure('');
     if (focusId && !focusId.startsWith('folder:') && !focusId.startsWith('storage/')) onClearFocus?.();
@@ -291,6 +297,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const reviewSecond = reviewCue && reviewCue[2] === previewAsset?.id ? Number(reviewCue[1]) : undefined;
   const seekReview = (element: HTMLMediaElement) => {
     if (reviewSecond !== undefined && reviewSecond < element.duration) element.currentTime = reviewSecond;
+    else if (reviewSecond === undefined && previewAsset && previewAsset.id === inspected?.id) copyPreviewPosition(quickPlayer(), element);
   };
   useEffect(() => {
     if (reviewCue) {
@@ -943,15 +950,15 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           className="h-10 w-24 accent-blue-700" onChange={e => setTile(e.currentTarget.valueAsNumber)} onDoubleClick={() => setTile(244)} />}
         <button type="button" className={explorerAction} title="الملفات المفضلة في كل المجلدات" aria-label="الملفات المفضلة" aria-pressed={onlyStars}
           onClick={() => setOnlyStars(!onlyStars)}><Star size={17} fill={onlyStars ? 'currentColor' : 'none'} /></button>
-        <div role="group" aria-label="طريقة عرض المواد" className={isClassic ? 'flex rounded-lg border border-slate-200 bg-white p-0.5' : 'inline-flex gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1'}>
+        <div data-media-layout role="group" aria-label="طريقة عرض المواد" className={isClassic ? 'flex rounded-lg border border-slate-200 bg-white p-0.5' : 'inline-flex gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1'}>
           {([
             ['grid', 'عرض الصور المصغّرة', LayoutGrid], ['list', 'عرض القائمة', List],
             ['details', 'جدول التفاصيل', TableProperties], ['gallery', 'معرض المعاينة', GalleryHorizontal],
           ] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-label={label} title={label}
-            aria-pressed={presentation === id} onClick={() => { inspect(''); setPresentation(id); }}
+            aria-pressed={presentation === id} onClick={() => { inspect(inspected?.id ?? ''); setPresentation(id); }}
             className={isClassic
               ? 'grid size-11 place-items-center rounded-md text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:bg-blue-100 aria-pressed:text-blue-900'
-              : 'grid size-11 sm:size-9 place-items-center rounded-lg text-slate-700 hover:bg-white focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:bg-blue-600 aria-pressed:text-white aria-pressed:shadow-2xs transition-colors'}>
+              : 'grid size-11 sm:size-9 place-items-center rounded-lg text-slate-700 hover:bg-white focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:bg-blue-600 aria-pressed:text-white aria-pressed:shadow-2xs'}>
             <Icon size={18} aria-hidden="true" />
           </button>)}
         </div>
@@ -1000,7 +1007,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       <div className={inspected ? 'grid min-w-0 items-start gap-3 @4xl/explorer:grid-cols-[minmax(0,1fr)_minmax(18rem,39%)]' : ''}>
       {inspected && <div className="min-w-0 @4xl/explorer:sticky @4xl/explorer:top-2 @4xl/explorer:col-start-2 @4xl/explorer:row-start-1">
         <MediaInspector asset={inspected} index={activeIndex} total={assetPage.visible.length}
-          step={moveInspector} close={hideInspector} open={() => setPreviewAsset(inspected)}>
+          step={moveInspector} close={hideInspector} open={() => openDetails(inspected)}>
           <MediaStorageBadge location={sourceFilter.location(inspected) ?? visibleStorage.location(inspected)}
             external={!mediaUploadId(inspected) && /^https?:\/\//i.test(inspected.fileUrl || inspected.url || '')} />
           {usageCount(inspected.id) > 0 && <p className="text-xs text-slate-700">مستخدمة في {usageCount(inspected.id)} من سجلات الإنتاج</p>}
@@ -1085,7 +1092,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                     type="button"
                     onClick={event => {
                       event.currentTarget.focus({ preventScroll: true });
-                      setPreviewAsset(asset);
+                      openDetails(asset);
                     }}
                     onKeyDown={event => { if (event.key === ' ') { event.preventDefault(); quickLook(asset.id); } }}
                     data-media-press-target
@@ -1204,7 +1211,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       </div>
       {menu && target && <AssetMenu anchor={menu} onClose={closeMenu}>
         <button type="button" onClick={() => { closeMenu(); quickLook(target.id); }}><PanelLeftOpen size={16} />معاينة سريعة</button>
-        <button type="button" onClick={() => { closeMenu(); setPreviewAsset(target); }}><Eye size={16} />التفاصيل والتحرير</button>
+        <button type="button" onClick={() => { closeMenu(); openDetails(target); }}><Eye size={16} />التفاصيل والتحرير</button>
         <button type="button" onClick={() => { toggleStar(target.id); closeMenu(); }}><Star size={16} />{favoriteIds.has(target.id) ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}</button>
         <CopyMediaLink label="نسخ رابط المادة" links={[assetLink(target.id)]} className="text-start" withText />
         {(target.fileUrl || target.url) && <a href={downloadHref(target.fileUrl || target.url)} download={target.originalName || target.fileName || true}

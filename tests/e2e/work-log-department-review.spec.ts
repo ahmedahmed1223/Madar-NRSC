@@ -37,7 +37,9 @@ test('department heads can return and approve achievements only in their own sta
   expect((await scoped.json()).results.every((result: { ok: boolean }) => result.ok)).toBe(true);
 
   const [gazaHead, beirutHead, gazaStaff, beirutStaff] = await Promise.all([
-    signIn(browser, departments[0].head, { viewport: { width: 360, height: 800 } }),
+    // This context holds the real reconnect response behind page.route. The service
+    // worker otherwise handles it before Playwright can pause the request in WebKit.
+    signIn(browser, departments[0].head, { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' }),
     signIn(browser, departments[1].head),
     signIn(browser, departments[0].member, { viewport: { width: 390, height: 844 } }),
     signIn(browser, departments[1].member),

@@ -70,7 +70,7 @@ export function StoryRundownPanel({ rundown, currentId, settings, draftSeconds, 
       </select>
     </header>
     <div className={'hidden max-h-[60dvh] overflow-y-auto overscroll-contain ' + (assistantOpen ? 'lg:@[65rem]:block' : '@[46rem]:block')} ref={viewport}>
-      <table className="w-full table-fixed text-start text-xs" aria-label="التنقل بين قصص النشرة">
+      <table data-story-navigation className="w-full table-fixed text-start text-xs" aria-label="التنقل بين قصص النشرة">
         <thead className="sticky top-0 bg-slate-100 text-slate-700">
           <tr><th className="p-2 text-start">القصة والمحرر</th><th className="w-14">المدة</th><th className="w-20">الحالة</th></tr>
         </thead>

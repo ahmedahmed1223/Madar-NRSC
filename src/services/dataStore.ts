@@ -259,6 +259,7 @@ export class DataStore {
   private requestEpisodePin: string | null = null;
   private accessRevision?: string;
   private modules?: ModuleAvailability;
+  private workLogReportDelegated?: boolean;
   private userId: string | null = null;
   private lifecycle = 0;
   private lifecycleController: AbortController | null = null;
@@ -408,6 +409,11 @@ export class DataStore {
   /** Identifies the hydrated database for local workspace references; never guesses a database. */
   workspaceDatabase(userId: string): string | null {
     return this.ready && !this.dbSwitched && this.userId === userId ? this.dbId : null;
+  }
+
+  /** Navigation only. Undefined preserves the original hierarchy for accounts without a rule. */
+  workLogReportDelegation(userId: string): boolean | undefined {
+    return this.workspaceDatabase(userId) ? this.workLogReportDelegated : undefined;
   }
 
   /** Identifies this verified entry, not merely the logical DB which a later entry can reuse. */
@@ -993,6 +999,7 @@ export class DataStore {
     this.lastSentAt = undefined;
     this.accessRevision = undefined;
     this.modules = undefined;
+    this.workLogReportDelegated = undefined;
   }
 
   // A stalled delta or replacement snapshot must not hold the single pull slot
@@ -1005,7 +1012,7 @@ export class DataStore {
 
   private async bootstrap(lifecycle: number, userId: string, initial = false) {
     if (!this.isCurrent(lifecycle, userId)) return;
-    const res = await this.readRevision<{ rev: number; dbId?: string; access?: string; modules?: ModuleAvailability; collections: Partial<Record<CollectionName, EntityRow[]>>; windows?: Partial<Record<CollectionName, CollectionWindow>> }>('/api/v1/data', initial);
+    const res = await this.readRevision<{ rev: number; dbId?: string; access?: string; modules?: ModuleAvailability; workLogReportDelegated?: boolean; collections: Partial<Record<CollectionName, EntityRow[]>>; windows?: Partial<Record<CollectionName, CollectionWindow>> }>('/api/v1/data', initial);
     if (!this.isCurrent(lifecycle, userId)) return;
     const scope = res.dbId ? { userId, dbId: res.dbId, memoryOnly: sharedTerminalEnabled() } : null;
     if (sharedTerminalEnabled()) selectTerminalAccount(userId, res.dbId ?? null);
@@ -1027,6 +1034,7 @@ export class DataStore {
     this.dbSwitched = false;
     this.accessRevision = res.access;
     this.modules = res.modules;
+    this.workLogReportDelegated = typeof res.workLogReportDelegated === 'boolean' ? res.workLogReportDelegated : undefined;
     this.collectionWindows = new Map(Object.entries(res.windows || {}) as [CollectionName, CollectionWindow][]);
     this.completeBulletins.clear();
     // Unsent local edits survive a full reload: they are laid back over the server copy.

@@ -1,4 +1,5 @@
 import { SelectionCheckbox } from '../components/common/SelectionCheckbox';
+import { useConfirmedStatusMotion } from '../components/common/useConfirmedStatusMotion';
 import { keepAssistantClear } from '../components/aiWorkspace/useLauncherClearance';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
@@ -470,6 +471,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   };
 
   const [statusSubmitting, setStatusSubmitting] = useState(false);
+  const { confirmStatus, statusRef } = useConfirmedStatusMotion();
   const unscheduling = statusModalNews?.status === 'SCHEDULED' && targetStatus === 'APPROVED';
   const exception = !!(targetStatus === 'APPROVED' && statusModalNews && blockFor(statusModalNews));
   const handleConfirmStatusChange = async () => {
@@ -481,8 +483,11 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     }
     setStatusSubmitting(true);
     try {
-      if (await onUpdateStatus(statusModalNews.id, targetStatus, statusComment, undefined,
-        targetStatus === 'NEEDS_REVISION' ? { revisionUserId } : exception ? { urgentApprovalReason: statusComment.trim() } : undefined)) setStatusModalNews(null);
+      const result = await onUpdateStatus(statusModalNews.id, targetStatus, statusComment, undefined,
+        targetStatus === 'NEEDS_REVISION' ? { revisionUserId } : exception ? { urgentApprovalReason: statusComment.trim() } : undefined);
+      if (result) setStatusModalNews(null);
+      const slot = window.matchMedia('(min-width: 40rem)').matches ? 'wide' : 'small';
+      confirmStatus(slot + statusModalNews.id, statusModalNews.status, targetStatus, result === true);
     } finally {
       setStatusSubmitting(false);
     }
@@ -1099,7 +1104,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                             </span>
                             {/* Below 1280px (tablets, laptops with the sidebar) the category, priority, author and time columns fold in here. */}
                             <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 sm:hidden">
-                              <Badge variant={sInfo.variant} size="sm">{sInfo.label}</Badge>
+                              <Badge variant={sInfo.variant} size="sm"><span ref={statusRef('small' + item.id,item.status)}>{sInfo.label}</span></Badge>
                               {!isClassic && !splitPreview && showColumn('updatedAt') && item.updatedAt && (
                                 <time dateTime={item.updatedAt} className="text-2xs tabular-nums text-slate-600">
                                   {new Date(item.updatedAt).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
@@ -1183,7 +1188,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       {/* Status */}
                       <td className="py-3.5 px-3 hidden sm:table-cell">
                         <Badge variant={sInfo.variant} size="sm">
-                          {sInfo.label}
+                          <span ref={statusRef('wide' + item.id,item.status)}>{sInfo.label}</span>
                         </Badge>
                       </td>
 

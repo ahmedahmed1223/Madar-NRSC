@@ -3,7 +3,8 @@ import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
 import { cardPartialAppend, cardPartialBase, restoreHiddenCardMedia, verifyCardPartialReplay } from './cardPartialReplay';
 import { stationAuditProjection } from './stationAudit';
-import { reportOversight } from './reportOversight';
+import { reportOversight, reportScopeRevision } from './reportOversight';
+import { workLogReportDelegation } from './workLogMonitoring';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
 import { passwordPolicySnapshot } from './accountSecurity';
@@ -186,6 +187,7 @@ export class SyncService {
     const access = JSON.stringify([[...auth.permissions].sort(), [...auth.productionAssignments?.() || []].sort(), assigned, teamTasks, moduleAvailability(auth), auth.user.stationId, auth.user.departmentId,
       WORKFLOW_TRACKS.map(track => auth.user.workflowRoles?.[track]), rights, sharedCards, settings?.moduleAccess,
       stationIds, this.db.getMeta('station_binding_rev'),
+      ...reportScopeRevision(this.db, auth.user.id),
       ...(auth.user.stationScopeIds != null ? [auth.user.stationScopeIds, this.db.getMeta('account_station_binding_rev')] : []),
       !moduleAllowed(auth, 'media') && auth.can('media.view') ? [...linkedMediaIds(this.db, auth)].sort() : null]);
     return createHash('sha256').update(access).digest('base64url');
@@ -570,7 +572,9 @@ export class SyncService {
       const pinned = this.collectionReferences(auth, 'media', [...mediaIds]) || [];
       collections.media = [...new Map([...(collections.media || []), ...pinned].map(row => [row.id, row])).values()];
     }
-    return { rev, access: this.accessRevision(auth), modules: moduleAvailability(auth), collections, windows };
+    const delegated = workLogReportDelegation(this.db, auth);
+    return { rev, access: this.accessRevision(auth), modules: moduleAvailability(auth), collections, windows,
+      ...(delegated !== undefined && {workLogReportDelegated: delegated}) };
   }
 
   /** Exact-reference reads do not advance the list cursor and use canonical visibility/redaction. */

@@ -41,7 +41,7 @@ import { notifyWorkLogDecision, notifyWorkLogPending, notifyWorkLogReviewers } f
 import { dailyAchievementFacts, type DailyAchievementRow } from '../shared/dailyAchievementSummary';
 import { registerDailyAchievementAudit } from './dailyAchievementAudit';
 import { recordAuditEntry } from './businessAudit';
-import { reportOversight } from './reportOversight';
+import { monitoredWorkTeam, workLogMonitoring, type WorkLogMonitoring } from './workLogMonitoring';
 import { writeNotification } from './notifications';
 
 const sourceCollections = {
@@ -564,7 +564,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   }
 
   function redactReferenceFields<T extends StoredReferenceFields>(auth: AuthContext, entry: T, list: readonly Department[],
-    findFocus: ReturnType<typeof makeWorkFocusLookup>): T {
+    findFocus: ReturnType<typeof makeWorkFocusLookup>, monitoring?: WorkLogMonitoring): T {
     if (!entry.values || !entry.templateSnapshot?.fields?.some(field =>
       field.managerOnly || field.kind === 'attachment' || field.kind === 'reference' || field.kind === 'referenceList')) return entry;
     const values = { ...entry.values };
@@ -582,7 +582,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         return !!focus && focusChoices(auth, auth, field, settingsForWork(), entry.stationId).maySelect(focus);
       }
       const record = lookupReference(kind, recordId, list);
-      if (!record || record.deletedAt || record.archived) return !!snapshotLabel && historicalAccess;
+      if (monitoring?.rule) {
+        if (kind === 'station' && !monitoring.stations.some(s => s.id === recordId)) return false;
+        if (kind === 'department' && !monitoring.departments.some(d => d.id === recordId)) return false;
+        if (kind === 'employee' && (!record || !monitoring.allows(record))) return false;
+        if (record?.stationId && !monitoring.stations.some(s => s.id === record.stationId)) return false;
+      }
+      if (!record || record.deletedAt || record.archived) return !!snapshotLabel && historicalAccess && !monitoring?.rule;
       if (field?.referenceScope) {
         let stations = stationIdsByScope.get(field.referenceScope);
         if (!stations) {
@@ -663,7 +669,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       res.status(404).json({ error: 'تعذّر فحص الحسابين المحدّدين.' }); return;
     }
     const reply = (result: 'review' | 'approved-only' | 'outside' | 'self' | 'no-department' | 'station-mismatch' |
-      'module' | 'restricted' | 'no-access', reason: string) => { res.json({ result, reason }); };
+      'module' | 'restricted' | 'no-access' | 'oversight', reason: string) => { res.json({ result, reason }); };
     if (manager.id === employee.id) return reply('self', 'لا يستطيع المدير مراجعة إنجازه الشخصي.');
     const settings = settingsForWork();
     const list = departmentsOf(settings);
@@ -684,6 +690,22 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       return reply('restricted', 'محطة الموظف خارج نطاق الإشراف المحدد لحساب المدير.');
     }
     const entry = { employeeId: employee.id, departmentId: department.id, stationId };
+    const monitoring = workLogMonitoring(db, reviewer);
+    if (monitoring.rule) {
+      if (!monitoring.rule.active) {
+        return reply('restricted', 'تفويض متابعة سجل العمل غير فعّال. راجع تفعيله وعضوية المشرف والمحطات المتاحة له.');
+      }
+      if (!monitoring.enabled) {
+        return reply('no-access', 'لا يستطيع هذا الحساب عرض التقارير الإدارية. راجع صلاحياته وإتاحة شاشة التقارير له.');
+      }
+      // The reporting boundary is historical. Do not infer a station for an employee without one.
+      if (!monitoring.allows({stationId:employee.stationId, departmentId:department.id})) {
+        return reply('outside', 'محطة الموظف أو قسمه خارج نطاق متابعة سجل العمل المفوّض حاليًا.');
+      }
+      if (!reviewable(reviewer, entry, list)) {
+        return reply('oversight', 'تتاح قراءة السجل بالإشراف الوظيفي ضمن المحطة والقسم. هذا التفويض لا يمنح الاعتماد أو الإرجاع أو التعديل.');
+      }
+    }
     if (reviewable(reviewer, entry, list)) {
       const { canApprove, canReturn } = reviewActions(reviewer, entry, list);
       if (!canApprove && !canReturn) return reply('restricted', 'تتاح مشاهدة السجل دون اعتماد الإنجاز أو إعادته.');
@@ -1121,6 +1143,16 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     res.json({ data });
   });
 
+  /** Current profile names must not follow transferred employees into a historical scope. */
+  function reportName(auth:AuthContext, scope:WorkLogMonitoring | undefined, id:string, historical?:string) {
+    const user=lookup('users',id);
+    if(!scope?.rule)return user?.fullName;
+    const permitted=user?.isActive&&!user.deletedAt&&auth.can('users.view')&&
+      scope.allows({stationId:user.stationId,departmentId:findDepartmentId(user,scope.departments)})&&
+      canRead(auth,'users',user,lookup);
+    return permitted?user.fullName:historical||'حساب تاريخي';
+  }
+
   router.get('/rows', (req, res) => {
     const auth = req.auth!;
     const parsed = rowQuery.safeParse(req.query);
@@ -1129,9 +1161,10 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const timeZone = zone();
     const filters = parsed.data;
     const reportMode = filters.view === 'reports';
-    const reportRule = reportMode ? reportOversight(db, auth, 'workLog') : null;
-    if (reportMode && (!auth.can('workLog.view') || (reportRule && !reportRule.active))) {
-      res.status(403).json({ error: 'عرض سجلات الموظفين غير متاح لهذا الحساب.' }); return;
+    const monitoring=reportMode?workLogMonitoring(db,auth):undefined;
+    const reportRule=monitoring?.rule;
+    if (reportMode && (!auth.can('workLog.view') || (reportRule && !monitoring!.permitsFilter(filters)))) {
+      res.status(403).json({ error: 'عرض سجلات الموظفين غير متاح ضمن هذا النطاق.' }); return;
     }
     const employeeId = reportMode ? filters.employeeId : filters.employeeId ?? auth.user.id;
     if (!reportMode && employeeId !== auth.user.id &&
@@ -1141,17 +1174,16 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role);
     const allowed = (entry: { employeeId: string; departmentId?: string; stationId?: string }) => {
       if (employeeId && entry.employeeId !== employeeId) return false;
-      if (reportRule) return !!entry.departmentId && reportRule.allows(entry.stationId, entry.departmentId) &&
-        moduleAllowed(auth, 'tasks', entry.stationId);
+      if (reportRule) return monitoring!.allows(entry);
       if (entry.employeeId === auth.user.id) return true;
       if (entry.departmentId) return reviewable(auth, { ...entry, departmentId: entry.departmentId }, list);
       return isAdmin && moduleAllowed(auth, 'tasks', entryStation(entry, list));
     };
     const requested = filters.entryId ? db.getRow('workLogEntries', filters.entryId) : undefined;
     const manual = (filters.entryId ? requested && !requested.d.deletedAt ? [requested] : [] : db.listCollection('workLogEntries'))
-      .filter(row => allowed(row.d));
+      .filter(row => (!reportMode || !row.d.deletedAt) && allowed(row.d));
     const hasPhotography = manual.some(({ d }) => d.templateSnapshot?.profile === 'photography');
-    const name = (id: string) => lookup('users', id)?.fullName;
+    const name = (id: string) => reportName(auth, monitoring, id);
     const rowKind = (item: CompletedWorkLogItem) => {
       const kind = item.source.kind;
       return kind === 'task' || kind === 'cgBulletin' || kind === 'cgDaily' ? kind : 'productionCard';
@@ -1179,7 +1211,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const findFocus = makeWorkFocusLookup(db);
     const rows = [
       ...manual.map(({ d: stored, v: version }) => {
-        const entry = redactReferenceFields(auth, stored, list, findFocus);
+        const entry = redactReferenceFields(auth, stored, list, findFocus, monitoring);
         const duplicate = reportMode && duplicateScope(auth, stored, list);
         return { key: 'entry:' + entry.id, title: workLogEntryTitle(entry), subtitle: entry.employeeName,
           workDate: entry.workDate, activityAt: entry.createdAt, kind: 'manual' as const, status: entry.status,
@@ -1218,37 +1250,39 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           WORK_LOG_ROW_LABELS[row.kind], Object.values(entry?.values ?? {}), Object.values(entry?.referenceLabels ?? {}),
           entry && workLogListReferenceLabels(entry));
     }).sort((a, b) => compareWorkLogRows(filters.sort ?? 'recent', a, b) || a.key.localeCompare(b.key));
-    res.json({ ...workLogPage(filtered, filters.page ?? 1, filters.pageSize ?? 25), pending, hasPhotography });
+    res.json({ ...workLogPage(filtered, filters.page ?? 1, filters.pageSize ?? 25), pending, hasPhotography,
+      ...(reportMode && { delegated: !!reportRule }) });
   });
 
   const reportRequest: RequestHandler = async (req, res) => {
     const auth = req.auth!;
     const settings = settingsForWork();
     const list = departmentsOf(settings);
-    const rule = reportOversight(db, auth, 'workLog');
-    // A report grant changes read scope only. All decisions still use reviewActions / canManage.
-    const mayReport = (record: {departmentId: string; stationId?: string}) => rule
-      ? auth.can('workLog.view') && rule.active && rule.allows(record.stationId, record.departmentId)
-      : canManage(auth, record, list);
-    const reportDepartments = rule ? list.filter(dept => rule.stations.some(stationId =>
-      moduleAllowed(auth, 'tasks', stationId) && mayReport({departmentId: dept.id, stationId})))
-      : workLogDepartments(auth, list, settings);
+    const monitoring=workLogMonitoring(db,auth);
+    const {rule,allows:mayReport,departments:reportDepartments,canExport}=monitoring;
     const excel = req.method === 'POST' ? excelRequest.safeParse(req.body) : undefined;
-    const canExport = reportDepartments.length > 0 && auth.can('workLog.export') && (!rule || rule.exportable);
     if (excel && !canExport) {
       res.status(403).json({ error: 'تصدير سجل العمل متاح لمديري التقارير ضمن نطاقهم.' }); return;
     }
     if (excel && !excel.success) { res.status(400).json({ error: 'خيارات تقرير Excel غير صالحة.' }); return; }
     const filters = query.safeParse(excel?.data ? { ...excel.data.filters, includeRows: '0', metadataOnly: undefined } : req.query);
     if (!filters.success) { res.status(400).json({ error: 'مرشحات السجل غير صالحة.' }); return; }
+    if (rule && filters.data.metadataOnly !== '1' &&
+        (excel || filters.data.includeRows==='0' || filters.data.stationId || filters.data.departmentId) &&
+        !monitoring.permitsFilter(filters.data)) {
+      res.status(403).json({error:'الفترة أو النطاق المحدد غير متاح لتقرير سجل العمل.'}); return;
+    }
     const own = activeDepartment(auth.user, list);
-    const canRecordForOthers = db.listCollection('users').some(({ d }) => recipient(auth, d as User, list, settings));
+    const directory = db.listCollection('users');
+    const canRecordForOthers = directory.some(({ d }) => recipient(auth, d as User, list, settings));
+    const team = monitoredWorkTeam(db,auth,monitoring);
+    const canViewAssignments = monitoring.available && (!team || directory.some(({d})=>team.member(d)));
     const manageable = workLogDepartments(auth, list, settingsForWork(), true);
     const userScope = {
       configuration: own ? formConfig(own) : null,
       timeZone: zone(),
       canRecordForOthers,
-      canReport: reportDepartments.length > 0,
+      canReport: monitoring.available, delegated: !!rule, canViewAssignments,
       canExport,
       reportDepartments: reportDepartments.map(department => ({ departmentId: department.id, name: department.name })),
     };
@@ -1260,25 +1294,25 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     }
     const allowed = (entry: { employeeId: string; departmentId: string; stationId?: string }) =>
       moduleAllowed(auth, 'tasks', entryStation(entry, list)) &&
-      (entry.employeeId === auth.user.id || mayReport(entry));
+      ((!rule && entry.employeeId === auth.user.id) || mayReport(entry));
     const { fieldId, departmentId, templateId, includeRows } = filters.data;
     const indexed = fieldId && departmentId && templateId;
     const candidates = indexed ? db.listWorkLogEntriesWithField(departmentId, templateId, fieldId) : db.listCollection('workLogEntries');
     const findFocus = makeWorkFocusLookup(db);
-    const entries = candidates.map(row => row.d).filter(allowed)
-      .map(entry => redactReferenceFields(auth, entry, list, findFocus));
+    const entries = candidates.map(row => row.d).filter(entry => !entry.deletedAt && allowed(entry))
+      .map(entry => redactReferenceFields(auth, entry, list, findFocus, monitoring));
     const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role);
     const timeZone = zone();
     const manualReportRows = entries.filter(entry => moduleAllowed(auth, 'tasks', entryStation(entry, list)) && mayReport(entry))
       .map(entry => ({ ...entry, countStationId: entryStation(entry, list) }));
     const photoIds = new Set(filterWorkLogReportEntries(manualReportRows, filters.data).filter(entry =>
       entry.templateSnapshot?.profile === 'photography' && workLogListMatches({ workDate: entry.workDate, activityAt: entry.createdAt },
-        filters.data, timeZone, entry.title, entry.employeeName || lookup('users', entry.employeeId)?.fullName, entry.templateSnapshot?.title,
+        filters.data, timeZone, entry.title, entry.employeeName || reportName(auth,monitoring,entry.employeeId), entry.templateSnapshot?.title,
         Object.values(entry.values || {}), Object.values(entry.referenceLabels || {}), workLogListReferenceLabels(entry)))
       .map(entry => entry.id));
     const completed = indexed && includeRows === '0' ? [] : completions(auth, entry =>
       moduleAllowed(auth, 'tasks', entryStation(entry, list)) &&
-      (entry.employeeId === auth.user.id || (
+      ((!rule && entry.employeeId === auth.user.id) || (
         entry.departmentId ? mayReport({ departmentId: entry.departmentId, stationId: entry.stationId }) : !rule && isAdmin && auth.can('workLog.view')
       )), id => photoIds.has(id));
     const automaticReportRows = completed.filter(entry => entry.departmentId &&
@@ -1296,7 +1330,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     }) : [];
     const pendingCg = db.listCollection('tasks').flatMap(row => {
       const item = pendingCgWorkLog(row.d);
-      return item && (!row.d.deletedAt && (item.employeeId === auth.user.id || (item.departmentId &&
+      return item && (!row.d.deletedAt && ((!rule && item.employeeId === auth.user.id) || (item.departmentId &&
         moduleAllowed(auth, 'tasks', item.stationId) && mayReport({ departmentId: item.departmentId, stationId: item.stationId })))) ? [item] : [];
     });
     const pendingReportRows = pendingCg.flatMap(item => item.departmentId &&
@@ -1308,13 +1342,17 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const reportRows = indexed ? manualReportRows : [...manualReportRows, ...automaticReportRows, ...pendingReportRows];
     const reportEmployeeIds = new Set<string>(reportRows.map(entry => entry.employeeId));
     const scopedDepartments = new Set(reportDepartments.map(department => department.id));
-    for (const { d: employee } of db.listCollection('users')) {
+    const historicalNames = new Map<string,string>();
+    for(const entry of manualReportRows)if(entry.employeeName)historicalNames.set(entry.employeeId,entry.employeeName);
+    for (const { d: employee } of directory) {
+      if(rule&&(!employee.isActive||!auth.can('users.view')||!canRead(auth,'users',employee,lookup)))continue;
       const departmentId = findDepartmentId(employee, list);
       if (employee.deletedAt || !departmentId || !scopedDepartments.has(departmentId) ||
         !moduleAllowed(auth, 'tasks', employee.stationId) || !mayReport({ departmentId, stationId: employee.stationId })) continue;
       reportEmployeeIds.add(employee.id);
     }
-    const reportEmployees = [...reportEmployeeIds].map(employeeId => ({ employeeId, name: lookup('users', employeeId)?.fullName || employeeId }))
+    const reportEmployees = [...reportEmployeeIds].map(employeeId => ({ employeeId,
+      name: reportName(auth,monitoring,employeeId,historicalNames.get(employeeId)) || employeeId }))
       .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
     const employeeNameById = new Map(reportEmployees.map(employee => [employee.employeeId, employee.name]));
     // Keep retired templates selectable for historical results. Scope both sources before combining.
@@ -1389,10 +1427,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       }, { stations: stationNames, departments: departmentNames, employees: employeeNameById }, reportRows);
       if (rule) {
         const current = currentBusinessActor(db, { userId: auth.user.id, sessionId: auth.sessionId }, true);
-        const latest = current && reportOversight(db, current, 'workLog');
-        if (!current?.can('workLog.view') || !current.can('workLog.export') || !latest?.active || !latest.exportable ||
-            latest.version !== rule.version || rows.some(item => !latest.allows(item.stationId,item.departmentId) ||
-              !moduleAllowed(current, 'tasks', item.stationId))) {
+        const latest = current && workLogMonitoring(db,current);
+        if (!latest?.canExport || !latest.rule || latest.rule.version !== rule.version ||
+            rows.some(item => !latest.allows(item))) {
           res.status(403).json({ error: 'تغيّر نطاق تقرير سجل العمل. حدّثه قبل التصدير.' }); return;
         }
       }
@@ -1405,10 +1442,10 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       manageable: [...families, ...manageable.map(department => ({ ...configFor(department), name: department.name }))],
       entries: filters.data.includeRows === '0' ? [] : entries.map(entry => ({
         ...entry, own: entry.employeeId === auth.user.id, ...reviewActions(auth, entry, list),
-      })), completed: filters.data.includeRows === '0' ? [] : completed, pendingCg,
+      })), completed: filters.data.includeRows === '0' ? [] : completed,
+      pendingCg: rule && filters.data.includeRows === '0' ? [] : pendingCg,
       reportEmployees, reportTemplates: [...reportTemplates.values()],
-      reportStations: stationsOf(settings).filter(station => reportDepartments.some(department =>
-        moduleAllowed(auth, 'tasks', station.id) && mayReport({ departmentId: department.id, stationId: station.id }))),
+      reportStations: monitoring.stations.map(({id,name})=>({id,name})),
       report: workLogReport(matchedRows, filters.data, reportRows),
     });
   };

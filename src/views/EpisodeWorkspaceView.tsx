@@ -896,7 +896,7 @@ const EpisodeWorkspaceContent: React.FC<EpisodeWorkspaceViewProps & {
       <React.Suspense fallback={null}>
         <EpisodeAttachments key={episode.id} type="episodes" recordId={episode.id} />
       </React.Suspense>
-      <details className="rounded-xl border border-slate-200 bg-white px-3">
+      <details data-episode-steps className="rounded-xl border border-slate-200 bg-white px-3">
         <summary className="min-h-11 py-2.5 cursor-pointer text-sm font-bold text-slate-900">مراحل الحلقة <span className="ms-2 text-xs font-semibold text-slate-700">{statusInfo.label}</span></summary>
         <p className="text-xs text-slate-700 mb-1">المنتج المسؤول {episode.producerName || 'غير مسند'}{episode.broadcastDate ? ` · موعد البث ${arabicDate(episode.broadcastDate)} ${episode.startTime || ''}` : ''}</p>
         <ol className="divide-y divide-slate-200">

@@ -1,3 +1,4 @@
+import { ChangingCount } from '../common/ChangingCount';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { awaitsMyReview } from '../../shared/newsWorkflow';
 import React, { useState } from 'react';
@@ -74,7 +75,7 @@ const Card: React.FC<CardProps> = ({ icon: Icon, title, rows, more, testId }) =>
         <h3 id={`work-title-${testId}`} className="flex min-w-0 flex-wrap items-center gap-1.5 py-2 text-sm font-bold text-slate-800">
           <Icon className="size-4 shrink-0 text-blue-700" aria-hidden="true" />
           <span className="min-w-0">{title}</span>
-          <span className="font-mono text-2xs tabular-nums text-slate-600">{rows.length}</span>
+          <ChangingCount className="font-mono text-2xs tabular-nums text-slate-600" value={rows.length} />
         </h3>
         {more ? (
           <button type="button" onClick={more} aria-label={`عرض الكل · ${title}`} className="inline-flex min-h-11 items-center px-1.5 text-2xs font-bold text-blue-700 hover:underline">

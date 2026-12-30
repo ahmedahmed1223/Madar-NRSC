@@ -37,7 +37,7 @@ import { generalSettingsPatch, generalSettingsValues, recoveredGeneralSettings }
 import { canonicalOverrides, displayEditorialValue, editorialKeys, editorialLabels, scopeReview, stationChanges, updateOverride } from '../components/settings/editorialScope';
 import { CATEGORY_HAS_CHILDREN, categoryBranchIds, categoryTree } from '../shared/newsCategories';
 import { EditorialPublishingSettings } from '../components/settings/EditorialPublishingSettings';
-import { midonePalettePreference, setMidonePalettePreference, themePreference, setThemePreference, reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type TextScale } from '../services/theme';
+import { MOTION_LEVELS, motionLevel, setMotionLevel, subscribeMotion, type MotionLevel, midonePalettePreference, setMidonePalettePreference, themePreference, setThemePreference, reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type TextScale } from '../services/theme';
 import { apiFetch } from '../services/http';
 import { useFormDraft } from '../hooks/useFormDraft';
 
@@ -267,7 +267,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [organizationNameEn, setOrganizationNameEn] = useState(initialSettings.organizationNameEn || '');
   const [appearance, setAppearance] = useState(themePreference());
   const [midonePalette, setMidonePalette] = useState(midonePalettePreference);
-  const [lessMotion, setLessMotion] = useState(reducedMotion());
+  const motion = React.useSyncExternalStore(subscribeMotion, motionLevel);
   const [textSize, setTextSize] = useState<TextScale>(textScale());
   const [profile, setProfile] = useState<'reading' | 'desk' | 'default'>('reading');
   const profileScale = profile === 'reading' ? 'larger' : profile === 'desk' ? 'compact' : 'normal';
@@ -896,7 +896,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>}
           <div><label htmlFor="settings-text-scale" className="block text-sm font-bold text-slate-700 mb-1">حجم الخط</label><select id="settings-text-scale" aria-describedby="settings-text-scale-hint" value={textSize} onChange={e => { const value = e.target.value as TextScale; setTextSize(value); setTextScale(value); }} className={isClassic ? 'block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900' : 'block w-full min-h-11 border border-slate-200 rounded-xl px-3 bg-slate-50/70 text-sm text-slate-900 focus:bg-white'}>{TEXT_SCALES.map(option => <option key={option.id} value={option.id}>{option.name}: {option.hint}</option>)}</select><p id="settings-text-scale-hint" className="text-xs text-slate-600 mt-1">يكبّر النص والأزرار والمسافات معاً.</p></div>
         </div>
-        <label className="flex items-center gap-2 min-h-11 text-sm font-bold text-slate-700"><input type="checkbox" checked={lessMotion} onChange={e => { setLessMotion(e.target.checked); setReducedMotion(e.target.checked); }} />تقليل الحركة</label>
+        <div className="grid items-center gap-x-4 sm:grid-cols-2">
+          <label className="grid gap-1 text-sm font-bold text-slate-700">مستوى الحركة
+            <select aria-describedby="motion-hint" className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-slate-900"
+              value={motion} onChange={e => setMotionLevel(e.target.value as MotionLevel)}>
+              {Object.entries(MOTION_LEVELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-2 min-h-11 text-sm font-bold text-slate-700">
+            <input type="checkbox" checked={reducedMotion()} onChange={e => setReducedMotion(e.target.checked)} />تقليل الحركة
+          </label>
+          <p id="motion-hint" className="text-xs text-slate-600 sm:col-span-2">يُحفظ لحسابك على هذا الجهاز. يسري تفضيل تقليل الحركة في النظام دائمًا. يبقي الوضع المخفّف مؤشر الانتظار فقط.</p>
+        </div>
         <details className="rounded-xl border border-slate-200 p-3">
           <summary className="cursor-pointer py-2 font-bold">معاينة ملف القراءة على هذا الجهاز</summary>
           <label>ملف التفضيلات
@@ -913,7 +924,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <button type="button" className="min-h-11 rounded-lg bg-blue-700 px-3 text-white" onClick={() => {
             setTextScale(profileScale); setTextSize(profileScale);
-            setReducedMotion(profile === 'reading'); setLessMotion(profile === 'reading');
+            setReducedMotion(profile === 'reading');
           }}>تطبيق الملف على هذا الجهاز</button>
         </details>
       </section>}

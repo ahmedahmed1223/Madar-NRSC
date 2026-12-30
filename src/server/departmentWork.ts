@@ -10,6 +10,7 @@ import { normalizeTaskStatus, taskTiming } from '../shared/taskWorkflow';
 import type { EditorialTask, User } from '../types';
 import { canManageWorkLogScope } from '../shared/workLogScope';
 import { canRead } from './policy';
+import { monitoredWorkTeam, workLogMonitoring } from './workLogMonitoring';
 
 interface WorkSnapshot {
   rev: number;
@@ -73,11 +74,12 @@ export function readDepartmentWork(db: NewsroomDatabase, auth: AuthContext, now 
 type WorkVisibility = (collection: 'tasks' | 'productionCards', record: EditorialTask | ProductionCard) => boolean;
 
 function itemsForMembers(snapshot: WorkSnapshot, auth: AuthContext, members: ReadonlyMap<string, DepartmentWorkMember>,
-  now: number, canSee?: WorkVisibility) {
+  now: number, canSee?: WorkVisibility, monitored?: ReturnType<typeof monitoredWorkTeam>) {
   const items: DepartmentWorkItem[] = [];
   for (const assigneeId of members.keys()) for (const task of snapshot.tasks.get(assigneeId) || []) {
     if (!moduleAllowed(auth, 'tasks', members.get(assigneeId)?.stationId)) continue;
     if (canSee && !canSee('tasks', task)) continue;
+    if (monitored && !monitored.allows(task)) continue;
     const id = task.id;
     items.push({ id, kind: 'task', title: task.title, assigneeId, status: normalizeTaskStatus(task.status), dueAt: task.dueDate,
       activeSeconds: task.execution?.startedAt ? taskTiming(task, now).activeSeconds : null, blockedReason: task.blockedReason, entityId: id });
@@ -87,13 +89,15 @@ function itemsForMembers(snapshot: WorkSnapshot, auth: AuthContext, members: Rea
     if (canSee && !canSee('productionCards', card)) continue;
     const id = card.id;
     for (const step of card.steps || []) {
-      if (!moduleAllowed(auth, 'assignments', step.stationId)) continue;
+      if (!moduleAllowed(auth, 'assignments', step.stationId) || monitored && !monitored.allows(step)) continue;
       if (!step.assigneeId || !members.has(step.assigneeId) || step.status === 'SKIPPED') continue;
       const laborMinutes = stepLaborMinutes(step);
       items.push({ id: `${id}:${step.id}`, kind: 'step', title: card.title, detail: step.title, assigneeId: step.assigneeId,
         status: step.status === 'DONE' || card.status === 'OPEN' ? step.status : card.status, dueAt: step.dueAt || card.dueAt || card.airAt,
         activeSeconds: laborMinutes === null ? null : laborMinutes * 60, blockedReason: step.blockedReason, entityId: id });
     }
+    if (monitored && (!monitored.owner(card.ownerStationId) || !card.ownerId ||
+      members.get(card.ownerId)?.stationId!==card.ownerStationId)) continue;
     if (card.ownerId && members.has(card.ownerId) && !card.steps?.some(step => step.assigneeId === card.ownerId && step.status !== 'SKIPPED')) {
       items.push({ id, kind: 'card', title: card.title, assigneeId: card.ownerId, status: cardState(card, now), dueAt: card.dueAt || card.airAt, entityId: id });
     }
@@ -103,6 +107,9 @@ function itemsForMembers(snapshot: WorkSnapshot, auth: AuthContext, members: Rea
 
 export function readWorkLogWork(db: NewsroomDatabase, auth: AuthContext, team: boolean): DepartmentWork | null {
   if (team && assignedWorkOnly(auth.can)) return null;
+  const scope = team ? workLogMonitoring(db,auth) : undefined;
+  if (scope?.rule && !scope.available) return null;
+  const monitored = scope ? monitoredWorkTeam(db,auth,scope) : undefined;
   const settings = db.getRow('settings', 'singleton')?.d;
   const departments = departmentsOf(settings);
   const directory = new Map(departments.map(department => [department.id, department]));
@@ -110,7 +117,7 @@ export function readWorkLogWork(db: NewsroomDatabase, auth: AuthContext, team: b
   const members = new Map<string, DepartmentWorkMember>();
   const employeeDepartments = new Set<string>();
   for (const user of team ? snapshot.users : [auth.user]) {
-    if (user.isActive === false || user.deletedAt) continue;
+    if (user.isActive === false || user.deletedAt || monitored && !monitored.member(user)) continue;
     const id = findDepartmentId(user, departments);
     const department: Department | undefined = id ? directory.get(id) : undefined;
     const stationId = department ? departmentMemberStation(user.stationId, department, departments) : user.stationId;
@@ -127,6 +134,6 @@ export function readWorkLogWork(db: NewsroomDatabase, auth: AuthContext, team: b
     return sources.get(key)?.d;
   };
   const items = itemsForMembers(snapshot, auth, members, Date.now(),
-    (collection, record) => canRead(auth, collection, record, lookup));
+    (collection, record) => canRead(auth, collection, record, lookup), monitored);
   return { members: [...members.values()], departments: [...employeeDepartments], items };
 }

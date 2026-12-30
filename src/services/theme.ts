@@ -108,25 +108,48 @@ if (typeof window !== 'undefined' && window.matchMedia) {
 
 // --- Reduced motion -----------------------------------------------------------
 
-const MOTION_KEY = 'nrcs-reduce-motion';
+export const MOTION_LEVELS = {
+  balanced: 'متوازن', lively: 'حيوي', reduced: 'مخفّف', off: 'بدون حركة',
+} as const;
+export type MotionLevel = keyof typeof MOTION_LEVELS;
+let motionKey = 'madar-motion';
+let motion: MotionLevel = 'balanced';
+const motionListeners = new Set<() => void>();
+export const motionLevel = () => motion;
+export const subscribeMotion = (notify: () => void) => {
+  motionListeners.add(notify);
+  return () => { motionListeners.delete(notify); };
+};
+export const reducedMotion = () => motion === 'reduced' || motion === 'off';
 
-/** «تقليل الحركة»: no pulsing or animated transitions on this device. */
-export function reducedMotion(): boolean {
+function applyMotion(level: MotionLevel) {
+  motion = level;
+  const root = document.documentElement;
+  root.dataset.motion = level;
+  root.classList.toggle('reduce-motion', reducedMotion());
+  motionListeners.forEach(notify => notify());
+}
+
+/** Shared seats keep separate choices. The previous device setting is only a fallback. */
+export function bindMotionPreference(account?: string, database?: string | null) {
+  motionKey = account ? 'madar-motion:' + JSON.stringify([database, account]) : 'madar-motion';
+  let next: MotionLevel = 'balanced';
   try {
-    return localStorage.getItem(MOTION_KEY) === '1';
-  } catch {
-    return false;
-  }
+    const saved = localStorage.getItem(motionKey);
+    if (saved && Object.hasOwn(MOTION_LEVELS, saved)) next = saved as MotionLevel;
+    else if (localStorage.getItem('nrcs-reduce-motion') === '1') next = 'reduced';
+  } catch { /* session only */ }
+  applyMotion(next);
+}
+
+export function setMotionLevel(level: MotionLevel) {
+  if (!Object.hasOwn(MOTION_LEVELS, level)) return;
+  try { localStorage.setItem(motionKey, level); } catch { /* session only */ }
+  applyMotion(level);
 }
 
 export function setReducedMotion(on: boolean) {
-  try {
-    if (on) localStorage.setItem(MOTION_KEY, '1');
-    else localStorage.removeItem(MOTION_KEY);
-  } catch {
-    // storage unavailable: lasts for this page only
-  }
-  document.documentElement.classList.toggle('reduce-motion', on);
+  setMotionLevel(on ? 'reduced' : 'balanced');
 }
 
 // --- Text size ----------------------------------------------------------------

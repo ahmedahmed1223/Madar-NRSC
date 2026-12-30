@@ -5,6 +5,34 @@ import type { MediaAsset } from '../../types';
 import { notify } from '../../services/notify';
 import { sharedTerminalEnabled } from '../../services/sharedTerminal';
 import { MediaThumbnail } from './MediaThumbnail';
+import './MediaExplorer.css';
+
+// Explicit details and quick look are separate players. Never start playback
+// automatically or carry a position across files, a failed load or a live stream.
+export function copyPreviewPosition(from: HTMLMediaElement | null, to: HTMLMediaElement | null) {
+  if (!from || !to || !from.src || from.src !== to.src || !from.readyState || !to.readyState || from.error || to.error ||
+      !Number.isFinite(from.duration) || !Number.isFinite(to.duration)) return;
+  const time = from.currentTime;
+  if (time >= 0 && time <= to.duration && time !== to.currentTime) {
+    const seek = () => {
+      try { to.currentTime = time; } catch { /* The resource may no longer be seekable. */ }
+    };
+    // Native WebKit can report the target through loadeddata then settle on frame zero.
+    // Recheck the first completed seek only, cancelling on any user input or new source.
+    if (to.currentTime === 0 && time > 0.05) {
+      const src = to.src;
+      const watch = new AbortController();
+      const stop = () => watch.abort();
+      const options = {once:true,signal:watch.signal};
+      for (const event of ['pointerdown','keydown','play','emptied','error']) to.addEventListener(event,stop,options);
+      to.addEventListener('seeked', () => {
+        stop();
+        if (to.isConnected && to.src === src && to.paused && !to.seeking && to.currentTime < 0.05) seek();
+      }, options);
+    }
+    seek();
+  }
+}
 
 export const explorerAction = 'inline-flex shrink-0 size-11 lg:pointer-fine:size-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 hover:text-blue-800 focus-visible:ring-2 focus-visible:ring-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800 disabled:opacity-40';
 export const assetBytes = (a: MediaAsset) => a.fileSizeBytes ?? a.fileSize;
@@ -124,7 +152,7 @@ export function MediaInspector({ asset, index, total, step, close, open, childre
   const url = asset.fileUrl || asset.url;
   const [failed, setFailed] = useState('');
   const surface = 'w-full max-h-[42dvh] object-contain';
-  return <aside aria-label="المعاينة السريعة" className="midone-panel min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-sm @4xl:sticky @4xl:top-2 @4xl:max-h-[85dvh] @4xl:overflow-auto">
+  return <aside data-media-inspector aria-label="المعاينة السريعة" className="midone-panel min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-sm @4xl:sticky @4xl:top-2 @4xl:max-h-[85dvh] @4xl:overflow-auto">
     <div className="flex items-center justify-between gap-1">
       <button type="button" className={explorerAction} aria-label="المادة السابقة" disabled={!index} onClick={() => step(-1)}><ChevronRight size={18}/></button>
       <span className="tabular-nums text-slate-600" aria-live="polite">{index + 1} من {total}</span>

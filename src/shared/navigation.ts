@@ -11,6 +11,7 @@ export type NavSectionId = 'work' | 'newsroom' | 'programs' | 'air' | 'resources
 // Narrow media destinations, not separately assignable screens.
 export const GRAPHICS_STUDIO_NAV = 'media/graphics-studio';
 export const GRAPHICS_CONTROL_NAV = 'media/graphics-control';
+export const STAFF_NAV = 'reports/availability';
 export const AUTO_GRAPHICS_NAV = 'media/auto-graphics';
 export const GRAPHICS_ROUTES = [GRAPHICS_STUDIO_NAV, GRAPHICS_CONTROL_NAV, AUTO_GRAPHICS_NAV] as const;
 
@@ -106,6 +107,7 @@ export function mergeSectionOrder(defaults: NavSectionId[], saved: unknown): Nav
 
 /** The section that holds a screen (pages inside a screen follow it). */
 export function sectionOfScreen(nav: string): NavSectionId | undefined {
+  if (nav === STAFF_NAV) return 'admin';
   if (GRAPHICS_ROUTES.some(route => nav === route)) return 'graphics';
   const screen = { 'news-editor': 'news', 'episode-workspace': 'episodes', 'program-detail': 'programs', program_detail: 'programs', database: 'settings', alerts: 'settings' }[nav] || nav;
   return (Object.keys(NAV_SECTIONS) as NavSectionId[]).find((id) => NAV_SECTIONS[id].items.includes(screen));

@@ -22,6 +22,12 @@ export function hasReportRule(db:NewsroomDatabase, user:string) {
   return !!db.getMeta(key(user));
 }
 
+/** Only fold this value into the authenticated account's access stamp. Never send the rule to clients. */
+export function reportScopeRevision(db: NewsroomDatabase, user: string) {
+  const stored = db.getMeta(key(user));
+  return stored ? [stored] : [];
+}
+
 function member(db:NewsroomDatabase,rule:OversightRule) {
   const settings=db.getRow('settings','singleton')?.d;
   const user=db.getRow('users',rule.supervisor)?.d as User|undefined;

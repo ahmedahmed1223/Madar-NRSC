@@ -375,6 +375,9 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
   const suspendedCount = users.filter((u) => !u.isActive).length;
   const withoutTwoFactor = users.filter((u) => !u.twoFactorEnabled).length;
 
+  const oversightDialog = canDelegate && oversightUser !== undefined && <React.Suspense fallback={<p role="status">جارٍ فتح الإشراف الوظيفي…</p>}>
+    <ReportOversightDialog actor={currentUser} users={users} initialUser={oversightUser || undefined} onClose={() => setOversightUser(undefined)} />
+  </React.Suspense>;
   return (
     <div data-midone-admin="users" className="space-y-3 sm:space-y-4 text-start font-sans max-w-7xl mx-auto" dir="rtl">
       {awaitingAccount && <p role="status" className="text-sm font-semibold">بانتظار تأكيد الخادم لتغيير حساب {awaitingAccount}…</p>}
@@ -992,14 +995,15 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
       </div>}
 
       {/* MODALS */}
-      {canDelegate && oversightUser !== undefined && <React.Suspense fallback={<p role="status">جارٍ فتح الإشراف الوظيفي…</p>}>
-        <ReportOversightDialog actor={currentUser} users={users} initialUser={oversightUser || undefined} onClose={() => setOversightUser(undefined)} />
-      </React.Suspense>}
+      {!isUserModalOpen && oversightDialog}
       {securityPolicyOpen && <AccountSecuritySettings onClose={() => setSecurityPolicyOpen(false)} />}
       {securityUser && <UserSecurityDialog key={securityUser.id} user={securityUser} onClose={() => setSecurityUser(undefined)} />}
       <UserFormModal
         isOpen={isUserModalOpen}
-        onClose={() => setIsUserModalOpen(false)}
+        onClose={() => { setOversightUser(undefined); setIsUserModalOpen(false); }}
+        oversight={canDelegate && userToEdit && userToEdit.role !== 'SUPER_ADMIN' && !userToEdit.deletedAt
+          ? {open: () => setOversightUser(userToEdit), dialog: oversightUser?.id === userToEdit.id && oversightDialog}
+          : undefined}
         onSave={handleSaveUser}
         userToEdit={userToEdit}
         roles={isSuper ? roles : roles.filter((r) => r.roleCode !== 'SUPER_ADMIN')}

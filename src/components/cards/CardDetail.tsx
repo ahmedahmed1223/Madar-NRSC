@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ExternalLink, FileText, Gavel, LayoutTemplate, Link2, Lock, Paperclip, Pencil, Play, Send, Sparkles, Undo2, UserPlus, Users, X } from 'lucide-react';
 import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
 import { WorkCreatedAt } from '../common/WorkCreatedAt';
+import { useConfirmedStatusMotion } from '../common/useConfirmedStatusMotion';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import { apiFetch } from '../../services/http';
@@ -108,6 +109,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const actor = apiService.cardActor(card);
   const canViewMedia = RbacService.hasPermission(apiService.getCurrentUser(), 'media.view');
   const [message, setMessage] = useState<ActionFeedback | null>(null);
+  const { confirmStatus, statusRef } = useConfirmedStatusMotion();
   const inFlight = useRef(false);
   const [actionPending, setActionPending] = useState(false);
   const messageRef = useRef<HTMLDivElement>(null);
@@ -205,15 +207,22 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   }, [library, mediaQuery, card.mediaIds]);
 
   /** Saves locally, then tells the user once the server confirmed (an offline write says so instead). */
-  const act = async (fn: () => void, success: string, stepId?: string): Promise<boolean> => {
+  const act = async (fn: () => ProductionCard | void, success: string, stepId?: string): Promise<boolean> => {
     if (inFlight.current) return false;
     inFlight.current = true;
     setActionPending(true);
     setMessage(null);
     try {
-      fn();
+      const submitted = fn();
       const result = await dataStore.awaitWrite('productionCards', card.id);
       if (result.ok) {
+        if (submitted && stepId) {
+          const before = card.steps.find(step => step.id === stepId);
+          const after = submitted.steps.find(step => step.id === stepId);
+          if (before && after) confirmStatus(card.id + '/' + stepId, before.status, after.status, result.ok);
+        } else if (submitted && card.status !== submitted.status) {
+          confirmStatus(card.id, card.status, submitted.status, result.ok);
+        }
         setMessage({ ok: true, text: success, stepId });
       } else if (result.pending) {
         setMessage({ ok: false, pending: true, stepId, text: result.queued ?
@@ -478,7 +487,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
       <WorkFocusRecordLinks kind="productionCards" recordId={card.id} />
       <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE[state]}`}>{cardStateLabel(state)}</span>
+          <span ref={statusRef(card.id, card.status)} className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE[state]}`}>{cardStateLabel(state)}</span>
           {state === 'READY' && <ScriptApprovalBadge card={card} />}
           {state === 'BLOCKED' && late && <span className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE.LATE}`}>{CARD_STATE_NAMES.LATE}</span>}
           {card.priority === 'URGENT' && <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">عاجل</span>}
@@ -606,7 +615,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="w-6 h-6 shrink-0 rounded-full bg-slate-100 text-slate-700 font-bold flex items-center justify-center tabular-nums">{index + 1}</span>
                     <h3 className="font-bold text-slate-900 text-sm">{stepTypeName(stepTypes, step.type)}</h3>
-                    <span className={`px-2 py-0.5 rounded-md border font-bold ${STEP_STATUS_STYLE[step.status]}`}>{step.skippedReason && step.status === 'SKIPPED' ? 'تم التجاوز' : stepStatusName(step.status)}</span>
+                    <span ref={statusRef(card.id + '/' + step.id, step.status)} className={`px-2 py-0.5 rounded-md border font-bold ${STEP_STATUS_STYLE[step.status]}`}>{step.skippedReason && step.status === 'SKIPPED' ? 'تم التجاوز' : stepStatusName(step.status)}</span>
                     {step.returnedReason && stepOpen && <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-800 border border-violet-200 font-bold">معادة للتعديل</span>}
                     {stepLate && <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-bold">متأخرة</span>}
                     {mine && <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white font-bold">مهمتي</span>}

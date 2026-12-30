@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import JSZip from 'jszip';
 import { createTestServer, loginAgent } from '../helpers';
 import { managementPath, type ManagementResult } from '../../src/shared/managementReports';
 import { reportPageReader } from '../../src/server/managementScope';
@@ -281,6 +282,71 @@ it('R-T05 distinguishes repeated airings, a single story in two programmes, miss
   } finally {
     s.close();
   }
+});
+it('keeps work log rows, Excel and the management report in one delegated scope throughout a session', async () => {
+  const server = await fixture();
+  try {
+    const { db, post, query, supervisor, actor } = server;
+    const endpoint = '/api/v1/reports/oversight', api = '/api/v1/work-log';
+    const person = db.listCollection('users').find(row => row.d.email === 'editor@akhbar.tv')!;
+    db.writeRow('users', person.id, { ...person.d, departmentId: 'edit', stationId: 'b' }, person.p, null);
+    // One employee has moved. Their current station and department do not define the historical record.
+    for (const [id, stationId, departmentId] of [
+      ['visible-b','b','edit'], ['visible-i','i','edit'], ['other-g','g','edit'],
+      ['other-point','p','edit'], ['other-dept','i','cut'],
+    ]) {
+      db.writeRow('workLogEntries', id, { id, employeeId:person.id, employeeName:person.d.fullName,
+        departmentId, stationId, status:'approved', title:id, workDate:'2024-10-05', createdAt:stamp,
+        templateId:'daily', templateSnapshot:{title:'تقرير مناوبة', fields:[{id:'summary',label:'العنوان',kind:'text'}]},
+        values:{ summary: id } }, 0, person.id);
+    }
+    const snapshot = async () => (await supervisor.get('/api/v1/data').expect(200)).body;
+    const initial = await snapshot();
+    expect(initial.workLogReportDelegated).toBeUndefined();
+    const changed = async (prior: typeof initial) => {
+      const delta = await supervisor.get('/api/v1/data/changes').query({since:prior.rev,access:prior.access}).expect(200);
+      expect(delta.body.reset).toBe(true);
+      const next = await snapshot();
+      expect(next.access).not.toBe(prior.access);
+      return next;
+    };
+    const grant = { supervisor:actor.id, observerDepartment:'hr', stations:['i','b','b'], departments:['edit'],
+      enabled:true, sources:['workLog'], version:0 };
+    await post(endpoint, grant).expect(200);
+    const granted = await changed(initial);
+    expect(granted.workLogReportDelegated).toBe(true);
+    const filters = { from:'2024-10-01', to:'2024-10-31' };
+    const read = async () => (await supervisor.get(api).query({...filters,includeRows:'0'}).expect(200)).body;
+    const excel = () => post(api+'/report/excel',{filters,columns:['title','station']},supervisor);
+    const summary = await read();
+    const management = (await query({source:'workLog'},supervisor).expect(200)).body.data;
+    expect(summary.canReport).toBe(true);
+    expect(summary.canExport).toBe(false);
+    expect(summary.report.totals.counted).toBe(2);
+    expect(values(management).counted).toBe(2);
+    const rows = (await supervisor.get(api+'/rows').query({...filters,view:'reports'}).expect(200)).body;
+    expect(rows.items.map((row:{entry:{id:string}})=>row.entry.id).sort()).toEqual(['visible-b','visible-i']);
+    expect(JSON.stringify([rows,summary])).not.toMatch(/other-(g|point|dept)/);
+    await excel().expect(403);
+    await post(endpoint,{...grant,version:1,exportable:true}).expect(200);
+    const enabled = await changed(granted);
+    expect((await read()).canExport).toBe(true);
+    const response = await excel().buffer(true).parse((incoming,callback)=>{
+      const buffers:Buffer[]=[];
+      incoming.on('data',(chunk:Buffer)=>buffers.push(chunk));
+      incoming.on('end',()=>callback(null,Buffer.concat(buffers)));
+    }).expect(200);
+    const book = await JSZip.loadAsync(response.body);
+    const detail = await book.file('xl/worksheets/sheet2.xml')!.async('string');
+    expect(detail.match(/visible-[bi]/g)?.sort()).toEqual(['visible-b','visible-i']);
+    expect(detail).not.toMatch(/other-(g|point|dept)/);
+    await post(endpoint,{...grant,version:2,enabled:false}).expect(200);
+    expect((await changed(enabled)).workLogReportDelegated).toBe(false);
+    await supervisor.get(api+'/rows').query({view:'reports'}).expect(403);
+    await excel().expect(403);
+    await query({source:'workLog'},supervisor).expect(403);
+    expect(db.getRow('users',actor.id)?.d.customPermissions).toEqual(actor.customPermissions);
+  } finally { server.close(); }
 });
 it('R-T06 enforces explicit scope, opt-in notes and exports, retained oversight on suspension, and optimistic presets', async () => {
   const s = await fixture();

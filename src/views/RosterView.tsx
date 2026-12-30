@@ -1,4 +1,5 @@
 import { UserNameSelect } from '../components/common/UserNameSelect';
+import { ChangingCount } from '../components/common/ChangingCount';
 import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { LeaveBadge, RosterLeavePanel, useRosterLeaves, useRosterAvailability } from '../components/roster/RosterLeavePanel';
 import { leaveOverlapsShift, leaveActiveAt, type LeaveOffer } from '../shared/rosterLeaves';
@@ -412,11 +413,13 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           <button type="button" onClick={() => changeWeek(addDays(weekStart, -7))} className={`w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border bg-white hover:bg-slate-50 ${isClassic ? 'border-slate-200' : 'border-slate-200/90 shadow-2xs'}`} aria-label="الأسبوع السابق">
             <ChevronRight className="w-4 h-4" />
           </button>
-          <span className="grid justify-items-center sm:flex sm:flex-wrap sm:justify-center sm:items-center sm:gap-1.5 text-xs font-bold text-slate-700 tabular-nums" aria-live="polite" aria-atomic="true">
+          <span className="min-w-0" aria-live="polite" aria-atomic="true">
+            <ChangingCount value={weekLabel} className="grid justify-items-center sm:flex sm:flex-wrap sm:justify-center sm:items-center sm:gap-1.5 text-xs font-bold text-slate-700 tabular-nums">
             <time dateTime={days[0]}>{arabicDate(days[0])}</time>
             <span className="sr-only">إلى</span>
             <span className="hidden sm:inline" aria-hidden="true">–</span>
             <time dateTime={days[6]}>{arabicDate(days[6])}</time>
+            </ChangingCount>
           </span>
           <button type="button" onClick={() => changeWeek(addDays(weekStart, 7))} className={`w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border bg-white hover:bg-slate-50 ${isClassic ? 'border-slate-200' : 'border-slate-200/90 shadow-2xs'}`} aria-label="الأسبوع التالي">
             <ChevronLeft className="w-4 h-4" />

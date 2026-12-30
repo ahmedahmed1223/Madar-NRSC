@@ -807,7 +807,7 @@ body:has([aria-modal="true"]:not([hidden]), #workspace-account-actions, [data-in
 @media (prefers-reduced-motion: no-preference) {
 	.aiw-dock,
 	.aiw-backdrop {
-		animation: aiw-enter 150ms ease-out;
+		animation: aiw-enter var(--motion-panel, 190ms) ease-out;
 	}
 	@keyframes aiw-enter {
 		from {
