@@ -20,6 +20,14 @@ export type Release = {
 
 export const RELEASES: Release[] = [
   {
+    version: '10.8.1',
+    date: '2026-12-31',
+    title: 'تحديث أمني يعزز استقرار الاتصال',
+    items: [
+      { kind: 'fixed', screen: 'استقرار النظام', text: 'تحديث مكتبة WebSocket أمنيًا دون تغيير الوظائف أو الصلاحيات.' },
+    ],
+  },
+  {
     version: '10.8.0',
     date: '2026-12-30',
     title: 'الإشراف الوظيفي ومتابعة الفريق واستقرار الأعمال الدورية',
