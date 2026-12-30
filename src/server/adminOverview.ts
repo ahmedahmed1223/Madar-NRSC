@@ -2,6 +2,7 @@ import fs from 'fs';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import { jobRuns } from './jobs';
+import { queueStatus } from './queueHealth';
 import { cardState, isCardLate } from '../shared/productionCards';
 import { evaluatePermission, type RoleDefinition } from '../shared/rbac';
 import { departmentsOf } from '../shared/departments';
@@ -113,11 +114,16 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
   for (const job of jobs) {
     if (!job.incident || job.incident.resolvedAt) continue;
     const late = job.ok !== false;
+    const queue = job.name === queueStatus;
     alerts.push({
-      level: 'error', text: 'المهمة الدورية «' + job.name + (late ? '» تأخرت لأكثر من دورتين.' : '» فشلت في آخر تشغيل.'),
+      level: 'error', text: queue && job.error ? job.name + ' · ' + job.error
+        : 'المهمة الدورية «' + job.name + (late ? '» تأخرت لأكثر من دورتين.' : '» فشلت في آخر تشغيل.'),
       since: job.incident.since, lastSuccessAt: job.lastSuccessAt,
-      owner: 'مسؤول الخادم', remedy: 'راجع سجل المهمة وخدمة الجدولة ثم تحقق من نجاح دورة جديدة.',
-      impact: /نسخ احتياطي/.test(job.name) ? 'قد تغيب تعديلات الفريق الأخيرة عن الاستعادة.'
+      owner: 'مسؤول الخادم', remedy: queue
+        ? 'راجع رمز الخطأ ومسار العمل في سجل الخادم. يُغلق التنبيه عند نجاح العملية المتعثرة في المسار نفسه.'
+        : 'راجع سجل المهمة وخدمة الجدولة ثم تحقق من نجاح دورة جديدة.',
+      impact: queue ? 'قد يتأخر النشر المجدول أو التذكير أو إرسال التنبيهات رغم استجابة الموقع.'
+        : /نسخ احتياطي/.test(job.name) ? 'قد تغيب تعديلات الفريق الأخيرة عن الاستعادة.'
         : /تنبيه|تذكير/.test(job.name) ? 'قد تتأخر تنبيهات الموظفين.'
         : /نشر|نشرات/.test(job.name) ? 'قد يتأخر ظهور المحتوى المجدول.'
         : /تخزين|ملفات/.test(job.name) ? 'قد لا يجد المحررون أحدث الملفات في وجهة النسخ.'

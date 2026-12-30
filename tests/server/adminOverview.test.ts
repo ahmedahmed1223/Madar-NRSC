@@ -3,6 +3,7 @@ import type request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
 import { jobRuns, recordJob, registerJob, resetJobRuns, trackJob } from '../../src/server/jobs';
 import { adminOverview } from '../../src/server/adminOverview';
+import { queueHealth, queueStatus } from '../../src/server/queueHealth';
 import { bytesLabel, supportSummary } from '../../src/shared/adminOverview';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
@@ -20,6 +21,26 @@ beforeAll(async () => {
 afterAll(() => server.close());
 
 describe('administrator overview', () => {
+  it('keeps the actionable queue warning until a matching success, then shows its resolution', async () => {
+    resetJobRuns();
+    try {
+      const health=queueHealth();
+      const inspect=async()=> (await admin.get('/api/v1/admin/overview').expect(200)).body.data;
+      health.failure({code:'55P03',message:'secret-driver-message'},'newsroom','producer','publishNews');
+      health.success('services','producer','notification-delivery');
+      const incident=await inspect();
+      const alerts=(data:typeof incident)=>data.alerts.filter((a:{text:string})=>a.text.includes(queueStatus));
+      expect(alerts(incident)).toMatchObject([{text:expect.stringContaining('القفل'),remedy:expect.stringContaining('العملية')}]);
+      expect(JSON.stringify(incident)).not.toContain('secret-driver-message');
+      health.success('newsroom','producer','publishNews');
+      const resolved=await inspect();
+      expect(alerts(resolved)).toEqual([]);
+      expect(resolved.jobs.find((j:{name:string})=>j.name===queueStatus)).toMatchObject({
+        ok:true,incident:{resolvedAt:expect.any(String)},
+      });
+    } finally {resetJobRuns();}
+  });
+
   it('is for administrators only', async () => {
     expect((await journalist.get('/api/v1/admin/overview')).status).toBe(403);
     const res = await admin.get('/api/v1/admin/overview');
