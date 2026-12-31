@@ -10,8 +10,8 @@ const type = { id: 'ANNUAL', label: 'إجازة سنوية تجريبية', unit
 const query = { ...scope, userId: 'usr-3', typeId: 'ANNUAL', periodFrom: period.periodFrom };
 const at = (from: string, to = from) => ({ from, to, type: 'ANNUAL', reason: 'PRIVATE-LEAVE-QA' });
 
-async function fixture() {
-  const server = await createTestServer();
+async function fixture(env:Record<string,string>={}) {
+  const server = await createTestServer(env);
   for (const [id, stationId, departmentId, customPermissions] of [
     ['usr-3', 'gaza', 'newsroom', []],
     ['usr-2', 'gaza', 'newsroom', ['roster.manage']],
@@ -145,6 +145,56 @@ describe('HR ledger and approval using existing leave records', () => {
       server.db.writeRow('roster',nextId,{...shift.d,notes:'changed'},shift.p,null);
       await manager.patch(route+'/'+stale.id).set(headers).send({action:'APPROVE',revision:1,...scope}).expect(409);
 
+    }finally{server.close();}
+  });
+  it('requires encrypted private attachment storage and exact explicit read scope; permits pending owner revocation',async()=>{
+    const plain=await fixture();
+    try{
+      const request=(await plain.owner.post(leaves).set(headers).send(at('2037-03-05')).expect(201)).body;
+      await plain.owner.post(leaves+'/'+request.id+'/attachments').set(headers).send({mime:'application/pdf',data:Buffer.from('%PDF-1.4\nfixture\n%%EOF').toString('base64')}).expect(409);
+    }finally{plain.server.close();}
+    const {server,owner,hr,other}=await fixture({STORED_SECRETS_KEY:'a'.repeat(64)});
+    try{
+      const row=(await owner.post(leaves).set(headers).send(at('2037-03-05')).expect(201)).body;
+      const route=leaves+'/'+row.id+'/attachments';
+      const bytes=Buffer.from('%PDF-1.4\nPRIVATE-ATTACHMENT-QA\n%%EOF');
+      await owner.post(route).set(headers).send({mime:'application/pdf',data:Buffer.from('not a pdf').toString('base64')}).expect(400);
+      const created=(await owner.post(route).set(headers).send({mime:'application/pdf',data:bytes.toString('base64')}).expect(201)).body;
+      expect(created).toMatchObject({mime:'application/pdf',size:bytes.length});
+      const stored=server.db.listMetadataWithPrefix('hr:attachment:encrypted:v1:');
+      expect(stored).toHaveLength(1);expect(stored[0].value).toMatch(/^enc:v1:/);expect(stored[0].value).not.toContain(bytes.toString('base64'));
+      await hr.get(route).expect(404);
+      await other.get(route+'/'+created.id).expect(404);
+      const hrRow=server.db.getRow('users','usr-4')!;
+      server.db.writeRow('users','usr-4',{...hrRow.d,customPermissions:[...hrRow.d.customPermissions,'hr.attachments_view']},hrRow.p,null);
+      const reviewer=await loginAgent(server.app,'producer@akhbar.tv');
+      const download=await reviewer.get(route+'/'+created.id).expect(200);
+      expect(download.headers['cache-control']).toContain('no-store');
+      expect(download.headers['content-disposition']).toContain('attachment');
+      expect(download.headers['content-type']).toContain('application/pdf');
+      const second=(await owner.post(route).set(headers).send({mime:'application/pdf',data:bytes.toString('base64')}).expect(201)).body;
+      await owner.post(route).set(headers).send({mime:'application/pdf',data:bytes.toString('base64')}).expect(409);
+      server.db.writeRow('users','usr-4',{...hrRow.d},hrRow.p,null);
+      await reviewer.get(route+'/'+created.id).expect(404);
+      await owner.delete(route+'/'+second.id).set(headers).expect(200);
+      await owner.delete(route+'/'+created.id).set(headers).expect(200);
+      await reviewer.get(route+'/'+created.id).expect(404);
+    }finally{server.close();}
+  });
+  it('bounds two maximum-size synthetic attachments and encrypted DB footprint',async()=>{
+    const {server,owner}=await fixture({STORED_SECRETS_KEY:'b'.repeat(64)});
+    try{
+      const row=(await owner.post(leaves).set(headers).send(at('2037-05-05')).expect(201)).body;
+      const endpoint=leaves+'/'+row.id+'/attachments',size=256*1024;
+      const bytes=Buffer.concat([Buffer.from('%PDF-1.4\n'),Buffer.alloc(size-14,65),Buffer.from('%%EOF')]);
+      expect(bytes.length).toBe(size);
+      const started=performance.now();
+      for(let i=0;i<2;i++)await owner.post(endpoint).set(headers).send({mime:'application/pdf',data:bytes.toString('base64')}).expect(201);
+      const raw=server.db.listMetadataWithPrefix('hr:attachment:encrypted:v1:')[0].value;
+      expect(Buffer.byteLength(raw)).toBeLessThan(950000);
+      expect(JSON.parse(server.db.getMeta('hr:attachment:quota:v1')!)).toEqual({count:2,bytes:size*2});
+      await owner.post(endpoint).set(headers).send({mime:'application/pdf',data:Buffer.concat([bytes,Buffer.from('x')]).toString('base64')}).expect(400);
+      console.info('synthetic attachment bound',{payloadBytes:size*2,ciphertextBytes:Buffer.byteLength(raw),elapsedMs:Math.round(performance.now()-started)});
     }finally{server.close();}
   });
   it('reuses canonical employee accounts, records explicit professional skills, rejects unrelated station reads, and projects reports without private data', async () => {

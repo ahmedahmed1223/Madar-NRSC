@@ -1,3 +1,4 @@
+import { HrAttachmentPanel } from './HrAttachmentPanel';
 import { AdjustmentRows } from '../roster/RosterAdjustmentPanel';
 import type { RosterAdjustmentSummary } from '../../shared/rosterCenter';
 import { apiService } from '../../services/api';
@@ -21,7 +22,7 @@ type Inbox={rows:Row[];swaps:SwapSummary[];adjustments:RosterAdjustmentSummary[]
 const swapStatuses={PENDING:'بانتظار موافقة الزميل',ACCEPTED:'بانتظار اعتماد المدير',DECLINED:'اعتذر الزميل',APPROVED:'معتمد',REJECTED:'مرفوض',WITHDRAWN:'مسحوب'};
 const statusTone=(row:Row)=>row.status==='APPROVED'?'bg-emerald-50 text-emerald-800':row.status==='PENDING'||row.cancellation==='PENDING'?'bg-amber-50 text-amber-900':'bg-slate-100 text-slate-700';
 function nextLabel(row:Row) {return row.nextApproval==='HR'?'الموارد البشرية':row.nextApproval==='MANAGER'?'مدير القسم':'—';}
-export function HrRequestsPanel({scope,range,stamp,onChanged}: {scope:HrScope;range:{from:string;to:string};stamp:string;onChanged:()=>void}) {
+export function HrRequestsPanel({scope,range,stamp,onChanged,canReadAttachments}: {scope:HrScope;range:{from:string;to:string};stamp:string;onChanged:()=>void;canReadAttachments:boolean}) {
   const list=useHrRead<Inbox>('/api/v1/hr/requests?'+hrScopeQuery(scope,range),stamp);
   const [selected,setSelected]=useState(''),[waiting,setWaiting]=useState(true),[busy,setBusy]=useState(false),[failure,setFailure]=useState(''),[success,setSuccess]=useState('');
   const detail=useHrRead<Row>(selected?'/api/v1/hr/requests/'+encodeURIComponent(selected)+'?'+hrScopeQuery(scope):'',stamp,!!selected);
@@ -79,6 +80,7 @@ export function HrRequestsPanel({scope,range,stamp,onChanged}: {scope:HrScope;ra
                 <dl className="grid gap-1 text-sm"><div className="flex justify-between gap-2"><dt>المرحلة</dt><dd className="font-semibold">{nextLabel(current)}</dd></div><div className="flex justify-between gap-2"><dt>الكمية المحجوزة على القرار</dt><dd>{current.amount==null?'غير مهيأة':fmtHr(current.amount)+' '+hrUnit(current.unit)}</dd></div></dl>
                 <div className="border-y border-slate-200 py-3"><h4 className="mb-2 flex items-center gap-2 text-sm font-semibold"><CalendarClock size={16} aria-hidden/>أثر المناوبات</h4>
                   {current.coverage?.length?<ul className="grid gap-2 text-sm">{current.coverage.map(shift=><li key={shift.id} className="rounded-lg border border-slate-200 p-2"><p className="font-semibold">{shift.label} · {arabicDate(shift.date)} <bdi dir="ltr">{shift.start}–{shift.end}</bdi></p><p className="text-slate-600">قبل: {fmtHr(shift.beforeCoverage)} · بعد: {fmtHr(shift.remainingCoverage)} · الحد: {fmtHr(shift.minimumCoverage)}</p></li>)}</ul>:<p className="text-sm text-slate-600">{current.impactRevision?'لا توجد مناوبة متأثرة ضمن النطاق الحالي.':'لا تتوفر معاينة للتغطية لهذه الحالة.'}</p>}</div>
+                {canReadAttachments&&<HrAttachmentPanel key={current.id} requestId={current.id} stamp={stamp}/>}
                 {failure&&<p role="alert" className="rounded-lg border border-amber-200 p-2 text-sm text-amber-900">{failure}</p>}
                 {current.nextApproval==='HR'&&list.data?.canApprove?<div className="flex flex-wrap gap-2"><button type="button" className={hrPrimary} disabled={busy||current.cancellation!=='PENDING'&&!current.impactRevision} onClick={()=>void decide(true)}>اعتماد الموارد البشرية</button><button type="button" className={hrButton} disabled={busy} onClick={()=>void decide(false)}>رفض الطلب</button></div>:<p className="text-sm text-slate-600">لا يوجد قرار موارد بشرية متاح لهذه الحالة.</p>}
               </div>}

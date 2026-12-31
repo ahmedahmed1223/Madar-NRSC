@@ -7,7 +7,7 @@ import { hasStationScopeRestriction, stationChildrenIds, stationGroupsOf, statio
 import { moduleAllowed } from './moduleAccess';
 import type { HrScope } from '../shared/hrLeavePolicy';
 
-export const hrRights = ['hr.view','hr.policy_manage','hr.balance_view','hr.balance_manage','hr.approve','hr.profile_manage','hr.reports_view','hr.reports_export'] as const;
+export const hrRights = ['hr.view','hr.policy_manage','hr.balance_view','hr.attachments_view','hr.balance_manage','hr.approve','hr.profile_manage','hr.reports_view','hr.reports_export'] as const;
 export type HrRight = typeof hrRights[number];
 
 /** New HR rights never inherit roster mutation or report oversight. Explicit HR rights

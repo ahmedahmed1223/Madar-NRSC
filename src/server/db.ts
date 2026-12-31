@@ -543,6 +543,8 @@ export class NewsroomDatabase {
     return id;
   }
 
+  sealHrAttachment(key:string,value:string):string {return this.storedSecrets.sealHrAttachment(key,value);}
+  openHrAttachment(key:string,value:string):string {return this.storedSecrets.openHrAttachment(key,value).value;}
   hasStoredSecretsEncryption(): boolean { return this.storedSecrets.encrypted; }
 
   /** Read immutable attempt facts only through the exact canonical request scope binding. */

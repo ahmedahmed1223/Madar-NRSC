@@ -1,3 +1,4 @@
+import { HrAttachmentPanel } from '../hr/HrAttachmentPanel';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useState, useRef } from 'react';
 import type { PersonalRosterShift } from '../../shared/personalRosterCache';
@@ -237,6 +238,7 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
           <span className={'rounded-md border px-2 py-1 text-xs font-semibold ' + (row.status === 'APPROVED' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : row.status === 'PENDING' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-slate-200 bg-slate-50 text-slate-700')}>{leaveStatuses[row.status]}</span>
         </div>
         {row.hrPolicy && <p className="text-xs text-slate-600">{row.hrPolicy.amount} {row.hrPolicy.unit==='DAYS'?'يوم':row.hrPolicy.unit==='MINUTES'?'دقيقة':'دون خصم رصيد'}{row.status==='PENDING'?' · المرحلة التالية: '+(nextHrApproval(row.hrPolicy.approval,row.hrApprovals)==='HR'?'الموارد البشرية':'مدير القسم'):''}</p>}
+        {!manager&&query.enabled&&<HrAttachmentPanel requestId={row.id} stamp={query.scope+':'+row.status}/>}
         {row.reason && <p className="break-words text-sm text-slate-700">ملاحظة الطلب: {row.reason}</p>}
         {row.decidedBy && <p className="break-words text-xs text-slate-600">القرار: {row.decidedBy}{row.decidedAt && ' · ' + new Date(row.decidedAt).toLocaleString('ar',{timeZone:zone})}{row.decisionNote && ' · ' + row.decisionNote}</p>}
         {row.cancellation && <p className="text-sm text-slate-700">

@@ -1,3 +1,4 @@
+import { hrAttachmentRouter } from './hrAttachments';
 import { Router, type Request, type Response } from 'express';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -129,6 +130,7 @@ export function previewImpacts(db: NewsroomDatabase, rows: LeaveRequest[], lock 
 }
 export function rosterLeavesRouter(db: NewsroomDatabase): Router {
   const router = Router();
+  router.use('/:id/attachments',hrAttachmentRouter(db));
   const fail = (res: Response, status: number, error: string) => res.status(status).json({ error });
   const settings = () => db.getRow('settings', 'singleton')?.d;
   const member = (userId: string) => db.getRow('users', userId)?.d as User | undefined;
