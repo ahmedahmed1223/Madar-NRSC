@@ -3,7 +3,7 @@ import { chromium, type Page } from '@playwright/test';
 import { performance } from 'node:perf_hooks';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { DEMO_PASSWORD, enterWorkspace, openNav } from '../tests/e2e/helpers';
-import { workspaceAbSchedule } from './workspace-ab-schedule';
+import { WORKSPACE_AB_PAIRS, workspaceAbSchedule } from './workspace-ab-schedule';
 
 const urls = { baseline: process.env.MADAR_BENCH_BASELINE_URL, candidate: process.env.MADAR_BENCH_URL };
 for (const url of Object.values(urls)) if (!url || !['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname)) throw new Error('Workspace comparison requires two independently seeded local test servers');
@@ -13,7 +13,7 @@ for(const [variant,url] of Object.entries(urls)){
   const health=await response.json();
   if(!response.ok||health.version!==(variant==='baseline'?'10.9.0':'10.10.0'))throw new Error('Unexpected measured server version: '+variant);
 }
-const repeats=20;
+const repeats=WORKSPACE_AB_PAIRS;
 const profiles=[{name:'desktop',width:1440,height:900,throttled:false},{name:'mobile-slow4g',width:390,height:844,throttled:true}] as const;
 const views = [['الأخبار','/news'],['المهام','/tasks'],['جدول الدوام','/roster'],['التقارير','/reports']] as const;
 async function ready(page: Page, heading: string) {
@@ -95,7 +95,7 @@ try {
  } finally {
   await browser.close();
   mkdirSync('test-results/performance',{recursive:true});
-  const evidence = {node:process.version,chromium:browser.version(),baseline:process.env.MADAR_BENCH_BASELINE_SHA,candidate:process.env.MADAR_BENCH_CANDIDATE_SHA,profiles};
+  const evidence = {node:process.version,chromium:browser.version(),baseline:process.env.MADAR_BENCH_BASELINE_SHA,candidate:process.env.MADAR_BENCH_CANDIDATE_SHA,pairsPerProfile:repeats,profiles};
   writeFileSync('test-results/performance/workspace-ab-raw.json',JSON.stringify({...evidence,results},null,2));
   writeFileSync('test-results/performance/workspace-ab-warmup.json',JSON.stringify({...evidence,phase:'first-process warmup',results:warmupResults},null,2));
 }

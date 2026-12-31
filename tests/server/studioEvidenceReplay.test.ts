@@ -25,9 +25,16 @@ function vectors(q: string, items: StudioEvidenceHit[]) {
   items.forEach((item, i) => map.set(evidenceReplayKey(scope, item), vector(i === 1 ? 0 : i + 1)));
   return map;
 }
+// Semantic fixtures exercise ranking, not scheduler timing. The runtime's real
+// 15 ms deadline is covered separately below using explicit clock boundaries.
+function semanticClock() {
+  let tick = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => (tick += 0.5));
+}
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('replays fixed Arabic/English relevance judgments without adding or dropping candidates', () => {
+  semanticClock();
   for (const { q, noise, relevant } of fixtures) {
     const items = [reference(noise), reference(relevant)];
     const map = vectors(q, items);
@@ -44,6 +51,7 @@ it('replays fixed Arabic/English relevance judgments without adding or dropping 
 });
 
 it('keeps quoted phrases, exclusions and non-shareable slots entirely lexical', () => {
+  semanticClock();
   const items = [reference('first'), reference('last')];
   const map = vectors('test', items);
   const get = vi.spyOn(map, 'get');
@@ -54,6 +62,29 @@ it('keeps quoted phrases, exclusions and non-shareable slots entirely lexical', 
   const blocked = { ...reference('hidden'), publishedExcerpt: undefined };
   expect(replayEvidenceRanking(map, scope, 'test', [items[0], blocked, items[1]])).toEqual([items[1], blocked, items[0]]);
   expect(get).toHaveBeenCalledTimes(3);
+});
+
+it('ranks the same fixed evidence just within the unchanged replay budget and falls back exactly at the deadline', () => {
+  const { q, noise, relevant } = fixtures[2];
+  const items = [reference(noise), reference(relevant)];
+  const map = vectors(q, items);
+  const log = vi.spyOn(logger, 'info').mockImplementation(() => {});
+  const clock = vi.spyOn(performance, 'now');
+  // Start at 100ms, both eligible vectors fit within budget, then finish
+  // respectively at 14.5ms and at the inclusive 15ms cutoff.
+  for (const elapsed of [14.5, 15]) {
+    clock.mockReset().mockReturnValueOnce(100).mockReturnValueOnce(101).mockReturnValueOnce(102)
+      .mockReturnValue(100 + elapsed);
+    const ranked = replayEvidenceRanking(map, scope, q, items);
+    if (elapsed < 15) {
+      expect(ranked).toEqual([items[1], items[0]]);
+      expect(log).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ outcome: 'ranked', candidates: 2, costUsd: 0 }));
+    } else {
+      expect(ranked).toBe(items);
+      expect(log).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ outcome: 'timeout', elapsedMs: 15, candidates: 2, costUsd: 0 }));
+    }
+    expect(items.map(item => item.title)).toEqual([noise, relevant]);
+  }
 });
 
 it('falls back on stale, invalid, interrupted and late vectors without logging content', () => {
@@ -88,8 +119,7 @@ beforeAll(async () => { server = await createTestServer({ EXPERIMENTAL_EVIDENCE_
 afterAll(() => server.close());
 
 it('reranks only current authorized published results through the studio endpoint, including after a station switch', async () => {
-  let tick = 0;
-  vi.spyOn(performance, 'now').mockImplementation(() => (tick += 0.5));
+  semanticClock();
   const { db, config } = server;
   const row = db.getRow('settings', 'singleton')!;
   db.writeRow('settings', row.id, { ...row.d, stations: [{ id: 'a', name: 'أ', linkedIds: [] }, { id: 'b', name: 'ب', linkedIds: [] }] }, row.p, null);
