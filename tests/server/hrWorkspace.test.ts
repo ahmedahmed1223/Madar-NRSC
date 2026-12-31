@@ -63,8 +63,8 @@ describe('HR ledger and approval using existing leave records', () => {
       await other.post(base+'/ledger/transfer').set(headers).send(move).expect(403);
       await hr.post(base+'/ledger/transfer').set(headers).send({...move,toRevision:0}).expect(409);
       await hr.post(base+'/ledger/transfer').set(headers).send({...move,amount:8}).expect(409);
-      await hr.post(base+'/ledger/transfer').set(headers).send(move).expect(200);
-      await hr.post(base+'/ledger/transfer').set(headers).send(move).expect(200);
+      const races=await Promise.all([1,2].map(()=>hr.post(base+'/ledger/transfer').set(headers).send(move)));
+      expect(races.map(r=>r.status)).toEqual([200,200]);
       await hr.post(base+'/ledger/transfer').set(headers).send({...move,amount:4}).expect(409);
       const src=(await hr.get(base+'/ledger').query(query)).body;
       const dst=(await hr.get(base+'/ledger').query(dest)).body;
@@ -73,6 +73,30 @@ describe('HR ledger and approval using existing leave records', () => {
     } finally {server.close();}
   });
 
+  it('returns date-specific configured leave options for the owner only, including no-policy dates',async()=>{
+    const {server,owner,hr}=await fixture();
+    try{
+      await hr.put(base+'/policy').set(headers).send({...scope,...period,revision:0,types:[type]}).expect(200);
+      await hr.put(base+'/policy').set(headers).send({...scope,periodFrom:'2038-01-01',periodTo:'2038-12-31',revision:1,types:[{...type,id:'HOURS',label:'ساعات',unit:'MINUTES'}]}).expect(200);
+      expect((await owner.get(leaves+'/options').query({date:'2038-02-01'}).expect(200)).body.options).toEqual([{id:'HOURS',label:'ساعات',unit:'MINUTES'}]);
+      expect((await owner.get(leaves+'/options').query({date:'2039-02-01'}).expect(200)).body.options).toEqual([]);
+      await owner.get(leaves+'/options').query({date:'2038-02-01',userId:'usr-2'}).expect(400);
+    }finally{server.close();}
+  });
+
+  it('records future affiliation transitions only on authorized canonical account updates',async()=>{
+    const {server,admin,owner}=await fixture();
+    try{
+      const before=server.db.getRow('users','usr-3')!;
+      const update={...before.d,departmentId:'production'};
+      const send=(agent:any)=>agent.post('/api/v1/data/sync').set(headers).send({ops:[{c:'users',op:'upsert',id:before.id,d:update,baseV:before.v}]}).expect(200);
+      const denied=await send(owner);expect(denied.body.results[0].ok).toBe(false);
+      expect((await admin.get(base+'/employees').query(scope)).body.rows.find((r:any)=>r.id===before.id).affiliations).toEqual([]);
+      const allowed=await send(admin);expect(allowed.body.results[0].ok).toBe(true);
+      const person=(await admin.get(base+'/employees').query({...scope,departmentId:'production'})).body.rows.find((r:any)=>r.id===before.id);
+      expect(person.affiliations).toEqual([expect.objectContaining({stationId:'gaza',departmentId:'newsroom',kind:'observed_before_change'}),expect.objectContaining({stationId:'gaza',departmentId:'production',kind:'effective_change'})]);
+    }finally{server.close();}
+  });
   it('reuses canonical employee accounts, records explicit professional skills, rejects unrelated station reads, and projects reports without private data', async () => {
     const { server, owner, manager, hr, other }=await fixture();
     const day='2037-03-05';
@@ -146,7 +170,9 @@ describe('HR ledger and approval using existing leave records', () => {
       const detail=await hr.get(base+'/requests/'+row.id).query(scope).expect(200);
       expect(detail.body.impactRevision).toMatch(/^[0-9a-f]{64}$/);
       expect(JSON.stringify(detail.body)).not.toContain('PRIVATE-LEAVE-QA');
-      const approved = await hr.patch(request).set(headers).send({ action: 'HR_APPROVE',impactRevision:detail.body.impactRevision }).expect(200);
+      const attempts=await Promise.all([1,2].map(()=>hr.patch(request).set(headers).send({action:'HR_APPROVE',impactRevision:detail.body.impactRevision})));
+      expect(attempts.map(a=>a.status).sort()).toEqual([200,409]);
+      const approved=attempts.find(a=>a.status===200)!;
       expect(approved.body.status).toBe('APPROVED');
       expect(JSON.stringify(approved.body)).not.toContain('PRIVATE-LEAVE-QA');
       expect((await hr.get(base + '/ledger').query(query)).body).toMatchObject({ balance: 3, revision: 2 });

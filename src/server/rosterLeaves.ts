@@ -164,6 +164,17 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
     const users = db.listCollection('users').map(row=>row.d as User).filter(user => user.id === actor.user.id || (!user.deletedAt && user.isActive !== false && scope.canManageMember(dept(user), user) && stationBindingVisible(actor,user.stationId,settings()) && moduleAllowed(actor,'planning',user.stationId)));
     res.json({rows:approvedRosterLeaves(db,users.map(user=>user.id),from,to), userIds:users.map(user=>user.id)});
   });
+  router.get('/options',(req,res)=>{
+    res.setHeader('Cache-Control','private, no-store');
+    if(!validActor(req,res))return;
+    const parsed=z.object({date:z.iso.date()}).strict().safeParse(req.query);
+    if(!parsed.success)return fail(res,400,'تاريخ الطلب غير صالح.');
+    const actor=req.auth!.user;
+    const policies=actor.stationId?hrPolicies(db,{stationId:actor.stationId,departmentId:dept(actor)}):[];
+    const selected=hrPolicyForDate(policies,parsed.data.date);
+    res.json({options:selected?selected.types.map(({id,label,unit})=>({id,label,unit})):
+      policies.length?[]:Object.entries(leaveTypes).map(([id,label])=>({id,label})),policyVersion:selected?.version??null});
+  });
   router.get('/', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!validActor(req, res)) return;

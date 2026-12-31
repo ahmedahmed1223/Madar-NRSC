@@ -1,3 +1,4 @@
+import { insufficientRosterRest } from './rosterRest';
 import { createHash, randomUUID } from "node:crypto";
 import { type Response, Router } from "express";
 import { z } from "zod";
@@ -291,10 +292,8 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 						otherEntryId: other.id,
 						message: "تتداخل مناوبتان للموظف نفسه",
 					});
-				} else if(restMinutes&&slot){
-                  const next=rosterEntryWindow(other,zone());
-                  if(next&&Math.max(slot.start-next.end,next.start-slot.end)<restMinutes*60000)
-                    out.push({kind:"rest",entryId:e.id,otherEntryId:other.id,message:"الراحة بين المناوبتين أقل من الحد المحدد في سياسة القسم"});
+				} else if(insufficientRosterRest(e,other,restMinutes,zone())){
+                  out.push({kind:"rest",entryId:e.id,otherEntryId:other.id,message:"الراحة بين المناوبتين أقل من الحد المحدد في سياسة القسم"});
                 }
 			}
 		}

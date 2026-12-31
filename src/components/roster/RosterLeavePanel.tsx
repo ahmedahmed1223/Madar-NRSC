@@ -119,7 +119,17 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
   const [start, setStart] = useState('09:00');
   const [end, setEnd] = useState('12:00');
   const [type, setType] = useState<LeaveType>('ANNUAL');
-  const leaveOptions=query.leaveOptions??Object.entries(leaveTypes).map(([id,label])=>({id,label,unit:undefined}));
+  const optionKey=JSON.stringify([query.scope,from,adding,query.enabled]);
+  const [dateOptions,setDateOptions]=useState<{key:string;options:{id:string;label:string;unit?:string}[];error?:string}>();
+  useEffect(()=>{
+    if(manager||!adding||!query.enabled||!from)return;
+    const controller=new AbortController();
+    void apiFetch<{options:{id:string;label:string;unit?:string}[]}>(endpoint+'/options?'+new URLSearchParams({date:from}),{signal:controller.signal,cache:'no-store'})
+      .then(result=>{if(!controller.signal.aborted)setDateOptions({key:optionKey,options:result.options});})
+      .catch(error=>{if(!controller.signal.aborted)setDateOptions({key:optionKey,options:[],error:error instanceof Error?error.message:'تعذر تحميل أنواع الإجازة.'});});
+    return ()=>controller.abort();
+  },[optionKey,manager,adding,query.enabled,from]);
+  const leaveOptions=dateOptions?.key===optionKey?dateOptions.options:[];
   const validType=leaveOptions.some(option=>option.id===type)?type:leaveOptions[0]?.id??'';
   const [reason, setReason] = useState('');
   const [decision, setDecision] = useState<{ id: string; action:DecisionAction; revision?:string; scope:string }>();
@@ -154,6 +164,7 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
   const period:LeavePeriod = {from,to:partial ? (from && end < start ? addDaysIso(from,1) : from) : to, ...(partial ? {start,end} : {})};
   const submit = async () => {
     setError(''); setSuccess('');
+    if(!validType)return;
     const data = { ...period, type:validType, ...(reason.trim() ? { reason: reason.trim() } : {}) };
     const invalid = leavePeriodError(data);
     if (invalid) { setError(invalid); return; }
@@ -197,7 +208,7 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
     {adding && !manager && query.enabled && <form ref={form} className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3" onSubmit={event => { event.preventDefault(); if (!busy) void submit(); }}>
       <fieldset disabled={busy} className="grid min-w-0 gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid min-w-0 gap-1 text-sm font-semibold">نوع الإجازة<select className={control} value={validType} onChange={e => setType(e.target.value)}>{!leaveOptions.length&&<option value="">لا توجد سياسة مهيأة لهذه الفترة</option>}{leaveOptions.map(({id,label}) => <option value={id} key={id}>{label}</option>)}</select></label>
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">نوع الإجازة<select className={control} value={validType} onChange={e => setType(e.target.value)}>{!leaveOptions.length&&<option value="">{dateOptions?.key!==optionKey?'جارٍ تحميل الأنواع…':dateOptions.error?'تعذّر تحميل الأنواع':'لا توجد سياسة مهيأة لهذه الفترة'}</option>}{leaveOptions.map(({id,label}) => <option value={id} key={id}>{label}</option>)}</select></label>
         <label className="grid min-w-0 gap-1 text-sm font-semibold">المدة<select className={control} value={partial ? 'partial' : 'whole'} onChange={e => setPartial(e.target.value === 'partial')}><option value="whole">يوم كامل أو عدة أيام</option><option value="partial">وردية أو ساعات محددة</option></select></label>
         <label className="grid min-w-0 gap-1 text-sm font-semibold">تاريخ البداية<GregorianDateField required className={control} type="date" value={from} onChange={e => { setFrom(e.target.value); if (to < e.target.value) setTo(e.target.value); }} /></label>
         {!partial && <label className="grid min-w-0 gap-1 text-sm font-semibold">تاريخ النهاية<GregorianDateField required className={control} type="date" min={from} value={to} onChange={e => setTo(e.target.value)} /></label>}

@@ -558,6 +558,27 @@ describe("Roster center publication", () => {
 			server.close();
 		}
 	});
+  it("applies configured minimum rest to direct and recurring roster writes",async()=>{
+    const server=await createTestServer();
+    try{
+      const admin=await loginAgent(server.app,"admin@akhbar.tv");
+      const scope={stationId:"gaza",departmentId:"newsroom"};
+      const employee=server.db.getRow("users","usr-3")!;
+      server.db.writeRow("users",employee.id,{...employee.d,...scope},employee.p,null);
+      const policy={mode:"fixed",workingDays:[0,1,2,3,4,5,6],restDays:[],minCoverage:0,delegateUserIds:[],minRestMinutes:120};
+      await admin.put(route+"/policy").set(headers).send({...scope,policy}).expect(200);
+      const save=async(c:string,d:any)=>(await admin.post('/api/v1/data/sync').set(headers).send({ops:[{c,op:'upsert',id:d.id,d}]}).expect(200)).body.results[0];
+      const shift=(id:string,startTime:string,endTime:string)=>({id:[from,scope.departmentId,"MORNING","usr-3",id].join(":"),date:from,...scope,shift:"MORNING",userId:"usr-3",userName:"Synthetic",assignmentId:id,startTime,endTime,shiftLabel:"مخصصة"});
+      expect((await save("roster",shift("a","06:00","08:00"))).ok).toBe(true);
+      expect((await save("roster",shift("b","09:00","11:00"))).ok).toBe(false);
+      const a={id:"qa-rest-shift-a",kind:"shift",...scope,label:"أولى",start:"06:00",end:"08:00"};
+      const b={...a,id:"qa-rest-shift-b",label:"ثانية",start:"09:00",end:"11:00"};
+      expect((await save("rosterPlans",a)).ok).toBe(true);
+      expect((await save("rosterPlans",b)).ok).toBe(true);
+      const plan={id:"qa-rest-plan",kind:"plan",...scope,employeeId:"usr-3",startsOn:from,intervalWeeks:1,slots:[a,b].map(x=>({shiftId:x.id,label:x.label,start:x.start,end:x.end,weekdays:[1]}))};
+      expect((await save("rosterPlans",plan)).ok).toBe(false);
+    }finally{server.close();}
+  });
   it("enforces explicitly configured rest and reports qualified coverage without guessing unknown profiles",async()=>{
     const server=await createTestServer();
     try{
