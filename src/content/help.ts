@@ -1,5 +1,5 @@
 /** In-app help: task-based guides, filterable by department. */
-import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, PRODUCTION_CENTER_GUIDE, DIGITAL_VERSION_GUIDE, WORK_LOG_TRASH_GUIDE } from './guideSharedCopy';
+import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, PRODUCTION_CENTER_GUIDE, DIGITAL_VERSION_GUIDE, WORK_LOG_TRASH_GUIDE, PROJECT_WORK_GUIDE, ADMIN_REQUEST_GUIDE, WORKFLOW_DESIGNER_GUIDE } from './guideSharedCopy';
 export interface HelpArticle {
   id: string;
   title: string;
@@ -458,7 +458,18 @@ export const HELP_ARTICLES: HelpArticle[] = [
           'في طلب المونتاج، عند الإنجاز اختر الفيديو النهائي من المكتبة ليصبح «جاهزاً» ويُحتسب في جاهزية الفقرة.',
         ],
       },
+      { heading: 'الطلبات الإدارية', steps: [...ADMIN_REQUEST_GUIDE] },
     ],
+  },
+  {
+    id: 'work-projects', title: 'المشاريع', summary: 'تنسيق المشروع من المهام والسجلات الأصلية مع لوحة وأعمدة قابلة للتخصيص.',
+    departments: [], keywords: ['مشروع','كانبان','أعمدة','فريق','محفظة'],
+    sections: [{ heading: 'إدارة المشروع', steps: [...PROJECT_WORK_GUIDE] }],
+  },
+  {
+    id: 'workflow-designer', title: 'مصمم مسارات العمل', summary: 'محررات المسارات والتسليم والاعتماد ضمن قواعد مدار.',
+    departments: [], keywords: ['مسار','أتمتة','إجازة','قالب','اعتماد','مراجعة'],
+    sections: [{ heading: 'تخصيص المسار', steps: [...WORKFLOW_DESIGNER_GUIDE] }],
   },
   {
     id: 'readiness',

@@ -10,7 +10,7 @@
  * how-tos, the glossary, and questions and troubleshooting.
  */
 import type { UserRole } from '../types';
-import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, PRODUCTION_CENTER_GUIDE, DIGITAL_VERSION_GUIDE, WORK_LOG_TRASH_GUIDE } from './guideSharedCopy';
+import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, PRODUCTION_CENTER_GUIDE, DIGITAL_VERSION_GUIDE, WORK_LOG_TRASH_GUIDE, PROJECT_WORK_GUIDE, ADMIN_REQUEST_GUIDE, WORKFLOW_DESIGNER_GUIDE } from './guideSharedCopy';
 
 export type GuideBlock =
   | { kind: 'p'; text: string }
@@ -550,6 +550,10 @@ const SCREENS_WORK: GuideChapter = {
       ),
       screen('tasks'),
     ], 'مهمة تحريرية كانبان جدول زمني عملي الموحد قوالب بوابات تسليم مستقل'),
+    entry('screen-work-projects', 'المشاريع', [], ['work-projects'], [
+      list(...PROJECT_WORK_GUIDE),
+      screen('work-projects'),
+    ], 'مشروع كانبان فريق أعمدة قوالب محفظة تقويم'),
     entry('screen-production-center', 'مركز الإنتاج', [], ['production-center'], [
       p('مساحة مستقلة لمتابعة الإنتاج في جميع المواضيع والسجلات المتاحة، دون إنشاء محدد أو تغيير حالة المصدر.'),
       list(...PRODUCTION_CENTER_GUIDE),
@@ -641,6 +645,8 @@ const SCREENS_WORK: GuideChapter = {
         'للقسم المنفّذ: «استلام الطلب»، «تم الإنجاز»، «إعادته للقائمة»، «رفض» مع السبب.',
         'يستطيع صاحب الطلب تعديله أو إلغاءه أو إعادة فتحه بحسب حالته. عدّل نص الجرافيك المرتبط بقصة من محرّر القصة ثم أرسل التحديث.',
       ),
+      sub('الطلبات الإدارية'),
+      list(...ADMIN_REQUEST_GUIDE),
       screen('requests'),
       see('howto-montage-text'),
     ], 'طلب قسم مونتاج جرافيك'),
@@ -1033,6 +1039,7 @@ const SCREENS_ADMIN: GuideChapter = {
         'اضغط «حفظ» لتطبيق تعديلات الإعدادات المشتركة، أو «إلغاء التغييرات» للرجوع إلى القيم المحفوظة. قد يحتفظ الجهاز بمسودة استعادة. تفضيلات المظهر وحجم الخط والحركة تُطبّق فورًا على هذا الجهاز.',
         '«تفضيلات هذا الجهاز»: المظهر وحجم الخط وتقليل الحركة.',
         '«مراقبة النظام»، «حالة النظام»، «التخزين»، «البيانات».',
+        ...WORKFLOW_DESIGNER_GUIDE,
         ...STORAGE_MONITOR_GUIDE,
         SEARCH_HOLD_GUIDE,
         'تبويب «النسخ الاحتياطي وقاعدة البيانات» لمن يملك صلاحيته.',
