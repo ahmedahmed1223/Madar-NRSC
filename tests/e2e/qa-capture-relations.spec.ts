@@ -35,7 +35,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(link).toHaveAttribute('href', '/tasks/' + taskId);
       await expect(link).toHaveAttribute('target', '_blank');
       await expect(page).toHaveURL(url => url.pathname === '/news/' + news.id);
-      const linkedTask = panel.getByRole('listitem').filter({ has: link });
+      const linkedTask = panel.getByRole('listitem').filter({ has: page.getByRole('link', { name: title + ' (يفتح في تبويب جديد)' }) });
       await expect(linkedTask).toHaveCount(1);
       await expect(linkedTask.getByText('مطلوبة', { exact: true })).toBeVisible();
       const rect = await panel.boundingBox();

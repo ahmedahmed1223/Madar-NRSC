@@ -28,7 +28,15 @@ test('explicit HR route, read-only station scope and denied ungranted account', 
     const page=hr.page;
     await page.goto('/hr');
     await expect(page.getByRole('heading',{name:'الموارد البشرية',exact:true})).toBeVisible();
-    const selector=page.getByLabel('المحطة',{exact:true});
+    const probe = await page.request.get('/api/v1/hr/options');
+    console.log('QA HR options status',probe.status());
+    expect(probe.ok(),await probe.text()).toBe(true);
+    const selector=page.locator('[aria-label="نطاق الموارد البشرية"]').getByRole('combobox').first();
+    try { await expect(selector).toBeVisible(); } catch (err) {
+      await page.screenshot({path:test.info().outputPath('hr-diagnostic.png'),animations:'disabled',fullPage:true});
+      console.log('QA HR rendered shell:',await page.locator('#app-main').ariaSnapshot());
+      throw err;
+    }
     await expect(selector).toBeVisible();
     await expect(selector.locator('option')).toHaveCount(1);
     await expect(selector).toHaveValue('gaza');
