@@ -16,12 +16,22 @@ test('workflow settings wait for server confirmation and reuse production config
     await page.goto('/settings');
     const production = page.getByLabel('قسم الإعدادات', { exact: true });
     await production.selectOption('production');
+    const designer = page.getByRole('region', { name: 'مصمم مسارات العمل' });
+    await expect(designer).toBeVisible();
     const panel = page.getByRole('region', { name: 'سير عمل المهام والتكليفات' });
     const review = panel.getByRole('checkbox', { name: 'اشتراط المراجعة قبل إكمال المهمة' });
     const blocked = panel.getByRole('checkbox', { name: 'اشتراط توضيح سبب التعطل' });
     const reopen = panel.getByRole('checkbox', { name: 'قصر إعادة الفتح على مديري المهام' });
     const rules = [review, blocked, reopen];
     const original = await Promise.all(rules.map(rule => rule.isChecked()));
+    await panel.getByRole('button',{name:'تسليم ومراجعة (مخرج وقائمة تحقق)'}).click();
+    await expect(review).toBeChecked();
+    await expect(panel.getByRole('checkbox',{name:'اشتراط إكمال قائمة التحقق قبل التسليم'})).toBeChecked();
+    await expect(panel.getByRole('checkbox',{name:'اشتراط مخرج أو ملاحظة تسليم'})).toBeChecked();
+    // Presets are only local drafts. Discard before testing the canonical persistence flow.
+    await panel.getByRole('button',{name:'إلغاء التغييرات'}).click();
+    for (const [index, rule] of rules.entries()) await expect(rule).toBeChecked({ checked: original[index] });
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     for (const [index, rule] of rules.entries()) await rule.setChecked(!original[index]);
     const save = panel.getByRole('button', { name: 'حفظ قواعد سير العمل' });
     await save.click();

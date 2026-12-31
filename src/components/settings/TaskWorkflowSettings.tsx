@@ -6,6 +6,7 @@ import { confirmSaved } from '../../services/confirmSave';
 import { SINGLETON_ID } from '../../shared/collections';
 import type { TaskWorkflowRules } from '../../shared/taskWorkflow';
 import { buildTaskStatusGraph } from '../../shared/workflowGraph';
+import { taskWorkflowPreset } from '../workflow/taskWorkflowPreset';
 import { WorkflowFlowchart } from '../workflow/WorkflowFlowchart';
 import { TaskCustomizationPanel } from './TaskCustomizationPanel';
 import { SettingsDiscardButton } from './SettingsDiscardButton';
@@ -51,6 +52,15 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
     setError('');
   };
 
+  const applyPreset = (preset: 'direct' | 'review') => {
+    setDraft(previous => {
+      const next = { ...previous, ...taskWorkflowPreset(preset) };
+      for (const {key} of RULES) if (next[key] === (current?.[key] ?? false)) delete next[key];
+      return next;
+    });
+    setMessage(''); setError('');
+  };
+
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!dirty || saving) return;
@@ -85,6 +95,11 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
         graph={buildTaskStatusGraph({ ...current, ...draft }, true)}
         label="مخطط سير عمل المهام"
         controls={<form onSubmit={save} className="space-y-3" aria-busy={saving}>
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="basis-full"><h3 className="text-sm font-bold text-slate-900">ابدأ بقالب جاهز</h3><p className="text-xs text-slate-600">يعدّل المسودة والمعاينة فقط. لا يتغير الإسناد أو التصعيد، ولا تسري القواعد قبل حفظها.</p></div>
+          <button type="button" disabled={saving} onClick={()=>applyPreset('direct')} className={linkButton}>إكمال مباشر</button>
+          <button type="button" disabled={saving} onClick={()=>applyPreset('review')} className={linkButton}>تسليم ومراجعة (مخرج وقائمة تحقق)</button>
+        </div>
         <fieldset disabled={saving} className="grid gap-2 lg:grid-cols-3">
           <legend className="sr-only">قواعد حالة المهام</legend>
           {RULES.map(({ key, label, hint }) => (

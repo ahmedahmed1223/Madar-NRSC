@@ -7,6 +7,7 @@ import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
 import { useLiveData } from '../hooks/useLiveData';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useSettingsFormGuard } from '../hooks/useSettingsFormGuard';
 import { confirmUnsavedDiscard, useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { RbacService } from '../services/rbacService';
 import { navigateTo } from '../services/uiEvents';
@@ -56,7 +57,7 @@ function HrCoveragePanel({scope,range,stamp,canExport}: {scope:HrScope;range:{fr
 
 /** HR surfaces are scoped by the server on every read/write; the shell only
  * supplies an authorized entry point. No personnel records are cached offline. */
-export function HrWorkspaceView({currentUser=apiService.getCurrentUser()}: {currentUser?: User}) {
+export function HrWorkspaceView({currentUser=apiService.getCurrentUser(),policyOnly=false}: {currentUser?: User;policyOnly?:boolean}) {
   const {isOnline}=useOnlineStatus(), revision=useLiveData(['users','roles','settings','roster','rosterPlans']);
   const accountScope=dataStore.workspaceEntryScope(currentUser.id);
   const options=useHrRead<HrOptions>('/api/v1/hr/options',JSON.stringify([accountScope,revision]),isOnline&&!!accountScope);
@@ -64,7 +65,9 @@ export function HrWorkspaceView({currentUser=apiService.getCurrentUser()}: {curr
   const today=stationWall(Date.now(),zone).date;
   const [station,setStation]=useState(''),[department,setDepartment]=useState(''),[tab,setTab]=useState<Tab>('requests'),[range,setRange]=useState({from:addDaysIso(today,-6),to:today});
   const [dirty,setDirty]=useState(false),[refresh,setRefresh]=useState(0);
+  const [savingPolicy,setSavingPolicy]=useState(false);
   useUnsavedChangesGuard(dirty);
+  useSettingsFormGuard(policyOnly&&dirty,policyOnly&&savingPolicy,()=>{setDirty(false);setRefresh(v=>v+1)});
   const scopes=options.data?.scopes??[], stations=[...new Map(scopes.map(s=>[s.stationId,s.stationName])).entries()];
   const stationId=stations.some(([id])=>id===station)?station:stations[0]?.[0]??'';
   const departments=scopes.filter(s=>s.stationId===stationId);
@@ -72,31 +75,31 @@ export function HrWorkspaceView({currentUser=apiService.getCurrentUser()}: {curr
   const scope={stationId,departmentId};
   const rights=new Set(options.data?.rights??[]);
   const allowedTabs=tabs.filter(t=>(t.id!=='coverage'||rights.has('hr.reports_view'))&&(t.id!=='balances'||rights.has('hr.balance_view')));
-  const active=allowedTabs.some(t=>t.id===tab)?tab:'requests';
+  const active=policyOnly?'policy':allowedTabs.some(t=>t.id===tab)?tab:'requests';
   const valid=!!stationId&&!!departmentId&&!!range.from&&!!range.to&&range.from<=range.to&&range.to<=addDaysIso(range.from,30);
-  async function move(fn:()=>void){if(await confirmUnsavedDiscard(dirty)){setDirty(false);fn();}}
+  async function move(fn:()=>void){if(!savingPolicy&&await confirmUnsavedDiscard(dirty)){setDirty(false);fn();}}
   // Data is cleared immediately on account, scope, or connectivity change by
   // useHrRead's key fencing; background refresh never restores an old scope.
   const stamp=JSON.stringify([accountScope,stationId,departmentId,range.from,range.to,revision,refresh,isOnline]);
   const changed=()=>setRefresh(v=>v+1);
   useEffect(()=>{setDirty(false)},[accountScope]);
   return <div className="grid min-w-0 gap-3" dir="rtl" data-midone-workspace="hr">
-    <header className="workspace-heading"><div><h1 className="text-xl font-bold text-slate-900">الموارد البشرية</h1><p className="mt-1 text-sm text-slate-600">إدارة ملفات الموظفين وطلبات الإجازة والأرصدة والتغطية ضمن نطاق الإشراف المصرّح.</p></div><div className="workspace-actions"><button type="button" className={hrButton} disabled={!isOnline} onClick={()=>void move(()=>{options.refresh();changed()})}><RefreshCw size={16} aria-hidden/>تحديث</button></div></header>
+    {!policyOnly&&<header className="workspace-heading"><div><h1 className="text-xl font-bold text-slate-900">الموارد البشرية</h1><p className="mt-1 text-sm text-slate-600">إدارة ملفات الموظفين وطلبات الإجازة والأرصدة والتغطية ضمن نطاق الإشراف المصرّح.</p></div><div className="workspace-actions"><button type="button" className={hrButton} disabled={!isOnline} onClick={()=>void move(()=>{options.refresh();changed()})}><RefreshCw size={16} aria-hidden/>تحديث</button></div></header>}
     {!isOnline?<p role="status" className={hrPanel+' text-sm text-slate-700'}>أنت دون اتصال. لا تُخزن ملفات الموارد البشرية أو قراراتها على الجهاز؛ اتصل بالشبكة لمتابعة العمل.</p>:
       <HrState {...options}>
         {options.data&&<><div className={hrPanel+' grid grid-cols-2 gap-x-2 gap-y-3 lg:grid-cols-4'} aria-label="نطاق الموارد البشرية">
-          <h2 className="col-span-full text-sm font-bold text-slate-900">نطاق العرض <span className="font-normal text-slate-600">· المحطة والقسم والفترة</span></h2>
-          <label className={hrLabel}>المحطة<select className={hrField} value={stationId} onChange={e=>{const value=e.target.value;void move(()=>{setStation(value);setDepartment('')})}}>{stations.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
-          <label className={hrLabel}>القسم<select className={hrField} value={departmentId} onChange={e=>{const value=e.target.value;void move(()=>setDepartment(value))}}>{departments.map(s=><option key={s.departmentId} value={s.departmentId}>{s.departmentName}</option>)}</select></label>
-          <label className={hrLabel}>من يوم<GregorianDateField className={hrField} type="date" value={range.from} onChange={e=>{const value=e.target.value;void move(()=>setRange(r=>({...r,from:value})))}}/></label>
-          <label className={hrLabel}>إلى يوم<GregorianDateField className={hrField} type="date" value={range.to} onChange={e=>{const value=e.target.value;void move(()=>setRange(r=>({...r,to:value})))}}/></label></div>
-          <FilterTabs<Tab> tabs={allowedTabs} active={active} label="أقسام الموارد البشرية" visibleOnMobile onChange={value=>void move(()=>setTab(value))}/>
+          <h2 className="col-span-full text-sm font-bold text-slate-900">نطاق العرض <span className="font-normal text-slate-600">· {policyOnly?'المحطة والقسم':'المحطة والقسم والفترة'}</span></h2>
+          <label className={hrLabel}>المحطة<select disabled={savingPolicy} className={hrField} value={stationId} onChange={e=>{const value=e.target.value;void move(()=>{setStation(value);setDepartment('')})}}>{stations.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+          <label className={hrLabel}>القسم<select disabled={savingPolicy} className={hrField} value={departmentId} onChange={e=>{const value=e.target.value;void move(()=>setDepartment(value))}}>{departments.map(s=><option key={s.departmentId} value={s.departmentId}>{s.departmentName}</option>)}</select></label>
+          {!policyOnly&&<><label className={hrLabel}>من يوم<GregorianDateField className={hrField} type="date" value={range.from} onChange={e=>{const value=e.target.value;void move(()=>setRange(r=>({...r,from:value})))}}/></label>
+          <label className={hrLabel}>إلى يوم<GregorianDateField className={hrField} type="date" value={range.to} onChange={e=>{const value=e.target.value;void move(()=>setRange(r=>({...r,to:value})))}}/></label></>}</div>
+          {!policyOnly&&<FilterTabs<Tab> tabs={allowedTabs} active={active} label="أقسام الموارد البشرية" visibleOnMobile onChange={value=>void move(()=>setTab(value))}/>}
           {!valid?<p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">اختر نطاقًا صالحًا وفترة لا تتجاوز 31 يومًا.</p>:
             <div key={JSON.stringify([accountScope,stationId,departmentId,active])} className="grid min-w-0 gap-3">
               {active==='requests'&&<HrRequestsPanel scope={scope} range={range} stamp={stamp} onChanged={()=>{}} canReadAttachments={rights.has('hr.attachments_view')}/>}
               {active==='people'&&<HrPeoplePanel scope={scope} stamp={stamp} canEdit={rights.has('hr.profile_manage')} onDirty={setDirty}/>}
               {active==='coverage'&&<HrCoveragePanel scope={scope} range={range} stamp={stamp} canExport={rights.has('hr.reports_export')}/>}
-              {active==='policy'&&<HrPolicyPanel scope={scope} stamp={stamp} canEdit={rights.has('hr.policy_manage')} onDirty={setDirty} onChanged={()=>{}}/>}
+              {active==='policy'&&<HrPolicyPanel scope={scope} stamp={stamp} canEdit={rights.has('hr.policy_manage')} onDirty={setDirty} onChanged={()=>{}} onSaving={setSavingPolicy}/>}
               {active==='balances'&&<HrBalancePanel scope={scope} stamp={stamp} canEdit={rights.has('hr.balance_manage')} onDirty={setDirty} onChanged={()=>{}} onOpenPolicy={()=>void move(()=>setTab('policy'))}/>}
             </div>}
         </>}
