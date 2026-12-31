@@ -36,6 +36,7 @@ export interface UploadStorageInventory {
   recordedRemote: StorageCounter;
 }
 export interface AdminOverview {
+  taskSearch?: { configuredPercent: number; effectivePercent: number; activationDeferred: true };
   integrations?: IntegrationHealth[];
   generatedAt: string;
   sessions: {
@@ -90,6 +91,7 @@ export interface AdminOverview {
 export function supportSummary(overview: AdminOverview) {
   return JSON.stringify({
     generatedAt: overview.generatedAt,
+    taskSearch: overview.taskSearch,
     storage: {
       logicalBytes: overview.storage.uploads.bytes,
       databaseBytes: overview.storage.databaseBytes,

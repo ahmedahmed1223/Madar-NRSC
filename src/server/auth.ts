@@ -248,8 +248,8 @@ export function sessionMiddleware(db: NewsroomDatabase, config: AppConfig) {
       db.deleteSession(sessionId);
       return next();
     }
-    const sync = req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/sync' &&
-      ((!config.isProduction && config.experimentalAssignedTaskSearch) ||
+    const sync = !config.isProduction && req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/data/sync' &&
+      (config.experimentalAssignedTaskSearch ||
         (db.engine === 'postgresql' && taskSearchCohort(session.userId, config.taskSearchPercent)));
     const { user, authorize } = sessionProfile(db, session.userId, sessionId, sync);
     if (!user || user.isActive === false || user.deletedAt) {

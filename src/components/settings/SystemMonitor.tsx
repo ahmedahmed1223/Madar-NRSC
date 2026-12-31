@@ -139,6 +139,7 @@ export function SystemMonitor() {
               ))}
             </ul>
           ) : !stale ? <p role="status" className="text-sm text-slate-600">لا تنبيهات مسجّلة؛ بعض المؤشرات لم تُفحص أو لم تكتمل قراءتها.</p> : null}
+          {data.taskSearch && <p className="text-sm text-slate-700">البحث المفهرس مؤجل في 10.9 · النسبة المضبوطة {data.taskSearch.configuredPercent}% · الفعلية {data.taskSearch.effectivePercent}%</p>}
           <section aria-label="التخزين" className="space-y-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">التخزين</h3>

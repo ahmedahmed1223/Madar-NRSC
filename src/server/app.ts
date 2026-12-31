@@ -247,12 +247,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   initializeTrashRetention(db);
   // The supervisor reader and broad sync pilot remain restricted to training.
   const rehearsal = !config.isProduction && config.experimentalAssignedTaskSearch && db.engine === 'postgresql';
-  const staged = !rehearsal && db.engine === 'postgresql' && config.taskSearchPercent > 0;
+  // Enforce the 10.9 production hold at the routing boundary too, even
+  // when a caller supplies a stale in-memory configuration.
+  const taskSearchPercent = config.isProduction ? 0 : config.taskSearchPercent;
+  const staged = !rehearsal && db.engine === 'postgresql' && taskSearchPercent > 0;
   const indexedSearch = rehearsal || staged;
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
     config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined,
     config.experimentalTaskBlockedLedger, rehearsal, config.experimentalGraphicsStudioDrafts,
-    staged ? config.taskSearchPercent : 0);
+    staged ? taskSearchPercent : 0);
   const updates = createAppUpdates(config.updates, db);
   const broadcastActive = () => db.listCollection('onAir').some(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(String(row.d?.status)));
   let draining = false;
@@ -298,7 +301,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use(compression({ filter: (req, res) => !req.path.endsWith('/stream') && compression.filter(req, res) }));
 
   if (config.taskSearchMetrics && db.engine === 'postgresql') {
-    const record = taskSearchMonitor(config.taskSearchPercent, summary => logger.info('task-search-window', summary));
+    const record = taskSearchMonitor(taskSearchPercent, summary => logger.info('task-search-window', summary));
     app.post(['/api/v1/data/task-launcher-search', '/api/v1/data/sync'], (req, res, next) => {
       const start = res.locals.searchDeadline === undefined ? performance.now() : res.locals.searchDeadline - TASK_LAUNCHER_BUDGET_MS;
       const syncRequest = req.path.toLowerCase().replace(/\/$/, '').endsWith('/sync');
@@ -426,7 +429,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     const userId = req.body?.scope?.userId;
     const databaseId = req.body?.scope?.dbId;
     if (!token || typeof userId !== 'string' || !ENTITY_ID_PATTERN.test(userId) ||
-        (staged && !taskSearchCohort(userId, config.taskSearchPercent)) ||
+        (staged && !taskSearchCohort(userId, taskSearchPercent)) ||
         typeof databaseId !== 'string' || !databaseId || databaseId.length > 128) {
       return authenticate(req, res, next);
     }

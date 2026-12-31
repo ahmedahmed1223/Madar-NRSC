@@ -179,6 +179,8 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
 
   return {
     generatedAt: new Date(now).toISOString(),
+    ...(config.isProduction ? { taskSearch: { configuredPercent: config.taskSearchConfiguredPercent,
+      effectivePercent: 0, activationDeferred: true as const } } : {}),
     sessions: { users: list.length, devices: sessions.length, activeNow: list.filter((s) => s.lastSeenAt >= recently).length, list },
     storage: { ...storageMetadata, databaseBytes: db.databaseSizeBytes(), local,
       policy: { primaryMedia: storagePolicy.primaryMedia, keepLocalCopy: storagePolicy.keepLocalCopy },
