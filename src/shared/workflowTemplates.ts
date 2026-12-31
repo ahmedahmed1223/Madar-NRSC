@@ -12,7 +12,7 @@ import { sameWorkflowValue } from './workflowValueEquality';
 import { type PublishedWorkflow, type TemplateScope, templateScope } from './workflowPublication';
 import { stepExecutionRulesError, type StepExecutionRules } from './cardExecution';
 import { newId } from './ids';
-import { ADDITIONAL_WORKFLOW_TEMPLATES } from './workflowTemplateLibrary';
+import { ADDITIONAL_WORKFLOW_TEMPLATES, MATERIAL_WORKFLOW_TEMPLATES } from './workflowTemplateLibrary';
 import type { CustomCardKindDef } from './taskCustomization';
 import {
   cardKindError,
@@ -427,4 +427,5 @@ export const BUILT_IN_TEMPLATES: WorkflowTemplate[] = [
     ],
   },
   ...ADDITIONAL_WORKFLOW_TEMPLATES,
+  ...MATERIAL_WORKFLOW_TEMPLATES,
 ];

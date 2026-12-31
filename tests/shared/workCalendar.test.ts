@@ -250,3 +250,15 @@ describe("station calendar time and export", () => {
 		).toContain("DTEND;VALUE=DATE:20270101");
 	});
 });
+
+it('detects only explicit overlapping timed editorial and booking commitments, not deadlines or shift attendance', async () => {
+  const { editorialCalendarConflicts } = await import('../../src/shared/workCalendar');
+  const event=(id:string,kind:WorkCalendarEvent['kind'],start:string,end:string,extra:Partial<WorkCalendarEvent>={})=>({id,kind,title:id,assigneeId:'a',start,end,allDay:false,completed:false,path:'/diary/'+id,status:'OPEN',...extra});
+  const from='2026-12-31T10:00:00Z',to='2026-12-31T11:00:00Z';
+  expect(editorialCalendarConflicts([
+    event('one','editorial',from,to),event('booking','bookings','2026-12-31T10:30:00Z',to),
+    event('other-person','editorial',from,to,{assigneeId:'b'}),event('shift','roster',from,to),
+    event('deadline','tasks',from,to),event('all-day','editorial',from,to,{allDay:true}),
+    event('adjacent','editorial',to,'2026-12-31T12:00:00Z'),
+  ])).toMatchObject({complete:true,pairs:[{first:{id:'one'},second:{id:'booking'}}]});
+});
