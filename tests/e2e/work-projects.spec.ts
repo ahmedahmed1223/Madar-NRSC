@@ -1,5 +1,7 @@
 import {expect,test} from '@playwright/test';
 import {signIn} from './helpers';
+// Native selects nested in labels contain option text; target their accessible combobox name.
+test.use({actionTimeout:10_000});
 test('create project template, canonical link, guarded board move and mobile layout',async({browser})=>{
  const admin=await signIn(browser,'admin@akhbar.tv');
  const {page}=admin;
@@ -14,7 +16,7 @@ test('create project template, canonical link, guarded board move and mobile lay
   await page.goto('/work-projects');
   await page.getByRole('button',{name:'مشروع جديد',exact:true}).click();
   await page.getByLabel('الاسم',{exact:true}).fill('مشروع التغطية الآلي');
-  await page.getByLabel('نوع المشروع',{exact:true}).selectOption('EDITORIAL');
+  await page.getByRole('combobox',{name:'نوع المشروع',exact:true}).selectOption('EDITORIAL');
   await page.getByRole('button',{name:'حفظ',exact:true}).click();
   await expect(page.getByRole('heading',{name:'مشروع التغطية الآلي',exact:true})).toBeVisible();
   await page.getByLabel('بحث السجل',{exact:true}).fill('تغطية المشروع الاختبارية');
@@ -38,7 +40,7 @@ test('create project template, canonical link, guarded board move and mobile lay
   await expect(page.locator('[data-sortable-item="project-e2e-task"]')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
   await page.getByRole('button',{name:'إعدادات المشروع',exact:true}).click();
-  await page.getByLabel('الحالة',{exact:true}).selectOption('ARCHIVED');
+  await page.getByRole('combobox',{name:'الحالة',exact:true}).selectOption('ARCHIVED');
   await page.getByRole('button',{name:'حفظ',exact:true}).click();
   await page.getByRole('button',{name:'اللوحة',exact:true}).click();
   await expect(page.locator('[data-sortable-item="project-e2e-task"]')).toBeVisible();
