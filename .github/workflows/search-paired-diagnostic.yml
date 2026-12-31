@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/search-paired-diagnostic.yml'
+      - 'docs/qa/10.9-search-business-phase.patch'
 permissions:
   contents: read
 jobs:
@@ -23,6 +24,13 @@ jobs:
             order: base
             profile: rollout
           - tasks: 50000
+            order: candidate
+            profile: rollout
+          # The latest gate also exceeded its budget at 100k rollout.
+          - tasks: 100000
+            order: base
+            profile: rollout
+          - tasks: 100000
             order: candidate
             profile: rollout
     services:
@@ -57,10 +65,30 @@ jobs:
           (cd base && npm ci)
           (cd candidate && npm ci)
           # Compare the two application revisions with the exact same, predeclared
-          # candidate measurement harness. The base checkout is disposable; never
-          # replace any production source, configuration or package metadata.
+          # candidate measurement harness. Both checkouts are disposable; all
+          # source instrumentation below is the same pinned diagnostic-only overlay.
           echo "Base application SHA: $(git -C base rev-parse HEAD)"
           echo "Candidate application and harness SHA: $(git -C candidate rev-parse HEAD)"
+          patch="$GITHUB_WORKSPACE/candidate/docs/qa/10.9-search-business-phase.patch"
+          git -C candidate show HEAD:docs/qa/10.9-search-business-phase.patch | cmp - "$patch"
+          printf '%s  %s\n' '6c5db0fab356da4bf169c0070468e393d0aff035600022756f8d26069541f7a3' "$patch" | sha256sum -c -
+          overlay_existing=(src/server/postgres/businessCommands.ts src/server/postgres/businessDispatcher.ts src/server/postgres/businessWorker.ts src/server/postgres/driver.ts src/server/postgres/worker.ts tests/server/indexedTaskLauncherMeasurements.ts)
+          overlay_new=(src/server/postgres/businessPhase.ts tests/server/businessPhase.test.ts)
+          overlay=("${overlay_existing[@]}" "${overlay_new[@]}")
+          expected_paths=$(printf '%s\n' "${overlay[@]}" | LC_ALL=C sort)
+          actual_paths=$(git -C candidate apply --numstat "$patch" | cut -f3- | LC_ALL=C sort)
+          test "$actual_paths" = "$expected_paths"
+          # Check exact preimages before copying the predeclared harness, and
+          # ensure the new diagnostic paths do not overwrite either checkout.
+          for path in "${overlay_existing[@]}"; do
+            git -C base show "HEAD:$path" | cmp - "base/$path"
+            git -C candidate show "HEAD:$path" | cmp - "candidate/$path"
+            cmp "base/$path" "candidate/$path"
+          done
+          for path in "${overlay_new[@]}"; do
+            test ! -e "base/$path"
+            test ! -e "candidate/$path"
+          done
           harness=(indexedTaskLauncherRehearsal.test.ts indexedTaskLauncherLoadDriver.mjs indexedTaskLauncherWriter.mjs indexedTaskLauncherMeasurements.ts indexedTaskLauncherSchedule.mjs)
           for file in "${harness[@]}"; do
             path="tests/server/$file"
@@ -69,26 +97,41 @@ jobs:
             cmp "base/$path" "candidate/$path"
             sha256sum "base/$path" "candidate/$path"
           done
-          git -C base diff --quiet HEAD -- src
-          while IFS= read -r path; do
-            case "$path" in
-              tests/server/indexedTaskLauncherRehearsal.test.ts|tests/server/indexedTaskLauncherLoadDriver.mjs|tests/server/indexedTaskLauncherWriter.mjs|tests/server/indexedTaskLauncherMeasurements.ts|tests/server/indexedTaskLauncherSchedule.mjs) ;;
-              *) echo "Unexpected base checkout difference: $path" >&2; exit 1 ;;
-            esac
-          done < <(git -C base diff --name-only HEAD; git -C base ls-files --others --exclude-standard)
-      - name: Run identical budget gates on the same machine
+          # The overlay never becomes product code: apply it only within each
+          # temporary CI tree. Fail closed on any unapproved changed path.
+          allowed_paths=$(printf '%s\n' "${overlay[@]}" "${harness[@]/#/tests/server/}" | LC_ALL=C sort -u)
+          for ref in base candidate; do
+            git -C "$ref" apply --check "$patch"
+            git -C "$ref" apply "$patch"
+            git -C "$ref" diff --check HEAD
+            changed_paths=$( (git -C "$ref" diff --name-only HEAD; git -C "$ref" ls-files --others --exclude-standard) | LC_ALL=C sort -u)
+            while IFS= read -r path; do
+              grep -Fxq -- "$path" <<< "$allowed_paths" || { echo "Unexpected $ref checkout difference: $path" >&2; exit 1; }
+            done <<< "$changed_paths"
+            for path in "${overlay[@]}"; do grep -Fxq -- "$path" <<< "$changed_paths"; done
+            (cd "$ref" && npm test -- tests/server/businessPhase.test.ts)
+          done
+          for path in "${overlay[@]}"; do
+            cmp "base/$path" "candidate/$path"
+            sha256sum "base/$path" "candidate/$path"
+          done
+      # Instrumented runs are causal diagnostics, not replacements for the
+      # original uninstrumented Search load rehearsal release acceptance gate.
+      - name: Measure identical budgets and business phases on the same machine
         env:
           FIRST: ${{ matrix.order }}
           MADAR_SEARCH_REHEARSAL: '1'
           MADAR_SEARCH_REHEARSAL_TASKS: ${{ matrix.tasks }}
           MADAR_SEARCH_REHEARSAL_ROUNDS: '300'
           MADAR_SEARCH_ENFORCE_BUDGET: '1'
+          MADAR_SEARCH_BUSINESS_PHASE: '1'
           MADAR_SEARCH_COMPARE_REVISIONS: '1'
           MADAR_SEARCH_ROLLOUT_REHEARSAL: ${{ matrix.profile == 'rollout' && '1' || '0' }}
           POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
         run: |
           set -euo pipefail
           mkdir paired-results
+          sha256sum "$GITHUB_WORKSPACE/candidate/docs/qa/10.9-search-business-phase.patch" | cut -d' ' -f1 > paired-results/overlay.sha256
           second=base
           if test "$FIRST" = base; then second=candidate; fi
           failed=0

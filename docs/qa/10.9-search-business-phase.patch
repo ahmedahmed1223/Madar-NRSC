@@ -1,0 +1,392 @@
+diff --git a/src/server/postgres/businessCommands.ts b/src/server/postgres/businessCommands.ts
+index 35b38177..523eacf8 100644
+--- a/src/server/postgres/businessCommands.ts
++++ b/src/server/postgres/businessCommands.ts
+@@ -3,6 +3,7 @@ import type { PasswordPolicyProof } from '../accountSecurity';
+ import type { CollectionName, SyncOpResult } from '../../shared/collections';
+ import type { RetentionConfig } from '../retention';
+ import type { Operations } from './businessOperations';
++import type { BusinessWorkerPhase } from './businessPhase';
+ import type { StoredSecretsOptions } from '../storedSecrets';
+ 
+ export type BusinessActor = { userId: string; sessionId: string; ip?: string };
+@@ -32,9 +33,9 @@ export type ScheduledWork = { job: 'publishNews' | 'bulletins' | 'workReminders'
+   | { job: 'aiBudgetAlerts'; now: number }
+   | { job: 'aiUsageExport'; input: AiUsageExportCommit };
+ export type PostgresWork<K extends keyof Operations = keyof Operations> = BusinessRequest<K> | ScheduledWork;
+-export type BusinessResponse =
++export type BusinessResponse = (
+   | { ok: true; output: BusinessOutput }
+-  | { ok: false; unavailable?: boolean; status?: number; message?: string; code?: string };
++  | { ok: false; unavailable?: boolean; status?: number; message?: string; code?: string }) & { phase?: BusinessWorkerPhase };
+ 
+ export class BusinessWriteError extends Error {
+   constructor(readonly status: number, message: string, readonly code?: string) {
+diff --git a/src/server/postgres/businessDispatcher.ts b/src/server/postgres/businessDispatcher.ts
+index 9549cb29..599e44e8 100644
+--- a/src/server/postgres/businessDispatcher.ts
++++ b/src/server/postgres/businessDispatcher.ts
+@@ -1,4 +1,6 @@
+ import path from 'node:path';
++import { channel } from 'node:diagnostics_channel';
++import { businessPhaseChannel, businessPhaseEnabled, summarizeBusinessPhase } from './businessPhase';
+ import { Worker } from 'node:worker_threads';
+ import type { Operations } from './businessOperations';
+ import { DatabaseMaintenanceBusy } from '../databaseMaintenance';
+@@ -26,12 +28,16 @@ export class PostgresBusinessDispatcher {
+   private pending = 0;
+   private closed = false;
+ 
+-  constructor(private readonly options: BusinessWorkerOptions) {}
++  private readonly measurePhase: boolean;
++  constructor(private readonly options: BusinessWorkerOptions) {
++    this.measurePhase = businessPhaseEnabled(options.schema, options.connectionString);
++  }
+ 
+   dispatch<K extends keyof Operations>(request: PostgresWork<K>) {
+     if (this.closed || this.pending >= 96) throw new DatabaseMaintenanceBusy('PostgreSQL business writer is busy');
+     this.pending++;
+-    const work = this.queue.then(() => this.run(request));
++    const queuedAt = this.measurePhase ? performance.now() : undefined;
++    const work = this.queue.then(() => this.run(request, queuedAt));
+     this.queue = work.then(() => {}, () => {});
+     return work.finally(() => { this.pending--; });
+   }
+@@ -54,7 +60,7 @@ export class PostgresBusinessDispatcher {
+     return worker;
+   }
+ 
+-  private async run<K extends keyof Operations>(request: PostgresWork<K>): Promise<BusinessOutput> {
++  private async run<K extends keyof Operations>(request: PostgresWork<K>, queuedAt?: number): Promise<BusinessOutput> {
+     if (this.closed) throw new DatabaseMaintenanceBusy('PostgreSQL business writer is closed');
+     const worker = this.worker ?? await this.start();
+     // A killed worker cannot prove whether PostgreSQL received COMMIT. No transport retry is safe.
+@@ -72,7 +78,12 @@ export class PostgresBusinessDispatcher {
+         else if (result?.ok === false && result.status && result.message) reject(new BusinessWriteError(result.status, result.message, result.code));
+         else reject(unknown());
+       };
+-      const onMessage = (response: BusinessResponse) => finish(response);
++      let sentAt = 0;
++      const onMessage = (response: BusinessResponse) => {
++        if (queuedAt !== undefined && response.phase) channel(businessPhaseChannel)
++          .publish(summarizeBusinessPhase(queuedAt, sentAt, performance.now(), response.phase));
++        finish(response);
++      };
+       const onLost = () => {
+         if (this.worker === worker) this.worker = undefined;
+         finish(undefined, unknown());
+@@ -85,7 +96,10 @@ export class PostgresBusinessDispatcher {
+       worker.once('message', onMessage);
+       worker.once('error', onLost);
+       worker.once('exit', onLost);
+-      try { worker.postMessage(request); }
++      try {
++        if (queuedAt !== undefined) sentAt = performance.now();
++        worker.postMessage(request);
++      }
+       catch { onLost(); }
+     });
+   }
+diff --git a/src/server/postgres/businessPhase.ts b/src/server/postgres/businessPhase.ts
+new file mode 100644
+index 00000000..ae7784cb
+--- /dev/null
++++ b/src/server/postgres/businessPhase.ts
+@@ -0,0 +1,53 @@
++// Test-only boundary telemetry. No statements, bound values, identity, or row data are retained.
++export const businessPhaseChannel = 'madar.test.business-phase';
++
++export function businessPhaseEnabled(schema: string, connectionString: string): boolean {
++  if (process.env.NODE_ENV !== 'test' || process.env.GITHUB_ACTIONS !== 'true' ||
++      process.env.MADAR_SEARCH_BUSINESS_PHASE !== '1' || !/^madar_test_[a-f0-9]{12}$/.test(schema)) return false;
++  try {
++    const target = new URL(connectionString);
++    return target.protocol === 'postgresql:' && target.hostname === '127.0.0.1' && target.pathname === '/madar_search';
++  } catch { return false; }
++}
++
++type DbPhase = { rpcCount: number; rpcMs: number; pgMs: number; commitCount: number; commitRpcMs: number; commitPgMs: number };
++export type BusinessWorkerPhase = { receivedAt: number; completedAt: number; db: DbPhase };
++let phase: DbPhase | undefined;
++export function beginBusinessDbPhase() {
++  phase = { rpcCount: 0, rpcMs: 0, pgMs: 0, commitCount: 0, commitRpcMs: 0, commitPgMs: 0 };
++}
++export function businessDbPhaseActive() { return phase !== undefined; }
++export function recordBusinessDbPhase(commit: boolean, rpcMs: number, pgMs: number) {
++  if (!phase) return;
++  phase.rpcCount++;
++  phase.rpcMs += rpcMs;
++  phase.pgMs += pgMs;
++  if (commit) {
++    phase.commitCount++;
++    phase.commitRpcMs += rpcMs;
++    phase.commitPgMs += pgMs;
++  }
++}
++export function endBusinessDbPhase() {
++  const result = phase;
++  phase = undefined;
++  return result;
++}
++export function summarizeBusinessPhase(queuedAt: number, sentAt: number, receivedAt: number, worker: BusinessWorkerPhase) {
++  return { queueMs: sentAt - queuedAt, dispatchMs: worker.receivedAt - sentAt,
++    executeMs: worker.completedAt - worker.receivedAt, replyMs: receivedAt - worker.completedAt, ...worker.db };
++}
++export type BusinessPhase = ReturnType<typeof summarizeBusinessPhase>;
++
++
++export function isBusinessPhase(value: unknown): value is BusinessPhase {
++  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
++  const fields = ['queueMs', 'dispatchMs', 'executeMs', 'replyMs', 'rpcCount', 'rpcMs', 'pgMs',
++    'commitCount', 'commitRpcMs', 'commitPgMs'] as const;
++  const row = value as Partial<BusinessPhase>;
++  if (Object.keys(row).length !== fields.length || !fields.every(key => {
++    const field = row[key];
++    return Object.hasOwn(row, key) && typeof field === 'number' && Number.isFinite(field) && field >= 0;
++  })) return false;
++  return Number.isSafeInteger(row.rpcCount) && Number.isSafeInteger(row.commitCount) && row.commitCount! <= row.rpcCount!;
++}
+diff --git a/src/server/postgres/businessWorker.ts b/src/server/postgres/businessWorker.ts
+index 4719266e..a6855f67 100644
+--- a/src/server/postgres/businessWorker.ts
++++ b/src/server/postgres/businessWorker.ts
+@@ -6,14 +6,18 @@ import { StoredSecretConfigurationError } from '../storedSecrets';
+ import { SyncService } from '../sync';
+ import { BusinessWriteError, type PostgresWork, type BusinessResponse, type BusinessWorkerOptions } from './businessCommands';
+ import { PostgresError } from './driver';
++import { beginBusinessDbPhase, businessPhaseEnabled, endBusinessDbPhase } from './businessPhase';
+ 
+ const options = workerData as BusinessWorkerOptions;
+ // The web process keeps the schema's server lease. This connection only serves queued transactions.
+ const db = new NewsroomDatabase(options.dataDir, { engine: 'postgresql', schema: options.schema },
+   options.connectionString, options.databaseId, options.storedSecrets, { businessWorker: options.writerLease });
+ const port = parentPort!;
++const measurePhase = businessPhaseEnabled(options.schema, options.connectionString);
+ 
+ port.on('message', (request: PostgresWork) => {
++  const receivedAt = measurePhase ? performance.now() : undefined;
++  if (measurePhase) beginBusinessDbPhase();
+   let reply: BusinessResponse;
+   try {
+     const output = 'job' in request ? executeScheduledWrites(db, request)
+@@ -28,6 +32,10 @@ port.on('message', (request: PostgresWork) => {
+       reply = { ok: false, status: 500, message: 'تعذّر حفظ المعاملة وأُلغيَت تغييراتها.' };
+     } else reply = { ok: false };
+   }
++  if (receivedAt !== undefined) {
++    const db = endBusinessDbPhase();
++    if (db) reply.phase = { receivedAt, completedAt: performance.now(), db };
++  }
+   port.postMessage(reply);
+   if (db.postgresWriterLost || (reply.ok === false && reply.code === 'DATABASE_LEASE_LOST')) {
+     db.close();
+diff --git a/src/server/postgres/driver.ts b/src/server/postgres/driver.ts
+index f6369fb0..0c458f5d 100644
+--- a/src/server/postgres/driver.ts
++++ b/src/server/postgres/driver.ts
+@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
+ import path from 'node:path';
+ import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from 'node:worker_threads';
+ import { compilePostgresStatement } from './statements';
++import { businessDbPhaseActive, businessPhaseEnabled, recordBusinessDbPhase } from './businessPhase';
+ import { postgresWorkerSource, type PostgresRequest, type PostgresResponse, type PostgresResult, type WorkerOptions } from './worker';
+ 
+ type PostgresOptions = { schema?: string; acquireAppLock?: boolean; timeoutMs?: number; applicationName?: string };
+@@ -62,6 +63,8 @@ export class PostgresDatabase {
+       port: port2, signal: this.signal.buffer as SharedArrayBuffer, pgPath, connectionString,
+       schema: this.schema, acquireAppLock: options.acquireAppLock ?? true, timeoutMs: this.timeoutMs,
+       applicationName: options.applicationName ?? 'madar-nrcs',
++      ...(options.applicationName === 'madar-nrcs-business:' + this.schema && businessPhaseEnabled(this.schema, connectionString)
++        ? { measureBusinessPhase: true } : {}),
+     };
+     try {
+       this.worker = new Worker(postgresWorkerSource, { eval: true, execArgv: [], transferList: [port2], workerData });
+@@ -99,6 +102,7 @@ export class PostgresDatabase {
+ 
+   private request(request: PostgresRequest): PostgresResult | undefined {
+     if (!this.open) throw new PostgresError('CONNECTION_LOST');
++    const measuredAt = businessDbPhaseActive() ? performance.now() : undefined;
+     Atomics.store(this.signal, 0, 0);
+     this.port.postMessage(request);
+     const deadline = performance.now() + (this.startupMigration ? 120_000 : this.timeoutMs);
+@@ -119,6 +123,9 @@ export class PostgresDatabase {
+       this.dispose();
+       throw new PostgresError('CONNECTION_LOST');
+     }
++    if (measuredAt !== undefined && response.phaseMs !== undefined && 'text' in request) {
++      recordBusinessDbPhase(request.text === 'COMMIT', performance.now() - measuredAt, response.phaseMs);
++    }
+     if (response.ok === false) {
+       if (response.code === 'CONNECTION_LOST') this.dispose();
+       throw new PostgresError(response.code);
+diff --git a/src/server/postgres/worker.ts b/src/server/postgres/worker.ts
+index 473c6e40..494ed7dc 100644
+--- a/src/server/postgres/worker.ts
++++ b/src/server/postgres/worker.ts
+@@ -10,6 +10,7 @@ export type WorkerOptions = {
+   acquireAppLock: boolean;
+   timeoutMs: number;
+   applicationName: string;
++  measureBusinessPhase?: boolean;
+ };
+ 
+ export type PostgresRequest =
+@@ -25,9 +26,9 @@ export type PostgresResult<T = Record<string, unknown>> = {
+   fields: { name: string; dataTypeID: number }[];
+ };
+ 
+-export type PostgresResponse =
++export type PostgresResponse = (
+   | { ok: true; result?: PostgresResult }
+-  | { ok: false; code: string };
++  | { ok: false; code: string }) & { phaseMs?: number };
+ 
+ // This function is the entire worker entry point. Keeping its dependencies
+ // inside the function allows the same entry point in tsx and the CJS bundle.
+@@ -78,6 +79,7 @@ function runPostgresWorker() {
+   }
+ 
+   port.on('message', async (request: PostgresRequest) => {
++    const measuredAt = options.measureBusinessPhase ? performance.now() : undefined;
+     let response: PostgresResponse;
+     try {
+       if (request.kind === 'connect') {
+@@ -112,6 +114,7 @@ function runPostgresWorker() {
+         : request.kind === 'connect' ? 'CONNECT_FAILED' : 'CONNECTION_LOST';
+       response = { ok: false, code };
+     }
++    if (measuredAt !== undefined) response.phaseMs = performance.now() - measuredAt;
+     port.postMessage(response);
+     Atomics.store(signal, 0, 1);
+     Atomics.notify(signal, 0);
+diff --git a/tests/server/businessPhase.test.ts b/tests/server/businessPhase.test.ts
+new file mode 100644
+index 00000000..c2714b1e
+--- /dev/null
++++ b/tests/server/businessPhase.test.ts
+@@ -0,0 +1,54 @@
++import { afterEach, expect, it, vi } from 'vitest';
++import { businessPhaseEnabled, beginBusinessDbPhase, recordBusinessDbPhase, endBusinessDbPhase, summarizeBusinessPhase, isBusinessPhase } from '../../src/server/postgres/businessPhase';
++
++afterEach(() => { vi.unstubAllEnvs(); endBusinessDbPhase(); });
++
++it('only enables explicitly requested disposable GitHub loopback test tracing', () => {
++  const schema = 'madar_test_abcdef012345';
++  const url = 'postgresql://fixture@127.0.0.1/madar_search';
++  vi.stubEnv('NODE_ENV', 'test');
++  vi.stubEnv('GITHUB_ACTIONS', 'true');
++  expect(businessPhaseEnabled(schema, url)).toBe(false);
++  vi.stubEnv('MADAR_SEARCH_BUSINESS_PHASE', '1');
++  expect(businessPhaseEnabled(schema, url)).toBe(true);
++  expect(businessPhaseEnabled('public', url)).toBe(false);
++  expect(businessPhaseEnabled(schema, 'not a URL')).toBe(false);
++  expect(businessPhaseEnabled(schema, url.replace('madar_search', 'another_db'))).toBe(false);
++  expect(businessPhaseEnabled(schema, url.replace('127.0.0.1', 'external.test'))).toBe(false);
++  vi.stubEnv('NODE_ENV', 'production');
++  expect(businessPhaseEnabled(schema, url)).toBe(false);
++  vi.stubEnv('NODE_ENV', 'test');
++  vi.stubEnv('GITHUB_ACTIONS', 'false');
++  expect(businessPhaseEnabled(schema, url)).toBe(false);
++});
++
++it('aggregates only phase durations, resets after each dispatch, and separates commit from other RPCs', () => {
++  recordBusinessDbPhase(false, 99, 99);
++  expect(endBusinessDbPhase()).toBeUndefined();
++  beginBusinessDbPhase();
++  recordBusinessDbPhase(false, 4, 2);
++  recordBusinessDbPhase(true, 3, 2);
++  const db = endBusinessDbPhase()!;
++  expect(db).toEqual({ rpcCount: 2, rpcMs: 7, pgMs: 4, commitCount: 1, commitRpcMs: 3, commitPgMs: 2 });
++  expect(summarizeBusinessPhase(10, 12, 25, { receivedAt: 13, completedAt: 23, db })).toEqual({
++    queueMs: 2, dispatchMs: 1, executeMs: 10, replyMs: 2,
++    rpcCount: 2, rpcMs: 7, pgMs: 4, commitCount: 1, commitRpcMs: 3, commitPgMs: 2,
++  });
++  expect(endBusinessDbPhase()).toBeUndefined();
++  beginBusinessDbPhase();
++  expect(endBusinessDbPhase()).toEqual({ rpcCount: 0, rpcMs: 0, pgMs: 0, commitCount: 0, commitRpcMs: 0, commitPgMs: 0 });
++});
++
++
++it('rejects missing, contaminated and non-finite phase payloads', () => {
++  const clean = { queueMs: 2, dispatchMs: 1, executeMs: 10, replyMs: 2,
++    rpcCount: 2, rpcMs: 7, pgMs: 4, commitCount: 1, commitRpcMs: 3, commitPgMs: 2 };
++  expect(isBusinessPhase(clean)).toBe(true);
++  expect(isBusinessPhase(undefined)).toBe(false);
++  expect(isBusinessPhase({ ...clean, pgMs: undefined })).toBe(false);
++  expect(isBusinessPhase({ ...clean, pgMs: Number.NaN })).toBe(false);
++  expect(isBusinessPhase({ ...clean, pgMs: -1 })).toBe(false);
++  expect(isBusinessPhase({ ...clean, rpcCount: 1.5 })).toBe(false);
++  expect(isBusinessPhase({ ...clean, commitCount: 3 })).toBe(false);
++  expect(isBusinessPhase({ ...clean, extra: 'unexpected data' })).toBe(false);
++});
+diff --git a/tests/server/indexedTaskLauncherMeasurements.ts b/tests/server/indexedTaskLauncherMeasurements.ts
+index 9ef8101d..8038c882 100644
+--- a/tests/server/indexedTaskLauncherMeasurements.ts
++++ b/tests/server/indexedTaskLauncherMeasurements.ts
+@@ -1,4 +1,5 @@
+ import { channel } from 'node:diagnostics_channel';
++import { businessPhaseChannel, businessPhaseEnabled, isBusinessPhase, type BusinessPhase } from '../../src/server/postgres/businessPhase';
+ import type { IncomingMessage, ServerResponse } from 'node:http';
+ import type { Client } from 'pg';
+ import type { NewsroomDatabase } from '../../src/server/db';
+@@ -10,9 +11,18 @@ const p95 = (samples: number[]) => samples.slice().sort((a,b) => a-b)[Math.ceil(
+ // One outstanding write per phase in the isolated driver. Use the process-wide
+ // monotonic clock, never payloads, cookies or account identifiers.
+ export function measureSaveIngress(db: NewsroomDatabase) {
+-  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean; httpReaders: number};
++  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean; httpReaders: number; detail?: BusinessPhase};
+   let httpReaders = 0;
+   const times: Phase[] = [];
++  const measurePhase = businessPhaseEnabled(db.postgresSchema ?? '', process.env.POSTGRES_TEST_URL ?? '');
++  const phaseEvents = channel(businessPhaseChannel);
++  let traceMismatch = false;
++  const onPhase = (value: unknown) => {
++    const record = times.at(-1);
++    if (!record || record.writer === undefined || record.written !== undefined || record.detail) { traceMismatch = true; return; }
++    record.detail = value as BusinessPhase;
++  };
++  if (measurePhase) phaseEvents.subscribe(onPhase);
+   // This fixture has a single outstanding writer, separately from the
+   // read-only search pool. Only timings cross the observation boundary.
+   // Include checkout and drain in the observation, so a zero count rules
+@@ -71,6 +81,7 @@ export function measureSaveIngress(db: NewsroomDatabase) {
+   return {
+     stop: () => {
+       events.unsubscribe(onStart);
++      if (measurePhase) phaseEvents.unsubscribe(onPhase);
+       db.dispatchBusiness = dispatch;
+       db.authenticateIndexedTaskSearch = authenticate;
+       db.indexedTaskLauncherSource = source;
+@@ -78,15 +89,16 @@ export function measureSaveIngress(db: NewsroomDatabase) {
+     summarize(stamps: SaveStamp[]) {
+       if (!readAttempts) throw new Error('Indexed reads were not observed');
+       if (stamps.length !== times.length) throw new Error('Unpaired save measurements');
++      if (measurePhase && (traceMismatch || times.some(time => !time.detail))) throw new Error('Unpaired business phase measurements');
+       const pairs = stamps.map((stamp, i) => {
+-        const {start,writer,written,end} = times[i];
++        const {start,writer,written,end,detail} = times[i];
+         if (writer === undefined || written === undefined || writer < start || written < writer)
+           throw new Error('Invalid business dispatch timestamps');
+         if (end === undefined || start < stamp.start || end < start) throw new Error('Invalid save timestamps');
+         return {phase: stamp.phase, previous: stamps[i-1]?.phase, total: stamp.end-stamp.start,
+           httpReaders: times[i].httpReaders, pendingSearch: times[i].pendingSearch, before: start-stamp.start, dispatch: stamp.sentAt-stamp.start,
+           transit: start-stamp.sentAt, server: end-start,
+-          admission: writer-start, business: written-writer, response: end-written, finishOffset: stamp.end-end};
++          admission: writer-start, business: written-writer, response: end-written, finishOffset: stamp.end-end, detail};
+       });
+       // Compute this after the timed run. Distinguish actual read overlap from
+       // slow commits, including on the exact request at the acceptance boundary.
+@@ -109,7 +121,12 @@ export function measureSaveIngress(db: NewsroomDatabase) {
+         }));
+         const previous: Record<string, number> = { 'save-only': 0, incumbent: 0, indexed: 0 };
+         for (const { previous: name = 'none' } of tail) previous[name] = (previous[name] ?? 0) + 1;
+-        return [phase, {n: records.length, slowest: {count: tail.length, meanMs: grouped, previous},
++        const businessPhase = boundary.detail && {
++          atP95: boundary.detail,
++          slowestMean: Object.fromEntries(Object.keys(boundary.detail).map(key => [key,
++            Number((tail.reduce((sum, record) => sum + record.detail![key as keyof BusinessPhase], 0) / tail.length).toFixed(3))])),
++        };
++        return [phase, {n: records.length, slowest: {count: tail.length, meanMs: grouped, previous}, ...(businessPhase ? { businessPhase } : {}),
+           atP95: { total: boundary.total, pendingSearch: boundary.pendingSearch, previous: boundary.previous,
+             stagesMs: Object.fromEntries(stages.map(k => [k, Number(boundary[k].toFixed(3))])) },
+           aboveReference: { limitMs: limit, count: above.length, overlapping: above.filter(r => r.pendingSearch).length },
