@@ -558,6 +558,32 @@ describe("Roster center publication", () => {
 			server.close();
 		}
 	});
+  it("enforces explicitly configured rest and reports qualified coverage without guessing unknown profiles",async()=>{
+    const server=await createTestServer();
+    try{
+      const admin=await loginAgent(server.app,"admin@akhbar.tv");
+      const scope={stationId:"gaza",departmentId:"newsroom"};
+      const row=server.db.getRow("users","usr-3")!;
+      server.db.writeRow("users","usr-3",{...row.d,...scope},row.p,null);
+      const other=server.db.getRow("users","usr-2")!;
+      server.db.writeRow("users","usr-2",{...other.d,...scope},other.p,null);
+      await admin.put("/api/v1/hr/employees/usr-3").set(headers).send({...scope,revision:0,skills:["تصوير"]}).expect(200);
+      const policy={mode:"fixed",workingDays:[0,1,2,3,4,5,6],restDays:[],minCoverage:0,delegateUserIds:[],
+        minRestMinutes:120,minCoverageBySkill:[{shiftId:"MORNING",skill:"تصوير",minimum:1},{shiftId:"MORNING",skill:"مونتاج",minimum:1}]};
+      await admin.put(route+"/policy").set(headers).send({...scope,policy}).expect(200);
+      const shift=(id:string,userId:string,startTime:string,endTime:string)=>({id:[from,scope.departmentId,"MORNING",userId,id].join(":"),date:from,...scope,shift:"MORNING",userId,userName:"Synthetic",assignmentId:id,startTime,endTime,shiftLabel:"مخصصة"});
+      const entries=[shift("hr-rest-a","usr-3","06:00","08:00"),shift("hr-rest-b","usr-3","09:00","11:00")];
+      await admin.put(route+"/draft").set(headers).send({...scope,from,to,revision:0,entries}).expect(200);
+      const invalid=(await admin.get(route).query({...scope,from,to}).expect(200)).body;
+      expect(invalid.conflicts).toContainEqual(expect.objectContaining({kind:"rest"}));
+      expect(invalid.forecast).toBeNull();
+      await admin.post(route+"/publish").set(headers).send({...scope,from,to,revision:1}).expect(409);
+      const ready=[shift("hr-skill-a","usr-3","06:00","14:00"),shift("hr-skill-b","usr-2","06:00","14:00")];
+      await admin.put(route+"/draft").set(headers).send({...scope,from,to,revision:1,entries:ready}).expect(200);
+      const valid=(await admin.get(route).query({...scope,from,to}).expect(200)).body;
+      expect(valid.forecast.periodCoverage).toContainEqual(expect.objectContaining({date:from,shiftId:"MORNING",skills:[expect.objectContaining({skill:"تصوير",minimum:1,confirmed:1,status:"met"}),expect.objectContaining({skill:"مونتاج",minimum:1,confirmed:0,possible:1,status:"unknown"})]}));
+    }finally{server.close();}
+  });
 	it("allows a distinct minimum per configured shift period without changing existing policy defaults", async () => {
 		const server = await createTestServer();
 		try {

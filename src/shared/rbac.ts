@@ -116,10 +116,21 @@ const workLogActions: PermissionDefinition[] = [
     description: 'تصدير إنجازات الموظفين في نطاق المتابعة فقط.',
     category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
 ];
+const hrActions: PermissionDefinition[] = [
+  { code: 'hr.view', nameAr: 'عرض مساحة الموارد البشرية', nameEn: 'View HR workspace', description: 'عرض معلومات الموارد البشرية ضمن المحطات المعيّنة فقط؛ لا يتيح اعتمادًا أو تعديلًا.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'MEDIUM' },
+  { code: 'hr.policy_manage', nameAr: 'تهيئة سياسات الإجازات', nameEn: 'Manage HR leave policies', description: 'تحديد الأنواع والفترات والوحدات ومسار الاعتماد ضمن النطاق.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.balance_view', nameAr: 'عرض أرصدة الإجازات', nameEn: 'View leave balances', description: 'عرض سجل الرصيد ضمن نطاق الموارد البشرية؛ لا يسمح بالتعديل.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.balance_manage', nameAr: 'تعديل أرصدة الإجازات', nameEn: 'Manage leave balances', description: 'إضافة قيود افتتاحية وتسويات موثقة ضمن النطاق.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.approve', nameAr: 'اعتماد الموارد البشرية', nameEn: 'Approve HR requests', description: 'اتخاذ مرحلة اعتماد الموارد البشرية ضمن السياسة، وليس اعتماد المدير أو تعديل الجدول.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.profile_manage', nameAr: 'إدارة ملفات الموظفين', nameEn: 'Manage HR profiles', description: 'إدارة المعلومات المهنية المعتمدة ضمن نطاق الموارد البشرية؛ لا يغيّر الحساب أو الصلاحيات.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.reports_view', nameAr: 'عرض تقارير الموارد البشرية', nameEn: 'View HR reports', description: 'عرض مؤشرات الدوام والإجازات ضمن النطاق دون البيانات الخاصة.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'MEDIUM' },
+  { code: 'hr.reports_export', nameAr: 'تصدير تقارير الموارد البشرية', nameEn: 'Export HR reports', description: 'تصدير المؤشرات المصرح بها دون أسباب الإجازات أو التفاصيل الخاصة.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+];
 const workLogActionCodes = new Set(workLogActions.map(p => p.code));
 export const isWorkLogAccountAction = (code: string) => workLogActionCodes.has(code);
 
 export const ALL_PERMISSIONS: PermissionDefinition[] = [
+  ...hrActions,
   { code: 'announcements.publish', nameAr: 'نشر التعاميم والإعلانات', nameEn: 'Publish Announcements', description: 'نشر تعميم رسمي ومتابعة تأكيد الاطلاع على التعاميم المنشورة بواسطتك', category: 'ADMINISTRATION', categoryNameAr: 'الإدارة والتعاميم', riskLevel: 'HIGH' },
   { code: 'handover.view', nameAr: 'قراءة تسليم الوردية', nameEn: 'View Shift Handover', description: 'قراءة التسليم للقسم أو الوردية المعيّنة والاستلام الصريح', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'LOW' },
   { code: 'handover.publish', nameAr: 'نشر تسليم الوردية', nameEn: 'Publish Shift Handover', description: 'كتابة ونشر تسليم الوردية ضمن القسم المسموح', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'MEDIUM' },
@@ -959,7 +970,7 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     badgeBg: 'bg-purple-50 text-purple-700 border-purple-200',
     badgeText: 'مدير الأخبار',
     isSystemRole: true,
-    permissions: ROLE_PERMISSIONS.filter((p) => !['system.database_manage', AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION, 'media.graphics_approve', 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child', 'workLog.edit_child', 'workLog.return_child'].includes(p.code)).map((p) => p.code),
+    permissions: ROLE_PERMISSIONS.filter((p) => !p.code.startsWith('hr.') && !['system.database_manage', AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION, 'media.graphics_approve', 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child', 'workLog.edit_child', 'workLog.return_child'].includes(p.code)).map((p) => p.code),
   },
   {
     id: 'role-editor',
@@ -1427,7 +1438,7 @@ export interface PermissionDecision {
 
 export const departmentGrantAllowed = (code: string) =>
   !isWorkLogAccountAction(code) && code !== 'workLog.delete_duplicate' && !code.startsWith('users.') && !code.startsWith('system.') &&
-  !code.startsWith('audit.') && code !== 'cards.manage_shared_templates';
+  !code.startsWith('audit.') && !code.startsWith('hr.') && code !== 'cards.manage_shared_templates';
 
 /**
  * Flags that restrict scope instead of granting an action. Their absence means "unrestricted",

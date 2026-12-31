@@ -8,6 +8,8 @@ export type RosterCenterPolicy = {
 	restDays: number[];
 	minCoverage: number;
 	minCoverageByShift?: Record<string, number>;
+	minRestMinutes?: number;
+	minCoverageBySkill?: { shiftId:string; skill:string; minimum:number }[];
 	delegateUserIds: string[];
 };
 export const DEFAULT_ROSTER_CENTER_POLICY: RosterCenterPolicy = {
@@ -33,7 +35,7 @@ export type RosterCenterDraft = RosterCenterWindow & {
 	eventName?: string;
 };
 export type RosterCenterConflict = {
-	kind: "overlap" | "leave" | "existing-plan" | "invalid-member";
+	kind: "overlap" | "leave" | "existing-plan" | "invalid-member" | "rest";
 	entryId: string;
 	otherEntryId?: string;
 	message: string;
@@ -81,8 +83,10 @@ export type RosterCenterCoverageDay = {
 	available: number;
 	minimum: number;
 };
+export type RosterSkillCoverage={skill:string;minimum:number;confirmed:number;possible:number;status:"met"|"gap"|"unknown"};
 export type RosterCenterCoveragePeriod = RosterCenterCoverageDay & {
 	shiftId: string;
+	skills?: RosterSkillCoverage[];
 	label: string;
 	start: string;
 	end: string;

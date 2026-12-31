@@ -48,7 +48,7 @@ function coverageSummary(data: RosterCenterCoverage) {
 }
 export type HrCoverageSummary = ReturnType<typeof coverageSummary>;
 export const hrConflictLabels: Record<RosterCenterConflict['kind'], string> = {
-  overlap: 'مناوبات متداخلة', leave: 'تعارض مع إجازة', 'existing-plan': 'تعارض مع خطة منشورة', 'invalid-member': 'عضو غير مؤهل',
+  rest: 'راحة بين مناوبتين أقل من الحد المهيأ', overlap: 'مناوبات متداخلة', leave: 'تعارض مع إجازة', 'existing-plan': 'تعارض مع خطة منشورة', 'invalid-member': 'عضو غير مؤهل',
 };
 
 export function summarizeHrRoster(data: RosterCenterResponse, scope: HrReportScope, zone: string) {
