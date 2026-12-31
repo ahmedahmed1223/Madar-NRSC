@@ -218,7 +218,7 @@ describe('HR ledger and approval using existing leave records', () => {
     }finally{server.close();}
   });
   it('reuses canonical employee accounts, records explicit professional skills, rejects unrelated station reads, and projects reports without private data', async () => {
-    const { server, owner, manager, hr, other }=await fixture();
+    const { server, owner, manager, hr, other,admin }=await fixture();
     const day='2037-03-05';
     try {
       const employees=(await hr.get(base+'/employees').query(scope).expect(200)).body;
@@ -237,13 +237,22 @@ describe('HR ledger and approval using existing leave records', () => {
       server.db.writeRow('roster','hr-shift-private-qa',{id:'hr-shift-private-qa',date:day,...scope,userId:'usr-3',userName:canonical.fullName,shift:'MORNING'},-1,null);
       const row=(await owner.post(leaves).set(headers).send(at(day)).expect(201)).body;
       const reportQuery={...scope,from:day,to:day};
+      await admin.put('/api/v1/roster-center/policy').set(headers).send({...scope,policy:{mode:'fixed',workingDays:[0,1,2,3,4,5,6],restDays:[],minCoverage:1,delegateUserIds:[]}}).expect(200);
       const before=(await hr.get(base+'/report').query(reportQuery).expect(200)).body;
       expect(before).toMatchObject({plannedShifts:1,actualHours:null,leaves:{pending:1,approved:0}});
       expect(JSON.stringify(before)).not.toContain('PRIVATE-LEAVE-QA');
+      expect(before.staffing.rotations).toContainEqual(expect.objectContaining({userId:'usr-3',shifts:1,hours:8}));
+      expect(before.staffing.rotations).toContainEqual(expect.objectContaining({userId:'usr-2',shifts:null,hours:null}));
+      expect(before.staffing.openPeriods).toBeGreaterThan(0);
+      expect(before.staffing.reserveOffers).toEqual({pending:0,accepted:0});
       await manager.patch(leaves+'/'+row.id).set(headers).send({action:'APPROVE'}).expect(200);
       const after=(await hr.get(base+'/report').query(reportQuery).expect(200)).body;
       expect(after).toMatchObject({plannedShifts:1,actualHours:null,leaves:{pending:0,approved:1},affectedShifts:1});
       expect(JSON.stringify(after)).not.toContain('PRIVATE-LEAVE-QA');
+      expect(after.coverage.find((r:any)=>r.shiftId==='MORNING')).toMatchObject({staffingStatus:'OPEN',gap:1});
+      const unknown=(await hr.get(base+'/report').query({...scope,from:'2037-03-06',to:'2037-03-06'}).expect(200)).body;
+      expect(unknown.staffing.unknownPeriods).toBeGreaterThan(0);
+      expect(unknown.staffing.openPeriods).toBe(0);
       await other.get(base+'/report').query(reportQuery).expect(403);
     } finally { server.close(); }
   });
