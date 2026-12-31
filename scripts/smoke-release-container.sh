@@ -45,7 +45,11 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 10.8.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 10.8.1 ]]; then
+    # Previous live web source; rebuild its exact tag in isolated CI only.
+    pinned_tag="v10.8.0"
+    pinned_commit="2eee9a0d46d7c648d70f776f8de5a825808f3030"
+  elif [[ "$RELEASE_VERSION" == 10.8.0 ]]; then
     pinned_tag="v10.7.0"
     pinned_commit="1024e6c8a811f2ee85720e32a128213fb451b41e"
   elif [[ "$RELEASE_VERSION" == 10.7.0 ]]; then
