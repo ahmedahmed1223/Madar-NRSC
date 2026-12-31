@@ -14,7 +14,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { SimpleMenuEditor } from './SimpleMenuEditor';
 import { canCreateInfographics, canOpenGraphicsControl, graphicsStudioNavigation } from '../media/graphicsStudioNavigation';
 import { StaffAccess } from './StaffAccess';
-import { STAFF_NAV, AUTO_GRAPHICS_NAV, GRAPHICS_CONTROL_NAV, GRAPHICS_STUDIO_NAV, GRAPHICS_ROUTES, NAV_SECTIONS, defaultFolded, sectionOfScreen, type NavSectionId } from '../../shared/navigation';
+import { STAFF_NAV, AUTO_GRAPHICS_NAV, GRAPHICS_CONTROL_NAV, GRAPHICS_STUDIO_NAV, GRAPHICS_ROUTES, NAV_SECTIONS, defaultFolded, isSimpleNavItem, visibleSavedShortcuts, sectionOfScreen, type NavSectionId } from '../../shared/navigation';
 import { useSectionOrder } from '../../hooks/useSectionOrder';
 
 interface NavItem {
@@ -135,8 +135,6 @@ export interface SidebarProps {
     episodes?: number;
   };
 }
-
-const SIMPLE_NAV_ITEMS = new Set(['hr', 'work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'studio-apps', 'media-storage', 'media-archive', 'media-projects', STAFF_NAV, ...GRAPHICS_ROUTES, 'help']);
 
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
@@ -395,14 +393,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const available = navGroups.flatMap(group => group.entries).filter(item => canSeeNav(item.id));
   const visibleGroups = navGroups.filter(group => group.entries.some(item => canSeeNav(item.id)));
   const allowed = new Map(available.map(item => [item.id, item]));
-  const defaultShortcuts = available.filter(item => SIMPLE_NAV_ITEMS.has(item.id)).map(item => item.id);
+  const defaultShortcuts = available.filter(item => isSimpleNavItem(item.id, true)).map(item => item.id);
   const storedShortcuts = Object.hasOwn(shortcutChoices, shortcutKey) ? shortcutChoices[shortcutKey] : (() => {
     try {
       const raw: unknown = JSON.parse(localStorage.getItem(shortcutKey) ?? 'null');
       return Array.isArray(raw) ? [...new Set(raw.filter((id): id is string => typeof id === 'string'))] : null;
     } catch { return null; }
   })();
-  const shortcutIds = storedShortcuts?.filter(id => allowed.has(id)) ?? null;
+  const shortcutIds = visibleSavedShortcuts(storedShortcuts, id => allowed.has(id));
   const editingShortcuts = !!currentUser && simpleNavigation && !isCollapsed && editorKey === shortcutKey;
   const closeShortcuts = () => {
     setEditorKey(null);
@@ -585,7 +583,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           {currentUnpinned && <div role="group" aria-label="الصفحة الحالية" className="border-t border-slate-800 pt-1">{navButton(currentUnpinned)}</div>}
         </> : navGroups.map((group) => {
-          const items = group.entries.filter((item) => canSeeNav(item.id) && (!simpleNavigation || SIMPLE_NAV_ITEMS.has(item.id) || item.id === activeIdentifier));
+          const items = group.entries.filter((item) => simpleNavigation ? isSimpleNavItem(item.id, canSeeNav(item.id), item.id === activeIdentifier) : canSeeNav(item.id));
           if (!items.length) return null;
           // The section of the open screen never hides it.
           const open = simpleNavigation || isCollapsed || !folded.has(group.id) || activeSection === group.id;

@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { NAV_SECTIONS, defaultFolded, mergeSectionOrder, sectionOfScreen, sectionOrderFor } from '../../src/shared/navigation';
+import { NAV_SECTIONS, defaultFolded, isSimpleNavItem, visibleSavedShortcuts, mergeSectionOrder, sectionOfScreen, sectionOrderFor } from '../../src/shared/navigation';
 import { ASSIGNABLE_SCREENS } from '../../src/shared/screens';
 import { QUICK_SCREENS } from '../../src/shared/commandPalette';
 
 describe('navigation rail', () => {
+  it('offers standard shortcuts for authorized HR and work-log supervisors without exposing denied pages', () => {
+    expect(isSimpleNavItem('hr', true)).toBe(true);
+    expect(isSimpleNavItem('work-log-reports', true)).toBe(true);
+    expect(isSimpleNavItem('work-log-reports', false, true)).toBe(false);
+    expect(isSimpleNavItem('hr', false, true)).toBe(false);
+    expect(visibleSavedShortcuts(['tasks','hr','work-log-reports'],id => id !== 'hr')).toEqual(['tasks','work-log-reports']);
+    expect(visibleSavedShortcuts(['tasks'],() => true)).toEqual(['tasks']);
+    expect(visibleSavedShortcuts(null,() => true)).toBeNull();
+  });
   it('puts «عملي» first for everyone and administration last for staff', () => {
     expect(sectionOrderFor({ role: 'REPORTER' })).toEqual(['work', 'newsroom', 'programs', 'resources', 'graphics', 'air', 'admin', 'archive', 'system', 'help']);
     expect(sectionOrderFor({ role: 'DIRECTOR' })).toEqual(['work', 'air', 'programs', 'newsroom', 'resources', 'graphics', 'admin', 'archive', 'system', 'help']);

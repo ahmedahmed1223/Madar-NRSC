@@ -15,6 +15,17 @@ export const STAFF_NAV = 'reports/availability';
 export const AUTO_GRAPHICS_NAV = 'media/auto-graphics';
 export const GRAPHICS_ROUTES = [GRAPHICS_STUDIO_NAV, GRAPHICS_CONTROL_NAV, AUTO_GRAPHICS_NAV] as const;
 
+// The standard simple menu exposes work and its delegated supervision routes;
+// the caller's existing permission check always takes precedence.
+const SIMPLE_NAV_ITEMS = new Set(['hr', 'work-log', 'work-log-reports', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'studio-apps', 'media-storage', 'media-archive', 'media-projects', STAFF_NAV, ...GRAPHICS_ROUTES, 'help']);
+export function isSimpleNavItem(id: string, allowed: boolean, active = false): boolean {
+  return allowed && (active || SIMPLE_NAV_ITEMS.has(id));
+}
+export function visibleSavedShortcuts(saved: string[] | null, canOpen: (id: string) => boolean): string[] | null {
+  return saved?.filter(canOpen) ?? null;
+}
+
+
 export interface NavSection {
   id: NavSectionId;
   label: string;
