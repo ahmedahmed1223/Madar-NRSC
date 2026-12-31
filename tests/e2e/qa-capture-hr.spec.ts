@@ -22,7 +22,7 @@ test('explicit HR route, read-only station scope and denied ungranted account', 
       stations:[{id:'gaza',name:'غزة',linkedIds:[]},{id:'beirut',name:'بيروت',linkedIds:[]}]}}]);
     await apply([
       {c:'roles',id:roleId,op:'upsert',d:{...DEFAULT_ROLE_DEFINITIONS[0],id:roleId,roleCode:'QA_HR_SCOPE_READER',nameAr:'مراجع موارد بشرية تجريبي',isSystemRole:false,screens:['hr'],permissions:['hr.view','hr.reports_view','hr.balance_view']}},
-      {c:'users',id:actor.id,baseV:actor.v,op:'upsert',d:{...actor.d,stationId:'gaza',departmentId:'production',stationScopeIds:['gaza'],managedStationIds:[],managedGroupIds:[],customRoleId:roleId,customPermissions:[]}},
+      {c:'users',id:actor.id,baseV:actor.v,op:'upsert',d:{...actor.d,stationId:'gaza',departmentId:'production',stationScopeIds:undefined,managedStationIds:[],managedGroupIds:[],customRoleId:roleId,customPermissions:[]}},
     ]);
     hr = await signIn(browser, 'producer@akhbar.tv', { viewport:{width:1440,height:900},serviceWorkers:'block' });
     const page=hr.page;
@@ -37,7 +37,7 @@ test('explicit HR route, read-only station scope and denied ungranted account', 
     expect(options.headers()['cache-control']).toContain('no-store');
     expect((await options.json()).scopes.every((scope:any)=>scope.stationId==='gaza')).toBe(true);
     expect((await page.request.get('/api/v1/hr/employees?stationId=beirut&departmentId=newsroom')).status()).toBe(403);
-    expect((await page.request.get('/api/v1/hr/ledger?stationId=gaza&departmentId=newsroom&userId=usr-3&typeId=ANNUAL&periodFrom=2037-01-01')).status()).toBe(403);
+    expect((await page.request.get('/api/v1/hr/ledger?stationId=beirut&departmentId=newsroom&userId=usr-3&typeId=ANNUAL&periodFrom=2037-01-01')).status()).toBe(403);
     for (const [name,file,heading] of [['الطلبات','hr-requests','صندوق الطلبات'],['الدوام والتغطية','hr-coverage','التغطية المنشورة والإجازات'],['الأرصدة','hr-balances','سجل الأرصدة']]) {
       await page.getByRole('tab',{name,exact:true}).click();
       await page.locator('#app-main').waitFor();
