@@ -163,3 +163,8 @@ it('keeps the production center route independent from subject identifiers',()=>
   expect(parsePath('/production-center')).toEqual({view:'production-center',id:null});
   expect(routeToPath({nav:'production-center'})).toBe('/production-center');
 });
+
+it('round trips work project addresses without confusing them with media projects',()=>{
+ expect(parsePath('/work-projects/project-example')).toEqual({view:'work-projects',id:'project-example'});
+ expect(routeToPath({nav:'work-projects',focusId:'project-example'})).toBe('/work-projects/project-example');
+});

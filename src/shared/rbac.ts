@@ -482,6 +482,8 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'MEDIUM',
   },
   ...workLogActions,
+  { code:'projects.view',nameAr:'عرض مشاريع العمل',nameEn:'View work projects',description:'عرض مشاريع العضوية والإشراف فقط.',category:'TASKS',categoryNameAr:'مشاريع العمل',riskLevel:'LOW' },
+  { code:'projects.manage',nameAr:'إدارة مشاريع العمل',nameEn:'Manage work projects',description:'إنشاء وتعديل وأرشفة المشاريع؛ لا يمنح صلاحيات للمصادر.',category:'TASKS',categoryNameAr:'مشاريع العمل',riskLevel:'MEDIUM' },
   // Unlike legacy account overrides, deletion requires an explicit role or account grant.
   { code: 'workLog.delete_duplicate', nameAr: 'حذف الإنجازات المكررة', nameEn: 'Delete duplicate work logs',
     description: 'حذف إنجاز مكرّر غير معتمد ضمن نطاق الإشراف بعد تحديد الأصل وتوثيق السبب في سجل التدقيق.',

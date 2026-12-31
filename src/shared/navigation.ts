@@ -17,7 +17,7 @@ export const GRAPHICS_ROUTES = [GRAPHICS_STUDIO_NAV, GRAPHICS_CONTROL_NAV, AUTO_
 
 // The standard simple menu exposes work and its delegated supervision routes;
 // the caller's existing permission check always takes precedence.
-const SIMPLE_NAV_ITEMS = new Set(['hr', 'production-center', 'work-log', 'work-log-reports', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'studio-apps', 'media-storage', 'media-archive', 'media-projects', STAFF_NAV, ...GRAPHICS_ROUTES, 'help']);
+const SIMPLE_NAV_ITEMS = new Set(['hr', 'work-projects', 'production-center', 'work-log', 'work-log-reports', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'studio-apps', 'media-storage', 'media-archive', 'media-projects', STAFF_NAV, ...GRAPHICS_ROUTES, 'help']);
 export function isSimpleNavItem(id: string, allowed: boolean, active = false): boolean {
   return allowed && (active || SIMPLE_NAV_ITEMS.has(id));
 }
@@ -34,7 +34,7 @@ export interface NavSection {
 }
 
 export const NAV_SECTIONS: Record<NavSectionId, NavSection> = {
-  work: { id: 'work', label: 'عملي', items: ['work-log', 'work-focus', 'work-calendar', 'my-roster', 'production-center', 'messages', 'tasks', 'personal-tasks', 'cards', 'requests', 'personal-notes', 'announcements'] },
+  work: { id: 'work', label: 'عملي', items: ['work-log', 'work-focus', 'work-calendar', 'my-roster', 'production-center', 'work-projects', 'messages', 'tasks', 'personal-tasks', 'cards', 'requests', 'personal-notes', 'announcements'] },
   newsroom: { id: 'newsroom', label: 'غرفة الأخبار', items: ['news-preparation', 'news', 'wires', 'monitor-room', 'breaking', 'bulletins', 'stories', 'diary'] },
   programs: { id: 'programs', label: 'البرامج', items: ['programmes-preparation', 'episodes', 'programs', 'calendar', 'guests'] },
   air: { id: 'air', label: 'الهواء والاستديو', items: ['on-air', 'studio-screen', 'prompter-control', 'studio-apps', 'wallboard'] },

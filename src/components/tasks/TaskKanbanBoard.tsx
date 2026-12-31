@@ -11,9 +11,12 @@ import { TASK_BOARD_COLUMNS } from '../../services/taskBoard';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { priorityLabel, statusLabel } from '../../shared/labels';
 import { isTaskClosed, normalizeTaskStatus, taskOverdueMs } from '../../shared/taskWorkflow';
+import type { ProjectColumn } from '../../shared/workProjects';
 import type { EditorialTask, TaskStatus } from '../../types';
 
 interface TaskKanbanBoardProps {
+  projectColumns?: ProjectColumn[];
+  bounded?: boolean;
   tasks: EditorialTask[];
   filteredTasks: EditorialTask[];
   focusId?: string | null;
@@ -38,6 +41,7 @@ interface TaskKanbanBoardProps {
 }
 
 export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
+  projectColumns,bounded=false,
   tasks,
   filteredTasks,
   focusId,
@@ -63,7 +67,7 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
   // Each kanban column draws a page at a time: years of finished tasks would otherwise fill the board.
   const [columnLimits, setColumnLimits] = useState<Record<string, number>>({});
   const columnLimit = (status: string) => columnLimits[status] ?? 30;
-  const columns = TASK_BOARD_COLUMNS;
+  const columns = projectColumns ? projectColumns.map(column=>({...TASK_BOARD_COLUMNS.find(c=>c.status===column.status)!,label:column.label})) : TASK_BOARD_COLUMNS;
   const isFinished = (s: TaskStatus) => isTaskClosed(s);
   const focusRing = (id: string) => (focusId === id ? 'ring-2 ring-blue-500 ring-offset-2' : '');
 
@@ -211,11 +215,12 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
               <div className="space-y-3 flex-1 overflow-y-auto">
                 {colTasks.slice(0, columnLimit(col.status)).map((t) => renderCard(t, col.status))}
                 <ShowMore
-                  remaining={Math.max(0, colTasks.length - columnLimit(col.status)) + (searchQuery.trim()
+                  remaining={Math.max(0, colTasks.length - columnLimit(col.status)) + (bounded ? 0 : searchQuery.trim()
                     ? Number(dataStore.collectionSearchHasMore('tasks', searchQuery))
                     : Number(dataStore.collectionHasMore('tasks')))}
                   onMore={() => {
                     setColumnLimits((c) => ({ ...c, [col.status]: columnLimit(col.status) + 30 }));
+                    if (bounded) return;
                     if (searchQuery.trim()) void dataStore.loadMoreSearchCollection('tasks', searchQuery);
                     else void dataStore.loadMoreCollection('tasks');
                   }}
@@ -256,11 +261,12 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
                   {colTasks.length === 0 && <p className="text-2xs text-slate-500 py-2">لا توجد مهام ملغاة.</p>}
                   {colTasks.slice(0, columnLimit(col.status)).map((t) => renderCard(t, col.status))}
                   <ShowMore
-                    remaining={Math.max(0, colTasks.length - columnLimit(col.status)) + (searchQuery.trim()
+                    remaining={Math.max(0, colTasks.length - columnLimit(col.status)) + (bounded ? 0 : searchQuery.trim()
                       ? Number(dataStore.collectionSearchHasMore('tasks', searchQuery))
                       : Number(dataStore.collectionHasMore('tasks')))}
                     onMore={() => {
                       setColumnLimits((c) => ({ ...c, [col.status]: columnLimit(col.status) + 30 }));
+                      if (bounded) return;
                       if (searchQuery.trim()) void dataStore.loadMoreSearchCollection('tasks', searchQuery);
                       else void dataStore.loadMoreCollection('tasks');
                     }}

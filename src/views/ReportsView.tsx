@@ -221,6 +221,7 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
           <Icon size={16} className="shrink-0" aria-hidden="true" /><span className="min-w-0">{label}</span>
         </button>)}
       {canExport && (!allSections||!searchReport) && <div role="group" aria-label="تقارير مرتبطة" className="report-links">
+        {RbacService.canOpenScreen(currentUser,'work-projects')&&<button type="button" className={buttonClass+' border-slate-200 bg-white text-slate-700'} onClick={()=>navigateTo.emit('/work-projects')}>محفظة المشاريع</button>}
         {RbacService.canOpenScreen(currentUser, 'roster') && <button type="button" className={buttonClass + ' border-slate-200 bg-white text-slate-700 hover:bg-slate-50'} onClick={() => navigateTo.emit('/roster')}><Calendar size={16} className="shrink-0" aria-hidden="true"/>جدول الدوام والتغطية</button>}
         {!isClassic && RbacService.canOpenScreen(currentUser, 'workload') && <button type="button" className={buttonClass + ' border-slate-200 bg-white text-slate-700 hover:bg-slate-50'} onClick={() => navigateTo.emit('/workload')}><Scale size={16} className="shrink-0" aria-hidden="true"/>أعباء العمل والأداء</button>}
       </div>}
