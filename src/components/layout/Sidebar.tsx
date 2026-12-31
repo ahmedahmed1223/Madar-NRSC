@@ -314,6 +314,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     bookings: { id: 'bookings', label: 'حجز الموارد', icon: CalendarRange, badge: null },
     'my-roster': { id: 'my-roster', label: 'جدول دوامي', icon: CalendarClock, badge: null },
     roster: { id: 'roster', label: 'جدول الدوام', icon: CalendarClock, badge: null },
+    hr: { id: 'hr', label: 'الموارد البشرية', icon: Users, badge: null },
     'work-focus': { id: 'work-focus', label: 'المحددات', icon: Target, badge: null },
     'work-log': { id: 'work-log', label: 'سجل العمل', icon: NotebookPen, badge: null },
     'work-log-settings': { id: 'work-log-settings', label: 'الإعدادات', icon: NotebookPen, badge: null },

@@ -237,6 +237,7 @@ const TITLES: Record<string, string> = {
   'episode-workspace': 'مساحة عمل الحلقة',
   calendar: 'جدول البث',
   'work-calendar': 'تقويم العمل',
+  hr: 'الموارد البشرية',
   guests: 'الضيوف',
   'on-air': 'وضع الهواء',
   'studio-screen': 'شاشة الاستديو',

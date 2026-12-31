@@ -17,7 +17,7 @@ export const SCREEN_GROUPS: { label: string; navs: string[] }[] = [
   { label: 'الهواء والاستديو', navs: ['on-air', 'studio-screen'] },
   { label: 'الوسائط', navs: ['media'] },
   { label: 'الفريق', navs: ['messages', 'cards', 'requests', 'tasks', 'bookings', 'roster', 'announcements'] },
-  { label: 'الإدارة', navs: ['workload', 'reports', 'audit', 'users', 'settings'] },
+  { label: 'الإدارة', navs: ['workload', 'hr', 'reports', 'audit', 'users', 'settings'] },
 ];
 
 export const ASSIGNABLE_SCREENS: string[] = SCREEN_GROUPS.flatMap((g) => g.navs);
@@ -57,6 +57,7 @@ const ADMIN_DIAGNOSTIC_SCREENS = new Set(['tests', 'database']);
 
 /** Whether a user opens a screen: the permission the screen needs, and their role's screen list. */
 export function canOpenScreen(nav: string, role: Pick<RoleDefinition, 'screens'> | undefined, can: (permission: string) => boolean, isSuperAdmin = false): boolean {
+  if (nav === 'hr' && assignedWorkOnly(can)) return false;
   if (ADMIN_DIAGNOSTIC_SCREENS.has(nav)) {
     return isSuperAdmin || can('system.database_manage');
   }

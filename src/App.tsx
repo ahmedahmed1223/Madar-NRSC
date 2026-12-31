@@ -59,7 +59,7 @@ import { Topbar } from './components/layout/Topbar';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 
-import { DashboardView, WiresView, MonitorRoomView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
+import { DashboardView, WiresView, MonitorRoomView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, HrWorkspaceView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
 import { CgNewsroomView, PreparationStudioView, PrompterView, StudioAppsView, WorkFocusView, WorkLogView } from './components/layout/appViews';
 import { isSettingsSection, type SettingsSection } from './shared/settingsNavigation';
 
@@ -1899,6 +1899,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               />
             )}
 
+            {activeNav === 'hr' && <HrWorkspaceView key={currentUser.id} currentUser={currentUser} />}
             {activeNav === 'work-calendar' && <WorkCalendarView currentUser={currentUser} onNavigate={openLink} />}
             {activeNav === 'work-focus' && <WorkFocusView key={currentUser.id} focusId={focusId} onNavigate={openLink}
               canCreateTask={RbacService.canOpenScreen(currentUser, 'tasks') && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser))}

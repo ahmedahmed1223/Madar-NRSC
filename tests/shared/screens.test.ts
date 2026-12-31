@@ -20,6 +20,13 @@ describe('active screen collection refreshes', () => {
 });
 
 describe('screens a role opens', () => {
+  it('offers HR only with an explicit right and matching role screen', () => {
+    expect(ASSIGNABLE_SCREENS).toContain('hr');
+    expect(canOpenScreen('hr', { screens: ['hr'] }, p => p === 'hr.view')).toBe(true);
+    expect(canOpenScreen('hr', { screens: ['hr'] }, () => false)).toBe(false);
+    expect(canOpenScreen('hr', { screens: ['reports'] }, p => p === 'hr.view')).toBe(false);
+    for (const r of DEFAULT_ROLE_DEFINITIONS.filter(r => r.roleCode !== 'SUPER_ADMIN')) expect(canOpenScreen('hr', r, p => r.permissions.includes(p))).toBe(false);
+  });
   it('opens everything when the role has no list, and only its list otherwise', () => {
     expect(roleOpensScreen(undefined, 'users')).toBe(true);
     expect(roleOpensScreen({}, 'episodes')).toBe(true);

@@ -29,7 +29,7 @@ export const NAV_SECTIONS: Record<NavSectionId, NavSection> = {
   air: { id: 'air', label: 'الهواء والاستديو', items: ['on-air', 'studio-screen', 'prompter-control', 'studio-apps', 'wallboard'] },
   resources: { id: 'resources', label: 'الوسائط والموارد', items: ['media', 'media-storage', 'media-archive', 'media-projects', 'bookings'] },
   graphics: { id: 'graphics', label: 'جرافيك مدار', items: [] },
-  admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['work-log-reports', 'workload', 'roster', 'reports'] },
+  admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['work-log-reports', 'workload', 'roster', 'hr', 'reports'] },
   archive: { id: 'archive', label: 'الاستعادة', items: ['trash'] },
   system: { id: 'system', label: 'إدارة النظام', items: ['settings', 'work-log-settings', 'users', 'audit', 'tests'] },
   help: { id: 'help', label: 'المساعدة', items: ['help', 'guide', 'whats-new'] },

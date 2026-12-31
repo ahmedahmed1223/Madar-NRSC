@@ -50,7 +50,8 @@ describe('static Arabic copy in the production bundle', () => {
       .toEqual(['📰 التغطية الأولى', 'عربي ~A English']);
     expect(transform(source)).toBe(result);
     expect(transform(result)).toBeUndefined();
-    for (const path of ['server/news.ts', 'services/api.ts', 'components/onair/Control.tsx', 'components/auth/Login.tsx']) {
+    for (const path of ['shared/taskTemplateLibrary.ts', 'shared/workflowTemplateLibrary.ts', 'shared/qualityReports.ts', 'services/documents/userUsageDocument.ts']) expect(transform(source, '/repo/src/' + path)).toBe(result);
+    for (const path of ['shared/rbac.ts', 'server/news.ts', 'services/api.ts', 'components/onair/Control.tsx', 'components/auth/Login.tsx']) {
       expect(transform(source, '/repo/src/' + path)).toBeUndefined();
     }
   });

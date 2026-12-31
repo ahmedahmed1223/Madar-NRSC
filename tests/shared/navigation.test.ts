@@ -49,7 +49,7 @@ describe('navigation rail', () => {
     expect(sectionOfScreen('users')).toBe('system');
     expect(sectionOfScreen('audit')).toBe('system');
     expect(sectionOfScreen('tests')).toBe('system');
-    expect(NAV_SECTIONS.admin.items).toEqual(['work-log-reports', 'workload', 'roster', 'reports']);
+    expect(NAV_SECTIONS.admin.items).toEqual(['work-log-reports', 'workload', 'roster', 'hr', 'reports']);
     expect(sectionOfScreen('trash')).toBe('archive');
     expect(sectionOrderFor({ role: 'ADMIN' }).slice(-3)).toEqual(['archive', 'system', 'help']);
     expect(sectionOfScreen('dashboard')).toBeUndefined();

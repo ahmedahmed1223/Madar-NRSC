@@ -105,6 +105,7 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'bookings', label: 'حجز الموارد' },
   { nav: 'my-roster', label: 'جدول دوامي', keywords: 'عملي ساعات دوام مناوباتي وردياتي' },
   { nav: 'roster', label: 'جدول الدوام', keywords: 'المناوبات الورديات' },
+  { nav: 'hr', label: 'الموارد البشرية', keywords: 'الموظفون الإجازات الأرصدة التغطية', permission: 'hr.view' },
   { nav: 'work-focus', label: 'المحددات', keywords: 'محدد أهداف أولويات خطة عمل' },
   { nav: 'work-log', label: 'سجل العمل', permission: 'tasks.view', keywords: 'إنجاز تسجيل يومي' },
   { nav: 'work-log-reports', label: 'متابعة سجل العمل', permission: 'tasks.view', keywords: 'إحصائيات إنجاز تقارير الأقسام' },
