@@ -60,6 +60,28 @@ it('keeps opt-in administrative requests private, independently reviewed, and di
  await reviewer.post(endpoint+'/'+pending.id+'/review').send({version:returned.version,decision:'APPROVED',reason:'نسخة قديمة'}).expect(409);
  const rejected=(await reviewer.post(endpoint+'/'+pending.id+'/review').send({version:revised.version,decision:'REJECTED',reason:'سبب خاص'}).expect(200)).body.item;
  expect(rejected.review.state).toBe('REJECTED');await reviewer.post(endpoint+'/'+pending.id+'/dispatch').send({version:rejected.version,recipientId:'usr-7',brief:'موجز'}).expect(409);
+ // Optional existing department queue: one canonical unassigned task, claimed by one eligible colleague.
+ const poolRequest=(await owner.post(endpoint).send({...body,id:'admin-private-pool'}).expect(200)).body.item;
+ const poolApproved=(await reviewer.post(endpoint+'/'+poolRequest.id+'/review').send({version:poolRequest.version,decision:'APPROVED',reason:'تمت المراجعة'}).expect(200)).body.item;
+ const poolDispatch={version:poolApproved.version,departmentId:'montage',brief:'تنسيق الموعد مع الفريق'};
+ await reviewer.post(endpoint+'/'+poolRequest.id+'/dispatch').send(poolDispatch).expect(403);
+ const poolSettings=db.getRow('settings','singleton')!;db.writeRow('settings','singleton',{...poolSettings.d,taskWorkflow:{...poolSettings.d.taskWorkflow,allowSelfClaim:true}},poolSettings.p,null);
+ await reviewer.post(endpoint+'/'+poolRequest.id+'/dispatch').send({...poolDispatch,departmentId:'not-real'}).expect(403);
+ await reviewer.post(endpoint+'/'+poolRequest.id+'/dispatch').send({...poolDispatch,departmentId:'quality'}).expect(403);
+ await reviewer.post(endpoint+'/'+poolRequest.id+'/dispatch').send({...poolDispatch,recipientId:'usr-7'}).expect(400);
+ const pooled=(await reviewer.post(endpoint+'/'+poolRequest.id+'/dispatch').send(poolDispatch).expect(200)).body.item;
+ expect(pooled.dispatchKind).toBe('DEPARTMENT');
+ await reviewer.post(endpoint+'/'+poolRequest.id+'/dispatch').send({version:poolApproved.version,recipientId:'usr-7',brief:poolDispatch.brief}).expect(409);
+ expect((await reviewer.post(endpoint+'/'+poolRequest.id+'/dispatch').send(poolDispatch).expect(200)).body.item.taskId).toBe(pooled.taskId);
+ const poolTask=db.getRow('tasks',pooled.taskId)!;
+ expect(poolTask.d).toMatchObject({status:'TODO',departmentId:'montage',stationId:'gaza',description:poolDispatch.brief});expect(poolTask.d.assigneeId).toBeUndefined();
+ const local=await loginAgent(app,'media@akhbar.tv'),crossStation=await loginAgent(app,'reporter@akhbar.tv');
+ const claim=(a:typeof local,userId:string,baseV=poolTask.v)=>a.post('/api/v1/data/sync').set('X-NRCS-Client','web').send({ops:[{c:'tasks',op:'upsert',id:poolTask.id,d:{...poolTask.d,assigneeId:userId},baseV}]});
+ expect((await claim(crossStation,'usr-6')).body.results[0].ok).toBe(false);
+ expect((await claim(owner,'usr-3')).body.results[0].ok).toBe(false);
+ expect((await claim(local,'usr-7')).body.results[0].ok).toBe(true);expect(db.getRow('tasks',poolTask.id)?.d.assigneeId).toBe('usr-7');
+ expect((await claim(crossStation,'usr-6')).body.results[0].ok).toBe(false);
+ expect(db.listCollection('tasks').filter(r=>r.id===poolTask.id)).toHaveLength(1);
  await reviewer.post(endpoint+'/categories').send({id:'visit',name:'زيارة اجتماعية',stationId:'gaza',departmentId:'administration',reviewerId:'usr-1',enabled:false}).expect(200);
  expect((await reviewer.get(endpoint).expect(200)).body.items).toEqual([]);
  // A named non-admin reviewer is governed by current role permissions, not its stored name.

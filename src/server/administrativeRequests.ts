@@ -23,8 +23,9 @@ type Category=z.infer<typeof category>;
 const categoriesSchema=z.array(category).max(50).refine(items=>new Set(items.map(c=>c.id)).size===items.length);
 const input=z.object({id,categoryId:id,details:z.string().trim().min(1).max(4000)}).strict();
 const reviewInput=z.object({version:z.number().int().positive(),decision:z.enum(['APPROVED','RETURNED','REJECTED']),reason:z.string().trim().min(1).max(1000)}).strict();
-const dispatchInput=z.object({version:z.number().int().positive(),recipientId:id,brief:z.string().trim().min(1).max(1000)}).strict();
-const reviewRecord=z.object({categoryId:id,categoryName:z.string().max(80),reviewerId:id,state:z.enum(['PENDING','RETURNED','REJECTED','APPROVED']),reason:z.string().max(1000).optional(),history:z.array(z.object({state:z.enum(['PENDING','RETURNED','REJECTED','APPROVED','DISPATCHED']),at:z.string().datetime(),by:id,reason:z.string().max(1000).optional()}).strict()).min(1).max(34),taskId:id.optional(),dispatchFingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict();
+const dispatchBase=z.object({version:z.number().int().positive(),brief:z.string().trim().min(1).max(1000)});
+const dispatchInput=z.union([dispatchBase.extend({recipientId:id}).strict(),dispatchBase.extend({departmentId:id}).strict()]);
+const reviewRecord=z.object({categoryId:id,categoryName:z.string().max(80),reviewerId:id,state:z.enum(['PENDING','RETURNED','REJECTED','APPROVED']),reason:z.string().max(1000).optional(),history:z.array(z.object({state:z.enum(['PENDING','RETURNED','REJECTED','APPROVED','DISPATCHED']),at:z.string().datetime(),by:id,reason:z.string().max(1000).optional()}).strict()).min(1).max(34),taskId:id.optional(),dispatchKind:z.enum(['PERSON','DEPARTMENT']).optional(),dispatchFingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict();
 const revisionInput=z.object({version:z.number().int().positive(),details:z.string().trim().min(1).max(4000)}).strict();
 const key=randomBytes(32);
 function seal(value:unknown){const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);const bytes=Buffer.concat([cipher.update(JSON.stringify(value)),cipher.final()]);return Buffer.concat([iv,cipher.getAuthTag(),bytes]).toString('base64url');}
@@ -58,7 +59,7 @@ export function administrativeRequestsRouter(db:NewsroomDatabase,sync:SyncServic
    return {id:row.id,version:row.v,categoryId:adminReview.categoryId,categoryName:adminReview.categoryName,stationId:row.d.stationId,departmentId:row.d.departmentId,details,requesterName,createdAt,updatedAt,
      review:{state:adminReview.state,reason:adminReview.reason,history:adminReview.history},mayReview:mayReview(auth,row),mayEdit:row.d.requesterId===auth.user.id&&adminReview.state==='RETURNED'&&!!categoryFor(row)&&eligible(categoryFor(row)!),
      mayDispatch:mayReview(auth,row)&&auth.can('tasks.create_assign')&&moduleAllowed(auth,'tasks',row.d.stationId)&&adminReview.state==='APPROVED'&&!adminReview.taskId,
-     dispatched:!!adminReview.taskId,taskId:visibleTask?task.id:undefined,taskStatus:visibleTask?task.d.status:undefined};
+     dispatched:!!adminReview.taskId,dispatchKind:adminReview.dispatchKind,taskId:visibleTask?task.id:undefined,taskStatus:visibleTask?task.d.status:undefined};
  };
  const audit=(auth:AuthContext,rowId:string,action:string)=>recordAuditEntry(db,auth.user,'ADMINISTRATIVE_REQUEST_'+action,'ADMINISTRATIVE_REQUEST',rowId,'INFO','تحديث حالة طلب إداري');
  const notify=(userId:string)=>writeNotification(db,{userId,title:'تحديث طلب إداري',message:'راجع تبويب الطلبات الإدارية في النظام.',linkUrl:'/requests',category:'request',inAppOnly:true});
@@ -120,17 +121,24 @@ export function administrativeRequestsRouter(db:NewsroomDatabase,sync:SyncServic
  router.post('/:id/dispatch',wrap((auth,req)=>{
    const parsed=dispatchInput.safeParse(req.body);if(!parsed.success)return reject(400,'اختر المنفذ وأدخل موجزًا مستقلاً');const row=load(auth,req.params.id),r=row.d.adminReview,v=parsed.data;
    if(!mayReview(auth,row)||!auth.can('tasks.create_assign')||!moduleAllowed(auth,'tasks',row.d.stationId))return reject(403);
-   const fingerprint=digest(JSON.stringify([v.recipientId,v.brief]));
+   const pool='departmentId' in v, recipientId='recipientId' in v?v.recipientId:undefined;
+   const fingerprint=digest(JSON.stringify(pool?['department',v.departmentId,v.brief]:[recipientId,v.brief]));
    if(r.taskId){if(r.dispatchFingerprint===fingerprint)return {item:safeItem(auth,row)};return reject(409,'سبق إحالة هذا الطلب');}
    if(r.state!=='APPROVED'||row.v!==v.version)return reject(409,'يجب اعتماد الطلب والنسخة الحالية أولًا');
    if(v.brief===row.d.details||row.d.details.length>=20&&v.brief.includes(row.d.details))return reject(400,'اكتب موجز التنفيذ دون نسخ التفاصيل الخاصة');
-   const member=db.getRow('users',v.recipientId)?.d,s=settings(),dept=member&&departmentIdOf(member,departmentsOf(s));
-   if(!member||member.isActive===false||member.deletedAt||member.stationId!==row.d.stationId||assignmentScope(auth.user,s).errorFor(member)||!dept||!departmentsAtStation(row.d.stationId,departmentsOf(s)).some(d=>d.id===dept&&!d.archived))return reject(403);
-   const recipient=buildAuthContext(db,member,'administrative-assignee');if(!recipient.can('tasks.view')||!moduleAllowed(recipient,'tasks',row.d.stationId)||!canOpenScreen('tasks',findUserRole(member,recipient.roles),recipient.can,member.role==='SUPER_ADMIN'))return reject(403);
+   const s=settings(),departments=departmentsOf(s),scope=assignmentScope(auth.user,s),member=recipientId&&db.getRow('users',recipientId)?.d;
+   const dept=pool?v.departmentId:member&&departmentIdOf(member,departments);
+   if(!dept||!departmentsAtStation(row.d.stationId,departments).some(d=>d.id===dept&&!d.archived))return reject(403);
+   const eligibleMember=(candidate:any)=>{
+     if(!candidate||candidate.isActive===false||candidate.deletedAt||candidate.stationId!==row.d.stationId||scope.errorFor(candidate)||departmentIdOf(candidate,departments)!==dept)return false;
+     const recipient=buildAuthContext(db,candidate,'administrative-assignee');return recipient.can('tasks.view')&&moduleAllowed(recipient,'tasks',row.d.stationId)&&
+       canOpenScreen('tasks',findUserRole(candidate,recipient.roles),recipient.can,candidate.role==='SUPER_ADMIN')&&(!pool||!assignedWorkOnly(recipient.can));
+   };
+   if(pool?(!s?.taskWorkflow?.allowSelfClaim||!db.listCollection('users').some(({d})=>eligibleMember(d))):!eligibleMember(member))return reject(403,'لا يوجد مستلم مؤهل ضمن النطاق الحالي أو أن قائمة الاستلام معطلة');
    const taskId='req-task-'+digest(row.id);if(db.getRow('tasks',taskId,true))return reject(409,'معرّف التكليف مستخدم');
-   const result=sync.applyAdministrativeTask(auth,{c:'tasks',id:taskId,op:'upsert',d:{id:taskId,title:'تكليف إداري',description:v.brief,assigneeId:member.id,stationId:row.d.stationId,departmentId:dept,status:'TODO',priority:'NORMAL'}},req.ip);
+   const result=sync.applyAdministrativeTask(auth,{c:'tasks',id:taskId,op:'upsert',d:{id:taskId,title:'تكليف إداري',description:v.brief,...(member?{assigneeId:member.id}:{}),stationId:row.d.stationId,departmentId:dept,status:'TODO',priority:'NORMAL'}},req.ip);
    if(result.ok===false)return reject(result.code==='FORBIDDEN'?403:409,'تعذر إنشاء التكليف ضمن الصلاحيات الحالية');
-   const at=new Date().toISOString(),updated=db.writeRow('requests',row.id,{...row.d,updatedAt:at,adminReview:{...r,taskId,dispatchFingerprint:fingerprint,history:[...r.history,{state:'DISPATCHED',at,by:auth.user.id}]}},row.p,auth.user.id);
+   const at=new Date().toISOString(),updated=db.writeRow('requests',row.id,{...row.d,updatedAt:at,adminReview:{...r,taskId,dispatchKind:pool?'DEPARTMENT':'PERSON',dispatchFingerprint:fingerprint,history:[...r.history,{state:'DISPATCHED',at,by:auth.user.id}]}},row.p,auth.user.id);
    audit(auth,row.id,'DISPATCH');notify(row.d.requesterId);return {item:safeItem(auth,updated)};
  },true));
  return router;
