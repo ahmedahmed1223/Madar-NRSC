@@ -75,3 +75,18 @@ it('updates the signed-in manager when the role or account switch changes', asyn
     expect(await granted()).toBe(true);
   } finally { close(); }
 });
+
+it('gates duplicate recycle viewing and restoration independently of deletion and legacy implied actions',()=>{
+  const view='workLog.view_duplicate_trash',restore='workLog.restore_duplicate';
+  for(const permission of [view,restore]){
+    expect(ROLE_PERMISSIONS.filter(item=>item.code===permission)).toHaveLength(1);
+    expect(permissionListError([permission],true)).toBeTruthy();
+    expect(roles.filter(role=>role.permissions.includes(permission)).map(r=>r.roleCode).sort()).toEqual(['ADMIN','SUPER_ADMIN']);
+  }
+  const allowed=(permission:string,customPermissions:string[])=>evaluatePermission({role:'EDITOR',customPermissions,isActive:true},permission,roles);
+  expect(allowed(view,['tasks.view',code])).toBe(false);
+  expect(allowed(restore,['tasks.view',restore])).toBe(false);
+  expect(allowed(view,['tasks.view',view])).toBe(true);
+  expect(allowed(restore,['tasks.view',view,restore])).toBe(true);
+  expect(allowed(restore,['tasks.view',view,restore,'!workLog.view'])).toBe(false);
+});

@@ -70,6 +70,10 @@ export default defineConfig(() => {
           },
           codeSplitting: {
             groups: [
+              // Keep jointly loaded modules together; 10.10 verifies identical complete route module closures.
+              sharedChunk('workspace-core-coowned', /\/src\/(?:shared\/focus\.ts|services\/http\.ts|services\/sharedTerminal\.ts|shared\/workspaceRecords\.ts|services\/workspaceRecords\.ts|shared\/taskLauncherSearch\.ts|services\/dataSyncOutbox\.ts|shared\/stationTime\.ts|shared\/operationalTaskMetrics\.ts|shared\/taskReportThresholds\.ts|shared\/stations\.ts|shared\/workLogPhotography\.ts|shared\/workLogTemplates\.ts|shared\/departments\.ts|shared\/moduleAccess\.ts|services\/dataStore\.ts|shared\/passwords\.ts|shared\/accountSecurity\.ts|services\/authClient\.ts|shared\/chat\.ts|shared\/roster\.ts|shared\/workFocus\.ts|shared\/productionCenter\.ts|shared\/aiAdminUsageReport\.ts|shared\/rbac\.ts|shared\/workflowAccess\.ts|shared\/assignedWork\.ts|shared\/taskWorkflow\.ts|shared\/workLogScope\.ts|shared\/commandPalette\.ts|shared\/screens\.ts|shared\/aiHumanReview\.ts|shared\/prompterCopy\.ts|shared\/newsWorkflow\.ts|shared\/labels\.ts|services\/roleUsage\.ts|shared\/trash\.ts|services\/rbacService\.ts|services\/dialogs\.ts)$/),
+              sharedChunk('news-routing-coowned', /\/src\/(?:services\/workspaceAssistant\.ts|shared\/verificationLabels\.ts|shared\/proofread\.ts|components\/editor\/FieldTool\.tsx|shared\/newsRundown\.ts|services\/newsRundown\.ts|services\/newsRundownGraphics\.ts|services\/newsWorkspace\.ts|services\/router\.ts)$/),
+              sharedChunk('task-board-coowned', /\/src\/(?:shared\/(?:taskWorkloadForecast|reviewDeadlines|productionWorkQueues|workload|workDateRange)|services\/(?:workTargetAccess|taskBoard))\.ts$/),
               // All JSX screens use the React runtime already imported by Lucide.
               { name: 'react-icons', test: /node_modules\/(lucide-react|react)\// },
               // Keep small controls used together in one request per workspace.
@@ -89,7 +93,7 @@ export default defineConfig(() => {
               sharedChunk('table-controls', /\/src\/components\/common\/(SortHeader|CollectionPager|RowHighlightToggle|HierarchyOrderButtons|TableColumnFilter|SizedTable|SearchableSelect)\./),
               sharedChunk('form-controls', /\/src\/components\/common\/(WorkReminderFields|EditLeaseNotice|ProductionNameField|QueueDateRange|GregorianDateReadback|ArabicDateInput)\./),
               sharedChunk('media-controls', /\/src\/components\/media\/(OfflineMediaQueuePanel|MediaDestinations|MediaStorageControls|MediaStoragePlace|MediaEditorialPanel)\./),
-              sharedChunk('list-controls', /\/src\/components\/(layout|common)\/(Highlight|Badge|ListEmptyState|ConfirmDialog|SearchHints|FilterTabs|Breadcrumbs)\./),
+              sharedChunk('list-controls', /\/src\/components\/(layout|common)\/(Highlight|Badge|ListEmptyState|ConfirmDialog|SearchHints|FilterTabs|Breadcrumbs|ChangingCount)\./),
               sharedChunk('form-hooks', /\/src\/(hooks|services)\/(useFieldIssues|useQueueFilter|useFormDraft|useEpisodeSummaries|useCompleteCollections|confirmSave)\./),
               sharedChunk('review-tools', /\/src\/(components\/editor|shared)\/(AiEditComparison|textDiff|aiReview|WorkspaceAiInsertionReview)\./),
               sharedChunk('draft-tools', /\/src\/components\/editor\/(DraftParagraphReview|DraftTextInsertion)\./),

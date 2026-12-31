@@ -6,6 +6,8 @@ const arabic = /[\u0621-\u064a]/;
 // Login and offline air controls start independently. Release verification
 // also reads the sidebar version and release titles directly from the JS.
 const shell = /\/src\/components\/(auth\/|onair\/|layout\/Sidebar\.|rundown\/PronunciationPanel\.|media\/useFieldUploadSession\.|common\/(DialogHost|DialogText|ErrorBoundary|ThemeToggle|StationClock)\.)/;
+// Pure display copy outside the component and content trees. Never extend to general RBAC or data paths.
+const labelSource = /\/src\/(shared\/(taskTemplateLibrary|workflowTemplateLibrary|qualityReports)|services\/documents\/userUsageDocument)\.ts$/;
 const syntax = new Set([
   'ExpressionStatement', 'ImportExpression', 'ImportDeclaration', 'ImportSpecifier',
   'ExportNamedDeclaration', 'ExportAllDeclaration', 'ExportSpecifier',
@@ -21,7 +23,7 @@ export function compactArabicCopy(): Plugin {
     apply: 'build',
     enforce: 'post',
     transform(code, id) {
-      if (!/\/src\/(content|components|views)\/.*\.tsx?$/.test(id) ||
+      if ((!/\/src\/(content|components|views)\/.*\.tsx?$/.test(id) && !labelSource.test(id)) ||
           shell.test(id) || code.includes(binding) || !arabic.test(code)) return;
       const releaseNotes = id.endsWith('/src/content/whatsNew.ts');
       const ast = this.parse(code);

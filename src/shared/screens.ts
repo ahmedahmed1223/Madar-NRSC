@@ -9,6 +9,7 @@ import { QUICK_SCREENS, screenAllows } from './commandPalette';
 import { AI_USAGE_REPORT_PERMISSION } from './aiAdminUsageReport';
 import { assignedWorkOnly } from './assignedWork';
 import type { RoleDefinition } from './rbac';
+import { PRODUCTION_CENTER_SCREENS,productionCenterSourceAllowed } from './productionCenter';
 
 /** Screens grouped as in the sidebar, for the role editor. */
 export const SCREEN_GROUPS: { label: string; navs: string[] }[] = [
@@ -17,13 +18,13 @@ export const SCREEN_GROUPS: { label: string; navs: string[] }[] = [
   { label: 'الهواء والاستديو', navs: ['on-air', 'studio-screen'] },
   { label: 'الوسائط', navs: ['media'] },
   { label: 'الفريق', navs: ['messages', 'cards', 'requests', 'tasks', 'bookings', 'roster', 'announcements'] },
-  { label: 'الإدارة', navs: ['workload', 'reports', 'audit', 'users', 'settings'] },
+  { label: 'الإدارة', navs: ['workload', 'hr', 'reports', 'audit', 'users', 'settings'] },
 ];
 
 export const ASSIGNABLE_SCREENS: string[] = SCREEN_GROUPS.flatMap((g) => g.navs);
 
 /** Open to everyone: the home page, personal settings and help (the user guide included). */
-const ALWAYS_OPEN = new Set(['announcements', 'dashboard', 'help', 'guide', 'whats-new', 'alerts', 'personal-notes', 'personal-tasks', 'work-calendar', 'work-focus', 'my-roster']);
+const ALWAYS_OPEN = new Set(['announcements', 'dashboard', 'help', 'guide', 'whats-new', 'alerts', 'personal-notes', 'personal-tasks', 'work-calendar', 'work-focus', 'work-projects', 'my-roster']);
 
 /** Pages that inherit the visibility of another screen. */
 const PARENT_SCREEN: Record<string, string> = {
@@ -57,6 +58,8 @@ const ADMIN_DIAGNOSTIC_SCREENS = new Set(['tests', 'database']);
 
 /** Whether a user opens a screen: the permission the screen needs, and their role's screen list. */
 export function canOpenScreen(nav: string, role: Pick<RoleDefinition, 'screens'> | undefined, can: (permission: string) => boolean, isSuperAdmin = false): boolean {
+  if(nav==='production-center')return PRODUCTION_CENTER_SCREENS.some(screen=>productionCenterSourceAllowed(screen,can)&&canOpenScreen(screen,role,can,isSuperAdmin));
+  if (nav === 'hr' && assignedWorkOnly(can)) return false;
   if (ADMIN_DIAGNOSTIC_SCREENS.has(nav)) {
     return isSuperAdmin || can('system.database_manage');
   }

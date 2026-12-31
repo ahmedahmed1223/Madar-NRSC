@@ -20,6 +20,7 @@ import { apiFetch, ApiError } from '../../services/http';
 import { WorkLogPagination } from './WorkLogPagination';
 import { WorkLogTimeFields } from './WorkLogTimeFields';
 import { WorkLogDuplicateDialog } from './WorkLogDuplicateDialog';
+import { WorkLogDuplicateAction } from './WorkLogDuplicateAction';
 import { FilterTabs } from '../common/FilterTabs';
 import { ChangingCount } from '../common/ChangingCount';
 
@@ -420,11 +421,8 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
                 {row.entry?.canChange && row.entry.version !== undefined &&
                   <button type="button" className={iconAction.replace('text-blue-800 hover:bg-blue-50', 'text-rose-700 hover:bg-rose-50')} disabled={busy || deleting} aria-label="حذف الإنجاز" title="حذف الإنجاز"
                     onClick={() => onDelete(row.entry!, row.title)}><Trash2 size={17} aria-hidden="true" /></button>}
-                {duplicateAction && <button type="button" disabled={selectionBusy}
-                  className="min-h-11 rounded-lg px-1 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                  onClick={() => setDuplicate({ entry: row.entry!, title: row.title })}>
-                  {duplicateAction === 'return' ? 'إرجاع قبل الحذف' : 'حذف التكرار'}
-                </button>}
+                {duplicateAction && <WorkLogDuplicateAction action={duplicateAction} disabled={selectionBusy}
+                  onRequest={() => setDuplicate({ entry: row.entry!, title: row.title })} />}
                 {path && <button type="button" className={iconAction} aria-label="فتح الأصل" title="فتح الأصل"
                   onClick={() => onOpenLink(path)}><Link2 size={18} aria-hidden="true" /></button>}
               </div>

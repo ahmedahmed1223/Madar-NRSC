@@ -82,6 +82,16 @@ test('production category departments fit even when an unselected option has a l
       expect(await first.evaluate((el: HTMLSelectElement) => el.options[1].text.length)).toBe(221);
       await first.evaluate(el => el.scrollIntoView({ block: 'center' }));
       if (width === 786) await page.screenshot({ path: info.outputPath('categories.png') });
+      const limits = await page.getByRole('region', {name:'مصمم مسارات العمل'}).evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return { width: box.width, overflow: el.scrollWidth - el.clientWidth,
+          outside: Array.from(el.children).filter(child => {
+            const bounds=child.getBoundingClientRect();
+            return bounds.left < box.left - 1 || bounds.right > box.right + 1;
+          }).map(child => ({tag:child.tagName,cls:child.className,width:child.getBoundingClientRect().width})) };
+      });
+      expect.soft(limits.overflow, `${width}px workflow boundary ${JSON.stringify(limits)}`).toBeLessThanOrEqual(1);
+      expect.soft(limits.outside, `${width}px workflow children must fit`).toEqual([]);
       expect.soft(await page.locator('#app-main').evaluate(el => el.scrollWidth - el.clientWidth), String(width)).toBeLessThanOrEqual(1);
       expect.soft(await departments.evaluateAll(items => items.every(el => {
         const box = el.getBoundingClientRect();

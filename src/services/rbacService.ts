@@ -1,3 +1,4 @@
+import { PRODUCTION_CENTER_SCREENS,productionCenterSourceAllowed } from '../shared/productionCenter';
 import { SystemSettings, User } from '../types';
 import {
   DEFAULT_ROLE_DEFINITIONS,
@@ -122,6 +123,11 @@ export class RbacService {
     });
   }
 
+  static canViewWorkLogTrash(user: User): boolean {
+    const can=(permission:string)=>this.hasPermission(user,permission);
+    return this.canUseModule(user,'tasks')&&can('tasks.view')&&can('workLog.view')&&(can('workLog.view_trash')||can('workLog.view_duplicate_trash'));
+  }
+
   static canViewAiUsageReport(user: User): boolean {
     return this.canUseModule(user, 'reports') &&
       canOpenAiUsageReport(findUserRole(user, this.getRoleDefinitions()), permission => this.hasPermission(user, permission), user.role === 'SUPER_ADMIN');
@@ -136,6 +142,7 @@ export class RbacService {
   /** Whether the user's role opens a screen (the sidebar, the search and the address bar all ask here). */
   static canOpenScreen(user: User | undefined | null, nav: string, includeDepartmentWork = true): boolean {
     if (!user || !this.isScreenModuleAvailable(user, nav)) return false;
+    if(nav==='production-center')return PRODUCTION_CENTER_SCREENS.some(screen=>productionCenterSourceAllowed(screen,permission=>this.hasPermission(user,permission))&&this.canOpenScreen(user,screen,false));
     if (nav === 'prompter-control') return this.canOpenPrompter(user);
     const roles = this.getRoleDefinitions();
     if (nav === 'work-log' || nav === 'work-log-settings' || nav === 'work-log-reports') {
@@ -153,7 +160,7 @@ export class RbacService {
           departmentsOf(settings), settings ?? undefined, configuration).length > 0;
     }
     if ((nav === 'monitor-room' || nav === 'messages') && assignedWorkOnly(permission => this.hasPermission(user, permission))) return false;
-    if (nav === 'trash') return this.availableTrashCollections(user).length > 0;
+    if (nav === 'trash') return this.availableTrashCollections(user).length > 0 || this.canViewWorkLogTrash(user);
     if ((nav === 'workload' || nav === 'tasks' || nav === 'roster') && includeDepartmentWork && this.leadsDepartment(user)) return true;
     const can = (permission: string) => this.hasPermission(user, permission);
     const role = findUserRole(user, roles);

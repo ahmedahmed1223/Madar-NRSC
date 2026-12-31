@@ -15,7 +15,8 @@ export type WorkCalendarKind =
 	| "cards"
 	| "requests"
 	| "roster"
-	| "bookings";
+	| "bookings"
+	| "editorial";
 export interface WorkCalendarEvent {
 	estimateMinutes?: number;
 	id: string;
@@ -83,6 +84,7 @@ export const WORK_CALENDAR_LABELS: Record<WorkCalendarKind, string> = {
 	requests: "طلبات",
 	roster: "مناوبات",
 	bookings: "حجوزات",
+	editorial: "التخطيط التحريري",
 };
 const done = (status: string) =>
 	["DONE", "COMPLETED", "CLOSED", "CANCELLED", "REJECTED", "SKIPPED"].includes(
@@ -328,4 +330,22 @@ export function workCalendarIcs(
 			})
 			.join("\r\n") + "\r\n"
 	);
+}
+
+/** Detect only known timed commitments for the same person; all-day/deadline-only items, shifts and missing end times are not collisions. */
+export function editorialCalendarConflicts(events: WorkCalendarEvent[]) {
+  const rows=[...new Map(events.filter(e=>(e.kind==='editorial'||e.kind==='bookings')&&!e.completed&&!e.allDay&&e.assigneeId&&
+    Number.isFinite(Date.parse(e.start))&&Date.parse(e.end??'')>Date.parse(e.start)).map(e=>[e.id,e])).values()];
+  const pairs:{first:WorkCalendarEvent;second:WorkCalendarEvent}[]=[];
+  const complete=rows.length<=1500;
+  const active=new Map<string,WorkCalendarEvent[]>();
+  for(const row of rows.slice(0,1500).sort((a,b)=>Date.parse(a.start)-Date.parse(b.start)||a.id.localeCompare(b.id))){
+    const pending=(active.get(row.assigneeId!)??[]).filter(e=>Date.parse(e.end!)>Date.parse(row.start));
+    for(const prior of pending){
+      pairs.push({first:prior,second:row});
+      if(pairs.length>=20)return {pairs,complete:false};
+    }
+    active.set(row.assigneeId!,[...pending,row]);
+  }
+  return {pairs,complete};
 }

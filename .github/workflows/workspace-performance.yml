@@ -1,0 +1,72 @@
+name: Madar 10.10 isolated workspace comparison
+on:
+  workflow_call:
+    inputs:
+      candidate_ref:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.candidate_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        run: |
+          echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        if: steps.version.outputs.version == '10.10.0'
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - name: Build pinned baseline and exact candidate on same runner
+        if: steps.version.outputs.version == '10.10.0'
+        run: |
+          set -euo pipefail
+          baseline=b0031a70bf343bade20bdb3bc6a32d34ff0512c9
+          test "$(git rev-parse "$baseline^{tree}")" = ee4de65d85fa8b991be55b5470d1a498c13f34f3
+          git worktree add --detach "$RUNNER_TEMP/madar-workspace-baseline" "$baseline"
+          npm ci
+          npm run build
+          npm run check:bundles
+          (cd "$RUNNER_TEMP/madar-workspace-baseline" && npm ci && npm run build && npm run check:bundles)
+          node --input-type=module - <<'JS'
+          import { baseline109, approved1010, measureBundleClosure } from './scripts/bundle-static-closure.mjs';
+          import { writeFileSync } from 'node:fs';
+          const rebuilt=measureBundleClosure(process.env.RUNNER_TEMP+'/madar-workspace-baseline/dist');
+          const candidate=measureBundleClosure('dist');
+          const sameRunner=Object.fromEntries(Object.keys(rebuilt).map(key=>[key,{baseline:rebuilt[key].gzip,candidate:candidate[key].gzip,maximum:Math.floor(rebuilt[key].gzip*(1+approved1010[key]/100))}]));
+          writeFileSync('test-results/performance/baseline-rebuilt.json',JSON.stringify({baseline:baseline109,rebuilt,candidate,sameRunner,node:process.version},null,2));
+          for(const [key,metric] of Object.entries(sameRunner))if(metric.candidate>metric.maximum)throw new Error('Same-run pinned baseline comparison failed: '+key);
+          JS
+          npx playwright install --with-deps chromium
+      - name: Paired desktop and mobile slow-network performance
+        if: steps.version.outputs.version == '10.10.0'
+        run: |
+          set -euo pipefail
+          mkdir -p test-results/performance
+          (cd "$RUNNER_TEMP/madar-workspace-baseline" && exec env E2E_PORT=3981 E2E_OFFLINE_FIXTURE_READY=true DATABASE_ENGINE=sqlite node tests/e2e/server.mjs) > test-results/performance/baseline-server.log 2>&1 &
+          baseline_pid=$!
+          env E2E_PORT=3982 E2E_OFFLINE_FIXTURE_READY=true DATABASE_ENGINE=sqlite node tests/e2e/server.mjs > test-results/performance/candidate-server.log 2>&1 &
+          candidate_pid=$!
+          trap 'kill "$baseline_pid" "$candidate_pid" 2>/dev/null || true' EXIT
+          for port in 3981 3982; do
+            for attempt in $(seq 1 60); do
+              if curl --silent --fail "http://127.0.0.1:$port/api/health" >/dev/null; then break; fi
+              sleep 1
+            done
+            curl --silent --fail "http://127.0.0.1:$port/api/health" >/dev/null
+          done
+          MADAR_BENCH_BASELINE_SHA=b0031a70bf343bade20bdb3bc6a32d34ff0512c9 MADAR_BENCH_CANDIDATE_SHA="$(git rev-parse HEAD)" MADAR_BENCH_BASELINE_URL=http://127.0.0.1:3981 MADAR_BENCH_URL=http://127.0.0.1:3982 npx tsx scripts/bench-workspace-ab.ts
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.version.outputs.version == '10.10.0'
+        with:
+          name: workspace-performance-evidence
+          path: test-results/performance/
+          if-no-files-found: error

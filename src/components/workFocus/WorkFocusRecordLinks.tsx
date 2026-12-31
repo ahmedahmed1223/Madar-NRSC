@@ -4,11 +4,13 @@ import { confirmDialog } from '../../services/dialogs';
 import { apiFetch } from '../../services/http';
 import { linkConfirmedWorkFocus, unlinkWorkFocus, workFocusRecordPath } from '../../services/workFocus';
 import type { WorkFocusRecordKind, WorkFocusRecordLinks as LinkData } from '../../shared/workFocus';
+import { RelatedProductionPanel } from '../common/RelatedProductionPanel';
 
 const button = 'inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50';
 
 export function WorkFocusRecordLinks({ kind, recordId }: { kind: WorkFocusRecordKind; recordId?: string }) {
-  return recordId ? <RecordLinks key={kind + ':' + recordId} kind={kind} recordId={recordId} /> : null;
+  return recordId ? <div className="min-w-0 space-y-2"><RecordLinks key={kind + ':' + recordId} kind={kind} recordId={recordId} />
+    <RelatedProductionPanel source={{ kind, id: recordId }} /></div> : null;
 }
 
 function RecordLinks({ kind, recordId }: { kind: WorkFocusRecordKind; recordId: string }) {
@@ -52,8 +54,8 @@ function RecordLinks({ kind, recordId }: { kind: WorkFocusRecordKind; recordId: 
     }
   };
 
-  return <section className="min-w-0 rounded-lg border border-slate-200" aria-label="المحددات المرتبطة بهذا السجل">
-    <button type="button" className={button + ' w-full text-start'} aria-expanded={open} aria-controls={region}
+  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-label="المحددات المرتبطة بهذا السجل">
+    <button type="button" className={button + ' w-full text-start '+(open?'bg-blue-50':'')} aria-expanded={open} aria-controls={region}
       disabled={busy} onClick={() => setOpen(current => !current)}>
       <Link2 size={16} aria-hidden="true" />المحددات المرتبطة
       <ChevronDown size={16} className={'ms-auto ' + (open ? 'rotate-180' : '')} aria-hidden="true" />

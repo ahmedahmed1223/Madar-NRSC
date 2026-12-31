@@ -1,3 +1,6 @@
+import { rosterAdjustmentRouter } from './rosterAdjustments';
+import { ROSTER_SWAPS_KEY as SWAPS_KEY,readRosterSwaps } from './rosterSwapRecords';
+import { insufficientRosterRest } from './rosterRest';
 import { createHash, randomUUID } from "node:crypto";
 import { type Response, Router } from "express";
 import { z } from "zod";
@@ -26,7 +29,8 @@ import {
 	type RosterCenterWindow,
 	type RosterSwapRequest,
 } from "../shared/rosterCenter";
-import { periodRosterCoverage } from "../shared/rosterCoverage";
+import { hrSkillProfiles } from "./hrPeople";
+import { periodRosterCoverage, rosterSkillCoverage } from "../shared/rosterCoverage";
 import { leaveOverlapsShift } from "../shared/rosterLeaves";
 import {
 	projectRoster,
@@ -67,6 +71,10 @@ const policySchema = z
 			.record(id, z.number().int().min(0).max(100))
 			.optional()
 			.refine((v) => Object.keys(v ?? {}).length <= 100),
+		allowScheduleRequests:z.boolean().optional(),
+		scheduleRequestApproval:z.enum(["MANAGER","HR","BOTH"]).optional(),
+		minRestMinutes:z.number().int().min(0).max(1440).optional(),
+		minCoverageBySkill:z.array(z.object({shiftId:id,skill:z.string().trim().min(1).max(100),minimum:z.number().int().min(1).max(100)}).strict()).max(30).optional().refine(rows=>!rows||new Set(rows.map(row=>JSON.stringify([row.shiftId,row.skill]))).size===rows.length),
 		delegateUserIds: z.array(id).max(30),
 	})
 	.strict()
@@ -122,7 +130,7 @@ const hash = (value: unknown) =>
 	createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const draftKey = (w: RosterCenterWindow) =>
 	"roster:center:draft:v1:" + hash([w.stationId, w.departmentId, w.from, w.to]);
-const SWAPS_KEY = "roster:center:swaps:v1";
+
 const validWindow = (w: { from: string; to: string }) =>
 	w.from <= w.to && w.to <= addDaysIso(w.from, 30);
 const active = (u: User | undefined): u is User =>
@@ -130,6 +138,7 @@ const active = (u: User | undefined): u is User =>
 
 export function rosterCenterRouter(db: NewsroomDatabase): Router {
 	const router = Router();
+	router.use("/adjustments",rosterAdjustmentRouter(db));
 	const settings = () => db.getRow("settings", "singleton")?.d;
 	const people = () => db.listCollection("users").map((r) => r.d as User);
 	const user = (id: string) => db.getRow("users", id)?.d as User | undefined;
@@ -140,7 +149,7 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 	const draft = (w: RosterCenterWindow): RosterCenterDraft | null =>
 		JSON.parse(db.getMeta(draftKey(w)) ?? "null");
 	const swaps = (): RosterSwapRequest[] =>
-		JSON.parse(db.getMeta(SWAPS_KEY) ?? "[]");
+		readRosterSwaps(db);
 	const zone = () => stationTimeZone(settings()?.defaultTimezone) ?? "UTC";
 	const today = () => stationWall(Date.now(), zone()).date;
 	const futureShift = (entry: RosterEntry) => {
@@ -241,6 +250,7 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 			addDaysIso(w.from, -1),
 			addDaysIso(w.to, 1),
 		);
+		const restMinutes=policy(w).minRestMinutes??0;
 		const out: RosterCenterConflict[] = [];
 		for (const [index, e] of proposed.entries()) {
 			if (!matches(w, user(e.userId))) {
@@ -287,7 +297,9 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 						otherEntryId: other.id,
 						message: "تتداخل مناوبتان للموظف نفسه",
 					});
-				}
+				} else if(insufficientRosterRest(e,other,restMinutes,zone())){
+                  out.push({kind:"rest",entryId:e.id,otherEntryId:other.id,message:"الراحة بين المناوبتين أقل من الحد المحدد في سياسة القسم"});
+                }
 			}
 		}
 		return out;
@@ -347,6 +359,7 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 			to: addDaysIso(w.to, 1),
 		});
 		const eligible = new Set(staff.map((u) => u.id));
+		const skillProfiles=p.minCoverageBySkill?.length?hrSkillProfiles(db,[...eligible]):new Map();
 		const measureCoverage = (
 			dailyEntries: RosterEntry[],
 			extendedEntries: RosterEntry[],
@@ -386,6 +399,7 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 						eligible,
 					),
 					minimum: p.minCoverageByShift?.[period.id] ?? p.minCoverage,
+                    ...(p.minCoverageBySkill?.some(row=>row.shiftId===period.id)?{skills:rosterSkillCoverage(date,period.start,period.end,extendedEntries,approvedLeaves,eligible,skillProfiles,p.minCoverageBySkill.filter(row=>row.shiftId===period.id))}:{}),
 				})),
 			);
 			return { coverage, periodCoverage };
@@ -439,7 +453,7 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 			(custom.length ? custom : SHIFTS).map((t) => t.id),
 		);
 		if (
-			Object.keys(p.minCoverageByShift ?? {}).some(
+			(p.minCoverageBySkill??[]).some(row=>!validPeriodIds.has(row.shiftId)) || Object.keys(p.minCoverageByShift ?? {}).some(
 				(key) => !validPeriodIds.has(key),
 			)
 		)

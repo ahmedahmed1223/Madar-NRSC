@@ -34,6 +34,16 @@ test('help keeps recovery guidance readable on a phone and filters by department
   await expect(nav.getByRole('button').filter({ hasText: 'كتابة خبر وإرساله للمراجعة' })).toHaveCount(0);
   await nav.getByRole('button').filter({ hasText: 'حماية المسودات والتحديث العرضي' }).click();
   await expect(page.getByRole('article')).toContainText('هذه ليست نسخة احتياطية مؤسسية');
+  await expect(page.getByRole('article').getByRole('heading', { name: 'حماية المسودات والتحديث العرضي', exact: true })).toBeFocused();
+  const directLink = page.getByRole('article').getByRole('link', { name: 'رابط الموضوع' });
+  await expect(directLink).toHaveAttribute('href', /^\/help\/[^/]+$/);
+  const directPath = await directLink.getAttribute('href');
+  await page.goto(directPath!);
+  await expect(page.getByRole('article').getByRole('heading', { name: 'حماية المسودات والتحديث العرضي', exact: true })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'بحث في المساعدة' });
+  const tours = page.locator('#help-tours-title');
+  expect(await search.evaluate((el, target) => !!(el.compareDocumentPosition(document.querySelector(target)!) & Node.DOCUMENT_POSITION_FOLLOWING), '#help-tours-title')).toBe(true);
+  await expect(tours).toBeAttached();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/help-mobile.png', fullPage: true });
   expect(errors).toEqual([]);

@@ -9,6 +9,10 @@ const permissions = '/api/v1/admin/permissions';
 const headers = { 'X-NRCS-Client': 'web' };
 const actions = ['workLog.view', 'workLog.approve', 'workLog.return', 'workLog.correct', 'workLog.export'];
 
+it('keeps both new HR actions and duplicate recovery out of inherited department grants', () => {
+  for (const action of ['hr.view','hr.approve','hr.attachments_view','workLog.delete_duplicate','workLog.view_duplicate_trash','workLog.restore_duplicate']) expect(departmentGrantAllowed(action)).toBe(false);
+});
+
 it('keeps the five account overrides out of role and department grants', () => {
   expect(ROLE_PERMISSIONS.filter(p => actions.includes(p.code))).toEqual([]);
   expect(ROLE_PERMISSIONS.some(p => p.code === 'workLog.manage')).toBe(true);

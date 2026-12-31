@@ -162,7 +162,7 @@ test('personal swap requires colleague consent and manager approval; delegated e
     await page.getByRole('tab', { name: 'مركز الدوام' }).click();
     const center = page.getByRole('region', { name: 'مركز دوام القسم' });
     await center.getByRole('button', { name: 'الفترة التالية' }).click();
-    await center.getByRole('tab', { name: 'طلبات التبديل' }).click();
+    await center.getByRole('tab', { name: 'طلبات الدوام', exact: true }).click();
     const swaps = center.getByRole('region', { name: 'طلبات تبديل المناوبات' });
     await swaps.getByRole('button', { name: 'اعتماد التبديل' }).click();
     const approval = page.getByRole('alertdialog', { name: 'اعتماد التبديل' });

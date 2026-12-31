@@ -66,3 +66,27 @@ it('matches terms across inline formatting while leaving quoted attributes and b
   expect(findings.map(finding => finding.original)).toEqual(['إثر العاصفة']);
   expect(findings[0].apply()).toBe('<p title="أ > إثر العاصفة">بعد العاصفة<strong></strong></p><p>إثر</p><p>العاصفة</p>');
 });
+
+it('versions and approves each digital destination independently, without fabricating legacy approval or a publication', () => {
+  const source = { ...approvedStory, digitalPackage: { ...digital, telegram: 'نص تليجرام', youtubeTitle: 'عنوان فيديو', youtubeDescription: 'وصف' } };
+  const first = prepareDigitalPackage(null, source, approver).value!;
+  expect(first.outputVersions).toEqual({ x: 1, telegram: 1, youtube: 1 });
+  expect(first.outputApprovals).toBeUndefined();
+  const approve = (base: typeof first, output: 'x' | 'telegram' | 'youtube') => prepareDigitalPackage(
+    { ...source, digitalPackage: base }, { ...source, digitalPackage: { ...base, requestOutputApproval: { output, expectedVersion: base.outputVersions![output]! } } }, approver);
+  const x = approve(first, 'x').value!;
+  expect(x.outputApprovals).toEqual({ x: { by: approver.id, at: approver.now, version: 1 } });
+  expect(x.approval).toBeUndefined();
+  const two = approve(x, 'telegram').value!;
+  expect(two.outputApprovals).toMatchObject({ x: { version: 1 }, telegram: { version: 1 } });
+  const youtube = approve(two, 'youtube').value!;
+  const changed = prepareDigitalPackage({ ...source, digitalPackage: youtube }, { ...source, digitalPackage: { ...youtube, youtubeDescription: 'وصف جديد' } }, approver).value!;
+  expect(changed.outputVersions).toEqual({ x: 1, telegram: 1, youtube: 2 });
+  expect(changed.outputApprovals).toEqual(two.outputApprovals);
+  const stale = prepareDigitalPackage({ ...source, digitalPackage: changed }, { ...source, digitalPackage: { ...changed, requestOutputApproval: { output: 'youtube', expectedVersion: 1 } } }, approver);
+  expect(stale.error).toBeTruthy();
+  const corrected = prepareDigitalPackage({ ...source, digitalPackage: changed }, { ...source, title: 'عنوان مصحح', digitalPackage: changed }, approver).value!;
+  expect(corrected.outputVersions).toEqual({ x: 2, telegram: 2, youtube: 3 });
+  expect(corrected.outputApprovals).toBeUndefined();
+  expect(corrected.approval).toBeUndefined();
+});

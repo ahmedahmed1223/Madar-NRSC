@@ -74,6 +74,28 @@ describe('stored secrets', () => {
     } finally { raw.close(); database.close(); }
   });
 
+  it('rotates and restores encrypted HR envelopes without exposing raw backup data',async()=>{
+    const attachmentKey='hr:attachment:encrypted:v1:synthetic-test';
+    const content=JSON.stringify([{id:'fixture',data:'SYNTHETIC-HR-ATTACHMENT'}]);
+    const initial=new NewsroomDatabase(dataDir,undefined,undefined,undefined,{key});
+    let backup:string;
+    try{
+      initial.setMeta(attachmentKey,initial.sealHrAttachment(attachmentKey,content));
+      expect(initial.getMeta(attachmentKey)).toMatch(/^enc:v1:/);
+      expect(initial.getMeta(attachmentKey)).not.toContain('SYNTHETIC-HR-ATTACHMENT');
+      backup=(await initial.createBackup()).fileName;
+    }finally{initial.close();}
+    const rotated=new NewsroomDatabase(dataDir,undefined,undefined,undefined,{key:rotatedKey,previousKey:key});
+    try{
+      expect(rotated.openHrAttachment(attachmentKey,rotated.getMeta(attachmentKey)!)).toBe(content);
+      rotated.deleteMeta(attachmentKey);
+      await rotated.restoreBackup(backup);
+      expect(rotated.openHrAttachment(attachmentKey,rotated.getMeta(attachmentKey)!)).toBe(content);
+    }finally{rotated.close();}
+    const reopened=new NewsroomDatabase(dataDir,undefined,undefined,undefined,{key:rotatedKey});
+    try{expect(reopened.openHrAttachment(attachmentKey,reopened.getMeta(attachmentKey)!)).toBe(content);}
+    finally{reopened.close();}
+  });
   it('restores an encrypted authenticator secret with the previous key and protects it with the active key', async () => {
     const id = 'restore-test-user';
     const secret = 'JBSWY3DPEHPK3PXP';

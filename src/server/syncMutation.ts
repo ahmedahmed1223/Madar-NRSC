@@ -1,3 +1,5 @@
+import { rosterMutationRestIssue } from './rosterRest';
+import { recordHrAffiliationChange } from './hrPeople';
 import { checkNewsGraphics } from './newsGraphics';
 import { checkMediaTimeline } from './newsMediaTimeline';
 import { BOOKING_CONFLICT_MESSAGE } from '../shared/planning';
@@ -152,6 +154,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'shiftHandovers' || collection === 'handoverReceipts') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار تسليم الوردية المخصص' } as SyncOpResult;
         const before = current?.d ?? null;
+        // Confidential administrative requests use their online lifecycle only.
+        // Reject before generic conflict handling can return the current private payload.
+        if (collection === 'requests' && (before?.adminReview !== undefined || (op.d as any)?.adminReview !== undefined)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار الطلبات الإدارية الخاص' } as SyncOpResult;
+        }
         let cardWriteOp: SyncOp | undefined;
         if (!restore && collection === 'productionCards' && !auth.can('media.view') && op.op === 'upsert' && op.d && typeof op.d === 'object') {
           const attachedIds = Array.isArray(before?.mediaIds) ? before.mediaIds : [];
@@ -400,6 +407,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
 
         let after: any = { ...incoming };
+        // Old settings clients may omit this server-managed catalog; omission must not erase it.
+        if (collection === 'settings' && before?.administrativeRequestCategories !== undefined && after.administrativeRequestCategories === undefined) {
+          after.administrativeRequestCategories = before.administrativeRequestCategories;
+        }
         const aiReviewRequest = collection === 'news' || collection === 'bulletinStories'
           ? prepareAiReview(before, after) : undefined;
         if (COLLECTIONS[collection].kind === 'list') after.id = id;
@@ -824,6 +835,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         const policyBefore = collection === 'media' && before ? canonicalMediaAsset(before) : before;
         const denied = POLICIES[collection]({ auth, collection, kind, before: policyBefore, after: policyAfter, list: context.listData, verifiedAirHandover: !!handover });
         if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
+        if(collection==='roster'||collection==='rosterPlans'){const rest=rosterMutationRestIssue(context.db,collection,before,after);if(rest)return {ok:false,code:'FORBIDDEN',message:rest,current} as SyncOpResult;}
         if (collection === 'requests' && after.storyCopy) checkStoryCopyRequest(context.db, auth, before, after);
 
         if (collection === 'tasks') {
@@ -992,6 +1004,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           requirePolicySupervisor(context.db, auth, collection, after);
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if(collection==='users')recordHrAffiliationChange(context.db,before,after);
         if (handover) {
           const labels = { request: 'طلب تسلّم', accept: 'تسليم', decline: 'رفض', cancel: 'سحب', recover: 'استرداد إداري', takeover: 'استلام إداري مباشر' };
           const requester = before.controlRequest?.userId ?? after.controlRequest?.userId;

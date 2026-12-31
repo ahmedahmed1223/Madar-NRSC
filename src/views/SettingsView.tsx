@@ -43,7 +43,7 @@ import { useFormDraft } from '../hooks/useFormDraft';
 
 import { NewsTemplatesSettings } from '../components/settings/NewsTemplatesSettings';
 import { ProductionListsSettings } from '../components/settings/ProductionListsSettings';
-import { TaskWorkflowSettings } from '../components/settings/TaskWorkflowSettings';
+import { WorkflowDesigner } from '../components/settings/WorkflowDesigner';
 import { navigateTo } from '../services/uiEvents';
 import { AirDisplaySettings } from '../components/settings/AirDisplaySettings';
 import { StationsSettings } from '../components/settings/StationsSettings';
@@ -1108,7 +1108,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'editorial' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <SettingsPanelTarget id="stylebook"><EditorialPublishingSettings /></SettingsPanelTarget>}
       {section === 'editorial' && <SettingsPanelTarget id="pronunciation"><PronunciationSettings /></SettingsPanelTarget>}
       {section === 'production' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && (
-        <SettingsPanelTarget id="workflow"><TaskWorkflowSettings
+        <SettingsPanelTarget id="workflow"><WorkflowDesigner onBeforeChange={prepareSectionLeave}
           onOpenStepTypes={() => void chooseSection('stations')}
           onOpenTemplates={RbacService.hasPermission(apiService.getCurrentUser(), 'cards.manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'cards')
             ? () => navigateTo.emit('/cards') : undefined}

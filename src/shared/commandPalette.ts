@@ -74,6 +74,8 @@ export interface QuickScreen {
 
 /** Screens reachable from the search, in sidebar order. */
 export const QUICK_SCREENS: QuickScreen[] = [
+  { nav: 'work-projects',label:'المشاريع',keywords:'مشروع فريق كانبان',permission:'projects.view' },
+  { nav: 'production-center', label: 'مركز الإنتاج', keywords: 'متابعة المخرجات والمواعيد والمراحل', anyPermission: ['news.view','rundown.view','bulletins.view','bulletins.edit','bulletins.manage','bulletins.approve','bulletins.import_excel','episodes.view','episodes.create','episodes.edit','programs.view','programs.manage','tasks.view','cards.view','requests.create','requests.manage','media.view'] },
   { nav: 'work-calendar', label: 'تقويم العمل', keywords: 'مواعيد عملي يوم أسبوع شهر calendar' },
   { nav: 'dashboard', label: 'الرئيسية', keywords: 'لوحة القيادة عملي' },
   { nav: 'monitor-room', label: 'غرفة المراقبة', keywords: 'رصد قنوات بث مباشر خلاصات rss', permission: 'news.view' },
@@ -105,6 +107,7 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'bookings', label: 'حجز الموارد' },
   { nav: 'my-roster', label: 'جدول دوامي', keywords: 'عملي ساعات دوام مناوباتي وردياتي' },
   { nav: 'roster', label: 'جدول الدوام', keywords: 'المناوبات الورديات' },
+  { nav: 'hr', label: 'الموارد البشرية', keywords: 'الموظفون الإجازات الأرصدة التغطية', permission: 'hr.view' },
   { nav: 'work-focus', label: 'المحددات', keywords: 'محدد أهداف أولويات خطة عمل' },
   { nav: 'work-log', label: 'سجل العمل', permission: 'tasks.view', keywords: 'إنجاز تسجيل يومي' },
   { nav: 'work-log-reports', label: 'متابعة سجل العمل', permission: 'tasks.view', keywords: 'إحصائيات إنجاز تقارير الأقسام' },

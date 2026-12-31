@@ -45,7 +45,11 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 10.9.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 10.10.0 ]]; then
+    # Require the published 10.9 predecessor to match the reviewed live source.
+    pinned_tag="v10.9.0"
+    pinned_commit="b0031a70bf343bade20bdb3bc6a32d34ff0512c9"
+  elif [[ "$RELEASE_VERSION" == 10.9.0 ]]; then
     # Rebuild the exact published stable 10.8.1 source for the isolated rehearsal.
     pinned_tag="v10.8.1"
     pinned_commit="1af9a1736df66d6e054ad9ede053d37e6bd966b1"
@@ -237,6 +241,25 @@ for private_asset in server.cjs server.cjs.map business-worker.cjs business-work
 done
 curl -fsS "$endpoint/news" >/dev/null
 curl -fsS "$endpoint/offline-air.html" >/dev/null
+# The candidate may only serve the exact guide artifact checked in the source gate.
+# Text/cover/destinations are parsed in tests/content/guide-release.test.ts; a byte match
+# here proves the running container serves that tested artifact, not an old cached PDF.
+if [[ "$RELEASE_VERSION" == 10.10.0 || -f public/guides/madar-user-guide-ar.json ]]; then
+  curl -fsS "$endpoint/guides/madar-user-guide-ar.json" > "$fixture/guide.json"
+  curl -fsS "$endpoint/guides/madar-user-guide-ar.pdf" > "$fixture/guide.pdf"
+  cmp "$fixture/guide.json" public/guides/madar-user-guide-ar.json
+  cmp "$fixture/guide.pdf" public/guides/madar-user-guide-ar.pdf
+  RELEASE_VERSION="$RELEASE_VERSION" node - "$fixture/guide.json" "$fixture/guide.pdf" <<'JS'
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const [json, pdf] = process.argv.slice(2);
+const manifest = JSON.parse(fs.readFileSync(json, 'utf8'));
+const digest = createHash('sha256').update(fs.readFileSync(pdf)).digest('hex');
+if (manifest.releaseVersion !== process.env.RELEASE_VERSION || typeof manifest.contentRevision !== 'string' || !manifest.contentRevision || manifest.sha256 !== digest) {
+  throw new Error('Served guide version, revision or bytes do not match the committed candidate');
+}
+JS
+fi
 curl -fsS "$endpoint/prompter/index.html" | grep -F 'src="./app.js"' >/dev/null
 curl -fsS "$endpoint/prompter/prompter.svg" | cmp - public/prompter/prompter.svg
 curl -fsS "$endpoint/downloads/MadarPrompter.exe" | node -e '

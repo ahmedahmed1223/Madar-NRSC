@@ -39,6 +39,8 @@ import { fromLocalInputValue } from '../shared/dates';
 import { copyTextToClipboard } from '../services/clipboard';
 import { useLiveData } from '../hooks/useLiveData';
 
+const AdministrativeRequestsPanel = React.lazy(() => import('../components/requests/AdministrativeRequestsPanel'));
+
 interface RequestsViewProps {
   focusId?: string | null;
   currentUser: User;
@@ -111,6 +113,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
   const [order, setOrder] = useQueueFilter<RequestOrder>(currentUser.id, 'requests', 'order', 'recommended', requestOrders);
   useLiveData(['requests', 'productionCards', 'media'], 60_000);
   const [formOpen, setFormOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [editing, setEditing] = useState<DeptRequest | null>(null);
   const [doneFor, setDoneFor] = useState<DeptRequest | null>(null);
   const [proposalFor, setProposalFor] = useState<string | null>(null);
@@ -265,13 +268,17 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           </h1>
           <p className="text-xs text-slate-600 mt-1">مونتاج، جرافيك، تجهيز استديو، صوت، إضاءة، أرشيف… كل طلب يصل للقسم المعني ويُتابَع حتى الإنجاز.</p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+        {!focusId && !focusSegmentId && <button type="button" disabled={!isOnline} onClick={() => setAdminOpen(true)} className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">طلبات إدارية</button>}
         {canCreate && (
           <button type="button" onClick={() => { setEditing(null); setFormOpen(true); }} className="inline-flex items-center gap-1.5 min-h-11 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors self-start md:self-center lg:pointer-fine:min-h-9 lg:pointer-fine:py-1.5">
             <Plus className="w-4 h-4" />
             طلب جديد
           </button>
         )}
+        </div>
       </div>
+      {adminOpen && isOnline && <React.Suspense fallback={<p role="status" className="text-sm text-slate-600">جارٍ تحميل الطلبات الإدارية…</p>}><AdministrativeRequestsPanel key={currentUser.id} currentUser={currentUser} onClose={()=>setAdminOpen(false)} /></React.Suspense>}
 
       {message && (
         <div role="status" className={`p-3.5 rounded-2xl text-xs font-bold flex justify-between shadow-2xs ${message.ok ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`}>

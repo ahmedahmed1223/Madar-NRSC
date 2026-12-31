@@ -1,9 +1,10 @@
 import { addDaysIso } from './dates';
+import type { HrLeaveCharge, HrApprovalSteps } from './hrLeavePolicy';
 import { stationWall } from './stationTime';
 import { rosterClockMinutes, rosterDay, rosterHours, type RosterEntry } from './roster';
 
 export const leaveTypes = { ANNUAL: 'سنوية', SICK: 'مرضية', PERSONAL: 'شخصية', EMERGENCY: 'طارئة', OTHER: 'أخرى' } as const;
-export type LeaveType = keyof typeof leaveTypes;
+export type LeaveType = string;
 export type LeaveStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | 'CANCELLED';
 export const leaveStatuses: Record<LeaveStatus, string> = { PENDING: 'بانتظار المراجعة', APPROVED: 'معتمدة', REJECTED: 'مرفوضة', WITHDRAWN: 'مسحوبة', CANCELLED: 'ملغاة' };
 export type LeaveOffer = {
@@ -14,7 +15,7 @@ export type LeaveOffer = {
 };
 export type LeaveCancellation = {
   status: 'PENDING' | 'APPROVED' | 'REJECTED'; requestedAt: string; reason?: string;
-  decidedAt?: string; decidedBy?: string; decisionNote?: string;
+  decidedAt?: string; decidedBy?: string; decisionNote?: string; hrApprovals?: HrApprovalSteps;
 };
 export type LeavePeriod = { from: string; to: string; start?: string; end?: string };
 export type ApprovedLeave = LeavePeriod & { userId: string };
@@ -26,7 +27,7 @@ export function leaveActiveAt(period: LeavePeriod, now: number, zone?: string) {
 }
 export type LeaveRequest = LeavePeriod & {
   id: string; userId: string; userName: string; departmentId: string; stationId?: string;
-  type: LeaveType; reason?: string; status: LeaveStatus; createdAt: string;
+  type: LeaveType; reason?: string; status: LeaveStatus; createdAt: string; hrPolicy?: HrLeaveCharge; hrApprovals?: HrApprovalSteps;
   decidedAt?: string; decidedBy?: string; decisionNote?: string;
   cancellation?: LeaveCancellation; offers?: LeaveOffer[]; impactRevision?: string;
   affectedShifts?: Array<{ id: string; date: string; label: string; start: string; end: string;

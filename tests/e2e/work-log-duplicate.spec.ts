@@ -60,7 +60,12 @@ test('a manager filters by employee, returns an approved duplicate, then explici
     await returned.getByRole('button', { name: reopen }).click();
     await expect(returned).toBeHidden();
     await expect(remove).toBeEnabled();
+    await expect(remove).toHaveAttribute('title', 'حذف التكرار');
+    await expect(remove.locator('svg')).toHaveCount(1);
+    await expect(remove).toHaveText('');
     await page.setViewportSize({ width: 390, height: 844 });
+    const target = await remove.boundingBox();
+    expect(target && target.width >= 44 && target.height >= 44).toBeTruthy();
     await remove.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'حذف الإنجاز المكرّر' });
     const submit = dialog.getByRole('button', { name: 'حذف التكرار' });
@@ -91,6 +96,27 @@ test('a manager filters by employee, returns an approved duplicate, then explici
     const saved = await reporter.page.request.get(api + '/rows?view=personal');
     expect((await saved.json()).items.filter((item: { entry?: { id: string } }) => entryIds.includes(item.entry?.id)))
       .toMatchObject([{ entry: { id: entryIds[0], status: 'approved' } }]);
+    // The synthetic duplicate was removed, but the approved original remains.
+    // Restoration is separate, scoped and requires a reason; merely opening the bin cannot change a row.
+    expect((await reporter.page.request.get(api + '/duplicate-trash')).status()).toBe(403);
+    const reportHeader = page.locator('[aria-labelledby="work-log-title"] > header');
+    await reportHeader.getByRole('link', { name: 'سلة المحذوفات', exact: true }).click();
+    const trash = page.getByRole('region', { name: 'محذوفات إنجازات العمل' });
+    await expect(page).toHaveURL(/\/trash\/work-log/);
+    await expect(trash.getByText(duplicate, { exact: true })).toBeVisible();
+    const beforeRestore = await reporter.page.request.get(api + '/rows?view=personal');
+    expect((await beforeRestore.json()).items.some((item: {entry?: {id:string}}) => item.entry?.id === entryIds[1])).toBe(false);
+    await trash.getByRole('button', { name: 'استعادة', exact: true }).click();
+    await expect(page.getByText('تأكيد استعادة «' + duplicate + '»', { exact: true })).toBeVisible();
+    const restore = trash.getByRole('button', { name: 'تأكيد الاستعادة', exact: true });
+    await expect(restore).toBeDisabled();
+    await trash.getByLabel('سبب الاستعادة', { exact: true }).fill('تبين أن الإنجاز عمل مستقل');
+    await restore.click();
+    await expect(trash.getByText(duplicate, { exact: true })).toHaveCount(0);
+    await expect.poll(async () => {
+      const result = await reporter.page.request.get(api + '/rows?view=personal');
+      return (await result.json()).items.filter((item: { entry?: { id: string } }) => entryIds.includes(item.entry?.id)).map((item: { entry: { id: string; status: string } }) => item.entry);
+    }).toEqual(expect.arrayContaining([expect.objectContaining({id:entryIds[0],status:'approved'}),expect.objectContaining({id:entryIds[1],status:'returned'})]));
     expect([...admin.errors, ...reporter.errors]).toEqual([]);
   } finally { await Promise.all(contexts.map(context => context.close())); }
 });

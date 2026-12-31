@@ -983,6 +983,7 @@ const settingsPolicy: Policy = (input) => {
   if (changed(before, after, 'editorialAssistance') && !['ADMIN', 'SUPER_ADMIN'].includes(input.auth.user.role)) {
     return 'تعديل سياسة المساعد يتطلب مدير النظام.';
   }
+  if (changed(before, after, 'administrativeRequestCategories')) return 'تُضبط فئات الطلبات الإدارية من مسارها المخصص';
   const invalid = settingsError(after, before);
   if (invalid) return invalid;
   const permissionsInvalid = permissionChangeError(input);
@@ -1270,6 +1271,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     return JSON.stringify(restBefore) === JSON.stringify(restAfter) ? null : 'التنبيه لا يُعدَّل بعد إرساله';
   },
   requests: ({ auth, kind, before, after, list }) => {
+    if (before?.adminReview !== undefined || after?.adminReview !== undefined) return DENIED;
     const track = supportTrack(before?.type || after?.type);
     if (track && !any(auth, 'requests.manage', 'requests.create')) return DENIED;
     if (!track && before && before.requesterId !== auth.user.id &&
@@ -1648,6 +1650,7 @@ const SUPPORT_COLLECTIONS = new Set<CollectionName>(['roles', 'users', 'settings
 
 /** Read filter per collection; returning false hides the row from the user. */
 export function canRead(auth: AuthContext, collection: CollectionName, data: any, lookup?: (collection: CollectionName, id: string) => any): boolean {
+  if (collection === 'requests' && data?.adminReview !== undefined) return false;
   if (collection === 'announcements') return announcementCanRead(data, auth.user.id, auth.can('system.settings'));
   if (collection === 'announcementAcks') return data?.userId === auth.user.id;
   if (collection === 'workLogConfigs' || collection === 'workLogEntries' || collection === 'workLogCompletions') return false;

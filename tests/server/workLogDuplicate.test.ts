@@ -191,3 +191,163 @@ it('rolls back both deletion and audit on a failed audit write', async () => {
     expect(f.audit()).toHaveLength(1);
   } finally { f.close(); }
 });
+
+it('lists only proven duplicate tombstones and restores the original ID once with a separate current grant', async () => {
+  const f=await fixture();
+  try {
+    const view='workLog.view_duplicate_trash',restore='workLog.restore_duplicate';
+    await f.permissions(grant);
+    await f.remove().expect(200);
+    const ordinary=f.entry('ordinary');
+    await f.staff.delete(api+'/entries/ordinary').set(headers).send({version:ordinary.v}).expect(200);
+    await f.supervisor.get(api+'/duplicate-trash').expect(403);
+    await f.permissions(view);
+    const items=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({id:f.target.id,status:'pending',originalId:f.original.id,canRestore:false});
+    const path=api+'/entries/'+f.target.id+'/restore-duplicate';
+    const input={version:items[0].version,originalVersion:items[0].originalVersion,reason:'حذف بالخطأ'};
+    await f.supervisor.post(path).set(headers).send(input).expect(404);
+    await f.permissions(view,restore);
+    const updated=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items;
+    expect(updated[0].canRestore).toBe(true);
+    await f.supervisor.post(path).set(headers).send({...input,version:input.version+1}).expect(409);
+    await f.supervisor.post(path).set(headers).send(input).expect(200);
+    expect(f.stored(f.target.id)?.d).toEqual(f.target.d);
+    expect(f.stored(f.target.id)?.v).toBe(input.version+1);
+    expect(f.stored(f.original.id)).toEqual(f.original);
+    await f.supervisor.post(path).set(headers).send(input).expect(404);
+    expect((await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items).toEqual([]);
+    expect(f.db.listAuditEntriesForTarget('WORK_LOG',f.target.id,20).filter(row=>row.d.actionType==='WORK_LOG_DUPLICATE_RESTORED')).toHaveLength(1);
+  } finally { f.close(); }
+});
+
+it('rejects conflicts and missing deletion proof without mutating the current original or re-counting duplicates', async()=>{
+  const f=await fixture();
+  try{
+    const view='workLog.view_duplicate_trash',restore='workLog.restore_duplicate';
+    await f.permissions(grant,view,restore);
+    const target=f.entry('same-source',{source:{kind:'task',id:'same'},values:{subject:'نفس الإنجاز'}});
+    const original=f.entry('same-original',{source:{kind:'task',id:'same'},values:{subject:'نفس الإنجاز'}});
+    await f.remove(target.id,{version:target.v,originalId:original.id,originalVersion:original.v}).expect(200);
+    const row=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items.find((x:any)=>x.id===target.id);
+    await f.supervisor.post(api+'/entries/'+target.id+'/restore-duplicate').set(headers).send({version:row.version,originalVersion:row.originalVersion,reason:'اختبار التعارض'}).expect(409);
+    expect(f.stored(target.id)).toBeNull();
+    expect(f.stored(original.id)).toEqual(original);
+  }finally{f.close();}
+});
+
+it('refuses forged legacy provenance, a vanished or changed original, and restores atomically on audit failure',async()=>{
+  const f=await fixture();
+  try{
+    const view='workLog.view_duplicate_trash',restore='workLog.restore_duplicate';
+    await f.permissions(grant,view,restore);
+    const malformed=f.entry('malformed',{templateSnapshot:{id:'article',fields:null}});
+    f.db.recordHistory('workLogEntries',malformed.id,malformed.v,malformed.d,f.head.id,'QA');
+    f.db.deleteRow('workLogEntries',malformed.id,f.head.id);
+    await f.remove().expect(200);
+    const items=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items;
+    expect(items.map((x:any)=>x.id)).toEqual([f.target.id]);
+    const input={version:items[0].version,originalVersion:items[0].originalVersion,reason:'استعادة خطأ في الحذف'};
+    const route=api+'/entries/'+f.target.id+'/restore-duplicate';
+    f.entry(f.original.id,{status:'approved',workDate:'2026-12-07',values:{subject:'تحديث الأصل'}});
+    await f.supervisor.post(route).set(headers).send(input).expect(409);
+    const current=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items[0];
+    const latest={...input,originalVersion:current.originalVersion};
+    const write=f.db.writeRow.bind(f.db);
+    const interrupted=vi.spyOn(f.db,'writeRow').mockImplementation((...args)=>{
+      const result=write(...args);
+      if(args[0]==='auditLogs'&&result.d.actionType==='WORK_LOG_DUPLICATE_RESTORED')throw new Error('QA restore rollback');
+      return result;
+    });
+    try{await f.supervisor.post(route).set(headers).send(latest).expect(500);}finally{interrupted.mockRestore();}
+    expect(f.stored(f.target.id)).toBeNull();
+    await f.permissions(view,'!'+restore);
+    await f.supervisor.post(route).set(headers).send(latest).expect(404);
+    await f.permissions(view,restore);
+    await f.supervisor.post(route).set(headers).send(latest).expect(200);
+    expect(f.stored(f.target.id)?.d.status).toBe('pending');
+  }finally{f.close();}
+});
+
+it('rechecks the current station scope of a deletion before view and restore',async()=>{
+  const f=await fixture();
+  try{
+    const view='workLog.view_duplicate_trash',restore='workLog.restore_duplicate';
+    await f.permissions(grant,view,restore);await f.remove().expect(200);
+    const item=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items[0];
+    await f.staff.get(api+'/duplicate-trash').expect(403);
+    const head=f.db.getRow('users',f.head.id)!;
+    f.db.writeRow('users',head.id,{...head.d,stationId:'beirut',stationScopeIds:['beirut']},head.p,null);
+    expect((await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items).toEqual([]);
+    await f.supervisor.post(api+'/entries/'+f.target.id+'/restore-duplicate').set(headers).send({
+      version:item.version,originalVersion:item.originalVersion,reason:'اختبار النطاق'}).expect(404);
+    expect(f.stored(f.target.id)).toBeNull();expect(f.stored(f.original.id)).toEqual(f.original);
+  }finally{f.close();}
+});
+
+it('unifies ordinary and duplicate trash without assigning new delete privileges; restores exact ordinary payload only with current explicit grant',async()=>{
+  const f=await fixture();
+  try{
+    const view='workLog.view_trash',restore='workLog.restore_trash';
+    const ordinary=f.entry('ordinary-general',{status:'returned',note:'previous review',values:{subject:'ordinary exact'}});
+    const byHead=f.entry('head-recorded',{recordedById:f.head.id,values:{subject:'head exact'}});
+    const legacy=f.entry('legacy-ordinary');
+    f.db.deleteRow('workLogEntries',legacy.id,'usr-5');
+    f.db.writeRow('auditLogs','legacy-audit',{id:'legacy-audit',actionType:'WORK_LOG_DELETE',targetEntity:'WORK_LOG',targetId:legacy.id,userId:'usr-5',userName:'QA',timestamp:new Date().toISOString(),details:'حذف بند إنجاز: legacy-ordinary'},-1,'usr-5');
+    await f.staff.delete(api+'/entries/'+ordinary.id).set(headers).send({version:ordinary.v}).expect(200);
+    await f.permissions(grant,'workLog.correct',view);
+    await f.supervisor.delete(api+'/entries/'+byHead.id).set(headers).send({version:byHead.v,reason:'حذف اختباري'}).expect(200);
+    await f.remove().expect(200);
+    await f.staff.get(api+'/trash').expect(403);
+    const page=(await f.supervisor.get(api+'/trash?employeeId=usr-5').expect(200)).body;
+    expect(page.items).toContainEqual(expect.objectContaining({id:ordinary.id,kind:'ordinary',reason:null,canRestore:false,deletedBy:'usr-5'}));
+    expect(page.items).toContainEqual(expect.objectContaining({id:byHead.id,kind:'ordinary',reason:'حذف اختباري',deletedBy:f.head.id}));
+    expect(page.items).toContainEqual(expect.objectContaining({id:f.target.id,kind:'duplicate'}));
+    expect(page.items).toContainEqual(expect.objectContaining({id:legacy.id,kind:'ordinary',canRestore:false,reason:null}));
+    expect((await f.supervisor.get(api+'/trash?kind=ordinary').expect(200)).body.items.every((r:any)=>r.kind==='ordinary')).toBe(true);
+    const path=api+'/entries/'+ordinary.id+'/restore';
+    const item=page.items.find((r:any)=>r.id===ordinary.id);
+    const input={version:item.version,reason:'استعادة بعد الحذف'};
+    await f.supervisor.post(path).set(headers).send(input).expect(404);
+    await f.permissions(view,restore);
+    await f.supervisor.post(api+'/entries/'+legacy.id+'/restore').set(headers).send({version:legacy.v+1,reason:'استعادة دون دليل'}).expect(404);
+    await f.supervisor.post(path).set(headers).send({...input,version:input.version+1}).expect(409);
+    const races=await Promise.all([1,2].map(()=>f.supervisor.post(path).set(headers).send(input)));
+    expect(races.map(r=>r.status).sort()).toEqual([200,404]);
+    expect(f.stored(ordinary.id)?.d).toEqual(ordinary.d);
+    expect(f.stored(ordinary.id)?.v).toBe(item.version+1);
+    await f.permissions(view,'!'+restore);
+    const remaining=(await f.supervisor.get(api+'/trash').expect(200)).body.items.find((r:any)=>r.id===byHead.id);
+    await f.supervisor.post(api+'/entries/'+byHead.id+'/restore').set(headers).send({version:remaining.version,reason:'محاولة بعد السحب'}).expect(404);
+    expect(f.stored(byHead.id)).toBeNull();
+  }finally{f.close();}
+});
+
+it('preserves ordinary ownership and manager delete rules, blocks conflict and moved-member restoration, and denies new rights by default',async()=>{
+  const f=await fixture();
+  try{
+    const view='workLog.view_trash',restore='workLog.restore_trash';
+    const manager=f.db.getRow('users','usr-2')!;
+    f.db.writeRow('users',manager.id,{...manager.d,role:'STATION_MANAGER',stationId:'gaza',stationScopeIds:['gaza'],departmentId:'desk',
+      customPermissions:['tasks.view','workLog.correct',view,restore]},manager.p,null);
+    const managerAgent=await loginAgent(f.app,manager.d.email);
+    const record=f.entry('manager-owned',{recordedById:manager.id,source:{kind:'task',id:'task-manager'}});
+    await managerAgent.delete(api+'/entries/'+record.id).set(headers).send({version:record.v}).expect(200);
+    const peer=f.entry('manager-conflict',{source:{kind:'task',id:'task-manager'}});
+    let deleted=(await managerAgent.get(api+'/trash?kind=ordinary&stationId=gaza&departmentId=desk').expect(200)).body.items.find((r:any)=>r.id===record.id);
+    expect(deleted.canRestore).toBe(true);
+    await managerAgent.post(api+'/entries/'+record.id+'/restore').set(headers).send({version:deleted.version,reason:'اختبار التعارض'}).expect(409);
+    expect(f.stored(peer.id)).not.toBeNull();
+    await f.staff.delete(api+'/entries/'+peer.id).set(headers).send({version:peer.v}).expect(200);
+    const owner=f.db.getRow('users','usr-5')!;
+    f.db.writeRow('users',owner.id,{...owner.d,customPermissions:['tasks.view',view,restore]},owner.p,null);
+    const ownerAgent=await loginAgent(f.app,owner.d.email);
+    deleted=(await ownerAgent.get(api+'/trash').expect(200)).body.items.find((r:any)=>r.id===record.id);
+    expect(deleted.canRestore).toBe(true);
+    f.db.writeRow('users',owner.id,{...owner.d,stationId:'beirut',stationScopeIds:['beirut'],customPermissions:['tasks.view',view,restore]},owner.p,null);
+    expect((await ownerAgent.get(api+'/trash').expect(200)).body.items).toEqual([]);
+    await managerAgent.post(api+'/entries/'+record.id+'/restore').set(headers).send({version:deleted.version,reason:'ممنوع بعد الانتقال'}).expect(404);
+    expect(f.stored(record.id)).toBeNull();
+  }finally{f.close();}
+});

@@ -116,10 +116,22 @@ const workLogActions: PermissionDefinition[] = [
     description: 'تصدير إنجازات الموظفين في نطاق المتابعة فقط.',
     category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
 ];
+const hrActions: PermissionDefinition[] = [
+  { code: 'hr.view', nameAr: 'عرض مساحة الموارد البشرية', nameEn: 'View HR workspace', description: 'عرض معلومات الموارد البشرية ضمن المحطات المعيّنة فقط؛ لا يتيح اعتمادًا أو تعديلًا.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'MEDIUM' },
+  { code: 'hr.policy_manage', nameAr: 'تهيئة سياسات الإجازات', nameEn: 'Manage HR leave policies', description: 'تحديد الأنواع والفترات والوحدات ومسار الاعتماد ضمن النطاق.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.attachments_view', nameAr: 'عرض مرفقات الموارد البشرية المحمية', nameEn: 'View protected HR attachments', description: 'تنزيل مرفق خاص لطلب إجازة ضمن النطاق؛ لا يتيح تصديرًا جماعيًا أو تعديل الملفات.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.balance_view', nameAr: 'عرض أرصدة الإجازات', nameEn: 'View leave balances', description: 'عرض سجل الرصيد ضمن نطاق الموارد البشرية؛ لا يسمح بالتعديل.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.balance_manage', nameAr: 'تعديل أرصدة الإجازات', nameEn: 'Manage leave balances', description: 'إضافة قيود افتتاحية وتسويات موثقة ضمن النطاق.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.approve', nameAr: 'اعتماد الموارد البشرية', nameEn: 'Approve HR requests', description: 'اتخاذ مرحلة اعتماد الموارد البشرية ضمن السياسة، وليس اعتماد المدير أو تعديل الجدول.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.profile_manage', nameAr: 'إدارة ملفات الموظفين', nameEn: 'Manage HR profiles', description: 'إدارة المعلومات المهنية المعتمدة ضمن نطاق الموارد البشرية؛ لا يغيّر الحساب أو الصلاحيات.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+  { code: 'hr.reports_view', nameAr: 'عرض تقارير الموارد البشرية', nameEn: 'View HR reports', description: 'عرض مؤشرات الدوام والإجازات ضمن النطاق دون البيانات الخاصة.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'MEDIUM' },
+  { code: 'hr.reports_export', nameAr: 'تصدير تقارير الموارد البشرية', nameEn: 'Export HR reports', description: 'تصدير المؤشرات المصرح بها دون أسباب الإجازات أو التفاصيل الخاصة.', category: 'ADMINISTRATION', categoryNameAr: 'الموارد البشرية', riskLevel: 'HIGH' },
+];
 const workLogActionCodes = new Set(workLogActions.map(p => p.code));
 export const isWorkLogAccountAction = (code: string) => workLogActionCodes.has(code);
 
 export const ALL_PERMISSIONS: PermissionDefinition[] = [
+  ...hrActions,
   { code: 'announcements.publish', nameAr: 'نشر التعاميم والإعلانات', nameEn: 'Publish Announcements', description: 'نشر تعميم رسمي ومتابعة تأكيد الاطلاع على التعاميم المنشورة بواسطتك', category: 'ADMINISTRATION', categoryNameAr: 'الإدارة والتعاميم', riskLevel: 'HIGH' },
   { code: 'handover.view', nameAr: 'قراءة تسليم الوردية', nameEn: 'View Shift Handover', description: 'قراءة التسليم للقسم أو الوردية المعيّنة والاستلام الصريح', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'LOW' },
   { code: 'handover.publish', nameAr: 'نشر تسليم الوردية', nameEn: 'Publish Shift Handover', description: 'كتابة ونشر تسليم الوردية ضمن القسم المسموح', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'MEDIUM' },
@@ -470,10 +482,20 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'MEDIUM',
   },
   ...workLogActions,
+  { code:'projects.view',nameAr:'عرض مشاريع العمل',nameEn:'View work projects',description:'عرض مشاريع العضوية والإشراف فقط.',category:'TASKS',categoryNameAr:'مشاريع العمل',riskLevel:'LOW' },
+  { code:'projects.manage',nameAr:'إدارة مشاريع العمل',nameEn:'Manage work projects',description:'إنشاء وتعديل وأرشفة المشاريع؛ لا يمنح صلاحيات للمصادر.',category:'TASKS',categoryNameAr:'مشاريع العمل',riskLevel:'MEDIUM' },
   // Unlike legacy account overrides, deletion requires an explicit role or account grant.
   { code: 'workLog.delete_duplicate', nameAr: 'حذف الإنجازات المكررة', nameEn: 'Delete duplicate work logs',
     description: 'حذف إنجاز مكرّر غير معتمد ضمن نطاق الإشراف بعد تحديد الأصل وتوثيق السبب في سجل التدقيق.',
     category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
+  { code: 'workLog.view_trash', nameAr: 'عرض سلة إنجازات العمل', nameEn: 'View work log trash',
+    description: 'عرض حذف الإنجازات العادي والمكرر ضمن النطاق الحالي؛ لا يمنح الحذف.', category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
+  { code: 'workLog.restore_trash', nameAr: 'استعادة إنجازات العمل', nameEn: 'Restore work logs',
+    description: 'استعادة سجل مثبت غير معتمد مع تحقق النطاق والنسخة ومنع الازدواج.', category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
+  { code: 'workLog.view_duplicate_trash', nameAr: 'عرض سلة الإنجازات المكررة', nameEn: 'View duplicate work log trash',
+    description: 'عرض المحذوفات المثبتة في نطاق إشرافك الحالي فقط.', category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
+  { code: 'workLog.restore_duplicate', nameAr: 'استعادة الإنجازات المكررة', nameEn: 'Restore duplicate work logs',
+    description: 'استعادة الإنجاز المحذوف مع التحقق من النسخة والتعارض وتوثيق السبب.', category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
   {
     code: 'workLog.view_child_approved',
     nameAr: 'عرض إنجازات الأقسام الفرعية المباشرة',
@@ -959,7 +981,7 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     badgeBg: 'bg-purple-50 text-purple-700 border-purple-200',
     badgeText: 'مدير الأخبار',
     isSystemRole: true,
-    permissions: ROLE_PERMISSIONS.filter((p) => !['system.database_manage', AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION, 'media.graphics_approve', 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child', 'workLog.edit_child', 'workLog.return_child'].includes(p.code)).map((p) => p.code),
+    permissions: ROLE_PERMISSIONS.filter((p) => !p.code.startsWith('hr.') && !['system.database_manage', AI_USAGE_REPORT_PERMISSION, AI_USAGE_EXPORT_PERMISSION, 'media.graphics_approve', 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child', 'workLog.edit_child', 'workLog.return_child','workLog.view_trash','workLog.restore_trash'].includes(p.code)).map((p) => p.code),
   },
   {
     id: 'role-editor',
@@ -1426,8 +1448,8 @@ export interface PermissionDecision {
 }
 
 export const departmentGrantAllowed = (code: string) =>
-  !isWorkLogAccountAction(code) && code !== 'workLog.delete_duplicate' && !code.startsWith('users.') && !code.startsWith('system.') &&
-  !code.startsWith('audit.') && code !== 'cards.manage_shared_templates';
+  !isWorkLogAccountAction(code) && !['workLog.delete_duplicate','workLog.view_duplicate_trash','workLog.restore_duplicate','workLog.view_trash','workLog.restore_trash'].includes(code) && !code.startsWith('users.') && !code.startsWith('system.') &&
+  !code.startsWith('audit.') && !code.startsWith('hr.') && code !== 'cards.manage_shared_templates';
 
 /**
  * Flags that restrict scope instead of granting an action. Their absence means "unrestricted",
@@ -1477,8 +1499,8 @@ export function resolvePermission(user: PermissionSubject | undefined | null, pe
   // Existing roles predate the five switches. An unset switch preserves the
   // previous operation within the very same scope, including for inherited heads.
   const workLogAction = isWorkLogAccountAction(permissionCode);
-  if (workLogAction || permissionCode === 'workLog.delete_duplicate') {
-    const prerequisite = permissionCode === 'workLog.view' ? 'tasks.view' : 'workLog.view';
+  if (workLogAction || ['workLog.delete_duplicate','workLog.view_duplicate_trash','workLog.restore_duplicate','workLog.view_trash','workLog.restore_trash'].includes(permissionCode)) {
+    const prerequisite = permissionCode === 'workLog.view' ? 'tasks.view' : permissionCode === 'workLog.restore_duplicate' ? 'workLog.view_duplicate_trash' : permissionCode==='workLog.restore_trash'?'workLog.view_trash':'workLog.view';
     const visibility = resolvePermission(user, prerequisite, roles, departments);
     if (!visibility.allowed) return visibility;
   }

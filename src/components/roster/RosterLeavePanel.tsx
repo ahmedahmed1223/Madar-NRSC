@@ -1,3 +1,5 @@
+import { PersonalLeaveBalance } from './PersonalLeaveBalance';
+import { HrAttachmentPanel } from '../hr/HrAttachmentPanel';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useState, useRef } from 'react';
 import type { PersonalRosterShift } from '../../shared/personalRosterCache';
@@ -9,6 +11,7 @@ import { CoverageImpact, CoverInbox, coverageGap, type OfferAction } from './Ros
 import { CalendarDays, RefreshCw } from 'lucide-react';
 import { apiFetch } from '../../services/http';
 import { arabicDate } from '../../shared/dates';
+import { nextHrApproval } from '../../shared/hrLeavePolicy';
 import { leavePeriodError, leaveStatuses, leaveTypes, type ApprovedLeave, type LeaveRequest, type LeaveStatus, type LeaveType } from '../../shared/rosterLeaves';
 
 const endpoint = '/api/v1/roster-leaves';
@@ -18,15 +21,15 @@ const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-
 
 export function useRosterLeaves(userId: string, from: string, to: string, departmentId?: string, enabled = true) {
   const scope = JSON.stringify([userId, from, to, departmentId, enabled]);
-  const [response, setResponse] = useState<{ key: string; rows: LeaveRequest[]; offers?: LeaveOffer[]; error?: string }>();
+  const [response, setResponse] = useState<{ key: string; rows: LeaveRequest[]; offers?: LeaveOffer[]; leaveOptions?: {id:string;label:string;unit?:string}[]; error?: string }>();
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(n => n + 1);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     const query = new URLSearchParams({ from, to, ...(departmentId ? { departmentId } : {}) });
-    void apiFetch<{ rows: LeaveRequest[]; offers?: LeaveOffer[] }>(endpoint + '?' + query, { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) setResponse({ key: scope, rows: result.rows, offers: result.offers }); })
+    void apiFetch<{ rows: LeaveRequest[]; offers?: LeaveOffer[]; leaveOptions?: {id:string;label:string;unit?:string}[] }>(endpoint + '?' + query, { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setResponse({ key: scope, rows: result.rows, offers: result.offers, leaveOptions:result.leaveOptions }); })
       .catch(error => { if (!controller.signal.aborted) setResponse({ key: scope, rows: [], error: error instanceof Error ? error.message : 'تعذّر تحميل الإجازات.' }); });
     return () => controller.abort();
   }, [scope, revision, from, to, departmentId, enabled]);
@@ -37,7 +40,7 @@ export function useRosterLeaves(userId: string, from: string, to: string, depart
     return () => window.removeEventListener('focus', focus);
   }, [enabled]);
   const current = enabled && response?.key === scope ? response : undefined;
-  return { userId, scope, from, to, offers: current?.offers ?? [], rows: current?.rows ?? [], error: current?.error, loading: enabled && !current, refresh, enabled };
+  return { userId, scope, from, to, offers: current?.offers ?? [], rows: current?.rows ?? [], leaveOptions:current?.leaveOptions, error: current?.error, loading: enabled && !current, refresh, enabled, revision };
 }
 export function useRosterAvailability(userId: string, from: string, to: string, enabled: boolean) {
   const scope = JSON.stringify([userId,from,to,enabled]);
@@ -75,9 +78,9 @@ const actions = { APPROVE:'اعتماد', REJECT:'رفض', WITHDRAW:'سحب ال
 type DecisionAction = keyof typeof actions;
 const waiting = (row:LeaveRequest) => row.status === 'PENDING' || row.cancellation?.status === 'PENDING';
 const available = (row: LeaveRequest, manager: boolean, today:string):DecisionAction[] => {
-  if (row.status === 'PENDING') return manager ? ['APPROVE','REJECT'] : ['WITHDRAW'];
+  if (row.status === 'PENDING') return manager ? (!row.hrPolicy||nextHrApproval(row.hrPolicy.approval,row.hrApprovals)==='MANAGER'?['APPROVE','REJECT']:[]) : ['WITHDRAW'];
   if (row.status !== 'APPROVED') return [];
-  if (row.cancellation?.status === 'PENDING') return manager ? ['APPROVE_CANCEL','REJECT_CANCEL'] : [];
+  if (row.cancellation?.status === 'PENDING') return manager ? (!row.hrPolicy||nextHrApproval(row.hrPolicy.approval,row.cancellation.hrApprovals)==='MANAGER'?['APPROVE_CANCEL','REJECT_CANCEL']:[]) : [];
   return !manager && row.to >= today ? ['REQUEST_CANCEL'] : [];
 };
 
@@ -118,6 +121,18 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
   const [start, setStart] = useState('09:00');
   const [end, setEnd] = useState('12:00');
   const [type, setType] = useState<LeaveType>('ANNUAL');
+  const optionKey=JSON.stringify([query.scope,from,adding,query.enabled]);
+  const [dateOptions,setDateOptions]=useState<{key:string;options:{id:string;label:string;unit?:string}[];error?:string}>();
+  useEffect(()=>{
+    if(manager||!adding||!query.enabled||!from)return;
+    const controller=new AbortController();
+    void apiFetch<{options:{id:string;label:string;unit?:string}[]}>(endpoint+'/options?'+new URLSearchParams({date:from}),{signal:controller.signal,cache:'no-store'})
+      .then(result=>{if(!controller.signal.aborted)setDateOptions({key:optionKey,options:result.options});})
+      .catch(error=>{if(!controller.signal.aborted)setDateOptions({key:optionKey,options:[],error:error instanceof Error?error.message:'تعذر تحميل أنواع الإجازة.'});});
+    return ()=>controller.abort();
+  },[optionKey,manager,adding,query.enabled,from]);
+  const leaveOptions=dateOptions?.key===optionKey?dateOptions.options:[];
+  const validType=leaveOptions.some(option=>option.id===type)?type:leaveOptions[0]?.id??'';
   const [reason, setReason] = useState('');
   const [decision, setDecision] = useState<{ id: string; action:DecisionAction; revision?:string; scope:string }>();
   const seen = useRef(requested);
@@ -151,7 +166,8 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
   const period:LeavePeriod = {from,to:partial ? (from && end < start ? addDaysIso(from,1) : from) : to, ...(partial ? {start,end} : {})};
   const submit = async () => {
     setError(''); setSuccess('');
-    const data = { ...period, type, ...(reason.trim() ? { reason: reason.trim() } : {}) };
+    if(!validType)return;
+    const data = { ...period, type:validType, ...(reason.trim() ? { reason: reason.trim() } : {}) };
     const invalid = leavePeriodError(data);
     if (invalid) { setError(invalid); return; }
     setBusy(true);
@@ -190,11 +206,12 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
       </div>
     </header>
     {!query.enabled && <p role="status" className="text-sm text-slate-600">اتصل بالشبكة لعرض الإجازات أو تحديثها؛ لا تُخزن أسباب الإجازات دون اتصال.</p>}
+    {!manager&&!adding&&query.enabled&&<PersonalLeaveBalance userId={query.userId} date={today>=query.from&&today<=query.to?today:query.from} revision={query.revision} enabled={query.enabled}/>}
     {!manager && query.enabled && <CoverInbox offers={query.offers} busy={busy} update={update}/>}
     {adding && !manager && query.enabled && <form ref={form} className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3" onSubmit={event => { event.preventDefault(); if (!busy) void submit(); }}>
       <fieldset disabled={busy} className="grid min-w-0 gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid min-w-0 gap-1 text-sm font-semibold">نوع الإجازة<select className={control} value={type} onChange={e => setType(e.target.value as LeaveType)}>{Object.entries(leaveTypes).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">نوع الإجازة<select className={control} value={validType} onChange={e => setType(e.target.value)}>{!leaveOptions.length&&<option value="">{dateOptions?.key!==optionKey?'جارٍ تحميل الأنواع…':dateOptions.error?'تعذّر تحميل الأنواع':'لا توجد سياسة مهيأة لهذه الفترة'}</option>}{leaveOptions.map(({id,label}) => <option value={id} key={id}>{label}</option>)}</select></label>
         <label className="grid min-w-0 gap-1 text-sm font-semibold">المدة<select className={control} value={partial ? 'partial' : 'whole'} onChange={e => setPartial(e.target.value === 'partial')}><option value="whole">يوم كامل أو عدة أيام</option><option value="partial">وردية أو ساعات محددة</option></select></label>
         <label className="grid min-w-0 gap-1 text-sm font-semibold">تاريخ البداية<GregorianDateField required className={control} type="date" value={from} onChange={e => { setFrom(e.target.value); if (to < e.target.value) setTo(e.target.value); }} /></label>
         {!partial && <label className="grid min-w-0 gap-1 text-sm font-semibold">تاريخ النهاية<GregorianDateField required className={control} type="date" min={from} value={to} onChange={e => setTo(e.target.value)} /></label>}
@@ -203,9 +220,10 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
       </div>
       <p className="text-xs">توقيت المحطة · <bdi>{zone}</bdi>{partial && period.to !== from && ' · تنتهي في اليوم التالي '+arabicDate(period.to)}</p>
       <ImpactPreview period={period} userId={query.userId}/>
+      <PersonalLeaveBalance userId={query.userId} date={from} revision={query.revision} enabled={query.enabled} request={validType?{...period,type:validType}:undefined}/>
       <label className="grid min-w-0 gap-1 text-sm font-semibold">ملاحظة خاصة (اختياري)<textarea className={control + ' py-2'} maxLength={500} rows={2} value={reason} onChange={e => setReason(e.target.value)} /></label>
       <p className="text-xs text-slate-600">لا تضف معلومات صحية أو شخصية حساسة؛ تظهر الملاحظة فقط لك وللمسؤول المخوّل.</p>
-      <div className="flex flex-wrap gap-2"><button type="submit" className={primary} disabled={busy}>{busy ? 'جارٍ الإرسال…' : 'إرسال طلب الإجازة'}</button><button type="button" className={button} disabled={busy} onClick={() => { setAdding(false); setReason(''); }}>إلغاء</button></div>
+      <div className="flex flex-wrap gap-2"><button type="submit" className={primary} disabled={busy||!validType}>{busy ? 'جارٍ الإرسال…' : 'إرسال طلب الإجازة'}</button><button type="button" className={button} disabled={busy} onClick={() => { setAdding(false); setReason(''); }}>إلغاء</button></div>
       </fieldset>
     </form>}
     {query.enabled && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
@@ -219,9 +237,11 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
     <ul className="divide-y divide-slate-200">
       {rows.map(row => <li key={row.id} tabIndex={-1} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 py-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0"><p className="break-words font-bold text-slate-900">{manager && row.userName + ' · '}{leaveTypes[row.type]}</p><p className="text-sm text-slate-700">{formatPeriod(row)}</p></div>
+          <div className="min-w-0"><p className="break-words font-bold text-slate-900">{manager && row.userName + ' · '}{row.hrPolicy?.label||leaveTypes[row.type]||row.type}</p><p className="text-sm text-slate-700">{formatPeriod(row)}</p></div>
           <span className={'rounded-md border px-2 py-1 text-xs font-semibold ' + (row.status === 'APPROVED' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : row.status === 'PENDING' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-slate-200 bg-slate-50 text-slate-700')}>{leaveStatuses[row.status]}</span>
         </div>
+        {row.hrPolicy && <p className="text-xs text-slate-600">{row.hrPolicy.amount} {row.hrPolicy.unit==='DAYS'?'يوم':row.hrPolicy.unit==='MINUTES'?'دقيقة':'دون خصم رصيد'}{row.status==='PENDING'?' · المرحلة التالية: '+(nextHrApproval(row.hrPolicy.approval,row.hrApprovals)==='HR'?'الموارد البشرية':'مدير القسم'):''}</p>}
+        {!manager&&query.enabled&&<HrAttachmentPanel requestId={row.id} stamp={query.scope+':'+row.status}/>}
         {row.reason && <p className="break-words text-sm text-slate-700">ملاحظة الطلب: {row.reason}</p>}
         {row.decidedBy && <p className="break-words text-xs text-slate-600">القرار: {row.decidedBy}{row.decidedAt && ' · ' + new Date(row.decidedAt).toLocaleString('ar',{timeZone:zone})}{row.decisionNote && ' · ' + row.decisionNote}</p>}
         {row.cancellation && <p className="text-sm text-slate-700">

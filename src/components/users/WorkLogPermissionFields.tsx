@@ -4,6 +4,10 @@ const permissions = new Map([
   ['workLog.view', 'العرض'], ['workLog.approve', 'الاعتماد'], ['workLog.return', 'الإرجاع للتعديل'],
   ['workLog.correct', 'التصحيح'], ['workLog.export', 'التصدير'],
   ['workLog.delete_duplicate', 'حذف الإنجازات المكررة'],
+  ['workLog.view_trash', 'عرض سلة إنجازات العمل'],
+  ['workLog.restore_trash', 'استعادة إنجازات العمل'],
+  ['workLog.view_duplicate_trash', 'عرض سلة الإنجازات المكررة'],
+  ['workLog.restore_duplicate', 'استعادة الإنجازات المكررة'],
 ]);
 export const isWorkLogChoice = (code: string) => permissions.has(code.replace(/^!/, ''));
 

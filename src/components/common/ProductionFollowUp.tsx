@@ -12,6 +12,7 @@ import { departmentName } from '../../shared/departments';
 import { statusLabel } from '../../shared/labels';
 import { isRequestClosed, requestStatusName } from '../../shared/production';
 import { isTaskClosed, normalizeTaskStatus } from '../../shared/taskWorkflow';
+import { requestMatchesProduction } from '../../shared/productionRelations';
 import type { User } from '../../types';
 
 interface Props {
@@ -42,7 +43,7 @@ export function ProductionFollowUp({ entityId, kind, storyIds, user }: Props) {
     (task.relatedEntityType === kind && task.relatedEntityId === entityId)
     || (kind === 'BULLETIN' && task.relatedEntityType === 'BULLETIN_STORY' && storyIds?.has(task.relatedEntityId || ''))
   ) : [];
-  const requests = canOpenRequests ? apiService.getRequests().filter(request => request.link?.episodeId === entityId) : [];
+  const requests = canOpenRequests ? apiService.getRequests().filter(request => requestMatchesProduction(request, kind, entityId, storyIds)) : [];
   const rows = [
     ...tasks.map(task => ({
       id: task.id, collection: 'tasks' as const, title: task.title,
@@ -65,14 +66,15 @@ export function ProductionFollowUp({ entityId, kind, storyIds, user }: Props) {
     })),
   ].sort((left, right) => Number(left.closed) - Number(right.closed) || (left.due || '9999').localeCompare(right.due || '9999'));
 
-  if (!rows.length) return null;
+  const partial = canOpenTasks && dataStore.collectionHasMore('tasks') || canOpenRequests && dataStore.collectionHasMore('requests');
+  if (!rows.length && !partial) return null;
   const pending = rows.filter(row => !row.closed);
   const reviews = pending.filter(row => row.waitingReview);
   const visible = filter === 'open' ? pending : filter === 'review' ? reviews : rows;
   return (
     <details className="rounded-xl border border-slate-200 bg-white px-4 py-3">
       <summary className="cursor-pointer font-bold text-sm text-slate-800">
-        متابعة التكليفات والطلبات · {pending.length} قيد المتابعة
+        متابعة التكليفات والطلبات · {pending.length} قيد المتابعة {partial && '(المحمّلة)'}
       </summary>
       <div role="group" aria-label="تصفية متابعة الإنتاج" className="mt-2 flex flex-wrap gap-1.5">
         {([['open', 'قيد المتابعة'], ['review', `بانتظار المراجعة (${reviews.length})`], ['all', 'الكل']] as const).map(([id, label]) =>
@@ -82,7 +84,8 @@ export function ProductionFollowUp({ entityId, kind, storyIds, user }: Props) {
           </button>
         )}
       </div>
-      {visible.length === 0 && <p role="status" className="py-3 text-sm text-slate-600">لا توجد أعمال في هذا العرض.</p>}
+      {partial && <p className="py-2 text-xs text-slate-600">العدد من السجلات المحمّلة فقط؛ افتح «العناصر المرتبطة» للتحقق على الخادم.</p>}
+      {visible.length === 0 && <p role="status" className="py-3 text-sm text-slate-600">{partial ? 'لا توجد أعمال في الجزء المحمّل.' : 'لا توجد أعمال في هذا العرض.'}</p>}
       <ul className="mt-2 divide-y divide-slate-100">
         {visible.map(row => (
           <li key={`${row.collection}/${row.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 py-2 text-xs text-slate-600">

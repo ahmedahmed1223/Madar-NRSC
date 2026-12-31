@@ -10,6 +10,7 @@ export const mutateAiVaultEnvelope = Symbol('mutateAiVaultEnvelope');
 export const readAiVaultEnvelope = Symbol('readAiVaultEnvelope');
 const AI_VAULT_AAD = 'vault:aiGateway:credentials:v1';
 const prefix = 'enc:v1:';
+export const HR_ATTACHMENT_PREFIX='hr:attachment:encrypted:v1:';
 
 export interface StoredSecretsOptions {
   key?: string;
@@ -50,6 +51,15 @@ export class StoredSecrets {
   decodeMeta(key: string, value: string) {
     if (key === AI_VAULT_CREDENTIALS) throw new Error('Reserved metadata key');
     return protectedMetaKeys.includes(key) ? this.decode(`meta:${key}`, value).value : value;
+  }
+
+  sealHrAttachment(key:string,value:string) {
+    if(!key.startsWith(HR_ATTACHMENT_PREFIX)||!value||!this.encrypted)throw new StoredSecretConfigurationError();
+    return this.encode('private-hr:'+key,value);
+  }
+  openHrAttachment(key:string,value:string) {
+    if(!key.startsWith(HR_ATTACHMENT_PREFIX)||!value.startsWith(prefix))throw new Error('Invalid encrypted HR attachment envelope');
+    return this.decode('private-hr:'+key,value);
   }
 
   sealAiVault(value: string, context = AI_VAULT_AAD) {
@@ -132,6 +142,13 @@ export class StoredSecrets {
           setMeta.run(this.sealAiVault(decoded.value, key), key);
           changed = true;
         }
+      }
+      // The entire HR attachment payload is bounded by a separate quota. Rotate
+      // and verify with the established authenticated-encryption primitive.
+      const hrRows=database.prepare("SELECT key, value FROM meta WHERE key LIKE 'hr:attachment:encrypted:v1:%'").all() as {key:string;value:string}[];
+      for(const {key,value} of hrRows){
+        const decoded=this.openHrAttachment(key,value);
+        if(!verifyOnly&&decoded.renew){setMeta.run(this.sealHrAttachment(key,decoded.value),key);changed=true;}
       }
       const users = database.prepare('SELECT user_id, totp_secret FROM user_credentials WHERE totp_secret IS NOT NULL')
         .all() as { user_id: string; totp_secret: string }[];

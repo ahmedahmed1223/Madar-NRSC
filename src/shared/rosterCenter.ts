@@ -1,3 +1,4 @@
+import type { HrApproval,HrApprovalSteps,HrScope } from './hrLeavePolicy';
 import type { RosterEntry } from "./roster";
 import type { ApprovedLeave } from "./rosterLeaves";
 import type { RosterShiftType } from "./rosterPlans";
@@ -8,6 +9,10 @@ export type RosterCenterPolicy = {
 	restDays: number[];
 	minCoverage: number;
 	minCoverageByShift?: Record<string, number>;
+	minRestMinutes?: number;
+	allowScheduleRequests?: boolean;
+	scheduleRequestApproval?: "MANAGER"|"HR"|"BOTH";
+	minCoverageBySkill?: { shiftId:string; skill:string; minimum:number }[];
 	delegateUserIds: string[];
 };
 export const DEFAULT_ROSTER_CENTER_POLICY: RosterCenterPolicy = {
@@ -33,7 +38,7 @@ export type RosterCenterDraft = RosterCenterWindow & {
 	eventName?: string;
 };
 export type RosterCenterConflict = {
-	kind: "overlap" | "leave" | "existing-plan" | "invalid-member";
+	kind: "overlap" | "leave" | "existing-plan" | "invalid-member" | "rest";
 	entryId: string;
 	otherEntryId?: string;
 	message: string;
@@ -81,8 +86,10 @@ export type RosterCenterCoverageDay = {
 	available: number;
 	minimum: number;
 };
+export type RosterSkillCoverage={skill:string;minimum:number;confirmed:number;possible:number;status:"met"|"gap"|"unknown"};
 export type RosterCenterCoveragePeriod = RosterCenterCoverageDay & {
 	shiftId: string;
+	skills?: RosterSkillCoverage[];
 	label: string;
 	start: string;
 	end: string;
@@ -119,3 +126,8 @@ export type RosterCenterDraftWrite = RosterCenterWindow & {
 	eventName?: string;
 };
 export type RosterCenterPublish = RosterCenterWindow & { revision: number };
+
+export type RosterAdjustment=HrScope&{id:string;userId:string;userName:string;shiftId:string;shiftVersion:number;date:string;
+ originalStart:string;originalEnd:string;start:string;end:string;status:'PENDING'|'APPROVED_FOR_REVIEW'|'REJECTED'|'WITHDRAWN';
+ approval:HrApproval;steps?:HrApprovalSteps;revision:number;createdAt:string};
+export type RosterAdjustmentSummary=Omit<RosterAdjustment,'steps'|'shiftVersion'|'shiftId'|'approval'>&{nextApproval:'MANAGER'|'HR'|null};

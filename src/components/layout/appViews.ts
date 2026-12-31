@@ -41,9 +41,12 @@ export const AnnouncementsView = lazyWithRetry(() =>
 		default: m.AnnouncementsView,
 	})),
 );
+export const WorkProjectsView=lazyWithRetry(()=>import('../../views/WorkProjectsView').then(m=>({default:m.WorkProjectsView})));
+export const ProductionCenterView=lazyWithRetry(()=>import('../../views/ProductionCenterView').then(m=>({default:m.ProductionCenterView})));
 export const WorkFocusView = lazyWithRetry(() =>
   import('../../views/WorkFocusView').then(module => ({ default: module.WorkFocusView })),
 );
+export const HrWorkspaceView = lazyWithRetry(() => import("../../views/HrWorkspaceView"));
 export const WorkCalendarView = lazyWithRetry(() =>
 	import("../../views/WorkCalendarView").then((m) => ({
 		default: m.WorkCalendarView,

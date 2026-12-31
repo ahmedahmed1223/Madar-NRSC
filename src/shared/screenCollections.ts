@@ -17,6 +17,7 @@ export const SCREEN_READER_COLLECTIONS: Readonly<
 	"news-editor": ["newsCorrections", "reviewThreads", "comments"],
 	news: ["newsCorrections", "reviewThreads"],
 	breaking: ["newsCorrections", "reviewThreads"],
+	hr: ["roster", "rosterPlans", "settings", "roles"],
 	"work-calendar": [
 		"productionCards",
 		"requests",

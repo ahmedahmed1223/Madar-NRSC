@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { moduleForScreen } from '../../src/shared/moduleAccess';
 import { SETTINGS_SECTIONS } from '../../src/shared/settingsNavigation';
 import { splitMessageFocus } from '../../src/shared/chat';
 import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle } from '../../src/services/router';
@@ -13,6 +14,13 @@ describe('screen ⇄ address mapping', () => {
     }
     expect(parsePath('/messages/dm%3Ausr-2%3Ausr-3/entry/%2Fprivate').id).toBe('dm:usr-2:usr-3');
     expect(splitMessageFocus('dm:usr-2:usr-3/entry/msg-assigned-1').messageId).toBeUndefined();
+  });
+  it('round-trips the separate HR workspace and its planning-module gate', () => {
+    expect(isKnownScreen('hr')).toBe(true);
+    expect(routeToPath({ nav: 'hr' })).toBe('/hr');
+    expect(parsePath('/hr')).toEqual({ view: 'hr', id: null });
+    expect(screenTitle('hr')).toBe('الموارد البشرية · مدار');
+    expect(moduleForScreen('hr')).toBe('planning');
   });
   it('gives every screen and item its own address', () => {
     expect(routeToPath({ nav: 'dashboard' })).toBe('/');
@@ -149,4 +157,14 @@ describe('screen ⇄ address mapping', () => {
     expect(notificationAddress('/?open=%2F%2Fexample.com')).toBeUndefined();
     expect(notificationAddress('not a URL')).toBeUndefined();
   });
+});
+
+it('keeps the production center route independent from subject identifiers',()=>{
+  expect(parsePath('/production-center')).toEqual({view:'production-center',id:null});
+  expect(routeToPath({nav:'production-center'})).toBe('/production-center');
+});
+
+it('round trips work project addresses without confusing them with media projects',()=>{
+ expect(parsePath('/work-projects/project-example')).toEqual({view:'work-projects',id:'project-example'});
+ expect(routeToPath({nav:'work-projects',focusId:'project-example'})).toBe('/work-projects/project-example');
 });

@@ -57,3 +57,26 @@ it('uses existing system settings permissions and validates stylebook formats', 
   expect((await save(admin, { ...operation, d: { ...settings.d, editorialPublishing: invalid } })).ok).toBe(false);
   expect((await save(admin, operation)).row.d.editorialPublishing).toEqual(editorialPublishing);
 });
+
+it('stamps an output approval only for a saved current version; forged and unapproved changes cannot publish', async () => {
+  const id = 'digital-test-outputs';
+  const copy = { ...emptyDigitalPackage(), x: 'نسخة إكس', telegram: 'نسخة تليجرام' };
+  const news = (agent: typeof admin, d: unknown, baseV?: number) => save(agent, { c: 'news', id, d, baseV });
+  const draft = await news(journalist, { id, title: 'خبر المخرجات', authorId: 'usr-3', status: 'DRAFT', content: '<p>خبر اصطناعي للاختبار</p>',
+    digitalPackage: { ...copy, outputVersions: { x: 700 }, outputApprovals: { x: { by: 'forged', version: 700, at: '2000-01-01' } } } });
+  expect(draft.ok).toBe(true);
+  expect(draft.row.d.digitalPackage.outputVersions).toEqual({ x: 1, telegram: 1 });
+  expect(draft.row.d.digitalPackage.outputApprovals).toBeUndefined();
+  const accepted = server.db.writeRow('news', id, { ...draft.row.d, status: 'APPROVED' }, 0, null);
+  const attempt = (agent: typeof admin, output: string, expectedVersion: number) => news(agent, {
+    ...accepted.d, digitalPackage: { ...copy, requestOutputApproval: { output, expectedVersion } },
+  }, accepted.v);
+  expect((await attempt(journalist, 'x', 1)).ok).toBe(false);
+  expect((await attempt(admin, 'x', 700)).ok).toBe(false);
+  const approved = await attempt(admin, 'x', 1);
+  expect(approved.ok).toBe(true);
+  expect(approved.row.d.digitalPackage.outputApprovals).toMatchObject({ x: { by: 'usr-1', version: 1 } });
+  expect(approved.row.d.digitalPackage.requestOutputApproval).toBeUndefined();
+  expect(approved.row.d.digitalPackage.approval).toBeUndefined();
+  expect(approved.row.d.status).toBe('APPROVED');
+});

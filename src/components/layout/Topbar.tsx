@@ -56,7 +56,7 @@ const EMPTY_NOTIFICATIONS: AppNotification[] = [];
 const contextArticle: Readonly<Record<string, string>> = {
   tasks: 'tasks', cards: 'production-cards', requests: 'requests', 'work-log': 'my-work',
   'work-log-settings': 'admin', 'work-log-reports': 'reports-audit', 'work-calendar': 'planning',
-  roster: 'roster', 'my-roster': 'roster', news: 'write-story', stories: 'write-story',
+  hr: 'roster', roster: 'roster', 'my-roster': 'roster', news: 'write-story', stories: 'write-story',
   bulletins: 'bulletins', programs: 'program-management', episodes: 'episodes',
   'on-air': 'on-air', 'monitor-room': 'broadcast-calendar', media: 'media',
   'media-storage': 'media', 'media-archive': 'media', 'media-projects': 'media', guests: 'guest-directory',

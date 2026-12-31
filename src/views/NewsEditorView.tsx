@@ -962,13 +962,14 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       requestAnimationFrame(() => document.querySelector('[data-testid="news-videos"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
       return null;
     }
+    const approvalOnly = !!(extra.digitalPackage?.requestApproval || extra.digitalPackage?.requestOutputApproval);
     const graphicsError = studioPilot && instances.error();
-    if (graphicsError && !extra.digitalPackage?.requestApproval) {
+    if (graphicsError && !approvalOnly) {
       notify({ type: 'warning', message: graphicsError });
       if (showGraphics) { setFocusWriting(false); setWorkspaceTab('graphics'); }
       return null;
     }
-    if (canBindDraft && mayEditNewsGraf && (grafDraft || instances.items.length) && !extra.digitalPackage?.requestApproval) {
+    if (canBindDraft && mayEditNewsGraf && (grafDraft || instances.items.length) && !approvalOnly) {
       const station = stationsOf(apiService.getSettings()).find(s => s.id === currentUser.stationId)?.name ?? currentUser.stationId;
       if (!await confirmDialog({
         title: 'ربط المسودة بالمحطة',
@@ -989,7 +990,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setSaving(true);
     setSaveState('idle');
     try {
-      const payload = extra.digitalPackage?.requestApproval && newsItem
+      const payload = approvalOnly && newsItem
         ? { id: newsItem.id, expectedUpdatedAt: baseUpdatedAt, digitalPackage: extra.digitalPackage }
         : { ...buildPayload(), ...extra };
       const scopedResult = workspaceDraftId && onWorkspaceSave ? await onWorkspaceSave(payload) : undefined;
@@ -1980,7 +1981,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             deskAlertCount: newsItem?.deskAlertCount,
           }, defaults, studioPilot ? instances.readiness(grafDraft ? grafCheck : undefined) : undefined)} />}
           {!focusedWriting && !activeHandoff && handoffPanel}
-          {!focusedWriting && newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
+          {!focusedWriting && newsItem?.id && <div className="min-w-0"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
           {/* Full Rich Text Editor */}
           <div className={`midone-work-surface rounded-xl border border-slate-200 bg-white shadow-2xs ${focusedWriting ? 'p-2' : 'space-y-2 p-3 sm:p-5'}`}>
@@ -2086,6 +2087,9 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             ]}
             copy={digitalDraft}
             origins={newsItem?.digitalPackage?.origins}
+            outputPackage={newsItem?.digitalPackage}
+            outputsCurrent={!!newsItem?.id && digitalApprovalStatus(newsItem.status) && !isDirty && !newerVersionAvailable}
+            onApproveOutput={(output, expectedVersion) => void saveContent(true, { digitalPackage: { ...digitalDraft, requestOutputApproval: { output, expectedVersion } } })}
             settings={apiService.getSettings().editorialPublishing ?? emptyEditorialPublishing()}
             readOnly={ro}
             saving={saving}

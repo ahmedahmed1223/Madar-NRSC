@@ -1,4 +1,4 @@
-import dagre from '@dagrejs/dagre';
+import { Graph, layout } from '@dagrejs/dagre';
 
 export interface FlowchartLayoutNode {
   id: string;
@@ -23,14 +23,14 @@ export function layoutFlowchart(input: {
   edges: readonly FlowchartLayoutEdge[];
   direction?: 'LR' | 'RL' | 'TB' | 'BT';
 }): Record<string, FlowchartLayoutBox> {
-  const graph = new dagre.graphlib.Graph();
+  const graph = new Graph();
   graph.setGraph({ rankdir: input.direction || 'RL', nodesep: 56, ranksep: 88, marginx: 24, marginy: 24 });
   graph.setDefaultEdgeLabel(() => ({}));
   for (const node of input.nodes) {
     graph.setNode(node.id, { width: node.width || 200, height: node.height || 110 });
   }
   for (const edge of input.edges) graph.setEdge(edge.source, edge.target);
-  dagre.layout(graph);
+  layout(graph);
   return Object.fromEntries(input.nodes.map(node => {
     const positioned = graph.node(node.id);
     const width = node.width || 200;

@@ -24,7 +24,7 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'bulletins', group: 'news', label: 'النشرات', hint: 'حالات التحرير للأخبار والبرامج وأنواع النشرات ومسميات الفقرات والشارات', keywords: 'الحالة التحريرية الحالات التحريرية حالة القصة حالة الفقرة حالة الحلقة إضافة حالة تعديل حالة أرشفة حالة', icon: Tv },
   { id: 'categories', group: 'news', label: 'تصنيفات الأخبار', hint: 'تصنيفات المواد الإخبارية وألوانها (غير الأقسام الإدارية)', icon: Layers },
   { id: 'sources', group: 'news', label: 'الوكالات والمصادر', hint: 'المصادر وخلاصات المصادر', icon: Rss },
-  { id: 'production', group: 'news', label: 'قوائم الإنتاج', hint: 'سير عمل المهام والتكليفات وقوائم الإنتاج', keywords: 'نوع الخبر أنواع الأخبار نوع المادة أنواع المواد تصنيفات المهام', icon: Users },
+  { id: 'production', group: 'news', label: 'قوائم الإنتاج', hint: 'مصمم مسارات العمل وقوائم الإنتاج', keywords: 'نوع الخبر أنواع الأخبار نوع المادة أنواع المواد تصنيفات المهام', icon: Users },
   { id: 'programme-types', group: 'news', label: 'أنواع البرامج', hint: 'إضافة أنواع تُستخدم في البرامج والفلترة', keywords: 'حواري أسبوعي شهري حصري', icon: Layers },
   { id: 'airDisplay', group: 'news', label: 'عرض الهواء', hint: 'العرض التشغيلي ونص المذيع', icon: Tv },
   { id: 'datetime', group: 'news', label: 'التاريخ والوقت', hint: 'التوقيت الموحد والتقويم والساعة', icon: CalendarClock },

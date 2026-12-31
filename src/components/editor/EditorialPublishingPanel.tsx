@@ -1,4 +1,4 @@
-import { copyChanges, digitalSource, type DigitalPublishingPackage } from '../../shared/digitalPublishing';
+import { copyChanges, digitalSource, DIGITAL_OUTPUT_FIELDS, digitalOutputFor, digitalOutputVersion, type DigitalOutput, type DigitalPublishingPackage } from '../../shared/digitalPublishing';
 import { useId, useMemo, useState } from 'react';
 import { Check, ClipboardCopy, Download, FileCheck, Save } from 'lucide-react';
 import { DIGITAL_FIELDS, digitalLength, hasDigitalCopy, type DigitalCopy } from '../../shared/digitalPublishing';
@@ -72,6 +72,9 @@ type Props = {
   onSave: () => void;
   onApprove: () => void;
   origins?: DigitalPublishingPackage['origins'];
+  outputPackage?: DigitalPublishingPackage;
+  outputsCurrent: boolean;
+  onApproveOutput: (output: DigitalOutput, version: number) => void;
 };
 
 export function EditorialPublishingPanel(props: Props) {
@@ -121,6 +124,7 @@ export function EditorialPublishingPanel(props: Props) {
           </button>}
           {!readOnly && <button type="button" disabled={saving} onClick={fill} className="min-h-11 px-3 rounded-lg border border-slate-300 text-xs font-semibold disabled:opacity-50">تعبئة الحقول الفارغة من الخبر</button>}
         </div>
+        <p className="text-xs text-slate-600">يمكن اعتماد نص كل منصة مستقلاً بعد حفظه. الاعتماد لا يعني النشر أو التسليم.</p>
         <div className="grid gap-3 xl:grid-cols-2">
           {DIGITAL_FIELDS.map(({ key, label, limit }) => {
             const fieldId = `${id}-${key}`;
@@ -128,7 +132,12 @@ export function EditorialPublishingPanel(props: Props) {
             const origin = props.origins?.[key];
             const changed = copyChanges(origin, value, source);
             const count = digitalLength(value);
-            const copyReady = approved && canCopy && !!value.trim();
+            const output = digitalOutputFor(key);
+            const version = digitalOutputVersion(props.outputPackage, output);
+            const outputApproved = props.outputsCurrent && version !== undefined && props.outputPackage?.outputApprovals?.[output]?.version === version;
+            const outputHeader = DIGITAL_OUTPUT_FIELDS[output][0] === key;
+            const hasOutputCopy = DIGITAL_OUTPUT_FIELDS[output].some(field => draft[field].trim());
+            const copyReady = (approved || outputApproved) && canCopy && !!value.trim();
             const tags = (key === 'x' || key === 'telegram') && !readOnly ? settings.preferredTags : [];
             return <div key={key} className="space-y-1.5 min-w-0 rounded-xl border border-slate-200 p-3">
               <div className="flex items-center justify-between gap-3">
@@ -148,6 +157,16 @@ export function EditorialPublishingPanel(props: Props) {
                   return <button key={tag} type="button" disabled={saving || digitalLength(updated) > limit || value.split(/\s+/).includes(tag)} onClick={() => onChange({ ...draft, [key]: updated })}
                     className="min-h-10 max-w-full break-words px-2 rounded-lg bg-blue-50 text-blue-800 text-xs font-medium disabled:opacity-50">{tag}</button>;
                 })}
+              </div>}
+              {outputHeader && hasOutputCopy && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                <span className={`text-xs ${outputApproved ? 'text-emerald-700' : 'text-slate-600'}`}>
+                  {outputApproved ? `النص معتمد · نسخة ${version}` : 'النص غير معتمد مستقلاً'}
+                </span>
+                {!readOnly && !outputApproved && <button type="button" disabled={saving || !canApprove || !props.outputsCurrent || version === undefined}
+                  onClick={() => version !== undefined && props.onApproveOutput(output, version)}
+                  className="min-h-10 rounded-lg border border-blue-200 px-2 text-xs font-semibold text-blue-700 disabled:opacity-50">
+                  اعتماد نص {output === 'youtube' ? 'YouTube' : label.replace('نص ', '')}
+                </button>}
               </div>}
               {copyReady && <button type="button" onClick={() => void copy(value)} className="inline-flex min-h-10 items-center gap-1.5 text-xs font-semibold text-blue-700">
                 <ClipboardCopy className="size-3.5" aria-hidden="true" /> نسخ {label}

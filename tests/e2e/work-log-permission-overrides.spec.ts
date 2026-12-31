@@ -55,7 +55,11 @@ test('independent work-log overrides persist and limit the department head’s a
       await expect(editor).toHaveCount(0);
     };
     await open();
-    await expect(section.getByRole('combobox')).toHaveCount(6);
+    await expect(section.getByRole('combobox')).toHaveCount(10);
+    await expect(choice('عرض سلة إنجازات العمل')).toHaveValue('role');
+    await expect(choice('استعادة إنجازات العمل')).toHaveValue('role');
+    await expect(choice('عرض سلة الإنجازات المكررة')).toHaveValue('role');
+    await expect(choice('استعادة الإنجازات المكررة')).toHaveValue('role');
     await expect(choice('حذف الإنجازات المكررة')).toHaveValue('role');
     await choice('حذف الإنجازات المكررة').selectOption('grant');
     await choice('الاعتماد').selectOption({ label: 'منع' });
@@ -79,6 +83,7 @@ test('independent work-log overrides persist and limit the department head’s a
     };
     const action = (name: string) => manager.page.getByRole('button', { name, exact: true });
     const row = await review();
+    await expect(action('سلة المحذوفات')).toHaveCount(0); // delete alone does not imply recycle-bin access
     await expect(action('اعتماد')).toHaveCount(0);
     await expect(action('إرجاع')).toBeVisible();
     await expect(row.getByRole('button', { name: 'تصحيح الإنجاز' })).toHaveCount(0);

@@ -59,3 +59,38 @@ export const ADDITIONAL_WORKFLOW_TEMPLATES = [
     { ...step('receive', 'quality', 'مراجعة التسليم من المناوبة التالية', 15, ['تأكيد الاستلام وتوزيع المتابعات'], ['report']), receiptMinutes: 30 },
   ]),
 ];
+
+/** Opt-in production presets added once to the existing template catalog. They create no assignments by themselves. */
+export const MATERIAL_WORKFLOW_TEMPLATES = [
+  starter('short-news','news','NEWS','خبر قصير','تحقق وصياغة وتدقيق النسخة المختصرة قبل اعتمادها.',[
+    step('verify','verify','التحقق من المصدر',10,['المصدر والوقت موثقان']),
+    step('edit','edit','صياغة العنوان والنص القصير',15,['مطابقة الأسماء والأرقام'],['verify']),
+    { ...step('media','graphics','صورة مرفقة عند الحاجة',10,['توثيق الحقوق'],['edit']),optional:true },
+    step('review','approve','اعتماد النسخة المختصرة',5,['تسجيل النسخة المعتمدة'],['edit','media']),
+  ]),
+  starter('vertical-reel','news','OTHER','ريل رأسي','إعداد فيديو رأسي مختصر مع نص وتحقق من المواصفات والحقوق.',[
+    step('script','edit','اختيار المقطع والنص',20,['الزمن والسياق والمصدر']),
+    step('cut','montage','مونتاج النسخة الرأسية',45,['المقاس والترجمة والصوت'],['script']),
+    step('quality','quality','مراجعة النسخة',15,['تدقيق النص والحقوق والمقاس'],['cut']),
+    step('review','approve','اعتماد نسخة الريل',10,['إرفاق النسخة النهائية'],['quality']),
+  ]),
+  starter('graphics-package','news','OTHER','حزمة جرافيك مستقلة','تجهيز العناصر الرسومية وبياناتها ومعاينتها قبل الاعتماد؛ لا تشغّل البث.',[
+    step('source','verify','تأكيد البيانات والمصدر',20,['الأرقام والتسميات موثقة']),
+    step('design','graphics','تصميم العنصر وإرفاق النسخة',45,['قالب مناسب وهوية معتمدة'],['source']),
+    step('preview','quality','معاينة المقاسات والتوقيت',20,['سلامة النص واللون والحركة'],['design']),
+    step('approve','approve','اعتماد الجرافيك للاستخدام',10,['تسجيل المراجعة والنسخة'],['preview']),
+  ]),
+  starter('editorial-campaign','news','OTHER','حملة تحريرية','تنسيق عدة مخرجات تحريرية من مصدر واحد دون نشر تلقائي.',[
+    step('plan','prep','خطة التغطيات والمخرجات',60,['تحديد الجمهور والموعد والمسؤول']),
+    step('copy','edit','نسخ النصوص حسب المنصات',60,['المصادر والمراجعة التحريرية'],['plan']),
+    { ...step('visual','graphics','مخرجات مرئية عند الحاجة',60,['ملفات وتسميات ومقاسات'],['plan']),optional:true },
+    step('quality','quality','مراجعة المخرجات المطلوبة',30,['تمييز النسخ والقنوات'],['copy','visual']),
+    step('review','approve','اعتماد خطة التسليم والنسخ',20,['تسليم موثق دون نشر آلي'],['quality']),
+  ]),
+  starter('administrative-delivery','operations','OPERATIONS','إنجاز إداري غير إعلامي','تنظيم طلب أو عمل إداري مع مسؤول واضح وتسليم قابل للتحقق.',[
+    step('plan','prep','تحديد المطلوب والموعد',20,['وصف التسليم والمسؤول']),
+    step('execute','prep','تنفيذ الإجراء وإرفاق الدليل',60,['توثيق ما تم وما بقي'],['plan']),
+    { ...step('verify','quality','تحقق مستقل عند الحاجة',20,['مطابقة المطلوب'],['execute']),optional:true },
+    step('review','approve','اعتماد التسليم اليدوي',10,['تسجيل القرار والاستثناءات'],['execute','verify']),
+  ]),
+];

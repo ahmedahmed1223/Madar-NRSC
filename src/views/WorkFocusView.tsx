@@ -15,6 +15,7 @@ import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_RECORD_LABELS, workFocusLinkTotals,
 import { ArchiveAttachments } from '../components/archive/MediaArchive';
 import { WorkFocusCategories } from '../components/workFocus/WorkFocusCategories';
 import { WorkFocusForm } from '../components/workFocus/WorkFocusForm';
+import { RelatedProductionPanel } from '../components/common/RelatedProductionPanel';
 
 const endpoint = '/api/v1/work-focus';
 const location = (id?: string) => id ? '/work-focus/' + encodeURIComponent(id) : '/work-focus';
@@ -388,6 +389,7 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
   const [to, setTo] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [related,setRelated]=useState<string>();
   const invalidDates = !!(from && to && from > to);
   const matching = detail.links.filter(link => {
     const date = rowDate(link);
@@ -476,6 +478,8 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
               {link.departmentId && <span>{scopeName(link.departmentId, catalog.departments)}</span>}
               {link.inherited && <span>ارتباط موروث</span>}
             </div>
+            <button type="button" aria-expanded={related===link.kind+':'+link.recordId} className="min-h-11 text-sm font-semibold text-blue-800 hover:underline" onClick={()=>setRelated(old=>old===link.kind+':'+link.recordId?undefined:link.kind+':'+link.recordId)}>{related===link.kind+':'+link.recordId?'إخفاء العناصر المرتبطة':'عرض العناصر المرتبطة بهذا السجل'}</button>
+            {related===link.kind+':'+link.recordId&&<RelatedProductionPanel source={{kind:link.kind,id:link.recordId}} initiallyOpen/>}
           </li>)}
         </ul>
       </div>)}

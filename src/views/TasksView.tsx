@@ -1,3 +1,4 @@
+import type { ProjectColumn } from '../shared/workProjects';
 import { UserNameSelect } from '../components/common/UserNameSelect';
 import { WORK_QUEUE_LABELS, type WorkQueue } from '../services/router';
 import { stationTimeZone } from '../shared/dates';
@@ -95,6 +96,7 @@ const subscribeToSplitWidth = (update: () => void) => {
 const noDesktopSplit = () => false;
 
 interface TasksViewProps {
+  projectBoard?: {columns:ProjectColumn[];archived:boolean};
   taskSections?: React.ReactNode;
   trashLink?: React.ReactNode;
   workQueue?: WorkQueue;
@@ -114,7 +116,7 @@ interface TasksViewProps {
 }
 
 export const TasksView: React.FC<TasksViewProps> = ({
-  taskSections, trashLink, workQueue, onClearQueue,
+  projectBoard,taskSections, trashLink, workQueue, onClearQueue,
   focusId,
   onClearFocus,
   tasks = [],
@@ -126,7 +128,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   openNewRequest,
   onOpenNewHandled,
 }) => {
-  useLiveData(['settings', 'tasks', 'users', 'roster', 'rosterPlans', 'productionCards', 'requests', 'personalTasks'], 60_000);
+  useLiveData(projectBoard?['settings','tasks','users']:['settings', 'tasks', 'users', 'roster', 'rosterPlans', 'productionCards', 'requests', 'personalTasks'], 60_000);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -181,7 +183,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   };
   /** Status buttons and dragging only on tasks this colleague may move (the server refuses the rest). */
   const canEditExecution = (task: EditorialTask) => canChangeTaskStatus(task, currentUser.id, canManage(task));
-  const canMove = (task: EditorialTask) => !task.cgOrigin && canEditExecution(task);
+  const canMove = (task: EditorialTask) => !projectBoard?.archived && !task.cgOrigin && canEditExecution(task);
   const optionsFor = (t: EditorialTask, includeCurrent = false) =>
     taskStatusChoices(t.status, workflow, canManage(t), includeCurrent);
   const [searchQuery, setSearchQuery] = useQueueFilter(currentUser.id, 'tasks', 'query', startingView?.searchQuery ?? '');
@@ -220,6 +222,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [unifiedSource, setUnifiedSource] = useQueueFilter<'ALL' | UnifiedWorkSource>(currentUser.id, 'tasks', 'unifiedSource', 'ALL',
     ['TASK', 'CARD_STEP', 'REQUEST', 'PERSONAL_TASK']);
   const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', startingView?.mineOnly ?? !canAssign);
+  const [projectCancelled,setProjectCancelled]=useState(false);
   const [showCancelled, setShowCancelled] = useQueueFilter(currentUser.id, 'tasks', 'showCancelled', false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [suggestedAssignee,setSuggestedAssignee]=useState<string>();
@@ -239,7 +242,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   currentContextKey.current = contextKey;
   const [, refreshPinned] = useState(0);
   const sortOptions = TASK_SORT_OPTIONS.map(option => option.value);
-  const pinsEnabled = !!contextKey && !focusId && !workQueue && !isModalOpen;
+  const pinsEnabled = !projectBoard && !!contextKey && !focusId && !workQueue && !isModalOpen;
   const pinned = pinsEnabled ? readPinnedTaskContexts(contextKey, sortOptions) : [];
   const updatePin = (key: string | null, action: TaskContextReference | string) => {
     const updated = setPinnedTaskContext(key, sortOptions, action);
@@ -257,7 +260,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     if (readTaskContext(key, sortOptions)?.id === id) storeTaskContext(key, null);
     updatePin(key, id);
   };
-  const resumeRef = !focusId && !workQueue && !selection && !isModalOpen
+  const resumeRef = !projectBoard && !focusId && !workQueue && !selection && !isModalOpen
     ? readTaskContext(contextKey, TASK_SORT_OPTIONS.map(option => option.value)) : null;
   useEffect(() => {
     setResumeAttempt(null);
@@ -674,13 +677,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
     name: userNames.get(id) || assigneeLabels.get(id) || 'غير معروف',
   })).sort((a, b) => a.name.localeCompare(b.name, 'ar')), [assigneeIds, assigneeLabels, userNames]);
   useEffect(() => {
-    if (!searchQuery.trim()) return;
+    if (projectBoard || !searchQuery.trim()) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void dataStore.searchCollection('tasks', searchQuery, controller.signal).catch(() => undefined);
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [searchQuery]);
+  }, [searchQuery,projectBoard]);
   const filteredTasks = useMemo(() => normalizedTasks.filter((t) => {
     if ((t as EditorialTask & { deletedAt?: string }).deletedAt) return false;
     if (focusedTask) return t.id === focusedTask.id;
@@ -755,7 +758,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   if (overdueOnly) addChip('متأخرة فقط', () => setOverdueOnly(false));
   if (!unified && mineOnly && !assignedOnly) addChip('مهامي فقط', () => setMineOnly(false));
   if (period !== 'ALL') addChip(TASK_PERIOD_OPTIONS.find(option => option.value === period)?.label, clearPeriod);
-  const assigneeLoadMap = buildAssigneeLoadMap(
+  const assigneeLoadMap = projectBoard?new Map():buildAssigneeLoadMap(
     tasks,
     unifiedEnabledModules.assignments ? apiService.getCards() : [],
     apiService.getDutyRoster(now),
@@ -872,6 +875,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
     }
   };
 
+  if(projectBoard)return <TaskKanbanBoard tasks={normalizedTasks} filteredTasks={normalizedTasks} projectColumns={projectBoard.columns} bounded now={now} searchQuery="" sort="FOLLOW_UP"
+    showCancelled={projectCancelled} onToggleShowCancelled={()=>setProjectCancelled(v=>!v)} canMove={canMove} canManage={()=>false}
+    pending={pending} optionsFor={optionsFor} assigneeOf={assigneeOf} categoryBadge={categoryBadge} checklistPreview={checklistPreview} relatedChip={()=>null}
+    movementControl={task=>projectBoard.archived?null:movementControl(task)} onQuickStatusChange={handleQuickStatusChange}
+    onSelectTask={id=>onOpenLink?.('/tasks/'+encodeURIComponent(id))} onEditTask={task=>onOpenLink?.('/tasks/'+encodeURIComponent(task.id))} onDeleteTask={()=>{}}/>;
   return (
     <div data-midone-daily="tasks" data-task-view={activeTab} className="space-y-3">
       {contextualFocus && <p role="status" className="text-sm text-slate-600">جارٍ فتح التكليف المرتبط…</p>}

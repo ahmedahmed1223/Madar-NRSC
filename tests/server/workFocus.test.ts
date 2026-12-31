@@ -66,9 +66,16 @@ it('protects scope changes and revisions and closes links after the deadline or 
   await head.patch(api + '/' + item.id).set(web).send({ revision: 1, departmentIds: [] }).expect(403);
   await head.patch(api + '/' + item.id).set(web).send({ revision: 1, title: 'تحديث' }).expect(200);
   await head.patch(api + '/' + item.id).set(web).send({ revision: 1, title: 'قديم' }).expect(409);
-  db.writeRow('tasks', 'head-task', { id: 'head-task', title: 'تغطية', status: 'PENDING', assigneeId: lead.id }, 0, null);
+  db.writeRow('tasks', 'hidden-dependency', { id: 'hidden-dependency', title: 'نص خارج نطاق المحطة', status: 'TODO', stationId:'beirut', assigneeId: worker.id }, 0, null);
+  db.writeRow('tasks', 'head-task', { id: 'head-task', title: 'تغطية', status: 'PENDING', assigneeId: lead.id, dependsOnTaskIds:['hidden-dependency'] }, 0, null);
   const ref = { kind: 'tasks', recordId: 'head-task' };
   await head.post(api + '/' + item.id + '/links').set(web).send(ref).expect(200);
+  const rev=db.currentRev();
+  const insights=await head.get('/api/v1/production-center?topic='+item.id).expect(200);
+  expect(insights.body).toMatchObject({complete:true,items:[{ref:{kind:'tasks',id:'head-task'},owner:{id:lead.id},insight:{key:'tasks:head-task',dependencies:[],evidence:{}}}]});
+  expect(JSON.stringify(insights.body)).not.toContain('hidden-dependency');
+  expect(db.currentRev()).toBe(rev);
+  await staff.get('/api/v1/production-center?topic='+item.id).expect(404);
   await head.patch(api + '/' + item.id).set(web).send({ revision: 2, endsOn: '2020-12-31' }).expect(200);
   await head.post(api + '/' + item.id + '/links').set(web).send(ref).expect(409);
   expect((await head.get(ticker).expect(200)).body.items).not.toContainEqual(expect.objectContaining({ id: item.id }));

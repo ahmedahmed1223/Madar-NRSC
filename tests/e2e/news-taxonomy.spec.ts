@@ -136,6 +136,13 @@ test('an editor can apply the stylebook and approve the saved digital package', 
     await expect(approve).toBeDisabled();
     await page.getByRole('button', { name: 'حفظ الحزمة', exact: true }).click();
     await expect(approve).toBeEnabled();
+    const approveOutput = page.getByRole('button', { name: 'اعتماد نص X', exact: true });
+    await expect(approveOutput).toBeEnabled();
+    await approveOutput.click();
+    await expect(page.getByText('النص معتمد · نسخة 1', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'نسخ نص X', exact: true })).toBeVisible();
+    await expect(download).toHaveCount(0);
+    await expect(approve).toBeEnabled();
     await approve.click();
     await expect(page.getByRole('button', { name: 'نسخ نص X', exact: true })).toBeVisible();
     const savedFile = page.waitForEvent('download');
