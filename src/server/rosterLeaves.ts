@@ -72,7 +72,7 @@ function matchingShift(row: LeaveRequest, shift: RosterEntry) {
 
 // One projection and one set of absence histories per request, across all selected employees.
 // No personal leave reasons or names outside the requested station and department are returned.
-function previewImpacts(db: NewsroomDatabase, rows: LeaveRequest[], lock = false) {
+export function previewImpacts(db: NewsroomDatabase, rows: LeaveRequest[], lock = false) {
   const pending = rows.filter(active);
   if (!pending.length) return;
   const settings = db.getRow('settings','singleton')?.d;
@@ -295,7 +295,7 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
         } else {
           const current = {...row};
           previewImpacts(db,[current],true);
-          if (impactRevision && current.impactRevision!==impactRevision) return conflict('تغيّرت التغطية. حدّث الطلب وراجع الأثر قبل التأكيد.');
+          if ((hrAction&&operation==='HR_APPROVE'&&!impactRevision)||impactRevision&&current.impactRevision!==impactRevision) return conflict('تغيّرت التغطية. حدّث الطلب وراجع الأثر قبل التأكيد.');
           const valid = (o:LeaveOffer) => current.affectedShifts!.some(shift=>shift.id===o.shiftId && sameTime(o,shift) &&
             shift.alternatives?.some(candidate=>candidate.id===o.userId));
           if (operation==='OFFER') {

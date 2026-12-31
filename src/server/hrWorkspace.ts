@@ -1,4 +1,4 @@
-import { Router, type Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { addDaysIso } from '../shared/dates';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
@@ -9,10 +9,11 @@ import { hrLeaveSummary } from '../shared/hrLeaveSummary';
 import { hrAllowed, hrMember, hrRights, type HrRight } from './hrAccess';
 import { appendHrPosting, hrPolicies, hrPolicyForPeriod, readHrLedger, saveHrPolicies } from './hrLedger';
 import type { NewsroomDatabase } from './db';
-import type { User } from '../types';
-import { departmentIdOf } from '../shared/departments';
 import { recordAuditEntry } from './businessAudit';
-import { leaveRequestsForUsers } from './rosterLeaves';
+import { leaveRequestsForUsers, previewImpacts } from './rosterLeaves';
+import { employeeProfiles, hrPeople, saveHrProfile } from './hrPeople';
+import { projectHrReport } from './hrReport';
+import { moduleAllowed } from './moduleAccess';
 
 const id = z.string().regex(ENTITY_ID_PATTERN);
 const typeId = z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/);
@@ -37,7 +38,7 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
   const router=Router();
   const fail=(res:Response,status:number,error:string)=>res.status(status).json({error});
   router.use((_req,res,next)=>{res.setHeader('Cache-Control','private, no-store');next();});
-  const can=(req:any,scope:HrScope,right:HrRight)=>!!req.auth&&hrAllowed(db,req.auth,scope,right);
+  const can=(req:Request,scope:HrScope,right:HrRight)=>!!req.auth&&hrAllowed(db,req.auth,scope,right);
   router.get('/options',(req,res)=>{
     if(!req.auth?.can('hr.view')) return fail(res,403,'الموارد البشرية غير متاحة لهذا الحساب.');
     const s=db.getRow('settings','singleton')?.d, departments=departmentsOf(s);
@@ -97,18 +98,69 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
     if('error'in result)return fail(res,409,result.error);
     res.json(result.ledger);
   });
+  const profileSchema=scopeSchema.extend({revision:z.number().int().nonnegative(),skills:z.array(z.string().trim().min(1).max(100)).max(30)}).strict()
+    .refine(p=>new Set(p.skills).size===p.skills.length);
+  router.get('/employees',(req,res)=>{
+    const parsed=scopeSchema.strict().safeParse(req.query);
+    if(!parsed.success)return fail(res,400,'حدد المحطة والقسم.');
+    const scope=parsed.data;
+    if(!can(req,scope,'hr.view'))return fail(res,403,'لا تملك نطاق الموارد البشرية.');
+    const people=hrPeople(db,req.auth!,scope).sort((a,b)=>a.fullName.localeCompare(b.fullName,'ar')||a.id.localeCompare(b.id));
+    res.json({rows:employeeProfiles(db,req.auth!,scope,people.slice(0,500)),partial:people.length>500});
+  });
+  router.put('/employees/:id',(req,res)=>{
+    const parsed=profileSchema.safeParse(req.body);
+    if(!parsed.success)return fail(res,400,'بيانات الملف المهني غير صالحة.');
+    const {revision,skills,...scope}=parsed.data;
+    if(!can(req,scope,'hr.profile_manage'))return fail(res,403,'تعديل الملف المهني غير متاح.');
+    const user=hrMember(db,scope,req.params.id);
+    if(!user||(req.auth!.user.role!=='SUPER_ADMIN'&&['SUPER_ADMIN','ADMIN'].includes(user.role)&&user.id!==req.auth!.user.id))
+      return fail(res,404,'الموظف غير متاح.');
+    const result=db.transaction(()=>{
+      const current=hrMember(db,scope,user.id);
+      if(!current)return null;
+      const next=saveHrProfile(db,scope,user.id,revision,skills);
+      if(next)recordAuditEntry(db,req.auth!.user,'HR_PROFILE_UPDATE','HR_PROFILE',user.id,'INFO','تحديث المهارات المهنية');
+      return next;
+    });
+    if(!result)return fail(res,409,'تغير الملف المهني أو نطاقه؛ حدّث الصفحة.');
+    res.json({row:employeeProfiles(db,req.auth!,scope,[user])[0]});
+  });
+  router.get('/report',(req,res)=>{
+    const parsed=windowSchema.safeParse(req.query);
+    if(!parsed.success)return fail(res,400,'حدد نطاقًا وفترة لا تتجاوز 31 يومًا.');
+    const scope=parsed.data;
+    if(!can(req,scope,'hr.reports_view')||!moduleAllowed(req.auth!,'reports',scope.stationId))
+      return fail(res,403,'تقارير الموارد البشرية غير متاحة لحسابك.');
+    res.json(projectHrReport(db,req.auth!,scope));
+  });
   router.get('/requests',(req,res)=>{
     const parsed=windowSchema.safeParse(req.query);
     if(!parsed.success)return fail(res,400,'حدد نطاقًا وفترة لا تتجاوز 31 يومًا.');
     const scope=parsed.data;
     if(!can(req,scope,'hr.view'))return fail(res,403,'لا تملك نطاق الموارد البشرية.');
-    const departments=departmentsOf(db.getRow('settings','singleton')?.d);
-    const users=db.listCollection('users',{stationId:scope.stationId}).map(r=>r.d as User)
-      .filter(u=>u.isActive&&!u.deletedAt&&u.stationId===scope.stationId&&departmentIdOf(u,departments)===scope.departmentId).map(u=>u.id);
+    const users=hrPeople(db,req.auth!,scope).map(u=>u.id);
     const rows=leaveRequestsForUsers(db,users).filter(row=>row.stationId===scope.stationId&&row.departmentId===scope.departmentId&&
       row.from<=scope.to&&row.to>=scope.from).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
     // Explicit partial flag rather than showing a capped result as complete.
     res.json({rows:rows.slice(0,500).map(hrLeaveSummary),partial:rows.length>500,canApprove:can(req,scope,'hr.approve')});
+  });
+  router.get('/requests/:id',(req,res)=>{
+    const parsed=scopeSchema.strict().safeParse(req.query);
+    if(!parsed.success)return fail(res,400,'حدد المحطة والقسم.');
+    const scope=parsed.data;
+    if(!can(req,scope,'hr.view'))return fail(res,403,'لا تملك نطاق الموارد البشرية.');
+    const match=/^([A-Za-z0-9_-]+)\.[0-9a-f-]{36}$/.exec(req.params.id);
+    if(!match)return fail(res,404,'الطلب غير متاح.');
+    const userId=Buffer.from(match[1],'base64url').toString('utf8');
+    const member=hrMember(db,scope,userId);
+    if(!member||Buffer.from(userId).toString('base64url')!==match[1]||
+      (req.auth!.user.role!=='SUPER_ADMIN'&&['SUPER_ADMIN','ADMIN'].includes(member.role)&&member.id!==req.auth!.user.id))
+      return fail(res,404,'الطلب غير متاح.');
+    const row=leaveRequestsForUsers(db,[userId]).find(r=>r.id===req.params.id&&r.stationId===scope.stationId&&r.departmentId===scope.departmentId);
+    if(!row)return fail(res,404,'الطلب غير متاح.');
+    previewImpacts(db,[row]);
+    res.json(hrLeaveSummary(row));
   });
   return router;
 }

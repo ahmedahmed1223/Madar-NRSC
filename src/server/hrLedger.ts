@@ -62,6 +62,6 @@ export function postApprovedLeave(db: NewsroomDatabase, charge: HrLeaveCharge, u
       return 'لم يُعثر على قيد الإجازة الأصلي؛ لا يمكن اختلاق رصيد.';
   }
   const result = appendHrPosting(db,key,charge.unit,{ operationId: kind.toLowerCase() + ':' + leaveId,
-    kind, sourceId: leaveId, amount: kind === 'CONSUME' ? -charge.amount : charge.amount }, actorId, charge.allowNegative);
+    kind, sourceId: leaveId, amount: kind === 'CONSUME' ? -charge.amount : charge.amount }, actorId, kind==='REVERSE'||charge.allowNegative);
   return 'error' in result ? result.error : null;
 }
