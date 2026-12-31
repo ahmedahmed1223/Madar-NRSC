@@ -22,6 +22,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.goto('/news/' + news.id);
       const toggle = page.getByRole('button', { name: 'العناصر المرتبطة', exact: true });
       await expect(toggle).toBeVisible();
+      const chevron = toggle.locator('.madar-linked-disclosure');
+      await expect(chevron).toHaveCount(1);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await expect.poll(async () => parseFloat(await chevron.evaluate(el => getComputedStyle(el).transitionDuration))).toBeLessThan(0.001);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
       const [result] = await Promise.all([page.waitForResponse(r => new URL(r.url()).pathname === path), toggle.click()]);
       expect(result.ok()).toBe(true);
       const panel = page.getByRole('region', { name: 'العناصر الإنتاجية المرتبطة' });

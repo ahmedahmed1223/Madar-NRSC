@@ -78,7 +78,7 @@ function ProductionPanel({ source, initiallyOpen }: { source: ProductionRef; ini
   return <section aria-label="العناصر الإنتاجية المرتبطة" className="min-w-0 rounded-lg border border-slate-200 bg-white">
     <button type="button" aria-expanded={open} aria-controls={region} className={button + ' w-full text-start'} onClick={() => setOpen(value => !value)}>
       <GitBranch size={16} aria-hidden="true" /> العناصر المرتبطة
-      <ChevronDown size={16} aria-hidden="true" className={'ms-auto shrink-0 ' + (open ? 'rotate-180' : '')} />
+      <ChevronDown size={16} aria-hidden="true" className={'madar-linked-disclosure ms-auto shrink-0 ' + (open ? 'rotate-180' : '')} />
     </button>
     {open && <div id={region} aria-busy={busy} className="space-y-3 border-t border-slate-200 p-3">
       <p className="text-xs leading-relaxed text-slate-600">روابط مسجلة من المصدر؛ فتحها لا يغيّر حالة العمل أو الاعتماد.</p>
