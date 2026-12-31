@@ -136,7 +136,7 @@ export interface SidebarProps {
   };
 }
 
-const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'studio-apps', 'media-storage', 'media-archive', 'media-projects', STAFF_NAV, ...GRAPHICS_ROUTES, 'help']);
+const SIMPLE_NAV_ITEMS = new Set(['hr', 'work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'prompter-control', 'studio-apps', 'media-storage', 'media-archive', 'media-projects', STAFF_NAV, ...GRAPHICS_ROUTES, 'help']);
 
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
