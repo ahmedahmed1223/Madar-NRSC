@@ -3,7 +3,7 @@ import type { HrScope } from '../../shared/hrLeavePolicy';
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { arabicDate } from '../../shared/dates';
-import { hrButton, hrField, hrLabel, hrPanel, hrPrimary, hrScopeQuery, HrState, useHrRead, type HrEmployee } from './hrUi';
+import { hrButton, hrField, hrLabel, hrPanel, hrPrimary, hrScopeQuery, HrEmpty, HrState, useHrRead, type HrEmployee } from './hrUi';
 
 export function HrPeoplePanel({scope,stamp,canEdit,onDirty}: {scope:HrScope;stamp:string;canEdit:boolean;onDirty:(value:boolean)=>void}) {
   const data=useHrRead<{rows:HrEmployee[];partial:boolean}>('/api/v1/hr/employees?'+hrScopeQuery(scope),stamp);
@@ -23,7 +23,7 @@ export function HrPeoplePanel({scope,stamp,canEdit,onDirty}: {scope:HrScope;stam
     {data.data&&<section aria-label="الموظفون" className={hrPanel+' grid gap-3'}>
       <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-bold text-slate-900">ملفات الموظفين</h2><p className="text-sm text-slate-600">الملف المهني مرتبط بحساب مدار الحالي، دون نسخ الهوية أو الصلاحيات.</p></div><label className={hrLabel+' w-full sm:max-w-xs'}>بحث عن اسم أو مهارة<input className={hrField} type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>
       {data.data.partial&&<p role="status" className="text-sm text-amber-900">عرض جزئي؛ اختر قسمًا أصغر للاطلاع على جميع السجلات.</p>}
-      {!rows.length?<p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">لا توجد ملفات توافق المرشح في القسم.</p>:<ul className="divide-y divide-slate-200">{rows.map(row=><li key={row.id} className="grid min-w-0 gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+      {!rows.length?<HrEmpty title={search.trim()?"لا توجد نتائج مطابقة":"لا توجد ملفات في هذا النطاق"} action={search.trim()?<button type="button" className={hrButton} onClick={()=>setSearch("")}>مسح البحث</button>:undefined}>{search.trim()?"جرّب اسمًا أو مهارة أخرى.":"اختر قسمًا آخر من نطاق المحطات المصرّح به."}</HrEmpty>:<ul className="divide-y divide-slate-200">{rows.map(row=><li key={row.id} className="grid min-w-0 gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0"><p className="break-words font-bold text-slate-900">{row.name}</p><p className="break-words text-sm text-slate-600">{row.jobTitle||'المسمى غير محدد'}{row.staffId&&<> · <bdi>{row.staffId}</bdi></>}</p><p className="mt-1 break-words text-sm">{row.skills.length?'المهارات: '+row.skills.join(' · '):'المهارات غير مهيأة'}</p>
           {row.affiliations.length>0&&<details className="mt-1 text-sm text-slate-600"><summary className="cursor-pointer min-h-11 flex items-center">سجل الانتساب المصرّح بعرضه ({row.affiliations.length})</summary><ul className="border-s border-slate-200 ps-3">{row.affiliations.map((a,i)=><li key={i} className="py-1">{a.stationName??a.stationId} · {a.departmentName??a.departmentId} · {arabicDate(a.recordedAt.slice(0,10))} · {a.kind==='effective_change'?'تغيير فعلي':a.kind==='observed_before_change'?'النطاق السابق عند التغيير':'تسجيل مهني'}</li>)}</ul>{row.affiliationsPartial&&<p>السجل جزئي؛ يعرض أحدث 500 ملاحظة فقط.</p>}<p className="text-xs">ليس تاريخ تعيين أو حضور، ولا توجد افتراضات للفترة السابقة.</p></details>}</div>
         {canEdit&&<button type="button" className={hrButton+' self-start'} disabled={busy||!!editing} onClick={()=>edit(row)}>تعديل المهارات</button>}

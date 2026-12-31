@@ -5,7 +5,7 @@ import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { ChangingCount } from '../common/ChangingCount';
-import { fmtHr, hrButton, hrField, hrLabel, hrPanel, hrPrimary, hrScopeQuery, hrUnit, HrState, useHrRead, type HrEmployee } from './hrUi';
+import { fmtHr, hrButton, hrField, hrLabel, hrPanel, hrPrimary, hrScopeQuery, hrUnit, HrEmpty, HrState, useHrRead, type HrEmployee } from './hrUi';
 
 export type PolicyResponse={policy:HrLeavePolicy|null;periods:HrLeavePolicy[];canonicalZone:string};
 const defaultType=():HrLeaveType=>({id:'ANNUAL',label:'سنوية',unit:'NONE',approval:'MANAGER',allowNegative:false});
@@ -37,7 +37,7 @@ export function HrPolicyPanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:Hr
     {read.data&&<section aria-label="سياسة الإجازات" className={hrPanel+' grid gap-4'}>
       <header className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-lg font-bold text-slate-900">سياسة الإجازات والأرصدة</h2><p className="text-sm text-slate-600">تُحدد المؤسسة الأنواع والاستحقاقات ومسار الاعتماد. لا يفترض النظام رصيدًا أو أيام عطلة.</p><p className="text-xs text-slate-600">التوقيت المعتمد للخادم: <bdi>{read.data.canonicalZone}</bdi>؛ لا تُعاد كتابة الفترات السابقة.</p></div>
         {canEdit&&!draft&&<button className={hrPrimary} type="button" onClick={edit}>{read.data.policy?'تعديل السياسة':'تهيئة السياسة'}</button>}</header>
-      {!read.data.policy&&!draft?<p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">السياسة غير مهيأة. تظل طلبات الإجازة وفق السلوك السابق وتظل الأرصدة غير معروفة.</p>:null}
+      {!read.data.policy&&!draft?<HrEmpty title="السياسة غير مهيأة">تظل طلبات الإجازة وفق السلوك السابق وتظل الأرصدة غير معروفة. {canEdit?"استخدم تهيئة السياسة أعلاه لتحديد فترة وأنواع الإجازات.":"يمكن للمخول بتهيئة السياسة إعداد الفترة وأنواع الإجازات."}</HrEmpty>:null}
       {read.data.policy&&!draft&&<><p className="text-sm">الإصدار {read.data.policy.version} · {read.data.policy.canonicalZone??'التوقيت السابق غير مثبت'} · <bdi dir="ltr">{read.data.policy.periodFrom} – {read.data.policy.periodTo}</bdi></p>
         <ul className="divide-y divide-slate-200">{read.data.policy.types.map(t=><li key={t.id} className="flex flex-wrap items-start justify-between gap-2 py-3"><strong className="break-words text-slate-900">{t.label}</strong><span className="text-sm text-slate-700">{unitLabels[t.unit]} · {approvers[t.approval]}</span></li>)}</ul></>}
       {success&&<p role="status" className="rounded-lg bg-emerald-50 p-2 text-sm text-emerald-900">{success}</p>}
@@ -75,7 +75,7 @@ export function HrPolicyPanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:Hr
 const manualKind:Record<string,string>={OPENING:'افتتاح رصيد',GRANT:'منح',ACCRUAL:'استحقاق خارجي موثق',CARRYOVER:'ترحيل خارجي موثق',TRANSFER_OUT:'ترحيل إلى فترة',TRANSFER_IN:'ترحيل من فترة',ADJUSTMENT:'تسوية',CONSUME:'خصم إجازة',REVERSE:'عكس الإلغاء'};
 const amounts=(kind:string,balance:number|null)=>balance===null?kind==='OPENING':kind!=='OPENING';
 
-export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:HrScope;stamp:string;canEdit:boolean;onDirty:(v:boolean)=>void;onChanged:()=>void}) {
+export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged,onOpenPolicy}: {scope:HrScope;stamp:string;canEdit:boolean;onDirty:(v:boolean)=>void;onChanged:()=>void;onOpenPolicy:()=>void}) {
   const people=useHrRead<{rows:HrEmployee[];partial:boolean}>('/api/v1/hr/employees?'+hrScopeQuery(scope),stamp);
   const policy=useHrRead<PolicyResponse>('/api/v1/hr/policy?'+hrScopeQuery(scope),stamp);
   const [person,setPerson]=useState(''),[period,setPeriod]=useState(''),[type,setType]=useState(''),[kind,setKind]=useState<HrLedgerKind>('OPENING'),[amount,setAmount]=useState('');
@@ -133,7 +133,7 @@ export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:H
   return <HrState loading={people.loading||policy.loading} error={people.error||policy.error} refresh={()=>{people.refresh();policy.refresh();}}>
     <section className={hrPanel+' grid gap-4'} aria-label="أرصدة الموظفين">
       <header><h2 className="text-lg font-bold text-slate-900">سجل الأرصدة</h2><p className="text-sm text-slate-600">كل رصيد مستقل للموظف والنوع والفترة. عدم معرفة الرصيد لا يعني صفرًا.</p></header>
-      {!key?<p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700">لا توجد فترة ونوع رصيد وموظف مهيأة في هذا القسم. راجع سياسة الإجازات.</p>:<>
+      {!key?<HrEmpty title="لا يوجد رصيد مهيأ ضمن النطاق" action={<button type="button" className={hrButton+" shrink-0"} onClick={onOpenPolicy}>عرض سياسة الإجازات</button>}>يحتاج عرض الرصيد إلى موظف ونوع إجازة وفترة مهيأة. اختر قسمًا آخر أو راجع سياسة الإجازات؛ الرصيد غير المعروف ليس صفرًا.</HrEmpty>:<>
         <div className="grid gap-3 lg:grid-cols-3"><label className={hrLabel}>الموظف<select className={hrField} value={employee?.id} disabled={busy} onChange={e=>setPerson(e.target.value)}>{people.data?.rows.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
         <label className={hrLabel}>الفترة<select className={hrField} value={selected?.periodFrom} disabled={busy} onChange={e=>setPeriod(e.target.value)}>{policy.data?.periods.map(row=><option key={row.periodFrom} value={row.periodFrom}>{row.periodFrom} – {row.periodTo}</option>)}</select></label>
         <label className={hrLabel}>النوع<select className={hrField} value={leaveType?.id} disabled={busy} onChange={e=>setType(e.target.value)}>{types.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}</select></label></div>

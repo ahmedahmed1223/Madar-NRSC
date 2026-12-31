@@ -4,9 +4,9 @@ import { RefreshCw } from 'lucide-react';
 import type { HrScope } from '../../shared/hrLeavePolicy';
 
 export const hrPanel='midone-panel min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 shadow-2xs';
-export const hrField='min-h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base sm:text-sm text-slate-900';
-export const hrButton='inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
-export const hrPrimary='inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50';
+export const hrField='min-h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-2.5 sm:px-3 text-base sm:text-sm text-slate-900';
+export const hrButton='inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50';
+export const hrPrimary='inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50';
 export const hrLabel='grid min-w-0 gap-1 text-sm font-semibold text-slate-700';
 export const fmtHr=(value:number|null|undefined)=>value==null?'غير معروف':new Intl.NumberFormat('ar',{maximumFractionDigits:2}).format(value);
 export const hrUnit=(unit:string|null|undefined)=>unit==='DAYS'?'يوم':unit==='MINUTES'?'دقيقة':unit==='NONE'?'دون رصيد':'غير مهيأ';
@@ -39,6 +39,9 @@ export function useHrRead<T>(url:string,key:string,enabled=true) {
   },[identity,url,enabled]);
   const current=enabled&&state?.key===identity?state:undefined;
   return {data:current?.data,error:current?.error,loading:enabled&&!!url&&!current,refresh:()=>setRevision(n=>n+1)};
+}
+export function HrEmpty({title,children,action}: {title:string;children:ReactNode;action?:ReactNode}) {
+  return <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4"><div className="min-w-0 max-w-2xl space-y-1"><p className="font-semibold text-slate-900">{title}</p><p className="text-sm leading-relaxed text-slate-600">{children}</p></div>{action}</div>;
 }
 export function HrState({loading,error,refresh,children}: {loading:boolean;error?:string;refresh:()=>void;children:ReactNode}) {
   if(loading)return <div role="status" className={hrPanel+' grid gap-2 sm:min-h-24'}><span className="text-sm text-slate-700">جارٍ تحميل البيانات من الخادم…</span><span aria-hidden="true" className="h-4 w-3/4 rounded-md bg-slate-100"/><span aria-hidden="true" className="h-4 w-1/2 rounded-md bg-slate-100"/></div>;

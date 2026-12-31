@@ -13,7 +13,7 @@ import { arabicDate } from '../../shared/dates';
 import { leaveStatuses } from '../../shared/rosterLeaves';
 import type { hrLeaveSummary } from '../../shared/hrLeaveSummary';
 import type { HrScope } from '../../shared/hrLeavePolicy';
-import { fmtHr, hrButton, hrPanel, hrPrimary, hrScopeQuery, hrUnit, HrState, useHrRead } from './hrUi';
+import { fmtHr, hrButton, hrPanel, hrPrimary, hrScopeQuery, hrUnit, HrEmpty, HrState, useHrRead } from './hrUi';
 import { ChangingCount } from '../common/ChangingCount';
 
 type Row=ReturnType<typeof hrLeaveSummary>;
@@ -49,19 +49,22 @@ export function HrRequestsPanel({scope,range,stamp,onChanged,canReadAttachments}
   return <HrState {...list}>
     {!list.data?null:<>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-bold text-slate-900">صندوق الطلبات <ChangingCount value={pending} className="ms-1 inline-flex rounded-lg bg-amber-50 px-2 text-sm text-amber-900"/></h2>
+        <h2 className="text-lg font-bold text-slate-900">صندوق الطلبات <ChangingCount value={pending} className={pending>0?"ms-1 inline-flex rounded-lg bg-amber-50 px-2 text-sm text-amber-900":"ms-1 inline-flex rounded-lg bg-slate-100 px-2 text-sm text-slate-700"}/></h2>
         <button type="button" className={waiting?hrPrimary:hrButton} aria-pressed={waiting} onClick={()=>{setWaiting(!waiting);setSelected('');}}>قيد المراجعة فقط</button>
       </div>
       {list.data.partial&&<p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">النتائج جزئية. ضيّق نطاق الفترة لمراجعتها كلها.</p>}
       {success&&<p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{success}</p>}
+      <div className={!adjustments.length&&!swaps.length?"grid min-w-0 gap-3 lg:grid-cols-2":"grid min-w-0 gap-3"}>
       <section className={hrPanel+' grid gap-2'} aria-label="طلبات تعديل المناوبات"><h3 className="font-semibold">تعديل المناوبات</h3><p className="text-sm text-slate-600">المراجعة لا تُغير الجدول المنشور؛ ينفّذ المدير التعديل بعد قرار مستقل.</p><AdjustmentRows rows={adjustments} stage={list.data.canApprove?'HR':'READ'} onChanged={list.refresh}/></section>
       <section className={hrPanel+' grid gap-2'} aria-label="طلبات تبديل المناوبات"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">تبديل المناوبات</h3>{RbacService.canOpenScreen(apiService.getCurrentUser(),'roster')&&<button className={hrButton} type="button" onClick={()=>navigateTo.emit('/roster')}>فتح مركز الدوام</button>}</div>
         <p className="text-sm text-slate-600">تظهر الطلبات الأصلية هنا دون الملاحظات الخاصة. الموافقة من الزميل والمدير المخوّل في مركز الدوام؛ لا توجد موافقة بديلة من الموارد البشرية.</p>
         {swaps.length?<ul className="divide-y divide-slate-200">{swaps.map(row=><li className="flex flex-wrap justify-between gap-2 py-2 text-sm" key={row.id}><div><strong>{row.sourceName} ← {row.targetName}</strong><p>{arabicDate(row.date)}{row.targetDate?' · '+arabicDate(row.targetDate):''}</p></div><span>{swapStatuses[row.status]}</span></li>)}</ul>:<p className="text-sm text-slate-600">لا طلبات تبديل توافق المرشح الحالي.</p>}
       </section>
+      </div>
+      <h3 className="font-semibold text-slate-900">طلبات الإجازات والإلغاء</h3>
       <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(19rem,0.8fr)]">
         <section className={hrPanel+' p-0 sm:p-0'} aria-label="قائمة الطلبات">
-          {!visible.length?<p className="p-4 text-sm text-slate-600">لا توجد طلبات تطابق الفترة والمرشح. غيّر الفترة أو أظهر الحالات المكتملة.</p>:<ul className="divide-y divide-slate-200">
+          {!visible.length?<div className="p-3"><HrEmpty title="لا توجد طلبات مطابقة" action={waiting?<button type="button" className={hrButton} onClick={()=>{setWaiting(false);setSelected('');}}>عرض كل الحالات</button>:undefined}>راجع فترة العرض أعلاه أو اختر قسمًا آخر من نطاقك.</HrEmpty></div>:<ul className="divide-y divide-slate-200">
             {visible.map(row=><li key={row.id} className={(row.id===selected?'bg-blue-50 ':'')+'p-3'}>
               <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0"><p className="break-words font-bold text-slate-900">{row.userName}</p><p className="break-words text-sm text-slate-700">{row.typeLabel} · {arabicDate(row.from)}{row.to!==row.from&&' – '+arabicDate(row.to)}</p></div>
