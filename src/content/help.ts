@@ -1,5 +1,5 @@
 /** In-app help: task-based guides, filterable by department. */
-import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, DIGITAL_VERSION_GUIDE } from './guideSharedCopy';
+import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, DIGITAL_VERSION_GUIDE, WORK_LOG_DUPLICATE_RESTORE_GUIDE } from './guideSharedCopy';
 export interface HelpArticle {
   id: string;
   title: string;
@@ -1253,6 +1253,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         'تحقق من اكتمال تحديث البيانات وحالات المواد؛ ارتفاع عدد الأخبار لا يثبت وحده جودة التحرير أو نشرها خارج النظام.',
         'استخدم التصدير المتاح عند الحاجة وراجع المستند قبل مشاركته، خاصة الأسماء وبيانات الضيوف والمعلومات غير المعتمدة.',
       ] },
+      { heading: 'استعادة الإنجازات المكررة', steps: [WORK_LOG_DUPLICATE_RESTORE_GUIDE] },
       { heading: 'أي سجل أستخدم؟', steps: [
         'سجل التدقيق يساعد المسؤول المخول على مراجعة من نفذ إجراءً ومتى؛ ليس بديلاً عن نص المادة أو مراجعة إصدارها.',
         'سجل البث الفعلي يراجع ما نُفذ على الهواء، بينما التقويم والرانداون يصفان الخطة. لا تخلط بينها عند إعداد تقرير انحراف التوقيت.',

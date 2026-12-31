@@ -10,7 +10,7 @@
  * how-tos, the glossary, and questions and troubleshooting.
  */
 import type { UserRole } from '../types';
-import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, DIGITAL_VERSION_GUIDE } from './guideSharedCopy';
+import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, DIGITAL_VERSION_GUIDE, WORK_LOG_DUPLICATE_RESTORE_GUIDE } from './guideSharedCopy';
 
 export type GuideBlock =
   | { kind: 'p'; text: string }
@@ -595,6 +595,7 @@ const SCREENS_WORK: GuideChapter = {
         'في «متابعة سجل العمل» صفِّ النتائج باسم الموظف وافتح إجراءات السجل المكرّر.',
         'إذا كان معتمدًا، اختر «إرجاع قبل الحذف» وأدخل السبب. يتطلب ذلك صلاحية الإرجاع. يبقى السجل بعد إرجاعه.',
         'اضغط أيقونة سلة المهملات «حذف التكرار» وحدّد «الإنجاز الأصلي» الذي سيبقى للموظف نفسه في القسم والمحطة نفسيهما. راجع «سيُحذف» و«سيبقى»، ثم اكتب سبب الحذف وأكّد. يُحفظ سبب كل إجراء في سجل التدقيق.',
+        WORK_LOG_DUPLICATE_RESTORE_GUIDE,
       ),
       screen('work-log'),
     ], 'الانجاز الإنجاز سجل المهام جدول يوم أسبوع شهر توثيق بالنيابة'),

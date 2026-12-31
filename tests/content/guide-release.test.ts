@@ -81,6 +81,11 @@ describe('current workflow help', () => {
     expect(copy('editorial-tools')).toContain('اعتماد النص لا يعني النشر أو التسليم');
     expect(searchGuide('العناصر المرتبطة').map(hit => hit.entry.id)).toContain('screen-work-focus');
   });
+  it('explains the separate duplicate-trash grant and restore in both guides', () => {
+    expect(copy('reports-audit')).toContain('تحتاج الاستعادة صلاحية منفصلة');
+    expect(copy('reports-audit')).toContain('30 يومًا');
+    expect(guideEntry('screen-work-log')?.body.some(block=>block.kind==='steps'&&block.items.some(step=>step.includes('لا تعتمد المُستعاد تلقائيًا')))).toBe(true);
+  });
   it('describes the currently enabled search path, not a promised rollout', () => {
     expect(copy('search-guide')).toContain('البحث المفهرس مؤجل');
     expect(copy('search-guide')).toContain('البحث المعتاد');
