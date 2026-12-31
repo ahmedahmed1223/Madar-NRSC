@@ -1,0 +1,101 @@
+name: Indexed search research stage 1 (not release acceptance)
+on:
+  push:
+    branches: [research/10.9-index-factorial]
+    paths:
+      - '.github/workflows/index-variance-stage1-research.yml'
+      - 'tests/research/indexVariance*'
+permissions:
+  contents: read
+concurrency:
+  group: index-variance-stage1-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  stage1:
+    name: Neutral A/A and SQL activity qualification (${{ matrix.seed }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [legacy, aligned]
+    services:
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_search
+          POSTGRES_USER: madar_search
+          POSTGRES_PASSWORD: madar_search
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_search -d madar_search"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MADAR_VARIANCE_SEED: ${{ matrix.seed }}
+      MADAR_VARIANCE_STAGE1: '1'
+      MADAR_VARIANCE_RESULTS: ${{ github.workspace }}/variance-evidence/stage1.json
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Verify source and prepare isolated resources
+        env:
+          POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
+        run: |
+          set -euo pipefail
+          mkdir variance-evidence
+          git rev-parse HEAD > variance-evidence/harness.sha
+          # Full exact allowlist of added research files: no modification of any tracked source, helper,
+          # writer, dependency, CI setting, test config, or original release gate.
+          git diff --name-status --no-renames b0031a70bf343bade20bdb3bc6a32d34ff0512c9 HEAD | LC_ALL=C sort > variance-evidence/source-diff.txt
+          printf 'A\t%s\n' \
+            .github/workflows/index-variance-stage1-research.yml \
+            docs/superpowers/plans/2026-12-31-index-variance-qualification.md \
+            tests/research/indexVarianceObserver.mjs \
+            tests/research/indexVarianceQualification.mjs \
+            tests/research/indexVarianceQualification.test.mjs \
+            tests/research/indexVarianceSaveWorker.mjs \
+            tests/research/indexVarianceStage1.test.ts | LC_ALL=C sort > variance-evidence/allowed-diff.txt
+          cmp variance-evidence/source-diff.txt variance-evidence/allowed-diff.txt
+          test "$(nproc)" -ge 4
+          awk '/MemTotal:/ { if($2 < 8*1024*1024) exit 1; found=1 } END { if(!found) exit 1 }' /proc/meminfo
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 5242880
+          { uptime; nproc; free -m; df -h .; node -v; docker inspect --format '{{.Image}}' '${{ job.services.postgres.id }}'; } > variance-evidence/host.txt
+          npm ci
+          node --test tests/research/indexVarianceQualification.test.mjs | tee variance-evidence/analyzer-test.txt
+          node --input-type=module <<'JS'
+          import {randomBytes} from 'node:crypto';
+          import {appendFileSync} from 'node:fs';
+          import pg from 'pg';
+          const nonce=randomBytes(16).toString('hex');
+          const client=new pg.Client({connectionString:process.env.POSTGRES_TEST_URL});
+          await client.connect();
+          try {
+            await client.query('CREATE EXTENSION pg_trgm');
+            await client.query('CREATE TABLE public.madar_variance_owner(nonce text NOT NULL)');
+            await client.query('INSERT INTO public.madar_variance_owner VALUES($1)',[nonce]);
+            appendFileSync(process.env.GITHUB_ENV,`MADAR_VARIANCE_OWNER_NONCE=${nonce}\n`);
+          } finally {await client.end();}
+          JS
+          sha256sum tests/research/indexVariance* docs/superpowers/plans/2026-12-31-index-variance-qualification.md > variance-evidence/harness.sha256
+      - name: Run Stage 1 once; stop on any qualification failure
+        env:
+          POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
+        run: |
+          set -euo pipefail
+          { uptime; free -m; df -h .; ps -eo pid,comm,pcpu,pmem --sort=-pcpu | sed -n '1,12p'; } > variance-evidence/host-before.txt
+          npm test -- tests/research/indexVarianceStage1.test.ts --maxWorkers=1 --reporter=verbose 2>&1 | tee variance-evidence/stage1.log
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const evidence=JSON.parse(fs.readFileSync(process.env.MADAR_VARIANCE_RESULTS)); assert.equal(evidence.pass,true); assert.equal(evidence.neutral.pass,true);assert.equal(evidence.overlap.qualification.pass,true);assert.equal(evidence.fence.passed,true);console.log("Stage 1 qualified, NOT release acceptance");'
+      - name: Upload all recorded diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: index-variance-stage1-${{ matrix.seed }}-${{ github.sha }}
+          path: variance-evidence
+          retention-days: 7
