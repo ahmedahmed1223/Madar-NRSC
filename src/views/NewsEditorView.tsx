@@ -1981,7 +1981,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             deskAlertCount: newsItem?.deskAlertCount,
           }, defaults, studioPilot ? instances.readiness(grafDraft ? grafCheck : undefined) : undefined)} />}
           {!focusedWriting && !activeHandoff && handoffPanel}
-          {!focusedWriting && newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
+          {!focusedWriting && newsItem?.id && <div className="min-w-0"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
           {/* Full Rich Text Editor */}
           <div className={`midone-work-surface rounded-xl border border-slate-200 bg-white shadow-2xs ${focusedWriting ? 'p-2' : 'space-y-2 p-3 sm:p-5'}`}>

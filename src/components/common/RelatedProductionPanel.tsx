@@ -75,36 +75,42 @@ function ProductionPanel({ source, initiallyOpen }: { source: ProductionRef; ini
   }, [scope, open, refresh, sourceKey]);
   const visible = current?.items.filter(item => !kind || item.ref.kind === kind) ?? [];
   const kinds = Object.keys(PRODUCTION_RECORD_LABELS).filter(k => current?.items.some(item => item.ref.kind === k));
-  return <section aria-label="العناصر الإنتاجية المرتبطة" className="min-w-0 rounded-lg border border-slate-200 bg-white">
-    <button type="button" aria-expanded={open} aria-controls={region} className={button + ' w-full text-start'} onClick={() => setOpen(value => !value)}>
+  return <section aria-label="العناصر الإنتاجية المرتبطة" className="min-w-0 rounded-xl border border-slate-200 bg-white">
+    <button type="button" aria-expanded={open} aria-controls={region} className={button + ' w-full text-start '+(open?'bg-blue-50':'')} onClick={() => setOpen(value => !value)}>
       <GitBranch size={16} aria-hidden="true" /> العناصر المرتبطة
       <ChevronDown size={16} aria-hidden="true" className={'madar-linked-disclosure ms-auto shrink-0 ' + (open ? 'rotate-180' : '')} />
     </button>
-    {open && <div id={region} aria-busy={busy} className="space-y-3 border-t border-slate-200 p-3">
-      <p className="text-xs leading-relaxed text-slate-600">روابط مسجلة من المصدر؛ فتحها لا يغيّر حالة العمل أو الاعتماد.</p>
+    {open && <div id={region} aria-busy={busy} className="space-y-2 border-t border-slate-200 px-3 py-2 sm:px-4">
+      {!current && <p className="text-xs leading-relaxed text-slate-600">روابط مسجلة من المصدر؛ فتحها لا يغيّر حالة العمل أو الاعتماد.</p>}
       {!scope && <p role="status" className="text-sm text-slate-600">اتصل بالخادم لعرض العناصر المصرّح بها.</p>}
       {scope && busy && !current && <div role="status" className="space-y-2 text-sm text-slate-600"><span>جارٍ جلب العناصر…</span><div aria-hidden="true" className="h-8 rounded-lg bg-slate-100" /></div>}
       {error && <div className="flex flex-wrap items-center justify-between gap-2"><p role="alert" className="text-sm text-slate-700">{error}</p>
         <button className={button} type="button" disabled={!scope || busy} onClick={() => { setKind(''); setRefresh(n => n + 1); }}><RefreshCw size={15} aria-hidden="true" /> تحديث</button></div>}
       {current && <>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p role="status" className="text-sm font-semibold text-slate-700">{current.complete ? 'العناصر المتاحة' : 'العناصر المتاحة حتى الآن'}: <span className="tabular-nums">{current.items.length}</span></p>
-          <button type="button" className={button} disabled={busy} onClick={() => { setKind(''); setRefresh(n => n + 1); }}><RefreshCw size={15} aria-hidden="true" /> تحديث</button>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="min-w-0 flex-1">
+            <p role="status" className="text-sm font-semibold text-slate-800">{current.complete ? 'العناصر المتاحة' : 'العناصر المتاحة حتى الآن'}: <span className="tabular-nums">{current.items.length}</span></p>
+            <p className="text-xs leading-relaxed text-slate-600">روابط مسجلة من المصدر؛ فتحها لا يغيّر حالة العمل أو الاعتماد.</p>
+          </div>
+          <button type="button" className={button+' shrink-0'} disabled={busy} onClick={() => { setKind(''); setRefresh(n => n + 1); }}><RefreshCw size={15} aria-hidden="true" /> تحديث</button>
         </div>
         {kinds.length > 1 && <label className="grid gap-1 text-xs font-semibold text-slate-700">نوع العنصر
           <select className="min-h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm" value={kind} onChange={event => setKind(event.target.value)}>
             <option value="">كل الأنواع المعروضة</option>
             {kinds.map(value => <option key={value} value={value}>{PRODUCTION_RECORD_LABELS[value as keyof typeof PRODUCTION_RECORD_LABELS]}</option>)}
           </select></label>}
-        {visible.length > 0 ? <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-          {visible.map(item => <li key={productionRecordKey(item.ref)} className="min-w-0 px-3 py-2">
-            <a href={item.path} target="_blank" rel="noopener" aria-label={item.title + ' (يفتح في تبويب جديد)'} className="flex min-h-11 min-w-0 items-center gap-2 text-start text-sm font-semibold text-blue-800 hover:underline">
-              <span className="min-w-0 flex-1 wrap-anywhere">{item.title}</span><ExternalLink size={14} className="shrink-0" aria-hidden="true" />
+        {visible.length > 0 ? <ul className="divide-y divide-slate-200 border-y border-slate-200">
+          {visible.map(item => <li key={productionRecordKey(item.ref)} className="min-w-0">
+            <a href={item.path} target="_blank" rel="noopener" aria-label={item.title + ' (يفتح في تبويب جديد)'} className="group flex min-h-11 min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-start hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600">
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="wrap-anywhere text-sm font-semibold text-blue-800 group-hover:underline">{item.title}</p>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                  <span>{PRODUCTION_RECORD_LABELS[item.ref.kind]}</span>{status(item) && <span className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-semibold text-slate-700">{status(item)}</span>}
+                  <span>{item.relations.map(relation => PRODUCTION_RELATION_LABELS[relation]).join(' · ')}</span>
+                </div>
+              </div>
+              <span className="flex shrink-0 items-center gap-1 text-blue-800"><span className="hidden text-xs font-semibold sm:inline">فتح</span><ExternalLink size={15} aria-hidden="true" /></span>
             </a>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
-              <span>{PRODUCTION_RECORD_LABELS[item.ref.kind]}</span>{status(item) && <span>{status(item)}</span>}
-              <span>{item.relations.map(relation => PRODUCTION_RELATION_LABELS[relation]).join(' · ')}</span>
-            </div>
           </li>)}
         </ul> : <p className="text-sm text-slate-600">{kind ? 'لا توجد عناصر مطابقة للنوع المعروض.' : current.complete ? 'لا توجد روابط متاحة لهذا السجل.' : 'لم تظهر روابط في الجزء المقروء بعد.'}</p>}
         {!current.complete && <p className="rounded-lg bg-slate-50 p-2 text-xs leading-relaxed text-slate-700">النتائج غير مكتملة. لا تمثل العناصر المعروضة إجماليًا مؤكدًا.</p>}

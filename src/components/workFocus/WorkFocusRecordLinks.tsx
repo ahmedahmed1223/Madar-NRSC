@@ -54,8 +54,8 @@ function RecordLinks({ kind, recordId }: { kind: WorkFocusRecordKind; recordId: 
     }
   };
 
-  return <section className="min-w-0 rounded-lg border border-slate-200" aria-label="المحددات المرتبطة بهذا السجل">
-    <button type="button" className={button + ' w-full text-start'} aria-expanded={open} aria-controls={region}
+  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-label="المحددات المرتبطة بهذا السجل">
+    <button type="button" className={button + ' w-full text-start '+(open?'bg-blue-50':'')} aria-expanded={open} aria-controls={region}
       disabled={busy} onClick={() => setOpen(current => !current)}>
       <Link2 size={16} aria-hidden="true" />المحددات المرتبطة
       <ChevronDown size={16} className={'ms-auto ' + (open ? 'rotate-180' : '')} aria-hidden="true" />
