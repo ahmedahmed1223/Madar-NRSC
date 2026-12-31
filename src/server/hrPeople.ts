@@ -40,3 +40,10 @@ export function saveHrProfile(db:NewsroomDatabase,scope:HrScope,userId:string,re
   db.setMeta(key,JSON.stringify(next));
   return next;
 }
+
+/** A known empty skill set is different from an unrecorded profile. Only the
+ * aggregate qualification calculation receives these records. */
+export function hrSkillProfiles(db:NewsroomDatabase,ids:string[]) {
+  const entries=db.metadataForKeys(ids.map(profileKey));
+  return new Map(ids.map(id=>{const p=profile(entries.get(profileKey(id)));return [id,p.revision?new Set(p.skills):null] as const;}));
+}

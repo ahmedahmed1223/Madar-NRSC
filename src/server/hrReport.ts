@@ -5,10 +5,10 @@ import type { HrScope } from '../shared/hrLeavePolicy';
 import { rosterEntryWindow, SHIFTS, type RosterEntry } from '../shared/roster';
 import { leaveOverlapsShift } from '../shared/rosterLeaves';
 import { projectRoster, type RosterPlanRecord, type RosterShiftType } from '../shared/rosterPlans';
-import { periodRosterCoverage } from '../shared/rosterCoverage';
+import { rosterSkillCoverage, periodRosterCoverage } from '../shared/rosterCoverage';
 import { departmentsOf } from '../shared/departments';
 import { addDaysIso, stationTimeZone } from '../shared/dates';
-import { hrPeople } from './hrPeople';
+import { hrPeople, hrSkillProfiles } from './hrPeople';
 import { approvedRosterLeaves, leaveRequestsForUsers } from './rosterLeaves';
 import { rosterCenterPolicy } from './rosterCenterPolicy';
 
@@ -55,6 +55,7 @@ export function projectHrReport(db:NewsroomDatabase,auth:AuthContext,scope:Windo
   const plannedHours=complete?windows.reduce((total,w)=>total+(w!.end-w!.start)/3600000,0):null;
   const policy=rosterCenterPolicy(db,scope);
   const coverage=[];
+  const skills=policy.minCoverageBySkill?.length?hrSkillProfiles(db,[...members]):new Map();
   const custom=records.filter((p):p is RosterShiftType=>p.kind==='shift'&&!p.archived&&p.stationId===scope.stationId&&p.departmentId===scope.departmentId);
   const periods=custom.length?custom:SHIFTS.map(shift=>({...shift,label:shift.name}));
   // Existing minimum concurrent coverage calculator, never infer attendance
@@ -65,7 +66,8 @@ export function projectHrReport(db:NewsroomDatabase,auth:AuthContext,scope:Windo
       const hasEvidence=projected.some(e=>e.date===date||e.date===addDaysIso(date,-1)&&e.shift==='NIGHT');
       const measured=complete&&hasEvidence?periodRosterCoverage(date,shift.start,shift.end,projected,approved,members):null;
       coverage.push({date,shiftId:shift.id,label:shift.label,start:shift.start,end:shift.end,
-        minimum:(policy.minCoverageByShift?.[shift.id]??policy.minCoverage)||null,planned:measured?.planned??null,available:measured?.available??null});
+        minimum:(policy.minCoverageByShift?.[shift.id]??policy.minCoverage)||null,planned:measured?.planned??null,available:measured?.available??null,
+        skills: complete&&hasEvidence?rosterSkillCoverage(date,shift.start,shift.end,projected,approved,members,skills,(policy.minCoverageBySkill??[]).filter(r=>r.shiftId===shift.id)):null});
     }
   }
   return {scope,zone,asOf:new Date().toISOString(),partial:!complete,members:people.length,

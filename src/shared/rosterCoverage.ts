@@ -92,3 +92,17 @@ export function periodRosterCoverage(
 		available: minimumConcurrent(available, target.start, target.end),
 	};
 }
+
+/** Qualified staff lower and upper bounds. Unknown profiles are never assumed
+ * qualified, and a known empty profile is not counted as unknown. */
+export function rosterSkillCoverage(date:string,start:string,end:string,entries:readonly RosterEntry[],leaves:readonly ApprovedLeave[],
+  eligible:ReadonlySet<string>,profiles:ReadonlyMap<string,ReadonlySet<string>|null>,requirements:readonly {skill:string;minimum:number}[]) {
+  return requirements.map(({skill,minimum})=>{
+    const known=new Set([...eligible].filter(id=>profiles.get(id)?.has(skill)));
+    const possible=new Set([...eligible].filter(id=>!profiles.get(id)||profiles.get(id)?.has(skill)));
+    const confirmed=periodRosterCoverage(date,start,end,entries,leaves,known).available;
+    const upper=periodRosterCoverage(date,start,end,entries,leaves,possible).available;
+    const status=confirmed>=minimum?'met':upper<minimum?'gap':'unknown';
+    return {skill,minimum,confirmed,possible:upper,status} as const;
+  });
+}

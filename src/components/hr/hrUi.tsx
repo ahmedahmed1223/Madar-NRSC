@@ -17,7 +17,7 @@ export interface HrEmployee extends HrScope {
   id:string; name:string; staffId?:string; jobTitle:string; skills:string[]; profileRevision:number;
   affiliations:(HrScope&{recordedAt:string})[];
 }
-export interface HrCoverageRow {date:string;shiftId:string;label:string;start:string;end:string;minimum:number|null;planned:number|null;available:number|null}
+export interface HrCoverageRow {date:string;shiftId:string;label:string;start:string;end:string;minimum:number|null;planned:number|null;available:number|null;skills:import('../../shared/rosterCenter').RosterSkillCoverage[]|null}
 export interface HrReport {
   members:number;zone:string;asOf:string;partial:boolean;plannedShifts:number|null;plannedHours:number|null;actualHours:null;affectedShifts:number|null;
   leaves:{pending:number;approved:number;rejected:number;withdrawn:number;cancelled:number;cancellationPending:number};
