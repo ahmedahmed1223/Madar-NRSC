@@ -3,7 +3,8 @@ import { readRosterSwaps } from './rosterSwapRecords';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { toCsv } from '../shared/csv';
-import { addDaysIso } from '../shared/dates';
+import { stationWall } from '../shared/stationTime';
+import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { departmentsOf, departmentStationIds } from '../shared/departments';
 import { stationsOf } from '../shared/stations';
@@ -23,13 +24,15 @@ const typeId = z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/);
 const scopeSchema = z.object({ stationId: id, departmentId: id });
 const types = z.array(z.object({ id:typeId,label:z.string().trim().min(1).max(80),
   unit:z.enum(['NONE','DAYS','MINUTES']),approval:z.enum(['MANAGER','HR','BOTH']),allowNegative:z.boolean(),
-  dailyMinutes:z.number().int().min(1).max(1440).optional() }).strict()).min(1).max(30)
-  .refine(rows=>new Set(rows.map(t=>t.id)).size===rows.length && rows.every(t=>t.dailyMinutes===undefined||t.unit==='MINUTES'));
+  dailyMinutes:z.number().int().min(1).max(1440).optional(),
+  accrual:z.array(z.object({date:z.iso.date(),amount:z.number().int().positive().max(10000000)}).strict()).max(60).optional() }).strict()).min(1).max(30)
+  .refine(rows=>new Set(rows.map(t=>t.id)).size===rows.length && rows.every(t=>(t.dailyMinutes===undefined||t.unit==='MINUTES')&&(!t.accrual?.length||t.unit!=='NONE'&&new Set(t.accrual.map(a=>a.date)).size===t.accrual.length)));
 const policySchema=scopeSchema.extend({ revision:z.number().int().nonnegative(),periodFrom:z.iso.date(),periodTo:z.iso.date(),types,
   holidays:z.array(z.iso.date()).max(366).default([]),workingDays:z.array(z.number().int().min(0).max(6)).max(7).optional() }).strict()
   .refine(p=>p.periodFrom<=p.periodTo && p.periodTo<=addDaysIso(p.periodFrom,365) &&
     new Set(p.holidays).size===p.holidays.length && p.holidays.every(day=>day>=p.periodFrom&&day<=p.periodTo) &&
-    (!p.workingDays||p.workingDays.length>0&&new Set(p.workingDays).size===p.workingDays.length));
+    (!p.workingDays||p.workingDays.length>0&&new Set(p.workingDays).size===p.workingDays.length)&&
+    p.types.every(t=>(t.accrual??[]).every(a=>a.date>=p.periodFrom&&a.date<=p.periodTo)));
 const account=scopeSchema.extend({userId:id,typeId,periodFrom:z.iso.date()}).strict();
 const posting=account.extend({ revision:z.number().int().nonnegative(),operationId:z.string().regex(/^[A-Za-z0-9_-]{4,80}$/),
   kind:z.enum(['OPENING','GRANT','ACCRUAL','CARRYOVER','ADJUSTMENT']),amount:z.number().int().min(-10_000_000).max(10_000_000) }).strict()
@@ -41,6 +44,7 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
   const router=Router();
   const fail=(res:Response,status:number,error:string)=>res.status(status).json({error});
   router.use((_req,res,next)=>{res.setHeader('Cache-Control','private, no-store');next();});
+  const canonicalZone=()=>stationTimeZone(db.getRow('settings','singleton')?.d?.defaultTimezone)??'UTC';
   const can=(req:Request,scope:HrScope,right:HrRight)=>!!req.auth&&hrAllowed(db,req.auth,scope,right);
   router.get('/options',(req,res)=>{
     if(!req.auth?.can('hr.view')) return fail(res,403,'الموارد البشرية غير متاحة لهذا الحساب.');
@@ -56,7 +60,7 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
     if(!parsed.success)return fail(res,400,'حدد المحطة والقسم.');
     if(!can(req,parsed.data,'hr.view'))return fail(res,403,'لا تملك نطاق الموارد البشرية.');
     const records=hrPolicies(db,parsed.data);
-    res.json({policy:records.at(-1)??null,periods:records.filter((p,i)=>!records.slice(i+1).some(next=>next.periodFrom===p.periodFrom))});
+    res.json({canonicalZone:canonicalZone(),policy:records.at(-1)??null,periods:records.filter((p,i)=>!records.slice(i+1).some(next=>next.periodFrom===p.periodFrom))});
   });
   router.put('/policy',(req,res)=>{
     const parsed=policySchema.safeParse(req.body);
@@ -70,7 +74,7 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
       if(records.some(p=>p.periodFrom!==fields.periodFrom && p.periodFrom<=fields.periodTo && fields.periodFrom<=p.periodTo) ||
         (same && (same.periodTo!==fields.periodTo||fields.types.some(t=>records.some(p=>p.periodFrom===same.periodFrom &&
           p.types.some(old=>old.id===t.id&&old.unit!==t.unit))))))return null;
-      const policy:HrLeavePolicy={...fields,version:revision+1};
+      const policy:HrLeavePolicy={...fields,version:revision+1,canonicalZone:canonicalZone()};
       saveHrPolicies(db,fields,[...records,policy]);
       recordAuditEntry(db,req.auth!.user,'HR_LEAVE_POLICY','HR_POLICY',fields.stationId+':'+fields.departmentId,'INFO','تحديث سياسة الإجازات');
       return policy;
@@ -97,6 +101,32 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
       if(!type)return {error:'لا توجد سياسة رصيد لهذه الفترة.'};
       const output=appendHrPosting(db,key,type.unit,{operationId:'manual:'+operationId,kind,amount},req.auth!.user.id,type.allowNegative,revision);
       if(!('error'in output)&&!output.replay)recordAuditEntry(db,req.auth!.user,'HR_LEAVE_BALANCE','HR_BALANCE',key.userId,'INFO','قيد رصيد إجازات '+kind);
+      return output;
+    });
+    if('error'in result)return fail(res,409,result.error);
+    res.json(result.ledger);
+  });
+  const accrualInput=account.extend({date:z.iso.date(),revision:z.number().int().nonnegative(),policyVersion:z.number().int().positive()}).strict();
+  router.get('/ledger/accrual',(req,res)=>{
+    const parsed=account.safeParse(req.query);if(!parsed.success)return fail(res,400,'حدد حساب الرصيد.');
+    const key=parsed.data;
+    if(!can(req,key,'hr.balance_view')||!balanceMember(req,key))return fail(res,403,'حساب الرصيد خارج النطاق.');
+    const policy=hrPolicyForPeriod(hrPolicies(db,key),key.periodFrom),type=policy?.types.find(t=>t.id===key.typeId);
+    const ledger=readHrLedger(db,key,type?.unit??null),zone=policy?.canonicalZone??canonicalZone(),today=stationWall(Date.now(),zone).date;
+    const rows=(type?.accrual??[]).map(a=>({...a,status:ledger.entries.some(e=>e.operationId==='accrual:'+a.date)?'POSTED':a.date<=today?'DUE':'FUTURE'}));
+    res.json({rows,policyVersion:policy?.version??null,revision:ledger.revision,known:ledger.balance!==null,zone,today});
+  });
+  router.post('/ledger/accrual',(req,res)=>{
+    const parsed=accrualInput.safeParse(req.body);if(!parsed.success)return fail(res,400,'بيانات الاستحقاق غير صالحة.');
+    const {date,revision,policyVersion,...key}=parsed.data;
+    if(!can(req,key,'hr.balance_manage')||!balanceMember(req,key))return fail(res,403,'تسجيل الاستحقاق غير مسموح.');
+    const result=db.transaction(()=>{
+      const policy=hrPolicyForPeriod(hrPolicies(db,key,true),key.periodFrom),type=policy?.types.find(t=>t.id===key.typeId);
+      const accrual=type?.accrual?.find(a=>a.date===date);
+      if(!type||!policy||policy.version!==policyVersion||!accrual||date>stationWall(Date.now(),policy.canonicalZone??canonicalZone()).date)
+        return {error:'لا يوجد استحقاق مهيأ ومستحق لهذه المراجعة والتاريخ.'};
+      const output=appendHrPosting(db,key,type.unit,{operationId:'accrual:'+date,kind:'ACCRUAL',amount:accrual.amount,sourceId:date},req.auth!.user.id,type.allowNegative,revision);
+      if(!('error'in output)&&!output.replay)recordAuditEntry(db,req.auth!.user,'HR_LEAVE_ACCRUAL','HR_BALANCE',key.userId,'INFO','تسجيل استحقاق مهيأ');
       return output;
     });
     if('error'in result)return fail(res,409,result.error);

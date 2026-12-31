@@ -3,12 +3,14 @@ import { leavePeriodError, leaveWindow, type LeavePeriod } from './rosterLeaves'
 
 export type HrLeaveUnit = 'NONE' | 'DAYS' | 'MINUTES';
 export type HrApproval = 'MANAGER' | 'HR' | 'BOTH';
-export type HrLeaveType = { id: string; label: string; unit: HrLeaveUnit; approval: HrApproval; allowNegative: boolean; dailyMinutes?: number };
+export type HrLeaveType = { id: string; label: string; unit: HrLeaveUnit; approval: HrApproval; allowNegative: boolean; dailyMinutes?: number; accrual?: {date:string;amount:number}[] };
 export type HrScope = { stationId: string; departmentId: string };
 export type HrLeavePolicy = HrScope & {
   version: number;
   periodFrom: string;
   periodTo: string;
+  /** Canonical zone observed when the policy was saved; no per-station override. */
+  canonicalZone?: string;
   types: HrLeaveType[];
   /** These dates are explicitly configured; no holiday or working day is inferred. */
   holidays: string[];
@@ -16,7 +18,7 @@ export type HrLeavePolicy = HrScope & {
 };
 export type HrLeaveCharge = HrScope & {
   version: number; typeId: string; label: string; unit: HrLeaveUnit; approval: HrApproval;
-  amount: number; periodFrom: string; periodTo: string; allowNegative: boolean;
+  amount: number; periodFrom: string; periodTo: string; allowNegative: boolean;canonicalZone?:string;
 };
 export type HrApprovalSteps = { manager?: string; hr?: string };
 export type HrLedgerKind = 'OPENING' | 'GRANT' | 'ACCRUAL' | 'CARRYOVER' | 'TRANSFER_OUT' | 'TRANSFER_IN' | 'ADJUSTMENT' | 'CONSUME' | 'REVERSE';
@@ -47,7 +49,7 @@ export function chargeFor(policy: HrLeavePolicy, type: HrLeaveType, period: Leav
   if (!Number.isSafeInteger(amount) || amount < 0) return null;
   return { stationId: policy.stationId, departmentId: policy.departmentId, version: policy.version, typeId: type.id,
     label: type.label, unit: type.unit, approval: type.approval, allowNegative: type.allowNegative, amount,
-    periodFrom: policy.periodFrom, periodTo: policy.periodTo };
+    periodFrom: policy.periodFrom, periodTo: policy.periodTo, canonicalZone:policy.canonicalZone };
 }
 
 export function nextHrApproval(mode: HrApproval, steps?: HrApprovalSteps): 'MANAGER' | 'HR' | null {

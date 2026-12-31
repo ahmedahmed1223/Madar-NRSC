@@ -197,6 +197,26 @@ describe('HR ledger and approval using existing leave records', () => {
       console.info('synthetic attachment bound',{payloadBytes:size*2,ciphertextBytes:Buffer.byteLength(raw),elapsedMs:Math.round(performance.now()-started)});
     }finally{server.close();}
   });
+  it('posts only configured due accrual dates to known accounts exactly once and does not infer entitlement',async()=>{
+    const {server,hr,other}=await fixture();
+    try{
+      const periodFrom='2020-01-01',periodTo='2020-12-31',key={...query,periodFrom};
+      const configured={...type,accrual:[{date:'2020-02-01',amount:2},{date:'2020-03-01',amount:3}]};
+      await hr.put(base+'/policy').set(headers).send({...scope,periodFrom,periodTo,revision:0,types:[configured]}).expect(200);
+      const input={...key,date:'2020-02-01',revision:0,policyVersion:1};
+      await hr.post(base+'/ledger/accrual').set(headers).send(input).expect(409);
+      await hr.post(base+'/ledger').set(headers).send({...key,revision:0,operationId:'initial-accrual',kind:'OPENING',amount:0}).expect(200);
+      await other.post(base+'/ledger/accrual').set(headers).send({...input,revision:1}).expect(403);
+      const due=(await hr.get(base+'/ledger/accrual').query(key).expect(200)).body;
+      expect(due.rows).toEqual([{date:'2020-02-01',amount:2,status:'DUE'},{date:'2020-03-01',amount:3,status:'DUE'}]);
+      await hr.post(base+'/ledger/accrual').set(headers).send({...input,date:'2020-02-02',revision:1}).expect(409);
+      const same={...input,revision:1};
+      await hr.post(base+'/ledger/accrual').set(headers).send(same).expect(200);
+      await hr.post(base+'/ledger/accrual').set(headers).send(same).expect(200);
+      expect((await hr.get(base+'/ledger').query(key)).body).toMatchObject({balance:2,revision:2});
+      expect((await hr.get(base+'/ledger/accrual').query(key)).body.rows[0].status).toBe('POSTED');
+    }finally{server.close();}
+  });
   it('reuses canonical employee accounts, records explicit professional skills, rejects unrelated station reads, and projects reports without private data', async () => {
     const { server, owner, manager, hr, other }=await fixture();
     const day='2037-03-05';

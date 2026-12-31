@@ -7,7 +7,7 @@ import { GregorianDateField } from '../common/GregorianDateReadback';
 import { ChangingCount } from '../common/ChangingCount';
 import { fmtHr, hrButton, hrField, hrLabel, hrPanel, hrPrimary, hrScopeQuery, hrUnit, HrState, useHrRead, type HrEmployee } from './hrUi';
 
-export type PolicyResponse={policy:HrLeavePolicy|null;periods:HrLeavePolicy[]};
+export type PolicyResponse={policy:HrLeavePolicy|null;periods:HrLeavePolicy[];canonicalZone:string};
 const defaultType=():HrLeaveType=>({id:'ANNUAL',label:'سنوية',unit:'NONE',approval:'MANAGER',allowNegative:false});
 const unitLabels={NONE:'دون رصيد',DAYS:'بالأيام الكاملة',MINUTES:'بالساعات (دقائق)'};
 const approvers={MANAGER:'مدير القسم',HR:'الموارد البشرية',BOTH:'مدير القسم ثم الموارد البشرية'};
@@ -26,7 +26,7 @@ export function HrPolicyPanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:Hr
     const holidays=draft.holidays.split('\n').map(s=>s.trim()).filter(Boolean);
     if(!draft.periodFrom||!draft.periodTo||!draft.types.length||draft.types.some(t=>!t.id.trim()||!t.label.trim())){setError('حدد فترة الرصيد ونوعًا واحدًا على الأقل.');return;}
     const payload={stationId:scope.stationId,departmentId:scope.departmentId,revision,periodFrom:draft.periodFrom,periodTo:draft.periodTo,
-      types:draft.types.map(t=>({...t,dailyMinutes:t.unit==='MINUTES'?t.dailyMinutes:undefined})),holidays,workingDays:draft.workingDays};
+      types:draft.types.map(t=>({...t,dailyMinutes:t.unit==='MINUTES'?t.dailyMinutes:undefined,accrual:t.unit==='NONE'?undefined:t.accrual})),holidays,workingDays:draft.workingDays};
     if(!await confirmDialog({title:'تأكيد سياسة الإجازات',message:'تؤثر هذه السياسة في الطلبات الجديدة ضمن الفترة المحددة. لا تغيّر رصيدًا افتتاحيًا أو طلبًا سابقًا.',confirmLabel:'حفظ السياسة',focusCancel:true}))return;
     setBusy(true);setError('');
     try{await apiFetch('/api/v1/hr/policy',{method:'PUT',json:payload});setDraft(null);onDirty(false);setSuccess('حُفظت السياسة بإصدار جديد.');read.refresh();onChanged();}
@@ -35,10 +35,10 @@ export function HrPolicyPanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:Hr
   }
   return <HrState {...read}>
     {read.data&&<section aria-label="سياسة الإجازات" className={hrPanel+' grid gap-4'}>
-      <header className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-lg font-bold text-slate-900">سياسة الإجازات والأرصدة</h2><p className="text-sm text-slate-600">تُحدد المؤسسة الأنواع والاستحقاقات ومسار الاعتماد. لا يفترض النظام رصيدًا أو أيام عطلة.</p></div>
+      <header className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-lg font-bold text-slate-900">سياسة الإجازات والأرصدة</h2><p className="text-sm text-slate-600">تُحدد المؤسسة الأنواع والاستحقاقات ومسار الاعتماد. لا يفترض النظام رصيدًا أو أيام عطلة.</p><p className="text-xs text-slate-600">التوقيت المعتمد للخادم: <bdi>{read.data.canonicalZone}</bdi>؛ لا تُعاد كتابة الفترات السابقة.</p></div>
         {canEdit&&!draft&&<button className={hrPrimary} type="button" onClick={edit}>{read.data.policy?'تعديل السياسة':'تهيئة السياسة'}</button>}</header>
       {!read.data.policy&&!draft?<p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">السياسة غير مهيأة. تظل طلبات الإجازة وفق السلوك السابق وتظل الأرصدة غير معروفة.</p>:null}
-      {read.data.policy&&!draft&&<><p className="text-sm">الإصدار {read.data.policy.version} · <bdi dir="ltr">{read.data.policy.periodFrom} – {read.data.policy.periodTo}</bdi></p>
+      {read.data.policy&&!draft&&<><p className="text-sm">الإصدار {read.data.policy.version} · {read.data.policy.canonicalZone??'التوقيت السابق غير مثبت'} · <bdi dir="ltr">{read.data.policy.periodFrom} – {read.data.policy.periodTo}</bdi></p>
         <ul className="divide-y divide-slate-200">{read.data.policy.types.map(t=><li key={t.id} className="flex flex-wrap items-start justify-between gap-2 py-3"><strong className="break-words text-slate-900">{t.label}</strong><span className="text-sm text-slate-700">{unitLabels[t.unit]} · {approvers[t.approval]}</span></li>)}</ul></>}
       {success&&<p role="status" className="rounded-lg bg-emerald-50 p-2 text-sm text-emerald-900">{success}</p>}
       {draft&&<form className="grid min-w-0 gap-4" onSubmit={e=>{e.preventDefault();void save();}}>
@@ -49,10 +49,14 @@ export function HrPolicyPanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:Hr
           {draft.types.map((type,index)=><div key={index} className="grid min-w-0 gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
             <label className={hrLabel}>رمز النوع (أحرف لاتينية كبيرة)<input required maxLength={40} className={hrField} dir="ltr" value={type.id} onChange={e=>updateType(index,{id:e.target.value.toUpperCase()})}/></label>
             <label className={hrLabel}>اسم النوع بالعربية<input required maxLength={80} className={hrField} value={type.label} onChange={e=>updateType(index,{label:e.target.value})}/></label>
-            <label className={hrLabel}>وحدة الخصم<select className={hrField} value={type.unit} onChange={e=>updateType(index,{unit:e.target.value as HrLeaveType['unit'],dailyMinutes:undefined})}>{Object.entries(unitLabels).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+            <label className={hrLabel}>وحدة الخصم<select className={hrField} value={type.unit} onChange={e=>updateType(index,{unit:e.target.value as HrLeaveType['unit'],dailyMinutes:undefined,accrual:e.target.value==='NONE'?undefined:type.accrual})}>{Object.entries(unitLabels).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
             <label className={hrLabel}>مسار الاعتماد<select className={hrField} value={type.approval} onChange={e=>updateType(index,{approval:e.target.value as HrApproval})}>{Object.entries(approvers).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
             {type.unit==='MINUTES'&&<label className={hrLabel}>عدد الدقائق بعطلة يوم كامل (اختياري)<input type="number" min={1} max={1440} className={hrField} value={type.dailyMinutes??''} onChange={e=>updateType(index,{dailyMinutes:e.target.value?Number(e.target.value):undefined})}/><span className="text-xs text-slate-600">إن لم تحددها، تُقبل طلبات الساعة فقط لهذا النوع.</span></label>}
             {type.unit!=='NONE'&&<label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={type.allowNegative} onChange={e=>updateType(index,{allowNegative:e.target.checked})}/>السماح بتجاوز الرصيد صراحة</label>}
+            {type.unit!=='NONE'&&<fieldset className="space-y-2 sm:col-span-2"><legend className="font-semibold text-sm">جدول الاستحقاقات (اختياري)</legend><p className="text-xs text-slate-600">حدد التاريخ والكمية؛ يُعرض الاستحقاق للموظف ضمن الرصيد ويحتاج تسجيلًا صريحًا من المخول.</p>
+              {(type.accrual??[]).map((entry,i)=><div key={i} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"><label className={hrLabel}>التاريخ<GregorianDateField type="date" required min={draft.periodFrom} max={draft.periodTo} className={hrField} value={entry.date} onChange={e=>updateType(index,{accrual:type.accrual?.map((a,n)=>n===i?{...a,date:e.target.value}:a)})}/></label><label className={hrLabel}>الكمية<input required className={hrField} type="number" min={1} step={1} max={10000000} value={entry.amount} onChange={e=>updateType(index,{accrual:type.accrual?.map((a,n)=>n===i?{...a,amount:Number(e.target.value)}:a)})}/></label><button type="button" className={hrButton} onClick={()=>updateType(index,{accrual:type.accrual?.filter((_,n)=>n!==i)})}>إزالة</button></div>)}
+              <button type="button" className={hrButton} disabled={(type.accrual?.length??0)>=60} onClick={()=>updateType(index,{accrual:[...type.accrual??[],{date:draft.periodFrom,amount:1}]})}>إضافة تاريخ استحقاق</button>
+            </fieldset>}
             <button type="button" className={hrButton} disabled={draft.types.length===1} onClick={()=>set('types',draft.types.filter((_,i)=>i!==index))}>إزالة النوع من المسودة</button>
           </div>)}
           <button type="button" className={hrButton+' justify-self-start'} disabled={draft.types.length>=30} onClick={()=>set('types',[...draft.types,{...defaultType(),id:'',label:''}])}><Plus size={16} aria-hidden/>إضافة نوع</button>
@@ -68,7 +72,7 @@ export function HrPolicyPanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:Hr
   </HrState>;
 }
 
-const manualKind:Record<string,string>={OPENING:'افتتاح رصيد',GRANT:'منح',ACCRUAL:'استحقاق موثق',CARRYOVER:'ترحيل خارجي موثق',TRANSFER_OUT:'ترحيل إلى فترة',TRANSFER_IN:'ترحيل من فترة',ADJUSTMENT:'تسوية',CONSUME:'خصم إجازة',REVERSE:'عكس الإلغاء'};
+const manualKind:Record<string,string>={OPENING:'افتتاح رصيد',GRANT:'منح',ACCRUAL:'استحقاق خارجي موثق',CARRYOVER:'ترحيل خارجي موثق',TRANSFER_OUT:'ترحيل إلى فترة',TRANSFER_IN:'ترحيل من فترة',ADJUSTMENT:'تسوية',CONSUME:'خصم إجازة',REVERSE:'عكس الإلغاء'};
 const amounts=(kind:string,balance:number|null)=>balance===null?kind==='OPENING':kind!=='OPENING';
 
 export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:HrScope;stamp:string;canEdit:boolean;onDirty:(v:boolean)=>void;onChanged:()=>void}) {
@@ -85,6 +89,15 @@ export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:H
   const leaveType=types.find(row=>row.id===type)??types[0];
   const key=employee&&selected&&leaveType?{stationId:scope.stationId,departmentId:scope.departmentId,userId:employee.id,periodFrom:selected.periodFrom,typeId:leaveType.id}:null;
   const ledger=useHrRead<HrLedger>(key?'/api/v1/hr/ledger?'+hrScopeQuery(scope,{userId:key.userId,periodFrom:key.periodFrom,typeId:key.typeId}):'',stamp,!!key);
+  const accrual=useHrRead<{rows:{date:string;amount:number;status:'DUE'|'POSTED'|'FUTURE'}[];policyVersion:number|null;revision:number;known:boolean;zone:string;today:string}>(key?'/api/v1/hr/ledger/accrual?'+hrScopeQuery(scope,{userId:key.userId,periodFrom:key.periodFrom,typeId:key.typeId}):'',stamp,!!key&&!!leaveType?.accrual?.length);
+  async function postAccrual(row:{date:string;amount:number}){
+    if(!key||!accrual.data?.policyVersion||!accrual.data.known||!canEdit||busy)return;
+    if(!await confirmDialog({title:'تسجيل استحقاق مهيأ',message:'تسجيل '+row.amount+' '+hrUnit(leaveType?.unit)+' بتاريخ '+row.date+' للموظف '+employee?.name+' وفق السياسة، دون تكرار.',confirmLabel:'تسجيل الاستحقاق',focusCancel:true}))return;
+    setBusy(true);setError('');setSuccess('');
+    try{await apiFetch('/api/v1/hr/ledger/accrual',{method:'POST',json:{...key,date:row.date,policyVersion:accrual.data.policyVersion,revision:accrual.data.revision}});setSuccess('سُجّل الاستحقاق.');ledger.refresh();accrual.refresh();onChanged();}
+    catch(e){setError(e instanceof Error?e.message:'تعذر تسجيل الاستحقاق.');accrual.refresh();}
+    finally{setBusy(false);}
+  }
   const destinations=policy.data?.periods.filter(p=>selected&&p.periodFrom>selected.periodFrom&&p.types.some(t=>t.id===leaveType?.id&&t.unit===leaveType?.unit))??[];
   const toPeriod=destinations.find(p=>p.periodFrom===destination);
   const destinationLedger=useHrRead<HrLedger>(key&&toPeriod?'/api/v1/hr/ledger?'+hrScopeQuery(scope,{userId:key.userId,periodFrom:toPeriod.periodFrom,typeId:key.typeId}):'',stamp,!!key&&!!toPeriod&&canEdit);
@@ -113,7 +126,7 @@ export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:H
     const signature=JSON.stringify(input);
     if(retryId.current?.input!==signature)retryId.current={input:signature,id:crypto.randomUUID()};
     setBusy(true);setError('');setSuccess('');
-    try{await apiFetch('/api/v1/hr/ledger',{method:'POST',json:{...input,operationId:retryId.current.id}});setAmount('');onDirty(false);retryId.current=undefined;setSuccess('سُجّل القيد في الرصيد.');ledger.refresh();onChanged();}
+    try{await apiFetch('/api/v1/hr/ledger',{method:'POST',json:{...input,operationId:retryId.current.id}});setAmount('');onDirty(false);retryId.current=undefined;setSuccess('سُجّل القيد في الرصيد.');ledger.refresh();accrual.refresh();onChanged();}
     catch(error){setError(error instanceof Error?error.message:'تعذّر تسجيل الرصيد.');}
     finally{setBusy(false);}
   }
@@ -128,6 +141,7 @@ export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:H
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3"><h3 className="font-semibold">الرصيد المثبت</h3><ChangingCount value={fmtHr(ledger.data.balance)} className="text-xl font-bold tabular-nums text-slate-900"/><span className="text-sm text-slate-600">{hrUnit(ledger.data.unit)}</span></div>
           {canEdit&&<div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"><label className={hrLabel}>نوع القيد<select className={hrField} disabled={busy} value={activeKind} onChange={e=>{setKind(e.target.value as HrLedgerKind);onDirty(true);}}>{choices.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label><label className={hrLabel}>الكمية ({hrUnit(ledger.data.unit)})<input className={hrField} type="number" step={1} value={amount} disabled={busy} onChange={e=>{setAmount(e.target.value);onDirty(true);}}/></label><button className={hrPrimary} disabled={busy||!amount.trim()} type="button" onClick={()=>void submit()}>تسجيل القيد</button></div>}
           {error&&<p role="alert" className="text-sm text-amber-900">{error}</p>}{success&&<p role="status" className="text-sm text-emerald-900">{success}</p>}
+          {!!leaveType?.accrual?.length&&<HrState {...accrual}>{accrual.data&&<section className="grid gap-2 rounded-xl border border-slate-200 p-3"><h3 className="font-semibold">الاستحقاقات المهيأة</h3><p className="text-xs text-slate-600">تاريخ الحساب: {accrual.data.today} · <bdi>{accrual.data.zone}</bdi>. لا تُسجل تلقائيًا.</p>{accrual.data.rows.map(row=><div key={row.date} className="flex flex-wrap justify-between gap-2 text-sm"><span>{row.date} · {row.amount} {hrUnit(leaveType.unit)} · {row.status==='POSTED'?'مسجّل':row.status==='FUTURE'?'مستقبلي':'مستحق'}</span>{canEdit&&accrual.data?.known&&row.status==='DUE'&&<button className={hrButton} type="button" disabled={busy} onClick={()=>void postAccrual(row)}>تسجيل</button>}</div>)}</section>}</HrState>}
           {canEdit&&destinations.length>0&&ledger.data.balance!==null&&<fieldset className="grid min-w-0 gap-2 rounded-xl border border-slate-200 p-3" disabled={busy}><legend className="px-2 font-semibold">ترحيل بين فترتين</legend>
             <label className={hrLabel}>الفترة المستقبلة<select className={hrField} value={destination} onChange={e=>{setDestination(e.target.value);onDirty(true);}}><option value="">حدد الفترة</option>{destinations.map(p=><option key={p.periodFrom} value={p.periodFrom}>{p.periodFrom} – {p.periodTo}</option>)}</select></label>
             {toPeriod&&<HrState {...destinationLedger}>{destinationLedger.data&&<><p className="text-sm text-slate-600">رصيد الفترة المستقبلة: {fmtHr(destinationLedger.data.balance)} {hrUnit(destinationLedger.data.unit)}</p><div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"><label className={hrLabel}>كمية الترحيل<input className={hrField} type="number" min={1} step={1} max={ledger.data.balance} value={transferAmount} onChange={e=>{setTransferAmount(e.target.value);onDirty(true);}}/></label><button className={hrPrimary} type="button" disabled={!transferAmount||destinationLedger.data.balance===null} onClick={()=>void transfer()}>ترحيل الرصيد</button></div></>}</HrState>}
