@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
+// Use the native select's accessible role/name; option text is part of a wrapping label's text.
+test.use({actionTimeout:10_000});
 
 test('designer edits the canonical scoped HR policy, previews approval and guards unpublished changes', async ({browser})=>{
   const {page,close,errors}=await signIn(browser,'admin@akhbar.tv',{viewport:{width:390,height:844},serviceWorkers:'block'});
@@ -12,15 +14,15 @@ test('designer edits the canonical scoped HR policy, previews approval and guard
     const panel=designer.getByRole('region',{name:'سياسة الإجازات'});
     await expect(panel).toBeVisible();
     const scope=designer.getByRole('group',{name:'نطاق الموارد البشرية'}).or(designer.locator('[aria-label="نطاق الموارد البشرية"]'));
-    const stationId=await scope.getByLabel('المحطة',{exact:true}).inputValue();
-    const departmentId=await scope.getByLabel('القسم',{exact:true}).inputValue();
+    const stationId=await scope.getByRole('combobox',{name:'المحطة',exact:true}).inputValue();
+    const departmentId=await scope.getByRole('combobox',{name:'القسم',exact:true}).inputValue();
     const policyUrl='/api/v1/hr/policy?'+new URLSearchParams({stationId,departmentId});
     const before=await (await page.request.get(policyUrl)).json();
     expect(before.policy).toBeNull();
     await panel.getByRole('button',{name:'تهيئة السياسة'}).click();
     await panel.getByLabel('بداية الفترة').fill('2037-01-01');
     await panel.getByLabel('نهاية الفترة').fill('2037-12-31');
-    await panel.getByLabel('مسار الاعتماد').selectOption('BOTH');
+    await panel.getByRole('combobox',{name:'مسار الاعتماد',exact:true}).selectOption('BOTH');
     const stages=panel.getByRole('list',{name:'معاينة ترتيب الاعتماد'}).getByRole('listitem');
     await expect(stages).toHaveText(['تقديم الطلب','←مدير القسم','←الموارد البشرية','←اعتماد نهائي']);
     expect((await (await page.request.get(policyUrl)).json()).policy).toBeNull();
@@ -30,7 +32,7 @@ test('designer edits the canonical scoped HR policy, previews approval and guard
     const saved=(await (await page.request.get(policyUrl)).json()).policy;
     expect(saved).toMatchObject({version:1,types:[{approval:'BOTH'}]});
     await panel.getByRole('button',{name:'تعديل السياسة'}).click();
-    await panel.getByLabel('مسار الاعتماد').selectOption('HR');
+    await panel.getByRole('combobox',{name:'مسار الاعتماد',exact:true}).selectOption('HR');
     await designer.getByRole('tab',{name:'المهام والتكليفات والمشاريع'}).click();
     await page.getByRole('button',{name:'تجاهل التغييرات',exact:true}).click();
     await expect(designer.getByRole('region',{name:'سير عمل المهام والتكليفات'})).toBeVisible();
@@ -56,9 +58,9 @@ test('designer configures a real administrative request category and opens the c
     await designer.getByRole('tab',{name:'الطلبات الإدارية',exact:true}).click();
     await designer.getByText('إعداد الفئات والمراجعين',{exact:true}).click();
     await designer.getByLabel('اسم الفئة').fill('زيارة اجتماعية تجريبية');
-    await designer.getByLabel('المحطة',{exact:true}).selectOption('gaza');
-    await designer.getByLabel('قسم الإدارة الفعلي').selectOption('administration');
-    await designer.getByLabel('المراجع المخوّل').selectOption('usr-2');
+    await designer.getByRole('combobox',{name:'المحطة',exact:true}).selectOption('gaza');
+    await designer.getByRole('combobox',{name:'قسم الإدارة الفعلي',exact:true}).selectOption('administration');
+    await designer.getByRole('combobox',{name:'المراجع المخوّل',exact:true}).selectOption('usr-2');
     await designer.getByRole('button',{name:'حفظ الفئة',exact:true}).click();
     await expect.poll(async()=>{
       const response=await page.request.get('/api/v1/administrative-requests/categories');

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Sidebar } from '../../src/components/layout/Sidebar';
 import { apiService } from '../../src/services/api';
 import { canOpenDestination } from '../../src/services/navigationAccess';
+import * as navigationAccess from '../../src/services/navigationAccess';
 import { RbacService } from '../../src/services/rbacService';
 import { isKnownScreen, parsePath, routeToPath, screenTitle } from '../../src/services/router';
 import { matchScreens, sanitizeScreenShortcuts } from '../../src/shared/commandPalette';
@@ -68,4 +69,24 @@ it.each(['desktop', 'mobile'] as const)('shows studio apps in the %s air section
   expect(menu(presenter, device, 'simple', ['help'])).not.toContain('تطبيقات الاستوديو');
   expect(menu(presenter, device, 'simple', ['studio-apps'])).toContain('تطبيقات الاستوديو');
   expect(menu({ ...presenter, isActive: false }, device, 'simple', ['studio-apps'])).not.toContain('تطبيقات الاستوديو');
+});
+
+
+it('evaluates route visibility once per render and rechecks it for the next authority state', () => {
+  vi.stubGlobal('__APP_VERSION__', 'test');
+  vi.spyOn(apiService, 'getChatReads').mockReturnValue(undefined);
+  const original = navigationAccess.canOpenDestination;
+  let hrAllowed = true;
+  const check = vi.spyOn(navigationAccess, 'canOpenDestination').mockImplementation((user, nav) =>
+    nav === 'hr' ? hrAllowed : original(user, nav));
+  expect(menu(root, 'desktop', 'professional')).toContain('الموارد البشرية');
+  expect(check.mock.calls.filter(([,nav]) => nav === 'hr')).toHaveLength(1);
+  expect(check.mock.calls.filter(([,nav]) => nav === 'work-projects')).toHaveLength(1);
+  check.mockClear();
+  hrAllowed = false;
+  expect(menu(root, 'desktop', 'professional')).not.toContain('الموارد البشرية');
+  expect(check.mock.calls.filter(([,nav]) => nav === 'hr')).toHaveLength(1);
+  check.mockClear();
+  expect(menu(root, 'mobile', 'simple', ['hr','work-projects'])).not.toContain('الموارد البشرية');
+  expect(check.mock.calls.filter(([,nav]) => nav === 'hr')).toHaveLength(1);
 });

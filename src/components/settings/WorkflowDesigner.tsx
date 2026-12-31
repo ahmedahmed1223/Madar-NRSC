@@ -19,7 +19,7 @@ export function WorkflowDesigner({onOpenStepTypes,onOpenTemplates,onBeforeChange
   if(RbacService.canOpenScreen(actor,'hr')) tabs.push({id:'leave',label:'الإجازات والاعتمادات'});
   if(['ADMIN','SUPER_ADMIN'].includes(actor.role)&&RbacService.hasPermission(actor,'system.settings')&&RbacService.canOpenScreen(actor,'requests')) tabs.push({id:'requests',label:'الطلبات الإدارية'});
   const active=tabs.some(t=>t.id===tab)?tab:'tasks';
-  return <section aria-label="مصمم مسارات العمل" className="grid min-w-0 gap-3">
+  return <section aria-label="مصمم مسارات العمل" className="grid min-w-0 grid-cols-1 gap-3">
     <header className="rounded-2xl border border-slate-200 bg-white p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900"><Workflow size={20} aria-hidden="true"/>مصمم مسارات العمل</h2>
       <p className="mt-1 text-sm text-slate-700">اضبط المسار ضمن قواعد مدار المطبّقة فعليًا. اختر النوع لمراجعة المراحل وتعديلها؛ تظل السجلات السابقة والاعتمادات محفوظة.</p>
