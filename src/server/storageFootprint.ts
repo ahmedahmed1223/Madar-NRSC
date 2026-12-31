@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { NewsroomDatabase } from './db';
@@ -27,8 +28,8 @@ async function folder(root: string, budget: Budget, topLevelFiles?: Map<string, 
   const result = empty();
   const admit = () => budget.remaining-- > 0 && performance.now() < budget.deadline;
   if (!admit()) return { ...result, complete: false };
-  let rootStat: Awaited<ReturnType<typeof fs.lstat>>;
-  try { rootStat = await fs.lstat(root); } catch (error) { return { ...result, complete: absent(error) }; }
+  let rootStat: BigIntStats;
+  try { rootStat = await fs.lstat(root, { bigint: true }); } catch (error) { return { ...result, complete: absent(error) }; }
   try {
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return { ...result, complete: false };
     const walk = async (current: string): Promise<void> => {
@@ -37,22 +38,23 @@ async function folder(root: string, budget: Budget, topLevelFiles?: Map<string, 
       for await (const entry of dir) {
         if (!admit()) { result.complete = false; break; }
         const filename = path.join(current, entry.name);
-        let stat: Awaited<ReturnType<typeof fs.lstat>>;
-        try { stat = await fs.lstat(filename); }
+        let stat: BigIntStats;
+        try { stat = await fs.lstat(filename, { bigint: true }); }
         catch { result.complete = false; continue; }
         if (stat.isSymbolicLink() || stat.dev !== rootStat.dev) { result.complete = false; continue; }
         if (stat.isDirectory()) { await walk(filename); continue; }
         if (!stat.isFile()) continue;
-        if (current === root) topLevelFiles?.set(entry.name, stat.size);
+        if (current === root) topLevelFiles?.set(entry.name, Number(stat.size));
+        // File identifiers may exceed Number.MAX_SAFE_INTEGER on Windows; keep exact bigint identity.
         const identity = stat.ino ? stat.dev + ':' + stat.ino : filename;
         if (budget.seen.has(identity)) continue;
         budget.seen.add(identity);
         result.files++;
-        result.apparentBytes += stat.size;
+        result.apparentBytes += Number(stat.size);
         // POSIX st_blocks counts allocated 512-byte blocks, not the logical size.
         // Windows does not reliably expose this measure through Node.
-        result.allocatedBytes = process.platform === 'win32' || !Number.isFinite(stat.blocks) || result.allocatedBytes === undefined
-          ? undefined : result.allocatedBytes + stat.blocks * 512;
+        result.allocatedBytes = process.platform === 'win32' || stat.blocks < 0n || result.allocatedBytes === undefined
+          ? undefined : result.allocatedBytes + Number(stat.blocks) * 512;
       }
     };
     await walk(root);
