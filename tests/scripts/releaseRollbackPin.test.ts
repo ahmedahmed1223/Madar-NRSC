@@ -10,6 +10,17 @@ it('pins the 10.9 rollback rehearsal to the exact published 10.8.1 source', () =
   expect(smoke).toContain('git archive "$pinned_commit"');
   const rollback = fs.readFileSync(new URL('../../scripts/rehearse-pinned-container-rollback.sh', import.meta.url), 'utf8');
   const capability = rollback.match(/release_has_notification_index\(\)\s*\{([\s\S]*?)\n\}/)?.[1];
-  expect(capability).toContain('|10.8.1|10.9.0)');
+  expect(capability).toMatch(/\|10\.8\.1\|10\.9\.0(?:\||\))/);
   expect(capability).toContain('*) return 1');
+});
+
+it('pins 10.10 to exact 10.9 and demands the tested guide at the running endpoint', () => {
+  const smoke = fs.readFileSync(new URL('../../scripts/smoke-release-container.sh', import.meta.url), 'utf8');
+  expect(smoke).toMatch(/(?:if|elif) \[\[ "\$RELEASE_VERSION" == 10\.10\.0 \]\]; then\s+(?:#[^\n]*\n\s*)?pinned_tag="v10\.9\.0"\s+pinned_commit="b0031a70bf343bade20bdb3bc6a32d34ff0512c9"/);
+  expect(smoke).toContain('cmp "$fixture/guide.json" public/guides/madar-user-guide-ar.json');
+  expect(smoke).toContain('cmp "$fixture/guide.pdf" public/guides/madar-user-guide-ar.pdf');
+  expect(smoke).toContain('manifest.sha256 !== digest');
+  expect(smoke).toContain('manifest.releaseVersion !== process.env.RELEASE_VERSION');
+  const rollback = fs.readFileSync(new URL('../../scripts/rehearse-pinned-container-rollback.sh', import.meta.url), 'utf8');
+  expect(rollback).toContain('|10.9.0|10.10.0)');
 });
