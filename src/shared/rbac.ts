@@ -474,6 +474,10 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { code: 'workLog.delete_duplicate', nameAr: 'حذف الإنجازات المكررة', nameEn: 'Delete duplicate work logs',
     description: 'حذف إنجاز مكرّر غير معتمد ضمن نطاق الإشراف بعد تحديد الأصل وتوثيق السبب في سجل التدقيق.',
     category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
+  { code: 'workLog.view_duplicate_trash', nameAr: 'عرض سلة الإنجازات المكررة', nameEn: 'View duplicate work log trash',
+    description: 'عرض المحذوفات المثبتة في نطاق إشرافك الحالي فقط.', category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
+  { code: 'workLog.restore_duplicate', nameAr: 'استعادة الإنجازات المكررة', nameEn: 'Restore duplicate work logs',
+    description: 'استعادة الإنجاز المحذوف مع التحقق من النسخة والتعارض وتوثيق السبب.', category: 'TASKS', categoryNameAr: 'سجل العمل', riskLevel: 'HIGH' },
   {
     code: 'workLog.view_child_approved',
     nameAr: 'عرض إنجازات الأقسام الفرعية المباشرة',
@@ -1426,7 +1430,7 @@ export interface PermissionDecision {
 }
 
 export const departmentGrantAllowed = (code: string) =>
-  !isWorkLogAccountAction(code) && code !== 'workLog.delete_duplicate' && !code.startsWith('users.') && !code.startsWith('system.') &&
+  !isWorkLogAccountAction(code) && !['workLog.delete_duplicate','workLog.view_duplicate_trash','workLog.restore_duplicate'].includes(code) && !code.startsWith('users.') && !code.startsWith('system.') &&
   !code.startsWith('audit.') && code !== 'cards.manage_shared_templates';
 
 /**
@@ -1477,8 +1481,8 @@ export function resolvePermission(user: PermissionSubject | undefined | null, pe
   // Existing roles predate the five switches. An unset switch preserves the
   // previous operation within the very same scope, including for inherited heads.
   const workLogAction = isWorkLogAccountAction(permissionCode);
-  if (workLogAction || permissionCode === 'workLog.delete_duplicate') {
-    const prerequisite = permissionCode === 'workLog.view' ? 'tasks.view' : 'workLog.view';
+  if (workLogAction || ['workLog.delete_duplicate','workLog.view_duplicate_trash','workLog.restore_duplicate'].includes(permissionCode)) {
+    const prerequisite = permissionCode === 'workLog.view' ? 'tasks.view' : permissionCode === 'workLog.restore_duplicate' ? 'workLog.view_duplicate_trash' : 'workLog.view';
     const visibility = resolvePermission(user, prerequisite, roles, departments);
     if (!visibility.allowed) return visibility;
   }

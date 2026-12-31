@@ -918,6 +918,28 @@ export class NewsroomDatabase {
     return database.query<RawEntityRow>(assignedTaskLauncherCandidatesSql, [assigneeId]).rows.map(this.decodeEntityRow);
   }
 
+  /** Work log tombstones are not ordinary trash records; expose payload only to the dedicated server-side proof checker. */
+  private decodeWorkLogTombstone(raw: RawEntityRow & { updated_at:string;updated_by:string|null }) {
+    let data: unknown;
+    try { data=JSON.parse(raw.data); } catch { data=undefined; }
+    return { id:raw.id, version:raw.version, position:raw.position, deletedAt:raw.updated_at, deletedBy:raw.updated_by, data };
+  }
+  getWorkLogTombstone(id:string) {
+    const raw=this.db.prepare("SELECT * FROM entities WHERE collection='workLogEntries' AND deleted=1 AND id=?").get(id) as (RawEntityRow & {updated_at:string; updated_by:string|null})|undefined;
+    return raw ? this.decodeWorkLogTombstone(raw) : undefined;
+  }
+  workLogTombstonePage(cutoff:string, after:{at:string;id:string}|null, limit:number) {
+    const cursor=after?'AND (updated_at < ? OR (updated_at = ? AND id > ?))':'';
+    const rows=this.db.prepare(`SELECT * FROM entities WHERE collection='workLogEntries' AND deleted=1 AND updated_at>=? ${cursor} ORDER BY updated_at DESC,id ASC LIMIT ?`)
+      .all(cutoff,...(after?[after.at,after.at,after.id]:[]),Math.min(100,limit)) as (RawEntityRow & {updated_at:string;updated_by:string|null})[];
+    return rows.map(raw=>this.decodeWorkLogTombstone(raw));
+  }
+  workLogEntriesForEmployeeDay(employee:string,date:string,limit=201) {
+    const rows=this.db.prepare("SELECT * FROM entities WHERE collection='workLogEntries' AND deleted=0 AND json_extract(data,'$.employeeId')=? AND json_extract(data,'$.workDate')=? ORDER BY id LIMIT ?")
+      .all(employee,date,Math.min(limit,201)) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   workLogEntriesForEmployee(employeeId: string, departmentId: string): EntityRow[] {
     const match = this.db instanceof PostgresDatabase
       ? "(data::json ->> 'employeeId') = ? AND (data::json ->> 'departmentId') = ?"

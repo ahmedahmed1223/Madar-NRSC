@@ -191,3 +191,97 @@ it('rolls back both deletion and audit on a failed audit write', async () => {
     expect(f.audit()).toHaveLength(1);
   } finally { f.close(); }
 });
+
+it('lists only proven duplicate tombstones and restores the original ID once with a separate current grant', async () => {
+  const f=await fixture();
+  try {
+    const view='workLog.view_duplicate_trash',restore='workLog.restore_duplicate';
+    await f.permissions(grant);
+    await f.remove().expect(200);
+    const ordinary=f.entry('ordinary');
+    await f.staff.delete(api+'/entries/ordinary').set(headers).send({version:ordinary.v}).expect(200);
+    await f.supervisor.get(api+'/duplicate-trash').expect(403);
+    await f.permissions(view);
+    const items=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({id:f.target.id,status:'pending',originalId:f.original.id,canRestore:false});
+    const path=api+'/entries/'+f.target.id+'/restore-duplicate';
+    const input={version:items[0].version,originalVersion:items[0].originalVersion,reason:'حذف بالخطأ'};
+    await f.supervisor.post(path).set(headers).send(input).expect(404);
+    await f.permissions(view,restore);
+    const updated=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items;
+    expect(updated[0].canRestore).toBe(true);
+    await f.supervisor.post(path).set(headers).send({...input,version:input.version+1}).expect(409);
+    await f.supervisor.post(path).set(headers).send(input).expect(200);
+    expect(f.stored(f.target.id)?.d).toEqual(f.target.d);
+    expect(f.stored(f.target.id)?.v).toBe(input.version+1);
+    expect(f.stored(f.original.id)).toEqual(f.original);
+    await f.supervisor.post(path).set(headers).send(input).expect(404);
+    expect((await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items).toEqual([]);
+    expect(f.db.listAuditEntriesForTarget('WORK_LOG',f.target.id,20).filter(row=>row.d.actionType==='WORK_LOG_DUPLICATE_RESTORED')).toHaveLength(1);
+  } finally { f.close(); }
+});
+
+it('rejects conflicts and missing deletion proof without mutating the current original or re-counting duplicates', async()=>{
+  const f=await fixture();
+  try{
+    const view='workLog.view_duplicate_trash',restore='workLog.restore_duplicate';
+    await f.permissions(grant,view,restore);
+    const target=f.entry('same-source',{source:{kind:'task',id:'same'},values:{subject:'نفس الإنجاز'}});
+    const original=f.entry('same-original',{source:{kind:'task',id:'same'},values:{subject:'نفس الإنجاز'}});
+    await f.remove(target.id,{version:target.v,originalId:original.id,originalVersion:original.v}).expect(200);
+    const row=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items.find((x:any)=>x.id===target.id);
+    await f.supervisor.post(api+'/entries/'+target.id+'/restore-duplicate').set(headers).send({version:row.version,originalVersion:row.originalVersion,reason:'اختبار التعارض'}).expect(409);
+    expect(f.stored(target.id)).toBeNull();
+    expect(f.stored(original.id)).toEqual(original);
+  }finally{f.close();}
+});
+
+it('refuses forged legacy provenance, a vanished or changed original, and restores atomically on audit failure',async()=>{
+  const f=await fixture();
+  try{
+    const view='workLog.view_duplicate_trash',restore='workLog.restore_duplicate';
+    await f.permissions(grant,view,restore);
+    const malformed=f.entry('malformed',{templateSnapshot:{id:'article',fields:null}});
+    f.db.recordHistory('workLogEntries',malformed.id,malformed.v,malformed.d,f.head.id,'QA');
+    f.db.deleteRow('workLogEntries',malformed.id,f.head.id);
+    await f.remove().expect(200);
+    const items=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items;
+    expect(items.map((x:any)=>x.id)).toEqual([f.target.id]);
+    const input={version:items[0].version,originalVersion:items[0].originalVersion,reason:'استعادة خطأ في الحذف'};
+    const route=api+'/entries/'+f.target.id+'/restore-duplicate';
+    f.entry(f.original.id,{status:'approved',workDate:'2026-12-07',values:{subject:'تحديث الأصل'}});
+    await f.supervisor.post(route).set(headers).send(input).expect(409);
+    const current=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items[0];
+    const latest={...input,originalVersion:current.originalVersion};
+    const write=f.db.writeRow.bind(f.db);
+    const interrupted=vi.spyOn(f.db,'writeRow').mockImplementation((...args)=>{
+      const result=write(...args);
+      if(args[0]==='auditLogs'&&result.d.actionType==='WORK_LOG_DUPLICATE_RESTORED')throw new Error('QA restore rollback');
+      return result;
+    });
+    try{await f.supervisor.post(route).set(headers).send(latest).expect(500);}finally{interrupted.mockRestore();}
+    expect(f.stored(f.target.id)).toBeNull();
+    await f.permissions(view,'!'+restore);
+    await f.supervisor.post(route).set(headers).send(latest).expect(404);
+    await f.permissions(view,restore);
+    await f.supervisor.post(route).set(headers).send(latest).expect(200);
+    expect(f.stored(f.target.id)?.d.status).toBe('pending');
+  }finally{f.close();}
+});
+
+it('rechecks the current station scope of a deletion before view and restore',async()=>{
+  const f=await fixture();
+  try{
+    const view='workLog.view_duplicate_trash',restore='workLog.restore_duplicate';
+    await f.permissions(grant,view,restore);await f.remove().expect(200);
+    const item=(await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items[0];
+    await f.staff.get(api+'/duplicate-trash').expect(403);
+    const head=f.db.getRow('users',f.head.id)!;
+    f.db.writeRow('users',head.id,{...head.d,stationId:'beirut',stationScopeIds:['beirut']},head.p,null);
+    expect((await f.supervisor.get(api+'/duplicate-trash').expect(200)).body.items).toEqual([]);
+    await f.supervisor.post(api+'/entries/'+f.target.id+'/restore-duplicate').set(headers).send({
+      version:item.version,originalVersion:item.originalVersion,reason:'اختبار النطاق'}).expect(404);
+    expect(f.stored(f.target.id)).toBeNull();expect(f.stored(f.original.id)).toEqual(f.original);
+  }finally{f.close();}
+});
