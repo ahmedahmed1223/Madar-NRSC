@@ -97,6 +97,20 @@ describe('HR ledger and approval using existing leave records', () => {
       expect(person.affiliations).toEqual([expect.objectContaining({stationId:'gaza',departmentId:'newsroom',kind:'observed_before_change'}),expect.objectContaining({stationId:'gaza',departmentId:'production',kind:'effective_change'})]);
     }finally{server.close();}
   });
+  it('projects canonical swap requests in the HR inbox with private notes removed and no new approval authority',async()=>{
+    const {server,owner,hr,other}=await fixture();
+    try{
+      const date='2037-04-03',id=date+':newsroom:MORNING:usr-3';
+      server.db.writeRow('roster',id,{id,date,...scope,userId:'usr-3',userName:'Synthetic',shift:'MORNING'},0,null);
+      const route='/api/v1/roster-center/swaps';
+      const swap=(await owner.post(route).set(headers).send({sourceEntryId:id,targetUserId:'usr-2',note:'HR-SWAP-PRIVATE'}).expect(201)).body;
+      const inbox=(await hr.get(base+'/requests').query({...scope,from:date,to:date}).expect(200)).body;
+      expect(inbox.swaps).toEqual([expect.objectContaining({id:swap.id,status:'PENDING',sourceUserId:'usr-3',targetUserId:'usr-2'})]);
+      expect(JSON.stringify(inbox)).not.toContain('HR-SWAP-PRIVATE');
+      await other.get(base+'/requests').query({...scope,from:date,to:date}).expect(403);
+      await hr.patch(route+'/'+swap.id).set(headers).send({action:'APPROVE',revision:1}).expect(403);
+    }finally{server.close();}
+  });
   it('reuses canonical employee accounts, records explicit professional skills, rejects unrelated station reads, and projects reports without private data', async () => {
     const { server, owner, manager, hr, other }=await fixture();
     const day='2037-03-05';

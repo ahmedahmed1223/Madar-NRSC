@@ -1,3 +1,7 @@
+import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
+import { navigateTo } from '../../services/uiEvents';
+import type { RosterSwapRequest } from '../../shared/rosterCenter';
 import { useState } from 'react';
 import { ClipboardCheck, CalendarClock } from 'lucide-react';
 import { apiFetch } from '../../services/http';
@@ -10,7 +14,9 @@ import { fmtHr, hrButton, hrPanel, hrPrimary, hrScopeQuery, hrUnit, HrState, use
 import { ChangingCount } from '../common/ChangingCount';
 
 type Row=ReturnType<typeof hrLeaveSummary>;
-type Inbox={rows:Row[];partial:boolean;canApprove:boolean};
+type SwapSummary=Pick<RosterSwapRequest,'id'|'status'|'sourceName'|'targetName'|'date'|'targetDate'|'sourceShift'|'targetShift'>;
+type Inbox={rows:Row[];swaps:SwapSummary[];partial:boolean;canApprove:boolean};
+const swapStatuses={PENDING:'بانتظار موافقة الزميل',ACCEPTED:'بانتظار اعتماد المدير',DECLINED:'اعتذر الزميل',APPROVED:'معتمد',REJECTED:'مرفوض',WITHDRAWN:'مسحوب'};
 const statusTone=(row:Row)=>row.status==='APPROVED'?'bg-emerald-50 text-emerald-800':row.status==='PENDING'||row.cancellation==='PENDING'?'bg-amber-50 text-amber-900':'bg-slate-100 text-slate-700';
 function nextLabel(row:Row) {return row.nextApproval==='HR'?'الموارد البشرية':row.nextApproval==='MANAGER'?'مدير القسم':'—';}
 export function HrRequestsPanel({scope,range,stamp,onChanged}: {scope:HrScope;range:{from:string;to:string};stamp:string;onChanged:()=>void}) {
@@ -19,7 +25,8 @@ export function HrRequestsPanel({scope,range,stamp,onChanged}: {scope:HrScope;ra
   const detail=useHrRead<Row>(selected?'/api/v1/hr/requests/'+encodeURIComponent(selected)+'?'+hrScopeQuery(scope):'',stamp,!!selected);
   const rows=list.data?.rows??[];
   const visible=rows.filter(row=>!waiting||row.status==='PENDING'||row.cancellation==='PENDING');
-  const pending=rows.filter(row=>row.status==='PENDING'||row.cancellation==='PENDING').length;
+  const swaps=(list.data?.swaps??[]).filter(row=>!waiting||['PENDING','ACCEPTED'].includes(row.status));
+  const pending=(list.data?.swaps??[]).filter(row=>['PENDING','ACCEPTED'].includes(row.status)).length+rows.filter(row=>row.status==='PENDING'||row.cancellation==='PENDING').length;
   const current=visible.some(row=>row.id===selected)?detail.data:undefined;
   const review=(row:Row)=>{setSelected(row.id);setFailure('');setSuccess('');};
   async function decide(accept:boolean) {
@@ -38,11 +45,15 @@ export function HrRequestsPanel({scope,range,stamp,onChanged}: {scope:HrScope;ra
   return <HrState {...list}>
     {!list.data?null:<>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-bold text-slate-900">طلبات الإجازات والإلغاء <ChangingCount value={pending} className="ms-1 inline-flex rounded-lg bg-amber-50 px-2 text-sm text-amber-900"/></h2>
+        <h2 className="text-lg font-bold text-slate-900">صندوق الطلبات <ChangingCount value={pending} className="ms-1 inline-flex rounded-lg bg-amber-50 px-2 text-sm text-amber-900"/></h2>
         <button type="button" className={waiting?hrPrimary:hrButton} aria-pressed={waiting} onClick={()=>{setWaiting(!waiting);setSelected('');}}>قيد المراجعة فقط</button>
       </div>
       {list.data.partial&&<p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">النتائج جزئية. ضيّق نطاق الفترة لمراجعتها كلها.</p>}
       {success&&<p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{success}</p>}
+      <section className={hrPanel+' grid gap-2'} aria-label="طلبات تبديل المناوبات"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">تبديل المناوبات</h3>{RbacService.canOpenScreen(apiService.getCurrentUser(),'roster')&&<button className={hrButton} type="button" onClick={()=>navigateTo.emit('/roster')}>فتح مركز الدوام</button>}</div>
+        <p className="text-sm text-slate-600">تظهر الطلبات الأصلية هنا دون الملاحظات الخاصة. الموافقة من الزميل والمدير المخوّل في مركز الدوام؛ لا توجد موافقة بديلة من الموارد البشرية.</p>
+        {swaps.length?<ul className="divide-y divide-slate-200">{swaps.map(row=><li className="flex flex-wrap justify-between gap-2 py-2 text-sm" key={row.id}><div><strong>{row.sourceName} ← {row.targetName}</strong><p>{arabicDate(row.date)}{row.targetDate?' · '+arabicDate(row.targetDate):''}</p></div><span>{swapStatuses[row.status]}</span></li>)}</ul>:<p className="text-sm text-slate-600">لا طلبات تبديل توافق المرشح الحالي.</p>}
+      </section>
       <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(19rem,0.8fr)]">
         <section className={hrPanel+' p-0 sm:p-0'} aria-label="قائمة الطلبات">
           {!visible.length?<p className="p-4 text-sm text-slate-600">لا توجد طلبات تطابق الفترة والمرشح. غيّر الفترة أو أظهر الحالات المكتملة.</p>:<ul className="divide-y divide-slate-200">
