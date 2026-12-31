@@ -214,11 +214,20 @@ jobs:
           node tests/e2e/run-isolated.mjs
           ai-provider-catalog.spec.ts work-context-media-revocation.spec.ts editorial-ai.spec.ts episode-research-studio.spec.ts ai-admin-usage-report.spec.ts workspace-assistant.spec.ts
           handover-session-expiry-recovery.spec.ts
+          work-log-oversight.spec.ts employee-followup.spec.ts work-log-xlsx-authority.spec.ts
           --output=test-results/postgres-editorial
       - name: WebKit offline work log and reconnect
         run: >-
           npx playwright test --browser=webkit tests/e2e/mobile-offline-forms.spec.ts
           --grep 'remembered employee|prepares the workspace at sign-in'
+      - name: WebKit scoped oversight, work log and manager export
+        env:
+          DATABASE_ENGINE: sqlite
+          E2E_FILE_WORKERS: '1'
+        run: >-
+          node tests/e2e/run-isolated.mjs
+          work-log-oversight.spec.ts employee-followup.spec.ts work-log-xlsx-authority.spec.ts
+          --browser=webkit --output=test-results/webkit-management
       - run: npm run test:e2e:work-controls
       - name: Build the release container and verify persistent startup
         env:
