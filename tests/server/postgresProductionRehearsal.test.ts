@@ -95,6 +95,18 @@ it.skipIf(!enabled).each([7, 12])('rehearses PostgreSQL schema %i upgrade and di
       .toEqual({ deleted_at: historicalDate, rev: String(newsCount + 1) });
     expect(Number(inspector.query<{ count: string }>('SELECT count(*)::text FROM entities').rows[0].count)).toBe(newsCount + taskCount);
     expect(inspector.query("SELECT to_regclass('idx_news_archive_terms') IS NOT NULL AS indexed").rows[0]).toEqual({ indexed: true });
+    // Immediately after both legacy upgrades, exercise the exact production
+    // scoped predicates on the converted JSONB table, before seeding.
+    const stationTasks = source.listCollection('tasks').filter(row=>row.d.stationId==='station-1');
+    expect(stationTasks).toHaveLength(taskCount/4);
+    expect(source.listCollection('tasks',{stationId:'station-1'})).toEqual(stationTasks);
+    const first = source.listCollectionPageAfter('tasks',null,400,{candidateStations:['station-1']});
+    const last = first.at(-1)!;
+    const second = source.listCollectionPageAfter('tasks',{position:last.p,id:last.id},400,{candidateStations:['station-1']});
+    expect([...first,...second]).toEqual(stationTasks);
+    // This field is deliberately absent from the legacy task fixtures.
+    expect(source.listCollection('tasks',{employeeId:'usr-3'})).toEqual([]);
+    expect(source.listCollectionPageAfter('tasks',null,400,{employeeId:'usr-3'})).toEqual([]);
     await fs.mkdir(external);
     const sourceConfig = testConfig(sourceDir, sourceSchema, postgresUrl, external);
     await seedDatabase(source, sourceConfig);
