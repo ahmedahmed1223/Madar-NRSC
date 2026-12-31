@@ -202,8 +202,11 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
       ['مناوبات متأثرة بالإجازات',known(report.affectedShifts),'الساعات الفعلية','غير معلوم'],
       ['قيد المراجعة',report.leaves.pending,'معتمدة',report.leaves.approved,'مرفوضة',report.leaves.rejected],
       ['مسحوبة',report.leaves.withdrawn,'ملغاة',report.leaves.cancelled,'إلغاء قيد المراجعة',report.leaves.cancellationPending],
-      ['اليوم','الوردية','من','إلى','المخطط','المتاح','الحد الأدنى'],
-      ...report.coverage.map(row=>[row.date,row.label,row.start,row.end,known(row.planned),known(row.available),known(row.minimum)])];
+      ['اليوم','الوردية','من','إلى','المخطط','المتاح','الحد الأدنى','الحالة','الفجوة'],
+      ...report.coverage.map(row=>[row.date,row.label,row.start,row.end,known(row.planned),known(row.available),known(row.minimum),({OPEN:'مفتوحة في الجدول',UNKNOWN:'غير معلومة',MET:'مستوفاة',UNCONFIGURED:'دون حد أدنى'})[row.staffingStatus],known(row.gap)]),
+      ['الفترات المفتوحة',report.staffing.openPeriods,'غير معلومة',report.staffing.unknownPeriods,'عروض بديل معلقة',report.staffing.reserveOffers.pending,'مقبولة غير مؤكدة الجدولة',report.staffing.reserveOffers.accepted],
+      ['الموظف','أيام الجدول المعلومة','أيام الفترة','مناوبات','ساعات مخططة','ليلية','مناوبات بأيام راحة'],
+      ...report.staffing.rotations.map(row=>[row.name,known(row.recordedDays),row.periodDays,known(row.shifts),known(row.hours),known(row.nights),known(row.restDays)])];
     res.type('text/csv; charset=utf-8').attachment('hr-report.csv').send(toCsv(rows));
   });
   router.get('/requests',(req,res)=>{

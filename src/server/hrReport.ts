@@ -2,9 +2,9 @@ import type { NewsroomDatabase } from './db';
 import type { AuthContext } from './auth';
 import type { CollectionName, EntityRow } from '../shared/collections';
 import type { HrScope } from '../shared/hrLeavePolicy';
-import { rosterEntryWindow, SHIFTS, type RosterEntry } from '../shared/roster';
+import { rosterEntryWindow, rosterHours, SHIFTS, type RosterEntry } from '../shared/roster';
 import { leaveOverlapsShift } from '../shared/rosterLeaves';
-import { projectRoster, type RosterPlanRecord, type RosterShiftType } from '../shared/rosterPlans';
+import { projectRoster, scheduledPlanUsersByDay, type RosterPlanRecord, type RosterShiftType } from '../shared/rosterPlans';
 import { rosterSkillCoverage, periodRosterCoverage } from '../shared/rosterCoverage';
 import { departmentsOf } from '../shared/departments';
 import { addDaysIso, stationTimeZone } from '../shared/dates';
@@ -55,6 +55,29 @@ export function projectHrReport(db:NewsroomDatabase,auth:AuthContext,scope:Windo
   const plannedHours=complete?windows.reduce((total,w)=>total+(w!.end-w!.start)/3600000,0):null;
   const policy=rosterCenterPolicy(db,scope);
   const coverage=[];
+  const knownDays=complete?scheduledPlanUsersByDay(records,people,scope.from,scope.to,departmentsOf(settings)):new Map<string,Set<string>>();
+  const byMember=new Map<string,{shifts:number;hours:number;nights:number;restDays:number}>();
+  if(complete){
+    for(const [i,shift] of shifts.entries()){
+      knownDays.get(shift.date)?.add(shift.userId);
+      const counts=byMember.get(shift.userId)??{shifts:0,hours:0,nights:0,restDays:0};
+      const hours=rosterHours(shift)!;
+      counts.shifts++;counts.hours+=(windows[i]!.end-windows[i]!.start)/3600000;
+      if(shift.shift==='NIGHT'||hours.end<hours.start)counts.nights++;
+      if(policy.restDays.includes(new Date(shift.date+'T00:00:00Z').getUTCDay()))counts.restDays++;
+      byMember.set(shift.userId,counts);
+    }
+  }
+  const rotations=people.map(person=>{
+    const recordedDays=[...knownDays.values()].filter(day=>day.has(person.id)).length;
+    const counts=byMember.get(person.id);
+    return {userId:person.id,name:person.fullName,recordedDays:complete?recordedDays:null,periodDays:Math.round((Date.parse(scope.to)-Date.parse(scope.from))/86400000)+1,
+      shifts:complete&&recordedDays?(counts?.shifts??0):null,hours:complete&&recordedDays?(counts?.hours??0):null,
+      nights:complete&&recordedDays?(counts?.nights??0):null,restDays:complete&&recordedDays?(counts?.restDays??0):null};
+  }).sort((a,b)=>a.name.localeCompare(b.name,'ar')||a.userId.localeCompare(b.userId));
+  // Existing offers are proposals only. Accepted does not prove a published assignment.
+  const reserved=requests.filter(r=>r.status==='PENDING'||r.status==='APPROVED').flatMap(r=>r.offers??[]).filter(o=>members.has(o.userId)&&o.date>=scope.from&&o.date<=scope.to);
+  const reserveOffers={pending:reserved.filter(o=>o.status==='PENDING').length,accepted:reserved.filter(o=>o.status==='ACCEPTED').length};
   const skills=policy.minCoverageBySkill?.length?hrSkillProfiles(db,[...members]):new Map();
   const custom=records.filter((p):p is RosterShiftType=>p.kind==='shift'&&!p.archived&&p.stationId===scope.stationId&&p.departmentId===scope.departmentId);
   const periods=custom.length?custom:SHIFTS.map(shift=>({...shift,label:shift.name}));
@@ -63,15 +86,18 @@ export function projectHrReport(db:NewsroomDatabase,auth:AuthContext,scope:Windo
   for(let date=scope.from;date<=scope.to;date=addDaysIso(date,1)){
     if(!policy.workingDays.includes(new Date(date+'T00:00:00Z').getUTCDay()))continue;
     for(const shift of periods){
-      const hasEvidence=projected.some(e=>e.date===date||e.date===addDaysIso(date,-1)&&e.shift==='NIGHT');
+      const hasEvidence=!!knownDays.get(date)?.size||projected.some(e=>e.date===date||e.date===addDaysIso(date,-1)&&e.shift==='NIGHT');
       const measured=complete&&hasEvidence?periodRosterCoverage(date,shift.start,shift.end,projected,approved,members):null;
+      const minimum=(policy.minCoverageByShift?.[shift.id]??policy.minCoverage)||null;
+      const gap=measured&&minimum!==null?Math.max(0,minimum-measured.available):null;
+      const staffingStatus=!measured?'UNKNOWN':minimum===null?'UNCONFIGURED':gap!>0?'OPEN':'MET';
       coverage.push({date,shiftId:shift.id,label:shift.label,start:shift.start,end:shift.end,
-        minimum:(policy.minCoverageByShift?.[shift.id]??policy.minCoverage)||null,planned:measured?.planned??null,available:measured?.available??null,
+        minimum,staffingStatus,gap,planned:measured?.planned??null,available:measured?.available??null,
         skills: complete&&hasEvidence?rosterSkillCoverage(date,shift.start,shift.end,projected,approved,members,skills,(policy.minCoverageBySkill??[]).filter(r=>r.shiftId===shift.id)):null});
     }
   }
   return {scope,zone,asOf:new Date().toISOString(),partial:!complete,members:people.length,
     plannedShifts:complete?shifts.length:null,plannedHours,actualHours:null,leaves,
     affectedShifts:complete?shifts.filter(s=>approved.some(a=>a.userId===s.userId&&leaveOverlapsShift(a,s))).length:null,
-    coverage,forecast:null};
+    coverage,forecast:null,staffing:{openPeriods:coverage.filter(r=>r.staffingStatus==='OPEN').length,unknownPeriods:coverage.filter(r=>r.staffingStatus==='UNKNOWN').length,reserveOffers,rotations}};
 }

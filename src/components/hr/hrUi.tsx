@@ -17,11 +17,11 @@ export interface HrEmployee extends HrScope {
   id:string; name:string; staffId?:string; jobTitle:string; skills:string[]; profileRevision:number;
   affiliations:(HrScope&{recordedAt:string;stationName?:string;departmentName?:string;kind?:"observed_before_change"|"effective_change"})[];affiliationsPartial?:boolean;
 }
-export interface HrCoverageRow {date:string;shiftId:string;label:string;start:string;end:string;minimum:number|null;planned:number|null;available:number|null;skills:import('../../shared/rosterCenter').RosterSkillCoverage[]|null}
+export interface HrCoverageRow {date:string;shiftId:string;label:string;start:string;end:string;minimum:number|null;planned:number|null;available:number|null;staffingStatus:'OPEN'|'UNKNOWN'|'MET'|'UNCONFIGURED';gap:number|null;skills:import('../../shared/rosterCenter').RosterSkillCoverage[]|null}
 export interface HrReport {
   members:number;zone:string;asOf:string;partial:boolean;plannedShifts:number|null;plannedHours:number|null;actualHours:null;affectedShifts:number|null;
   leaves:{pending:number;approved:number;rejected:number;withdrawn:number;cancelled:number;cancellationPending:number};
-  coverage:HrCoverageRow[];forecast:null;
+  coverage:HrCoverageRow[];forecast:null;staffing:{openPeriods:number;unknownPeriods:number;reserveOffers:{pending:number;accepted:number};rotations:{userId:string;name:string;recordedDays:number|null;periodDays:number;shifts:number|null;hours:number|null;nights:number|null;restDays:number|null}[]};
 }
 type Result<T>={key:string;data?:T;error?:string};
 export function useHrRead<T>(url:string,key:string,enabled=true) {

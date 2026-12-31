@@ -195,6 +195,16 @@ export function scheduledPlanUserIds(records: readonly RosterPlanRecord[], membe
     .map(person => person.member.id));
 }
 
+/** Bounded reporting projection using a single validated plan/version index.
+ * Active schedules are known even on non-working days. */
+export function scheduledPlanUsersByDay(records:readonly RosterPlanRecord[],members:readonly RosterPlanMember[],from:string,to:string,departments?:readonly Department[]){
+  const result=new Map<string,Set<string>>();
+  if(rosterProjectionRangeError(from,to))return result;
+  const people=scopedMembers(versionsOf(records),members,departments);
+  for(let date=from;date<=to;date=addDaysIso(date,1))result.set(date,new Set(people.filter(p=>currentVersion(p.individual,date)||currentVersion(p.department,date)).map(p=>p.member.id)));
+  return result;
+}
+
 /** Expand only a requested range. Rules and historical revisions remain compressed in storage. */
 export function projectRoster(
   entries: readonly RosterEntry[],
