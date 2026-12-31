@@ -1,5 +1,6 @@
 import { rosterCenterRouter } from './rosterCenter';
 import { rosterLeavesRouter } from './rosterLeaves';
+import { hrWorkspaceRouter } from './hrWorkspace';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { topologySupportsAssignedSearch } from './postgres/assignedTaskSearchCandidate';
@@ -725,6 +726,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   });
   app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
   app.use('/api/v1/roster-leaves', requireAuth, rosterLeavesRouter(db));
+  app.use('/api/v1/hr', requireAuth, hrWorkspaceRouter(db));
   app.use('/api/v1/roster-center', requireAuth, rosterCenterRouter(db));
   app.use('/api/v1/work-focus', requireAuth, workFocusRouter(db, (status, message) => new HttpError(status, message)));
   app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));

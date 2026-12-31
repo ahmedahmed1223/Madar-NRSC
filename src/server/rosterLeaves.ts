@@ -5,7 +5,7 @@ import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { rosterScope } from '../shared/rosterScope';
 import { rosterHours, rosterEntryWindow, type RosterEntry } from '../shared/roster';
-import { leaveOverlaps, leaveOverlapsShift, leavePeriodError, type LeaveRequest, type LeaveOffer, type ApprovedLeave } from '../shared/rosterLeaves';
+import { leaveOverlaps, leaveOverlapsShift, leavePeriodError, leaveTypes, type LeaveRequest, type LeaveOffer, type ApprovedLeave } from '../shared/rosterLeaves';
 import { MAX_ROSTER_PROJECTION_DAYS } from '../shared/rosterPlans';
 import { periodRosterCoverage } from '../shared/rosterCoverage';
 import { rosterCenterPolicy } from './rosterCenterPolicy';
@@ -17,12 +17,16 @@ import { moduleAllowed, moduleAllowedForUser } from './moduleAccess';
 import { stationBindingVisible } from './policy';
 import { projectDatabaseRoster } from './rosterProjection';
 import { recordAuditEntry } from './businessAudit';
+import { chargeFor, nextHrApproval } from '../shared/hrLeavePolicy';
+import { hrLeaveSummary } from '../shared/hrLeaveSummary';
+import { hrPolicies, hrPolicyForDate, postApprovedLeave } from './hrLedger';
+import { hrAllowed } from './hrAccess';
 
 const period = z.object({ from: z.iso.date(), to: z.iso.date() });
-const submission = period.extend({ type: z.enum(['ANNUAL', 'SICK', 'PERSONAL', 'EMERGENCY', 'OTHER']),
+const submission = period.extend({ type: z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/),
   start: z.string().optional(), end: z.string().optional(), reason: z.string().trim().max(500).optional() }).strict();
 const action = z.object({ action: z.enum(['APPROVE', 'REJECT', 'WITHDRAW', 'OFFER', 'CANCEL_OFFER', 'ACCEPT_OFFER', 'DECLINE_OFFER',
-  'REQUEST_CANCEL', 'APPROVE_CANCEL', 'REJECT_CANCEL']), note: z.string().trim().max(500).optional(), userId: z.string().optional(),
+  'REQUEST_CANCEL', 'APPROVE_CANCEL', 'REJECT_CANCEL', 'HR_APPROVE', 'HR_REJECT', 'HR_APPROVE_CANCEL', 'HR_REJECT_CANCEL']), note: z.string().trim().max(500).optional(), userId: z.string().optional(),
   offerId:z.string().optional(), shiftId:z.string().optional(), impactRevision:z.string().optional() }).strict();
 const prefix = 'roster:leave:v1:';
 const encode = (value: string) => Buffer.from(value).toString('base64url');
@@ -30,6 +34,11 @@ const keyFor = (userId: string) => prefix + encode(userId);
 function histories(db: NewsroomDatabase, users: string[]) {
   const data = db.metadataForKeys(users.map(keyFor));
   return (id: string): LeaveRequest[] => JSON.parse(data.get(keyFor(id)) ?? '[]');
+}
+/** Request records stay private; caller must establish complete member scope first. */
+export function leaveRequestsForUsers(db:NewsroomDatabase,userIds:string[]):LeaveRequest[] {
+  const rows=histories(db,userIds);
+  return userIds.flatMap(id=>rows(id));
 }
 export function approvedRosterLeaves(db: NewsroomDatabase, userIds: string[], from: string, to: string): ApprovedLeave[] {
   const rows = histories(db,userIds);
@@ -131,6 +140,12 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
     return moduleAllowed(actor, 'planning', candidate.stationId) && stationBindingVisible(actor, candidate.stationId, settings()) &&
       rosterScope(actor.user, actor.can, settings()).canManageMember(departmentId, candidate);
   };
+  const canHrReview = (actor:AuthContext,candidate:User|undefined,record?:LeaveRequest) => {
+    if(!candidate?.stationId||!candidate.isActive||candidate.deletedAt||candidate.id===actor.user.id)return false;
+    const departmentId=dept(candidate);
+    if(record&&(record.stationId!==candidate.stationId||record.departmentId!==departmentId||!record.hrPolicy))return false;
+    return hrAllowed(db,actor,{stationId:candidate.stationId,departmentId},'hr.approve');
+  };
   const validActor = (req: Request, res: Response) => {
     if (!req.auth || !moduleAllowed(req.auth, 'planning', req.auth.user.stationId)) {
       fail(res, 403, 'إدارة الإجازات غير متاحة لهذا الحساب.'); return false;
@@ -170,7 +185,11 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
     const offers = team ? [] : offersFor(db,actor.user,dept(actor.user)).filter(o=>o.date <= to && (o.end<o.start?addDaysIso(o.date,1):o.date) >= from);
     if (team) previewImpacts(db,rows);
     const items = team ? rows : rows.map(ownerView);
-    res.json({ rows: items.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)), canManage, offers });
+    const configured = !team && actor.user.stationId ? hrPolicies(db,{stationId:actor.user.stationId,departmentId:dept(actor.user)}) : [];
+    const selectedPolicy = hrPolicyForDate(configured,from);
+    const leaveOptions = !team ? (selectedPolicy ? selectedPolicy.types.map(({id,label,unit})=>({id,label,unit})) :
+      configured.length ? [] : Object.entries(leaveTypes).map(([id,label])=>({id,label,unit:undefined}))) : undefined;
+    res.json({ rows: items.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)), canManage, offers, leaveOptions });
   });
   router.post('/', (req, res) => {
     if (!validActor(req, res)) return;
@@ -185,6 +204,14 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
       const row: LeaveRequest = { ...parsed.data, id: encode(actor.user.id) + '.' + randomUUID(), userId: actor.user.id,
         userName: actor.user.fullName, departmentId: dept(actor.user), stationId: actor.user.stationId,
         status: 'PENDING', createdAt: new Date().toISOString() };
+      const policies = row.stationId ? hrPolicies(db,{stationId:row.stationId,departmentId:row.departmentId}) : [];
+      if (policies.length) {
+        const policy = hrPolicyForDate(policies,row.from);
+        const type = policy?.types.find(t=>t.id===row.type);
+        const charge = policy && type ? chargeFor(policy,type,row) : null;
+        if (!charge) return { error:'نوع الإجازة أو وحدتها أو الفترة غير مهيأة في سياسة القسم.' };
+        row.hrPolicy=charge;
+      } else if (!Object.hasOwn(leaveTypes,row.type)) return { error:'نوع الإجازة غير متاح.' };
       if (row.start && row.from!==row.to) {
         const night = projectDatabaseRoster(db,row.from,row.from).some(s=>{
           const hours=rosterHours(s);
@@ -198,6 +225,7 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
     });
     if (result===false) return fail(res,400,'حدّد أوقات ورديتك الليلية المنشورة كما تظهر في الجدول.');
     if (!result) return fail(res, 409, 'يوجد طلب إجازة قائم يتداخل مع الفترة.');
+    if ('error' in result) return fail(res,400,result.error);
     res.status(201).json(result);
   });
 
@@ -212,10 +240,11 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
     const actor = req.auth!;
     const own = userId === actor.user.id;
     const { action: operation, note, offerId, shiftId, impactRevision } = parsed.data;
+    const hrAction=operation.startsWith('HR_');
     const reply = operation === 'ACCEPT_OFFER' || operation === 'DECLINE_OFFER';
     const personal = operation === 'WITHDRAW' || operation === 'REQUEST_CANCEL';
     if (own !== personal && !reply) return fail(res,403,'الإجراء غير مسموح.');
-    if (reply ? !inbox(db,actor.user.id).includes(userId) : !own && !canReview(actor,member(userId))) return fail(res,404,'الطلب غير متاح.');
+    if (reply ? !inbox(db,actor.user.id).includes(userId) : !own && !(hrAction?canHrReview(actor,member(userId)):canReview(actor,member(userId)))) return fail(res,404,'الطلب غير متاح.');
     const result = db.transaction(() => {
       // Serialize decisions against simultaneous acceptances and approval of a substitute's own leave.
       db.lockMeta('roster:leave:decisions:v1','1');
@@ -223,7 +252,7 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
       const row = rows.find(item=>item.id===req.params.id);
       const hidden = { status:404, error:'الطلب غير متاح.' } as const;
       const conflict = (error='تغيرت حالة الطلب. حدّث القائمة.')=>({status:409,error} as const);
-      if (!row || (!own && !reply && !canReview(actor,member(userId),row))) return hidden;
+      if (!row || (!own && !reply && !(hrAction?canHrReview(actor,member(userId),row):canReview(actor,member(userId),row)))) return hidden;
       const selected = row.offers?.find(o=>o.id===offerId);
       if (reply && (!selected || selected.userId!==actor.user.id || dept(actor.user)!==row.departmentId ||
           actor.user.stationId!==row.stationId)) return hidden;
@@ -231,19 +260,38 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
       if (operation==='REQUEST_CANCEL') {
         if (row.status!=='APPROVED' || row.cancellation?.status==='PENDING') return conflict();
         row.cancellation={status:'PENDING',requestedAt:now,reason:note};
-      } else if (operation==='APPROVE_CANCEL' || operation==='REJECT_CANCEL') {
+       } else if (operation==='APPROVE_CANCEL' || operation==='REJECT_CANCEL' || operation==='HR_APPROVE_CANCEL' || operation==='HR_REJECT_CANCEL') {
         if (row.status!=='APPROVED' || row.cancellation?.status!=='PENDING') return conflict();
-        const accept = operation==='APPROVE_CANCEL';
-        row.cancellation={...row.cancellation,status:accept?'APPROVED':'REJECTED',decidedAt:now,decidedBy:actor.user.fullName,decisionNote:note};
-        if (accept) row.status='CANCELLED';
+        const accept = operation==='APPROVE_CANCEL'||operation==='HR_APPROVE_CANCEL';
+        let finalDecision=true;
+        if (row.hrPolicy) {
+          const stage=hrAction?'HR':'MANAGER', steps=row.cancellation.hrApprovals??{};
+          if (nextHrApproval(row.hrPolicy.approval,steps)!==stage || (hrAction&&steps.manager===actor.user.id))
+            return conflict('المرحلة ليست متاحة لحسابك أو يلزم اعتماد مستقل.');
+          if(accept) {
+            row.cancellation.hrApprovals={...steps,[hrAction?'hr':'manager']:actor.user.id};
+            finalDecision=nextHrApproval(row.hrPolicy.approval,row.cancellation.hrApprovals)===null;
+            if(finalDecision) {
+              const issue=postApprovedLeave(db,row.hrPolicy,row.userId,row.id,actor.user.id,'REVERSE');
+              if(issue)return conflict(issue);
+            }
+          }
+        }
+        if(finalDecision) {
+          row.cancellation={...row.cancellation,status:accept?'APPROVED':'REJECTED',decidedAt:now,decidedBy:actor.user.fullName,decisionNote:note};
+          if (accept) row.status='CANCELLED';
+        }
       } else {
         if (row.status!=='PENDING') return conflict();
         if (operation==='CANCEL_OFFER' || operation==='DECLINE_OFFER') {
           if (!selected || !live(selected) || (reply && selected.status!=='PENDING')) return conflict();
           selected.status = reply ? 'DECLINED' : 'CANCELLED';
           selected.respondedAt=now;
-        } else if (operation==='REJECT' || operation==='WITHDRAW') {
-          row.status=operation==='REJECT'?'REJECTED':'WITHDRAWN';
+        } else if (operation==='REJECT' || operation==='HR_REJECT' || operation==='WITHDRAW') {
+          if(operation!=='WITHDRAW'&&row.hrPolicy&&nextHrApproval(row.hrPolicy.approval,row.hrApprovals)!==(hrAction?'HR':'MANAGER'))
+            return conflict('مرحلة المراجعة غير متاحة لحسابك.');
+          if(hrAction&&row.hrApprovals?.manager===actor.user.id)return conflict('يلزم اعتماد مستقل.');
+          row.status=operation==='WITHDRAW'?'WITHDRAWN':'REJECTED';
         } else {
           const current = {...row};
           previewImpacts(db,[current],true);
@@ -263,10 +311,22 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
             if (!selected || selected.status!=='PENDING' || !valid(selected)) return conflict('تغيّر الجدول أو لم تعد الوردية متاحة.');
             selected.status='ACCEPTED';
             selected.respondedAt=now;
-          } else if (operation==='APPROVE') {
+          } else if (operation==='APPROVE' || operation==='HR_APPROVE') {
             if (row.offers?.some(o=>o.status==='PENDING')) return conflict('انتظر رد البديل أو ألغِ طلب التغطية أولًا.');
             if (row.offers?.some(o=>o.status==='ACCEPTED' && !valid(o))) return conflict('تغيّر موعد الوردية أو تعذّر تفرغ البديل. ألغِ العرض وحدّد بديلًا متاحًا.');
-            row.status='APPROVED';
+            let finalDecision=true;
+            if(row.hrPolicy) {
+              const stage=hrAction?'HR':'MANAGER',steps=row.hrApprovals??{};
+              if(nextHrApproval(row.hrPolicy.approval,steps)!==stage||(hrAction&&steps.manager===actor.user.id))
+                return conflict('المرحلة ليست متاحة لحسابك أو يلزم اعتماد مستقل.');
+              row.hrApprovals={...steps,[hrAction?'hr':'manager']:actor.user.id};
+              finalDecision=nextHrApproval(row.hrPolicy.approval,row.hrApprovals)===null;
+              if(finalDecision){
+                const issue=postApprovedLeave(db,row.hrPolicy,row.userId,row.id,actor.user.id,'CONSUME');
+                if(issue)return conflict(issue);
+              }
+            }
+            if(finalDecision)row.status='APPROVED';
           }
         }
         if (row.status!=='PENDING') Object.assign(row,{decidedAt:now,decidedBy:actor.user.fullName,decisionNote:note});
@@ -277,7 +337,7 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
       }
       db.setMeta(keyFor(userId),JSON.stringify(rows));
       recordAuditEntry(db,actor.user,'LEAVE_'+operation,'LEAVE',row.id,'INFO','إجراء إجازة '+operation+' · '+row.status,req.ip);
-      return { status:200, data:reply?{offer:selected}:own?ownerView(row):row } as const;
+      return { status:200, data:hrAction?hrLeaveSummary(row):reply?{offer:selected}:own?ownerView(row):row } as const;
     });
     if (result.status!==200) return fail(res,result.status,result.error);
     res.json(result.data);
