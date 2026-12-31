@@ -5,6 +5,9 @@
  */
 import { GUIDE_CHAPTERS, GUIDE_PARTS, GUIDE_TITLE, type GuideBlock, type GuideChapter, type GuideEntry } from '../content/userGuide';
 import { TOURS } from '../content/tours';
+import { GUIDE_FIGURES } from '../content/userGuideFigures';
+import { APP_VERSION } from './releaseVersion';
+import { guideLabel } from './verificationLabels';
 import { DEFAULT_ROLE_DEFINITIONS } from './rbac';
 import { buildVocabulary, createSearchIndex, didYouMean, FEW_RESULTS, highlightRanges, type Vocabulary } from './arabicSearch';
 import { APP_TITLE, screenTitle } from '../services/router';
@@ -18,6 +21,15 @@ export interface GuideLocation {
 export const GUIDE_ENTRIES: { chapter: GuideChapter; entry: GuideEntry }[] = GUIDE_CHAPTERS.flatMap((chapter) => chapter.entries.map((entry) => ({ chapter, entry })));
 
 const ENTRY_BY_ID = new Map(GUIDE_ENTRIES.map((x) => [x.entry.id, x]));
+
+/** The date is the reviewed content revision, not the time a user opens the guide. */
+const GUIDE_CONTENT_DATE = '2026-12-31';
+const GUIDE_CONTENT_REVISION = guideLabel({ title: GUIDE_TITLE, parts: GUIDE_PARTS, chapters: GUIDE_CHAPTERS, figures: GUIDE_FIGURES });
+
+/** Shared by the on-screen guide, Markdown and generated PDF. Not a signature. */
+export function guideMetadata() {
+  return { releaseVersion: APP_VERSION, contentRevision: GUIDE_CONTENT_REVISION, contentDate: GUIDE_CONTENT_DATE };
+}
 
 /** A chapter or an entry by id (the guide's address /guide/<id> takes either). */
 export function findGuideTarget(id: string | null | undefined): GuideLocation | null {
@@ -169,6 +181,8 @@ export function guideToMarkdown(): string {
   out.push(`# ${GUIDE_TITLE} — «${APP_TITLE}»`);
   out.push('<!-- مولَّد من src/content/userGuide.ts عبر `node scripts/export-user-guide.mjs`. لا تعدّله يدوياً. -->');
   out.push('الدليل نفسه داخل «مدار»: قسم «المساعدة» ← «دليل الاستخدام» (`/guide`)، مع البحث والجولات التفاعلية والطباعة.');
+  const meta = guideMetadata();
+  out.push(`إصدار مدار: ${meta.releaseVersion} · نسخة المحتوى: ${meta.contentRevision} · تاريخ مراجعة المحتوى: ${meta.contentDate}`);
   out.push('## المحتويات');
   for (const part of GUIDE_PARTS) {
     const chapters = GUIDE_CHAPTERS.filter((c) => c.part === part.id);
