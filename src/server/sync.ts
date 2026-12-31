@@ -186,7 +186,7 @@ export class SyncService {
     const stationIds = [...stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings))].sort();
     const access = JSON.stringify([[...auth.permissions].sort(), [...auth.productionAssignments?.() || []].sort(), assigned, teamTasks, moduleAvailability(auth), auth.user.stationId, auth.user.departmentId,
       WORKFLOW_TRACKS.map(track => auth.user.workflowRoles?.[track]), rights, sharedCards, settings?.moduleAccess,
-      stationIds, this.db.getMeta('station_binding_rev'),
+      stationIds, this.db.getMeta('station_binding_rev'), settings?.administrativeRequestCategories,
       ...reportScopeRevision(this.db, auth.user.id),
       ...(auth.user.stationScopeIds != null ? [auth.user.stationScopeIds, this.db.getMeta('account_station_binding_rev')] : []),
       !moduleAllowed(auth, 'media') && auth.can('media.view') ? [...linkedMediaIds(this.db, auth)].sort() : null]);
@@ -271,7 +271,7 @@ export class SyncService {
       return { c: row.c, id: row.id, v: row.v, p: row.p, deleted: true };
     }
     if (row.c === 'settings' && row.d && !auth.can('system.settings')) {
-      const { moduleAccess: _moduleAccess, ...settings } = row.d;
+      const { moduleAccess: _moduleAccess, administrativeRequestCategories: _administrativeRequestCategories, ...settings } = row.d;
       // Station thresholds are disclosed through the station-authorized report.
       if (Array.isArray(settings.stations)) {
         settings.stations = stationsOf(settings).map(({ taskWarnings: _warnings, ...station }) => station);
@@ -1068,6 +1068,12 @@ export class SyncService {
   /** Server-side handover consent is not an outbound reassignment notification. */
   applyHandoverTaskTransfer(issuer: AuthContext, op: SyncOp, ip?: string): SyncOpResult {
     return this.applyOne(issuer, op, ip, 'handover');
+  }
+
+  /** Canonical task writer for an explicit administrative dispatch in its parent transaction. */
+  applyAdministrativeTask(auth: AuthContext, op: SyncOp, ip?: string): SyncOpResult {
+    if (op.c !== 'tasks' || op.op !== 'upsert') return { ok: false, code: 'FORBIDDEN', message: 'تكليف غير صالح' };
+    return this.applyOne(auth, op, ip);
   }
 
   private applyOne(auth: AuthContext, op: SyncOp, ip?: string, mode?: 'restore' | 'purge' | 'handover'): SyncOpResult {

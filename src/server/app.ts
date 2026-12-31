@@ -1,5 +1,6 @@
 import { rosterCenterRouter } from './rosterCenter';
 import { rosterLeavesRouter } from './rosterLeaves';
+import { administrativeRequestsRouter } from './administrativeRequests';
 import { hrWorkspaceRouter } from './hrWorkspace';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -728,6 +729,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
   app.use('/api/v1/roster-leaves', requireAuth, rosterLeavesRouter(db));
   app.use('/api/v1/hr', requireAuth, hrWorkspaceRouter(db));
+  app.use('/api/v1/administrative-requests', requireAuth, administrativeRequestsRouter(db, sync));
   app.use('/api/v1/roster-center', requireAuth, rosterCenterRouter(db));
   app.use('/api/v1/production-center', requireAuth, productionCenterRouter(db));
   app.use('/api/v1/work-focus', requireAuth, workFocusRouter(db, (status, message) => new HttpError(status, message)));

@@ -154,6 +154,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'shiftHandovers' || collection === 'handoverReceipts') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار تسليم الوردية المخصص' } as SyncOpResult;
         const before = current?.d ?? null;
+        // Confidential administrative requests use their online lifecycle only.
+        // Reject before generic conflict handling can return the current private payload.
+        if (collection === 'requests' && (before?.adminReview !== undefined || (op.d as any)?.adminReview !== undefined)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار الطلبات الإدارية الخاص' } as SyncOpResult;
+        }
         let cardWriteOp: SyncOp | undefined;
         if (!restore && collection === 'productionCards' && !auth.can('media.view') && op.op === 'upsert' && op.d && typeof op.d === 'object') {
           const attachedIds = Array.isArray(before?.mediaIds) ? before.mediaIds : [];
@@ -402,6 +407,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
 
         let after: any = { ...incoming };
+        // Old settings clients may omit this server-managed catalog; omission must not erase it.
+        if (collection === 'settings' && before?.administrativeRequestCategories !== undefined && after.administrativeRequestCategories === undefined) {
+          after.administrativeRequestCategories = before.administrativeRequestCategories;
+        }
         const aiReviewRequest = collection === 'news' || collection === 'bulletinStories'
           ? prepareAiReview(before, after) : undefined;
         if (COLLECTIONS[collection].kind === 'list') after.id = id;
