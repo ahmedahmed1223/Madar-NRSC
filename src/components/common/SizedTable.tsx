@@ -62,7 +62,7 @@ type Sizing = {
 };
 const SizingContext = createContext<Sizing | null>(null);
 
-export function SizedTable({ preference, children, ...props }: ComponentProps<'table'> & { preference: string }) {
+export function SizedTable({ preference, deferDefaultMeasurement = false, children, ...props }: ComponentProps<'table'> & { preference: string; deferDefaultMeasurement?: boolean }) {
   const tableRef = useRef<HTMLTableElement>(null);
   const columns = useRef<Column[]>([]);
   const storageKey = 'madar:table-sizes:' + (authClient.getSession()?.user.id || 'local') + ':' + preference;
@@ -71,6 +71,13 @@ export function SizedTable({ preference, children, ...props }: ComponentProps<'t
   function syncColumns() {
     const table = tableRef.current;
     if (!table) return;
+    // The default-width news list uses CSS sizing. Avoid forcing layout on
+    // each filter render; the first actual column drag measures on demand.
+    if (deferDefaultMeasurement && Object.keys(sizes.column).length === 0) {
+      columns.current = [];
+      delete table.dataset.customWidths;
+      return;
+    }
     columns.current = measureColumns(table);
     applyColumns(table, columns.current, sizes.column);
   }
@@ -111,7 +118,11 @@ export function SizedTable({ preference, children, ...props }: ComponentProps<'t
     if (!table) return;
     const next = { ...sizes.column, [id]: value };
     if (value === undefined) delete next[id];
+    if (deferDefaultMeasurement && columns.current.length === 0 && Object.keys(next).length > 0) {
+      columns.current = measureColumns(table);
+    }
     applyColumns(table, columns.current, next as Sizes['column']);
+    if (deferDefaultMeasurement && Object.keys(next).length === 0) columns.current = [];
   };
 
   return <SizingContext.Provider value={{ sizes, change, preview }}>

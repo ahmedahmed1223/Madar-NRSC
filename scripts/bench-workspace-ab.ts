@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { DEMO_PASSWORD, enterWorkspace, openNav } from '../tests/e2e/helpers';
 import { WORKSPACE_AB_PAIRS, workspaceAbSchedule } from './workspace-ab-schedule';
+import { waitForReportOverview } from './workspace-report-ready';
 
 const urls = { baseline: process.env.MADAR_BENCH_BASELINE_URL, candidate: process.env.MADAR_BENCH_URL };
 for (const url of Object.values(urls)) if (!url || !['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname)) throw new Error('Workspace comparison requires two independently seeded local test servers');
@@ -32,7 +33,8 @@ async function metrics(page: Page) {
   });
 }
 async function clear(page: Page) { await page.evaluate(() => { performance.clearResourceTimings(); (window as any).__madarLongTasks.length = 0; }); }
-type Sample={profile:string;variant:string;sample:number;view:string;visit:string;ms:number;longTaskMs:number;longTasks:number;maxLongTaskMs:number;resources:number;transferBytes:number;decodedBytes:number};
+type Timing={ms:number;longTaskMs:number;longTasks:number;maxLongTaskMs:number;resources:number;transferBytes:number;decodedBytes:number};
+type Sample=Timing & {profile:string;variant:string;sample:number;view:string;visit:string;headingTiming?:Timing};
 const results:Sample[]=[];
 const warmupResults:Sample[]=[];
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined, headless: true });
@@ -75,7 +77,16 @@ try {
           await openNav(page, heading);
           await page.waitForURL(url => url.pathname === path || url.pathname.startsWith(path + '/'));
           await ready(page, heading);
-          samples.push({profile:profile.name,variant,sample,view:path,visit,ms:performance.now()-start,...await metrics(page)});
+          const headingTiming = {ms:performance.now()-start,...await metrics(page)};
+          if (path === '/reports') {
+            // The title may paint before or after the actual report data. Gate
+            // both builds on the same painted data, preserving the original
+            // heading timing and its own long-task/resource window separately.
+            await waitForReportOverview(page);
+            samples.push({profile:profile.name,variant,sample,view:path,visit,ms:performance.now()-start,...await metrics(page),headingTiming});
+          } else {
+            samples.push({profile:profile.name,variant,sample,view:path,visit,...headingTiming});
+          }
           if(path==='/news'&&visit==='repeat'){
             const input=page.getByRole('searchbox',{name:'البحث في الأخبار',exact:true});
             await clear(page);
@@ -95,7 +106,7 @@ try {
  } finally {
   await browser.close();
   mkdirSync('test-results/performance',{recursive:true});
-  const evidence = {node:process.version,chromium:browser.version(),baseline:process.env.MADAR_BENCH_BASELINE_SHA,candidate:process.env.MADAR_BENCH_CANDIDATE_SHA,pairsPerProfile:repeats,profiles};
+  const evidence = {node:process.version,chromium:browser.version(),baseline:process.env.MADAR_BENCH_BASELINE_SHA,candidate:process.env.MADAR_BENCH_CANDIDATE_SHA,pairsPerProfile:repeats,profiles,reportReadiness:'first/repeat data-ready overview; headingTiming is original heading/frame telemetry'};
   writeFileSync('test-results/performance/workspace-ab-raw.json',JSON.stringify({...evidence,results},null,2));
   writeFileSync('test-results/performance/workspace-ab-warmup.json',JSON.stringify({...evidence,phase:'first-process warmup',results:warmupResults},null,2));
 }
@@ -105,7 +116,7 @@ for(const profile of profiles)for(const view of ['login-dashboard','news-filter'
  const rows=results.filter(r=>r.profile===profile.name&&r.view===view&&r.visit===visit);
  const a=rows.filter(r=>r.variant==='baseline'),b=rows.filter(r=>r.variant==='candidate');
  if(a.length!==repeats||b.length!==repeats)throw new Error('Missing paired measurement');
- const summary=(items:Sample[])=>Object.fromEntries((['ms','longTaskMs','longTasks','maxLongTaskMs','transferBytes','decodedBytes'] as const).map(k=>[k,{p50:percentile(items.map(x=>x[k]),.5),p95:percentile(items.map(x=>x[k]),.95)}]));
+ const summary=(items:Timing[])=>Object.fromEntries((['ms','longTaskMs','longTasks','maxLongTaskMs','transferBytes','decodedBytes'] as const).map(k=>[k,{p50:percentile(items.map(x=>x[k]),.5),p95:percentile(items.map(x=>x[k]),.95)}]));
  const before=summary(a),after=summary(b);
  const halves=[a.filter(x=>x.sample%2===0),a.filter(x=>x.sample%2===1)].map(items=>percentile(items.map(x=>x.ms),.95));
  // An unsettled baseline is not evidence that a candidate is safe.
@@ -113,7 +124,14 @@ for(const profile of profiles)for(const view of ['login-dashboard','news-filter'
  const latencyPass=after.ms.p95<=before.ms.p95*1.10;
  // A single extra threshold-length task is tolerated, not a change in navigation latency.
  const longTaskPass=after.longTaskMs.p95<=before.longTaskMs.p95*1.10+50&&after.longTasks.p95<=before.longTasks.p95+1;
- findings.push({profile:profile.name,view,visit,before,after,halves,qualified,latencyPass,longTaskPass,passed:qualified&&latencyPass&&longTaskPass});
+ const heading = view==='/reports' ? {before:summary(a.map(row=>{
+   if (!row.headingTiming) throw new Error('Missing report heading observation');
+   return row.headingTiming;
+ })),after:summary(b.map(row=>{
+   if (!row.headingTiming) throw new Error('Missing report heading observation');
+   return row.headingTiming;
+ }))} : undefined;
+ findings.push({profile:profile.name,view,visit,before,after,heading,halves,qualified,latencyPass,longTaskPass,passed:qualified&&latencyPass&&longTaskPass});
 }
 writeFileSync('test-results/performance/workspace-ab-summary.json',JSON.stringify({findings},null,2));
 console.log(JSON.stringify(findings,null,2));
