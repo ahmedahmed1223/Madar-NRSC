@@ -93,6 +93,7 @@ export function administrativeRequestsRouter(db:NewsroomDatabase,sync:SyncServic
    const existing=policies(),prior=existing.find(p=>p.id===c.id);
    if(prior&&(!configurable(auth,prior)||prior.stationId!==c.stationId||prior.departmentId!==c.departmentId||prior.reviewerId!==c.reviewerId))return reject(409,'لا تغيّر نطاق الفئة السابقة؛ عطّلها وأنشئ فئة جديدة.');
    if(!prior&&!eligible({...c,enabled:true}))return reject(403,'اختر نطاقًا ومراجعًا صالحين قبل إنشاء الفئة');
+   if(prior?.enabled&&!c.enabled&&db.hasOpenAdministrativeReview(prior))return reject(409,'احسم الطلبات المعلقة والمعادة للتعديل في هذه الفئة قبل تعطيلها');
    const next=[...existing.filter(p=>p.id!==c.id),c];
    if(!categoriesSchema.safeParse(next).success)return reject(400,'تجاوز عدد الفئات الحد المسموح');
    if(JSON.stringify(existing.find(p=>p.id===c.id))===JSON.stringify(c))return {categories:existing.filter(p=>configurable(auth,p))};

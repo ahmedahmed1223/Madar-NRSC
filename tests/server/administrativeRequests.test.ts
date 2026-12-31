@@ -22,6 +22,9 @@ it('keeps opt-in administrative requests private, independently reviewed, and di
  const beforePrivate=(await reviewer.get('/api/v1/data').expect(200)).body;
  const item=(await owner.post(endpoint).send(body).expect(200)).body.item;
  expect(item.review.state).toBe('PENDING');
+ const disabled={id:'visit',name:'زيارة اجتماعية',stationId:'gaza',departmentId:'administration',reviewerId:'usr-1',enabled:false};
+ await reviewer.post(endpoint+'/categories').send(disabled).expect(409);
+ expect((await reviewer.get(endpoint).expect(200)).body.items.some((r:any)=>r.id===item.id&&r.mayReview)).toBe(true);
  expect(db.getRow('requests',body.id)?.d).toMatchObject({type:'GENERAL',status:'OPEN',title:'طلب إداري',details:body.details});
  expect((await owner.post(endpoint).send(body).expect(200)).body.item.id).toBe(body.id);
  expect((await peer.get(endpoint).expect(200)).body.items).toEqual([]);
@@ -55,6 +58,8 @@ it('keeps opt-in administrative requests private, independently reviewed, and di
  await reviewer.post(endpoint+'/'+pending.id+'/review').send({version:pending.version,decision:'RETURNED',reason:'مطلوب توضيح'}).expect(403);
  member('usr-1',{departmentId:'administration'});
  const returned=(await reviewer.post(endpoint+'/'+pending.id+'/review').send({version:pending.version,decision:'RETURNED',reason:'مطلوب توضيح'}).expect(200)).body.item;
+ await reviewer.post(endpoint+'/categories').send(disabled).expect(409);
+ expect((await owner.get(endpoint).expect(200)).body.items.some((r:any)=>r.id===pending.id&&r.mayEdit)).toBe(true);
  const revised=(await owner.post(endpoint+'/'+pending.id+'/revise').send({version:returned.version,details:'نسخة خاصة جديدة'}).expect(200)).body.item;
  expect(revised.review.state).toBe('PENDING');expect(revised.review.history.map((h:any)=>h.state)).toEqual(['PENDING','RETURNED','PENDING']);
  await reviewer.post(endpoint+'/'+pending.id+'/review').send({version:returned.version,decision:'APPROVED',reason:'نسخة قديمة'}).expect(409);
@@ -63,6 +68,14 @@ it('keeps opt-in administrative requests private, independently reviewed, and di
  // Optional existing department queue: one canonical unassigned task, claimed by one eligible colleague.
  const poolRequest=(await owner.post(endpoint).send({...body,id:'admin-private-pool'}).expect(200)).body.item;
  const poolApproved=(await reviewer.post(endpoint+'/'+poolRequest.id+'/review').send({version:poolRequest.version,decision:'APPROVED',reason:'تمت المراجعة'}).expect(200)).body.item;
+ // Approval without dispatch is a valid concluded review. Disable and re-enable the original category without forcing a task.
+ await reviewer.post(endpoint+'/categories').send(disabled).expect(200);
+ expect((await reviewer.get(endpoint).expect(200)).body.items).toEqual([]);
+ expect((await owner.get(endpoint).expect(200)).body.items.find((r:any)=>r.id===poolRequest.id)?.review.state).toBe('APPROVED');
+ await owner.post(endpoint).send({...body,id:'admin-private-disabled'}).expect(403);
+ await reviewer.post(endpoint+'/'+poolRequest.id+'/dispatch').send({version:poolApproved.version,recipientId:'usr-7',brief:'موجز'}).expect(403);
+ await reviewer.post(endpoint+'/categories').send({...disabled,reviewerId:'usr-2',enabled:true}).expect(409);
+ await reviewer.post(endpoint+'/categories').send({...disabled,enabled:true}).expect(200);
  const poolDispatch={version:poolApproved.version,departmentId:'montage',brief:'تنسيق الموعد مع الفريق'};
  await reviewer.post(endpoint+'/'+poolRequest.id+'/dispatch').send(poolDispatch).expect(403);
  const poolSettings=db.getRow('settings','singleton')!;db.writeRow('settings','singleton',{...poolSettings.d,taskWorkflow:{...poolSettings.d.taskWorkflow,allowSelfClaim:true}},poolSettings.p,null);

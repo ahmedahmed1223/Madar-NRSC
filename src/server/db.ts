@@ -814,6 +814,21 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  /** A category may stop intake only after its outstanding review decisions are resolved. No private payload is read. */
+  hasOpenAdministrativeReview(category: { id: string; stationId: string; departmentId: string; reviewerId: string }): boolean {
+    const postgres = this.db instanceof PostgresDatabase;
+    const from = postgres ? 'entities' : 'entities INDEXED BY idx_entities_station';
+    const adminField = (key: 'categoryId' | 'reviewerId' | 'state') => postgres
+      ? `(data::json #>> '{adminReview,${key}}')` : `json_extract(data, '$.adminReview.${key}')`;
+    return !!this.db.prepare(`SELECT 1 FROM ${from}
+      WHERE collection = 'requests' AND deleted = 0
+        AND json_extract(data, '$.stationId') = ? AND json_extract(data, '$.departmentId') = ?
+        AND json_extract(data, '$.type') = 'GENERAL' AND COALESCE(json_extract(data, '$.deletedAt'), '') = ''
+        AND ${adminField('categoryId')} = ? AND ${adminField('reviewerId')} = ?
+        AND ${adminField('state')} IN ('PENDING', 'RETURNED') LIMIT 1`)
+      .get(category.stationId, category.departmentId, category.id, category.reviewerId);
+  }
+
   /** Retained LOGIN events and period events are different sets. Bound output by the authorized directory. */
   usageLoginTimes(ids: readonly string[], from: string, until: string, now: string) {
     if (!ids.length) return [];
