@@ -1,0 +1,48 @@
+name: 10.10 Actual Interface Captures
+on:
+  push:
+    branches: ['qa/10.10-interface-capture']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        view: [hr, relations, production, work-log]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact candidate app source
+        run: |
+          set -euo pipefail
+          candidate=b3e284f244ebd5a5200394bb87950ba745795d9f
+          git merge-base --is-ancestor "$candidate" HEAD
+          changed="$(git diff --name-only "$candidate" HEAD | grep -vE '^(.github/workflows/qa-interface-capture.yml|tests/e2e/qa-capture-(hr|relations|production|work-log).spec.ts)$' || true)"
+          test -z "$changed"
+          mkdir -p qa-interface
+          printf '%s\n' "$candidate" > qa-interface/candidate-sha.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Capture synthetic local browser journey
+        env:
+          DATABASE_ENGINE: sqlite
+          E2E_FILE_WORKERS: '1'
+        run: npx playwright test "tests/e2e/qa-capture-${{ matrix.view }}.spec.ts" --workers=1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: candidate-screenshots-${{ matrix.view }}
+          path: |
+            qa-interface/candidate-sha.txt
+            test-results/**/*.png
+          if-no-files-found: error
