@@ -533,5 +533,14 @@ it('keeps a small station workload complete beyond 12,000 unrelated station reco
     const achievements=await agent.get(endpoint+'?employee=live&section=achievements&days=1').expect(200);
     expect(achievements.body.data).toMatchObject({available:true,partial:false,total:1,rows:[{id:'delivery/task:historical-delivery'}]});
     expect(achievements.text).not.toContain('FOREIGN-TRANSFER');
+    // A durable snapshot belongs to the original station even when its task
+    // has since transferred; resolve the source policy by ID as before.
+    db.writeRow('workLogCompletions','task:foreign-delivery',{id:'task:foreign-delivery',
+      employeeId:'live',stationId:'ist',departmentId:'desk',title:'تسليم تاريخي',
+      completedAt:stamp,source:{kind:'task',id:'foreign-delivery'}},1,null);
+    const retained=await agent.get(endpoint+'?employee=live&section=achievements&days=1').expect(200);
+    expect(retained.body.data).toMatchObject({available:true,partial:false,total:2});
+    expect(retained.body.data.rows.map((row:{id:string})=>row.id).sort()).toEqual([
+      'delivery/task:foreign-delivery','delivery/task:historical-delivery']);
   } finally { vi.useRealTimers(); await server.close(); }
 }, 90_000);

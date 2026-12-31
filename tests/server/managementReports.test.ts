@@ -521,6 +521,13 @@ it('R-T08 scopes report pages before the limit, preserving unassigned and owner-
     expect(rows.map(row => row.id).filter(id => !id.startsWith('nws-')).sort()).toEqual(
       ['decimal-zero', 'empty', 'explicit', 'false', 'null-owner', 'owner', 'unassigned', 'zero']);
     expect(reader.partial).toBe(false);
+    db.transaction(() => {
+      for (let i=0; i<410; i++) db.writeRow('news', 'matching-'+String(i).padStart(3,'0'), {id:'matching-'+String(i).padStart(3,'0'),stationId:'b'},4,null);
+    });
+    const scoped = reportPageReader(db, 500);
+    const matching = [...scoped.read('news', {candidateStations:['b']})].map(row=>row.id).filter(id=>id.startsWith('matching-'));
+    expect(matching).toEqual(Array.from({length:410}, (_,i)=>'matching-'+String(i).padStart(3,'0')));
+    expect(scoped.partial).toBe(false);
   } finally { await s.close(); }
 });
 
