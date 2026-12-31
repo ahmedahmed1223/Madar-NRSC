@@ -174,7 +174,7 @@ export function operationalTaskReport(
 	const settings = db.getRow("settings", "singleton");
 	const configuredZone = stationTimeZone(settings?.d.defaultTimezone);
 	// No inferred station from current assignee: transfers must not reattribute older work.
-	const allStationTasks = db.listCollection("tasks").filter(
+	const allStationTasks = db.listCollection("tasks", { stationId: station }).filter(
 		(row) => !row.deleted && row.d?.stationId === station,
 	);
 	const stationTasks = allStationTasks.filter((row) => !row.d.deletedAt);

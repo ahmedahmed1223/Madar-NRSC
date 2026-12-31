@@ -493,3 +493,49 @@ it('R-T07 reads tied positions and every page once and rejects stale or missing 
     s.close();
   }
 }, 90_000);
+
+it('R-T08 scopes report pages before the limit, preserving unassigned and owner-station candidates', async () => {
+  const s = await fixture();
+  try {
+    const { db } = s;
+    db.transaction(() => {
+      for (let i = 0; i < 410; i++) db.writeRow('news', `other-${i}`, { id: `other-${i}`, stationId: 'g' }, 0, null);
+      for (const [id, fields] of Object.entries({
+        'explicit': { stationId: 'b', ownerStationId: 'g' },
+        'owner': { ownerStationId: 'b' },
+        'unassigned': {},
+        'empty': { stationId: '', ownerStationId: 'g' },
+        'zero': { stationId: 0, ownerStationId: 'g' },
+        'false': { stationId: false, ownerStationId: 'g' },
+        'null-owner': { stationId: null, ownerStationId: 'b' },
+        'foreign-owner': { stationId: null, ownerStationId: 'g' },
+        'foreign-explicit': { stationId: 'g', ownerStationId: 'b' },
+        'deleted': { stationId: 'b', deletedAt: stamp },
+      })) db.writeRow('news', id, { id, ...fields }, 4, null);
+    });
+    // Imports may keep JSON's decimal spelling for a falsy zero.
+    (db as any).db.prepare("INSERT INTO entities (collection,id,data,position,version,rev,deleted,created_at,updated_at) VALUES ('news',?,?,4,1,1,0,?,?)")
+      .run('decimal-zero', '{"id":"decimal-zero","stationId":0.0,"ownerStationId":"g"}', stamp, stamp);
+    const reader = reportPageReader(db, 30);
+    const rows = [...reader.read('news', { candidateStations: ['b'] })];
+    expect(rows.map(row => row.id).filter(id => !id.startsWith('nws-')).sort()).toEqual(
+      ['decimal-zero', 'empty', 'explicit', 'false', 'null-owner', 'owner', 'unassigned', 'zero']);
+    expect(reader.partial).toBe(false);
+  } finally { await s.close(); }
+});
+
+it('limits personal and explicit station collection reads to matching historical records', async () => {
+  const s = await fixture();
+  try {
+    const { db } = s;
+    db.writeRow('tasks', 'stored-b', { id: 'stored-b', stationId: 'b' }, 5, null);
+    db.writeRow('tasks', 'stored-g', { id: 'stored-g', stationId: 'g' }, 4, null);
+    db.writeRow('tasks', 'stored-in-trash', { id: 'stored-in-trash', stationId: 'b', deletedAt: stamp }, 6, null);
+    db.writeRow('tasks', 'stored-missing', { id: 'stored-missing', ownerStationId: 'b' }, 3, null);
+    db.writeRow('workLogEntries', 'mine-historical', { id: 'mine-historical', employeeId: 'mine', stationId: 'b', departmentId: 'edit' }, 4, null);
+    db.writeRow('workLogEntries', 'mine-current', { id: 'mine-current', employeeId: 'mine', stationId: 'g', departmentId: 'cut' }, 4, null);
+    db.writeRow('workLogEntries', 'other', { id: 'other', employeeId: 'other', stationId: 'b', departmentId: 'edit' }, 4, null);
+    expect(db.listCollection('tasks', { stationId: 'b' }).map(row => row.id).filter(id => id.startsWith('stored-'))).toEqual(['stored-b', 'stored-in-trash']);
+    expect(db.listCollection('workLogEntries', { employeeId: 'mine' }).map(row => row.id)).toEqual(['mine-current', 'mine-historical']);
+  } finally { await s.close(); }
+});

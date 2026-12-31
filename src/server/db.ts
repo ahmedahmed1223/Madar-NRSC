@@ -785,12 +785,30 @@ export class NewsroomDatabase {
     };
   }
 
-  listCollection(collection: CollectionName, opts: { limit?: number } = {}): EntityRow[] {
+  listCollection(collection: CollectionName, opts: { limit?: number; stationId?: string; employeeId?: string } = {}): EntityRow[] {
     const database = this.db;
-    if (collection === 'settings' && !opts.limit && this.taskSettings) return this.taskSettings.map(this.decodeEntityRow);
-    const sql = `SELECT * FROM entities WHERE collection = ? AND deleted = 0 ORDER BY position ASC, id ASC${opts.limit ? ' LIMIT ?' : ''}`;
-    const stmt = database.prepare(sql);
-    const rows = (opts.limit ? stmt.all(collection, opts.limit) : stmt.all(collection)) as RawEntityRow[];
+    const scoped = opts.stationId !== undefined || opts.employeeId !== undefined;
+    if (collection === 'settings' && !opts.limit && !scoped && this.taskSettings) return this.taskSettings.map(this.decodeEntityRow);
+    const filters: string[] = [];
+    const values: (string | number)[] = [collection];
+    if (opts.stationId !== undefined) {
+      filters.push("AND json_extract(data, '$.stationId') = ?" + (database instanceof PostgresDatabase
+        ? " AND jsonb_typeof(data -> 'stationId') = 'string'" : ""));
+      values.push(opts.stationId);
+    }
+    if (opts.employeeId !== undefined) {
+      filters.push("AND json_extract(data, '$.employeeId') = ?" + (this.db instanceof PostgresDatabase
+        ? " AND jsonb_typeof(data -> 'employeeId') = 'string'" : ""));
+      values.push(opts.employeeId);
+    }
+    if (opts.limit) values.push(opts.limit);
+    // SQLite otherwise prefers the position-order index and scans every
+    // station's payload. Existing migration installs idx_entities_station;
+    // use it for the narrow exact station read and sort only matching rows.
+    const from = opts.stationId !== undefined && !(database instanceof PostgresDatabase)
+      ? 'entities INDEXED BY idx_entities_station' : 'entities';
+    const sql = `SELECT * FROM ${from} WHERE collection = ? AND deleted = 0 ${filters.join(' ')} ORDER BY position ASC, id ASC${opts.limit ? ' LIMIT ?' : ''}`;
+    const rows = database.prepare(sql).all(...values) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
   }
 
@@ -1189,12 +1207,41 @@ export class NewsroomDatabase {
   }
 
   /** A bounded keyset page that stays stable when newer rows are inserted. */
-  listCollectionPageAfter(collection: CollectionName, after: CollectionPagePosition | null, limit: number): EntityRow[] {
-    const where = after ? 'AND (position > ? OR (position = ? AND id > ?))' : '';
-    const values = after
-      ? [collection, after.position, after.position, after.id, limit]
-      : [collection, limit];
-    const rows = this.db.prepare(`SELECT * FROM entities WHERE collection = ? AND deleted = 0 ${where}
+  listCollectionPageAfter(collection: CollectionName, after: CollectionPagePosition | null, limit: number,
+    scope: { candidateStations?: readonly string[]; employeeId?: string } = {}): EntityRow[] {
+    const filters: string[] = [];
+    const values: (string | number)[] = [collection];
+    if (scope.candidateStations !== undefined) {
+      if (!scope.candidateStations.length) return [];
+      const station = "json_extract(data, '$.stationId')";
+      const owner = "json_extract(data, '$.ownerStationId')";
+      const marks = scope.candidateStations.map(() => '?').join(', ');
+      // Preserve candidates with no recorded site (including malformed legacy falsy fields).
+      // The caller's original nullish fallback, station/department and record policy
+      // remain authoritative; this is only a conservative transport prefilter.
+      const postgres = this.db instanceof PostgresDatabase;
+      const maybe = (field: string, name: 'stationId' | 'ownerStationId') => {
+        // Include non-string legacy values conservatively; numeric zero can
+        // have several JSON spellings, all falsy in the caller's policy.
+        const nonString = postgres
+          ? `jsonb_typeof(data -> '${name}') NOT IN ('string', 'null')`
+          : `json_type(data, '$.${name}') NOT IN ('text', 'null')`;
+        return `(${field} IN (${marks}) OR ${field} = '' OR ${nonString})`;
+      };
+      filters.push(`AND (${maybe(station, 'stationId')} OR (${station} IS NULL AND (${owner} IS NULL OR ${maybe(owner, 'ownerStationId')})))`);
+      values.push(...scope.candidateStations, ...scope.candidateStations);
+    }
+    if (scope.employeeId !== undefined) {
+      filters.push("AND json_extract(data, '$.employeeId') = ?" + (this.db instanceof PostgresDatabase
+        ? " AND jsonb_typeof(data -> 'employeeId') = 'string'" : ""));
+      values.push(scope.employeeId);
+    }
+    if (after) {
+      filters.push('AND (position > ? OR (position = ? AND id > ?))');
+      values.push(after.position, after.position, after.id);
+    }
+    values.push(limit);
+    const rows = this.db.prepare(`SELECT * FROM entities WHERE collection = ? AND deleted = 0 ${filters.join(' ')}
       ORDER BY position ASC, id ASC LIMIT ?`).all(...values) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
   }

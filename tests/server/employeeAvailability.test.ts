@@ -505,3 +505,33 @@ describe('staff monitoring across organisational boundaries',()=>{
     }finally{vi.useRealTimers();await server.close();}
   });
 });
+it('keeps a small station workload complete beyond 12,000 unrelated station records', async () => {
+  const server = await fixture();
+  try {
+    const { db } = server;
+    const stamp = new Date(now).toISOString();
+    db.transaction(() => {
+      for (let i = 0; i < 12001; i += 100) {
+        const parameters: string[] = [];
+        const placeholders = Array.from({length: Math.min(100, 12001-i)}, (_, j) => {
+          const id = 'foreign-task-' + String(i+j).padStart(5, '0');
+          parameters.push(id, JSON.stringify({id, stationId:'bei', title:'FOREIGN-NOISE', assigneeId:'live', status:'IN_PROGRESS'}), stamp, stamp);
+          return "('tasks',?,?,-1,1,1,0,?,?)";
+        });
+        (db as any).db.prepare('INSERT INTO entities (collection,id,data,position,version,rev,deleted,created_at,updated_at) VALUES ' + placeholders.join(',')).run(...parameters);
+      }
+    });
+    vi.setSystemTime(now);
+    const agent = await loginAgent(server.app, 'admin@akhbar.tv');
+    const response = await agent.get(endpoint+'?employee=live&section=work').expect(200);
+    expect(response.body.data).toMatchObject({available:true,partial:false,total:1,rows:[{ref:{nav:'tasks',id:'live-task'}}]});
+    expect(response.text).not.toContain('FOREIGN-NOISE');
+    db.writeRow('tasks','historical-delivery',{id:'historical-delivery',stationId:'ist',departmentId:'desk',
+      assignedToId:'live',title:'تسليم سابق',status:'COMPLETED',completedAt:stamp},1,null);
+    db.writeRow('tasks','foreign-delivery',{id:'foreign-delivery',stationId:'bei',departmentId:'desk',
+      assignedToId:'live',title:'FOREIGN-TRANSFER',status:'COMPLETED',completedAt:stamp},1,null);
+    const achievements=await agent.get(endpoint+'?employee=live&section=achievements&days=1').expect(200);
+    expect(achievements.body.data).toMatchObject({available:true,partial:false,total:1,rows:[{id:'delivery/task:historical-delivery'}]});
+    expect(achievements.text).not.toContain('FOREIGN-TRANSFER');
+  } finally { vi.useRealTimers(); await server.close(); }
+}, 90_000);

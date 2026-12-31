@@ -136,11 +136,11 @@ export function reportBoundaries(db: NewsroomDatabase, auth: AuthContext, source
 /** Stable keyset pages, including ties, with a visible partial-data guard. */
 export function reportPageReader(db: NewsroomDatabase, limit = 100000) {
   let partial = false;
-  function* read(collection: CollectionName): IterableIterator<EntityRow> {
+  function* read(collection: CollectionName, scope?: { candidateStations?: readonly string[]; employeeId?: string }): IterableIterator<EntityRow> {
     let after: { position: number; id: string } | null = null;
     for (let remaining = limit; remaining > 0; ) {
       const size = Math.min(remaining, 400);
-      const page = db.listCollectionPageAfter(collection, after, size + 1);
+      const page = db.listCollectionPageAfter(collection, after, size + 1, scope);
       for (const item of page.slice(0, size)) if (item.d && !item.d.deletedAt) yield item;
       if (page.length <= size) return;
       const last = page[size - 1];
