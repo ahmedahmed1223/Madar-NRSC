@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   paired:
-    name: Main versus PR (${{ matrix.tasks }} tasks, ${{ matrix.order }} first)
+    name: Main versus PR (${{ matrix.tasks }} tasks, ${{ matrix.profile }}, ${{ matrix.order }} first)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -15,6 +15,16 @@ jobs:
       matrix:
         tasks: [10000, 50000, 100000, 500000]
         order: [base, candidate]
+        profile: [training]
+        # The 10.9 candidate also exceeded the write budget in the 50k rollout
+        # arm. Retain every training cell and pair this arm in both orders.
+        include:
+          - tasks: 50000
+            order: base
+            profile: rollout
+          - tasks: 50000
+            order: candidate
+            profile: rollout
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -74,6 +84,7 @@ jobs:
           MADAR_SEARCH_REHEARSAL_ROUNDS: '300'
           MADAR_SEARCH_ENFORCE_BUDGET: '1'
           MADAR_SEARCH_COMPARE_REVISIONS: '1'
+          MADAR_SEARCH_ROLLOUT_REHEARSAL: ${{ matrix.profile == 'rollout' && '1' || '0' }}
           POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
         run: |
           set -euo pipefail
@@ -95,6 +106,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: search-paired-${{ matrix.tasks }}-${{ matrix.order }}
+          name: search-paired-${{ matrix.profile }}-${{ matrix.tasks }}-${{ matrix.order }}
           path: paired-results
           retention-days: 7
