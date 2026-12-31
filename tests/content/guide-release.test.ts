@@ -72,6 +72,8 @@ describe('current workflow help', () => {
     expect(copy('roster')).toContain('قبول الطلب لا ينشر التعديل');
     expect(copy('roster')).toContain('عند تهيئة التشفير');
     expect(copy('roster')).toContain('دون معاينة أو رابط عام');
+    expect(copy('roster')).toContain('لا تُضاف تلقائيًا');
+    expect(copy('roster')).toContain('تخصيص توقيت كل محطة ليس متاحًا بعد');
   });
   it('keeps production links and platform approvals separate from actual air or publishing', () => {
     expect(copy('production-cards')).toContain('العدد المعروض ليس إجماليًا مؤكدًا');
