@@ -41,6 +41,7 @@ import { notifyWorkLogDecision, notifyWorkLogPending, notifyWorkLogReviewers } f
 import { dailyAchievementFacts, type DailyAchievementRow } from '../shared/dailyAchievementSummary';
 import { registerDailyAchievementAudit } from './dailyAchievementAudit';
 import { recordAuditEntry } from './businessAudit';
+import { DUPLICATE_TRASH_DAYS,duplicateTrashCursor,readDuplicateTrashCursor,verifyDuplicateDeletion,duplicateRestoreConflict } from './workLogDuplicateTrash';
 import { monitoredWorkTeam, workLogMonitoring, type WorkLogMonitoring } from './workLogMonitoring';
 import { writeNotification } from './notifications';
 
@@ -1839,6 +1840,80 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     res.status(result.code).json(result.code === 200 ? {
       success: true, pending: result.pending, departmentName: result.departmentName,
     } : { error: result.error });
+  });
+
+  const trashScope=(auth:AuthContext,entry:ManualEntry,list:Department[]) =>
+    auth.can('workLog.view_duplicate_trash')&&!!entry.employeeId&&!!entry.departmentId&&!entry.deletedAt&&reviewable(auth,entry,list);
+  const originalForRestore=(auth:AuthContext,data:ManualEntry,originalId:string,list:Department[])=>{
+    const original=db.getRow('workLogEntries',originalId);
+    return original&&original.d.employeeId===data.employeeId&&original.d.departmentId===data.departmentId&&
+      entryStation(original.d,list)===entryStation(data,list)&&trashScope(auth,original.d,list)&&
+      (original.d.status==='approved'||removable(original.d))?original:undefined;
+  };
+  router.get('/duplicate-trash',(req,res)=>{
+    const auth=req.auth!;
+    if(!auth.can('workLog.view_duplicate_trash'))return res.status(403).json({error:'سلة الإنجازات غير متاحة لهذا الحساب.'});
+    const q=z.object({cursor:z.string().max(1500).optional()}).strict().safeParse(req.query);
+    if(!q.success)return res.status(400).json({error:'مؤشر الصفحة غير صالح.'});
+    let after=q.data.cursor?readDuplicateTrashCursor(db,auth,q.data.cursor):null;
+    if(q.data.cursor&&!after)return res.status(409).json({error:'تغيّر السجل. حدّث السلة.'});
+    const list=departments(),findFocus=makeWorkFocusLookup(db);
+    const cutoff=new Date(Date.now()-DUPLICATE_TRASH_DAYS*86400000).toISOString();
+    const rows=db.workLogTombstonePage(cutoff,after??null,100);
+    const items=[];
+    let scanned=0;
+    for(const row of rows){
+      scanned++;after={at:row.deletedAt,id:row.id};
+      const d=row.data as ManualEntry;
+      if(!d||!trashScope(auth,d,list))continue;
+      const proof=verifyDuplicateDeletion(db,row,entryStation(d,list));
+      if(!proof)continue;
+      const original=originalForRestore(auth,d,proof.originalId,list);
+      items.push({id:row.id,version:row.version,status:d.status,workDate:proof.data.workDate,deletedAt:proof.deletedAt,
+        title:proof.data.templateSnapshot?workLogEntryTitle(redactReferenceFields(auth,proof.data as Parameters<typeof redactReferenceFields>[1],list,findFocus)):'إنجاز سابق',
+        employeeName:proof.data.employeeName||'موظف',reason:proof.reason,departmentId:d.departmentId,
+        ...(original&&{originalId:original.id,originalVersion:original.v,
+          originalTitle:original.d.templateSnapshot?workLogEntryTitle(redactReferenceFields(auth,original.d,list,findFocus)):'إنجاز أصلي'}),
+        canRestore:!!original&&auth.can('workLog.restore_duplicate')});
+      if(items.length>=25)break;
+    }
+    const more=scanned<rows.length||rows.length===100;
+    return res.json({items,retentionDays:DUPLICATE_TRASH_DAYS,complete:!more,
+      ...(more&&after&&{nextCursor:duplicateTrashCursor(db,auth,after.at,after.id)})});
+  });
+  const restoreDuplicatePayload=z.object({version:entryVersion,originalVersion:entryVersion,reason:z.string().trim().min(3).max(500)}).strict();
+  router.post('/entries/:id/restore-duplicate',(req,res)=>{
+    const {user,sessionId}=req.auth!;
+    const parsed=restoreDuplicatePayload.safeParse(req.body);
+    if(!parsed.success)return res.status(400).json({error:'حدّث السجل واكتب سبب الاستعادة من 3 إلى 500 حرف.'});
+    const result=db.transaction(()=>{
+      const auth=currentBusinessActor(db,{userId:user.id,sessionId},true);
+      const unavailable={code:404,error:'الإنجاز غير متاح للاستعادة ضمن نطاقك.'};
+      if(!auth||!auth.can('workLog.restore_duplicate')||!moduleAllowed(auth,'tasks'))return unavailable;
+      const row=db.getWorkLogTombstone(String(req.params.id));
+      if(!row)return unavailable;
+      const d=row.data as ManualEntry,list=departments();
+      if(!d||!trashScope(auth,d,list)||!removable(d))return unavailable;
+      const station=entryStation(d,list);
+      const proof=verifyDuplicateDeletion(db,row,station);
+      if(!proof)return unavailable;
+      const original=originalForRestore(auth,d,proof.originalId,list);
+      if(!original)return unavailable;
+      if(row.version!==parsed.data.version||original.v!==parsed.data.originalVersion)return {code:409,error:'تغيّر أحد السجلين. حدّث السلة.'};
+      db.lockMeta('work-log:source:'+JSON.stringify([d.employeeId,proof.data.workDate]),'');
+      const candidates=db.workLogEntriesForEmployeeDay(d.employeeId,proof.data.workDate);
+      if(candidates.length>=201||candidates.some(candidate=>duplicateRestoreConflict(proof.data,candidate.d,station,entryStation(candidate.d,list))))
+        return {code:409,error:'توجد إنجازات متعارضة أو تعذر التحقق من عدم التكرار. لم تُستعد المادة.'};
+      const employee=lookup('users',d.employeeId);
+      if(!employee||employee.deletedAt||employee.isActive===false||!list.some(department=>department.id===d.departmentId&&!department.archived))
+        return {code:409,error:'الموظف أو القسم غير متاح حاليًا.'};
+      const restored=db.writeRow('workLogEntries',row.id,proof.data,row.position,auth.user.id);
+      recordAuditEntry(db,auth.user,'WORK_LOG_DUPLICATE_RESTORED','WORK_LOG',row.id,'INFO',
+        ['استعادة '+row.id,'بقي الأصل '+original.id,'من نسخة '+row.version,'إلى نسخة '+restored.v,'سبب الحذف '+proof.reason,'سبب الاستعادة '+parsed.data.reason].join(' · '),req.ip);
+      return {code:200,error:undefined};
+    });
+    if(result.code===200)changed();
+    return res.status(result.code).json(result.code===200?{success:true}:{error:result.error});
   });
 
   // The supervisor selects the surviving entry. No guessed match and no automatic or bulk deletion.
