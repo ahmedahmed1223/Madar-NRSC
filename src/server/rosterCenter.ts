@@ -1,3 +1,4 @@
+import { rosterAdjustmentRouter } from './rosterAdjustments';
 import { ROSTER_SWAPS_KEY as SWAPS_KEY,readRosterSwaps } from './rosterSwapRecords';
 import { insufficientRosterRest } from './rosterRest';
 import { createHash, randomUUID } from "node:crypto";
@@ -70,6 +71,8 @@ const policySchema = z
 			.record(id, z.number().int().min(0).max(100))
 			.optional()
 			.refine((v) => Object.keys(v ?? {}).length <= 100),
+		allowScheduleRequests:z.boolean().optional(),
+		scheduleRequestApproval:z.enum(["MANAGER","HR","BOTH"]).optional(),
 		minRestMinutes:z.number().int().min(0).max(1440).optional(),
 		minCoverageBySkill:z.array(z.object({shiftId:id,skill:z.string().trim().min(1).max(100),minimum:z.number().int().min(1).max(100)}).strict()).max(30).optional().refine(rows=>!rows||new Set(rows.map(row=>JSON.stringify([row.shiftId,row.skill]))).size===rows.length),
 		delegateUserIds: z.array(id).max(30),
@@ -135,6 +138,7 @@ const active = (u: User | undefined): u is User =>
 
 export function rosterCenterRouter(db: NewsroomDatabase): Router {
 	const router = Router();
+	router.use("/adjustments",rosterAdjustmentRouter(db));
 	const settings = () => db.getRow("settings", "singleton")?.d;
 	const people = () => db.listCollection("users").map((r) => r.d as User);
 	const user = (id: string) => db.getRow("users", id)?.d as User | undefined;

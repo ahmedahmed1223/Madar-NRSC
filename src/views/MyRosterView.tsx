@@ -1,3 +1,4 @@
+import { RosterAdjustmentPanel } from '../components/roster/RosterAdjustmentPanel';
 import { RosterCenterPanel } from '../components/roster/RosterCenterPanel';
 import type { RosterCenterResponse } from '../shared/rosterCenter';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
@@ -190,6 +191,7 @@ export function MyRosterView({ currentUser }: { currentUser: User }) {
       onAction={actionable ? (shift, kind) => kind === 'swap' ? requestSwap({shift}) : requestLeave({shift}) : undefined}
       retry={isOnline ? () => { setSnapshot(undefined); setRefresh(value => value + 1); } : undefined} />
     <DelegateRosterCenter currentUser={currentUser} zone={zone} today={calendar.today} online={isOnline} />
+    <RosterAdjustmentPanel key={'adjust:'+userId} userId={userId} from={from} to={to} online={isOnline}/>
     <PersonalRosterSwapPanel key={'swap:'+userId} requested={selectedSwap} userId={userId} from={from} to={to} online={isOnline} onChanged={() => setRefresh(value => value + 1)} />
     <RosterLeavePanel key={'leave:'+userId} query={leaveQuery} zone={zone} requested={selectedLeave} today={calendar.today}
       onShowDate={calendar.setDate} onChanged={availability.refresh} />
