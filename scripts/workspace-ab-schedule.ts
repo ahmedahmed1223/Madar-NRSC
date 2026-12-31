@@ -1,3 +1,7 @@
+// Forty fixed pairs give each AB/BA order 20 baseline observations.
+// Nearest-rank P95 is then the second-largest rather than the maximum.
+export const WORKSPACE_AB_PAIRS = 40;
+
 type Variant = 'baseline' | 'candidate';
 type Phase = 'warmup' | 'measured';
 type ScheduledRun<T> = { profile: T; sample: number; variant: Variant; phase: Phase };
