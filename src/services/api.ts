@@ -39,7 +39,6 @@ import {
 
 import { dataStore } from './dataStore';
 import type { SyncScope } from './dataSyncOutbox';
-import { releaseLockIdOnServer } from './heldLocks';
 import { authClient } from './authClient';
 import { apiFetch } from './http';
 import { newId } from '../shared/ids';
@@ -803,8 +802,23 @@ export class ApiService {
     void this.releaseEditLock('news', entityId);
   }
 
+  /**
+   * Asks the server to drop the lock if, and only if, this user holds it. Works while the page is
+   * unloading (keepalive) and before the local data has loaded, when the store cannot write yet.
+   */
   static async releaseLockIdOnServer(id: string, syncScope: SyncScope): Promise<boolean> {
-    return releaseLockIdOnServer(id, syncScope);
+    try {
+      const response = await fetch('/api/v1/data/locks/release', {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' },
+        body: JSON.stringify({ id, syncScope }),
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
   }
 
   static async releaseEditLock(collection: EditLockTarget, entityId: string, expectedScope?: SyncScope): Promise<boolean> {
