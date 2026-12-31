@@ -1,0 +1,112 @@
+name: Canonical index research neutral calibration (not release acceptance)
+on:
+  push:
+    branches: [research/10.9-index-neutral-calibration]
+    paths:
+      - '.github/workflows/index-neutral-calibration-research.yml'
+      - 'tests/research/indexNeutral*'
+permissions:
+  contents: read
+concurrency:
+  group: index-neutral-calibration-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  calibrate:
+    name: Neutral precision (${{ matrix.seed }}/${{ matrix.mirror }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [legacy, aligned]
+        mirror: [forward, reverse]
+    services:
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_search
+          POSTGRES_USER: madar_search
+          POSTGRES_PASSWORD: madar_search
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_search -d madar_search"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MADAR_NEUTRAL_SEED: ${{ matrix.seed }}
+      MADAR_NEUTRAL_MIRROR: ${{ matrix.mirror }}
+      MADAR_NEUTRAL_CALIBRATION: '1'
+      MADAR_NEUTRAL_RESULTS: ${{ github.workspace }}/neutral-evidence/calibration.json
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Verify exact research additions, source, resources and isolated fixture
+        env:
+          POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
+        run: |
+          set -euo pipefail
+          mkdir neutral-evidence
+          git rev-parse HEAD > neutral-evidence/harness.sha
+          git rev-parse HEAD^{tree} > neutral-evidence/harness-tree.sha
+          git diff --name-status --no-renames b0031a70bf343bade20bdb3bc6a32d34ff0512c9 HEAD | LC_ALL=C sort > neutral-evidence/source-diff.txt
+          printf 'A\t%s\n' \
+            .github/workflows/index-neutral-calibration-research.yml \
+            docs/superpowers/plans/2026-12-31-index-neutral-calibration.md \
+            tests/research/indexNeutralCalibration.mjs \
+            tests/research/indexNeutralCalibration.test.mjs \
+            tests/research/indexNeutralCalibrationRunner.test.ts \
+            tests/research/indexNeutralSaveWorker.mjs | LC_ALL=C sort > neutral-evidence/allowed-diff.txt
+          cmp neutral-evidence/source-diff.txt neutral-evidence/allowed-diff.txt
+          test "$(nproc)" -ge 4
+          awk '/MemTotal:/ { if($2 < 14*1024*1024) exit 1; found=1 } END { if(!found) exit 1 }' /proc/meminfo
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 5242880
+          image=$(docker inspect --format '{{.Image}}' '${{ job.services.postgres.id }}')
+          { uptime; nproc; free -m; df -h .; node -v; printf 'PG image ID: %s\nImageOS: %s\nImageVersion: %s\n' "$image" "${ImageOS:-UNAVAILABLE}" "${ImageVersion:-UNAVAILABLE}"; uname -r; } > neutral-evidence/host.txt
+          test "$image" = 'sha256:aaedd39cfb96d19ad2b279709e36360b25a6e1fd6251e65979eb71d3e96dd021'
+          test "$(node -v)" = 'v26.13.1'
+          npm ci
+          node --test tests/research/indexNeutralCalibration.test.mjs | tee neutral-evidence/analyzer-test.txt
+          node --input-type=module <<'JS'
+          import {randomBytes} from 'node:crypto';
+          import {appendFileSync} from 'node:fs';
+          import pg from 'pg';
+          const nonce=randomBytes(16).toString('hex');
+          const client=new pg.Client({connectionString:process.env.POSTGRES_TEST_URL});
+          await client.connect();
+          try {
+            await client.query('CREATE EXTENSION pg_trgm');
+            await client.query('CREATE TABLE public.madar_neutral_owner(nonce text NOT NULL)');
+            await client.query('INSERT INTO public.madar_neutral_owner VALUES($1)',[nonce]);
+            appendFileSync(process.env.GITHUB_ENV,`MADAR_NEUTRAL_OWNER_NONCE=${nonce}\n`);
+          } finally {await client.end();}
+          JS
+          sha256sum tests/research/indexNeutral* docs/superpowers/plans/2026-12-31-index-neutral-calibration.md .github/workflows/index-neutral-calibration-research.yml > neutral-evidence/harness.sha256
+      - name: Run the predeclared neutral calibration exactly once
+        env:
+          POSTGRES_TEST_URL: postgresql://madar_search:madar_search@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_search
+        run: |
+          set -euo pipefail
+          { uptime; free -m; df -h .; ps -eo pid,comm,pcpu,pmem --sort=-pcpu | sed -n '1,12p'; } > neutral-evidence/host-before.txt
+          npm test -- tests/research/indexNeutralCalibrationRunner.test.ts --maxWorkers=1 --reporter=verbose 2>&1 | tee neutral-evidence/calibration.log
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          import {qualifyRunner} from './tests/research/indexNeutralCalibration.mjs';
+          const r=JSON.parse(fs.readFileSync(process.env.MADAR_NEUTRAL_RESULTS));
+          assert.equal(r.seed,process.env.MADAR_NEUTRAL_SEED);assert.equal(r.mirror,process.env.MADAR_NEUTRAL_MIRROR);
+          assert.equal(r.pass,true);const verified=qualifyRunner(r.seed,r.mirror,r.arms);
+          assert.deepEqual(verified,r.qualification);assert.equal(verified.pass,true);
+          console.log('Neutral precision only, NOT acceptance; all four distinct jobs must qualify');
+          JS
+      - name: Upload every recorded arm and calibration result, including failures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: neutral-calibration-${{ matrix.seed }}-${{ matrix.mirror }}-${{ github.sha }}
+          path: neutral-evidence
+          retention-days: 7
