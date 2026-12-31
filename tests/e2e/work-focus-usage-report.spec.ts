@@ -92,6 +92,14 @@ test('focus usage report filters Arabic titles, respects screen layout and expor
 
     await item.click();
     await expect(page).toHaveURL(new RegExp('/work-focus/' + focus.id + '$'));
+    const insights=page.getByRole('button',{name:'مؤشرات الإنتاج ومراحل التنفيذ',exact:true});
+    const [evidence]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/work-focus/'+focus.id+'/production-insights'),insights.click()]);
+    expect(evidence.ok()).toBe(true);
+    await expect(page.getByRole('heading',{name:'قياسات المهام من التاريخ المسجل'})).toBeVisible();
+    await page.getByRole('combobox',{name:'تجميع السجلات'}).selectOption('stage');
+    await expect(page.getByRole('heading',{name:'قيد الإعداد والتنفيذ'})).toBeVisible();
+    await expect(page.getByText('المسؤول: '+user.d.fullName,{exact:true})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     expect(admin.errors).toEqual([]);
   } finally {
     await admin.close();

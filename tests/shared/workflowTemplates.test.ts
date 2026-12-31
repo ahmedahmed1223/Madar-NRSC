@@ -161,3 +161,15 @@ describe('workflow templates', () => {
     expect(openStepLoad(cards).get('sara')).toBe(2);
   });
 });
+
+it('provides five independent material presets with manual owners and mandatory final approval', () => {
+  for (const id of ['short-news','vertical-reel','graphics-package','editorial-campaign','administrative-delivery']) {
+    const template=BUILT_IN_TEMPLATES.find(row=>row.id==='wft-'+id)!;
+    expect(template).toBeDefined();
+    expect(templateError(template)).toBeNull();
+    expect(template.steps.every(step=>step.rule.kind==='ASK')).toBe(true);
+    expect(template.steps.at(-1)).toMatchObject({type:'approve'});
+    expect(template.steps.at(-1)?.optional).not.toBe(true);
+    expect(cardFromTemplate(template,{title:template.name},[]).steps.every(step=>!step.assigneeId)).toBe(true);
+  }
+});

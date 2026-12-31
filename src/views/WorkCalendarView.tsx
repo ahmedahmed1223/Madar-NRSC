@@ -30,6 +30,7 @@ import {
 	WORK_CALENDAR_LABELS,
 	type WorkCalendarEvent,
 	dayWorkload,
+	editorialCalendarConflicts,
 	type WorkCalendarKind,
 	workCalendarDays,
 	workCalendarIcs,
@@ -196,6 +197,7 @@ export function WorkCalendarView({
 			(status === "all" || e.completed === (status === "done")) &&
 			days.some((d) => calendarEventOnDay(e, d, timezone)),
 	);
+	const conflicts=editorialOn?editorialCalendarConflicts(visible):undefined;
 	const departments = [
 		...new Set(
 			[
@@ -544,6 +546,11 @@ export function WorkCalendarView({
 				<span>{!scopeStamp ? 'التخطيط التحريري يتطلب اتصالًا بالخادم.' : currentEditorial?.error || (!currentEditorial ? 'جارٍ قراءة مواعيد التخطيط…' : currentEditorial.complete ? 'مواعيد تحريرية مخططة؛ لا تُحتسب كإنجازات أو ساعات عمل.' : 'العرض التحريري جزئي؛ لا يمثل جميع المواعيد.')}</span>
 				<button type="button" className={button} disabled={!scopeStamp} onClick={() => setEditorialReload(n => n+1)}>تحديث التخطيط</button>
 			</div>}
+            {conflicts && conflicts.pairs.length>0 && <section aria-label="تداخل المواعيد المخططة" className="space-y-2 rounded-xl border border-amber-200 bg-white p-3 text-sm">
+                <h3 className="font-bold text-amber-800">تداخل مواعيد لنفس المسؤول ({conflicts.pairs.length}{conflicts.complete?'':'+'})</h3>
+                <p className="text-xs text-slate-600">المواعيد المؤقتة الظاهرة فقط؛ راجع التسليم والتغطية قبل تغيير أي حجز.</p>
+                {conflicts.pairs.slice(0,5).map(({first,second})=><p key={first.id+':'+second.id}><button type="button" className="min-h-10 font-semibold text-blue-800 underline" onClick={()=>onNavigate(first.path)}>{first.title}</button> · <button type="button" className="min-h-10 font-semibold text-blue-800 underline" onClick={()=>onNavigate(second.path)}>{second.title}</button></p>)}
+            </section>}
 			<p
 				role="status"
 				className="flex flex-wrap gap-1 text-sm tabular-nums text-slate-600"

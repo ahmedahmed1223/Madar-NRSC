@@ -33,7 +33,7 @@ import { normalizeArabic } from '../shared/search';
 import { buildAuthContext, generatePassword, hashPassword, validatePasswordStrength, verifyPassword } from './auth';
 import { browserSetupAvailable, closeBrowserSetup, prepareBrowserSetup } from './loginSetup';
 import { BUILT_IN_TEMPLATES } from '../shared/workflowTemplates';
-import { ADDITIONAL_WORKFLOW_TEMPLATES } from '../shared/workflowTemplateLibrary';
+import { ADDITIONAL_WORKFLOW_TEMPLATES, MATERIAL_WORKFLOW_TEMPLATES } from '../shared/workflowTemplateLibrary';
 import { logger } from './logger';
 
 /** Reference data every installation needs. */
@@ -291,10 +291,12 @@ function applyDefaultScreens(db: NewsroomDatabase) {
 function seedWorkflowTemplates(db: NewsroomDatabase) {
   const firstInstall = db.getMeta('workflow_templates_seeded') !== '1';
   const expanded = db.getMeta('workflow_templates_catalog_2') !== '1';
-  if (!firstInstall && !expanded) return;
+  const expandedMaterials = db.getMeta('workflow_templates_catalog_3') !== '1';
+  if (!firstInstall && !expanded && !expandedMaterials) return;
   db.transaction(() => {
     const now = new Date().toISOString();
-    const catalogue = firstInstall && db.countCollection('workflowTemplates') === 0 ? BUILT_IN_TEMPLATES : ADDITIONAL_WORKFLOW_TEMPLATES;
+    const catalogue = firstInstall && db.countCollection('workflowTemplates') === 0 ? BUILT_IN_TEMPLATES :
+      [...(firstInstall || expanded ? ADDITIONAL_WORKFLOW_TEMPLATES : []), ...(expandedMaterials ? MATERIAL_WORKFLOW_TEMPLATES : [])];
     let position = db.positionBounds('workflowTemplates').max + 1;
     for (const template of catalogue) {
       if (db.getRow('workflowTemplates', template.id)) continue;
@@ -302,6 +304,7 @@ function seedWorkflowTemplates(db: NewsroomDatabase) {
     }
     db.setMeta('workflow_templates_seeded', '1');
     db.setMeta('workflow_templates_catalog_2', '1');
+    db.setMeta('workflow_templates_catalog_3', '1');
   });
 }
 
