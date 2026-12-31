@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { register } from 'tsx/esm/api';
@@ -7,12 +8,13 @@ import { register } from 'tsx/esm/api';
 const unregister = register();
 const { GUIDE_FIGURES } = await import('../src/content/userGuideFigures.ts');
 const { GUIDE_CHAPTERS, GUIDE_PARTS, GUIDE_TITLE } = await import('../src/content/userGuide.ts');
-const { guideEntry, guideScreenName, roleName, tourTitle } = await import('../src/shared/userGuideTools.ts');
-const { APP_VERSION } = await import('../src/shared/releaseVersion.ts');
+const { guideEntry, guideMetadata, guideScreenName, roleName, tourTitle } = await import('../src/shared/userGuideTools.ts');
+const metadata = guideMetadata();
 unregister();
 
 const root = new URL('../', import.meta.url);
 const output = new URL('public/guides/madar-user-guide-ar.pdf', root);
+const manifestOutput = new URL('public/guides/madar-user-guide-ar.json', root);
 const font = (subset, weight) => readFileSync(new URL('node_modules/@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-' + subset + '-' + weight + '-normal.woff2', root)).toString('base64');
 const brandIcon = readFileSync(new URL('public/icon-192.png', root)).toString('base64');
 const escape = (text) => String(text).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -84,8 +86,9 @@ const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-
   aside { margin: 3mm 0; padding: 2mm 4mm; border-inline-start: 1mm solid #168097; background: #edf5f7; break-inside: avoid; }
   aside.warning { background: #fff5e7; border-color: #a55710; }
 </style></head><body>
-<header class="cover"><img alt="شعار مدار" src="data:image/png;base64,${brandIcon}"><p class="brand">مدار · لوحة التحكم للمنصة · الإصدار ${escape(APP_VERSION)}</p>
+<header class="cover"><img alt="شعار مدار" src="data:image/png;base64,${brandIcon}"><p class="brand">مدار · لوحة التحكم للمنصة · الإصدار <bdi>${escape(metadata.releaseVersion)}</bdi></p>
 <h1>دليل الاستخدام</h1><p>مرجع الموظف والمشرف وفرق التحرير والإنتاج والكنترول ومديري المحطات.</p>
+<p class="route">نسخة المحتوى: <bdi>${escape(metadata.contentRevision)}</bdi> · تاريخ مراجعة المحتوى: <bdi>${escape(metadata.contentDate)}</bdi></p>
 <div class="quick"><h3>ابدأ برحلة عملك</h3><p>${link('journey-assignment', 'المهام والتكليفات')} · ${link('journey-work-log', 'سجل العمل')} · ${link('journey-news', 'الخبر والنشرة')} · ${link('journey-program', 'البرنامج والحلقة')} · ${link('journey-air', 'الاستديو والبث')} · ${link('journey-field-offline', 'الجوال دون اتصال')}</p></div>
 <p>داخل التطبيق، افتح «المساعدة ← دليل الاستخدام» للبحث وفتح الشاشات والجولات التفاعلية.</p></header>
 <nav aria-label="فهرس الدليل"><h2>المحتويات</h2><div class="toc">${toc}</div></nav>
@@ -100,7 +103,10 @@ try {
   const brokenLinks = await page.locator('a[href^="#"]').evaluateAll((links) => links.filter((link) => !document.getElementById(link.hash.slice(1))).map((link) => link.hash));
   if (brokenLinks.length) throw new Error('Broken PDF anchors: ' + brokenLinks.join(', '));
   await page.pdf({ path: fileURLToPath(output), printBackground: true, preferCSSPageSize: true, tagged: true, outline: true });
+  const sha256 = createHash('sha256').update(readFileSync(output)).digest('hex');
+  writeFileSync(manifestOutput, JSON.stringify({ ...metadata, sha256 }, null, 2) + '\n');
   console.log(fileURLToPath(output));
+  console.log(fileURLToPath(manifestOutput));
 } finally {
   await browser.close();
 }

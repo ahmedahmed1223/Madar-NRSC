@@ -1,0 +1,60 @@
+name: Guide artifact rehearsal
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/guide-artifacts.yml'
+      - 'src/content/userGuide*.ts'
+      - 'src/content/guideSharedCopy.ts'
+      - 'src/content/help.ts'
+      - 'src/shared/userGuideTools.ts'
+      - 'src/shared/releaseVersion.ts'
+      - 'public/guides/**'
+      - 'scripts/export-user-guide*.mjs'
+      - 'tests/content/guide-release.test.ts'
+      - 'package.json'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guide-artifact-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guide-artifacts:
+    # Artifact rehearsal only: no writes to GitHub, deployments or external services.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Regenerate candidate guide from its exact source
+        run: |
+          set -eu
+          node scripts/export-user-guide.mjs
+          node scripts/export-user-guide-pdf.mjs
+          npm test -- tests/content/guide-release.test.ts tests/content/userGuide.test.ts
+          mkdir -p guide-evidence
+          git rev-parse HEAD > guide-evidence/head.txt
+          node -p 'require("./package.json").version' > guide-evidence/version.txt
+          sha256sum public/guides/madar-user-guide-ar.pdf docs/USER_GUIDE.md > guide-evidence/sha256.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: madar-guide-${{ github.event.pull_request.head.sha }}
+          if-no-files-found: error
+          path: |
+            public/guides/madar-user-guide-ar.pdf
+            public/guides/madar-user-guide-ar.json
+            docs/USER_GUIDE.md
+            guide-evidence/
