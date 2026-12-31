@@ -14,6 +14,16 @@ import { exportDocument } from '../services/documents/exportDoc';
 import { useUiStyle } from '../hooks/useUiStyle';
 
 const STEP_FORMS = { one: 'خطوة واحدة', two: 'خطوتان', few: 'خطوات', many: 'خطوة' };
+const HELP_DESTINATIONS = [
+  { path: '/guide', icon: BookOpenText, primary: true, title: 'دليل الاستخدام', summary: 'الدليل الكامل للقراءة والطباعة: دليلك حسب دورك، كل شاشة وأزرارها، خطوات العمل، المصطلحات والأسئلة الشائعة.', action: 'افتح الدليل' },
+  { path: '/help/academy', icon: GraduationCap, primary: false, title: 'أكاديمية مدار', summary: 'تمارين قصيرة تناسب دورك، مع مراجعة الإجابة داخل الصفحة.', action: 'ابدأ التدريب' },
+] as const;
+function openHelpDestination(event: React.MouseEvent<HTMLAnchorElement>, path: string) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  navigateTo.emit(path);
+}
+
 
 interface HelpViewProps {
   currentUser: User;
@@ -46,6 +56,8 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
   }, [query, onlyMine, myDept]);
 
   const active = articles.find((a) => a.id === activeId) || articles[0];
+  const tours = toursFor(currentUser).map(tour => ({ id: tour.id, title: tour.title, summary: tour.summary, badge: countLabel(tour.steps.length, STEP_FORMS), setup: false }));
+  if (RbacService.hasPermission(currentUser, 'system.settings')) tours.push({ id: 'setup', title: 'الإعداد السريع للنظام', summary: 'المؤسسة، المحطات، الأقسام، الفريق، الأمان والنسخ الاحتياطي.', badge: 'إرشادي', setup: true });
 
   return (
     <div data-midone-admin="help" className="space-y-5">
@@ -85,6 +97,7 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
             <Search className="size-4" aria-hidden="true" />
             <span className="max-sm:sr-only">بحث في المساعدة</span>
           </button>
+          <a href="#help-tours-title" className="inline-flex min-h-11 items-center px-2 text-xs font-bold text-blue-700 underline-offset-2 hover:underline">الجولات</a>
           <button
             type="button"
             onClick={onOpenShortcuts}
@@ -111,165 +124,24 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
         انتقل إلى إرشادات {active.title}
       </a>}
 
-      {isClassic ? (
-        <>
-          <a
-            href="/guide"
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-              e.preventDefault();
-              navigateTo.emit('/guide');
-            }}
-            className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 rounded-lg border border-blue-200 bg-blue-50 hover:border-blue-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
-          >
-            <BookOpenText className="w-6 h-6 text-blue-700 shrink-0" aria-hidden="true" />
-            <span className="flex-1 min-w-0">
-              <span className="block text-sm font-bold text-slate-900">دليل الاستخدام</span>
-              <span className="block text-xs text-slate-700 mt-0.5">الدليل الكامل للقراءة والطباعة: دليلك حسب دورك، كل شاشة وأزرارها، خطوات العمل، المصطلحات والأسئلة الشائعة.</span>
-            </span>
-            <span className="inline-flex items-center justify-center min-h-10 px-4 rounded-lg bg-blue-600 text-white text-xs font-bold shrink-0">افتح الدليل</span>
-          </a>
-
-          <a href="/help/academy" onClick={event => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-            event.preventDefault();
-            navigateTo.emit('/help/academy');
-          }} className="flex min-h-11 items-center gap-3 rounded-lg border border-slate-200 bg-white p-4 hover:border-blue-400 focus-visible:outline-2 focus-visible:outline-blue-600">
-            <GraduationCap className="size-6 shrink-0 text-blue-700" aria-hidden="true" />
-            <span>
-              <span className="block text-sm font-bold text-slate-900">أكاديمية مدار</span>
-              <span className="block text-xs text-slate-700">تمارين قصيرة تناسب دورك، مع مراجعة الإجابة داخل الصفحة.</span>
-            </span>
-          </a>
-        </>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          <a
-            href="/guide"
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-              e.preventDefault();
-              navigateTo.emit('/guide');
-            }}
-            className="flex flex-col justify-between gap-4 rounded-2xl border border-blue-200/80 bg-blue-50/70 p-5 shadow-2xs transition-all hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-          >
-            <div className="flex items-start gap-3.5">
-              <span className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-2xs" aria-hidden="true">
-                <BookOpenText className="size-5" />
-              </span>
+      <div className={isClassic ? 'grid gap-3' : 'grid grid-cols-1 md:grid-cols-2 gap-3.5'}>
+        {HELP_DESTINATIONS.map(({ path, icon: Icon, primary, title, summary, action }) => (
+          <a key={path} href={path} onClick={event => openHelpDestination(event, path)}
+            className={`flex gap-3.5 border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${isClassic ? 'flex-wrap items-center rounded-lg p-4' : 'flex-col justify-between rounded-2xl p-5 shadow-2xs'} ${primary ? 'border-blue-200 bg-blue-50 hover:border-blue-400' : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/60'}`}>
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <span className={isClassic ? 'shrink-0 text-blue-700' : `inline-flex size-11 shrink-0 items-center justify-center rounded-xl ${primary ? 'bg-blue-600 text-white' : 'border border-blue-200/70 bg-blue-50 text-blue-700'}`} aria-hidden="true"><Icon className={isClassic ? 'size-6' : 'size-5'} /></span>
               <span className="min-w-0 flex-1">
-                <span className="block text-base font-extrabold text-slate-900">دليل الاستخدام</span>
-                <span className="block text-xs text-slate-700 mt-1 leading-relaxed">الدليل الكامل للقراءة والطباعة: دليلك حسب دورك، كل شاشة وأزرارها، خطوات العمل، المصطلحات والأسئلة الشائعة.</span>
+                <span className={isClassic ? 'block text-sm font-bold text-slate-900' : 'block text-base font-extrabold text-slate-900'}>{title}</span>
+                <span className="block text-xs text-slate-700 mt-1 leading-relaxed">{summary}</span>
               </span>
             </div>
-            <span className="inline-flex items-center gap-1.5 min-h-10 px-4 rounded-xl bg-blue-600 text-white text-xs font-bold self-start shadow-2xs">
-              <span>افتح الدليل</span>
-              <ArrowLeft className="size-3.5" aria-hidden="true" />
-            </span>
+            {(!isClassic || primary) && <span className={`inline-flex shrink-0 items-center gap-1.5 min-h-10 px-3.5 rounded-lg text-xs font-bold ${!isClassic ? 'self-start' : ''} ${primary ? 'bg-blue-600 text-white' : 'border border-slate-200 bg-slate-50 text-slate-800'}`}>
+              {action}<ArrowLeft className="size-3.5" aria-hidden="true" />
+            </span>}
           </a>
+        ))}
+      </div>
 
-          <a
-            href="/help/academy"
-            onClick={event => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-              event.preventDefault();
-              navigateTo.emit('/help/academy');
-            }}
-            className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs transition-all hover:border-blue-300 hover:bg-slate-50/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-          >
-            <div className="flex items-start gap-3.5">
-              <span className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-blue-200/70 bg-blue-50 text-blue-700" aria-hidden="true">
-                <GraduationCap className="size-5" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-base font-extrabold text-slate-900">أكاديمية مدار</span>
-                <span className="block text-xs text-slate-700 mt-1 leading-relaxed">تمارين قصيرة تناسب دورك، مع مراجعة الإجابة داخل الصفحة.</span>
-              </span>
-            </div>
-            <span className="inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 text-xs font-bold self-start">
-              <span>ابدأ التدريب</span>
-              <ArrowLeft className="size-3.5" aria-hidden="true" />
-            </span>
-          </a>
-        </div>
-      )}
-
-      <section aria-labelledby="help-tours-title" className="space-y-2.5 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-blue-600">
-        <h2 id="help-tours-title" className={isClassic ? 'text-sm font-bold text-slate-900' : 'text-base font-extrabold text-slate-900'}>جولات تفاعلية</h2>
-        <p className="text-xs text-slate-600">اختر مسار العمل. تنتقل الجولة بين الشاشات وتوضح خطواته دون تغيير البيانات. استخدم الأسهم للتنقل وEsc للإنهاء.</p>
-        <ul className={`grid sm:grid-cols-2 xl:grid-cols-3 ${isClassic ? 'gap-2' : 'gap-3'}`}>
-          {toursFor(currentUser).map((tour) => (
-            <li key={tour.id}>
-              <button
-                type="button"
-                onClick={() => tourCommand.emit(tour.id)}
-                className={isClassic
-                  ? 'w-full h-full text-start flex items-start gap-3 p-3 rounded-lg border border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50/40'
-                  : 'w-full h-full text-start flex items-start gap-3 p-4 rounded-2xl border border-slate-200/90 bg-white shadow-2xs transition-all hover:border-blue-300 hover:bg-blue-50/30'}
-              >
-                {isClassic ? (
-                  <>
-                    <PlayCircle className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" aria-hidden="true" />
-                    <span className="min-w-0">
-                      <span className="block text-sm font-bold text-slate-900">{tour.title}</span>
-                      <span className="block text-xs text-slate-600 mt-0.5">{tour.summary} · {countLabel(tour.steps.length, STEP_FORMS)}</span>
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700" aria-hidden="true">
-                      <PlayCircle className="size-4.5" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-start justify-between gap-2">
-                        <span className="text-sm font-bold text-slate-900 leading-snug">{tour.title}</span>
-                        <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-2xs font-bold tabular-nums text-slate-700 shrink-0">
-                          {countLabel(tour.steps.length, STEP_FORMS)}
-                        </span>
-                      </span>
-                      <span className="block text-xs text-slate-600 mt-1 leading-relaxed">{tour.summary}</span>
-                    </span>
-                  </>
-                )}
-              </button>
-            </li>
-          ))}
-          {RbacService.hasPermission(currentUser, 'system.settings') && (
-            <li>
-              <button
-                type="button"
-                onClick={() => setupCommand.emit('open')}
-                className={isClassic
-                  ? 'w-full h-full text-start flex items-start gap-3 p-3 rounded-lg border border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50/40'
-                  : 'w-full h-full text-start flex items-start gap-3 p-4 rounded-2xl border border-slate-200/90 bg-white shadow-2xs transition-all hover:border-blue-300 hover:bg-blue-50/30'}
-              >
-                {isClassic ? (
-                  <>
-                    <Settings2 className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" aria-hidden="true" />
-                    <span className="min-w-0">
-                      <span className="block text-sm font-bold text-slate-900">الإعداد السريع للنظام</span>
-                      <span className="block text-xs text-slate-600 mt-0.5">المؤسسة، المحطات، الأقسام، الفريق، الأمان والنسخ الاحتياطي.</span>
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700" aria-hidden="true">
-                      <Settings2 className="size-4.5" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-start justify-between gap-2">
-                        <span className="text-sm font-bold text-slate-900 leading-snug">الإعداد السريع للنظام</span>
-                        <span className="rounded-full border border-blue-200/70 bg-blue-50 px-2 py-0.5 text-2xs font-bold text-blue-700 shrink-0">إرشادي</span>
-                      </span>
-                      <span className="block text-xs text-slate-600 mt-1 leading-relaxed">المؤسسة، المحطات، الأقسام، الفريق، الأمان والنسخ الاحتياطي.</span>
-                    </span>
-                  </>
-                )}
-              </button>
-            </li>
-          )}
-        </ul>
-      </section>
 
       <div className={isClassic
         ? 'flex flex-col sm:flex-row gap-2'
@@ -320,7 +192,11 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
                 type="button"
                 onClick={() => {
                   setActiveId(a.id);
-                  document.getElementById('help-article')?.scrollIntoView({ block: 'start' });
+                  requestAnimationFrame(() => {
+                    const article = document.getElementById('help-article');
+                    article?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+                    article?.scrollIntoView({ block: 'start' });
+                  });
                 }}
                 aria-controls="help-article"
                 aria-current={active?.id === a.id ? 'page' : undefined}
@@ -344,8 +220,9 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
                 ? 'flex flex-wrap items-start justify-between gap-2'
                 : 'flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4'}>
                 <div className="min-w-0 flex-1">
-                  <h2 aria-live="polite" className="text-lg font-bold text-slate-900">{active.title}</h2>
+                  <h2 tabIndex={-1} aria-live="polite" className="text-lg font-bold text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600">{active.title}</h2>
                   <p className="text-xs text-slate-500 mt-1">{active.summary}</p>
+                   <a href={`/help/${encodeURIComponent(active.id)}`} className="no-print inline-flex min-h-10 items-center text-xs font-semibold text-blue-700 underline underline-offset-2">رابط الموضوع</a>
                   {active.departments.length > 0 && (
                     <p className="text-2xs text-slate-500 mt-1">الأقسام: {active.departments.map((id) => departmentName(id, departments)).join('، ')}</p>
                   )}
@@ -383,6 +260,29 @@ function HelpHome({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }: H
           )}
         </div>
       )}
+
+      <section aria-labelledby="help-tours-title" className="space-y-2.5 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-blue-600">
+        <h2 id="help-tours-title" className={isClassic ? 'scroll-mt-24 text-sm font-bold text-slate-900' : 'scroll-mt-24 text-base font-extrabold text-slate-900'}>جولات تفاعلية</h2>
+        <p className="text-xs text-slate-600">اختر مسار العمل. تنتقل الجولة بين الشاشات وتوضح خطواته دون تغيير البيانات. استخدم الأسهم للتنقل وEsc للإنهاء.</p>
+        <ul className={`grid sm:grid-cols-2 xl:grid-cols-3 ${isClassic ? 'gap-2' : 'gap-3'}`}>
+          {tours.map(({ id, title, summary, setup, badge }) => {
+            const Icon = setup ? Settings2 : PlayCircle;
+            return <li key={id}>
+              <button type="button" onClick={() => setup ? setupCommand.emit('open') : tourCommand.emit(id)}
+                className={`w-full h-full text-start flex items-start gap-3 border bg-white hover:border-blue-300 hover:bg-blue-50/40 ${isClassic ? 'p-3 rounded-lg border-slate-200' : 'p-4 rounded-2xl border-slate-200/90 shadow-2xs'}`}>
+                <span className={isClassic ? 'shrink-0 mt-0.5 text-blue-600' : 'inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700'} aria-hidden="true"><Icon className={isClassic ? 'size-5' : 'size-4.5'} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                    <span className="text-sm font-bold text-slate-900 leading-snug">{title}</span>
+                    {!isClassic && <span className={`rounded-full border px-2 py-0.5 text-2xs font-bold tabular-nums shrink-0 ${setup ? 'border-blue-200/70 bg-blue-50 text-blue-700' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>{badge}</span>}
+                  </span>
+                  <span className="block text-xs text-slate-600 mt-1 leading-relaxed">{summary}{isClassic && !setup && ` · ${badge}`}</span>
+                </span>
+              </button>
+            </li>;
+          })}
+        </ul>
+      </section>
     </div>
   );
 }
