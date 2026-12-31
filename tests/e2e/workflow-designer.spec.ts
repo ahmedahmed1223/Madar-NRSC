@@ -39,3 +39,34 @@ test('designer edits the canonical scoped HR policy, previews approval and guard
     expect(errors).toEqual([]);
   } finally {await close();}
 });
+
+test('designer configures a real administrative request category and opens the canonical project settings domain',async({browser})=>{
+  const {page,close}=await signIn(browser,'admin@akhbar.tv',{viewport:{width:390,height:844},serviceWorkers:'block'});
+  try {
+    const data=(await(await page.request.get('/api/v1/data')).json()).collections;
+    const row=data.users.find((r:any)=>r.id==='usr-2');
+    const result=await page.request.post('/api/v1/data/sync',{headers:{'X-NRCS-Client':'web'},data:{ops:[{
+      c:'users',id:row.id,baseV:row.v,op:'upsert',d:{...row.d,stationId:'gaza',departmentId:'administration',customPermissions:['requests.manage','requests.view']}
+    }]}});
+    expect(result.ok()).toBe(true);
+    expect((await result.json()).results[0].ok).toBe(true);
+    await page.goto('/settings');
+    await page.getByLabel('قسم الإعدادات',{exact:true}).selectOption('production');
+    const designer=page.getByRole('region',{name:'مصمم مسارات العمل'});
+    await designer.getByRole('tab',{name:'الطلبات الإدارية',exact:true}).click();
+    await designer.getByText('إعداد الفئات والمراجعين',{exact:true}).click();
+    await designer.getByLabel('اسم الفئة').fill('زيارة اجتماعية تجريبية');
+    await designer.getByLabel('المحطة',{exact:true}).selectOption('gaza');
+    await designer.getByLabel('قسم الإدارة الفعلي').selectOption('administration');
+    await designer.getByLabel('المراجع المخوّل').selectOption('usr-2');
+    await designer.getByRole('button',{name:'حفظ الفئة',exact:true}).click();
+    await expect.poll(async()=>{
+      const response=await page.request.get('/api/v1/administrative-requests/categories');
+      return (await response.json()).categories?.some((c:any)=>c.name==='زيارة اجتماعية تجريبية'&&c.reviewerId==='usr-2');
+    }).toBe(true);
+    await expect(designer.getByText('إعداد الفئات والمراجعين',{exact:true})).toBeVisible();
+    await designer.getByRole('tab',{name:'المهام والتكليفات والمشاريع'}).click();
+    await designer.getByRole('button',{name:'فتح المشاريع وإعداداتها'}).click();
+    await expect(page).toHaveURL(/\/work-projects$/);
+  }finally{await close();}
+});
