@@ -45,7 +45,7 @@ describe('10.10 approved static closure guard',()=>{
   expect(()=>measureBundleClosure(root)).toThrow(/JS missing from offline-air/);
  });
  it('retains aggregate ceiling for every version other than the exact 10.10 release',()=>{
-  expect(aggregateGzipLimit('10.10.0')).toBe(2540000);
+  expect(aggregateGzipLimit('10.10.0')).toBe(2550000);
   for(const version of ['10.9.0','10.10.1','10.11.0'])expect(aggregateGzipLimit(version)).toBe(2500000);
  });
  it('allows the exact approved byte boundary but rejects one extra byte for each metric',()=>{

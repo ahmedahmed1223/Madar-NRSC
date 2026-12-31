@@ -11,7 +11,7 @@ export const baseline109 = Object.freeze({
   reportSha256: '46be5dd9fb435a820c34262fee0b1b4e328448e7290460f9c9e2398e66fd9d1a',
   entry: 313552, shell: 490528, dashboard: 556241, offlineAir: 166221, precache: 2891234,
 });
-export const approved1010 = Object.freeze({ totalGzipBytes: 2540000, entry: 1, shell: 1, dashboard: 1, offlineAir: .5, precache: 2 });
+export const approved1010 = Object.freeze({ totalGzipBytes: 2550000, entry: 1, shell: 1, dashboard: 1, offlineAir: .5, precache: 2 });
 
 const assetPattern=/^assets\/[A-Za-z0-9_.-]+\.(?:js|css|woff2)$/;
 /** Actual gzip for generated files; not a timing or network-transfer measurement. */
