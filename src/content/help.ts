@@ -1,5 +1,5 @@
 /** In-app help: task-based guides, filterable by department. */
-import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE } from './guideSharedCopy';
+import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, DIGITAL_VERSION_GUIDE } from './guideSharedCopy';
 export interface HelpArticle {
   id: string;
   title: string;
@@ -586,7 +586,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     title: 'جدول المناوبات',
     summary: 'من المناوب في كل قسم ووردية، ولماذا يهم.',
     departments: [],
-    keywords: ['مناوبة', 'وردية', 'جدول', 'مسؤول', 'إجازة', 'تبديل', 'تغطية'],
+    keywords: ['مناوبة', 'وردية', 'جدول', 'مسؤول', 'إجازة', 'تبديل', 'تغطية', 'الموارد البشرية', 'HR', 'الأرصدة', 'سياسة الإجازات'],
     sections: [
       {
         heading: 'استخدام الجدول',
@@ -601,6 +601,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         ...ROSTER_LEAVE_GUIDE,
         ROSTER_MANAGER_GUIDE,
       ] },
+      { heading: 'الموارد البشرية (للمخوّلين)', steps: [...HR_WORKSPACE_GUIDE] },
     ],
   },
   {
@@ -818,6 +819,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
           '«اقتراح مسودة موجز» يطلب من المساعد الذكي مسودة من معلومات البطاقة وملاحظات التسليم، مع قائمة بما ينقص للتحقق. المسودة لا تُحفظ حتى تراجعها وتضغط «حفظ النص».',
         ],
       },
+      { heading: 'ربط عناصر الإنتاج والمتابعة', steps: [...RELATED_PRODUCTION_GUIDE] },
       {
         heading: 'متابعة اليوم لرئيس التحرير',
         steps: [
@@ -1267,6 +1269,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ['نطق', 'تصحيح', 'ضيف', 'اختبار فني', 'أوفلاين'],
     sections: [
       { heading: 'متابعة الضيف', steps: ['داخل الضيوف والحجز حدد مسؤول التواصل وموعد الاختبار الفني ونتيجته وملاحظته، ثم احفظ المتابعة وانتظر تأكيد الخادم.', 'التنبيهات الفنية إرشادية ولا تضيف مانع بث جديداً. يبقى النص عند رفض الحفظ لتصحيحه وإعادة المحاولة.'] },
+      { heading: 'حزمة النشر الرقمي واعتماد النسخة', steps: [DIGITAL_VERSION_GUIDE] },
       { heading: 'مراجع النطق', steps: ['يدير المسؤول قاموس النطق من إعدادات الأخبار والتحرير. يمكن البحث وإضافة النطق المكتوب أو تعطيله.', 'المراجع الظاهرة في المحرر والملقن اقتراحات قراءة؛ لا تستبدل كلمات النص. نسخة الأوفلاين تضم لقطة المراجع وقت التجهيز، وليست آخر قاموس الخادم.'] },
       { heading: 'سجل التصحيحات', steps: ['احفظ الخبر أولاً، ثم راجع النسخة الحالية وسجل السبب والملخص. التسجيل ثابت ولا يحذف ولا يعدل؛ اربط تصحيحاً جديداً بالقديم عند الحاجة.', 'عند تعارض النسخة تبقى المدخلات، وتلزم مراجعة النسخة الحالية قبل إعادة التسجيل.', 'التصحيح لا يغير اعتماد الخبر أو نص الفقرة المنسوخ تلقائياً. يراجع مسؤول الحلقة أو النشرة التنبيه، ويحدث نسخة الهواء عمداً. قد لا يتوفر النص التاريخي بعد انتهاء مدة الاحتفاظ.'] },
     ],

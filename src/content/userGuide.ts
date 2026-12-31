@@ -10,7 +10,7 @@
  * how-tos, the glossary, and questions and troubleshooting.
  */
 import type { UserRole } from '../types';
-import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE } from './guideSharedCopy';
+import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, DIGITAL_VERSION_GUIDE } from './guideSharedCopy';
 
 export type GuideBlock =
   | { kind: 'p'; text: string }
@@ -561,6 +561,7 @@ const SCREENS_WORK: GuideChapter = {
         'من تقرير المحدد، صفِّ السجلات حسب الفترة والمحطة والقسم والنوع وصدّرها إلى Excel. تظهر السجلات التي تملك صلاحية الاطلاع عليها.',
       ),
       p('من «التقارير ← تقرير استخدام المحددات» راجع السجلات المرتبطة ضمن صلاحياتك. صفِّ حسب الفترة والمحطة والقسم والتصنيف ونوع السجل، وافتح المحدد من جدول النتائج. تُحسب السجلات مرة واحدة في المؤشرات الإجمالية، ويمكن تنزيل كل النتائج المصفاة بصيغة Excel.'),
+      list(...RELATED_PRODUCTION_GUIDE),
       screen('work-focus'),
     ], 'محددات أولويات يومية موضوع تغطية متابعات نطاق المحطة'),
     entry('screen-work-log', 'سجل العمل', [], ['work-log', 'work-log-settings', 'work-log-reports'], [
@@ -927,6 +928,8 @@ const SCREENS_RESOURCES: GuideChapter = {
         'تعرض قوائم الإسناد الساعات المقررة وحالة الدوام، ويظل الموظف خارج الدوام متاحًا للإسناد وفق صلاحياتك.',
       ),
       p(ROSTER_MANAGER_GUIDE),
+      sub('الموارد البشرية (للمخوّلين)'),
+      steps(...HR_WORKSPACE_GUIDE),
       p('من تبويب «تسليم الوردية» احفظ مسودة خاصة بالملاحظات والمراجع، ثم راجع القسم والوردية المستلمة قبل النشر. يفتح الزميل المنشور من إشعاره أو من قائمة ما ينتظر استلامه، ثم يضغط «تأكيد الاستلام».'),
       p('إذا كانت المهمة متاحة لقسم أو محطة، استخدم «استلام المهمة» لإسنادها إليك. يعرض صف المهمة أي تأكيد استلام أو تسليم سابق يلزم قبل «بدء العمل». يتبيّن قرب زر الحفظ هل حُفظ التغيير على هذا الجهاز أم أكّد الخادم الحفظ.'),
       screen('roster'),
@@ -1812,6 +1815,7 @@ const HOWTO_44: GuideChapter = {
       steps(
         'افتح «النشر الرقمي ودليل الأسلوب» في محرر الخبر، ثم «حزمة النشر». املأ النصوص من الخبر أو اكتبها يدوياً. راقب عدّاد X وTelegram وأضف الوسم المفضّل عند الحاجة. أدخل فصول YouTube بوقت وعنوان لكل سطر، بدءاً من 00:00.',
         'اضغط «حفظ الحزمة». بعد اعتماد الخبر تحريرياً، يختار صاحب صلاحية الاعتماد «اعتماد الحزمة». يتاح بعدها نسخ النصوص أو «تنزيل حزمة النشر». تتطلب التعديلات على نص الخبر أو الحزمة اعتماداً جديداً.',
+        DIGITAL_VERSION_GUIDE,
         'افتح تبويب «دليل الأسلوب». راجع العبارات المسطّرة واضغط «استبدال» لتطبيق الاقتراح. يضبط المدير العبارات وبدائلها وصيغ الأرقام والتواريخ والعملات والوسوم من «الإعدادات ← الأخبار والتحرير».',
       ),
     ], 'X Telegram YouTube Instagram Reels وسوم أسلوب أرقام تواريخ عملات'),
