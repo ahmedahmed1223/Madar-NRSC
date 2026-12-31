@@ -1,6 +1,6 @@
 import { UserNameSelect } from '../components/common/UserNameSelect';
 import { GregorianDateField } from '../components/common/GregorianDateReadback';
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
 	CollectionCompletenessNotice,
 	useCompleteCollections,
@@ -8,6 +8,7 @@ import {
 import { useLiveData } from "../hooks/useLiveData";
 import { apiService } from "../services/api";
 import { dataStore } from "../services/dataStore";
+import { apiFetch } from "../services/http";
 import { RbacService } from "../services/rbacService";
 import { assignedWorkOnly } from "../shared/assignedWork";
 import { assignmentScope } from "../shared/assignmentScope";
@@ -38,6 +39,7 @@ import type { User } from "../types";
 const field =
 	"min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 const button = `${field} font-semibold hover:bg-slate-50 disabled:opacity-50`;
+const subscribeScope = (notify: () => void) => dataStore.subscribe(() => notify());
 export function WorkCalendarView({
 	currentUser,
 	onNavigate,
@@ -85,8 +87,13 @@ export function WorkCalendarView({
 	const [newAssignee, setNewAssignee] = useState(currentUser.id);
 	const [dragged, setDragged] = useState<string | null>(null);
 	const [feedback, setFeedback] = useState("");
-	const canOpen = (nav: WorkCalendarKind) =>
-		RbacService.canOpenScreen(currentUser, nav);
+	const [editorialOn, setEditorialOn] = useState(false);
+	const [editorialReload, setEditorialReload] = useState(0);
+	const [editorial, setEditorial] = useState<{ key: string; events: WorkCalendarEvent[]; complete: boolean; error?: string }>();
+	const scopeStamp = useSyncExternalStore(subscribeScope, () => dataStore.foregroundScope(currentUser.id), () => null);
+	const maySeeEditorial = !assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission)) &&
+		['episodes', 'bulletins', 'diary'].some(nav => RbacService.canOpenScreen(currentUser, nav));
+	const canOpen = (nav: WorkCalendarKind) => nav === 'editorial' ? maySeeEditorial && editorialOn : RbacService.canOpenScreen(currentUser, nav);
 	const completeness = useCompleteCollections([
 		...(canOpen("tasks") ? ["tasks" as const] : []),
 		...(canOpen("cards") ? ["productionCards" as const] : []),
@@ -133,6 +140,28 @@ export function WorkCalendarView({
 		? newAssignee
 		: "";
 	const days = workCalendarDays(day, mode === "agenda" ? "week" : mode);
+	const calendarScope = departmentScope ? scope : 'personal';
+	const editorialQuery = new URLSearchParams({ from: days[0], to: days[days.length - 1], scope: calendarScope,
+		...(calendarScope === 'department' && { department }) }).toString();
+	const editorialKey = JSON.stringify([scopeStamp, editorialQuery, editorialReload]);
+	const currentEditorial = editorial?.key === editorialKey ? editorial : undefined;
+	useEffect(() => {
+		setEditorial(undefined);
+		if (!editorialOn || !maySeeEditorial || !scopeStamp || calendarScope === 'department' && !department) return;
+		const controller = new AbortController();
+		const valid = () => !controller.signal.aborted && dataStore.foregroundScope(currentUser.id) === scopeStamp;
+		void apiFetch<{ events: WorkCalendarEvent[]; complete: boolean; scope: { userId: string; dbId: string } }>(
+			'/api/v1/work-focus/production-calendar?' + editorialQuery, { signal: controller.signal, cache: 'no-store' })
+			.then(result => { if (valid() && result.scope.userId === currentUser.id && dataStore.workspaceDatabase(currentUser.id) === result.scope.dbId)
+				setEditorial({ key: editorialKey, events: result.events, complete: result.complete }); })
+			.catch(() => { if (valid()) setEditorial({ key: editorialKey, events: [], complete: false, error: 'تعذّر قراءة التخطيط التحريري ضمن النطاق الحالي.' }); });
+		const off = dataStore.subscribe(event => {
+			if (event.type === 'storage-warning' || event.type === 'data-changed' && event.collections.some(name => ['users', 'roles', 'settings', 'episodes', 'bulletins', 'diary'].includes(name))) {
+				controller.abort(); setEditorial({ key: editorialKey, events: [], complete: false, error: 'تغيّرت بيانات التخطيط؛ حدّث العرض.' });
+			}
+		});
+		return () => { off(); controller.abort(); };
+	}, [editorialOn, maySeeEditorial, editorialKey, currentUser.id]);
 	const data = {
 		users,
 		tasks: canOpen("tasks") ? apiService.getTasks() : [],
@@ -148,7 +177,7 @@ export function WorkCalendarView({
 				: [],
 		bookings: canOpen("bookings") ? apiService.getBookings() : [],
 	};
-	const allEvents = buildWorkCalendar(data, {
+	const ownEvents = buildWorkCalendar(data, {
 		userId: currentUser.id,
 		assignedOnly,
 		canOpen,
@@ -156,6 +185,7 @@ export function WorkCalendarView({
 		departmentId: department,
 		timezone,
 	});
+	const allEvents = [...ownEvents, ...(editorialOn && maySeeEditorial ? currentEditorial?.events ?? [] : [])].sort((a,b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
 	const visible = allEvents.filter(
 		(e) =>
 			(!kind || e.kind === kind) &&
@@ -185,7 +215,7 @@ export function WorkCalendarView({
 	];
 	const overdue = visible.filter(
 		(e) =>
-			!e.completed &&
+			e.kind !== 'editorial' && !e.completed &&
 			(e.allDay ? e.start < today : Date.parse(e.end || e.start) < Date.now()),
 	).length;
 	const save = async (event: FormEvent) => {
@@ -334,6 +364,10 @@ export function WorkCalendarView({
 					</p>
 				</div>
 				<div className="workspace-actions flex flex-wrap items-center gap-2">
+					{maySeeEditorial && <button type="button" className={button + ' aria-pressed:border-blue-500 aria-pressed:bg-blue-50'}
+						aria-pressed={editorialOn} onClick={() => { if (editorialOn && kind === 'editorial') setKind(''); setEditorialOn(value => !value); }}>
+						التخطيط التحريري
+					</button>}
 					{(canOpen("personal-tasks") || canCreateTask) && (
 						<button
 							type="button"
@@ -506,6 +540,10 @@ export function WorkCalendarView({
 					onChange={(e) => setQuery(e.target.value)}
 				/>
 			</div>
+			{editorialOn && maySeeEditorial && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
+				<span>{!scopeStamp ? 'التخطيط التحريري يتطلب اتصالًا بالخادم.' : currentEditorial?.error || (!currentEditorial ? 'جارٍ قراءة مواعيد التخطيط…' : currentEditorial.complete ? 'مواعيد تحريرية مخططة؛ لا تُحتسب كإنجازات أو ساعات عمل.' : 'العرض التحريري جزئي؛ لا يمثل جميع المواعيد.')}</span>
+				<button type="button" className={button} disabled={!scopeStamp} onClick={() => setEditorialReload(n => n+1)}>تحديث التخطيط</button>
+			</div>}
 			<p
 				role="status"
 				className="flex flex-wrap gap-1 text-sm tabular-nums text-slate-600"
@@ -678,7 +716,7 @@ function CalendarDay({
 	onDrop: (day: string) => void;
 	onChoose: (day: string) => void;
 }) {
-	const open = events.filter((event) => !event.completed && event.kind !== 'roster').length;
+	const open = events.filter((event) => !event.completed && event.kind !== 'roster' && event.kind !== 'editorial').length;
 	const load = dayWorkload(events, day, timezone);
 	const heat =
 		(load.percent ?? 0) > 100
@@ -770,7 +808,7 @@ function CalendarEventButton({
 					: event.kind === "bookings"
 						? BOOKING_STATUSES.find((s) => s.id === event.status)?.name ||
 							event.status
-						: statusLabel(event.status, "task");
+						: event.kind === "editorial" ? (event.completed ? "مغلق في المصدر" : "موعد مخطط") : statusLabel(event.status, "task");
 	return (
 		<button
 			type="button"

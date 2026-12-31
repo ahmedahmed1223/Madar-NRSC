@@ -15,7 +15,8 @@ export type WorkCalendarKind =
 	| "cards"
 	| "requests"
 	| "roster"
-	| "bookings";
+	| "bookings"
+	| "editorial";
 export interface WorkCalendarEvent {
 	estimateMinutes?: number;
 	id: string;
@@ -83,6 +84,7 @@ export const WORK_CALENDAR_LABELS: Record<WorkCalendarKind, string> = {
 	requests: "طلبات",
 	roster: "مناوبات",
 	bookings: "حجوزات",
+	editorial: "التخطيط التحريري",
 };
 const done = (status: string) =>
 	["DONE", "COMPLETED", "CLOSED", "CANCELLED", "REJECTED", "SKIPPED"].includes(

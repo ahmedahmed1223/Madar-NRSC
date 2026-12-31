@@ -11,10 +11,11 @@ import { RbacService } from '../services/rbacService';
 import { arabicDate, localDateString } from '../shared/dates';
 import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
-import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_RECORD_LABELS, workFocusLinkTotals, type WorkFocus, type WorkFocusDetail, type WorkFocusDraft, type WorkFocusLink, type WorkFocusList } from '../shared/workFocus';
+import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_RECORD_LABELS, WORK_FOCUS_STAGE_LABELS, workFocusStage, workFocusLinkTotals, type WorkFocus, type WorkFocusDetail, type WorkFocusDraft, type WorkFocusLink, type WorkFocusList } from '../shared/workFocus';
 import { ArchiveAttachments } from '../components/archive/MediaArchive';
 import { WorkFocusCategories } from '../components/workFocus/WorkFocusCategories';
 import { WorkFocusForm } from '../components/workFocus/WorkFocusForm';
+import { RelatedProductionPanel } from '../components/common/RelatedProductionPanel';
 
 const endpoint = '/api/v1/work-focus';
 const location = (id?: string) => id ? '/work-focus/' + encodeURIComponent(id) : '/work-focus';
@@ -24,7 +25,7 @@ const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-
 const panel = 'min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5';
 const stateNames = { OPEN: 'مفتوح', CLOSED: 'مغلق', ARCHIVED: 'مؤرشف' };
 const buckets = { daily: 'اليومية', ongoing: 'الجارية', archive: 'الأرشيف' };
-const groups = { kind: 'حسب النوع', date: 'حسب التاريخ', department: 'حسب القسم', station: 'حسب المحطة' };
+const groups = { kind: 'حسب النوع', date: 'حسب التاريخ', department: 'حسب القسم', station: 'حسب المحطة', stage: 'لوحة مراحل العمل' };
 type Bucket = keyof typeof buckets;
 type Group = keyof typeof groups;
 type Navigate = (path: string) => void;
@@ -388,6 +389,7 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
   const [to, setTo] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [related, setRelated] = useState<string>();
   const invalidDates = !!(from && to && from > to);
   const matching = detail.links.filter(link => {
     const date = rowDate(link);
@@ -401,6 +403,7 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
   const progress = linked > 0 ? Math.min(100, Math.round(completed / linked * 100)) : 0;
   const groupKey = (link: WorkFocusLink): string => {
     if (group === 'kind') return WORK_FOCUS_RECORD_LABELS[link.kind];
+    if (group === 'stage') return WORK_FOCUS_STAGE_LABELS[workFocusStage(link)];
     if (group === 'date') return rowDate(link) || 'بدون تاريخ';
     if (group === 'station') return scopeName(link.stationId, catalog.stations);
     return scopeName(link.departmentId, catalog.departments);
@@ -460,12 +463,17 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
     </div>
     {invalidDates ? <p role="alert" className="text-sm text-rose-800">اختر تاريخ نهاية يوافق تاريخ البداية أو يليه.</p> :
       rowsByGroup.size === 0 && <p className="text-sm text-slate-600">لا توجد سجلات مطابقة.</p>}
-    {[...rowsByGroup.entries()].sort(([a], [b]) => group === 'date' ? b.localeCompare(a) : a.localeCompare(b, 'ar')).map(([label, links]) =>
-      <div key={label} className="rounded-xl border border-slate-200">
+    {group === 'stage' && <p className="text-xs text-slate-600">المراحل من حالات السجلات المرتبطة؛ لا تثبت البث أو التسليم. استخدم فتح السجل لإجراء التغيير بصلاحياته الأصلية.</p>}
+    <div className={group === 'stage' ? "grid min-w-0 items-start gap-3 lg:grid-cols-2 2xl:grid-cols-3" : "space-y-4"}>
+    {(group === 'stage'
+      ? Object.values(WORK_FOCUS_STAGE_LABELS).map(label => [label, rowsByGroup.get(label) ?? []] as const)
+      : [...rowsByGroup.entries()].sort(([a], [b]) => group === 'date' ? b.localeCompare(a) : a.localeCompare(b, 'ar'))).map(([label, links]) =>
+      <div key={label} className="min-w-0 rounded-xl border border-slate-200">
         <div className="flex items-center gap-2 bg-slate-50 px-3 py-2">
           <h3 className="break-words text-sm font-bold">{group === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(label) ? arabicDate(label) : label}</h3>
           <span className="rounded-lg bg-white px-2 py-0.5 text-xs text-slate-600">{links.length}</span>
         </div>
+        {!links.length && <p className="px-3 py-4 text-xs text-slate-600">لا توجد سجلات في هذه المرحلة.</p>}
         <ul className="divide-y divide-slate-100">
           {links.map(link => <li key={link.kind + ':' + link.recordId} className="px-3 py-2">
             <InternalLink path={localLink(link)} navigate={navigate} className="inline-flex min-h-11 min-w-0 max-w-full items-center break-words font-semibold text-blue-800 hover:underline">{link.title}</InternalLink>
@@ -476,8 +484,15 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
               {link.departmentId && <span>{scopeName(link.departmentId, catalog.departments)}</span>}
               {link.inherited && <span>ارتباط موروث</span>}
             </div>
+            <button type="button" aria-expanded={related === link.kind + ':' + link.recordId}
+              className="min-h-11 text-sm font-semibold text-blue-800 hover:underline"
+              onClick={() => setRelated(old => old === link.kind + ':' + link.recordId ? undefined : link.kind + ':' + link.recordId)}>
+              {related === link.kind + ':' + link.recordId ? 'إخفاء عناصر الإنتاج' : 'عرض عناصر الإنتاج'}
+            </button>
+            {related === link.kind + ':' + link.recordId && <RelatedProductionPanel source={{ kind: link.kind, id: link.recordId }} initiallyOpen />}
           </li>)}
         </ul>
       </div>)}
+    </div>
   </section>;
 }

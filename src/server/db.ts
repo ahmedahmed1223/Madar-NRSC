@@ -962,6 +962,22 @@ export class NewsroomDatabase {
     return rows.map(row => row.id);
   }
 
+  /** Small date-bounded planning read, no new indexes or writes. Time-box native PG reads. */
+  async editorialCalendarRows(collection: 'episodes' | 'bulletins' | 'diary', first: string, last: string, limit: number): Promise<EntityRow[]> {
+    const day = collection === 'episodes' ? "json_extract(data, '$.broadcastDate')" : "json_extract(data, '$.date')";
+    const recording = "json_extract(data, '$.recordingDate')";
+    const values: (string | number)[] = [collection, first, last];
+    const alternate = collection === 'episodes' ? ` OR (${recording} >= ? AND ${recording} <= ?)` : '';
+    if (alternate) values.push(first, last);
+    values.push(Math.max(1, Math.min(201, limit)));
+    const sql = `SELECT * FROM entities WHERE collection = ? AND deleted = 0 AND ((${day} >= ? AND ${day} <= ?)${alternate})
+      ORDER BY position, id LIMIT ?`;
+    const rows = this.engine === 'postgresql'
+      ? await this.readSnapshot(session => session.all<RawEntityRow>(sql, ...values), 400)
+      : this.db.prepare(sql).all(...values) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   listBroadcastDates(collection: 'episodes' | 'bulletins', first: string, last: string): EntityRow[] {
     const day = collection === 'episodes' ? "json_extract(data, '$.broadcastDate')" : "json_extract(data, '$.date')";
     const rows = this.db.prepare(`SELECT * FROM entities

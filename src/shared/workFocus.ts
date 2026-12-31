@@ -58,6 +58,24 @@ export type WorkFocusLink = {
   inherited?: boolean;
 };
 
+export const WORK_FOCUS_STAGE_LABELS = {
+  active: 'قيد الإعداد والتنفيذ', review: 'بانتظار المراجعة', approved: 'معتمدة أو جاهزة',
+  blocked: 'متوقفة أو معادة', complete: 'مكتملة في النظام', archived: 'أرشيف أو ملغاة', unknown: 'حالة أخرى',
+} as const;
+export type WorkFocusStage = keyof typeof WORK_FOCUS_STAGE_LABELS;
+/** A view of the source state, not an inferred broadcast or delivery receipt. */
+export function workFocusStage(link: Pick<WorkFocusLink, 'kind' | 'status'>): WorkFocusStage {
+  const state = link.status?.toUpperCase() ?? '';
+  if (['COMPLETED', 'DONE', 'CLOSED', 'PUBLISHED', 'BROADCASTED'].includes(state) ||
+    link.kind === 'workLogEntries' && ['APPROVED', 'RECORDED'].includes(state)) return 'complete';
+  if (['ARCHIVED', 'CANCELLED', 'CANCELED', 'UNPUBLISHED'].includes(state)) return 'archived';
+  if (['BLOCKED', 'REJECTED', 'NEEDS_REVISION', 'HIATUS'].includes(state)) return 'blocked';
+  if (['IN_REVIEW', 'UNDER_REVIEW', 'PENDING_REVIEW', 'PENDING_APPROVAL'].includes(state)) return 'review';
+  if (['APPROVED', 'SCHEDULED', 'READY', 'READY_FOR_BROADCAST'].includes(state)) return 'approved';
+  if (['DRAFT', 'TODO', 'IN_PROGRESS', 'PLANNING', 'IN_PREPARATION', 'PREPARING', 'RECORDING', 'RECORDED', 'EDITING', 'ACTIVE', 'OPEN', 'ON_AIR', 'PENDING'].includes(state)) return 'active';
+  return 'unknown';
+}
+
 export type WorkFocusDetail = {
   canExportWorkLog?: boolean;
   focus: WorkFocus;

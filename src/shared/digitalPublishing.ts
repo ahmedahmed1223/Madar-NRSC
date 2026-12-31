@@ -12,10 +12,24 @@ export const DIGITAL_FIELDS = [
 
 export type DigitalCopyField = typeof DIGITAL_FIELDS[number]['key'];
 export type DigitalCopy = Record<DigitalCopyField, string>;
+/** YouTube's title, description and chapters are one independently approved output. */
+export const DIGITAL_OUTPUT_FIELDS = { x: ['x'], telegram: ['telegram'], youtube: ['youtubeTitle', 'youtubeDescription', 'youtubeChapters'],
+  instagram: ['instagram'], reels: ['reels'] } as const satisfies Record<string, readonly DigitalCopyField[]>;
+export type DigitalOutput = keyof typeof DIGITAL_OUTPUT_FIELDS;
+export type DigitalOutputApproval = { by: string; at: string; version: number };
+export const digitalOutputFor = (field: DigitalCopyField): DigitalOutput => field.startsWith('youtube') ? 'youtube' : field as DigitalOutput;
+export function digitalOutputVersion(pkg: DigitalPublishingPackage | undefined, output: DigitalOutput) {
+  const version = pkg?.outputVersions?.[output];
+  return Number.isSafeInteger(version) && version! > 0 ? version! : (pkg && DIGITAL_OUTPUT_FIELDS[output].some(key => typeof pkg[key] === 'string' && pkg[key].trim()) ? 1 : undefined);
+}
+
 type CopyOrigin = { at: string; terms: string[]; numbers?: string[] };
 export type DigitalPublishingPackage = DigitalCopy & {
   origins?: Partial<Record<DigitalCopyField, CopyOrigin>>;
   approval?: { by: string; at: string };
+  outputVersions?: Partial<Record<DigitalOutput, number>>;
+  outputApprovals?: Partial<Record<DigitalOutput, DigitalOutputApproval>>;
+  requestOutputApproval?: { output: DigitalOutput; expectedVersion: number };
   /** Transient request stripped by the server before writing. */
   requestApproval?: true;
 };
@@ -54,6 +68,13 @@ export function digitalPackageError(value: unknown): string | null {
     if (text !== undefined && (typeof text !== 'string' || digitalLength(text) > limit)) return `${label} يصل إلى ${limit} حرفاً`;
   }
   if (record.requestApproval !== undefined && record.requestApproval !== true) return 'طلب اعتماد حزمة النشر غير صالح';
+  if (record.requestOutputApproval !== undefined) {
+    const request = record.requestOutputApproval as { output?: unknown; expectedVersion?: unknown } | null;
+    if (!request || typeof request !== 'object' || typeof request.output !== 'string' || !Object.hasOwn(DIGITAL_OUTPUT_FIELDS, request.output) ||
+      !Number.isSafeInteger(request.expectedVersion) || Number(request.expectedVersion) <= 0 || record.requestApproval)
+      return 'طلب اعتماد المخرج غير صالح';
+  }
+
   return typeof record.youtubeChapters === 'string' ? chaptersError(record.youtubeChapters) : null;
 }
 
@@ -94,20 +115,50 @@ export function prepareDigitalPackage(
   const incoming = after.digitalPackage ?? previous;
   if (incoming === undefined) return {};
   const value: DigitalPublishingPackage = digitalCopyOf(incoming);
+  const outputRequest = incoming.requestOutputApproval;
   const source = digitalSource([after.title, after.shortTitle, after.summary, after.content].join(' '));
   const legacy = previous && !previous.origins && before
     ? digitalSource([before.title, before.shortTitle, before.summary, before.content].join(' ')) : undefined;
   for (const { key } of DIGITAL_FIELDS) {
     if (!value[key]) continue;
     const original = previous?.origins?.[key];
-    const retain = !incoming.requestApproval && previous?.[key] === value[key] && original;
+    const confirming = incoming.requestApproval || outputRequest?.output === digitalOutputFor(key);
+    const retain = !confirming && previous?.[key] === value[key] && original;
     value.origins ??= {};
-    const previousCopy = legacy && !incoming.requestApproval && previous?.[key] === value[key];
+    const previousCopy = legacy && !confirming && previous?.[key] === value[key];
     const base = previousCopy ? legacy : source;
     value.origins[key] = retain || { at: (previousCopy ? before?.updatedAt : after.updatedAt) || actor.now,
       terms: [...digitalTerms(value[key])].filter(term => base.terms.has(term)), numbers: base.numbers };
   }
   const sourceChanged = !before || sourceFields.some(key => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null));
+  const copyChanged = DIGITAL_FIELDS.some(({ key }) => value[key] !== (previous?.[key] || ''));
+  for (const output of Object.keys(DIGITAL_OUTPUT_FIELDS) as DigitalOutput[]) {
+    const fields: readonly DigitalCopyField[] = DIGITAL_OUTPUT_FIELDS[output];
+    const old = digitalOutputVersion(previous, output);
+    const nonempty = fields.some(key => value[key].trim());
+    if (old === undefined && !nonempty) continue;
+    const changed = sourceChanged || fields.some(key => value[key] !== (previous?.[key] || ''));
+    const version = old === undefined ? 1 : changed ? old + 1 : old;
+    value.outputVersions ??= {};
+    value.outputVersions[output] = version;
+    const saved = previous?.outputApprovals?.[output];
+    if (saved && saved.version === version && !changed && nonempty && !after.deletedAt && digitalApprovalStatus(after.status)) {
+      value.outputApprovals ??= {};
+      value.outputApprovals[output] = saved;
+    }
+  }
+  if (outputRequest) {
+    const { output, expectedVersion } = outputRequest;
+    if (!actor.canApprove) return { error: 'اعتماد المخرج لمن يملك صلاحية اعتماد الأخبار' };
+    if (sourceChanged || copyChanged || !digitalApprovalStatus(before?.status) || !digitalApprovalStatus(after.status) || after.deletedAt)
+      return { error: 'احفظ نسخة الخبر والحزمة أولاً قبل اعتماد المخرج' };
+    const version = value.outputVersions?.[output];
+    if (!version || expectedVersion !== version || !DIGITAL_OUTPUT_FIELDS[output].some(key => value[key].trim()))
+      return { error: 'تغيّرت نسخة المخرج أو أصبح فارغاً؛ أعد فتح الحزمة' };
+    value.outputApprovals ??= {};
+    // Only this output is stamped. It is a copy approval, not a delivery receipt.
+    value.outputApprovals[output] = value.outputApprovals[output] ?? { by: actor.id, at: actor.now, version };
+  }
   if (incoming.requestApproval) {
     if (!actor.canApprove) return { error: 'اعتماد حزمة النشر لمن يملك صلاحية اعتماد الأخبار' };
     if (sourceChanged || !digitalApprovalStatus(before?.status) || !digitalApprovalStatus(after.status) || after.deletedAt) {

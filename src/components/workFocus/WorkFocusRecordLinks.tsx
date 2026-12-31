@@ -4,11 +4,13 @@ import { confirmDialog } from '../../services/dialogs';
 import { apiFetch } from '../../services/http';
 import { linkConfirmedWorkFocus, unlinkWorkFocus, workFocusRecordPath } from '../../services/workFocus';
 import type { WorkFocusRecordKind, WorkFocusRecordLinks as LinkData } from '../../shared/workFocus';
+import { RelatedProductionPanel } from '../common/RelatedProductionPanel';
 
 const button = 'inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50';
 
 export function WorkFocusRecordLinks({ kind, recordId }: { kind: WorkFocusRecordKind; recordId?: string }) {
-  return recordId ? <RecordLinks key={kind + ':' + recordId} kind={kind} recordId={recordId} /> : null;
+  return recordId ? <div className="min-w-0 space-y-2"><RecordLinks key={kind + ':' + recordId} kind={kind} recordId={recordId} />
+    <RelatedProductionPanel source={{ kind, id: recordId }} /></div> : null;
 }
 
 function RecordLinks({ kind, recordId }: { kind: WorkFocusRecordKind; recordId: string }) {

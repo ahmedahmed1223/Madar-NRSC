@@ -16,6 +16,8 @@ import { moduleAllowed, requireModule } from './moduleAccess';
 import type { AuthContext } from './auth';
 import { canRead } from './policy';
 import type { NewsroomDatabase } from './db';
+import { validProductionRef } from '../shared/productionRelations';
+import { readProductionRelations, readProductionCalendar, validProductionCalendarRange } from './productionRelations';
 
 const id = z.string().trim().min(1).max(160);
 const ids = z.array(id).max(100).refine(values => new Set(values).size === values.length);
@@ -219,6 +221,24 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
       return next;
     });
     res.json(identified(focus));
+  });
+  router.get('/production-calendar', async (req, res) => {
+    const q = z.object({ from: z.string(), to: z.string(), scope: z.enum(['personal', 'department']), department: id.optional() }).strict().safeParse(req.query);
+    if (!q.success || !validProductionCalendarRange(q.data.from, q.data.to)) return fail(400, 'فترة التقويم غير صالحة أو تتجاوز ستة أسابيع');
+    const result = await readProductionCalendar(db, req.auth!, q.data);
+    if (result.kind === 'denied') return fail(403, 'التقويم خارج نطاق صلاحياتك');
+    if (result.kind === 'stale') return fail(409, 'تغيّرت البيانات؛ أعد تحميل التقويم');
+    res.json(result.data);
+  });
+  router.get('/records/:kind/:id/production', (req, res) => {
+    const target = validProductionRef(req.params.kind, req.params.id);
+    const cursor = req.query.cursor;
+    if (!target || (cursor !== undefined && typeof cursor !== 'string') || Object.keys(req.query).some(key => key !== 'cursor'))
+      return fail(400, 'نوع السجل أو مؤشر الصفحة غير صالح');
+    const result = readProductionRelations(db, req.auth!, target, typeof cursor === 'string' ? cursor : undefined);
+    if (result.kind === 'missing') return fail(404, 'السجل غير متاح');
+    if (result.kind === 'stale') return fail(409, 'تغيّرت البيانات؛ أعد فتح العناصر المرتبطة');
+    res.json(result.data);
   });
   router.get('/records/:kind/:id', (req, res) => {
     res.json(request(req.auth!).forRecord(targetOf({ kind: req.params.kind, recordId: req.params.id })));
