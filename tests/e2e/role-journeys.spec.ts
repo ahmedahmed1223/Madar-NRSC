@@ -20,7 +20,7 @@ const fullMatrix = process.env.MADAR_UX_SWEEP === 'full';
 for (const journey of journeys) {
   test(`${journey.role}: signs in and follows the core read-only journey`, async ({ browser }, info) => {
     const { page, errors, close } = await signIn(browser, journey.email);
-    const matrix: Array<{ screen: string; theme: string; width: number; overflow: number; rtl: boolean }> = [];
+    const matrix: Array<{ screen: string; theme: string; width: number; overflow: number; rtl: boolean; actualTheme: string }> = [];
     for (const screen of journey.screens) {
       await openNav(page, screen);
       await expect(page.locator('main h1').first()).toBeVisible();
@@ -38,7 +38,7 @@ for (const journey of journeys) {
               await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
               const doc = document.documentElement;
               return { overflow: Math.ceil(Math.max(0, doc.scrollWidth - doc.clientWidth, main.scrollWidth - main.clientWidth)),
-                rtl: getComputedStyle(main).direction === 'rtl' };
+                rtl: getComputedStyle(main).direction === 'rtl', actualTheme: doc.classList.contains('dark') ? 'dark' : 'light' };
             });
             matrix.push({ screen, theme, width, ...result });
           }
@@ -59,7 +59,7 @@ for (const journey of journeys) {
       await expect(page.locator('aside nav button', { hasText: 'الإعدادات' })).toHaveCount(0);
     }
     expect(errors).toEqual([]);
-    if (fullMatrix) expect(matrix.filter(item => item.overflow > 2 || !item.rtl)).toEqual([]);
+    if (fullMatrix) expect(matrix.filter(item => item.overflow > 2 || !item.rtl || item.theme !== item.actualTheme)).toEqual([]);
     await close();
   });
 }
