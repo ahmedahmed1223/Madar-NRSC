@@ -5,7 +5,7 @@ import { GUIDE_CHAPTERS, GUIDE_PARTS, GUIDE_TITLE } from '../../src/content/user
 import { GUIDE_FIGURES } from '../../src/content/userGuideFigures';
 import { APP_VERSION } from '../../src/shared/releaseVersion';
 import { guideLabel } from '../../src/shared/verificationLabels';
-import { guideMetadata, guideToMarkdown, searchGuide } from '../../src/shared/userGuideTools';
+import { guideEntry, guideMetadata, guideToMarkdown, searchGuide } from '../../src/shared/userGuideTools';
 import { HELP_ARTICLES } from '../../src/content/help';
 
 const guide = (path: string) => new URL(`../../public/guides/${path}`, import.meta.url);
@@ -67,6 +67,11 @@ describe('current workflow help', () => {
     expect(copy('roster')).toContain('الجدول المنشور ليس حضورًا فعليًا أو كشف رواتب');
     expect(copy('roster')).toContain('غير المعلوم لا يعني صفرًا');
     expect(searchGuide('الموارد البشرية').map(hit => hit.entry.id)).toContain('screen-roster');
+    expect(guideEntry('screen-roster')?.screens).toContain('hr');
+    expect(guideEntry('screen-roster')?.body).toContainEqual({ kind: 'screen', screen: 'hr' });
+    expect(copy('roster')).toContain('قبول الطلب لا ينشر التعديل');
+    expect(copy('roster')).toContain('عند تهيئة التشفير');
+    expect(copy('roster')).toContain('دون معاينة أو رابط عام');
   });
   it('keeps production links and platform approvals separate from actual air or publishing', () => {
     expect(copy('production-cards')).toContain('العدد المعروض ليس إجماليًا مؤكدًا');
