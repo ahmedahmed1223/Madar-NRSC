@@ -1,3 +1,5 @@
+import type { PrimaryStorageTarget, PrimaryBackupsTarget } from './storage';
+
 /** What an administrator needs to follow and maintain the system, in one read-only report. */
 export interface IntegrationHealth {
   kind: 'feed' | 'read' | 'write' | 'iptv';
@@ -8,6 +10,31 @@ export interface IntegrationHealth {
   failures: number;
 }
 
+export interface StorageFolderMeasurement {
+  files: number;
+  apparentBytes: number;
+  allocatedBytes?: number;
+  complete: boolean;
+}
+
+export interface LocalStorageMeasurement {
+  status: 'measuring' | 'complete' | 'partial' | 'stale' | 'unavailable';
+  measuredAt?: string;
+  uploads?: StorageFolderMeasurement;
+  backups?: StorageFolderMeasurement;
+  temporary?: StorageFolderMeasurement;
+  missing?: { files: number; bytes: number; mismatched: number; exact: boolean };
+  disk?: { freeBytes: number; totalBytes: number };
+}
+
+type StorageCounter = { files: number; bytes: number };
+export interface UploadStorageInventory {
+  expectedLocal: StorageCounter;
+  evicted: StorageCounter;
+  recordedCopies: StorageCounter;
+  managedReferences: StorageCounter;
+  recordedRemote: StorageCounter;
+}
 export interface AdminOverview {
   integrations?: IntegrationHealth[];
   generatedAt: string;
@@ -21,9 +48,15 @@ export interface AdminOverview {
   };
   storage: {
     databaseBytes: number;
+    /** Total logical size of registered media, regardless of location. */
     uploads: { files: number; bytes: number };
+    inventory?: UploadStorageInventory;
+    inventoryMeasuredAt?: string;
+    local?: LocalStorageMeasurement;
+    policy?: { primaryMedia: PrimaryStorageTarget; keepLocalCopy: boolean };
+    backup?: { target: PrimaryBackupsTarget; status: 'disabled' | 'failed' | 'overdue' | 'delivered'; lastDeliveryAt?: string };
     /** Uploads no media record or message points to (removed after a day by the hourly clean-up). */
-    unused: { files: number; bytes: number };
+    unused: { files: number; bytes: number; sampled?: boolean };
     /** Free and total space of the volume holding the data, when the platform reports it. */
     disk?: { freeBytes: number; totalBytes: number };
   };
@@ -57,6 +90,14 @@ export interface AdminOverview {
 export function supportSummary(overview: AdminOverview) {
   return JSON.stringify({
     generatedAt: overview.generatedAt,
+    storage: {
+      logicalBytes: overview.storage.uploads.bytes,
+      databaseBytes: overview.storage.databaseBytes,
+      measuredAt: overview.storage.local?.measuredAt,
+      inventoryMeasuredAt: overview.storage.inventoryMeasuredAt,
+      localStatus: overview.storage.local?.status,
+      backup: overview.storage.backup,
+    },
     integrations: overview.integrations?.map(({ kind, lastSuccessAt, lastFailureAt, lastFailureCode, failures }) =>
       ({ kind, lastSuccessAt, lastFailureAt, lastFailureCode, failures })),
     jobs: overview.jobs.map(({ name, lastRunAt, lastSuccessAt, everyMinutes, ok, incident }) => ({ name, lastRunAt, lastSuccessAt, everyMinutes, ok, incident })),

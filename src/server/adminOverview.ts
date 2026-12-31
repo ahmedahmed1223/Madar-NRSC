@@ -1,4 +1,4 @@
-import fs from 'fs';
+import { localStorageSnapshot, storageMetadataSnapshot } from './storageFootprint';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import { jobRuns } from './jobs';
@@ -75,16 +75,10 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
   const list = [...byUser.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
   const recently = new Date(now - SESSION_RECENT_MINUTES * 60_000).toISOString();
 
-  const uploads = db.uploadsSummary();
-  const unused = db.findOrphanUploads(0);
-  let disk: AdminOverview['storage']['disk'];
-  try {
-    const stat = fs.statfsSync(config.dataDir);
-    disk = { freeBytes: Number(stat.bavail) * Number(stat.bsize), totalBytes: Number(stat.blocks) * Number(stat.bsize) };
-  } catch {
-    // Not reported on this platform.
-  }
-
+  const storageMetadata = storageMetadataSnapshot(db);
+  const local = localStorageSnapshot(db, config.dataDir);
+  const disk = local.disk;
+  const storagePolicy = storageOf(settings);
   const active = users.filter((u) => u.isActive !== false);
   const credentials = new Map(active.map((u) => [u.id, db.getCredentials(u.id)]));
   const privilegedWithout2fa = active
@@ -133,8 +127,31 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
   const live = db.listCollection('onAir').find(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(row.d.status));
   if (live) alerts.push({ level: 'warning', text: 'التحديث محجوب أثناء البث النشط.', owner: 'مسؤول البث',
     since: live.d.startedAt, impact: 'يبقى الإصدار الحالي قيد التشغيل.', remedy: 'انتظر انتهاء جميع جلسات البث ثم أعد التحقق من التحديث.' });
+  if (local.status !== 'stale' && local.missing?.exact && (local.missing.files || local.missing.mismatched)) {
+    alerts.push({ level: 'warning', text: 'توجد ملفات متوقعة محليًا غير موجودة أو مختلفة الحجم.',
+      owner: 'مسؤول التخزين', since: local.measuredAt, remedy: 'راجع الجرد ووجهة الحفظ وحالة الملف قبل أي تنظيف أو استعادة.',
+      impact: 'قد يتعذر فتح ملفات محفوظة على الخادم.' });
+  }
   if (disk && disk.freeBytes < LOW_DISK_BYTES) alerts.push({ level: 'error', text: 'المساحة الحرة على قرص البيانات أقل من 2 غ.ب.' });
   const backup = backupScheduleHealth(db, config.backupIntervalHours, now);
+  // A different provider (or old delivery metadata of unknown origin) must not
+  // make the currently configured destination look healthy. Keep the scheduler's
+  // persisted attempt history separate from this monitor's evidence.
+  let deliveryMatches = false;
+  try {
+    deliveryMatches = JSON.parse(db.getMeta('backup_last_delivery') || 'null')?.target === backup.primaryTarget;
+  } catch { /* Malformed or legacy evidence cannot prove delivery. */ }
+  if (!deliveryMatches) {
+    backup.lastDelivery = null;
+    backup.overdue = backup.intervalHours > 0;
+  }
+  const backupFailed = backup.lastDelivery?.status === 'failed' || (backup.lastAttempt?.status === 'failed' &&
+    (!backup.lastDelivery || backup.lastAttempt.at >= backup.lastDelivery.at));
+  const backupView: NonNullable<AdminOverview['storage']['backup']> = {
+    target: backup.primaryTarget,
+    status: backup.intervalHours <= 0 ? 'disabled' : backupFailed ? 'failed' : backup.overdue ? 'overdue' : 'delivered',
+    lastDeliveryAt: backup.lastDelivery?.status === 'ok' ? backup.lastDelivery.at : undefined,
+  };
   if (config.backupIntervalHours <= 0) {
     alerts.push({ level: 'warning', text: 'النسخ الاحتياطي الدوري معطل (BACKUP_INTERVAL_HOURS).',
       owner: 'مسؤول النسخ الاحتياطي', remedy: 'راجع فترة النسخ على الخادم ووجهة التخزين. تحقّق من استلام نسخة كاملة واختبر استعادتها في بيئة معزولة.' });
@@ -142,8 +159,7 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
     alerts.push({ level: 'warning', text: 'النسخ الاحتياطي المجدول متوقف. راجع إعدادات التخزين.',
       remedy: backup.primaryDisabled ? 'اختر وجهة للنسخ الاحتياطية ثم راجع خيار تشغيل النسخ المجدولة.'
         : 'راجع خيار «تشغيل النسخ الاحتياطية المجدولة» وتحقّق من وصول النسخة إلى الوجهة المختارة.' });
-  } else if (backup.lastDelivery?.status === 'failed' || (backup.lastAttempt?.status === 'failed' &&
-    (!backup.lastDelivery || backup.lastAttempt.at >= backup.lastDelivery.at))) {
+  } else if (backupFailed) {
     alerts.push({ level: 'error', text: 'فشل النسخ الاحتياطي أو تسليم النسخة في المحاولة الأخيرة.',
       owner: 'مسؤول النسخ الاحتياطي', since: backup.lastDelivery?.status === 'failed' ? backup.lastDelivery.at : backup.lastAttempt?.at,
       remedy: 'راجع سجل النسخ والوجهة الآن. تحقّق من تسليم نسخة كاملة بعد الإصلاح.' });
@@ -164,7 +180,9 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
   return {
     generatedAt: new Date(now).toISOString(),
     sessions: { users: list.length, devices: sessions.length, activeNow: list.filter((s) => s.lastSeenAt >= recently).length, list },
-    storage: { databaseBytes: db.stats().fileSizeBytes, uploads, unused: { files: unused.length, bytes: unused.reduce((sum, u) => sum + u.sizeBytes, 0) }, disk },
+    storage: { ...storageMetadata, databaseBytes: db.databaseSizeBytes(), local,
+      policy: { primaryMedia: storagePolicy.primaryMedia, keepLocalCopy: storagePolicy.keepLocalCopy },
+      backup: backupView, disk },
     people: {
       active: active.length,
       suspended: users.length - active.length,
@@ -187,6 +205,6 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
     },
     integrations,
     jobs,
-    alerts,
+    alerts: alerts.sort((a, b) => Number(b.level === 'error') - Number(a.level === 'error')),
   };
 }

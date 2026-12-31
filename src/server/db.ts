@@ -2505,6 +2505,38 @@ export class NewsroomDatabase {
     return { files: row.files, bytes: row.bytes };
   }
 
+  /** Metadata only: multiple recorded destinations for the same upload count once. */
+  uploadStorageInventory() {
+    const row = this.db.prepare(`WITH inventory AS (
+      SELECT u.size_bytes, u.local_evicted,
+        CASE WHEN EXISTS (SELECT 1 FROM upload_copies c WHERE c.upload_id = u.id AND c.state = 'DONE' AND c.remote_path IS NOT NULL AND c.remote_path <> '') THEN 1 ELSE 0 END AS copied,
+        CASE WHEN u.remote_primary = 1 AND EXISTS (SELECT 1 FROM meta m WHERE m.key = 'storage.upload.destination.' || u.id) THEN 1 ELSE 0 END AS managed
+      FROM uploads u
+    )
+    SELECT COUNT(*) AS files, COALESCE(SUM(size_bytes), 0) AS bytes,
+      COALESCE(SUM(CASE WHEN local_evicted = 1 THEN 1 ELSE 0 END), 0) AS evicted_files,
+      COALESCE(SUM(CASE WHEN local_evicted = 1 THEN size_bytes ELSE 0 END), 0) AS evicted_bytes,
+      COALESCE(SUM(CASE WHEN local_evicted = 0 THEN 1 ELSE 0 END), 0) AS expected_files,
+      COALESCE(SUM(CASE WHEN local_evicted = 0 THEN size_bytes ELSE 0 END), 0) AS expected_bytes,
+      COALESCE(SUM(copied), 0) AS copy_files,
+      COALESCE(SUM(copied * size_bytes), 0) AS copy_bytes,
+      COALESCE(SUM(managed), 0) AS managed_files,
+      COALESCE(SUM(managed * size_bytes), 0) AS managed_bytes,
+      COALESCE(SUM(CASE WHEN copied = 1 OR managed = 1 THEN 1 ELSE 0 END), 0) AS remote_files,
+      COALESCE(SUM(CASE WHEN copied = 1 OR managed = 1 THEN size_bytes ELSE 0 END), 0) AS remote_bytes
+    FROM inventory`).get() as Record<string, number>;
+    const metric = (prefix: string) => ({ files: Number(row[prefix + 'files']), bytes: Number(row[prefix + 'bytes']) });
+    return { total: metric(''), evicted: metric('evicted_'), expectedLocal: metric('expected_'),
+      recordedCopies: metric('copy_'), managedReferences: metric('managed_'), recordedRemote: metric('remote_') };
+  }
+
+  /** A bounded, read-only sample for comparing metadata with the upload directory. */
+  expectedLocalUploadSample(limit: number) {
+    return this.db.prepare(`SELECT stored_name, size_bytes FROM (
+      SELECT stored_name, size_bytes FROM uploads WHERE local_evicted = 0
+      UNION ALL SELECT stored_name, size_bytes FROM work_uploads
+    ) AS expected LIMIT ?`).all(limit) as { stored_name: string; size_bytes: number }[];
+  }
   messageSummary(): { count: number; oldestAt?: string } {
     const row = this.db.prepare(`SELECT COUNT(*) AS count, MIN(json_extract(data, '$.timestamp')) AS oldest FROM entities WHERE collection = 'messages' AND deleted = 0`).get() as { count: number; oldest: string | null };
     return { count: row.count, oldestAt: row.oldest || undefined };
@@ -2825,6 +2857,18 @@ export class NewsroomDatabase {
 
   // --- Administration ------------------------------------------------------
 
+  /** Capacity only, not the expensive full diagnostics table/row census. */
+  databaseSizeBytes(): number {
+    if (this.db instanceof PostgresDatabase) {
+      return Number(this.db.query(`SELECT COALESCE(SUM(pg_total_relation_size(t.oid)), 0) AS bytes
+        FROM pg_class t JOIN pg_namespace s ON s.oid = t.relnamespace
+        WHERE s.nspname = current_schema() AND t.relkind = 'r'`).rows[0]?.bytes ?? 0);
+    }
+    return ['', '-wal'].reduce((sum, suffix) => {
+      try { return sum + fs.statSync(this.filePath + suffix).size; }
+      catch { return sum; }
+    }, 0);
+  }
   stats() {
     if (this.db instanceof PostgresDatabase) {
       const stats = postgresStorageStats(this.db);
@@ -2849,14 +2893,7 @@ export class NewsroomDatabase {
       .prepare('SELECT collection AS name, COUNT(*) AS rowCount FROM entities WHERE deleted = 0 GROUP BY collection ORDER BY collection')
       .all() as { name: string; rowCount: number }[];
 
-    let fileSizeBytes = 0;
-    for (const suffix of ['', '-wal']) {
-      try {
-        fileSizeBytes += fs.statSync(this.filePath + suffix).size;
-      } catch {
-        // file may not exist (e.g. no WAL yet)
-      }
-    }
+    const fileSizeBytes = this.databaseSizeBytes();
 
     return {
       engine: `SQLite ${(this.db.prepare('SELECT sqlite_version() AS v').get() as { v: string }).v} (better-sqlite3, WAL)`,

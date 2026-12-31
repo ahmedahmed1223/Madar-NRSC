@@ -39,7 +39,7 @@ it('reports missing delivery and pending accounts privately then clears resolved
     expect(db.getCredentials(user.userId)?.mustChangePassword).toBe(true);
     expect(db.getMeta('backup_last_delivery')).toBeNull();
     const now = Date.now();
-    db.setMeta('backup_last_delivery', JSON.stringify({ status: 'ok', at: new Date(now).toISOString() }));
+    db.setMeta('backup_last_delivery', JSON.stringify({ status: 'ok', target: 'local', at: new Date(now).toISOString() }));
     db.setPassword(user.userId, user.email, user.passwordHash, false);
     const fresh = adminOverview(db, config, now, true);
     expect(fresh.people.pendingPasswordUsers?.some(u => u.id === user.userId)).toBe(false);
