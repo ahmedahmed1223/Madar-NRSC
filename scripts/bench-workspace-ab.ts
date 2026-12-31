@@ -3,6 +3,7 @@ import { chromium, type Page } from '@playwright/test';
 import { performance } from 'node:perf_hooks';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { DEMO_PASSWORD, enterWorkspace, openNav } from '../tests/e2e/helpers';
+import { workspaceAbSchedule } from './workspace-ab-schedule';
 
 const urls = { baseline: process.env.MADAR_BENCH_BASELINE_URL, candidate: process.env.MADAR_BENCH_URL };
 for (const url of Object.values(urls)) if (!url || !['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname)) throw new Error('Workspace comparison requires two independently seeded local test servers');
@@ -33,9 +34,11 @@ async function metrics(page: Page) {
 async function clear(page: Page) { await page.evaluate(() => { performance.clearResourceTimings(); (window as any).__madarLongTasks.length = 0; }); }
 type Sample={profile:string;variant:string;sample:number;view:string;visit:string;ms:number;longTaskMs:number;longTasks:number;maxLongTaskMs:number;resources:number;transferBytes:number;decodedBytes:number};
 const results:Sample[]=[];
+const warmupResults:Sample[]=[];
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined, headless: true });
 try {
-  for (const profile of profiles) for (let sample = 0; sample < repeats; sample++) for (const variant of (sample%2===0?['baseline','candidate']:['candidate','baseline']) as ('baseline'|'candidate')[]) {
+  for (const { profile, sample, variant, phase } of workspaceAbSchedule(profiles, repeats)) {
+    const samples=phase==='warmup'?warmupResults:results;
     const baseURL=urls[variant]!,origin=new URL(baseURL).origin,{width,height}=profile;
     const context = await browser.newContext({ baseURL, viewport: { width, height }, locale: 'ar', serviceWorkers: 'block' });
     const errors: string[] = [];
@@ -64,7 +67,7 @@ try {
       await page.locator('button[type=submit]').click();
       await enterWorkspace(page);
       await ready(page, 'الرئيسية');
-      results.push({ profile:profile.name,variant,sample,view:'login-dashboard',visit:'cold',ms:performance.now()-startLogin,...await metrics(page) });
+      samples.push({ profile:profile.name,variant,sample,view:'login-dashboard',visit:'cold',ms:performance.now()-startLogin,...await metrics(page) });
       for (const [heading, path] of views) {
         for (const visit of ['first', 'repeat']) {
           await clear(page);
@@ -72,7 +75,7 @@ try {
           await openNav(page, heading);
           await page.waitForURL(url => url.pathname === path || url.pathname.startsWith(path + '/'));
           await ready(page, heading);
-          results.push({profile:profile.name,variant,sample,view:path,visit,ms:performance.now()-start,...await metrics(page)});
+          samples.push({profile:profile.name,variant,sample,view:path,visit,ms:performance.now()-start,...await metrics(page)});
           if(path==='/news'&&visit==='repeat'){
             const input=page.getByRole('searchbox',{name:'البحث في الأخبار',exact:true});
             await clear(page);
@@ -80,7 +83,7 @@ try {
             await input.fill(term);
             await page.getByText(`لا نتائج لـ«${term}»`,{exact:false}).first().waitFor({state:'visible'});
             await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
-            results.push({profile:profile.name,variant,sample,view:'news-filter',visit:'interaction',ms:performance.now()-interaction,...await metrics(page)});
+            samples.push({profile:profile.name,variant,sample,view:'news-filter',visit:'interaction',ms:performance.now()-interaction,...await metrics(page)});
           }
           await openNav(page, 'الرئيسية');
           await ready(page, 'الرئيسية');
@@ -92,7 +95,9 @@ try {
  } finally {
   await browser.close();
   mkdirSync('test-results/performance',{recursive:true});
-  writeFileSync('test-results/performance/workspace-ab-raw.json',JSON.stringify({node:process.version,chromium:browser.version(),baseline:process.env.MADAR_BENCH_BASELINE_SHA,candidate:process.env.MADAR_BENCH_CANDIDATE_SHA,profiles,results},null,2));
+  const evidence = {node:process.version,chromium:browser.version(),baseline:process.env.MADAR_BENCH_BASELINE_SHA,candidate:process.env.MADAR_BENCH_CANDIDATE_SHA,profiles};
+  writeFileSync('test-results/performance/workspace-ab-raw.json',JSON.stringify({...evidence,results},null,2));
+  writeFileSync('test-results/performance/workspace-ab-warmup.json',JSON.stringify({...evidence,phase:'first-process warmup',results:warmupResults},null,2));
 }
 const percentile=(values:number[],p:number)=>[...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1];
 const findings=[];
