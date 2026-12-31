@@ -1,3 +1,4 @@
+import { readAdjustments,adjustmentSummary } from './rosterAdjustments';
 import { readRosterSwaps } from './rosterSwapRecords';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
@@ -190,7 +191,8 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
     // No note, source versions or action authority outside canonical roster endpoints.
     const summaries=swaps.slice(0,500).map(({id,status,sourceUserId,sourceName,targetUserId,targetName,date,targetDate,sourceShift,targetShift})=>
       ({id,status,sourceUserId,sourceName,targetUserId,targetName,date,targetDate,sourceShift,targetShift}));
-    res.json({rows:rows.slice(0,500).map(hrLeaveSummary),swaps:summaries,partial:rows.length>500||swaps.length>500,canApprove:can(req,scope,'hr.approve')});
+    const adjustments=readAdjustments(db,scope).filter(row=>members.has(row.userId)&&row.date>=scope.from&&row.date<=scope.to);
+    res.json({rows:rows.slice(0,500).map(hrLeaveSummary),swaps:summaries,adjustments:adjustments.slice(0,500).map(adjustmentSummary),partial:rows.length>500||swaps.length>500||adjustments.length>500,canApprove:can(req,scope,'hr.approve')});
   });
   router.get('/requests/:id',(req,res)=>{
     const parsed=scopeSchema.strict().safeParse(req.query);

@@ -1,3 +1,4 @@
+import type { HrApproval,HrApprovalSteps,HrScope } from './hrLeavePolicy';
 import type { RosterEntry } from "./roster";
 import type { ApprovedLeave } from "./rosterLeaves";
 import type { RosterShiftType } from "./rosterPlans";
@@ -9,6 +10,8 @@ export type RosterCenterPolicy = {
 	minCoverage: number;
 	minCoverageByShift?: Record<string, number>;
 	minRestMinutes?: number;
+	allowScheduleRequests?: boolean;
+	scheduleRequestApproval?: "MANAGER"|"HR"|"BOTH";
 	minCoverageBySkill?: { shiftId:string; skill:string; minimum:number }[];
 	delegateUserIds: string[];
 };
@@ -123,3 +126,8 @@ export type RosterCenterDraftWrite = RosterCenterWindow & {
 	eventName?: string;
 };
 export type RosterCenterPublish = RosterCenterWindow & { revision: number };
+
+export type RosterAdjustment=HrScope&{id:string;userId:string;userName:string;shiftId:string;shiftVersion:number;date:string;
+ originalStart:string;originalEnd:string;start:string;end:string;status:'PENDING'|'APPROVED_FOR_REVIEW'|'REJECTED'|'WITHDRAWN';
+ approval:HrApproval;steps?:HrApprovalSteps;revision:number;createdAt:string};
+export type RosterAdjustmentSummary=Omit<RosterAdjustment,'steps'|'shiftVersion'|'shiftId'|'approval'>&{nextApproval:'MANAGER'|'HR'|null};

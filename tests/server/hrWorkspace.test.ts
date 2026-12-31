@@ -111,6 +111,42 @@ describe('HR ledger and approval using existing leave records', () => {
       await hr.patch(route+'/'+swap.id).set(headers).send({action:'APPROVE',revision:1}).expect(403);
     }finally{server.close();}
   });
+  it('accepts an opt-in scheduling request for the owner shift; manager review does not change the schedule or grant HR write authority',async()=>{
+    const {server,owner,manager,hr,admin,other}=await fixture();
+    try{
+      const date='2037-04-03',id=date+':newsroom:MORNING:usr-3';
+      server.db.writeRow('roster',id,{id,date,...scope,userId:'usr-3',userName:'Synthetic',shift:'MORNING'},0,null);
+      const route='/api/v1/roster-center/adjustments';
+      const payload={shiftId:id,start:'07:00',end:'15:00'};
+      await owner.post(route).set(headers).send(payload).expect(403);
+      await admin.put('/api/v1/roster-center/policy').set(headers).send({...scope,policy:{mode:'fixed',workingDays:[0,1,2,3,4],restDays:[5,6],minCoverage:0,delegateUserIds:[],allowScheduleRequests:true,scheduleRequestApproval:'BOTH'}}).expect(200);
+      const otherId=date+':newsroom:EVENING:usr-3';
+      server.db.writeRow('roster',otherId,{id:otherId,date,...scope,userId:'usr-3',userName:'Synthetic',shift:'EVENING'},1,null);
+      await owner.post(route).set(headers).send(payload).expect(409);
+      const validPayload={...payload,end:'13:00'};
+      const created=(await owner.post(route).set(headers).send(validPayload).expect(201)).body;
+      await owner.post(route).set(headers).send(validPayload).expect(409);
+      const query={...scope,from:date,to:date};
+      expect((await hr.get(base+'/requests').query(query).expect(200)).body.adjustments).toEqual([expect.objectContaining({id:created.id,status:'PENDING'})]);
+      await other.get(base+'/requests').query(query).expect(403);
+      await hr.patch(route+'/'+created.id).set(headers).send({action:'HR_APPROVE',revision:1,...scope}).expect(403);
+      const accepted=await manager.patch(route+'/'+created.id).set(headers).send({action:'APPROVE',revision:1,...scope}).expect(200);
+      expect(accepted.body.status).toBe('PENDING');
+      expect(accepted.body.nextApproval).toBe('HR');
+      await manager.patch(route+'/'+created.id).set(headers).send({action:'HR_APPROVE',revision:2,...scope}).expect(403);
+      const final=await hr.patch(route+'/'+created.id).set(headers).send({action:'HR_APPROVE',revision:2,...scope}).expect(200);
+      expect(final.body.status).toBe('APPROVED_FOR_REVIEW');
+      expect(server.db.getRow('roster',id)!.d.startTime).toBeUndefined();
+      await manager.patch(route+'/'+created.id).set(headers).send({action:'APPROVE',revision:1,...scope}).expect(409);
+      expect((await owner.get(route).query({from:date,to:date}).expect(200)).body.rows[0].status).toBe('APPROVED_FOR_REVIEW');
+      const nextDay='2037-04-04',nextId=nextDay+':newsroom:MORNING:usr-3';
+      const shift=server.db.writeRow('roster',nextId,{id:nextId,date:nextDay,...scope,userId:'usr-3',userName:'Synthetic',shift:'MORNING'},2,null);
+      const stale=(await owner.post(route).set(headers).send({...validPayload,shiftId:nextId}).expect(201)).body;
+      server.db.writeRow('roster',nextId,{...shift.d,notes:'changed'},shift.p,null);
+      await manager.patch(route+'/'+stale.id).set(headers).send({action:'APPROVE',revision:1,...scope}).expect(409);
+
+    }finally{server.close();}
+  });
   it('reuses canonical employee accounts, records explicit professional skills, rejects unrelated station reads, and projects reports without private data', async () => {
     const { server, owner, manager, hr, other }=await fixture();
     const day='2037-03-05';
