@@ -35,7 +35,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(link).toHaveAttribute('href', '/tasks/' + taskId);
       await expect(link).toHaveAttribute('target', '_blank');
       await expect(page).toHaveURL(url => url.pathname === '/news/' + news.id);
-      await expect(panel.getByText('مطلوبة', { exact: true })).toBeVisible();
+      const linkedTask = panel.getByRole('listitem').filter({ has: page.getByRole('link', { name: title + ' (يفتح في تبويب جديد)' }) });
+      await expect(linkedTask).toHaveCount(1);
+      await expect(linkedTask.getByText('مطلوبة', { exact: true })).toBeVisible();
       const rect = await panel.boundingBox();
       expect(rect && rect.x >= 0 && rect.x + rect.width <= viewport.width + 1).toBeTruthy();
       await toggle.click();

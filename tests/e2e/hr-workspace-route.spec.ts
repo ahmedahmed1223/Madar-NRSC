@@ -22,13 +22,13 @@ test('explicit HR route, read-only station scope and denied ungranted account', 
       stations:[{id:'gaza',name:'غزة',linkedIds:[]},{id:'beirut',name:'بيروت',linkedIds:[]}]}}]);
     await apply([
       {c:'roles',id:roleId,op:'upsert',d:{...DEFAULT_ROLE_DEFINITIONS[0],id:roleId,roleCode:'QA_HR_SCOPE_READER',nameAr:'مراجع موارد بشرية تجريبي',isSystemRole:false,screens:['hr'],permissions:['hr.view','hr.reports_view']}},
-      {c:'users',id:actor.id,baseV:actor.v,op:'upsert',d:{...actor.d,stationId:'gaza',departmentId:'production',stationScopeIds:['gaza'],managedStationIds:[],managedGroupIds:[],customRoleId:roleId,customPermissions:[]}},
+      {c:'users',id:actor.id,baseV:actor.v,op:'upsert',d:{...actor.d,stationId:'gaza',departmentId:'production',stationScopeIds:undefined,managedStationIds:[],managedGroupIds:[],customRoleId:roleId,customPermissions:[]}},
     ]);
     hr = await signIn(browser, 'producer@akhbar.tv', { viewport:{width:390,height:844},serviceWorkers:'block' });
     const page=hr.page;
     await page.goto('/hr');
     await expect(page.getByRole('heading',{name:'الموارد البشرية',exact:true})).toBeVisible();
-    const selector=page.getByLabel('المحطة',{exact:true});
+    const selector=page.locator('[aria-label="نطاق الموارد البشرية"]').getByRole('combobox').first();
     await expect(selector).toBeVisible();
     await expect(selector.locator('option')).toHaveCount(1);
     await expect(selector).toHaveValue('gaza');
