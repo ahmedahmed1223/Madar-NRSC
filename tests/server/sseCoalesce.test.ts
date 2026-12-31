@@ -1,3 +1,4 @@
+import { AsyncResource } from 'node:async_hooks';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { changeBus, createRevCoalescer, SSE_REV_COALESCE_MS } from '../../src/server/sync';
 import { createTestServer, DEMO_PASSWORD, listen } from '../helpers';
@@ -54,6 +55,65 @@ describe('SSE changeBus rev coalescing', () => {
     afterAll(async () => {
       await httpSrv.close();
       srv.close();
+    });
+
+    it.each(['active maintenance', 'changed epoch', 'transient read failure'])('closes and cleans up the detached stream on %s, then permits reconnect', async (fault) => {
+      const controller = new AbortController();
+      const nativeInterval = globalThis.setInterval;
+      let runHeartbeat: (() => void) | undefined;
+      const interval = vi.spyOn(globalThis, 'setInterval').mockImplementation((callback, ms, ...args) => {
+        if (ms === 25_000) runHeartbeat = AsyncResource.bind(() => callback(...args));
+        return nativeInterval(callback, ms, ...args);
+      });
+      const revListeners = changeBus.listenerCount('rev');
+      const sessionListeners = changeBus.listenerCount('session-revoked');
+      try {
+        const res = await fetch(httpSrv.baseUrl + '/api/v1/data/stream', {
+          headers: { Cookie: cookie }, signal: controller.signal,
+        });
+        expect(res.status).toBe(200);
+        const reader = res.body!.getReader();
+        try {
+          const first = await reader.read();
+          expect(new TextDecoder().decode(first.value)).toContain('event: rev');
+          expect(runHeartbeat).toBeDefined();
+          expect(changeBus.listenerCount('rev')).toBe(revListeners + 1);
+
+          // The timer captures the async context of the detached HTTP request.
+          // A completed maintenance session advances the database epoch.
+          if (fault === 'active maintenance') {
+            await srv.db.maintenance.exclusive(async () => {
+              expect(() => runHeartbeat!()).not.toThrow();
+            });
+          } else if (fault === 'changed epoch') {
+            await srv.db.maintenance.exclusive(async () => undefined);
+            expect(() => runHeartbeat!()).not.toThrow();
+          } else {
+            const sessionRead = vi.spyOn(srv.db, 'getSession').mockImplementationOnce(() => {
+              throw new Error('Synthetic temporary database failure');
+            });
+            try { expect(() => runHeartbeat!()).not.toThrow(); }
+            finally { sessionRead.mockRestore(); }
+          }
+          expect((await reader.read()).done).toBe(true);
+          await vi.waitFor(() => {
+            expect(changeBus.listenerCount('rev')).toBe(revListeners);
+            expect(changeBus.listenerCount('session-revoked')).toBe(sessionListeners);
+          });
+          // A fresh request obtains the new scope and can reconnect.
+          const reconnect = await fetch(httpSrv.baseUrl + '/api/v1/data/stream', {
+            headers: { Cookie: cookie }, signal: controller.signal,
+          });
+          expect(reconnect.status).toBe(200);
+          await reconnect.body!.cancel();
+        } finally {
+          await reader.cancel().catch(() => undefined);
+        }
+      } finally {
+        controller.abort();
+        interval.mockRestore();
+        await vi.waitFor(() => expect(changeBus.listenerCount('rev')).toBe(revListeners));
+      }
     });
 
     it('coalesces 50 rapid changeBus rev emissions into a single SSE rev event with the latest rev', async () => {

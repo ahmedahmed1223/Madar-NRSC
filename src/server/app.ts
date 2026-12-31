@@ -1060,6 +1060,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       res.setHeader('Retry-After', '30');
       throw new HttpError(429, 'عدد اتصالات التحديث المباشر لهذا الحساب بلغ الحد المسموح', 'RATE_LIMITED');
     }
+    // Complete the database read before committing an SSE response and reserving a stream slot.
+    const initialRev = db.currentRev();
     streamsByUser.set(userId, count + 1);
     streams.add(res);
     res.writeHead(200, {
@@ -1083,14 +1085,22 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
       }
     };
     const heartbeat = setInterval(() => {
-      const session = db.getSession(sessionId);
-      const currentUser = db.getRow('users', userId)?.d as User | undefined;
-      if (!session || Date.parse(session.expiresAt) <= Date.now() || !currentUser || currentUser.isActive === false || currentUser.deletedAt) {
-        write('event: session-ended\ndata: expired\n\n');
+      try {
+        const session = db.getSession(sessionId);
+        const currentUser = db.getRow('users', userId)?.d as User | undefined;
+        if (!session || Date.parse(session.expiresAt) <= Date.now() || !currentUser || currentUser.isActive === false || currentUser.deletedAt) {
+          write('event: session-ended\ndata: expired\n\n');
+          res.end();
+          return;
+        }
+        write(': ping\n\n');
+      } catch {
+        // A detached request can outlive its database epoch, or lose its
+        // database connection. Stop emitting events until a fresh request
+        // authenticates; an unavailable database does not prove revocation.
+        cleanup();
         res.end();
-        return;
       }
-      write(': ping\n\n');
     }, 25_000);
     const cleanup = () => {
       if (!streams.delete(res)) return;
@@ -1106,7 +1116,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     changeBus.on('session-revoked', onSessionRevoked);
     res.once('close', cleanup);
     res.once('error', cleanup);
-    write(`retry: 5000\nevent: rev\ndata: ${db.currentRev()}\n\n`);
+    write(`retry: 5000\nevent: rev\ndata: ${initialRev}\n\n`);
   });
 
   // --- Revision history -----------------------------------------------------
