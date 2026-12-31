@@ -25,10 +25,11 @@ function ProjectSelect({label,value,options,onChange,empty,required=false}:{labe
 }
 const optionsOf=(items:readonly {id:string;name:string}[]|undefined):Choice[]=>items?.map(i=>[i.id,i.name])??[];
 type Mode='overview'|'board'|'list'|'timeline'|'calendar'|'links';
+type Snapshot<T>={authority:string;value:T};
 type Props={currentUser:User;projectId?:string|null;onNavigate:(path:string)=>void;onSaveTask:(task:Partial<EditorialTask>)=>Promise<boolean>};
 export function WorkProjectsView({currentUser,projectId,onNavigate,onSaveTask}:Props){
  const actor=currentUser.id,authority=useSyncExternalStore(subscribe,()=>dataStore.foregroundScope(actor),()=>null);
- const [page,setPage]=useState<ProjectPage>(),[detail,setDetail]=useState<ProjectDetail>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [page,setPageSnapshot]=useState<Snapshot<ProjectPage>>(),[detail,setDetailSnapshot]=useState<Snapshot<ProjectDetail>>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [reload,setReload]=useState(0),[station,setStation]=useState(''),[department,setDepartment]=useState(''),[status,setStatus]=useState(''),[q,setQ]=useState('');
  const [draft,setDraft]=useState<ProjectDraft>(),[mode,setMode]=useState<Mode>('overview'),[refQuery,setRefQuery]=useState(''),[choices,setChoices]=useState<{ref:ProjectRef;title:string}[]>([]);
  const [linkKind,setLinkKind]=useState<ProjectRef['kind']>('tasks'),[choice,setChoice]=useState(''),[choiceMore,setChoiceMore]=useState('');
@@ -36,8 +37,10 @@ export function WorkProjectsView({currentUser,projectId,onNavigate,onSaveTask}:P
  const [taskVersion,setTaskVersion]=useState(0),[mutation,setMutation]=useState(false);
  const valid=()=>!!authority&&authClient.getSession()?.user.id===actor&&dataStore.foregroundScope(actor)===authority;
  const sameScope=(value:{scope:{userId:string;dbId:string}})=>valid()&&value.scope.userId===actor&&value.scope.dbId===dataStore.workspaceDatabase(actor);
- const current=detail&&sameScope(detail)&&detail.project.id===projectId?detail:undefined;
- const list=page&&sameScope(page)?page:undefined;
+ const current=authority&&detail?.authority===authority&&sameScope(detail.value)&&detail.value.project.id===projectId?detail.value:undefined;
+ const list=authority&&page?.authority===authority&&sameScope(page.value)?page.value:undefined;
+ const setPage=(value:ProjectPage|undefined)=>setPageSnapshot(value&&authority?{authority,value}:undefined);
+ const setDetail=(value:ProjectDetail|undefined)=>setDetailSnapshot(value&&authority?{authority,value}:undefined);
  const mutating=useRef(false);mutating.current=mutation;
  useEffect(()=>{
   const controller=new AbortController();setDetail(undefined);setDraft(undefined);setChoices([]);setChoice('');setError('');setBusy(true);
@@ -130,7 +133,7 @@ export function WorkProjectsView({currentUser,projectId,onNavigate,onSaveTask}:P
   {p?.canManage&&<button className={button} onClick={()=>edit(p)}>إعدادات المشروع</button>}</div></header>
   {error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
   {busy&&<p role="status">جارٍ تحميل المشاريع…</p>}
-  {draft&&<form className={panel+' space-y-3'} onSubmit={e=>{e.preventDefault();void save();}}>
+  {draft&&(projectId?current:list)&&<form className={panel+' space-y-3'} onSubmit={e=>{e.preventDefault();void save();}}>
    <h2 className="text-base font-bold">{p?'إعدادات المشروع':'إنشاء مشروع'}</h2>
    <div className="grid gap-3 sm:grid-cols-2">
    <label className="grid gap-1 text-sm">الاسم<input required maxLength={120} className={field} value={draft.name} onChange={e=>change('name',e.target.value)}/></label>

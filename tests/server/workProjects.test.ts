@@ -57,3 +57,22 @@ it('replays create/link without duplicating, validates semantic columns and exac
   expect(db.getRow('tasks','project-t1')?.d.status).toBe('TODO');
  }finally{server.close();}
 });
+it('does not disclose a reassigned project to its former creator on an idempotent retry',async()=>{
+ const server=await createTestServer();
+ try{
+  const {db,app}=server;
+  const settings=db.getRow('settings','singleton')!;
+  db.writeRow('settings','singleton',{...settings.d,stations:[{id:'gaza',name:'غزة',linkedIds:[]},{id:'beirut',name:'بيروت',linkedIds:[]}]},settings.p,null);
+  const employee=db.getRow('users','usr-3')!;
+  db.writeRow('users',employee.id,{...employee.d,stationId:'gaza',stationScopeIds:['gaza'],customPermissions:['projects.view','projects.manage']},employee.p,null);
+  const creator=await loginAgent(app,employee.d.email),admin=await loginAgent(app,'admin@akhbar.tv');
+  const draft={name:'مشروع خاص',goal:'اختبار',stationId:'gaza',ownerId:employee.id,memberIds:[],status:'ACTIVE',type:'GENERAL',startsOn:'2026-01-01',endsOn:'2027-01-01',idempotencyKey:'99876ac1-7f8b-4d53-bdfc-b8cafe463e7b'};
+  const p=(await creator.post(endpoint).set(...header).send(draft).expect(201)).body;
+  expect((await creator.post(endpoint).set(...header).send(draft).expect(201)).body.id).toBe(p.id);
+  await admin.patch(endpoint+'/'+p.id).set(...header).send({revision:p.revision,stationId:'beirut',ownerId:'usr-1',name:'عنوان خاص بعد النقل'}).expect(200);
+  await creator.get(endpoint+'/'+p.id).expect(404);
+  const denied=await creator.post(endpoint).set(...header).send(draft).expect(404);
+  expect(JSON.stringify(denied.body)).not.toContain('عنوان خاص بعد النقل');
+  expect((await admin.get(endpoint+'/'+p.id).expect(200)).body.project.name).toBe('عنوان خاص بعد النقل');
+ }finally{server.close();}
+});

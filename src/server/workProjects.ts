@@ -124,7 +124,7 @@ export function workProjectsRouter(db:NewsroomDatabase,error:ErrorFactory){
   a.validate(draft);
   const projectId='project-'+(idempotencyKey?createHash('sha256').update(auth.user.id+':'+idempotencyKey).digest('hex').slice(0,32):randomUUID());
   const result=db.transaction(()=>{const key=recordKey(projectId);const locked=db.lockMeta(key,'null');const old=parse(locked);
-   if(old){if(old.createdBy!==auth.user.id)fail(409,'تعذّر إنشاء المشروع.');return old;}
+   if(old){if(old.createdBy!==auth.user.id)fail(409,'تعذّر إنشاء المشروع.');if(!a.visible(old))fail(404,'المشروع غير متاح.');return old;}
    const now=new Date().toISOString(),p:Stored={...draft,id:projectId,createdBy:auth.user.id,revision:1,createdAt:now,updatedAt:now,refs:[]};save(p);recordAuditEntry(db,auth.user,'WORK_PROJECT_CREATED','workProjects',p.id,'INFO','إنشاء مشروع عمل');return p;});
   res.status(201).json(a.project(result));
  });
