@@ -44,3 +44,12 @@ it('renders a labelled compact trash icon with full touch target, and preserves 
   expect(reopen).toContain('>إرجاع قبل الحذف<');
   expect(reopen).not.toContain('<svg');
 });
+
+it('requires an explicit duplicate-trash view grant independently of remove or restore authority', () => {
+  const grants = new Set(['tasks.view','workLog.view','workLog.view_duplicate_trash']);
+  const rights = workLogActions(code => grants.has(code));
+  expect(rights.duplicateTrash).toBe(true);
+  expect(rights.duplicate(row)).toBeUndefined();
+  for (const missing of grants) expect(workLogActions(code => grants.has(code) && code !== missing).duplicateTrash).toBe(false);
+  expect(workLogActions(code => code==='workLog.delete_duplicate' || code==='workLog.restore_duplicate').duplicateTrash).toBe(false);
+});
