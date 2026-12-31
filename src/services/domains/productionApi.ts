@@ -576,11 +576,18 @@ export function createProductionApi(deps: ApiDomainDeps) {
   }
 
   function getAirShows(): any[] {
-    const stories = getBulletinStories();
+    const stories = new Map<string, BulletinStory[]>();
+    for (const story of getBulletinStories()) {
+      const id = story.bulletinId;
+      const group = stories.get(id);
+      if (group) group.push(story);
+      else stories.set(id, [story]);
+    }
     const current = new Map(deps.getOnAirStates().filter((state) => state.status === 'LIVE').map((state) => [state.episodeId, state.currentSegmentId]));
+    const settings = deps.getSettings();
     return [
       ...getEpisodes(),
-      ...getBulletins().map((b) => bulletinAsShow(b, stories.filter((x) => x.bulletinId === b.id), current.get(b.id), deps.getSettings())),
+      ...getBulletins().map((b) => bulletinAsShow(b, stories.get(b.id) || [], current.get(b.id), settings)),
     ];
   }
 

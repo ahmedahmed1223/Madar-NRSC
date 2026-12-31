@@ -25,12 +25,13 @@ import { sendBulletinPlaybackFailure } from '../services/bulletinAirCue';
 import { navigateTo } from '../services/uiEvents';
 import { AsRunPanel } from '../components/onair/AsRunPanel';
 import { segmentGuests } from '../shared/episodePlan';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, ExternalLink, ListVideo, Lock, Megaphone, MonitorPlay, Play, Radio, Search, Square, Unlock } from 'lucide-react';
 import type { Episode, User } from '../types';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
+import { useCollection } from '../hooks/useCollection';
 import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
 import { type AirControlAction, recoveryReasonError, canControlOnAir, CUE_PRESETS, Cue, formatClock, liveTiming, PRESENTER_INSTRUCTIONS } from '../shared/onair';
 import { useAirDisplayTiming } from '../components/onair/useAirDisplayTiming';
@@ -190,10 +191,10 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const wall = stationWall(nowMs, stationZone);
   const today = wall.date;
   // Programme episodes and news bulletins both run here.
-  const episodes = apiService.getAirShows().filter((e) => !e.deletedAt);
+  const episodes = useCollection(['episodes', 'programs', 'bulletins', 'bulletinStories', 'onAir', 'settings'], () => apiService.getAirShows().filter(e => !e.deletedAt));
   const states = apiService.getOnAirStates();
-  const liveIds = states.filter((s) => s.status === 'LIVE').map((s) => s.episodeId);
-  const candidates = episodes
+  const liveIds = useMemo(() => states.filter(s => s.status === 'LIVE').map(s => s.episodeId), [states]);
+  const candidates = useMemo(() => episodes
         .filter(
           (e) =>
             liveIds.includes(e.id) ||
@@ -201,7 +202,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
         )
         .sort((a, b) => Number(liveIds.includes(b.id)) - Number(liveIds.includes(a.id)) ||
           Number(a.broadcastDate < today) - Number(b.broadcastDate < today) ||
-          `${a.broadcastDate} ${a.startTime}`.localeCompare(`${b.broadcastDate} ${b.startTime}`));
+          `${a.broadcastDate} ${a.startTime}`.localeCompare(`${b.broadcastDate} ${b.startTime}`)), [episodes, liveIds, today]);
   const [defaultShowId] = useState(() => liveIds[0] || candidates.find(e => e.broadcastDate >= today)?.id || '');
   const episodeId = selectedShowId ?? defaultShowId;
   const [error, setError] = useState<string | null>(null);
@@ -217,7 +218,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const { episode, paces, isBulletin, bulletin, bulletinStories, bulletinPlan } =
     useAirDisplayTiming(episodes.find(e => e.id === episodeId) as Episode | undefined);
   const state = episode ? apiService.getOnAir(episode.id) : null;
-  const rundown = (episode?.rundown || []).filter((s) => s && s.id);
+  const rundown = useMemo(() => (episode?.rundown || []).filter(s => s && s.id), [episode?.rundown]);
   const live = state?.status === 'LIVE';
   const canControl = authorized && (!live || !state.operatorId || state.operatorId === currentUser.id);
   const pastShow = !!episode && episode.broadcastDate < today && !live;
@@ -228,8 +229,8 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const showLength = bulletin?.plannedSeconds || programmeSeconds(episode);
   const bulletinForecast = bulletinPlan?.rows;
   const gap = <RundownGap episode={episode} planned={showLength} state={state} timing={timing} />;
-  const programmeForecast = !isBulletin && episode?.startTime && showLength > 0 && rundown.some(segment => estimatedSegmentRead(segment, paces, episode.presenterName) !== null)
-    ? rundownBackTimes(rundown, minutesOfDay(episode.startTime) * 60 + showLength, paces, episode.presenterName) : undefined;
+  const programmeForecast = useMemo(() => !isBulletin && episode?.startTime && showLength > 0 && rundown.some(segment => estimatedSegmentRead(segment, paces, episode.presenterName) !== null)
+    ? rundownBackTimes(rundown, minutesOfDay(episode.startTime) * 60 + showLength, paces, episode.presenterName) : undefined, [isBulletin, episode?.startTime, episode?.presenterName, showLength, rundown, paces]);
   const currentOrFirst = timing?.current || rundown[0];
   const presenter = currentOrFirst?.presenterName || episode?.presenterName;
   const readingPace = bulletin?.readingWpm ? { wpm: bulletin.readingWpm, samples: 0, sessions: 0 } : paces.get(presenterKey(presenter));

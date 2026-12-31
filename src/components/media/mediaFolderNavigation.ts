@@ -1,4 +1,4 @@
-import { isMediaFolderId } from '../../shared/mediaFolders';
+import { isMediaFolderId, mediaFolderNameKey, type MediaFolder } from '../../shared/mediaFolders';
 
 export interface FolderTrail {
   entries: (string | null)[];
@@ -36,4 +36,23 @@ export function readFolderPreferences(raw: string | null) {
     width: treeWidth(item.width ?? DEFAULT_TREE_WIDTH),
     hidden: item.hidden === true,
   };
+}
+
+
+export const mediaFolderLabelKey = (item: MediaFolder) => (item.parentId ?? '') + '/' + mediaFolderNameKey(item.name);
+
+/** Derive the explorer's indexes from a read-only collection; never sort or mutate the store snapshot. */
+export function mediaFolderIndex(records: readonly MediaFolder[]) {
+  const folders = records.filter(folder => !folder.deletedAt).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const byId = new Map(folders.map(folder => [folder.id, folder]));
+  const labels = new Map<string, number>();
+  const children = new Map<string | null, MediaFolder[]>();
+  for (const row of folders) {
+    const label = mediaFolderLabelKey(row);
+    labels.set(label, (labels.get(label) ?? 0) + 1);
+    const parent = row.parentId && byId.has(row.parentId) ? row.parentId : null;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent)!.push(row);
+  }
+  return { recordCount: records.length, folders, byId, labels, children };
 }

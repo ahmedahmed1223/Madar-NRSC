@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CalendarDays, Folder, FolderInput, FolderPlus, ListChecks, Move, Pencil, Star, Trash2 } from 'lucide-react';
-import { useLiveData } from '../../hooks/useLiveData';
+import { useCollection } from '../../hooks/useCollection';
 import { apiService } from '../../services/api';
 import { confirmSaved } from '../../services/confirmSave';
 import { dataStore } from '../../services/dataStore';
@@ -10,14 +10,14 @@ import { RbacService } from '../../services/rbacService';
 import { COLLECTIONS } from '../../shared/collections';
 import { assignedWorkOnly } from '../../shared/assignedWork';
 import { newId } from '../../shared/ids';
-import { mayChangeMediaFolder, mediaFolderNameError, mediaFolderNameKey, type MediaFolder } from '../../shared/mediaFolders';
+import { mayChangeMediaFolder, mediaFolderNameError, type MediaFolder } from '../../shared/mediaFolders';
 import { matchesQuery } from '../../shared/search';
 import { stationGroupsOf, stationName, stationScope, stationsOf } from '../../shared/stations';
 import type { MediaAsset, User } from '../../types';
 import { Modal } from '../common/Modal';
 
 import { resolveMediaDrop } from './mediaFolderDrop';
-import { folderHistoryTarget, folderPreferencesKey, navigateFolders, readFolderPreferences, treeWidth, type FolderTrail } from './mediaFolderNavigation';
+import { folderHistoryTarget, folderPreferencesKey, mediaFolderIndex, mediaFolderLabelKey, navigateFolders, readFolderPreferences, treeWidth, type FolderTrail } from './mediaFolderNavigation';
 import { folderDropHandlers, MediaFolderPath } from './MediaFolderTree';
 import { MediaThumbnail } from './MediaThumbnail';
 import { mediaUploadId } from './MediaStorageControls';
@@ -38,10 +38,8 @@ const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(() => not
 
 export function useMediaFolders(user: User, media: MediaAsset[], canUpload: boolean, query: string,
   allFolders: boolean, matchesFilters: (item: MediaAsset) => boolean) {
-  useLiveData(['mediaFolders']);
-  const records = dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, []);
-  const folders = records.filter(folder => !folder.deletedAt).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-  const byId = new Map(folders.map(folder => [folder.id, folder]));
+  const { recordCount, folders, byId, labels, children } = useCollection(['mediaFolders'], () =>
+    mediaFolderIndex(dataStore.getSnapshot<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, [])));
   const db = useSyncExternalStore(subscribeWorkspace, () => dataStore.workspaceDatabase(user.id), () => null);
   const key = folderPreferencesKey(db, user.id, user.stationId);
   const [saved, setSaved] = useState(() => loadNavigation(key));
@@ -88,13 +86,8 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
   };
   // Several stations may have a "2026" folder at the same level. Keep the
   // distinction visible through navigation and move confirmation.
-  const labels = new Map<string, number>();
-  const labelKey = (item: MediaFolder) => (item.parentId ?? '') + '/' + mediaFolderNameKey(item.name);
-  for (const item of folders) {
-    const key = labelKey(item);
-    labels.set(key, (labels.get(key) ?? 0) + 1);
-  }
-  const label = (item: MediaFolder) => (labels.get(labelKey(item)) ?? 0) > 1
+
+  const label = (item: MediaFolder) => (labels.get(mediaFolderLabelKey(item)) ?? 0) > 1
     ? item.name + ' · ' + stationName(stations, item.stationId) : item.name;
   const destinationName = (id: string | null) => path(id).map(label).join(' / ') || 'جذر المكتبة';
   const visit = (next: FolderTrail) => {
@@ -114,11 +107,11 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     });
   };
   useEffect(() => {
-    if (folderId && !folder && records.length) {
+    if (folderId && !folder && recordCount) {
       setSaved(current => ({ ...current, trail: navigateFolders(current.trail, null) }));
       setSelected(new Set());
     }
-  }, [folderId, folder, records.length]);
+  }, [folderId, folder, recordCount]);
 
   const create = async () => {
     const name = (await promptDialog({ title: 'مجلد وسائط جديد', label: 'اسم المجلد', required: true }))?.trim();
@@ -306,20 +299,17 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
 
   const visible = folders.filter(row => (recursive || (row.parentId || null) === (folder?.id ?? null)) &&
     (!query.trim() || matchesQuery(query, row.name)));
-  const directMedia = new Map<string, { count: number; sample?: MediaAsset }>();
-  for (const asset of media) {
-    if (!asset.folderId) continue;
-    const group = directMedia.get(asset.folderId) ?? { count: 0 };
-    group.count++;
-    if (!group.sample && (asset.mediaType === 'IMAGE' || asset.mediaType === 'VIDEO') && mediaUploadId(asset)) group.sample = asset;
-    directMedia.set(asset.folderId, group);
-  }
-  const children = new Map<string | null, MediaFolder[]>();
-  for (const row of folders) {
-    const parent = row.parentId && byId.has(row.parentId) ? row.parentId : null;
-    if (!children.has(parent)) children.set(parent, []);
-    children.get(parent)!.push(row);
-  }
+  const directMedia = useMemo(() => {
+    const groups = new Map<string, { count: number; sample?: MediaAsset }>();
+    for (const asset of media) {
+      if (!asset.folderId) continue;
+      const group = groups.get(asset.folderId) ?? { count: 0 };
+      group.count++;
+      if (!group.sample && (asset.mediaType === 'IMAGE' || asset.mediaType === 'VIDEO') && mediaUploadId(asset)) group.sample = asset;
+      groups.set(asset.folderId, group);
+    }
+    return groups;
+  }, [media]);
   return {
     children, directMedia, label, back: history(-1), forward: history(1), togglePin, pins, width, hidden, key,
     setWidth: (value: number) => setSaved(current => ({ ...current, width: treeWidth(value) })),

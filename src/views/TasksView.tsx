@@ -668,7 +668,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   // One status vocabulary for the board and the table (older tasks use DONE for completed).
   const userNames = useMemo(() => new Map(allUsers.map(user => [user.id, user.fullName])), [allUsers]);
   const assigneeOf = (t: EditorialTask) => taskAssigneeName(t) || userNames.get(taskAssigneeId(t) || '') || 'غير مسندة';
-  const dueInPeriod = taskPeriodMatcher(period, now, settings.defaultTimezone, { from: periodFrom, to: periodTo });
+  const dueInPeriod = useMemo(() => taskPeriodMatcher(period, now, settings.defaultTimezone, { from: periodFrom, to: periodTo }), [period, now, settings.defaultTimezone, periodFrom, periodTo]);
   const assigneeOptions = useMemo(() => assigneeIds.map(id => ({
     id,
     name: userNames.get(id) || assigneeLabels.get(id) || 'غير معروف',
@@ -681,7 +681,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [searchQuery]);
-  const filteredTasks = normalizedTasks.filter((t) => {
+  const filteredTasks = useMemo(() => normalizedTasks.filter((t) => {
     if ((t as EditorialTask & { deletedAt?: string }).deletedAt) return false;
     if (focusedTask) return t.id === focusedTask.id;
     if (workQueue) {
@@ -697,18 +697,22 @@ export const TasksView: React.FC<TasksViewProps> = ({
     if (assigneeFilter !== 'ALL' && (taskAssigneeId(t)) !== assigneeFilter) return false;
     if (overdueOnly && !taskOverdueMs(t, now)) return false;
     return !searchQuery.trim() || matchesQuery(searchQuery, t.id, t.title, t.description, assigneeOf(t), t.relatedEntityTitle, t.relatedEntityId);
-  });
+  }), [normalizedTasks, focusedTask?.id, workQueue, assignedOnly, currentUser.id, now, selectedStatus, mineOnly, dueInPeriod, priorityFilter, categoryFilter, assigneeFilter, overdueOnly, searchQuery, userNames]);
 
   const unified = activeTab === 'UNIFIED';
   const activeStatus = unified && (selectedStatus === 'COMPLETED' || selectedStatus === 'CANCELLED') ? 'ALL' : selectedStatus;
-  const taskCounts = {
-    visible: activeTab === 'KANBAN' && !showCancelled && activeStatus !== 'CANCELLED'
-      ? filteredTasks.filter(task => task.status !== 'CANCELLED').length : filteredTasks.length,
-    open: filteredTasks.filter(task => !isTaskClosed(task.status)).length,
-    overdue: filteredTasks.filter(task => taskOverdueMs(task, now) > 0).length,
-    blocked: filteredTasks.filter(task => task.status === 'BLOCKED').length,
-    urgent: filteredTasks.filter(task => task.priority === 'URGENT' || task.priority === 'CRITICAL').length,
-  };
+  const taskCounts = useMemo(() => {
+    const hideCancelled = activeTab === 'KANBAN' && !showCancelled && activeStatus !== 'CANCELLED';
+    const counts = { visible: 0, open: 0, overdue: 0, blocked: 0, urgent: 0 };
+    for (const task of filteredTasks) {
+      if (!hideCancelled || task.status !== 'CANCELLED') counts.visible++;
+      if (!isTaskClosed(task.status)) counts.open++;
+      if (taskOverdueMs(task, now) > 0) counts.overdue++;
+      if (task.status === 'BLOCKED') counts.blocked++;
+      if (task.priority === 'URGENT' || task.priority === 'CRITICAL') counts.urgent++;
+    }
+    return counts;
+  }, [activeTab, showCancelled, activeStatus, filteredTasks, now]);
   const unifiedEnabledModules = {
     tasks: dataStore.moduleAvailability(currentUser.id, 'tasks') !== false && RbacService.canUseModule(currentUser, 'tasks'),
     assignments:

@@ -41,7 +41,7 @@ import { isLockActive } from '../shared/collections';
 import { ApprovalChainEditor } from '../components/bulletins/ApprovalChainEditor';
 import { embargoLabel, isUnderEmbargo } from '../shared/newsWorkflow';
 import { matchesQuery } from '../shared/search';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { dataStore } from '../services/dataStore';
 import {
@@ -78,6 +78,7 @@ import { ProductionNameField } from '../components/common/ProductionNameField';
 import { RbacService } from '../services/rbacService';
 import { editorialDefaults } from '../shared/editorialDefaults';
 import { useLiveData } from '../hooks/useLiveData';
+import { useCollection } from '../hooks/useCollection';
 import { Modal } from '../components/common/Modal';
 import { FormPage } from '../components/common/FormPage';
 import { TeleprompterModal } from '../components/rundown/TeleprompterModal';
@@ -174,7 +175,8 @@ export const BulletinRundownView: React.FC<Props> = props => {
 const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFocusStory, onOpenAssistant, currentUser, onBack, onOpenOnAir, onOpenNews, editOnOpen, onEditOpened }) => {
   const settings = apiService.getSettings();
   const bulletin = apiService.getBulletins().find((b) => b.id === bulletinId);
-  const all = apiService.getBulletinStories(bulletinId);
+  const stories = useCollection(['bulletinStories'], () => apiService.getBulletinStories());
+  const all = useMemo(() => stories.filter(story => story.bulletinId === bulletinId), [stories, bulletinId]);
   const connected = useAirConnection();
   const [toolsOpen, setToolsOpen] = useState(false);
   const [highlightApproved, setHighlightApproved] = useRowHighlight(currentUser.id, 'bulletins');
@@ -341,7 +343,7 @@ const BulletinRundown: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFoc
 
   const paces = usePresenterPaces();
   const paceFor = (story: BulletinStory) => paces.get(presenterKey(bulletin ? storyPresenter(bulletin, story) : story.anchorName));
-  const timing = bulletin ? bulletinTiming(bulletin, all, story => paceFor(story)?.wpm) : null;
+  const timing = useMemo(() => bulletin ? bulletinTiming(bulletin, all, story => paceFor(story)?.wpm) : null, [bulletin, all, paces]);
   useEffect(() => {
     if (!editOnOpen || !bulletin) return;
     if (canManage && apiService.getOnAir(bulletin.id)?.status !== 'LIVE') {

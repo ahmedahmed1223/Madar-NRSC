@@ -23,6 +23,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ACCEPTED_UPLOAD_TYPES, UploadedFile, canCorrectUploadFolder, discardMediaUpload, mediaTypeForMime, mediaUploadFolder, readMediaDuration, unsupportedMediaDocument, uploadDestinationFile, uploadMediaFile } from '../services/mediaUpload';
 import { UploadPreview } from '../components/media/UploadPreview';
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
+import { withRequestDeadline } from '../services/http';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
 import { MediaFolderBar, MediaFolderSidebar, useMediaFolders } from '../components/media/MediaFolderBar';
 import { useLibraryDrop } from '../components/media/LibraryDrop';
@@ -370,20 +371,27 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const previewKey = (previewAsset?.id ?? '') + ':' + previewUrl + ':' + previewAttempt;
   useEffect(() => {
     if (!previewUploadId) return;
-    let active = true;
+    const controller = new AbortController();
+    let pending = false;
     const refreshLocations = async () => {
+      if (pending || controller.signal.aborted || document.hidden || !navigator.onLine) return;
+      pending = true;
       try {
-        const data = await storageClient.locations(previewUploadId);
-        if (active) setLocations({ id: previewUploadId, data });
+        const data = await withRequestDeadline(30_000, signal => storageClient.locations(previewUploadId, signal), controller.signal);
+        if (!controller.signal.aborted) setLocations({ id: previewUploadId, data });
       } catch {
-        if (active) setLocations({ id: previewUploadId, failed: true });
-      }
+        if (!controller.signal.aborted) setLocations({ id: previewUploadId, failed: true });
+      } finally { pending = false; }
     };
     void refreshLocations();
     const timer = window.setInterval(refreshLocations, 15_000);
+    document.addEventListener('visibilitychange', refreshLocations);
+    window.addEventListener('online', refreshLocations);
     return () => {
-      active = false;
+      controller.abort();
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshLocations);
+      window.removeEventListener('online', refreshLocations);
     };
   }, [previewUploadId]);
   const shareAddress = (relative?: string) => {
@@ -631,8 +639,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     }
   };
 
-  const filteredAssets = folders.results;
-  if (order !== 'library') filteredAssets.sort((a, b) => mediaOrder(order, a, b));
+  const filteredAssets = order === 'library' ? folders.results : [...folders.results].sort((a, b) => mediaOrder(order, a, b));
   const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}|${sourceFilter.source}|${folders.folder?.id ?? ''}|${folders.searchEverywhere}|${uploadedFrom}|${uploadedTo}|${order}|${onlyStars}|${JSON.stringify(extras)}`);
   const [deletingSelection, setDeletingSelection] = useState(false);
   const [trashResults, setTrashResults] = useState<{ id: string; label: string; result: 'done' | 'blocked' | 'failed' }[]>([]);
