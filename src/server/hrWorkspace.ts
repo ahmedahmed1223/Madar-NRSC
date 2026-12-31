@@ -1,3 +1,4 @@
+import { readRosterSwaps } from './rosterSwapRecords';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { toCsv } from '../shared/csv';
@@ -182,8 +183,14 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
     const users=hrPeople(db,req.auth!,scope).map(u=>u.id);
     const rows=leaveRequestsForUsers(db,users).filter(row=>row.stationId===scope.stationId&&row.departmentId===scope.departmentId&&
       row.from<=scope.to&&row.to>=scope.from).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
-    // Explicit partial flag rather than showing a capped result as complete.
-    res.json({rows:rows.slice(0,500).map(hrLeaveSummary),partial:rows.length>500,canApprove:can(req,scope,'hr.approve')});
+    const members=new Set(users);
+    const swaps=readRosterSwaps(db).filter(row=>row.stationId===scope.stationId&&row.departmentId===scope.departmentId&&
+      members.has(row.sourceUserId)&&members.has(row.targetUserId)&&((row.date>=scope.from&&row.date<=scope.to)||
+      (!!row.targetDate&&row.targetDate>=scope.from&&row.targetDate<=scope.to))).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+    // No note, source versions or action authority outside canonical roster endpoints.
+    const summaries=swaps.slice(0,500).map(({id,status,sourceUserId,sourceName,targetUserId,targetName,date,targetDate,sourceShift,targetShift})=>
+      ({id,status,sourceUserId,sourceName,targetUserId,targetName,date,targetDate,sourceShift,targetShift}));
+    res.json({rows:rows.slice(0,500).map(hrLeaveSummary),swaps:summaries,partial:rows.length>500||swaps.length>500,canApprove:can(req,scope,'hr.approve')});
   });
   router.get('/requests/:id',(req,res)=>{
     const parsed=scopeSchema.strict().safeParse(req.query);

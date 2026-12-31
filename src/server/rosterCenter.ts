@@ -1,3 +1,4 @@
+import { ROSTER_SWAPS_KEY as SWAPS_KEY,readRosterSwaps } from './rosterSwapRecords';
 import { insufficientRosterRest } from './rosterRest';
 import { createHash, randomUUID } from "node:crypto";
 import { type Response, Router } from "express";
@@ -126,7 +127,7 @@ const hash = (value: unknown) =>
 	createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const draftKey = (w: RosterCenterWindow) =>
 	"roster:center:draft:v1:" + hash([w.stationId, w.departmentId, w.from, w.to]);
-const SWAPS_KEY = "roster:center:swaps:v1";
+
 const validWindow = (w: { from: string; to: string }) =>
 	w.from <= w.to && w.to <= addDaysIso(w.from, 30);
 const active = (u: User | undefined): u is User =>
@@ -144,7 +145,7 @@ export function rosterCenterRouter(db: NewsroomDatabase): Router {
 	const draft = (w: RosterCenterWindow): RosterCenterDraft | null =>
 		JSON.parse(db.getMeta(draftKey(w)) ?? "null");
 	const swaps = (): RosterSwapRequest[] =>
-		JSON.parse(db.getMeta(SWAPS_KEY) ?? "[]");
+		readRosterSwaps(db);
 	const zone = () => stationTimeZone(settings()?.defaultTimezone) ?? "UTC";
 	const today = () => stationWall(Date.now(), zone()).date;
 	const futureShift = (entry: RosterEntry) => {
