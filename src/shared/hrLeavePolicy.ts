@@ -57,3 +57,8 @@ export function nextHrApproval(mode: HrApproval, steps?: HrApprovalSteps): 'MANA
   if ((mode === 'HR' || mode === 'BOTH') && !steps?.hr) return 'HR';
   return null;
 }
+
+export type HrPersonalBalanceRow={typeId:string;label:string;unit:HrLeaveUnit;available:number|null;used:number|null;pending:number;estimatedAfterPending:number|null};
+export type HrPersonalBalance={status:'NO_POLICY'|'NO_ACTIVE_POLICY'|'ACTIVE';periodFrom?:string;periodTo?:string;rows:HrPersonalBalanceRow[]};
+export type HrLeavePreview={status:'NO_POLICY'|'NO_ACTIVE_POLICY'|'INVALID_PERIOD'|'OVERLAP'|'NOT_DEDUCTED'|'UNKNOWN_BALANCE'|'INSUFFICIENT'|'NEGATIVE_ALLOWED'|'PENDING_RISK'|'AVAILABLE';
+  amount?:number;unit?:HrLeaveUnit;available?:number|null;pending?:number;afterRequest?:number|null;afterPendingAndRequest?:number|null};

@@ -27,6 +27,55 @@ async function fixture(env:Record<string,string>={}) {
 }
 
 describe('HR ledger and approval using existing leave records', () => {
+  it('exposes personal balances and preview only for the authenticated employee without HR privileges',async()=>{
+    const {server,owner,hr,manager,other}=await fixture();
+    try{
+      const endpoint=leaves+'/balance',preview=leaves+'/balance/preview',day='2037-02-10';
+      const read=()=>owner.get(endpoint).query({date:day}).expect(200);
+      expect((await read()).body).toMatchObject({status:'NO_POLICY',rows:[]});
+      await owner.get(base+'/ledger').query(query).expect(403);
+      await owner.get(endpoint).query({date:day,userId:'usr-2'}).expect(400);
+      await owner.post(preview).set(headers).send({...at(day),reason:undefined,userId:'usr-2'}).expect(400);
+      const policy={...scope,...period,revision:0,types:[type,{id:'HOURLY',label:'ساعات',unit:'MINUTES',approval:'HR',allowNegative:true},{id:'FREE',label:'بدون خصم',unit:'NONE',approval:'MANAGER',allowNegative:false}]};
+      await hr.put(base+'/policy').set(headers).send({...policy,holidays:['2037-02-14']}).expect(200);
+      const unknown=(await read()).body;
+      expect(unknown.rows.find((r:any)=>r.typeId==='ANNUAL')).toMatchObject({available:null,used:null,pending:0});
+      expect(unknown.rows.find((r:any)=>r.typeId==='FREE')).toMatchObject({unit:'NONE',available:null,used:null});
+      const check=(data:any)=>owner.post(preview).set(headers).send(data).expect(200);
+      expect((await check({from:day,to:day,type:'ANNUAL'})).body.status).toBe('UNKNOWN_BALANCE');
+      await hr.post(base+'/ledger').set(headers).send({...query,revision:0,operationId:'opening-personal',kind:'OPENING',amount:3}).expect(200);
+      await hr.post(base+'/ledger').set(headers).send({...query,typeId:'HOURLY',revision:0,operationId:'opening-hourly',kind:'OPENING',amount:10}).expect(200);
+      expect((await check({from:day,to:'2037-02-13',type:'ANNUAL'})).body).toMatchObject({status:'INSUFFICIENT',amount:4,available:3,afterRequest:-1});
+      expect((await check({from:day,to:day,start:'09:00',end:'09:30',type:'HOURLY'})).body).toMatchObject({status:'NEGATIVE_ALLOWED',amount:30,unit:'MINUTES',afterRequest:-20});
+      expect((await check({from:day,to:day,type:'FREE'})).body).toMatchObject({status:'NOT_DEDUCTED',amount:0,unit:'NONE'});
+      expect((await check({from:'2037-02-14',to:'2037-02-14',type:'ANNUAL'})).body).toMatchObject({status:'NOT_DEDUCTED',amount:0});
+      expect((await check({from:day,to:day,start:'09:00',end:'10:00',type:'ANNUAL'})).body.status).toBe('INVALID_PERIOD');
+      expect((await owner.get(endpoint).query({date:'2038-01-01'}).expect(200)).body.status).toBe('NO_ACTIVE_POLICY');
+      const req=(await owner.post(leaves).set(headers).send(at(day,'2037-02-11')).expect(201)).body;
+      expect((await read()).body.rows[0]).toMatchObject({available:3,used:0,pending:2,estimatedAfterPending:1});
+      expect((await check({from:day,to:day,type:'ANNUAL'})).body).toMatchObject({status:'OVERLAP',afterPendingAndRequest:null});
+      expect((await check({from:'2037-02-12',to:'2037-02-13',type:'ANNUAL'})).body).toMatchObject({status:'PENDING_RISK',afterRequest:1,afterPendingAndRequest:-1});
+      await manager.patch(leaves+'/'+req.id).set(headers).send({action:'APPROVE'}).expect(200);
+      const detail=(await hr.get(base+'/requests/'+req.id).query(scope).expect(200)).body;
+      await hr.patch(leaves+'/'+req.id).set(headers).send({action:'HR_APPROVE',impactRevision:detail.impactRevision}).expect(200);
+      expect((await read()).body.rows[0]).toMatchObject({available:1,used:2,pending:0,estimatedAfterPending:1});
+      await owner.patch(leaves+'/'+req.id).set(headers).send({action:'REQUEST_CANCEL',note:'PRIVATE-CANCEL-QA'}).expect(200);
+      expect((await read()).body.rows[0]).toMatchObject({available:1,used:2,pending:0});
+      await manager.patch(leaves+'/'+req.id).set(headers).send({action:'APPROVE_CANCEL'}).expect(200);
+      await hr.patch(leaves+'/'+req.id).set(headers).send({action:'HR_APPROVE_CANCEL'}).expect(200);
+      const final=await read();
+      expect(final.headers['cache-control']).toContain('no-store');
+      expect(final.body.rows[0]).toMatchObject({available:3,used:0,pending:0});
+      expect(JSON.stringify(final.body)).not.toMatch(/PRIVATE-|actorId|operationId|usr-3|usr-4|hrApprovals|sourceId/);
+      const elsewhere=await other.get(endpoint).query({date:day}).expect(200);expect(elsewhere.body.rows).toEqual([]);
+      const ownerRow=server.db.getRow('users','usr-3')!;
+      server.db.writeRow('users','usr-3',{...ownerRow.d,stationId:'beirut',departmentId:'field',stationScopeIds:['beirut']},ownerRow.p,null);
+      expect((await owner.get(endpoint).query({date:day}).expect(200)).body.rows).toEqual([]);
+      server.db.writeRow('users','usr-3',{...ownerRow.d,isActive:false},ownerRow.p,null);
+      expect([401,403]).toContain((await owner.get(endpoint).query({date:day})).status);
+    }finally{server.close();}
+  });
+
   it('separates ledger read from HR workspace and report export from report view', async () => {
     const {server, hr, other, owner}=await fixture();
     try {

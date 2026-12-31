@@ -1,9 +1,11 @@
+import { personalBalanceRow } from './hrPersonalBalance';
 import { hrAttachmentRouter } from './hrAttachments';
 import { Router, type Request, type Response } from 'express';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { addDaysIso, stationTimeZone } from '../shared/dates';
-import { departmentIdOf, departmentsOf } from '../shared/departments';
+import { departmentIdOf, departmentsOf, departmentStationIds } from '../shared/departments';
+import { stationsOf } from '../shared/stations';
 import { rosterScope } from '../shared/rosterScope';
 import { rosterHours, rosterEntryWindow, type RosterEntry } from '../shared/roster';
 import { leaveOverlaps, leaveOverlapsShift, leavePeriodError, leaveTypes, type LeaveRequest, type LeaveOffer, type ApprovedLeave } from '../shared/rosterLeaves';
@@ -18,7 +20,7 @@ import { moduleAllowed, moduleAllowedForUser } from './moduleAccess';
 import { stationBindingVisible } from './policy';
 import { projectDatabaseRoster } from './rosterProjection';
 import { recordAuditEntry } from './businessAudit';
-import { chargeFor, nextHrApproval } from '../shared/hrLeavePolicy';
+import { chargeFor, nextHrApproval, type HrLeavePreview, type HrPersonalBalance } from '../shared/hrLeavePolicy';
 import { hrLeaveSummary } from '../shared/hrLeaveSummary';
 import { hrPolicies, hrPolicyForDate, postApprovedLeave } from './hrLedger';
 import { hrAllowed } from './hrAccess';
@@ -165,6 +167,70 @@ export function rosterLeavesRouter(db: NewsroomDatabase): Router {
     const scope = rosterScope(actor.user, actor.can, settings());
     const users = db.listCollection('users').map(row=>row.d as User).filter(user => user.id === actor.user.id || (!user.deletedAt && user.isActive !== false && scope.canManageMember(dept(user), user) && stationBindingVisible(actor,user.stationId,settings()) && moduleAllowed(actor,'planning',user.stationId)));
     res.json({rows:approvedRosterLeaves(db,users.map(user=>user.id),from,to), userIds:users.map(user=>user.id)});
+  });
+  function selfPolicies(actor:User){
+    const config=settings(),all=departmentsOf(config),current=dept(actor),department=all.find(d=>d.id===current&&!d.archived);
+    return department&&actor.stationId&&stationsOf(config).some(s=>s.id===actor.stationId)&&departmentStationIds(department,all)?.includes(actor.stationId)!==false?hrPolicies(db,{stationId:actor.stationId,departmentId:current}):[];
+  }
+  function validSelfBalance(req:Request,res:Response){
+    if(!validActor(req,res))return false;
+    const actor=req.auth!.user;
+    if(!actor.isActive||actor.deletedAt||!stationBindingVisible(req.auth!,actor.stationId,settings())){
+      fail(res,403,'الرصيد الشخصي غير متاح.');return false;
+    }
+    return true;
+  }
+  router.get('/balance',(req,res)=>{
+    res.setHeader('Cache-Control','private, no-store');
+    if(!validSelfBalance(req,res))return;
+    const parsed=z.object({date:z.iso.date()}).strict().safeParse(req.query);
+    if(!parsed.success)return fail(res,400,'حدد تاريخ الرصيد.');
+    const actor=req.auth!.user;
+    // Approved balance/history mutations append audit records in the same transaction.
+    // Fence display reads against a concurrent commit without blocking writers.
+    for(let attempt=0;attempt<2;attempt++){
+      const before=db.currentRev(),policies=selfPolicies(actor);
+      const selected=hrPolicyForDate(policies,parsed.data.date);
+      const requests=selected?leaveRequestsForUsers(db,[actor.id]):[];
+      const result:HrPersonalBalance=selected?{status:'ACTIVE',periodFrom:selected.periodFrom,periodTo:selected.periodTo,
+        rows:selected.types.map(type=>personalBalanceRow(db,actor.id,selected,type,requests))}:
+        {status:policies.length?'NO_ACTIVE_POLICY':'NO_POLICY',rows:[]};
+      if(db.currentRev()===before)return res.json(result);
+    }
+    return fail(res,409,'تغيرت الأرصدة؛ حدّث القراءة.');
+  });
+  router.post('/balance/preview',(req,res)=>{
+    res.setHeader('Cache-Control','private, no-store');
+    if(!validSelfBalance(req,res))return;
+    const parsed=submission.omit({reason:true}).strict().safeParse(req.body);
+    if(!parsed.success)return fail(res,400,'بيانات المعاينة غير صالحة.');
+    const actor=req.auth!.user;
+    const respond=(result:HrLeavePreview)=>res.json(result);
+    if(leavePeriodError(parsed.data))return respond({status:'INVALID_PERIOD'});
+    const before=db.currentRev(),policies=selfPolicies(actor);
+    if(parsed.data.start&&parsed.data.from!==parsed.data.to){
+      const entry=parsed.data;
+      const hasNight=projectDatabaseRoster(db,entry.from,entry.from).some(s=>{
+        const hours=rosterHours(s);
+        return s.userId===actor.id&&s.departmentId===dept(actor)&&(s.stationId??actor.stationId)===actor.stationId&&
+          leaveOverlapsShift(entry,s)&&hours?.start===entry.start&&hours.end===entry.end;
+      });
+      if(!hasNight)return respond({status:'INVALID_PERIOD'});
+    }
+    if(!policies.length)return respond({status:Object.hasOwn(leaveTypes,parsed.data.type)?'NO_POLICY':'INVALID_PERIOD'});
+    const selected=hrPolicyForDate(policies,parsed.data.from);
+    if(!selected)return respond({status:'NO_ACTIVE_POLICY'});
+    const type=selected.types.find(t=>t.id===parsed.data.type);
+    const charge=type&&chargeFor(selected,type,parsed.data);
+    if(!type||!charge)return respond({status:'INVALID_PERIOD'});
+    const requests=leaveRequestsForUsers(db,[actor.id]);
+    const overlaps=requests.some(row=>active(row)&&leaveOverlaps(row,parsed.data));
+    const row=personalBalanceRow(db,actor.id,selected,type,requests);
+    if(db.currentRev()!==before)return fail(res,409,'تغير الرصيد؛ أعد المعاينة.');
+    const afterRequest=row.available===null?null:row.available-charge.amount;
+    const afterPendingAndRequest=row.estimatedAfterPending===null?null:row.estimatedAfterPending-charge.amount;
+    const status=overlaps?'OVERLAP':type.unit==='NONE'||charge.amount===0?'NOT_DEDUCTED':afterRequest===null?'UNKNOWN_BALANCE':afterRequest<0?(type.allowNegative?'NEGATIVE_ALLOWED':'INSUFFICIENT'):!type.allowNegative&&afterPendingAndRequest!==null&&afterPendingAndRequest<0?'PENDING_RISK':'AVAILABLE';
+    respond({status,amount:charge.amount,unit:charge.unit,available:row.available,pending:row.pending,afterRequest,afterPendingAndRequest:overlaps?null:afterPendingAndRequest});
   });
   router.get('/options',(req,res)=>{
     res.setHeader('Cache-Control','private, no-store');

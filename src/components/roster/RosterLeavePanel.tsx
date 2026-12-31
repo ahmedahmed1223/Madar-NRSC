@@ -1,3 +1,4 @@
+import { PersonalLeaveBalance } from './PersonalLeaveBalance';
 import { HrAttachmentPanel } from '../hr/HrAttachmentPanel';
 import { GregorianDateField } from '../common/GregorianDateReadback';
 import { useEffect, useState, useRef } from 'react';
@@ -39,7 +40,7 @@ export function useRosterLeaves(userId: string, from: string, to: string, depart
     return () => window.removeEventListener('focus', focus);
   }, [enabled]);
   const current = enabled && response?.key === scope ? response : undefined;
-  return { userId, scope, from, to, offers: current?.offers ?? [], rows: current?.rows ?? [], leaveOptions:current?.leaveOptions, error: current?.error, loading: enabled && !current, refresh, enabled };
+  return { userId, scope, from, to, offers: current?.offers ?? [], rows: current?.rows ?? [], leaveOptions:current?.leaveOptions, error: current?.error, loading: enabled && !current, refresh, enabled, revision };
 }
 export function useRosterAvailability(userId: string, from: string, to: string, enabled: boolean) {
   const scope = JSON.stringify([userId,from,to,enabled]);
@@ -205,6 +206,7 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
       </div>
     </header>
     {!query.enabled && <p role="status" className="text-sm text-slate-600">اتصل بالشبكة لعرض الإجازات أو تحديثها؛ لا تُخزن أسباب الإجازات دون اتصال.</p>}
+    {!manager&&!adding&&query.enabled&&<PersonalLeaveBalance userId={query.userId} date={today>=query.from&&today<=query.to?today:query.from} revision={query.revision} enabled={query.enabled}/>}
     {!manager && query.enabled && <CoverInbox offers={query.offers} busy={busy} update={update}/>}
     {adding && !manager && query.enabled && <form ref={form} className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3" onSubmit={event => { event.preventDefault(); if (!busy) void submit(); }}>
       <fieldset disabled={busy} className="grid min-w-0 gap-3">
@@ -218,6 +220,7 @@ export function RosterLeavePanel({ query, manager = false, today, onChanged, zon
       </div>
       <p className="text-xs">توقيت المحطة · <bdi>{zone}</bdi>{partial && period.to !== from && ' · تنتهي في اليوم التالي '+arabicDate(period.to)}</p>
       <ImpactPreview period={period} userId={query.userId}/>
+      <PersonalLeaveBalance userId={query.userId} date={from} revision={query.revision} enabled={query.enabled} request={validType?{...period,type:validType}:undefined}/>
       <label className="grid min-w-0 gap-1 text-sm font-semibold">ملاحظة خاصة (اختياري)<textarea className={control + ' py-2'} maxLength={500} rows={2} value={reason} onChange={e => setReason(e.target.value)} /></label>
       <p className="text-xs text-slate-600">لا تضف معلومات صحية أو شخصية حساسة؛ تظهر الملاحظة فقط لك وللمسؤول المخوّل.</p>
       <div className="flex flex-wrap gap-2"><button type="submit" className={primary} disabled={busy||!validType}>{busy ? 'جارٍ الإرسال…' : 'إرسال طلب الإجازة'}</button><button type="button" className={button} disabled={busy} onClick={() => { setAdding(false); setReason(''); }}>إلغاء</button></div>

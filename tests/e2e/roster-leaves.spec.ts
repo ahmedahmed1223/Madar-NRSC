@@ -12,7 +12,10 @@ test('employee submits a private leave and a scoped manager reviews on a separat
     await employee.page.goto('/my-roster');
     const personal = employee.page.getByRole('region', { name: 'إجازاتي' });
     await expect(personal).toBeVisible();
+    await expect(personal.getByRole('region',{name:'رصيدي الشخصي'})).toBeVisible();
+    expect(await personal.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
     await personal.getByRole('button', { name: 'طلب إجازة', exact: true }).click();
+    await expect(personal.getByRole('status',{name:'معاينة خصم الإجازة'})).toBeVisible();
     await personal.getByLabel('ملاحظة خاصة (اختياري)').fill('اختبار إجازة معزول');
     await personal.getByRole('button', { name: 'إرسال طلب الإجازة' }).click();
     await expect(personal.getByText('أُرسل طلب الإجازة للمراجعة.', { exact: false })).toBeVisible();
@@ -21,6 +24,7 @@ test('employee submits a private leave and a scoped manager reviews on a separat
     await manager.page.goto('/roster');
     await manager.page.getByRole('combobox', { name: 'القسم', exact: true }).selectOption(user.departmentId, {timeout:15_000});
     const panel = manager.page.getByRole('region', { name: 'إدارة الإجازات' });
+    await expect(panel.getByRole('region',{name:'رصيدي الشخصي'})).toHaveCount(0);
     const row = panel.locator('li').filter({ hasText: 'اختبار إجازة معزول' });
     await expect(row).toBeVisible();
     await row.getByRole('button', { name: 'اعتماد', exact: true }).click();
