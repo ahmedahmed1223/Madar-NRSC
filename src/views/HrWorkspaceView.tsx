@@ -88,7 +88,7 @@ export function HrWorkspaceView({currentUser=apiService.getCurrentUser()}: {curr
           <FilterTabs<Tab> tabs={allowedTabs} active={active} label="أقسام الموارد البشرية" onChange={value=>void move(()=>setTab(value))}/>
           {!valid?<p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">اختر نطاقًا صالحًا وفترة لا تتجاوز 31 يومًا.</p>:
             <div key={JSON.stringify([accountScope,stationId,departmentId,active])} className="grid min-w-0 gap-3">
-              {active==='requests'&&<HrRequestsPanel scope={scope} range={range} stamp={stamp} onChanged={()=>{}}/>}
+              {active==='requests'&&<HrRequestsPanel scope={scope} range={range} stamp={stamp} onChanged={()=>{}} canReadAttachments={rights.has('hr.attachments_view')}/>}
               {active==='people'&&<HrPeoplePanel scope={scope} stamp={stamp} canEdit={rights.has('hr.profile_manage')} onDirty={setDirty}/>}
               {active==='coverage'&&<HrCoveragePanel scope={scope} range={range} stamp={stamp} canExport={rights.has('hr.reports_export')}/>}
               {active==='policy'&&<HrPolicyPanel scope={scope} stamp={stamp} canEdit={rights.has('hr.policy_manage')} onDirty={setDirty} onChanged={()=>{}}/>}
