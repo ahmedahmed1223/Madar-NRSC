@@ -55,7 +55,9 @@ test('independent work-log overrides persist and limit the department head’s a
       await expect(editor).toHaveCount(0);
     };
     await open();
-    await expect(section.getByRole('combobox')).toHaveCount(8);
+    await expect(section.getByRole('combobox')).toHaveCount(10);
+    await expect(choice('عرض سلة إنجازات العمل')).toHaveValue('role');
+    await expect(choice('استعادة إنجازات العمل')).toHaveValue('role');
     await expect(choice('عرض سلة الإنجازات المكررة')).toHaveValue('role');
     await expect(choice('استعادة الإنجازات المكررة')).toHaveValue('role');
     await expect(choice('حذف الإنجازات المكررة')).toHaveValue('role');

@@ -10,7 +10,7 @@
  * how-tos, the glossary, and questions and troubleshooting.
  */
 import type { UserRole } from '../types';
-import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, DIGITAL_VERSION_GUIDE, WORK_LOG_DUPLICATE_RESTORE_GUIDE } from './guideSharedCopy';
+import { ROSTER_AVAILABILITY_GUIDE, ROSTER_LEAVE_GUIDE, ROSTER_MANAGER_GUIDE, STORAGE_MONITOR_GUIDE, SEARCH_HOLD_GUIDE, HR_WORKSPACE_GUIDE, RELATED_PRODUCTION_GUIDE, PRODUCTION_CENTER_GUIDE, DIGITAL_VERSION_GUIDE, WORK_LOG_TRASH_GUIDE } from './guideSharedCopy';
 
 export type GuideBlock =
   | { kind: 'p'; text: string }
@@ -550,6 +550,11 @@ const SCREENS_WORK: GuideChapter = {
       ),
       screen('tasks'),
     ], 'مهمة تحريرية كانبان جدول زمني عملي الموحد قوالب بوابات تسليم مستقل'),
+    entry('screen-production-center', 'مركز الإنتاج', [], ['production-center'], [
+      p('مساحة مستقلة لمتابعة الإنتاج في جميع المواضيع والسجلات المتاحة، دون إنشاء محدد أو تغيير حالة المصدر.'),
+      list(...PRODUCTION_CENTER_GUIDE),
+      screen('production-center'),
+    ], 'مراحل العمل الإنتاج المواعيد المواد القياسات الجهد الموضوع محدد'),
     entry('screen-work-focus', 'المحددات', [], ['work-focus'], [
       p('افتح الموضوع الرئيسي ثم اختر «إضافة محدد فرعي»، أو اختر الموضوع عند تعديل محدد قائم. لكل فرع مهلة وسجلاته. تعرض صفحة الموضوع الفروع المسموح لك برؤيتها ومجموع إنجازاتها دون تكرار السجل.'),
       p('اختر تصنيفًا معتمدًا عند تحرير المحدد، واستخدمه في التصفية والتقارير. تُدار التصنيفات من «المحددات ← إدارة التصنيفات» وفق نطاق المحطة والقسم وصلاحية إدارة المحددات. يمكنك إرفاق مواد للفهرسة من أرشيف الوسائط بحسب صلاحياتك.'),
@@ -595,7 +600,7 @@ const SCREENS_WORK: GuideChapter = {
         'في «متابعة سجل العمل» صفِّ النتائج باسم الموظف وافتح إجراءات السجل المكرّر.',
         'إذا كان معتمدًا، اختر «إرجاع قبل الحذف» وأدخل السبب. يتطلب ذلك صلاحية الإرجاع. يبقى السجل بعد إرجاعه.',
         'اضغط أيقونة سلة المهملات «حذف التكرار» وحدّد «الإنجاز الأصلي» الذي سيبقى للموظف نفسه في القسم والمحطة نفسيهما. راجع «سيُحذف» و«سيبقى»، ثم اكتب سبب الحذف وأكّد. يُحفظ سبب كل إجراء في سجل التدقيق.',
-        WORK_LOG_DUPLICATE_RESTORE_GUIDE,
+        WORK_LOG_TRASH_GUIDE,
       ),
       screen('work-log'),
     ], 'الانجاز الإنجاز سجل المهام جدول يوم أسبوع شهر توثيق بالنيابة'),

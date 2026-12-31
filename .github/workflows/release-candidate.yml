@@ -221,7 +221,7 @@ jobs:
           ai-provider-catalog.spec.ts work-context-media-revocation.spec.ts editorial-ai.spec.ts episode-research-studio.spec.ts ai-admin-usage-report.spec.ts workspace-assistant.spec.ts
           handover-session-expiry-recovery.spec.ts
           work-log-oversight.spec.ts employee-followup.spec.ts work-log-xlsx-authority.spec.ts
-          hr-workspace-route.spec.ts production-related-journey.spec.ts work-log-duplicate.spec.ts
+          hr-workspace-route.spec.ts hr-workspace-polish.spec.ts production-related-journey.spec.ts work-focus-usage-report.spec.ts work-log-duplicate.spec.ts
           --output=test-results/postgres-editorial
       - name: WebKit offline work log and reconnect
         run: >-
@@ -234,7 +234,7 @@ jobs:
         run: >-
           node tests/e2e/run-isolated.mjs
           work-log-oversight.spec.ts employee-followup.spec.ts work-log-xlsx-authority.spec.ts
-          hr-workspace-route.spec.ts production-related-journey.spec.ts work-log-duplicate.spec.ts
+          hr-workspace-route.spec.ts hr-workspace-polish.spec.ts production-related-journey.spec.ts work-focus-usage-report.spec.ts work-log-duplicate.spec.ts
           offline-air-shell.spec.ts offline-workspace-reconnect.spec.ts
           --browser=webkit --output=test-results/webkit-management
       - run: npm run test:e2e:work-controls

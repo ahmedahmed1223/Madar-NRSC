@@ -80,6 +80,8 @@ describe('current workflow help', () => {
     expect(copy('production-cards')).toContain('العدد المعروض ليس إجماليًا مؤكدًا');
     expect(copy('editorial-tools')).toContain('اعتماد النص لا يعني النشر أو التسليم');
     expect(searchGuide('العناصر المرتبطة').map(hit => hit.entry.id)).toContain('screen-work-focus');
+    expect(searchGuide('مركز الإنتاج').map(hit => hit.entry.id)).toContain('screen-production-center');
+    expect(copy('production-center')).toContain('حتى إذا لم ترتبط بمحدد');
   });
   it('explains the separate duplicate-trash grant and restore in both guides', () => {
     expect(copy('reports-audit')).toContain('تحتاج الاستعادة صلاحية منفصلة');

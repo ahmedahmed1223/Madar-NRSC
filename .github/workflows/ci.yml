@@ -75,7 +75,7 @@ jobs:
           tests/server/workflowPublication.test.ts tests/server/bulletins.test.ts
           tests/server/rosterLeavesOffers.test.ts tests/server/graphicsDesignPermission.test.ts tests/server/ografRundown.test.ts
           tests/server/userUsageReport.test.ts tests/server/playout.test.ts
-          tests/server/hrWorkspace.test.ts tests/server/rosterCenter.test.ts tests/server/productionRelations.test.ts
+          tests/server/hrWorkspace.test.ts tests/server/rosterCenter.test.ts tests/server/productionRelations.test.ts tests/server/productionCenter.test.ts
           tests/server/productionTemplateSeed.test.ts tests/server/editorialPublishing.test.ts tests/server/workFocus.test.ts
           tests/server/workLogDuplicate.test.ts tests/server/workLogDuplicatePermission.test.ts
       - name: Build
@@ -113,12 +113,12 @@ jobs:
           DATABASE_ENGINE: postgresql
           POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
           E2E_FILE_WORKERS: '1'
-        run: node tests/e2e/run-isolated.mjs hr-workspace-route.spec.ts production-related-journey.spec.ts work-log-duplicate.spec.ts
+        run: node tests/e2e/run-isolated.mjs hr-workspace-route.spec.ts hr-workspace-polish.spec.ts production-related-journey.spec.ts work-focus-usage-report.spec.ts work-log-duplicate.spec.ts
       - name: 10.10 HR, production, duplicate restore and offline mobile on WebKit
         env:
           DATABASE_ENGINE: sqlite
           E2E_FILE_WORKERS: '1'
-        run: node tests/e2e/run-isolated.mjs hr-workspace-route.spec.ts production-related-journey.spec.ts work-log-duplicate.spec.ts offline-air-shell.spec.ts offline-workspace-reconnect.spec.ts mobile-offline-forms.spec.ts --browser=webkit
+        run: node tests/e2e/run-isolated.mjs hr-workspace-route.spec.ts hr-workspace-polish.spec.ts production-related-journey.spec.ts work-focus-usage-report.spec.ts work-log-duplicate.spec.ts offline-air-shell.spec.ts offline-workspace-reconnect.spec.ts mobile-offline-forms.spec.ts --browser=webkit
       - name: Work controls across Chromium and WebKit on desktop and mobile
         run: npm run test:e2e:work-controls
       - name: Upload work controls failure evidence
