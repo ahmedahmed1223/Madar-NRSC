@@ -55,3 +55,14 @@ describe('static Arabic copy in the production bundle', () => {
     }
   });
 });
+it('preserves only the current release title verbatim for release verification while packing older titles losslessly', () => {
+  const source = 'export const RELEASES = [{version:"10.8.1",date:"2026-12-31",title:"عنوان الإصدار الحالي",sections:[{title:"قسم الإشراف الوظيفي"}]},{version:"10.8.0",title:"عنوان الإصدار السابق"}];';
+  const result = transform(source, '/repo/src/content/whatsNew.ts')!;
+  expect(result).toContain('"عنوان الإصدار الحالي"');
+  expect(result).not.toContain('"قسم الإشراف الوظيفي"');
+  expect(result).not.toContain('"عنوان الإصدار السابق"');
+  const labels = [...result.matchAll(/__madarStaticLabel\(("[^"]+")\)/g)];
+  expect(labels.map(match => staticArabicLabel(JSON.parse(match[1]))))
+    .toEqual(['قسم الإشراف الوظيفي', 'عنوان الإصدار السابق']);
+  expect(() => parseAst(result)).not.toThrow();
+});

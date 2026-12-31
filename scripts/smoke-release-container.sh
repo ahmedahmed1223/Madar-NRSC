@@ -45,7 +45,11 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 10.8.1 ]]; then
+  if [[ "$RELEASE_VERSION" == 10.9.0 ]]; then
+    # Rebuild the exact published stable 10.8.1 source for the isolated rehearsal.
+    pinned_tag="v10.8.1"
+    pinned_commit="1af9a1736df66d6e054ad9ede053d37e6bd966b1"
+  elif [[ "$RELEASE_VERSION" == 10.8.1 ]]; then
     # Previous live web source; rebuild its exact tag in isolated CI only.
     pinned_tag="v10.8.0"
     pinned_commit="2eee9a0d46d7c648d70f776f8de5a825808f3030"

@@ -42,6 +42,7 @@ test('manager XLSX matches the applied work-log filters and counts a shared deli
     const taskTitle = token + ' تلقائي';
     const linkedTitle = token + ' يدوي مرتبط';
     const excludedTitle = 'عنوان غير مطابق للبحث';
+    const foreignTitle = token + ' من محطة أخرى';
     const configured = await page.request.put(api + '/configuration', { headers, data: {
       departmentId, graceDays: 2, templates: [...configuration.templates, { id: templateId, title: 'نموذج تجربة Excel',
         reviewRequired: false, fields: [{ id: 'subject', label: 'العنوان', kind: 'text', required: true },
@@ -67,7 +68,47 @@ test('manager XLSX matches the applied work-log filters and counts a shared deli
     ] } });
     expect(saved.status(), await saved.text()).toBe(201);
 
-    const filters = { departmentId, stationId, employeeId: userId, from: workDate, to: workDate, q: token };
+    // A matching record in the same department but a different station is a
+    // meaningful negative control; the station filter must remove it even
+    // without an employee filter. All records are synthetic in this fixture.
+    const foreign = (snapshot.users as Row[]).find(row => row.d.email === 'reporter@akhbar.tv')!;
+    const foreignStation = 'beirut';
+    await sync(page.request, 'users', foreign.id, {
+      ...foreign.d, stationId: foreignStation, departmentId,
+    }, foreign.v);
+    const foreignSave = await page.request.post(api + '/entries', { headers, data: {
+      employeeId: foreign.id, workDate,
+      entries: [{ templateId, values: { subject: foreignTitle } }],
+    } });
+    expect(foreignSave.status(), await foreignSave.text()).toBe(201);
+
+    const stationFilters = { departmentId, stationId, from: workDate, to: workDate, q: token };
+    const rowsResponse = await page.request.get(api + '/rows', { params: { ...stationFilters, view: 'reports' } });
+    expect(rowsResponse.status(), await rowsResponse.text()).toBe(200);
+    const { items } = await rowsResponse.json();
+    expect(items).toHaveLength(2);
+    const automatic = items.find((row: { title: string }) => row.title === taskTitle);
+    expect(automatic).toMatchObject({
+      employeeId: userId, stationId, completion: { source: { kind: 'task', id } },
+    });
+    expect(automatic.completion.id).toEqual(expect.any(String));
+    expect(automatic.completion.id.length).toBeGreaterThan(0);
+    expect(automatic.key).toBe('automatic:' + automatic.completion.id);
+    const repeat = await page.request.get(api + '/rows', { params: { ...stationFilters, view: 'reports' } });
+    expect(repeat.status()).toBe(200);
+    expect((await repeat.json()).items.map((row: { key: string }) => row.key).sort())
+      .toEqual(items.map((row: { key: string }) => row.key).sort());
+    expect(items.find((row: { title: string }) => row.title === linkedTitle)).toMatchObject({
+      employeeId: userId, stationId, entry: { source: { kind: 'task', id } },
+    });
+    const otherRows = await page.request.get(api + '/rows', { params: { ...stationFilters, stationId: foreignStation, view: 'reports' } });
+    expect(otherRows.status(), await otherRows.text()).toBe(200);
+    expect((await otherRows.json()).items.map((row: { title: string }) => row.title)).toEqual([foreignTitle]);
+    const crossStation = await page.request.get(api, { params: { ...stationFilters, stationId: foreignStation, includeRows: '0' } });
+    expect(crossStation.status()).toBe(200);
+    expect((await crossStation.json()).report.totals).toMatchObject({ total: 1, counted: 1 });
+
+    const filters = { ...stationFilters, employeeId: userId };
     const projected = await page.request.get(api, { params: { ...filters, includeRows: '0' } });
     expect(projected.status(), await projected.text()).toBe(200);
     expect((await projected.json()).report.totals).toMatchObject({ total: 2, counted: 1 });
@@ -131,6 +172,7 @@ test('manager XLSX matches the applied work-log filters and counts a shared deli
     expect(detail).toContain('عدد المواد');
     expect(detail).toContain('<v>0</v>');
     expect(detail).not.toContain(excludedTitle);
+    expect(detail).not.toContain(foreignTitle);
 
     await page.getByRole('button', { name: 'تخصيص ملف Excel' }).click();
     const dialog = page.getByRole('dialog', { name: 'تخصيص ملف Excel' });

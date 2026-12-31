@@ -37,6 +37,8 @@ const retryKey = ({ due, rev, channel }: Retry) => RETRY_PREFIX + due + '/' + re
 /** Notifications older than this when the worker sees them (e.g. after downtime) stay in the bell only. */
 const MAX_AGE_MS = 60 * 60 * 1000;
 const BATCH = 200;
+const NEW_SCAN_LIMIT = 4 * BATCH;
+const NEW_SCAN_SLICE_MS = 10_000;
 const DIGEST_RETENTION_MS = 24 * 60 * 60 * 1000;
 const DIGEST_DELIVERY_MS = 5 * 60 * 1000;
 const pushAgent = new Agent({ lookup: lookupPublicAddress });
@@ -69,6 +71,11 @@ function mailer(config: AppConfig): Transporter | null {
     host: config.mail.host,
     port: config.mail.port,
     secure: config.mail.secure,
+    // Bound transport setup and idle waits; losing a response is not an explicit SMTP rejection.
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    dnsTimeout: 10_000,
+    socketTimeout: 30_000,
     auth: config.mail.user ? { user: config.mail.user, pass: config.mail.pass } : undefined,
     // Never read local files or URLs while building a message.
     disableFileAccess: true,
@@ -496,13 +503,24 @@ async function scanNotifications(db: NewsroomDatabase, config: AppConfig, now: n
     }
   }
 
-  for (;;) {
-    const batch = db.collectionChangesSince('notifications', cursor, BATCH);
+  // A growing backlog must not indefinitely postpone digest delivery or
+  // retries. Stop only between complete rows, preserving the per-channel
+  // checkpoint and the ordered cursor if processing stops partway through a batch.
+  const scanStarted = performance.now();
+  let remaining = NEW_SCAN_LIMIT;
+  while (remaining > 0) {
+    const batch = db.collectionChangesSince('notifications', cursor, Math.min(BATCH, remaining));
     if (!batch.length) break;
-    for (const change of batch) await deliver(change);
-    cursor = batch[batch.length - 1].rev;
+    let processed = 0;
+    for (const change of batch) {
+      await deliver(change);
+      processed++;
+      if (performance.now() - scanStarted >= NEW_SCAN_SLICE_MS) break;
+    }
+    cursor = batch[processed - 1].rev;
     db.setMeta(CURSOR_KEY, String(cursor));
-    if (batch.length < BATCH) break;
+    remaining -= processed;
+    if (processed < BATCH || performance.now() - scanStarted >= NEW_SCAN_SLICE_MS) break;
   }
   stats.push += await deliverQuietPushDigests(db, config, now);
   // Serve new alerts first. Re-check permissions and the exact revision before retrying.

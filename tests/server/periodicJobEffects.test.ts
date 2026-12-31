@@ -7,8 +7,8 @@ import { writeNotification } from '../../src/server/notifications';
 import type { BulletinStory } from '../../src/shared/bulletins';
 
 // Only the external boundaries are fake. No socket, VAPID identity or real recipient.
-const transport = vi.hoisted(() => ({ push: vi.fn(), mail: vi.fn() }));
-vi.mock('nodemailer', () => ({ default: { createTransport: () => ({ sendMail: transport.mail }) } }));
+const transport = vi.hoisted(() => ({ push: vi.fn(), mail: vi.fn(), options: [] as unknown[] }));
+vi.mock('nodemailer', () => ({ default: { createTransport: (options: unknown) => { transport.options.push(options); return { sendMail: transport.mail }; } } }));
 vi.mock('web-push', () => ({
   generateVAPIDKeys: () => ({ publicKey: 'test', privateKey: 'test' }),
   sendNotification: transport.push,
@@ -165,6 +165,61 @@ describe('periodic job effects after overlap and replay', () => {
     expect(subjects()).toEqual(titles.map(title => 'مدار: ' + title));
   });
 
+  it('makes progress on a due retry even when the new notification backlog exceeds the scan budget', async () => {
+    const { db, notify, deliver, subjects, events } = notificationFixture();
+    const initial = notify('deferred');
+    transport.mail.mockRejectedValueOnce({ responseCode: 451 });
+    await deliver();
+    expect(subjects()).toEqual(['مدار: deferred']);
+    expect(events()).toEqual([initial]);
+
+    db.transaction(() => {
+      for (let i = 0; i < 1600; i++) {
+        writeNotification(db, { userId: 'usr-6', title: 'bell only', message: '', category: 'system', inAppOnly: true });
+      }
+    });
+    const late = notify('late');
+    const before = Number(db.getMeta('notify_delivery_rev'));
+    const allChanges = db.collectionChangesSince('notifications', before, 2000);
+    expect(allChanges).toHaveLength(1601);
+
+    await deliver(2);
+    expect(Number(db.getMeta('notify_delivery_rev'))).toBe(allChanges[799].rev);
+    expect(subjects()).toEqual(['مدار: deferred', 'مدار: deferred']);
+    expect(events()).toEqual([initial]);
+    expect(db.listMetadataWithPrefix('notify_delivery_retry/')).toEqual([]);
+    await deliver(3);
+    expect(Number(db.getMeta('notify_delivery_rev'))).toBe(allChanges[1599].rev);
+    await deliver(4);
+    expect(Number(db.getMeta('notify_delivery_rev'))).toBe(allChanges[1600].rev);
+    expect(subjects()).toEqual(['مدار: deferred', 'مدار: deferred', 'مدار: late']);
+    expect(events()).toEqual([initial, late]);
+    await deliver(5);
+    expect(events()).toEqual([initial, late]);
+  });
+
+  it('checkpoints the last complete notification when the new scan time slice expires partway through a batch', async () => {
+    const { db, notify, deliver, events, subjects } = notificationFixture();
+    const first = notify('slow');
+    const later = notify('next');
+    const [firstChange] = db.collectionChangesSince('notifications', Number(db.getMeta('notify_delivery_rev')), 200);
+    let elapsed = 0;
+    const timer = vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
+    transport.push.mockImplementationOnce(async () => {
+      elapsed = 10_001;
+      return { statusCode: 201 };
+    });
+    try {
+      await deliver();
+      expect(Number(db.getMeta('notify_delivery_rev'))).toBe(firstChange.rev);
+      expect(events()).toEqual([first]);
+      expect(subjects()).toEqual(['مدار: slow']);
+    } finally { timer.mockRestore(); }
+    await deliver(1);
+    expect(events()).toEqual([first, later]);
+    expect(subjects()).toEqual(['مدار: slow', 'مدار: next']);
+  });
+
   it('stops on a subscription re-read outage, then retries the unread notification and its successor', async () => {
     const { db, notify, deliver, subjects, events } = notificationFixture();
     const first = notify('first');
@@ -258,6 +313,23 @@ describe('periodic job effects after overlap and replay', () => {
     expect(db.listMetadataWithPrefix('notify_delivery_retry/')).toEqual([]);
     expect(transport.push).toHaveBeenCalledTimes(1);
     expect(transport.mail).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds SMTP transport waits while not retrying an unknown acceptance', async () => {
+    const { db, notify, deliver, events, subjects } = notificationFixture();
+    const first = notify('unknown');
+    const next = notify('following');
+    transport.mail.mockRejectedValueOnce(Object.assign(new Error('SMTP response timed out'), { code: 'ETIMEDOUT' }));
+    await deliver();
+    expect(transport.options).toContainEqual(expect.objectContaining({
+      connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 30_000, dnsTimeout: 10_000,
+    }));
+    expect(subjects()).toEqual(['مدار: unknown', 'مدار: following']);
+    expect(events()).toEqual([first, next]);
+    expect(db.listMetadataWithPrefix('notify_delivery_retry/')).toEqual([]);
+    await deliver(2);
+    expect(subjects()).toEqual(['مدار: unknown', 'مدار: following']);
+    expect(events()).toEqual([first, next]);
   });
 
   it('backs off and stops after five retries, even while the SMTP server keeps rejecting', async () => {

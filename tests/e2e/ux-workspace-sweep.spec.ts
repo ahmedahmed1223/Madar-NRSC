@@ -1,7 +1,7 @@
 import { visitScreen } from './ux-navigation';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
-import { NAV_SECTIONS } from '../../src/shared/navigation';
+import { GRAPHICS_ROUTES, NAV_SECTIONS, STAFF_NAV } from '../../src/shared/navigation';
 import { writeFileSync } from 'node:fs';
 
 // Enable the full evidence run only in an isolated demo. The regular suite
@@ -11,7 +11,7 @@ const screens = complete ? [...new Set([
   '', 'messages', 'announcements', 'alerts', 'help/academy', 'personal-notes',
   ...Object.values(NAV_SECTIONS).flatMap(section => section.items),
   'news/new', 'settings/ai', 'settings/cg', 'settings/bulletins', 'users/sessions',
-  'media/graphics-studio',
+  ...GRAPHICS_ROUTES, STAFF_NAV, 'settings/monitor',
 ])] : ['messages', 'help/academy'];
 
 test('RTL workspace routes retain their viewport and usable main region', async ({ browser }, info) => {

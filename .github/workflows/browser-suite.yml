@@ -82,3 +82,86 @@ jobs:
           name: browser-shard-${{ matrix.shard }}-failures
           path: test-results/
           retention-days: 7
+
+
+  management-acceptance:
+    name: Management workflow on ${{ matrix.engine }} / ${{ matrix.browser }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: postgresql
+            browser: chromium
+          - engine: sqlite
+            browser: webkit
+    services:
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_browser
+          POSTGRES_USER: madar_browser
+          POSTGRES_PASSWORD: madar_browser
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_browser -d madar_browser"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Real task, linked work log, scoped oversight and export
+        env:
+          DATABASE_ENGINE: ${{ matrix.engine }}
+          POSTGRES_URL: postgresql://madar_browser:madar_browser@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_browser
+          E2E_FILE_WORKERS: '1'
+        run: >-
+          node tests/e2e/run-isolated.mjs
+          work-log-oversight.spec.ts employee-followup.spec.ts work-log-xlsx-authority.spec.ts
+          --browser=${{ matrix.browser }}
+          --output=test-results/management-acceptance
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: management-${{ matrix.engine }}-${{ matrix.browser }}-${{ github.run_id }}
+          path: test-results/management-acceptance/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  workspace-ux-matrix:
+    name: Full workspace UX matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Full RTL route, theme and viewport sweep
+        env:
+          MADAR_UX_SWEEP: full
+          DATABASE_ENGINE: sqlite
+          E2E_FILE_WORKERS: '1'
+        run: >-
+          node tests/e2e/run-isolated.mjs ux-workspace-sweep.spec.ts role-journeys.spec.ts
+          --output=test-results/ux-matrix
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: workspace-ux-matrix-${{ github.run_id }}
+          path: test-results/ux-matrix/
+          if-no-files-found: ignore
+          retention-days: 7

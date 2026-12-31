@@ -24,6 +24,23 @@ export function compactArabicCopy(): Plugin {
       if (!/\/src\/(content|components|views)\/.*\.tsx?$/.test(id) ||
           shell.test(id) || code.includes(binding) || !arabic.test(code)) return;
       const releaseNotes = id.endsWith('/src/content/whatsNew.ts');
+      const ast = this.parse(code);
+      // The release check reads only the first release title verbatim.
+      // Preserve it by identifying its property, not by relying on traversal order.
+      let currentTitle: object | undefined;
+      if (releaseNotes) {
+        for (const statement of ast.body) {
+          const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+          if (declaration?.type !== 'VariableDeclaration') continue;
+          const release = declaration.declarations.find(entry => entry.id.type === 'Identifier' && entry.id.name === 'RELEASES');
+          if (release?.init?.type !== 'ArrayExpression') continue;
+          const first = release.init.elements[0];
+          if (first?.type !== 'ObjectExpression') continue;
+          currentTitle = first.properties.find(property => property.type === 'Property' && !property.computed &&
+            ((property.key.type === 'Identifier' && property.key.name === 'title') ||
+              (property.key.type === 'Literal' && property.key.value === 'title')));
+        }
+      }
       const edits: { start: number; end: number; replacement: string }[] = [];
       function visit(value: unknown, parent = '') {
         if (!value || typeof value !== 'object') return;
@@ -32,7 +49,8 @@ export function compactArabicCopy(): Plugin {
           return;
         }
         if (!('type' in value) || typeof value.type !== 'string') return;
-        if (releaseNotes && value.type === 'Property' && 'key' in value) {
+        if (value === currentTitle) return;
+        if (releaseNotes && !currentTitle && value.type === 'Property' && 'key' in value) {
           const key = value.key;
           if (key && typeof key === 'object' &&
               (('name' in key && key.name === 'title') || ('value' in key && key.value === 'title'))) return;
@@ -50,7 +68,7 @@ export function compactArabicCopy(): Plugin {
         }
         for (const [key, child] of Object.entries(value)) if (key !== 'key') visit(child, value.type);
       }
-      visit(this.parse(code));
+      visit(ast);
       if (!edits.length) return;
       const parts = [`import {staticArabicLabel as ${binding}} from '/src/build/arabicLiterals.ts';\n`];
       let offset = 0;

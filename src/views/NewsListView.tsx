@@ -113,7 +113,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   initialTab = 'ALL',
 }) => {
   const { isClassic, isMidone } = useUiStyle();
-  useLiveData(['bulletins', 'bulletinStories', 'episodes', 'settings'], 60_000);
+  const deskDataVersion = useLiveData(['bulletins', 'bulletinStories', 'episodes', 'programs', 'settings'], 60_000);
   const [listPreferences, saveListPreferences] = useNewsListPreferences(currentUser.id);
   const [selectedSavedView, setSelectedSavedView] = useState('');
   const PAGE_SIZE = listPreferences.pageSize;
@@ -266,9 +266,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     return () => clearInterval(timer);
   }, []);
   const reviewAccess = reviewBroadcastVisibility(can);
-  const visibleBulletins = reviewAccess.bulletins ? apiService.getBulletins() : undefined;
-  const visibleStories = reviewAccess.bulletins ? apiService.getBulletinStories() : undefined;
-  const visibleEpisodes = reviewAccess.episodes ? apiService.getEpisodes() : undefined;
+  const visibleBulletins = useMemo(() => reviewAccess.bulletins ? apiService.getBulletins() : undefined, [reviewAccess.bulletins, deskDataVersion]);
+  const visibleStories = useMemo(() => reviewAccess.bulletins ? apiService.getBulletinStories() : undefined, [reviewAccess.bulletins, deskDataVersion]);
+  const visibleEpisodes = useMemo(() => reviewAccess.episodes ? apiService.getEpisodes() : undefined, [reviewAccess.episodes, deskDataVersion]);
   const allDeadlines = useMemo(() => selectReviewDeadlines(sourceList, visibleBulletins ?? [], visibleStories ?? [],
     visibleEpisodes ?? [], settings.defaultTimezone, deskNow, 'desk'),
     [sourceList, visibleBulletins, visibleStories, visibleEpisodes, settings.defaultTimezone, deskNow]);
@@ -310,7 +310,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   const reviewMode = activeTab === 'UNDER_REVIEW' && canReview;
   const stageShortcut = reviewMode && (deskFilter === 'quality' || (deskFilter === 'decision' && canApprove));
   const emptyQueues = Array.from(desk.filters).filter(([key, ids]) => !ids.size && key !== deskFilter).length;
-  const filteredNews = sortList(filterNewsList({
+  const filterClock = activeTab === 'BREAKING' || fromDate || toDate ? Date.now() : 0;
+  const filteredNews = useMemo(() => sortList(filterNewsList({
     items: editorLoad ? sourceList.filter(n => editorLoad.ids.has(n.id)) : deskFilter && !stageShortcut ? sourceList.filter(n => desk.filters.get(deskFilter)?.has(n.id))
       : activeTab === 'UNDER_REVIEW' ? sourceList.filter(n => !fieldIntake(n)) : sourceList,
     tab: activeTab,
@@ -324,8 +325,8 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     fromDate,
     toDate,
     searchQuery,
-    isBreakingLive,
-  }), sort, newsSortValue);
+    isBreakingLive: item => isBreakingLive(item, filterClock),
+  }), sort, newsSortValue), [sourceList, editorLoad, desk, deskFilter, stageShortcut, activeTab, categories, categoryIds, selectedSource, selectedPriority, onlyMine, currentUser.id, authorId, fromDate, toDate, searchQuery, sort, filterClock, settings.defaultTimezone]);
 
   const [reviewStage, setReviewStage] = useState<ReviewStage>('ALL');
   const reviewBase = reviewMode ? filteredNews.filter(news => canApprove || !isQualityPassed(news)) : [];

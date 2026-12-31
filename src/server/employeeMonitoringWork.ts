@@ -76,7 +76,7 @@ export function readEmployeeWork(db:NewsroomDatabase,auth:AuthContext,scope:Empl
     }
     if(!locations.size)return [];
     const permittedRows:EntityRow['d'][]=[];
-    for(const {d:row} of reader.read(collection)){
+    for(const {d:row} of reader.read(collection, { candidateStations: [...locations] })){
       const site=row.stationId??row.ownerStationId;
       if(site&&!locations.has(site)||rule&&!rule.allows(site,row.departmentId)||
         !canRead(auth,collection,row,lookup)||!moduleAllowsRecord(auth,module,collection,row,lookup))continue;
@@ -182,7 +182,13 @@ function achievements(db:NewsroomDatabase,auth:AuthContext,scope:EmployeeScope,e
   const snapshot={} as CompletionSnapshot;
   const reader=reportPageReader(db,readLimit);
   for(const kind of ['tasks','productionCards','workLogEntries','workLogCompletions'] as const){
-    snapshot[kind]=[...reader.read(kind)];
+    // Task completions retain the explicit historical task station, and
+    // reportCompletions still resolves any durable source by its ID.
+    // Cards and durable completions can be reattributed by a reviewed step;
+    // never narrow their source rows by the card/current employee station.
+    const readScope = kind === 'tasks' ? { candidateStations: [stationId] } :
+      kind === 'workLogEntries' ? { employeeId: employee.id } : undefined;
+    snapshot[kind]=[...reader.read(kind, readScope)];
     if(reader.partial)return {...output,partial:true};
   }
   const inPeriod=(day:string)=>rosterDay(day)&&period.from<=day&&day<=period.to;
@@ -231,7 +237,7 @@ export function employeeDetails(db:NewsroomDatabase,auth:AuthContext,scope:Emplo
     if(accepts){
       available=true;
       const reader=reportPageReader(db,readLimit);
-      for(const {d,id} of reader.read('workLogEntries')){
+      for(const {d,id} of reader.read('workLogEntries', { employeeId: employee.id })){
         // A supervisor can record on someone's behalf. Do not credit that action to the employee.
         if(!accepts(d)||d.recordedById!==employee.id||!(Date.parse(d.createdAt)<=now))continue;
         work.events.push({id:'entry/'+id,title:safeTitle(d.templateSnapshot?.title,'إنجاز'),

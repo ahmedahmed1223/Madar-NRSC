@@ -10,6 +10,7 @@ import { execFileSync } from 'child_process';
 import type { AddressInfo } from 'net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
+import { resolveTestOpenSSL } from '../fixtures/testOpenSSL';
 import { deliverPending, notificationEmail, openUrl, stationMinutes } from '../../src/server/delivery';
 import { writeNotification } from '../../src/server/notifications';
 
@@ -21,10 +22,11 @@ const endpoint = 'https://fcm.googleapis.com/push/abc';
 let certificateDirectory: string;
 
 beforeAll(async () => {
+  const openssl = resolveTestOpenSSL();
   server = await createTestServer({ APP_URL: 'https://madar.example.com' });
   // web-push only speaks HTTPS: a throwaway self-signed receiver, trusted in this test process only.
   const dir = certificateDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'push-'));
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1', '-keyout', path.join(dir, 'k.pem'), '-out', path.join(dir, 'c.pem')], { stdio: 'ignore' });
+  execFileSync(openssl, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1', '-keyout', path.join(dir, 'k.pem'), '-out', path.join(dir, 'c.pem')], { stdio: 'ignore' });
   receiver = https.createServer({ key: fs.readFileSync(path.join(dir, 'k.pem')), cert: fs.readFileSync(path.join(dir, 'c.pem')) }, (req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c) => chunks.push(c));
@@ -47,9 +49,9 @@ beforeAll(async () => {
 });
 afterAll(() => {
   vi.restoreAllMocks();
-  receiver.close();
-  server.close();
-  fs.rmSync(certificateDirectory, { recursive: true, force: true });
+  receiver?.close();
+  server?.close();
+  if (certificateDirectory) fs.rmSync(certificateDirectory, { recursive: true, force: true });
 });
 
 /** A subscription with real P-256 keys, as a browser would create it. */

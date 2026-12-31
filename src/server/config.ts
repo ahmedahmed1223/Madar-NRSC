@@ -259,6 +259,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       throw new Error('OGraf Studio requires an isolated HTTPS origin distinct from APP_URL.');
     }
   }
+  // 10.9 ships the stable operational improvements while indexed task search
+  // remains a separately validated non-production path. Keep the configured
+  // percentage for diagnosis; a stale environment must not activate it.
+  const taskSearchPercent = isProduction ? 0 : c.MADAR_TASK_SEARCH_PERCENT;
   return {
     isProduction,
     newsDestinations: parseNewsDestinations(c.MADAR_NEWS_DESTINATIONS),
@@ -267,8 +271,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       ? c.MADAR_OGRAF_WORKER_QUEUE : undefined,
     experimentalTaskBlockedLedger: !isProduction && c.EXPERIMENTAL_TASK_BLOCKED_LEDGER,
     experimentalAssignedTaskSearch: !isProduction && c.EXPERIMENTAL_ASSIGNED_TASK_SEARCH,
-    taskSearchPercent: c.MADAR_TASK_SEARCH_PERCENT,
-    taskSearchMetrics: c.MADAR_TASK_SEARCH_METRICS || c.MADAR_TASK_SEARCH_PERCENT > 0,
+    taskSearchConfiguredPercent: c.MADAR_TASK_SEARCH_PERCENT,
+    taskSearchPercent,
+    taskSearchMetrics: c.MADAR_TASK_SEARCH_METRICS || taskSearchPercent > 0,
     experimentalGraphicsStudioDrafts: c.MADAR_GRAPHICS_STUDIO_DRAFTS,
     graphicsUpstreamPilot: Boolean(graphicsStudioUrl) || isTest || env.NODE_ENV === 'development',
     experimentalEvidenceReplay: c.EXPERIMENTAL_EVIDENCE_REPLAY && (isTest || env.NODE_ENV === 'development' || env.NODE_ENV === 'staging'),
