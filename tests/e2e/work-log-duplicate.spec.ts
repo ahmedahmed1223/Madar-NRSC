@@ -60,7 +60,12 @@ test('a manager filters by employee, returns an approved duplicate, then explici
     await returned.getByRole('button', { name: reopen }).click();
     await expect(returned).toBeHidden();
     await expect(remove).toBeEnabled();
+    await expect(remove).toHaveAttribute('title', 'حذف التكرار');
+    await expect(remove.locator('svg')).toHaveCount(1);
+    await expect(remove).toHaveText('');
     await page.setViewportSize({ width: 390, height: 844 });
+    const target = await remove.boundingBox();
+    expect(target && target.width >= 44 && target.height >= 44).toBeTruthy();
     await remove.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'حذف الإنجاز المكرّر' });
     const submit = dialog.getByRole('button', { name: 'حذف التكرار' });

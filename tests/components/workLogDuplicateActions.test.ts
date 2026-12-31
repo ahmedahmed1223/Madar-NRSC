@@ -1,3 +1,6 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { WorkLogDuplicateAction } from '../../src/components/tasks/WorkLogDuplicateAction';
 import { expect, it } from 'vitest';
 import { workLogActions } from '../../src/components/tasks/workLogActions';
 
@@ -25,4 +28,19 @@ it('only offers a separate return for approved duplicates and rechecks delete el
   expect(rights.duplicate({ ...approved, canReturnDuplicate: false })).toBeUndefined();
   expect(rights.duplicate({ ...approved, status: 'returned', canDeleteDuplicate: false })).toBeUndefined();
   expect(rights.duplicate({ ...approved, status: 'returned' })).toBe('delete');
+});
+
+it('renders a labelled compact trash icon with full touch target, and preserves the distinct return step', () => {
+  const icon = renderToStaticMarkup(createElement(WorkLogDuplicateAction,{action:'delete',disabled:false,onRequest:()=>{}}));
+  expect(icon).toContain('aria-label="حذف التكرار"');
+  expect(icon).toContain('title="حذف التكرار"');
+  expect(icon).toContain('min-h-11 min-w-11');
+  expect(icon).toContain('<svg');
+  expect(icon).toContain('aria-hidden="true"');
+  expect(icon).not.toContain('>حذف التكرار<');
+  const disabled = renderToStaticMarkup(createElement(WorkLogDuplicateAction,{action:'delete',disabled:true,onRequest:()=>{}}));
+  expect(disabled).toContain('disabled=""');
+  const reopen = renderToStaticMarkup(createElement(WorkLogDuplicateAction,{action:'return',disabled:false,onRequest:()=>{}}));
+  expect(reopen).toContain('>إرجاع قبل الحذف<');
+  expect(reopen).not.toContain('<svg');
 });
