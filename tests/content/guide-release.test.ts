@@ -62,6 +62,17 @@ describe('current workflow help', () => {
     expect(guide).toContain('لا يثبت');
     expect(searchGuide('حجم الوسائط المسجّل').map(hit => hit.entry.id)).toContain('screen-settings');
   });
+  it('explains HR authority, unknown data, and planning without inventing attendance or payroll', () => {
+    expect(copy('roster')).toContain('العرض لا يمنح صلاحية الاعتماد أو التعديل');
+    expect(copy('roster')).toContain('الجدول المنشور ليس حضورًا فعليًا أو كشف رواتب');
+    expect(copy('roster')).toContain('غير المعلوم لا يعني صفرًا');
+    expect(searchGuide('الموارد البشرية').map(hit => hit.entry.id)).toContain('screen-roster');
+  });
+  it('keeps production links and platform approvals separate from actual air or publishing', () => {
+    expect(copy('production-cards')).toContain('العدد المعروض ليس إجماليًا مؤكدًا');
+    expect(copy('editorial-tools')).toContain('اعتماد النص لا يعني النشر أو التسليم');
+    expect(searchGuide('العناصر المرتبطة').map(hit => hit.entry.id)).toContain('screen-work-focus');
+  });
   it('describes the currently enabled search path, not a promised rollout', () => {
     expect(copy('search-guide')).toContain('البحث المفهرس مؤجل');
     expect(copy('search-guide')).toContain('البحث المعتاد');
