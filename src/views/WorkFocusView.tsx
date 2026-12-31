@@ -1,7 +1,7 @@
 import { UserNameSelect } from '../components/common/UserNameSelect';
 import { GregorianDateField } from '../components/common/GregorianDateReadback';
 import { ArrowRight, CalendarDays, ChevronLeft, FileSpreadsheet, Pencil, Plus, Search, Tags } from 'lucide-react';
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Modal } from '../components/common/Modal';
 import { ApiError, apiFetch } from '../services/http';
@@ -11,13 +11,10 @@ import { RbacService } from '../services/rbacService';
 import { arabicDate, localDateString } from '../shared/dates';
 import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
-import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_RECORD_LABELS, WORK_FOCUS_STAGE_LABELS, workFocusStage, workFocusLinkTotals, type WorkFocus, type WorkFocusDetail, type WorkFocusDraft, type WorkFocusLink, type WorkFocusList } from '../shared/workFocus';
+import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_RECORD_LABELS, workFocusLinkTotals, type WorkFocus, type WorkFocusDetail, type WorkFocusDraft, type WorkFocusLink, type WorkFocusList } from '../shared/workFocus';
 import { ArchiveAttachments } from '../components/archive/MediaArchive';
 import { WorkFocusCategories } from '../components/workFocus/WorkFocusCategories';
 import { WorkFocusForm } from '../components/workFocus/WorkFocusForm';
-import { authClient } from '../services/authClient';
-import { dataStore } from '../services/dataStore';
-import { summarizeProductionEvidence, type ProductionFocusInsights } from '../shared/productionEvidence';
 import { RelatedProductionPanel } from '../components/common/RelatedProductionPanel';
 
 const endpoint = '/api/v1/work-focus';
@@ -28,7 +25,7 @@ const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-
 const panel = 'min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5';
 const stateNames = { OPEN: 'مفتوح', CLOSED: 'مغلق', ARCHIVED: 'مؤرشف' };
 const buckets = { daily: 'اليومية', ongoing: 'الجارية', archive: 'الأرشيف' };
-const groups = { kind: 'حسب النوع', date: 'حسب التاريخ', department: 'حسب القسم', station: 'حسب المحطة', stage: 'لوحة مراحل العمل', timeline: 'المواعيد والتسليمات' };
+const groups = { kind: 'حسب النوع', date: 'حسب التاريخ', department: 'حسب القسم', station: 'حسب المحطة' };
 type Bucket = keyof typeof buckets;
 type Group = keyof typeof groups;
 type Navigate = (path: string) => void;
@@ -383,7 +380,6 @@ function recordStatus(link: WorkFocusLink) {
   return statusLabel(link.status, kind[link.kind as keyof typeof kind]);
 }
 
-const subscribeFocusAuthority=(notify:()=>void)=>dataStore.subscribe(()=>notify());
 function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDetail; catalog: WorkFocusList; item: WorkFocus; navigate: Navigate }) {
   const [group, setGroup] = useState<Group>('kind');
   const [kind, setKind] = useState('');
@@ -393,54 +389,21 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
   const [to, setTo] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
-  const [related, setRelated] = useState<string>();
-  const [showInsights,setShowInsights]=useState(false);
-  const [insights,setInsights]=useState<{scope:string;data:ProductionFocusInsights}>();
-  const [insightError,setInsightError]=useState('');
-  const [refreshInsights,setRefreshInsights]=useState(0);
-  const actor=authClient.getSession()?.user.id;
-  const authority=useSyncExternalStore(subscribeFocusAuthority,()=>actor?dataStore.foregroundScope(actor):null,()=>null);
-  const [owner,setOwner]=useState('');
-  const [role,setRole]=useState('');
-  const [department,setDepartment]=useState('');
-  const [blockers,setBlockers]=useState(false);
-  const [withOutputs,setWithOutputs]=useState(false);
-  const current=showInsights && authority && item.canManage && insights?.scope===authority ? insights.data : undefined;
-  useEffect(()=>{
-    setInsights(undefined);setInsightError('');
-    if(!showInsights||!authority||!actor||!item.canManage) return;
-    const abort=new AbortController();
-    apiFetch<ProductionFocusInsights>(endpoint+'/'+encodeURIComponent(item.id)+'/production-insights',{cache:'no-store',signal:abort.signal})
-      .then(data=>{if(!abort.signal.aborted&&authClient.getSession()?.user.id===actor&&dataStore.foregroundScope(actor)===authority)setInsights({scope:authority,data});})
-      .catch(error=>{if(!abort.signal.aborted)setInsightError(errorText(error));});
-    return ()=>abort.abort();
-  },[showInsights,authority,actor,item.id,item.revision,item.canManage,refreshInsights,detail]);
-  const insightMap=new Map(current?.items.map(row=>[row.key,row]));
-  const people=new Map(current?.items.flatMap(row=>row.owner?[[row.owner.id,row.owner] as const]:[]));
+  const [related,setRelated]=useState<string>();
   const invalidDates = !!(from && to && from > to);
   const matching = detail.links.filter(link => {
     const date = rowDate(link);
-    const info=insightMap.get(link.kind+':'+link.recordId);
-    if(current && ((owner && info?.owner?.id!==owner)||(role&&info?.owner?.role!==role)||(blockers&&!info?.blocked)||(withOutputs&&!info?.deliverables)))return false;
-    if(department&&link.departmentId!==department)return false;
     return !invalidDates && (!kind || link.kind === kind) && (!station || link.stationId === station) &&
       matchesQuery(query, link.title) && (!(from || to) || !!date && (!from || date >= from) && (!to || date <= to));
   });
   const totals = workFocusLinkTotals(matching, localDateString());
-  const metrics=summarizeProductionEvidence(matching.filter(link=>link.kind==='tasks').map(link=>insightMap.get(link.kind+':'+link.recordId)?.evidence??{}));
-  const demand=(kind:string)=>matching.filter(link=>link.kind===kind).reduce((sum,link)=>{
-    const next=insightMap.get(link.kind+':'+link.recordId)?.demand;
-    return next?{known:sum.known+next.known,unknown:sum.unknown+next.unknown,minutes:sum.minutes+next.minutes}:sum;
-  },{known:0,unknown:0,minutes:0});
   const exportBlocked = matching.some(link => link.kind === 'workLogEntries') &&
     (detail.canExportWorkLog !== true || !RbacService.hasPermission(apiService.getCurrentUser(), 'workLog.export'));
   const { linked, completed, approved, overdue } = totals;
   const progress = linked > 0 ? Math.min(100, Math.round(completed / linked * 100)) : 0;
   const groupKey = (link: WorkFocusLink): string => {
     if (group === 'kind') return WORK_FOCUS_RECORD_LABELS[link.kind];
-    if (group === 'stage') return WORK_FOCUS_STAGE_LABELS[workFocusStage(link)];
     if (group === 'date') return rowDate(link) || 'بدون تاريخ';
-    if (group === 'timeline') return link.dueAt?.slice(0,10) || rowDate(link) || 'غير مؤرخ';
     if (group === 'station') return scopeName(link.stationId, catalog.stations);
     return scopeName(link.departmentId, catalog.departments);
   };
@@ -497,48 +460,14 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
       <label className="space-y-1 text-sm"><span>من تاريخ السجل</span><GregorianDateField className={field} type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
       <label className="space-y-1 text-sm"><span>إلى تاريخ السجل</span><GregorianDateField className={field} type="date" value={to} onChange={event => setTo(event.target.value)} /></label>
     </div>
-    <label className="space-y-1 text-sm"><span>قسم السجل</span><select className={field} value={department} onChange={e=>setDepartment(e.target.value)}>
-      <option value="">كل الأقسام المتاحة</option>{catalog.departments.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}
-    </select></label>
-    {item.canManage && <div className="space-y-3 rounded-xl border border-slate-200 px-3 py-2">
-      <button type="button" className={button} aria-expanded={showInsights} onClick={()=>{setShowInsights(v=>!v);setOwner('');setRole('');setBlockers(false);setWithOutputs(false);}}>مؤشرات الإنتاج ومراحل التنفيذ</button>
-      {showInsights && <>
-        {!current && <p role={insightError?'alert':'status'} className="text-sm text-slate-600">{insightError||(!authority?'اتصل بالخادم لعرض المؤشرات.':'جارٍ جلب أدلة العمل…')}</p>}
-        <button type="button" className={button} onClick={()=>setRefreshInsights(v=>v+1)}>تحديث المؤشرات</button>
-        {current && <>
-          <p className="text-xs text-slate-600">{current.complete?'السجلات المتاحة':'عينة محدودة؛ النتائج ليست إجماليات كاملة'} · {current.items.length} سجل. مدة العمل ليست حضوراً ولا جودةً.</p>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="text-sm">المسؤول<select className={field} value={owner} onChange={e=>setOwner(e.target.value)}><option value="">الكل</option>{[...people.values()].map(person=><option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
-            <label className="text-sm">نوع دور المسؤول<select className={field} value={role} onChange={e=>setRole(e.target.value)}><option value="">الكل</option>{[...new Set([...people.values()].flatMap(person=>person.role?[person.role]:[]))].map(value=><option key={value}>{value}</option>)}</select></label>
-            <label className="text-sm"><input type="checkbox" checked={blockers} onChange={e=>setBlockers(e.target.checked)}/> المتوقفة فقط</label>
-            <label className="text-sm"><input type="checkbox" checked={withOutputs} onChange={e=>setWithOutputs(e.target.checked)}/> لها مخرجات مسجلة</label>
-          </div>
-          <h3 className="font-bold text-sm">قياسات المهام من التاريخ المسجل</h3>
-          <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-sm">
-            {([['الدورة الكاملة',metrics.turnaround],['الانتظار قبل العمل',metrics.queue],['انتظار المراجعة',metrics.review],['وقت التوقف',metrics.blocked]] as const).map(([name,m])=><div key={name} className="rounded-lg bg-slate-50 p-2"><dt>{name}</dt><dd className="font-bold">{m.median===null?'غير متاح':m.median+' د · P95 '+m.p95+' د'}</dd><dd className="text-xs">عينة {m.count} من {metrics.records}</dd></div>)}
-            <div className="rounded-lg bg-slate-50 p-2"><dt>الإيقاع والموعد</dt><dd>متأخرة {metrics.deadlines.late} من {metrics.deadlines.known} موعد معلوم</dd><dd>الإرجاع {metrics.rework.count} · عينة {metrics.rework.known}</dd><dd>قبول من أول مراجعة {metrics.firstReview.accepted} من {metrics.firstReview.eligible}</dd></div>
-            <div className="rounded-lg bg-slate-50 p-2"><dt>المخطط والوقت المسجل</dt><dd>{metrics.effort.paired?metrics.effort.planned+' / '+metrics.effort.actual+' دقيقة':'غير متاح'}</dd><dd>عينة مزدوجة {metrics.effort.paired}</dd></div>
-          </dl>
-          <h3 className="font-bold text-sm">الطلب التقديري المتبقي (لا يجمع بين المهام وخطوات التكليف)</h3>
-          <dl className="grid gap-2 sm:grid-cols-2 text-sm">{(['tasks','productionCards'] as const).map(kind=>{const d=demand(kind);return <div key={kind} className="rounded-lg bg-slate-50 p-2"><dt>{kind==='tasks'?'المهام':'خطوات التكليف'}</dt><dd className="font-bold">{d.known?d.minutes+' دقيقة':'غير متاح'}</dd><dd className="text-xs">تقدير {d.known} · غير مقدر {d.unknown}</dd></div>;})}</dl>
-          {RbacService.canOpenScreen(apiService.getCurrentUser(),'reports')&&<p className="flex flex-wrap gap-2 text-xs"><InternalLink path="/reports" navigate={navigate} className={button}>التغطية وحمل الموظفين وتقارير البث المتاحة لك</InternalLink></p>}
-          <p className="text-xs text-slate-600">البث: السجل المؤرشف يثبت التشغيل المسجل في النظام، لا تحققاً بصرياً خارجياً. قبول الجسر وحده ليس بثاً.</p>
-        </>}
-      </>}
-    </div>}
     {invalidDates ? <p role="alert" className="text-sm text-rose-800">اختر تاريخ نهاية يوافق تاريخ البداية أو يليه.</p> :
       rowsByGroup.size === 0 && <p className="text-sm text-slate-600">لا توجد سجلات مطابقة.</p>}
-    {group === 'stage' && <p className="text-xs text-slate-600">المراحل من حالات السجلات المرتبطة؛ لا تثبت البث أو التسليم. استخدم فتح السجل لإجراء التغيير بصلاحياته الأصلية.</p>}
-    <div className={group === 'stage' ? "grid min-w-0 items-start gap-3 lg:grid-cols-2 2xl:grid-cols-3" : "space-y-4"}>
-    {(group === 'stage'
-      ? Object.values(WORK_FOCUS_STAGE_LABELS).map(label => [label, rowsByGroup.get(label) ?? []] as const)
-      : [...rowsByGroup.entries()].sort(([a], [b]) => group === 'date' ? b.localeCompare(a) : group==='timeline' ? a.localeCompare(b) : a.localeCompare(b, 'ar'))).map(([label, links]) =>
-      <div key={label} className="min-w-0 rounded-xl border border-slate-200">
+    {[...rowsByGroup.entries()].sort(([a], [b]) => group === 'date' ? b.localeCompare(a) : a.localeCompare(b, 'ar')).map(([label, links]) =>
+      <div key={label} className="rounded-xl border border-slate-200">
         <div className="flex items-center gap-2 bg-slate-50 px-3 py-2">
-          <h3 className="break-words text-sm font-bold">{(group === 'date'||group==='timeline') && /^\d{4}-\d{2}-\d{2}$/.test(label) ? arabicDate(label) : label}</h3>
+          <h3 className="break-words text-sm font-bold">{group === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(label) ? arabicDate(label) : label}</h3>
           <span className="rounded-lg bg-white px-2 py-0.5 text-xs text-slate-600">{links.length}</span>
         </div>
-        {!links.length && <p className="px-3 py-4 text-xs text-slate-600">لا توجد سجلات في هذه المرحلة.</p>}
         <ul className="divide-y divide-slate-100">
           {links.map(link => <li key={link.kind + ':' + link.recordId} className="px-3 py-2">
             <InternalLink path={localLink(link)} navigate={navigate} className="inline-flex min-h-11 min-w-0 max-w-full items-center break-words font-semibold text-blue-800 hover:underline">{link.title}</InternalLink>
@@ -549,27 +478,10 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
               {link.departmentId && <span>{scopeName(link.departmentId, catalog.departments)}</span>}
               {link.inherited && <span>ارتباط موروث</span>}
             </div>
-            {current && insightMap.has(link.kind+':'+link.recordId) && <div className="space-y-1 py-1 text-xs text-slate-700">
-              {(()=>{const row=insightMap.get(link.kind+':'+link.recordId)!;return <>
-                {row.owner&&<p>المسؤول: {row.owner.name}</p>}{row.deadline&&<p>التسليم: {row.deadline.slice(0,10)}</p>}
-                {row.blocked&&<p className="text-amber-800">متوقف{row.blockerOwner?' · مسؤول المتابعة '+row.blockerOwner.name:''}{row.blockerReviewAt?' · مراجعة '+row.blockerReviewAt.slice(0,10):''}</p>}
-                {row.dependencies?.length? <p>اعتماد على: {row.dependencies.map(dep=>dep.title).join('، ')}</p>:null}
-                {row.template&&<p>القالب: {row.template}</p>}
-                {row.deliverables!==undefined&&<p>مخرجات مسجلة: {row.deliverables}</p>}
-                {row.milestones?.map((step,i)=><p key={i}>{step.title} · {step.status||'غير محدد'} {step.optional?' (اختياري)':''}{step.owner?' · '+step.owner.name:''}{step.deadline?' · '+step.deadline.slice(0,10):''}</p>)}
-                {row.milestonesPartial&&<p>المراحل الظاهرة محدودة بالنطاق.</p>}
-                {row.asRun&&<p>التشغيل المسجل في الراندون: {row.asRun.recorded} من {row.asRun.planned} مادة مخططة</p>}
-              </>;})()}
-            </div>}
-            <button type="button" aria-expanded={related === link.kind + ':' + link.recordId}
-              className="min-h-11 text-sm font-semibold text-blue-800 hover:underline"
-              onClick={() => setRelated(old => old === link.kind + ':' + link.recordId ? undefined : link.kind + ':' + link.recordId)}>
-              {related === link.kind + ':' + link.recordId ? 'إخفاء عناصر الإنتاج' : 'عرض عناصر الإنتاج'}
-            </button>
-            {related === link.kind + ':' + link.recordId && <RelatedProductionPanel source={{ kind: link.kind, id: link.recordId }} initiallyOpen />}
+            <button type="button" aria-expanded={related===link.kind+':'+link.recordId} className="min-h-11 text-sm font-semibold text-blue-800 hover:underline" onClick={()=>setRelated(old=>old===link.kind+':'+link.recordId?undefined:link.kind+':'+link.recordId)}>{related===link.kind+':'+link.recordId?'إخفاء العناصر المرتبطة':'عرض العناصر المرتبطة بهذا السجل'}</button>
+            {related===link.kind+':'+link.recordId&&<RelatedProductionPanel source={{kind:link.kind,id:link.recordId}} initiallyOpen/>}
           </li>)}
         </ul>
       </div>)}
-    </div>
   </section>;
 }

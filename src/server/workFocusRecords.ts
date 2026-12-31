@@ -98,7 +98,7 @@ export function recordReader(db: NewsroomDatabase, auth: AuthContext, scope: Foc
       return match ? { kind, recordId, title, status, path, ...match, dueAt: data.dueAt || data.dueDate,
         date: data.workDate || data.date || data.broadcastDate || data.createdAt || parent?.broadcastDate || parent?.date, ...(inherited ? { inherited } : {}) } : null;
     };
-    return { data, canChange, view };
+    return { data, canChange, view, bindings };
   };
 }
 /** Match the visible direct, custom field, and inherited links once per record. */

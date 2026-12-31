@@ -41,7 +41,7 @@ const routeKind = (kind: ProductionRecordKind) => kind === 'productionCards' ? '
   : kind === 'news' ? 'news' : kind;
 
 /** Bounded request-local reader. The relationship itself grants no new visibility. */
-function relatedReader(db: NewsroomDatabase, auth: AuthContext) {
+export function relatedReader(db: NewsroomDatabase, auth: AuthContext) {
   const settings = db.getRow('settings', 'singleton')?.d;
   const focus = focusScope(auth, settings);
   const readFocusRecord = recordReader(db, auth, focus);
@@ -106,7 +106,7 @@ function relatedReader(db: NewsroomDatabase, auth: AuthContext) {
     // A copied request's bulletin must be the actual parent of the same readable child.
     return owner.kind === 'requests' && link.ref.kind === 'bulletins' && intermediary?.d.bulletinId === link.ref.id;
   };
-  return { read, projected, validProof };
+  return { read, projected, validProof, readFocusRecord };
 }
 
 export type ProductionRelationsResult = { kind: 'ok'; data: ProductionRelationsPage } | { kind: 'missing' } | { kind: 'stale' };

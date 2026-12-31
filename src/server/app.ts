@@ -134,6 +134,7 @@ import { messageActionsRouter } from './messageActions';
 import { workDeliverablesRouter } from './workDeliverables';
 import { cgBridgeRouter } from './cgBridgeRouter';
 import { workFocusRouter } from './workFocus';
+import { productionCenterRouter } from './productionCenter';
 import { workLogRouter } from './workLog';
 import { reportOversightRouter, reportOversight } from './reportOversight';
 import { managementRouter } from './managementRouter';
@@ -728,6 +729,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/roster-leaves', requireAuth, rosterLeavesRouter(db));
   app.use('/api/v1/hr', requireAuth, hrWorkspaceRouter(db));
   app.use('/api/v1/roster-center', requireAuth, rosterCenterRouter(db));
+  app.use('/api/v1/production-center', requireAuth, productionCenterRouter(db));
   app.use('/api/v1/work-focus', requireAuth, workFocusRouter(db, (status, message) => new HttpError(status, message)));
   app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));
   app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit, undefined, sync));

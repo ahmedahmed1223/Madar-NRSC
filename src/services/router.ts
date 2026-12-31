@@ -215,6 +215,7 @@ export function parsePath(address: string): {
 }
 
 const TITLES: Record<string, string> = {
+  'production-center': 'مركز الإنتاج',
   'work-focus': 'المحددات',
   'work-log': 'سجل العمل',
   'work-log-settings': 'إعدادات سجل العمل',

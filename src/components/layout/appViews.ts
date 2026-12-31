@@ -41,6 +41,7 @@ export const AnnouncementsView = lazyWithRetry(() =>
 		default: m.AnnouncementsView,
 	})),
 );
+export const ProductionCenterView=lazyWithRetry(()=>import('../../views/ProductionCenterView').then(m=>({default:m.ProductionCenterView})));
 export const WorkFocusView = lazyWithRetry(() =>
   import('../../views/WorkFocusView').then(module => ({ default: module.WorkFocusView })),
 );

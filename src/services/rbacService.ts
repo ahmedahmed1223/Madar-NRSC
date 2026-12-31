@@ -1,3 +1,4 @@
+import { PRODUCTION_CENTER_SCREENS,productionCenterSourceAllowed } from '../shared/productionCenter';
 import { SystemSettings, User } from '../types';
 import {
   DEFAULT_ROLE_DEFINITIONS,
@@ -136,6 +137,7 @@ export class RbacService {
   /** Whether the user's role opens a screen (the sidebar, the search and the address bar all ask here). */
   static canOpenScreen(user: User | undefined | null, nav: string, includeDepartmentWork = true): boolean {
     if (!user || !this.isScreenModuleAvailable(user, nav)) return false;
+    if(nav==='production-center')return PRODUCTION_CENTER_SCREENS.some(screen=>productionCenterSourceAllowed(screen,permission=>this.hasPermission(user,permission))&&this.canOpenScreen(user,screen,false));
     if (nav === 'prompter-control') return this.canOpenPrompter(user);
     const roles = this.getRoleDefinitions();
     if (nav === 'work-log' || nav === 'work-log-settings' || nav === 'work-log-reports') {

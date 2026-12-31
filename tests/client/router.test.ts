@@ -158,3 +158,8 @@ describe('screen ⇄ address mapping', () => {
     expect(notificationAddress('not a URL')).toBeUndefined();
   });
 });
+
+it('keeps the production center route independent from subject identifiers',()=>{
+  expect(parsePath('/production-center')).toEqual({view:'production-center',id:null});
+  expect(routeToPath({nav:'production-center'})).toBe('/production-center');
+});

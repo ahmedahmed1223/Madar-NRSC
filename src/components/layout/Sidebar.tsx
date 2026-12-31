@@ -313,6 +313,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     'my-roster': { id: 'my-roster', label: 'جدول دوامي', icon: CalendarClock, badge: null },
     roster: { id: 'roster', label: 'جدول الدوام', icon: CalendarClock, badge: null },
     hr: { id: 'hr', label: 'الموارد البشرية', icon: Users, badge: null },
+    'production-center': { id: 'production-center', label: 'مركز الإنتاج', icon: LayoutGrid, badge: null },
     'work-focus': { id: 'work-focus', label: 'المحددات', icon: Target, badge: null },
     'work-log': { id: 'work-log', label: 'سجل العمل', icon: NotebookPen, badge: null },
     'work-log-settings': { id: 'work-log-settings', label: 'الإعدادات', icon: NotebookPen, badge: null },
@@ -591,7 +592,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           const listId = `nav-section-${group.id}`;
           const workSubgroups = [
             { label: 'المتابعة والتخطيط', ids: new Set(['work-log', 'work-focus', 'work-calendar', 'my-roster']) },
-            { label: 'التنفيذ والتنسيق', ids: new Set(['tasks', 'personal-tasks', 'cards', 'requests', 'messages']) },
+            { label: 'التنفيذ والتنسيق', ids: new Set(['production-center','tasks', 'personal-tasks', 'cards', 'requests', 'messages']) },
             { label: 'الملاحظات والتواصل', ids: new Set(['personal-notes', 'announcements']) },
           ];
           const categorizedIds = new Set(workSubgroups.flatMap((s) => [...s.ids]));

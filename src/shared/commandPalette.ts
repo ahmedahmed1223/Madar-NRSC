@@ -74,6 +74,7 @@ export interface QuickScreen {
 
 /** Screens reachable from the search, in sidebar order. */
 export const QUICK_SCREENS: QuickScreen[] = [
+  { nav: 'production-center', label: 'مركز الإنتاج', keywords: 'متابعة المخرجات والمواعيد والمراحل', anyPermission: ['news.view','rundown.view','bulletins.view','bulletins.edit','bulletins.manage','bulletins.approve','bulletins.import_excel','episodes.view','episodes.create','episodes.edit','programs.view','programs.manage','tasks.view','cards.view','requests.create','requests.manage','media.view'] },
   { nav: 'work-calendar', label: 'تقويم العمل', keywords: 'مواعيد عملي يوم أسبوع شهر calendar' },
   { nav: 'dashboard', label: 'الرئيسية', keywords: 'لوحة القيادة عملي' },
   { nav: 'monitor-room', label: 'غرفة المراقبة', keywords: 'رصد قنوات بث مباشر خلاصات rss', permission: 'news.view' },

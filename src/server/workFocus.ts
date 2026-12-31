@@ -12,7 +12,6 @@ import { focusCategoryKey, readFocusCategories, WORK_FOCUS_CATEGORIES_KEY } from
 import { focusScope } from './workFocusScope';
 import { linksForFocus, recordReader, sourceTarget, targetKey, type FocusTarget } from './workFocusRecords';
 import { summarizeWorkFocusUsage } from './workFocusReport';
-import { productionFocusInsights } from './productionFocusInsights';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import type { AuthContext } from './auth';
 import { canRead } from './policy';
@@ -261,14 +260,6 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
     const report = summarizeWorkFocusUsage(db, scope, record, focuses, focusId => read<FocusTarget>(linksKey(focusId)), { ...filters, days: filters.days ?? 30 }, stationAllowed);
     res.json({ ...report, canExportWorkLog: auth.can('workLog.export'), stations: report.stations.filter(station => stationAllowed(station.id)),
       categories: categories.map(({ id, name }) => ({ id, name })) });
-  });
-  router.get('/:id/production-insights', (req,res) => {
-    const { find, record, scope }=request(req.auth!);
-    const current=find(catalog(),req.params.id);
-    if (!scope.manages(current))
-      return fail(403,'عرض مؤشرات الإنتاج لإدارة المحدد');
-    const links=linksForFocus(db,record,current,read<FocusTarget>(linksKey(current.id)));
-    res.json(productionFocusInsights(db,req.auth!,record,links));
   });
   router.get('/:id', (req, res) => {
     const { scope, identified, find, record } = request(req.auth!);

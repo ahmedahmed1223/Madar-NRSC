@@ -92,13 +92,18 @@ test('focus usage report filters Arabic titles, respects screen layout and expor
 
     await item.click();
     await expect(page).toHaveURL(new RegExp('/work-focus/' + focus.id + '$'));
-    const insights=page.getByRole('button',{name:'مؤشرات الإنتاج ومراحل التنفيذ',exact:true});
-    const [evidence]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/work-focus/'+focus.id+'/production-insights'),insights.click()]);
+    await expect(page.getByRole('button',{name:'مؤشرات الإنتاج ومراحل التنفيذ',exact:true})).toHaveCount(0);
+    await page.goto('/production-center');
+    await expect(page.getByRole('heading',{name:'مركز الإنتاج',exact:true})).toBeVisible();
+    const topic=page.getByRole('combobox',{name:'محدد العمل (اختياري)'});
+    await expect(topic.locator('option[value="'+focus.id+'"]')).toHaveCount(1);
+    await topic.selectOption(focus.id);
+    const [evidence]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/production-center'&&new URL(r.url()).searchParams.get('topic')===focus.id),page.getByRole('button',{name:'عرض النتائج',exact:true}).click()]);
     expect(evidence.ok()).toBe(true);
-    await expect(page.getByRole('heading',{name:'قياسات المهام من التاريخ المسجل'})).toBeVisible();
-    await page.getByRole('combobox',{name:'تجميع السجلات'}).selectOption('stage');
-    await expect(page.getByRole('heading',{name:'قيد الإعداد والتنفيذ'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:/قيد الإعداد والتنفيذ/})).toBeVisible();
     await expect(page.getByText('المسؤول: '+user.d.fullName,{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'العناصر',exact:true}).click();
+    await expect(page.getByRole('link',{name:'توثيق التغطية'})).toHaveAttribute('href','/tasks/'+id);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     expect(admin.errors).toEqual([]);
   } finally {

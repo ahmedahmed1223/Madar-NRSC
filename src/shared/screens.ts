@@ -9,6 +9,7 @@ import { QUICK_SCREENS, screenAllows } from './commandPalette';
 import { AI_USAGE_REPORT_PERMISSION } from './aiAdminUsageReport';
 import { assignedWorkOnly } from './assignedWork';
 import type { RoleDefinition } from './rbac';
+import { PRODUCTION_CENTER_SCREENS,productionCenterSourceAllowed } from './productionCenter';
 
 /** Screens grouped as in the sidebar, for the role editor. */
 export const SCREEN_GROUPS: { label: string; navs: string[] }[] = [
@@ -57,6 +58,7 @@ const ADMIN_DIAGNOSTIC_SCREENS = new Set(['tests', 'database']);
 
 /** Whether a user opens a screen: the permission the screen needs, and their role's screen list. */
 export function canOpenScreen(nav: string, role: Pick<RoleDefinition, 'screens'> | undefined, can: (permission: string) => boolean, isSuperAdmin = false): boolean {
+  if(nav==='production-center')return PRODUCTION_CENTER_SCREENS.some(screen=>productionCenterSourceAllowed(screen,can)&&canOpenScreen(screen,role,can,isSuperAdmin));
   if (nav === 'hr' && assignedWorkOnly(can)) return false;
   if (ADMIN_DIAGNOSTIC_SCREENS.has(nav)) {
     return isSuperAdmin || can('system.database_manage');

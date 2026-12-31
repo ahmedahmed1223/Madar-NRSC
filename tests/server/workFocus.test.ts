@@ -71,11 +71,11 @@ it('protects scope changes and revisions and closes links after the deadline or 
   const ref = { kind: 'tasks', recordId: 'head-task' };
   await head.post(api + '/' + item.id + '/links').set(web).send(ref).expect(200);
   const rev=db.currentRev();
-  const insights=await head.get(api+'/'+item.id+'/production-insights').expect(200);
-  expect(insights.body).toMatchObject({complete:true,items:[{key:'tasks:head-task',owner:{id:lead.id},dependencies:[],evidence:{}}]});
+  const insights=await head.get('/api/v1/production-center?topic='+item.id).expect(200);
+  expect(insights.body).toMatchObject({complete:true,items:[{ref:{kind:'tasks',id:'head-task'},owner:{id:lead.id},insight:{key:'tasks:head-task',dependencies:[],evidence:{}}}]});
   expect(JSON.stringify(insights.body)).not.toContain('hidden-dependency');
   expect(db.currentRev()).toBe(rev);
-  await staff.get(api+'/'+item.id+'/production-insights').expect(404);
+  await staff.get('/api/v1/production-center?topic='+item.id).expect(404);
   await head.patch(api + '/' + item.id).set(web).send({ revision: 2, endsOn: '2020-12-31' }).expect(200);
   await head.post(api + '/' + item.id + '/links').set(web).send(ref).expect(409);
   expect((await head.get(ticker).expect(200)).body.items).not.toContainEqual(expect.objectContaining({ id: item.id }));

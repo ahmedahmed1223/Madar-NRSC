@@ -149,3 +149,11 @@ describe('departments of a station', () => {
     expect(REQUEST_TYPES.every((t) => (ids as string[]).includes(t.departmentId))).toBe(true);
   });
 });
+
+it('allows the independent production center only through an available source screen, never a new data grant',()=>{
+  expect(canOpenScreen('production-center',{screens:['news']},permission=>permission==='news.view')).toBe(true);
+  expect(canOpenScreen('production-center',{screens:['media']},permission=>permission==='news.view')).toBe(false);
+  expect(canOpenScreen('production-center',{screens:['media']},permission=>permission==='media.view')).toBe(true);
+  expect(canOpenScreen('production-center',{screens:['media']},permission=>permission==='media.upload')).toBe(false);
+  expect(canOpenScreen('production-center',{},()=>false)).toBe(false);
+});
