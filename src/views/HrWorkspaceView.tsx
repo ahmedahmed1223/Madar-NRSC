@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { RefreshCw, CalendarDays } from 'lucide-react';
 import type { User } from '../types';
 import type { HrScope } from '../shared/hrLeavePolicy';
+import { downloadReportFile } from '../services/http';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
 import { useLiveData } from '../hooks/useLiveData';
@@ -22,8 +23,10 @@ import { fmtHr, hrButton, hrField, hrLabel, hrPanel, hrScopeQuery, HrState, useH
 type Tab='requests'|'people'|'coverage'|'policy'|'balances';
 const tabs:{id:Tab;label:string}[]=[{id:'requests',label:'الطلبات'},{id:'people',label:'الموظفون'},{id:'coverage',label:'الدوام والتغطية'},{id:'policy',label:'السياسات'},{id:'balances',label:'الأرصدة'}];
 
-function HrCoveragePanel({scope,range,stamp}: {scope:HrScope;range:{from:string;to:string};stamp:string}) {
+function HrCoveragePanel({scope,range,stamp,canExport}: {scope:HrScope;range:{from:string;to:string};stamp:string;canExport:boolean}) {
   const read=useHrRead<HrReport>('/api/v1/hr/report?'+hrScopeQuery(scope,range),stamp);
+  const [exporting,setExporting]=useState(false),[exportError,setExportError]=useState('');
+  async function download(){setExporting(true);setExportError('');try{await downloadReportFile('/api/v1/hr/report/export',{...scope,...range},'hr-report.csv');}catch(error){setExportError(error instanceof Error?error.message:'تعذّر التصدير.');}finally{setExporting(false);}}
   if(!read.data)return <HrState {...read}>{null}</HrState>;
   const report=read.data;
   return <HrState {...read}><section className={hrPanel+' grid gap-4'} aria-label="الدوام والتغطية">
@@ -38,6 +41,8 @@ function HrCoveragePanel({scope,range,stamp}: {scope:HrScope;range:{from:string;
     <div role="region" aria-label="جدول التغطية المنشورة" className="max-h-[32rem] overflow-auto rounded-lg border border-slate-200" tabIndex={0}><table className="min-w-[32rem] w-full text-start text-sm"><thead className="sticky top-0 bg-slate-100"><tr><th scope="col" className="p-2 text-start">اليوم والوردية</th><th scope="col" className="p-2 text-start">مخطط</th><th scope="col" className="p-2 text-start">متاح</th><th scope="col" className="p-2 text-start">الحد الأدنى</th><th scope="col" className="p-2 text-start">الحالة</th></tr></thead>
       <tbody className="divide-y divide-slate-200">{report.coverage.map(row=><tr key={row.date+':'+row.shiftId}><th scope="row" className="p-2 text-start font-semibold">{arabicDate(row.date)}<p className="text-xs font-normal text-slate-600">{row.label} · <bdi dir="ltr">{row.start}–{row.end}</bdi></p></th><td className="p-2 tabular-nums">{fmtHr(row.planned)}</td><td className="p-2 tabular-nums">{fmtHr(row.available)}</td><td className="p-2">{row.minimum==null?'غير محدد':fmtHr(row.minimum)}</td><td className="p-2">{row.available==null?'غير معلوم':row.minimum==null?'دون حد أدنى':row.available<row.minimum?<span className="font-semibold text-amber-800">نقص تغطية</span>:'مستوفى'}</td></tr>)}</tbody></table></div>
     <div className="flex flex-wrap gap-2">
+      {canExport&&<button className={hrButton} type="button" disabled={exporting} onClick={()=>void download()}>تصدير تقرير CSV</button>}
+      {exportError&&<p role="alert" className="text-sm text-amber-900">{exportError}</p>}
       {RbacService.canOpenScreen(apiService.getCurrentUser(),'roster')&&<button type="button" className={hrButton} onClick={()=>navigateTo.emit('/roster')}><CalendarDays size={16} aria-hidden/>فتح جدول الدوام والمسودات</button>}
       {RbacService.canOpenScreen(apiService.getCurrentUser(),'reports')&&<button type="button" className={hrButton} onClick={()=>navigateTo.emit('/reports/hr')}>التقارير التفصيلية المتاحة للحساب</button>}
     </div>
@@ -62,7 +67,7 @@ export function HrWorkspaceView({currentUser=apiService.getCurrentUser()}: {curr
   const departmentId=departments.some(s=>s.departmentId===department)?department:departments[0]?.departmentId??'';
   const scope={stationId,departmentId};
   const rights=new Set(options.data?.rights??[]);
-  const allowedTabs=tabs.filter(t=>t.id!=='coverage'||rights.has('hr.reports_view'));
+  const allowedTabs=tabs.filter(t=>(t.id!=='coverage'||rights.has('hr.reports_view'))&&(t.id!=='balances'||rights.has('hr.balance_view')));
   const active=allowedTabs.some(t=>t.id===tab)?tab:'requests';
   const valid=!!stationId&&!!departmentId&&!!range.from&&!!range.to&&range.from<=range.to&&range.to<=addDaysIso(range.from,30);
   async function move(fn:()=>void){if(await confirmUnsavedDiscard(dirty)){setDirty(false);fn();}}
@@ -85,7 +90,7 @@ export function HrWorkspaceView({currentUser=apiService.getCurrentUser()}: {curr
             <div key={JSON.stringify([accountScope,stationId,departmentId,active])} className="grid min-w-0 gap-3">
               {active==='requests'&&<HrRequestsPanel scope={scope} range={range} stamp={stamp} onChanged={()=>{}}/>}
               {active==='people'&&<HrPeoplePanel scope={scope} stamp={stamp} canEdit={rights.has('hr.profile_manage')} onDirty={setDirty}/>}
-              {active==='coverage'&&<HrCoveragePanel scope={scope} range={range} stamp={stamp}/>}
+              {active==='coverage'&&<HrCoveragePanel scope={scope} range={range} stamp={stamp} canExport={rights.has('hr.reports_export')}/>}
               {active==='policy'&&<HrPolicyPanel scope={scope} stamp={stamp} canEdit={rights.has('hr.policy_manage')} onDirty={setDirty} onChanged={()=>{}}/>}
               {active==='balances'&&<HrBalancePanel scope={scope} stamp={stamp} canEdit={rights.has('hr.balance_manage')} onDirty={setDirty} onChanged={()=>{}}/>}
             </div>}

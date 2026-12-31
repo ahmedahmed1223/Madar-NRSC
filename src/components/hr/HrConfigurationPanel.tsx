@@ -68,7 +68,7 @@ export function HrPolicyPanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:Hr
   </HrState>;
 }
 
-const manualKind:Record<string,string>={OPENING:'افتتاح رصيد',GRANT:'منح',ACCRUAL:'استحقاق موثق',CARRYOVER:'ترحيل موثق',ADJUSTMENT:'تسوية',CONSUME:'خصم إجازة',REVERSE:'عكس الإلغاء'};
+const manualKind:Record<string,string>={OPENING:'افتتاح رصيد',GRANT:'منح',ACCRUAL:'استحقاق موثق',CARRYOVER:'ترحيل خارجي موثق',TRANSFER_OUT:'ترحيل إلى فترة',TRANSFER_IN:'ترحيل من فترة',ADJUSTMENT:'تسوية',CONSUME:'خصم إجازة',REVERSE:'عكس الإلغاء'};
 const amounts=(kind:string,balance:number|null)=>balance===null?kind==='OPENING':kind!=='OPENING';
 
 export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:HrScope;stamp:string;canEdit:boolean;onDirty:(v:boolean)=>void;onChanged:()=>void}) {
@@ -76,6 +76,8 @@ export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:H
   const policy=useHrRead<PolicyResponse>('/api/v1/hr/policy?'+hrScopeQuery(scope),stamp);
   const [person,setPerson]=useState(''),[period,setPeriod]=useState(''),[type,setType]=useState(''),[kind,setKind]=useState<HrLedgerKind>('OPENING'),[amount,setAmount]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
+  const [destination,setDestination]=useState(''),[transferAmount,setTransferAmount]=useState('');
+  const transferRetry=useRef<{input:string;id:string}|undefined>(undefined);
   const retryId=useRef<{input:string;id:string}|undefined>(undefined);
   const employee=(people.data?.rows??[]).find(row=>row.id===person)??people.data?.rows[0];
   const selected=policy.data?.periods.find(p=>p.periodFrom===period)??policy.data?.policy;
@@ -83,9 +85,25 @@ export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:H
   const leaveType=types.find(row=>row.id===type)??types[0];
   const key=employee&&selected&&leaveType?{stationId:scope.stationId,departmentId:scope.departmentId,userId:employee.id,periodFrom:selected.periodFrom,typeId:leaveType.id}:null;
   const ledger=useHrRead<HrLedger>(key?'/api/v1/hr/ledger?'+hrScopeQuery(scope,{userId:key.userId,periodFrom:key.periodFrom,typeId:key.typeId}):'',stamp,!!key);
-  const choices=Object.entries(manualKind).filter(([id])=>!['CONSUME','REVERSE'].includes(id)&&amounts(id,ledger.data?.balance??null));
+  const destinations=policy.data?.periods.filter(p=>selected&&p.periodFrom>selected.periodFrom&&p.types.some(t=>t.id===leaveType?.id&&t.unit===leaveType?.unit))??[];
+  const toPeriod=destinations.find(p=>p.periodFrom===destination);
+  const destinationLedger=useHrRead<HrLedger>(key&&toPeriod?'/api/v1/hr/ledger?'+hrScopeQuery(scope,{userId:key.userId,periodFrom:toPeriod.periodFrom,typeId:key.typeId}):'',stamp,!!key&&!!toPeriod&&canEdit);
+  async function transfer(){
+    if(!key||!toPeriod||!ledger.data||!destinationLedger.data||busy||!canEdit)return;
+    const value=Number(transferAmount);
+    if(!Number.isSafeInteger(value)||value<=0||ledger.data.balance===null||destinationLedger.data.balance===null||value>ledger.data.balance){setError('حدد كمية كافية ورصيدًا معلومًا في كلتا الفترتين.');return;}
+    const input={...key,toPeriodFrom:toPeriod.periodFrom,revision:ledger.data.revision,toRevision:destinationLedger.data.revision,amount:value};
+    if(!await confirmDialog({title:'تأكيد الترحيل بين فترتين',message:employee?.name+' · '+value+' '+hrUnit(ledger.data.unit)+' من '+key.periodFrom+' إلى '+toPeriod.periodFrom+'؛ سيُخصم ويُضاف الرصيد في عملية واحدة.',confirmLabel:'ترحيل الرصيد',focusCancel:true}))return;
+    const signature=JSON.stringify(input);
+    if(transferRetry.current?.input!==signature)transferRetry.current={input:signature,id:crypto.randomUUID()};
+    setBusy(true);setError('');setSuccess('');
+    try{await apiFetch('/api/v1/hr/ledger/transfer',{method:'POST',json:{...input,operationId:transferRetry.current.id}});setTransferAmount('');setDestination('');onDirty(false);transferRetry.current=undefined;setSuccess('رُحّل الرصيد بين الفترتين.');ledger.refresh();destinationLedger.refresh();onChanged();}
+    catch(error){setError(error instanceof Error?error.message:'تعذّر ترحيل الرصيد.');}
+    finally{setBusy(false);}
+  }
+  const choices=Object.entries(manualKind).filter(([id])=>!['CONSUME','REVERSE','TRANSFER_OUT','TRANSFER_IN'].includes(id)&&amounts(id,ledger.data?.balance??null));
   const activeKind=choices.some(([id])=>id===kind)?kind:choices[0]?.[0] as HrLedgerKind|undefined;
-  useEffect(()=>{setAmount('');setError('');setSuccess('');onDirty(false);retryId.current=undefined;},[key?.userId,key?.periodFrom,key?.typeId]);
+  useEffect(()=>{setAmount('');setTransferAmount('');setDestination('');setError('');setSuccess('');onDirty(false);retryId.current=undefined;transferRetry.current=undefined;},[key?.userId,key?.periodFrom,key?.typeId]);
   async function submit(){
     if(!key||!ledger.data||!activeKind||busy||!canEdit)return;
     const value=Number(amount);
@@ -110,6 +128,10 @@ export function HrBalancePanel({scope,stamp,canEdit,onDirty,onChanged}: {scope:H
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3"><h3 className="font-semibold">الرصيد المثبت</h3><ChangingCount value={fmtHr(ledger.data.balance)} className="text-xl font-bold tabular-nums text-slate-900"/><span className="text-sm text-slate-600">{hrUnit(ledger.data.unit)}</span></div>
           {canEdit&&<div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"><label className={hrLabel}>نوع القيد<select className={hrField} disabled={busy} value={activeKind} onChange={e=>{setKind(e.target.value as HrLedgerKind);onDirty(true);}}>{choices.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label><label className={hrLabel}>الكمية ({hrUnit(ledger.data.unit)})<input className={hrField} type="number" step={1} value={amount} disabled={busy} onChange={e=>{setAmount(e.target.value);onDirty(true);}}/></label><button className={hrPrimary} disabled={busy||!amount.trim()} type="button" onClick={()=>void submit()}>تسجيل القيد</button></div>}
           {error&&<p role="alert" className="text-sm text-amber-900">{error}</p>}{success&&<p role="status" className="text-sm text-emerald-900">{success}</p>}
+          {canEdit&&destinations.length>0&&ledger.data.balance!==null&&<fieldset className="grid min-w-0 gap-2 rounded-xl border border-slate-200 p-3" disabled={busy}><legend className="px-2 font-semibold">ترحيل بين فترتين</legend>
+            <label className={hrLabel}>الفترة المستقبلة<select className={hrField} value={destination} onChange={e=>{setDestination(e.target.value);onDirty(true);}}><option value="">حدد الفترة</option>{destinations.map(p=><option key={p.periodFrom} value={p.periodFrom}>{p.periodFrom} – {p.periodTo}</option>)}</select></label>
+            {toPeriod&&<HrState {...destinationLedger}>{destinationLedger.data&&<><p className="text-sm text-slate-600">رصيد الفترة المستقبلة: {fmtHr(destinationLedger.data.balance)} {hrUnit(destinationLedger.data.unit)}</p><div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"><label className={hrLabel}>كمية الترحيل<input className={hrField} type="number" min={1} step={1} max={ledger.data.balance} value={transferAmount} onChange={e=>{setTransferAmount(e.target.value);onDirty(true);}}/></label><button className={hrPrimary} type="button" disabled={!transferAmount||destinationLedger.data.balance===null} onClick={()=>void transfer()}>ترحيل الرصيد</button></div></>}</HrState>}
+          </fieldset>}
           <h3 className="font-semibold">سجل القيود</h3>
           {!ledger.data.entries.length?<p className="text-sm text-slate-600">لا توجد قيود مسجلة.</p>:<div className="overflow-x-auto rounded-lg border border-slate-200" role="region" aria-label="جدول قيود الرصيد" tabIndex={0}><table className="min-w-[20rem] w-full text-start text-sm"><thead className="bg-slate-100"><tr><th scope="col" className="p-2 text-start">العملية</th><th scope="col" className="p-2 text-start">الكمية</th><th scope="col" className="p-2 text-start">التاريخ</th></tr></thead><tbody className="divide-y divide-slate-200">{ledger.data.entries.map(row=><tr key={row.operationId}><td className="p-2">{manualKind[row.kind]}</td><td className="p-2 tabular-nums">{fmtHr(row.amount)}</td><td className="p-2"><time dateTime={row.at}><bdi>{row.at.slice(0,10)}</bdi></time></td></tr>)}</tbody></table></div>}
         </>}</HrState>

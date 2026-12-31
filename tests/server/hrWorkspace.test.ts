@@ -27,6 +27,52 @@ async function fixture() {
 }
 
 describe('HR ledger and approval using existing leave records', () => {
+  it('separates ledger read from HR workspace and report export from report view', async () => {
+    const {server, hr, other, owner}=await fixture();
+    try {
+      const row=server.db.getRow('users','usr-6')!;
+      server.db.writeRow('users','usr-6',{...row.d,stationId:'gaza',stationScopeIds:['gaza'],customPermissions:['hr.view','hr.reports_view']},row.p,null);
+      const viewer=await loginAgent(server.app,'reporter@akhbar.tv');
+      await viewer.get(base+'/ledger').query(query).expect(403);
+      const reportQuery={...scope,from:'2037-03-05',to:'2037-03-05'};
+      await viewer.get(base+'/report').query(reportQuery).expect(200);
+      await viewer.post(base+'/report/export').set(headers).send(reportQuery).expect(403);
+      await hr.post(base+'/report/export').set(headers).send(reportQuery).expect(403);
+      const hrRow=server.db.getRow('users','usr-4')!;
+      server.db.writeRow('users','usr-4',{...hrRow.d,customPermissions:[...hrRow.d.customPermissions,'hr.reports_export']},hrRow.p,null);
+      const exporter=await loginAgent(server.app,'producer@akhbar.tv');
+      await owner.post(leaves).set(headers).send(at(reportQuery.from)).expect(201);
+      const exported=await exporter.post(base+'/report/export').set(headers).send(reportQuery).expect(200);
+      expect(exported.headers['content-type']).toContain('text/csv');
+      expect(exported.text).not.toContain('PRIVATE-LEAVE-QA');
+      expect(exported.text).toContain('غير معلوم');
+    } finally { server.close(); }
+  });
+
+  it('transfers a known balance between periods atomically, rejects stale or insufficient transfers and replays once', async () => {
+    const {server, hr, other}=await fixture();
+    try {
+      const dest={...query,periodFrom:'2038-01-01'};
+      await hr.put(base+'/policy').set(headers).send({...scope,...period,revision:0,types:[type]}).expect(200);
+      await hr.put(base+'/policy').set(headers).send({...scope,periodFrom:dest.periodFrom,periodTo:'2038-12-31',revision:1,types:[type]}).expect(200);
+      await hr.post(base+'/ledger').set(headers).send({...query,revision:0,operationId:'opening-source',kind:'OPENING',amount:7}).expect(200);
+      const move={...query,toPeriodFrom:dest.periodFrom,revision:1,toRevision:1,operationId:'carryover-test',amount:3};
+      await hr.post(base+'/ledger/transfer').set(headers).send(move).expect(409);
+      expect((await hr.get(base+'/ledger').query(query)).body.balance).toBe(7);
+      await hr.post(base+'/ledger').set(headers).send({...dest,revision:0,operationId:'opening-destination',kind:'OPENING',amount:0}).expect(200);
+      await other.post(base+'/ledger/transfer').set(headers).send(move).expect(403);
+      await hr.post(base+'/ledger/transfer').set(headers).send({...move,toRevision:0}).expect(409);
+      await hr.post(base+'/ledger/transfer').set(headers).send({...move,amount:8}).expect(409);
+      await hr.post(base+'/ledger/transfer').set(headers).send(move).expect(200);
+      await hr.post(base+'/ledger/transfer').set(headers).send(move).expect(200);
+      await hr.post(base+'/ledger/transfer').set(headers).send({...move,amount:4}).expect(409);
+      const src=(await hr.get(base+'/ledger').query(query)).body;
+      const dst=(await hr.get(base+'/ledger').query(dest)).body;
+      expect(src).toMatchObject({balance:4,revision:2,entries:[{kind:'OPENING'},{kind:'TRANSFER_OUT',amount:-3}]});
+      expect(dst).toMatchObject({balance:3,revision:2,entries:[{kind:'OPENING'},{kind:'TRANSFER_IN',amount:3}]});
+    } finally {server.close();}
+  });
+
   it('reuses canonical employee accounts, records explicit professional skills, rejects unrelated station reads, and projects reports without private data', async () => {
     const { server, owner, manager, hr, other }=await fixture();
     const day='2037-03-05';

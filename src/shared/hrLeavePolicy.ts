@@ -19,7 +19,7 @@ export type HrLeaveCharge = HrScope & {
   amount: number; periodFrom: string; periodTo: string; allowNegative: boolean;
 };
 export type HrApprovalSteps = { manager?: string; hr?: string };
-export type HrLedgerKind = 'OPENING' | 'GRANT' | 'ACCRUAL' | 'CARRYOVER' | 'ADJUSTMENT' | 'CONSUME' | 'REVERSE';
+export type HrLedgerKind = 'OPENING' | 'GRANT' | 'ACCRUAL' | 'CARRYOVER' | 'TRANSFER_OUT' | 'TRANSFER_IN' | 'ADJUSTMENT' | 'CONSUME' | 'REVERSE';
 export type HrLedgerEntry = { operationId: string; kind: HrLedgerKind; amount: number; actorId: string; at: string; sourceId?: string };
 export type HrLedger = { revision: number; balance: number | null; entries: HrLedgerEntry[]; unit: HrLeaveUnit | null };
 

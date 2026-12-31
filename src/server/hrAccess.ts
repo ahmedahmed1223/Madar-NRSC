@@ -7,7 +7,7 @@ import { hasStationScopeRestriction, stationChildrenIds, stationGroupsOf, statio
 import { moduleAllowed } from './moduleAccess';
 import type { HrScope } from '../shared/hrLeavePolicy';
 
-export const hrRights = ['hr.view','hr.policy_manage','hr.balance_manage','hr.approve','hr.profile_manage','hr.reports_view','hr.reports_export'] as const;
+export const hrRights = ['hr.view','hr.policy_manage','hr.balance_view','hr.balance_manage','hr.approve','hr.profile_manage','hr.reports_view','hr.reports_export'] as const;
 export type HrRight = typeof hrRights[number];
 
 /** New HR rights never inherit roster mutation or report oversight. Explicit HR rights
@@ -15,7 +15,7 @@ export type HrRight = typeof hrRights[number];
  * station cooperation on production work isn't authority to review personnel. */
 export function hrAllowed(db: NewsroomDatabase, auth: AuthContext, scope: HrScope, right: HrRight): boolean {
   const user = auth.user;
-  if (!user.isActive || user.deletedAt || assignedWorkOnly(auth.can) || !auth.can('hr.view') || !auth.can(right)) return false;
+  if (!user.isActive || user.deletedAt || assignedWorkOnly(auth.can) || !auth.can('hr.view') || !(auth.can(right)||(right==='hr.balance_view'&&auth.can('hr.balance_manage')))) return false;
   const settings = db.getRow('settings','singleton')?.d;
   const stations = stationsOf(settings), groups = stationGroupsOf(settings), departments = departmentsOf(settings);
   const department = departments.find(d => d.id === scope.departmentId && !d.archived);

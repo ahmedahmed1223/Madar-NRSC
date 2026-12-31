@@ -65,3 +65,24 @@ export function postApprovedLeave(db: NewsroomDatabase, charge: HrLeaveCharge, u
     kind, sourceId: leaveId, amount: kind === 'CONSUME' ? -charge.amount : charge.amount }, actorId, kind==='REVERSE'||charge.allowNegative);
   return 'error' in result ? result.error : null;
 }
+
+/** Caller holds a transaction. Read/lock both accounts in deterministic order,
+ * validate both before posting and abort the transaction on any unexpected failure. */
+export function transferHrBalance(db:NewsroomDatabase,source:LedgerKey,target:LedgerKey,unit:HrLedger['unit'],
+  revisions:[number,number],operationId:string,amount:number,actorId:string) {
+  const sourceKey=accountKey(source), targetKey=accountKey(target);
+  if(sourceKey===targetKey||!unit||unit==='NONE'||amount<=0||!Number.isSafeInteger(amount))return {error:'عملية ترحيل غير صالحة.'};
+  const accounts=new Map([source,target].sort((a,b)=>accountKey(a).localeCompare(accountKey(b))).map(key=>[accountKey(key),readHrLedger(db,key,unit,true)]));
+  const src=accounts.get(sourceKey)!, dst=accounts.get(targetKey)!;
+  const token='transfer:'+operationId;
+  const out=src.entries.find(e=>e.operationId===token), into=dst.entries.find(e=>e.operationId===token);
+  if(out||into)return out?.kind==='TRANSFER_OUT'&&into?.kind==='TRANSFER_IN'&&out.amount===-amount&&into.amount===amount&&
+    out.sourceId===target.periodFrom&&into.sourceId===source.periodFrom?{source:src,target:dst,replay:true}:{error:'معرف ترحيل مستخدم مسبقًا.'};
+  if(src.revision!==revisions[0]||dst.revision!==revisions[1])return {error:'تغير أحد الرصيدين؛ راجع القيود أولًا.'};
+  if(src.unit!==unit||dst.unit!==unit||src.balance===null||dst.balance===null||src.balance<amount||
+    src.entries.length>=2500||dst.entries.length>=2500||!Number.isSafeInteger(dst.balance+amount))return {error:'تأكد من الرصيدين الافتتاحيين والكفاية ووحدة الرصيد.'};
+  const debit=appendHrPosting(db,source,unit,{operationId:token,kind:'TRANSFER_OUT',amount:-amount,sourceId:target.periodFrom},actorId,false,revisions[0]);
+  const credit=appendHrPosting(db,target,unit,{operationId:token,kind:'TRANSFER_IN',amount,sourceId:source.periodFrom},actorId,true,revisions[1]);
+  if('error'in debit||'error'in credit)throw new Error('HR transfer transaction could not complete');
+  return {source:debit.ledger,target:credit.ledger,replay:false};
+}

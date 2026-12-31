@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { toCsv } from '../shared/csv';
 import { addDaysIso } from '../shared/dates';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { departmentsOf, departmentStationIds } from '../shared/departments';
@@ -7,7 +8,7 @@ import { stationsOf } from '../shared/stations';
 import type { HrLeavePolicy, HrScope } from '../shared/hrLeavePolicy';
 import { hrLeaveSummary } from '../shared/hrLeaveSummary';
 import { hrAllowed, hrMember, hrRights, type HrRight } from './hrAccess';
-import { appendHrPosting, hrPolicies, hrPolicyForPeriod, readHrLedger, saveHrPolicies } from './hrLedger';
+import { appendHrPosting, hrPolicies, hrPolicyForPeriod, readHrLedger, saveHrPolicies, transferHrBalance } from './hrLedger';
 import type { NewsroomDatabase } from './db';
 import { recordAuditEntry } from './businessAudit';
 import { leaveRequestsForUsers, previewImpacts } from './rosterLeaves';
@@ -75,11 +76,12 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
     if(!result)return fail(res,409,'تغيرت السياسة أو تتعارض الفترة أو وحدة الرصيد مع سياسة سابقة.');
     res.json({policy:result});
   });
+  const balanceMember=(req:Request,key:HrScope&{userId:string})=>{const member=hrMember(db,key,key.userId);return !!member&&(req.auth!.user.role==='SUPER_ADMIN'||!['SUPER_ADMIN','ADMIN'].includes(member.role)||member.id===req.auth!.user.id);};
   router.get('/ledger',(req,res)=>{
     const parsed=account.safeParse(req.query);
     if(!parsed.success)return fail(res,400,'حدد الموظف وفترة الرصيد.');
     const key=parsed.data;
-    if(!can(req,key,'hr.view')||!hrMember(db,key,key.userId))return fail(res,403,'الرصيد غير متاح في هذا النطاق.');
+    if(!can(req,key,'hr.balance_view')||!balanceMember(req,key))return fail(res,403,'الرصيد غير متاح في هذا النطاق.');
     const unit=hrPolicyForPeriod(hrPolicies(db,key),key.periodFrom)?.types.find(t=>t.id===key.typeId)?.unit??null;
     res.json(readHrLedger(db,key,unit));
   });
@@ -87,7 +89,7 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
     const parsed=posting.safeParse(req.body);
     if(!parsed.success)return fail(res,400,'بيانات قيد الرصيد غير صالحة.');
     const {revision,operationId,kind,amount,...key}=parsed.data;
-    if(!can(req,key,'hr.balance_manage')||!hrMember(db,key,key.userId))return fail(res,403,'تعديل رصيد الموظف غير مسموح.');
+    if(!can(req,key,'hr.balance_manage')||!balanceMember(req,key))return fail(res,403,'تعديل رصيد الموظف غير مسموح.');
     const result=db.transaction(()=>{
       const type=hrPolicyForPeriod(hrPolicies(db,key,true),key.periodFrom)?.types.find(t=>t.id===key.typeId);
       if(!type)return {error:'لا توجد سياسة رصيد لهذه الفترة.'};
@@ -97,6 +99,26 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
     });
     if('error'in result)return fail(res,409,result.error);
     res.json(result.ledger);
+  });
+  const transferSchema=account.extend({revision:z.number().int().nonnegative(),toRevision:z.number().int().nonnegative(),
+    toPeriodFrom:z.iso.date(),operationId:z.string().regex(/^[A-Za-z0-9_-]{4,80}$/),amount:z.number().int().positive().max(10_000_000)}).strict()
+    .refine(p=>p.periodFrom<p.toPeriodFrom);
+  router.post('/ledger/transfer',(req,res)=>{
+    const parsed=transferSchema.safeParse(req.body);
+    if(!parsed.success)return fail(res,400,'حدد فترة مصدر ووجهة لاحقة وكمية صحيحة.');
+    const {revision,toRevision,toPeriodFrom,operationId,amount,...source}=parsed.data;
+    if(!can(req,source,'hr.balance_manage')||!balanceMember(req,source))return fail(res,403,'ترحيل الرصيد غير متاح.');
+    const result=db.transaction(()=>{
+      const records=hrPolicies(db,source,true);
+      const from=hrPolicyForPeriod(records,source.periodFrom)?.types.find(t=>t.id===source.typeId);
+      const to=hrPolicyForPeriod(records,toPeriodFrom)?.types.find(t=>t.id===source.typeId);
+      if(!from||!to||from.unit!==to.unit||from.unit==='NONE')return {error:'تتطلب العمليّة سياستين لنفس النوع والوحدة.'};
+      const transfer=transferHrBalance(db,source,{...source,periodFrom:toPeriodFrom},from.unit,[revision,toRevision],operationId,amount,req.auth!.user.id);
+      if(!('error'in transfer)&&!transfer.replay)recordAuditEntry(db,req.auth!.user,'HR_LEAVE_TRANSFER','HR_BALANCE',source.userId,'INFO','ترحيل موثق بين فترتين');
+      return transfer;
+    });
+    if('error'in result)return fail(res,409,result.error);
+    res.json(result);
   });
   const profileSchema=scopeSchema.extend({revision:z.number().int().nonnegative(),skills:z.array(z.string().trim().min(1).max(100)).max(30)}).strict()
     .refine(p=>new Set(p.skills).size===p.skills.length);
@@ -133,6 +155,24 @@ export function hrWorkspaceRouter(db: NewsroomDatabase) {
     if(!can(req,scope,'hr.reports_view')||!moduleAllowed(req.auth!,'reports',scope.stationId))
       return fail(res,403,'تقارير الموارد البشرية غير متاحة لحسابك.');
     res.json(projectHrReport(db,req.auth!,scope));
+  });
+  router.post('/report/export',(req,res)=>{
+    const parsed=windowSchema.safeParse(req.body);
+    if(!parsed.success)return fail(res,400,'حدد نطاقًا وفترة لا تتجاوز 31 يومًا.');
+    const scope=parsed.data;
+    if(!can(req,scope,'hr.reports_view')||!can(req,scope,'hr.reports_export')||!moduleAllowed(req.auth!,'reports',scope.stationId))
+      return fail(res,403,'تصدير تقارير الموارد البشرية غير متاح لحسابك.');
+    const report=projectHrReport(db,req.auth!,scope);
+    const known=(n:number|null)=>n??'غير معلوم';
+    const rows=[['المحطة',scope.stationId,'القسم',scope.departmentId,'من',scope.from,'إلى',scope.to],
+      ['التوقيت',report.zone,'آخر قراءة',report.asOf,'حالة البيانات',report.partial?'جزئية':'مكتملة'],
+      ['الموظفون',report.members,'المناوبات المخططة',known(report.plannedShifts),'الساعات المخططة',known(report.plannedHours)],
+      ['مناوبات متأثرة بالإجازات',known(report.affectedShifts),'الساعات الفعلية','غير معلوم'],
+      ['قيد المراجعة',report.leaves.pending,'معتمدة',report.leaves.approved,'مرفوضة',report.leaves.rejected],
+      ['مسحوبة',report.leaves.withdrawn,'ملغاة',report.leaves.cancelled,'إلغاء قيد المراجعة',report.leaves.cancellationPending],
+      ['اليوم','الوردية','من','إلى','المخطط','المتاح','الحد الأدنى'],
+      ...report.coverage.map(row=>[row.date,row.label,row.start,row.end,known(row.planned),known(row.available),known(row.minimum)])];
+    res.type('text/csv; charset=utf-8').attachment('hr-report.csv').send(toCsv(rows));
   });
   router.get('/requests',(req,res)=>{
     const parsed=windowSchema.safeParse(req.query);
