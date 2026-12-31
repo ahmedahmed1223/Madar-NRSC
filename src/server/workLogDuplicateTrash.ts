@@ -43,7 +43,7 @@ export function verifyDuplicateDeletion(db:NewsroomDatabase,row:Tombstone,statio
   for(const field of ['id','employeeId','departmentId','stationId','status','workDate','templateId','values','source','delivery'])
     if(!isDeepStrictEqual(history[field],d[field]))return;
   const event=db.listAuditEntriesForTarget('WORK_LOG',row.id,20).map(r=>r.d).find(e=>
-    ['WORK_LOG_DUPLICATE_DELETED','WORK_LOG_DELETE','WORK_LOG_DUPLICATE_RESTORED'].includes(e?.actionType));
+    ['WORK_LOG_DUPLICATE_DELETED','WORK_LOG_DELETE','WORK_LOG_DUPLICATE_RESTORED','WORK_LOG_RESTORED'].includes(e?.actionType));
   if(!event||event.actionType!=='WORK_LOG_DUPLICATE_DELETED'||event.userId!==row.deletedBy||
     !Number.isFinite(Date.parse(event.timestamp))||Date.parse(event.timestamp)<deleted||Date.parse(event.timestamp)-deleted>10000||
     typeof event.details!=='string')return;
@@ -70,4 +70,29 @@ export function duplicateRestoreConflict(data:Record<string,any>,candidate:Recor
   if(sameSource&&data.delivery?.completedAt&&data.delivery.completedAt===candidate.delivery?.completedAt&&data.delivery.stepId===candidate.delivery?.stepId)return true;
   return data.templateId===candidate.templateId&&object(data.values)&&object(candidate.values)&&
     isDeepStrictEqual(data.values,candidate.values)&&isDeepStrictEqual(data.source,candidate.source);
+}
+
+/** Ordinary tombstones retain the exact payload and audit, but older deletes
+ * did not always save predecessor history. Such rows can be displayed, not restored. */
+export function verifyOrdinaryDeletion(db:NewsroomDatabase,row:Tombstone,station:string|undefined,now=Date.now()){
+  const d=row.data, deleted=Date.parse(row.deletedAt);
+  if(!object(d)||d.id!==row.id||!safeId(row.id)||!safeId(d.employeeId)||!safeId(d.departmentId)||
+    !safeId(station)||!['recorded','pending','returned'].includes(d.status)||d.deletedAt||!row.deletedBy||row.version<=1||
+    !/^\d{4}-\d{2}-\d{2}$/.test(d.workDate??'')||!Number.isFinite(deleted)||deleted>now||now-deleted>=DUPLICATE_TRASH_DAYS*86400000)return;
+  if(d.templateSnapshot!==undefined&&(!object(d.templateSnapshot)||!Array.isArray(d.templateSnapshot.fields)||d.templateSnapshot.fields.some((f:unknown)=>!object(f)||typeof f.id!=='string')))return;
+  if(!safeId(d.templateId)||!object(d.values))return;
+  const event=db.listAuditEntriesForTarget('WORK_LOG',row.id,20).map(r=>r.d).find(e=>
+    ['WORK_LOG_DUPLICATE_DELETED','WORK_LOG_DELETE','WORK_LOG_DUPLICATE_RESTORED','WORK_LOG_RESTORED'].includes(e?.actionType));
+  if(!event||event.actionType!=='WORK_LOG_DELETE'||event.userId!==row.deletedBy||!Number.isFinite(Date.parse(event.timestamp))||
+    Date.parse(event.timestamp)<deleted||Date.parse(event.timestamp)-deleted>10000||typeof event.details!=='string')return;
+  const prefix='حذف إنجاز '+row.id+' · السبب ';
+  const raw=event.details.startsWith(prefix)?event.details.slice(prefix.length):null;
+  const reason=raw&&raw.length<=500?raw:null;
+  let predecessor:unknown;
+  try{predecessor=db.getHistoryVersion('workLogEntries',row.id,row.version-1);}catch{}
+  return {data:d,reason,deletedAt:row.deletedAt,deletedBy:row.deletedBy,deletedByName:event.userName||null,version:row.version,position:row.position,
+    restorable:object(predecessor)&&isDeepStrictEqual(predecessor,d)};
+}
+export function exactRestorableProof(db:NewsroomDatabase,row:Tombstone){
+  try{return isDeepStrictEqual(db.getHistoryVersion('workLogEntries',row.id,row.version-1),row.data);}catch{return false;}
 }

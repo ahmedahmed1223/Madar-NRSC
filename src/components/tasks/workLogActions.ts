@@ -10,6 +10,7 @@ export function workLogActions(can: (code: string) => boolean) {
   return {
     view, approve, return: sendBack, correct, export: view && can('workLog.export'),
     duplicateTrash: view && can('tasks.view') && can('workLog.view_duplicate_trash'),
+    generalTrash:view&&can('tasks.view')&&can('workLog.view_trash'),
     duplicate(row?: Pick<RecordEntry, 'status' | 'own' | 'version' | 'canDeleteDuplicate' | 'canReturnDuplicate'>) {
       if (!removeDuplicate || !row || row.own !== false || row.version === undefined) return;
       if (row.status === 'approved') return sendBack && row.canReturnDuplicate === true ? 'return' : undefined;

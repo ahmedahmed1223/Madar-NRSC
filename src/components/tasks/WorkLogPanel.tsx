@@ -15,7 +15,7 @@ import { WorkLogReportPeriod } from './WorkLogReportPeriod';
 import { WorkLogFormFields, prefillWorkLogFields } from './WorkLogFormFields';
 import { departmentsOf } from '../../shared/departments';
 import { WorkLogEntriesTable } from './WorkLogEntriesTable';
-import { WorkLogDuplicateTrashPanel } from './WorkLogDuplicateTrashPanel';
+import { TrashLink } from '../layout/SectionTrashLink';
 import { ChangingCount } from '../common/ChangingCount';
 import { workLogActions } from './workLogActions';
 import { confirmDialog } from '../../services/dialogs';
@@ -508,8 +508,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         <button type="button" className={button + ' min-h-11 bg-white text-slate-700 hover:bg-slate-50'}
           onClick={() => navigateTo.emit('/workload')}><span className="sm:hidden">المتابعة</span><span className="hidden sm:inline">متابعة المهام والتكليفات</span></button>
       )}
-      {reportOnly && !initialEntryId && data?.canReport && rights.duplicateTrash && <WorkLogDuplicateTrashPanel offline={!isOnline}
-        onRestored={() => { void refresh().catch(() => setLoadError('حُفظت الاستعادة على الخادم. تعذّر تحديث القائمة.')); }} />}
+      {!initialEntryId && isOnline && (rights.generalTrash || reportOnly && data?.canReport && rights.duplicateTrash) && <TrashLink path="/trash/work-log" onOpen={path=>navigateTo.emit(path)} className={button+' inline-flex min-h-11 items-center text-blue-800'}>سلة المحذوفات</TrashLink>}
       {reportOnly && !initialEntryId && data?.canReport && <a href="#work-log-analysis" aria-label="الرسوم البيانية والتقرير"
         className={button + (isClassic ? ' inline-flex min-h-11 items-center text-blue-800' : ' inline-flex min-h-11 items-center border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100')}><span className="sm:hidden">التقرير</span><span className="hidden sm:inline">الرسوم البيانية والتقرير</span></a>}
       {!initialEntryId && (!reportOnly || (data?.canReport && !scopedReport)) && rights.view && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}

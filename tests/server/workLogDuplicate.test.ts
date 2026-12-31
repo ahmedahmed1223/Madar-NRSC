@@ -285,3 +285,69 @@ it('rechecks the current station scope of a deletion before view and restore',as
     expect(f.stored(f.target.id)).toBeNull();expect(f.stored(f.original.id)).toEqual(f.original);
   }finally{f.close();}
 });
+
+it('unifies ordinary and duplicate trash without assigning new delete privileges; restores exact ordinary payload only with current explicit grant',async()=>{
+  const f=await fixture();
+  try{
+    const view='workLog.view_trash',restore='workLog.restore_trash';
+    const ordinary=f.entry('ordinary-general',{status:'returned',note:'previous review',values:{subject:'ordinary exact'}});
+    const byHead=f.entry('head-recorded',{recordedById:f.head.id,values:{subject:'head exact'}});
+    const legacy=f.entry('legacy-ordinary');
+    f.db.deleteRow('workLogEntries',legacy.id,'usr-5');
+    f.db.writeRow('auditLogs','legacy-audit',{id:'legacy-audit',actionType:'WORK_LOG_DELETE',targetEntity:'WORK_LOG',targetId:legacy.id,userId:'usr-5',userName:'QA',timestamp:new Date().toISOString(),details:'حذف بند إنجاز: legacy-ordinary'},-1,'usr-5');
+    await f.staff.delete(api+'/entries/'+ordinary.id).set(headers).send({version:ordinary.v}).expect(200);
+    await f.permissions(grant,'workLog.correct',view);
+    await f.supervisor.delete(api+'/entries/'+byHead.id).set(headers).send({version:byHead.v,reason:'حذف اختباري'}).expect(200);
+    await f.remove().expect(200);
+    await f.staff.get(api+'/trash').expect(403);
+    const page=(await f.supervisor.get(api+'/trash?employeeId=usr-5').expect(200)).body;
+    expect(page.items).toContainEqual(expect.objectContaining({id:ordinary.id,kind:'ordinary',reason:null,canRestore:false,deletedBy:'usr-5'}));
+    expect(page.items).toContainEqual(expect.objectContaining({id:byHead.id,kind:'ordinary',reason:'حذف اختباري',deletedBy:f.head.id}));
+    expect(page.items).toContainEqual(expect.objectContaining({id:f.target.id,kind:'duplicate'}));
+    expect(page.items).toContainEqual(expect.objectContaining({id:legacy.id,kind:'ordinary',canRestore:false,reason:null}));
+    expect((await f.supervisor.get(api+'/trash?kind=ordinary').expect(200)).body.items.every((r:any)=>r.kind==='ordinary')).toBe(true);
+    const path=api+'/entries/'+ordinary.id+'/restore';
+    const item=page.items.find((r:any)=>r.id===ordinary.id);
+    const input={version:item.version,reason:'استعادة بعد الحذف'};
+    await f.supervisor.post(path).set(headers).send(input).expect(404);
+    await f.permissions(view,restore);
+    await f.supervisor.post(api+'/entries/'+legacy.id+'/restore').set(headers).send({version:legacy.v+1,reason:'استعادة دون دليل'}).expect(404);
+    await f.supervisor.post(path).set(headers).send({...input,version:input.version+1}).expect(409);
+    const races=await Promise.all([1,2].map(()=>f.supervisor.post(path).set(headers).send(input)));
+    expect(races.map(r=>r.status).sort()).toEqual([200,404]);
+    expect(f.stored(ordinary.id)?.d).toEqual(ordinary.d);
+    expect(f.stored(ordinary.id)?.v).toBe(item.version+1);
+    await f.permissions(view,'!'+restore);
+    const remaining=(await f.supervisor.get(api+'/trash').expect(200)).body.items.find((r:any)=>r.id===byHead.id);
+    await f.supervisor.post(api+'/entries/'+byHead.id+'/restore').set(headers).send({version:remaining.version,reason:'محاولة بعد السحب'}).expect(404);
+    expect(f.stored(byHead.id)).toBeNull();
+  }finally{f.close();}
+});
+
+it('preserves ordinary ownership and manager delete rules, blocks conflict and moved-member restoration, and denies new rights by default',async()=>{
+  const f=await fixture();
+  try{
+    const view='workLog.view_trash',restore='workLog.restore_trash';
+    const manager=f.db.getRow('users','usr-2')!;
+    f.db.writeRow('users',manager.id,{...manager.d,role:'STATION_MANAGER',stationId:'gaza',stationScopeIds:['gaza'],departmentId:'desk',
+      customPermissions:['tasks.view','workLog.correct',view,restore]},manager.p,null);
+    const managerAgent=await loginAgent(f.app,manager.d.email);
+    const record=f.entry('manager-owned',{recordedById:manager.id,source:{kind:'task',id:'task-manager'}});
+    await managerAgent.delete(api+'/entries/'+record.id).set(headers).send({version:record.v}).expect(200);
+    const peer=f.entry('manager-conflict',{source:{kind:'task',id:'task-manager'}});
+    let deleted=(await managerAgent.get(api+'/trash?kind=ordinary&stationId=gaza&departmentId=desk').expect(200)).body.items.find((r:any)=>r.id===record.id);
+    expect(deleted.canRestore).toBe(true);
+    await managerAgent.post(api+'/entries/'+record.id+'/restore').set(headers).send({version:deleted.version,reason:'اختبار التعارض'}).expect(409);
+    expect(f.stored(peer.id)).not.toBeNull();
+    await f.staff.delete(api+'/entries/'+peer.id).set(headers).send({version:peer.v}).expect(200);
+    const owner=f.db.getRow('users','usr-5')!;
+    f.db.writeRow('users',owner.id,{...owner.d,customPermissions:['tasks.view',view,restore]},owner.p,null);
+    const ownerAgent=await loginAgent(f.app,owner.d.email);
+    deleted=(await ownerAgent.get(api+'/trash').expect(200)).body.items.find((r:any)=>r.id===record.id);
+    expect(deleted.canRestore).toBe(true);
+    f.db.writeRow('users',owner.id,{...owner.d,stationId:'beirut',stationScopeIds:['beirut'],customPermissions:['tasks.view',view,restore]},owner.p,null);
+    expect((await ownerAgent.get(api+'/trash').expect(200)).body.items).toEqual([]);
+    await managerAgent.post(api+'/entries/'+record.id+'/restore').set(headers).send({version:deleted.version,reason:'ممنوع بعد الانتقال'}).expect(404);
+    expect(f.stored(record.id)).toBeNull();
+  }finally{f.close();}
+});

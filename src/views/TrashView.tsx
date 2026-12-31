@@ -7,6 +7,7 @@ import {
 import { useUiStyle } from '../hooks/useUiStyle';
 import { QueueDateRange } from '../components/common/QueueDateRange';
 import { SkeletonRows } from '../components/common/SkeletonRows';
+import { WorkLogTrashSection } from '../components/tasks/WorkLogDuplicateTrashPanel';
 import { TrashLink } from '../components/layout/SectionTrashLink';
 import { appLocale, formatDay, zoneOptions } from '../shared/dateFormat';
 import { canPurgeTrashCollection, isTrashCollection, isTrashScreen, TRASH_SCREEN_LABELS, TRASH_SECTIONS, type TrashFilters, type TrashItem, type TrashPage, type TrashScreen } from '../shared/trash';
@@ -29,14 +30,18 @@ const sectionIcons = {
   tasks: CheckSquare, 'personal-tasks': CheckSquare, bookings: CalendarRange,
 } satisfies Record<TrashScreen, typeof Trash2>;
 
-function SectionIcon({ screen }: { screen: TrashScreen }) {
-  const Icon = sectionIcons[screen];
+type VisibleTrashScreen=TrashScreen|'work-log';
+const sectionLabel=(screen:VisibleTrashScreen)=>screen==='work-log'?'إنجازات العمل':TRASH_SCREEN_LABELS[screen];
+function SectionIcon({ screen }: { screen: VisibleTrashScreen }) {
+  const Icon = screen==='work-log'?ClipboardList:sectionIcons[screen];
   return <Icon className="size-4 shrink-0" aria-hidden="true" />;
 }
 
 export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; user: User; onOpen: (path: string) => void }) {
   const { isClassic } = useUiStyle();
-  const available = new Set(RbacService.availableTrashCollections(user).map(key => TRASH_SECTIONS[key].screen));
+  const available = new Set<VisibleTrashScreen>(RbacService.availableTrashCollections(user).map(key => TRASH_SECTIONS[key].screen));
+  if(RbacService.canViewWorkLogTrash(user))available.add('work-log');
+  if(focusId==='work-log'&&available.has('work-log'))return <WorkLogTrashSection key={user.id} onOpen={onOpen}/>;
   const section = isTrashScreen(focusId) ? focusId : isTrashCollection(focusId) ? TRASH_SECTIONS[focusId].screen : null;
   if (section && available.has(section)) return <SectionTrashView key={section} section={section} onOpen={onOpen} canPurge={user.role === 'SUPER_ADMIN'} />;
   if (isClassic) {
@@ -51,7 +56,7 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
             {[...available].map(screen => (
               <li key={screen}>
                 <TrashLink path={'/trash/' + screen} onOpen={onOpen} className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-600">
-                  <SectionIcon screen={screen} /> محذوفات {TRASH_SCREEN_LABELS[screen]}
+                  <SectionIcon screen={screen} /> محذوفات {sectionLabel(screen)}
                 </TrashLink>
               </li>
             ))}
@@ -88,7 +93,7 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 transition-colors group-hover:bg-blue-100" aria-hidden="true">
                     <SectionIcon screen={screen} />
                   </span>
-                  <span className="min-w-0 break-words">محذوفات {TRASH_SCREEN_LABELS[screen]}</span>
+                  <span className="min-w-0 break-words">محذوفات {sectionLabel(screen)}</span>
                 </span>
                 <ChevronLeft className="size-4 shrink-0 text-slate-400 transition-transform group-hover:-translate-x-0.5 group-hover:text-blue-700" aria-hidden="true" />
               </TrashLink>

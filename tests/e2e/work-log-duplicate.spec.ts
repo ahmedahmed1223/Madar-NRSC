@@ -100,8 +100,9 @@ test('a manager filters by employee, returns an approved duplicate, then explici
     // Restoration is separate, scoped and requires a reason; merely opening the bin cannot change a row.
     expect((await reporter.page.request.get(api + '/duplicate-trash')).status()).toBe(403);
     const reportHeader = page.locator('[aria-labelledby="work-log-title"] > header');
-    await reportHeader.getByRole('button', { name: 'سلة المحذوفات', exact: true }).click();
-    const trash = page.getByRole('dialog', { name: 'سلة الإنجازات المكررة' });
+    await reportHeader.getByRole('link', { name: 'سلة المحذوفات', exact: true }).click();
+    const trash = page.getByRole('region', { name: 'محذوفات إنجازات العمل' });
+    await expect(page).toHaveURL(/\/trash\/work-log/);
     await expect(trash.getByText(duplicate, { exact: true })).toBeVisible();
     const beforeRestore = await reporter.page.request.get(api + '/rows?view=personal');
     expect((await beforeRestore.json()).items.some((item: {entry?: {id:string}}) => item.entry?.id === entryIds[1])).toBe(false);
