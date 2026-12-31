@@ -45,3 +45,22 @@ export function takeOrphanedLocks(): HeldLock[] {
   write([]);
   return leases;
 }
+
+/**
+ * Asks the server to drop the lock if, and only if, this user holds it. Works while the page is
+ * unloading (keepalive) and before the local data has loaded, when the store cannot write yet.
+ */
+export async function releaseLockIdOnServer(id: string, syncScope: SyncScope): Promise<boolean> {
+  try {
+    const response = await fetch('/api/v1/data/locks/release', {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' },
+      body: JSON.stringify({ id, syncScope }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
