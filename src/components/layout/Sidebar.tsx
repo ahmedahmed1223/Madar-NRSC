@@ -392,9 +392,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   useEffect(() => {
     if ((isSmallScreen && !isMobileOpen) || isCollapsed) setEditorKey(null);
   }, [isSmallScreen, isMobileOpen, isCollapsed]);
+  // One authority evaluation per route for this synchronous render. A new render
+  // (including an account or permission change) always recomputes the decisions.
   const available = navGroups.flatMap(group => group.entries).filter(item => canSeeNav(item.id));
-  const visibleGroups = navGroups.filter(group => group.entries.some(item => canSeeNav(item.id)));
   const allowed = new Map(available.map(item => [item.id, item]));
+  const visibleGroups = navGroups.filter(group => group.entries.some(item => allowed.has(item.id)));
   const defaultShortcuts = available.filter(item => isSimpleNavItem(item.id, true)).map(item => item.id);
   const storedShortcuts = Object.hasOwn(shortcutChoices, shortcutKey) ? shortcutChoices[shortcutKey] : (() => {
     try {
@@ -585,7 +587,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           {currentUnpinned && <div role="group" aria-label="الصفحة الحالية" className="border-t border-slate-800 pt-1">{navButton(currentUnpinned)}</div>}
         </> : navGroups.map((group) => {
-          const items = group.entries.filter((item) => simpleNavigation ? isSimpleNavItem(item.id, canSeeNav(item.id), item.id === activeIdentifier) : canSeeNav(item.id));
+          const items = group.entries.filter((item) => simpleNavigation ? isSimpleNavItem(item.id, allowed.has(item.id), item.id === activeIdentifier) : allowed.has(item.id));
           if (!items.length) return null;
           // The section of the open screen never hides it.
           const open = simpleNavigation || isCollapsed || !folded.has(group.id) || activeSection === group.id;
