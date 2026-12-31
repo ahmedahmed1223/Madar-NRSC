@@ -71,7 +71,7 @@ jobs:
           echo "Candidate application and harness SHA: $(git -C candidate rev-parse HEAD)"
           patch="$GITHUB_WORKSPACE/candidate/docs/qa/10.9-search-business-phase.patch"
           git -C candidate show HEAD:docs/qa/10.9-search-business-phase.patch | cmp - "$patch"
-          printf '%s  %s\n' '6c5db0fab356da4bf169c0070468e393d0aff035600022756f8d26069541f7a3' "$patch" | sha256sum -c -
+          printf '%s  %s\n' 'a5f82197cc0dd4e6c6d7a815af3d447731ec7f1a6407fed700e2bdd820cd21a3' "$patch" | sha256sum -c -
           overlay_existing=(src/server/postgres/businessCommands.ts src/server/postgres/businessDispatcher.ts src/server/postgres/businessWorker.ts src/server/postgres/driver.ts src/server/postgres/worker.ts tests/server/indexedTaskLauncherMeasurements.ts)
           overlay_new=(src/server/postgres/businessPhase.ts tests/server/businessPhase.test.ts)
           overlay=("${overlay_existing[@]}" "${overlay_new[@]}")

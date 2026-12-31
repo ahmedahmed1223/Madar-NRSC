@@ -261,12 +261,16 @@ index 473c6e40..494ed7dc 100644
      Atomics.notify(signal, 0);
 diff --git a/tests/server/businessPhase.test.ts b/tests/server/businessPhase.test.ts
 new file mode 100644
-index 00000000..c2714b1e
+index 00000000..13cf7231
 --- /dev/null
 +++ b/tests/server/businessPhase.test.ts
-@@ -0,0 +1,54 @@
-+import { afterEach, expect, it, vi } from 'vitest';
-+import { businessPhaseEnabled, beginBusinessDbPhase, recordBusinessDbPhase, endBusinessDbPhase, summarizeBusinessPhase, isBusinessPhase } from '../../src/server/postgres/businessPhase';
+@@ -0,0 +1,107 @@
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { channel } from 'node:diagnostics_channel';
++import { EventEmitter } from 'node:events';
++import type { NewsroomDatabase } from '../../src/server/db';
++import { measureSaveIngress } from './indexedTaskLauncherMeasurements';
++import { businessPhaseChannel, businessPhaseEnabled, beginBusinessDbPhase, recordBusinessDbPhase, endBusinessDbPhase, summarizeBusinessPhase, isBusinessPhase } from '../../src/server/postgres/businessPhase';
 +
 +afterEach(() => { vi.unstubAllEnvs(); endBusinessDbPhase(); });
 +
@@ -319,8 +323,57 @@ index 00000000..c2714b1e
 +  expect(isBusinessPhase({ ...clean, commitCount: 3 })).toBe(false);
 +  expect(isBusinessPhase({ ...clean, extra: 'unexpected data' })).toBe(false);
 +});
++
++describe('opt-in save ingress phase validation', () => {
++  const clean = { queueMs: 2, dispatchMs: 1, executeMs: 10, replyMs: 2,
++    rpcCount: 2, rpcMs: 7, pgMs: 4, commitCount: 1, commitRpcMs: 3, commitPgMs: 2 };
++  async function report(indexedPayloads: unknown[]) {
++    vi.stubEnv('NODE_ENV', 'test');
++    vi.stubEnv('GITHUB_ACTIONS', 'true');
++    vi.stubEnv('MADAR_SEARCH_BUSINESS_PHASE', '1');
++    vi.stubEnv('POSTGRES_TEST_URL', 'postgresql://fixture@127.0.0.1/madar_search');
++    let payloads: unknown[] = [clean];
++    const fixture = {
++      postgresSchema: 'madar_test_abcdef012345',
++      authenticateIndexedTaskSearch: async () => null,
++      indexedTaskLauncherSource: () => undefined,
++      dispatchBusiness: async () => {
++        for (const value of payloads) channel(businessPhaseChannel).publish(value);
++      },
++    };
++    const ingest = measureSaveIngress(fixture as unknown as NewsroomDatabase);
++    const stamps = [];
++    try {
++      await fixture.authenticateIndexedTaskSearch();
++      for (const phase of ['save-only', 'incumbent', 'indexed', 'separate-control', 'separate-mixed']) {
++        payloads = phase === 'indexed' ? indexedPayloads : [clean];
++        const start = performance.now();
++        const response = new EventEmitter();
++        channel('http.server.request.start').publish({ request: { method: 'POST', url: '/api/v1/data/sync' }, response });
++        await fixture.dispatchBusiness();
++        response.emit('finish');
++        stamps.push({ phase, start, sentAt: start, end: performance.now() });
++      }
++      return ingest.summarize(stamps);
++    } finally { ingest.stop(); }
++  }
++  it('reports exactly one validated trace per timed save', async () => {
++    const phases = await report([clean]);
++    expect(phases.indexed.businessPhase?.atP95).toEqual(clean);
++  });
++  it.each([
++    ['missing', []],
++    ['malformed', [{ ...clean, pgMs: Number.NaN }]],
++    ['contaminated', [{ ...clean, extra: 'unexpected data' }]],
++    ['zero commits', [{ ...clean, commitCount: 0 }]],
++    ['multiple commits', [{ ...clean, commitCount: 2 }]],
++    ['duplicate after empty first message', [undefined, clean]],
++  ])('rejects %s after the timed run', async (_label, payloads) => {
++    await expect(report(payloads)).rejects.toThrow(/business phase/i);
++  });
++});
 diff --git a/tests/server/indexedTaskLauncherMeasurements.ts b/tests/server/indexedTaskLauncherMeasurements.ts
-index 9ef8101d..8038c882 100644
+index 9ef8101d..6a15376d 100644
 --- a/tests/server/indexedTaskLauncherMeasurements.ts
 +++ b/tests/server/indexedTaskLauncherMeasurements.ts
 @@ -1,4 +1,5 @@
@@ -329,12 +382,12 @@ index 9ef8101d..8038c882 100644
  import type { IncomingMessage, ServerResponse } from 'node:http';
  import type { Client } from 'pg';
  import type { NewsroomDatabase } from '../../src/server/db';
-@@ -10,9 +11,18 @@ const p95 = (samples: number[]) => samples.slice().sort((a,b) => a-b)[Math.ceil(
+@@ -10,9 +11,19 @@ const p95 = (samples: number[]) => samples.slice().sort((a,b) => a-b)[Math.ceil(
  // One outstanding write per phase in the isolated driver. Use the process-wide
  // monotonic clock, never payloads, cookies or account identifiers.
  export function measureSaveIngress(db: NewsroomDatabase) {
 -  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean; httpReaders: number};
-+  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean; httpReaders: number; detail?: BusinessPhase};
++  type Phase = {start: number; writer?: number; written?: number; end?: number; pendingSearch: boolean; httpReaders: number; detailReceived?: boolean; detail?: unknown};
    let httpReaders = 0;
    const times: Phase[] = [];
 +  const measurePhase = businessPhaseEnabled(db.postgresSchema ?? '', process.env.POSTGRES_TEST_URL ?? '');
@@ -342,14 +395,15 @@ index 9ef8101d..8038c882 100644
 +  let traceMismatch = false;
 +  const onPhase = (value: unknown) => {
 +    const record = times.at(-1);
-+    if (!record || record.writer === undefined || record.written !== undefined || record.detail) { traceMismatch = true; return; }
-+    record.detail = value as BusinessPhase;
++    if (!record || record.writer === undefined || record.written !== undefined || record.detailReceived) { traceMismatch = true; return; }
++    record.detailReceived = true;
++    record.detail = value;
 +  };
 +  if (measurePhase) phaseEvents.subscribe(onPhase);
    // This fixture has a single outstanding writer, separately from the
    // read-only search pool. Only timings cross the observation boundary.
    // Include checkout and drain in the observation, so a zero count rules
-@@ -71,6 +81,7 @@ export function measureSaveIngress(db: NewsroomDatabase) {
+@@ -71,6 +82,7 @@ export function measureSaveIngress(db: NewsroomDatabase) {
    return {
      stop: () => {
        events.unsubscribe(onStart);
@@ -357,14 +411,17 @@ index 9ef8101d..8038c882 100644
        db.dispatchBusiness = dispatch;
        db.authenticateIndexedTaskSearch = authenticate;
        db.indexedTaskLauncherSource = source;
-@@ -78,15 +89,16 @@ export function measureSaveIngress(db: NewsroomDatabase) {
+@@ -78,15 +90,19 @@ export function measureSaveIngress(db: NewsroomDatabase) {
      summarize(stamps: SaveStamp[]) {
        if (!readAttempts) throw new Error('Indexed reads were not observed');
        if (stamps.length !== times.length) throw new Error('Unpaired save measurements');
-+      if (measurePhase && (traceMismatch || times.some(time => !time.detail))) throw new Error('Unpaired business phase measurements');
++      if (measurePhase && (traceMismatch || times.some(time => !time.detailReceived))) throw new Error('Unpaired business phase measurements');
        const pairs = stamps.map((stamp, i) => {
 -        const {start,writer,written,end} = times[i];
-+        const {start,writer,written,end,detail} = times[i];
++        const {start,writer,written,end,detail: rawDetail} = times[i];
++        // Validate after the timed run, not within the writer response path.
++        const detail = isBusinessPhase(rawDetail) ? rawDetail : undefined;
++        if (measurePhase && (!detail || detail.commitCount !== 1)) throw new Error('Invalid business phase measurement');
          if (writer === undefined || written === undefined || writer < start || written < writer)
            throw new Error('Invalid business dispatch timestamps');
          if (end === undefined || start < stamp.start || end < start) throw new Error('Invalid save timestamps');
@@ -376,7 +433,7 @@ index 9ef8101d..8038c882 100644
        });
        // Compute this after the timed run. Distinguish actual read overlap from
        // slow commits, including on the exact request at the acceptance boundary.
-@@ -109,7 +121,12 @@ export function measureSaveIngress(db: NewsroomDatabase) {
+@@ -109,7 +125,12 @@ export function measureSaveIngress(db: NewsroomDatabase) {
          }));
          const previous: Record<string, number> = { 'save-only': 0, incumbent: 0, indexed: 0 };
          for (const { previous: name = 'none' } of tail) previous[name] = (previous[name] ?? 0) + 1;
