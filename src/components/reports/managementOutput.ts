@@ -35,7 +35,7 @@ export function managementOutput(report: ManagementResult, layout: ReportLayout,
     if (section === 'ranking') {
       point(
         section,
-        ['المجموعة', 'السجلات المطابقة'],
+        [layout.group === 'administrative' ? 'التبعية الإدارية' : 'المجموعة', 'السجلات المطابقة'],
         report.ranking.map((r) => [r.label, r.value]),
       );
       for (const r of report.ranking.slice(0, 10)) lines.push('• ' + r.label + ' — ' + r.value);

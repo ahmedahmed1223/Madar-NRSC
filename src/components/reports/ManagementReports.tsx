@@ -660,7 +660,8 @@ function Dashboard({
                         value={group}
                         onChange={(e) => setLayout({ ...layout, group: e.target.value as ReportLayout['group'] })}
                       >
-                        <option value="station">المحطة</option>
+                        <option value="station">{filters.source === 'graphics' ? 'محطة البث' : 'محطة العمل'}</option>
+                        <option value="administrative">التبعية الإدارية</option>
                         <option value="department">القسم</option>
                         <option value="actor">الموظف</option>
                       </select>

@@ -188,7 +188,8 @@ export async function graphicsReport(db: NewsroomDatabase, auth: AuthContext, qu
     const result = s.delivery === 'local' && s.outcome === 'rejected' ? labels.local : outcomes[s.outcome];
     const history = attempts.length === 1 ? (s.operationId ? 'محاولة واحدة' : 'سجل بلا معرّف ربط') :
       attempts.map(a => a.timestamp + ' · ' + outcomes[a.cgHistory.outcome]).join(' | ');
-    rows.push({ id: d.id, at: d.timestamp, actor, station, department, metrics: ids, cells: [
+    const administrative = visible ? query.affiliation?.(d.timestamp, d.userId, s.actorDepartmentId) : undefined;
+    rows.push({ id: d.id, at: d.timestamp, actor, station, department, administrative, metrics: ids, cells: [
       local(d.timestamp), d.timestamp, actor, station, base, department, unitLabels[unit], labels[type], s.action, material,
       result, attempts.length, history, checks.join(' | ') || unavailable, evidence, shown, hidden, seconds,
     ] });

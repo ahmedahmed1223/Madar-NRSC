@@ -55,6 +55,7 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
   };
   const lookup = (c: CollectionName, id: string) => db.getRow(c, id)?.d;
   const people = new Map<string, string>();
+  const namedActors = new Set<string>();
   const person = (id?: string) => {
     if (!id) return 'غير منسوب';
     if (!people.has(id)) {
@@ -66,6 +67,7 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
         (auth.can('users.view') || id === auth.user.id) &&
         canRead(auth, 'users', u, lookup) &&
         (!q.oversight || q.oversight.allows(u.stationId, u.departmentId));
+      if (named) namedActors.add(id);
       people.set(id, named ? u.fullName : 'عضو الفريق');
     }
     return people.get(id)!;
@@ -114,6 +116,10 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
     const row: ManagementRow = {
       id,
       at: instant,
+      // A task's owning desk or broadcast destination is not evidence of the employee's department.
+      administrative: e && namedActors.has(e)
+        ? q.affiliation?.(at, e, q.source === 'roster' || /^(manual|automatic):/.test(id) ? d : undefined)
+        : undefined,
       actor,
       station,
       department,

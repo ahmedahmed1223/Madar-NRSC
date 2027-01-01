@@ -546,3 +546,60 @@ it('limits personal and explicit station collection reads to matching historical
     expect(db.listCollection('workLogEntries', { employeeId: 'mine' }).map(row => row.id)).toEqual(['mine-current', 'mine-historical']);
   } finally { await s.close(); }
 });
+
+it('dates administrative grouping independently of physical station, authoritative scopes and exports', async () => {
+  const s = await fixture();
+  const { db, actor, supervisor, admin, query, post } = s;
+  try {
+    const endpoint = managementPath + '/affiliations';
+    const scope = { source: 'workLog', group: 'administrative', employee: actor.id, metric: 'counted' };
+    const user = { kind: 'employee', id: actor.id, station: 'b', from: '2024-10-05', version: 0 };
+    const department = { kind: 'department', id: 'hr', station: 'i', from: '2024-10-03', version: 0 };
+    const initial = db.getRow('users', actor.id)!;
+    for (const date of ['01', '03', '05', '07']) {
+      const id = 'dated-' + date;
+      db.writeRow('workLogEntries', id, { id, departmentId: 'hr', stationId: 'i', employeeId: actor.id,
+        status: 'approved', workDate: '2024-10-' + date, title: id, createdAt: stamp, templateId: 'daily' }, 0, actor.id);
+    }
+    await supervisor.get(endpoint).expect(403);
+    await post(endpoint, user, supervisor).expect(403);
+    await post(endpoint, { ...user, station: 'missing' }).expect(400);
+    await post(endpoint, { ...user, from: '2024-02-31' }).expect(400);
+    const unknown = (await query(scope).expect(200)).body.data;
+    expect(unknown.ranking).toEqual([{ label: 'غير موثّق', value: 4 }]);
+    await post(endpoint, department).expect(200);
+    await post(endpoint, user).expect(200);
+    await post(endpoint, user).expect(409);
+    await post(endpoint, { ...user, from: '2024-10-07', station: '', version: 1 }).expect(200);
+    expect(db.getRow('users', actor.id)).toEqual(initial);
+    const edited = (await admin.get(endpoint + '/employee/' + actor.id).expect(200)).body.data;
+    expect(edited.history).toHaveLength(2);
+    const current: ManagementResult = (await query(scope).expect(200)).body.data;
+    expect(current.columns.at(-1)).toContain('التبعية الإدارية');
+    expect(current.rows.map(r => r.administrative)).toEqual(['إسطنبول','بيروت','إسطنبول','غير موثّق']);
+    expect(current.rows.every(r => r.station === 'إسطنبول' && r.cells.at(-1) === r.administrative)).toBe(true);
+    expect(current.ranking[0]).toEqual({ label: 'إسطنبول', value: 2 });
+    const output = (await query({ ...scope, ...ref(current), output: true }).expect(200)).body.data;
+    expect(output.rows).toEqual(current.rows);
+    expect(output.metrics).toEqual(unknown.metrics);
+    const exported = managementOutput(output, { title:'التبعية', group:'administrative', chart:'bar',
+      sections:['ranking','records'], metrics:[], compare:false }, 'المحطات');
+    expect(exported.sheets[1].rows[0][0]).toBe('التبعية الإدارية');
+    expect(exported.sheets[2].rows.slice(1)).toEqual(current.rows.map(r => r.cells));
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', settings.id, { ...settings.d, stations: settings.d.stations.map((station: {id: string}) =>
+      station.id === 'b' ? { ...station, name: 'تسمية جديدة' } : station) }, settings.p, null);
+    const afterRename = (await query(scope).expect(200)).body.data;
+    expect(afterRename.rows).toEqual(current.rows);
+    await post(endpoint, { ...user, from: '2024-10-07', station: 'g', version: 2 }).expect(200);
+    await query({ ...scope, ...ref(current), output: true }).expect(409);
+    const rule = { supervisor: actor.id, version: 0, observerDepartment: 'hr', stations: ['i'], departments: ['hr'],
+      sources: ['workLog'], enabled: true, annotate: false, exportable: false };
+    await post('/api/v1/reports/oversight', rule).expect(200);
+    const limited = (await query({ ...scope, stations: ['i'] }, supervisor).expect(200)).body.data;
+    expect(limited.rows).toHaveLength(4);
+    expect(JSON.stringify(limited)).not.toMatch(/بيروت|غزة/);
+    await query({ ...scope, stations: ['i'], ...ref(limited), output: true }, supervisor).expect(403);
+    expect(db.listCollection('auditLogs', {limit: 100}).some(r => r.d.actionType === 'ADMINISTRATIVE_AFFILIATION_CHANGED')).toBe(true);
+  } finally { s.close(); }
+});
