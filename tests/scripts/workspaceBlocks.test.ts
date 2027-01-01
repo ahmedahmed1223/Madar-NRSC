@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { combineBlocks, verifyAllocation } from '../../scripts/workspace-blocks.mjs';
@@ -73,12 +73,18 @@ it('recomputes both stages from complete same-run artifacts and rejects tamperin
       save('host',{arch:'arm64',platform:'linux',node:raw.node,slot:raw.block,run:'321-1',fixture:{a:1},allowed:['0','1','2','3'],cpu:'0,0,0\n1,1,0\n2,2,0\n3,3,0',serverCpu:'0',reservedCpus:['0'],browserCpus:'1,2,3',fingerprint:'a'.repeat(64)});
       save('affinity',{server:'0',browser:'1,2,3'});
       writeFileSync(join(dir,'filter-control.log'),'painted result PASS');
+      writeFileSync(join(dir,'login-control.log'),'Delayed workspace included and rejected login stopped after one submission');
       writeFileSync(join(dir,'report-readiness-control.log'),'operational failure PASS');
       writeFileSync(join(dir,'report-readiness-servers.log'),['baseline','candidate'].flatMap(arm=>['report error rejected','delayed data ready','filter painted'].map(x=>arm+' '+x)).join('\n'));
       verifyDirectory(dir,source,phase==='qualification',raw.block);
     }
     verifyAllocation(root,'qualification');
     verifyAllocation(root,'comparison');
+    const loginLog=join(root,'block-6','qualification','login-control.log');
+    const control=readFileSync(loginLog);
+    writeFileSync(loginLog,'missing delayed-login control');
+    expect(()=>verifyAllocation(root,'qualification')).toThrow();
+    writeFileSync(loginLog,control);
     writeFileSync(join(root,'block-6','comparison','filter-control.log'),'tampered painted result PASS');
     expect(()=>verifyAllocation(root,'comparison')).toThrow();
   } finally {

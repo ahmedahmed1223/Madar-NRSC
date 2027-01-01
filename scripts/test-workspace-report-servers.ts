@@ -1,7 +1,8 @@
 /** Isolated real app controls before the fixed A/B sample: never production. */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
-import { DEMO_PASSWORD, enterWorkspace, openNav } from '../tests/e2e/helpers';
+import { DEMO_PASSWORD, openNav } from '../tests/e2e/helpers';
+import { submitWorkspaceLogin } from './workspace-login';
 import { waitForReportOverview } from './workspace-report-ready';
 import { measureNewsFilter } from './workspace-filter-ready';
 
@@ -26,8 +27,7 @@ try {
       await page.goto('/');
       await page.locator('#login-email').fill('admin@akhbar.tv');
       await page.locator('#login-password').fill(DEMO_PASSWORD);
-      await page.locator('button[type=submit]').click();
-      await enterWorkspace(page);
+      await submitWorkspaceLogin(page);
       if (!fail) {
         await openNav(page,'الأخبار');
         const timing=await measureNewsFilter(page,'madar-qa-no-match-control');
