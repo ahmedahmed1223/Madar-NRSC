@@ -1,4 +1,5 @@
 import { taskNoticeSnapshot } from '../../shared/taskNotificationTarget';
+import { notificationPanel } from './notificationPanel';
 import { canRequestBreaking } from '../../shared/newsWorkflow';
 import { TopbarClock } from './TopbarClock';
 import { Avatar } from '../common/Avatar';
@@ -560,7 +561,11 @@ export const Topbar: React.FC<TopbarProps> = ({
             )}
           </button>
 
-          {isNotifOpen && <React.Suspense fallback={<div id="notification-inbox" role="status" className="absolute end-0 top-full rounded-lg bg-surface p-3 shadow-md">جارٍ فتح الإشعارات…</div>}><NotificationInbox
+          {isNotifOpen && <React.Suspense fallback={
+            <div id="notification-inbox" role="status" className={notificationPanel}>
+              <span className="p-4 text-sm text-slate-700">جارٍ فتح الإشعارات…</span>
+            </div>
+          }><NotificationInbox
             inbox={inbox}
             userId={userId}
             storageFailed={storageFailed}

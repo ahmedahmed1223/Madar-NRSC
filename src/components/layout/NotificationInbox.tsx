@@ -4,6 +4,7 @@ import { Bell, Check, CheckCheck, ChevronLeft, Clock, ListChecks, Settings2, Tra
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { canDeleteNotification, categoryName, requiresAssignmentReceipt, requiresNotificationAcknowledgment } from '../../shared/notifications';
 import { NotificationKind } from './NotificationKind';
+import { notificationPanel } from './notificationPanel';
 import { groupNoticeTargets, type groupNotifications, workflowHistoryTitle } from '../../shared/notificationInbox';
 import type { AppNotification } from '../../types';
 import { parsePath } from '../../services/router';
@@ -227,7 +228,7 @@ export function NotificationInbox({
     <>
       {onClose && <div className="fixed inset-0 z-40" aria-hidden="true" onClick={onClose} />}
       <section id={sectionId} aria-labelledby={titleId} className={onClose
-        ? 'absolute inset-x-2 top-full mt-1 flex max-h-[min(36rem,72dvh)] flex-col sm:inset-x-auto sm:left-4 sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-200 z-50 overflow-auto overscroll-contain text-start'
+        ? notificationPanel
         : 'min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white text-start'}>
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 px-3 py-1 bg-slate-50 border-b border-slate-200">
           <h2 className="flex items-center gap-2 py-2 text-sm font-bold text-slate-800">
