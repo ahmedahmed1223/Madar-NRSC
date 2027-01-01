@@ -138,49 +138,10 @@ export interface SidebarProps {
 
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
-export const Sidebar: React.FC<SidebarProps> = ({
-  currentView,
-  onNavigate,
-  activeNav,
-  focusId,
-  onSelectNav,
-  onOpenAssistant,
-  isCollapsed: controlledCollapsed,
-  onToggleCollapse: controlledToggle,
-  isMobileOpen = false,
-  onCloseMobile,
-  breakingCount = 0,
-  pendingReviewCount = 0,
-  pendingTasksCount = 0,
-  currentUser,
-  badgeCounts,
-}) => {
-  useLiveData([...SIDEBAR_BADGE_COLLECTIONS]);
-  const { isClassic, isMidone } = useUiStyle();
-  const [internalCollapsed, setInternalCollapsed] = React.useState(false);
-  const toggleCollapse = controlledToggle || (() => setInternalCollapsed(!internalCollapsed));
-
-  // Determine current active navigation identifier (normalize to lowercase for matching)
-  const screen = (activeNav || currentView || 'dashboard').toString().toLowerCase();
-  const studio = graphicsStudioNavigation(currentUser);
-  const { allowed: staffAllowed } = React.useContext(StaffAccess);
-  const activeIdentifier = screen === 'reports' && focusId === 'availability' && staffAllowed === true ? STAFF_NAV :
-    screen === 'media' ? GRAPHICS_ROUTES.find(route => route === 'media/' + focusId) ?? screen : screen;
-
-  const handleNavigate = (key: string) => {
-    if (onSelectNav) {
-      onSelectNav(key);
-    } else if (onNavigate) {
-      onNavigate(key.toUpperCase() as AppView);
-    }
-    if (onCloseMobile) {
-      onCloseMobile();
-    }
-  };
-
-  const newsBadge = badgeCounts?.news ?? pendingReviewCount;
-  const tasksBadge = badgeCounts?.tasks ?? pendingTasksCount;
-
+export const Sidebar: React.FC<SidebarProps> = (props) => {
+  const { isMobileOpen = false, onCloseMobile, isCollapsed: controlledCollapsed, onToggleCollapse } = props;
+  const [internalCollapsed, setInternalCollapsed] = useState(false);
+  const toggleCollapse = onToggleCollapse ?? (() => setInternalCollapsed(value => !value));
   const [isOnline, setIsOnline] = useState(true);
   useEffect(
     () =>
@@ -189,8 +150,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       }),
     []
   );
-  const organizationName = apiService.getSettings()?.organizationName || '';
-
   // On phones and narrow tablets, the closed menu stays out of Tab order and screen readers.
   const [isSmallScreen, setIsSmallScreen] = useState(() => typeof window !== 'undefined' && window.matchMedia('(width < 64rem)').matches);
   const isCollapsed = !isSmallScreen && (controlledCollapsed ?? internalCollapsed);
@@ -229,6 +188,96 @@ export const Sidebar: React.FC<SidebarProps> = ({
       });
     };
   }, [isSmallScreen, isMobileOpen]);
+
+  // Keep the drawer shell addressable from the menu button on cold mobile starts.
+  // Mount the live badges and scoped shortcuts on first use, then retain their state.
+  const [mounted, setMounted] = useState(!isSmallScreen || isMobileOpen);
+  if (!mounted && (!isSmallScreen || isMobileOpen)) setMounted(true);
+
+  return (
+    <>
+      {/* Mobile backdrop */}
+      {isMobileOpen && (
+        <div
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-40 lg:hidden transition-opacity"
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside
+        ref={asideRef}
+        id="workspace-navigation"
+        data-collapsed={isCollapsed}
+        aria-label="القائمة الرئيسية"
+        {...(isSmallScreen && !isMobileOpen ? { inert: true, 'aria-hidden': true } : {})}
+        {...(isSmallScreen && isMobileOpen ? { role: 'dialog', 'aria-modal': true } : {})}
+        className={`theme-fixed bg-slate-950 text-slate-300 border-s border-white/5 flex shrink-0 flex-col select-none
+          fixed inset-y-0 start-0 z-50 lg:relative lg:z-20 lg:transition-none
+          ${isMobileOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full lg:translate-x-0'}
+          ${isCollapsed ? 'w-16' : 'w-64 sm:w-72 lg:w-56 2xl:w-64'} max-w-[calc(100vw-3rem)]
+        `}
+      >
+        {mounted && <RailContents {...props} asideRef={asideRef} isSmallScreen={isSmallScreen}
+          isOnline={isOnline} isCollapsed={isCollapsed} toggleCollapse={toggleCollapse} />}
+      </aside>
+    </>
+  );
+};
+
+interface RailProps extends SidebarProps {
+  asideRef: React.RefObject<HTMLElement | null>;
+  isSmallScreen: boolean;
+  isOnline: boolean;
+  isCollapsed: boolean;
+  toggleCollapse: () => void;
+}
+
+const RailContents: React.FC<RailProps> = ({
+  asideRef,
+  isSmallScreen,
+  isOnline,
+  currentView,
+  onNavigate,
+  activeNav,
+  focusId,
+  onSelectNav,
+  onOpenAssistant,
+  isCollapsed,
+  toggleCollapse,
+  isMobileOpen = false,
+  onCloseMobile,
+  breakingCount = 0,
+  pendingReviewCount = 0,
+  pendingTasksCount = 0,
+  currentUser,
+  badgeCounts,
+}) => {
+  useLiveData([...SIDEBAR_BADGE_COLLECTIONS]);
+  const { isClassic, isMidone } = useUiStyle();
+
+  // Determine current active navigation identifier (normalize to lowercase for matching)
+  const screen = (activeNav || currentView || 'dashboard').toString().toLowerCase();
+  const studio = graphicsStudioNavigation(currentUser);
+  const { allowed: staffAllowed } = React.useContext(StaffAccess);
+  const activeIdentifier = screen === 'reports' && focusId === 'availability' && staffAllowed === true ? STAFF_NAV :
+    screen === 'media' ? GRAPHICS_ROUTES.find(route => route === 'media/' + focusId) ?? screen : screen;
+
+  const handleNavigate = (key: string) => {
+    if (onSelectNav) {
+      onSelectNav(key);
+    } else if (onNavigate) {
+      onNavigate(key.toUpperCase() as AppView);
+    }
+    if (onCloseMobile) {
+      onCloseMobile();
+    }
+  };
+
+  const newsBadge = badgeCounts?.news ?? pendingReviewCount;
+  const tasksBadge = badgeCounts?.tasks ?? pendingTasksCount;
+
+  const organizationName = apiService.getSettings()?.organizationName || '';
 
   // Hide administration screens the signed-in user cannot use (the server enforces this too).
   const canSeeNav = (id: string) => {
@@ -475,28 +524,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Mobile backdrop */}
-      {isMobileOpen && (
-        <div
-          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-40 lg:hidden transition-opacity"
-          onClick={onCloseMobile}
-          aria-hidden="true"
-        />
-      )}
-
-      <aside
-        ref={asideRef}
-        id="workspace-navigation"
-        data-collapsed={isCollapsed}
-        aria-label="القائمة الرئيسية"
-        {...(isSmallScreen && !isMobileOpen ? { inert: true, 'aria-hidden': true } : {})}
-        {...(isSmallScreen && isMobileOpen ? { role: 'dialog', 'aria-modal': true } : {})}
-        className={`theme-fixed bg-slate-950 text-slate-300 border-s border-white/5 flex shrink-0 flex-col select-none
-          fixed inset-y-0 start-0 z-50 lg:relative lg:z-20 lg:transition-none
-          ${isMobileOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full lg:translate-x-0'}
-          ${isCollapsed ? 'w-16' : 'w-64 sm:w-72 lg:w-56 2xl:w-64'} max-w-[calc(100vw-3rem)]
-        `}
-      >
         {/* Brand Header */}
         <div className={`midone-rail-brand shrink-0 border-b border-white/10 flex items-center gap-1 ${isClassic ? 'min-h-16' : 'min-h-[var(--workspace-toolbar-height)]'} ${isCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
           {!isCollapsed && <div className="flex items-center gap-2.5 overflow-hidden">
@@ -662,7 +689,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="truncate text-slate-300 font-medium">{organizationName}</div>
         </div>
       )}
-    </aside>
-  </>
+    </>
   );
 };

@@ -22,5 +22,6 @@ it('pins 10.10 to exact 10.9 and demands the tested guide at the running endpoin
   expect(smoke).toContain('manifest.sha256 !== digest');
   expect(smoke).toContain('manifest.releaseVersion !== process.env.RELEASE_VERSION');
   const rollback = fs.readFileSync(new URL('../../scripts/rehearse-pinned-container-rollback.sh', import.meta.url), 'utf8');
-  expect(rollback).toContain('|10.9.0|10.10.0)');
+  expect(rollback).toContain('|10.9.0|10.10.0|10.10.1)');
+  expect(smoke).toMatch(/\[\[ "\$RELEASE_VERSION" == 10\.10\.1 \]\]; then\s+pinned_tag="v10\.9\.0"\s+pinned_commit="b0031a70bf343bade20bdb3bc6a32d34ff0512c9"/);
 });

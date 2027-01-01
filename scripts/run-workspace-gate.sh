@@ -12,7 +12,7 @@ case "$phase" in
     export MADAR_BENCH_CANDIDATE_VERSION="$MADAR_BENCH_BASELINE_VERSION" MADAR_BENCH_CANDIDATE_SHA="$MADAR_BENCH_BASELINE_SHA"
     ;;
   comparison)
-    if [[ "$RELEASE_MODE" == true ]]; then
+    if [[ "$QUALIFY" == true || "$RELEASE_MODE" == true ]]; then
       node scripts/workspace-evidence.mjs qualification "$root/qualification"
       cmp "$root/qualification/host.json" "$root/host.json"
       cmp "$root/qualification/identity.json" "$root/identity.json"
@@ -21,6 +21,16 @@ case "$phase" in
   *) exit 2;;
 esac
 cp "$root"/{identity,host,baseline-rebuilt}.json "$out/"
+python3 - "$SERVER_CPU" "$BROWSER_CPUS" > "$out/affinity.json" <<'PY'
+import json, subprocess, sys
+def actual(requested):
+    probe = 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0)))))'
+    result = subprocess.check_output(['taskset', '-c', requested, sys.executable, '-c', probe], text=True).strip()
+    if result != requested:
+        raise RuntimeError('Runner CPU affinity differs from requested mask')
+    return result
+print(json.dumps(dict(server=actual(sys.argv[1]), browser=actual(sys.argv[2]))))
+PY
 export MADAR_BENCH_BASELINE_URL=http://127.0.0.1:3981 MADAR_BENCH_URL=http://127.0.0.1:3982
 pids=()
 start_servers() {
@@ -47,6 +57,7 @@ stop_servers() {
 trap stop_servers EXIT
 bench() { taskset -c "$BROWSER_CPUS" ./node_modules/.bin/tsx "$@"; }
 bench scripts/test-workspace-report-ready.ts | tee "$out/report-readiness-control.log"
+bench scripts/test-workspace-filter-ready.ts | tee "$out/filter-control.log"
 start_servers readiness
 bench scripts/test-workspace-report-servers.ts | tee "$out/report-readiness-servers.log"
 stop_servers

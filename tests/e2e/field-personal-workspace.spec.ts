@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Request, type Response } from '@playwright/test';
 import { signIn } from './helpers';
 
 test('personal tasks and pinned notes survive offline reopening and sync once with conflict review', async ({ browser }) => {
@@ -87,7 +87,8 @@ test('a new offline note appears in online My Notes after a confirmed write even
   const workspace = page.getByRole('dialog', { name: 'مساحة العمل دون اتصال', exact: true });
   const choose = (tab: string) => workspace.getByRole('combobox', { name: 'أقسام العمل دون اتصال', exact: true }).selectOption(tab);
   const posts: string[] = [];
-  let committedId: string | undefined;
+  const writes = new Map<Request, number>();
+  const acknowledgements: Response[] = [];
   let refreshAfterCommit = 0;
   try {
     await page.addInitScript(() => {
@@ -98,20 +99,22 @@ test('a new offline note appears in online My Notes after a confirmed write even
       }
       Object.defineProperty(window, 'EventSource', { configurable: true, value: SilentEventSource });
     });
-    await page.route('**/api/v1/data/changes?**', route => {
-      if (committedId) refreshAfterCommit++;
-      return route.continue();
-    });
-    await page.route('**/api/v1/data/sync', async route => {
-      const input = route.request().postDataJSON();
-      const note = input.offlineWorkspace && input.ops?.find((op: { c: string; d?: { title: string } }) =>
+    // A service-worker-controlled WebKit page can bypass route handlers. Observe
+    // the real HTTP exchange, keeping both the service worker and reconnect intact.
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path === '/api/v1/data/changes' && acknowledgements.length) refreshAfterCommit++;
+      if (path !== '/api/v1/data/sync' || request.method() !== 'POST') return;
+      const input = request.postDataJSON();
+      if (!input?.offlineWorkspace || !Array.isArray(input.ops)) return;
+      const index = input.ops.findIndex((op: { c: string; d?: { title: string } }) =>
         op.c === 'personalNotes' && op.d?.title === title);
-      if (!note) return route.continue();
-      posts.push(note.id);
-      const response = await route.fetch();
-      const result = (await response.json()).results[0];
-      committedId = result.ok ? result.row.id : undefined;
-      await route.fulfill({ response });
+      if (index < 0) return;
+      posts.push(input.ops[index].id);
+      writes.set(request, index);
+    });
+    page.on('response', response => {
+      if (writes.has(response.request()) && response.ok()) acknowledgements.push(response);
     });
     await page.goto('/personal-notes');
     await expect(page.getByRole('status').filter({ hasText: 'بيانات العمل جاهزة على هذا الجهاز' })).toBeVisible();
@@ -127,7 +130,12 @@ test('a new offline note appears in online My Notes after a confirmed write even
     await context.setOffline(false);
     await choose('sync');
     await expect(workspace.getByText('لا توجد تغييرات شخصية تنتظر المزامنة.')).toBeVisible({ timeout: 10_000 });
-    await expect.poll(() => committedId).toBeTruthy();
+    await expect.poll(() => acknowledgements.length).toBe(1);
+    const response = acknowledgements[0];
+    const result = (await response.json()).results[writes.get(response.request())!];
+    expect(result.ok).toBe(true);
+    const committedId = result.row.id;
+    expect(committedId).toBeTruthy();
     await expect.poll(() => refreshAfterCommit).toBeGreaterThan(0);
     await workspace.getByRole('button', { name: 'العودة إلى مدار', exact: true }).click();
     const note = page.getByRole('button', { name: title, exact: true });

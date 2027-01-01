@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { DEMO_PASSWORD, enterWorkspace, openNav } from '../tests/e2e/helpers';
 import { waitForReportOverview } from './workspace-report-ready';
+import { measureNewsFilter } from './workspace-filter-ready';
 
 const urls = [process.env.MADAR_BENCH_BASELINE_URL, process.env.MADAR_BENCH_URL];
 assert(urls[0] !== urls[1], 'Two separate fixture servers required');
@@ -27,6 +28,13 @@ try {
       await page.locator('#login-password').fill(DEMO_PASSWORD);
       await page.locator('button[type=submit]').click();
       await enterWorkspace(page);
+      if (!fail) {
+        await openNav(page,'الأخبار');
+        const timing=await measureNewsFilter(page,'madar-qa-no-match-control');
+        assert(timing.ms>0 && timing.driverMs>0);
+        console.log(index===0?'baseline':'candidate','filter painted',timing);
+        await openNav(page,'الرئيسية');
+      }
       const paused = new Promise<void>(resolve => {release=resolve;});
       const isNewsReport = (value: URL) => value.pathname === '/api/v1/reports/news';
       await page.route(isNewsReport, async route => {
