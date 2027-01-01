@@ -12,7 +12,7 @@ case "$phase" in
     export MADAR_BENCH_CANDIDATE_VERSION="$MADAR_BENCH_BASELINE_VERSION" MADAR_BENCH_CANDIDATE_SHA="$MADAR_BENCH_BASELINE_SHA"
     ;;
   comparison)
-    if [[ "$RELEASE_MODE" == true ]]; then
+    if [[ "$QUALIFY" == true || "$RELEASE_MODE" == true ]]; then
       node scripts/workspace-evidence.mjs qualification "$root/qualification"
       cmp "$root/qualification/host.json" "$root/host.json"
       cmp "$root/qualification/identity.json" "$root/identity.json"
@@ -57,6 +57,7 @@ stop_servers() {
 trap stop_servers EXIT
 bench() { taskset -c "$BROWSER_CPUS" ./node_modules/.bin/tsx "$@"; }
 bench scripts/test-workspace-report-ready.ts | tee "$out/report-readiness-control.log"
+bench scripts/test-workspace-filter-ready.ts | tee "$out/filter-control.log"
 start_servers readiness
 bench scripts/test-workspace-report-servers.ts | tee "$out/report-readiness-servers.log"
 stop_servers

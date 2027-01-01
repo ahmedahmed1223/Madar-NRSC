@@ -14,17 +14,23 @@ on:
         value: ${{ jobs.compare.outputs.digest }}
 permissions:
   contents: read
+  actions: read
+env:
+  RELEASE_MODE: ${{ github.event_name == 'workflow_dispatch' }}
+  QUALIFY: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'fix/10.10-') }}
+  EXPECTED_VERSION: ${{ inputs.expected_version }}
+  EXPECTED_TREE: ${{ inputs.expected_tree }}
+  CANDIDATE_SHA: ${{ inputs.candidate_ref }}
 jobs:
-  compare:
+  sample:
     runs-on: ubuntu-24.04
     timeout-minutes: 165
-    outputs:
-      digest: ${{ steps.archive.outputs.artifact-digest }}
+    strategy:
+      fail-fast: false
+      matrix:
+        block: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
-      RELEASE_MODE: ${{ github.event_name == 'workflow_dispatch' }}
-      EXPECTED_VERSION: ${{ inputs.expected_version }}
-      EXPECTED_TREE: ${{ inputs.expected_tree }}
-      CANDIDATE_SHA: ${{ inputs.candidate_ref }}
+      WORKSPACE_BLOCK: ${{ matrix.block }}
     steps:
       # The controller belongs to the caller. Never patch or rebuild the tagged source in place.
       - uses: actions/checkout@v7
@@ -57,16 +63,51 @@ jobs:
           JS
           npx playwright install --with-deps chromium
       - name: Qualify the release runner on two isolated copies of the pinned baseline
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'fix/10.10-')
+        if: env.QUALIFY == 'true'
         run: bash scripts/run-workspace-gate.sh qualification
+      - uses: actions/upload-artifact@v7
+        if: env.QUALIFY == 'true' && success()
+        with:
+          name: qualification-${{ github.run_attempt }}-${{ matrix.block }}
+          path: test-results/performance/qualification/
+          if-no-files-found: error
+      - name: Require all qualification blocks before timing the candidate
+        if: env.QUALIFY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/workspace-collect.sh qualification
       - name: Paired desktop and mobile slow-network performance
         run: bash scripts/run-workspace-gate.sh comparison
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: measurements-${{ github.run_attempt }}-${{ matrix.block }}
+          path: test-results/performance/
+          if-no-files-found: error
+  compare:
+    needs: sample
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      digest: ${{ steps.archive.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Verify all raw pairs, identities, budgets and controls
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/workspace-collect.sh measurements
       - uses: actions/upload-artifact@v7
         id: archive
         if: always()
         with:
           name: workspace-performance-evidence
-          path: test-results/performance/
+          path: test-results/measurements/
           if-no-files-found: error
       - name: Require complete measurement and uploaded evidence
         if: always()
@@ -76,6 +117,6 @@ jobs:
           EVIDENCE_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
         run: |
           set -euo pipefail
-          if [[ "$RELEASE_MODE" == true ]]; then node scripts/workspace-evidence.mjs qualification test-results/performance/qualification; fi
-          node scripts/workspace-evidence.mjs comparison test-results/performance/comparison
+          test -s test-results/measurements/comparison-summary.json
+          if [[ "$QUALIFY" == true ]]; then test -s test-results/measurements/qualification-summary.json; fi
           node scripts/workspace-evidence.mjs archive
