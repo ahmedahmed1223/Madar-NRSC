@@ -1,5 +1,5 @@
 import { SmilePlus, X } from 'lucide-react';
-import { useRef, useState, type RefObject } from 'react';
+import { useImperativeHandle, useRef, useState, type Ref, type RefObject } from 'react';
 import { dataStore } from '../../services/dataStore';
 import { sharedTerminalEnabled } from '../../services/sharedTerminal';
 import { MAX_MESSAGE_CHARS } from '../../shared/chat';
@@ -24,7 +24,8 @@ function readRecent(key: string): string[] {
   return [];
 }
 
-export function EmojiPicker({ field, userId, onChange, disabled, inline }: {
+export function EmojiPicker({ field, userId, onChange, disabled, inline, compactOpener }: {
+  compactOpener?: Ref<() => void>;
   field: RefObject<HTMLTextAreaElement | null>; userId: string; onChange: (text: string) => void; disabled?: boolean; inline?: boolean;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -38,7 +39,15 @@ export function EmojiPicker({ field, userId, onChange, disabled, inline }: {
     ? recent.flatMap(symbol => symbols.filter(([item]) => item === symbol))
     : symbols.filter(([item]) => category === categories[0] || Object.hasOwn(groups[category as keyof typeof groups], item));
   const filtered = choices.filter(([item, name]) => matchesQuery(query, name, item));
-  const close = () => { setOpen(false); trigger.current?.focus(); };
+  const show = () => {
+    if (disabled) return;
+    setQuery(''); setCategory(categories[0]); setError(false); setRecent(readRecent(key)); setOpen(true);
+  };
+  useImperativeHandle(compactOpener, () => show);
+  const close = () => {
+    setOpen(false);
+    (trigger.current?.getClientRects().length ? trigger.current : field.current)?.focus();
+  };
   const insert = (symbol: string) => {
     const input = field.current;
     if (!input || input.matches(':disabled') || input.readOnly || disabled) return;
@@ -59,12 +68,14 @@ export function EmojiPicker({ field, userId, onChange, disabled, inline }: {
   };
   return <>
     <button type="button" ref={trigger} aria-label="إدراج رمز تعبيري" title="إدراج رمز تعبيري" aria-expanded={open}
-      className="grid size-11 shrink-0 place-items-center rounded-lg text-slate-700 hover:bg-slate-50 aria-expanded:bg-blue-50"
-      disabled={disabled} onClick={() => {
-        setQuery(''); setCategory(categories[0]); setError(false); setRecent(readRecent(key)); setOpen(!open);
-      }}><SmilePlus size={18} aria-hidden="true" /></button>
+      className={`grid size-11 shrink-0 place-items-center rounded-lg text-slate-700 hover:bg-slate-50 aria-expanded:bg-blue-50 ${compactOpener ? '@max-[320px]/entry:hidden' : ''}`}
+      disabled={disabled} onClick={open ? close : show}><SmilePlus size={18} aria-hidden="true" /></button>
     {open && <div role="group" aria-label="الرموز التعبيرية"
       className={`${inline ? '' : 'absolute bottom-full start-0 z-20 mb-1 shadow-lg'} max-h-[min(18rem,45dvh)] w-full max-w-sm overflow-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-2`}
+      onMouseDown={event => {
+        // WebKit can move focus to the surrounding thread before a button receives its click.
+        if (event.button === 0 && event.target instanceof Element && event.target.closest('button')) event.preventDefault();
+      }}
       onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== trigger.current) setOpen(false); }}
       onKeyDown={event => {
         if (event.key === 'Escape') { event.stopPropagation(); close(); }

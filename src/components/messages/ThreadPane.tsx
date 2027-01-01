@@ -6,7 +6,7 @@ import { MessageReactions, StickerArt, StickerPicker } from './MessageExpression
 import { EmojiPicker } from './EmojiPicker';
 import { useChatEntry } from '../../hooks/useChatEntry';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowRight, BellRing, Bookmark, Check, CheckSquare, Clock3, Download, Ellipsis, FileText, Link2, Mic, Paperclip, Pin, Reply, Search, Send, Settings2, Sticker, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, BellRing, Bookmark, Check, CheckSquare, Clock3, Download, Ellipsis, FileText, Link2, Mic, Paperclip, Pin, Reply, Search, Send, Settings2, SmilePlus, Sticker, X } from 'lucide-react';
 import type { User } from '../../types';
 import type { ChatPresence } from '../../shared/chatPresence';
 import { chatTextParts } from '../../shared/chatSearch';
@@ -171,6 +171,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const attachmentMenu = useRef<HTMLDetailsElement>(null);
+  const openEmoji = useRef<() => void>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -587,7 +588,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           attachmentMenu.current?.querySelector('summary')?.focus();
           void send(id);
         }} />}
-        <div className="midone-chat-entry relative flex items-end gap-0.5 sm:gap-1 rounded-xl border border-slate-300 bg-white sm:p-1 focus-within:border-blue-500">
+        <div className="midone-chat-entry @container/entry relative flex items-end gap-0.5 sm:gap-1 rounded-xl border border-slate-300 bg-white sm:p-1 focus-within:border-blue-500">
           <input ref={fileRef} type="file" multiple hidden accept={Object.keys(CHAT_UPLOAD_TYPES).join(',')} onChange={e => addFiles(e.target.files)} />
           <details ref={attachmentMenu} className="relative shrink-0" onKeyDown={event => {
             const menu = event.currentTarget;
@@ -613,6 +614,9 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                 menu?.querySelector('summary')?.focus();
                 if (menu) menu.open = false;
               }}>
+              <button type="button" className={`${attachmentActionClass} @min-[320px]/entry:hidden`} onClick={() => openEmoji.current?.()}>
+                <SmilePlus size={16} aria-hidden="true" /> إدراج رمز تعبيري
+              </button>
               <button type="button" className={attachmentActionClass} onClick={() => setStickersOpen(value => !value)}>
                 <Sticker size={16} aria-hidden="true" /> الملصقات
               </button>
@@ -627,7 +631,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
               </button>
             </div>
           </details>
-          <EmojiPicker field={textareaRef} userId={me} onChange={updateDraft} />
+          <EmojiPicker field={textareaRef} userId={me} onChange={updateDraft} compactOpener={openEmoji} />
           <label htmlFor="chat-text" className="sr-only">نص الرسالة</label>
           <textarea
             ref={textareaRef}
