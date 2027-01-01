@@ -12,9 +12,11 @@ if (urls.baseline === urls.candidate) throw new Error('Baseline and candidate mu
 for(const [variant,url] of Object.entries(urls)){
   const response=await fetch(new URL('/api/health',url!));
   const health=await response.json();
-  if(!response.ok||health.version!==(variant==='baseline'?'10.9.0':'10.10.0'))throw new Error('Unexpected measured server version: '+variant);
+  const expected=variant==='baseline' ? process.env.MADAR_BENCH_BASELINE_VERSION ?? '10.9.0' : process.env.MADAR_BENCH_CANDIDATE_VERSION ?? '10.10.0';
+  if(!response.ok||health.version!==expected)throw new Error('Unexpected measured server version: '+variant);
 }
 const repeats=WORKSPACE_AB_PAIRS;
+const output=process.env.MADAR_BENCH_OUTPUT || 'test-results/performance';
 const profiles=[{name:'desktop',width:1440,height:900,throttled:false},{name:'mobile-slow4g',width:390,height:844,throttled:true}] as const;
 const views = [['الأخبار','/news'],['المهام','/tasks'],['جدول الدوام','/roster'],['التقارير','/reports']] as const;
 async function ready(page: Page, heading: string) {
@@ -105,10 +107,10 @@ try {
   }
  } finally {
   await browser.close();
-  mkdirSync('test-results/performance',{recursive:true});
+  mkdirSync(output,{recursive:true});
   const evidence = {node:process.version,chromium:browser.version(),baseline:process.env.MADAR_BENCH_BASELINE_SHA,candidate:process.env.MADAR_BENCH_CANDIDATE_SHA,pairsPerProfile:repeats,profiles,reportReadiness:'first/repeat data-ready overview; headingTiming is original heading/frame telemetry'};
-  writeFileSync('test-results/performance/workspace-ab-raw.json',JSON.stringify({...evidence,results},null,2));
-  writeFileSync('test-results/performance/workspace-ab-warmup.json',JSON.stringify({...evidence,phase:'first-process warmup',results:warmupResults},null,2));
+  writeFileSync(output+'/workspace-ab-raw.json',JSON.stringify({...evidence,results},null,2));
+  writeFileSync(output+'/workspace-ab-warmup.json',JSON.stringify({...evidence,phase:'first-process warmup',results:warmupResults},null,2));
 }
 const percentile=(values:number[],p:number)=>[...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1];
 const findings=[];
@@ -133,6 +135,6 @@ for(const profile of profiles)for(const view of ['login-dashboard','news-filter'
  }))} : undefined;
  findings.push({profile:profile.name,view,visit,before,after,heading,halves,qualified,latencyPass,longTaskPass,passed:qualified&&latencyPass&&longTaskPass});
 }
-writeFileSync('test-results/performance/workspace-ab-summary.json',JSON.stringify({findings},null,2));
+writeFileSync(output+'/workspace-ab-summary.json',JSON.stringify({findings},null,2));
 console.log(JSON.stringify(findings,null,2));
 if(findings.some(r=>!r.passed))throw new Error('Workspace comparison failed or baseline variability prevents a conclusion');

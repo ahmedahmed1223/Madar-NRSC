@@ -10,7 +10,7 @@ for (const [index, url] of urls.entries()) {
   assert(url && ['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname), 'Only local fixture servers are allowed');
   const response = await fetch(new URL('/api/health', url));
   assert(response.ok);
-  assert.equal((await response.json()).version, index === 0 ? '10.9.0' : '10.10.0');
+  assert.equal((await response.json()).version, index === 0 ? process.env.MADAR_BENCH_BASELINE_VERSION ?? '10.9.0' : process.env.MADAR_BENCH_CANDIDATE_VERSION ?? '10.10.0');
 }
 const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM || undefined,headless:true});
 try {

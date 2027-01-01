@@ -30,6 +30,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}
       commit: ${{ steps.verify.outputs.commit }}
+      tree: ${{ steps.verify.outputs.tree }}
       final_acceptance: ${{ steps.acceptance.outputs.final_acceptance }}
       release_track: ${{ steps.acceptance.outputs.release_track }}
       deployment_candidate_qualified: ${{ steps.acceptance.outputs.deployment_candidate_qualified }}
@@ -85,6 +86,7 @@ jobs:
           done
           echo "Verified tagged commit $sha"
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - name: Verify technical acceptance and 7.5 deployment-candidate scope
         id: acceptance
         if: steps.release.outputs.version == '7.5.0'
@@ -172,6 +174,8 @@ jobs:
     uses: ./.github/workflows/workspace-performance.yml
     with:
       candidate_ref: ${{ needs.validate-source.outputs.commit }}
+      expected_version: ${{ needs.validate-source.outputs.version }}
+      expected_tree: ${{ needs.validate-source.outputs.tree }}
 
   verify-and-build:
     needs: [validate-source, release-browsers, workspace-comparison]
@@ -191,7 +195,12 @@ jobs:
       - name: Verify the release tag still points at the tested source
         env:
           RELEASE_TAG: ${{ needs.validate-source.outputs.tag }}
-        run: test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+          EVIDENCE_DIGEST: ${{ needs.workspace-comparison.outputs.evidence_digest }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+          [[ "$EVIDENCE_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          echo "Performance archive SHA256 $EVIDENCE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
