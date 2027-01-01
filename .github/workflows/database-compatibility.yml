@@ -13,10 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  postgres:
+  postgres-rehearsals:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
+    services: &postgresServices
       postgres:
         image: postgres:19.0-trixie
         env:
@@ -32,18 +32,23 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - &nodeSetup
+        uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
           cache: npm
       - run: npm ci
+      - &enableTrigram
+        name: Prepare pg_trgm for the isolated PostgreSQL database
+        env:
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+        run: |
+          node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
       - name: Rehearse PostgreSQL upgrade and recovery from a streamed backup
         env:
           MADAR_POSTGRES_REHEARSAL: '1'
           POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
-        run: |
-          node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
-          npm test -- tests/server/postgresProductionRehearsal.test.ts
+        run: npm test -- tests/server/postgresProductionRehearsal.test.ts
       - name: Verify indexed search parity and committed saves on PostgreSQL 19
         env:
           MADAR_SEARCH_REHEARSAL: '1'
@@ -65,6 +70,17 @@ jobs:
           MADAR_AI_USAGE_EXPORT_REHEARSAL: '1'
           POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
         run: npm test -- tests/server/aiUsageExportRehearsal.test.ts
+  # Full fixtures have their own DB and deadline. The rehearsals and native
+  # checks above/below remain mandatory, with their original sample sizes.
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services: *postgresServices
+    steps:
+      - uses: actions/checkout@v7
+      - *nodeSetup
+      - run: npm ci
+      - *enableTrigram
       - name: Full suite with real PostgreSQL fixtures
         env:
           MADAR_AQ_TRAINING_PG_FIXTURE: '1'
