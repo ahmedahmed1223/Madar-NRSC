@@ -148,7 +148,11 @@ export async function compareIndexWrites(sql: Client, baseUrl: string, writer: s
         }}]}),
       });
       const body = await response.json();
-      if (response.status !== 200 || !body.results?.[0]?.ok) throw new Error('Index control write failed');
+      if (response.status !== 200 || !body.results?.[0]?.ok) {
+        const raw = body.results?.[0]?.code ?? body.error?.code ?? body.code;
+        const code = typeof raw === 'string' && /^[A-Z0-9_]{2,48}$/.test(raw) ? raw : 'UNKNOWN';
+        throw new Error(`Index control write failed: ${id} index=${enabled} HTTP=${response.status} code=${code} elapsedMs=${Math.round(performance.now()-start)}`);
+      }
       if (i >= 10) (enabled ? present : absent).push(performance.now()-start);
     }
   }

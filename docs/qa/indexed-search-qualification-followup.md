@@ -18,4 +18,33 @@ The existing conventional search remains usable. The experimental indexed route 
 5. When qualified, propose a reversible rollout with small opt-in stages and monitoring. Keep the advanced route disabled until explicit publication approval and exact release checks; fail closed when index or scope proof is missing. No automatic production migration, exposure or activation in this draft.
 
 ## Current blocker
-The owner requested a fresh PR. The choice of a suitable dedicated measurement environment is still pending. This draft is the single follow-up; close the superseded PR without deleting its branch or evidence. Update this document with the selected environment, exact command, test artifacts, verified results, and the eventual implementation diff.
+The original diagnostic and its failure tests are isolated here from the 10.10.1 and 10.11 product releases. Keep activation blocked pending independent qualification. The matrix below ran on hosted Ubuntu 24.04 workers with disposable PostgreSQL 19, using `npm test -- tests/server/indexedTaskLauncherRehearsal.test.ts` with the exact environment in [the workflow](https://github.com/ahmedahmed1223/Madar-NRSC/blob/f412f635ed97834cb32242dbb215927ec7e32617/.github/workflows/search-rehearsal.yml). A stable environment for any additional neutral study still needs to be qualified.
+
+## 2027-01-01 — independent PostgreSQL 19 result
+
+[Full run](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044) on [f412f635](https://github.com/ahmedahmed1223/Madar-NRSC/commit/f412f635ed97834cb32242dbb215927ec7e32617). The change added a diagnostic to an isolated test and preserved fail-fast behavior. The production search implementation was unchanged. Results below belong to that exact comparator and source, not a release or a live installation.
+
+**Hold.** 14 of 16 cases passed, 6 of 8 matrix jobs. Across all 240,000 measured indexed searches (50 accounts × 300 rounds × 16 cases), no mismatches or unavailable responses were recorded. Search P95 < 500 ms and P99 < 1,000 ms held throughout. Two cases exceeded the +10% save P95 budget, computed on full-precision timings. No samples have been removed. Do not enable rollout.
+
+| Tasks | Path | Seed | Save only P95 ms | With search P95 ms | Change | Search P95 ms | Search P99 ms | Gate |
+|---:|---|---|---:|---:|---:|---:|---:|---|
+| 10000 | rollout | legacy | 10.151 | 10.090 | -0.6% | 180.61 | 198.17 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952328) |
+| 10000 | rollout | aligned | 10.245 | 11.367 | 10.9% | 180.43 | 202.69 | [Fail](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952328) |
+| 10000 | training | legacy | 11.573 | 10.678 | -7.7% | 181.60 | 196.87 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952379) |
+| 10000 | training | aligned | 10.804 | 10.515 | -2.7% | 178.16 | 190.87 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952379) |
+| 50000 | rollout | legacy | 9.874 | 10.245 | 3.8% | 179.21 | 202.45 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952301) |
+| 50000 | rollout | aligned | 9.374 | 9.170 | -2.2% | 170.91 | 191.59 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952301) |
+| 50000 | training | legacy | 14.537 | 14.836 | 2.1% | 210.76 | 236.86 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952406) |
+| 50000 | training | aligned | 19.783 | 14.343 | -27.5% | 203.59 | 218.28 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952406) |
+| 100000 | rollout | legacy | 14.245 | 14.340 | 0.7% | 293.93 | 312.05 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664951979) |
+| 100000 | rollout | aligned | 14.249 | 13.452 | -5.6% | 290.19 | 306.23 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664951979) |
+| 100000 | training | legacy | 13.965 | 12.794 | -8.4% | 210.67 | 231.26 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952318) |
+| 100000 | training | aligned | 14.464 | 13.270 | -8.3% | 205.60 | 232.64 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952318) |
+| 500000 | rollout | legacy | 10.472 | 11.377 | 8.6% | 186.78 | 215.67 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952323) |
+| 500000 | rollout | aligned | 10.807 | 10.491 | -2.9% | 181.22 | 205.11 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952323) |
+| 500000 | training | legacy | 15.499 | 17.586 | 13.5% | 253.72 | 290.11 | [Fail](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952361) |
+| 500000 | training | aligned | 14.346 | 15.366 | 7.1% | 245.28 | 268.97 | [Pass](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834044/job/164664952361) |
+
+In the 10k aligned rollout failure the indexed P95 boundary was 11.367 ms versus a limit of 11.269 ms. The 500k legacy training case was 17.586 ms versus 17.049 ms. Each had 16 of 300 saves above the permitted limit. All 300 bursts in both had 50 readers at HTTP ingress. Neither boundary request had a pending query at writer ingress. Four above-limit writes overlapped a query at 500k and zero did at 10k. These observations do not establish a SQL cause or justify relaxing the gate.
+
+[The independent database compatibility check](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53174834053/job/164665059967) passed with 480 verified maintenance writes. Its 60-round mixed trial reported +8.6%. That shorter trial does not supersede the 300-round matrix. [The prior diagnostic failure](https://github.com/ahmedahmed1223/Madar-NRSC/actions/runs/53173181348/job/164659756322) did not include an error code. The isolated Windows PostgreSQL 19 test and the next GitHub database check did not reproduce it. The original cause remains unknown.
