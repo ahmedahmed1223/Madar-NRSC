@@ -57,7 +57,7 @@ jobs:
           JS
           npx playwright install --with-deps chromium
       - name: Qualify the release runner on two isolated copies of the pinned baseline
-        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/10.10-controlled-workspace'
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'fix/10.10-')
         run: bash scripts/run-workspace-gate.sh qualification
       - name: Paired desktop and mobile slow-network performance
         run: bash scripts/run-workspace-gate.sh comparison

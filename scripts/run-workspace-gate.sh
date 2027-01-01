@@ -21,6 +21,16 @@ case "$phase" in
   *) exit 2;;
 esac
 cp "$root"/{identity,host,baseline-rebuilt}.json "$out/"
+python3 - "$SERVER_CPU" "$BROWSER_CPUS" > "$out/affinity.json" <<'PY'
+import json, subprocess, sys
+def actual(requested):
+    probe = 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0)))))'
+    result = subprocess.check_output(['taskset', '-c', requested, sys.executable, '-c', probe], text=True).strip()
+    if result != requested:
+        raise RuntimeError('Runner CPU affinity differs from requested mask')
+    return result
+print(json.dumps(dict(server=actual(sys.argv[1]), browser=actual(sys.argv[2]))))
+PY
 export MADAR_BENCH_BASELINE_URL=http://127.0.0.1:3981 MADAR_BENCH_URL=http://127.0.0.1:3982
 pids=()
 start_servers() {
