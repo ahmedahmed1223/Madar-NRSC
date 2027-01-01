@@ -21,6 +21,10 @@ function sampleData() {
   return {raw:{...meta,results:results.slice(20)},warm:{...meta,phase:'first-process warmup',results:results.slice(0,20)}};
 }
 describe('exact workspace release evidence',()=>{
+  it('compares the unpublished 10.10 line correction to the same published predecessor',()=>{
+    expect(releaseProfile('10.10.1')).toEqual(pins);
+    expect(()=>verifySource({...identity,version:'10.10.1',baseline:sha},sha,'10.10.1',tree)).toThrow();
+  });
   it('accepts the complete matrix and binds the release tag',()=>{
     expect(verifySource(identity,sha,'10.10.0',tree)).toBeTruthy();
     const {raw,warm}=sampleData();

@@ -27,8 +27,10 @@ it('pins 10.10 to exact 10.9 and demands the tested guide at the running endpoin
 
 it('rehearses 10.11 against immutable 10.10 with the candidate guide and notification index', () => {
   const smoke = fs.readFileSync(new URL('../../scripts/smoke-release-container.sh', import.meta.url), 'utf8');
-  expect(smoke).toMatch(/(?:if|elif) \[\[ "\$RELEASE_VERSION" == 10\.11\.0 \]\]; then\s+pinned_tag="v10\.10\.0"\s+pinned_commit="0d5bb941425f541bd928fea48817c962835c019b"/);
+  expect(smoke).toMatch(/(?:if|elif) \[\[ "\$RELEASE_VERSION" == 10\.11\.0 \]\]; then\s+pinned_tag="v10\.10\.1"\s+pinned_commit="abc680fd8c16840df7331d883bd405611350bdf3"/);
   expect(smoke).toContain('10.11.0 || -f public/guides/madar-user-guide-ar.json');
   const rollback = fs.readFileSync(new URL('../../scripts/rehearse-pinned-container-rollback.sh', import.meta.url), 'utf8');
-  expect(rollback).toMatch(/\|10\.10\.0\|10\.11\.0(?:\||\))/);
+  expect(rollback).toMatch(/\|10\.10\.0\|10\.10\.1\|10\.11\.0(?:\||\))/);
+  expect(rollback).toContain('|10.9.0|10.10.0|10.10.1|10.11.0)');
+  expect(smoke).toMatch(/\[\[ "\$RELEASE_VERSION" == 10\.10\.1 \]\]; then\s+pinned_tag="v10\.9\.0"\s+pinned_commit="b0031a70bf343bade20bdb3bc6a32d34ff0512c9"/);
 });

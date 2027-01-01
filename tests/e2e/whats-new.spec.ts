@@ -5,7 +5,7 @@ test('saved changes follow moved items and survive copy edits, filtering and rel
   const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 320, height: 610 } });
   try {
     await page.goto('/whats-new');
-    await page.getByLabel('بحث في ملاحظات الإصدارات').fill('10.10.0');
+    await page.getByLabel('بحث في ملاحظات الإصدارات').fill('10.10.1');
     const moved = page.getByRole('button', { name: /^حفظ التغيير اعرف رصيد إجازاتك/ });
     await moved.click();
     const key = await page.evaluate(() => Object.keys(localStorage).find(key => key.startsWith('["release-marks",'))!);

@@ -11,9 +11,27 @@ describe('release note identities', () => {
   it('keeps rewritten items unique independent of their position and screen', () => {
     const releases = filteredReleases(RELEASES, '', 'all').filter(release => /^10\.(?:[0-9]|10)\./.test(release.version));
     const entries = releases.flatMap(release => release.items);
-    expect(entries).toHaveLength(151);
+    expect(entries).toHaveLength(154);
     expect(new Set(entries.map(item => item.id?.split(':')[1])).size).toBe(entries.length);
-    for (const release of releases) for (const item of release.items) expect(item.id?.startsWith(release.version + ':')).toBe(true);
+    const carried = releases.find(release => release.version === '10.10.1')!;
+    expect(carried.items.filter(item => item.id?.startsWith('10.10.0:'))).toHaveLength(15);
+    for (const release of releases) for (const item of release.items) {
+      if (release === carried && item.id?.startsWith('10.10.0:')) continue;
+      expect(item.id?.startsWith(release.version + ':')).toBe(true);
+    }
+  });
+
+  it('resolves saved text from 10.10.1 and retains IDs from the original candidate', () => {
+    const original = '10.10.0:oGwEi2BQ/4By';
+    const phone = 'يؤجّل مدار تحميل اختصارات القائمة الجانبية وشاراتها حتى تفتحها أول مرة، ثم يحتفظ بحالتها عند إغلاقها.';
+    const inbox = 'تظهر تنبيهاتك على زر الجرس، وتُحمّل لوحة التفاصيل عند فتحها.';
+    const word = 'يمكنك تنزيل مستند Word من قائمة التصدير نفسها مع تقليل حجم الملفات التي يحمّلها المتصفح.';
+    const marks = releaseBookmarks([original, phone, inbox, word], RELEASES);
+    const notes = filteredReleases(RELEASES, '10.10.1', 'all');
+    expect(notes.map(note => note.version)).toEqual(['10.10.1']);
+    expect(notes[0].items.filter(item => marks.has(item.id!)).map(item => item.screen)).toEqual([
+      'جدول دوامي', 'التنقل على الهاتف', 'الإشعارات', 'تصدير وطباعة',
+    ]);
   });
 
   it('preserves unknown and unchanged bookmarks and deduplicates aliases on repeated migrations', () => {

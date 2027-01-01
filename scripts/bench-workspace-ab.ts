@@ -5,6 +5,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { DEMO_PASSWORD, enterWorkspace, openNav } from '../tests/e2e/helpers';
 import { WORKSPACE_AB_PAIRS, workspaceAbSchedule } from './workspace-ab-schedule';
 import { waitForReportOverview } from './workspace-report-ready';
+import { measureNewsFilter } from './workspace-filter-ready';
+import { blockPairs } from './workspace-blocks.mjs';
 
 const urls = { baseline: process.env.MADAR_BENCH_BASELINE_URL, candidate: process.env.MADAR_BENCH_URL };
 for (const url of Object.values(urls)) if (!url || !['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname)) throw new Error('Workspace comparison requires two independently seeded local test servers');
@@ -15,7 +17,8 @@ for(const [variant,url] of Object.entries(urls)){
   const expected=variant==='baseline' ? process.env.MADAR_BENCH_BASELINE_VERSION ?? '10.9.0' : process.env.MADAR_BENCH_CANDIDATE_VERSION ?? '10.10.0';
   if(!response.ok||health.version!==expected)throw new Error('Unexpected measured server version: '+variant);
 }
-const repeats=WORKSPACE_AB_PAIRS;
+const block=Number(process.env.WORKSPACE_BLOCK) || undefined;
+const repeats=block ? blockPairs : WORKSPACE_AB_PAIRS;
 const output=process.env.MADAR_BENCH_OUTPUT || 'test-results/performance';
 const profiles=[{name:'desktop',width:1440,height:900,throttled:false},{name:'mobile-slow4g',width:390,height:844,throttled:true}] as const;
 const views = [['الأخبار','/news'],['المهام','/tasks'],['جدول الدوام','/roster'],['التقارير','/reports']] as const;
@@ -90,13 +93,9 @@ try {
             samples.push({profile:profile.name,variant,sample,view:path,visit,...headingTiming});
           }
           if(path==='/news'&&visit==='repeat'){
-            const input=page.getByRole('searchbox',{name:'البحث في الأخبار',exact:true});
             await clear(page);
-            const interaction=performance.now(),term='madar-qa-no-match-87541';
-            await input.fill(term);
-            await page.getByText(`لا نتائج لـ«${term}»`,{exact:false}).first().waitFor({state:'visible'});
-            await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
-            samples.push({profile:profile.name,variant,sample,view:'news-filter',visit:'interaction',ms:performance.now()-interaction,...await metrics(page)});
+            const timing=await measureNewsFilter(page,'madar-qa-no-match-87541');
+            samples.push({profile:profile.name,variant,sample,view:'news-filter',visit:'interaction',...timing,...await metrics(page)});
           }
           await openNav(page, 'الرئيسية');
           await ready(page, 'الرئيسية');
@@ -109,8 +108,8 @@ try {
   await browser.close();
   mkdirSync(output,{recursive:true});
   const evidence = {node:process.version,chromium:browser.version(),baseline:process.env.MADAR_BENCH_BASELINE_SHA,candidate:process.env.MADAR_BENCH_CANDIDATE_SHA,pairsPerProfile:repeats,profiles,reportReadiness:'first/repeat data-ready overview; headingTiming is original heading/frame telemetry'};
-  writeFileSync(output+'/workspace-ab-raw.json',JSON.stringify({...evidence,results},null,2));
-  writeFileSync(output+'/workspace-ab-warmup.json',JSON.stringify({...evidence,phase:'first-process warmup',results:warmupResults},null,2));
+  writeFileSync(output+'/workspace-ab-raw.json',JSON.stringify({...evidence,block,results},null,2));
+  writeFileSync(output+'/workspace-ab-warmup.json',JSON.stringify({...evidence,block,phase:'first-process warmup',results:warmupResults},null,2));
 }
 const percentile=(values:number[],p:number)=>[...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1];
 const findings=[];
@@ -137,4 +136,5 @@ for(const profile of profiles)for(const view of ['login-dashboard','news-filter'
 }
 writeFileSync(output+'/workspace-ab-summary.json',JSON.stringify({findings},null,2));
 console.log(JSON.stringify(findings,null,2));
-if(findings.some(r=>!r.passed))throw new Error('Workspace comparison failed or baseline variability prevents a conclusion');
+// Distributed runs are decided on all 240 ordered pairs by workspace-blocks.mjs.
+if(!block && findings.some(r=>!r.passed))throw new Error('Workspace comparison failed or baseline variability prevents a conclusion');
