@@ -105,6 +105,7 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
     e: string | undefined,
     metrics: string[],
     duration?: number | null,
+    actorDepartment?: string,
   ) => {
     const station = stations.get(s) || 'غير منسوب',
       department = teamNames.get(d || '') || 'غير منسوب',
@@ -116,10 +117,8 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
     const row: ManagementRow = {
       id,
       at: instant,
-      // A task's owning desk or broadcast destination is not evidence of the employee's department.
-      administrative: e && namedActors.has(e)
-        ? q.affiliation?.(at, e, q.source === 'roster' || /^(manual|automatic):/.test(id) ? d : undefined)
-        : undefined,
+      // Only a recorded actor department can supply the historical fallback.
+      administrative: e && namedActors.has(e) ? q.affiliation?.(at, e, actorDepartment) : undefined,
       actor,
       station,
       department,
@@ -207,6 +206,9 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
         e.departmentId,
         e.employeeId,
         ['total', e.status, ...(counted ? ['counted', 'family-' + family] : [])],
+        undefined,
+        // Automatic completion scope can come from the owning desk or today's membership.
+        e.delivery ? undefined : e.departmentId,
       );
     }
     measure('counted', 'إنجازات محتسبة');
@@ -254,6 +256,8 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
         r.departmentId,
         r.userId,
         metrics,
+        undefined,
+        r.departmentId,
       );
     }
     measure('shifts', 'ورديات مجدولة');

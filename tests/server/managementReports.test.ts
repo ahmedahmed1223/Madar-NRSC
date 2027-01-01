@@ -547,6 +547,50 @@ it('limits personal and explicit station collection reads to matching historical
   } finally { await s.close(); }
 });
 
+it('keeps automatic deliveries independent of task ownership and later employee transfers across reports and exports', async () => {
+  const s = await fixture();
+  const { db, actor, query, post } = s;
+  try {
+    const endpoint = managementPath + '/affiliations';
+    for (const [id, station] of [['edit', 'b'], ['hr', 'i'], ['cut', 'g']]) {
+      await post(endpoint, { kind: 'department', id, station, from: '2024-10-01', version: 0 }).expect(200);
+    }
+    db.writeRow('tasks', 'shared', {
+      id: 'shared', title: 'مهمة لقسم آخر', stationId: 'i', departmentId: 'edit', assigneeId: actor.id,
+      status: 'COMPLETED', createdAt: stamp, completedAt: later,
+    }, 0, null);
+    // Legacy approval with no surviving step. The canonical work-log reader may
+    // reconstruct the scope from today's member record, not historical evidence.
+    db.writeRow('productionCards', 'old', {
+      id: 'old', title: 'تكليف سابق', stationId: 'i', steps: [], log: [
+        { stepId: 'film', delivery: 'FINAL', byId: actor.id, stationId: 'i', at: stamp },
+        { stepId: 'film', kind: 'STEP', fromStatus: 'IN_REVIEW', toStatus: 'DONE', at: later },
+      ],
+    }, 0, null);
+    db.writeRow('workLogCompletions', 'legacy', {
+      id: 'legacy', employeeId: actor.id, stationId: 'i', stepId: 'film', completedAt: later,
+      source: { kind: 'productionCard', id: 'old' },
+    }, 0, null);
+    const check = async (expected: string) => {
+      for (const [source, unit, count] of [['tasks', 'tasks', 1], ['workLog', 'automatic', 2], ['production', 'achievements', 2]] as const) {
+        const filters = { source, unit, group: 'administrative', employee: actor.id };
+        const preview: ManagementResult = (await query(filters).expect(200)).body.data;
+        expect(preview.rows, source).toHaveLength(count);
+        expect(preview.ranking, source).toEqual([{ label: expected, value: count }]);
+        const output = (await query({ ...filters, ...ref(preview), output: true }).expect(200)).body.data;
+        expect(output.rows).toEqual(preview.rows);
+        expect(preview.rows.every(r => r.cells.at(-1) === expected)).toBe(true);
+      }
+    };
+    await check('غير موثّق');
+    const member = db.getRow('users', actor.id)!;
+    db.writeRow('users', member.id, { ...member.d, departmentId: 'cut' }, member.p, null);
+    await check('غير موثّق');
+    await post(endpoint, { kind: 'employee', id: actor.id, station: 'b', from: '2024-10-05', version: 0 }).expect(200);
+    await check('بيروت');
+  } finally { await s.close(); }
+});
+
 it('dates administrative grouping independently of physical station, authoritative scopes and exports', async () => {
   const s = await fixture();
   const { db, actor, supervisor, admin, query, post } = s;
