@@ -113,8 +113,10 @@ export function NotificationInbox({
     });
   };
 
-  const deleteNotices = async (notices: AppNotification[]) => {
+  const deleteNotices = async (notices: AppNotification[], trigger: HTMLButtonElement) => {
     if (!notices.length || operationInProgress.current) return;
+    // WebKit does not always focus a tapped button. Let the dialog restore the actual trigger on cancel.
+    trigger.focus({ preventScroll: true });
     const ids = notices.map(notice => notice.id);
     operationInProgress.current = true;
     try {
@@ -190,7 +192,7 @@ export function NotificationInbox({
   const deleteControl = (notice: AppNotification) => managing && canDelete(notice) && (
     <button type="button" aria-label={`حذف الإشعار ${taskNoticeSnapshot(notice)?.title ?? workflowHistoryTitle(notice)}`} title="حذف الإشعار"
       className="grid size-11 shrink-0 place-items-center rounded-md text-rose-700 hover:bg-rose-50 focus-visible:outline-2 disabled:opacity-50"
-      disabled={working} onClick={() => void deleteNotices([notice])}>
+      disabled={working} onClick={event => void deleteNotices([notice], event.currentTarget)}>
       <Trash2 className="size-4" aria-hidden="true" />
     </button>
   );
@@ -283,7 +285,7 @@ export function NotificationInbox({
             {onSnooze && selectedToRestore.length > 0 && <button type="button" className={actionClass} disabled={working}
               onClick={() => snoozeSelected(selectedToRestore, false)}>إلغاء تأجيل المحدد</button>}
             <button type="button" className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-bold text-rose-700 hover:bg-rose-50 focus-visible:outline-2 disabled:opacity-50"
-              disabled={working || !selectedNotices.length} onClick={() => void deleteNotices(selectedNotices)}>
+              disabled={working || !selectedNotices.length} onClick={event => void deleteNotices(selectedNotices, event.currentTarget)}>
               <Trash2 className="size-4" aria-hidden="true" /> حذف المحدد
               {selectedNotices.length > 0 && <span className="tabular-nums">({selectedNotices.length})</span>}
             </button>
