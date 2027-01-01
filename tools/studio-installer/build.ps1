@@ -1,6 +1,10 @@
 param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\artifacts\studio1070\installer'),
     [switch]$Test,
+    [switch]$CatalogTestsOnly,
+    [string]$ApprovedCatalog,
+    [string]$ApprovedCatalogSha256,
+    [string]$ValidatedServer,
     [string]$PackagesRoot = (Join-Path $PSScriptRoot '..\..\artifacts\studio1070\packages')
 )
 $ErrorActionPreference = 'Stop'
@@ -10,13 +14,36 @@ $target = Join-Path $out 'MadarStudioSetup-Windows-x64.exe'
 $options = @('/nologo','/langversion:5','/codepage:65001','/platform:x64','/optimize+','/warnaserror+',
     '/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.IO.Compression.dll',
     "/win32manifest:$PSScriptRoot\Setup.manifest", "/win32icon:$PSScriptRoot\..\playout\playout.ico")
+if ($ApprovedCatalog -or $ApprovedCatalogSha256 -or $ValidatedServer) {
+    if (!$ApprovedCatalog -or $ApprovedCatalogSha256 -cnotmatch '^[0-9a-f]{64}$' -or $ValidatedServer -notmatch '^\d+\.\d+\.\d+$') {
+        throw 'Catalog builds require a reviewed manifest, independent lowercase SHA-256 and validated server version'
+    }
+    $file = (Get-Item -LiteralPath $ApprovedCatalog).FullName
+    if ((Get-Item -LiteralPath $file).Length -gt 65536 -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $ApprovedCatalogSha256) {
+        throw 'Approved Studio catalog hash or size mismatch'
+    }
+    $pin = Join-Path $out 'approved-pin.txt'
+    Set-Content -LiteralPath $pin -Value @($ApprovedCatalogSha256, $ValidatedServer) -Encoding Ascii
+    $options += @("/resource:$file,approved-catalog", "/resource:$pin,approved-pin")
+}
+if ($Test -or $CatalogTestsOnly -or $ApprovedCatalog) {
+    $checks = [IO.Directory]::CreateDirectory((Join-Path $out 'checks')).FullName
+    $testExe = Join-Path $checks 'Checks.exe'
+    & $compiler @options /target:exe /main:MadarStudioSetup.Checks "/out:$testExe" "$PSScriptRoot\*.cs" "$PSScriptRoot\tests\Checks.cs" "$PSScriptRoot\tests\CatalogChecks.cs"
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot compile installer checks' }
+    if ($ApprovedCatalog) {
+        & $testExe --verify-embedded
+        if ($LASTEXITCODE -ne 0) { throw 'Invalid embedded catalog' }
+    }
+    if ($CatalogTestsOnly) {
+        & $testExe --catalog-only
+        if ($LASTEXITCODE -ne 0) { throw 'Catalog checks failed' }
+        return
+    }
+}
 & $compiler @options /target:winexe "/out:$target" "$PSScriptRoot\*.cs"
 if ($LASTEXITCODE -ne 0) { throw 'Cannot build Madar Studio Setup' }
 if ($Test) {
-    $checks = [IO.Directory]::CreateDirectory((Join-Path $out 'checks')).FullName
-    $testExe = Join-Path $checks 'Checks.exe'
-    & $compiler @options /target:exe /main:MadarStudioSetup.Checks "/out:$testExe" "$PSScriptRoot\*.cs" "$PSScriptRoot\tests\Checks.cs"
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot compile installer checks' }
     $zips = @("$PackagesRoot\MadarPlayout-Windows-x64.zip",
         "$PackagesRoot\MadarGraphics-OGraf-Windows-x64.zip",
         "$PackagesRoot\MadarPrompter-Portable.zip")

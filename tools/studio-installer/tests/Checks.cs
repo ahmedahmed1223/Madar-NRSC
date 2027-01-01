@@ -27,6 +27,15 @@ namespace MadarStudioSetup
             string temp = Path.Combine(Path.GetDirectoryName(typeof(Checks).Assembly.Location), "run-" + Guid.NewGuid().ToString("N"));
             try
             {
+                if (args.Length == 1 && args[0] == "--verify-embedded")
+                {
+                    foreach (var baseline in Package.All)
+                    {
+                        var item = PackageCatalog.Default.Latest(baseline);
+                        Console.WriteLine("Verified " + item.App + " " + item.ClientVersion + " / " + item.ServerBaseline);
+                    }
+                    return 0;
+                }
                 Application.EnableVisualStyles();
                 using (var setup = new Setup { Opacity = 0, ShowInTaskbar = false })
                 {
@@ -39,6 +48,7 @@ namespace MadarStudioSetup
                         Assert(grid.Controls.OfType<CheckBox>().Count() == 4, "app selection");
                         Assert(grid.Controls.OfType<ComboBox>().Any(c => c.Items.Count == 5), "missing management actions");
                         Assert(grid.Controls.OfType<TextBox>().Any(t => t.Text.Contains("Madar Studio")), "custom path");
+                        Assert(grid.Controls.OfType<Button>().Any(b => b.Name == "CheckUpdates"), "no opt-in update check");
                         Assert(!grid.Controls.OfType<CheckBox>().Last().Checked, "network must be opt-in");
                         var actions = grid.Controls[grid.Controls.Count-1];
                         Assert(actions.Controls[0].Text == (en ? "Install selected" : "تثبيت المحدد"), "button translation");
@@ -49,6 +59,8 @@ namespace MadarStudioSetup
                     }
                 }
                 Console.WriteLine("PASS hidden Arabic and English setup");
+                CatalogChecks.Run(temp);
+                if (args.Length == 1 && args[0] == "--catalog-only") return 0;
                 string offline = Path.Combine(temp, "Offline");
                 Directory.CreateDirectory(offline);
                 var install = new Install(offline, Path.Combine(temp, "Local"), Path.Combine(temp, "Menu"), false);
@@ -139,8 +151,10 @@ namespace MadarStudioSetup
                 var old = File.ReadAllLines(receipt);
                 old[0] = "10.6.0";
                 File.WriteAllLines(receipt, old);
-                managed.Manage(prompt, Operation.Update);
-                Assert(managed.Installed(prompt) == Package.Version && File.ReadAllText(playlist) == "synthetic", "upgrade");
+                Reject(() => managed.Manage(prompt, Operation.Update));
+                old[0] = Package.Version;
+                File.WriteAllLines(receipt, old);
+                Assert(managed.Installed(prompt) == Package.Version && File.ReadAllText(playlist) == "synthetic", "untrusted receipt");
                 File.Delete(exe);
                 managed.Register = (p, installed) => { if (installed) throw Install.Conflict(); };
                 Reject(() => managed.Manage(prompt, Operation.Repair));

@@ -33,6 +33,7 @@ namespace MadarStudioSetup
         private readonly TextBox location = new TextBox { Dock = DockStyle.Fill, RightToLeft = RightToLeft.No };
         private Operation operation;
         private readonly CheckBox[] choices = { new CheckBox(), new CheckBox(), new CheckBox() };
+        private readonly Button check = new Button { Name = "CheckUpdates" };
         private readonly ProgressBar meter = new ProgressBar();
         private bool english;
         private Install running;
@@ -40,7 +41,7 @@ namespace MadarStudioSetup
 
         internal Setup(params string[] args)
         {
-            Text = "Madar Studio Setup  ·  " + Package.Version;
+            Text = "Madar Studio Manager  ·  " + Package.Version;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
@@ -56,14 +57,14 @@ namespace MadarStudioSetup
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             view.Controls.Add(grid);
             Controls.Add(view);
-            var title = new Label { Text = "Madar Studio   " + Package.Version, Dock = DockStyle.Fill,
+            var title = new Label { Text = "Madar Studio Manager   " + Package.Version, Dock = DockStyle.Fill,
                 Font = new Font(Font.FontFamily, 17, FontStyle.Bold), ForeColor = Aqua, TextAlign = ContentAlignment.MiddleLeft };
             var head = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
             head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
             head.Controls.Add(title, 0, 0);
             head.Controls.Add(language, 1, 0);
-            foreach (var button in new[] { start, close, language })
+            foreach (var button in new[] { start, close, language, check })
             {
                 button.Dock = DockStyle.Fill;
                 button.FlatStyle = FlatStyle.Flat;
@@ -106,6 +107,7 @@ namespace MadarStudioSetup
             mode.SelectedIndexChanged += delegate { RefreshPackages(); };
             location.TextChanged += delegate { RefreshPackages(); };
             foreach (var choice in choices) row(choice, 46);
+            row(check, 46);
             row(online, 42);
             row(info, 58);
             row(remove, 68);
@@ -120,7 +122,8 @@ namespace MadarStudioSetup
             FormClosing += delegate(object sender, FormClosingEventArgs e) {
                 if (running != null) { running.Cancel = true; e.Cancel = true; }
             };
-            start.Click += delegate { BeginInstall(); };
+            start.Click += delegate { BeginInstall(false); };
+            check.Click += delegate { BeginInstall(true); };
             CancelButton = close;
             ChangeLanguage(false);
             if (args.Length == 2 && args[0] == "--remove" && Array.Exists(Package.All, p => p.App == args[1]))
@@ -145,6 +148,7 @@ namespace MadarStudioSetup
             mode.Items.AddRange(new string[] { T("تثبيت المحدد", "Install selected"), T("تحديث المحدد", "Update selected"),
                 T("إصلاح المحدد", "Repair selected"), T("استعادة السابق", "Restore previous"), T("إزالة المحدد", "Remove selected") });
             mode.SelectedIndex = index;
+            check.Text = T("تحقّق من توفر التحديثات على GitHub دون تثبيت", "Check GitHub for approved updates without installing");
             online.Text = T("تنزيل الحزم الناقصة من GitHub عند التنفيذ", "Download missing ZIPs from GitHub when applying");
             info.Text = T("للعمل دون إنترنت ضع ملفات ZIP الأصلية بجوار المثبّت. يتحقق المدير من الحجم والبصمة قبل التثبيت.",
                 "Offline setup uses original ZIPs beside the manager. Size and SHA-256 are verified before extraction.");
@@ -170,41 +174,47 @@ namespace MadarStudioSetup
             start.Text = mode.Text;
             for (int i = 0; i < choices.Length; ++i)
             {
-                var p = Package.All[i];
+                var p = PackageCatalog.Default.Latest(Package.All[i]);
                 string current;
                 try { current = Manager(false).Installed(p) ?? T("غير مثبت", "not installed"); }
                 catch (Exception) { current = T("غير معروف", "unknown"); }
                 choices[i].Text = "Madar " + p.App + "    ·    " + T("المثبت ", "Installed ") + current +
-                    "    ·    " + T("الحزمة المعتمدة ", "Verified release ") + Package.Version;
+                    "    ·    " + T("المعتمد ", "Approved ") + p.ClientVersion + "    ·    " +
+                    T("الخادم ", "Server ") + p.ServerBaseline;
             }
         }
 
-        private void BeginInstall()
+        private void BeginInstall(bool checking)
         {
             var selected = new List<Package>();
-            for (int i = 0; i < choices.Length; i++) if (choices[i].Checked) selected.Add(Package.All[i]);
+            for (int i = 0; i < choices.Length; i++) if (choices[i].Checked) selected.Add(PackageCatalog.Default.Latest(Package.All[i]));
             if (running != null || selected.Count == 0) return;
             operation = (Operation)mode.SelectedIndex;
-            if (operation != Operation.Install && MessageBox.Show(this, start.Text + Environment.NewLine +
-                String.Join(", ", selected.ConvertAll(p => p.App)) + Environment.NewLine + location.Text,
+            if (!checking && operation != Operation.Install && MessageBox.Show(this, start.Text + Environment.NewLine +
+                String.Join(", ", selected.ConvertAll(p => p.App)) + Environment.NewLine + location.Text +
+                (operation == Operation.Update && online.Checked ? Environment.NewLine +
+                    T("سيُفحص كل تحديث متاح ويُنزّل ويُطبّق إذا كان التطبيق مغلقًا.",
+                        "Check, download and apply eligible updates to closed apps.") : ""),
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            try { running = Manager(online.Checked); }
+            try { running = Manager(checking || online.Checked); }
             catch (Exception) { status.Text = T("تحقّق من مسار التثبيت المحلي.", "Check the local installation path."); return; }
             running.Register = (p, installed) => running.RegisterWindows(p, installed);
-            mode.Enabled = location.Enabled = false;
+            mode.Enabled = location.Enabled = check.Enabled = false;
             language.Enabled = start.Enabled = online.Enabled = false;
             foreach (var c in choices) c.Enabled = false;
             close.Text = T("إلغاء", "Cancel");
             meter.Value = 0;
             status.ForeColor = Aqua;
-            var thread = new Thread(new ThreadStart(delegate { ProcessPackages(selected); }));
+            var thread = new Thread(new ThreadStart(delegate { ProcessPackages(selected, checking); }));
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
         }
 
-        private void ProcessPackages(List<Package> selected)
+        private void ProcessPackages(List<Package> selected, bool checking)
         {
             int completed = 0;
+            bool applyAvailable = !checking && operation == Operation.Update && running.Online;
+            var updates = new List<string>();
             string result = operation == Operation.Remove ? T("أُزيل المحدد وحُفظ مجلده السابق.", "Removed. Previous folder retained.") : T("اكتمل التثبيت. افتح التطبيقات من قائمة ابدأ.", "Installed. Open your apps from Start.");
             try
             {
@@ -216,9 +226,24 @@ namespace MadarStudioSetup
                         status.Text = package.Archive + "    " + value + "%";
                     });
                     running.Progress(0);
-                    running.Manage(package, operation);
+                    if (checking || applyAvailable)
+                    {
+                        if (running.Cancel) throw new OperationCanceledException();
+                        string installed = running.Installed(package);
+                        if (installed != null && new Version(installed) < new Version(package.ClientVersion))
+                        {
+                            string state = running.UpdateAvailable(package, applyAvailable)
+                                ? (applyAvailable ? T("تم التحديث ", "Updated ") : "") + package.ClientVersion
+                                : T("تعذر التحقق", "unverified");
+                            updates.Add(package.App + " · " + state);
+                        }
+                        if (!applyAvailable) running.Progress(100);
+                    }
+                    else running.Manage(package, operation);
                     completed++;
                 }
+                if (checking || applyAvailable) result = updates.Count == 0 ? T("لا تحديثات أحدث في قائمة الحزم المعتمدة.",
+                    "No newer versions in the approved catalog.") : String.Join("    ", updates);
             }
             catch (InstallFailure ex) { result = T(ex.Arabic, ex.Message); }
             catch (OperationCanceledException) { result = T("أُلغي التثبيت.", "Installation cancelled."); }
@@ -228,7 +253,7 @@ namespace MadarStudioSetup
                 "Check free space, folder permissions and Start shortcuts, then retry."); }
             BeginInvoke((Action)delegate {
                 running = null;
-                mode.Enabled = location.Enabled = true;
+                mode.Enabled = location.Enabled = check.Enabled = true;
                 RefreshPackages();
                 language.Enabled = start.Enabled = close.Enabled = online.Enabled = true;
                 foreach (var c in choices) c.Enabled = true;
