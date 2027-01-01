@@ -1,4 +1,5 @@
 import { taskNoticeSnapshot } from '../../shared/taskNotificationTarget';
+import { notificationPanel } from './notificationPanel';
 import { canRequestBreaking } from '../../shared/newsWorkflow';
 import { TopbarClock } from './TopbarClock';
 import { Avatar } from '../common/Avatar';
@@ -37,7 +38,6 @@ import { User, AppNotification } from '../../types';
 import { ApiService } from '../../services/api';
 import { intercomCommand, intercomState, routeChanged } from '../../services/uiEvents';
 import { TwoFactorModal } from '../auth/TwoFactorModal';
-import { NotificationInbox } from './NotificationInbox';
 import { PWA_INSTALL_LABEL, PWAInstallButton } from '../common/PWAInstallButton';
 import { syncAppBadge, usePWAInstall } from '../../hooks/usePWAInstall';
 import { dataStore } from '../../services/dataStore';
@@ -52,6 +52,7 @@ import { canonicalMessageChannel, messageEntryPath, parseChannel } from '../../s
 import { parsePath } from '../../services/router';
 
 const EMPTY_NOTIFICATIONS: AppNotification[] = [];
+const NotificationInbox = React.lazy(() => import('./NotificationInbox').then(module => ({ default: module.NotificationInbox })));
 
 const contextArticle: Readonly<Record<string, string>> = {
   tasks: 'tasks', cards: 'production-cards', requests: 'requests', 'work-log': 'my-work',
@@ -560,7 +561,11 @@ export const Topbar: React.FC<TopbarProps> = ({
             )}
           </button>
 
-          {isNotifOpen && <NotificationInbox
+          {isNotifOpen && <React.Suspense fallback={
+            <div id="notification-inbox" role="status" className={notificationPanel}>
+              <span className="p-4 text-sm text-slate-700">جارٍ فتح الإشعارات…</span>
+            </div>
+          }><NotificationInbox
             inbox={inbox}
             userId={userId}
             storageFailed={storageFailed}
@@ -576,7 +581,7 @@ export const Topbar: React.FC<TopbarProps> = ({
               closeInbox();
               onNavigate?.(path);
             }}
-          />}
+          /></React.Suspense>}
         </div>
 
         <div ref={notesSlotRef} className="empty:hidden" />

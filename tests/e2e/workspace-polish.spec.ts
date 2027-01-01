@@ -13,12 +13,13 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const width of [320, 1440]) {
-  test(`export documents and close the notification inbox at ${width}px`, async ({ page }, info) => {
+  test(`export documents and close the notification inbox at ${width}px`, async ({ page, browserName }, info) => {
     await page.setViewportSize({ width, height: 720 });
     await page.goto('/episodes');
     const bell = page.getByRole('button', { name: /^الإشعارات/ });
     await bell.click();
-    const inbox = page.locator('#notification-inbox');
+    const inbox = page.locator('section#notification-inbox');
+    await expect(inbox.getByRole('button', { name: 'إغلاق الإشعارات' })).toBeVisible();
     const box = await inbox.boundingBox();
     expect(box!.width).toBeGreaterThan(250);
     expect(box!.x).toBeGreaterThanOrEqual(0);
@@ -36,7 +37,9 @@ for (const width of [320, 1440]) {
     await expect(frame.contentFrame().getByRole('heading', { level: 1 })).toBeVisible();
     await expect(frame.contentFrame().locator('html')).toHaveAttribute('dir', 'rtl');
     await page.screenshot({ path: info.outputPath(`preview-${width}.png`) });
-    if (width === 1440) {
+    await expect(frame).toHaveAttribute('srcdoc', /@page\s*\{\s*size:\s*A4\b/);
+    // Playwright exposes print-to-PDF only in Chromium.
+    if (width === 1440 && browserName === 'chromium') {
       const printed = await page.context().newPage();
       try {
         await printed.setContent((await frame.getAttribute('srcdoc'))!);

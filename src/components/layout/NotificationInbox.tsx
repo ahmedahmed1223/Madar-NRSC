@@ -1,4 +1,5 @@
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
+import { notificationPanel } from './notificationPanel';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bell, Check, CheckCheck, ChevronLeft, Clock, ListChecks, Settings2, Trash2, X } from 'lucide-react';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
@@ -95,7 +96,9 @@ export function NotificationInbox({
     });
   };
 
-  const deleteNotices = async (notices: AppNotification[]) => {
+  const deleteNotices = async (notices: AppNotification[], trigger: HTMLButtonElement) => {
+    // WebKit does not always focus a tapped button. Let the dialog restore the actual trigger on cancel.
+    trigger.focus({ preventScroll: true });
     if (!notices.length || operationInProgress.current) return;
     const ids = notices.map(notice => notice.id);
     operationInProgress.current = true;
@@ -172,7 +175,7 @@ export function NotificationInbox({
   const deleteControl = (notice: AppNotification) => managing && canDelete(notice) && (
     <button type="button" aria-label={`حذف الإشعار ${taskNoticeSnapshot(notice)?.title ?? workflowHistoryTitle(notice)}`} title="حذف الإشعار"
       className="grid size-11 shrink-0 place-items-center rounded-md text-rose-700 hover:bg-rose-50 focus-visible:outline-2 disabled:opacity-50"
-      disabled={working} onClick={() => void deleteNotices([notice])}>
+      disabled={working} onClick={event => void deleteNotices([notice], event.currentTarget)}>
       <Trash2 className="size-4" aria-hidden="true" />
     </button>
   );
@@ -207,7 +210,7 @@ export function NotificationInbox({
     <>
       {onClose && <div className="fixed inset-0 z-40" aria-hidden="true" onClick={onClose} />}
       <section id={sectionId} aria-labelledby={titleId} className={onClose
-        ? 'absolute inset-x-2 top-full mt-1 flex max-h-[min(36rem,72dvh)] flex-col sm:inset-x-auto sm:left-4 sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-200 z-50 overflow-auto overscroll-contain text-start'
+        ? notificationPanel
         : 'min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white text-start'}>
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 px-3 py-1 bg-slate-50 border-b border-slate-200">
           <h2 className="flex items-center gap-2 py-2 text-sm font-bold text-slate-800">
@@ -265,7 +268,7 @@ export function NotificationInbox({
             {onSnooze && selectedToRestore.length > 0 && <button type="button" className={actionClass} disabled={working}
               onClick={() => snoozeSelected(selectedToRestore, false)}>إلغاء تأجيل المحدد</button>}
             <button type="button" className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-bold text-rose-700 hover:bg-rose-50 focus-visible:outline-2 disabled:opacity-50"
-              disabled={working || !selectedNotices.length} onClick={() => void deleteNotices(selectedNotices)}>
+              disabled={working || !selectedNotices.length} onClick={event => void deleteNotices(selectedNotices, event.currentTarget)}>
               <Trash2 className="size-4" aria-hidden="true" /> حذف المحدد
               {selectedNotices.length > 0 && <span className="tabular-nums">({selectedNotices.length})</span>}
             </button>

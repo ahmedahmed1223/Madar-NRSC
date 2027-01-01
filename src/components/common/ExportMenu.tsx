@@ -68,7 +68,11 @@ export function ExportMenu({ items, label = 'تصدير وطباعة', className
                       return (
                         <button key={id} type="button" ref={index === 0 && id === 'print' ? firstFormat : undefined}
                           aria-label={`${item.label} — ${formatLabel}`} aria-disabled={!!busy}
-                          onClick={() => void run(item, id)}
+                          onClick={event => {
+                            if (running.current) return;
+                            event.currentTarget.focus({ preventScroll: true });
+                            void run(item, id);
+                          }}
                           className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-800 aria-disabled:opacity-60">
                           {working ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Icon className="size-4" aria-hidden />}
                           {formatLabel}

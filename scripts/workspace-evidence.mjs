@@ -12,7 +12,7 @@ const journeys = [['login-dashboard','cold'],['/news','first'],['/news','repeat'
   ['/tasks','first'],['/tasks','repeat'],['/roster','first'],['/roster','repeat'],['/reports','first'],['/reports','repeat']];
 
 export function releaseProfile(version) {
-  if (version === '10.10.0') return { ...reference109 };
+  if (version === '10.10.0' || version === '10.10.1') return { ...reference109 };
   if (version === '10.11.0') return { ...reference1010 };
   throw new Error('Register and qualify a pinned baseline before promotion: ' + version);
 }

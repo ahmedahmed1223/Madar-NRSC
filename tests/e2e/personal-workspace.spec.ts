@@ -36,11 +36,18 @@ test('tablet navigation opens on demand and closes with Escape', async ({ browse
     const { page } = user;
     const opener = page.getByRole('button', { name: 'فتح القائمة الرئيسية' });
     await expect(opener).toBeVisible();
-    await expect(page.locator('#workspace-navigation')).toHaveAttribute('aria-hidden', 'true');
+    const rail = page.locator('#workspace-navigation');
+    await expect(rail).toHaveAttribute('aria-hidden', 'true');
+    await expect(rail).toHaveJSProperty('inert', true);
+    await expect(rail.locator('nav, button')).toHaveCount(0);
     await opener.click();
     await expect(page.getByRole('dialog', { name: 'القائمة الرئيسية' })).toBeVisible();
+    await expect(rail.getByRole('button', { name: 'إغلاق القائمة', exact: true })).toBeFocused();
+    await expect(rail.getByRole('navigation', { name: 'التنقل' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(opener).toBeFocused();
+    await expect(rail).toHaveAttribute('aria-hidden', 'true');
+    await expect(rail).toHaveJSProperty('inert', true);
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(page.getByRole('navigation', { name: 'التنقل' })).toBeVisible();
   } finally { await user.close(); }
