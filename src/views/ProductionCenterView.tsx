@@ -19,7 +19,7 @@ import type { User } from '../types';
 
 const subscribe=(notify:()=>void)=>dataStore.subscribe(()=>notify());
 const field='min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900';
-const btnBase='inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
+const btnBase='inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border px-2 text-xs sm:px-3 sm:text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
 const btn=btnBase+' border-slate-300 bg-white text-slate-800 hover:bg-slate-50';
 const primary=btnBase+' border-blue-700 bg-blue-700 text-white hover:bg-blue-800';
 const stageEntries=Object.entries(WORK_FOCUS_STAGE_LABELS);
@@ -35,6 +35,7 @@ export function ProductionCenterView({currentUser,onNavigate}:{currentUser:User;
  const [view,setView]=useState<View>('stage'),[data,setData]=useState<Snapshot>(),[options,setOptions]=useState<Snapshot>();
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[reload,setReload]=useState(0),[selected,setSelected]=useState<string>();
  const loading=useRef<AbortController|null>(null);
+ const [more,setMore]=useState(false);
  const filterKey=JSON.stringify(filters);
  const current=authority&&data?.authority===authority&&data.filter===filterKey?data.value:undefined;
  const available=authority&&options?.authority===authority?options.value:undefined;
@@ -51,7 +52,7 @@ export function ProductionCenterView({currentUser,onNavigate}:{currentUser:User;
    const merged=cursor&&current?[...new Map([...current.items,...value.items].map(item=>[productionRecordKey(item.ref),item])).values()]:value.items;
    setData({authority:authority!,filter:filterKey,value:{...value,items:merged}});
    setOptions({authority:authority!,filter:filterKey,value});
-  }catch(err){if(!controller.signal.aborted&&valid()){setData(undefined);setError(err instanceof Error?err.message:'تعذّر تحميل مركز الإنتاج.');}}
+  }catch(err){if(!controller.signal.aborted&&valid()){setData(undefined);setOptions(undefined);setError(err instanceof Error?err.message:'تعذّر تحميل مركز الإنتاج.');}}
   finally{if(loading.current===controller){loading.current=null;setBusy(false);}}
  }
  useEffect(()=>{
@@ -105,26 +106,41 @@ export function ProductionCenterView({currentUser,onNavigate}:{currentUser:User;
     {selected===id&&<RelatedProductionPanel source={item.ref} initiallyOpen/>}
   </li>;
  }
+ const scope=available?[
+   filters.kind&&PRODUCTION_RECORD_LABELS[filters.kind],
+   available.stations.find(s=>s.id===filters.station)?.name,available.departments.find(s=>s.id===filters.department)?.name,
+   users.find(u=>u.id===filters.owner)?.fullName,available.topics.find(t=>t.id===filters.topic)?.title,filters.q
+ ].filter(Boolean):[];
+ const changed=Object.keys({...filters,...draft}).some(k=>filters[k as keyof ProductionCenterFilter]!==draft[k as keyof ProductionCenterFilter]);
  return <section dir="rtl" className="mx-auto min-w-0 max-w-7xl space-y-4" aria-labelledby="production-center-title">
-  <header className="workspace-heading flex flex-wrap items-start justify-between gap-3">
-    <div><h1 id="production-center-title" className="text-2xl font-bold text-slate-900">مركز الإنتاج</h1><p className="mt-1 text-sm text-slate-600">متابعة المواد والمواعيد ومراحل العمل في سجلاتها الأصلية، ضمن نطاقك الحالي.</p></div>
+  <header className="flex flex-wrap items-center justify-between gap-1">
+    <div><h1 id="production-center-title" className="text-xl font-bold text-slate-900">مركز الإنتاج</h1></div>
     <a href="/work-calendar" onClick={e=>navigate(e,'/work-calendar')} className={btn}><CalendarDays size={17} aria-hidden/>تقويم العمل</a>
   </header>
-  <form className="space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4" onSubmit={e=>{e.preventDefault();setFilters({...draft});setReload(n=>n+1);}}>
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+  <form className="space-y-2 rounded-xl border border-slate-200 bg-white p-2 sm:p-3" onSubmit={e=>{e.preventDefault();setFilters({...draft});setMore(false);setReload(n=>n+1);}}>
+    <div className="flex flex-wrap items-end gap-2">
+      <div className="min-w-0 flex-1">
+      <label className="grid gap-1 text-xs font-semibold">محدد العمل (اختياري)<select className={field} value={draft.topic||''} onChange={e=>set('topic',e.target.value)}><option value="">كل الموضوعات ومن دون محدد</option>{available?.topics.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></label>
+      </div>
+      <button type="button" aria-expanded={more} className={btn} onClick={()=>setMore(!more)}>المرشحات</button>
+    </div>
+    <div hidden={!more}>
+      <div className="grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-3">
       <label className="grid gap-1 text-xs font-semibold">نوع المادة<select className={field} value={draft.kind||''} onChange={e=>set('kind',e.target.value)}><option value="">كل الأنواع المتاحة</option>{available?.kinds.map(k=><option key={k} value={k}>{PRODUCTION_RECORD_LABELS[k]}</option>)}</select></label>
       <label className="grid gap-1 text-xs font-semibold">المحطة<select className={field} value={draft.station||''} onChange={e=>set('station',e.target.value)}><option value="">كل المحطات المتاحة</option>{available?.stations.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
       <label className="grid gap-1 text-xs font-semibold">القسم<select className={field} value={draft.department||''} onChange={e=>set('department',e.target.value)}><option value="">كل الأقسام المتاحة</option>{available?.departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
       <label className="grid gap-1 text-xs font-semibold">المسؤول<UserNameSelect className={field} value={draft.owner||''} onChange={e=>set('owner',e.target.value)}><option value="">كل المسؤولين المتاحين</option>{users.map(u=><option key={u.id} value={u.id}>{u.fullName}</option>)}</UserNameSelect></label>
-      <label className="grid gap-1 text-xs font-semibold">محدد العمل (اختياري)<select className={field} value={draft.topic||''} onChange={e=>set('topic',e.target.value)}><option value="">كل الموضوعات ومن دون محدد</option>{available?.topics.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></label>
       <label className="grid gap-1 text-xs font-semibold">بحث في العنوان أو المسؤول<input type="search" className={field} value={draft.q||''} onChange={e=>set('q',e.target.value)}/></label>
+      </div>
     </div>
-    {draft.topic&&<p className="text-xs text-slate-600">يعرض المحدد السجلات المرتبطة به مباشرة؛ افتح السجل للوصول إلى مواده ذات الصلة.</p>}
-    {available?.topicsPartial&&<p className="text-xs text-slate-600">قائمة المحددات محدودة؛ يمكن فتح موضوعك من صفحة المحددات.</p>}
+    {current&&<p className="text-xs text-slate-700 wrap-anywhere">النطاق المطبّق · {scope.join(' · ') || (Object.values(filters).some(Boolean)?'محدّد':'كل السجلات المتاحة')}</p>}
+    {changed&&<p className="text-xs text-amber-800">تغييرات لم تُطبّق بعد.</p>}
+    {draft.topic&&<p className="text-xs text-slate-600">تظهر السجلات المرتبطة مباشرة بالمحدد.</p>}
+    {available?.topicsPartial&&<p className="text-xs text-slate-600">للمزيد، افتح صفحة المحددات.</p>}
     <div className="flex flex-wrap items-center gap-2">
-      <button type="submit" className={primary} disabled={!authority||busy}><Search size={16} aria-hidden/>عرض النتائج</button>
+      <button type="submit" className={primary} disabled={!authority||busy}><Search size={16} aria-hidden className="max-sm:hidden"/>عرض النتائج</button>
       <button type="button" className={btn} onClick={()=>{setDraft({});setFilters({});setReload(n=>n+1);}} disabled={!authority||busy}>مسح المرشحات</button>
-      <button type="button" className={btn+' ms-auto'} onClick={()=>setReload(n=>n+1)} disabled={!authority||busy}><RefreshCw size={16} aria-hidden/>تحديث</button>
+      <button type="button" aria-label="تحديث" className={btn+' ms-auto'} onClick={()=>setReload(n=>n+1)} disabled={!authority||busy}><RefreshCw size={16} aria-hidden/><span className="hidden sm:inline">تحديث</span></button>
     </div>
   </form>
   {!authority&&<p role="status" className="rounded-lg border border-slate-200 bg-white p-3 text-sm">يتطلب مركز الإنتاج اتصالًا بالخادم. لا تعرض البيانات المخزنة كمؤشرات حالية.</p>}
@@ -137,7 +153,9 @@ export function ProductionCenterView({currentUser,onNavigate}:{currentUser:User;
         <div className="flex flex-wrap gap-1" role="group" aria-label="طريقة عرض الإنتاج">{([['stage','مراحل العمل'],['records','العناصر'],['dates','المواعيد']] as const).map(([k,label])=><button type="button" key={k} aria-pressed={view===k} onClick={()=>setView(k)} className={view===k?btnBase+' border-blue-200 bg-blue-50 text-blue-800':btn}>{label}</button>)}</div>
       </div>
       <p className="text-xs text-slate-600">الحالات من سجلات المصدر، والأعداد تخص المعروض فقط ولا تمثل عدد مواد البث الفعلية.</p>
-      {!!grouped.length&&<div className="flex flex-wrap gap-2">{grouped.map(g=><span key={g.key} className="rounded-md bg-slate-50 px-2 py-1 text-xs text-slate-700">{g.label} · <bdi>{g.items.length}</bdi></span>)}</div>}
+      {view!=='stage'&&!!grouped.length&&<div className="flex flex-wrap gap-2">{grouped.map(g=><span key={g.key} className="rounded-md bg-slate-50 px-2 py-1 text-xs text-slate-700">{g.label} · <bdi>{g.items.length}</bdi></span>)}</div>}
+      {(demand.length||durations.length||metrics.effort.paired||metrics.deadlines.known||metrics.firstReview.eligible||metrics.rework.known)>0&&<details>
+      <summary className="cursor-pointer py-2 text-xs font-semibold text-blue-700">تحليل الزمن والجهد</summary>
       {(durations.length||metrics.effort.paired||metrics.deadlines.known||metrics.firstReview.eligible||metrics.rework.known)>0&&<dl className="grid gap-2 border-t border-slate-200 pt-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
         {durations.map(([name,m])=><div key={name}><dt className="text-slate-600">{name} · عينة {m.count}</dt><dd className="font-bold tabular-nums">{m.median} د · P95 {m.p95} د</dd></div>)}
         {metrics.effort.paired>0&&<div><dt className="text-slate-600">الوقت المخطط / المسجل · {metrics.effort.paired}</dt><dd className="font-bold">{metrics.effort.planned} / {metrics.effort.actual} دقيقة</dd></div>}
@@ -145,6 +163,7 @@ export function ProductionCenterView({currentUser,onNavigate}:{currentUser:User;
         {metrics.firstReview.eligible>0&&<div><dt className="text-slate-600">قبول من أول مراجعة</dt><dd className="font-bold">{metrics.firstReview.accepted} من {metrics.firstReview.eligible}</dd></div>}{metrics.rework.known>0&&<div><dt className="text-slate-600">الإرجاع · عينة {metrics.rework.known}</dt><dd className="font-bold">{metrics.rework.count}</dd></div>}
       </dl>}
       {demand.length>0&&<div className="space-y-1 border-t border-slate-200 pt-2 text-xs text-slate-700"><p className="font-semibold">الجهد المتبقي التقديري · لا يجمع بين المهام والتكليفات</p>{demand.map(d=><p key={d.kind}>{d.kind==='tasks'?'المهام':'خطوات التكليف'}: {d.known?d.minutes+' دقيقة':'غير مقدر'} · تقدير {d.known} · غير مقدر {d.unknown}</p>)}</div>}
+      </details>}
     </div>
     {!items.length&&<p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600">{current.complete?'لا توجد سجلات مطابقة للمحددات الحالية.':'لم تظهر نتائج في الدفعة المقروءة، تابع البحث.'}</p>}
     {view==='stage'&&<div className="grid min-w-0 gap-3 lg:grid-cols-2 xl:grid-cols-3">{grouped.map(g=><section key={g.key} className="min-w-0 self-start overflow-hidden rounded-xl border border-slate-200 bg-white">

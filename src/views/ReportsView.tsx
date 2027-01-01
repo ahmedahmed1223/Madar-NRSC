@@ -62,7 +62,7 @@ const REPORT_FILTER_MENU = 'w-full min-w-0 min-h-11 sm:min-h-9 ps-3 pe-8 bg-whit
 
 /** A headline figure: what it measures (and over which period), the figure, and how it was counted. */
 const Metric: React.FC<{ label: string; scope: string; icon: React.ElementType; value: React.ReactNode; note: React.ReactNode; modern?: boolean }> = ({ label, scope, icon: Icon, value, note, modern = false }) => (
-  <div className={modern ? 'min-w-0 bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-2' : 'min-w-0 bg-white p-3 sm:p-5 rounded-xl border border-slate-200 space-y-2'}>
+  <div className={modern ? 'min-w-0 bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-2' : 'min-w-0 bg-white p-3 sm:p-5 rounded-xl border border-slate-200 space-y-2'}>
     <div className="flex items-start justify-between gap-2">
       <h2 className="text-xs font-bold text-slate-700">
         {label} <span className="font-normal text-slate-500">({scope})</span>

@@ -3,7 +3,7 @@ import { SkeletonRows } from '../common/SkeletonRows';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { FormSaveBar } from '../common/FormSaveBar';
-import { CheckCircle2, ClipboardList, Clock, Plus, RotateCcw, UserRound, UsersRound, WifiOff } from 'lucide-react';
+import { Plus, UserRound, UsersRound, WifiOff } from 'lucide-react';
 import { AR, countLabel } from '../../shared/arabicPlural';
 import { stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
@@ -495,6 +495,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   return <section data-midone-daily="work-log" dir="rtl" className="grid min-w-0 gap-3 text-sm" aria-labelledby="work-log-title">
     <header className="workspace-heading workspace-actions flex min-w-0 flex-wrap items-center gap-2">
       <h1 id="work-log-title" className="me-auto text-xl font-bold text-slate-900">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
+      <div className={reportOnly ? "flex w-full min-w-0 gap-2 overflow-x-auto [&>*]:shrink-0 lg:contents" : "contents"}>
       {!isClassic && canViewAssignments && !initialEntryId && account && isOnline && (
         <button type="button"
           className={button + ' inline-flex min-h-11 items-center gap-1.5 bg-white text-slate-700 hover:bg-slate-50 aria-expanded:border-blue-600 aria-expanded:bg-blue-50 aria-expanded:text-blue-800'}
@@ -517,6 +518,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {!reportOnly && onOpenOffline && <button type="button" className={button + ' inline-flex min-h-11 items-center gap-2 text-xs text-slate-700 hover:bg-slate-50 sm:text-sm'} onClick={onOpenOffline}><WifiOff size={16} aria-hidden="true" />سجل العمل دون اتصال</button>}
       {initialEntryId && <button type="button" className={button} onClick={() => navigateTo.emit(reportOnly ? '/work-log-reports' : '/work-log')}>عرض كل الإنجازات</button>}
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
+      </div>
     </header>
     {(error || (isOnline && loadError)) && (
       <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-rose-800">
@@ -553,47 +555,17 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {isOnline && loadedQuery !== dataQuery && !loadError && <p className="text-sm text-slate-600">جارٍ تحديث ملخص الفترة…</p>}
     </>}
     {reportOnly && !initialEntryId && data?.canReport && data.report && isOnline && !loadError && loadedQuery === dataQuery && (
-      <dl aria-label="ملخص متابعة سجل العمل" className="midone-daily-kpis grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4 max-sm:[&_dt>span[aria-hidden]]:hidden max-sm:[&>div]:p-2.5">
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
-          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
-            <span className="truncate">إجمالي الإنجازات</span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700" aria-hidden="true">
-              <ClipboardList className="h-4 w-4" />
-            </span>
-          </dt>
-          <dd className="font-mono text-2xl font-bold text-slate-900 tabular-nums"><ChangingCount value={data.report.totals.total} className="inline-block" /></dd>
-          <dd className="text-2xs text-slate-600 truncate">مُحتسب: {data.report.totals.counted}</dd>
-        </div>
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
-          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
-            <span className="truncate">المعتمد والمسجّل</span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700" aria-hidden="true">
-              <CheckCircle2 className="h-4 w-4" />
-            </span>
-          </dt>
-          <dd className="font-mono text-2xl font-bold text-emerald-700 tabular-nums"><ChangingCount value={data.report.totals.approved + data.report.totals.recorded} className="inline-block" /></dd>
-          <dd className="text-2xs text-slate-600 truncate">معتمد: {data.report.totals.approved} · مسجّل: {data.report.totals.recorded}</dd>
-        </div>
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
-          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
-            <span className="truncate">بانتظار الاعتماد</span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700" aria-hidden="true">
-              <Clock className="h-4 w-4" />
-            </span>
-          </dt>
-          <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.pending > 0 ? 'text-amber-700' : 'text-slate-900'}`}><ChangingCount value={data.report.totals.pending} className="inline-block" /></dd>
-          <dd className="text-2xs text-slate-600 truncate">{data.report.departments.length} قسم في النطاق</dd>
-        </div>
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs min-w-0 space-y-1">
-          <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
-            <span className="truncate">المُعاد للتعديل</span>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-700" aria-hidden="true">
-              <RotateCcw className="h-4 w-4" />
-            </span>
-          </dt>
-          <dd className={`font-mono text-2xl font-bold tabular-nums ${data.report.totals.returned > 0 ? 'text-rose-700' : 'text-slate-900'}`}><ChangingCount value={data.report.totals.returned} className="inline-block" /></dd>
-          <dd className="text-2xs text-slate-600 truncate">{data.report.employees.length} موظف · {data.report.departments.length} قسم</dd>
-        </div>
+      <dl aria-label="ملخص متابعة سجل العمل" className="grid grid-cols-4 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-white">
+        {([
+          ['إجمالي الإنجازات', data.report.totals.total, 'مُحتسب ' + data.report.totals.counted],
+          ['المعتمد والمسجّل', data.report.totals.approved + data.report.totals.recorded, 'معتمد ' + data.report.totals.approved + ' · مسجّل ' + data.report.totals.recorded],
+          ['بانتظار الاعتماد', data.report.totals.pending, data.report.departments.length + ' قسم في النطاق'],
+          ['المُعاد للتعديل', data.report.totals.returned, data.report.employees.length + ' موظف · ' + data.report.departments.length + ' قسم'],
+        ] as const).map(([label, value, note]) => <div key={label} className="flex min-w-0 flex-col p-1.5 sm:p-2">
+          <dt className="flex-1 text-2xs font-semibold text-slate-600 sm:text-xs">{label}</dt>
+          <dd className="text-base font-bold tabular-nums text-slate-900 sm:text-xl"><ChangingCount value={value} /></dd>
+          <dd className="text-2xs text-slate-600 max-sm:sr-only">{note}</dd>
+        </div>)}
       </dl>
     )}
     {reportOnly || initialEntryId ? records : <WorkLogTabs label="أقسام سجل العمل"
