@@ -36,7 +36,7 @@ namespace MadarStudioSetup
         internal InstallFailure(string ar, string en) : base(en) { Arabic = ar; }
     }
 
-    internal sealed class Install
+    internal sealed partial class Install
     {
         internal readonly string Root, Menu, Source;
         internal readonly bool Online;
@@ -44,9 +44,12 @@ namespace MadarStudioSetup
         internal Action<int> Progress = delegate {};
 
         internal Install(string source, string local, string programs, bool online)
+            : this(source, local, programs, online, false) {}
+
+        internal Install(string source, string destination, string programs, bool online, bool custom)
         {
             Source = source;
-            Root = Path.Combine(local, "Programs", "Madar Studio", Package.Version);
+            Root = Location(custom ? destination : Path.Combine(destination, "Programs", "Madar Studio", Package.Version));
             Menu = Path.Combine(programs, "Madar Studio " + Package.Version);
             Online = online;
         }
@@ -62,7 +65,7 @@ namespace MadarStudioSetup
             return true;
         }
 
-        private static void Folder(string path, bool create)
+        internal static void Folder(string path, bool create)
         {
             if (!Regex.IsMatch(path, @"\A[A-Za-z]:\\") || path.Length > 235 ||
                 new DriveInfo(Path.GetPathRoot(path)).DriveType != DriveType.Fixed) throw Conflict();
@@ -94,7 +97,7 @@ namespace MadarStudioSetup
                     part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                     Regex.IsMatch(part, @"\A(CON|AUX|PRN|NUL|COM[0-9]|LPT[0-9])(\.|$)", RegexOptions.IgnoreCase))
                     throw Integrity();
-            string destination = Path.GetFullPath(Path.Combine(root, name));
+            string destination = Path.GetFullPath(Path.Combine(root + "\\", name));
             if (!destination.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase) || destination.Length >= 260)
                 throw Integrity();
             return destination;
@@ -184,14 +187,14 @@ namespace MadarStudioSetup
             catch { stream.Dispose(); throw; }
         }
 
-        internal void Run(Package package)
+        internal void Run(Package package) { Manage(package, Operation.Install); }
+
+        private void Extract(Package package, string stage, bool existing)
         {
             CheckCancel();
             Folder(Source, false);
             Folder(Root, true);
-            string destination = Path.Combine(Root, package.App);
-            bool existing = Exists(destination, true);
-            string stage = existing ? destination : Path.Combine(Root, "." + Guid.NewGuid().ToString("N"));
+            bool complete = false;
             var files = new List<string>();
             var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
@@ -233,7 +236,8 @@ namespace MadarStudioSetup
                             }
                             else
                             {
-                                // Repair only missing shortcuts for identical installations.
+                                files.Add(path);
+                                // Adopt a legacy install only after byte-for-byte verification.
                                 Folder(dir, false);
                                 if (!Exists(path, false)) throw Conflict();
                                 using (var old = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -246,18 +250,25 @@ namespace MadarStudioSetup
                     }
                 }
                 CheckCancel();
-                Folder(Menu, true);
-                foreach (string program in package.Programs)
-                    Links.Check(Menu, destination, program);
-                if (!existing) Directory.Move(stage, destination);
-                foreach (string program in package.Programs)
-                    Links.Add(Menu, destination, program);
-                Progress(100);
+                string receipt = Path.Combine(stage, ".madar-package");
+                if (!existing || !Exists(receipt, false))
+                {
+                    using (var file = File.Open(receipt, FileMode.CreateNew, FileAccess.Write))
+                    using (var writer = new StreamWriter(file))
+                    {
+                        files.Add(receipt);
+                        writer.WriteLine(Package.Version);
+                        writer.WriteLine(package.Digest);
+                        foreach (string path in files)
+                            if (path != receipt) writer.WriteLine(path.Substring(stage.Length + 1));
+                    }
+                }
+                complete = true;
             }
             finally
             {
                 // Never recurse into a pre-existing folder, even after an interrupted install.
-                if (!existing && Directory.Exists(stage))
+                if (!existing && !complete && Directory.Exists(stage))
                 {
                     foreach (string path in files)
                         try { Folder(Path.GetDirectoryName(path), false); File.Delete(path); } catch (Exception) { }

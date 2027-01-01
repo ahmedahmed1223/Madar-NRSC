@@ -20,6 +20,10 @@ export default async function trial({desk,dir}) {
   };
   desk.setContentSize(1366,768);
   assert.equal(await js('desk.training()'),true);
+  await js('document.dispatchEvent(new KeyboardEvent("keydown",{code:"F1",key:"F1"}))');
+  await until('document.querySelector("#content img")?.naturalWidth > 0');
+  assert.match(await js('document.getElementById("title").textContent'), /Madar Playout.*\d+\.\d+\.\d+/);
+  await click('#close');
   await until('document.querySelector("#server").disabled&&document.querySelectorAll("#rows tr").length===2');
   assert.equal((await js('desk.madar("catalog",{})')).ok,false);
   assert.equal((await js('desk.cache({action:"fetch"})')).ok,false);

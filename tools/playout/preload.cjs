@@ -12,6 +12,7 @@ function listen(channel, callback) {
 contextBridge.exposeInMainWorld('desk', {
   liveInput: input => ipcRenderer.invoke('live-input',input),
   training: () => ipcRenderer.invoke('training'),
+  appVersion: () => ipcRenderer.invoke('app-version'),
   language: value => ipcRenderer.invoke('operator-language',value),
   initialTheme: typeof process!=='undefined' && process.argv.includes('--madar-playout-day') ? 'day' : 'night',
   theme: value => ipcRenderer.invoke('operator-theme',value),

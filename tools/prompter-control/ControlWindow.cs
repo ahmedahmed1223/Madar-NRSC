@@ -47,6 +47,13 @@ namespace MadarPrompter
         internal ControlWindow(LocalHost server, Controller state)
         {
             host = server;
+            StudioHelp.Attach(this, () => english,
+                "افتح صفحة التحكم وجهّز نص الجلسة وراجع شاشة المذيع.\r\n" +
+                "في الوضع الآلي خارج الحقول تبدّل المسافة بين التشغيل والتوقف. يضبط السهمان السرعة. يفتح F ملء الشاشة.\r\n" +
+                "إغلاق النافذة يخفيها. اختر إنهاء من شريط المهام قبل التحديث.",
+                "Open the controller page, load a script and check the presenter display.\r\n" +
+                "In automatic mode outside text fields use Space to pause or resume and Up or Down to adjust speed. F toggles full screen.\r\n" +
+                "Close hides the window. Exit from the tray before updating.");
             controller = state;
             Text = "ملقّن مدار";
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);

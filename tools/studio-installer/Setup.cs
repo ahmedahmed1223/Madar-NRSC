@@ -17,32 +17,35 @@ namespace MadarStudioSetup
     internal sealed class Setup : Form
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new Setup());
+            Application.Run(new Setup(args));
         }
 
         private static readonly Color Ink = Color.FromArgb(20, 32, 51);
         private static readonly Color Aqua = Color.FromArgb(95, 225, 203);
         private readonly Button language = new Button(), start = new Button(), close = new Button();
         private readonly Label intro = new Label(), info = new Label(), remove = new Label(), status = new Label();
-        private readonly CheckBox online = new CheckBox { Checked = true };
+        private readonly CheckBox online = new CheckBox();
+        private readonly ComboBox mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+        private readonly TextBox location = new TextBox { Dock = DockStyle.Fill, RightToLeft = RightToLeft.No };
+        private Operation operation;
         private readonly CheckBox[] choices = { new CheckBox(), new CheckBox(), new CheckBox() };
         private readonly ProgressBar meter = new ProgressBar();
         private bool english;
         private Install running;
         private string T(string ar, string en) { return english ? en : ar; }
 
-        internal Setup()
+        internal Setup(params string[] args)
         {
             Text = "Madar Studio Setup  ·  " + Package.Version;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(690, 596);
+            ClientSize = new Size(765, 725);
             MinimumSize = new Size(560, 390);
             BackColor = Ink;
             ForeColor = Color.White;
@@ -97,6 +100,11 @@ namespace MadarStudioSetup
             };
             row(head, 56);
             row(intro, 44);
+            row(mode, 42);
+            row(location, 42);
+            location.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Madar Studio", Package.Version);
+            mode.SelectedIndexChanged += delegate { RefreshPackages(); };
+            location.TextChanged += delegate { RefreshPackages(); };
             foreach (var choice in choices) row(choice, 46);
             row(online, 42);
             row(info, 58);
@@ -115,6 +123,12 @@ namespace MadarStudioSetup
             start.Click += delegate { BeginInstall(); };
             CancelButton = close;
             ChangeLanguage(false);
+            if (args.Length == 2 && args[0] == "--remove" && Array.Exists(Package.All, p => p.App == args[1]))
+            {
+                location.Text = Application.StartupPath;
+                mode.SelectedIndex = (int)Operation.Remove;
+                for (int i = 0; i < choices.Length; i++) choices[i].Checked = Package.All[i].App == args[1];
+            }
         }
 
         internal void ChangeLanguage(bool en)
@@ -123,23 +137,46 @@ namespace MadarStudioSetup
             RightToLeft = en ? RightToLeft.No : RightToLeft.Yes;
             RightToLeftLayout = !en;
             language.Text = en ? "العربية" : "English";
-            intro.Text = T("اختر تطبيقات حسابك. ستجدها في «ابدأ» ضمن Madar Studio " + Package.Version,
-                "Choose apps for this user. Find them in Start under Madar Studio " + Package.Version + ".");
-            choices[0].Text = T("تشغيل الفيديو  ·  Madar Playout", "Madar Playout  ·  Video playback");
-            choices[1].Text = T("كنترول الجرافيك والمحرّر  ·  Madar Graphics + OGraf", "Madar Graphics + OGraf  ·  Controller and editor");
-            choices[2].Text = T("الملقّن  ·  Madar Prompter", "Madar Prompter  ·  Presenter scripts");
-            online.Text = T("تنزيل الحزم الناقصة من GitHub عند الضغط على «تثبيت»",
-                "Download missing ZIPs from GitHub when I click Install");
-            info.Text = T("دون إنترنت، ضع حزم ZIP الأصلية بجوار المثبّت. سنفحصها قبل فكّها.",
-                "For offline setup, put original release ZIPs beside this file. Each archive is verified before extraction.");
-            remove.Text = T("للإزالة، أغلق التطبيق واحذف اختصاراته ومجلّده فقط. تبقى إعداداتك محفوظة.",
-                "To remove an app, close it and delete its Start shortcuts and its own folder below. Your settings remain.") +
-                Environment.NewLine + "\u200e" + @"%LOCALAPPDATA%\Programs\Madar Studio\" + Package.Version;
-            start.Text = T("تثبيت المحدد", "Install selected");
+            intro.Text = location.AccessibleName = T("اختر العملية واكتب مجلد التثبيت على قرص محلي. تدعم المسارات العربية.",
+                "Choose an action and enter a local installation folder. Arabic paths are supported.");
+            mode.AccessibleName = T("العملية", "Action");
+            int index = Math.Max(0, mode.SelectedIndex);
+            mode.Items.Clear();
+            mode.Items.AddRange(new string[] { T("تثبيت المحدد", "Install selected"), T("تحديث المحدد", "Update selected"),
+                T("إصلاح المحدد", "Repair selected"), T("استعادة السابق", "Restore previous"), T("إزالة المحدد", "Remove selected") });
+            mode.SelectedIndex = index;
+            online.Text = T("تنزيل الحزم الناقصة من GitHub عند التنفيذ", "Download missing ZIPs from GitHub when applying");
+            info.Text = T("للعمل دون إنترنت ضع ملفات ZIP الأصلية بجوار المثبّت. يتحقق المدير من الحجم والبصمة قبل التثبيت.",
+                "Offline setup uses original ZIPs beside the manager. Size and SHA-256 are verified before extraction.");
+            remove.Text = T("اخرج من التطبيقات من شريط المهام أولاً. يحتفظ المدير بالمجلد السابق بجوار التطبيق مع اللاحقة ‎.previous للاستعادة.",
+                "Exit apps from the tray first. The previous folder stays beside the app with a .previous suffix for recovery.");
+            RefreshPackages();
             close.Text = T("إغلاق", "Close");
             meter.AccessibleName = T("تقدّم التثبيت", "Installation progress");
             status.Text = T("لن تُشغّل التطبيقات بعد التثبيت.", "Setup will leave the installed apps closed.");
             status.ForeColor = Aqua;
+        }
+
+        private Install Manager(bool download)
+        {
+            string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs, Environment.SpecialFolderOption.DoNotVerify);
+            if (String.IsNullOrEmpty(programs)) throw Install.Conflict();
+            return new Install(Application.StartupPath, location.Text, programs, download, true);
+        }
+
+        private void RefreshPackages()
+        {
+            if (mode.SelectedIndex < 0) return;
+            start.Text = mode.Text;
+            for (int i = 0; i < choices.Length; ++i)
+            {
+                var p = Package.All[i];
+                string current;
+                try { current = Manager(false).Installed(p) ?? T("غير مثبت", "not installed"); }
+                catch (Exception) { current = T("غير معروف", "unknown"); }
+                choices[i].Text = "Madar " + p.App + "    ·    " + T("المثبت ", "Installed ") + current +
+                    "    ·    " + T("الحزمة المعتمدة ", "Verified release ") + Package.Version;
+            }
         }
 
         private void BeginInstall()
@@ -147,14 +184,14 @@ namespace MadarStudioSetup
             var selected = new List<Package>();
             for (int i = 0; i < choices.Length; i++) if (choices[i].Checked) selected.Add(Package.All[i]);
             if (running != null || selected.Count == 0) return;
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs, Environment.SpecialFolderOption.DoNotVerify);
-            if (String.IsNullOrEmpty(local) || String.IsNullOrEmpty(programs))
-            {
-                status.Text = T("تعذّر الوصول إلى مجلدات المستخدم.", "Windows user folders are unavailable.");
-                return;
-            }
-            running = new Install(Application.StartupPath, local, programs, online.Checked);
+            operation = (Operation)mode.SelectedIndex;
+            if (operation != Operation.Install && MessageBox.Show(this, start.Text + Environment.NewLine +
+                String.Join(", ", selected.ConvertAll(p => p.App)) + Environment.NewLine + location.Text,
+                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            try { running = Manager(online.Checked); }
+            catch (Exception) { status.Text = T("تحقّق من مسار التثبيت المحلي.", "Check the local installation path."); return; }
+            running.Register = (p, installed) => running.RegisterWindows(p, installed);
+            mode.Enabled = location.Enabled = false;
             language.Enabled = start.Enabled = online.Enabled = false;
             foreach (var c in choices) c.Enabled = false;
             close.Text = T("إلغاء", "Cancel");
@@ -168,7 +205,7 @@ namespace MadarStudioSetup
         private void ProcessPackages(List<Package> selected)
         {
             int completed = 0;
-            string result = T("اكتمل التثبيت. افتح التطبيقات من قائمة ابدأ.", "Installed. Open your apps from Start.");
+            string result = operation == Operation.Remove ? T("أُزيل المحدد وحُفظ مجلده السابق.", "Removed. Previous folder retained.") : T("اكتمل التثبيت. افتح التطبيقات من قائمة ابدأ.", "Installed. Open your apps from Start.");
             try
             {
                 foreach (var package in selected)
@@ -179,7 +216,7 @@ namespace MadarStudioSetup
                         status.Text = package.Archive + "    " + value + "%";
                     });
                     running.Progress(0);
-                    running.Run(package);
+                    running.Manage(package, operation);
                     completed++;
                 }
             }
@@ -191,6 +228,8 @@ namespace MadarStudioSetup
                 "Check free space, folder permissions and Start shortcuts, then retry."); }
             BeginInvoke((Action)delegate {
                 running = null;
+                mode.Enabled = location.Enabled = true;
+                RefreshPackages();
                 language.Enabled = start.Enabled = close.Enabled = online.Enabled = true;
                 foreach (var c in choices) c.Enabled = true;
                 close.Text = T("إغلاق", "Close");

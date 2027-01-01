@@ -2464,12 +2464,32 @@ $('logBtn').onclick = () => {
   };
   send('info');
 };
-$('shortcuts').onclick = () =>
+const desktopVersion = await api.appVersion?.();
+$('shortcuts').onclick = () => {
   dialog(
-    t('اختصارات لوحة المفاتيح'),
+    'Madar Playout ' + (desktopVersion || '') + ' · ' + t('اختصارات لوحة المفاتيح'),
     '<p>' + t('↑ و ↓ لاختيار مادة · Enter لتجهيزها') + '</p><p>' + batchHelp() + '</p><p>' + t('F9 لنقل المادة المجهّزة إلى البرنامج · مسافة لإيقاف مؤقت أو استئناف') + '</p><p>' + t('Ctrl + O لإضافة ملفات · Ctrl + F للبحث · Ctrl + Shift + X لإيقاف الكل وإلغاء الجدولة') + '</p>',
   );
+  const offline = language === 'ar'
+    ? 'للتدريب افتح MadarTraining.cmd واختر مادة. راجع المعاينة قبل النقل. إغلاق النافذة يبقي البرنامج في شريط المهام. اختر إنهاء من أيقونته قبل تحديثه.'
+    : 'Open MadarTraining.cmd to practise. Select a clip and check preview before TAKE. Closing hides the app. Exit from the tray before updating.';
+  const guide = document.createElement('p');
+  guide.textContent = offline;
+  $('content').append(guide);
+  if (desktopVersion) {
+    const image = new Image();
+    image.src = 'assets/playout-help.png';
+    image.alt = language === 'ar' ? 'قائمة تشغيل تجريبية ومعاينة المادة التالية' : 'Training playlist and preview of the next item';
+    image.style.maxWidth = '100%';
+    $('content').append(image);
+  }
+};
 document.addEventListener('keydown', (e) => {
+  if (!modal.open && e.code === 'F1' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    $('shortcuts').click();
+    return;
+  }
   if (!modal.open && cutter.key(e)) {e.preventDefault();return;}
   if (e.ctrlKey && e.code === 'KeyS') {
     // Never allow Chromium's Save Page dialog to export the operator workspace.
