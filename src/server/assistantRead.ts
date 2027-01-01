@@ -238,6 +238,7 @@ export function answerMadarAssistant(
 	auth: AuthContext,
 	input: {
 		question: unknown;
+		screen?: unknown;
 		handoverId?: unknown;
 		taskId?: unknown;
 		templateId?: unknown;
@@ -286,7 +287,7 @@ export function answerMadarAssistant(
 			const guideQuery = assistantGuideQuery(input.question);
 			return guideQuery === undefined
 				? { kind: "unsupported" as const }
-				: answerAssistantGuide(auth, guideQuery);
+				: answerAssistantGuide(db, auth, guideQuery, input.screen);
 		}
 	}
 }

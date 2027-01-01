@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { assistantReportQuery } from '../../shared/assistantReportQuery';
+import { localGuideRequest } from '../../shared/assistantGuideIntent';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
 import { projectForActor } from './projects';
@@ -137,6 +138,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       ...(target.disclosure ? { disclosure: target.disclosure } : {}),
     } : req.body);
     if (!input.success || !isCopilotRequestKey(input.data.requestKey)) throw new BusinessWriteError(400, 'بيانات طلب المحادثة غير صالحة.');
+    if (localGuideRequest(input.data.text)) {
+      throw new BusinessWriteError(422, 'افتح دليل مدار من مساعد مساحة العمل.', 'AI_LOCAL_GUIDE');
+    }
     if (assistantReportQuery(input.data.text)) {
       throw new BusinessWriteError(422, 'تُقرأ هذه البيانات من مساعد مساحة العمل محليًا فقط.', 'AI_LOCAL_REPORT');
     }

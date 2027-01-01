@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { assistantReportQuery } from "../../shared/assistantReportQuery";
+import { localGuideRequest } from "../../shared/assistantGuideIntent";
 import {
 	Archive,
 	ArrowDownToLine,
@@ -844,7 +845,9 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		const pane = messagePane.current;
 		if (pane && followLatest.current) pane.scrollTop = pane.scrollHeight;
 	}, [tail?.id, tail?.text, tail?.streaming, selectedThreadId, temporary, mobileHistoryOpen, presentation]);
-	const localReport = onReport && assistantReportQuery(composerDraft) ? onReport : undefined;
+	const localGuide = localGuideRequest(composerDraft);
+	const localReport = onReport && (localGuide || assistantReportQuery(composerDraft)) ? onReport : undefined;
+	const localLabel = localGuide ? "عرض الدليل" : "عرض التقرير";
 	const submit = (send = localReport ?? onSend) => {
 		if (!canDraft || !send || !composerDraft.trim() || sending || (!temporary && list.incoming)) return;
 		const beforeSend = inputRevision.current;
@@ -1624,10 +1627,10 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 											!composerDraft.trim() ||
 											sending
 										}
-										title={localReport ? "عرض التقرير" : onSend ? "إرسال الرسالة" : "الإرسال غير متاح بعد"}
+										title={localReport ? localLabel : onSend ? "إرسال الرسالة" : "الإرسال غير متاح بعد"}
 									>
 										<Send size={16} />
-										<span>{localReport ? "عرض التقرير" : sending ? "جارٍ الإرسال…" : "إرسال"}</span>
+										<span>{localReport ? localLabel : sending ? "جارٍ الإرسال…" : "إرسال"}</span>
 									</button>
 								)}
 							</div>

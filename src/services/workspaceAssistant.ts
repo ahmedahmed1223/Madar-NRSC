@@ -58,6 +58,7 @@ export async function workspaceAssistantAvailable(signal: AbortSignal) {
 export async function askWorkspaceAssistant(
 	question: string,
 	context: {
+		screen?: string;
 		handoverId?: string;
 		bulletinId?: string;
 		newsId?: string;

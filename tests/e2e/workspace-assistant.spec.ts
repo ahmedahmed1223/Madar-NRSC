@@ -23,6 +23,9 @@ test("reads local achievements in the unified composer without using a provider"
 		const dock = page.locator(".aiw-dock");
 		await dock.getByRole("button", { name: "خيارات المحادثة" }).click();
 		await dock.getByRole("checkbox", { name: "محادثة مؤقتة" }).check();
+		await dock.getByLabel("اكتب رسالة مؤقتة").fill("كيف أستخدم هذه الشاشة؟");
+		await dock.getByRole("button", { name: "عرض الدليل" }).click();
+		await expect(dock.getByRole("list", {name:"نتائج الدليل"}).getByRole("link")).toHaveAttribute("href", "/guide/screen-dashboard");
 		await dock.getByLabel("اكتب رسالة مؤقتة").fill(reportQuestion);
 		await dock.getByRole("button", { name: "عرض التقرير" }).click();
 		const link = dock.getByRole("link", { name: "فتح سجل العمل" });
@@ -47,6 +50,7 @@ for (const width of [320, 390, 768, 1366]) {
 				const headers = route.request().headers();
 				return route.fulfill({json: {success: true, scope: {userId: headers["x-nrcs-assistant-actor"], dbId: headers["x-nrcs-assistant-database"]},
 					data: {kind: "assistant-report", state: "complete", totals: { counted: 4, pending: 2, returned: 1 },
+						days:[{date:"2026-12-05", counted:1}, {date:"2026-12-08", counted:3}],
 						source: {title: "إنجازاتي", path: unsafe ? "javascript:alert(1)" : "/work-log", scope: unsafe ? "<img src=x>" + "س".repeat(250) : "سجلي الشخصي",
 							from: "2026-12-05", to: "2026-12-11", zone: "Asia/Beirut", note: "المعلّق والمعاد خارج العدد."}}}});
 			});
@@ -58,6 +62,10 @@ for (const width of [320, 390, 768, 1366]) {
 			const report = panel.getByRole("region", {name: "إنجازاتي"});
 			await expect(report.getByRole("row", {name: /إنجازات محتسبة/})).toContainText("4");
 			await expect(report.getByRole("link")).toHaveAttribute("href", "/work-log");
+			const days = report.getByRole("list", {name:"الإنجازات حسب اليوم"});
+			await expect(days.getByRole("listitem")).toHaveCount(2);
+			await expect(days.locator("meter").first()).toHaveAttribute("value", "1");
+			await expect(days.locator("meter").first()).toHaveAttribute("max", "3");
 			await expect(report).toHaveCSS("direction", "rtl");
 			const capture = process.env.WORKSPACE_ASSISTANT_CAPTURE_DIR;
 			if (capture) await report.screenshot({path: capture + "/achievements-" + width + ".png"});
@@ -66,6 +74,15 @@ for (const width of [320, 390, 768, 1366]) {
 			await expect(report).toContainText("<img src=x>");
 			expect(await report.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 			await expect(report.locator("a,img")).toHaveCount(0);
+			await page.route(assistant, route => {
+				const headers = route.request().headers();
+				return route.fulfill({json:{success:true, scope:{userId:headers["x-nrcs-assistant-actor"], dbId:headers["x-nrcs-assistant-database"]},
+					data:{kind:"guide-results",matches:[{id:"tasks",path:"javascript:alert(1)",title:"<img src=x>",text:"[إعدادات](javascript:alert(1))"}]}}});
+			});
+			await panel.getByRole("button", {name:"كيف أستخدم هذه الشاشة؟"}).click();
+			const results = panel.getByRole("list", {name:"نتائج الدليل"});
+			await expect(results).toContainText("<img src=x>");
+			await expect(results.locator("a,img")).toHaveCount(0);
 		} finally { await close(); }
 	});
 }

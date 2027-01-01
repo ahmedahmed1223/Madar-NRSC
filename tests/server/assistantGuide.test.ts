@@ -13,16 +13,74 @@ async function setup() {
 		db
 			.listCollection("users")
 			.find((row) => row.d.email === `${role}@akhbar.tv`)!;
-	const ask = (question: string, role = "editor") =>
+	const ask = (question: string, role = "editor", screen?: string) =>
 		answerMadarAssistant(
 			db,
 			new SyncService(db, fixture.dir),
 			buildAuthContext(db, user(role).d, role),
-			{ question },
+			{ question, screen },
 		);
 	return { ...fixture, ask, user };
 }
 const notFound = { kind: "guide-no-results" };
+
+it("keeps reviewed contextual excerpts in sync with their actual guide chapters and help pages", async () => {
+	const { ask, close } = await setup();
+	try {
+		const pages = {
+			dashboard: "/guide/screen-dashboard",
+			"work-log": "/guide/screen-work-log",
+			"work-log-reports": "/guide/screen-work-log",
+			reports: "/guide/screen-reports",
+			"work-projects": "/guide/screen-work-projects",
+			news: "/guide/screen-news",
+			"news-editor": "/help/write-story",
+			bulletins: "/guide/screen-bulletins",
+			"episode-workspace": "/guide/screen-episodes",
+			"program-detail": "/guide/screen-programs",
+			cards: "/guide/screen-cards",
+			requests: "/guide/screen-requests",
+			media: "/guide/screen-media",
+			"media-archive": "/guide/screen-media-archive",
+			"my-roster": "/help/roster",
+			users: "/help/role-screens",
+			settings: "/help/admin",
+			tasks: "/help/tasks",
+			roster: "/help/shift-handover",
+		};
+		for (const [screen, path] of Object.entries(pages)) {
+			expect.soft(ask("كيف أستخدم هذه الشاشة؟", "admin", screen), screen)
+				.toMatchObject({ kind: "guide-results", matches: [{path}] });
+		}
+	} finally { await close(); }
+});
+
+it("limits screen help to reviewed, current routes and permissions even if the client requests an admin page", async () => {
+	const { app, close, user, db } = await setup();
+	try {
+		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const admin = await loginAgent(app, "admin@akhbar.tv");
+		const ask = async (screen: string, elevated = false, question = "كيف أستخدم هذه الشاشة؟") => {
+			const actor = elevated ? admin : editor;
+			const response = await actor.post("/api/v1/workspace-assistant")
+				.set("X-NRCS-Client", "web").set("X-NRCS-Assistant-Actor", user(elevated ? "admin" : "editor").id)
+				.set("X-NRCS-Assistant-Database", db.dbId).send({ question, screen }).expect(200);
+			return response.body.data;
+		};
+		expect(await ask("work-log")).toMatchObject({kind:"guide-results",matches:[{path:"/guide/screen-work-log", text:expect.stringContaining("تقرير إنجازي")}]});
+		expect(await ask("users")).toEqual(notFound);
+		expect(await ask("settings")).toEqual(notFound);
+		expect(await ask("on-air", true)).toEqual(notFound);
+		expect(await ask("unknown", true)).toEqual(notFound);
+		expect(await ask("users", true)).toMatchObject({matches:[{path:"/help/role-screens"}]});
+		expect(await ask("reports", true)).toMatchObject({matches:[{path:"/guide/screen-reports"}]});
+		expect(await ask("work-log", false, "دليل إضافة إنجاز")).toMatchObject({matches:[{path:"/guide/screen-work-log"}]});
+		const settings = db.getRow("settings", "singleton")!;
+		db.writeRow("settings", "singleton", {...settings.d, moduleAccess:{ tasks:{mode:"disabled"} }}, settings.p, null);
+		expect(await ask("work-log")).toEqual(notFound);
+		expect(await ask("tasks")).toEqual(notFound);
+	} finally { await close(); }
+});
 
 it("finds the selected help section with a local source and Arabic normalization", async () => {
 	const { db, close, ask } = await setup();

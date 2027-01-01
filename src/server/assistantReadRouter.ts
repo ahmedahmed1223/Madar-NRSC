@@ -13,6 +13,7 @@ import type { SyncService } from "./sync";
 
 const requestSchema = z.strictObject({
 	question: z.string().max(160).trim().min(1),
+	screen: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/).optional(),
 	handoverId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	bulletinId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	newsId: z.string().regex(ENTITY_ID_PATTERN).optional(),
@@ -164,9 +165,10 @@ export function assistantReadRouter(
 				return;
 			}
 			const report = assistantReportQuery(request.data.question);
-			if (report && !scope) return invalidRequest(res);
+			const bound = report || request.data.screen;
+			if (bound && !scope) return invalidRequest(res);
 			const session = {userId: auth.user.id, sessionId: auth.sessionId};
-			const active = report ? currentBusinessActor(db, session) : auth;
+			const active = bound ? currentBusinessActor(db, session) : auth;
 			if (!active) return unavailableSource(res, 403);
 			let data: ReturnType<typeof answerMadarAssistant>;
 			if (report?.topic === "graphics") {

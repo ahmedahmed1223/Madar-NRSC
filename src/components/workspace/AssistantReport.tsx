@@ -18,7 +18,8 @@ export function AssistantReport({ answer, onNavigate }: {
     { id: 'pending', label: 'بانتظار الاعتماد', value: totals.pending },
     { id: 'returned', label: 'معادة للتصحيح', value: totals.returned },
   ] : answer.metrics ?? [];
-  const scale = Math.max(1, ...metrics.map(metric => metric.value ?? 0));
+  const days = answer.days ?? [];
+  const scale = Math.max(1, ...days.map(day => day.counted));
   return <section dir="rtl" className="min-w-0 max-w-full space-y-2 break-words text-sm [overflow-wrap:anywhere]" aria-label={source.title}>
     <h3 className="font-semibold">{source.title} · <bdi>{source.scope}</bdi></h3>
     <p className="text-xs"><bdi dir="ltr">{source.from}</bdi>
@@ -28,12 +29,20 @@ export function AssistantReport({ answer, onNavigate }: {
       <table className="w-full table-fixed text-start"><caption className="sr-only">المؤشرات ضمن الفترة</caption>
         <tbody>{metrics.map(({id, label, value, unit}) => <tr className="border-b border-current/15" key={id}>
           <th scope="row" className="w-3/5 py-1 text-start font-normal">{label}</th>
-          <td className="py-1 text-end font-semibold tabular-nums">{value ?? 'غير متاح'}{value != null && unit && ' ' + unit}
-            {totals && value != null && <meter className="block h-2 w-full" min={0} max={scale} value={value} aria-hidden="true" />}
-          </td>
+          <td className="py-1 text-end font-semibold tabular-nums">{value ?? 'غير متاح'}{value != null && unit && ' ' + unit}</td>
         </tr>)}</tbody>
       </table>}
     <p className="text-xs">{source.note}</p>
+    {state === 'complete' && totals && days.length > 1 && <figure className="space-y-2">
+      <figcaption className="font-semibold">الإنجازات المحتسبة في أيام التسجيل</figcaption>
+      <ul className="max-h-52 space-y-1 overflow-y-auto tabular-nums" aria-label="الإنجازات حسب اليوم">
+        {days.map(({date, counted}) => <li key={date} className="flex items-center gap-2">
+          <time dir="ltr" dateTime={date}>{date}</time>
+          <meter aria-hidden="true" className="min-w-0 flex-1" min={0} max={scale} value={counted}/>
+          <strong>{counted}</strong>
+        </li>)}
+      </ul>
+    </figure>}
     {state === 'complete' && !!answer.records?.length && ['/work-log', '/work-log-reports'].includes(source.path) &&
       <details><summary className="cursor-pointer">أحدث السجلات اليدوية المحتسبة</summary>
         <ul>{answer.records.map(({id, date, template}) => typeof id === 'string' && ENTITY_ID_PATTERN.test(id) &&

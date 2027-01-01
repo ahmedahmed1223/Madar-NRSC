@@ -36,6 +36,7 @@ type Summary = {
   kind: 'assistant-report'; source: Source; state: 'partial' | 'empty' | 'complete';
   metrics?: ManagementMetric[]; totals?: ReturnType<typeof workLogReportTotals>;
   records?: { id: string; date: string; template: string }[];
+  days?: {date: string; counted: number}[];
 };
 type Answer = Summary | typeof denied;
 
@@ -116,6 +117,15 @@ function workLogSummary(db: NewsroomDatabase, auth: AuthContext, query: DatedQue
     !['approved', 'recorded', 'pending', 'returned'].includes(item.status))) return partial;
   const rows = filterWorkLogReportEntries(entries, filter);
   const totals = workLogReportTotals(rows, entries);
+  // A confirmed delivery key includes its work date. Count it once in that day's authorized rows.
+  const grouped = new Map<string, WorkLogReportEntry[]>();
+  for (const row of rows) {
+    const day = grouped.get(row.workDate) ?? [];
+    day.push(row);
+    grouped.set(row.workDate, day);
+  }
+  const days = [...grouped].sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, items]) => ({date, counted: workLogReportTotals(items).counted}));
   // Deep links open the canonical, re-authorized row. No free-text fields, employee names or notes.
   const records = filterWorkLogReportEntries(manual, filter)
     .filter(item => (item.status === 'recorded' || item.status === 'approved') &&
@@ -123,7 +133,7 @@ function workLogSummary(db: NewsroomDatabase, auth: AuthContext, query: DatedQue
     .sort((a, b) => b.workDate.localeCompare(a.workDate) || a.id.localeCompare(b.id))
     .slice(0, 5).map(item => ({id: item.id, date: item.workDate,
       template: typeof item.templateSnapshot?.title === 'string' ? item.templateSnapshot.title.slice(0, 80) : 'إنجاز'}));
-  return { kind: 'assistant-report', state: rows.length ? 'complete' : 'empty', source, totals, records };
+  return { kind: 'assistant-report', state: rows.length ? 'complete' : 'empty', source, totals, records, days };
 }
 
 function managementInput(db: NewsroomDatabase, auth: AuthContext, query: DatedQuery, now: number) {

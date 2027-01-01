@@ -59,6 +59,7 @@ it('uses the same station week, provenance and deduplication as my work log, wit
     const answer = s.ask(personal);
     expect(answer).toMatchObject({ kind: 'assistant-report', state: 'complete', totals: expected,
       records: [{id:'mine'}, {id:'saturday'}],
+      days: [{date:'2026-12-05', counted:1}, {date:'2026-12-08', counted:1}],
       source: { ...week, zone: 'Asia/Beirut', path: '/work-log' } });
     expect(JSON.stringify(answer)).not.toMatch(/private-|hidden|usr-5/);
     expect(s.ask('إنجازاتي اليوم')).toMatchObject({ totals: { counted: 1, pending: 1 } });
@@ -87,7 +88,12 @@ it('matches delegated report totals, rejects forbidden filters and rechecks the 
     await post('other').expect(409);
     await post(s.db.dbId, 'usr-5').expect(409);
     await post().expect(200);
+    const guide = async () => (await s.agent.post('/api/v1/workspace-assistant')
+      .set('X-NRCS-Client','web').set('X-NRCS-Assistant-Actor',s.manager.id).set('X-NRCS-Assistant-Database',s.db.dbId)
+      .send({question:'دليل هذه الشاشة',screen:'work-log-reports'}).expect(200)).body.data;
+    expect(await guide()).toMatchObject({kind:'guide-results', matches:[{path:'/guide/screen-work-log'}]});
     s.grant(false);
+    expect(await guide()).toEqual({kind:'guide-no-results'});
     const denied = await post().expect(403);
     expect(denied.text).not.toMatch(/counted|private|desk|بيروت/);
     expect(s.ask(personal)).toMatchObject({ totals: { counted: 2 } });
@@ -112,6 +118,7 @@ it('does not represent a truncated scan as an exact or empty result', async () =
     const partial = s.ask(personal);
     expect(partial).toMatchObject({ kind: 'assistant-report', state: 'partial' });
     expect(partial).not.toHaveProperty('totals');
+    expect(partial).not.toHaveProperty('days');
   } finally { await s.close(); }
 });
 
