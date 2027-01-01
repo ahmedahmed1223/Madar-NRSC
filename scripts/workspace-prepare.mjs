@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { releaseProfile, verifySource } from './workspace-evidence.mjs';
-import { planCores } from './workspace-cores.mjs';
+import { planCores, verifyCapacity } from './workspace-cores.mjs';
 
 const command=(name,args,cwd='.')=>execFileSync(name,args,{cwd,encoding:'utf8'}).trim();
 const git=(...args)=>command('git',args);
@@ -34,6 +34,10 @@ const host={node:process.version,kernel:command('uname',['-srmo']),cpu,model:rea
 const fixtureFiles=['tests/e2e/server.mjs','tests/e2e/helpers.ts','scripts/bench-workspace-ab.ts','scripts/workspace-ab-schedule.ts','scripts/workspace-report-ready.ts','scripts/test-workspace-report-servers.ts','scripts/test-workspace-report-ready.ts','package-lock.json'];
 const evidence='test-results/performance';
 host.slot=Number(process.env.WORKSPACE_BLOCK);
+host.arch=process.arch;
+host.platform=process.platform;
+host.model ||= command('lscpu', ['-J']);
+if(host.slot) verifyCapacity(host);
 host.run=process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT;
 fixtureFiles.push('scripts/workspace-filter-ready.ts','scripts/test-workspace-filter-ready.ts','scripts/workspace-blocks.mjs','scripts/workspace-evidence.mjs');
 fixtureFiles.push('scripts/workspace-cores.mjs','scripts/workspace-prepare.mjs','scripts/run-workspace-gate.sh');

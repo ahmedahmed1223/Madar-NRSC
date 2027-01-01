@@ -23,7 +23,9 @@ env:
   CANDIDATE_SHA: ${{ inputs.candidate_ref }}
 jobs:
   sample:
-    runs-on: ubuntu-24.04
+    # Four distinct cores for both arms. All product builds and DB checks
+    # outside this browser benchmark retain their existing x64 environments.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 165
     strategy:
       fail-fast: false

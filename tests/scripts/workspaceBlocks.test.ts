@@ -70,8 +70,8 @@ it('recomputes both stages from complete same-run artifacts and rejects tamperin
       save('workspace-ab-summary',{findings:describeTimings(raw.results)});
       const sameRunner=Object.fromEntries(['entry','shell','dashboard','offlineAir','precache'].map(k=>[k,{baseline:100,candidate:95,maximum:100}]));
       save('baseline-rebuilt',{sameRunner});
-      save('host',{node:raw.node,slot:raw.block,run:'321-1',fixture:{a:1},allowed:['0','1','2','3'],cpu:'0,0,0\n1,0,0\n2,1,0\n3,1,0',serverCpu:'0',reservedCpus:['0','1'],browserCpus:'2,3',fingerprint:'a'.repeat(64)});
-      save('affinity',{server:'0',browser:'2,3'});
+      save('host',{arch:'arm64',platform:'linux',node:raw.node,slot:raw.block,run:'321-1',fixture:{a:1},allowed:['0','1','2','3'],cpu:'0,0,0\n1,1,0\n2,2,0\n3,3,0',serverCpu:'0',reservedCpus:['0'],browserCpus:'1,2,3',fingerprint:'a'.repeat(64)});
+      save('affinity',{server:'0',browser:'1,2,3'});
       writeFileSync(join(dir,'filter-control.log'),'painted result PASS');
       writeFileSync(join(dir,'report-readiness-control.log'),'operational failure PASS');
       writeFileSync(join(dir,'report-readiness-servers.log'),['baseline','candidate'].flatMap(arm=>['report error rejected','delayed data ready','filter painted'].map(x=>arm+' '+x)).join('\n'));

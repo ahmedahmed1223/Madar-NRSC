@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { verifyCorePlan } from './workspace-cores.mjs';
+import { verifyCapacity, verifyCorePlan } from './workspace-cores.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -143,7 +143,8 @@ export function verifyDirectory(dir,identity,neutral=false,block) {
     assert.ok(comparison.baseline>0 && comparison.candidate>0 && comparison.candidate<=comparison.maximum);
   }
   const host=JSON.parse(read('host.json'));
-  verifyCorePlan(host);
+  if(block)verifyCapacity(host);
+  else verifyCorePlan(host);
   const affinity=JSON.parse(read('affinity.json'));
   assert.deepEqual(affinity,{server:host.serverCpu,browser:host.browserCpus});
   assert.equal(host.node,raw.node);

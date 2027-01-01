@@ -26,3 +26,15 @@ export function planCores(cpu, allowed) {
 export function verifyCorePlan({ cpu, allowed, serverCpu, reservedCpus, browserCpus }) {
   assert.deepEqual({ serverCpu, reservedCpus, browserCpus }, planCores(cpu, allowed));
 }
+
+export function verifyCapacity(host) {
+  verifyCorePlan(host);
+  assert.equal(host.arch,'arm64');
+  assert.equal(host.platform,'linux');
+  const allowed = new Set(host.allowed);
+  const cores = new Set(host.cpu.split(/\r?\n/).filter(row => allowed.has(row.split(',')[0]))
+    .map(row => row.slice(row.indexOf(',') + 1)));
+  assert.equal(cores.size,4,'Distributed workspace measurements require four exposed cores');
+  assert.equal(allowed.size,cores.size,'Do not benchmark on SMT siblings');
+  return cores.size;
+}
