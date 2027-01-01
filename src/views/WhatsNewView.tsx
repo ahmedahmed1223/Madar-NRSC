@@ -7,6 +7,7 @@ import { dataStore } from '../services/dataStore';
 import type { User } from '../types';
 import { CURRENT_VERSION, RELEASES, type ReleaseItem } from '../content/whatsNew';
 import { markWhatsNewSeen } from '../services/whatsNewSeen';
+import { bookmarkId, releaseBookmarks } from '../services/releaseBookmarks';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { RbacService } from '../services/rbacService';
 import { useUiStyle } from '../hooks/useUiStyle';
@@ -31,8 +32,8 @@ function ReleaseNotesList({ items, saved, toggle, can }: { items: ReleaseItem[];
             {item.screen && can(item.screen) && <button type="button" className="no-print mx-2 text-xs underline" onClick={() => navigateTo.emit('/' + item.screen)}>فتح القسم</button>}
           </span>
           <button type="button" className="no-print grid size-11 shrink-0 place-items-center rounded-lg hover:bg-slate-100"
-            aria-pressed={saved.has(item.text)} aria-label={'حفظ التغيير ' + item.text} onClick={() => toggle(item.text)}>
-            <Bookmark size={16} fill={saved.has(item.text) ? 'currentColor' : 'none'} />
+            aria-pressed={saved.has(bookmarkId(item))} aria-label={'حفظ التغيير ' + item.text} onClick={() => toggle(bookmarkId(item))}>
+            <Bookmark size={16} fill={saved.has(bookmarkId(item)) ? 'currentColor' : 'none'} />
           </button>
         </li>
       ))}
@@ -42,6 +43,11 @@ function ReleaseNotesList({ items, saved, toggle, can }: { items: ReleaseItem[];
 
 /** Release notes; opening the page clears the «new» badge for this user. */
 export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) => {
+  const storageKey = JSON.stringify(['release-marks', dataStore.workspaceDatabase(currentUser.id), currentUser.id]);
+  return <ReleaseHistory key={storageKey} storageKey={storageKey} currentUser={currentUser} />;
+};
+
+function ReleaseHistory({ currentUser, storageKey }: { currentUser: User; storageKey: string }) {
   const { isClassic } = useUiStyle();
   useEffect(() => markWhatsNewSeen(currentUser.id), [currentUser.id]);
   const [query, setQuery] = useState('');
@@ -56,19 +62,34 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
       firstAdded.current?.scrollIntoView({ block: 'center' });
     }
   }, [limit]);
-  const key = JSON.stringify(['release-marks', dataStore.workspaceDatabase(currentUser.id), currentUser.id]);
-  const [saved, setSaved] = useState(() => {
-    try { return new Set<string>(JSON.parse(localStorage.getItem(key) || '[]')); }
-    catch { return new Set<string>(); }
+  const [initial] = useState(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      const values = JSON.parse(raw ?? '[]');
+      if (Array.isArray(values) && values.every(value => typeof value === 'string')) {
+        return { raw, saved: releaseBookmarks(values, RELEASES) };
+      }
+    } catch { /* Preserve unreadable storage and allow session-only bookmarks. */ }
+    return { raw: undefined, saved: new Set<string>() };
   });
+  const [saved, setSaved] = useState(initial.saved);
+  useEffect(() => {
+    const { raw } = initial;
+    const next = JSON.stringify([...initial.saved]);
+    if (raw && raw !== next) {
+      try {
+        if (localStorage.getItem(storageKey) === raw) localStorage.setItem(storageKey, next);
+      } catch { /* Migration can run again on next open. */ }
+    }
+  }, [initial, storageKey]);
   const can = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
   const toggle = (text: string) => {
     const next = new Set(saved);
     if (!next.delete(text)) next.add(text);
     setSaved(next);
-    try { localStorage.setItem(key, JSON.stringify([...next])); } catch { /* available in this session */ }
+    try { if (initial.raw !== undefined) localStorage.setItem(storageKey, JSON.stringify([...next])); } catch { /* available in this session */ }
   };
-  const visible = (item: ReleaseItem) => view === 'saved' ? saved.has(item.text) : view === 'all' || !item.screen || can(item.screen);
+  const visible = (item: ReleaseItem) => view === 'saved' ? saved.has(bookmarkId(item)) : view === 'all' || !item.screen || can(item.screen);
   // Keep search and print scoped to the full selection. Only paginate the rendered cards.
   const matches = filteredReleases(RELEASES, query, kindFilter);
   const filtered = view === 'all' ? matches : matches.map(release => ({

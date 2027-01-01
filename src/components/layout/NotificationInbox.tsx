@@ -30,11 +30,14 @@ interface NotificationInboxProps {
   selectionScope?: string;
   footer?: ReactNode;
   emptyMessage?: string;
+  onDetails?: (id: string, trigger: HTMLButtonElement) => void;
+  detail?: ReactNode;
+  showSnoozed?: boolean;
 }
 
 const actionClass = 'inline-flex min-h-11 sm:min-h-9 items-center gap-1 rounded-md px-2 text-xs font-bold text-blue-700 hover:bg-blue-50 focus-visible:outline-2';
 
-function noticeAction(path: string | null, userId: string) {
+export function noticeAction(path: string | null, userId: string) {
   if (!path) return null;
   const { view, id } = parsePath(path);
   if (!id) return null;
@@ -53,6 +56,7 @@ function noticeAction(path: string | null, userId: string) {
 
 export function NotificationInbox({
   inbox, userId, storageFailed, onClose, onMarkAllRead, onMarkRead, onSnooze, pathFor, onNavigate, filters, selectionScope, footer, emptyMessage,
+  onDetails, detail, showSnoozed,
 }: NotificationInboxProps) {
   const list = useRef<HTMLDivElement>(null);
   const shiftWindows = apiService.getRoster().filter(row => row.userId === userId && !row.deletedAt)
@@ -276,8 +280,10 @@ export function NotificationInbox({
         {storageFailed && <p role="status" className="px-4 py-2 text-xs text-amber-800 bg-amber-50">تعذّر حفظ التأجيل على الجهاز. يسري حتى مغادرة الصفحة.</p>}
         {status && <p role={status.error ? 'alert' : 'status'} className={`px-4 py-2 text-xs ${status.error ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-700'}`}>{status.text}</p>}
 
+        <div className={onClose ? 'contents' : '@container/inbox'}>
+        <div className={detail ? '@min-[40rem]/inbox:grid @min-[40rem]/inbox:grid-cols-2' : 'contents'}>
         <div ref={list} tabIndex={onClose ? -1 : 0} role={onClose ? undefined : 'region'} aria-label="قائمة الإشعارات"
-          className={`min-h-11 ${onClose ? 'max-h-96' : 'max-h-[min(32rem,60dvh)]'} overflow-y-auto overscroll-contain divide-y divide-slate-100`}>
+          className={`min-h-11 min-w-0 ${detail ? 'hidden @min-[40rem]/inbox:block' : ''} ${onClose ? 'max-h-96' : 'max-h-[min(32rem,60dvh)]'} overflow-y-auto overscroll-contain divide-y divide-slate-100`}>
           {visibleGroups.length === 0 && snoozed.length === 0 && <p role="status" className="px-3 py-6 text-center text-sm text-slate-600">
             {onlyUnacknowledged ? 'لا توجد إشعارات بانتظار تأكيد الاطلاع.' : emptyMessage || 'لا توجد إشعارات معروضة حالياً'}
           </p>}
@@ -335,6 +341,8 @@ export function NotificationInbox({
                           {new Date(notice.createdAt).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                         </time>
                         <div className="flex flex-wrap items-center gap-1">
+                          {onDetails && !privateTask && !managing && <button type="button" className={actionClass}
+                            aria-describedby={noticeTitleId} onClick={event => onDetails(notice.id, event.currentTarget)}>التفاصيل</button>}
                           {needsAck && !markable && <span className="text-xs font-semibold text-slate-700">{dataStore.hasPendingWrite('notifications', notice.id) ? 'إقرار قيد المزامنة' : 'قُرئ التنبيه'}</span>}
                           {markable && <button type="button" aria-describedby={noticeTitleId} className={actionClass} disabled={working} onClick={() => {
                             if (needsAck) { void acknowledge(notice.id); return; }
@@ -352,7 +360,7 @@ export function NotificationInbox({
               </ul>
             </div>
           ))}
-          {snoozed.length > 0 && <details className="bg-slate-50">
+          {snoozed.length > 0 && <details open={showSnoozed || undefined} className="bg-slate-50">
             <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-slate-700">المؤجلة ({snoozed.length})</summary>
             <ul className="divide-y divide-slate-100">
               {snoozed.map((notice) => (
@@ -368,6 +376,9 @@ export function NotificationInbox({
               ))}
             </ul>
           </details>}
+        </div>
+        {detail}
+        </div>
         </div>
         {onClose && <button type="button" onClick={() => onNavigate('/alerts')} className="w-full flex shrink-0 min-h-11 items-center justify-center gap-1.5 border-t border-slate-200 text-xs font-bold text-blue-700 hover:bg-blue-50">
           <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />

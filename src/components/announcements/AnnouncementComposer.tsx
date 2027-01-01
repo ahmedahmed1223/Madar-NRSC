@@ -129,6 +129,19 @@ export function AnnouncementComposer({
 					: [...current.audience.ids, id],
 			},
 		}));
+	const targets =
+		value.audience.kind === "stations"
+			? stationOptions
+			: value.audience.kind === "departments"
+				? departmentOptions.map((option) => ({ id: option.id, name: option.label }))
+				: [];
+	const audience = value.audience.kind === "all"
+		? "جميع مستخدمي مدار"
+		: targets.filter((target) => value.audience.ids.includes(target.id))
+			.map((target) => target.name).join("، ");
+	const duration = value.expiresAt
+		? `من النشر حتى ${value.expiresAt.replace("T", " ")} · ${timezone || "توقيت المحطة"}`
+		: "من النشر دون موعد انتهاء";
 	const publish = async (event: FormEvent) => {
 		event.preventDefault();
 		if (saving) return;
@@ -170,16 +183,9 @@ export function AnnouncementComposer({
 		setSaving(true);
 		setError("");
 		try {
-			const audience =
-				value.audience.kind === "all"
-					? "جميع مستخدمي مدار"
-					: targets
-							.filter((target) => value.audience.ids.includes(target.id))
-							.map((target) => target.name)
-							.join("، ");
 			const confirmed = await confirmDialog({
 				title: "تأكيد نشر التعميم",
-				message: `سيظهر التعميم للجمهور التالي · ${audience}. ${delivery}.${interaction ? " يتضمن " + interactionLabels[interaction.kind] + " بإجابات مسمّاة." : ""}`,
+				message: `سيظهر التعميم للجمهور التالي · ${audience}. ${delivery}. ${duration}.${interaction ? " يتضمن " + interactionLabels[interaction.kind] + " بإجابات مسمّاة." : ""}`,
 				confirmLabel: "تأكيد النشر",
 				cancelLabel: "العودة للتحرير",
 				focusCancel: true,
@@ -212,15 +218,6 @@ export function AnnouncementComposer({
 			setSaving(false);
 		}
 	};
-	const targets =
-		value.audience.kind === "stations"
-			? stationOptions
-			: value.audience.kind === "departments"
-				? departmentOptions.map((option) => ({
-						id: option.id,
-						name: option.label,
-					}))
-				: [];
 	return (
 		<FormPage
 			isOpen={open}
@@ -478,7 +475,11 @@ export function AnnouncementComposer({
 								announcement={{ body: plainBody, bodyHtml: value.bodyHtml }}
 							/>
 							{interaction && <AnnouncementQuestion spec={interaction} />}
-							<p className="mt-3 text-xs text-slate-600">{delivery}</p>
+							<div className="mt-3 space-y-1 border-t border-slate-200 pt-3 text-xs leading-5 text-slate-700 wrap-anywhere">
+								<p>الجمهور · {audience || "لم يُحدّد بعد"}</p>
+								<p>مدة العرض · <bdi>{duration}</bdi></p>
+								<p>{delivery}</p>
+							</div>
 						</section>
 					)}
 					<label className="block text-sm font-semibold text-slate-700">

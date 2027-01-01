@@ -14,6 +14,20 @@ test('sender edits then withdraws a delivered message, and the administrator can
     const path = '/messages/' + encodeURIComponent(channel);
     await page.goto(path);
     const composer = page.getByLabel('نص الرسالة');
+    await composer.fill('أ'.repeat(3999));
+    await page.getByRole('button', { name: 'إدراج رمز تعبيري' }).click();
+    await page.getByRole('button', { name: 'ابتسامة', exact: true }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'لا توجد مساحة كافية' })).toBeVisible();
+    await expect(composer).toHaveValue('أ'.repeat(3999));
+    await page.keyboard.press('Escape');
+    await composer.fill('مراجعة النشرة');
+    await composer.evaluate((input: HTMLTextAreaElement) => input.setSelectionRange(6, 6));
+    await page.getByRole('button', { name: 'إدراج رمز تعبيري' }).click();
+    await page.getByRole('searchbox', { name: 'بحث عن رمز تعبيري' }).fill('كاميرا');
+    await page.screenshot({ path: 'test-results/chat-emoji-mobile.png' });
+    await page.getByRole('button', { name: 'كاميرا فيديو', exact: true }).click();
+    await expect(composer).toHaveValue('مراجعة📹 النشرة');
+    await expect(composer).toBeFocused();
     const send = async (text: string) => {
       await composer.fill(text);
       await page.getByRole('button', { name: 'إرسال', exact: true }).click();
@@ -29,18 +43,32 @@ test('sender edits then withdraws a delivered message, and the administrator can
     await menu.getByRole('button', { name: 'تعديل الرسالة', exact: true }).click();
     const edit = page.getByRole('dialog', { name: 'تعديل الرسالة', exact: true });
     await edit.getByRole('textbox', { name: 'نص الرسالة بعد التعديل' }).fill('نص مصحح');
+    await edit.getByRole('button', { name: 'إدراج رمز تعبيري' }).click();
+    await edit.getByRole('button', { name: 'الأخيرة', exact: true }).click();
+    await edit.getByRole('button', { name: 'كاميرا فيديو', exact: true }).click();
     await edit.getByRole('button', { name: 'حفظ تعديل الرسالة' }).click();
     await expect(row).toContainText('نص مصحح');
     await expect(row.getByText('معدّلة', { exact: true })).toBeVisible();
 
     await recipient.page.goto(path);
     const recipientRow = recipient.page.locator('[data-chat-message="' + id + '"]');
-    await expect(recipientRow).toContainText('نص مصحح');
+    await expect(recipientRow).toContainText('نص مصحح📹');
     await recipientRow.getByRole('button', { name: 'إجراءات الرسالة' }).click();
     const recipientMenu = recipient.page.getByRole('dialog', { name: 'إجراءات الرسالة' });
     await expect(recipientMenu.getByRole('button', { name: 'تعديل الرسالة' })).toHaveCount(0);
     await expect(recipientMenu.getByRole('button', { name: 'حذف للجميع' })).toHaveCount(0);
     await recipient.page.keyboard.press('Escape');
+    await recipientRow.getByRole('button', { name: 'رد', exact: true }).click();
+    const reply = recipient.page.getByLabel('نص الرسالة');
+    await reply.fill('أ'.repeat(4000));
+    await recipient.page.getByRole('button', { name: 'إرسال', exact: true }).click();
+    await expect(recipient.page.getByRole('alert').filter({ hasText: 'اختصر الرد' })).toBeVisible();
+    await expect(reply).toHaveValue('أ'.repeat(4000));
+    await reply.fill('وصل');
+    await recipient.page.getByRole('button', { name: 'إدراج رمز تعبيري' }).click();
+    await recipient.page.getByRole('button', { name: 'موافق', exact: true }).click();
+    await recipient.page.getByRole('button', { name: 'إرسال', exact: true }).click();
+    await expect(recipient.page.locator('[data-chat-message]').filter({ hasText: 'وصل👍' })).toContainText('نص مصحح📹');
 
     await row.getByRole('button', { name: 'إجراءات الرسالة' }).click();
     await menu.getByRole('button', { name: 'حذف للجميع' }).click();

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { EmojiPicker } from './EmojiPicker';
 import { Pencil, Trash2 } from 'lucide-react';
 import type { User } from '../../types';
 import { MAX_MESSAGE_CHARS, messageChangeDeadline, type ChatMessage } from '../../shared/chat';
@@ -31,6 +32,7 @@ export function MessageActionsDialog({ message, user, policy, onClose, onNavigat
   onNavigate: (path: string) => void; onChanged: (updated: ChatMessage) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const editField = useRef<HTMLTextAreaElement>(null);
   const [error, setError] = useState('');
   const [include, setInclude] = useState(false);
   const [change, setChange] = useState<{ kind: 'edit' | 'remove'; expectedEditedAt: string | null; text: string }>();
@@ -109,10 +111,13 @@ export function MessageActionsDialog({ message, user, policy, onClose, onNavigat
     <form className="space-y-3" onSubmit={event => { event.preventDefault(); void saveChange(); }}>
       {change.kind === 'edit' ? <label className="grid gap-1 text-sm font-semibold">
         نص الرسالة بعد التعديل
-        <textarea autoFocus rows={5} maxLength={MAX_MESSAGE_CHARS} value={change.text} disabled={busy}
+        <textarea ref={editField} autoFocus rows={5} maxLength={MAX_MESSAGE_CHARS} value={change.text} disabled={busy}
           onChange={event => setChange({ ...change, text: event.target.value })}
           className="min-h-28 w-full resize-y rounded-lg border border-slate-300 bg-white p-2 text-base font-normal text-slate-900" />
       </label> : <p className="text-sm text-slate-700">سيظهر مكان الرسالة أنها حُذفت. قد تبقى نسخة في إشعار وصل إلى جهاز أحد المشاركين.</p>}
+      {change.kind === 'edit' && <div className="relative">
+        <EmojiPicker inline field={editField} userId={user.id} disabled={busy || !canChange} onChange={text => setChange({ ...change, text })} />
+      </div>}
       {(error || !canChange) && <p role="alert" className="text-sm text-rose-800">{error || 'انتهت مهلة تعديل أو حذف الرسالة.'}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" className={control} disabled={busy} onClick={() => { setChange(undefined); setError(''); }}>رجوع</button>

@@ -9,6 +9,13 @@ const notice = (id: string, changes: Partial<AppNotification> = {}): AppNotifica
 });
 
 describe('notification inbox', () => {
+  it('counts one canonical event after reconnect, without merging distinct messages about the same target', () => {
+    const a = notice('a', { linkUrl: '/news/n1' });
+    const b = notice('b', { linkUrl: a.linkUrl });
+    const inbox = groupNotifications([a, b, { ...a }, notice('b', { userId: 'other' })], 'a', {}, 100);
+    expect(inbox.unreadCount).toBe(2);
+    expect(inbox.groups.flatMap(group => group.items)).toEqual([a, b]);
+  });
   it('combines ordinary matches in the same shift while keeping urgent matches separate', () => {
     const items = Array.from({ length: 6 }, (_, i) => notice(String(i), { title: 'متابعة — الأخبار', urgent: i === 5 }));
     const start = Date.parse(items[0].createdAt);

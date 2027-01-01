@@ -2,6 +2,7 @@ import { Check, Megaphone, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { announcementsApi } from "../../services/announcements";
+import { shareAnnouncementStates } from "../../services/announcementNotices";
 import { dataStore } from "../../services/dataStore";
 import {
 	type AnnouncementRecord,
@@ -52,6 +53,7 @@ function AnnouncementQueue({
 	onRecords?: (rows: AnnouncementRecord[]) => void;
 }) {
 	const [rows, setRows] = useState<AnnouncementRecord[]>([]);
+	useEffect(() => shareAnnouncementStates(currentUser.id, rows), [currentUser.id, rows]);
 	useEffect(() => { onRecords?.(rows); }, [rows, onRecords]);
 	const [visible, setVisible] = useState(
 		() => document.visibilityState === "visible",
@@ -83,7 +85,22 @@ function AnnouncementQueue({
 		.filter((a) => announcementNeedsAcknowledgment(a, currentUser.id))
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	const current = pending[0];
-	const showing = !!current && visible && !suspended;
+	const [editing, setEditing] = useState(false);
+	useEffect(() => {
+		const check = () => {
+			const field = document.activeElement;
+			setEditing(field instanceof HTMLElement && !dialogRef.current?.contains(field)
+				&& (field.isContentEditable || field.matches('textarea, input:not([type]), input[type="text"], input[type="search"]')));
+		};
+		check();
+		document.addEventListener("focusin", check);
+		document.addEventListener("focusout", check);
+		return () => {
+			document.removeEventListener("focusin", check);
+			document.removeEventListener("focusout", check);
+		};
+	}, []);
+	const showing = !!current && visible && !suspended && !editing;
 	useEffect(() => {
 		if (!showing || !current || displayed.current.has(current.id)) return;
 		const frame = requestAnimationFrame(() => {
