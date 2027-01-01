@@ -37,7 +37,6 @@ import { User, AppNotification } from '../../types';
 import { ApiService } from '../../services/api';
 import { intercomCommand, intercomState, routeChanged } from '../../services/uiEvents';
 import { TwoFactorModal } from '../auth/TwoFactorModal';
-import { NotificationInbox } from './NotificationInbox';
 import { PWA_INSTALL_LABEL, PWAInstallButton } from '../common/PWAInstallButton';
 import { syncAppBadge, usePWAInstall } from '../../hooks/usePWAInstall';
 import { dataStore } from '../../services/dataStore';
@@ -52,6 +51,7 @@ import { canonicalMessageChannel, messageEntryPath, parseChannel } from '../../s
 import { parsePath } from '../../services/router';
 
 const EMPTY_NOTIFICATIONS: AppNotification[] = [];
+const NotificationInbox = React.lazy(() => import('./NotificationInbox').then(module => ({ default: module.NotificationInbox })));
 
 const contextArticle: Readonly<Record<string, string>> = {
   tasks: 'tasks', cards: 'production-cards', requests: 'requests', 'work-log': 'my-work',
@@ -560,7 +560,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             )}
           </button>
 
-          {isNotifOpen && <NotificationInbox
+          {isNotifOpen && <React.Suspense fallback={<div id="notification-inbox" role="status" className="absolute end-0 top-full rounded-lg bg-surface p-3 shadow-md">جارٍ فتح الإشعارات…</div>}><NotificationInbox
             inbox={inbox}
             userId={userId}
             storageFailed={storageFailed}
@@ -576,7 +576,7 @@ export const Topbar: React.FC<TopbarProps> = ({
               closeInbox();
               onNavigate?.(path);
             }}
-          />}
+          /></React.Suspense>}
         </div>
 
         <div ref={notesSlotRef} className="empty:hidden" />

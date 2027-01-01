@@ -6,6 +6,9 @@ interface GuideFigure {
 }
 
 export const GUIDE_FIGURES: Partial<Record<string, GuideFigure[]>> = {
+  'start-rail': [
+    { file: 'shortcuts-mobile.png', caption: 'تخصيص القائمة المبسّطة على الهاتف. ابحث باسم الصفحة أو القسم، اسحب الاختصارات من المقبض ثم احفظ الترتيب.', layout: 'mobile' },
+  ],
   'journey-assignment': [
     { file: 'tasks-desktop.png', caption: 'المهام على الحاسوب. ابدأ بـ«إسناد مهمة جديدة» أو افتح «الموحّد» لمراجعة أنواع العمل المسندة إليك.' },
     { file: 'cards-desktop.png', caption: 'التكليفات على الحاسوب. استخدم «تكليف من قالب» للإنشاء، و«متابعة اليوم» لمراجعة العمل المتعطل والمتأخر.' },

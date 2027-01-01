@@ -30,6 +30,7 @@ interface NavItem {
 }
 import {
   LayoutDashboard,
+  Bell,
   Newspaper,
   FolderGit2,
   Flame,
@@ -410,6 +411,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   })();
   // Only fixed destinations from the router. Do not accept arbitrary query strings or record ids.
   if (simpleNavigation && (storedShortcuts || editorKey === shortcutKey)) {
+    if (canSeeNav('alerts')) {
+      allowed.set('alerts', { id: 'alerts', label: 'تنبيهاتي', group: 'عملي', icon: Bell, badge: null });
+    }
     for (const name of ['tasks', 'cards']) {
       const parent = allowed.get(name);
       if (!parent) continue;
@@ -443,7 +447,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     } catch { setShortcutNoticeKey(shortcutKey); }
     closeShortcuts();
   }
-  const detail = workQueue ? screen+'?queue='+workQueue : screen==='reports' && focusId ? 'reports/'+focusId : '';
+  const detail = screen === 'alerts' ? 'alerts' :
+    workQueue ? screen+'?queue='+workQueue : screen==='reports' && focusId ? 'reports/'+focusId : '';
   const selectedDetail = detail && shortcutIds?.includes(detail) ? detail : null;
   const isCurrentItem = (item: NavItem) => selectedDetail ? item.id === selectedDetail :
       activeIdentifier === item.id ||

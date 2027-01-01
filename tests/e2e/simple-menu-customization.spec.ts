@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
-test('short sidebar searches fixed queues and reorders with a grip without scrolling the workspace', async ({browser},info) => {
+test('short sidebar searches fixed queues and reorders with a grip without scrolling the workspace', async ({browser, browserName},info) => {
   const {page,close}=await signIn(browser,'admin@akhbar.tv',{viewport:{width:320,height:610},hasTouch:true,serviceWorkers:'block'});
   try {
     const side=page.locator('#workspace-navigation');
@@ -23,6 +23,28 @@ test('short sidebar searches fixed queues and reorders with a grip without scrol
     const grip=rows.first().getByRole('button',{name:/اسحب/});
     await grip.press('ArrowDown');
     await expect(rows.nth(1)).toHaveAttribute('data-sortable-item','tasks?queue=late');
+    const from = await rows.nth(1).getByRole('button',{name:/اسحب/}).boundingBox();
+    const to = await grip.boundingBox();
+    if (!from || !to) throw new Error('Both handles should fit on the short screen');
+    const x = from.x + from.width / 2;
+    const y = from.y + from.height / 2;
+    const target = to.y + to.height / 2;
+    if (browserName === 'chromium') {
+      const touch = await page.context().newCDPSession(page);
+      try {
+        await touch.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y}]});
+        for (const ratio of [0.25,0.5,0.75,1]) {
+          await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x,y:y+(target-y)*ratio}]});
+        }
+        await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+      } finally {await touch.detach();}
+    } else {
+      await page.mouse.move(x,y);
+      await page.mouse.down();
+      await page.mouse.move(x,target,{steps:8});
+      await page.mouse.up();
+    }
+    await expect(rows.first()).toHaveAttribute('data-sortable-item','tasks?queue=late');
     await expect(side.locator('nav')).toHaveJSProperty('scrollLeft',0);
     await side.screenshot({path:info.outputPath('simple-menu-short.png')});
     await side.getByRole('button',{name:'حفظ الترتيب'}).click();
@@ -47,6 +69,10 @@ test('mobile simple menu adds, removes, reorders, persists and resets without al
     await chooseSimple();
     await edit();
     await expect(editor.getByRole('heading')).toBeFocused();
+    const catalog = editor.getByRole('combobox', { name: 'اختصار متاح' });
+    await expect(catalog.locator('option[value="alerts"]')).toHaveCount(1);
+    await catalog.selectOption('alerts');
+    await editor.getByRole('button', { name: 'إضافة', exact: true }).click();
     expect(await side.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await side.screenshot({ path: info.outputPath('simple-menu-mobile.png') });
     await editor.getByRole('combobox', { name: 'اختصار متاح' }).selectOption('breaking');
@@ -56,6 +82,11 @@ test('mobile simple menu adds, removes, reorders, persists and resets without al
     await editor.getByRole('button', { name: 'حفظ الترتيب' }).click();
     await expect(shortcuts.getByRole('button').first()).toHaveText('إدارة الجرافيك');
     await expect(shortcuts.getByRole('button', { name: 'المراسلات', exact: true })).toHaveCount(0);
+    await shortcuts.getByRole('button', {name:'تنبيهاتي',exact:true}).click();
+    await expect(page).toHaveURL(/\/alerts$/);
+    await open();
+    await expect(shortcuts.getByRole('button', {name:'تنبيهاتي',exact:true})).toHaveAttribute('aria-current','page');
+    await expect(side.locator('[aria-current="page"]')).toHaveCount(1);
     await expect(side.getByRole('button', { name: 'الرئيسية', exact: true })).toBeVisible();
 
     await page.reload();

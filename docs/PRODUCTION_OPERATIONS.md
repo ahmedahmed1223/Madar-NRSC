@@ -286,6 +286,15 @@ Madar applies PostgreSQL schema changes at startup in one transaction. A migrati
 
 For a volume initialized by PostgreSQL 18, set `MADAR_POSTGRES_IMAGE=postgres:18.7-trixie` before updating the application. Upgrade the database major version separately once a dump and restore or a `pg_upgrade` rehearsal has succeeded.
 
+#### Refreshing a Coolify PostgreSQL image under the same tag
+
+An upstream [Docker tag can move](https://docs.docker.com/build/building/best-practices/#pin-base-image-versions). The application release and the separately managed database have independent lifecycles. A web redeploy does not update a standalone Coolify database.
+
+1. Identify the production database resource. Record its running image digest, platform, server version, extensions and persistent volume mount in the private change record. Compare the candidate digest for the same platform in the [official image](https://hub.docker.com/_/postgres). Keep the previous image available. Stop if the major version, storage layout or volume would change.
+2. Agree on a quiet window with the desk. Finish live activity and pending writes. Take a fresh backup, retain a protected copy away from the database host, and verify recovery into a separate instance with outbound workers disabled. A successful scheduled job alone does not verify restoration.
+3. After authorization, use **Pull latest and restart** on that database only. Connections will close briefly. Do not recreate or clear volumes. Check the running digest, database version, extensions and health, then verify Madar readiness and a scoped read. Confirm successful worker and producer cycles, pending jobs and no unexpected duplicate effects.
+4. Confirm the reported fixes against the refreshed image. Record outstanding findings separately. If startup fails, keep writes paused, preserve logs and return to the saved compatible image with the same volume only after confirming format compatibility. Rehearse any required restore in isolation before switching. Never overwrite the only production copy.
+
 For an existing PostgreSQL server, set `POSTGRES_URL` in `.env` and use `docker compose up -d --wait` with the base file. Restrict the supplied login to the application database and give it ownership of the configured schema or permission to create application schemas. `POSTGRES_SCHEMA` defaults to `madar`. For a fresh SQLite deployment, explicitly set `DATABASE_ENGINE=sqlite` and use the base file.
 
 To install a checked image archive, verify its SHA-256 checksum and load it with `docker load -i madar-container.tar.gz`. Set `MADAR_IMAGE=madar-nrcs:<version>` in `.env` to use that image and add `--no-build` to the Compose command. The release-candidate workflow produces the archive and its checksum from the tested tag.
