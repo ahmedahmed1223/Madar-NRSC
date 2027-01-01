@@ -41,6 +41,7 @@ if(host.slot) verifyCapacity(host);
 host.run=process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT;
 fixtureFiles.push('scripts/workspace-filter-ready.ts','scripts/test-workspace-filter-ready.ts','scripts/workspace-blocks.mjs','scripts/workspace-evidence.mjs');
 fixtureFiles.push('scripts/workspace-cores.mjs','scripts/workspace-prepare.mjs','scripts/run-workspace-gate.sh');
+fixtureFiles.push('scripts/workspace-login.ts','scripts/test-workspace-login.ts');
 mkdirSync(evidence,{recursive:true});
 writeFileSync(join(evidence,'identity.json'),JSON.stringify(identity));
 writeFileSync(join(evidence,'host.json'),JSON.stringify({...host,fingerprint:digest(JSON.stringify(host)),fixture:Object.fromEntries(fixtureFiles.map(f=>[f,digest(readFileSync(f))])),servers:[base,candidate].map(d=>digest(readFileSync(join(d,'tests/e2e/server.mjs'))))},null,2));

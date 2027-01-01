@@ -130,6 +130,7 @@ export function verifyDirectory(dir,identity,neutral=false,block) {
     assert.equal(raw.block,block);
     assert.equal(warm.block,block);
     assert.match(read('filter-control.log'),/painted result PASS/);
+    assert.equal(read('login-control.log').trim(),'Delayed workspace included and rejected login stopped after one submission');
   }
   const summary=JSON.parse(read('workspace-ab-summary.json'));
   assert.equal(summary.findings.length,20);
