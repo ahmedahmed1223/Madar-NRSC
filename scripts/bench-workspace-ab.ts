@@ -2,7 +2,8 @@
 import { chromium, type Page } from '@playwright/test';
 import { performance } from 'node:perf_hooks';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { DEMO_PASSWORD, enterWorkspace, openNav } from '../tests/e2e/helpers';
+import { DEMO_PASSWORD, openNav } from '../tests/e2e/helpers';
+import { submitWorkspaceLogin } from './workspace-login';
 import { WORKSPACE_AB_PAIRS, workspaceAbSchedule } from './workspace-ab-schedule';
 import { waitForReportOverview } from './workspace-report-ready';
 import { measureNewsFilter } from './workspace-filter-ready';
@@ -71,8 +72,13 @@ try {
       await page.goto('/');
       await page.locator('#login-email').fill('admin@akhbar.tv');
       await page.locator('#login-password').fill(DEMO_PASSWORD);
-      await page.locator('button[type=submit]').click();
-      await enterWorkspace(page);
+      try {
+        await submitWorkspaceLogin(page);
+      } catch (error) {
+        console.error('Workspace login failed', { phase, profile: profile.name, sample, variant,
+          elapsedMs: performance.now() - startLogin, pageErrors: errors.length });
+        throw error;
+      }
       await ready(page, 'الرئيسية');
       samples.push({ profile:profile.name,variant,sample,view:'login-dashboard',visit:'cold',ms:performance.now()-startLogin,...await metrics(page) });
       for (const [heading, path] of views) {

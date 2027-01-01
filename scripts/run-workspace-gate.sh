@@ -56,6 +56,7 @@ stop_servers() {
 }
 trap stop_servers EXIT
 bench() { taskset -c "$BROWSER_CPUS" ./node_modules/.bin/tsx "$@"; }
+bench scripts/test-workspace-login.ts | tee "$out/login-control.log"
 bench scripts/test-workspace-report-ready.ts | tee "$out/report-readiness-control.log"
 bench scripts/test-workspace-filter-ready.ts | tee "$out/filter-control.log"
 start_servers readiness
