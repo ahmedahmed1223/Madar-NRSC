@@ -234,6 +234,15 @@ function snapshot(db:NewsroomDatabase,auth:AuthContext,scope:Scope,q:Filters,now
     specialties:[...specialties].sort((a,b)=>a.localeCompare(b,'ar')),...listEmployees(rows,q)} satisfies EmployeeAvailabilityData;
 }
 
+/** Reuse the same snapshot and grants. Never expose people, leave details or session identifiers to the assistant. */
+export function availabilityCounts(db:NewsroomDatabase,auth:AuthContext,now:number){
+  const scope=scopeFor(db,auth);
+  const result=scope&&snapshot(db,auth,scope,{page:1},now);
+  if (!result || !('counts' in result) || !('zone' in result)) return;
+  const {counts,partial,zone}=result;
+  return {counts,partial,zone};
+}
+
 export function employeeAvailabilityRouter(db:NewsroomDatabase){
   const router=Router();
   router.get('/',(req,res)=>{

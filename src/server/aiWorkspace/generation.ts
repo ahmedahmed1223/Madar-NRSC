@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { assistantReportQuery } from '../../shared/assistantReportQuery';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
 import { projectForActor } from './projects';
@@ -136,6 +137,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       ...(target.disclosure ? { disclosure: target.disclosure } : {}),
     } : req.body);
     if (!input.success || !isCopilotRequestKey(input.data.requestKey)) throw new BusinessWriteError(400, 'بيانات طلب المحادثة غير صالحة.');
+    if (assistantReportQuery(input.data.text)) {
+      throw new BusinessWriteError(422, 'تُقرأ هذه البيانات من مساعد مساحة العمل محليًا فقط.', 'AI_LOCAL_REPORT');
+    }
     const parsedId = req.params.id === undefined ? undefined : aiWorkspaceThreadId.safeParse(req.params.id);
     if (parsedId && !parsedId.success) throw new BusinessWriteError(404, 'المحادثة غير متاحة.');
     const threadId = parsedId?.data;
@@ -336,6 +340,10 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
       start.stageLease?.check(fresh.actor);
       if (agentId && !workspaceAgentFor(fresh.actor, agentId, editorialDomain)) throw changed();
       if (start.archive && !archiveStillVisible(db, fresh.actor, start.archive)) throw changed();
+      if (!start.archive && start.toolResults.length) {
+        const tools = hydrateAgentToolContext(db, fresh.actor, { activeRecord: activeRecordRef, agentId, query: text, useTools });
+        if (JSON.stringify(tools) !== JSON.stringify(start.toolResults)) throw changed();
+      }
       if (references.length && !resolveWorkspaceEvidence(db, fresh.actor, references)) throw changed();
       if (activeRecordRef) {
         const freshRecord = resolveActiveRecordContext(db, fresh.actor, activeRecordRef);
@@ -384,7 +392,9 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
               beforeChat();
               lastAccessCheck = Date.now();
             }
-            if (start.archive) {
+            // Tool results can lose authorization between two deltas. Hold this answer until the final
+            // recheck instead of storing or sending text based on a stale source.
+            if (start.toolResults.length) {
               if (selection.length + text.length > 24_000) throw new CopilotConnectorError('provider-invalid');
               selection += text;
               return;
@@ -435,7 +445,8 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
           if (requireWebSearch && !webResult?.searched) {
             throw new BusinessWriteError(502, 'لم يؤكد المزوّد إجراء بحث الويب. لا تعتمد على هذا الرد للأخبار الحية. لم تُعَد المحاولة تلقائيًا.');
           }
-          const selected = start.archive && archiveSelection(selection, start.archive);
+          const selected = start.archive ? archiveSelection(selection, start.archive) :
+            start.toolResults.length && selection.trim() ? selection : undefined;
           if (start.archive && !selected) throw new BusinessWriteError(422, 'حُجب الملخص لغياب استشهادات صالحة. راجع اقتباسات الأرشيف مباشرة.');
           if (!completed || !(selected || output.trim()) || webSearch && (!webResult || webResult.citations.some(c => c.end > output.length))) {
             throw new CopilotConnectorError('provider-invalid');

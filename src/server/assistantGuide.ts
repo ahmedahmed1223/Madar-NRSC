@@ -19,6 +19,13 @@ type GuideTopic = {
 // reviewed topic excerpts are eligible to be searched or sent by the assistant.
 const topics: readonly GuideTopic[] = [
 	{
+		id: "admin",
+		excerpt: "«الإعدادات العامة» مقسمة إلى: المؤسسة والفريق، تصنيفات الأخبار، الوكالات والمصادر (وربط خلاصات المصادر)، والبيانات.",
+		keywords: ["أجد الإعدادات العامة", "أضبط إعدادات المؤسسة والفريق"],
+		screen: "settings",
+		permissions: ["system.settings"],
+	},
+	{
 		id: "getting-started",
 		excerpt:
 			"من قائمة حسابك (أعلى الشاشة) يمكنك تغيير كلمة المرور وتفعيل التحقق بخطوتين عبر تطبيق المصادقة على هاتفك.",

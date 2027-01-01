@@ -114,6 +114,12 @@ it('holds archivist tool output until every citation is valid and the source set
     const thread = await editor.post(base + '/threads').send({ requestId: randomUUID(), title: 'الأرشيف' }).expect(201);
     const endpoint = base + '/threads/' + thread.body.data.id + '/generate';
     const send = () => editor.post(endpoint).send({ model, requestKey: requestKey(), text: 'السدود', useTools: true, agent: 'archivist' });
+    const local = { model, requestKey: requestKey(), text: 'ما إنجازاتي هذا الأسبوع؟' };
+    await editor.post(endpoint).send(local).expect(422, { code: 'AI_LOCAL_REPORT' });
+    await editor.post(base + '/threads/' + thread.body.data.id + '/review').send({ ...local, provider: 'openai',
+      disclosure: { includeHistory: false, includeInstructions: false } }).expect(422, { code: 'AI_LOCAL_REPORT' });
+    expect(calls).toBe(0);
+    expect(JSON.stringify(db.listMetadataWithPrefix('aiWorkspace:turn:'))).not.toContain(local.text);
     write('item-a', 'اكتمال صيانة السدود.');
     write('item-b', 'السدود في محافظة أخرى.', 'beirut');
     await send().expect(422, { code: 'AI_ARCHIVE_INSUFFICIENT' });
@@ -138,6 +144,50 @@ it('holds archivist tool output until every citation is valid and the source set
     expect(stale.at(-1)).toMatchObject({ type: 'interrupted' });
     expect(stale.some(event => event.type === 'delta')).toBe(false);
   } finally { server.close(); }
+});
+
+it('rechecks the authorized tool results before dispatch and before releasing a streamed answer', async () => {
+  const server = await createTestServer();
+  const { db, config } = server;
+  try {
+    enableWorkspaceModule(server);
+    stationUser(server, 'usr-1', 'gaza');
+    setPolicy(db, true);
+    const app = express();
+    app.use(express.json(), sessionMiddleware(db, config));
+    app.use(base, aiWorkspaceThreadsRouter(db));
+    let before = true;
+    let dispatches = 0;
+    const assign = (assigneeId: string) => db.writeRow('tasks', 'task-qa',
+      { id: 'task-qa', stationId: 'gaza', title: 'private-source', assigneeId, status: 'TODO' }, -100, null);
+    app.use(base, aiWorkspaceGenerationRouter(db, config, {
+      cloudDisabled: () => true, transport: () => ({
+        destination: 'http://127.0.0.1:11434/api/chat' as const,
+        checkModel: async () => { throw new Error('Unexpected lookup'); },
+        async *stream(input): AsyncGenerator<LocalChatEvent> {
+          expect(JSON.stringify(input.messages)).toContain('private-source');
+          if (before) assign('usr-4');
+          input.beforeChat?.();
+          dispatches++;
+          yield { type: 'delta', sequence: 0, text: 'private-reply' };
+          assign('usr-4');
+          yield { type: 'delta', sequence: 1, text: 'private-late' };
+          yield { type: 'done', finishReason: 'stop' };
+        },
+      }),
+    }));
+    const editor = actor(app, await loginCookie(server, 'admin@akhbar.tv'));
+    const thread = await editor.post(base + '/threads').send({ requestId: randomUUID(), title: 'أدوات' }).expect(201);
+    for (before of [true, false]) {
+      assign('usr-1');
+      const response = await editor.post(base + '/threads/' + thread.body.data.id + '/generate')
+        .send({ model, requestKey: requestKey(), text: 'مهامي اليوم', useTools: true }).expect(200);
+      expect(parseEvents(response).at(-1)).toMatchObject({ type: 'interrupted' });
+      expect(response.text).not.toContain('private-late');
+      expect(dispatches).toBe(before ? 0 : 1);
+    }
+    expect(JSON.stringify(db.listMetadataWithPrefix('aiWorkspace:turn:'))).not.toContain('private-late');
+  } finally { await server.close(); }
 });
 
 async function runScenario(server: Fixture) {

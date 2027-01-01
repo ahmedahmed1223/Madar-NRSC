@@ -1011,7 +1011,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const findFocus = makeWorkFocusLookup(db);
     if (!source || source === 'manual') {
       for (const { d: stored } of db.listCollection('workLogEntries', { employeeId: auth.user.id })) {
-        if (stored.employeeId !== auth.user.id) continue;
+        if (stored.deletedAt || stored.employeeId !== auth.user.id) continue;
         const entry = redactReferenceFields(auth, stored, list, findFocus);
         const item: PersonalWorkLogItem = {
           id: entry.id, title: workLogEntryTitle(entry),

@@ -39,6 +39,10 @@ it("finds the selected help section with a local source and Arabic normalization
 			],
 		});
 		expect(ask("دليل")).toEqual({ kind: "guide-query-required" });
+		expect(ask("كيف أجد الإعدادات العامة؟", "admin")).toMatchObject({
+			kind: "guide-results", matches: [{path: "/help/admin"}],
+		});
+		expect(ask("كيف أجد الإعدادات العامة؟", "reporter")).toEqual(notFound);
 		expect(ask("دليل   ؟")).toEqual({ kind: "guide-query-required" });
 		expect(ask("دليل زئبقلايمكنانيوجد")).toEqual(notFound);
 		expect(ask("مهامي اليوم ودليل الإعدادات")).toEqual({ kind: "unsupported" });

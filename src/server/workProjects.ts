@@ -40,6 +40,15 @@ const actors=(p:Stored)=>new Set([p.ownerId,...p.memberIds]);
 const bind=(p:ProjectDraft)=>({stationIds:[p.stationId],departmentIds:p.departmentId?[p.departmentId]:[]});
 const refKey=(r:ProjectRef)=>JSON.stringify([r.kind,r.id]);
 const limit=200;
+/** Member index is only a candidate list. Re-read the current project and membership after every change. */
+export function personalProjectCounts(db:NewsroomDatabase, auth:AuthContext){
+ if(!canOpenScreen('work-projects',findUserRole(auth.user,auth.roles),auth.can,auth.user.role==='SUPER_ADMIN'))return;
+ const settings=db.getRow('settings','singleton')?.d;
+ const index=db.listMetadataWithPrefix(memberKey(auth.user.id,''),limit+1);
+ const rows=db.metadataForKeys(index.slice(0,limit).map(item=>recordKey(item.value)));
+ const visible=[...rows.values()].map(parse).filter((p):p is Stored=>!!p&&actors(p).has(auth.user.id)&&stationBindingVisible(auth,p.stationId,settings));
+ return {total:visible.length,active:visible.filter(p=>p.status==='ACTIVE').length,partial:index.length>limit};
+}
 export function workProjectsRouter(db:NewsroomDatabase,error:ErrorFactory){
  const router=Router();
  const fail=(status:number,message:string):never=>{throw error(status,message);};

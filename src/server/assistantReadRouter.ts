@@ -1,6 +1,8 @@
 import { type Response, Router } from "express";
 import { z } from "zod";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
+import { assistantReportQuery } from "../shared/assistantReportQuery";
+import { assistantGraphicsReport } from "./assistantReports";
 import { authorizeClassifiedGatewayDraft } from "./aiGatewayDraftClassification";
 import { answerEditorialDrafts } from "./assistantEditorialDrafts";
 import { answerMadarAssistant } from "./assistantRead";
@@ -128,7 +130,7 @@ export function assistantReadRouter(
 		},
 		requireAuth,
 		limit,
-		(req, res) => {
+		async (req, res) => {
 			const auth = req.auth!;
 			const userId = req.get("X-NRCS-Assistant-Actor");
 			const dbId = req.get("X-NRCS-Assistant-Database");
@@ -161,11 +163,29 @@ export function assistantReadRouter(
 				});
 				return;
 			}
-			const data = answerMadarAssistant(db, sync, auth, request.data);
+			const report = assistantReportQuery(request.data.question);
+			if (report && !scope) return invalidRequest(res);
+			const session = {userId: auth.user.id, sessionId: auth.sessionId};
+			const active = report ? currentBusinessActor(db, session) : auth;
+			if (!active) return unavailableSource(res, 403);
+			let data: ReturnType<typeof answerMadarAssistant>;
+			if (report?.topic === "graphics") {
+				const cancel = new AbortController();
+				res.once("close", () => cancel.abort());
+				try {
+					data = await assistantGraphicsReport(db, active, report, cancel.signal);
+				} catch (error) {
+					if (cancel.signal.aborted) return;
+					throw error;
+				}
+				if (cancel.signal.aborted || db.dbId !== dbId) return unavailableSource(res, 403);
+			} else {
+				data = answerMadarAssistant(db, sync, active, request.data);
+			}
 			if (data.kind === "unavailable") {
 				return unavailableSource(
 					res,
-					data.intent === "my-tasks-today" ? 403 : 404,
+					data.intent === "my-tasks-today" || report ? 403 : 404,
 				);
 			}
 			res.json({ success: true, data, ...(scope ? { scope } : {}) });

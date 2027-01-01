@@ -5,6 +5,70 @@ import { signIn } from "./helpers";
 
 const assistant = "**/api/v1/workspace-assistant";
 const name = "مساعد مساحة العمل";
+const reportQuestion = "ما إنجازاتي هذا الأسبوع؟";
+
+test("reads local achievements in the unified composer without using a provider", async ({ browser }) => {
+	test.skip(process.env.WORKSPACE_ASSISTANT_ENABLED !== "true", "Requires isolated assistant fixture.");
+	const { page, close } = await signIn(browser, "admin@akhbar.tv", { serviceWorkers: "block" });
+	try {
+		const external: string[] = [];
+		await page.route("**/api/v1/ai-workspace/generation*", route => route.fulfill({json: {data: {
+			enabled: true, allowedModels: ["local"], defaultModel: "local", requestKey: "synthetic",
+		}}}));
+		await page.route(/\/ai-workspace\/.*\/(?:review|generate)$/, route => {
+			external.push(route.request().url());
+			return route.abort();
+		});
+		await page.locator(".aiw-launcher").click();
+		const dock = page.locator(".aiw-dock");
+		await dock.getByRole("button", { name: "خيارات المحادثة" }).click();
+		await dock.getByRole("checkbox", { name: "محادثة مؤقتة" }).check();
+		await dock.getByLabel("اكتب رسالة مؤقتة").fill(reportQuestion);
+		await dock.getByRole("button", { name: "عرض التقرير" }).click();
+		const link = dock.getByRole("link", { name: "فتح سجل العمل" });
+		await expect(link).toBeVisible();
+		await expect(link).toHaveAttribute("href", "/work-log");
+		expect(external).toEqual([]);
+		await page.context().setOffline(true);
+		await expect(link).toHaveCount(0);
+	} finally { await page.context().setOffline(false); await close(); }
+});
+
+for (const width of [320, 390, 768, 1366]) {
+	test("shows scoped report metrics as RTL text and discards unsafe source URLs at " + width, async ({ browser }) => {
+		const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+			serviceWorkers: "block", viewport: {width, height: width === 320 ? 610 : 844},
+		});
+		try {
+			await page.evaluate(theme => localStorage.setItem("nrcs-theme", theme), [390, 768].includes(width) ? "dark" : "light");
+			let unsafe = false;
+			await page.route(assistant, route => {
+				if (route.request().method() === "GET") return route.fulfill({ json: {success: true, available: true} });
+				const headers = route.request().headers();
+				return route.fulfill({json: {success: true, scope: {userId: headers["x-nrcs-assistant-actor"], dbId: headers["x-nrcs-assistant-database"]},
+					data: {kind: "assistant-report", state: "complete", totals: { counted: 4, pending: 2, returned: 1 },
+						source: {title: "إنجازاتي", path: unsafe ? "javascript:alert(1)" : "/work-log", scope: unsafe ? "<img src=x>" + "س".repeat(250) : "سجلي الشخصي",
+							from: "2026-12-05", to: "2026-12-11", zone: "Asia/Beirut", note: "المعلّق والمعاد خارج العدد."}}}});
+			});
+			await page.reload();
+			await page.getByRole("button", {name, exact: true}).click();
+			const panel = page.getByRole("region", {name});
+			const ask = panel.getByRole("button", {name: reportQuestion});
+			await ask.click();
+			const report = panel.getByRole("region", {name: "إنجازاتي"});
+			await expect(report.getByRole("row", {name: /إنجازات محتسبة/})).toContainText("4");
+			await expect(report.getByRole("link")).toHaveAttribute("href", "/work-log");
+			await expect(report).toHaveCSS("direction", "rtl");
+			const capture = process.env.WORKSPACE_ASSISTANT_CAPTURE_DIR;
+			if (capture) await report.screenshot({path: capture + "/achievements-" + width + ".png"});
+			unsafe = true;
+			await ask.click();
+			await expect(report).toContainText("<img src=x>");
+			expect(await report.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+			await expect(report.locator("a,img")).toHaveCount(0);
+		} finally { await close(); }
+	});
+}
 const axe = fs.readFileSync(
 	createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
 	"utf8",

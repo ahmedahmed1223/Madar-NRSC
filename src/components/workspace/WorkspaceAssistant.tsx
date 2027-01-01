@@ -1,5 +1,7 @@
 import { ChevronDown, CircleHelp } from "lucide-react";
 import { StationFacts, StationQuestions } from "./AssistantStationChecks";
+import { AssistantReport } from "./AssistantReport";
+import { personalReportQuestion, teamReportQuestion } from "../../shared/assistantReportQuery";
 import { useEffect, useId, useRef, useState } from "react";
 import { dataStore } from "../../services/dataStore";
 import { TASK_STATUS_OPTIONS } from "../../services/taskBoard";
@@ -98,6 +100,8 @@ function Facts({
 		</a>
 	);
 	switch (answer.kind) {
+		case "assistant-report":
+			return <AssistantReport answer={answer} onNavigate={onNavigate} />;
 		case "my-tasks-today":
 			return (
 				<>
@@ -674,6 +678,10 @@ export function WorkspaceAssistant({
 							</form>
 							<StationQuestions busy={working} ask={value => void ask(value)} />
 							<div className="flex flex-wrap gap-2">
+								{!handoverId && !bulletinId && !taskId && !episodeId && <>
+									{showTaskSuggestion && <button type="button" className={secondary} disabled={working} onClick={() => void ask(personalReportQuestion)}>{personalReportQuestion}</button>}
+									{showManagementSuggestion && <button type="button" className={secondary} disabled={working} onClick={() => void ask(teamReportQuestion)}>{teamReportQuestion}</button>}
+								</>}
 								{showManagementSuggestion && !handoverId && !bulletinId && !taskId && (
 									<button type="button" className={secondary} disabled={working} onClick={() => void ask(managementWaitQuestion)}>
 										{managementWaitQuestion}
