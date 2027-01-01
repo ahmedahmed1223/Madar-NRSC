@@ -11,7 +11,7 @@ import { navigateTo } from '../../services/uiEvents';
 import { groupNotifications, isNotificationSnoozed, notificationInboxPath, personalNotifications, workflowHistoryTitle } from '../../shared/notificationInbox';
 import { isNotificationCategory, NOTIFICATION_CATEGORIES, requiresNotificationAcknowledgment, type NotificationCategory } from '../../shared/notifications';
 import type { AppNotification, User } from '../../types';
-import { NotificationInbox, noticeAction } from './NotificationInbox';
+import { NotificationInbox, noticeAction, openNoticeSource } from './NotificationInbox';
 import { NotificationKind } from './NotificationKind';
 import { taskNoticeSnapshot } from '../../shared/taskNotificationTarget';
 
@@ -76,14 +76,20 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
     setDetailId('');
     requestAnimationFrame(() => trigger.current?.focus());
   };
+  const sourceActions = {
+    userId, pathFor,
+    onMarkRead: (id: string) => { if (apiService.getCurrentUser().id === userId) apiService.markNotificationRead(id); },
+    onNavigate: (path: string) => { if (apiService.getCurrentUser().id === userId) navigateTo.emit(path); },
+  };
 
   return <NotificationInbox
     key={userId}
     inbox={inbox}
-    userId={userId}
+    {...sourceActions}
     selectionScope={JSON.stringify([filter, category, query, urgent])}
     showSnoozed={filter === 'snoozed'}
     onDetails={(id, button) => { trigger.current = button; setDetailId(id); }}
+    onDismissDetail={() => setDetailId('')}
     detail={detail && <section aria-label="تفاصيل الإشعار" onKeyDown={event => { if (event.key === 'Escape') closeDetail(); }}
       className="min-w-0 space-y-3 border-s border-slate-200 bg-slate-50 p-4 text-sm text-slate-800 wrap-anywhere">
       <button type="button" ref={back} className="min-h-11 text-xs font-bold text-blue-700" onClick={closeDetail}>العودة للقائمة</button>
@@ -101,7 +107,7 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
         acknowledged: 'تم تأكيد الاطلاع على التعميم', archived: 'تعميم مؤرشف' }[announcement]}</p>}
       {detail.acknowledgedAt && <p className="text-xs text-green-700">تم إقرار الاستلام</p>}
       {path && <button type="button" className="min-h-11 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white"
-        onClick={() => { if (apiService.getCurrentUser().id === userId && pathFor(detail) === path) navigateTo.emit(path); }}>فتح المصدر</button>}
+        onClick={() => openNoticeSource(detail, path, sourceActions)}>فتح المصدر</button>}
     </section>}
     emptyMessage={query.trim() ? 'لا إشعارات تطابق البحث.' : category ? 'لا إشعارات تطابق النوع والحالة المحددين.' : undefined}
     storageFailed={storageFailed}
@@ -109,9 +115,6 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
     onMarkAllRead={filter === 'all' && !urgent && !category && !query.trim() ? () => {
       if (apiService.getCurrentUser().id === userId) apiService.markAllNotificationsRead();
     } : undefined}
-    onMarkRead={id => { if (apiService.getCurrentUser().id === userId) apiService.markNotificationRead(id); }}
-    pathFor={pathFor}
-    onNavigate={path => { if (apiService.getCurrentUser().id === userId) navigateTo.emit(path); }}
     filters={<div className="@container/notices min-w-0 space-y-2 border-b border-slate-200 px-3 py-2.5">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <label className="relative block">

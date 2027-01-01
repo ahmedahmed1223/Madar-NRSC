@@ -31,11 +31,25 @@ interface NotificationInboxProps {
   footer?: ReactNode;
   emptyMessage?: string;
   onDetails?: (id: string, trigger: HTMLButtonElement) => void;
+  onDismissDetail?: () => void;
   detail?: ReactNode;
   showSnoozed?: boolean;
 }
 
 const actionClass = 'inline-flex min-h-11 sm:min-h-9 items-center gap-1 rounded-md px-2 text-xs font-bold text-blue-700 hover:bg-blue-50 focus-visible:outline-2';
+
+export function openNoticeSource(
+  notice: AppNotification, path: string,
+  { userId, pathFor, onMarkRead, onNavigate }: Pick<NotificationInboxProps, 'userId' | 'pathFor' | 'onMarkRead' | 'onNavigate'>,
+) {
+  if (apiService.getCurrentUser().id !== userId) return;
+  const current = apiService.getMyNotifications().find(row => row.id === notice.id && row.userId === notice.userId);
+  if (!current || taskNoticeSnapshot(current) || pathFor(current) !== path) return;
+  if (current.userId === userId && !current.isRead && !current.resolvedAt && !requiresNotificationAcknowledgment(current)) {
+    onMarkRead(current.id);
+  }
+  onNavigate(path);
+}
 
 export function noticeAction(path: string | null, userId: string) {
   if (!path) return null;
@@ -56,7 +70,7 @@ export function noticeAction(path: string | null, userId: string) {
 
 export function NotificationInbox({
   inbox, userId, storageFailed, onClose, onMarkAllRead, onMarkRead, onSnooze, pathFor, onNavigate, filters, selectionScope, footer, emptyMessage,
-  onDetails, detail, showSnoozed,
+  onDetails, onDismissDetail, detail, showSnoozed,
 }: NotificationInboxProps) {
   const list = useRef<HTMLDivElement>(null);
   const shiftWindows = apiService.getRoster().filter(row => row.userId === userId && !row.deletedAt)
@@ -223,11 +237,11 @@ export function NotificationInbox({
             <X className="size-4" aria-hidden />
           </button>}
           <button type="button" aria-pressed={managing} disabled={working} className={actionClass}
-            onClick={() => { setManaging(!managing); setSelected(new Set()); }}>
+            onClick={() => { onDismissDetail?.(); setManaging(!managing); setSelected(new Set()); }}>
             <ListChecks className="size-4" aria-hidden="true" />
             {managing ? 'إنهاء إدارة الإشعارات' : 'إدارة الإشعارات'}
           </button>
-          {hasUnread && onMarkAllRead && (
+          {!detail && hasUnread && onMarkAllRead && (
             <button type="button" onClick={() => { list.current?.focus({ preventScroll: true }); onMarkAllRead(); }} className={`${actionClass} ${onClose ? 'w-full' : ''}`}>
               <Check className="w-3 h-3" aria-hidden="true" />
               {!onClose || hasUnacknowledged ? 'تحديد التنبيهات العادية كمقروءة' : 'تحديد الكل كمقروء'}
@@ -238,7 +252,7 @@ export function NotificationInbox({
         {(unacknowledged > 0 || onlyUnacknowledged) && (
           <div className="flex shrink-0 flex-wrap gap-1 border-b border-slate-200 px-3">
             <button type="button" aria-pressed={onlyUnacknowledged} disabled={working} className={actionClass}
-              onClick={() => { setSelected(new Set()); setOnlyUnacknowledged(value => !value); }}>
+              onClick={() => { onDismissDetail?.(); setSelected(new Set()); setOnlyUnacknowledged(value => !value); }}>
               {onlyUnacknowledged ? 'عرض كل الإشعارات' : `بانتظار تأكيد الاطلاع (${unacknowledged})`}
             </button>
           </div>
@@ -312,8 +326,7 @@ export function NotificationInbox({
                       <div className="flex items-center gap-2">
                         {selectionControl(notice)}
                         {path && !privateTask ? <button type="button" className="flex min-h-11 sm:min-h-9 min-w-0 items-center gap-1 rounded-md text-start text-xs font-bold text-blue-700 hover:underline focus-visible:outline-2" onClick={() => {
-                          if (markable && !needsAck) onMarkRead(notice.id);
-                          onNavigate(path);
+                          openNoticeSource(notice, path, { userId, pathFor, onMarkRead, onNavigate });
                         }}>
                           <span id={noticeTitleId} className="min-w-0 break-words">{workflowHistoryTitle(notice)}</span>
                           <ChevronLeft className="w-3 h-3 shrink-0" aria-hidden="true" />

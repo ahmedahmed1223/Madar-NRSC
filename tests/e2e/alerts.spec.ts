@@ -37,7 +37,9 @@ test('تنبيهاتي shows read, unread and older notifications only to their 
       title: 'إشعار سجل التنبيهات ' + (index + 1),
       message: 'تنبيه داخل مساحة العمل',
       type: 'SYSTEM',
-      category: 'news',
+      category: index === 2 ? 'assignment' : 'news',
+      urgent: index === 2,
+      linkUrl: index === 1 || index === 2 ? '/help' : undefined,
       isRead: false,
       createdAt: new Date(now - index * 1000).toISOString(),
     }));
@@ -72,6 +74,19 @@ test('تنبيهاتي shows read, unread and older notifications only to their 
     }
     await details.getByRole('button', { name: 'العودة للقائمة' }).click();
     await expect(openDetails).toBeFocused();
+    const list = history.getByRole('region', { name: 'قائمة الإشعارات' });
+    await openDetails.click();
+    await expect(history.getByRole('button', { name: 'تحديد التنبيهات العادية كمقروءة' })).toHaveCount(0);
+    await history.getByRole('button', { name: 'إدارة الإشعارات', exact: true }).click();
+    await expect(details).toHaveCount(0);
+    await expect(list.getByRole('checkbox', { name: 'تحديد الإشعار ' + notices[0].title, exact: true })).toBeVisible();
+    await history.getByRole('button', { name: 'إنهاء إدارة الإشعارات' }).click();
+    await openDetails.click();
+    await history.getByRole('button', { name: /^بانتظار تأكيد الاطلاع/ }).click();
+    await expect(details).toHaveCount(0);
+    await expect(list.getByText(notices[2].title, { exact: true })).toBeVisible();
+    await expect(newest).toHaveCount(0);
+    await history.getByRole('button', { name: 'عرض كل الإشعارات', exact: true }).click();
     const search = history.getByRole('searchbox', { name: 'بحث في الإشعارات' });
     await search.fill('اشعار سجل التنبيهات 26');
     await expect(oldest).toBeVisible();
@@ -91,6 +106,19 @@ test('تنبيهاتي shows read, unread and older notifications only to their 
     await expect(newest).toHaveCount(0);
     await history.getByRole('button', { name: 'الكل', exact: true }).click();
     await expect(newest).toBeVisible();
+
+    for (const index of [2, 1]) {
+      await list.getByRole('listitem').filter({ has: page.getByText(notices[index].title, { exact: true }) })
+        .getByRole('button', { name: 'التفاصيل', exact: true }).click();
+      await expect(details).toContainText('غير مقروء');
+      await details.getByRole('button', { name: 'فتح المصدر' }).click();
+      await expect(page).toHaveURL(/\/help$/);
+      if (index === 2) await page.goto('/alerts');
+    }
+    await expect.poll(async () => {
+      const { collections } = await (await page.request.get('/api/v1/data')).json();
+      return [1, 2].map(index => collections.notifications.find((row: { id: string }) => row.id === notices[index].id)?.d.isRead);
+    }).toEqual([true, false]);
 
     await editor.page.goto('/alerts');
     const otherHistory = editor.page.getByRole('region', { name: 'الإشعارات والتنبيهات', exact: true });
