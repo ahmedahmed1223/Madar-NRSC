@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 const reference109 = { baseline:'b0031a70bf343bade20bdb3bc6a32d34ff0512c9', tree:'ee4de65d85fa8b991be55b5470d1a498c13f34f3', version:'10.9.0' };
 const reference1010 = { baseline:'0d5bb941425f541bd928fea48817c962835c019b', tree:'c99836078685aabdb77aa9d09921330bd4aabbb2', version:'10.10.0' };
-const reference10101 = { baseline:'abc680fd8c16840df7331d883bd405611350bdf3', tree:'8a7da86291042573c5a0c203a0a35b888d77ed55', version:'10.10.1' };
+const reference10101 = { baseline:'d07137a7e01ef984df1a31286b43017390d7704c', tree:'8a7da86291042573c5a0c203a0a35b888d77ed55', version:'10.10.1' };
 const profiles=[{name:'desktop',width:1440,height:900,throttled:false},{name:'mobile-slow4g',width:390,height:844,throttled:true}];
 const journeys = [['login-dashboard','cold'],['/news','first'],['/news','repeat'],['news-filter','interaction'],
   ['/tasks','first'],['/tasks','repeat'],['/roster','first'],['/roster','repeat'],['/reports','first'],['/reports','repeat']];
