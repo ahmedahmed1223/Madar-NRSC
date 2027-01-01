@@ -1471,6 +1471,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       <div className="app-body flex flex-1 overflow-hidden relative">
         {/* Main Application Sidebar */}
         <Sidebar
+          workQueue={workQueue}
           isCollapsed={workspaceLayout.layout.collapsed}
           onToggleCollapse={() => workspaceLayout.update({ collapsed: !workspaceLayout.layout.collapsed })}
           activeNav={activeNav}

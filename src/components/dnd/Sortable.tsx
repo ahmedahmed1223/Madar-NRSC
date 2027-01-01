@@ -112,11 +112,14 @@ export const SortableScope: React.FC<{ onDrop: (e: DropEvent) => void; disabled?
   const autoScroll = () => {
     const d = dragRef.current;
     if (!d) return;
-    const speed = d.y < EDGE ? -Math.ceil((EDGE - d.y) / 4) : d.y > window.innerHeight - EDGE ? Math.ceil((d.y - (window.innerHeight - EDGE)) / 4) : 0;
+    const local = containers.current.get(d.from)?.el.closest<HTMLElement>('[data-sortable-scroll="true"]');
+    const box = local?.getBoundingClientRect();
+    const top = (box?.top ?? 0) + EDGE, bottom = (box?.bottom ?? window.innerHeight) - EDGE;
+    const speed = d.y < top ? -Math.ceil((top - d.y) / 4) : d.y > bottom ? Math.ceil((d.y - bottom) / 4) : 0;
     if (speed) {
-      const scroller = document.querySelector('.app-scroll');
-      if (scroller && scroller.scrollHeight > scroller.clientHeight) {
-        scroller.scrollBy(0, speed);
+      const scroller = local ?? document.querySelector('.app-scroll');
+      if (local || (scroller && scroller.scrollHeight > scroller.clientHeight)) {
+        scroller?.scrollBy(0, speed);
       } else {
         window.scrollBy(0, speed);
       }

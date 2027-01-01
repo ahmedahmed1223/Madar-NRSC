@@ -1,6 +1,39 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('short sidebar searches fixed queues and reorders with a grip without scrolling the workspace', async ({browser},info) => {
+  const {page,close}=await signIn(browser,'admin@akhbar.tv',{viewport:{width:320,height:610},hasTouch:true,serviceWorkers:'block'});
+  try {
+    const side=page.locator('#workspace-navigation');
+    const open=()=>page.getByRole('button',{name:'فتح القائمة الرئيسية',exact:true}).click();
+    await open();
+    await side.getByRole('button',{name:'مبسّط',exact:true}).click();
+    await side.getByRole('button',{name:'تخصيص القائمة المبسّطة',exact:true}).click();
+    const filter=side.getByRole('searchbox',{name:'بحث في الصفحات'});
+    await expect(filter).toBeVisible({timeout:3500});
+    await filter.fill('متأخرة');
+    const choice=side.getByRole('combobox',{name:'اختصار متاح'});
+    await expect(choice.locator('option[value="tasks?queue=late"]')).toHaveCount(1);
+    await expect(choice.locator('option[value="settings"]')).toHaveCount(0);
+    await choice.selectOption('tasks?queue=late');
+    await side.getByRole('button',{name:'إضافة',exact:true}).click();
+    await expect(side.locator('[data-sortable-item="tasks?queue=late"]')).toBeInViewport();
+    await side.getByRole('button',{name:/نقل المهام.*المتأخرة إلى البداية/}).click();
+    const rows=side.locator('[data-sortable-item]');
+    const grip=rows.first().getByRole('button',{name:/اسحب/});
+    await grip.press('ArrowDown');
+    await expect(rows.nth(1)).toHaveAttribute('data-sortable-item','tasks?queue=late');
+    await expect(side.locator('nav')).toHaveJSProperty('scrollLeft',0);
+    await side.screenshot({path:info.outputPath('simple-menu-short.png')});
+    await side.getByRole('button',{name:'حفظ الترتيب'}).click();
+    await side.getByRole('button',{name:/المهام.*المتأخرة/}).click();
+    await expect(page).toHaveURL(/\/tasks\?queue=late/);
+    await open();
+    await expect(side.getByRole('button',{name:/المهام.*المتأخرة/})).toHaveAttribute('aria-current','page');
+    await expect(side.locator('[aria-current="page"]')).toHaveCount(1);
+  } finally {await close();}
+});
+
 test('mobile simple menu adds, removes, reorders, persists and resets without altering desktop', async ({ browser }, info) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const side = page.locator('#workspace-navigation');

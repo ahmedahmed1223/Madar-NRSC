@@ -11,11 +11,13 @@ import { useLiveData } from '../../hooks/useLiveData';
 import { useUiStyle } from '../../hooks/useUiStyle';
 import { apiService } from '../../services/api';
 import React, { useEffect, useRef, useState } from 'react';
-import { SimpleMenuEditor } from './SimpleMenuEditor';
+import { REPORT_SECTION_LABELS, WORK_QUEUE_LABELS, type WorkQueue } from '../../services/router';
 import { canCreateInfographics, canOpenGraphicsControl, graphicsStudioNavigation } from '../media/graphicsStudioNavigation';
 import { StaffAccess } from './StaffAccess';
 import { STAFF_NAV, AUTO_GRAPHICS_NAV, GRAPHICS_CONTROL_NAV, GRAPHICS_STUDIO_NAV, GRAPHICS_ROUTES, NAV_SECTIONS, defaultFolded, isSimpleNavItem, visibleSavedShortcuts, sectionOfScreen, type NavSectionId } from '../../shared/navigation';
 import { useSectionOrder } from '../../hooks/useSectionOrder';
+
+const SimpleMenuEditor = React.lazy(() => import('./SimpleMenuEditor').then(module => ({ default: module.SimpleMenuEditor })));
 
 interface NavItem {
   id: string;
@@ -119,6 +121,7 @@ export interface SidebarProps {
   onNavigate?: (view: any) => void;
   activeNav?: string;
   focusId?: string | null;
+  workQueue?: WorkQueue;
   onSelectNav?: (navId: string) => void;
   onOpenAssistant?: () => void;
   isCollapsed?: boolean;
@@ -143,6 +146,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNavigate,
   activeNav,
   focusId,
+  workQueue,
   onSelectNav,
   onOpenAssistant,
   isCollapsed: controlledCollapsed,
@@ -394,16 +398,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [isSmallScreen, isMobileOpen, isCollapsed]);
   // One authority evaluation per route for this synchronous render. A new render
   // (including an account or permission change) always recomputes the decisions.
-  const available = navGroups.flatMap(group => group.entries).filter(item => canSeeNav(item.id));
-  const allowed = new Map(available.map(item => [item.id, item]));
+  const primary = navGroups.flatMap(group => group.entries.filter(item => canSeeNav(item.id)).map(item => ({...item, group:group.label})));
+  const allowed = new Map(primary.map(item => [item.id, item]));
   const visibleGroups = navGroups.filter(group => group.entries.some(item => allowed.has(item.id)));
-  const defaultShortcuts = available.filter(item => isSimpleNavItem(item.id, true)).map(item => item.id);
+  const defaultShortcuts = primary.filter(item => isSimpleNavItem(item.id, true)).map(item => item.id);
   const storedShortcuts = Object.hasOwn(shortcutChoices, shortcutKey) ? shortcutChoices[shortcutKey] : (() => {
     try {
       const raw: unknown = JSON.parse(localStorage.getItem(shortcutKey) ?? 'null');
       return Array.isArray(raw) ? [...new Set(raw.filter((id): id is string => typeof id === 'string'))] : null;
     } catch { return null; }
   })();
+  // Only fixed destinations from the router. Do not accept arbitrary query strings or record ids.
+  if (simpleNavigation && (storedShortcuts || editorKey === shortcutKey)) {
+    for (const name of ['tasks', 'cards']) {
+      const parent = allowed.get(name);
+      if (!parent) continue;
+      for (const [queue,label] of Object.entries(WORK_QUEUE_LABELS)) {
+        const id = name + '?queue=' + queue;
+        allowed.set(id,{ ...parent,id,label:parent.label+' · '+label,badge:null });
+      }
+    }
+    const reports = allowed.get('reports');
+    if (reports && currentUser && RbacService.hasPermission(currentUser,'reports.export')) {
+      for (const section of ['work-log','work-focus'] as const) {
+        if (section === 'work-log' && !allowed.has('work-log-reports')) continue;
+        const id = 'reports/' + section;
+        allowed.set(id,{ ...reports,id,label:REPORT_SECTION_LABELS[section],badge:null });
+      }
+    }
+  }
+  const available = Array.from(allowed.values());
   const shortcutIds = visibleSavedShortcuts(storedShortcuts, id => allowed.has(id));
   const editingShortcuts = !!currentUser && simpleNavigation && !isCollapsed && editorKey === shortcutKey;
   const closeShortcuts = () => {
@@ -419,7 +443,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     } catch { setShortcutNoticeKey(shortcutKey); }
     closeShortcuts();
   }
-  const isCurrentItem = (item: NavItem) =>
+  const detail = workQueue ? screen+'?queue='+workQueue : screen==='reports' && focusId ? 'reports/'+focusId : '';
+  const selectedDetail = detail && shortcutIds?.includes(detail) ? detail : null;
+  const isCurrentItem = (item: NavItem) => selectedDetail ? item.id === selectedDetail :
       activeIdentifier === item.id ||
       (item.id === 'news' && ['news_list', 'news_create', 'news_edit', 'news-editor'].includes(activeIdentifier)) ||
       (item.id === 'episodes' && activeIdentifier === 'episode-workspace') ||
@@ -558,9 +584,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {shortcutNoticeKey === shortcutKey && <p role="status">تُطبَّق التغييرات الآن، لكن حفظها على هذا الجهاز غير متاح.</p>}
       </div>}
       {/* Navigation List */}
-      <nav className="flex-1 overflow-y-auto overscroll-contain pt-2 pb-4 px-2 space-y-0.5" aria-label="التنقل">
-        {editingShortcuts ? <SimpleMenuEditor key={shortcutKey} options={available} defaults={defaultShortcuts}
-          initial={shortcutIds} save={saveShortcuts} cancel={closeShortcuts} /> : <>
+      <nav data-sortable-scroll={editingShortcuts ? 'true' : undefined} className="flex-1 overflow-y-auto overscroll-contain pt-2 pb-4 px-2 space-y-0.5" aria-label="التنقل">
+        {editingShortcuts ? <React.Suspense fallback={<span role="status">تحميل الاختصارات…</span>}><SimpleMenuEditor key={shortcutKey} options={available} defaults={defaultShortcuts}
+          initial={shortcutIds} save={saveShortcuts} cancel={closeShortcuts} /></React.Suspense> : <>
         {canSeeNav('dashboard') && navButton(ITEMS.dashboard)}
         {currentUser && !isCollapsed && !simpleNavigation && visibleGroups.length > 1 && <details data-dismiss-inline className="px-2 text-xs text-slate-200">
           <summary className="cursor-pointer py-3">ترتيب الأقسام</summary>
