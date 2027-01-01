@@ -1,86 +1,81 @@
-name: Madar 10.10 isolated workspace comparison
+name: Isolated workspace comparison
 on:
   workflow_call:
     inputs:
       candidate_ref:
         required: true
         type: string
+      expected_version:
+        type: string
+      expected_tree:
+        type: string
+    outputs:
+      evidence_digest:
+        value: ${{ jobs.compare.outputs.digest }}
 permissions:
   contents: read
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 165
+    outputs:
+      digest: ${{ steps.archive.outputs.artifact-digest }}
+    env:
+      RELEASE_MODE: ${{ github.event_name == 'workflow_dispatch' }}
+      EXPECTED_VERSION: ${{ inputs.expected_version }}
+      EXPECTED_TREE: ${{ inputs.expected_tree }}
+      CANDIDATE_SHA: ${{ inputs.candidate_ref }}
     steps:
+      # The controller belongs to the caller. Never patch or rebuild the tagged source in place.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.candidate_ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - id: version
-        run: |
-          echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v7
-        if: steps.version.outputs.version == '10.10.0'
         with:
           node-version: '26.13.1'
           cache: npm
-      - name: Build pinned baseline and exact candidate on same runner
-        if: steps.version.outputs.version == '10.10.0'
+      - name: Pin controller, release version, both source trees and fixture toolchain
+        run: node scripts/workspace-prepare.mjs
+      - name: Build both exact worktrees and measure the dependency closure
         run: |
           set -euo pipefail
-          baseline=b0031a70bf343bade20bdb3bc6a32d34ff0512c9
-          test "$(git rev-parse "$baseline^{tree}")" = ee4de65d85fa8b991be55b5470d1a498c13f34f3
-          git worktree add --detach "$RUNNER_TEMP/madar-workspace-baseline" "$baseline"
           npm ci
-          npm run build
-          npm run check:bundles
-          (cd "$RUNNER_TEMP/madar-workspace-baseline" && npm ci && npm run build && npm run check:bundles)
+          (cd "$BASE_DIR" && npm ci && npm run build && npm run check:bundles)
+          (cd "$CANDIDATE_DIR" && npm ci && npm run build && npm run check:bundles)
+          cp "$CANDIDATE_DIR/test-results/performance/bundle-budget.json" test-results/performance/
           node --input-type=module - <<'JS'
-          import { baseline109, approved1010, measureBundleClosure } from './scripts/bundle-static-closure.mjs';
+          import { approved1010, measureBundleClosure } from './scripts/bundle-static-closure.mjs';
           import { writeFileSync } from 'node:fs';
-          const rebuilt=measureBundleClosure(process.env.RUNNER_TEMP+'/madar-workspace-baseline/dist');
-          const candidate=measureBundleClosure('dist');
-          const sameRunner=Object.fromEntries(Object.keys(rebuilt).map(key=>[key,{baseline:rebuilt[key].gzip,candidate:candidate[key].gzip,maximum:Math.floor(rebuilt[key].gzip*(1+approved1010[key]/100))}]));
-          writeFileSync('test-results/performance/baseline-rebuilt.json',JSON.stringify({baseline:baseline109,rebuilt,candidate,sameRunner,node:process.version},null,2));
+          const rebuilt=measureBundleClosure(process.env.BASE_DIR+'/dist');
+          const candidate=measureBundleClosure(process.env.CANDIDATE_DIR+'/dist');
+          const limits=process.env.CANDIDATE_VERSION==='10.10.0' ? approved1010 : {entry:0,shell:0,dashboard:0,offlineAir:0,precache:0};
+          const sameRunner=Object.fromEntries(Object.keys(rebuilt).map(key=>[key,{baseline:rebuilt[key].gzip,candidate:candidate[key].gzip,maximum:Math.floor(rebuilt[key].gzip*(1+limits[key]/100))}]));
+          writeFileSync('test-results/performance/baseline-rebuilt.json',JSON.stringify({rebuilt,candidate,sameRunner,node:process.version},null,2));
           for(const [key,metric] of Object.entries(sameRunner))if(metric.candidate>metric.maximum)throw new Error('Same-run pinned baseline comparison failed: '+key);
           JS
           npx playwright install --with-deps chromium
+      - name: Qualify the release runner on two isolated copies of the pinned baseline
+        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/10.10-controlled-workspace'
+        run: bash scripts/run-workspace-gate.sh qualification
       - name: Paired desktop and mobile slow-network performance
-        if: steps.version.outputs.version == '10.10.0'
-        run: |
-          set -euo pipefail
-          mkdir -p test-results/performance
-          start_servers() {
-            local stage="$1"
-            (cd "$RUNNER_TEMP/madar-workspace-baseline" && exec env E2E_PORT=3981 E2E_OFFLINE_FIXTURE_READY=true DATABASE_ENGINE=sqlite node tests/e2e/server.mjs) > "test-results/performance/baseline-${stage}.log" 2>&1 &
-            baseline_pid=$!
-            env E2E_PORT=3982 E2E_OFFLINE_FIXTURE_READY=true DATABASE_ENGINE=sqlite node tests/e2e/server.mjs > "test-results/performance/candidate-${stage}.log" 2>&1 &
-            candidate_pid=$!
-            for port in 3981 3982; do
-              for attempt in $(seq 1 60); do
-                if curl --silent --fail "http://127.0.0.1:$port/api/health" >/dev/null; then break; fi
-                sleep 1
-              done
-              curl --silent --fail "http://127.0.0.1:$port/api/health" >/dev/null
-            done
-          }
-          stop_servers() {
-            kill "${baseline_pid:-}" "${candidate_pid:-}" 2>/dev/null || true
-            wait "${baseline_pid:-}" "${candidate_pid:-}" 2>/dev/null || true
-          }
-          trap stop_servers EXIT
-          npx tsx scripts/test-workspace-report-ready.ts | tee test-results/performance/report-readiness-control.log
-          start_servers readiness
-          MADAR_BENCH_BASELINE_URL=http://127.0.0.1:3981 MADAR_BENCH_URL=http://127.0.0.1:3982 npx tsx scripts/test-workspace-report-servers.ts | tee test-results/performance/report-readiness-servers.log
-          stop_servers
-          # Fresh processes and freshly seeded databases preserve the original
-          # cold-process warm-up; diagnostic traffic is outside measured runs.
-          start_servers server
-          MADAR_BENCH_BASELINE_SHA=b0031a70bf343bade20bdb3bc6a32d34ff0512c9 MADAR_BENCH_CANDIDATE_SHA="$(git rev-parse HEAD)" MADAR_BENCH_BASELINE_URL=http://127.0.0.1:3981 MADAR_BENCH_URL=http://127.0.0.1:3982 npx tsx scripts/bench-workspace-ab.ts
+        run: bash scripts/run-workspace-gate.sh comparison
       - uses: actions/upload-artifact@v7
-        if: always() && steps.version.outputs.version == '10.10.0'
+        id: archive
+        if: always()
         with:
           name: workspace-performance-evidence
           path: test-results/performance/
           if-no-files-found: error
+      - name: Require complete measurement and uploaded evidence
+        if: always()
+        env:
+          UPLOAD_STATUS: ${{ steps.archive.outcome }}
+          EVIDENCE_ID: ${{ steps.archive.outputs.artifact-id }}
+          EVIDENCE_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_MODE" == true ]]; then node scripts/workspace-evidence.mjs qualification test-results/performance/qualification; fi
+          node scripts/workspace-evidence.mjs comparison test-results/performance/comparison
+          node scripts/workspace-evidence.mjs archive
