@@ -12,7 +12,7 @@ vi.mock('node:fs/promises', async importOriginal => ({
 }));
 afterEach(() => { vi.restoreAllMocks(); });
 
-const catalog = readFileSync('tools/studio-installer/catalogs/10.11.1.json');
+const catalog = readFileSync('src/shared/studioCatalogs/10.11.1.json');
 const approved = JSON.parse(catalog.toString('utf8'));
 const base = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v';
 const archiveNames = {

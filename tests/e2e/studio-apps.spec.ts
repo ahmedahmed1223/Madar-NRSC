@@ -5,7 +5,7 @@ import { DEMO_PASSWORD, signIn } from './helpers';
 import { expectTextContrast } from './theme-contrast';
 
 const title = 'تطبيقات الاستوديو';
-const catalog = JSON.parse(readFileSync('tools/studio-installer/catalogs/10.11.1.json', 'utf8'));
+const catalog = JSON.parse(readFileSync('src/shared/studioCatalogs/10.11.1.json', 'utf8'));
 const packages = Object.fromEntries(catalog.packages.map(({app, url}) => [app, url]));
 const release = new URL('./', packages.Playout).href;
 const setup = release + 'MadarStudioSetup-Windows-x64.exe';

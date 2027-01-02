@@ -1,4 +1,4 @@
-import approved from '../../tools/studio-installer/catalogs/10.11.1.json' with { type: 'json' };
+import approved from './studioCatalogs/10.11.1.json' with { type: 'json' };
 
 // Web-only patches keep the last reviewed catalog. Never construct an
 // installer URL from the running web version or an unverified latest tag.
