@@ -135,6 +135,9 @@ export function routeToPath(s: RouteState): string {
       if (ENTITY_ID_PATTERN.test(target)) return shiftHandoverPath(target);
       return s.focusId === 'handover' ? '/roster/handover' : '/roster';
     }
+    case 'work-log':
+      // Opening the entry form is a one-shot command, not another page in browser history.
+      return s.focusId && s.focusId !== 'new' ? '/work-log/' + clean(s.focusId) : '/work-log';
     case 'work-log-settings':
       return '/settings/work-log';
     case 'settings':

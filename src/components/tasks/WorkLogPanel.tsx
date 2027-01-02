@@ -111,6 +111,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, onOpenNewHand
   const [switching, setSwitching] = useState(false);
   const [date, setDate] = useState(() => stationWall(Date.now(), zone).date);
   const [entries, setEntries] = useState<EditableEntry[]>([]);
+  const [blankQuickEntry, setBlankQuickEntry] = useState<EditableEntry>();
   const addEntryButton = useRef<HTMLButtonElement>(null);
   const entryKey = useRef(0);
   const [busy, setBusy] = useState(false);
@@ -251,7 +252,9 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, onOpenNewHand
   const beneficiary = delegated ? recipient?.employee.id : account?.id;
   const draftStatus = useFormDraft(
     'work-log:' + account?.id + ':' + beneficiary, Boolean(!reportOnly && account?.id && beneficiary && configuration),
-    { date, entries }, value => {
+    // patchEntry replaces a row on its first edit. Opening the form alone
+    // must not persist a blank entry or carry today's date into tomorrow.
+    { date, entries: entries.length === 1 && entries[0] === blankQuickEntry ? [] : entries }, value => {
       setDate(value.date);
       const restored = Array.isArray(value.entries) ? value.entries.slice(0, 50)
         .filter(entry => entry && typeof entry.templateId === 'string' && entry.values && typeof entry.values === 'object') : [];
@@ -266,12 +269,13 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, onOpenNewHand
     if (!quickEntry) return;
     setTab('primary');
     if (!data && !loadError) return;
-    if (data && !loadError && !delegated && !busy && !switching && defaultTemplateId) {
-      const key = ++entryKey.current;
-      setEntries(items => items.length ? items : [{ key, templateId: defaultTemplateId, values: {} }]);
+    if (data && !loadError && !delegated && !busy && !switching && !entries.length && defaultTemplateId) {
+      const entry = { key: ++entryKey.current, templateId: defaultTemplateId, values: {} };
+      setBlankQuickEntry(entry);
+      setEntries(items => items.length ? items : [entry]);
     }
     onOpenNewHandled?.();
-  }, [quickEntry, data, loadError, delegated, busy, switching, defaultTemplateId, onOpenNewHandled]);
+  }, [quickEntry, data, loadError, delegated, busy, switching, entries.length, defaultTemplateId, onOpenNewHandled]);
 
   async function changeBeneficiary(next?: WorkLogRecipient) {
     if (busy || switching || (next && next.id === recipient?.employee.id)) return;
