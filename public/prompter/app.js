@@ -636,12 +636,12 @@
       $("seek").value = String(progress);
     }
   }
-  function activeLine() {
+  function activeLine(layout = lines) {
     let l = 0,
-      r = lines.length - 1;
+      r = layout.length - 1;
     while (l < r) {
       const mid = Math.ceil((l + r) / 2);
-      if (lines[mid].start <= word) l = mid;
+      if (layout[mid].start <= word) l = mid;
       else r = mid - 1;
     }
     return l;
@@ -893,21 +893,33 @@
     remember({manual});
     update();
   }
-  function linePosition(delta) {
-    const pos = activeLine() + delta;
-    return pos < 0 ? 0 : lines[pos]?.start ?? count;
+  function linePosition(delta, layout = lines) {
+    const pos = activeLine(layout) + delta;
+    return pos < 0 ? 0 : layout[pos]?.start ?? count;
+  }
+  function motionCommand(action) {
+    if (action === "primary") return settings.manual ? "lineDown" : playing ? "pause" : "play";
+    if (action === "primaryRepeat") return settings.manual ? "lineDown" : null;
+    if (action === "keyUp") return settings.manual ? "lineUp" : "faster";
+    if (action === "keyDown") return settings.manual ? "lineDown" : "slower";
+    return action;
   }
   function trigger(action, value) {
-    if (!screenId) return command(action,value);
+    if (!screenId) {
+      const resolved = motionCommand(action);
+      if (resolved) command(resolved,value);
+      return;
+    }
     if (!presenterAllowed || blank || !data || clock() - lastFrame > 3600) return;
-    if (action === "lineDown" || action === "lineUp") {
-      value = linePosition(action === "lineUp" ? -1 : 1);
-      action = "seek";
+    if (["lineDown","lineUp","keyDown","keyUp","primary","primaryRepeat"].includes(action)) {
+      // The display owns wrapping, but its last frame may be one or more
+      // keystrokes behind. Only the controller knows the current position.
+      value = lines.map(({ start }) => ({ start }));
     }
     presenterPort?.postMessage({action,value,index,scriptNumber});
   }
   function primaryAction() {
-    trigger(settings.manual ? "lineDown" : playing ? "pause" : "play");
+    trigger("primary");
   }
   function command(action, value) {
     if (action === "manual" || action === "auto") return setMotion(action === "manual");
@@ -1075,7 +1087,14 @@
         if (screenPorts.get(id)!==port || !screens.has(id) || screens.get(id).closed ||
             follower() || !data || !$("presenterControl").checked || blank ||
             msg?.scriptNumber!==scriptNumber || msg.index!==index) return;
-        const {action,value}=msg;
+        const action=motionCommand(msg.action), value=msg.value;
+        if (action==="lineUp" || action==="lineDown") {
+          if (!Array.isArray(value) || !value.length || value.length>40000 || value[0]?.start!==0 ||
+              !value.every((row,i) => Number.isFinite(row?.start) && row.start<count &&
+                (i===0 || row.start>value[i-1].start))) return;
+          command("seek",linePosition(action==="lineUp" ? -1 : 1, value));
+          return;
+        }
         if (action==="seek" && Number.isFinite(value)) command("seek",value);
         if (["play","pause","prev","next","restart","faster","slower"].includes(action)) command(action);
       };
@@ -1899,18 +1918,18 @@
         return;
       }
       const act = {
-        " ": settings.manual ? "lineDown" : playing ? "pause" : "play",
+        " ": e.repeat ? "primaryRepeat" : "primary",
         ArrowRight: language === "en" ? "next" : "prev",
         ArrowLeft: language === "en" ? "prev" : "next",
-        ArrowUp: settings.manual ? "lineUp" : "faster",
-        ArrowDown: settings.manual ? "lineDown" : "slower",
+        ArrowUp: "keyUp",
+        ArrowDown: "keyDown",
         PageDown: "lineDown",
         PageUp: "lineUp",
         Home: "restart",
       }[e.key];
       if (!act) return;
       e.preventDefault();
-      if (!e.repeat || ["faster","slower","lineDown","lineUp"].includes(act)) trigger(act);
+      if (!e.repeat || ["primaryRepeat","keyUp","keyDown","lineDown","lineUp"].includes(act)) trigger(act);
     });
     const stage = $("stage");
     const perPixel = () =>

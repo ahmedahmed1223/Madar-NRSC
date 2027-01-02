@@ -44,6 +44,21 @@ test('presenter controls require a current grant, manual line movement keeps its
   await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(500);
   await display.keyboard.press('ArrowUp');
   await expect(position).toHaveValue('500');
+  // Two presenter keys can arrive in the same frame before the controller's
+  // position reaches the glass. Use this display's wrapping, not the console's.
+  const twoLines = await display.evaluate(() => {
+    const words = [...document.querySelectorAll<HTMLElement>('#paper [data-word]')];
+    const next = [...new Set(words.slice(11).filter(w => w.offsetTop > words[10].offsetTop + 2).map(w => w.offsetTop))];
+    const target = next.length >= 2 ? words.findIndex(w => w.offsetTop === next[1]) : words.length;
+    return String(Math.round(1000 * target / words.length));
+  });
+  const burst = (key: string) => display.evaluate(key => {
+    for (let i = 0; i < 2; i++) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  }, key);
+  await burst('ArrowDown');
+  await expect(position).toHaveValue(twoLines);
+  await burst('ArrowUp');
+  await expect(position).toHaveValue('500');
   await page.locator('#motion').click();
   await expect(page.locator('#motion')).toHaveText('آلي');
   await expect(page.locator('#mode')).toHaveText('متوقف');
