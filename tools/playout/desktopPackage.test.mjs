@@ -17,6 +17,9 @@ assert.equal((await read('version')).toString().trim(),'45.8.2');
 // package.ps1 pins Electron before embedding the existing window/tray icon.
 // Pin the resulting executable as well and check every image in the shell group.
 const exe = await read('MadarPlayout.exe');
+for (const text of ['Madar Playout', 'MadarPlayout.exe'])
+  assert.ok(exe.includes(Buffer.from(text + '\0', 'utf16le')), 'Missing Windows version metadata ' + text);
+assert.deepEqual(await read('resources/app/assets/playout-help.png'), await readFile(join(root, 'public/studio-help/playout.png')));
 const ico = await read('resources/app/playout.ico');
 const sizes = [16,20,24,32,40,48,64,128,256];
 assert.equal(ico.readUInt16LE(4),sizes.length);
@@ -34,7 +37,7 @@ for(const [i,size] of sizes.entries()) {
   group.writeUInt16LE(i+1,6+14*i+12);
 }
 assert.ok(exe.includes(group),'Missing Playout shell icon group');
-assert.equal(hash(exe),'64fa6e0b9651bbedf709b615982136f0a26ae3379a2ecf4a475383610e5993e9');
+assert.equal(hash(exe),'2d13b5b69f591e4bc75f52726c1d058e50074eed2d892a5707ddb3bcf9835c40');
 const setup = hash(await read('MadarSetup.exe'));
 assert.equal(setup,(await read('resources/app/setup.sha256')).toString().trim());
 assert.equal(setup,hash(await readFile(join(root,'artifacts/playout/setup/MadarSetup.exe'))));

@@ -116,6 +116,9 @@ test("a targeted rich announcement reaches its station, tracks open and acknowle
 		await expect(
 			writer.page.getByRole("region", { name: "معاينة التعميم" }),
 		).toContainText("مراجعة هذا التعميم");
+		const preview = writer.page.getByRole("region", { name: "معاينة التعميم" });
+		await expect(preview).toContainText(station.name);
+		await expect(preview).toContainText("مدة العرض");
 		await writer.page
 			.getByRole("button", { name: "نشر للجمهور المحدد" })
 			.click();

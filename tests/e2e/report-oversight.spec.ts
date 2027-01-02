@@ -61,3 +61,38 @@ test('administrator can find a supervisor, preview, restrict and suspend a repor
     await page.context().close();
   }
 });
+
+test('administrative placement is approved independently of the workstation and report delegation', async ({ browser }, info) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = admin;
+  try {
+    const snapshot = async () => (await (await page.request.get('/api/v1/data')).json()).collections.users
+      .find((r: {d: {email: string}}) => r.d.email === 'journalist@akhbar.tv');
+    const staff = await snapshot();
+    await page.goto('/users');
+    await page.getByRole('button', { name: 'التبعية الإدارية', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'التبعية الإدارية' });
+    await dialog.getByRole('combobox', { name: 'الموظف', exact: true }).selectOption(staff.id);
+    const destination = dialog.getByRole('combobox', { name: 'المحطة الإدارية' });
+    await expect(dialog.getByRole('button', { name: 'اعتماد التبعية' })).toBeDisabled();
+    await destination.selectOption('beirut');
+    await dialog.getByRole('button', { name: 'اعتماد التبعية' }).click();
+    await expect(dialog.getByText('حُفظ قرار التبعية الإدارية.')).toBeVisible();
+    for (const width of [320, 390, 768, 1366]) {
+      await page.setViewportSize({ width, height: 840 });
+      await expect(dialog).toHaveCSS('direction', 'rtl');
+      expect(await dialog.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: info.outputPath('affiliation-' + width + '.png'), animations: 'disabled' });
+    }
+    expect((await snapshot()).d.stationId).toEqual(staff.d.stationId);
+    await page.goto('/reports/management');
+    const dash = page.getByRole('region', { name: 'لوحة الإدارة والتشغيل' });
+    await dash.getByRole('combobox', { name: 'نوع تقرير الإدارة' }).selectOption('usage');
+    await dash.locator('select').filter({ has: page.locator('option[value=administrative]') }).selectOption('administrative');
+    await expect(dash.getByText('التبعية الإدارية الحالية', { exact: true }).first()).toBeVisible();
+    await expect(dash.getByRole('row').filter({ hasText: staff.d.fullName }).getByRole('cell', { name: 'بيروت', exact: true })).toBeVisible();
+    await dash.locator('summary').filter({ hasText: 'مصادر الأرقام' }).click();
+    await expect(dash.getByText(/التبعية تخص الحساب/)).toBeVisible();
+    expect(admin.errors).toEqual([]);
+  } finally { await admin.close(); }
+});

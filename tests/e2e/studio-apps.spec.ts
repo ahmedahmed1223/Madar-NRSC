@@ -111,6 +111,10 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 
           await summary.click();
           await expect(details).toHaveJSProperty('open', true);
           await expect(details.getByText(exe, { exact: true })).toBeVisible();
+          const help = details.getByRole('link', { name: /صورة توضيحية/ });
+          await expect(help).toHaveAttribute('href', '/studio-help/' + exe.slice(5, -4).toLowerCase() + '.png');
+          await expect(help).toHaveAttribute('rel', /noopener/);
+          await fits(help, viewport.width);
           await fits(summary, viewport.width);
           const link = app.locator(`a[href="${path}"]`);
           await fits(link, viewport.width);

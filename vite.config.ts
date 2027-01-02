@@ -13,6 +13,13 @@ const sharedChunk = (name: string, test: RegExp) => ({
   name, test, minShareCount: 2, includeDependenciesRecursively: false,
 });
 
+// These are grouping hints, not an allow-list. New icons are still bundled
+// with their consumers and both offline manifests follow the actual imports.
+const iconChunk = (name: string, icons: string) => ({
+  name, priority: 8, includeDependenciesRecursively: false,
+  test: new RegExp(`lucide-react/dist/esm/icons/(?:${icons.trim().split(/\s+/).join('|')})\\.mjs$`),
+});
+
 export default defineConfig(() => {
   const imports = new Map<string, readonly string[]>();
   return {
@@ -74,8 +81,30 @@ export default defineConfig(() => {
               sharedChunk('workspace-core-coowned', /\/src\/(?:shared\/focus\.ts|services\/http\.ts|services\/sharedTerminal\.ts|shared\/workspaceRecords\.ts|services\/workspaceRecords\.ts|shared\/taskLauncherSearch\.ts|services\/dataSyncOutbox\.ts|shared\/stationTime\.ts|shared\/operationalTaskMetrics\.ts|shared\/taskReportThresholds\.ts|shared\/stations\.ts|shared\/workLogPhotography\.ts|shared\/workLogTemplates\.ts|shared\/departments\.ts|shared\/moduleAccess\.ts|services\/dataStore\.ts|shared\/passwords\.ts|shared\/accountSecurity\.ts|services\/authClient\.ts|shared\/chat\.ts|shared\/roster\.ts|shared\/workFocus\.ts|shared\/productionCenter\.ts|shared\/aiAdminUsageReport\.ts|shared\/rbac\.ts|shared\/workflowAccess\.ts|shared\/assignedWork\.ts|shared\/taskWorkflow\.ts|shared\/workLogScope\.ts|shared\/commandPalette\.ts|shared\/screens\.ts|shared\/aiHumanReview\.ts|shared\/prompterCopy\.ts|shared\/newsWorkflow\.ts|shared\/labels\.ts|services\/roleUsage\.ts|shared\/trash\.ts|services\/rbacService\.ts|services\/dialogs\.ts)$/),
               sharedChunk('news-routing-coowned', /\/src\/(?:services\/workspaceAssistant\.ts|shared\/verificationLabels\.ts|shared\/proofread\.ts|components\/editor\/FieldTool\.tsx|shared\/newsRundown\.ts|services\/newsRundown\.ts|services\/newsRundownGraphics\.ts|services\/newsWorkspace\.ts|services\/router\.ts)$/),
               sharedChunk('task-board-coowned', /\/src\/(?:shared\/(?:taskWorkloadForecast|reviewDeadlines|productionWorkQueues|workload|workDateRange)|services\/(?:workTargetAccess|taskBoard))\.ts$/),
-              // Do not force all workspace icons into login or the offline-air player.
-              { name: 'workspace-icons', test: /lucide-react\/dist\/esm\/icons\/(?!(?:play|pause|chevron-left|chevron-right|lock|download|maximize-2|minimize-2|refresh-cw|house|shield-exclamation-point|copy|check|circle-question-mark|info|loader-circle|triangle-exclamation-point|mail|log-in|circle-exclamation-point|users|chevron-down|settings-2|key-round|log-out|eye|eye-off|shield-check|moon|sun|monitor|waves-horizontal)\.mjs$)/, priority: 5, includeDependenciesRecursively: false },
+              // Keep lock and the renderer shared. The login, offline player and
+              // workspace shell otherwise need different parts of Lucide.
+              iconChunk('air-icons', 'chevron-left chevron-right download maximize-2 minimize-2 pause play'),
+              iconChunk('entry-icons', `
+                check chevron-down circle-exclamation-point circle-question-mark copy eye eye-off house info
+                key-round loader-circle log-in log-out mail monitor moon refresh-cw settings-2 shield-check
+                shield-exclamation-point sun triangle-exclamation-point users waves-horizontal
+              `),
+              iconChunk('shell-icons', `
+                archive arrow-down arrow-down-narrow-wide arrow-left arrow-left-right arrow-right arrow-up
+                arrow-up-down arrow-up-left arrow-up-narrow-wide arrow-up-right at-sign bell bell-ring book-open
+                book-open-text briefcase calendar calendar-clock calendar-days calendar-range chart-column
+                chart-no-axes-column chart-no-axes-combined chevron-up circle-check clapperboard clipboard-list
+                clock cloud-download cloud-upload ellipsis external-link file-check file-pen file-search file-text
+                files film flame folder-git-2 folder-open funnel grip-horizontal grip-vertical hard-drive hash
+                heading-2 highlighter image inbox italic keyboard layout-dashboard layout-grid letter-b
+                link-horizontal list list-checks list-filter list-ordered list-video lock-open megaphone menu
+                message-square messages-square monitor-play monitor-up newspaper notebook-pen panels-top-left
+                paperclip pencil pin pin-off plus printer radio rotate-ccw rotate-ccw-clock route rss save scale
+                search send settings shapes sliders-horizontal smartphone sparkles square square-check-big
+                sticky-note target trash tv user-check user-cog video volume-2 volume-x wifi wifi-off workflow x
+                zap
+              `),
+              { name: 'workspace-icons', test: /lucide-react\/dist\/esm\/icons\/(?!lock\.mjs$)/, priority: 5, includeDependenciesRecursively: false },
               { name: 'react-icons', test: /node_modules\/(lucide-react|react)\// },
               // Keep small controls used together in one request per workspace.
               // The offline air shell and individual editor entry points remain independent.

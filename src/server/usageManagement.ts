@@ -51,6 +51,7 @@ export async function usageManagement(db:NewsroomDatabase, auth:AuthContext, que
       ...Object.keys(u.modules ?? {}).map(k=>'module-'+k),
     ];
     return {
+      administrative:query.affiliation?.(query.asOf, u.id, u.departmentId),
       id:u.id,at:u.lastActivity || '', actor:u.name,station:u.station,department:u.department,metrics:memberships,
       cells:[u.name,u.station,u.department,u.enabled ? 'مفعّل' : 'معطّل',date(u.lastLoginInPeriod),date(u.lastLoginRecorded),
         u.active7 ? 'نعم' : '—',u.active30 ? 'نعم' : '—',u.activityCount,u.activityDays,

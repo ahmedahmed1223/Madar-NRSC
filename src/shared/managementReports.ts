@@ -37,6 +37,8 @@ export interface ManagementQuery {
   unit: string;
   aiEnabled?: boolean;
   oversight?: EffectiveOversight;
+  affiliation?: (at: string, employee?: string, department?: string) => string | undefined;
+  affiliationRevision?: string;
 }
 export interface ManagementMetric {
   id: string;
@@ -53,6 +55,7 @@ export interface ManagementRow {
   actor?: string;
   station?: string;
   department?: string;
+  administrative?: string;
 }
 export interface ManagementDataset {
   metrics: ManagementMetric[];
@@ -70,7 +73,7 @@ export type Selection = Pick<
 >;
 export const sectionNames = { metrics: 'المؤشرات', trend: 'الاتجاه اليومي', ranking: 'الترتيب', records: 'السجلات' };
 export type Section = keyof typeof sectionNames;
-export type Breakdown = 'actor' | 'station' | 'department';
+export type Breakdown = 'actor' | 'station' | 'department' | 'administrative';
 export interface ReportLayout {
   title: string;
   metrics: string[];

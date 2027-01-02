@@ -1,6 +1,8 @@
 import { type Response, Router } from "express";
 import { z } from "zod";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
+import { assistantReportQuery } from "../shared/assistantReportQuery";
+import { assistantGraphicsReport } from "./assistantReports";
 import { authorizeClassifiedGatewayDraft } from "./aiGatewayDraftClassification";
 import { answerEditorialDrafts } from "./assistantEditorialDrafts";
 import { answerMadarAssistant } from "./assistantRead";
@@ -11,6 +13,7 @@ import type { SyncService } from "./sync";
 
 const requestSchema = z.strictObject({
 	question: z.string().max(160).trim().min(1),
+	screen: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/).optional(),
 	handoverId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	bulletinId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	newsId: z.string().regex(ENTITY_ID_PATTERN).optional(),
@@ -128,7 +131,7 @@ export function assistantReadRouter(
 		},
 		requireAuth,
 		limit,
-		(req, res) => {
+		async (req, res) => {
 			const auth = req.auth!;
 			const userId = req.get("X-NRCS-Assistant-Actor");
 			const dbId = req.get("X-NRCS-Assistant-Database");
@@ -161,11 +164,30 @@ export function assistantReadRouter(
 				});
 				return;
 			}
-			const data = answerMadarAssistant(db, sync, auth, request.data);
+			const report = assistantReportQuery(request.data.question);
+			const bound = report || request.data.screen;
+			if (bound && !scope) return invalidRequest(res);
+			const session = {userId: auth.user.id, sessionId: auth.sessionId};
+			const active = bound ? currentBusinessActor(db, session) : auth;
+			if (!active) return unavailableSource(res, 403);
+			let data: ReturnType<typeof answerMadarAssistant>;
+			if (report?.topic === "graphics") {
+				const cancel = new AbortController();
+				res.once("close", () => cancel.abort());
+				try {
+					data = await assistantGraphicsReport(db, active, report, cancel.signal);
+				} catch (error) {
+					if (cancel.signal.aborted) return;
+					throw error;
+				}
+				if (cancel.signal.aborted || db.dbId !== dbId) return unavailableSource(res, 403);
+			} else {
+				data = answerMadarAssistant(db, sync, active, request.data);
+			}
 			if (data.kind === "unavailable") {
 				return unavailableSource(
 					res,
-					data.intent === "my-tasks-today" ? 403 : 404,
+					data.intent === "my-tasks-today" || report ? 403 : 404,
 				);
 			}
 			res.json({ success: true, data, ...(scope ? { scope } : {}) });

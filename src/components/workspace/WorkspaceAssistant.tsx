@@ -1,5 +1,9 @@
 import { ChevronDown, CircleHelp } from "lucide-react";
 import { StationFacts, StationQuestions } from "./AssistantStationChecks";
+import { AssistantReport } from "./AssistantReport";
+import { AssistantGuide } from "./AssistantGuide";
+import { localGuideRequest, screenGuideQuestion } from "../../shared/assistantGuideIntent";
+import { personalReportQuestion, teamReportQuestion } from "../../shared/assistantReportQuery";
 import { useEffect, useId, useRef, useState } from "react";
 import { dataStore } from "../../services/dataStore";
 import { TASK_STATUS_OPTIONS } from "../../services/taskBoard";
@@ -98,6 +102,8 @@ function Facts({
 		</a>
 	);
 	switch (answer.kind) {
+		case "assistant-report":
+			return <AssistantReport answer={answer} onNavigate={onNavigate} />;
 		case "my-tasks-today":
 			return (
 				<>
@@ -445,28 +451,9 @@ function Facts({
 				</p>
 			);
 		case "guide-results":
-			return (
-				<ul className="divide-y divide-slate-200" aria-label="نتائج الدليل">
-					{answer.matches.map((source) => (
-						<li className="space-y-1 py-2 text-sm" key={source.id}>
-							{link(source.path, source.title)}
-							<p className="break-words text-slate-700">{source.text}</p>
-						</li>
-					))}
-				</ul>
-			);
 		case "guide-query-required":
-			return (
-				<p className="text-sm text-slate-700">
-					اكتب موضوعًا بعد كلمة «دليل»، مثل «دليل التحقق بخطوتين».
-				</p>
-			);
 		case "guide-no-results":
-			return (
-				<p className="text-sm text-slate-700">
-					لم أجد نتيجة في الدليل المتاح لحسابك. جرّب كلمات أبسط.
-				</p>
-			);
+			return <AssistantGuide answer={answer} onNavigate={onNavigate} />;
 		case "unsupported":
 			return (
 				<p className="text-sm text-slate-700">
@@ -575,7 +562,9 @@ export function WorkspaceAssistant({
 		try {
 			const result = await askWorkspaceAssistant(
 				trimmed,
-				{ handoverId, bulletinId, episodeId, taskId, templateId },
+				localGuideRequest(trimmed)
+					? {screen: taskId ? "tasks" : episodeId ? "episodes" : bulletinId ? "bulletins" : handoverId ? "roster" : "dashboard"}
+					: { handoverId, bulletinId, episodeId, taskId, templateId },
 				controller.signal,
 			);
 			if (!controller.signal.aborted && pendingRequest.current === controller) {
@@ -674,6 +663,10 @@ export function WorkspaceAssistant({
 							</form>
 							<StationQuestions busy={working} ask={value => void ask(value)} />
 							<div className="flex flex-wrap gap-2">
+								{!handoverId && !bulletinId && !taskId && !episodeId && <>
+									{showTaskSuggestion && <button type="button" className={secondary} disabled={working} onClick={() => void ask(personalReportQuestion)}>{personalReportQuestion}</button>}
+									{showManagementSuggestion && <button type="button" className={secondary} disabled={working} onClick={() => void ask(teamReportQuestion)}>{teamReportQuestion}</button>}
+								</>}
 								{showManagementSuggestion && !handoverId && !bulletinId && !taskId && (
 									<button type="button" className={secondary} disabled={working} onClick={() => void ask(managementWaitQuestion)}>
 										{managementWaitQuestion}
@@ -703,6 +696,7 @@ export function WorkspaceAssistant({
 								>
 									ابحث في الدليل
 								</button>
+								<button type="button" className={secondary} disabled={working} onClick={() => void ask(screenGuideQuestion)}>{screenGuideQuestion}</button>
 							</div>
 						</>
 					)}

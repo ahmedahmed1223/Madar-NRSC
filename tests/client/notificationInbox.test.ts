@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import type { AppNotification } from '../../src/types';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AppNotification, User } from '../../src/types';
+import { NotificationInbox, openNoticeSource } from '../../src/components/layout/NotificationInbox';
+import { apiService } from '../../src/services/api';
 import { groupNoticeTargets, groupNotifications, notificationInboxPath, notificationSnoozeKey, readNotificationSnoozes, SNOOZE_MS, workflowHistoryTitle } from '../../src/shared/notificationInbox';
 import { requiresNotificationAcknowledgment } from '../../src/shared/notifications';
 
@@ -9,6 +13,66 @@ const notice = (id: string, changes: Partial<AppNotification> = {}): AppNotifica
 });
 
 describe('notification inbox', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('cannot mark the entire inbox read while the detail pane replaces the list', () => {
+    vi.spyOn(apiService, 'getRoster').mockReturnValue([]);
+    const props = {
+      userId: 'a', inbox: groupNotifications([notice('ordinary')], 'a', {}, 0),
+      onMarkAllRead: vi.fn(), onMarkRead: vi.fn(), onNavigate: vi.fn(), pathFor: () => null,
+    };
+    const label = 'تحديد التنبيهات العادية كمقروءة';
+    expect(renderToStaticMarkup(createElement(NotificationInbox, props))).toContain(label);
+    expect(renderToStaticMarkup(createElement(NotificationInbox, { ...props, detail: 'تفاصيل الإشعار' }))).not.toContain(label);
+  });
+
+  it('opens the current source and marks only the recipient’s ordinary, unresolved notice read', () => {
+    vi.spyOn(apiService, 'getCurrentUser').mockReturnValue({ id: 'a' } as User);
+    const path = '/news/story';
+    const rows = [
+      notice('ordinary'), notice('urgent', { urgent: true, category: 'assignment' }),
+      notice('resolved', { resolvedAt: '2026-11-20T10:05:00Z' }), notice('read', { isRead: true }),
+      notice('broadcast', { userId: 'all' }),
+    ].map(row => ({ ...row, linkUrl: path }));
+    vi.spyOn(apiService, 'getNotifications').mockReturnValue(rows);
+    const read: string[] = [];
+    const destinations: string[] = [];
+    const actions = {
+      userId: 'a', pathFor: (row: AppNotification) => notificationInboxPath(row.linkUrl, () => true),
+      onMarkRead: (id: string) => read.push(id), onNavigate: (url: string) => destinations.push(url),
+    };
+    for (const row of rows) openNoticeSource({ ...row, urgent: false }, path, actions);
+    expect(read).toEqual(['ordinary']);
+    expect(destinations).toEqual([path, path, path, path, path]);
+  });
+
+  it('rejects deleted, redirected and inaccessible sources or a changed account before marking read', () => {
+    const account = vi.spyOn(apiService, 'getCurrentUser').mockReturnValue({ id: 'a' } as User);
+    const row = notice('ordinary', { linkUrl: '/news/story' });
+    const records = vi.spyOn(apiService, 'getNotifications').mockReturnValue([]);
+    const actions = {
+      userId: 'a', pathFor: (item: AppNotification) => item.linkUrl ?? null, onMarkRead: vi.fn(), onNavigate: vi.fn(),
+    };
+    openNoticeSource(row, '/news/story', actions);
+    records.mockReturnValue([{ ...row, linkUrl: '/news/other' }]);
+    openNoticeSource(row, '/news/story', actions);
+    records.mockReturnValue([row]);
+    openNoticeSource(row, '/news/story', { ...actions, pathFor: () => null });
+    const shared = { ...row, userId: 'all' };
+    records.mockReturnValue([shared]);
+    account.mockReturnValue({ id: 'b' } as User);
+    openNoticeSource(shared, '/news/story', actions);
+    expect(actions.onMarkRead).not.toHaveBeenCalled();
+    expect(actions.onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('counts one canonical event after reconnect, without merging distinct messages about the same target', () => {
+    const a = notice('a', { linkUrl: '/news/n1' });
+    const b = notice('b', { linkUrl: a.linkUrl });
+    const inbox = groupNotifications([a, b, { ...a }, notice('b', { userId: 'other' })], 'a', {}, 100);
+    expect(inbox.unreadCount).toBe(2);
+    expect(inbox.groups.flatMap(group => group.items)).toEqual([a, b]);
+  });
   it('combines ordinary matches in the same shift while keeping urgent matches separate', () => {
     const items = Array.from({ length: 6 }, (_, i) => notice(String(i), { title: 'متابعة — الأخبار', urgent: i === 5 }));
     const start = Date.parse(items[0].createdAt);

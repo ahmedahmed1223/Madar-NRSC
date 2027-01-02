@@ -8,7 +8,12 @@ import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
-import { askWorkspaceAssistant, type WorkspaceAnswer } from '../../services/workspaceAssistant';
+import { askWorkspaceAssistant, observeWorkspaceAssistantInvalidation, workspaceAssistantFailure, type WorkspaceAnswer } from '../../services/workspaceAssistant';
+import { dataStore } from '../../services/dataStore';
+import { AssistantReport } from '../workspace/AssistantReport';
+import { AssistantGuide, isGuideAnswer } from '../workspace/AssistantGuide';
+import { localGuideRequest, screenGuideQuestion } from '../../shared/assistantGuideIntent';
+import { personalReportQuestion } from '../../shared/assistantReportQuery';
 import { StationFacts, StationQuestions } from '../workspace/AssistantStationChecks';
 import { workspacePreferenceSuggestion } from '../../shared/aiWorkspaceMemory';
 import { asksForLiveWeb, declinesWebSearch } from '../../shared/aiWebIntent';
@@ -199,7 +204,16 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     quickCheckAbort.current?.abort();
     setAttachActiveRecord(false);
     setQuickCheckResult(null);
-  }, [activeRecord?.kind, activeRecord?.id, userId, databaseId, freeMode, isTemporary, projectOpen, capabilities.evidence]);
+  }, [activeRecord?.kind, activeRecord?.id, userId, databaseId, freeMode, isTemporary, projectOpen, capabilities.evidence, thread?.id, projectThread?.id, presentation, screen]);
+  useEffect(() => {
+    const clear = () => {
+      quickCheckAbort.current?.abort();
+      setQuickCheckResult(null);
+    };
+    const stop = observeWorkspaceAssistantInvalidation(listener => dataStore.subscribe(listener), clear);
+    window.addEventListener('offline', clear);
+    return () => { stop(); window.removeEventListener('offline', clear); };
+  }, []);
   useEffect(() => { setUseTools(false); }, [freeMode, isTemporary, projectOpen, capabilities.agents, capabilities.evidence]);
   const [consent, setConsent] = useState<{ key: string; history: boolean; instructions: boolean } | null>(null);
   const canInclude = !!remote && generation.availability.remoteContext;
@@ -439,10 +453,16 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     setQuickCheckResult(null);
     setQuickCheckBusy(true);
     try {
-      const answer = await askWorkspaceAssistant(question, ctx, controller.signal);
-      if (!controller.signal.aborted) setQuickCheckResult({ label, answer });
-    } catch {
-      if (!controller.signal.aborted) notify({ type: 'warning', message: 'تعذّر تنفيذ الفحص السريع الآن.' });
+      const answer = await askWorkspaceAssistant(question, localGuideRequest(question) ? {screen} : ctx, controller.signal);
+      if (controller.signal.aborted) return false;
+      setQuickCheckResult({ label, answer });
+      return true;
+    } catch (error) {
+      const failure = workspaceAssistantFailure(error);
+      if (!controller.signal.aborted) notify({ type: 'warning', message: failure === 'forbidden'
+        ? 'المصدر أو النطاق غير متاح لحسابك.' : failure === 'disabled'
+          ? 'مساعد مساحة العمل غير مفعّل.' : 'تعذّر تنفيذ الفحص السريع الآن.' });
+      return false;
     } finally {
       if (quickCheckAbort.current === controller) {
         quickCheckAbort.current = null;
@@ -451,6 +471,18 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     }
   };
 
+  const runReport = (question: string) => runQuickCheck('تقرير محلي', question);
+  const revealReport = useCallback((node: HTMLDivElement | null) => { node?.scrollIntoView({block: 'nearest'}); }, []);
+  const openSource = (path: string) => { onNavigate(path); setPresentation('quick'); };
+  const localAnswer = quickCheckResult && (quickCheckResult.answer.kind === 'assistant-report' || isGuideAnswer(quickCheckResult.answer))
+    ? quickCheckResult.answer : null;
+  const reportNode = quickCheckBusy ? <p role="status">جارٍ التحقق من المصدر…</p> :
+    localAnswer && <div role="status" className="min-w-0 rounded-lg border border-current/20 p-3"
+      ref={revealReport}>
+      <button type="button" className="float-end min-h-8 px-2" aria-label="إغلاق الإجابة" onClick={() => setQuickCheckResult(null)}>×</button>
+      {isGuideAnswer(localAnswer) ? <AssistantGuide answer={localAnswer} onNavigate={openSource} /> :
+        <AssistantReport answer={localAnswer} onNavigate={openSource} />}
+    </div>;
   const quickChecksNode = <div className="mb-1.5 space-y-1.5 text-xs">
     <div className="flex flex-wrap items-center gap-1.5">
       {activeRecord && !isTemporary && capabilities.evidence && (
@@ -474,6 +506,10 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
         onClick={() => void runQuickCheck('مهامي اليوم', 'مهامي اليوم')}>
         مهامي اليوم
       </button>
+      <button type="button" disabled={quickCheckBusy} className="min-h-8 rounded-lg border border-slate-300 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-50"
+        onClick={() => void runReport(personalReportQuestion)}>{personalReportQuestion}</button>
+      <button type="button" disabled={quickCheckBusy} className="min-h-8 rounded-lg border border-slate-300 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-50"
+        onClick={() => void runReport(screenGuideQuestion)}>{screenGuideQuestion}</button>
       {activeRecord?.kind === 'bulletin' && (
         <button type="button" disabled={quickCheckBusy} className="min-h-8 rounded-lg border border-slate-300 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-50"
           onClick={() => void runQuickCheck('جاهزية النشرة', 'ما الذي ينقص هذه النشرة؟', { bulletinId: activeRecord.id })}>
@@ -491,7 +527,7 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       <summary className="cursor-pointer py-1 font-semibold">اسأل أرشيف الأخبار واستعلم عن المحطة</summary>
       <StationQuestions busy={quickCheckBusy} ask={question => void runQuickCheck(question, question)} />
     </details>}
-    {quickCheckResult && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-800">
+    {quickCheckResult && !localAnswer && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-800">
       <div className="flex items-center justify-between gap-2 font-semibold">
         <span>{quickCheckResult.label}</span>
         <button type="button" className="text-slate-500 hover:text-slate-800" aria-label="إغلاق الفحص السريع" onClick={() => setQuickCheckResult(null)}>×</button>
@@ -919,12 +955,14 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
       onRetryHistory={refreshHistory}
       stylebook={apiService.getSettings().editorialPublishing?.stylebook}
       quickChecks={!freeMode && !projectOpen ? quickChecksNode : undefined}
+      onReport={runReport} report={projectOpen ? undefined : reportNode}
       bridgePrompt={!projectOpen ? bridgePrompt : undefined}
       onBridgePromptApplied={() => setBridgePrompt(null)}
     />
     {project && <AiWorkspaceDock key={project.id}
       userId={userId} dbScope={entryScope} preferenceScope={databaseId} presentation={presentation}
       projectId={project.id} projectTitle={project.title} suggestionDomain={domain} availableAreas={['chat', 'projects']}
+      onReport={runReport} report={projectOpen ? reportNode : undefined}
       context={contextTitle ? { label: contextTitle, starter } : undefined}
       area="chat" onAreaChange={next => { if (next === 'projects') { setProjectOpen(false); setArea('projects'); } }}
       onPresentationChange={setPresentation} onHide={() => setPresentation('quick')}

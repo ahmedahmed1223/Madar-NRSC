@@ -98,6 +98,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   actions?: ReactNode;
 }) {
   const [period, setPeriod] = useState<Period>('week');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [source, setSource] = useState<Kind | ''>('');
   const [status, setStatus] = useState<Status | ''>('');
   const [photographyOnly, setPhotographyOnly] = useState(false);
@@ -229,6 +230,12 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         </button>}
       </div>
       {!initialEntryId && <>
+      {reportRange && <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}
+        className={button + ' text-start lg:hidden wrap-anywhere'}>
+        {filtersOpen ? 'طي التصفية' : 'البحث والتصفية'} · {[query, source && WORK_LOG_ROW_LABELS[source], status && statuses[status].label,
+          time.timeFrom, time.timeTo, photographyOnly && 'التصوير', Object.values(groupsFilter).some(Boolean) && 'نطاق مخصّص'].filter(Boolean).join(' · ') || 'كل الإنجازات'}
+      </button>}
+      <div className={!reportRange ? 'contents' : !filtersOpen ? 'hidden lg:grid lg:grid-cols-2 gap-2' : 'grid gap-2 lg:grid-cols-2'}>
       <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)]">
         <label className="grid min-w-0 gap-1 text-xs font-semibold">البحث في سجل العمل
           <span className="relative block min-w-0">
@@ -285,7 +292,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
           </select>
         </label>
       </div>
-      <details className="min-w-0 rounded-lg border border-slate-200 bg-slate-50">
+      <details className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 lg:col-span-full">
         <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-sm font-semibold text-slate-800">
           <SlidersHorizontal size={16} aria-hidden="true" />تصفية إضافية
           {(() => {
@@ -330,6 +337,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
       {(query || sort !== 'recent' || period !== 'week' || source || status || photographyOnly || time.timeFrom || time.timeTo ||
         Object.values(groupsFilter).some(Boolean)) &&
         <button type="button" className={button + ' justify-self-start'} onClick={() => resetFilters()}>مسح التصفية</button>}
+      </div>
       {invalidRange && <p role="alert" className="text-xs font-semibold text-rose-700">يجب أن تسبق البداية نهاية النطاق.</p>}
       </>}
     </header>
@@ -441,7 +449,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
       <button type="button" className={button} onClick={() => { setResult(undefined); setRetry(value => value + 1); }}>إعادة المحاولة</button>
     </div> : !invalidRange && (canQuery && !current
       ? <SkeletonRows showLabel className="border-t border-slate-200 p-4" label="جارٍ تحميل سجل العمل…" />
-      : <p role="status" className="border-t border-slate-200 px-4 py-6 text-sm text-slate-700">
+      : <p role="status" className="border-t border-slate-200 px-4 py-3 text-sm text-slate-700">
         {!canQuery ? 'اختر موظفًا لعرض سجل إنجازاته.' : initialEntryId ? 'الإنجاز المطلوب غير متاح ضمن نطاق صلاحياتك.' : 'لا توجد أعمال تطابق الفترة أو عوامل التصفية المحددة.'}
       </p>)}
     {pageData && <WorkLogPagination pagination={pageData.pagination} busy={!current} onChange={changePage} />}

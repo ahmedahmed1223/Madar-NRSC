@@ -6,6 +6,7 @@ import { SortTh, sortList, usePersistentSort } from '../components/common/SortHe
 const USER_SORT_KEYS = ['name', 'role', 'department', 'status', 'lastLogin'] as const;
 type UserSortKey = (typeof USER_SORT_KEYS)[number];
 const VIEW_KEY = 'nrcs-users-view';
+const AdministrativeAffiliationDialog = React.lazy(() => import('../components/users/AdministrativeAffiliationDialog'));
 const ReportOversightDialog = React.lazy(() => import('../components/users/ReportOversightDialog').then(m => ({ default: m.ReportOversightDialog })));
 const ICON_BTN = 'min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center bg-white rounded-lg border border-slate-200 transition-colors';
 import { Avatar } from '../components/common/Avatar';
@@ -111,6 +112,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
 
   // Modals
   const [securityUser, setSecurityUser] = useState<User>();
+  const [affiliations, openAffiliations] = useState(false);
   const [oversightUser, setOversightUser] = useState<User | null>();
   const [securityPolicyOpen, setSecurityPolicyOpen] = useState(false);
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
@@ -127,6 +129,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
   const canEditProfile = can('users.edit_profile');
   const canManageRoles = can('users.manage_roles_permissions');
   const canDelegate = isSuper && canManageRoles;
+  const canApproveAffiliation = canDelegate && can('users.view') && can('system.settings');
   const oversightButton = (user: User) => canDelegate && user.role !== 'SUPER_ADMIN' && (
     <button type="button" onClick={() => setOversightUser(user)}
       className={ICON_BTN + ' text-slate-600 hover:bg-blue-50 hover:text-blue-700'}
@@ -408,6 +411,9 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
         </div>
 
         {activeTab !== 'SESSIONS' && <div className="workspace-actions flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:justify-center max-sm:[&>button]:px-1 max-sm:[&_svg]:shrink-0">
+          {canApproveAffiliation && <button type="button" aria-haspopup="dialog"
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50"
+            onClick={() => openAffiliations(true)}>التبعية الإدارية</button>}
           {canDelegate && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50"
             onClick={() => setOversightUser(null)}>
             <Network className="size-4" aria-hidden />الإشراف الوظيفي
@@ -995,6 +1001,9 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
       </div>}
 
       {/* MODALS */}
+      {canApproveAffiliation && affiliations && <React.Suspense fallback={<p role="status">جارٍ تحميل التبعية الإدارية…</p>}>
+        <AdministrativeAffiliationDialog users={users} onClose={() => openAffiliations(false)} />
+      </React.Suspense>}
       {!isUserModalOpen && oversightDialog}
       {securityPolicyOpen && <AccountSecuritySettings onClose={() => setSecurityPolicyOpen(false)} />}
       {securityUser && <UserSecurityDialog key={securityUser.id} user={securityUser} onClose={() => setSecurityUser(undefined)} />}

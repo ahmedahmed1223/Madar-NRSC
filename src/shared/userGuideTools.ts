@@ -23,7 +23,7 @@ export const GUIDE_ENTRIES: { chapter: GuideChapter; entry: GuideEntry }[] = GUI
 const ENTRY_BY_ID = new Map(GUIDE_ENTRIES.map((x) => [x.entry.id, x]));
 
 /** The date is the reviewed content revision, not the time a user opens the guide. */
-const GUIDE_CONTENT_DATE = '2026-12-31';
+const GUIDE_CONTENT_DATE = '2027-01-01';
 const GUIDE_CONTENT_REVISION = guideLabel({ title: GUIDE_TITLE, parts: GUIDE_PARTS, chapters: GUIDE_CHAPTERS, figures: GUIDE_FIGURES });
 
 /** Shared by the on-screen guide, Markdown and generated PDF. Not a signature. */

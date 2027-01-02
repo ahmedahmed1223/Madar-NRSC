@@ -354,7 +354,12 @@ test('authorized Work Log registry and analytical filters are searchable without
     const { user } = await (await staff.page.request.get('/api/v1/auth/me')).json();
     const employeeFragment = user.fullName.split(' ')[0].slice(0, -1);
     await page.setViewportSize({ width: 390, height: 844 });
+    const mobileFilters = page.getByRole('button', { name: /^البحث والتصفية/ });
+    await expect(mobileFilters).toHaveAttribute('aria-expanded', 'false');
+    await mobileFilters.click();
+    await expect(page.getByRole('button', { name: /^طي التصفية/ })).toHaveAttribute('aria-expanded', 'true');
     const additional = page.locator('details').filter({ has: page.getByText(/^تصفية إضافية/) });
+    await expect(additional).toBeVisible();
     await additional.getByText('تصفية إضافية', { exact: true }).click();
     const rowEmployee = additional.getByRole('combobox', { name: 'الموظف', exact: true });
     const rowDepartmentSearch = additional.getByRole('searchbox', { name: 'بحث: القسم', exact: true });

@@ -125,6 +125,11 @@ test('mobile messaging organizes a conversation privately and searches its share
     const composer = thread.getByLabel('نص الرسالة', { exact: true });
     const bottomBar = page.getByRole('navigation', { name: 'التنقل السفلي السريع' });
     await expect.poll(async () => (await composer.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(135);
+    await thread.getByLabel('مرفقات الرسالة', { exact: true }).click();
+    await thread.getByRole('button', { name: 'إدراج رمز تعبيري' }).click();
+    await expect(thread.getByRole('searchbox', { name: 'بحث عن رمز تعبيري' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(composer).toBeFocused();
     await expect.poll(async () => (await composer.locator("xpath=ancestor::form").boundingBox())?.height ?? Infinity).toBeLessThanOrEqual(82);
     await expect.poll(async () => {
       const urgent = await thread.getByLabel(/رسالة عاجلة/).boundingBox();

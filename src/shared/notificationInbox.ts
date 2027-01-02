@@ -34,12 +34,20 @@ export function readNotificationSnoozes(storage: Pick<Storage, 'getItem'>, userI
 export const isNotificationSnoozed = (notice: AppNotification, snoozes: NotificationSnoozes, now: number) =>
   !notice.resolvedAt && !notice.urgent && snoozes[notice.id] > now;
 
+export function personalNotifications(notices: AppNotification[], userId: string) {
+  const mine = new Map<string, AppNotification>();
+  for (const notice of notices) {
+    if (notice.userId === userId || notice.userId === 'all') mine.set(notice.id, notice);
+  }
+  return [...mine.values()];
+}
+
 export function groupNotifications(notices: AppNotification[], userId: string, snoozes: NotificationSnoozes, now: number) {
   const grouped = new Map<GroupId, AppNotification[]>();
   const snoozed: AppNotification[] = [];
   let unreadCount = 0;
   let unreadUrgent = false;
-  const mine = notices.filter((n) => n.userId === userId || n.userId === 'all').sort((a, b) =>
+  const mine = personalNotifications(notices, userId).sort((a, b) =>
     Number(a.isRead) - Number(b.isRead) || (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || a.id.localeCompare(b.id)
   );
 

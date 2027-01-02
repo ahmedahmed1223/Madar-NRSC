@@ -68,9 +68,21 @@ foreach ($name in $files) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $nam
 if (-not ('MadarPlayout.DesktopIcon' -as [type])) {
   Add-Type -Path (Join-Path $PSScriptRoot 'desktopIcon.cs')
 }
-[MadarPlayout.DesktopIcon]::Embed((Join-Path $output 'MadarPlayout.exe'), (Join-Path $app 'playout.ico'))
+$rc = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10\bin\10.0.26100.0\x64\rc.exe'
+if (!(Test-Path -LiteralPath $rc -PathType Leaf)) { throw 'Install Windows SDK 10.0.26100.0 to compile Playout resources' }
+$res = Join-Path (Split-Path -Parent $output) ('playout-' + [guid]::NewGuid().ToString('N') + '.res')
+& $rc /nologo /fo $res (Join-Path $PSScriptRoot 'desktopVersion.rc')
+if ($LASTEXITCODE -ne 0) { throw 'Cannot compile Playout version information' }
+$binary = Join-Path $output 'MadarPlayout.exe'
+[MadarPlayout.DesktopIcon]::Embed($binary, (Join-Path $app 'playout.ico'), $res)
+$info = (Get-Item -LiteralPath $binary).VersionInfo
+if ($info.ProductName -cne 'Madar Playout' -or $info.FileDescription -cne 'Madar Playout' -or
+    $info.OriginalFilename -cne 'MadarPlayout.exe' -or $info.FileVersion -ne '45.8.2') {
+    throw 'Incorrect Windows Playout identity'
+}
 $manifest = @{name='madar-playout';productName='Madar Playout';version=$Version;main='main.mjs';private=$true}
 Set-Content -LiteralPath (Join-Path $app 'package.json') -Encoding Ascii -Value ($manifest | ConvertTo-Json -Compress)
+Copy-Item -LiteralPath (Join-Path $repo 'public/studio-help/playout.png') -Destination (Join-Path $assets 'playout-help.png')
 $fonts = Join-Path $repo 'node_modules/@fontsource/ibm-plex-sans-arabic'
 foreach ($weight in @(400,600)) {
   Copy-Item -LiteralPath (Join-Path $fonts "files/ibm-plex-sans-arabic-arabic-$weight-normal.woff2") -Destination (Join-Path $assets "ibm-$weight.woff2")

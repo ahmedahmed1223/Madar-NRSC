@@ -1,7 +1,9 @@
 import type { Plugin } from 'vite';
 import { packArabicLiteral, unpackArabicLiteral } from './arabicLiterals.ts';
+import { packClassList, staticClassList } from './staticClassList.ts';
 
 const binding = '__madarStaticLabel';
+const classBinding = '__madarStaticClass';
 const arabic = /[\u0621-\u064a]/;
 // Login and offline air controls start independently. Release verification
 // also reads the sidebar version and release titles directly from the JS.
@@ -13,7 +15,7 @@ const syntax = new Set([
   'ExportNamedDeclaration', 'ExportAllDeclaration', 'ExportSpecifier',
 ]);
 
-/** Compact static Arabic display copy after TSX compilation, before hashing.
+/** Compact static Arabic display copy and utility classes after TSX compilation, before hashing.
  * Keep dynamic data, template literals, module syntax and property names intact.
  * Never interpret a string as code. The application still ships ordinary ESM.
  */
@@ -23,8 +25,9 @@ export function compactArabicCopy(): Plugin {
     apply: 'build',
     enforce: 'post',
     transform(code, id) {
+      const classes = /\/src\/(components|views)\/.*\.tsx$/.test(id) && code.includes('className');
       if ((!/\/src\/(content|components|views)\/.*\.tsx?$/.test(id) && !labelSource.test(id)) ||
-          shell.test(id) || code.includes(binding) || !arabic.test(code)) return;
+          shell.test(id) || code.includes(binding) || code.includes(classBinding) || (!classes && !arabic.test(code))) return;
       const releaseNotes = id.endsWith('/src/content/whatsNew.ts');
       const ast = this.parse(code);
       // The release check reads only the first release title verbatim.
@@ -44,7 +47,9 @@ export function compactArabicCopy(): Plugin {
         }
       }
       const edits: { start: number; end: number; replacement: string }[] = [];
-      function visit(value: unknown, parent = '') {
+      let hasClasses = false;
+      let hasLabels = false;
+      function visit(value: unknown, parent = '', classValue = false) {
         if (!value || typeof value !== 'object') return;
         if (Array.isArray(value)) {
           for (const child of value) visit(child, parent);
@@ -59,20 +64,28 @@ export function compactArabicCopy(): Plugin {
         }
         if (value.type === 'Literal') {
           if (syntax.has(parent) || !('value' in value) || typeof value.value !== 'string' ||
-              value.value.length < 6 || !arabic.test(value.value)) return;
-          const packed = packArabicLiteral(value.value);
-          if (unpackArabicLiteral(packed) !== value.value) throw new Error('Arabic label round-trip failed');
+              value.value.length < 6 || (!classValue && !arabic.test(value.value))) return;
+          const packed = classValue ? packClassList(value.value) : packArabicLiteral(value.value);
+          if (classValue && packed.length + 5 >= value.value.length) return;
+          if ((classValue ? staticClassList : unpackArabicLiteral)(packed) !== value.value) throw new Error('Static copy round-trip failed');
           if (!('start' in value) || typeof value.start !== 'number' ||
-              !('end' in value) || typeof value.end !== 'number') throw new Error('Missing Arabic text range');
+              !('end' in value) || typeof value.end !== 'number') throw new Error('Missing static text range');
           const { start, end } = value;
-          edits.push({start, end, replacement: `/* @__PURE__ */ ${binding}(${JSON.stringify(packed)})`});
+          hasClasses ||= classValue;
+          hasLabels ||= !classValue;
+          edits.push({start, end, replacement: `/* @__PURE__ */ ${classValue ? classBinding : binding}(${JSON.stringify(packed)})`});
           return;
         }
-        for (const [key, child] of Object.entries(value)) if (key !== 'key') visit(child, value.type);
+        const classProp = classes && value.type === 'Property' && 'key' in value && 'computed' in value &&
+          !value.computed && value.key && typeof value.key === 'object' &&
+          (('name' in value.key && value.key.name === 'className') || ('value' in value.key && value.key.value === 'className'));
+        for (const [key, child] of Object.entries(value)) if (key !== 'key') visit(child, value.type, !!classProp && key === 'value');
       }
       visit(ast);
       if (!edits.length) return;
-      const parts = [`import {staticArabicLabel as ${binding}} from '/src/build/arabicLiterals.ts';\n`];
+      const parts: string[] = [];
+      if (hasLabels) parts.push(`import {staticArabicLabel as ${binding}} from '/src/build/arabicLiterals.ts';\n`);
+      if (hasClasses) parts.push(`import {staticClassList as ${classBinding}} from '/src/build/staticClassList.ts';\n`);
       let offset = 0;
       for (const { start, end, replacement } of edits.sort((a, b) => a.start - b.start)) {
         if (start < offset) throw new Error('Overlapping Arabic text literals');

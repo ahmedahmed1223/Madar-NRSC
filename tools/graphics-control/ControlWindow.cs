@@ -180,6 +180,13 @@ namespace MadarGraphics
             devicePath = path;
             options=settings;
             BuildLayout();
+            MadarStudioSync.StudioHelp.Attach(this, () => Ui.English,
+                "افتح ملف مدار واختر القصة ثم الطبقة. راجع النص في المعاينة وتحقق من مكان العرض قبل الدخول.\r\n" +
+                "يغيّر Ctrl مع السهم لأعلى أو لأسفل ترتيب العنصر. يوقف Esc العرض الجاري.\r\n" +
+                "قد تبقى النافذة في شريط المهام عند إغلاقها. اختر إنهاء الكنترول من أيقونته بعد إيقاف المخارج.",
+                "Open a Madar file. Select a story and a layer. Check the preview and destination before TAKE.\r\n" +
+                "Ctrl + Up or Down reorders a cue. Esc stops active playback.\r\n" +
+                "Close may hide the controls. Stop outputs before choosing Exit from the tray.");
             SetupOperator();
             SetupModes();
             SetupStudio();

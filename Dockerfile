@@ -4,21 +4,23 @@
 FROM debian:trixie-slim AS graphics-control
 RUN apt-get update && apt-get install -y --no-install-recommends mono-mcs libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil libmono-system-drawing4.0-cil libmono-system-security4.0-cil
 WORKDIR /player
-COPY tools/studio-sync/StudioLink.cs ./
+COPY tools/studio-sync/StudioLink.cs tools/studio-sync/StudioHelp.cs ./
+COPY public/studio-help/graphics.png ./StudioHelp.png
 COPY tools/graphics-control/*.cs ./
 COPY tools/graphics-control/MadarGraphics.ico ./
-RUN mcs -langversion:5 -target:winexe -win32icon:MadarGraphics.ico -optimize+ -out:MadarGraphics.exe -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions -r:System.Security *.cs
+RUN mcs -langversion:5 -target:winexe -win32icon:MadarGraphics.ico -optimize+ -out:MadarGraphics.exe -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions -r:System.Security -resource:StudioHelp.png,StudioHelp.png *.cs
 
 # Reuse the Mono toolchain. The reader has its own shell and browser icons.
 FROM graphics-control AS prompter-control
 WORKDIR /prompter
-COPY tools/studio-sync/StudioLink.cs ./
+COPY tools/studio-sync/StudioLink.cs tools/studio-sync/StudioHelp.cs ./
+COPY public/studio-help/prompter.png ./StudioHelp.png
 COPY tools/graphics-control/MadarInstall.cs tools/graphics-control/MadarStudioDevice.cs ./
 COPY tools/prompter-control/*.cs tools/prompter-control/MadarPrompter.ico ./
 COPY public/prompter/index.html public/prompter/app.css public/prompter/app.js public/prompter/prompter.svg ./
 RUN mcs -langversion:5 -target:winexe -win32icon:MadarPrompter.ico -optimize+ -out:MadarPrompter.exe -r:System.Security \
     -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions \
-    -resource:index.html,index.html -resource:app.css,app.css -resource:app.js,app.js -resource:prompter.svg,prompter.svg *.cs
+    -resource:StudioHelp.png,StudioHelp.png -resource:index.html,index.html -resource:app.css,app.css -resource:app.js,app.js -resource:prompter.svg,prompter.svg *.cs
 
 # ---- Build: compile the SPA and bundle the server --------------------------
 FROM node:26.13.1-trixie-slim AS build
@@ -43,6 +45,11 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=graphics-control /player/MadarGraphics.exe ./dist/downloads/MadarGraphics.exe
 COPY --from=prompter-control /prompter/MadarPrompter.exe ./dist/downloads/MadarPrompter.exe
+# Validate the actual programs against the same guide images served by the site.
+RUN node -e 'const read = require("node:fs").readFileSync; for (const app of ["Graphics","Prompter"]) { \
+  const image = read("dist/studio-help/"+app.toLowerCase()+".png"); \
+  const exe = read("dist/downloads/Madar"+app+".exe"); \
+  if (!image.length || !exe.includes(image)) throw Error(app+" offline help mismatch"); }'
 COPY --from=build /app/dist-server ./dist-server
 # «جسر مدار», downloaded from the storage settings and run on a computer inside the station's network.
 COPY --from=build /app/bridge ./bridge

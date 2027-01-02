@@ -46,7 +46,7 @@ function readPresets(key: string): Preset[] {
 		return [];
 	}
 }
-export function OperationalReports(selection: TaskReportSelection) {
+export function OperationalReports({ deferDisplay, ...selection }: TaskReportSelection & { deferDisplay: boolean }) {
 	const revision = useLiveData(
 		["tasks", "productionCards", "settings", "users", "roles"],
 		30_000,
@@ -56,6 +56,7 @@ export function OperationalReports(selection: TaskReportSelection) {
 	const departments = departmentsOf(settings);
 	const canTasks = RbacService.canOpenScreen(user, "tasks");
 	const canCards = RbacService.canOpenScreen(user, "cards");
+	const allowed = canTasks || canCards;
 	const storageKey = `madar:operational-report-presets:${user.id}`;
 	const [filters, setFilters] = useState<Filters>(initial);
 	const [presets, setPresets] = useState<Preset[]>(() =>
@@ -74,6 +75,7 @@ export function OperationalReports(selection: TaskReportSelection) {
 	}>();
 	const [loading, setLoading] = useState(true);
 	useEffect(() => {
+		if (!allowed) return;
 		const controller = new AbortController();
 		setLoading(true);
 		void apiFetch<{
@@ -101,8 +103,8 @@ export function OperationalReports(selection: TaskReportSelection) {
 				if (!controller.signal.aborted) setLoading(false);
 			});
 		return () => controller.abort();
-	}, [query, revision]);
-	if (!canTasks && !canCards) return null;
+	}, [query, revision, allowed]);
+	if (!allowed || deferDisplay) return null;
 	const stations = stationsOf(settings);
 	const scope = stationScope(stations, user, stationGroupsOf(settings));
 	const taskStations = RbacService.hasPermission(user, "system.settings")

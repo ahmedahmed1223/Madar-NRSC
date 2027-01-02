@@ -3,6 +3,8 @@ import {
 	assistantSourceInstant,
 } from "../shared/assistantSourceTime";
 import { taskAssignedTo } from "../shared/assignedWork";
+import { assistantReportQuery } from "../shared/assistantReportQuery";
+import { assistantReport } from "./assistantReports";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
 import { stationTimeZone } from "../shared/dates";
 import { stationWall } from "../shared/stationTime";
@@ -236,6 +238,7 @@ export function answerMadarAssistant(
 	auth: AuthContext,
 	input: {
 		question: unknown;
+		screen?: unknown;
 		handoverId?: unknown;
 		taskId?: unknown;
 		templateId?: unknown;
@@ -277,12 +280,14 @@ export function answerMadarAssistant(
 		case "episode-plan":
 			return answerAssistantEpisodePlan(db, sync, auth, input.episodeId);
 		default: {
+			const report = assistantReportQuery(input.question);
+			if (report) return assistantReport(db, auth, report, now);
 			const stationAnswer = assistantStationQuestion(db, sync, auth, input.question, now);
 			if (stationAnswer) return stationAnswer;
 			const guideQuery = assistantGuideQuery(input.question);
 			return guideQuery === undefined
 				? { kind: "unsupported" as const }
-				: answerAssistantGuide(auth, guideQuery);
+				: answerAssistantGuide(db, auth, guideQuery, input.screen);
 		}
 	}
 }

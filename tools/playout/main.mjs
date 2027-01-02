@@ -55,6 +55,7 @@ const local = new Map(
     'output.mjs',
     'output.css',
     'output-stream.mjs',
+    'assets/playout-help.png',
     'assets/ibm-400.woff2',
     'assets/ibm-600.woff2',
   ].map((name) => [origin + name, name]),
@@ -65,6 +66,7 @@ const mime = {
   '.css': 'text/css; charset=utf-8',
   '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
+  '.png': 'image/png',
 };
 const csp =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
@@ -684,6 +686,7 @@ async function start() {
   });
   handle('schedule', (payload) => (payload === undefined ? scheduler.snapshot() : scheduler.configure(payload)));
   handle('training', () => training);
+  handle('app-version', () => app.getVersion());
   handle('studio-sync', studio.request);
   handle('layouts', async value => {
     if (value === undefined) return layouts;

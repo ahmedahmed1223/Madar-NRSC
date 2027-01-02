@@ -21,7 +21,7 @@ const panel='min-w-0 rounded-xl border border-slate-200 bg-white p-4';
 const today=()=>new Date().toISOString().slice(0,10);
 type Choice=readonly [string,string];
 function ProjectSelect({label,value,options,onChange,empty,required=false}:{label:string;value:string;options:readonly Choice[];onChange:(value:string)=>void;empty?:string;required?:boolean}){
- return <label className="grid gap-1 text-sm">{label}<select required={required} className={field} value={value} onChange={e=>onChange(e.target.value)}>{empty!==undefined&&<option value="">{empty}</option>}{options.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>;
+ return <label className="grid min-w-0 gap-1 text-sm">{label}<select required={required} className={field} value={value} onChange={e=>onChange(e.target.value)}>{empty!==undefined&&<option value="">{empty}</option>}{options.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>;
 }
 const optionsOf=(items:readonly {id:string;name:string}[]|undefined):Choice[]=>items?.map(i=>[i.id,i.name])??[];
 type Mode='overview'|'board'|'list'|'timeline'|'calendar'|'links';
@@ -31,6 +31,7 @@ export function WorkProjectsView({currentUser,projectId,onNavigate,onSaveTask}:P
  const actor=currentUser.id,authority=useSyncExternalStore(subscribe,()=>dataStore.foregroundScope(actor),()=>null);
  const [page,setPageSnapshot]=useState<Snapshot<ProjectPage>>(),[detail,setDetailSnapshot]=useState<Snapshot<ProjectDetail>>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [reload,setReload]=useState(0),[station,setStation]=useState(''),[department,setDepartment]=useState(''),[status,setStatus]=useState(''),[q,setQ]=useState('');
+ const [search,setSearch]=useState('');
  const [draft,setDraft]=useState<ProjectDraft>(),[mode,setMode]=useState<Mode>('overview'),[refQuery,setRefQuery]=useState(''),[choices,setChoices]=useState<{ref:ProjectRef;title:string}[]>([]);
  const [linkKind,setLinkKind]=useState<ProjectRef['kind']>('tasks'),[choice,setChoice]=useState(''),[choiceMore,setChoiceMore]=useState('');
  const idempotency=useRef('');
@@ -124,9 +125,7 @@ export function WorkProjectsView({currentUser,projectId,onNavigate,onSaveTask}:P
  },[mode,current]);
  return <div dir="rtl" className="space-y-4">
   <header className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">
-   <p className="text-xs text-slate-500">عملي / المشاريع{p?' / '+p.name:''}</p>
    <h1 className="text-xl font-bold text-slate-900 inline-flex items-center gap-2"><FolderGit2 size={21}/>{p?.name||'المشاريع'}</h1>
-   <p className="text-sm text-slate-600">تنسيق أعمال الفريق من مصادرها الأصلية، دون نسخ التكليفات.</p>
   </div><div className="flex flex-wrap gap-2">{p&&<button className={button} onClick={()=>onNavigate('/work-projects')}>كل المشاريع</button>}
   <button className={button} onClick={()=>setReload(v=>v+1)} disabled={busy||mutation}><RefreshCw size={15}/>تحديث</button>
   {!p&&list?.canCreate&&<button className={primary} onClick={start}><Plus size={16}/>مشروع جديد</button>}
@@ -152,16 +151,24 @@ export function WorkProjectsView({currentUser,projectId,onNavigate,onSaveTask}:P
    <div className="flex gap-2"><button className={primary} disabled={mutation||!!projectId&&!current} type="submit">حفظ</button><button type="button" className={button} onClick={()=>setDraft(undefined)}>إلغاء</button></div>
   </form>}
   {!projectId&&list&&!draft&&<>
-   <div className={panel+' grid gap-2 sm:grid-cols-4'}><label className="text-sm">البحث<input className={field} value={q} onChange={e=>setQ(e.target.value)}/></label>
+   <div className="grid min-w-0 grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white p-2 text-sm lg:grid-cols-4">
+   <form className="flex min-w-0 items-end gap-1" onSubmit={e=>{e.preventDefault();setQ(search.trim());}}>
+     <label className="grid min-w-0 flex-1 gap-1">البحث<input type="search" className={field} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+     <button type="submit" className={button} disabled={busy}>بحث</button>
+   </form>
    <ProjectSelect label="المحطة" empty="كل المحطات المتاحة" value={station} options={optionsOf(list.stations)} onChange={setStation}/>
    <ProjectSelect label="القسم" empty="كل الأقسام المتاحة" value={department} options={optionsOf(list.departments)} onChange={setDepartment}/>
    <ProjectSelect label="الحالة" empty="كل الحالات" value={status} options={Object.entries(PROJECT_STATUS_LABELS)} onChange={setStatus}/></div>
-   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{(['PLANNED','ACTIVE','COMPLETED','ARCHIVED'] as const).map(state=><div key={state} className={panel}><p className="text-xs text-slate-600">{PROJECT_STATUS_LABELS[state]}</p><p className="text-xl font-bold font-mono">{list.items.filter(p=>p.status===state).length}</p></div>)}</div>
-   <p className="text-sm text-slate-600">{list.items.length} مشروع متاح{!list.complete?' · النتائج جزئية، ضيّق المرشحات':''}</p>
-   <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{list.items.map(item=><button key={item.id} className={panel+' text-start space-y-2 hover:border-blue-500'} onClick={()=>onNavigate('/work-projects/'+item.id)}>
+   {search.trim()!==q&&<p className="text-xs text-amber-800">اضغط «بحث» لتطبيق النص الجديد.</p>}
+   {!busy&&<>
+   <p className="text-sm text-slate-600 wrap-anywhere">{list.items.length} مشروع متاح{q&&' · البحث المطبّق «'+q+'»'}{!list.complete?' · النتائج جزئية، ضيّق المرشحات':''}</p>
+   <div className="grid grid-cols-4 gap-1 sm:gap-2">{(['PLANNED','ACTIVE','COMPLETED','ARCHIVED'] as const).map(state=><div key={state} className="min-w-0 rounded-lg border border-slate-200 bg-white p-2"><p className="text-xs text-slate-600">{PROJECT_STATUS_LABELS[state]}</p><p className="text-xl font-bold font-mono">{list.items.filter(p=>p.status===state).length}</p></div>)}</div>
+
+   {!!list.items.length&&<div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{list.items.map(item=><button key={item.id} className={panel+' text-start space-y-2 hover:border-blue-500'} onClick={()=>onNavigate('/work-projects/'+item.id)}>
     <div className="flex items-center justify-between gap-2 text-xs text-slate-600"><span>{PROJECT_TYPE_LABELS[item.type]}</span><span>{PROJECT_STATUS_LABELS[item.status]}</span></div>
     <h2 className="font-bold text-slate-900">{item.name}</h2><p className="text-sm text-slate-600 line-clamp-2">{item.goal||'لم يحدد هدف'}</p><p className="text-xs text-slate-500">{list.stations.find(s=>s.id===item.stationId)?.name||'محطة'} · {item.startsOn} إلى {item.endsOn}</p>
-   </button>)}</div>{!list.items.length&&<p className={panel+' text-sm'}>لا مشاريع تطابق النطاق الحالي.</p>}
+   </button>)}</div>}{!list.items.length&&<p className={panel+' text-sm'}>لا مشاريع تطابق النطاق الحالي.</p>}
+   </>}
   </>}
   {current&&p&&!draft&&<>
    <nav role="group" aria-label="تبويبات المشروع" className="flex flex-wrap gap-1">{tabs.map(t=><button key={t.id} className={mode===t.id?primary:button} aria-pressed={mode===t.id} onClick={()=>setMode(t.id)}>{t.Icon&&<t.Icon size={15}/>} {t.label}</button>)}</nav>

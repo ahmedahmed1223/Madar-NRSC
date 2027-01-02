@@ -55,6 +55,7 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
   };
   const lookup = (c: CollectionName, id: string) => db.getRow(c, id)?.d;
   const people = new Map<string, string>();
+  const namedActors = new Set<string>();
   const person = (id?: string) => {
     if (!id) return 'غير منسوب';
     if (!people.has(id)) {
@@ -66,6 +67,7 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
         (auth.can('users.view') || id === auth.user.id) &&
         canRead(auth, 'users', u, lookup) &&
         (!q.oversight || q.oversight.allows(u.stationId, u.departmentId));
+      if (named) namedActors.add(id);
       people.set(id, named ? u.fullName : 'عضو الفريق');
     }
     return people.get(id)!;
@@ -103,6 +105,7 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
     e: string | undefined,
     metrics: string[],
     duration?: number | null,
+    actorDepartment?: string,
   ) => {
     const station = stations.get(s) || 'غير منسوب',
       department = teamNames.get(d || '') || 'غير منسوب',
@@ -114,6 +117,8 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
     const row: ManagementRow = {
       id,
       at: instant,
+      // Only a recorded actor department can supply the historical fallback.
+      administrative: e && namedActors.has(e) ? q.affiliation?.(at, e, actorDepartment) : undefined,
       actor,
       station,
       department,
@@ -201,6 +206,9 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
         e.departmentId,
         e.employeeId,
         ['total', e.status, ...(counted ? ['counted', 'family-' + family] : [])],
+        undefined,
+        // Automatic completion scope can come from the owning desk or today's membership.
+        e.delivery ? undefined : e.departmentId,
       );
     }
     measure('counted', 'إنجازات محتسبة');
@@ -248,6 +256,8 @@ export function managementProduction(db: NewsroomDatabase, auth: AuthContext, q:
         r.departmentId,
         r.userId,
         metrics,
+        undefined,
+        r.departmentId,
       );
     }
     measure('shifts', 'ورديات مجدولة');

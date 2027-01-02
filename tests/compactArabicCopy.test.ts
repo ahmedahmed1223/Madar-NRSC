@@ -3,6 +3,7 @@ import { parseAst } from 'vite';
 import { describe, expect, it } from 'vitest';
 import { packArabicLiteral, staticArabicLabel, unpackArabicLiteral } from '../src/build/arabicLiterals';
 import { compactArabicCopy } from '../src/build/compactArabicCopy';
+import { packClassList, staticClassList } from '../src/build/staticClassList';
 import { HELP_ARTICLES } from '../src/content/help';
 import { GUIDE_CHAPTERS } from '../src/content/userGuide';
 import { RELEASES } from '../src/content/whatsNew';
@@ -12,6 +13,33 @@ function transform(code: string, id = '/repo/src/views/Example.tsx'): string | u
   if (typeof hook !== 'function') throw new Error('Expected a transform hook');
   return Reflect.apply(hook, { parse: parseAst }, [code, id]);
 }
+
+describe('static utility classes', () => {
+  const classes = 'flex items-center rounded-lg gap-2 bg-white text-slate-700 border border-slate-200';
+  it('preserves exact spacing, repeated classes, modifiers, unknown words and punctuation', () => {
+    for (const value of [classes, '  ~ ~0 0 a rtl:pl-2 طباعة\t\n 😀 flex  flex ', 'grid-cols-[1fr_2fr] top-0', '']) {
+      const encoded = packClassList(value);
+      expect(staticClassList(encoded)).toBe(value);
+      expect(staticClassList(encoded)).toBe(value);
+    }
+    expect(packClassList(classes).length).toBeLessThan(classes.length);
+  });
+
+  it('only transforms static className values and keeps dynamic classes, other attributes and boot paths intact', () => {
+    const source = `const props = {className: "${classes}", title: "${classes}"}; const b = {className: dynamic};`;
+    const output = transform(source)!;
+    expect(output).toContain(`title: "${classes}"`);
+    expect(output).toContain('className: dynamic');
+    expect(output).not.toContain('staticArabicLabel');
+    expect(output).toContain(`__madarStaticClass("${packClassList(classes)}")`);
+    expect(() => parseAst(output)).not.toThrow();
+    expect(transform(`const a = {["className"]: "${classes}"};`)).toBeUndefined();
+    expect(transform('const a = {className: `text-sm text-slate-700 ${value}`};')).toBeUndefined();
+    for (const id of ['offlineAir/OfflineAirApp.tsx','components/auth/LoginView.tsx','services/http.ts']) {
+      expect(transform(source, '/repo/src/' + id)).toBeUndefined();
+    }
+  });
+});
 
 describe('static Arabic copy in the production bundle', () => {
   it('round-trips Arabic marks, ASCII, escape prefixes, mixed direction and surrogate pairs', () => {

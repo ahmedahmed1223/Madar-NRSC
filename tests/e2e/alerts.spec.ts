@@ -37,7 +37,9 @@ test('تنبيهاتي shows read, unread and older notifications only to their 
       title: 'إشعار سجل التنبيهات ' + (index + 1),
       message: 'تنبيه داخل مساحة العمل',
       type: 'SYSTEM',
-      category: 'news',
+      category: index === 2 ? 'assignment' : 'news',
+      urgent: index === 2,
+      linkUrl: index === 1 || index === 2 ? '/help' : undefined,
       isRead: false,
       createdAt: new Date(now - index * 1000).toISOString(),
     }));
@@ -55,6 +57,36 @@ test('تنبيهاتي shows read, unread and older notifications only to their 
     const oldest = history.getByText(notices[25].title, { exact: true });
     await expect(newest).toBeVisible();
     await expect(oldest).toHaveCount(0);
+    const details = history.getByRole('region', { name: 'تفاصيل الإشعار' });
+    const openDetails = history.getByRole('listitem').filter({ has: page.getByText(notices[0].title, { exact: true }) })
+      .getByRole('button', { name: 'التفاصيل', exact: true });
+    await openDetails.click();
+    await expect(details).toContainText(notices[0].message);
+    await expect(details).toContainText('غير مقروء');
+    for (const width of [320, 768, 1366, 390]) {
+      await page.setViewportSize({ width, height: width === 320 ? 610 : 844 });
+      await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), width === 320 || width === 1366);
+      await expect(details).toBeVisible();
+      await expect(history.getByRole('region', { name: 'قائمة الإشعارات' })).toHaveCount(width >= 768 ? 1 : 0);
+      expect(await history.evaluate(node => node.scrollWidth <= node.clientWidth && getComputedStyle(node).direction === 'rtl')).toBe(true);
+      await details.evaluate(node => node.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: 'test-results/notice-detail-' + width + '.png' });
+    }
+    await details.getByRole('button', { name: 'العودة للقائمة' }).click();
+    await expect(openDetails).toBeFocused();
+    const list = history.getByRole('region', { name: 'قائمة الإشعارات' });
+    await openDetails.click();
+    await expect(history.getByRole('button', { name: 'تحديد التنبيهات العادية كمقروءة' })).toHaveCount(0);
+    await history.getByRole('button', { name: 'إدارة الإشعارات', exact: true }).click();
+    await expect(details).toHaveCount(0);
+    await expect(list.getByRole('checkbox', { name: 'تحديد الإشعار ' + notices[0].title, exact: true })).toBeVisible();
+    await history.getByRole('button', { name: 'إنهاء إدارة الإشعارات' }).click();
+    await openDetails.click();
+    await history.getByRole('button', { name: /^بانتظار تأكيد الاطلاع/ }).click();
+    await expect(details).toHaveCount(0);
+    await expect(list.getByText(notices[2].title, { exact: true })).toBeVisible();
+    await expect(newest).toHaveCount(0);
+    await history.getByRole('button', { name: 'عرض كل الإشعارات', exact: true }).click();
     const search = history.getByRole('searchbox', { name: 'بحث في الإشعارات' });
     await search.fill('اشعار سجل التنبيهات 26');
     await expect(oldest).toBeVisible();
@@ -74,6 +106,19 @@ test('تنبيهاتي shows read, unread and older notifications only to their 
     await expect(newest).toHaveCount(0);
     await history.getByRole('button', { name: 'الكل', exact: true }).click();
     await expect(newest).toBeVisible();
+
+    for (const index of [2, 1]) {
+      await list.getByRole('listitem').filter({ has: page.getByText(notices[index].title, { exact: true }) })
+        .getByRole('button', { name: 'التفاصيل', exact: true }).click();
+      await expect(details).toContainText('غير مقروء');
+      await details.getByRole('button', { name: 'فتح المصدر' }).click();
+      await expect(page).toHaveURL(/\/help$/);
+      if (index === 2) await page.goto('/alerts');
+    }
+    await expect.poll(async () => {
+      const { collections } = await (await page.request.get('/api/v1/data')).json();
+      return [1, 2].map(index => collections.notifications.find((row: { id: string }) => row.id === notices[index].id)?.d.isRead);
+    }).toEqual([true, false]);
 
     await editor.page.goto('/alerts');
     const otherHistory = editor.page.getByRole('region', { name: 'الإشعارات والتنبيهات', exact: true });
@@ -113,9 +158,16 @@ test('manages personal notifications on mobile with confirmation, durable deleti
     await inbox.getByRole('button', { name: 'العاجلة', exact: true }).click();
     await expect(line(titles[0])).toHaveCount(0);
     await expect(line(titles[3])).toBeVisible();
+    await inbox.getByRole('button', { name: 'تتطلب إجراءً' }).click();
+    await expect(line(titles[3])).toBeVisible();
+    await expect(line(titles[0])).toHaveCount(0);
     await inbox.getByRole('button', { name: 'الكل', exact: true }).click();
     await inbox.getByRole('listitem').filter({ hasText: titles[0] }).getByRole('button', { name: 'تأجيل لساعة' }).click();
     await expect(inbox.getByText('المؤجلة (1)', { exact: true })).toBeVisible();
+    await inbox.getByRole('button', { name: 'المؤجّلة', exact: true }).click();
+    await expect(line(titles[0])).toBeVisible();
+    await expect(line(titles[3])).toHaveCount(0);
+    await inbox.getByRole('button', { name: 'الكل', exact: true }).click();
     await page.getByRole('button', { name: /^الإشعارات/ }).click();
     const popover = page.getByRole('region', { name: 'مركز الإشعارات التحريرية' });
     await popover.getByText('المؤجلة (1)', { exact: true }).click();

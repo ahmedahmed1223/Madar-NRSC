@@ -1,4 +1,6 @@
 import { createPortal } from "react-dom";
+import { assistantReportQuery } from "../../shared/assistantReportQuery";
+import { localGuideRequest } from "../../shared/assistantGuideIntent";
 import {
 	Archive,
 	ArrowDownToLine,
@@ -176,6 +178,8 @@ export interface AiWorkspaceDockProps {
 	sending?: boolean;
 	stylebook?: StylebookRules;
 	quickChecks?: React.ReactNode;
+	report?: React.ReactNode;
+	onReport?: (question: string) => Promise<boolean>;
 	bridgePrompt?: { id: string; text: string } | null;
 	onBridgePromptApplied?: () => void;
 }
@@ -279,6 +283,8 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		sending = false,
 		stylebook,
 		quickChecks,
+		report,
+		onReport,
 		bridgePrompt,
 		onBridgePromptApplied,
 	} = props;
@@ -839,7 +845,10 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		const pane = messagePane.current;
 		if (pane && followLatest.current) pane.scrollTop = pane.scrollHeight;
 	}, [tail?.id, tail?.text, tail?.streaming, selectedThreadId, temporary, mobileHistoryOpen, presentation]);
-	const submit = (send = onSend) => {
+	const localGuide = localGuideRequest(composerDraft);
+	const localReport = onReport && (localGuide || assistantReportQuery(composerDraft)) ? onReport : undefined;
+	const localLabel = localGuide ? "عرض الدليل" : "عرض التقرير";
+	const submit = (send = localReport ?? onSend) => {
 		if (!canDraft || !send || !composerDraft.trim() || sending || (!temporary && list.incoming)) return;
 		const beforeSend = inputRevision.current;
 		followLatest.current = true;
@@ -1386,6 +1395,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								) : (
 									startPanel ?? <p className="aiw-welcome">اكتب رسالتك لبدء المحادثة.</p>
 								)}
+								{report}
 							</div>
 						)}
 						{area === "chat" && areaAvailable && <form
@@ -1573,7 +1583,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								{isMobileViewport && saveDraftButton}
 							{composerDraft && (
 								<div className="aiw-draft-actions" role="group" aria-label="أدوات الرسالة">
-								{onWebSearch && <button type="button" className="aiw-search-now"
+								{onWebSearch && !localReport && <button type="button" className="aiw-search-now"
 									disabled={!canDraft || !composerDraft.trim() || sending || (!temporary && !!list.incoming)}
 									title="البحث بالرسالة فقط دون السجل أو المرفقات"
 									onClick={() => submit(onWebSearch)}>
@@ -1592,7 +1602,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 							)}
 								<small id="aiw-compose-hint">
 									{temporary && !onSend && "لا يُحفظ النص المؤقت. "}
-									{!onSend ? modelHint : temporary
+									{localReport ? "قراءة محلية فقط دون إرسال للنموذج أو حفظ الإجابة في المحادثة." : !onSend ? modelHint : temporary
 										? "الرسالة المؤقتة سترسل دون إضافتها إلى سجل المحادثة."
 										: selectedThreadId ? (composerDraft.length >= 10000
 											? `متبقٍ ${12000 - composerDraft.length} حرفًا`
@@ -1613,14 +1623,14 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 										type="submit"
 										disabled={
 											!canDraft || (!temporary && !!list.incoming) ||
-											!onSend ||
+											(!onSend && !localReport) ||
 											!composerDraft.trim() ||
 											sending
 										}
-										title={onSend ? "إرسال الرسالة" : "الإرسال غير متاح بعد"}
+										title={localReport ? localLabel : onSend ? "إرسال الرسالة" : "الإرسال غير متاح بعد"}
 									>
 										<Send size={16} />
-										<span>{sending ? "جارٍ الإرسال…" : "إرسال"}</span>
+										<span>{localReport ? localLabel : sending ? "جارٍ الإرسال…" : "إرسال"}</span>
 									</button>
 								)}
 							</div>

@@ -10,8 +10,8 @@ import type { User } from '../types';
 const link = 'inline-flex items-center gap-2 min-h-11 text-sm font-bold text-teal-800 hover:underline dark:text-teal-300';
 const external = { target: '_blank', rel: 'noopener noreferrer' };
 
-function AppRow({ icon: Icon, title, description, tools, children }: {
-  icon: typeof Layers; title: string; description: string; tools: ReactNode; children: ReactNode;
+function AppRow({ icon: Icon, title, screenshot, description, tools, children }: {
+  icon: typeof Layers; title: string; screenshot: string; description: string; tools: ReactNode; children: ReactNode;
 }) {
   return <article className="grid min-w-0 gap-x-4 px-4 pt-3 pb-1 sm:grid-cols-[1fr_auto] sm:px-5">
     <div className="flex min-w-0 items-start gap-3">
@@ -29,6 +29,7 @@ function AppRow({ icon: Icon, title, description, tools, children }: {
         <ChevronDown size={16} aria-hidden className="group-open:rotate-180" />خطوات التثبيت
       </summary>
       <ol className="mb-3 list-decimal space-y-1 ps-5 text-sm leading-7 text-slate-700 [overflow-wrap:anywhere] [&_bdi]:inline-block [&_bdi]:max-w-full">{children}</ol>
+      <a className={link} {...external} href={'/studio-help/' + screenshot + '.png'}>صورة توضيحية من التدريب — {title}</a>
     </details>
   </article>;
 }
@@ -46,7 +47,7 @@ export function StudioAppsView({currentUser, onNavigate}: {currentUser: User; on
     <div className={surface + ' flex flex-wrap items-center justify-between gap-x-6 px-4 pt-3 pb-1 sm:px-5 sm:py-3'}>
       <div className="min-w-0 flex-1 basis-72">
         <h2 className="font-bold">مثبّت مدار <bdi dir="ltr">{studioVersion}</bdi> لويندوز 64 بت</h2>
-        <p className="mt-1 text-sm leading-6 text-slate-600">شغّل الملف واختر البرامج ثم اضغط «تثبيت المحدد». تجد الاختصارات في قائمة «ابدأ» لحسابك.</p>
+        <p className="mt-1 text-sm leading-6 text-slate-600">شغّل الملف واختر البرامج ثم اضغط «تثبيت المحدد». تجد الاختصارات في قائمة «ابدأ» لحسابك. قد يختلف إصدار برامج ويندوز عن إصدار الموقع.</p>
       </div>
       <div className="mt-2 flex items-center max-sm:w-full max-sm:flex-col sm:mt-0 sm:gap-4">
         <a href={studioInstaller} {...external} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-teal-800 px-4 py-2 text-sm font-bold text-white hover:bg-teal-900 max-sm:w-full">
@@ -56,14 +57,14 @@ export function StudioAppsView({currentUser, onNavigate}: {currentUser: User; on
       </div>
     </div>
     <div className={surface + ' divide-y divide-slate-200'}>
-      {playout && <AppRow title="تشغيل المواد" icon={Clapperboard}
+      {playout && <AppRow screenshot="playout" title="تشغيل المواد" icon={Clapperboard}
         description="رتّب قائمة التشغيل وعاين الفيديو والصوت ثم شغّل يدويًا أو بموعد."
         tools={<a href={playoutDownload} {...external} className={action}><Download size={17} aria-hidden />تنزيل Playout</a>}>
         <li>فكّ ضغط الحزمة كاملة وشغّل <bdi>MadarPlayout.exe</bdi>. افتح «المتطلبات» لفحص تجهيزات الجهاز.</li>
         <li>اختر «من مدار» وأدخل عنوان الموقع، ثم اختر النشرة أو الحلقة بتاريخها وجهّز الملفات محليًا.</li>
         <li>للتدريب دون إرسال شغّل <bdi>MadarTraining.cmd</bdi> من المجلد نفسه.</li>
       </AppRow>}
-      {graphics && <AppRow title="كنترول الجرافيك" icon={Layers}
+      {graphics && <AppRow screenshot="graphics" title="كنترول الجرافيك" icon={Layers}
         description="جهّز البنرات وعاين طبقات الجرافيك وتحكّم بدخول كل طبقة وخروجها."
         tools={<>
           <a href="/api/v1/graphics-control/ograf/installer" {...external} className={action}>
@@ -74,7 +75,7 @@ export function StudioAppsView({currentUser, onNavigate}: {currentUser: User; on
         <li>فكّ ضغط الحزمة واترك الملفات معًا. افتح <bdi>MadarGraphics.exe</bdi> للكنترول أو <bdi>OGraf/MadarStudio.exe</bdi> لقوالب OGraf.</li>
         <li>اربط البرنامج بحسابك أو جهاز الاستوديو، ثم اختر القائمة وراجع الطبقات في المعاينة قبل عرضها.</li>
       </AppRow>}
-      {prompter && <AppRow title="ملقّن مدار" icon={MonitorUp}
+      {prompter && <AppRow screenshot="prompter" title="ملقّن مدار" icon={MonitorUp}
         description="اعرض النص للمذيع وتَحكّم في السرعة وحجم الخط والانتقال بين الفقرات."
         tools={<>
           <PrompterSetup hideHint />

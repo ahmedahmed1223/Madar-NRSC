@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { affiliationRevision, affiliationRouter, reportAffiliation } from './administrativeAffiliation';
 import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import { addDaysIso, stationTimeZone } from '../shared/dates';
@@ -28,7 +29,7 @@ const sources = Object.keys(sourceLabels) as [ManagementSource, ...ManagementSou
 const source = z.enum(sources);
 const word = z.string().max(210);
 const day = z.string().refine((v) => rosterDay(v));
-const group = z.enum(['actor', 'station', 'department']);
+const group = z.enum(['actor', 'station', 'department', 'administrative']);
 const input = z
   .object({
     source,
@@ -121,6 +122,16 @@ async function collect(
   signal?.throwIfAborted();
   progress?.(10);
   const current = await dataset(db, auth, q, signal);
+  if (q.affiliation || f.group === 'administrative') {
+    current.columns.push(q.source === 'usage' ? 'التبعية الإدارية الحالية' : 'التبعية الإدارية وقت السجل');
+    for (const row of current.rows) {
+      row.administrative ||= 'غير موثّق';
+      row.cells.push(row.administrative);
+    }
+    current.notes.push(q.source === 'usage'
+      ? 'التبعية تخص الحساب وقت إعداد التقرير. لا تعيد توزيع العمليات التاريخية على محطته الحالية.'
+      : 'تُعرض التبعية المعتمدة بتاريخ السجل مستقلة عن محطة العمل أو البث. غير موثّق يشمل البيانات الناقصة أو خارج النطاق.');
+  }
   progress?.(55);
   signal?.throwIfAborted();
   let prior: ManagementDataset | undefined;
@@ -144,6 +155,7 @@ export function managementRouter(db: NewsroomDatabase, aiEnabled: () => boolean)
     res.setHeader('Cache-Control', 'private, no-store');
     next();
   });
+  router.use('/affiliations', affiliationRouter(db));
   router.get('/access', (req, res) => {
     const auth = req.auth!;
     const covered = hasReportRule(db, auth.user.id) ? sources.filter((s) => reportOversight(db, auth, s)) : [];
@@ -286,7 +298,10 @@ export function managementRouter(db: NewsroomDatabase, aiEnabled: () => boolean)
         stale();
         return;
       }
+      const revision = db.getMeta(affiliationRevision) || '0';
       const q: ManagementQuery = {
+        affiliationRevision: revision,
+        affiliation: revision !== '0' ? reportAffiliation(db, scope, zone) : undefined,
         source: f.source,
         from: f.from,
         to: f.to,
@@ -305,6 +320,7 @@ export function managementRouter(db: NewsroomDatabase, aiEnabled: () => boolean)
           scope,
           [...auth.permissions].sort(),
           db.getRow('settings', 'singleton')?.v,
+          db.getMeta(affiliationRevision),
           db.getMeta('management.oversight.v1.' + auth.user.id),
           aiEnabled(),
         ]);

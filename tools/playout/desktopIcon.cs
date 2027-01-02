@@ -29,8 +29,20 @@ namespace MadarPlayout
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         }
 
-        public static void Embed(string executable, string iconPath)
+        public static void Embed(string executable, string iconPath, string versionPath)
         {
+            // rc.exe emits a 32-byte null header followed by a single RT_VERSION
+            // resource (ordinal 1, en-US). Only accept that exact layout.
+            byte[] resource = File.ReadAllBytes(versionPath);
+            if (resource.Length < 64 || BitConverter.ToInt32(resource, 4) != 32 ||
+                BitConverter.ToInt32(resource, 36) != 32 || BitConverter.ToInt32(resource, 40) != 0x10ffff ||
+                BitConverter.ToInt32(resource, 44) != 0x1ffff || BitConverter.ToUInt16(resource, 54) != Language)
+                throw new InvalidDataException("Invalid Playout VERSIONINFO resource");
+            int size = BitConverter.ToInt32(resource, 32);
+            if (size <= 0 || size > resource.Length - 64 || resource.Length - 64 - size > 3)
+                throw new InvalidDataException("Invalid Playout VERSIONINFO size");
+            var version = new byte[size];
+            Array.Copy(resource, 64, version, 0, size);
             byte[] ico = File.ReadAllBytes(iconPath);
             int count = BitConverter.ToUInt16(ico, 4);
             if (BitConverter.ToUInt32(ico, 0) != 0x10000 || count != 9)
@@ -57,6 +69,7 @@ namespace MadarPlayout
                     group[6 + i * 14 + 12] = (byte)(i + 1);
                 }
                 Put(update, GroupIcon, 1, group);
+                Put(update, 16, 1, version);
             }
             catch
             {
