@@ -8,6 +8,7 @@ import { archiveRequest, legacyArchiveOrigin, readArchiveConnection } from './me
 import { moduleAllowed } from './moduleAccess';
 import { canRead, stationBindingVisible } from './policy';
 import { createRateLimiter } from './rateLimit';
+import { assistantDisabled, assistantRuntimeRevision } from './aiWorkspace/assistantSettings';
 
 const id = z.string().regex(ENTITY_ID_PATTERN).refine(value => value !== '.' && value !== '..');
 const selection = z.strictObject({
@@ -128,13 +129,15 @@ async function boundedMaterial(response: globalThis.Response) {
 export function assistantArchiveSourceRouter(db: NewsroomDatabase) {
   const router = Router();
   router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, requireAuth);
-  router.get('/', (_req, res) => res.json({ available: true }));
+  router.get('/', (_req, res) => assistantRuntimeRevision(db) ? res.json({ available: true }) : assistantDisabled(res));
   const limit = createRateLimiter({
     windowMs: 60_000, max: 15, key: req => req.auth!.user.id,
     message: 'تم تجاوز حد فحص مصادر المساعد. حاول بعد دقيقة.',
   });
 
   router.post('/', limit, async (req: Request, res: Response) => {
+    const revision = assistantRuntimeRevision(db);
+    if (!revision) return assistantDisabled(res);
     const input = selection.safeParse(req.body);
     if (!input.success || Object.keys(req.query).length > 0) {
       return res.status(400).json({ success: false, code: 'INVALID_ASSISTANT_REQUEST', error: 'اختر مرفقًا محفوظًا.' });
@@ -159,6 +162,7 @@ export function assistantArchiveSourceRouter(db: NewsroomDatabase) {
             (endMs !== null && endMs > metadata.durationMs)))) return unavailable(res);
       const current = readPin(db, auth, target, actorId, databaseId);
       if (current?.signature !== pin.signature) return unavailable(res);
+      if (assistantRuntimeRevision(db) !== revision) return assistantDisabled(res);
 
       return res.json({
         success: true,

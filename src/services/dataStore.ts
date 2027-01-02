@@ -60,7 +60,7 @@ interface RowMeta {
 
 export type DataStoreEvent =
   /** The server advanced or replaced the access view, even if no visible row accompanied the change. */
-  | { type: 'server-revision' }
+  | { type: 'server-revision'; sameAccess?: boolean }
   | { type: 'data-changed'; collections: CollectionName[]; remote: boolean }
   | { type: 'write-confirmation'; collection: CollectionName; id: string; outcome: WriteOutcome }
   | { type: 'sync-error'; code: string; message: string; collection: CollectionName }
@@ -1733,7 +1733,10 @@ export class DataStore {
           lock.d?.collection === 'episodes' && lock.d?.entityId === pin && lock.d?.userId === userId &&
           !lock.d?.revokedAt);
         if (!ownLeaseOnly) this.invalidateRequestEpisodeReference();
-        this.emit({ type: 'server-revision' });
+        // A non-reset delta confirms the server accepted this access revision.
+        this.emit({ type: 'server-revision', sameAccess: !!access && !res.reset && res.dbId === this.dbId &&
+          !this.dbSwitched && res.rev > this.rev && Array.isArray(res.changes) &&
+          !res.changes.some(row => ['settings','roles','users','departments','stations'].includes(row.c)) });
       }
       this.setOnline(true);
       const rewound = res.dbId && res.dbId === this.journalDbId && res.rev < this.journalRev;

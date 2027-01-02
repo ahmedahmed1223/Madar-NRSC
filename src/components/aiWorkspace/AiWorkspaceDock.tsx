@@ -847,7 +847,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 	}, [tail?.id, tail?.text, tail?.streaming, selectedThreadId, temporary, mobileHistoryOpen, presentation]);
 	const localGuide = localGuideRequest(composerDraft);
 	const localReport = onReport && (localGuide || localReportRequest(composerDraft)) ? onReport : undefined;
-	const localLabel = localGuide ? "عرض الدليل" : "عرض التقرير";
+	const localLabel = localGuide ? "إرسال إلى دليل مدار" : "إرسال للاستعلام في مدار";
 	const submit = (send = localReport ?? onSend) => {
 		if (!canDraft || !send || !composerDraft.trim() || sending || (!temporary && list.incoming)) return;
 		const beforeSend = inputRevision.current;
@@ -1393,7 +1393,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 										</article>
 									))
 								) : (
-									startPanel ?? <p className="aiw-welcome">اكتب رسالتك لبدء المحادثة.</p>
+									!report && (startPanel ?? <p className="aiw-welcome">اكتب رسالتك لبدء المحادثة.</p>)
 								)}
 								{report}
 							</div>
@@ -1493,7 +1493,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 								onKeyDown={event => {
 									if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.repeat) return;
 									if (!event.ctrlKey && !event.metaKey && window.matchMedia('(pointer: coarse)').matches) return;
-									if (!freeMode && !proactive && !event.ctrlKey && !event.metaKey) return;
+									if (!localReport && !freeMode && !proactive && !event.ctrlKey && !event.metaKey) return;
 									event.preventDefault();
 									event.currentTarget.form?.requestSubmit();
 								}}
@@ -1630,7 +1630,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 										title={localReport ? localLabel : onSend ? "إرسال الرسالة" : "الإرسال غير متاح بعد"}
 									>
 										<Send size={16} />
-										<span>{localReport ? localLabel : sending ? "جارٍ الإرسال…" : "إرسال"}</span>
+										<span>{sending ? "جارٍ الإرسال…" : "إرسال"}</span>
 									</button>
 								)}
 							</div>

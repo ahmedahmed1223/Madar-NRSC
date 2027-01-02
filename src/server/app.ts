@@ -64,6 +64,7 @@ import { dataReadRouter, TASK_LAUNCHER_BUDGET_MS, type TaskLauncherTestAuthority
 import { stationsOf } from '../shared/stations';
 import { assistantArchiveSourceRouter } from './assistantArchiveSourceRouter';
 import { assistantReadRouter } from './assistantReadRouter';
+import { assistantRuntimeRevision, workspaceAssistantSettingsRouter } from './aiWorkspace/assistantSettings';
 import { taskAutomationPreviewRouter } from './taskAutomationPreview';
 import { taskAutomationDraftsRouter } from './taskAutomationDraftsRouter';
 import { taskAutomationRuntimeRouter } from './taskAutomationRuntimeRouter';
@@ -875,6 +876,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/ai-workspace', aiWorkspaceGenerationRouter(db, config, { rateLimiter: aiLimiter }));
   app.use('/api/v1/ai/voice', aiVoiceRouter(db, config, aiLimiter));
   app.use(aiWorkspaceLocalSettingsRouter(db));
+  app.use(workspaceAssistantSettingsRouter(db, config.workspaceAssistantEnabled,
+    (actor, enabled, ip) => audit(actor, 'WORKSPACE_ASSISTANT_SETTINGS_UPDATED', 'settings', 'workspace-assistant',
+      'INFO', enabled ? 'تفعيل مساعد مساحة العمل' : 'إيقاف مساعد مساحة العمل', ip)));
   app.use('/api/v1/programme-studio', programmeStudioDraftsRouter(db));
   app.use('/api/v1/ai-studio/governance', aiStudioGovernanceRouter(db));
   app.use(aiQualityAnalyticsRouter(db, config, aiLimiter));
@@ -889,7 +893,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   // Capability discovery is inert even when answers are disabled.
   app.get('/api/v1/workspace-assistant', requireAuth, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, available: config.workspaceAssistantEnabled });
+    res.json({ success: true, available: config.workspaceAssistantEnabled && !!assistantRuntimeRevision(db) });
   });
   if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync, config.workspaceAssistantClassifiedPreviewEnabled,
     () => !!aiConfig().aiAdminUsageReportEnabled));

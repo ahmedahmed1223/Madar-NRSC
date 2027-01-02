@@ -117,7 +117,9 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const [attachActiveRecord, setAttachActiveRecord] = useState(false);
   const [useTools, setUseTools] = useState(false);
   const [quickCheckResult, setQuickCheckResult] = useState<{ label: string; answer: WorkspaceAnswer } | null>(null);
+  const [localError, setLocalError] = useState('');
   const [quickCheckBusy, setQuickCheckBusy] = useState(false);
+  const staticGuide = useRef(false);
   const quickCheckAbort = useRef<AbortController | null>(null);
   const [bridgePrompt, setBridgePrompt] = useState<{ id: string; text: string } | null>(null);
   const [project, setProject] = useState<AiWorkspaceProject | null>(null);
@@ -204,15 +206,18 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     quickCheckAbort.current?.abort();
     setAttachActiveRecord(false);
     setQuickCheckResult(null);
+    setLocalError('');
   }, [activeRecord?.kind, activeRecord?.id, userId, databaseId, freeMode, isTemporary, projectOpen, capabilities.evidence, thread?.id, projectThread?.id, presentation, screen]);
   useEffect(() => {
     const clear = () => {
       quickCheckAbort.current?.abort();
       setQuickCheckResult(null);
+      setLocalError('');
     };
-    const stop = observeWorkspaceAssistantInvalidation(listener => dataStore.subscribe(listener), clear);
+    const stop = observeWorkspaceAssistantInvalidation(listener => dataStore.subscribe(listener), clear, () => staticGuide.current);
     window.addEventListener('offline', clear);
-    return () => { stop(); window.removeEventListener('offline', clear); };
+    window.addEventListener('madar:workspace-assistant-changed', clear);
+    return () => { stop(); window.removeEventListener('offline', clear); window.removeEventListener('madar:workspace-assistant-changed',clear); };
   }, []);
   useEffect(() => { setUseTools(false); }, [freeMode, isTemporary, projectOpen, capabilities.agents, capabilities.evidence]);
   const [consent, setConsent] = useState<{ key: string; history: boolean; instructions: boolean } | null>(null);
@@ -449,8 +454,10 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
   const runQuickCheck = async (label: string, question: string, ctx: { bulletinId?: string; handoverId?: string; newsId?: string; taskId?: string; episodeId?: string } = {}) => {
     quickCheckAbort.current?.abort();
     const controller = new AbortController();
+    staticGuide.current = localGuideRequest(question);
     quickCheckAbort.current = controller;
     setQuickCheckResult(null);
+    setLocalError('');
     setQuickCheckBusy(true);
     try {
       const answer = await askWorkspaceAssistant(question, localGuideRequest(question) ? {screen} : ctx, controller.signal);
@@ -459,13 +466,14 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
         notify({ type: 'warning', message: 'لم أفهم نطاق التقرير. جرّب «كم أنجزت هذا الأسبوع؟» أو «عدد النشرات هذا الشهر». لم يُرسل السؤال إلى النموذج.' });
         return false;
       }
+      staticGuide.current = isGuideAnswer(answer);
       setQuickCheckResult({ label, answer });
       return true;
     } catch (error) {
       const failure = workspaceAssistantFailure(error);
-      if (!controller.signal.aborted) notify({ type: 'warning', message: failure === 'forbidden'
+      if (!controller.signal.aborted) setLocalError(failure === 'forbidden'
         ? 'المصدر أو النطاق غير متاح لحسابك.' : failure === 'disabled'
-          ? 'مساعد مساحة العمل غير مفعّل.' : 'تعذّر تنفيذ الفحص السريع الآن.' });
+          ? 'مساعد مساحة العمل متوقف. راجع مسؤول النظام أو افتح دليل المستخدم.' : 'تعذّر الوصول إلى المصدر. تحقّق من الاتصال ثم حاول مجددًا.');
       return false;
     } finally {
       if (quickCheckAbort.current === controller) {
@@ -475,18 +483,26 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     }
   };
 
-  const runReport = (question: string) => runQuickCheck('تقرير محلي', question);
+  const runReport = (question: string) => runQuickCheck(question.trim(), question);
   const revealReport = useCallback((node: HTMLDivElement | null) => { node?.scrollIntoView({block: 'nearest'}); }, []);
   const openSource = (path: string) => { onNavigate(path); setPresentation('quick'); };
   const localAnswer = quickCheckResult && (quickCheckResult.answer.kind === 'assistant-report' || isGuideAnswer(quickCheckResult.answer))
     ? quickCheckResult.answer : null;
-  const reportNode = quickCheckBusy ? <p role="status">جارٍ التحقق من المصدر…</p> :
-    localAnswer && <div role="status" className="min-w-0 rounded-lg border border-current/20 p-3"
+  const reportNode = quickCheckBusy ? <div role="status" ref={revealReport}>جارٍ التحقق من المصدر…</div> :
+    localError ? <div role="alert" ref={revealReport} className="aiw-message aiw-message-assistant">
+      <button className="float-end size-9" type="button" aria-label="إغلاق التنبيه" onClick={()=>setLocalError('')}>×</button>
+      <p>{localError}</p>
+      <button type="button" className="min-h-10 font-semibold underline" onClick={()=>openSource('/guide')}>دليل المستخدم</button>
+    </div> :
+    localAnswer && quickCheckResult && <>
+      <article className="aiw-message aiw-message-user" aria-label="سؤالك">{quickCheckResult.label}</article>
+      <div role="status" aria-label="إجابة مدار" className="aiw-message aiw-message-assistant"
       ref={revealReport}>
       <button type="button" className="float-end min-h-8 px-2" aria-label="إغلاق الإجابة" onClick={() => setQuickCheckResult(null)}>×</button>
+      <p className="text-xs font-semibold text-slate-600">{isGuideAnswer(localAnswer)?'من دليل مدار':'من بيانات مدار'}</p>
       {isGuideAnswer(localAnswer) ? <AssistantGuide answer={localAnswer} onNavigate={openSource} /> :
         <AssistantReport answer={localAnswer} onNavigate={openSource} />}
-    </div>;
+    </div></>;
   const quickChecksNode = <div className="mb-1.5 space-y-1.5 text-xs">
     <div className="flex flex-wrap items-center gap-1.5">
       {activeRecord && !isTemporary && capabilities.evidence && (
@@ -514,6 +530,8 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
         onClick={() => void runReport(personalReportQuestion)}>{personalReportQuestion}</button>
       <button type="button" disabled={quickCheckBusy} className="min-h-8 rounded-lg border border-slate-300 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-50"
         onClick={() => void runReport(screenGuideQuestion)}>{screenGuideQuestion}</button>
+      <button type="button" disabled={quickCheckBusy} className="min-h-8 rounded-lg border border-slate-300 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-50"
+        onClick={() => void runReport('كيف أضيف إنجاز؟')}>كيف أضيف إنجاز؟</button>
       {activeRecord?.kind === 'bulletin' && (
         <button type="button" disabled={quickCheckBusy} className="min-h-8 rounded-lg border border-slate-300 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-50"
           onClick={() => void runQuickCheck('جاهزية النشرة', 'ما الذي ينقص هذه النشرة؟', { bulletinId: activeRecord.id })}>

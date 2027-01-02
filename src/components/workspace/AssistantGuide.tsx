@@ -1,3 +1,4 @@
+import { ADD_WORK_LOG_GUIDE } from '../../content/guideSharedCopy';
 import type { WorkspaceAnswer } from '../../services/workspaceAssistant';
 
 type GuideAnswer = Extract<WorkspaceAnswer, {kind: 'guide-results' | 'guide-query-required' | 'guide-no-results'}>;
@@ -20,6 +21,9 @@ export function AssistantGuide({answer, onNavigate}: {answer: GuideAnswer; onNav
             onNavigate(path);
           }}>{title}</a> : <strong>{title}</strong>}
         <p>{text}</p>
+        {verified && path==='/guide/screen-work-log' && text===ADD_WORK_LOG_GUIDE &&
+          <button type="button" className="mt-2 min-h-11 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800"
+            onClick={()=>onNavigate('/work-log/new')}>إنشاء سجل عمل</button>}
       </li>;
     })}
   </ul>;

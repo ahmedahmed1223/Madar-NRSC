@@ -5,7 +5,8 @@ import {
   defaultLocalWorkspacePolicy, localWorkspacePolicyUpdateSchema, localWorkspacePolicySchema,
   type LocalWorkspacePolicyValues,
 } from '../../shared/aiWorkspaceLocalSettings';
-import { currentBusinessActor, requirePermission, type AuthContext } from '../auth';
+import { requirePermission, type AuthContext } from '../auth';
+import { currentAiSettingsAdmin } from './settingsAdmin';
 import { recordAuditEntry } from '../businessAudit';
 import type { NewsroomDatabase } from '../db';
 import { createLocalChatAdapter } from './localChat';
@@ -51,15 +52,6 @@ export function aiWorkspaceLocalSettingsRouter(
   const guard = [requirePermission('system.settings')];
   const cloudDisabled = options.serviceCloudDisabled ?? (() => localWorkspaceServiceCloudDisabled());
   const makeAdapter = options.transport ?? createLocalChatAdapter;
-  const currentAdmin = (initial: AuthContext, hold = false) => {
-    const session = db.getSession(initial.sessionId, hold);
-    if (session?.userId !== initial.user.id || !(Date.parse(session.expiresAt) > Date.now())) return;
-    const actor = currentBusinessActor(db, { userId: initial.user.id, sessionId: initial.sessionId }, hold);
-    if (!actor?.can('system.settings') || !['ADMIN', 'SUPER_ADMIN'].includes(actor.user.role) ||
-      actor.user.stationId !== initial.user.stationId || actor.user.departmentId !== initial.user.departmentId ||
-      actor.user.role !== initial.user.role) return;
-    return actor;
-  };
   const state = (actor: AuthContext) => {
     const policy = readLocalWorkspacePolicy(db);
     return { version: version(db, actor, policy), policy, saved: policy.revision !== null, serviceCloudDisabled: cloudDisabled() };
@@ -70,7 +62,7 @@ export function aiWorkspaceLocalSettingsRouter(
     res.setHeader('Cache-Control', 'no-store');
     try {
       const data = db.transaction(() => {
-        const actor = currentAdmin(req.auth!, true);
+        const actor = currentAiSettingsAdmin(db, req.auth!);
         return actor && state(actor);
       });
       if (!data) return failure(res, 403, 'FORBIDDEN', 'لا تملك صلاحية إدارة إعداد التوليد المحلي.');
@@ -88,7 +80,7 @@ export function aiWorkspaceLocalSettingsRouter(
     }
     try {
       const result = db.transaction(() => {
-        const actor = currentAdmin(req.auth!, true);
+        const actor = currentAiSettingsAdmin(db, req.auth!);
         if (!actor) return { kind: 'forbidden' as const };
         if (input.data.values.enabled && !cloudDisabled()) return { kind: 'cloud-disabled' as const };
         const current = readLocalWorkspacePolicy(db, true);
@@ -125,7 +117,7 @@ export function aiWorkspaceLocalSettingsRouter(
     }
     try {
       const preflight = db.transaction(() => {
-        const actor = currentAdmin(req.auth!, true);
+        const actor = currentAiSettingsAdmin(db, req.auth!);
         if (!actor) return 'forbidden' as const;
         if (!cloudDisabled()) return 'cloud-disabled' as const;
         const policy = readLocalWorkspacePolicy(db, true);
@@ -150,7 +142,7 @@ export function aiWorkspaceLocalSettingsRouter(
       }
 
       const current = db.transaction(() => {
-        const actor = currentAdmin(req.auth!, true);
+        const actor = currentAiSettingsAdmin(db, req.auth!);
         if (!actor) return 'forbidden' as const;
         if (!cloudDisabled()) return 'cloud-disabled' as const;
         const policy = readLocalWorkspacePolicy(db, true);
