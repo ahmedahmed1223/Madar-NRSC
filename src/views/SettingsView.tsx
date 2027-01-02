@@ -56,6 +56,7 @@ import { SystemMonitor } from '../components/settings/SystemMonitor';
 import { AiProviderCatalog } from '../components/settings/AiProviderCatalog';
 import { AiServicePreferences, type AiServiceReadiness } from '../components/settings/AiServicePreferences';
 import { AiWorkspaceLocalSettings } from '../components/settings/AiWorkspaceLocalSettings';
+import { WorkspaceAssistantSettings } from '../components/settings/WorkspaceAssistantSettings';
 import { AiProviderAccountCredits } from '../components/settings/AiProviderAccountCredits';
 import { AiSetupWizard } from '../components/settings/AiSetupWizard';
 import { AiStudioQualityCenter } from '../components/settings/aiStudioQuality/AiStudioQualityCenter';
@@ -860,7 +861,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
           ...(runtimeError || runtime?.aiProviderCatalogAvailable !== true ? ['ai-providers'] : []),
           ...(runtimeError || !runtime ? ['ai-connection'] : []),
-          ...(!canManageAi ? ['ai-accounts', 'ai-service', 'ai-workspace-local'] : []),
+          ...(!canManageAi ? ['ai-accounts', 'ai-service', 'ai-workspace-local', 'ai-workspace-assistant'] : []),
         ]}
       />
       {section === 'preferences' && <section className={panelCls} aria-labelledby="settings-preferences-title">
@@ -977,6 +978,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </dl>}
       </section></SettingsPanelTarget>}
       {section === 'ai' && canManageAi && <>
+        <SettingsPanelTarget id="ai-workspace-assistant">
+          <WorkspaceAssistantSettings key={JSON.stringify([currentSettingsUser.id, dataStore.workspaceDatabase(currentSettingsUser.id)])} />
+        </SettingsPanelTarget>
         <AiSetupWizard encrypted={aiReadiness?.encrypted} generationEnabled={aiReadiness?.generationEnabled}
           catalogEnabled={runtime?.aiProviderCatalogAvailable ?? aiReadiness?.catalogEnabled} hasUsableProvider={aiConnectionConfigured}
           onOpen={id => {

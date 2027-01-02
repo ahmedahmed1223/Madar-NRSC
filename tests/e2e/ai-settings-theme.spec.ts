@@ -31,7 +31,7 @@ for (const theme of ['light', 'dark'] as const) {
       for (const selector of ['.step-badge', '.status-chip', '.row-label', '.sage-footer p', '.sage-action-bar']) {
         await expectTextContrast(setup.locator(selector).first());
       }
-      for (const section of ['ai-providers', 'ai-workspace-local', 'ai-service']) {
+      for (const section of ['ai-workspace-assistant', 'ai-providers', 'ai-workspace-local', 'ai-service']) {
         const heading = page.locator('#settings-panel-' + section).getByRole('heading').first();
         await expect(heading).toBeVisible();
         await expectTextContrast(heading);

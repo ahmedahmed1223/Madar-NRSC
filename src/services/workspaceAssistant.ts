@@ -17,10 +17,11 @@ export function currentWorkspaceAssistantScope(): AssistantScope | undefined {
 export function observeWorkspaceAssistantInvalidation(
 	subscribe: (listener: (event: DataStoreEvent) => void) => () => void,
 	invalidate: () => void,
+	onlyStaticGuide?: () => boolean,
 ) {
 	return subscribe((event) => {
 		if (
-			event.type === "server-revision" ||
+			(event.type === "server-revision" && !(event.sameAccess && onlyStaticGuide?.())) ||
 			event.type === "storage-warning" ||
 			(event.type === "sync-status" &&
 				(!event.online || event.browserOnline === false))

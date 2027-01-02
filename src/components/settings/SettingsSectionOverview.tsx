@@ -49,7 +49,7 @@ const destinations: Partial<Record<SettingsSection, readonly Target[]>> = {
   editorial: [['identity', 'الافتراضات التحريرية'], ['news-templates', 'قوالب الأخبار'], ['stylebook', 'دليل الأسلوب والنشر'], ['pronunciation', 'قاموس النطق']],
   production: [['workflow', 'مصمم مسارات العمل'], ['production-lists', 'الموارد والأسماء']],
   system: [['security', 'الأمان والخادم'], ['messages', 'سياسة المراسلات'], ['backup', 'النسخ والاستعادة'], ['updates', 'تحديثات مدار']],
-  ai: [['ai-providers', 'مزوّدو الذكاء الاصطناعي'], ['ai-service', 'إعدادات خدمة الذكاء الاصطناعي'], ['ai-workspace-local', 'نماذج المحادثة'], ['ai-connection', 'فحص الاتصال'], ['ai-accounts', 'ربط حسابات الذكاء الاصطناعي'], ['ai-quality', 'الأسلوب والتعليمات وجودة المساعد']],
+  ai: [['ai-workspace-assistant', 'مساعد مساحة العمل'], ['ai-providers', 'مزوّدو الذكاء الاصطناعي'], ['ai-service', 'إعدادات خدمة الذكاء الاصطناعي'], ['ai-workspace-local', 'نماذج المحادثة'], ['ai-connection', 'فحص الاتصال'], ['ai-accounts', 'ربط حسابات الذكاء الاصطناعي'], ['ai-quality', 'الأسلوب والتعليمات وجودة المساعد']],
   data: [['trash', 'مدد الاحتفاظ'], ['import-export', 'التصدير والاستعادة'], ['demo-data', 'البيانات التجريبية']],
 };
 

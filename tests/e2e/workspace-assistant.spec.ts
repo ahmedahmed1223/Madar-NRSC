@@ -24,19 +24,23 @@ test("reads local achievements in the unified composer without using a provider"
 		await dock.getByRole("button", { name: "خيارات المحادثة" }).click();
 		await dock.getByRole("checkbox", { name: "محادثة مؤقتة" }).check();
 		await dock.getByLabel("اكتب رسالة مؤقتة").fill("كيف أستخدم هذه الشاشة؟");
-		await dock.getByRole("button", { name: "عرض الدليل" }).click();
+		const send = dock.getByRole("button", { name:"إرسال", exact:true });
+		await send.click();
 		await expect(dock.getByRole("list", {name:"نتائج الدليل"}).getByRole("link")).toHaveAttribute("href", "/guide/screen-dashboard");
-		await dock.getByLabel("اكتب رسالة مؤقتة").fill("كيف اعمل انجاز");
-		await dock.getByRole("button", { name: "عرض الدليل" }).click();
+		await dock.getByLabel("اكتب رسالة مؤقتة").fill("كيف أضيف إنجاز");
+		await dock.getByLabel("اكتب رسالة مؤقتة").press("Enter");
+		await expect(dock.getByRole("article",{name:"سؤالك"})).toHaveText("كيف أضيف إنجاز");
+		await expect(dock.getByRole("status",{name:"إجابة مدار"})).toContainText("حفظ الدفعة");
 		const instructions = dock.getByRole("list", {name:"نتائج الدليل"});
 		await expect(instructions.getByRole("link")).toHaveAttribute("href", "/guide/screen-work-log");
 		await expect(instructions).toContainText("حفظ الدفعة");
+		await expect(instructions.getByRole("button",{name:"إنشاء سجل عمل"})).toBeVisible();
 		await dock.getByLabel("اكتب رسالة مؤقتة").fill("لو سمحت، وين إعدادات المحطات؟");
-		await dock.getByRole("button", { name: "عرض الدليل" }).click();
+		await send.click();
 		await expect(instructions.getByRole("link")).toHaveAttribute("href", "/guide/screen-settings");
 		await expect(instructions).toContainText("مجموعات المحطات");
 		await dock.getByLabel("اكتب رسالة مؤقتة").fill(reportQuestion);
-		await dock.getByRole("button", { name: "عرض التقرير" }).click();
+		await send.click();
 		const link = dock.getByRole("link", { name: "فتح سجل العمل" });
 		await expect(link).toBeVisible();
 		await expect(link).toHaveAttribute("href", "/work-log");
@@ -48,7 +52,7 @@ test("reads local achievements in the unified composer without using a provider"
 			["تقرير نشاط المستخدمين هذا الشهر", "/reports/management"],
 		]) {
 			await dock.getByLabel("اكتب رسالة مؤقتة").fill(question);
-			await dock.getByRole("button", { name: "عرض التقرير" }).click();
+			await send.click();
 			await expect(dock.locator('a[href="' + path + '"]')).toBeVisible();
 		}
 		expect(external).toEqual([]);

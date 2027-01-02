@@ -1,6 +1,21 @@
 import { expect, it, vi } from "vitest";
 import { observeWorkspaceAssistantInvalidation } from "../../src/services/workspaceAssistant";
 
+it("keeps only static help on a confirmed ordinary delta, never facts or unverified access", () => {
+	let receive!: Parameters<Parameters<typeof observeWorkspaceAssistantInvalidation>[0]>[0];
+	const invalidate=vi.fn();
+	let guide=true;
+	observeWorkspaceAssistantInvalidation(handler=>{receive=handler;return ()=>{};},invalidate,()=>guide);
+	receive({type:'server-revision',sameAccess:true});
+	expect(invalidate).not.toHaveBeenCalled();
+	receive({type:'server-revision',sameAccess:false});
+	receive({type:'server-revision'});
+	receive({type:'sync-status',pending:0,online:false,browserOnline:false});
+	guide=false;
+	receive({type:'server-revision',sameAccess:true});
+	expect(invalidate).toHaveBeenCalledTimes(4);
+});
+
 it("invalidates shown and in-flight assistant facts on changes, lost connection or workspace swaps only", () => {
 	let listener: Parameters<
 		Parameters<typeof observeWorkspaceAssistantInvalidation>[0]

@@ -40,6 +40,7 @@ const featuresBySpec = {
   'ai-agent-runs': { OLLAMA_NO_CLOUD: 'true' },
   'ai-admin-usage-report': { AI_ADMIN_USAGE_REPORT_ENABLED: 'true', AI_PERSONAL_USAGE_SUMMARY_ENABLED: 'true' },
   'workspace-assistant': { WORKSPACE_ASSISTANT_ENABLED: 'true' },
+  'workspace-assistant-settings': { WORKSPACE_ASSISTANT_ENABLED: 'true' },
 };
 const processes = new Set();
 const usedPorts = new Set();

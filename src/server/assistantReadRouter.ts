@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
 import { assistantReportQuery } from "../shared/assistantReportQuery";
 import { assistantAsyncReport } from "./assistantReports";
+import { assistantDisabled, assistantRuntimeRevision } from "./aiWorkspace/assistantSettings";
 import { authorizeClassifiedGatewayDraft } from "./aiGatewayDraftClassification";
 import { answerEditorialDrafts } from "./assistantEditorialDrafts";
 import { answerMadarAssistant } from "./assistantRead";
@@ -134,6 +135,8 @@ export function assistantReadRouter(
 		limit,
 		async (req, res) => {
 			const auth = req.auth!;
+			const revision = assistantRuntimeRevision(db);
+			if (!revision) return assistantDisabled(res);
 			const userId = req.get("X-NRCS-Assistant-Actor");
 			const dbId = req.get("X-NRCS-Assistant-Database");
 			if (req.body?.kind === "classified-draft-preview") {
@@ -182,6 +185,7 @@ export function assistantReadRouter(
 					throw error;
 				}
 				if (cancel.signal.aborted || db.dbId !== dbId) return unavailableSource(res, 403);
+				if (assistantRuntimeRevision(db) !== revision) return assistantDisabled(res);
 			} else {
 				data = answerMadarAssistant(db, sync, active, request.data);
 			}
