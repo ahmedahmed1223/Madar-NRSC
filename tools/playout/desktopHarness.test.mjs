@@ -12,7 +12,8 @@ const build = resolve(process.env.MADAR_PLAYOUT_PACKAGE || join(project,'windows
 const files = process.argv.slice(3).map(file=>resolve(file));
 await mkdir(location,{recursive:true});
 const dir = await mkdtemp(join(location,'hidden-'));
-const isolated = join(dir,'windows'), user = join(dir,'profile');
+const lifecycle = process.argv[2] && resolve(process.argv[2]) === fileURLToPath(new URL('./desktopOffline.test.mjs',import.meta.url));
+const isolated = join(dir,lifecycle?'مدار للتدريب':'windows'), user = join(dir,'profile');
 const target = join(isolated,'resources/app');
 await mkdir(user);
 await cp(build,isolated,{recursive:true,filter:path=>!path.endsWith('MadarSetup.exe') && !path.endsWith('MadarPlayoutNDI.exe')});
@@ -27,14 +28,14 @@ sound.writeUInt16LE(16,34); sound.write('data',36); sound.writeUInt32LE(sound.le
 await writeFile(fixture,sound);
 if (!files.length) files.push(fixture);
 const entry = process.argv[2] ? pathToFileURL(resolve(process.argv[2])).href : import.meta.url;
-const training = entry === new URL('./desktopTraining.test.mjs',import.meta.url).href;
+const training = ['desktopTraining','desktopOffline'].some(name => entry === new URL('./'+name+'.test.mjs',import.meta.url).href);
 await writeFile(join(target,'desktopWindow.mjs'),[
   'export function present(win) { if (win.isVisible()) throw Error("Unexpected visible window"); }',
   'export async function setup() {return false;}',
   'export function revealFile(file) { globalThis.revealedFile=file; }',
   'export function recoveryWarning() { globalThis.sawWarning = true; }',
   'export async function chooseFiles() {return '+ JSON.stringify(files)+';}',
-  'export function trayMenu() {return {destroy(){}};}',
+  'export function trayMenu(icon,restore,exit) {globalThis.testTray={restore,exit};return {destroy(){globalThis.testTray=null;}};}',
 ].join('\n'));
 await writeFile(join(target,'hidden.mjs'),[
   'import { app } from "electron";',
@@ -100,6 +101,13 @@ for(const pipe of [child.stdout,child.stderr]) pipe.on('data',b=>{log=(log+b.toS
 const code = await new Promise((r,no)=>{child.on('error',no);child.on('exit',r);});
 const report = await readFile(result,'utf8').then(JSON.parse,()=>({}));
 if (code!==0 || !report.ok) throw Error('Hidden run failed, code '+code+', '+dir+'\n'+(report.error || log));
+if (training) {
+  const audit = await readFile(join(user,'Training','playout-audit','current.jsonl'),'utf8');
+  const events = audit.trim().split('\n').map(line=>JSON.parse(line));
+  assert.deepEqual(events.filter(e=>e.kind==='app.start').map(e=>e.training),[true]);
+  assert.equal(events.at(-1).kind,'app.quit');
+  assert.equal(events.at(-1).session,events[0].session);
+}
 if (phase==='recovery') {
   assert.equal(await readFile(join(user,'playout-v1.json'),'utf8'),'broken-test-snapshot');
   assert.equal(await readFile(join(user,'operator-layouts.json'),'utf8'),'{"custom":[');

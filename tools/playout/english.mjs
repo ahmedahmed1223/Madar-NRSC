@@ -266,7 +266,7 @@ export const english = {
   'الجدولة': 'Schedule',
   'من مدار': 'From Madar',
   'خرج محلي': 'Local output',
-  'اختصارات المفاتيح': 'Keyboard shortcuts',
+  'المساعدة والاختصارات (F1)': 'Help and shortcuts (F1)',
   'شاشتا البرنامج والمعاينة': 'Program and preview monitors',
   'البرنامج': 'Program',
   'متوقف': 'Stopped',

@@ -3,15 +3,16 @@ import { open } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import type { RequestHandler } from 'express';
 import { installOrigin } from '../shared/controlOrigin';
-import { studioRelease } from '../shared/studioRelease';
+import { previousStudioRelease, previousStudioVersion, studioArchives } from '../shared/studioRelease';
 
 // A desktop release can span several web patches. Only the tested, byte-for-byte
 // matching release may be rebundled, whether mirrored locally or served by GitHub.
 const filename = 'MadarGraphics-OGraf-Windows-x64.zip';
-const release = studioRelease + filename;
-const digest = 'c78520a82059f49633b6a5a0c4a028e808186d81c4e4ee434575bd5aecbeb7ee';
-const size = 163478581;
+const { url: release, sha256: digest, size, version } = studioArchives.Graphics;
 export const ografPackage = { filename, digest, size } as const;
+export const previousOgrafPackage = {
+  filename, digest: 'c78520a82059f49633b6a5a0c4a028e808186d81c4e4ee434575bd5aecbeb7ee', size: 163478581,
+} as const;
 
 async function releaseBytes(signal: AbortSignal) {
   const local = await open('dist/downloads/' + filename, 'r').catch(error => {
@@ -19,31 +20,42 @@ async function releaseBytes(signal: AbortSignal) {
   });
   if (local) {
     try {
-      if ((await local.stat()).size !== size) throw Error('size');
-      return await local.readFile({ signal });
+      const length = (await local.stat()).size;
+      if (length !== size && length !== previousOgrafPackage.size) throw Error('size');
+      const bytes = await local.readFile({ signal });
+      return length === size ? { bytes, digest, version }
+        : { bytes, digest: previousOgrafPackage.digest, version: previousStudioVersion };
     } finally { await local.close(); }
   }
   // No incoming headers, cookies, tokens or customer-controlled URLs.
   let response = await fetch(release, { redirect: 'manual', signal });
+  // Only a missing release asset can select the older pin. A bad redirect,
+  // wrong size, hash mismatch or permission error must fail closed.
+  const missing = response.status === 404 || response.status === 410;
+  if (missing) {
+    await response.body?.cancel();
+    response = await fetch(previousStudioRelease + filename, { redirect: 'manual', signal });
+  }
+  const expected = missing ? previousOgrafPackage : ografPackage;
   if (response.status === 302) {
     await response.body?.cancel();
     const location = new URL(response.headers.get('location') || '');
     if (location.origin !== 'https://release-assets.githubusercontent.com' || location.username || location.password) throw Error('release');
     response = await fetch(location, { redirect: 'error', signal });
   }
-  if (response.status !== 200 || Number(response.headers.get('content-length')) !== size || !response.body) {
+  if (response.status !== 200 || Number(response.headers.get('content-length')) !== expected.size || !response.body) {
     await response.body?.cancel();
     throw Error('unavailable');
   }
-  const bytes = Buffer.allocUnsafe(size);
+  const bytes = Buffer.allocUnsafe(expected.size);
   let offset = 0;
   for await (const chunk of response.body) {
-    if (offset + chunk.length > size) throw Error('size');
+    if (offset + chunk.length > expected.size) throw Error('size');
     bytes.set(chunk, offset);
     offset += chunk.length;
   }
-  if (offset !== size) throw Error('size');
-  return bytes;
+  if (offset !== expected.size) throw Error('size');
+  return { bytes, digest: expected.digest, version: missing ? previousStudioVersion : version };
 }
 
 export async function studioInstaller(bytes: Buffer, origin: string, expected = digest) {
@@ -69,9 +81,10 @@ export function downloadOgrafInstaller(appUrl?: string): RequestHandler {
     try {
       const address = new URL(appUrl).origin;
       installOrigin(address);
-      const bytes = await releaseBytes(AbortSignal.any([canceled.signal, AbortSignal.timeout(120_000)]));
-      const zip = await studioInstaller(bytes, address);
+      const source = await releaseBytes(AbortSignal.any([canceled.signal, AbortSignal.timeout(120_000)]));
+      const zip = await studioInstaller(source.bytes, address, source.digest);
       if (res.destroyed) return;
+      res.set('X-Madar-Studio-Version', source.version);
       res.attachment(filename).type('application/zip');
       await pipeline(zip, res);
     } catch {

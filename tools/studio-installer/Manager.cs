@@ -7,7 +7,7 @@ using System.Threading;
 
 namespace MadarStudioSetup
 {
-    internal enum Operation { Install, Update, Repair, Rollback, Remove }
+    internal enum Operation { Install, Update, Repair, Rollback, Remove, Prepare }
 
     internal sealed partial class Install
     {
@@ -100,17 +100,51 @@ namespace MadarStudioSetup
 
         // Called only after the operator authorizes this batch. No polling timer
         // ever applies or downloads an update, and Manage rechecks the live path.
-        internal bool UpdateAvailable(Package package, bool apply)
+        private void RequireStable(Package package)
         {
             if (Exists(Path.Combine(Root, package.App) + ".switching", true))
                 throw new InstallFailure("عملية سابقة غير مكتملة. اختر «إصلاح المحدد» للاسترداد.",
                     "An earlier switch was interrupted. Choose Repair to recover.");
+        }
+
+        internal bool NeedsUpdate(Package package)
+        {
+            RequireStable(package);
             var installed = Installed(package);
-            if (installed == null || new Version(installed) >= new Version(package.ClientVersion)) return false;
+            return installed != null && new Version(installed) < new Version(package.ClientVersion);
+        }
+
+        internal bool UpdateAvailable(Package package, bool apply)
+        {
+            if (!NeedsUpdate(package)) return false;
             if (apply) RequireIdle(package, Path.Combine(Root, package.App));
-            if (!Available(package)) return false;
+            // The explicit Check action probes GitHub. Applying a local ZIP
+            // needs no network, even with permission to fetch missing archives.
+            bool local = false;
+            if (apply)
+                using (var file = OpenLocalPackage(package)) local = file != null;
+            if (!local && !Available(package)) return false;
             if (apply) Manage(package, Operation.Update);
             return true;
+        }
+
+        // Preparing is deliberately independent from applying. Only the cache
+        // is changed. In particular, never reconcile a pending switch here.
+        private void Prepare(Package package)
+        {
+            if (!NeedsUpdate(package))
+                throw new InstallFailure("لا يتوفر تحديث لهذا البرنامج.", "No eligible upgrade for this app.");
+            var previous = Catalog.Find(package.App, Installed(package));
+            var report = Progress;
+            try
+            {
+                Progress = value => report(value / 2);
+                using (var file = OpenVerified(previous)) PreserveArchive(previous, file);
+                Progress = value => report(50 + value / 2);
+                using (var file = OpenVerified(package)) PreserveArchive(package, file);
+                report(100);
+            }
+            finally { Progress = report; }
         }
 
         private void ExtractPhase(Package package, string folder, bool existing, int start, int range)
@@ -176,11 +210,14 @@ namespace MadarStudioSetup
         {
             CheckCancel();
             if (Catalog.Find(package.App, package.ClientVersion) != package) throw Conflict();
+            if (action == Operation.Prepare) { Prepare(package); return; }
+            if (!Enum.IsDefined(typeof(Operation), action)) throw Conflict();
             Folder(Root, true);
             string destination = Path.Combine(Root, package.App);
             string prior = destination + ".previous";
             string backup = destination + ".switching";
-            if (Exists(backup, true)) RecoverSwitch(package, destination, backup, prior);
+            if (action != Operation.Repair) RequireStable(package);
+            else if (Exists(backup, true)) RecoverSwitch(package, destination, backup, prior);
             string stage = Path.Combine(Root, "." + Guid.NewGuid().ToString("N").Substring(0, 12));
             bool present = Exists(destination, true);
             bool removing = action == Operation.Remove, restoring = action == Operation.Rollback;

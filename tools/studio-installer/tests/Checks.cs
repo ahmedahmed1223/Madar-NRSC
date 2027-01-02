@@ -50,10 +50,19 @@ namespace MadarStudioSetup
                             "missing offline quick help");
                         var grid = setup.Controls[0].Controls[0];
                         Assert(grid.Controls.OfType<CheckBox>().Count() == 4, "app selection");
-                        Assert(grid.Controls.OfType<ComboBox>().Any(c => c.Items.Count == 5), "missing management actions");
+                        var mode = grid.Controls.OfType<ComboBox>().Single();
+                        Assert(mode.Items.Count == 6, "missing independent download action");
+                        var consent = grid.Controls.OfType<CheckBox>().Last();
+                        Assert(!consent.Checked, "network must be opt-in");
+                        consent.Checked = true;
+                        mode.SelectedIndex = 5;
+                        Assert(!consent.Checked, "download consent leaked to another action");
+                        Assert(mode.Text == (en ? "Prepare updates only" : "تجهيز التحديثات فقط"), "download-only action translation");
+                        Assert(grid.Controls.OfType<Label>().Any(l => l.Text.Contains(en ? "without installing" : "دون تثبيت")),
+                            "preparation not distinguished from installation");
+                        mode.SelectedIndex = 0;
                         Assert(grid.Controls.OfType<TextBox>().Any(t => t.Text.Contains("Madar Studio")), "custom path");
                         Assert(grid.Controls.OfType<Button>().Any(b => b.Name == "CheckUpdates"), "no opt-in update check");
-                        Assert(!grid.Controls.OfType<CheckBox>().Last().Checked, "network must be opt-in");
                         var actions = grid.Controls[grid.Controls.Count-1];
                         Assert(actions.Controls[0].Text == (en ? "Install selected" : "تثبيت المحدد"), "button translation");
                         foreach (var choice in grid.Controls.OfType<CheckBox>()) choice.Checked = false;

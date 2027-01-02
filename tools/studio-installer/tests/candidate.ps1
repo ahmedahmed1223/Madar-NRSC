@@ -30,6 +30,11 @@ foreach ($package in $packages) {
     $installType.GetMethod('Run', $instance).Invoke($manager, @($latest))
     $actual = $installType.GetMethod('Installed', $instance).Invoke($manager, @($package))
     if ($actual -ne $version) { throw 'Expected current desktop packages in this rehearsal' }
+    $values = $installType.GetMethod('RegistrationValues', $instance).Invoke($manager, @($latest))
+    if ($values['UninstallString'] -notmatch '^"([^"]+)" --remove [A-Za-z]+$' -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $Matches[1]).Hash -ne $ManagerSha256) {
+        throw 'Uninstall command must point to the verified manager, never its host'
+    }
 }
 $shortcuts = @(Get-ChildItem -LiteralPath $menu -Recurse -Filter '*.lnk' -File)
 if ($shortcuts.Count -ne 4) { throw 'Expected four local shortcuts' }
@@ -49,6 +54,8 @@ try {
     foreach ($language in @('ar','en')) {
         $setup.GetMethod('ChangeLanguage', $instance).Invoke($window, @($language -eq 'en'))
         Initialize-HiddenControl $window
+        $action = $setup.GetField('mode', $instance).GetValue($window)
+        if ($action.SelectedIndex -ne 0 -or !$action.Text) { throw 'Missing current installation action' }
         foreach ($choice in $setup.GetField('choices', $instance).GetValue($window)) {
             if ([regex]::Matches($choice.Text, [regex]::Escape($version)).Count -ne 3) { throw 'Unexpected package metadata' }
         }

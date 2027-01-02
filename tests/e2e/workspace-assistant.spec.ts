@@ -31,6 +31,10 @@ test("reads local achievements in the unified composer without using a provider"
 		const instructions = dock.getByRole("list", {name:"نتائج الدليل"});
 		await expect(instructions.getByRole("link")).toHaveAttribute("href", "/guide/screen-work-log");
 		await expect(instructions).toContainText("حفظ الدفعة");
+		await dock.getByLabel("اكتب رسالة مؤقتة").fill("لو سمحت، وين إعدادات المحطات؟");
+		await dock.getByRole("button", { name: "عرض الدليل" }).click();
+		await expect(instructions.getByRole("link")).toHaveAttribute("href", "/guide/screen-settings");
+		await expect(instructions).toContainText("مجموعات المحطات");
 		await dock.getByLabel("اكتب رسالة مؤقتة").fill(reportQuestion);
 		await dock.getByRole("button", { name: "عرض التقرير" }).click();
 		const link = dock.getByRole("link", { name: "فتح سجل العمل" });
@@ -40,6 +44,7 @@ test("reads local achievements in the unified composer without using a provider"
 			["كم عدد النشرات هذا الشهر؟", "/bulletins"],
 			["كم عدد طلبات الأقسام اليوم؟", "/requests"],
 			["كم عدد إجازاتي هذا الأسبوع؟", "/my-roster"],
+			["كم مناوبة عندي هالأسبوع؟", "/my-roster"],
 			["تقرير نشاط المستخدمين هذا الشهر", "/reports/management"],
 		]) {
 			await dock.getByLabel("اكتب رسالة مؤقتة").fill(question);

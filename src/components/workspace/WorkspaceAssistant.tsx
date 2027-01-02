@@ -2,8 +2,7 @@ import { ChevronDown, CircleHelp } from "lucide-react";
 import { StationFacts, StationQuestions } from "./AssistantStationChecks";
 import { AssistantReport } from "./AssistantReport";
 import { AssistantGuide } from "./AssistantGuide";
-import { localGuideRequest, screenGuideQuestion } from "../../shared/assistantGuideIntent";
-import { personalReportQuestion, teamReportQuestion } from "../../shared/assistantReportQuery";
+import { assistantQuestion, guideOpening, screenGuideQuestion, personalReportQuestion, teamReportQuestion } from "../../shared/assistantSurfaces";
 import { useEffect, useId, useRef, useState } from "react";
 import { dataStore } from "../../services/dataStore";
 import { TASK_STATUS_OPTIONS } from "../../services/taskBoard";
@@ -562,7 +561,7 @@ export function WorkspaceAssistant({
 		try {
 			const result = await askWorkspaceAssistant(
 				trimmed,
-				localGuideRequest(trimmed)
+				guideOpening.test(assistantQuestion(trimmed))
 					? {screen: taskId ? "tasks" : episodeId ? "episodes" : bulletinId ? "bulletins" : handoverId ? "roster" : "dashboard"}
 					: { handoverId, bulletinId, episodeId, taskId, templateId },
 				controller.signal,

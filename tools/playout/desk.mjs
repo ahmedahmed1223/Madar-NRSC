@@ -2471,8 +2471,8 @@ $('shortcuts').onclick = () => {
     '<p>' + t('↑ و ↓ لاختيار مادة · Enter لتجهيزها') + '</p><p>' + batchHelp() + '</p><p>' + t('F9 لنقل المادة المجهّزة إلى البرنامج · مسافة لإيقاف مؤقت أو استئناف') + '</p><p>' + t('Ctrl + O لإضافة ملفات · Ctrl + F للبحث · Ctrl + Shift + X لإيقاف الكل وإلغاء الجدولة') + '</p>',
   );
   const offline = language === 'ar'
-    ? 'للتدريب افتح MadarTraining.cmd واختر مادة. راجع المعاينة قبل النقل. إغلاق النافذة يبقي البرنامج في شريط المهام. اختر إنهاء من أيقونته قبل تحديثه.'
-    : 'Open MadarTraining.cmd to practise. Select a clip and check preview before TAKE. Closing hides the app. Exit from the tray before updating.';
+    ? 'للتدريب شغّل \u2066MadarPlayout.exe --training\u2069 أو افتح MadarTraining.cmd إن وُجد. تأكد من ظهور «تدريب محلي» قبل إضافة مادة ومراجعة المعاينة. زر × يخفي النافذة. قبل التحديث اختر «إنهاء البرنامج» من أيقونة مدار بجوار الساعة وأكّد الإنهاء.'
+    : 'Run MadarPlayout.exe --training or open MadarTraining.cmd if included. Check for “Local training” before adding a clip and reviewing the preview. The × button hides the window. Before updating, choose Quit Playout from the tray icon and confirm.';
   const guide = document.createElement('p');
   guide.textContent = offline;
   $('content').append(guide);

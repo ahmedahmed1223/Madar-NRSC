@@ -3,7 +3,7 @@ import { assignedWorkOnly } from '../shared/assignedWork';
 import type { User } from '../types';
 import { RbacService } from './rbacService';
 
-export { playoutDownload, studioInstaller, studioVersion } from '../shared/studioRelease';
+export { playoutDownload, previousStudioRelease, previousStudioVersion, studioArchives, studioInstaller, studioVersion } from '../shared/studioRelease';
 
 // This page is a shortcut to the tools the operator already has. The server
 // checks station, department, source and media rights again at import time.

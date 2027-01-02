@@ -41,6 +41,7 @@ import { MOTION_LEVELS, motionLevel, setMotionLevel, subscribeMotion, type Motio
 import { apiFetch } from '../services/http';
 import { useFormDraft } from '../hooks/useFormDraft';
 
+import { ProjectTypeSettings } from '../components/settings/ProjectTypeSettings';
 import { NewsTemplatesSettings } from '../components/settings/NewsTemplatesSettings';
 import { ProductionListsSettings } from '../components/settings/ProductionListsSettings';
 import { WorkflowDesigner } from '../components/settings/WorkflowDesigner';
@@ -178,6 +179,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   focusSourceId,
 }) => {
   const currentSettingsUser = apiService.getCurrentUser();
+  const canManageProjectTypes = !workLogOnly && RbacService.hasPermission(currentSettingsUser, 'system.settings');
   const canManageOgraf = !workLogOnly && RbacService.hasPermission(currentSettingsUser, 'system.settings');
   const canManageWorkLog = RbacService.canOpenScreen(currentSettingsUser, 'work-log-settings');
   const canManageAi = RbacService.hasPermission(currentSettingsUser, 'system.settings') &&
@@ -186,7 +188,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const canChoose = (value: unknown): value is SettingsSection =>
     isSettingsSection(value) && (!workLogOnly || value === 'workLog') &&
     (value !== 'workLog' || canManageWorkLog) && (value !== 'ai' || canManageAi) &&
-    (value !== 'ograf' || canManageOgraf);
+    (value !== 'ograf' || canManageOgraf) && (value !== 'project-types' || canManageProjectTypes);
   const defaultSection = (): SettingsSection => {
     if (workLogOnly) return 'workLog';
     if (new URLSearchParams(window.location.search).has('storage') || getStorageTabForHash(window.location.hash)) return 'storage';
@@ -836,6 +838,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         canManageWorkLog={canManageWorkLog}
         canManageAi={canManageAi}
         canManageOgraf={canManageOgraf}
+        canManageProjectTypes={canManageProjectTypes}
         workLogOnly={workLogOnly}
         counts={{ categories: categories.length, sources: sources.length }}
         query={settingsSearch}
@@ -934,6 +937,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
       {section === 'workLog' && canManageWorkLog && <WorkLogSettings embedded />}
+      {section === 'project-types' && canManageProjectTypes && <ProjectTypeSettings key={currentSettingsUser.id} />}
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
       {section === 'ograf' && canManageOgraf && <div className={panelCls}>
         <OgrafStudioSettings key={currentSettingsUser?.id} canChangeReviewPolicy={['ADMIN', 'SUPER_ADMIN'].includes(currentSettingsUser?.role ?? '')} />

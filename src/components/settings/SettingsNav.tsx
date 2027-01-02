@@ -19,6 +19,7 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'stations', group: 'org', label: 'المحطات والتكليفات', hint: 'المحطة الرئيسية والفروع ومجموعات المحطات وارتباطها وأنواع المهام وأوزانها', icon: Network },
   { id: 'departments', group: 'org', label: 'الأقسام الإدارية', hint: 'أقسام المؤسسة ورؤساؤها ومحطاتها (غرفة التحرير، الإنتاج، المونتاج…)', icon: Building2 },
   { id: 'structure', group: 'org', label: 'الهيكل التنظيمي', hint: 'المحطات والمجموعات والأقسام ورؤساؤها وعدد الزملاء', icon: Workflow },
+  { id: 'project-types', group: 'org', label: 'أنواع المشاريع', hint: 'تسمية الأنواع وترتيبها وتحديد قوالب اللوحات', keywords: 'مشروع مراحل أعمال الفرق', icon: Layers },
   { id: 'workLog', group: 'org', label: 'إعدادات سجل العمل', hint: 'نماذج الإنجاز ومهلة التسجيل واعتماد مدير القسم', keywords: 'قوالب الانجازات حقول مخصصة سجل الأعمال', icon: NotebookPen },
   { id: 'editorial', group: 'news', label: 'الأخبار والتحرير', hint: 'قوالب الأخبار وأولوية الخبر ومدة العاجل ومدة الفقرة', keywords: 'مساعد المحرر الذكاء الاصطناعي دليل الأسلوب الوسوم قاموس النطق العبارات الممنوعة استعادة عنوان مسودة موروث المحطة التخصيص', icon: FileText },
   { id: 'bulletins', group: 'news', label: 'النشرات', hint: 'حالات التحرير للأخبار والبرامج وأنواع النشرات ومسميات الفقرات والشارات', keywords: 'الحالة التحريرية الحالات التحريرية حالة القصة حالة الفقرة حالة الحلقة إضافة حالة تعديل حالة أرشفة حالة', icon: Tv },
@@ -54,13 +55,14 @@ interface SettingsNavProps {
   canManageWorkLog?: boolean;
   canManageAi?: boolean;
   canManageOgraf?: boolean;
+  canManageProjectTypes?: boolean;
   workLogOnly?: boolean;
   query: string;
   onQuery: (query: string) => void;
 }
 
 /** Searchable, responsive navigation for the independent settings areas. */
-export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, counts, query, onQuery, canManageWorkLog = false, canManageAi = false, canManageOgraf = false, workLogOnly = false }) => {
+export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, counts, query, onQuery, canManageWorkLog = false, canManageAi = false, canManageOgraf = false, canManageProjectTypes = false, workLogOnly = false }) => {
   const { isClassic } = useUiStyle();
   const searching = Boolean(query.trim());
   const groups = GROUPS.map((group) => ({
@@ -69,6 +71,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
       (item.id === 'workLog' ? canManageWorkLog : !workLogOnly) &&
       (item.id !== 'ai' || canManageAi) &&
       (item.id !== 'ograf' || canManageOgraf) &&
+      (item.id !== 'project-types' || canManageProjectTypes) &&
       (!searching || matchesRecordQuery(query, item.id, item.label, item.hint, item.keywords ?? '', group.label))),
   })).filter(({ items }) => items.length);
   const matching = groups.flatMap(group => group.items);

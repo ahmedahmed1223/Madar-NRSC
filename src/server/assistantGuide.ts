@@ -1,8 +1,10 @@
 import { HELP_ARTICLES } from "../content/help";
 import { GUIDE_CHAPTERS } from "../content/userGuide";
 import { ADD_WORK_LOG_GUIDE, PROJECT_WORK_GUIDE, ROSTER_LEAVE_GUIDE } from "../content/guideSharedCopy";
-import { guideProcedure, screenGuideQuery } from "../shared/assistantGuideIntent";
+import { guideLookup, screenGuideQuery } from "../shared/assistantGuideIntent";
 import { assignedWorkOnly } from "../shared/assignedWork";
+import { departmentsOf } from "../shared/departments";
+import { managesWorkLogFamilies, workLogDepartments } from "../shared/workLogScope";
 import { normalizeSearchText, scoreFields } from "../shared/arabicSearch";
 import { moduleForScreen } from "../shared/moduleAccess";
 import { findUserRole } from "../shared/rbac";
@@ -83,6 +85,11 @@ const topics: readonly GuideTopic[] = [
 		id: "screen-work-log", screen: "work-log-reports", permissions: ["tasks.view", "workLog.view"],
 		excerpt: "لمتابعة إنجازات زميل افتح «متابعة سجل العمل» وحدّد الفترة والقسم. في فلتر «الموظف» اكتب جزءًا من الاسم ثم اختر الحساب من النتائج. عند تشابه الأسماء راجع محطة الموظف وقسمه قبل مراجعة سجلاته.",
 		keywords: ["أتابع إنجازات موظف", "متابعة سجل العمل", "فلتر الموظف"],
+	},
+	{
+		id: "screen-work-log", screen: "work-log-settings", permissions: ["tasks.view"],
+		excerpt: "من «إدارة النظام ← الإعدادات» افتح «إعدادات سجل العمل» من القائمة الجانبية. اختر القسم واضبط قوالب الإنجاز ومهلة التسجيل، واشتراط اعتماد مدير القسم لكل الإنجازات اليدوية الجديدة عند الحاجة.",
+		keywords: ["إعدادات سجل العمل", "قوالب الإنجاز", "مهلة التسجيل"],
 	},
 	{
 		id: "screen-reports", screen: "reports",
@@ -210,37 +217,118 @@ const topics: readonly GuideTopic[] = [
 		screen: "news-editor",
 		permissions: ["news.view", "news.create"],
 	},
+	{
+		id: "screen-help", screen: "guide",
+		excerpt: "دليل الاستخدام: هذا الدليل، بالبحث والطباعة.",
+		keywords: ["دليل المستخدم", "دليل الاستخدام"],
+	},
+	{
+		id: "screen-help", screen: "help",
+		excerpt: "المساعدة: أدلة مختصرة لكل مهمة، وجولات تفاعلية، واختصارات لوحة المفاتيح.",
+		keywords: ["المساعدة", "اختصارات لوحة المفاتيح"],
+	},
+	{
+		id: "getting-started",
+		excerpt: "زر «المظهر» (الشمس/القمر) في الشريط العلوي: نهاري، أو ليلي، أو «حسب الجهاز» ليتبع إعداد هاتفك أو حاسوبك تلقائياً؛ يُحفظ اختيارك على جهازك.",
+		keywords: ["الوضع الليلي", "المظهر", "الوضع الداكن"],
+	},
+	{
+		id: "getting-started",
+		excerpt: "إن بدا الخط صغيراً أو كبيراً: قائمة «المظهر» ← «حجم الخط» (مضغوط، عادي، كبير، أكبر). يكبر النص والأزرار معاً ويُحفظ الاختيار على جهازك فقط.",
+		keywords: ["حجم الخط", "تكبير الخط"],
+	},
+	{
+		id: "getting-started", screen: "alerts",
+		excerpt: "من سجل الإشعارات ابحث عن عبارة من التنبيه، ثم اختر النوع والحالة. استعمل «مسح الفلاتر» للعودة إلى القائمة كاملة.",
+		keywords: ["سجل الإشعارات", "إشعار قديم"],
+	},
+	{
+		id: "alerts", screen: "alerts",
+		excerpt: "اضغط «تفعيل التنبيهات على هذا الجهاز» ووافق على إذن المتصفح، ثم «تجربة» للتأكد.",
+		keywords: ["تفعيل تنبيهات الجهاز", "تنبيهات الجوال"],
+	},
+	{
+		id: "alerts", screen: "alerts",
+		excerpt: "«ساعات الهدوء» تؤجل البريد وتنبيهات الجهاز ليلاً، إلا العاجل.",
+		keywords: ["ساعات الهدوء"],
+	},
+	{
+		id: "mobile-offline", screen: "work-log", permissions: ["tasks.view"],
+		excerpt: "أثناء الانقطاع افتح السجل المحلي وأضف الإنجاز. احتفظ بالمدخلات الناقصة كمسودة، وضع علامة جاهز على الإنجازات التي تريد إرسالها.",
+		keywords: ["تسجيل إنجاز دون اتصال", "إنجاز بدون نت"],
+	},
+	{
+		id: "screen-my-roster", screen: "my-roster",
+		excerpt: "من «عملي ← جدول دوامي» اطّلع على وردياتك وتوقيتها وقسمها. اختر يومًا أو أسبوعًا أو شهرًا، واستخدم الأسهم للتنقل بين الفترات. تظهر الوردية الليلية في يوم بدايتها مع توضيح امتدادها إلى اليوم التالي.",
+		keywords: ["عرض جدول دوامي", "وردياتي"],
+	},
+	{
+		id: "screen-my-roster", screen: "my-roster",
+		excerpt: ROSTER_LEAVE_GUIDE[2],
+		keywords: ["تبديل مناوباتي", "تبديل ورديتي"],
+	},
+	{
+		id: "screen-my-roster", screen: "my-roster",
+		excerpt: ROSTER_LEAVE_GUIDE[4],
+		keywords: ["رصيد إجازاتي", "رصيد الإجازات"],
+	},
+	{
+		id: "screen-settings", screen: "settings", permissions: ["system.settings"],
+		excerpt: "«المؤسسة والفريق»، «المحطات والتكليفات» (المحطات، مجموعات المحطات، أنواع خطوات التكليفات وأوزانها)، «الأقسام الإدارية»، «الهيكل التنظيمي».",
+		keywords: ["إعدادات المحطات", "الأقسام الإدارية", "الهيكل التنظيمي"],
+	},
+	{
+		id: "screen-settings", screen: "settings", permissions: ["system.settings"],
+		excerpt: "في «الأخبار والتحرير» اختر المؤسسة أو محطة محددة لتعديل الأولوية ومدة العاجل وزمن الفقرة وظهور المساعد. اختر «استعادة الموروث» لإلغاء تخصيص المحطة لبند محدد. راجع الفروق ثم احفظ أو تراجع. إظهار المساعد يتطلب أيضًا إتاحة الخدمة وصلاحية الاستخدام.",
+		keywords: ["مدة العاجل", "زمن الفقرة", "إعدادات الأخبار والتحرير"],
+	},
+	{
+		id: "screen-settings", screen: "settings", permissions: ["system.settings"],
+		excerpt: "اضغط «حفظ» لتطبيق تعديلات الإعدادات المشتركة، أو «إلغاء التغييرات» للرجوع إلى القيم المحفوظة. قد يحتفظ الجهاز بمسودة استعادة. تفضيلات المظهر وحجم الخط والحركة تُطبّق فورًا على هذا الجهاز.",
+		keywords: ["حفظ الإعدادات", "إلغاء التغييرات"],
+	},
+	{
+		id: "screen-reports", screen: "reports", permissions: ["reports.export"],
+		excerpt: "من «تخصيص التقرير والقوالب» رتّب المؤشرات والأقسام واختر الرسم. احفظ قالبًا شخصيًا أو شاركه مع المخوّلين إن أتيح لك. بعد المعاينة اختر «نسخ الملخص كنقاط» أو Word أو Excel أو «طباعة / PDF» حسب صلاحية التصدير.",
+		keywords: ["تصدير تقرير", "نسخ الملخص كنقاط"],
+	},
 ];
 
-export function assistantGuideQuery(question: unknown): string | undefined {
-	if (typeof question !== "string" || question.length > 160) return;
-	const normalized = normalizeSearchText(question);
-	const procedure = guideProcedure(normalized);
-	if (procedure) return procedure;
-	// A finite, explicit read intent. This never dispatches actions from guide prose.
-	const prefix =
-		/^(?:دليل(?: الاستخدام)?|ابحث في الدليل(?: عن)?|كيف)(?: |$)/.exec(
-			normalized,
-		);
-	if (prefix) return normalized.slice(prefix[0].length).trim().replace(/ في مدار$/, "");
+export function assistantGuideQuery(question: unknown) {
+	if (typeof question === "string") return guideLookup(question, true);
 }
 
-function screenAllowed(auth: AuthContext, screen: string) {
+function screenAllowed(db: NewsroomDatabase, auth: AuthContext, screen: string) {
 	if (screen === "messages" && assignedWorkOnly(auth.can)) return false;
+	if (screen === "work-log-reports") return workLogMonitoring(db, auth).available;
+	if (screen === "reports") return managementAllowed(db, auth);
 	const module = moduleForScreen(screen);
-	return (
-		(!module || moduleAllowed(auth, module)) &&
-		canOpenScreen(
-			screen,
-			findUserRole(auth.user, auth.roles),
-			auth.can,
-			auth.user.role === "SUPER_ADMIN",
-		)
+	if (module && !moduleAllowed(auth, module)) return false;
+	if (screen === "work-log-settings") {
+		// Configuration is limited to managers of the whole department. A
+		// report-only delegation cannot make this chapter discoverable.
+		const settings = db.getRow("settings", "singleton")?.d;
+		return auth.can("tasks.view") && (managesWorkLogFamilies(auth.user) ||
+			workLogDepartments(auth, departmentsOf(settings), settings, true).length > 0);
+	}
+	return canOpenScreen(
+		screen,
+		findUserRole(auth.user, auth.roles),
+		auth.can,
+		auth.user.role === "SUPER_ADMIN",
 	);
 }
 
-export function answerAssistantGuide(db: NewsroomDatabase, auth: AuthContext, query: string, screen?: unknown) {
-	if (!screenAllowed(auth, "help"))
+export function answerAssistantGuide(db: NewsroomDatabase, auth: AuthContext,
+	{query, procedure}: NonNullable<ReturnType<typeof guideLookup>>, screen?: unknown) {
+	// Reuse checks only inside this request, including when a chapter has
+	// multiple reviewed procedures. A later request recomputes all grants.
+	const access = new Map<string, boolean>();
+	const allowed = (name: string) => {
+		if (!access.has(name)) access.set(name, screenAllowed(db, auth, name));
+		return access.get(name);
+	};
+	if (!allowed("help"))
 		return { kind: "unavailable" as const, intent: "guide-help" as const };
 	if (query.length < 2) return { kind: "guide-query-required" as const };
 
@@ -252,15 +340,17 @@ export function answerAssistantGuide(db: NewsroomDatabase, auth: AuthContext, qu
 			// hidden topics must not act as a title/count/existence oracle.
 			if (
 				(contextual && (!selected || topic.screen !== selected)) ||
-				(topic.screen === "work-log-reports" ? !workLogMonitoring(db, auth).available :
-					topic.screen && !screenAllowed(auth, topic.screen)) ||
-				(topic.screen === "reports" && !managementAllowed(db, auth)) ||
-				topic.permissions?.some((permission) => !auth.can(permission))
+				topic.permissions?.some((permission) => !auth.can(permission)) ||
+				(topic.screen && !allowed(topic.screen))
 			)
 				return [];
 			const article = reviewedSource(topic);
 			if (!article) return [];
-			const score = contextual ? 0 : scoreFields(
+			// An explicit procedure needs its exact reviewed answer. Never substitute
+			// another accessible article if that procedure was revoked or changed.
+			const exact = !contextual && topic.keywords.some(keyword => normalizeSearchText(keyword) === query);
+			if (procedure && !contextual && !exact) return [];
+			const score = contextual || exact ? 0 : scoreFields(
 				query,
 				article.title,
 				topic.keywords,
@@ -270,7 +360,7 @@ export function answerAssistantGuide(db: NewsroomDatabase, auth: AuthContext, qu
 			return [
 				{
 					score,
-					exact: !contextual && topic.keywords.some(keyword => normalizeSearchText(keyword) === query),
+					exact,
 					id: topic.id,
 					title: article.title,
 					text: topic.excerpt,
@@ -278,7 +368,8 @@ export function answerAssistantGuide(db: NewsroomDatabase, auth: AuthContext, qu
 				},
 			];
 		})
-		.sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score || a.id.localeCompare(b.id));
+		// In a screen overview the first reviewed excerpt is the introduction.
+		.sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score);
 
 	if (!ranked.length) return { kind: "guide-no-results" as const };
 	return {

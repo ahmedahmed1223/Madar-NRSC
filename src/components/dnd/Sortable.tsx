@@ -112,6 +112,15 @@ export const SortableScope: React.FC<{ onDrop: (e: DropEvent) => void; disabled?
   const autoScroll = () => {
     const d = dragRef.current;
     if (!d) return;
+    const rail = containers.current.get(d.from)?.el.closest<HTMLElement>('[data-sortable-horizontal="true"]');
+    if (rail && rail.scrollWidth > rail.clientWidth) {
+      const bounds = rail.getBoundingClientRect();
+      const dx = d.x < bounds.left + EDGE ? -10 : d.x > bounds.right - EDGE ? 10 : 0;
+      if (dx && d.y >= bounds.top && d.y <= bounds.bottom) {
+        rail.scrollBy(dx,0);
+        update({...d,...locate(d.x,d.y,d.id,d.target)});
+      }
+    }
     const local = containers.current.get(d.from)?.el.closest<HTMLElement>('[data-sortable-scroll="true"]');
     const box = local?.getBoundingClientRect();
     const top = (box?.top ?? 0) + EDGE, bottom = (box?.bottom ?? window.innerHeight) - EDGE;

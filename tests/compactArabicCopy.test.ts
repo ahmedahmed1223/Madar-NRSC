@@ -25,6 +25,24 @@ describe('static utility classes', () => {
     expect(packClassList(classes).length).toBeLessThan(classes.length);
   });
 
+  it('packs local styling constants and the literal branches of className without touching computed inputs', () => {
+    const code = 'const btn = "' + classes + '"; const props = {className: btn + (state === "active" ? " ' + classes +
+      '" : dynamic), title:"' + classes + '"};';
+    const output = transform(code)!;
+    expect(output).toContain('__madarStaticClass("' + packClassList(classes) + '")');
+    expect(output).toContain('__madarStaticClass("' + packClassList(' ' + classes) + '")');
+    expect(output).toContain('state === "active"');
+    expect(output).toContain(': dynamic');
+    expect(output).toContain('title:"' + classes + '"');
+    expect(() => parseAst(output)).not.toThrow();
+    expect(transform(code, '/repo/src/components/layout/Sidebar.tsx')).toBeUndefined();
+    const unrelated = 'const title = "' + classes + '"; const props = {className: dynamic, title};';
+    expect(transform(unrelated)).toBeUndefined();
+    const reused = 'const view = () => ({className: btn, children: {className: btn}}); const btn = "' + classes + '";';
+    expect(transform(reused)?.match(/__madarStaticClass\(/g)).toHaveLength(1);
+    expect(transform(reused + 'function different(){const btn="unrelated"; return btn}')).toBeUndefined();
+  });
+
   it('only transforms static className values and keeps dynamic classes, other attributes and boot paths intact', () => {
     const source = `const props = {className: "${classes}", title: "${classes}"}; const b = {className: dynamic};`;
     const output = transform(source)!;

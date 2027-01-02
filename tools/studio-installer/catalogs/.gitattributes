@@ -1,0 +1,2 @@
+# The manager verifies the SHA-256 of the exact UTF-8 manifest bytes.
+*.json text eol=lf

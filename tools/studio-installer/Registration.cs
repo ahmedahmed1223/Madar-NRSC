@@ -1,15 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace MadarStudioSetup
 {
     internal sealed partial class Install
     {
-        // Only the interactive manager attaches this callback. Checks use isolated
-        // menus and never access the user's Apps & Features registry.
+        // Only the interactive manager and the disposable hosted-runner smoke
+        // attach this callback. Local checks never use the real registry.
         internal void RegisterWindows(Package package, bool installed)
         {
             string location = Path.Combine(Root, package.App);
@@ -34,7 +33,9 @@ namespace MadarStudioSetup
             string location = Path.Combine(Root, package.App);
             string version = Installed(package);
             if (version == null) throw Conflict();
-            string source = Application.ExecutablePath;
+            // Always retain the manager itself, even when Windows loads the
+            // assembly from a separate verification or deployment host.
+            string source = typeof(Setup).Assembly.Location;
             string hash;
             using (var file = File.OpenRead(source)) hash = Digest(file);
             string manager = Path.Combine(Root, "StudioManager-" + hash.Substring(0, 16) + ".exe");

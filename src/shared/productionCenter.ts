@@ -10,6 +10,8 @@ export type ProductionCenterFilter={kind?:ProductionCenterKind;station?:string;d
 export type ProductionCenterItem={
   ref:ProductionRef;title:string;path:string;status?:string;stage:WorkFocusStage;date?:string;dueAt?:string;
   stationId?:string;departmentId?:string;owner?:{id:string;name:string};insight?:ProductionInsight;
+  /** Only checks proven by the authorized record itself. Absence does not establish readiness. */
+  plannedAt?:string;checks?:{text?:number;duration?:number;approval?:number};
 };
 export type ProductionCenterPage={
   scope:{userId:string;dbId:string};items:ProductionCenterItem[];complete:boolean;nextCursor?:string;

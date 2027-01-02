@@ -96,7 +96,7 @@ const subscribeToSplitWidth = (update: () => void) => {
 const noDesktopSplit = () => false;
 
 interface TasksViewProps {
-  projectBoard?: {columns:ProjectColumn[];archived:boolean};
+  projectBoard?: {columns:ProjectColumn[];archived:boolean;onAdd?:(column:ProjectColumn)=>void;onProjectReorder?:(taskId:string,index:number)=>Promise<void>;};
   taskSections?: React.ReactNode;
   trashLink?: React.ReactNode;
   workQueue?: WorkQueue;
@@ -875,7 +875,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     }
   };
 
-  if(projectBoard)return <TaskKanbanBoard tasks={normalizedTasks} filteredTasks={normalizedTasks} projectColumns={projectBoard.columns} bounded now={now} searchQuery="" sort="FOLLOW_UP"
+  if(projectBoard)return <TaskKanbanBoard tasks={normalizedTasks} filteredTasks={normalizedTasks} projectColumns={projectBoard.columns} onAdd={projectBoard.onAdd} onProjectReorder={projectBoard.onProjectReorder} bounded now={now} searchQuery="" sort="FOLLOW_UP"
     showCancelled={projectCancelled} onToggleShowCancelled={()=>setProjectCancelled(v=>!v)} canMove={canMove} canManage={()=>false}
     pending={pending} optionsFor={optionsFor} assigneeOf={assigneeOf} categoryBadge={categoryBadge} checklistPreview={checklistPreview} relatedChip={()=>null}
     movementControl={task=>projectBoard.archived?null:movementControl(task)} onQuickStatusChange={handleQuickStatusChange}

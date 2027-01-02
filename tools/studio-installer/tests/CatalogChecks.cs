@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -68,7 +69,7 @@ namespace MadarStudioSetup
             Reject(() => Install.Location("\"" + root + "\" --remove"));
             var manager = new Install(source, root, Path.Combine(temp, "CatalogStart"), false, true) { Catalog = catalog };
             int probes = 0;
-            manager.Probe = p => { probes++; return false; };
+            manager.Transfer = (p, output) => { probes++; throw new WebException(); };
             Assert(!manager.Available(latest) && probes == 0, "implicit network check");
             manager.Run(current);
             string folder = Path.Combine(root, basis.App);
@@ -91,12 +92,16 @@ namespace MadarStudioSetup
             Assert(Directory.Exists(pending) && !Directory.Exists(folder), "touched running backup");
             manager.Active = path => false;
             Reject(() => manager.Manage(latest, Operation.Remove));
+            Assert(Directory.Exists(pending) && !Directory.Exists(folder), "remove silently repaired an interrupted switch");
+            Reject(() => manager.Manage(latest, Operation.Repair));
             Assert(File.Exists(playlist) && manager.Installed(basis) == first, "interruption lost original install");
             Assert(!Directory.Exists(pending), "pending switch not consumed");
             var online = new Install(source, root, Path.Combine(temp, "CatalogStart"), true, true) { Catalog = catalog };
-            online.Probe = p => { probes++; return false; };
+            online.Transfer = (p, output) => { probes++; throw new WebException(); };
+            Directory.Move(Path.Combine(source, second), Path.Combine(source, "absent"));
             Assert(!online.UpdateAvailable(latest, true) && probes == 1 && online.Installed(basis) == first, "unavailable update changed install");
-            online.Probe = p => { probes++; return true; };
+            Directory.Move(Path.Combine(source, "absent"), Path.Combine(source, second));
+            online.Transfer = (p, output) => { probes++; };
             Assert(online.UpdateAvailable(latest, false) && probes == 2 && online.Installed(basis) == first, "check applied update");
             manager.Active = path => path == exe;
             Reject(() => manager.Manage(latest, Operation.Update));
@@ -113,8 +118,9 @@ namespace MadarStudioSetup
             online.Active = path => path == exe;
             Reject(() => online.UpdateAvailable(latest, true));
             online.Active = path => false;
-            Assert(online.UpdateAvailable(latest, true) && probes == 3, "approved update blocked");
-            Assert(!online.UpdateAvailable(latest, true) && probes == 3, "unnecessary repeated probe");
+            online.Transfer = (p, output) => { probes++; throw new WebException(); };
+            Assert(online.UpdateAvailable(latest, true) && probes == 2, "offline approved update blocked while downloads allowed");
+            Assert(!online.UpdateAvailable(latest, true) && probes == 2, "unnecessary repeated probe");
             Assert(manager.Installed(basis) == second && File.ReadAllText(exe).EndsWith(second), "wrong upgraded version");
             Assert(File.ReadAllText(playlist) == "playlist", "playlist lost");
             // Simulate termination after promotion and before committing the previous version.
@@ -124,6 +130,8 @@ namespace MadarStudioSetup
             int registrations = 0;
             manager.Register = (p, installed) => { if (installed && p.ClientVersion == second) ++registrations; };
             Reject(() => manager.Manage(latest, Operation.Remove));
+            Assert(Directory.Exists(pending) && registrations == 0, "remove silently repaired promoted installation");
+            Reject(() => manager.Manage(latest, Operation.Repair));
             Assert(manager.Installed(basis) == second && File.ReadAllText(playlist) == "newest" &&
                 Directory.Exists(folder + ".previous") && !Directory.Exists(pending) &&
                 Links.Check(manager.Menu, folder, basis.Programs[0]) && registrations == 1,
@@ -144,6 +152,65 @@ namespace MadarStudioSetup
             Reject(() => manager.Manage(latest, Operation.Rollback));
             Assert(manager.Installed(basis) == first, "damaged backup replaced working build");
             Console.WriteLine("PASS synthetic catalog, scope, tamper checks, opt-in probes, offline cross-version recovery");
+            PrepareChecks(temp, source + ".hidden", catalog, current, latest);
+        }
+
+        private static void PrepareChecks(string temp, string source, PackageCatalog catalog, Package current, Package latest)
+        {
+            string root = Path.Combine(temp, "Prepare");
+            string menu = Path.Combine(temp, "PrepareStart");
+            var install = new Install(source, root, menu, false, true) { Catalog = catalog };
+            install.Run(current);
+            string exe = Path.Combine(root, current.App, current.Programs[0]);
+            string archive = Path.Combine(root, ".archives", latest.Digest + ".zip");
+            string old = Path.Combine(root, ".archives", current.Digest + ".zip");
+            string absent = Directory.CreateDirectory(Path.Combine(temp, "No ZIPs")).FullName;
+            var offline = new Install(absent, root, menu, false, true) { Catalog = catalog };
+            offline.Transfer = (p, target) => { throw new Exception("offline operation tried to download"); };
+            Reject(() => offline.Manage(latest, Operation.Prepare));
+            var online = new Install(absent, root, menu, true, true) { Catalog = catalog };
+            online.Register = (p, installed) => { throw new Exception("preparation changed registration"); };
+            online.Active = path => path == exe;
+            var bytes = File.ReadAllBytes(Path.Combine(source, latest.ClientVersion, latest.Archive));
+            online.Transfer = (p, target) => target.Write(new byte[bytes.Length], 0, bytes.Length);
+            Reject(() => online.Manage(latest, Operation.Prepare));
+            Assert(!File.Exists(archive) && File.Exists(old), "invalid download committed or old cache lost");
+            online.Transfer = (p, target) => { target.Write(bytes, 0, bytes.Length); online.Cancel = true; };
+            try { online.Manage(latest, Operation.Prepare); throw new Exception("late cancellation ignored"); }
+            catch (OperationCanceledException) { }
+            Assert(!File.Exists(archive), "cancelled download committed");
+            online.Cancel = false;
+            File.Delete(old);
+            online.Transfer = (p, target) => {
+                using (var input = File.OpenRead(Path.Combine(source, p.ClientVersion, p.Archive))) input.CopyTo(target);
+            };
+            online.Manage(latest, Operation.Prepare);
+            Assert(File.Exists(archive) && File.Exists(old) && !Directory.Exists(Path.GetDirectoryName(exe) + ".previous") &&
+                File.ReadAllText(exe).EndsWith(current.ClientVersion) && online.Installed(current) == current.ClientVersion,
+                "download-only operation changed an active installation or lost its rollback archive");
+            offline.Manage(latest, Operation.Update);
+            Assert(offline.Installed(current) == latest.ClientVersion, "prepared update unavailable offline");
+            Reject(() => offline.Manage(latest, Operation.Prepare));
+            offline.Manage(latest, Operation.Rollback);
+            Assert(offline.Installed(current) == current.ClientVersion, "prepared rollback unavailable offline");
+            var blocked = Package.All[0];
+            string interrupted = Directory.CreateDirectory(Path.Combine(root, blocked.App + ".switching")).FullName;
+            using (var setup = new Setup())
+            {
+                setup.ChangeLanguage(true);
+                bool warning;
+                var selected = new[] { blocked, latest };
+                string report = setup.RunBatch(offline, selected, Operation.Update, false, delegate {}, out warning);
+                Assert(warning && report.Contains("Playout") && report.Contains("Prompter") &&
+                    report.Contains(latest.ClientVersion) && offline.Installed(current) == latest.ClientVersion &&
+                    Directory.Exists(interrupted), "one pending recovery blocked another app or was omitted from results");
+                offline.Manage(latest, Operation.Rollback);
+                offline.Cancel = true;
+                report = setup.RunBatch(offline, selected, Operation.Update, false, delegate {}, out warning);
+                Assert(warning && !report.Contains("Prompter") && offline.Installed(current) == current.ClientVersion,
+                    "cancelled batch continued");
+            }
+            Console.WriteLine("PASS download-only, opt-in transfer, cancelled and corrupt ZIPs, offline apply and rollback");
         }
     }
 }

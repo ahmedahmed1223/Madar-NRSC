@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DEMO_PASSWORD, signIn } from './helpers';
 import { expectTextContrast } from './theme-contrast';
 
 const title = 'تطبيقات الاستوديو';
-const release = 'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.7.0/';
+const catalog = JSON.parse(readFileSync('tools/studio-installer/catalogs/10.11.1.json', 'utf8'));
+const packages = Object.fromEntries(catalog.packages.map(({app, url}) => [app, url]));
+const release = new URL('./', packages.Playout).href;
 const setup = release + 'MadarStudioSetup-Windows-x64.exe';
 const apps = [
-  ['تشغيل المواد', 'MadarPlayout.exe', release + 'MadarPlayout-Windows-x64.zip'],
+  ['تشغيل المواد', 'MadarPlayout.exe', packages.Playout],
   ['كنترول الجرافيك', 'MadarGraphics.exe', '/api/v1/graphics-control/ograf/installer'],
   ['ملقّن مدار', 'MadarPrompter.exe', '/prompter/index.html?install=1'],
 ] as const;
@@ -90,6 +93,9 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 
         const installer = main.getByRole('link', { name: 'تنزيل المثبّت', exact: true });
         await fits(installer, viewport.width);
         await expect(installer).toHaveAttribute('href', setup);
+        await expect(main.getByRole('heading', { name: /مدير الاستوديو.*10\.11\.1/ })).toBeVisible();
+        await expect(main.getByRole('link', { name: /المثبّت السابق/ })).toHaveAttribute('href',
+          'https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.7.0/MadarStudioSetup-Windows-x64.exe');
         await expect(main.getByRole('link', { name: /بصمة الملف/ })).toHaveAttribute('href', setup + '.sha256');
         await expect(main.getByText(new URL(page.url()).origin, { exact: true })).toBeVisible();
         const screenshot = (name: string) => page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
@@ -112,6 +118,10 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 
           await expect(details).toHaveJSProperty('open', true);
           await expect(details.getByText(exe, { exact: true })).toBeVisible();
           const help = details.getByRole('link', { name: /صورة توضيحية/ });
+          const archive = app.locator(`a[href="${packages[exe.slice(5, -4)]}"]`);
+          await expect(archive).toHaveCount(1);
+          await expect(archive).toHaveAttribute('rel', /noopener/);
+          await fits(archive, viewport.width);
           await expect(help).toHaveAttribute('href', '/studio-help/' + exe.slice(5, -4).toLowerCase() + '.png');
           await expect(help).toHaveAttribute('rel', /noopener/);
           await fits(help, viewport.width);
@@ -160,6 +170,8 @@ test('a presenter sees the prompter without gaining the graphics and playout sho
     const hub = page.getByRole('region', { name: title });
     await expect(hub.getByRole('heading', { name: 'ملقّن مدار', level: 2 })).toBeVisible();
     await expect(hub.getByRole('article')).toHaveCount(1);
+    await expect(hub.locator(`a[href="${packages.Graphics}"]`)).toHaveCount(0);
+    await expect(hub.locator(`a[href="${packages.Prompter}"]`)).toHaveCount(1);
     await expect(hub.getByRole('link', { name: 'تثبيت الملقّن' })).toHaveAttribute('href', apps[2][2]);
     for (const [, , path] of apps.slice(0, 2)) await expect(hub.locator(`a[href="${path}"]`)).toHaveCount(0);
     await hub.getByRole('button', { name: 'فتح الملقّن', exact: true }).click();
