@@ -563,8 +563,8 @@ const NewsroomReportsView: React.FC<ReportsViewProps & TaskReportSelection> = ({
         </div>
       )}
       {!report && !currentReport?.error && <SkeletonRows showLabel variant="cards" label="جارٍ تحميل أرقام التقرير من الخادم…" />}
-      {report && (() => {
-        const recordsSection = records && (
+      {(() => {
+        const recordsSection = report && records && (
           <section className={isClassic
             ? 'no-print scroll-mt-24 space-y-3 rounded-xl border border-slate-200 bg-white p-4 focus-visible:outline-2 focus-visible:outline-blue-600'
             : 'no-print scroll-mt-24 space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs focus-visible:outline-2 focus-visible:outline-blue-600'}
@@ -599,7 +599,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & TaskReportSelection> = ({
             </>}
           </section>
         );
-        const categoryWorkflowCharts = (
+        const categoryWorkflowCharts = report && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Category Breakdown */}
             <div className={isClassic ? 'bg-white p-5 rounded-2xl border border-slate-200 space-y-4' : 'bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4'}>
@@ -649,19 +649,21 @@ const NewsroomReportsView: React.FC<ReportsViewProps & TaskReportSelection> = ({
             </div>
           </div>
         );
+        // This overview mounts only after the management scope check. Start
+        // both independent reads now, keeping the same display gate as before.
         const operationalSection = (
-          <div className="min-w-0 max-w-full [&_select]:min-w-0 [&_select]:max-w-full [&_input]:min-w-0 [&_input]:max-w-full">
-            <OperationalReports key={currentUser.id} taskFilter={taskFilter} onTaskFilter={onTaskFilter} />
+          <div hidden={!report} className="min-w-0 max-w-full [&_select]:min-w-0 [&_select]:max-w-full [&_input]:min-w-0 [&_input]:max-w-full">
+            <OperationalReports key={currentUser.id} deferDisplay={!report} taskFilter={taskFilter} onTaskFilter={onTaskFilter} />
           </div>
         );
-        const airingSection = (
+        const airingSection = report && (
           <AiringOutcomes accepts={(session, item) => inPeriod(session.startedAt) &&
             (seesAll || !!item.stationId && scope.has(item.stationId)) && inStation(item.stationId) &&
             (selectedCategory === 'ALL' || item.categoryId === selectedCategory)} />
         );
         return <>
       {/* Top Metric Cards */}
-      <div data-midone-kpis className={isClassic ? 'grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4' : 'grid grid-cols-2 lg:grid-cols-4 gap-3'}>
+      {report && <div data-midone-kpis className={isClassic ? 'grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4' : 'grid grid-cols-2 lg:grid-cols-4 gap-3'}>
         <Metric
           modern={!isClassic}
           label="معدل نشر الأخبار"
@@ -694,7 +696,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & TaskReportSelection> = ({
           }
         />
         <Metric modern={!isClassic} label="الضيوف في الدليل" scope="العدد الكلي" icon={Users} value={guests.length} note="لا يتأثر بالفترة ولا بالمحطة." />
-      </div>
+      </div>}
 
       {isClassic ? <>
         {operationalSection}
@@ -709,7 +711,7 @@ const NewsroomReportsView: React.FC<ReportsViewProps & TaskReportSelection> = ({
       </>}
 
       {/* Per station: a story counts for its writer's station; cards for each station that finished a step on them. */}
-      {stationBreakdown.length > 0 && (
+      {report && stationBreakdown.length > 0 && (
         <section className="space-y-2">
           <h2 className="text-sm font-bold text-slate-800">حسب المحطة <span className="text-2xs font-normal text-slate-500">({periodLabel})</span></h2>
           <ReportBarChart title="عدد الأخبار حسب محطة الكاتب" selectedId={selectedStation}
