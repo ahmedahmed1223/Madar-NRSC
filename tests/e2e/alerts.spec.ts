@@ -108,9 +108,18 @@ test('تنبيهاتي shows read, unread and older notifications only to their 
     await expect(newest).toBeVisible();
 
     for (const index of [2, 1]) {
+      if (index === 1) {
+        const row = list.getByRole('listitem').filter({ has: page.getByText(notices[index].title, { exact: true }) });
+        await row.getByRole('button', { name: 'تأجيل لساعة' }).click();
+        await history.getByRole('button', { name: 'المؤجّلة', exact: true }).click();
+        await expect(row.locator('time')).toHaveAttribute('datetime', notices[index].createdAt);
+        await expect(row.getByRole('button', { name: 'إلغاء التأجيل: ' + notices[index].title })).toBeVisible();
+      }
       await list.getByRole('listitem').filter({ has: page.getByText(notices[index].title, { exact: true }) })
         .getByRole('button', { name: 'التفاصيل', exact: true }).click();
       await expect(details).toContainText('غير مقروء');
+      if (index === 1) await expect(details).toContainText('مؤجّل');
+      else await expect(details).toContainText('يتطلب إقرار القراءة');
       await details.getByRole('button', { name: 'فتح المصدر' }).click();
       await expect(page).toHaveURL(/\/help$/);
       if (index === 2) await page.goto('/alerts');

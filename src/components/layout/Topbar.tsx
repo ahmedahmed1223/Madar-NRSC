@@ -259,6 +259,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   const canOpen = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
 
   const createActions = [
+    { label: 'إنشاء سجل عمل', icon: CheckSquare, run: onNavigate && canOpen('work-log') && can('tasks.view') ? () => onNavigate('/work-log/new') : undefined },
     { label: 'خبر صحفي جديد', icon: FileText, run: canOpen('news-editor') && can('news.create') ? onCreateNews : undefined },
     { label: 'خبر عاجل', icon: Flame, run: onNavigate && canOpen('news-editor') && canRequestBreaking(can) ? () => onNavigate('/news/new?breaking=1') : undefined },
     { label: 'تكليف', icon: ClipboardList, run: canOpen('cards') && can('cards.manage') && RbacService.acceptsNewAssignments(currentUser) ? onCreateCard : undefined },

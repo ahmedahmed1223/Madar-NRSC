@@ -26,14 +26,29 @@ test("reads local achievements in the unified composer without using a provider"
 		await dock.getByLabel("اكتب رسالة مؤقتة").fill("كيف أستخدم هذه الشاشة؟");
 		await dock.getByRole("button", { name: "عرض الدليل" }).click();
 		await expect(dock.getByRole("list", {name:"نتائج الدليل"}).getByRole("link")).toHaveAttribute("href", "/guide/screen-dashboard");
+		await dock.getByLabel("اكتب رسالة مؤقتة").fill("كيف اعمل انجاز");
+		await dock.getByRole("button", { name: "عرض الدليل" }).click();
+		const instructions = dock.getByRole("list", {name:"نتائج الدليل"});
+		await expect(instructions.getByRole("link")).toHaveAttribute("href", "/guide/screen-work-log");
+		await expect(instructions).toContainText("حفظ الدفعة");
 		await dock.getByLabel("اكتب رسالة مؤقتة").fill(reportQuestion);
 		await dock.getByRole("button", { name: "عرض التقرير" }).click();
 		const link = dock.getByRole("link", { name: "فتح سجل العمل" });
 		await expect(link).toBeVisible();
 		await expect(link).toHaveAttribute("href", "/work-log");
+		for (const [question, path] of [
+			["كم عدد النشرات هذا الشهر؟", "/bulletins"],
+			["كم عدد طلبات الأقسام اليوم؟", "/requests"],
+			["كم عدد إجازاتي هذا الأسبوع؟", "/my-roster"],
+			["تقرير نشاط المستخدمين هذا الشهر", "/reports/management"],
+		]) {
+			await dock.getByLabel("اكتب رسالة مؤقتة").fill(question);
+			await dock.getByRole("button", { name: "عرض التقرير" }).click();
+			await expect(dock.locator('a[href="' + path + '"]')).toBeVisible();
+		}
 		expect(external).toEqual([]);
 		await page.context().setOffline(true);
-		await expect(link).toHaveCount(0);
+		await expect(dock.locator('a[href="/reports/management"]')).toHaveCount(0);
 	} finally { await page.context().setOffline(false); await close(); }
 });
 

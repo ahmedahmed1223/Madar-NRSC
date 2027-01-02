@@ -891,7 +891,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, available: config.workspaceAssistantEnabled });
   });
-  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync, config.workspaceAssistantClassifiedPreviewEnabled));
+  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync, config.workspaceAssistantClassifiedPreviewEnabled,
+    () => !!aiConfig().aiAdminUsageReportEnabled));
   if (config.workspaceAssistantEnabled && config.workspaceAssistantClassifiedPreviewEnabled) {
     app.use('/api/v1/workspace-assistant/archive-source', assistantArchiveSourceRouter(db));
   }

@@ -1,5 +1,5 @@
-import { useId } from 'react';
-import { Check, ListFilter } from 'lucide-react';
+import { useId, useState } from 'react';
+import { Check, ChevronDown, ListFilter } from 'lucide-react';
 
 export type ReportChartRow = { id: string; label: string; value: number; selectable?: boolean };
 const number = new Intl.NumberFormat('ar', { maximumFractionDigits: 2 });
@@ -11,17 +11,20 @@ export function ReportBarChart({ title, rows, unit, className = '', selectedId, 
   onSelect?: (id: string) => void;
 }) {
   const heading = useId();
+  const [expanded, setExpanded] = useState(false);
+  const folded = Math.max(0, rows.length - 6 - (selectedId && rows.some((r,i) => i >= 6 && r.id === selectedId) ? 1 : 0));
   const limit = rows.reduce((max, row) => Math.max(max, Math.abs(row.value)), 0) || 1;
   return <figure aria-labelledby={heading} className={'min-w-0 rounded-lg border border-slate-200 bg-white ' + className}>
     <figcaption id={heading} className="break-words border-b border-slate-200 px-3 py-2 text-sm font-bold text-slate-900">
       {title}{unit && <span className="ms-2 text-xs font-normal text-slate-700">{unit}</span>}
     </figcaption>
-    {rows.length ? <dl className="divide-y divide-slate-200">
-      {rows.map(({ id, label, value, selectable }) => {
+    {rows.length ? <dl id={heading+'-rows'} className="divide-y divide-slate-200">
+      {rows.map(({ id, label, value, selectable }, index) => {
         const active = selectedId === id && Boolean(id);
         const interactive = !!onSelect && !!id && selectable !== false;
         const Indicator = active ? Check : ListFilter;
-        return <div key={id} className={'relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2 text-start ' +
+        const hide = !expanded && index >= 6 && !active;
+        return <div key={id} className={(hide ? 'hidden print:grid ' : 'grid ')+'relative grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2 text-start ' +
           (interactive ? 'min-h-11 motion-safe:transition-colors ' + (active ? 'bg-blue-50 text-blue-950' : 'hover:bg-slate-50') : '')}>
           <dt className="min-w-0 break-words text-xs font-semibold">
             {interactive && onSelect ? <button type="button" aria-pressed={active} onClick={() => onSelect(id)}
@@ -38,5 +41,11 @@ export function ReportBarChart({ title, rows, unit, className = '', selectedId, 
         </div>;
       })}
     </dl> : <p className="px-3 py-3 text-xs text-slate-600">لا توجد نتائج ضمن عوامل التصفية.</p>}
+    {folded > 0 && <button type="button" aria-expanded={expanded} aria-controls={heading+'-rows'}
+      onClick={() => setExpanded(old => !old)}
+      className="no-print flex min-h-11 w-full items-center justify-center gap-1 rounded-b-lg border-t border-slate-200 text-xs font-semibold text-blue-800 hover:bg-slate-50 motion-safe:transition-colors">
+      {expanded ? 'عرض أقل' : 'عرض المزيد (' + number.format(folded) + ')'}
+      <ChevronDown aria-hidden size={15} className={expanded ? 'rotate-180' : ''} />
+    </button>}
   </figure>;
 }

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { assistantReportQuery } from '../../shared/assistantReportQuery';
+import { localReportRequest } from '../../shared/assistantReportQuery';
 import { localGuideRequest } from '../../shared/assistantGuideIntent';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { defaultWorkspaceCapabilities } from '../../shared/aiWorkspaceLocalSettings';
@@ -141,7 +141,7 @@ export function aiWorkspaceGenerationRouter(db: NewsroomDatabase, appConfig: App
     if (localGuideRequest(input.data.text)) {
       throw new BusinessWriteError(422, 'افتح دليل مدار من مساعد مساحة العمل.', 'AI_LOCAL_GUIDE');
     }
-    if (assistantReportQuery(input.data.text)) {
+    if (localReportRequest(input.data.text)) {
       throw new BusinessWriteError(422, 'تُقرأ هذه البيانات من مساعد مساحة العمل محليًا فقط.', 'AI_LOCAL_REPORT');
     }
     const parsedId = req.params.id === undefined ? undefined : aiWorkspaceThreadId.safeParse(req.params.id);

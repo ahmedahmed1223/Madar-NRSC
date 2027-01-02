@@ -21,6 +21,18 @@ function sampleData() {
   return {raw:{...meta,results:results.slice(20)},warm:{...meta,phase:'first-process warmup',results:results.slice(0,20)}};
 }
 describe('exact workspace release evidence',()=>{
+  it('retains the published baseline for the correction and rejects a moved 10.11.0 tag',()=>{
+    const current='44da9ee71c4e29609794801841894a17b1893588';
+    const currentTree='134071b9b02c04d0e22e4f72a5619856cd19fb51';
+    const predecessor=releaseProfile('10.11.0');
+    expect(releaseProfile('10.11.1')).toEqual(predecessor);
+    expect(predecessor.version).toBe('10.10.1');
+    const source={version:'10.11.0',commit:current,tree:currentTree,baseline:predecessor.baseline,baselineTree:predecessor.tree};
+    expect(verifySource(source,current,'10.11.0',currentTree)).toBeTruthy();
+    expect(()=>verifySource({...source,commit:sha},sha,'10.11.0',currentTree)).toThrow();
+    expect(()=>verifySource({...source,tree},current,'10.11.0',tree)).toThrow();
+    expect(()=>verifySource({...source,version:'10.11.1',baseline:current},current,'10.11.1',currentTree)).toThrow();
+  });
   it('compares the unpublished 10.10 line correction to the same published predecessor',()=>{
     expect(releaseProfile('10.10.1')).toEqual(pins);
     expect(()=>verifySource({...identity,version:'10.10.1',baseline:sha},sha,'10.10.1',tree)).toThrow();

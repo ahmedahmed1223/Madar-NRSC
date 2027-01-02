@@ -1,7 +1,8 @@
 import { HELP_ARTICLES } from "../content/help";
 import { GUIDE_CHAPTERS } from "../content/userGuide";
-import { PROJECT_WORK_GUIDE, ROSTER_LEAVE_GUIDE } from "../content/guideSharedCopy";
-import { screenGuideQuery } from "../shared/assistantGuideIntent";
+import { ADD_WORK_LOG_GUIDE, PROJECT_WORK_GUIDE, ROSTER_LEAVE_GUIDE } from "../content/guideSharedCopy";
+import { guideProcedure, screenGuideQuery } from "../shared/assistantGuideIntent";
+import { assignedWorkOnly } from "../shared/assignedWork";
 import { normalizeSearchText, scoreFields } from "../shared/arabicSearch";
 import { moduleForScreen } from "../shared/moduleAccess";
 import { findUserRole } from "../shared/rbac";
@@ -28,6 +29,7 @@ function reviewedSource(topic: GuideTopic) {
 		if (!entry || !topic.screen || !entry.screens.includes(topic.screen)) return;
 		const approved = entry.body.some(block =>
 			(block.kind === "p" && block.text === topic.excerpt) ||
+			(block.kind === "screens" && block.items.some(item => item.screen === topic.screen && item.text === topic.excerpt)) ||
 			((block.kind === "list" || block.kind === "steps") && block.items.includes(topic.excerpt)));
 		if (approved) return { title: entry.title, path: "/guide/" + topic.id };
 		return;
@@ -43,6 +45,26 @@ function reviewedSource(topic: GuideTopic) {
 // reviewed topic excerpts are eligible to be searched or sent by the assistant.
 const topics: readonly GuideTopic[] = [
 	{
+		id: "screen-messages", screen: "messages",
+		excerpt: "من «البحث في المحادثة» ابحث بالعربية في النص والأسماء والمرفقات، أو اختر الوسائط أو الملفات أو الروابط. استخدم «متابعة البحث في رسائل أقدم» لتوسيع النتائج.",
+		keywords: ["أبحث في المراسلات", "البحث في المحادثة", "رسائل أقدم"],
+	},
+	{
+		id: "screen-work-focus", screen: "work-focus",
+		excerpt: "افتح «عملي ← المحددات» لمراجعة أولويات اليوم والمواضيع الممتدة والأرشيف. يستطيع المسؤول إنشاء محدد لمحطة أو قسم، وتحديد الفترة والنتيجة المتوقعة.",
+		keywords: ["أجد المحددات", "أولويات اليوم", "مراجعة المواضيع"],
+	},
+	{
+		id: "screen-help", screen: "whats-new",
+		excerpt: "في «ما الجديد» اختر «العام والمتاح لدوري» للوصول إلى التغييرات المناسبة لحسابك، أو افتح المحفوظات على هذا الجهاز.",
+		keywords: ["عرض المحفوظات", "ما الجديد لدوري"],
+	},
+	{
+		id: "getting-started",
+		excerpt: "في القائمة الجانبية اختر «مبسّط» ثم «تخصيص القائمة المبسّطة». ابحث عن شاشة متاحة، أضفها ورتّبها بالمقبض أو الأسهم. اضغط «حفظ الترتيب» قبل الإغلاق.",
+		keywords: ["تخصيص القائمة المبسطة", "أرتب اختصاراتي"],
+	},
+	{
 		id: "screen-dashboard", screen: "dashboard",
 		excerpt: "ما يخصك الآن في صفحة واحدة. تتغير محتوياتها بحسب دورك وقسمك.",
 		keywords: ["محتوى الرئيسية", "لوحة القيادة"],
@@ -51,6 +73,11 @@ const topics: readonly GuideTopic[] = [
 		id: "screen-work-log", screen: "work-log", permissions: ["tasks.view"],
 		excerpt: "يضم سجل العمل ثلاثة تبويبات. افتح «إضافة إنجاز» للتسجيل، و«الإنجازات السابقة» لمراجعة ما حُفظ اليوم أو في الفترات الماضية، و«تقرير إنجازي» لتصفية تقريرك حسب الفترة والمصدر والحالة.",
 		keywords: ["أسجل إنجازي", "أضيف إنجازا", "تصفية الإنجازات السابقة", "تقرير إنجازي"],
+	},
+	{
+		id: "screen-work-log", screen: "work-log", permissions: ["tasks.view"],
+		excerpt: ADD_WORK_LOG_GUIDE,
+		keywords: ["إضافة إنجاز", "حفظ الدفعة", "تسجيل إنجاز"],
 	},
 	{
 		id: "screen-work-log", screen: "work-log-reports", permissions: ["tasks.view", "workLog.view"],
@@ -125,6 +152,11 @@ const topics: readonly GuideTopic[] = [
 		permissions: ["system.settings"],
 	},
 	{
+		id: "screen-settings", screen: "settings", permissions: ["system.settings"],
+		excerpt: "ابحث باسم قسم الإعدادات أو باسم الأداة التي تريدها مثل «دروب بوكس»، «اعتماد الإنجاز» أو «تحديث الإصدار». تصف كل نتيجة ما ستجده داخلها. على الجوال يمكنك أيضًا اختيار القسم مباشرة من القائمة.",
+		keywords: ["البحث داخل الإعدادات", "أبحث عن إعداد"],
+	},
+	{
 		id: "getting-started",
 		excerpt:
 			"من قائمة حسابك (أعلى الشاشة) يمكنك تغيير كلمة المرور وتفعيل التحقق بخطوتين عبر تطبيق المصادقة على هاتفك.",
@@ -183,6 +215,8 @@ const topics: readonly GuideTopic[] = [
 export function assistantGuideQuery(question: unknown): string | undefined {
 	if (typeof question !== "string" || question.length > 160) return;
 	const normalized = normalizeSearchText(question);
+	const procedure = guideProcedure(normalized);
+	if (procedure) return procedure;
 	// A finite, explicit read intent. This never dispatches actions from guide prose.
 	const prefix =
 		/^(?:دليل(?: الاستخدام)?|ابحث في الدليل(?: عن)?|كيف)(?: |$)/.exec(
@@ -192,6 +226,7 @@ export function assistantGuideQuery(question: unknown): string | undefined {
 }
 
 function screenAllowed(auth: AuthContext, screen: string) {
+	if (screen === "messages" && assignedWorkOnly(auth.can)) return false;
 	const module = moduleForScreen(screen);
 	return (
 		(!module || moduleAllowed(auth, module)) &&
@@ -235,6 +270,7 @@ export function answerAssistantGuide(db: NewsroomDatabase, auth: AuthContext, qu
 			return [
 				{
 					score,
+					exact: !contextual && topic.keywords.some(keyword => normalizeSearchText(keyword) === query),
 					id: topic.id,
 					title: article.title,
 					text: topic.excerpt,
@@ -242,12 +278,12 @@ export function answerAssistantGuide(db: NewsroomDatabase, auth: AuthContext, qu
 				},
 			];
 		})
-		.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+		.sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score || a.id.localeCompare(b.id));
 
 	if (!ranked.length) return { kind: "guide-no-results" as const };
 	return {
 		kind: "guide-results" as const,
 		matches: ranked.filter((result, index) => ranked.findIndex(item => item.path === result.path) === index)
-			.slice(0, 3).map(({ score: _score, ...source }) => source),
+			.slice(0, contextual ? 1 : 3).map(({ score: _score, exact: _exact, ...source }) => source),
 	};
 }

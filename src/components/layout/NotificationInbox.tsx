@@ -15,6 +15,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { isRequestClosed } from '../../shared/production';
 import { isStepOpen } from '../../shared/productionCards';
 import { TaskNotificationPeek } from '../tasks/TaskNotificationPeek';
+import './notificationPalette.css';
 import { taskNoticeSnapshot, taskNoticeTarget } from '../../shared/taskNotificationTarget';
 
 interface NotificationInboxProps {
@@ -93,6 +94,7 @@ export function NotificationInbox({
     ? inbox.groups.map(group => ({ ...group, items: group.items.filter(needsAttention) })).filter(group => group.items.length)
     : inbox.groups;
   const snoozed = onlyUnacknowledged ? inbox.snoozed.filter(needsAttention) : inbox.snoozed;
+  const sections = snoozed.length ? [...visibleGroups, { id: 'snoozed' as const, items: snoozed }] : visibleGroups;
   const visibleNotices = visibleGroups.flatMap(group => group.items);
   const hasUnread = visibleNotices.some(notice => !notice.resolvedAt && !notice.isRead && notice.userId === userId && !requiresNotificationAcknowledgment(notice));
   const hasUnacknowledged = visibleNotices.some(notice => !notice.resolvedAt && !notice.isRead && notice.userId === userId && requiresNotificationAcknowledgment(notice));
@@ -304,13 +306,17 @@ export function NotificationInbox({
           {visibleGroups.length === 0 && snoozed.length === 0 && <p role="status" className="px-3 py-6 text-center text-sm text-slate-600">
             {onlyUnacknowledged ? 'لا توجد إشعارات بانتظار تأكيد الاطلاع.' : emptyMessage || 'لا توجد إشعارات معروضة حالياً'}
           </p>}
-          {visibleGroups.map(({ id, items }) => (
-            <div key={id}>
+          {sections.map(({ id, items }) => {
+            const deferred = id === 'snoozed';
+            const Container = deferred ? 'details' : 'div';
+            const targets = deferred ? items.map(item => [item]) : groupNoticeTargets(items, pathFor, shiftWindows);
+            return <Container key={id} open={deferred && showSnoozed || undefined}>
+              {deferred ? <summary className="cursor-pointer bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700">المؤجلة ({items.length})</summary> :
               <h3 className={`px-4 py-2 text-xs font-bold ${id === 'urgent' ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-700'}`}>
                 {id === 'urgent' ? 'إشعارات عاجلة' : id === 'resolved' ? 'تمت المعالجة' : id === 'other' ? 'إشعارات أخرى' : categoryName(id)}
-              </h3>
+              </h3>}
               <ul className="divide-y divide-slate-100">
-                {groupNoticeTargets(items, pathFor, shiftWindows).flatMap(entries => entries.map((notice, index) => {
+                {targets.flatMap(entries => entries.map((notice, index) => {
                   const digest = entries.length > 1 && entries[0].title.startsWith('متابعة — ') && !entries[0].urgent;
                   if (digest && !managing && index > 0 && expanded !== entries[0].id) return null;
                   const path = pathFor(notice);
@@ -341,14 +347,15 @@ export function NotificationInbox({
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-2">
                         <NotificationKind notice={notice} />
-                        {notice.actionKind && notice.resolvedAt && <span className="text-xs font-semibold text-emerald-800">
+                        {notice.resolvedAt && <span className="text-xs text-slate-600">{notice.isRead ? 'مقروء' : 'غير مقروء'}</span>}
+                        {notice.actionKind && notice.resolvedAt && <span data-notice-tone="success" className="text-xs font-semibold">
                           انتهى الإجراء · {notice.resolution || 'حُسم القرار'} · {notice.acknowledgedAt ? 'أقررت بالاستلام' : 'لم تسجّل إقرارًا'}
                         </span>}
-                        {needsAck && markable && <span className="text-xs font-semibold text-rose-800">يتطلب إقرار القراءة</span>}
+                        {needsAck && markable && <span data-notice-tone="action" className="text-xs font-semibold">يتطلب إقرار القراءة</span>}
                       </div>
                       <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">{privateTask?.message ?? (notice.resolvedAt ? notice.message.replace('، بانتظارك الآن', '') : notice.message)}</p>
                       {taskId && path && <TaskNotificationPeek key={taskId} taskId={taskId} userId={userId} onOpen={() => onNavigate(path)} />}
-                      {action && <p className="mt-1 break-words text-xs font-semibold text-blue-700">
+                      {action && <p data-notice-tone="action" className="mt-1 break-words text-xs font-semibold">
                         يتطلب إجراءً{action.owner ? ` · ${action.owner}` : ''}
                         {action.dueAt && Number.isFinite(Date.parse(action.dueAt)) && <> · قبل <time dateTime={action.dueAt}>{new Date(action.dueAt).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time></>}
                       </p>}
@@ -359,13 +366,14 @@ export function NotificationInbox({
                         <div className="flex flex-wrap items-center gap-1">
                           {onDetails && !privateTask && !managing && <button type="button" className={actionClass}
                             aria-describedby={noticeTitleId} onClick={event => onDetails(notice.id, event.currentTarget)}>التفاصيل</button>}
-                          {needsAck && !markable && <span className="text-xs font-semibold text-slate-700">{dataStore.hasPendingWrite('notifications', notice.id) ? 'إقرار قيد المزامنة' : 'قُرئ التنبيه'}</span>}
+                          {needsAck && !markable && <span className="text-xs font-semibold text-slate-700">{dataStore.hasPendingWrite('notifications', notice.id) ? 'إقرار قيد المزامنة' : notice.acknowledgedAt ? 'تم إقرار الاستلام' : 'قُرئ التنبيه'}</span>}
                           {markable && <button type="button" aria-describedby={noticeTitleId} className={actionClass} disabled={working} onClick={() => {
                             if (needsAck) { void acknowledge(notice.id); return; }
                             list.current?.focus({ preventScroll: true });
                             onMarkRead(notice.id);
                           }}>{needsAck ? 'إقرار القراءة' : 'تحديد كمقروء'}</button>}
-                          {!notice.resolvedAt && !notice.urgent && onSnooze && <button type="button" aria-describedby={noticeTitleId} className={actionClass} onClick={() => snooze(notice.id, true)}>
+                          {deferred && onSnooze && <button type="button" aria-label={`إلغاء التأجيل: ${privateTask?.title ?? workflowHistoryTitle(notice)}`} className={actionClass} onClick={() => snooze(notice.id, false)}>إلغاء التأجيل</button>}
+                          {!deferred && !notice.resolvedAt && !notice.urgent && onSnooze && <button type="button" aria-describedby={noticeTitleId} className={actionClass} onClick={() => snooze(notice.id, true)}>
                             <Clock className="w-3 h-3" aria-hidden="true" /> تأجيل لساعة
                           </button>}
                         </div>
@@ -374,24 +382,8 @@ export function NotificationInbox({
                   );
                 }))}
               </ul>
-            </div>
-          ))}
-          {snoozed.length > 0 && <details open={showSnoozed || undefined} className="bg-slate-50">
-            <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-slate-700">المؤجلة ({snoozed.length})</summary>
-            <ul className="divide-y divide-slate-100">
-              {snoozed.map((notice) => (
-                <li key={notice.id} className="flex items-center justify-between gap-2 px-4 py-1 text-xs text-slate-700">
-                  {selectionControl(notice)}
-                  <span className="min-w-0 flex-1 break-words">
-                    <span className="mb-1 block font-semibold">{taskNoticeSnapshot(notice)?.title ?? workflowHistoryTitle(notice)}</span>
-                    <NotificationKind notice={notice} />
-                  </span>
-                  {deleteControl(notice)}
-                  <button type="button" aria-label={`إلغاء التأجيل: ${taskNoticeSnapshot(notice)?.title ?? workflowHistoryTitle(notice)}`} className={`${actionClass} shrink-0`} onClick={() => snooze(notice.id, false)}>إلغاء التأجيل</button>
-                </li>
-              ))}
-            </ul>
-          </details>}
+            </Container>;
+          })}
         </div>
         {detail}
         </div>

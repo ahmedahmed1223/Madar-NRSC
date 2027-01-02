@@ -1,13 +1,17 @@
 param(
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\artifacts\studio1070\installer'),
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\artifacts\studio-manager'),
     [switch]$Test,
     [switch]$CatalogTestsOnly,
+    [string]$CandidatePackagesRoot,
     [string]$ApprovedCatalog,
     [string]$ApprovedCatalogSha256,
     [string]$ValidatedServer,
     [string]$PackagesRoot = (Join-Path $PSScriptRoot '..\..\artifacts\studio1070\packages')
 )
 $ErrorActionPreference = 'Stop'
+if ($CandidatePackagesRoot -and (!$Test -or $CatalogTestsOnly -or !$ApprovedCatalog)) {
+    throw 'The offline upgrade rehearsal requires -Test and a pinned catalog'
+}
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $out = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($OutputDirectory)).FullName
 $target = Join-Path $out 'MadarStudioSetup-Windows-x64.exe'
@@ -41,20 +45,26 @@ if ($Test -or $CatalogTestsOnly -or $ApprovedCatalog) {
         return
     }
 }
-& $compiler @options /target:winexe "/out:$target" "$PSScriptRoot\*.cs"
-if ($LASTEXITCODE -ne 0) { throw 'Cannot build Madar Studio Setup' }
 if ($Test) {
     $zips = @("$PackagesRoot\MadarPlayout-Windows-x64.zip",
         "$PackagesRoot\MadarGraphics-OGraf-Windows-x64.zip",
         "$PackagesRoot\MadarPrompter-Portable.zip")
     & $testExe @zips
     if ($LASTEXITCODE -ne 0) { throw 'Installer checks failed' }
+    if ($CandidatePackagesRoot) {
+        & $testExe --upgrade $PackagesRoot $CandidatePackagesRoot
+        if ($LASTEXITCODE -ne 0) { throw 'Isolated Studio upgrade rehearsal failed' }
+    }
     # This evidence describes the three pinned portable archives only.
     # Do not infer a new download URL from the web application version.
     $manifest = Join-Path $out 'studio-packages.json'
     $manifestHash = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -LiteralPath "$manifest.sha256" -Encoding Ascii -Value "$manifestHash  studio-packages.json"
 }
+& $compiler @options /target:winexe "/out:$target" "$PSScriptRoot\*.cs"
+if ($LASTEXITCODE -ne 0) { throw 'Cannot build Madar Studio Setup' }
+$identity = ([xml](Get-Content -LiteralPath "$PSScriptRoot\Setup.manifest" -Raw)).assembly.assemblyIdentity.version
+if ((Get-Item -LiteralPath $target).VersionInfo.FileVersion -ne $identity) { throw 'Manager version mismatch' }
 $sha = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath "$target.sha256" -Encoding Ascii -Value "$sha  MadarStudioSetup-Windows-x64.exe"
 Write-Output "$sha  $target"

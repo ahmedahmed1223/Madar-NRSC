@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 import {FolderGit2,Plus,ArrowUpLeft,RefreshCw,Link2,CalendarDays,LayoutGrid,List} from 'lucide-react';
-import {apiFetch} from '../services/http';
+import {apiFetch,ApiError} from '../services/http';
 import {authClient} from '../services/authClient';
 import {dataStore} from '../services/dataStore';
 import {apiService} from '../services/api';
@@ -26,65 +26,101 @@ function ProjectSelect({label,value,options,onChange,empty,required=false}:{labe
 const optionsOf=(items:readonly {id:string;name:string}[]|undefined):Choice[]=>items?.map(i=>[i.id,i.name])??[];
 type Mode='overview'|'board'|'list'|'timeline'|'calendar'|'links';
 type Snapshot<T>={authority:string;value:T};
+type PendingDraft=Snapshot<ProjectDraft>&{entry:string;projectId?:string|null;revision?:number;idempotencyKey?:string};
+const denied=(e:unknown)=>e instanceof ApiError&&[401,403,404,410].includes(e.status);
+const inScope=(draft:ProjectDraft,page:ProjectPage)=>page.canCreate&&
+ (!draft.stationId||page.stations.some(s=>s.id===draft.stationId))&&
+ (!draft.departmentId||page.departments.some(d=>d.id===draft.departmentId));
 type Props={currentUser:User;projectId?:string|null;onNavigate:(path:string)=>void;onSaveTask:(task:Partial<EditorialTask>)=>Promise<boolean>};
 export function WorkProjectsView({currentUser,projectId,onNavigate,onSaveTask}:Props){
  const actor=currentUser.id,authority=useSyncExternalStore(subscribe,()=>dataStore.foregroundScope(actor),()=>null);
+ const entry=useSyncExternalStore(subscribe,()=>dataStore.workspaceEntryScope(actor),()=>null);
  const [page,setPageSnapshot]=useState<Snapshot<ProjectPage>>(),[detail,setDetailSnapshot]=useState<Snapshot<ProjectDetail>>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [reload,setReload]=useState(0),[station,setStation]=useState(''),[department,setDepartment]=useState(''),[status,setStatus]=useState(''),[q,setQ]=useState('');
  const [search,setSearch]=useState('');
- const [draft,setDraft]=useState<ProjectDraft>(),[mode,setMode]=useState<Mode>('overview'),[refQuery,setRefQuery]=useState(''),[choices,setChoices]=useState<{ref:ProjectRef;title:string}[]>([]);
+ const [filterOpen,setFilterOpen]=useState(false);
+ const [pending,setDraft]=useState<PendingDraft>(),[mode,setMode]=useState<Mode>('overview'),[refQuery,setRefQuery]=useState(''),[choices,setChoices]=useState<{ref:ProjectRef;title:string}[]>([]);
+ const [loadError,setLoadError]=useState('');
+ const draft=pending&&pending.entry===entry&&pending.authority===authority&&pending.projectId===projectId?pending.value:undefined;
  const [linkKind,setLinkKind]=useState<ProjectRef['kind']>('tasks'),[choice,setChoice]=useState(''),[choiceMore,setChoiceMore]=useState('');
- const idempotency=useRef('');
  const [taskVersion,setTaskVersion]=useState(0),[mutation,setMutation]=useState(false);
  const valid=()=>!!authority&&authClient.getSession()?.user.id===actor&&dataStore.foregroundScope(actor)===authority;
- const sameScope=(value:{scope:{userId:string;dbId:string}})=>valid()&&value.scope.userId===actor&&value.scope.dbId===dataStore.workspaceDatabase(actor);
+ const sameScope=(value:{scope:{userId:string;dbId:string}})=>valid()&&value?.scope?.userId===actor&&value.scope.dbId===dataStore.workspaceDatabase(actor);
  const current=authority&&detail?.authority===authority&&sameScope(detail.value)&&detail.value.project.id===projectId?detail.value:undefined;
  const list=authority&&page?.authority===authority&&sameScope(page.value)?page.value:undefined;
  const setPage=(value:ProjectPage|undefined)=>setPageSnapshot(value&&authority?{authority,value}:undefined);
  const setDetail=(value:ProjectDetail|undefined)=>setDetailSnapshot(value&&authority?{authority,value}:undefined);
  const mutating=useRef(false);mutating.current=mutation;
+ function clearAccess(){
+  setPage(undefined);setDetail(undefined);setChoices([]);setChoice('');setChoiceMore('');setRefQuery('');setDraft(undefined);
+ }
  useEffect(()=>{
-  const controller=new AbortController();setDetail(undefined);setDraft(undefined);setChoices([]);setChoice('');setError('');setBusy(true);
-  if(!authority)return ()=>controller.abort();
+  const controller=new AbortController();setPage(undefined);setDetail(undefined);setChoices([]);setChoice('');setChoiceMore('');setError('');setLoadError('');setBusy(!!authority);
+  // An offline foreground has no authority. Retain only an in-memory draft for the
+  // same workspace entry and revalidate the original access revision before reuse.
+  setDraft(old=>old&&old.entry===entry&&old.projectId===projectId&&(!authority||old.authority===authority)&&authClient.getSession()?.user.id===actor?old:undefined);
+  if(!authority||!entry)return ()=>controller.abort();
   const params=new URLSearchParams();if(station)params.set('station',station);if(department)params.set('department',department);if(status)params.set('state',status);if(q)params.set('q',q);
-  let checking=false;
+  let checking=false,needsList=true;
   async function load(refresh=false){
    if(checking||controller.signal.aborted||refresh&&(document.hidden||mutating.current)||!valid())return;
    checking=true;
    try{
     const init={signal:controller.signal,cache:'no-store' as const};
-    if(!refresh||!projectId){
+    if(needsList||!projectId){
      const a=await apiFetch<ProjectPage>(endpoint+'?'+params,init);
-     if(controller.signal.aborted||!sameScope(a))return;setPage(a);
+     if(controller.signal.aborted)return;
+     if(!sameScope(a))throw new ApiError(403,'تغيّر نطاق المشاريع.');
+     setDraft(old=>old&&inScope(old.value,a)?old:undefined);
+     setPage(a);needsList=false;
     }
     if(projectId){
      const d=await apiFetch<ProjectDetail>(endpoint+'/'+encodeURIComponent(projectId),init);
-     if(controller.signal.aborted||!sameScope(d))return;
+     if(controller.signal.aborted)return;
+     if(!sameScope(d)||d.project?.id!==projectId)throw new ApiError(403,'تغيّر نطاق المشروع.');
+     if(!d.project.canManage)setDraft(undefined);
      await dataStore.loadReferences('tasks',d.tasks.map(t=>t.id));
-     if(!controller.signal.aborted&&sameScope(d))setDetail(d);
+     if(controller.signal.aborted||!sameScope(d))return;
+     setDetail(d);
     }
-   }catch(e){if(!controller.signal.aborted&&valid()){setPage(undefined);setDetail(undefined);setDraft(undefined);setChoices([]);setError(e instanceof Error?e.message:'تعذّر تحميل المشاريع.');}}
+    setLoadError('');
+   }catch(e){
+    if(controller.signal.aborted)return;
+    needsList=true;
+    if(denied(e)||!valid())clearAccess();
+    else {setPage(undefined);setDetail(undefined);setChoices([]);setChoice('');setChoiceMore('');}
+    setLoadError(e instanceof ApiError?e.message:'تعذّر تحميل المشاريع. حاول التحديث مجددًا.');
+   }
    finally{checking=false;if(!controller.signal.aborted)setBusy(false);}
   }
   void load();
   // Active scope is checked at a bounded cadence. No local durable grant from project membership.
   const refresh=()=>void load(true),timer=window.setInterval(refresh,15000);window.addEventListener('focus',refresh);
   return ()=>{controller.abort();window.clearInterval(timer);window.removeEventListener('focus',refresh);};
- },[authority,projectId,reload,station,department,status,q]);
+ },[authority,entry,projectId,reload,station,department,status,q]);
  useEffect(()=>{setMode('overview');},[projectId]);
  useEffect(()=>dataStore.subscribe(e=>{if(e.type==='data-changed'&&e.collections.includes('tasks'))setTaskVersion(v=>v+1);}),[actor]);
  const tasks=useMemo(()=>{if(!current)return[];const ids=new Set(current.tasks.map(t=>t.id));return apiService.getTasks().filter(t=>ids.has(t.id)&&!(t as EditorialTask&{deletedAt?:string}).deletedAt);},[current,taskVersion]);
  const userOptions=apiService.getUsers().filter(u=>u.isActive!==false&&!u.deletedAt);
  const nameOf=(u:string)=>userOptions.find(user=>user.id===u)?.fullName||'عضو';
- const start=()=>{idempotency.current=crypto.randomUUID();setDraft({name:'',goal:'',stationId:currentUser.stationId||list?.stations[0]?.id||'',ownerId:actor,memberIds:[],status:'PLANNED',type:'GENERAL',startsOn:today(),endsOn:today(),columns:templateColumns('GENERAL')});};
- const edit=(p:WorkProject)=>{const {id,revision,canManage,createdAt,updatedAt,...value}=p;setDraft({...value,columns:value.columns||templateColumns(value.type)});};
- const change=<K extends keyof ProjectDraft>(key:K,value:ProjectDraft[K])=>setDraft(old=>old?{...old,[key]:value}:old);
+ const start=()=>{
+  if(!authority||!entry||!valid()||!list?.canCreate||projectId)return;
+  const stationId=list.stations.find(s=>s.id===currentUser.stationId)?.id||list.stations[0]?.id||'';
+  setDraft({entry,authority,projectId,idempotencyKey:crypto.randomUUID(),value:{name:'',goal:'',stationId,ownerId:actor,memberIds:[],status:'PLANNED',type:'GENERAL',startsOn:today(),endsOn:today(),columns:templateColumns('GENERAL')}});
+ };
+ const edit=(p:WorkProject)=>{
+  if(!authority||!entry||!valid()||!p.canManage||p.id!==projectId)return;
+  const {id,revision,canManage,createdAt,updatedAt,...value}=p;
+  setDraft({entry,authority,projectId,revision,value:{...value,columns:value.columns||templateColumns(value.type)}});
+ };
+ const change=<K extends keyof ProjectDraft>(key:K,value:ProjectDraft[K])=>setDraft(old=>old?{...old,value:{...old.value,[key]:value}}:old);
+ const canSave=!!draft&&!!list&&inScope(draft,list)&&(!projectId||current?.project.canManage===true);
  async function save(){
-  if(!draft||!valid()||mutation||projectId&&!current)return;setMutation(true);setError('');
+  if(!draft||!pending||!canSave||!valid()||mutation||busy)return;setMutation(true);setError('');
   try{
-    const p=await apiFetch<WorkProject>(current?endpoint+'/'+current.project.id:endpoint,{method:current?'PATCH':'POST',json:current?{...draft,departmentId:draft.departmentId??null,revision:current.project.revision}:{...draft,idempotencyKey:idempotency.current}});
+    const p=await apiFetch<WorkProject>(current?endpoint+'/'+current.project.id:endpoint,{method:current?'PATCH':'POST',json:current?{...draft,departmentId:draft.departmentId??null,revision:pending.revision}:{...draft,idempotencyKey:pending.idempotencyKey}});
     if(!valid())return;setDraft(undefined);setReload(v=>v+1);onNavigate(endpoint.replace('/api/v1','')+'/'+p.id);
-  }catch(e){if(valid())setError(e instanceof Error?e.message:'تعذّر حفظ المشروع.');}finally{setMutation(false);}
+  }catch(e){if(valid()){if(denied(e))clearAccess();setError(e instanceof Error?e.message:'تعذّر حفظ المشروع.');}}finally{setMutation(false);}
  }
  async function changeLink(ref:ProjectRef,remove=false){
   if(!current||!valid()||mutation)return;setMutation(true);setError('');
@@ -123,20 +159,21 @@ export function WorkProjectsView({currentUser,projectId,onNavigate,onSaveTask}:P
   const tasks=mode==='calendar'?current.tasks.filter(t=>t.dueDate).sort((a,b)=>a.dueDate!.localeCompare(b.dueDate!)):current.tasks;
   return tasks.map(t=>({ref:{kind:'tasks' as const,id:t.id},title:t.title,path:'/tasks/'+encodeURIComponent(t.id),extra:mode==='calendar'?t.dueDate?.slice(0,10):statusLabel(t.status,'task')}));
  },[mode,current]);
- return <div dir="rtl" className="space-y-4">
+ return <div dir="rtl" className="space-y-2 sm:space-y-3">
   <header className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">
    <h1 className="text-xl font-bold text-slate-900 inline-flex items-center gap-2"><FolderGit2 size={21}/>{p?.name||'المشاريع'}</h1>
   </div><div className="flex flex-wrap gap-2">{p&&<button className={button} onClick={()=>onNavigate('/work-projects')}>كل المشاريع</button>}
   <button className={button} onClick={()=>setReload(v=>v+1)} disabled={busy||mutation}><RefreshCw size={15}/>تحديث</button>
-  {!p&&list?.canCreate&&<button className={primary} onClick={start}><Plus size={16}/>مشروع جديد</button>}
-  {p?.canManage&&<button className={button} onClick={()=>edit(p)}>إعدادات المشروع</button>}</div></header>
-  {error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+  {!draft&&!projectId&&list?.canCreate&&<button className={primary} onClick={start}><Plus size={16}/>مشروع جديد</button>}
+  {!draft&&p?.canManage&&<button className={button} onClick={()=>edit(p)}>إعدادات المشروع</button>}</div></header>
+  {(loadError||error)&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{loadError||error}</p>}
+  {pending&&(!authority||loadError)&&<p role="status">المسودة غير محفوظة. أبقِ الصفحة مفتوحة حتى نتحقق من صلاحية الوصول مجددًا.</p>}
   {busy&&<p role="status">جارٍ تحميل المشاريع…</p>}
-  {draft&&(projectId?current:list)&&<form className={panel+' space-y-3'} onSubmit={e=>{e.preventDefault();void save();}}>
+  {draft&&list&&(projectId?current?.project.canManage:list.canCreate)&&<form className={panel+' space-y-3'} onSubmit={e=>{e.preventDefault();void save();}}>
    <h2 className="text-base font-bold">{p?'إعدادات المشروع':'إنشاء مشروع'}</h2>
    <div className="grid gap-3 sm:grid-cols-2">
    <label className="grid gap-1 text-sm">الاسم<input required maxLength={120} className={field} value={draft.name} onChange={e=>change('name',e.target.value)}/></label>
-   <ProjectSelect label="نوع المشروع" value={draft.type} options={Object.entries(PROJECT_TYPE_LABELS)} onChange={type=>setDraft(old=>old?{...old,type:type as ProjectDraft['type'],columns:templateColumns(type as ProjectDraft['type'])}:old)}/>
+   <ProjectSelect label="نوع المشروع" value={draft.type} options={Object.entries(PROJECT_TYPE_LABELS)} onChange={type=>{change('type',type as ProjectDraft['type']);change('columns',templateColumns(type as ProjectDraft['type']));}}/>
    <label className="grid gap-1 text-sm sm:col-span-2">الهدف<textarea maxLength={2000} className={field+' min-h-20 py-2'} value={draft.goal} onChange={e=>change('goal',e.target.value)}/></label>
    <ProjectSelect label="المحطة" required value={draft.stationId} options={optionsOf(list?.stations)} onChange={v=>change('stationId',v)}/>
    <ProjectSelect label="القسم" empty="كل أقسام المحطة" value={draft.departmentId||''} options={optionsOf(list?.departments)} onChange={v=>change('departmentId',v||undefined)}/>
@@ -148,17 +185,22 @@ export function WorkProjectsView({currentUser,projectId,onNavigate,onSaveTask}:P
    <fieldset className="border-t border-slate-200 pt-2"><legend className="text-sm font-semibold">أعضاء الفريق</legend><div className="grid gap-2 max-h-44 overflow-y-auto sm:grid-cols-2">{userOptions.filter(u=>u.stationId===draft.stationId&&u.id!==draft.ownerId).map(u=><label className="flex gap-2 items-center min-h-10 text-sm" key={u.id}><input type="checkbox" checked={draft.memberIds.includes(u.id)} onChange={e=>change('memberIds',e.target.checked?[...draft.memberIds,u.id]:draft.memberIds.filter(id=>id!==u.id))}/>{u.fullName}</label>)}</div></fieldset>
    <fieldset className="border-t border-slate-200 pt-2"><legend className="font-semibold text-sm">مسميات وترتيب أعمدة اللوحة</legend><p className="text-xs text-slate-600">هذه المسميات للعرض فقط؛ قواعد الاعتماد والتسليم في المهمة الأصلية تبقى كما هي.</p>
    <div className="grid gap-2 sm:grid-cols-2">{draft.columns?.map((column,i,all)=><label key={column.status} className="text-xs text-slate-600">{statusLabel(column.status,'task')}<div className="flex gap-1"><input className={field} maxLength={40} required value={column.label} onChange={e=>change('columns',all.map(c=>c.status===column.status?{...c,label:e.target.value}:c))}/><button type="button" aria-label="تقديم العمود" disabled={!i} className={button} onClick={()=>change('columns',all.map((c,j)=>j===i?all[i-1]:j===i-1?column:c))}>↑</button></div></label>)}</div></fieldset>
-   <div className="flex gap-2"><button className={primary} disabled={mutation||!!projectId&&!current} type="submit">حفظ</button><button type="button" className={button} onClick={()=>setDraft(undefined)}>إلغاء</button></div>
+   <div className="flex gap-2"><button className={primary} disabled={mutation||busy||!canSave} type="submit">حفظ</button><button type="button" className={button} onClick={()=>setDraft(undefined)}>إلغاء</button></div>
   </form>}
   {!projectId&&list&&!draft&&<>
-   <div className="grid min-w-0 grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white p-2 text-sm lg:grid-cols-4">
+   <div className="grid min-w-0 gap-2 rounded-xl border border-slate-200 bg-white p-2 text-sm lg:grid-cols-4">
    <form className="flex min-w-0 items-end gap-1" onSubmit={e=>{e.preventDefault();setQ(search.trim());}}>
      <label className="grid min-w-0 flex-1 gap-1">البحث<input type="search" className={field} value={search} onChange={e=>setSearch(e.target.value)}/></label>
      <button type="submit" className={button} disabled={busy}>بحث</button>
+     <button type="button" aria-expanded={filterOpen} aria-controls="project-scope" className={button+' lg:hidden'} onClick={()=>setFilterOpen(v=>!v)}>الفلاتر</button>
    </form>
+   <div id="project-scope" className={(filterOpen?'grid':'hidden')+' grid-cols-1 gap-2 sm:grid-cols-3 lg:contents'}>
    <ProjectSelect label="المحطة" empty="كل المحطات المتاحة" value={station} options={optionsOf(list.stations)} onChange={setStation}/>
    <ProjectSelect label="القسم" empty="كل الأقسام المتاحة" value={department} options={optionsOf(list.departments)} onChange={setDepartment}/>
    <ProjectSelect label="الحالة" empty="كل الحالات" value={status} options={Object.entries(PROJECT_STATUS_LABELS)} onChange={setStatus}/></div>
+   {!filterOpen&&(station||department||status)&&<p className="wrap-anywhere text-xs text-slate-700 lg:hidden">
+    {[list.stations.find(s=>s.id===station)?.name,list.departments.find(d=>d.id===department)?.name,Object.entries(PROJECT_STATUS_LABELS).find(([key])=>key===status)?.[1]].filter(Boolean).join(' · ')}
+   </p>}</div>
    {search.trim()!==q&&<p className="text-xs text-amber-800">اضغط «بحث» لتطبيق النص الجديد.</p>}
    {!busy&&<>
    <p className="text-sm text-slate-600 wrap-anywhere">{list.items.length} مشروع متاح{q&&' · البحث المطبّق «'+q+'»'}{!list.complete?' · النتائج جزئية، ضيّق المرشحات':''}</p>

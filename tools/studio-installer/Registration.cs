@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -23,21 +24,28 @@ namespace MadarStudioSetup
                 Registry.CurrentUser.DeleteSubKey(key, false);
                 return;
             }
+            var values = RegistrationValues(package);
+            using (var entry = Registry.CurrentUser.CreateSubKey(key))
+                foreach (var pair in values) entry.SetValue(pair.Key, pair.Value);
+        }
+
+        internal Dictionary<string, string> RegistrationValues(Package package)
+        {
+            string location = Path.Combine(Root, package.App);
+            string version = Installed(package);
+            if (version == null) throw Conflict();
             string source = Application.ExecutablePath;
             string hash;
             using (var file = File.OpenRead(source)) hash = Digest(file);
             string manager = Path.Combine(Root, "StudioManager-" + hash.Substring(0, 16) + ".exe");
             if (!Exists(manager, false)) File.Copy(source, manager);
             using (var file = File.OpenRead(manager)) if (Digest(file) != hash) throw Integrity();
-            using (var entry = Registry.CurrentUser.CreateSubKey(key))
-            {
-                entry.SetValue("InstallLocation", location);
-                entry.SetValue("DisplayVersion", Installed(package) ?? Package.Version);
-                entry.SetValue("Publisher", "Madar");
-                entry.SetValue("DisplayIcon", Path.Combine(location, package.Programs[0]));
-                entry.SetValue("UninstallString", "\"" + manager + "\" --remove " + package.App);
-                entry.SetValue("DisplayName", "Madar " + package.App);
-            }
+            return new Dictionary<string, string> {
+                { "InstallLocation", location }, { "DisplayVersion", version },
+                { "Publisher", "Madar" }, { "DisplayIcon", Path.Combine(location, package.Programs[0]) },
+                { "UninstallString", "\"" + manager + "\" --remove " + package.App },
+                { "DisplayName", "Madar " + package.App }
+            };
         }
     }
 }

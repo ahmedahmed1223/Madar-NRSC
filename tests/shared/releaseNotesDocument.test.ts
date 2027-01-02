@@ -1,7 +1,31 @@
 import { expect, it } from 'vitest';
-import type { Release } from '../../src/content/whatsNew';
+import { RELEASES, type Release } from '../../src/content/whatsNew';
+import { HELP_ARTICLES } from '../../src/content/help';
+import { GRAPHICS_ROUTES } from '../../src/shared/navigation';
+import { isKnownScreen, parsePath, routeToPath } from '../../src/services/router';
 import { filteredReleases, releaseNotesDocument } from '../../src/services/documents/releaseNotes';
 import { renderHtml } from '../../src/services/documents/renderHtml';
+
+it('uses routable screen IDs and real, round-tripping destinations throughout the release history', () => {
+  const invalid: string[] = [];
+  for (const release of filteredReleases(RELEASES, '', 'all')) {
+    for (const item of release.items) {
+      if (item.screen === undefined) continue;
+      const nav = item.screen;
+      const focusId = item.focusId ?? null;
+      const path = routeToPath({ nav, focusId });
+      const route = parsePath(path);
+      const knownFocus = !focusId ||
+        (nav === 'help' && HELP_ARTICLES.some(article => article.id === focusId)) ||
+        (nav === 'media' && GRAPHICS_ROUTES.some(target => '/' + target === path)) ||
+        nav === 'settings' || nav === 'reports';
+      if (!isKnownScreen(nav) || route.view !== nav || route.id !== focusId || !knownFocus) {
+        invalid.push((item.id || release.version) + ' → ' + path);
+      }
+    }
+  }
+  expect(invalid).toEqual([]);
+});
 
 const releases: Release[] = [
   { version: '2.0', title: 'إصدار تجريبي', date: '2026-10-25', sections: [

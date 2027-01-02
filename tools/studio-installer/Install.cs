@@ -140,7 +140,7 @@ namespace MadarStudioSetup
             {
                 CheckCancel();
                 var request = (HttpWebRequest)WebRequest.Create(url);
-                request.UserAgent = "MadarStudioSetup/" + Package.Version;
+                request.UserAgent = "MadarStudioSetup/" + Setup.ManagerVersion;
                 if (target == null) request.Method = "HEAD";
                 request.AllowAutoRedirect = false;
                 request.Proxy = null;

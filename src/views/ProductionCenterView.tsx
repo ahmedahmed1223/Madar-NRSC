@@ -112,7 +112,7 @@ export function ProductionCenterView({currentUser,onNavigate}:{currentUser:User;
    users.find(u=>u.id===filters.owner)?.fullName,available.topics.find(t=>t.id===filters.topic)?.title,filters.q
  ].filter(Boolean):[];
  const changed=Object.keys({...filters,...draft}).some(k=>filters[k as keyof ProductionCenterFilter]!==draft[k as keyof ProductionCenterFilter]);
- return <section dir="rtl" className="mx-auto min-w-0 max-w-7xl space-y-4" aria-labelledby="production-center-title">
+ return <section dir="rtl" className="mx-auto min-w-0 max-w-7xl space-y-2 sm:space-y-3" aria-labelledby="production-center-title">
   <header className="flex flex-wrap items-center justify-between gap-1">
     <div><h1 id="production-center-title" className="text-xl font-bold text-slate-900">مركز الإنتاج</h1></div>
     <a href="/work-calendar" onClick={e=>navigate(e,'/work-calendar')} className={btn}><CalendarDays size={17} aria-hidden/>تقويم العمل</a>
@@ -147,15 +147,15 @@ export function ProductionCenterView({currentUser,onNavigate}:{currentUser:User;
   {error&&<p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
   {busy&&!current&&<p role="status" className="text-sm text-slate-600">جارٍ قراءة السجلات المتاحة…</p>}
   {current&&<>
-    <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+    <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p role="status" className="text-sm font-semibold text-slate-900">السجلات المعروضة: <bdi>{items.length}</bdi>{!current.complete?' · نتائج جزئية':''}</p>
         <div className="flex flex-wrap gap-1" role="group" aria-label="طريقة عرض الإنتاج">{([['stage','مراحل العمل'],['records','العناصر'],['dates','المواعيد']] as const).map(([k,label])=><button type="button" key={k} aria-pressed={view===k} onClick={()=>setView(k)} className={view===k?btnBase+' border-blue-200 bg-blue-50 text-blue-800':btn}>{label}</button>)}</div>
       </div>
+      <details>
+      <summary className="min-h-11 cursor-pointer content-center rounded-md px-1 text-xs font-semibold text-blue-700 hover:bg-slate-50 motion-safe:transition-colors">تحليل الزمن والجهد</summary>
       <p className="text-xs text-slate-600">الحالات من سجلات المصدر، والأعداد تخص المعروض فقط ولا تمثل عدد مواد البث الفعلية.</p>
-      {view!=='stage'&&!!grouped.length&&<div className="flex flex-wrap gap-2">{grouped.map(g=><span key={g.key} className="rounded-md bg-slate-50 px-2 py-1 text-xs text-slate-700">{g.label} · <bdi>{g.items.length}</bdi></span>)}</div>}
-      {(demand.length||durations.length||metrics.effort.paired||metrics.deadlines.known||metrics.firstReview.eligible||metrics.rework.known)>0&&<details>
-      <summary className="cursor-pointer py-2 text-xs font-semibold text-blue-700">تحليل الزمن والجهد</summary>
+      {!!grouped.length&&<div className="flex flex-wrap gap-2 py-2">{grouped.map(g=><span key={g.key} className="rounded-md bg-slate-50 px-2 py-1 text-xs text-slate-700">{g.label} · <bdi>{g.items.length}</bdi></span>)}</div>}
       {(durations.length||metrics.effort.paired||metrics.deadlines.known||metrics.firstReview.eligible||metrics.rework.known)>0&&<dl className="grid gap-2 border-t border-slate-200 pt-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
         {durations.map(([name,m])=><div key={name}><dt className="text-slate-600">{name} · عينة {m.count}</dt><dd className="font-bold tabular-nums">{m.median} د · P95 {m.p95} د</dd></div>)}
         {metrics.effort.paired>0&&<div><dt className="text-slate-600">الوقت المخطط / المسجل · {metrics.effort.paired}</dt><dd className="font-bold">{metrics.effort.planned} / {metrics.effort.actual} دقيقة</dd></div>}
@@ -163,7 +163,7 @@ export function ProductionCenterView({currentUser,onNavigate}:{currentUser:User;
         {metrics.firstReview.eligible>0&&<div><dt className="text-slate-600">قبول من أول مراجعة</dt><dd className="font-bold">{metrics.firstReview.accepted} من {metrics.firstReview.eligible}</dd></div>}{metrics.rework.known>0&&<div><dt className="text-slate-600">الإرجاع · عينة {metrics.rework.known}</dt><dd className="font-bold">{metrics.rework.count}</dd></div>}
       </dl>}
       {demand.length>0&&<div className="space-y-1 border-t border-slate-200 pt-2 text-xs text-slate-700"><p className="font-semibold">الجهد المتبقي التقديري · لا يجمع بين المهام والتكليفات</p>{demand.map(d=><p key={d.kind}>{d.kind==='tasks'?'المهام':'خطوات التكليف'}: {d.known?d.minutes+' دقيقة':'غير مقدر'} · تقدير {d.known} · غير مقدر {d.unknown}</p>)}</div>}
-      </details>}
+      </details>
     </div>
     {!items.length&&<p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600">{current.complete?'لا توجد سجلات مطابقة للمحددات الحالية.':'لم تظهر نتائج في الدفعة المقروءة، تابع البحث.'}</p>}
     {view==='stage'&&<div className="grid min-w-0 gap-3 lg:grid-cols-2 xl:grid-cols-3">{grouped.map(g=><section key={g.key} className="min-w-0 self-start overflow-hidden rounded-xl border border-slate-200 bg-white">

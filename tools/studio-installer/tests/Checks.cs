@@ -44,6 +44,10 @@ namespace MadarStudioSetup
                         setup.ChangeLanguage(en);
                         setup.PerformLayout();
                         Assert(setup.RightToLeftLayout != en && !setup.Visible, "unexpected setup direction or visibility");
+                        Assert(setup.Text.Contains("10.11.1") && typeof(Setup).Assembly.GetName().Version.ToString() == "10.11.1.0",
+                            "manager must identify its own version, separately from the pinned packages");
+                        Assert(setup.Controls.Find("ManagerHelp", true).Single().Text == (en ? "Help (F1)" : "مساعدة (F1)"),
+                            "missing offline quick help");
                         var grid = setup.Controls[0].Controls[0];
                         Assert(grid.Controls.OfType<CheckBox>().Count() == 4, "app selection");
                         Assert(grid.Controls.OfType<ComboBox>().Any(c => c.Items.Count == 5), "missing management actions");
@@ -61,6 +65,12 @@ namespace MadarStudioSetup
                 Console.WriteLine("PASS hidden Arabic and English setup");
                 CatalogChecks.Run(temp);
                 if (args.Length == 1 && args[0] == "--catalog-only") return 0;
+                if (args.Length == 3 && args[0] == "--upgrade")
+                {
+                    foreach (var package in Package.All)
+                        RehearseUpgrade(temp, package, Path.Combine(args[1], package.Archive), Path.Combine(args[2], package.Archive));
+                    return 0;
+                }
                 string offline = Path.Combine(temp, "Offline");
                 Directory.CreateDirectory(offline);
                 var install = new Install(offline, Path.Combine(temp, "Local"), Path.Combine(temp, "Menu"), false);
@@ -185,6 +195,57 @@ namespace MadarStudioSetup
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
             finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
+        }
+
+        // The test executable uses exactly the same embedded catalog as Setup.
+        // Only the menu root and registration callback differ from a real install.
+        private static void RehearseUpgrade(string temp, Package basis, string original, string candidate)
+        {
+            var data = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var latest = PackageCatalog.Default.Latest(basis);
+            string version = latest.ClientVersion;
+            Assert(version != Package.Version, "missing upgrade for " + basis.App);
+            string source = Path.Combine(temp, "packages-" + basis.App);
+            File.Copy(original, Path.Combine(Directory.CreateDirectory(Path.Combine(source, Package.Version)).FullName, basis.Archive));
+            File.Copy(candidate, Path.Combine(Directory.CreateDirectory(Path.Combine(source, version)).FullName, basis.Archive));
+            var install = new Install(source, Path.Combine(temp, "مدار تدريب"), Path.Combine(temp, "Start"), false, true);
+            string registered = null;
+            install.Register = (package, installed) => {
+                registered = installed ? install.RegistrationValues(package)["DisplayVersion"] : null;
+            };
+            string folder = Path.Combine(install.Root, basis.App);
+            string exe = Path.Combine(folder, basis.Programs[0]);
+            string playlist = Path.Combine(folder, "قائمة تدريب.json");
+            install.Run(basis);
+            File.WriteAllText(playlist, "original");
+            install.Active = path => path == exe;
+            Reject(() => install.Manage(latest, Operation.Update));
+            install.Active = path => false;
+            install.Manage(latest, Operation.Update);
+            var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe);
+            if (basis.App == "Playout")
+                Assert(info.ProductName == "Madar Playout" && info.OriginalFilename == "MadarPlayout.exe" &&
+                    info.FileDescription == "Madar Playout" && File.Exists(Path.Combine(folder, "MadarTraining.cmd")) &&
+                    File.Exists(Path.Combine(folder, "resources", "app", "assets", "playout-help.png")), "wrong Playout identity");
+            else Assert(info.ProductVersion == version, "incorrect program version " + basis.App);
+            if (basis.App != "Prompter")
+            {
+                string app = Path.Combine(Path.GetDirectoryName(Path.Combine(folder, basis.Programs.Last())), "resources", "app");
+                Assert(data.Deserialize<System.Collections.Generic.Dictionary<string, object>>(
+                    File.ReadAllText(Path.Combine(app, "package.json")))["version"].ToString() == version, "wrong Electron version");
+            }
+            Assert(registered == version && install.Installed(basis) == version &&
+                File.ReadAllText(playlist) == "original", "update lost data");
+            Directory.Move(source, source + ".offline");
+            Directory.CreateDirectory(source);
+            File.WriteAllText(playlist, "edited");
+            File.Delete(exe);
+            install.Manage(latest, Operation.Repair);
+            Assert(File.Exists(exe) && File.ReadAllText(playlist) == "edited", "offline repair lost data");
+            install.Manage(latest, Operation.Rollback);
+            Assert(registered == Package.Version && install.Installed(basis) == Package.Version && File.ReadAllText(playlist) == "edited" &&
+                basis.Programs.All(p => Links.Check(install.Menu, folder, p)), "repair replaced the last working version");
+            Console.WriteLine("PASS offline {0} {1} -> {2} -> repair -> {1}, shortcut and edited playlist", basis.App, Package.Version, version);
         }
     }
 }

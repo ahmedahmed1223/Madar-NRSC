@@ -16,7 +16,13 @@ namespace MadarStudioSetup
 
         internal static string Location(string path)
         {
-            if (String.IsNullOrWhiteSpace(path) || !Regex.IsMatch(path, @"\A[A-Za-z]:\\.") ||
+            if (String.IsNullOrWhiteSpace(path)) throw Conflict();
+            // Explorer's Copy as path wraps the entire folder in double quotes.
+            // Normalize only that wrapper and a single final separator.
+            if (path.Length >= 2 && path[0] == '"' && path[path.Length - 1] == '"')
+                path = path.Substring(1, path.Length - 2);
+            if (path.EndsWith("\\", StringComparison.Ordinal)) path = path.Substring(0, path.Length - 1);
+            if (!Regex.IsMatch(path, @"\A[A-Za-z]:\\.") ||
                 path.Length > 160 || path != path.Trim() || path.Contains("/")) throw Conflict();
             string root = path.Substring(0, 3);
             string full;
@@ -96,6 +102,9 @@ namespace MadarStudioSetup
         // ever applies or downloads an update, and Manage rechecks the live path.
         internal bool UpdateAvailable(Package package, bool apply)
         {
+            if (Exists(Path.Combine(Root, package.App) + ".switching", true))
+                throw new InstallFailure("عملية سابقة غير مكتملة. اختر «إصلاح المحدد» للاسترداد.",
+                    "An earlier switch was interrupted. Choose Repair to recover.");
             var installed = Installed(package);
             if (installed == null || new Version(installed) >= new Version(package.ClientVersion)) return false;
             if (apply) RequireIdle(package, Path.Combine(Root, package.App));
@@ -126,6 +135,43 @@ namespace MadarStudioSetup
             }
         }
 
+        // The old directory itself is a persistent marker. Never use a path
+        // supplied by a journal or a receipt, and never replay a requested
+        // removal/update automatically after recovering a previous operation.
+        private void RecoverSwitch(Package package, string destination, string backup, string prior)
+        {
+            bool promoted = Exists(destination, true);
+            string active = promoted ? destination : backup;
+            RequireIdle(package, backup);
+            RequireIdle(package, destination);
+            var original = Receipt(package, backup);
+            Package verified = Catalog.Find(package.App, promoted ? Receipt(package, active)[0] : original[0]);
+            string stage = Path.Combine(Root, "." + Guid.NewGuid().ToString("N").Substring(0, 12));
+            // A repair may have been interrupted because this very installation
+            // is damaged. Rebuild from the approved archive, keep the old tree.
+            if (promoted) Extract(verified, active, true);
+            else
+            {
+                if (Exists(stage, true)) throw Conflict();
+                Extract(verified, stage, false);
+                CopyDocuments(backup, stage, new HashSet<string>(original, StringComparer.OrdinalIgnoreCase), "");
+            }
+            Folder(Menu, true);
+            foreach (string program in package.Programs) Links.Check(Menu, destination, program);
+            bool preservePrior = verified.ClientVersion == original[0];
+            if (!preservePrior && Exists(prior, true)) Receipt(package, prior);
+            RequireIdle(package, backup);
+            RequireIdle(package, destination);
+            CheckCancel();
+            if (!promoted) Directory.Move(stage, destination);
+            foreach (string program in package.Programs) Links.Add(Menu, destination, program);
+            Register(verified, true);
+            if (!preservePrior && Exists(prior, true)) Directory.Move(prior, stage + ".retained");
+            Directory.Move(backup, preservePrior ? stage + ".retained" : prior);
+            throw new InstallFailure("استُعيد التطبيق بعد انقطاع العملية السابقة. راجع النسخة المثبتة ثم اختر الإجراء من جديد.",
+                "Recovered an interrupted operation. Review the installed version before choosing a new action.");
+        }
+
         private void Apply(Package package, Operation action)
         {
             CheckCancel();
@@ -133,6 +179,8 @@ namespace MadarStudioSetup
             Folder(Root, true);
             string destination = Path.Combine(Root, package.App);
             string prior = destination + ".previous";
+            string backup = destination + ".switching";
+            if (Exists(backup, true)) RecoverSwitch(package, destination, backup, prior);
             string stage = Path.Combine(Root, "." + Guid.NewGuid().ToString("N").Substring(0, 12));
             bool present = Exists(destination, true);
             bool removing = action == Operation.Remove, restoring = action == Operation.Rollback;
@@ -193,8 +241,7 @@ namespace MadarStudioSetup
             RequireIdle(package, destination);
             if (restoring) RequireIdle(package, prior);
             CheckCancel();
-            bool moved = false, promoted = false, retained = false, saved = false;
-            string backup = stage + ".saved";
+            bool moved = false, promoted = false, retained = false, registered = false;
             try
             {
                 if (present && action != Operation.Install)
@@ -212,21 +259,20 @@ namespace MadarStudioSetup
                     if (!removing) Links.Add(Menu, destination, program);
                     else if (Links.Check(Menu, destination, program)) File.Delete(Path.Combine(Menu, Links.Name(program)));
                 }
-                if (moved && Exists(prior, true))
+                if (moved && action != Operation.Repair && Exists(prior, true))
                 {
+                    Receipt(package, prior);
                     Directory.Move(prior, stage + ".retained");
                     retained = true;
                 }
-                if (moved)
-                {
-                    Directory.Move(backup, prior);
-                    saved = true;
-                }
                 Register(package, !removing);
+                registered = true;
+                // Repair replaces suspect files of the same version. Keep the
+                // last known rollback target instead of promoting damaged files.
+                if (moved) Directory.Move(backup, action == Operation.Repair ? stage + ".retained" : prior);
             }
             catch
             {
-                if (saved) Directory.Move(prior, backup);
                 if (retained) Directory.Move(stage + ".retained", prior);
                 if (promoted) Directory.Move(destination, restoring && !present ? prior : stage);
                 if (moved) Directory.Move(backup, destination);
@@ -235,6 +281,7 @@ namespace MadarStudioSetup
                     if (links.Contains(program)) Links.Add(Menu, destination, program);
                     else if (Links.Check(Menu, destination, program)) File.Delete(Path.Combine(Menu, Links.Name(program)));
                 }
+                if (registered) Register(Catalog.Find(package.App, Installed(package)), true);
                 throw;
             }
             Progress(100);
