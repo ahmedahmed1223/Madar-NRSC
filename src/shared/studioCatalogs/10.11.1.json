@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "platform": "windows-x64",
+  "repository": "ahmedahmed1223/Madar-NRSC",
+  "packages": [
+    {
+      "app": "Playout",
+      "version": "10.11.1",
+      "serverBaseline": "10.11.1",
+      "release": "v10.11.1",
+      "url": "https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.11.1/MadarPlayout-Windows-x64.zip",
+      "sha256": "d116a2674ba8bd6a41d87bb0d35255082a5809287e0f084c75ca2995a2797306",
+      "size": 187938648,
+      "programs": [
+        "MadarPlayout.exe"
+      ]
+    },
+    {
+      "app": "Graphics",
+      "version": "10.11.1",
+      "serverBaseline": "10.11.1",
+      "release": "v10.11.1",
+      "url": "https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.11.1/MadarGraphics-OGraf-Windows-x64.zip",
+      "sha256": "8a1b283b3966d73d20b1e8a5323c766a2686571cbf933c499f3252ed49b6d5d3",
+      "size": 163536145,
+      "programs": [
+        "MadarGraphics.exe",
+        "OGraf\\MadarStudio.exe"
+      ]
+    },
+    {
+      "app": "Prompter",
+      "version": "10.11.1",
+      "serverBaseline": "10.11.1",
+      "release": "v10.11.1",
+      "url": "https://github.com/ahmedahmed1223/Madar-NRSC/releases/download/v10.11.1/MadarPrompter-Portable.zip",
+      "sha256": "172e2a22d0d6ba0cac15218d17bac09bc4de287a4d4d6fc5a641539da254c644",
+      "size": 204371,
+      "programs": [
+        "MadarPrompter.exe"
+      ]
+    }
+  ]
+}

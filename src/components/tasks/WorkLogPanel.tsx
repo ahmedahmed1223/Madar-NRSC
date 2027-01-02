@@ -81,7 +81,7 @@ function keepReportChoices(previous: Data | null, next: Data, query: string): Da
   return { ...next, reportTemplates: [...templates.values()] };
 }
 
-export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = false, initialEntryId: target }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; reportOnly?: boolean; initialEntryId?: string | null }) {
+export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, onOpenNewHandled, reportOnly = false, initialEntryId: target }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; onOpenNewHandled?: () => void; reportOnly?: boolean; initialEntryId?: string | null }) {
   useLiveData(['users', 'roles', 'settings']);
   const { isClassic } = useUiStyle();
   const account = apiService.getCurrentUser();
@@ -100,7 +100,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     (!assignedWorkOnly(can) && settings.taskWorkflow?.allowAssigneeCreateOwn === true && can('tasks.view')));
   const [listingDate, setListingDate] = useState(() => stationWall(Date.now(), zone).date);
   const todayReport = !reportOnly && target === 'report-today';
-  const initialEntryId = todayReport ? null : target;
+  const quickEntry = !reportOnly && target === 'new';
+  const initialEntryId = todayReport || quickEntry ? null : target;
   const [tab, setTab] = useState<WorkLogTab>(todayReport ? 'report' : 'primary');
   const [showAssignments, setShowAssignments] = useState(false);
   const [snapshot, setData] = useState<Data | null>(null);
@@ -110,6 +111,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const [switching, setSwitching] = useState(false);
   const [date, setDate] = useState(() => stationWall(Date.now(), zone).date);
   const [entries, setEntries] = useState<EditableEntry[]>([]);
+  const [blankQuickEntry, setBlankQuickEntry] = useState<EditableEntry>();
   const addEntryButton = useRef<HTMLButtonElement>(null);
   const entryKey = useRef(0);
   const [busy, setBusy] = useState(false);
@@ -250,13 +252,30 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const beneficiary = delegated ? recipient?.employee.id : account?.id;
   const draftStatus = useFormDraft(
     'work-log:' + account?.id + ':' + beneficiary, Boolean(!reportOnly && account?.id && beneficiary && configuration),
-    { date, entries }, value => {
+    // patchEntry replaces a row on its first edit. Opening the form alone
+    // must not persist a blank entry or carry today's date into tomorrow.
+    { date, entries: entries.length === 1 && entries[0] === blankQuickEntry ? [] : entries }, value => {
       setDate(value.date);
       const restored = Array.isArray(value.entries) ? value.entries.slice(0, 50)
         .filter(entry => entry && typeof entry.templateId === 'string' && entry.values && typeof entry.values === 'object') : [];
       setEntries(restored.map(entry => ({ ...entry, key: ++entryKey.current })));
     },
   );
+
+  // Consume the shortcut once, after useFormDraft has restored this account's batch.
+  // A repeated request must never replace a draft or append rows for another employee.
+  const defaultTemplateId = templates[0]?.id;
+  useLayoutEffect(() => {
+    if (!quickEntry) return;
+    setTab('primary');
+    if (!data && !loadError) return;
+    if (data && !loadError && !delegated && !busy && !switching && !entries.length && defaultTemplateId) {
+      const entry = { key: ++entryKey.current, templateId: defaultTemplateId, values: {} };
+      setBlankQuickEntry(entry);
+      setEntries(items => items.length ? items : [entry]);
+    }
+    onOpenNewHandled?.();
+  }, [quickEntry, data, loadError, delegated, busy, switching, entries.length, defaultTemplateId, onOpenNewHandled]);
 
   async function changeBeneficiary(next?: WorkLogRecipient) {
     if (busy || switching || (next && next.id === recipient?.employee.id)) return;

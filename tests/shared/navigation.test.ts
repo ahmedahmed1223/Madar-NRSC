@@ -4,6 +4,12 @@ import { ASSIGNABLE_SCREENS } from '../../src/shared/screens';
 import { QUICK_SCREENS } from '../../src/shared/commandPalette';
 
 describe('navigation rail', () => {
+  it('deduplicates the old report shortcut while respecting the direct screen grant', () => {
+    const stored = ['tasks','reports/work-log','hr','work-log-reports'];
+    expect(visibleSavedShortcuts(stored, () => true)).toEqual(['tasks','work-log-reports','hr']);
+    expect(visibleSavedShortcuts(stored, id => id !== 'work-log-reports')).toEqual(['tasks','hr']);
+    expect(visibleSavedShortcuts([], () => true)).toEqual([]);
+  });
   it('offers standard shortcuts for authorized HR and work-log supervisors without exposing denied pages', () => {
     expect(isSimpleNavItem('hr', true)).toBe(true);
     expect(isSimpleNavItem('work-log-reports', true)).toBe(true);

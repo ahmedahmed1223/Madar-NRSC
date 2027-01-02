@@ -455,6 +455,10 @@ export default function AiWorkspaceHost({ openRequest, onOpenHandled, userId, en
     try {
       const answer = await askWorkspaceAssistant(question, localGuideRequest(question) ? {screen} : ctx, controller.signal);
       if (controller.signal.aborted) return false;
+      if (answer.kind === 'unsupported') {
+        notify({ type: 'warning', message: 'لم أفهم نطاق التقرير. جرّب «كم أنجزت هذا الأسبوع؟» أو «عدد النشرات هذا الشهر». لم يُرسل السؤال إلى النموذج.' });
+        return false;
+      }
       setQuickCheckResult({ label, answer });
       return true;
     } catch (error) {

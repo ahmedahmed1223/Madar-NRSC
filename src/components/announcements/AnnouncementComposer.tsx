@@ -99,6 +99,7 @@ export function AnnouncementComposer({
 					: {}),
 			}
 		: undefined;
+	const ticker = "قد يظهر العنوان في شريط المتابعة حسب صلاحيات المستلم وإعداداته.";
 	const delivery =
 		presentation === "popup"
 			? "نافذة منبثقة تتطلب تأكيد الاطلاع"
@@ -185,7 +186,7 @@ export function AnnouncementComposer({
 		try {
 			const confirmed = await confirmDialog({
 				title: "تأكيد نشر التعميم",
-				message: `سيظهر التعميم للجمهور التالي · ${audience}. ${delivery}. ${duration}.${interaction ? " يتضمن " + interactionLabels[interaction.kind] + " بإجابات مسمّاة." : ""}`,
+				message: `سيظهر التعميم للجمهور التالي · ${audience}. ${delivery}. ${duration}. ${ticker}${interaction ? " يتضمن " + interactionLabels[interaction.kind] + " بإجابات مسمّاة." : ""}`,
 				confirmLabel: "تأكيد النشر",
 				cancelLabel: "العودة للتحرير",
 				focusCancel: true,
@@ -347,8 +348,9 @@ export function AnnouncementComposer({
 						</div>
 						<p className="text-xs leading-5 text-slate-600">
 							{presentation === "popup"
-								? "تظهر النافذة حتى يؤكد المستلم الاطلاع. يؤجَّل ظهورها أثناء البث."
+								? "تظهر النافذة حتى يؤكد المستلم الاطلاع. يؤجَّل ظهورها أثناء البث والكتابة."
 								: "يصل التعميم في الإشعارات وقائمة التعاميم دون مقاطعة العمل."}
+							{" "}{ticker}
 						</p>
 					</fieldset>
 					<div className="grid gap-3 text-sm">
@@ -479,6 +481,7 @@ export function AnnouncementComposer({
 								<p>الجمهور · {audience || "لم يُحدّد بعد"}</p>
 								<p>مدة العرض · <bdi>{duration}</bdi></p>
 								<p>{delivery}</p>
+								<p>{ticker}</p>
 							</div>
 						</section>
 					)}

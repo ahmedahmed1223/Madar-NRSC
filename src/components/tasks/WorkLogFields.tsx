@@ -80,7 +80,11 @@ function LongTextField({ controlId, label, required, value, onChange }: {
   return <div className="grid min-w-0 gap-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <label className="font-semibold" htmlFor={id}>{label}</label>
-      <button className={secondary} type="button" aria-haspopup="dialog" onClick={() => setExpanded(true)}>
+      <button className={secondary} type="button" aria-haspopup="dialog" onClick={event => {
+        // WebKit does not focus a pointer-activated button. Give the modal a stable return target.
+        event.currentTarget.focus({ preventScroll: true });
+        setExpanded(true);
+      }}>
         <Maximize2 size={16} aria-hidden="true" />توسيع محرر النص
       </button>
     </div>

@@ -10,9 +10,9 @@ using Data = System.Collections.Generic.Dictionary<string,object>;
 
 [assembly: System.Reflection.AssemblyTitle("كنترول جرافيك مدار")]
 [assembly: System.Reflection.AssemblyProduct("Madar Graphics")]
-[assembly: System.Reflection.AssemblyVersion("10.7.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("10.7.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("10.7.0")]
+[assembly: System.Reflection.AssemblyVersion("10.11.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("10.11.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("10.11.1")]
 
 namespace MadarGraphics {
     internal sealed class CueField {

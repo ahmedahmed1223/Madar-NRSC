@@ -3,7 +3,7 @@ import { ArrowLeft, Check, ChevronDown, Clapperboard, Copy, Download, Layers, Mo
 import { PrompterSetup } from '../components/rundown/PrompterControl';
 import { action, surface } from '../components/monitorRoom/styles';
 import { copyTextToClipboard } from '../services/clipboard';
-import { studioAccess, studioInstaller, studioVersion, playoutDownload } from '../services/studioApps';
+import { studioAccess, studioInstaller, studioVersion, playoutDownload, previousStudioRelease, previousStudioVersion, studioArchives } from '../services/studioApps';
 import { GRAPHICS_CONTROL_NAV } from '../shared/navigation';
 import type { User } from '../types';
 
@@ -46,8 +46,11 @@ export function StudioAppsView({currentUser, onNavigate}: {currentUser: User; on
     </header>
     <div className={surface + ' flex flex-wrap items-center justify-between gap-x-6 px-4 pt-3 pb-1 sm:px-5 sm:py-3'}>
       <div className="min-w-0 flex-1 basis-72">
-        <h2 className="font-bold">مثبّت مدار <bdi dir="ltr">{studioVersion}</bdi> لويندوز 64 بت</h2>
-        <p className="mt-1 text-sm leading-6 text-slate-600">شغّل الملف واختر البرامج ثم اضغط «تثبيت المحدد». تجد الاختصارات في قائمة «ابدأ» لحسابك. قد يختلف إصدار برامج ويندوز عن إصدار الموقع.</p>
+        <h2 className="font-bold">مدير الاستوديو <bdi dir="ltr">{studioVersion}</bdi> لويندوز 64 بت</h2>
+        <p className="mt-1 text-sm leading-6 text-slate-600">اختر البرامج ومجلد التثبيت. يمكنك تحديث برنامج واحد أو إصلاحه أو استعادة نسخته السابقة. قبل التحديث أنهِ البرنامج من أيقونته بجوار الساعة.</p>
+        <a className={link} href={previousStudioRelease + 'MadarStudioSetup-Windows-x64.exe'} {...external}>
+          المثبّت السابق <bdi dir="ltr">{previousStudioVersion}</bdi> عند تعذّر التنزيل
+        </a>
       </div>
       <div className="mt-2 flex items-center max-sm:w-full max-sm:flex-col sm:mt-0 sm:gap-4">
         <a href={studioInstaller} {...external} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-teal-800 px-4 py-2 text-sm font-bold text-white hover:bg-teal-900 max-sm:w-full">
@@ -62,7 +65,7 @@ export function StudioAppsView({currentUser, onNavigate}: {currentUser: User; on
         tools={<a href={playoutDownload} {...external} className={action}><Download size={17} aria-hidden />تنزيل Playout</a>}>
         <li>فكّ ضغط الحزمة كاملة وشغّل <bdi>MadarPlayout.exe</bdi>. افتح «المتطلبات» لفحص تجهيزات الجهاز.</li>
         <li>اختر «من مدار» وأدخل عنوان الموقع، ثم اختر النشرة أو الحلقة بتاريخها وجهّز الملفات محليًا.</li>
-        <li>للتدريب دون إرسال شغّل <bdi>MadarTraining.cmd</bdi> من المجلد نفسه.</li>
+        <li>للتدريب دون إرسال شغّل <bdi>MadarTraining.cmd</bdi> من المجلد نفسه. تأكد من ظهور «تدريب محلي». زر × يخفي النافذة ويُبقي البرنامج قيد التشغيل.</li>
       </AppRow>}
       {graphics && <AppRow screenshot="graphics" title="كنترول الجرافيك" icon={Layers}
         description="جهّز البنرات وعاين طبقات الجرافيك وتحكّم بدخول كل طبقة وخروجها."
@@ -74,6 +77,7 @@ export function StudioAppsView({currentUser, onNavigate}: {currentUser: User; on
         </>}>
         <li>فكّ ضغط الحزمة واترك الملفات معًا. افتح <bdi>MadarGraphics.exe</bdi> للكنترول أو <bdi>OGraf/MadarStudio.exe</bdi> لقوالب OGraf.</li>
         <li>اربط البرنامج بحسابك أو جهاز الاستوديو، ثم اختر القائمة وراجع الطبقات في المعاينة قبل عرضها.</li>
+        <li><a className={link} href={studioArchives.Graphics.url} {...external}>حزمة الجرافيك الأصلية للمدير دون اتصال</a></li>
       </AppRow>}
       {prompter && <AppRow screenshot="prompter" title="ملقّن مدار" icon={MonitorUp}
         description="اعرض النص للمذيع وتَحكّم في السرعة وحجم الخط والانتقال بين الفقرات."
@@ -85,6 +89,7 @@ export function StudioAppsView({currentUser, onNavigate}: {currentUser: User; on
         <li>لويندوز فكّ الضغط واترك <bdi dir="ltr">MadarPrompter.exe</bdi> بجوار <bdi dir="ltr">madar-origin.json</bdi> ليتعرّف على الموقع.</li>
         <li>اضبط سرعة القراءة وحجم الخط وعرض النص وتباعد السطور. في «إعدادات العرض» افتح «تخطيطات محفوظة» واكتب اسم المذيع ثم اضغط «حفظ الحالي».</li>
         <li>اختر التخطيط ثم «تعيين افتراضي» للجلسة المقبلة. للتبديل الآن أوقف التمرير وافصل المزامنة ثم اختر «تطبيق على الشاشات».</li>
+        <li><a className={link} href={studioArchives.Prompter.url} {...external}>حزمة الملقّن الأصلية للمدير دون اتصال</a></li>
       </AppRow>}
     </div>
     <details className={surface + ' px-4 text-sm leading-6 sm:px-5'}>
@@ -103,7 +108,7 @@ export function StudioAppsView({currentUser, onNavigate}: {currentUser: User; on
         {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />} نسخ العنوان
       </button>
       <span role="status">{copied === undefined ? '' : copied ? 'نُسخ العنوان' : 'حدّد العنوان وانسخه يدويًا'}</span>
-      <p className="basis-full">يستمر تطبيق صلاحيات الحساب والمحطة بعد التثبيت.</p>
+      <p className="basis-full">للتثبيت دون اتصال، ضع ملفات ZIP الأصلية في مجلد باسم <bdi dir="ltr">{studioVersion}</bdi> بجوار المدير. اضغط <bdi>F1</bdi> في البرنامج لفتح المساعدة. تبقى صلاحيات الحساب والمحطة كما هي.</p>
     </footer>
   </section>;
 }

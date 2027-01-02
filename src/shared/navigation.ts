@@ -22,7 +22,9 @@ export function isSimpleNavItem(id: string, allowed: boolean, active = false): b
   return allowed && (active || SIMPLE_NAV_ITEMS.has(id));
 }
 export function visibleSavedShortcuts(saved: string[] | null, canOpen: (id: string) => boolean): string[] | null {
-  return saved?.filter(canOpen) ?? null;
+  if (!saved) return null;
+  const canonical = saved.map(id => id === 'reports/work-log' ? 'work-log-reports' : id);
+  return [...new Set(canonical.filter(canOpen))];
 }
 
 

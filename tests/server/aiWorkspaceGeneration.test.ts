@@ -116,7 +116,13 @@ it('holds archivist tool output until every citation is valid and the source set
     const send = () => editor.post(endpoint).send({ model, requestKey: requestKey(), text: 'السدود', useTools: true, agent: 'archivist' });
     const local = { model, requestKey: requestKey(), text: 'ما إنجازاتي هذا الأسبوع؟' };
     await editor.post(endpoint).send(local).expect(422, { code: 'AI_LOCAL_REPORT' });
+    for (const text of ['كم أنجزت هذا الأسبوع؟', 'كم عدد النشرات هذا الشهر؟', 'عدد طلبات الأقسام اليوم',
+      'تقرير نشاط المستخدمين اليوم', 'كم عدد إجازاتي هذا الشهر؟', 'كم عدد إجازاتي في قسم مجهول؟']) {
+      await editor.post(endpoint).send({...local,text}).expect(422, {code:'AI_LOCAL_REPORT'});
+    }
     await editor.post(endpoint).send({...local, text:'دليل هذه الشاشة'}).expect(422, { code: 'AI_LOCAL_GUIDE' });
+    await editor.post(endpoint).send({...local, text:'وين إعدادات المحطات؟'}).expect(422, { code: 'AI_LOCAL_GUIDE' });
+    await editor.post(endpoint).send({...local, text:'شو أنجز الفريق هالأسبوع في محطة مجهولة؟'}).expect(422, { code: 'AI_LOCAL_REPORT' });
     await editor.post(base + '/threads/' + thread.body.data.id + '/review').send({ ...local, provider: 'openai',
       disclosure: { includeHistory: false, includeInstructions: false } }).expect(422, { code: 'AI_LOCAL_REPORT' });
     expect(calls).toBe(0);

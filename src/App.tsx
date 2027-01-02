@@ -1907,7 +1907,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'work-focus' && <WorkFocusView key={currentUser.id} focusId={focusId} onNavigate={openLink}
               canCreateTask={RbacService.canOpenScreen(currentUser, 'tasks') && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser))}
               canCreateCard={RbacService.canOpenScreen(currentUser, 'cards') && apiService.cardActor(undefined, false).canManage && RbacService.acceptsNewAssignments(currentUser)} />}
-            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} initialEntryId={focusId} onOpenLink={openLink} onOpenOffline={sharedTerminalEnabled() ? undefined : () => onOpenOfflineWorkLog()} />}
+            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} initialEntryId={focusId} onOpenNewHandled={() => setFocusId(null)} onOpenLink={openLink} onOpenOffline={sharedTerminalEnabled() ? undefined : () => onOpenOfflineWorkLog()} />}
             {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} initialEntryId={focusId} reportOnly />}
             {activeNav === 'announcements' && <AnnouncementsView key={currentUser.id} currentUser={currentUser} focusId={focusId} onClearFocus={() => setFocusId(null)} />}
             {activeNav === 'calendar' && (

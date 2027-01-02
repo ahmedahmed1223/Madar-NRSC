@@ -4,6 +4,9 @@ import { createTestServer, loginAgent } from '../helpers';
 import { managementPath, type ManagementResult } from '../../src/shared/managementReports';
 import { reportPageReader } from '../../src/server/managementScope';
 import { managementOutput } from '../../src/components/reports/managementOutput';
+import { renderDocx } from '../../src/services/documents/renderDocx';
+import { renderHtml } from '../../src/services/documents/renderHtml';
+import { spreadsheetZip } from '../../src/shared/spreadsheetWorkbook';
 
 async function fixture() {
   const server = await createTestServer();
@@ -79,6 +82,99 @@ const stamp = '2024-10-05T08:00:00.000Z',
   later = '2024-10-05T08:30:00.000Z';
 const values = (data: ManagementResult) => Object.fromEntries(data.metrics.map((m) => [m.id, m.value]));
 const ref = (r: ManagementResult) => ({ asOf: r.asOf, fingerprint: r.fingerprint });
+it('keeps Aqsa Net, target and historical employee station separate across a transfer and every export representation', async () => {
+  const s = await fixture();
+  const { db, actor, admin, query, post } = s;
+  try {
+    const endpoint = managementPath + '/affiliations';
+    const settings = db.getRow('settings', 'singleton')!;
+    const aqsa = { id: 'aqsa', name: 'Aqsa Net', parentStationId: 'g' };
+    db.writeRow('settings', settings.id, { ...settings.d, stations: [...settings.d.stations, aqsa] }, settings.p, null);
+    const options = (await admin.get(endpoint).expect(200)).body.data;
+    expect(options.stations.filter((x: {id: string}) => x.id === 'aqsa')).toEqual([{ id: 'aqsa', name: 'Aqsa Net' }]);
+
+    // Only synthetic audit rows. The report never contacts a bridge.
+    const record = (id: string, timestamp: string, actorDepartmentId?: string) => {
+      db.writeRow('auditLogs', id, { id, stationId: 'b', userId: actor.id, userName: 'مشغل تجريبي',
+        actionType: 'CG_COMMAND', severity: 'SECURITY', targetEntity: 'CG', targetId: id, timestamp,
+        cgHistory: { stationId: 'b', entity: '/urgent/manual', action: 'show', category: 'send', outcome: 'accepted',
+          operationId: id, actorStationId: 'i', actorDepartmentId } }, 0, null);
+    };
+    // October 2024 in Beirut is UTC+3. The next two rows are one second apart.
+    record('before', '2024-10-04T20:59:59.000Z', 'hr');
+    record('effective', '2024-10-04T21:00:00.000Z', 'hr');
+    record('unknown', stamp);
+    record('override', '2024-10-06T08:00:00.000Z');
+    record('ended', '2024-10-07T08:00:00.000Z', 'hr');
+    const filters = { source: 'graphics', group: 'administrative', stations: ['b','b'], employeeStations: ['i'], employee: actor.id };
+    const initial: ManagementResult = (await query(filters).expect(200)).body.data;
+    expect(initial.ranking).toEqual([{ label: 'غير موثّق', value: 5 }]);
+    await post(endpoint, { kind: 'department', id: 'hr', station: 'aqsa', from: '2024-10-05', version: 0 }).expect(200);
+    await post(endpoint, { kind: 'department', id: 'cut', station: 'b', from: '2024-10-01', version: 0 }).expect(200);
+    await post(endpoint, { kind: 'employee', id: actor.id, station: 'g', from: '2024-10-06', version: 0 }).expect(200);
+    await post(endpoint, { kind: 'employee', id: actor.id, station: '', from: '2024-10-07', version: 1 }).expect(200);
+    const user = db.getRow('users', actor.id)!;
+    db.writeRow('users', actor.id, { ...user.d, stationId: 'g', departmentId: 'cut' }, user.p, null);
+    await query({ ...filters, ...ref(initial), output: true }).expect(409);
+    const preview: ManagementResult = (await query(filters).expect(200)).body.data;
+    expect(preview.rows.map(r => [r.id, r.administrative])).toEqual([
+      ['ended', 'Aqsa Net'], ['override', 'غزة'], ['unknown', 'غير موثّق'], ['effective', 'Aqsa Net'], ['before', 'غير موثّق'],
+    ]);
+    expect(preview.metrics).toEqual(initial.metrics);
+    expect(preview.rows.every(r => r.station === 'بيروت' && r.cells[4] === 'إسطنبول' && r.cells.at(-1) === r.administrative)).toBe(true);
+    const exported: ManagementResult = (await query({ ...filters, ...ref(preview), output: true }).expect(200)).body.data;
+    expect(exported.rows).toEqual(preview.rows);
+    expect(exported.ranking).toEqual(preview.ranking);
+    const output = managementOutput(exported, { title: 'محطات التشغيل', group: 'administrative', chart: 'bar',
+      sections: ['ranking', 'records'], metrics: [], compare: false }, 'تقرير تجريبي');
+    expect(output.summary).toContain('• Aqsa Net — 2');
+    expect(output.sheets[2].rows.slice(1)).toEqual(preview.rows.map(r => r.cells));
+    const doc = { blocks: output.blocks, title: 'محطات التشغيل', fileName: 'stations', orientation: 'landscape' as const };
+    const word = await JSZip.loadAsync(await (await renderDocx(doc)).arrayBuffer());
+    const sheet = spreadsheetZip(output.sheets);
+    const records = await sheet.file('xl/worksheets/sheet3.xml')!.async('string');
+    expect(records.match(/Aqsa Net/g)).toHaveLength(2);
+    for (const body of [renderHtml(doc), await word.file('word/document.xml')!.async('string')]) {
+      expect(body.match(/Aqsa Net/g)).toHaveLength(3); // two records and one ranking
+      for (const label of ['محطة البث', 'محطة الموظف وقت الأمر', 'التبعية الإدارية وقت السجل', 'إسطنبول', 'بيروت']) expect(body).toContain(label);
+    }
+    const usage: ManagementResult = (await query({ source:'usage', group:'administrative', stations:['g'], employee:actor.id }).expect(200)).body.data;
+    expect(usage.columns.at(-1)).toBe('التبعية الإدارية الحالية');
+    expect(usage.rows).toMatchObject([{station:'غزة', administrative:'بيروت'}]);
+  } finally { await s.close(); }
+});
+it('never substitutes a visible department for a hidden override in scoped work-log exports', async () => {
+  const s = await fixture();
+  const { db, actor, supervisor, query, post } = s;
+  try {
+    const endpoint = managementPath + '/affiliations';
+    await post(endpoint, { kind: 'department', id: 'hr', station: 'i', from: '2024-10-01', version: 0 }).expect(200);
+    await post(endpoint, { kind: 'employee', id: actor.id, station: 'g', from: '2024-10-05', version: 0 }).expect(200);
+    for (const date of ['04', '05']) {
+      const id = 'scope-' + date;
+      db.writeRow('workLogEntries', id, { id, departmentId: 'hr', stationId: 'i', employeeId: actor.id,
+        status: 'approved', workDate: '2024-10-' + date, title: id, createdAt: stamp, templateId: 'daily' }, 0, actor.id);
+    }
+    const rule = { supervisor: actor.id, observerDepartment: 'hr', stations: ['i'], departments: ['hr'],
+      sources: ['workLog'], enabled: true, annotate: false, exportable: true };
+    const grant = '/api/v1/reports/oversight';
+    await post(grant, { ...rule, version: 0 }).expect(200);
+    const filters = { source: 'workLog', stations: ['i'], employee: actor.id, group: 'administrative', metric: 'counted' };
+    const preview: ManagementResult = (await query(filters, supervisor).expect(200)).body.data;
+    expect(preview.rows.map(r => r.administrative)).toEqual(['غير موثّق', 'إسطنبول']);
+    const output = { ...filters, ...ref(preview), output: true };
+    const exported: ManagementResult = (await query(output, supervisor).expect(200)).body.data;
+    expect(exported.rows).toEqual(preview.rows);
+    const formats = managementOutput(exported, { title: 'التبعية', group: 'administrative', chart: 'bar',
+      sections: ['records', 'ranking'], metrics: [], compare: false }, 'المتابعة');
+    expect(JSON.stringify([preview, exported, formats])).not.toContain('غزة');
+    expect(formats.summary).toContain('• غير موثّق — 1');
+    await post(grant, { ...rule, version: 1, exportable: false }).expect(200);
+    await query(output, supervisor).expect(403);
+    expect((await query(filters, supervisor).expect(200)).body.data.rows).toEqual(preview.rows);
+  } finally { await s.close(); }
+});
+
 it.runIf(process.env.MADAR_REPORT_SCALE === '1')(
   'R-T07 collects 50,001 operations over 401 days, excluding retries across pages',
   async () => {

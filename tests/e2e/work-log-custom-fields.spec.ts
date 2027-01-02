@@ -4,6 +4,29 @@ import { departmentIdOf, departmentsOf } from '../../src/shared/departments';
 import { stationWall } from '../../src/shared/stationTime';
 import { signIn } from './helpers';
 
+test('desktop shortcut opens the personal entry form without submitting any records', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 1366, height: 768 } });
+  try {
+    const writes: string[] = [];
+    const previousPage = page.url();
+    page.on('request', request => {
+      if (request.url().includes('/api/v1/work-log') && request.method() !== 'GET') writes.push(request.method());
+    });
+    await page.keyboard.press('Control+k');
+    const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
+    await launcher.getByRole('combobox', { name: /^بحث في/ }).fill('إضافة إنجاز');
+    await launcher.getByRole('option').filter({ hasText: 'إنشاء سجل عمل' }).click();
+    await expect(page).toHaveURL(/\/work-log$/);
+    await expect(page.getByRole('tab', { name: 'إضافة إنجاز' })).toHaveAttribute('aria-selected', 'true');
+    expect(writes).toEqual([]);
+    await page.goBack();
+    await expect(page).toHaveURL(previousPage);
+    await page.goForward();
+    await expect(page).toHaveURL(/\/work-log$/);
+    await expect(page.getByRole('tab', { name: 'إضافة إنجاز' })).toBeVisible();
+  } finally { await close(); }
+});
+
 test('staff expands a long draft, records tags and searches for a programme by its title', async ({ browser }) => {
   const admin = await signIn(browser, 'admin@akhbar.tv');
   const staff = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 390, height: 844 } });
@@ -32,13 +55,25 @@ test('staff expands a long draft, records tags and searches for a programme by i
     const { rows }: { rows: { id: string; title: string }[] } = await sourceResponse.json();
     expect(rows.length).toBeGreaterThan(0);
     const programme = rows[0];
-    await page.goto('/work-log');
+    const quickEntry = async () => {
+      await page.getByRole('button', { name: 'إنشاء جديد', exact: true }).click();
+      await page.getByRole('group', { name: 'خيارات الإنشاء' }).getByRole('button', { name: 'إنشاء سجل عمل' }).click();
+      await expect(page).toHaveURL(/\/work-log$/);
+      await expect(page.getByRole('tab', { name: 'إضافة إنجاز' })).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByLabel('نوع الإنجاز')).toHaveCount(1);
+    };
+    await quickEntry();
+    const draftKey = 'madar-form-draft:v1:work-log:' + user.id + ':' + user.id;
+    await expect.poll(() => page.evaluate(key => localStorage.getItem(key), draftKey)).toBeNull();
     await page.getByLabel('تاريخ العمل', { exact: true }).fill(stationWall(Date.now(), stationTimeZone(settings.defaultTimezone) ?? 'UTC').date);
-    await page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();
 
     const body = 'تم إعداد محاور اللقاء ومراجعة نص المقدمة مع فريق الإنتاج. '.repeat(80).trim();
     const expand = page.getByRole('button', { name: 'توسيع محرر النص' });
     await page.getByRole('textbox', { name: 'تفاصيل الإنجاز *', exact: true }).fill('مسودة أولى');
+    await expect.poll(() => page.evaluate(key => localStorage.getItem(key), draftKey)).toContain('مسودة أولى');
+    await page.getByRole('tab', { name: 'الإنجازات السابقة' }).click();
+    await quickEntry();
+    await expect(page.getByRole('textbox', { name: 'تفاصيل الإنجاز *', exact: true })).toHaveValue('مسودة أولى');
     await expand.click();
     const editor = page.getByRole('dialog', { name: 'تحرير النص الموسّع' });
     const expandedText = editor.getByRole('textbox', { name: 'تفاصيل الإنجاز *' });

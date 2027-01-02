@@ -2,7 +2,7 @@ import { type Response, Router } from "express";
 import { z } from "zod";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
 import { assistantReportQuery } from "../shared/assistantReportQuery";
-import { assistantGraphicsReport } from "./assistantReports";
+import { assistantAsyncReport } from "./assistantReports";
 import { authorizeClassifiedGatewayDraft } from "./aiGatewayDraftClassification";
 import { answerEditorialDrafts } from "./assistantEditorialDrafts";
 import { answerMadarAssistant } from "./assistantRead";
@@ -115,6 +115,7 @@ export function assistantReadRouter(
 		"collectionPage" | "collectionContext" | "collectionReferences" | "operationalTaskSummary"
 	>,
 	classifiedPreviewEnabled = false,
+	aiEnabled: () => boolean = () => false,
 ) {
 	const router = Router();
 	const limit = createRateLimiter({
@@ -171,11 +172,11 @@ export function assistantReadRouter(
 			const active = bound ? currentBusinessActor(db, session) : auth;
 			if (!active) return unavailableSource(res, 403);
 			let data: ReturnType<typeof answerMadarAssistant>;
-			if (report?.topic === "graphics") {
+			if (report?.topic === "graphics" || report?.topic === "usage") {
 				const cancel = new AbortController();
 				res.once("close", () => cancel.abort());
 				try {
-					data = await assistantGraphicsReport(db, active, report, cancel.signal);
+					data = await assistantAsyncReport(db, active, report, cancel.signal, aiEnabled);
 				} catch (error) {
 					if (cancel.signal.aborted) return;
 					throw error;

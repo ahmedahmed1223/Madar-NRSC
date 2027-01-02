@@ -3,6 +3,11 @@ import { changeLabels, filteredReleases, releaseDate, releaseNotesDocument } fro
 import React, { useEffect, useRef, useState } from 'react';
 import { Bookmark, ChevronDown, MonitorDown, Printer, Search, Sparkles, X } from 'lucide-react';
 import { navigateTo } from '../services/uiEvents';
+import { isKnownScreen, routeToPath } from '../services/router';
+import { canOpenDestination } from '../services/navigationAccess';
+import { AssistantEntryContext } from '../components/aiWorkspace/AssistantEntry';
+import { StaffAccess } from '../components/layout/StaffAccess';
+import { canCreateInfographics, canOpenGraphicsControl, graphicsStudioNavigation } from '../components/media/graphicsStudioNavigation';
 import { dataStore } from '../services/dataStore';
 import type { User } from '../types';
 import { CURRENT_VERSION, RELEASES, type ReleaseItem } from '../content/whatsNew';
@@ -22,21 +27,24 @@ const KIND = {
 type ChangeKind = keyof typeof KIND;
 const PAGE_SIZE = 4;
 
-function ReleaseNotesList({ items, saved, toggle, can }: { items: ReleaseItem[]; saved: Set<string>; toggle: (text: string) => void; can: (screen: string) => boolean }) {
+type Shortcut = (item: ReleaseItem) => { label: string; open: () => void } | undefined;
+
+function ReleaseNotesList({ items, saved, toggle, shortcut }: { items: ReleaseItem[]; saved: Set<string>; toggle: (text: string) => void; shortcut: Shortcut }) {
   return (
     <ul className="space-y-2">
-      {items.map((item, index) => (
-        <li key={index} className="flex items-start gap-2 text-sm text-slate-700 leading-relaxed">
+      {items.map((item, index) => {
+        const link = shortcut(item);
+        return <li key={index} className="flex items-start gap-2 text-sm text-slate-700 leading-relaxed">
           <span className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md border text-2xs font-bold ${KIND[item.kind]}`}>{changeLabels[item.kind]}</span>
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.text}
-            {item.screen && can(item.screen) && <button type="button" className="no-print mx-2 text-xs underline" onClick={() => navigateTo.emit('/' + item.screen)}>فتح القسم</button>}
+            {link && <button type="button" className="no-print mx-2 text-xs underline" onClick={link.open}>{link.label}</button>}
           </span>
           <button type="button" className="no-print grid size-11 shrink-0 place-items-center rounded-lg hover:bg-slate-100"
             aria-pressed={saved.has(bookmarkId(item))} aria-label={'حفظ التغيير ' + item.text} onClick={() => toggle(bookmarkId(item))}>
             <Bookmark size={16} fill={saved.has(bookmarkId(item)) ? 'currentColor' : 'none'} />
           </button>
-        </li>
-      ))}
+        </li>;
+      })}
     </ul>
   );
 }
@@ -82,14 +90,42 @@ function ReleaseHistory({ currentUser, storageKey }: { currentUser: User; storag
       } catch { /* Migration can run again on next open. */ }
     }
   }, [initial, storageKey]);
-  const can = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
+  const openAssistant = React.useContext(AssistantEntryContext);
+  const { allowed: staffAllowed } = React.useContext(StaffAccess);
+  const scopeFilter = useRef<HTMLSelectElement>(null);
+  const shortcut: Shortcut = ({ screen, focusId, action, access }) => {
+    if (action === 'assistant') {
+      if (!openAssistant || !canOpenDestination(currentUser, 'work-log')) return;
+      return { label: 'فتح المساعد', open: () => openAssistant('free') };
+    }
+    if (action === 'saved' && view !== 'saved') return { label: 'عرض المحفوظات', open: () => {
+      setView('saved');
+      setQuery('');
+      setKindFilter('all');
+      setLimit(PAGE_SIZE);
+      scopeFilter.current?.focus();
+    } };
+    if (!screen || !isKnownScreen(screen) || !canOpenDestination(currentUser, screen)) return;
+    if (access === 'oversight' || access === 'affiliation') {
+      if (currentUser.role !== 'SUPER_ADMIN' || !RbacService.hasPermission(currentUser, 'users.manage_roles_permissions')) return;
+      if (access === 'affiliation' && !['users.view', 'system.settings'].every(p => RbacService.hasPermission(currentUser, p))) return;
+    } else if (access && !studioAccess(currentUser)[access]) return;
+    if (screen === 'reports' && focusId === 'availability' && staffAllowed !== true) return;
+    if (screen === 'media' && focusId === 'graphics-control' && !canOpenGraphicsControl(currentUser)) return;
+    if (screen === 'media' && focusId === 'graphics-studio' && !graphicsStudioNavigation(currentUser)) return;
+    if (screen === 'media' && focusId === 'auto-graphics' && !canCreateInfographics(currentUser)) return;
+    const label = screen === 'help' && focusId === 'getting-started' ? 'طريقة التخصيص'
+      : screen === 'studio-apps' ? 'تطبيقات الاستوديو' : 'فتح القسم';
+    return { label, open: () => navigateTo.emit(routeToPath({ nav: screen, focusId })) };
+  };
   const toggle = (text: string) => {
     const next = new Set(saved);
     if (!next.delete(text)) next.add(text);
     setSaved(next);
     try { if (initial.raw !== undefined) localStorage.setItem(storageKey, JSON.stringify([...next])); } catch { /* available in this session */ }
   };
-  const visible = (item: ReleaseItem) => view === 'saved' ? saved.has(bookmarkId(item)) : view === 'all' || !item.screen || can(item.screen);
+  const visible = (item: ReleaseItem) => view === 'saved' ? saved.has(bookmarkId(item))
+    : view === 'all' || (!item.screen && !item.action) || !!shortcut(item);
   // Keep search and print scoped to the full selection. Only paginate the rendered cards.
   const matches = filteredReleases(RELEASES, query, kindFilter);
   const filtered = view === 'all' ? matches : matches.map(release => ({
@@ -139,7 +175,7 @@ function ReleaseHistory({ currentUser, storageKey }: { currentUser: User; storag
       <div className={isClassic
         ? 'no-print flex flex-wrap items-center gap-2 bg-white border border-slate-200 rounded-xl p-2.5'
         : 'no-print flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs'}>
-        <select aria-label="نطاق المستجدات" className="max-w-full min-w-0 min-h-11 rounded-lg border border-slate-300 px-2 text-sm" value={view} onChange={e => { setView(e.target.value as typeof view); setLimit(PAGE_SIZE); }}>
+        <select ref={scopeFilter} aria-label="نطاق المستجدات" className="max-w-full min-w-0 min-h-11 rounded-lg border border-slate-300 px-2 text-sm" value={view} onChange={e => { setView(e.target.value as typeof view); setLimit(PAGE_SIZE); }}>
           <option value="all">سجل الإصدارات كاملًا</option>
           <option value="role">العام والمتاح لدوري</option>
           <option value="saved">المحفوظ على الجهاز ({saved.size})</option>
@@ -239,11 +275,11 @@ function ReleaseHistory({ currentUser, storageKey }: { currentUser: User; storag
                     {!isClassic && <span aria-hidden="true" className="inline-block h-3.5 w-1 rounded-full bg-blue-600 shrink-0" />}
                     {section.title}
                   </h3>
-                  <ReleaseNotesList items={section.items} saved={saved} toggle={toggle} can={can} />
+                  <ReleaseNotesList items={section.items} saved={saved} toggle={toggle} shortcut={shortcut} />
                 </section>
               ))}
             </div>
-          ) : <ReleaseNotesList items={r.items} saved={saved} toggle={toggle} can={can} />}
+          ) : <ReleaseNotesList items={r.items} saved={saved} toggle={toggle} shortcut={shortcut} />}
         </article>
       ))}
       {filtered.length > 0 && (

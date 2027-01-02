@@ -733,7 +733,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
   app.use('/api/v1/administrative-requests', requireAuth, administrativeRequestsRouter(db, sync));
   app.use('/api/v1/roster-center', requireAuth, rosterCenterRouter(db));
   app.use('/api/v1/production-center', requireAuth, productionCenterRouter(db));
-  app.use('/api/v1/work-projects', requireAuth, workProjectsRouter(db, (status, message) => new HttpError(status, message)));
+  app.use('/api/v1/work-projects', requireAuth, workProjectsRouter(db, (status, message) => new HttpError(status, message), sync));
   app.use('/api/v1/work-focus', requireAuth, workFocusRouter(db, (status, message) => new HttpError(status, message)));
   app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));
   app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit, undefined, sync));
@@ -891,7 +891,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig, options?: {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, available: config.workspaceAssistantEnabled });
   });
-  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync, config.workspaceAssistantClassifiedPreviewEnabled));
+  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync, config.workspaceAssistantClassifiedPreviewEnabled,
+    () => !!aiConfig().aiAdminUsageReportEnabled));
   if (config.workspaceAssistantEnabled && config.workspaceAssistantClassifiedPreviewEnabled) {
     app.use('/api/v1/workspace-assistant/archive-source', assistantArchiveSourceRouter(db));
   }

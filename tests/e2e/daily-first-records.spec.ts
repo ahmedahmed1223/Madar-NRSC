@@ -5,6 +5,12 @@ test('Arabic operational screens show their first result above the fold with a s
   test.setTimeout(120_000);
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1366, height: 768 } });
   try {
+    const title = 'مشروع تغطية المناوبة';
+    await page.goto('/work-projects');
+    await page.getByRole('button', { name: 'مشروع جديد', exact: true }).click();
+    await page.getByLabel('الاسم', { exact: true }).fill(title);
+    await page.getByRole('button', { name: 'حفظ', exact: true }).click();
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
     for (const route of ['production-center', 'work-projects', 'hr', 'work-log-reports', 'reports']) {
       await page.goto('/' + route);
       if (route === 'hr') await page.getByRole('tab', { name: 'الدوام والتغطية', exact: true }).click();
@@ -14,16 +20,22 @@ test('Arabic operational screens show their first result above the fold with a s
         : route === 'work-projects' ? page.getByText(/مشروع متاح/).first()
         : page.getByText(/السجلات المعروضة/).first();
       await expect(target, route).toBeVisible();
-      for (const [width, height] of [[1366,768], [390,844], [320,610], [768,900]]) {
+      const result = route === 'work-projects' ? page.getByRole('heading', { name: title, exact: true })
+        : route === 'production-center' ? page.locator('section[aria-labelledby="production-center-title"] li a').first()
+        : route === 'reports' ? page.locator('[data-midone-kpis]').getByText(/^\d+%$/).first() : target;
+      await expect(result, route).toBeVisible();
+      for (const [width, height] of [[1366,768], [390,844], [320,610], [768,900]]) for (const dark of [false,true]) {
         await page.setViewportSize({ width, height });
         await page.evaluate(dark => {
           document.documentElement.classList.toggle('dark', dark);
           document.querySelector('main')?.scrollTo(0, 0);
-        }, width === 320 || width === 768);
+        }, dark);
         await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         const y = (await target.boundingBox())?.y;
-        console.log(route, width, y);
-        await page.screenshot({ path: 'test-results/after-' + route + '-' + width + '.png' });
+        const rowY = (await result.boundingBox())?.y;
+        console.log(route, width, dark, y, rowY);
+        await page.screenshot({ path: 'test-results/after-' + route + '-' + width + (dark ? '-dark' : '') + '.png' });
+        expect.soft(rowY ?? Infinity, route + ' first record at ' + width).toBeLessThan(height - 50);
         expect.soft(y ?? Infinity, route + ' at ' + width).toBeLessThan(height - 100);
         expect.soft(await page.locator('main').first().evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       }

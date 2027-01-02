@@ -28,10 +28,13 @@ async function expectNoAxeViolations(
 test("a targeted rich announcement reaches its station, tracks open and acknowledgement, and reports recipients", async ({
 	browser,
 }) => {
+	// Serve axe through the test route, not the service worker's HTML fallback.
 	const writer = await signIn(browser, "admin@akhbar.tv", {
+		serviceWorkers: "block",
 		viewport: { width: 1440, height: 1000 },
 	});
 	const recipient = await signIn(browser, "editor@akhbar.tv", {
+		serviceWorkers: "block",
 		viewport: { width: 390, height: 900 },
 	});
 	const title = `تعميم محطة ${Date.now()}`;
@@ -117,6 +120,7 @@ test("a targeted rich announcement reaches its station, tracks open and acknowle
 			writer.page.getByRole("region", { name: "معاينة التعميم" }),
 		).toContainText("مراجعة هذا التعميم");
 		const preview = writer.page.getByRole("region", { name: "معاينة التعميم" });
+		await expect(preview).toContainText("شريط المتابعة");
 		await expect(preview).toContainText(station.name);
 		await expect(preview).toContainText("مدة العرض");
 		await writer.page

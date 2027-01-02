@@ -25,7 +25,7 @@ const FILTERS = [
 type Filter = typeof FILTERS[number]['id'];
 
 export function NotificationHistory({ currentUser }: { currentUser: User }) {
-  const revision = useLiveData(['notifications', 'roles', 'settings']);
+  const revision = useLiveData(['notifications', 'roles', 'settings', 'requests', 'productionCards']);
   const [filter, setFilter] = useState<Filter>('all');
   const [urgent, setUrgent] = useState(false);
   const [detailId, setDetailId] = useState('');
@@ -64,7 +64,7 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
     ...groupNotifications(selected.slice(0, limit), userId, entries, now),
     unreadCount: notices.filter(notice => !notice.resolvedAt && !notice.isRead && !isNotificationSnoozed(notice, entries, now)).length,
   };
-  const detail = detailId ? inbox.groups.flatMap(group => group.items).find(row => row.id === detailId && !taskNoticeSnapshot(row)) : undefined;
+  const detail = detailId ? selected.slice(0, limit).find(row => row.id === detailId && !taskNoticeSnapshot(row)) : undefined;
   const path = detail && pathFor(detail);
   const announcement = detail && stateFor(detail);
   useEffect(() => { setDetailId(''); }, [filter, category, query, urgent]);
@@ -95,8 +95,11 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
       <button type="button" ref={back} className="min-h-11 text-xs font-bold text-blue-700" onClick={closeDetail}>العودة للقائمة</button>
       <div className="flex flex-wrap items-center gap-2"><NotificationKind notice={detail} />
         <span className="text-xs">{detail.isRead ? 'مقروء' : 'غير مقروء'}</span>
-        {needsAction(detail) && <span className="text-xs font-bold text-amber-800">يتطلب إجراءً</span>}
-        {detail.resolvedAt && <span className="text-xs font-bold text-green-700">تمت المعالجة</span>}
+        {inbox.snoozed.includes(detail) && <span className="text-xs font-semibold">مؤجّل</span>}
+        {needsAction(detail) && <span data-notice-tone="action" className="text-xs font-bold">يتطلب إجراءً</span>}
+        {detail.userId === userId && !detail.isRead && requiresNotificationAcknowledgment(detail) &&
+          <span data-notice-tone="action" className="text-xs font-bold">يتطلب إقرار القراءة</span>}
+        {detail.resolvedAt && <span data-notice-tone="success" className="text-xs font-bold">تمت المعالجة</span>}
       </div>
       <h3 className="font-bold">{workflowHistoryTitle(detail)}</h3>
       <time className="block text-xs text-slate-600" dateTime={detail.createdAt}>
@@ -105,8 +108,8 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
       <p className="whitespace-pre-wrap leading-relaxed">{detail.message}</p>
       {announcement && <p className="text-xs font-semibold">{{ expired: 'انتهت صلاحية التعميم', pending: 'بانتظار تأكيد الاطلاع على التعميم',
         acknowledged: 'تم تأكيد الاطلاع على التعميم', archived: 'تعميم مؤرشف' }[announcement]}</p>}
-      {detail.acknowledgedAt && <p className="text-xs text-green-700">تم إقرار الاستلام</p>}
-      {path && <button type="button" className="min-h-11 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white"
+      {detail.acknowledgedAt && <p data-notice-tone="success" className="text-xs">تم إقرار الاستلام</p>}
+      {path && <button type="button" data-notice-tone="primary" className="min-h-11 rounded-lg px-3 text-xs font-bold"
         onClick={() => openNoticeSource(detail, path, sourceActions)}>فتح المصدر</button>}
     </section>}
     emptyMessage={query.trim() ? 'لا إشعارات تطابق البحث.' : category ? 'لا إشعارات تطابق النوع والحالة المحددين.' : undefined}

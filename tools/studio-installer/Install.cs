@@ -52,12 +52,11 @@ namespace MadarStudioSetup
         internal readonly string Root, Menu, Source;
         internal readonly bool Online;
         internal PackageCatalog Catalog = PackageCatalog.Default;
-        internal Func<Package, bool> Probe = null;
+        internal Action<Package, Stream> Transfer;
         internal bool Available(Package package)
         {
             if (!Online || Catalog.Find(package.App, package.ClientVersion) != package) return false;
-            if (Probe != null) return Probe(package);
-            try { Download(package, null); return true; }
+            try { Transfer(package, null); return true; }
             catch (WebException) { return false; }
             catch (InstallFailure) { return false; }
         }
@@ -73,6 +72,7 @@ namespace MadarStudioSetup
             Root = Location(custom ? destination : Path.Combine(destination, "Programs", "Madar Studio", Package.Version));
             Menu = Path.Combine(programs, "Madar Studio " + Package.Version);
             Online = online;
+            Transfer = Download;
         }
 
         internal static bool Exists(string path, bool directory)
@@ -133,14 +133,13 @@ namespace MadarStudioSetup
 
         private void Download(Package package, Stream target)
         {
-            if (Probe != null) throw new InvalidOperationException("Network disabled for fixture");
             Uri url = new Uri(Package.Address(package.ClientVersion, package.Archive));
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             for (int i = 0; i < 4 && ReleaseHost(url); ++i)
             {
                 CheckCancel();
                 var request = (HttpWebRequest)WebRequest.Create(url);
-                request.UserAgent = "MadarStudioSetup/" + Package.Version;
+                request.UserAgent = "MadarStudioSetup/" + Setup.ManagerVersion;
                 if (target == null) request.Method = "HEAD";
                 request.AllowAutoRedirect = false;
                 request.Proxy = null;
@@ -200,8 +199,9 @@ namespace MadarStudioSetup
                 return BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
         }
 
-        private FileStream OpenPackage(Package package)
+        private FileStream OpenLocalPackage(Package package)
         {
+            Folder(Source, false);
             string versioned = Path.Combine(Source, package.ClientVersion);
             if (Exists(versioned, true))
             {
@@ -220,13 +220,38 @@ namespace MadarStudioSetup
             // An adjacent ZIP is authoritative, even if malformed. Never silently
             // replace a bad local copy with a download or follow a filesystem link.
             if (Exists(path, false)) return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return null;
+        }
+
+        private FileStream OpenPackage(Package package)
+        {
+            var local = OpenLocalPackage(package);
+            if (local != null) return local;
             if (!Online) throw new InstallFailure("ضع الملف بجوار المثبّت ثم أعد المحاولة.",
                 "Place the ZIP beside the installer and retry.");
             string temp = Path.Combine(Root, Guid.NewGuid().ToString("N") + ".tmp");
             var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920,
                 FileOptions.DeleteOnClose);
-            try { Download(package, stream); stream.Position = 0; return stream; }
+            try { Transfer(package, stream); stream.Position = 0; return stream; }
             catch { stream.Dispose(); throw; }
+        }
+
+        // Keep the verified handle open through extraction or copying. A file
+        // replaced after preparation will be checked again before it is used.
+        private FileStream OpenVerified(Package package)
+        {
+            CheckCancel();
+            var input = OpenPackage(package);
+            try
+            {
+                CheckCancel();
+                Progress(49);
+                if (input.Length != package.Bytes || Digest(input) != package.Digest) throw Integrity();
+                CheckCancel();
+                input.Position = 0;
+                return input;
+            }
+            catch { input.Dispose(); throw; }
         }
 
         private void PreserveArchive(Package package, FileStream input)
@@ -251,6 +276,7 @@ namespace MadarStudioSetup
                     input.Position = 0;
                     Copy(input, output, package.Bytes, 0, package.Bytes, 97, 1);
                 }
+                CheckCancel();
                 File.Move(stage, saved);
                 owned = false;
             }
@@ -265,19 +291,14 @@ namespace MadarStudioSetup
         private void Extract(Package package, string stage, bool existing)
         {
             CheckCancel();
-            Folder(Source, false);
             Folder(Root, true);
             bool complete = false;
             var files = new List<string>();
             var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                using (var input = OpenPackage(package))
+                using (var input = OpenVerified(package))
                 {
-                    Progress(49);
-                    // Verify on the same handle subsequently used by ZipArchive.
-                    if (input.Length != package.Bytes || Digest(input) != package.Digest) throw Integrity();
-                    input.Position = 0;
                     using (var zip = new ZipArchive(input, ZipArchiveMode.Read, true))
                     {
                         long total = 0, done = 0;

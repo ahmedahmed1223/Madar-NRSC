@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronDown, Clock, Edit2, PanelLeftOpen, Paperclip, Trash2, User as UserIcon } from 'lucide-react';
+import { ChevronDown, Clock, Plus, Edit2, PanelLeftOpen, Paperclip, Trash2, User as UserIcon } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { ShowMore } from '../common/ShowMore';
 import { SortableItem, SortableList, SortableScope } from '../dnd/Sortable';
@@ -16,6 +16,7 @@ import type { EditorialTask, TaskStatus } from '../../types';
 
 interface TaskKanbanBoardProps {
   projectColumns?: ProjectColumn[];
+  onAdd?:(column:ProjectColumn)=>void;onProjectReorder?:(taskId:string,index:number)=>Promise<void>;
   bounded?: boolean;
   tasks: EditorialTask[];
   filteredTasks: EditorialTask[];
@@ -41,7 +42,7 @@ interface TaskKanbanBoardProps {
 }
 
 export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
-  projectColumns,bounded=false,
+  projectColumns,onAdd,onProjectReorder,bounded=false,
   tasks,
   filteredTasks,
   focusId,
@@ -77,7 +78,7 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
       id={t.id}
       container={`col:${colStatus}`}
       label={t.title}
-      disabled={!canMove(t) || !optionsFor(t).length || pending(t)}
+      disabled={(!onProjectReorder && (!canMove(t) || !optionsFor(t).length)) || pending(t)}
       data-task-id={t.id}
       tabIndex={-1}
       className={`bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs hover:shadow-md transition-all space-y-2.5 outline-hidden ${focusRing(t.id)}`}
@@ -178,11 +179,12 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
 
   return (
     <SortableScope
-      onDrop={async ({ id, from, to }) => {
-        if (from === to || !to.startsWith('col:')) return;
+      onDrop={async ({ id, from, to, index }) => {
+        if (from === to) return onProjectReorder?.(id,index);
+        if (!to.startsWith('col:')) return;
         const task = tasks.find((x) => x.id === id);
         const next = to.slice(4) as TaskStatus;
-        if (!task || !await onQuickStatusChange(task, next)) return;
+        if (!task || !canMove(task) || !await onQuickStatusChange(task, next)) return;
         const previous = normalizeTaskStatus(task.status);
         const savedTask = apiService.getTasks().find(item => item.id === id && normalizeTaskStatus(item.status) === next);
         const canUndo = savedTask && optionsFor(savedTask).some(option => option.value === previous);
@@ -193,25 +195,27 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
         });
       }}
     >
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-4">
+      <div data-sortable-horizontal={projectColumns?'true':undefined} className={projectColumns?'flex min-w-0 max-w-full gap-3 overflow-x-auto pb-3':'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-4'}>
         {columns.filter((col) => !col.collapsible).map((col) => {
           // Open columns lead with what is urgent and due first; finished work shows the latest first.
-          const colTasks = filteredTasks.filter((t) => t.status === col.status).sort((a, b) => explicitTaskOrder(sort, a, b) || compareForBoard(a, b, isFinished(col.status)));
+          const colTasks = filteredTasks.filter((t) => t.status === col.status).sort((a, b) => projectColumns ? 0 : explicitTaskOrder(sort, a, b) || compareForBoard(a, b, isFinished(col.status)));
 
           return (
             <SortableList
               key={col.status}
               id={`col:${col.status}`}
               aria-label={col.label}
-              className="bg-slate-50/80 rounded-2xl p-3 border border-slate-200 flex flex-col min-h-[450px]"
+              className={'bg-slate-50/80 rounded-2xl p-3 border border-slate-200 flex flex-col '+(projectColumns?'min-h-72 min-w-[min(90%,16rem)] flex-1':'min-h-[450px]')}
             >
               <div className={`flex items-center justify-between pb-3 mb-3 border-b-2 ${col.color}`}>
-                <h3 className="text-xs font-bold text-slate-700">{col.label}</h3>
+                <h3 className="min-w-0 wrap-anywhere text-xs font-bold text-slate-700">{col.label}</h3>
+                {onAdd&&<button className="ms-auto me-1 inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-blue-700 hover:bg-blue-100" type="button" title={'إضافة مهمة إلى '+col.label} aria-label={'إضافة مهمة إلى '+col.label} onClick={()=>onAdd({status:normalizeTaskStatus(col.status),label:col.label})}><Plus size={18}/></button>}
                 <span className="w-5 h-5 rounded-full bg-white text-slate-700 text-2xs font-bold flex items-center justify-center shadow-2xs font-mono">
                   {colTasks.length}
                 </span>
               </div>
 
+              {projectColumns&&!colTasks.length&&<p className="p-3 text-center text-xs text-slate-500">{onAdd?'اسحب مهمة هنا أو أضف مهمة جديدة':'لا مهام في هذه المرحلة'}</p>}
               <div className="space-y-3 flex-1 overflow-y-auto">
                 {colTasks.slice(0, columnLimit(col.status)).map((t) => renderCard(t, col.status))}
                 <ShowMore
@@ -233,7 +237,7 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
         })}
       </div>
       {columns.filter((col) => col.collapsible).map((col) => {
-        const colTasks = filteredTasks.filter((t) => t.status === col.status).sort((a, b) => explicitTaskOrder(sort, a, b) || compareForBoard(a, b, true));
+        const colTasks = filteredTasks.filter((t) => t.status === col.status).sort((a, b) => projectColumns ? 0 : explicitTaskOrder(sort, a, b) || compareForBoard(a, b, true));
         return (
           <section key={col.status} className="mt-4 bg-slate-50/80 rounded-2xl border border-slate-200">
             <button
@@ -253,6 +257,7 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
             </button>
             {showCancelled && (
               <div id={`tasks-col-${col.status}`}>
+                {onAdd&&<button type="button" className="inline-flex min-h-11 items-center gap-1 px-4 text-sm text-blue-700" onClick={()=>onAdd({status:normalizeTaskStatus(col.status),label:col.label})}><Plus size={16}/>إضافة مهمة إلى {col.label}</button>}
                 <SortableList
                   id={`col:${col.status}`}
                   aria-label={col.label}

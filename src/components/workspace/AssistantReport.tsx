@@ -7,6 +7,7 @@ const sources = new Map([
   ['/reports/management', 'فتح التقارير'], ['/reports/availability', 'فتح توفر الموظفين'],
   ['/work-projects', 'فتح المشاريع'], ['/requests', 'فتح طلبات الأقسام'], ['/programs', 'فتح البرامج'],
   ['/episodes', 'فتح الحلقات'], ['/bulletins', 'فتح النشرات'], ['/media', 'فتح المكتبة'],
+  ['/my-roster', 'فتح جدول دوامي'],
 ]);
 
 export function AssistantReport({ answer, onNavigate }: {
@@ -33,9 +34,9 @@ export function AssistantReport({ answer, onNavigate }: {
         </tr>)}</tbody>
       </table>}
     <p className="text-xs">{source.note}</p>
-    {state === 'complete' && totals && days.length > 1 && <figure className="space-y-2">
-      <figcaption className="font-semibold">الإنجازات المحتسبة في أيام التسجيل</figcaption>
-      <ul className="max-h-52 space-y-1 overflow-y-auto tabular-nums" aria-label="الإنجازات حسب اليوم">
+    {state === 'complete' && days.length > 1 && <figure className="space-y-2">
+      <figcaption className="font-semibold">{totals ? 'الإنجازات المحتسبة في أيام التسجيل' : 'السجلات المطابقة حسب اليوم'}</figcaption>
+      <ul className="max-h-52 space-y-1 overflow-y-auto tabular-nums" aria-label={totals ? 'الإنجازات حسب اليوم' : 'السجلات حسب اليوم'}>
         {days.map(({date, counted}) => <li key={date} className="flex items-center gap-2">
           <time dir="ltr" dateTime={date}>{date}</time>
           <meter aria-hidden="true" className="min-w-0 flex-1" min={0} max={scale} value={counted}/>

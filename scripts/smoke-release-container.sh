@@ -45,7 +45,10 @@ if [[ "${MADAR_REHEARSE_ROLLBACK:-0}" == 1 ]]; then
   pinned_tag=""
   pinned_sha=""
   pinned_commit=""
-  if [[ "$RELEASE_VERSION" == 10.11.0 ]]; then
+  if [[ "$RELEASE_VERSION" == 10.11.1 ]]; then
+    pinned_tag="v10.11.0"
+    pinned_commit="44da9ee71c4e29609794801841894a17b1893588"
+  elif [[ "$RELEASE_VERSION" == 10.11.0 ]]; then
     pinned_tag="v10.10.1"
     pinned_commit="d07137a7e01ef984df1a31286b43017390d7704c"
   elif [[ "$RELEASE_VERSION" == 10.10.1 ]]; then
@@ -250,7 +253,7 @@ curl -fsS "$endpoint/offline-air.html" >/dev/null
 # The candidate may only serve the exact guide artifact checked in the source gate.
 # Text/cover/destinations are parsed in tests/content/guide-release.test.ts; a byte match
 # here proves the running container serves that tested artifact, not an old cached PDF.
-if [[ "$RELEASE_VERSION" == 10.10.0 || "$RELEASE_VERSION" == 10.10.1 || "$RELEASE_VERSION" == 10.11.0 || -f public/guides/madar-user-guide-ar.json ]]; then
+if [[ "$RELEASE_VERSION" == 10.10.0 || "$RELEASE_VERSION" == 10.10.1 || "$RELEASE_VERSION" == 10.11.0 || "$RELEASE_VERSION" == 10.11.1 || -f public/guides/madar-user-guide-ar.json ]]; then
   curl -fsS "$endpoint/guides/madar-user-guide-ar.json" > "$fixture/guide.json"
   curl -fsS "$endpoint/guides/madar-user-guide-ar.pdf" > "$fixture/guide.pdf"
   cmp "$fixture/guide.json" public/guides/madar-user-guide-ar.json

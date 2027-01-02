@@ -15,6 +15,33 @@ const notice = (id: string, changes: Partial<AppNotification> = {}): AppNotifica
 describe('notification inbox', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
+  it('keeps the original priority of a completed action without implying a read or an acknowledgement', () => {
+    vi.spyOn(apiService, 'getRoster').mockReturnValue([]);
+    const done = notice('review', { category: 'assignment', urgent: true, actionKind: 'card-review', resolvedAt: '2026-11-20T10:05:00Z' });
+    const html = renderToStaticMarkup(createElement(NotificationInbox, {
+      userId: 'a', inbox: groupNotifications([done], 'a', {}, 0),
+      onMarkRead: vi.fn(), onNavigate: vi.fn(), pathFor: () => null,
+    }));
+    expect(html).toContain('عاجل');
+    expect(html).toContain('انتهى الإجراء');
+    expect(html).toContain('لم تسجّل إقرارًا');
+    expect(html).toContain('غير مقروء');
+    expect(html).not.toContain('يتطلب إقرار القراءة');
+  });
+
+  it('provides creation time and details for snoozed notifications without exposing forbidden links', () => {
+    vi.spyOn(apiService, 'getRoster').mockReturnValue([]);
+    const row = notice('later', { linkUrl: '/users/private' });
+    const html = renderToStaticMarkup(createElement(NotificationInbox, {
+      userId: 'a', inbox: groupNotifications([row], 'a', { later: 100 }, 0), showSnoozed: true,
+      onMarkRead: vi.fn(), onDetails: vi.fn(), onSnooze: vi.fn(), onNavigate: vi.fn(), pathFor: () => null,
+    }));
+    expect(html).toContain(row.createdAt);
+    expect(html).toContain('التفاصيل');
+    expect(html).toContain('إلغاء التأجيل');
+    expect(html).not.toContain(row.linkUrl);
+  });
+
   it('cannot mark the entire inbox read while the detail pane replaces the list', () => {
     vi.spyOn(apiService, 'getRoster').mockReturnValue([]);
     const props = {

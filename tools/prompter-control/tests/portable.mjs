@@ -223,6 +223,40 @@ try {
   const follows = value => screen.waitForFunction(n => Number(document.querySelector('#seek').value) === n, value);
   assert.equal(await position(), 0);
   await follows(0);
+  // Two independent local displays share a word position, not a pixel offset.
+  // Use a second, narrower window to send a burst before a frame can return.
+  const [narrow] = await Promise.all([control.waitForEvent('popup'), control.locator('#display').click()]);
+  await narrow.setViewportSize({width:540,height:670});
+  await narrow.locator('#paper').filter({hasText:story.items[0].text.trim()}).waitFor();
+  const grant = async allowed => {
+    await control.locator('#options').click();
+    await control.locator('#presenterControl').setChecked(allowed);
+    await control.locator('#settings .close.primary').click();
+    await Promise.all([screen,narrow].map(page=>page.locator('body.canDrive').waitFor({state:allowed?'attached':'detached'})));
+  };
+  const burst = key => narrow.evaluate(key => {
+    for(let i=0;i<2;i++) document.body.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+  },key);
+  const synced = value => Promise.all([control,screen,narrow].map(page=>
+    page.waitForFunction(n=>Number(document.querySelector('#seek').value)===n,value)));
+  await grant(true);
+  const thirdLine = page => page.evaluate(()=>{
+    const words = [...document.querySelectorAll('#paper [data-word]')];
+    const y = [...new Set(words.map(w=>w.offsetTop))][2];
+    return Math.round(1000*words.findIndex(w=>w.offsetTop===y)/words.length);
+  });
+  const expectedLine = await thirdLine(narrow);
+  assert.ok(expectedLine>0 && expectedLine<await thirdLine(screen),'Displays must wrap differently');
+  await burst('ArrowDown');
+  await synced(expectedLine);
+  await burst('ArrowUp');
+  await synced(0);
+  await grant(false);
+  await burst('ArrowDown');
+  await control.waitForResponse(r=>r.url()===service && r.ok() && r.request().postDataJSON().manual);
+  await synced(0);
+  await narrow.close();
+  console.log('PASS two embedded presenter windows, independent wrapping, rapid line steps and revoked control');
   const top = await screen.locator('#paper').evaluate(paper => paper.style.transform);
   await click('play', 'lineDown', pausedManual);
   const oneLine = await position();

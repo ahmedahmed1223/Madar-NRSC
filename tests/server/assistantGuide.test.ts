@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { localGuideRequest } from "../../src/shared/assistantGuideIntent";
 import { answerMadarAssistant } from "../../src/server/assistantRead";
 import { buildAuthContext } from "../../src/server/auth";
 import { SyncService } from "../../src/server/sync";
@@ -24,15 +25,111 @@ async function setup() {
 }
 const notFound = { kind: "guide-no-results" };
 
+it("answers employee questions in everyday Arabic with the exact reviewed workflow", async () => {
+  const { ask, close } = await setup();
+  try {
+    for (const question of ['كيف اعمل انجاز', 'كيف أسجّل إنجازي؟', 'كيف بدي أضيف إنجاز في مدار؟', 'وين بسجل انجاز جديد؟', 'طريقة إضافة إنجاز', 'كيف أعمل إنجازاً؟']) {
+      expect.soft(localGuideRequest(question),question).toBe(true);
+      expect.soft(ask(question),question).toMatchObject({ kind:'guide-results', matches:[{
+        path:'/guide/screen-work-log', text:expect.stringMatching(/إنشاء سجل عمل.+إضافة إنجاز.+حفظ الدفعة.+الإنجازات السابقة/),
+      }] });
+    }
+    for (const [question,path] of [
+      ['كيف أقدم إجازة؟','/help/roster'],
+      ['كيف أخصص القائمة المبسطة؟','/help/getting-started'],
+      ['وين ألاقي الإعدادات العامة؟','/help/admin'],
+      ['كيف أسلّم الوردية؟','/help/shift-handover'],
+      ['كيف أرفع فيديو في المكتبة؟','/guide/screen-media'],
+      ['كيف أستلم تكليف؟','/guide/screen-cards'],
+      ['كيف أطلب مونتاج؟','/guide/screen-requests'],
+      ['كيف أفتح مشروع جديد؟','/guide/screen-work-projects'],
+      ['وين بلاقي إنجازاتي السابقة؟','/guide/screen-work-log'],
+      ['كيف أتابع إنجازات موظف؟','/guide/screen-work-log'],
+      ['وين ألاقي مهامي؟','/help/tasks'],
+      ['كيف أكتب خبر؟','/help/write-story'],
+    ]) {
+      expect.soft(localGuideRequest(question),question).toBe(true);
+      expect.soft(ask(question,'admin'),question).toMatchObject({ kind:'guide-results', matches: expect.arrayContaining([expect.objectContaining({path})]) });
+    }
+    expect(ask('وين ألاقي الإعدادات العامة؟','reporter')).toEqual(notFound);
+    expect(ask('كيف أتابع إنجازات موظف؟','reporter')).toMatchObject(notFound);
+    expect(ask('كيف أتابع إنجازات موظف؟','admin')).toMatchObject({
+      matches: expect.arrayContaining([expect.objectContaining({text:expect.stringContaining('متابعة سجل العمل')})]),
+    });
+    for (const prompt of ['كيف أكتب خبرًا عن إنجاز رياضي؟','أضف إنجازًا بالنيابة عني','كم أنجزت هذا الأسبوع؟','كيف أعمل إنجاز في حياتي؟']) {
+      expect(localGuideRequest(prompt)).toBe(false);
+    }
+  } finally { await close(); }
+});
+
+it("matches natural procedures to verified excerpts and respects their scope", async () => {
+  const { ask, close, db } = await setup();
+  try {
+    const before = db.currentRev();
+    for (const [question, path, excerpt, elevated] of [
+      ['لو سمحت، وين بقدر أغيّر كلمة السر؟', '/help/getting-started', 'تغيير كلمة المرور'],
+      ['ممكن تشرح لي كيف أفعل التحقق بخطوتين؟', '/help/getting-started', 'تطبيق المصادقة'],
+      ['كيف بفعّل الوضع الداكن؟', '/help/getting-started', 'ليلي'],
+      ['من وين أكبر الخط في مدار؟', '/help/getting-started', 'حجم الخط'],
+      ['أين أجد دليل المستخدم؟', '/guide/screen-help', 'البحث والطباعة'],
+      ['ابحث في دليل المستخدم عن كيفية البحث في الأرشيف', '/guide/screen-media-archive', 'البحث داخل التفريغ'],
+      ['دليل المستخدم كيف أسجل إنجاز؟', '/guide/screen-work-log', 'حفظ الدفعة'],
+      ['وين بلاقي إعدادات الإشعارات؟', '/help/alerts', 'تنبيهاتي'],
+      ['كيف أشغّل تنبيهات الجوال؟', '/help/alerts', 'إذن المتصفح'],
+      ['كيف أجد إشعار قديم؟', '/help/getting-started', 'سجل الإشعارات'],
+      ['كيف أبحث داخل المحادثة؟', '/guide/screen-messages', 'رسائل أقدم'],
+      ['كيف أرجع مسودتي؟', '/help/draft-recovery', 'مسودة محلية'],
+      ['كيف أسجّل إنجاز بدون نت؟', '/help/mobile-offline', 'السجل المحلي'],
+      ['وين بشوف جدول دوامي؟', '/guide/screen-my-roster', 'وردياتك'],
+      ['كيف أبدّل ورديتي؟', '/guide/screen-my-roster', 'قبول الزميل'],
+      ['وين ألاقي رصيد إجازاتي؟', '/guide/screen-my-roster', 'الرصيد غير المهيأ'],
+      ['أين أجد نواقص الحلقة؟', '/guide/screen-episodes', 'جاهزية البث'],
+      ['كيفية البحث في الأرشيف', '/guide/screen-media-archive', 'البحث داخل التفريغ'],
+      ['لو سمحت وين بلاقي مهامي المتأخرة؟', '/help/tasks', 'التصفية'],
+      ['كيف أبحث عن إعداد؟', '/guide/screen-settings', 'ابحث باسم قسم الإعدادات', true],
+      ['وين إعدادات المحطات؟', '/guide/screen-settings', 'مجموعات المحطات', true],
+      ['كيف أضبط إعدادات سجل العمل؟', '/guide/screen-work-log', 'مهلة التسجيل', true],
+      ['أين أجد إعدادات سجل العمل؟', '/guide/screen-work-log', 'قوالب الإنجاز', true],
+      ['كيف أغير مدة العاجل في مدار؟', '/guide/screen-settings', 'استعادة الموروث', true],
+      ['كيف أحفظ الإعدادات؟', '/guide/screen-settings', 'إلغاء التغييرات', true],
+      ['كيف أختار صفحات الدور؟', '/help/role-screens', 'تبويب الأدوار', true],
+      ['كيف أصدّر تقرير إكسل؟', '/guide/screen-reports', 'حسب صلاحية التصدير', true],
+    ] as const) {
+      expect.soft(localGuideRequest(question),question).toBe(true);
+      expect.soft(ask(question,elevated ? 'admin' : 'editor'),question).toMatchObject({kind:'guide-results',
+        matches:[expect.objectContaining({path, text:expect.stringContaining(excerpt)})]});
+      if (elevated) expect.soft(ask(question,'reporter'),question).toEqual(notFound);
+    }
+    for (const prompt of ['كيف أكتب قصة عن تغيير كلمة السر؟','كيف أعمل تقرير عن الاقتصاد؟',
+      'كيف أبحث عن إعداد في رواية؟','غيّر مدة العاجل','أرسل إشعارًا للقسم','اكتب خبرًا عن إنجاز الفريق']) {
+      expect(localGuideRequest(prompt),prompt).toBe(false);
+    }
+    expect(ask('دليل إعدادات المحطات ثم اعرض كلمة السر','admin')).toEqual(notFound);
+    expect(db.currentRev()).toBe(before);
+    const settings = db.getRow('settings','singleton')!;
+    db.writeRow('settings','singleton',{...settings.d,moduleAccess:{planning:{mode:'disabled'},tasks:{mode:'disabled'}}},settings.p,null);
+    expect(ask('كيف أبدل ورديتي؟')).toEqual(notFound);
+    expect(ask('كيف أسجل إنجاز بدون نت؟')).toEqual(notFound);
+    expect(ask('أين أجد إعدادات سجل العمل؟','admin')).toEqual(notFound);
+  } finally { await close(); }
+});
+
 it("keeps reviewed contextual excerpts in sync with their actual guide chapters and help pages", async () => {
 	const { ask, close } = await setup();
 	try {
 		const pages = {
 			dashboard: "/guide/screen-dashboard",
+			guide: "/guide/screen-help",
+			help: "/guide/screen-help",
+			"work-log-settings": "/guide/screen-work-log",
 			"work-log": "/guide/screen-work-log",
 			"work-log-reports": "/guide/screen-work-log",
 			reports: "/guide/screen-reports",
 			"work-projects": "/guide/screen-work-projects",
+			"work-focus": "/guide/screen-work-focus",
+			messages: "/guide/screen-messages",
+			"whats-new": "/guide/screen-help",
+			alerts: "/help/alerts",
 			news: "/guide/screen-news",
 			"news-editor": "/help/write-story",
 			bulletins: "/guide/screen-bulletins",
@@ -101,6 +198,13 @@ it("finds the selected help section with a local source and Arabic normalization
 			kind: "guide-results", matches: [{path: "/help/admin"}],
 		});
 		expect(ask("كيف أجد الإعدادات العامة؟", "reporter")).toEqual(notFound);
+		expect(ask("دليل البحث داخل الإعدادات", "admin")).toMatchObject({
+			matches: [{path:"/guide/screen-settings", text:expect.stringContaining("ابحث باسم قسم الإعدادات")}],
+		});
+		expect(ask("دليل البحث داخل الإعدادات", "reporter")).toEqual(notFound);
+		expect(ask("دليل تخصيص القائمة المبسطة")).toMatchObject({
+			matches:[{ path:"/help/getting-started", text:expect.stringContaining("حفظ الترتيب") }],
+		});
 		expect(ask("دليل   ؟")).toEqual({ kind: "guide-query-required" });
 		expect(ask("دليل زئبقلايمكنانيوجد")).toEqual(notFound);
 		expect(ask("مهامي اليوم ودليل الإعدادات")).toEqual({ kind: "unsupported" });

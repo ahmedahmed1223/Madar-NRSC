@@ -4,6 +4,7 @@ on:
     paths:
       - 'tools/graphics-control/**'
       - 'tools/studio-sync/**'
+      - 'tools/studio-installer/**'
       - 'tools/prompter-control/**'
       - 'tools/playout/**'
       - 'public/prompter/**'
@@ -74,3 +75,17 @@ jobs:
           $env:MADAR_PLAYOUT_PACKAGE = "$PWD\studio-test-package"
           .\tools\playout\package.ps1 -RuntimeZip "$PWD\electron.zip" -OutputDirectory $env:MADAR_PLAYOUT_PACKAGE -SkipZip
           node tools/playout/desktopHarness.test.mjs tools/playout/desktopStudioSync.test.mjs
+          if ($LASTEXITCODE) { throw 'Studio clock harness failed' }
+          node tools/playout/desktopHarness.test.mjs tools/playout/desktopOffline.test.mjs
+      - name: Fetch the three original ZIPs for the Windows integration test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v10.7.0 --repo ahmedahmed1223/Madar-NRSC --dir "$env:RUNNER_TEMP\studio-zips" `
+            --pattern MadarPlayout-Windows-x64.zip --pattern MadarGraphics-OGraf-Windows-x64.zip --pattern MadarPrompter-Portable.zip
+      - name: Verify pinned offline installer, current-user registration and Start shortcuts
+        shell: powershell
+        env:
+          MADAR_STUDIO_HOST: ${{ runner.environment }}
+        run: .\tools\studio-installer\tests\hosted-windows.ps1

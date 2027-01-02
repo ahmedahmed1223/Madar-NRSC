@@ -35,7 +35,8 @@ async function snapshot(page: Pick<Page, 'request'>, collection: string, id: str
 
 test('at 390px the task peek fetches a scoped fresh record without moving, mutating or exposing the snapshot', async ({ browser }, testInfo) => {
   const admin = await signIn(browser, 'admin@akhbar.tv');
-  const mobile = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  // These intercepted reference reads must reach page.route in WebKit as well.
+  const mobile = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   let release = () => {};
   try {
     const { id, notice } = await createFixture(admin.page, mobile.page, 'mobile');
@@ -135,7 +136,7 @@ test('desktop keeps keyboard focus and removes the open preview and historic tit
 
 test('a temporary error can retry; missing and malformed task links do not expose task names or navigation', async ({ browser }) => {
   const admin = await signIn(browser, 'admin@akhbar.tv');
-  const owner = await signIn(browser, 'reporter@akhbar.tv');
+  const owner = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
   try {
     const gone = await createFixture(admin.page, owner.page, 'missing', '/tasks/missing-quick-peek-target');
     const invalid = await createFixture(admin.page, owner.page, 'malformed', '/tasks/missing-quick-peek-target/extra');
@@ -222,7 +223,7 @@ test('a station rebinding hides an already open preview even when the incrementa
 
 test('never renders or opens an exact-id response produced under a different workspace', async ({ browser }) => {
   const admin = await signIn(browser, 'admin@akhbar.tv');
-  const viewer = await signIn(browser, 'reporter@akhbar.tv');
+  const viewer = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
   const foreignTitle = 'سر من قاعدة مختلفة بنفس المعرف';
   try {
     const fixture = await createFixture(admin.page, viewer.page, 'different-context');
@@ -254,7 +255,7 @@ test('revocation during a keyboard deep-link check stays in the inbox and return
   });
   expect(login.ok()).toBe(true);
   const admin = { request };
-  const viewer = await signIn(browser, 'reporter@akhbar.tv');
+  const viewer = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
   let release = () => {};
   try {
     const fixture = await createFixture(admin, viewer.page, 'open-after-revocation');

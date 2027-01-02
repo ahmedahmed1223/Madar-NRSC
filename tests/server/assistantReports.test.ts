@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { assistantReportQuery, localReportRequest } from '../../src/shared/assistantReportQuery';
 import { answerMadarAssistant } from '../../src/server/assistantRead';
 import { buildAuthContext } from '../../src/server/auth';
 import { SyncService } from '../../src/server/sync';
@@ -57,6 +58,10 @@ it('uses the same station week, provenance and deduplication as my work log, wit
     const expected = (await s.agent.get('/api/v1/work-log/mine').query(week).expect(200)).body.totals;
     expect(expected).toMatchObject({ counted: 2, pending: 1, total: 4 });
     const answer = s.ask(personal);
+    for (const question of ['كم أنجزت هذا الأسبوع؟', 'كم عدد إنجازاتي خلال الأسبوع الحالي؟', 'ماذا أنجزت هذا الأسبوع؟',
+      'لو سمحت، شو أنجزت هالأسبوع؟', 'ممكن توريني إنجازاتي هالأسبوع؟', 'كم إنجاز سجلت هذا الأسبوع؟']) {
+      expect(s.ask(question)).toEqual(answer);
+    }
     expect(answer).toMatchObject({ kind: 'assistant-report', state: 'complete', totals: expected,
       records: [{id:'mine'}, {id:'saturday'}],
       days: [{date:'2026-12-05', counted:1}, {date:'2026-12-08', counted:1}],
@@ -64,6 +69,8 @@ it('uses the same station week, provenance and deduplication as my work log, wit
     expect(JSON.stringify(answer)).not.toMatch(/private-|hidden|usr-5/);
     expect(s.ask('إنجازاتي اليوم')).toMatchObject({ totals: { counted: 1, pending: 1 } });
     expect(s.ask('إنجازاتي أمس')).toMatchObject({ state: 'empty', totals: { counted: 0 } });
+    expect(s.ask('شو أنجزت مبارح؟')).toEqual(s.ask('إنجازاتي أمس'));
+    expect(s.ask('ورّيني إنجازاتي الأسبوع اللي فات')).toEqual(s.ask('إنجازاتي الأسبوع الماضي'));
     expect(s.ask('إنجازاتي الأسبوع الماضي')).toMatchObject({ totals: { counted: 1 } });
     expect(s.ask(personal, 'usr-5')).toMatchObject({ totals: { counted: 3, pending: 1 } });
     s.update(['!tasks.view']);
@@ -80,6 +87,16 @@ it('matches delegated report totals, rejects forbidden filters and rechecks the 
     expect(s.ask('إنجازات محطة بيروت هذا الأسبوع')).toMatchObject({ totals: { counted: 1, pending: 0 } });
     expect(s.ask('إنجازات قسم التحرير في محطة اسطنبول هذا الأسبوع')).toMatchObject({ totals: { counted: 0, pending: 1 } });
     expect(s.ask('كم عدد إنجازات فريقي هذا الأسبوع في محطة بيروت؟')).toMatchObject({ totals: { counted: 1, pending: 0 } });
+    expect(s.ask('شو أنجز الفريق هالأسبوع في محطة بيروت؟')).toEqual(s.ask('إنجازات محطة بيروت هذا الأسبوع'));
+    expect(s.ask('شو أنجز الفريق هالأسبوع في محطة غزة؟')).toMatchObject({kind:'unavailable'});
+    for (const text of ['شو أنجزت هالأسبوع في قسم مجهول؟','وريني إنجازاتي أول مبارح',
+      'كم مناوبة عندي هالشهر في محطة غزة؟','شو أنجز الفريق هالأسبوع باستثناء قسم التحرير؟']) {
+      expect(localReportRequest(text),text).toBe(true);
+      expect(assistantReportQuery(text),text).toBeUndefined();
+    }
+    for (const text of ['شو رأيك في إنجاز الفريق؟','كيف أكتب خبرًا عن إنجازاتي هذا الأسبوع؟']) {
+      expect(localReportRequest(text),text).toBe(false);
+    }
     for (const name of ['محطة غزة', 'قسم المتابعة', 'محطة غير موجودة']) {
       expect(s.ask('إنجازات ' + name + ' اليوم')).toMatchObject({ kind: 'unavailable' });
     }
@@ -92,6 +109,7 @@ it('matches delegated report totals, rejects forbidden filters and rechecks the 
       .set('X-NRCS-Client','web').set('X-NRCS-Assistant-Actor',s.manager.id).set('X-NRCS-Assistant-Database',s.db.dbId)
       .send({question:'دليل هذه الشاشة',screen:'work-log-reports'}).expect(200)).body.data;
     expect(await guide()).toMatchObject({kind:'guide-results', matches:[{path:'/guide/screen-work-log'}]});
+    expect(s.ask('وين إعدادات سجل العمل؟')).toEqual({kind:'guide-no-results'});
     s.grant(false);
     expect(await guide()).toEqual({kind:'guide-no-results'});
     const denied = await post().expect(403);
@@ -135,7 +153,7 @@ it('projects only the authorized availability and management metrics, keeping un
       [counts.team, counts.recent, counts.current, counts.onLeave, counts.upcoming]);
     expect(availability.source.path).toBe('/reports/availability');
     for (const [source, title] of [['tasks','المهام والتكليفات'], ['roster','الدوام'], ['production','الإنتاج الإعلامي'],
-      ['graphics','تشغيل العاجل والجرافيك']]) {
+      ['graphics','تشغيل العاجل والجرافيك'], ['usage','نشاط المستخدمين']]) {
       const summary = await ask('تقرير ' + title + ' هذا الأسبوع');
       const {from, to, asOf} = summary.source;
       const canonical = await admin.post('/api/v1/reports/management/query').set('X-NRCS-Client', 'web').send({
@@ -153,6 +171,72 @@ it('projects only the authorized availability and management metrics, keeping un
     s.update(['!reports.view_admin', '!reports.export', 'workload.view_all']);
     expect(s.ask('توفر الموظفين الآن')).toMatchObject({kind:'unavailable'});
     expect(s.ask('تقرير المهام والتكليفات اليوم')).toMatchObject({kind:'unavailable'});
+    await s.agent.post('/api/v1/workspace-assistant').set('X-NRCS-Client', 'web')
+      .set('X-NRCS-Assistant-Actor', s.manager.id).set('X-NRCS-Assistant-Database', s.db.dbId)
+      .send({question:'تقرير استخدام الوحدات هذا الأسبوع'}).expect(403);
+  } finally { await s.close(); }
+});
+
+it('counts only readable inventory on local air dates or creation days, without guessing missing dates', async () => {
+  const s = await fixture();
+  try {
+    const count = (question: string) => s.ask(question, 'usr-1');
+    for (const [id, date] of [['first','2026-12-01'], ['last','2026-12-31'], ['earlier','2026-11-30'], ['later','2027-01-01']]) {
+      s.db.writeRow('bulletins', id, { id, date, stationId:'lb', title:'private-bulletin', createdAt:'2025-01-01T00:00:00Z' }, 1, null);
+    }
+    const bulletins = count('كم عدد النشرات هذا الشهر؟');
+    expect(bulletins).toMatchObject({kind:'assistant-report', state:'complete', source:{from:'2026-12-01',to:'2026-12-31'},
+      metrics:[{id:'total',value:2}], days:[{date:'2026-12-01',counted:1},{date:'2026-12-31',counted:1}]});
+    s.db.writeRow('bulletins', 'outside', {id:'outside', date:'2026-12-10', stationId:'tr', title:'private-other'}, 1, null);
+    expect(count('عدد النشرات هذا الشهر في محطة بيروت')).toMatchObject({source:{scope:expect.stringContaining('بيروت')},metrics:[{value:2}]});
+    expect(count('عدد النشرات في محطة إسطنبول هذا الشهر')).toMatchObject({metrics:[{value:1}]});
+    const admin = s.db.getRow('users','usr-1')!;
+    s.db.writeRow('users',admin.id,{...admin.d,stationScopeIds:['lb']},admin.p,null);
+    expect(count('عدد النشرات في محطة إسطنبول هذا الشهر')).toMatchObject({kind:'unavailable'});
+    s.db.writeRow('users',admin.id,admin.d,admin.p,null);
+    for (const [id, createdAt] of [['before','2026-12-07T21:59:59Z'], ['after','2026-12-07T22:00:00Z'], ['next','2026-12-08T22:00:00Z']]) {
+      s.db.writeRow('requests', id, { id, createdAt, requesterId:'usr-1', stationId:'lb', departmentId:'desk', title:'private-request' }, 1, null);
+    }
+    const requests = count('كم عدد طلبات الأقسام اليوم؟');
+    expect(requests).toMatchObject({state:'complete', source:{from:'2026-12-08', to:'2026-12-08'},metrics:[{value:1}]});
+    expect(JSON.stringify([requests,bulletins])).not.toContain('private-');
+    s.db.writeRow('requests', 'broken-date', {id:'broken-date', requesterId:'usr-1', stationId:'lb', departmentId:'desk'}, 1, null);
+    const partial = count('عدد طلبات الأقسام اليوم');
+    expect(partial).toMatchObject({state:'partial'});
+    expect(partial).not.toHaveProperty('metrics');
+    expect(count('عدد طلبات الأقسام')).toMatchObject({state:'complete'});
+    expect(count('عدد النشرات هذا الشهر في محطة غير معروفة')).not.toHaveProperty('metrics');
+  } finally { await s.close(); }
+});
+
+it('matches only my projected shifts and my overlapping leave requests without personal details', async () => {
+  const s = await fixture();
+  try {
+    const key = (id:string) => 'roster:leave:v1:' + Buffer.from(id).toString('base64url');
+    const row = {userId:s.manager.id, from:'2026-12-04', to:'2026-12-05', status:'APPROVED', userName:'private-name',
+      type:'SICK', reason:'private-reason', createdAt:'2026-12-01T00:00:00Z', stationId:'lb', departmentId:'hr'};
+    s.db.setMeta(key(s.manager.id), JSON.stringify([{...row,id:'one'},
+      {...row,id:'two',status:'PENDING',from:'2026-12-08',to:'2026-12-08',start:'11:00',end:'13:00'},
+      {...row,id:'prior',to:'2026-12-04'}]));
+    s.db.setMeta(key('usr-5'),JSON.stringify([{...row,id:'other',userId:'usr-5'}]));
+    const canonical = (await s.agent.get('/api/v1/roster-leaves').query(week).expect(200)).body.rows;
+    expect(canonical).toHaveLength(2);
+    const leaves = s.ask('كم عدد طلبات إجازاتي هذا الأسبوع؟');
+    expect(leaves).toMatchObject({state:'complete', source:{...week,path:'/my-roster'},
+      metrics:[{id:'total',value:canonical.length},{id:'approved',value:1},{id:'pending',value:1}]});
+    expect(JSON.stringify(leaves)).not.toMatch(/private-|SICK|usr-|decisionNote/);
+    for (const id of [s.manager.id,'usr-5']) {
+      s.db.writeRow('roster','shift-'+id,{id:'shift-'+id,stationId:'lb',departmentId:'hr',date:'2026-12-08',shift:'MORNING',userId:id},1,null);
+    }
+    const shifts = (await s.agent.get('/api/v1/my-roster').query(week).expect(200)).body.shifts;
+    expect(shifts).toHaveLength(1);
+    expect(s.ask('كم عدد مناوباتي هذا الأسبوع؟')).toMatchObject({state:'complete',metrics:[{id:'shifts',value:shifts.length}]});
+    expect(s.ask('كم مناوبة عندي هالأسبوع؟')).toEqual(s.ask('كم عدد مناوباتي هذا الأسبوع؟'));
+    expect(s.ask('عدد إجازاتي اليوم في محطة غزة')).not.toHaveProperty('metrics');
+    const settings = s.db.getRow('settings', 'singleton')!;
+    s.db.writeRow('settings', settings.id, {...settings.d, moduleAccess:{planning:{mode:'disabled'}}}, settings.p, null);
+    expect(s.ask('عدد إجازاتي اليوم')).toMatchObject({kind:'unavailable'});
+    expect(s.ask('عدد مناوباتي اليوم')).toMatchObject({kind:'unavailable'});
   } finally { await s.close(); }
 });
 

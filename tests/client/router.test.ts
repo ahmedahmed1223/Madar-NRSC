@@ -5,6 +5,13 @@ import { splitMessageFocus } from '../../src/shared/chat';
 import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle } from '../../src/services/router';
 
 describe('screen ⇄ address mapping', () => {
+  it('consumes the new work-log shortcut without adding a second history entry or changing record links', () => {
+    expect(parsePath('/work-log/new')).toMatchObject({ view: 'work-log', id: 'new' });
+    expect(routeToPath({ nav: 'work-log', focusId: 'new' })).toBe('/work-log');
+    for (const focusId of ['report-today', 'work-123']) {
+      expect(routeToPath({ nav: 'work-log', focusId })).toBe('/work-log/' + focusId);
+    }
+  });
   it('round-trips precise private and group message notification targets', () => {
     for (const channel of ['dm:usr-2:usr-3', 'grp:desk-night', 'desk-local-custom']) {
       const focusId = channel + '/entry/msg-assigned-1';

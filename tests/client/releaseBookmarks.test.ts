@@ -29,8 +29,8 @@ describe('release note identities', () => {
     const marks = releaseBookmarks([original, phone, inbox, word], RELEASES);
     const notes = filteredReleases(RELEASES, '10.10.1', 'all');
     expect(notes.map(note => note.version)).toEqual(['10.10.1']);
-    expect(notes[0].items.filter(item => marks.has(item.id!)).map(item => item.screen)).toEqual([
-      'جدول دوامي', 'التنقل على الهاتف', 'الإشعارات', 'تصدير وطباعة',
+    expect(notes[0].items.filter(item => marks.has(item.id!)).map(item => item.id)).toEqual([
+      original, '10.10.1:BJz5Pf3g/Uun', '10.10.1:zDkKy1D1+e3r', '10.10.1:D6PSVFDQmFIg',
     ]);
   });
 

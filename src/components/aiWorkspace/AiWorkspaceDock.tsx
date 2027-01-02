@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { assistantReportQuery } from "../../shared/assistantReportQuery";
+import { localReportRequest } from "../../shared/assistantReportQuery";
 import { localGuideRequest } from "../../shared/assistantGuideIntent";
 import {
 	Archive,
@@ -846,7 +846,7 @@ export const AiWorkspaceDock: React.FC<AiWorkspaceDockProps> = (props) => {
 		if (pane && followLatest.current) pane.scrollTop = pane.scrollHeight;
 	}, [tail?.id, tail?.text, tail?.streaming, selectedThreadId, temporary, mobileHistoryOpen, presentation]);
 	const localGuide = localGuideRequest(composerDraft);
-	const localReport = onReport && (localGuide || assistantReportQuery(composerDraft)) ? onReport : undefined;
+	const localReport = onReport && (localGuide || localReportRequest(composerDraft)) ? onReport : undefined;
 	const localLabel = localGuide ? "عرض الدليل" : "عرض التقرير";
 	const submit = (send = localReport ?? onSend) => {
 		if (!canDraft || !send || !composerDraft.trim() || sending || (!temporary && list.incoming)) return;

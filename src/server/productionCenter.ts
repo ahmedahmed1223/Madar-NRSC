@@ -17,6 +17,12 @@ import { readWorkFocusCatalog } from './workLogFocus';
 import { focusScope } from './workFocusScope';
 import { relatedReader } from './productionRelations';
 import { productionFocusInsights } from './productionFocusInsights';
+import { evaluateBulletinReadiness } from '../shared/bulletinReadiness';
+import { STORY_TYPES } from '../shared/bulletins';
+import { plannedMediaAirAt } from '../shared/mediaEditorial';
+import { segmentReadiness } from '../shared/production';
+import { stationTimeZone } from '../shared/dates';
+import { stationWall } from '../shared/stationTime';
 import type { AuthContext } from './auth';
 import type { CollectionPagePosition,NewsroomDatabase } from './db';
 
@@ -29,6 +35,47 @@ function seal(value:Cursor){const iv=randomBytes(12),cipher=createCipheriv('aes-
 function open(token:string):Cursor|undefined{try{const bytes=Buffer.from(token,'base64url'),dec=createDecipheriv('aes-256-gcm',key,bytes.subarray(0,12));dec.setAuthTag(bytes.subarray(12,28));return JSON.parse(Buffer.concat([dec.update(bytes.subarray(28)),dec.final()]).toString());}catch{return;}}
 const text=(v:unknown,n=240)=>typeof v==='string'&&v.trim()?v.slice(0,n):undefined;
 const isKind=(v:unknown):v is ProductionCenterKind=>typeof v==='string'&&PRODUCTION_CENTER_KINDS.some(k=>v===k);
+
+// Evaluate only facts intrinsic to records already accepted by the center reader.
+// A page is not a complete rundown, media inventory or request history.
+function inspectRecord(item:ProductionCenterItem,data:EntityRow['d'],parent:EntityRow['d']|undefined,zone?:string){
+  const kind=item.ref.kind;
+  if(kind==='episodes'||kind==='bulletins'){
+    const day=kind==='episodes'?data.broadcastDate:data.date;
+    if(zone&&typeof day==='string'&&typeof data.startTime==='string'){
+      const at=plannedMediaAirAt(day,data.startTime,zone);
+      if(at){
+        const wall=stationWall(at,zone);
+        if(wall.date===day&&wall.clock.slice(0,5)===data.startTime.slice(0,5)){
+          const seconds=Number(data.startTime.slice(6)||0);
+          if(seconds<60)item.plannedAt=new Date(at.getTime()+seconds*1000).toISOString();
+        }
+      }
+    }
+  }
+  if(kind==='episodes'&&['PLANNING','IN_PREPARATION','PREPARING','RECORDING','RECORDED','EDITING','READY','READY_FOR_BROADCAST'].includes(data.status)){
+    if(!Array.isArray(data.rundown)||data.rundown.length>200)return;
+    let text=0;
+    for(const segment of data.rundown){
+      if(!segment?.id||!['INTRO','REPORT','LIVE_INTERVIEW','NEWS_ITEM','OUTRO','DISCUSSION'].includes(segment.segmentType))continue;
+      const {id,segmentType,scriptText,script,newsId}=segment;
+      if([scriptText,script].some(value=>value!=null&&typeof value!=='string'))continue;
+      const checks=segmentReadiness({id,segmentType,scriptText,script,newsId},{id:item.ref.id},{requests:[],media:[]});
+      if(checks.some(check=>check.key==='text'&&check.state==='missing'))text++;
+    }
+    if(text)item.checks={text};
+  }
+  if(kind==='bulletinStories'&&parent?.status==='PLANNING'&&STORY_TYPES.some(type=>type.id===data.type)){
+    const checks:NonNullable<ProductionCenterItem['checks']>={};
+    for(const issue of evaluateBulletinReadiness(parent,[data],[],[],new Date(),zone)){
+      if(issue.severity!=='blocker')continue;
+      if(issue.code==='SCRIPT')checks.text=1;
+      if(issue.code==='DURATION')checks.duration=1;
+      if(issue.code==='APPROVAL')checks.approval=1;
+    }
+    if(Object.keys(checks).length)item.checks=checks;
+  }
+}
 
 export function productionCenterRouter(db:NewsroomDatabase){
  const router=Router();
@@ -44,6 +91,7 @@ export function productionCenterRouter(db:NewsroomDatabase){
   if(!parsed.success)return fail(400,'مرشحات مركز الإنتاج غير صالحة.');
   const {cursor,...filters}=parsed.data;
   const settings=db.getRow('settings','singleton')?.d,scope=focusScope(auth,settings);
+  const zone=stationTimeZone(settings?.defaultTimezone);
   if(filters.kind&&!available.includes(filters.kind)||filters.station&&!scope.stations.some(s=>s.id===filters.station)||
     filters.department&&!scope.choices.some(d=>d.id===filters.department))return fail(403,'المرشح خارج نطاقك الحالي.');
   const unrestricted=scope.manages({stationIds:[],departmentIds:[]});
@@ -106,6 +154,11 @@ export function productionCenterRouter(db:NewsroomDatabase){
     const item:ProductionCenterItem={ref,title:base.title,path:base.path,status:base.status,
       stage:productionCenterStage(kind,base.status),stationId:binding.stationId,departmentId:binding.departmentId,
       owner,dueAt:text(base.dueAt||(kind==='episodes'?data.broadcastDate:kind==='bulletins'?data.date:undefined),64),date:text(link?.date||data.createdAt,64)};
+    if(kind==='bulletins'||kind==='episodes'||kind==='bulletinStories'){
+      const parent=kind==='bulletinStories'?reader.read({kind:'bulletins',id:data.bulletinId})?.d:undefined;
+      // Legacy malformed content should leave the source accessible, with no inferred blocker.
+      try{inspectRecord(item,data,parent,zone);}catch{delete item.checks;}
+    }
     items.push(item);
     if(link&&scope.manages({stationIds:binding.stationId?[binding.stationId]:[],departmentIds:binding.departmentId?[binding.departmentId]:[]}))
       insightLinks.push(link);

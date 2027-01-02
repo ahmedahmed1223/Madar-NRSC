@@ -233,6 +233,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
     const canOpen = (nav: string) => canOpenDestination(currentUser, nav);
     if (onOpenLink) {
+      if (currentUser && canOpen('work-log') && can('tasks.view') && matchesQuery(searchTerm, 'إنشاء سجل عمل', 'إضافة إنجاز تسجيل إنجاز جديد')) actions.push({ key: 'a-new-work-log', group: ACTIONS_GROUP, icon: FilePlus2, title: 'إنشاء سجل عمل', meta: 'إضافة إنجاز إلى الدفعة', open: run(() => onOpenLink('/work-log/new')) });
       if (canOpen('personal-tasks') && matchesQuery(searchTerm, 'مهمة شخصية جديدة', 'انشاء تذكير')) actions.push({ key: 'a-personal-task', group: ACTIONS_GROUP, icon: FilePlus2, title: 'مهمة شخصية جديدة', open: run(() => onOpenLink('/personal-tasks/new')) });
       if (canOpen('tasks') && currentUser && !assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission)) && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser)) && matchesQuery(searchTerm, 'مهمة عمل جديدة', 'انشاء إسناد تكليف')) actions.push({ key: 'a-new-task', group: ACTIONS_GROUP, icon: FilePlus2, title: 'مهمة عمل جديدة', open: run(() => onOpenLink('/tasks/new')) });
       if (canOpen('work-calendar') && matchesQuery(searchTerm, 'تقويم العمل', 'موعد يوم أسبوع شهر')) actions.push({ key: 'a-calendar', group: ACTIONS_GROUP, icon: CheckSquare, title: 'فتح تقويم العمل', open: run(() => onOpenLink('/work-calendar')) });

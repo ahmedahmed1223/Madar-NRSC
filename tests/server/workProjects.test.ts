@@ -2,6 +2,67 @@ import { expect,it } from 'vitest';
 import { createTestServer,loginAgent } from '../helpers';
 const endpoint='/api/v1/work-projects';
 const header=['X-NRCS-Client','web'] as const;
+it('creates a single linked task in its allowed project stage with the canonical workflow',async()=>{
+ const {app,db,close}=await createTestServer();
+ try{
+  const settings=db.getRow('settings','singleton')!;
+  db.writeRow('settings','singleton',{...settings.d,taskWorkflow:{...settings.d.taskWorkflow,requireReview:true},stations:[{id:'gaza',name:'غزة',linkedIds:[]}]},settings.p,null);
+  const admin=await loginAgent(app,'admin@akhbar.tv'),staff=await loginAgent(app,'editor@akhbar.tv');
+  const project=(await admin.post(endpoint).set(...header).send({name:'المشروع',goal:'',stationId:'gaza',ownerId:'usr-1',memberIds:[],status:'ACTIVE',type:'GENERAL',startsOn:'2026-01-01',endsOn:'2027-01-01'}).expect(201)).body;
+  const path=endpoint+'/'+project.id+'/tasks';
+  const req={revision:project.revision,idempotencyKey:'218203bd-9ccb-42cb-966d-eb723035c449',title:'مهمة الاختبار',status:'IN_PROGRESS',priority:'NORMAL'};
+  const post=(patch:object={})=>admin.post(path).set(...header).send({...req,...patch});
+  await staff.post(path).set(...header).send(req).expect(403);
+  await post({assigneeId:'outside'}).expect(422);
+  await post({status:'COMPLETED'}).expect(422);
+  await post({revision:100}).expect(409);
+  const taskCount=()=>db.listCollection('tasks').filter(t=>t.d.title===req.title).length;
+  expect(taskCount()).toBe(0);
+  const result=(await post().expect(201)).body;
+  expect(result.tasks).toHaveLength(1);
+  expect(result.tasks[0].status).toBe('IN_PROGRESS');
+  await post().expect(200);
+  await post({title:'تغيير غير مقبول'}).expect(409);
+  expect(taskCount()).toBe(1);
+  const revision=result.project.revision;
+  await admin.patch(endpoint+'/'+project.id).set(...header).send({revision,status:'ARCHIVED'}).expect(200);
+  await post({revision:revision+1,idempotencyKey:'218203bd-9ccb-42cb-966d-eb723035c450'}).expect(422);
+  expect(taskCount()).toBe(1);
+ }finally{await close();}
+});
+it('scopes type settings to administrators, rejects stale edits and preserves retired projects', async()=>{
+ const {app,db,close}=await createTestServer();
+ try {
+  const settings=db.getRow('settings','singleton')!;
+  db.writeRow('settings','singleton',{...settings.d,stations:[{id:'gaza',name:'غزة',linkedIds:[]}]},settings.p,null);
+  const admin=await loginAgent(app,'admin@akhbar.tv'),staff=await loginAgent(app,'editor@akhbar.tv');
+  const path=endpoint+'/settings/types';
+  const original=(await admin.get(path).expect(200)).body;
+  expect(original.items).toHaveLength(5);
+  const custom={id:'custom-8102476b-9cb5-44cb-aa30-ea08a6c4d8fb',name:'تغطية',template:'EDITORIAL',enabled:true};
+  const input={revision:original.revision,items:[custom,...original.items]};
+  await staff.get(path).expect(403);
+  await staff.put(path).set(...header).send(input).expect(403);
+  const save=(body:object)=>admin.put(path).set(...header).send(body);
+  await save({...input,items:input.items.map(t=>({...t,enabled:false}))}).expect(400);
+  await save({...input,items:[...original.items,{...custom,name:' عام '}]}).expect(400);
+  const created=(await save(input).expect(200)).body;
+  await save(input).expect(409);
+  const draft={name:'متابعة',goal:'',stationId:'gaza',ownerId:'usr-1',memberIds:[],status:'ACTIVE',type:custom.id,startsOn:'2026-01-01',endsOn:'2027-01-01'};
+  const project=(await admin.post(endpoint).set(...header).send(draft).expect(201)).body;
+  expect(project.columns[0].label).toBe('أفكار وتكليف');
+  await save({revision:created.revision,items:original.items}).expect(400);
+  await save({revision:created.revision,items:[...original.items,{...custom,name:'تغطيات',enabled:false}]}).expect(200);
+  await admin.post(endpoint).set(...header).send(draft).expect(422);
+  await admin.post(endpoint).set(...header).send({...draft,type:'custom-8102476b-9cb5-44cb-aa30-ea08a6c4d8fc'}).expect(422);
+  const updated=(await admin.patch(endpoint+'/'+project.id).set(...header).send({type:custom.id,name:'متابعة جديدة',revision:project.revision}).expect(200)).body;
+  expect(updated.columns).toEqual(project.columns);
+  const list=(await admin.get(endpoint).query({type:custom.id}).expect(200)).body;
+  expect(list.types.at(-1).name).toBe('تغطيات');
+  expect(list.items.map((p:{id:string})=>p.id)).toEqual([project.id]);
+  expect((await admin.get(endpoint).query({type:'GENERAL'}).expect(200)).body.items).toEqual([]);
+ } finally {await close();}
+});
 it('preserves canonical tasks across projects and hides records after source revocation',async()=>{
  const server=await createTestServer();
  try {

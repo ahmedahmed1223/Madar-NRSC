@@ -1,7 +1,7 @@
 /** Stable addresses for settings panels; shared by the route codec and settings navigation. */
 export const SETTINGS_SECTIONS = [
   'cg', 'ograf', 'modules', 'station', 'stations', 'structure', 'departments',
-  'workLog', 'monitor', 'editorial', 'bulletins', 'programme-types', 'production',
+  'workLog', 'monitor', 'editorial', 'bulletins', 'programme-types', 'project-types', 'production',
   'airDisplay', 'preferences', 'system', 'ai', 'storage', 'datetime', 'categories',
   'sources', 'data',
 ] as const;

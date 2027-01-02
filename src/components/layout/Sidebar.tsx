@@ -473,11 +473,9 @@ const RailContents: React.FC<RailProps> = ({
     }
     const reports = allowed.get('reports');
     if (reports && currentUser && RbacService.hasPermission(currentUser,'reports.export')) {
-      for (const section of ['work-log','work-focus'] as const) {
-        if (section === 'work-log' && !allowed.has('work-log-reports')) continue;
-        const id = 'reports/' + section;
-        allowed.set(id,{ ...reports,id,label:REPORT_SECTION_LABELS[section],badge:null });
-      }
+      // Work-log supervision already has its own permission-checked shortcut.
+      const id = 'reports/work-focus';
+      allowed.set(id,{ ...reports,id,label:REPORT_SECTION_LABELS['work-focus'],badge:null });
     }
   }
   const available = Array.from(allowed.values());

@@ -1,0 +1,18 @@
+/* Preserve contrast for both workspace themes, including the white text on solid badges. */
+:is(#notification-inbox, #notification-history) {
+  --notice-action: #b45309;
+  --notice-success: #15803d;
+  --notice-info: #64748b;
+  background-color: #fff;
+}
+.dark :is(#notification-inbox, #notification-history) {
+  --notice-action: var(--color-amber-700);
+  --notice-success: var(--color-green-700);
+  --notice-info: var(--color-slate-600);
+  background-color: #101217;
+}
+[data-notice-tone="action"] { color: var(--notice-action); }
+[data-notice-tone="success"] { color: var(--notice-success); }
+[data-notice-tone="info"] { color: var(--notice-info); }
+[data-notice-tone="critical"] { color: #fff; background-color: #dc2626; }
+[data-notice-tone="primary"] { color: #fff; background-color: #2563eb; }

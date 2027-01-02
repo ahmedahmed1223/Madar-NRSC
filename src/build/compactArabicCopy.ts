@@ -49,6 +49,8 @@ export function compactArabicCopy(): Plugin {
       const edits: { start: number; end: number; replacement: string }[] = [];
       let hasClasses = false;
       let hasLabels = false;
+      const classReferences = new Set<string>();
+      const localLiterals = new Map<string, object | undefined>();
       function visit(value: unknown, parent = '', classValue = false) {
         if (!value || typeof value !== 'object') return;
         if (Array.isArray(value)) {
@@ -79,9 +81,31 @@ export function compactArabicCopy(): Plugin {
         const classProp = classes && value.type === 'Property' && 'key' in value && 'computed' in value &&
           !value.computed && value.key && typeof value.key === 'object' &&
           (('name' in value.key && value.key.name === 'className') || ('value' in value.key && value.key.value === 'className'));
-        for (const [key, child] of Object.entries(value)) if (key !== 'key') visit(child, value.type, !!classProp && key === 'value');
+        // Only value-producing branches can contribute literal fragments to
+        // className. Leave conditions, function arguments and keys untouched.
+        if (classValue && value.type === 'Identifier' && 'name' in value && typeof value.name === 'string') {
+          classReferences.add(value.name);
+        }
+        if (classes && value.type === 'VariableDeclarator' && 'id' in value && 'init' in value &&
+            value.id && typeof value.id === 'object' && 'name' in value.id && typeof value.id.name === 'string') {
+          // Ambiguous declarations stay verbatim. Arabic labels are already
+          // handled in the ordinary traversal, so never schedule those twice.
+          const literal = value.init;
+          localLiterals.set(value.id.name, !localLiterals.has(value.id.name) && literal && typeof literal === 'object' &&
+            'type' in literal && literal.type === 'Literal' && 'value' in literal && typeof literal.value === 'string' &&
+            !arabic.test(literal.value) ? literal : undefined);
+        }
+        for (const [key, child] of Object.entries(value)) if (key !== 'key') {
+          const fragment = classValue && (
+            (value.type === 'ConditionalExpression' && (key === 'consequent' || key === 'alternate')) ||
+            (value.type === 'BinaryExpression' && 'operator' in value && value.operator === '+' && (key === 'left' || key === 'right')) ||
+            (value.type === 'LogicalExpression' && key === 'right'));
+          visit(child, value.type, !!classProp && key === 'value' || fragment);
+        }
       }
       visit(ast);
+      // References can precede declarations. Resolve them once per module.
+      for (const name of classReferences) visit(localLiterals.get(name), 'VariableDeclarator', true);
       if (!edits.length) return;
       const parts: string[] = [];
       if (hasLabels) parts.push(`import {staticArabicLabel as ${binding}} from '/src/build/arabicLiterals.ts';\n`);
